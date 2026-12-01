@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 #[cfg(test)]
-use std::{cell::RefCell, sync::Arc};
-use std::{path::Path, time::Duration};
+use std::sync::Arc;
+use std::{cell::RefCell, path::Path, time::Duration};
 
 use rune::Tx;
 use strata_components::media_player::{Chapter, Details, badges::VideoDetails};
@@ -13,11 +13,40 @@ use strata_preview::sandbox::{
     metadata::{Chapter as SandboxedChapter, MediaMetadata},
 };
 
+use super::cache::{Lru, TrackKey};
 use crate::{App, slots::Later};
 
+const DETAILS_CACHE: usize = 12;
 const LOAD_SETTLE: Duration = Duration::from_millis(50);
 const SIDECAR_EXTENSIONS: [&str; 5] = ["srt", "vtt", "ass", "ssa", "sub"];
 const SIDECAR_SCAN_LIMIT: usize = 5_000;
+
+/// Cached video metadata and chapters for one clip.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CachedDetails {
+    pub(super) details: VideoDetails,
+    pub(super) chapters: Vec<Chapter>,
+}
+
+thread_local! {
+    static DETAILS: RefCell<Lru<TrackKey, CachedDetails>> =
+        const { RefCell::new(Lru::new(DETAILS_CACHE)) };
+}
+
+/// Cached video metadata and chapters for `entry`, if previously probed cleanly.
+pub(super) fn cached(entry: &FileEntry) -> Option<CachedDetails> {
+    let key = TrackKey::of(entry);
+    DETAILS.with_borrow_mut(|cache| cache.get(&key))
+}
+
+pub(crate) fn clear_caches() {
+    DETAILS.with_borrow_mut(Lru::clear);
+}
+
+#[cfg(test)]
+pub(in crate::preview) fn clear_cache() {
+    clear_caches();
+}
 
 /// What a video's metadata probe produces for the player.
 pub(super) struct Probed {
@@ -82,6 +111,7 @@ fn load_with<F>(entry: &FileEntry, source: &SandboxedMedia, inlet: Inlet, parse:
 where
     F: Fn(&Path, ParseOperation, &Cancellation) -> Option<Vec<u8>> + Send + 'static,
 {
+    let key = TrackKey::of(entry);
     let cancellation = Cancellation::default();
     let (job, cancelled) = (cancellation.clone(), cancellation.clone());
     let path = source.path.clone();
@@ -103,16 +133,23 @@ where
         if cancelled.is_cancelled() {
             return;
         }
-        let result = probed.map_or(
-            Probed {
+        let result = match probed {
+            Some((details, chapters)) => {
+                let cached = CachedDetails {
+                    details: details.clone(),
+                    chapters: chapters.clone(),
+                };
+                DETAILS.with_borrow_mut(|cache| cache.insert(key, cached));
+                Probed {
+                    details: Details::Ready(details),
+                    chapters,
+                }
+            }
+            None => Probed {
                 details: Details::Failed,
                 chapters: Vec::new(),
             },
-            |(details, chapters)| Probed {
-                details: Details::Ready(details),
-                chapters,
-            },
-        );
+        };
         let (viewer, deliver) = (inlet.viewer, inlet.deliver);
         inlet
             .later

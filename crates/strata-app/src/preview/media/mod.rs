@@ -45,7 +45,9 @@ pub(in crate::preview) use audio_details::{
     PARSE as PARSE_AUDIO_DETAILS, clear_cache as clear_audio_details_cache,
 };
 #[cfg(test)]
-pub(in crate::preview) use details::PARSE as PARSE_VIDEO_DETAILS;
+pub(in crate::preview) use details::{
+    PARSE as PARSE_VIDEO_DETAILS, clear_cache as clear_video_details_cache,
+};
 #[cfg(test)]
 pub(in crate::preview) use peaks::{
     MockPeaks, START as START_PEAKS, clear_cache as clear_peaks_cache,
@@ -64,6 +66,7 @@ use stream::{Inlet, Received, Stream};
 
 pub(super) fn clear_idle_caches() {
     audio_details::clear_caches();
+    details::clear_caches();
     storyboard::clear_caches();
 }
 
@@ -184,17 +187,6 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
     media.audio_only = family == Some(Family::Audio);
     let opening = Opening::of(app, &content_type);
     let later = app.preview.loader.later.clone();
-    let details = (family == Some(Family::Video)).then(|| {
-        details::load(
-            &entry,
-            &media,
-            details::Inlet {
-                later: later.clone(),
-                viewer: id,
-                deliver: detailed,
-            },
-        )
-    });
     let inlet = Inlet {
         later: later.clone(),
         viewer: id,
@@ -237,7 +229,7 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
         entry,
         family,
         id,
-        details,
+        details: None,
         audio_details: None,
         spectrum: (family == Some(Family::Audio)).then(spectrum::SpectrumFeed::new),
         peaks: None,
@@ -249,6 +241,7 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
     };
     viewer.restore_cached_background(tx);
     viewer.populate_poster(app);
+    viewer.load_video_details(later.clone(), tx);
     viewer.load_audio_details(later, app.window.image_cache().cloned(), tx);
     let (position, previous, next) = place(app, family, &viewer.entry.location);
     viewer.state.set_listing(position, previous, next);
@@ -599,6 +592,27 @@ impl MediaViewer {
         }
     }
 
+    fn load_video_details(&mut self, later: Later<App>, tx: &mut Tx) {
+        if self.family != Some(Family::Video) {
+            return;
+        }
+        let Some(stream) = &self.stream else {
+            return;
+        };
+        if let Some(cached) = details::cached(&self.entry) {
+            self.state.set_details(Details::Ready(cached.details));
+            self.state.set_chapters(cached.chapters);
+            tx.wake_after(Duration::ZERO);
+            return;
+        }
+        let inlet = details::Inlet {
+            later,
+            viewer: self.id,
+            deliver: detailed,
+        };
+        self.details = Some(details::load(&self.entry, stream.source(), inlet));
+    }
+
     fn load_audio_details(
         &mut self,
         later: Later<App>,
@@ -650,21 +664,12 @@ impl MediaViewer {
         self.audio_details = None;
         self.spectrum = None;
         stream.promote_to_video();
-        let source = stream.source().clone();
         self.state.promote_to_video();
         if let Some((board, complete)) = storyboard::cached(&self.entry) {
             self.state.set_storyboard(Some(board));
             self.storyboard_done = complete;
         }
-        self.details = Some(details::load(
-            &self.entry,
-            &source,
-            details::Inlet {
-                later,
-                viewer: self.id,
-                deliver: detailed,
-            },
-        ));
+        self.load_video_details(later, tx);
         if tx.focused() == Some(MEDIA_KEY) {
             tx.focus_when_shown(format!("{MEDIA_KEY}-frame"), true);
         }
