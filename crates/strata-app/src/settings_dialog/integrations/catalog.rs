@@ -25,6 +25,7 @@ const MAX_COLUMNS: usize = 3;
 const MIN_COLUMN_WIDTH: f32 = 320.0;
 const NARROW_CARD_WIDTH: f32 = 360.0;
 const GRID_GAP: f32 = 12.0;
+const DESCRIPTION_MAX_LINES: usize = 2;
 
 #[derive(Clone, Copy)]
 struct CardLayout {
@@ -199,7 +200,12 @@ fn catalog_card(
                 .color(c.text_base)
                 .wrap(),
         )
-        .child(note_text(look, tr(&entry.description), false));
+        .child(
+            note_text(look, tr(&entry.description), false)
+                .key(format!("integration-{}-description", entry.id))
+                .wrap_anywhere()
+                .max_lines(DESCRIPTION_MAX_LINES),
+        );
     if row_data.status == Status::NotInstalled
         && let Some(message) = state.row_messages.get(&entry.id)
     {
