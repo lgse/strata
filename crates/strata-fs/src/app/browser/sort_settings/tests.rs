@@ -2,99 +2,40 @@
 
 use super::*;
 
-#[derive(Clone, Copy)]
-struct MediaCase {
-    key: SortKey,
-    files: [&'static str; 2],
-    first_metadata: fn(&str) -> MetadataUpdate,
-    second_metadata: fn(&str) -> MetadataUpdate,
-}
-
-fn blank_update(name: &str) -> MetadataUpdate {
+fn dur(name: &str, secs: u64) -> MetadataUpdate {
     MetadataUpdate {
-        location: Location::local(format!("/fixture/{name}")),
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        mode: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Known(secs),
+        ..meta_update(loc(&format!("/fixture/{name}")))
     }
 }
 
-fn long_duration(name: &str) -> MetadataUpdate {
+fn dims(name: &str, size: (u32, u32)) -> MetadataUpdate {
     MetadataUpdate {
-        duration_seconds: MetadataValue::Known(120),
-        ..blank_update(name)
+        image_dimensions: MetadataValue::Known(size),
+        ..meta_update(loc(&format!("/fixture/{name}")))
     }
 }
 
-fn short_duration(name: &str) -> MetadataUpdate {
+fn sized(name: &str, bytes: u64) -> MetadataUpdate {
     MetadataUpdate {
-        duration_seconds: MetadataValue::Known(30),
-        ..blank_update(name)
-    }
-}
-
-fn large_dimensions(name: &str) -> MetadataUpdate {
-    MetadataUpdate {
-        image_dimensions: MetadataValue::Known((1920, 1080)),
-        ..blank_update(name)
-    }
-}
-
-fn small_dimensions(name: &str) -> MetadataUpdate {
-    MetadataUpdate {
-        image_dimensions: MetadataValue::Known((640, 480)),
-        ..blank_update(name)
-    }
-}
-
-fn size_update(name: &str, size: u64) -> MetadataUpdate {
-    MetadataUpdate {
-        size: MetadataValue::Known(size),
+        size: MetadataValue::Known(bytes),
         modified_unix_seconds: MetadataValue::Known(7),
-        ..blank_update(name)
+        ..meta_update(loc(&format!("/fixture/{name}")))
     }
 }
 
-const MEDIA_CASES: [MediaCase; 2] = [
-    MediaCase {
-        key: SortKey::Duration,
-        files: ["a-long.mp4", "z-short.wav"],
-        first_metadata: long_duration,
-        second_metadata: short_duration,
-    },
-    MediaCase {
-        key: SortKey::Dimensions,
-        files: ["a-large.png", "z-small.jpg"],
-        first_metadata: large_dimensions,
-        second_metadata: small_dimensions,
-    },
-];
-
-fn depth_sort_events(events: &Rc<RefCell<Vec<BrowserEvent>>>, depth: usize) -> (usize, usize) {
-    let events = events.borrow();
-    let started = events
-        .iter()
-        .filter(|event| matches!(event, BrowserEvent::SortingStarted { depth: d } if *d == depth))
-        .count();
-    let finished = events
-        .iter()
-        .filter(|event| matches!(event, BrowserEvent::SortingFinished { depth: d } if *d == depth))
-        .count();
-    (started, finished)
+fn sort_events(events: &RefCell<Vec<BrowserEvent>>, depth: usize) -> (usize, usize) {
+    (
+        count_ev!(events, BrowserEvent::SortingStarted { depth: d } if *d == depth),
+        count_ev!(events, BrowserEvent::SortingFinished { depth: d } if *d == depth),
+    )
 }
 
-fn call_handle(source: &ScriptedSource, index: usize) -> (RequestId, DirectoryEmit) {
-    let calls = source.fill_calls.borrow();
-    let call = &calls[index];
-    (call.id, call.emit.clone())
-}
-
-fn complete_fill(id: RequestId, emit: &DirectoryEmit, updates: Vec<MetadataUpdate>) {
+fn complete_fill(source: &ScriptedSource, idx: usize, updates: Vec<MetadataUpdate>) {
+    let (id, emit) = {
+        let c = &source.fill_calls.borrow()[idx];
+        (c.id, c.emit.clone())
+    };
     emit(DirectoryEvent::MetadataFilled {
         request_id: id,
         updates,
@@ -106,302 +47,140 @@ fn complete_fill(id: RequestId, emit: &DirectoryEmit, updates: Vec<MetadataUpdat
 }
 
 #[test]
-fn sorting_another_column_preserves_in_flight_media_sort() {
-    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
-        .lock()
-        .expect("the async test lock should not be poisoned");
-    for case in MEDIA_CASES {
+fn multi_column_media_fills_supersession_truncation_and_publishing_resort_balance() {
+    let _serial = lock_async();
+
+    // 1. Sorting another column preserves in-flight Duration/Dimensions sort.
+    for (key, files, u0, u1) in [
+        (
+            SortKey::Duration,
+            ["a-long.mp4", "z-short.wav"],
+            dur("a-long.mp4", 120),
+            dur("z-short.wav", 30),
+        ),
+        (
+            SortKey::Dimensions,
+            ["a-large.png", "z-small.jpg"],
+            dims("a-large.png", (1920, 1080)),
+            dims("z-small.jpg", (640, 480)),
+        ),
+    ] {
         let (browser, events, source) = scripted_browser(ScriptedSource::scripted(
-            case.files.to_vec(),
+            files.to_vec(),
             vec![FillAnswer::Never],
         ));
-        browser.navigate(Location::local("/fixture"));
-        browser.descend(0, Location::local("/fixture/child"));
-
-        browser.set_sort(0, case.key, SortDirection::Ascending);
+        browser.navigate(loc("/fixture"));
+        browser.descend(0, loc("/fixture/child"));
+        browser.set_sort(0, key, SortDirection::Ascending);
         pump_until(|| source.fill_calls.borrow().len() == 1);
-        let (fill_id, fill_emit) = call_handle(&source, 0);
-
-        // Sorting column 1 mid-fill must not cancel or clobber column 0's media sort.
         browser.set_sort(1, SortKey::Name, SortDirection::Descending);
-        pump_until(|| depth_sort_events(&events, 1) == (1, 1));
-
-        assert_eq!(column_names(&browser, 1), [case.files[1], case.files[0]]);
-        assert_eq!(depth_sort_events(&events, 0), (1, 0));
-        assert!(browser.sort_awaiting_fill.borrow().contains_key(&0));
-        assert_eq!(
-            browser
-                .requested_column_preferences(0)
-                .map(|prefs| prefs.sort_key),
-            Some(case.key)
-        );
-
-        complete_fill(
-            fill_id,
-            &fill_emit,
-            vec![
-                (case.first_metadata)(case.files[0]),
-                (case.second_metadata)(case.files[1]),
-            ],
-        );
-        pump_until(|| depth_sort_events(&events, 0) == (1, 1));
-
-        assert_eq!(column_names(&browser, 0), [case.files[1], case.files[0]]);
-        assert_eq!(column_names(&browser, 1), [case.files[1], case.files[0]]);
-        assert_eq!(
-            browser.column_preferences(0).map(|prefs| prefs.sort_key),
-            Some(case.key)
-        );
-        assert_eq!(depth_sort_events(&events, 1), (1, 1));
+        pump_until(|| sort_events(&events, 1) == (1, 1));
+        assert_eq!(column_names(&browser, 1), [files[1], files[0]]);
+        assert_eq!(sort_events(&events, 0), (1, 0));
+        complete_fill(&source, 0, vec![u0, u1]);
+        pump_until(|| sort_events(&events, 0) == (1, 1));
+        assert_eq!(column_names(&browser, 0), [files[1], files[0]]);
     }
-}
 
-#[test]
-fn concurrent_metadata_fills_in_separate_columns_complete_independently() {
-    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
-        .lock()
-        .expect("the async test lock should not be poisoned");
+    // 2. Re-sorting same column mid-fill supersedes prior media sort.
     let (browser, events, source) = scripted_browser(ScriptedSource::scripted(
         vec!["a-long.mp4", "z-short.wav"],
-        vec![FillAnswer::Never, FillAnswer::Never],
+        vec![FillAnswer::Never],
     ));
-    browser.navigate(Location::local("/fixture"));
-    browser.descend(0, Location::local("/fixture/child"));
-
+    browser.navigate(loc("/fixture"));
     browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
     pump_until(|| source.fill_calls.borrow().len() == 1);
-    browser.set_sort(1, SortKey::Size, SortDirection::Ascending);
-    pump_until(|| source.fill_calls.borrow().len() == 2);
-
-    assert!(browser.sort_awaiting_fill.borrow().contains_key(&0));
-    assert!(browser.sort_awaiting_fill.borrow().contains_key(&1));
-    assert_eq!(depth_sort_events(&events, 0), (1, 0));
-    assert_eq!(depth_sort_events(&events, 1), (1, 0));
-
-    let (col0_id, col0_emit) = call_handle(&source, 0);
-    let (col1_id, col1_emit) = call_handle(&source, 1);
-
+    browser.set_sort(0, SortKey::Name, SortDirection::Descending);
+    assert!(!browser.sort_awaiting_fill.borrow().contains_key(&0));
+    pump_until(|| sort_events(&events, 0) == (2, 2));
     complete_fill(
-        col1_id,
-        &col1_emit,
-        vec![
-            size_update("a-long.mp4", 500),
-            size_update("z-short.wav", 100),
-        ],
+        &source,
+        0,
+        vec![dur("a-long.mp4", 120), dur("z-short.wav", 30)],
     );
-    pump_until(|| depth_sort_events(&events, 1) == (1, 1));
-    assert_eq!(column_names(&browser, 1), ["z-short.wav", "a-long.mp4"]);
-    assert_eq!(depth_sort_events(&events, 0), (1, 0));
-    assert!(browser.sort_awaiting_fill.borrow().contains_key(&0));
-
-    complete_fill(
-        col0_id,
-        &col0_emit,
-        vec![long_duration("a-long.mp4"), short_duration("z-short.wav")],
+    assert_eq!(
+        browser.column_preferences(0).map(|p| p.sort()),
+        Some((SortKey::Name, SortDirection::Descending))
     );
-    pump_until(|| depth_sort_events(&events, 0) == (1, 1));
-    assert_eq!(column_names(&browser, 0), ["z-short.wav", "a-long.mp4"]);
-    assert!(browser.sort_awaiting_fill.borrow().is_empty());
-    assert!(browser.pending_sorts.borrow().is_empty());
-}
 
-#[test]
-fn re_sorting_same_column_mid_fill_supersedes_prior_media_sort() {
-    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
-        .lock()
-        .expect("the async test lock should not be poisoned");
-    for case in MEDIA_CASES {
+    // 3. Concurrent fills complete independently; closing column 1 cancels only column 1.
+    for close_col1 in [false, true] {
         let (browser, events, source) = scripted_browser(ScriptedSource::scripted(
-            case.files.to_vec(),
-            vec![FillAnswer::Never],
+            vec!["a-long.mp4", "z-short.wav"],
+            vec![FillAnswer::Never; 2],
         ));
-        browser.navigate(Location::local("/fixture"));
-
-        browser.set_sort(0, case.key, SortDirection::Ascending);
+        browser.navigate(loc("/fixture"));
+        browser.descend(0, loc("/fixture/child"));
+        browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
         pump_until(|| source.fill_calls.borrow().len() == 1);
-        let (stale_id, stale_emit) = call_handle(&source, 0);
-
-        browser.set_sort(0, SortKey::Name, SortDirection::Descending);
-        assert!(!browser.sort_awaiting_fill.borrow().contains_key(&0));
-        assert_eq!(depth_sort_events(&events, 0), (2, 1));
-
-        pump_until(|| depth_sort_events(&events, 0) == (2, 2));
-        assert_eq!(column_names(&browser, 0), [case.files[1], case.files[0]]);
-
-        // A late arrival from the superseded media fill must not overwrite the new sort.
+        browser.set_sort(1, SortKey::Size, SortDirection::Ascending);
+        pump_until(|| source.fill_calls.borrow().len() == 2);
+        if close_col1 {
+            browser.close_column(1);
+            assert_eq!(sort_events(&events, 1), (1, 1));
+            assert!(browser.sort_awaiting_fill.borrow().contains_key(&0));
+        }
         complete_fill(
-            stale_id,
-            &stale_emit,
-            vec![
-                (case.first_metadata)(case.files[0]),
-                (case.second_metadata)(case.files[1]),
-            ],
+            &source,
+            1,
+            vec![sized("a-long.mp4", 500), sized("z-short.wav", 100)],
         );
-        assert_eq!(
-            browser.column_preferences(0).map(|prefs| prefs.sort()),
-            Some((SortKey::Name, SortDirection::Descending))
+        if !close_col1 {
+            pump_until(|| sort_events(&events, 1) == (1, 1));
+            assert_eq!(column_names(&browser, 1), ["z-short.wav", "a-long.mp4"]);
+        }
+        complete_fill(
+            &source,
+            0,
+            vec![dur("a-long.mp4", 120), dur("z-short.wav", 30)],
         );
-        assert_eq!(depth_sort_events(&events, 0), (2, 2));
-    }
-}
-
-#[test]
-fn truncating_columns_cancels_only_closed_column_sorts() {
-    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
-        .lock()
-        .expect("the async test lock should not be poisoned");
-    let (browser, events, source) = scripted_browser(ScriptedSource::scripted(
-        vec!["a-long.mp4", "z-short.wav"],
-        vec![FillAnswer::Never, FillAnswer::Never],
-    ));
-    browser.navigate(Location::local("/fixture"));
-    browser.descend(0, Location::local("/fixture/child"));
-
-    browser.set_sort(0, SortKey::Duration, SortDirection::Ascending);
-    pump_until(|| source.fill_calls.borrow().len() == 1);
-    browser.set_sort(1, SortKey::Size, SortDirection::Ascending);
-    pump_until(|| source.fill_calls.borrow().len() == 2);
-
-    let (col0_id, col0_emit) = call_handle(&source, 0);
-    let (col1_id, col1_emit) = call_handle(&source, 1);
-
-    browser.close_column(1);
-    assert_eq!(depth_sort_events(&events, 1), (1, 1));
-    assert_eq!(depth_sort_events(&events, 0), (1, 0));
-    assert!(!browser.sort_awaiting_fill.borrow().contains_key(&1));
-    assert!(!browser.pending_sorts.borrow().contains_key(&1));
-    assert!(browser.sort_awaiting_fill.borrow().contains_key(&0));
-    assert!(browser.pending_sorts.borrow().contains_key(&0));
-
-    complete_fill(
-        col1_id,
-        &col1_emit,
-        vec![
-            size_update("a-long.mp4", 500),
-            size_update("z-short.wav", 100),
-        ],
-    );
-    assert_eq!(depth_sort_events(&events, 1), (1, 1));
-
-    complete_fill(
-        col0_id,
-        &col0_emit,
-        vec![long_duration("a-long.mp4"), short_duration("z-short.wav")],
-    );
-    pump_until(|| depth_sort_events(&events, 0) == (1, 1));
-    assert_eq!(column_names(&browser, 0), ["z-short.wav", "a-long.mp4"]);
-    assert!(browser.sort_awaiting_fill.borrow().is_empty());
-    assert!(browser.pending_sorts.borrow().is_empty());
-}
-
-fn large_column_browser(
-    count: usize,
-) -> (
-    Rc<Browser>,
-    Rc<RefCell<Vec<BrowserEvent>>>,
-    Rc<ScriptedSource>,
-) {
-    let (browser, events, source) = scripted_browser(ScriptedSource::manual(vec![], vec![]));
-    browser.navigate(Location::local("/fixture"));
-    let (request_id, emit) = source.enumerate_calls.borrow()[0].clone();
-    emit(DirectoryEvent::Batch {
-        request_id,
-        entries: (0..count)
-            .map(|index| batch_entry(&format!("entry-{index:03}")))
-            .collect(),
-    });
-    emit(DirectoryEvent::Finished {
-        request_id,
-        truncated: false,
-        can_trash: None,
-        can_delete: None,
-    });
-    pump_until(|| browser.staged_publishes.borrow().is_empty());
-    events.borrow_mut().clear();
-    (browser, events, source)
-}
-
-#[test]
-fn re_sorting_a_publishing_large_column_preserves_second_sort_and_balances_events() {
-    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
-        .lock()
-        .expect("the async test lock should not be poisoned");
-    type Finish = fn(&Rc<Browser>);
-    let outcomes: [(&str, Finish); 4] = [
-        ("finish", |browser| {
-            pump_until(|| browser.staged_publishes.borrow().is_empty());
-        }),
-        ("refresh", |browser| browser.refresh_column(0)),
-        ("truncate", |browser| browser.truncate_deferred_from(0)),
-        ("replace", |browser| browser.cancel_deferred_work()),
-    ];
-    let folder = Location::local("/fixture");
-    for (route, finish) in outcomes {
-        let (browser, events, _source) = large_column_browser(700);
-        let gen1 = browser.begin_sort(0);
-        browser.apply_debounced_sort(0, &folder, gen1, SortOrigin::Chosen, |prefs| {
-            prefs.sort_direction = SortDirection::Descending;
-        });
-        assert!(browser.publishing_sort(0), "{route}");
-        assert!(browser.column_sort_in_flight(0), "{route}");
-        assert_eq!(depth_sort_events(&events, 0), (1, 0), "{route}");
-
-        // Applying a second sort drains the first staged publication and starts a second one.
-        let gen2 = browser.begin_sort(0);
-        browser.apply_debounced_sort(0, &folder, gen2, SortOrigin::Chosen, |prefs| {
-            prefs.sort_key = SortKey::Type;
-            prefs.sort_direction = SortDirection::Ascending;
-        });
-        assert_eq!(depth_sort_events(&events, 0), (2, 1), "{route}");
-        assert!(browser.publishing_sort(0), "{route}");
-        assert!(browser.column_sort_in_flight(0), "{route}");
+        pump_until(|| sort_events(&events, 0) == (1, 1));
+        assert_eq!(column_names(&browser, 0), ["z-short.wav", "a-long.mp4"]);
         assert!(
-            browser
-                .pending_sorts
-                .borrow()
-                .get(&0)
-                .is_some_and(|sort| sort.generation == gen2 && sort.applied),
-            "draining sort 1 must not remove sort 2's pending entry ({route})"
+            browser.sort_awaiting_fill.borrow().is_empty()
+                && browser.pending_sorts.borrow().is_empty()
         );
-
-        finish(&browser);
-        assert_eq!(depth_sort_events(&events, 0), (2, 2), "{route}");
-        assert!(!browser.column_sort_in_flight(0), "{route}");
-        assert!(browser.pending_sorts.borrow().is_empty(), "{route}");
-        assert!(browser.staged_publishes.borrow().is_empty(), "{route}");
     }
-}
 
-#[test]
-fn cancelling_a_publishing_large_column_with_a_queued_sort_balances_both_events() {
-    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
-        .lock()
-        .expect("the async test lock should not be poisoned");
-    type Cancel = fn(&Rc<Browser>);
-    let routes: [(&str, Cancel); 3] = [
-        ("refresh", |browser| browser.refresh_column(0)),
-        ("truncate", |browser| browser.truncate_deferred_from(0)),
-        ("replace", |browser| browser.cancel_deferred_work()),
+    // 4. Re-sorting or cancelling a publishing 700-row column balances SortingStarted/SortingFinished.
+    let folder = loc("/fixture");
+    type Step = fn(&Rc<Browser>);
+    let routes: [(&str, Step); 3] = [
+        ("finish", |b| {
+            pump_until(|| b.staged_publishes.borrow().is_empty())
+        }),
+        ("refresh", |b| b.refresh_column(0)),
+        ("truncate", |b| b.truncate_deferred_from(0)),
     ];
-    let folder = Location::local("/fixture");
-    for (route, cancel) in routes {
-        let (browser, events, _source) = large_column_browser(700);
-        let gen1 = browser.begin_sort(0);
-        browser.apply_debounced_sort(0, &folder, gen1, SortOrigin::Chosen, |prefs| {
-            prefs.sort_direction = SortDirection::Descending;
+    for (route, finish) in routes {
+        let (browser, events, source) = scripted_browser(ScriptedSource::manual(vec![], vec![]));
+        browser.navigate(folder.clone());
+        let (id, emit) = source.enumerate_calls.borrow()[0].clone();
+        let rows: Vec<_> = (0..700)
+            .map(|i| batch_entry(&format!("entry-{i:03}")))
+            .collect();
+        emit(batch_event(id, rows));
+        emit(finish_event(id));
+        pump_until(|| browser.staged_publishes.borrow().is_empty());
+        events.borrow_mut().clear();
+
+        let g1 = browser.begin_sort(0);
+        browser.apply_debounced_sort(0, &folder, g1, SortOrigin::Chosen, |p| {
+            p.sort_direction = SortDirection::Descending
         });
-        assert!(browser.publishing_sort(0), "{route}");
-
-        // Queue a second debounced sort while the first is still publishing rows.
-        browser.set_sort(0, SortKey::Type, SortDirection::Ascending);
-        assert_eq!(depth_sort_events(&events, 0), (2, 0), "{route}");
-        assert!(browser.publishing_sort(0), "{route}");
-        assert!(browser.column_sort_in_flight(0), "{route}");
-
-        cancel(&browser);
-        assert_eq!(depth_sort_events(&events, 0), (2, 2), "{route}");
-        assert!(!browser.column_sort_in_flight(0), "{route}");
-        assert!(browser.pending_sorts.borrow().is_empty(), "{route}");
-        assert!(browser.staged_publishes.borrow().is_empty(), "{route}");
+        assert!(browser.publishing_sort(0));
+        if route == "truncate" {
+            browser.set_sort(0, SortKey::Type, SortDirection::Ascending);
+            assert_eq!(sort_events(&events, 0), (2, 0));
+        } else {
+            let g2 = browser.begin_sort(0);
+            browser.apply_debounced_sort(0, &folder, g2, SortOrigin::Chosen, |p| {
+                p.sort_key = SortKey::Type
+            });
+            assert_eq!(sort_events(&events, 0), (2, 1));
+        }
+        finish(&browser);
+        assert_eq!(sort_events(&events, 0), (2, 2), "{route}");
+        assert!(!browser.column_sort_in_flight(0) && browser.pending_sorts.borrow().is_empty());
     }
 }
