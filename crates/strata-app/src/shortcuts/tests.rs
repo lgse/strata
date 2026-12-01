@@ -588,6 +588,19 @@ fn f1_reference_localizes_categories_and_results_accessible_names() {
                 view::text(results, "name"),
                 rust_i18n::t!("Shortcuts", locale = "fr").as_ref()
             );
+
+            host.runtime().update(|app: &mut App, _| {
+                app.shortcuts.reference.set_query("del");
+            });
+            while host.turn() {}
+            let tree = host.tree();
+            let status = a11y_by_key(&tree, "shortcuts-status");
+            assert_eq!(view::text(status, "role"), "status");
+            let status_name = view::text(status, "name");
+            assert!(
+                status_name.contains("raccourci"),
+                "French F1 live region should use localized phrasing, got {status_name:?}"
+            );
         },
     );
 }
@@ -621,6 +634,60 @@ fn f1_reference_note_omits_unbound_navigation_command() {
                 view::text(note, "name"),
                 "Ctrl+F search · Ctrl+L list · j / k / ↑ / ↓ move · Tab cycle · Escape close"
             );
+        },
+    );
+}
+
+#[test]
+fn f1_search_status_announces_localized_matching_shortcut_counts() {
+    hosted(
+        MODULE,
+        "f1_search_status_announces_localized_matching_shortcut_counts",
+        |mut host| {
+            let _folder = listed(&mut host);
+            press(&mut host, Key::Function(1));
+            assert!(open(&host), "F1 opens the reference");
+            assert!(focused_on(&mut host, "shortcuts-search"));
+
+            let status_name = |host: &Offscreen| {
+                let tree = host.tree();
+                let node = a11y_by_key(&tree, "shortcuts-status");
+                assert_eq!(view::text(node, "role"), "status");
+                view::text(node, "name")
+            };
+
+            assert_eq!(
+                status_name(&host),
+                "",
+                "unfiltered F1 reference keeps shortcuts-status quiet"
+            );
+
+            // Narrow to a unique action -> singular matching phrase.
+            host.runtime().update(|app: &mut App, _| {
+                app.shortcuts
+                    .reference
+                    .set_query("Show or hide hidden files");
+            });
+            while host.turn() {}
+            assert_eq!(status_name(&host), "1 matching shortcut");
+
+            // Narrow to a query matching multiple shortcuts -> plural matching phrase (not bare int).
+            host.runtime().update(|app: &mut App, _| {
+                app.shortcuts.reference.set_query("del");
+            });
+            while host.turn() {}
+            let multi = status_name(&host);
+            assert!(
+                multi.ends_with(" matching shortcuts"),
+                "multi-match query must announce descriptive phrase, got {multi:?}"
+            );
+
+            // Non-matching query -> localized no-match phrase.
+            host.runtime().update(|app: &mut App, _| {
+                app.shortcuts.reference.set_query("zzzz-no-match");
+            });
+            while host.turn() {}
+            assert_eq!(status_name(&host), "No matching shortcuts");
         },
     );
 }

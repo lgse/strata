@@ -1601,8 +1601,23 @@ fn a_sync_keeps_the_cursor_cell_where_it_shows_in_a_grid() {
 fn the_status_line_changes_with_the_selection_not_the_listing() {
     let (mut rt, ..) = with_nav(20);
     let status = |rt: &Runtime<Host>| element(rt, STATUS).and_then(|e| e.text).unwrap_or_default();
+    let a11y_status = |rt: &Runtime<Host>| {
+        rt.accessibility_tree()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.author_id() == Some(STATUS))
+            .map(|(_, n)| (n.role(), n.label().map(str::to_owned), n.live()))
+    };
+    assert!(
+        element(&rt, STATUS).is_none() && a11y_status(&rt).is_none(),
+        "idle collection must omit unnamed status node"
+    );
     click(&mut rt, "row-1");
     assert_eq!(status(&rt), "");
+    assert!(
+        a11y_status(&rt).is_none(),
+        "single-item selection with empty announcement must keep status node absent"
+    );
     rt.key(KeyEvent {
         key: Key::Command('a'),
         mods: Mods {
@@ -1613,6 +1628,15 @@ fn the_status_line_changes_with_the_selection_not_the_listing() {
     });
     rt.frame(1.0 / 60.0);
     assert_eq!(status(&rt), "20 items selected");
+    assert_eq!(
+        a11y_status(&rt),
+        Some((
+            rune::accesskit::Role::Status,
+            Some("20 items selected".to_owned()),
+            Some(rune::accesskit::Live::Polite),
+        )),
+        "non-empty announcement exposes a polite status node"
+    );
     rt.update(|s, tx| {
         s.src.insert_top(5);
         s.coll
@@ -1623,6 +1647,11 @@ fn the_status_line_changes_with_the_selection_not_the_listing() {
         status(&rt),
         "20 items selected",
         "a listing change announces nothing"
+    );
+    click(&mut rt, "row-1");
+    assert!(
+        a11y_status(&rt).is_none(),
+        "returning to an empty announcement removes the status node cleanly"
     );
 }
 

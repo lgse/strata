@@ -93,6 +93,14 @@ fn no_reference_text_leaves_uninterpolated_placeholders() {
         assert!(!text.is_empty(), "reference label must not be empty");
         assert_no_placeholder("label", text);
     }
+    for n in [1, 2, 5] {
+        let count_text = (panel_labels.count)(n);
+        let match_text = (panel_labels.matches)(n);
+        assert!(!count_text.is_empty());
+        assert!(!match_text.is_empty());
+        assert_no_placeholder("count", &count_text);
+        assert_no_placeholder("matches", &match_text);
+    }
 
     for tenxer in [false, true] {
         for mode in [Mode::Columns, Mode::Icons, Mode::List] {
@@ -329,4 +337,13 @@ fn reference_note_omits_unbound_commands_without_blank_prefixes() {
         .with(Map::Default, ESCAPE, vec![]);
     let _guard = use_keymap(empty);
     assert!(labels().note.is_empty());
+}
+
+#[test]
+fn reference_labels_format_descriptive_shortcut_and_match_counts() {
+    let panel_labels = labels();
+    assert_eq!((panel_labels.count)(1), "1 shortcut");
+    assert_eq!((panel_labels.count)(4), "4 shortcuts");
+    assert_eq!((panel_labels.matches)(1), "1 matching shortcut");
+    assert_eq!((panel_labels.matches)(2), "2 matching shortcuts");
 }

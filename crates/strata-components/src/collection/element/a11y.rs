@@ -83,14 +83,20 @@ pub struct Announcement {
     pub total: usize,
 }
 
-pub(super) fn status(line: &str) -> El {
-    el().pin(Some(0.0), Some(0.0), None, None)
-        .w(1.0)
-        .h(1.0)
-        .clip_soft(0.0)
-        .child(
-            text(line.to_owned())
-                .key(STATUS)
-                .live_region(LiveRegion::Polite),
-        )
+pub(super) fn status(line: &str) -> Option<El> {
+    if line.is_empty() {
+        return None;
+    }
+    Some(
+        el().pin(Some(0.0), Some(0.0), None, None)
+            .w(1.0)
+            .h(1.0)
+            .clip_soft(0.0)
+            .child(
+                text(line.to_owned())
+                    .key(STATUS)
+                    .role("status")
+                    .live_region(LiveRegion::Polite),
+            ),
+    )
 }

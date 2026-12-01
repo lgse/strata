@@ -1,7 +1,7 @@
 ---
 id: QA2-APP-09
 title: "A11y & footer polish: bare integer live-region count, unnamed Columns label#status, and whole-string footer ellipsizing"
-status: open
+status: fixed
 severity: P3
 area: app
 source_pass: pass2
@@ -79,3 +79,10 @@ Three minor accessibility and footer truncation issues affect `app/accessibility
 - In `crates/strata-components/src/collection/element/a11y.rs:86-96`, give the live status node `.role("status")` and omit/hide its label when `line.is_empty()` (matching `footer/reference/view.rs:388-397`) so idle Columns panes do not expose unnamed `label#status` nodes.
 - In `crates/strata-components/src/footer/bar.rs:235-248` (and `count.rs`), split single-selection footer rendering into a shrinkable `.truncate_middle()` filename segment followed by a non-shrinking ` ({size}) — {date}` metadata suffix (while keeping the full combined accessible `.label(...)` on the outer `role("status")` container).
 - Add unit tests covering F1 live-region phrasing, idle collection a11y tree cleanliness, and narrow footer single-file truncation.
+
+## Resolution
+
+- Added localized pluralized `counts.shortcuts` and `counts.matching_shortcuts` entries across all 13 locales in `data/locales/counts.json`, added `ReferenceLabels::matches` for `status#shortcuts-status` live-region announcements (keeping compact numeric badges untouched and updating category/heading accessible descriptions to use `counts.shortcuts`), and wired both in `crates/strata-app/src/shortcuts/data.rs`.
+- Updated `collection::element::a11y::status` to omit the live-region element when the announcement line is empty and give non-empty announcements `.role("status").live_region(LiveRegion::Polite)`, eliminating unnamed `label#status` nodes in idle Columns/List/Icons panes.
+- Added `Count::suffix` and `Count::parts()` in `crates/strata-components/src/footer/count.rs` and split single-selection `footer-count` rendering in `crates/strata-components/src/footer/bar.rs` into a shrinkable `.truncate_middle()` filename span followed by a metadata suffix span (both `.a11y_hidden()`) inside a `role("status")` container carrying the full combined `.label(...)`.
+- Added behavioral unit tests covering all three fixes across `strata-components` and `strata-app`.

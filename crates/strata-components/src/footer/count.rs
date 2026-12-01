@@ -59,7 +59,19 @@ pub struct FilterCounts {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Count {
     pub text: String,
+    /// Trailing metadata for a single selected item (e.g. `" (15 B) — Nov 14, 2023"`),
+    /// preserved while the leading filename middle-ellipsizes on narrow viewports.
+    pub suffix: Option<String>,
     pub description: String,
+}
+
+impl Count {
+    /// Splits a single-item status into `(leading_name, metadata_suffix)` when a suffix is present.
+    pub fn parts(&self) -> Option<(&str, &str)> {
+        let suffix = self.suffix.as_deref().filter(|s| !s.is_empty())?;
+        let name = self.text.strip_suffix(suffix)?;
+        (!name.is_empty()).then_some((name, suffix))
+    }
 }
 
 /// A count in words: "1 item", "5 items". The host gives its language's plural rules.
@@ -175,47 +187,55 @@ pub fn summary(listing: &Listing, words: &CountWords) -> Count {
     if let Some(filter) = listing.filter.filter(|f| f.displayed) {
         return Count {
             text: (words.items)(filter.files + filter.folders),
+            suffix: None,
             description: breakdown(words, filter.files, filter.folders),
         };
     }
     let Some(selected) = listing.selected.as_ref().filter(|s| s.count > 0) else {
         return Count {
             text: (words.items)(listing.total),
+            suffix: None,
             description: breakdown(words, listing.files, listing.folders),
         };
     };
-    let text = selection_text(listing, selected, words);
+    let (text, suffix) = selection_text(listing, selected, words);
     let selection = (words.selected_of)(selected.count, listing.total);
     Count {
         text,
+        suffix,
         description: (words.selection_description)(&selection),
     }
 }
 
-fn selection_text(listing: &Listing, selected: &Selected, words: &CountWords) -> String {
+fn selection_text(
+    listing: &Listing,
+    selected: &Selected,
+    words: &CountWords,
+) -> (String, Option<String>) {
     if selected.count == 1
         && let Some(entry) = selected.single.as_ref()
     {
         return single_entry(entry, words);
     }
-    if listing.total > 0 && selected.count == listing.total {
-        return whole_listing(listing, words);
-    }
-    if selected.count > DETAILED_SELECTION {
-        return (words.selected)(&(words.items)(selected.count));
-    }
-    match selected.details {
-        Some(d) => details(&d, words),
-        None => (words.selected)(&(words.items)(selected.count)),
-    }
+    let text = if listing.total > 0 && selected.count == listing.total {
+        whole_listing(listing, words)
+    } else if selected.count > DETAILED_SELECTION {
+        (words.selected)(&(words.items)(selected.count))
+    } else {
+        match selected.details {
+            Some(d) => details(&d, words),
+            None => (words.selected)(&(words.items)(selected.count)),
+        }
+    };
+    (text, None)
 }
 
-fn single_entry(entry: &SingleSelection, words: &CountWords) -> String {
-    let mut text = entry.name.clone();
+fn single_entry(entry: &SingleSelection, words: &CountWords) -> (String, Option<String>) {
+    let mut suffix = String::new();
     if !entry.is_directory {
         match entry.size {
-            Some(bytes) => text.push_str(&(words.size_known)(&(words.size)(bytes))),
-            None => text.push_str(&words.size_unavailable),
+            Some(bytes) => suffix.push_str(&(words.size_known)(&(words.size)(bytes))),
+            None => suffix.push_str(&words.size_unavailable),
         }
     }
     if let Some(date) = entry
@@ -223,9 +243,16 @@ fn single_entry(entry: &SingleSelection, words: &CountWords) -> String {
         .as_deref()
         .filter(|d| !d.is_empty() && *d != "—")
     {
-        text.push_str(&format!(" — {date}"));
+        suffix.push_str(&format!(" — {date}"));
     }
-    text
+    if suffix.is_empty() {
+        (entry.name.clone(), None)
+    } else {
+        let mut text = String::with_capacity(entry.name.len() + suffix.len());
+        text.push_str(&entry.name);
+        text.push_str(&suffix);
+        (text, Some(suffix))
+    }
 }
 
 fn breakdown(words: &CountWords, files: usize, folders: usize) -> String {
