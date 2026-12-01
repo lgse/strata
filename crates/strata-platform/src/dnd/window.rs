@@ -823,5 +823,3 @@ impl InPort for TestStatusPort {
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-pub(crate) use tests::TestDrop;

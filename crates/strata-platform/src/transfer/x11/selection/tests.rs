@@ -5,16 +5,14 @@ use x11rb::protocol::xproto::SELECTION_REQUEST_EVENT;
 use super::super::super::data::SourceSpec;
 use super::*;
 
-fn owned_at(time: u32) -> Owned {
-    Owned {
+#[test]
+fn request_timestamp_wrap_and_cancelled_takes_preserve_order() {
+    let owned = |time| Owned {
         id: SourceId::next(),
         spec: SourceSpec::new(),
         time,
-    }
-}
-
-fn request_at(time: u32) -> SelectionRequestEvent {
-    SelectionRequestEvent {
+    };
+    let req = |time| SelectionRequestEvent {
         response_type: SELECTION_REQUEST_EVENT,
         sequence: 0,
         time,
@@ -23,50 +21,30 @@ fn request_at(time: u32) -> SelectionRequestEvent {
         selection: 3,
         target: 4,
         property: 5,
+    };
+    for (r, o, early) in [
+        (5, 10, true),
+        (10, 5, false),
+        (7, 7, false),
+        (CURRENT_TIME, 7, false),
+        (3, u32::MAX - 3, false),
+        (u32::MAX - 3, 3, true),
+    ] {
+        assert_eq!(predates(&req(r), &owned(o)), early, "req={r} owned={o}");
     }
-}
 
-/// The request-time check `request` makes, at the wrap of the server's clock too.
-#[test]
-fn a_request_made_before_the_selection_was_taken_is_refused() {
-    assert!(predates(&request_at(5), &owned_at(10)));
-    assert!(!predates(&request_at(10), &owned_at(5)));
-    assert!(!predates(&request_at(7), &owned_at(7)));
-    assert!(
-        !predates(&request_at(CURRENT_TIME), &owned_at(7)),
-        "CurrentTime is never early"
-    );
-    // Taken just before the clock wrapped, asked just after: later, so served.
-    assert!(!predates(&request_at(3), &owned_at(u32::MAX - 3)));
-    // Asked just before the wrap, taken just after: earlier, so refused.
-    assert!(predates(&request_at(u32::MAX - 3), &owned_at(3)));
-}
-
-fn take(id: SourceId) -> Owning {
-    Owning {
+    let take = |id| Owning {
         sel: 1,
         id,
         spec: SourceSpec::new(),
         cancelled: false,
-    }
-}
-
-#[test]
-fn a_cancelled_take_keeps_its_place_so_each_timestamp_goes_to_its_own_take() {
+    };
     let (a, b) = (SourceId::next(), SourceId::next());
     let mut takes = Takes::default();
     takes.push(take(a));
     takes.push(take(b));
-    assert!(takes.cancel(a));
-    assert!(
-        takes.next().is_none(),
-        "the first timestamp is the cancelled take's"
-    );
-    assert_eq!(
-        takes.next().map(|o| o.id),
-        Some(b),
-        "the second is the second take's"
-    );
+    assert!(takes.cancel(a) && !takes.cancel(a));
     assert!(takes.next().is_none());
-    assert!(!takes.cancel(a), "cancelled once");
+    assert_eq!(takes.next().map(|o| o.id), Some(b));
+    assert!(takes.next().is_none());
 }

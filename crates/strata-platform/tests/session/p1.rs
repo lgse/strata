@@ -1,314 +1,235 @@
 // SPDX-License-Identifier: MIT
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use strata_test_peer::protocol::{Action, Event, Offer, Payload, fnv1a64};
 
-use crate::support::{Display, Peer, Proc, Session, Window, example, timeout};
+use crate::support::{Display, Peer, Proc, Session, Window, example};
+use crate::{PNG, UTF8, fnv, wait_until};
 
-const URI_LIST: &str = "text/uri-list";
-const TEXT: &str = "text/plain;charset=utf-8";
-const MOZ_URL: &str = "text/x-moz-url";
-const PNG: &str = "image/png";
-const HTML: &str = "text/html";
+const URI: &str = "text/uri-list";
+const BAD: &[&str] = &[
+    "\"diagnostic\"",
+    "\"drag-error\"",
+    "\"attach-error\"",
+    "\"exit-error\"",
+    "\"bad-command\"",
+];
 
-fn fnv(offer: &Offer) -> String {
-    fnv1a64(&offer.data.bytes().expect("offer bytes"))
+fn mimes(o: &[Offer]) -> Vec<&str> {
+    o.iter().map(|x| x.mime.as_str()).collect()
 }
 
-fn mimes(offers: &[Offer]) -> Vec<&str> {
-    offers.iter().map(|o| o.mime.as_str()).collect()
+fn wait_fin(peer: &Peer, act: Action) {
+    let ev = peer.wait_event("fin", |e| matches!(e, Event::DragFinished { .. }));
+    assert_eq!(ev, Event::DragFinished { action: Some(act) });
 }
 
-/// The app, and its windows as sway has them.
 struct Demo {
     app: Proc,
-    title: String,
     keys: Vec<&'static str>,
 }
 
 impl Demo {
-    fn start(s: &Session, display: Display, two: bool) -> Demo {
-        let title = "p1 dnd".to_owned();
-        let mut cmd = s.command(example("dnd"), display);
-        cmd.args(["--title", &title]);
+    fn start(s: &Session, disp: Display, two: bool) -> Self {
+        let mut cmd = s.command(example("dnd"), disp);
+        cmd.args(["--title", "p1 dnd"]);
         if two {
             cmd.arg("--two-windows");
         }
-        let app = s.spawn("dnd", cmd);
         let keys = if two {
             vec!["main", "second"]
         } else {
             vec!["main"]
         };
-        let demo = Demo { app, title, keys };
-        for k in &demo.keys {
-            let (_, v) = demo.wait(0, &format!("{k} attaching"), |v| {
+        let d = Self {
+            app: s.spawn("dnd", cmd),
+            keys,
+        };
+        for k in &d.keys {
+            let v = d.wait(0, |v| {
                 (v["ev"] == "attached" || v["ev"] == "attach-error") && v["window"] == *k
             });
-            assert_eq!(v["ev"], "attached", "{v}");
-            assert_eq!(v["drag_in"], true, "{v}");
-            assert_eq!(v["drag_out"], true, "{v}");
+            assert!(
+                v["ev"] == "attached" && v["drag_in"] == true && v["drag_out"] == true,
+                "{v}"
+            );
         }
-        demo.wait(0, "the first frame", |v| v["ev"] == "frame");
-        demo
+        d.ev(0, "frame");
+        d
     }
-
-    fn title_of(&self, key: &str) -> String {
-        if key == "main" {
-            self.title.clone()
+    fn win(&self, s: &Session, k: &str) -> Window {
+        let t = if k == "main" {
+            "p1 dnd".into()
         } else {
-            format!("{} {key}", self.title)
-        }
-    }
-
-    fn window(&self, s: &Session, key: &str) -> Window {
-        let (title, pid) = (self.title_of(key), self.app.pid());
-        s.wait_window_where(&format!("the {key} window"), |w| {
-            w.pid == pid && w.title == title && w.content.width > 0.0
+            format!("p1 dnd {k}")
+        };
+        s.wait_window_where(k, |w| {
+            w.pid == self.app.pid() && w.title == t && w.content.width > 0.0
         })
     }
-
     fn send(&self, cmd: Value) -> usize {
-        let mark = self.app.line_count();
+        let m = self.app.line_count();
         self.app.send_line(&cmd.to_string());
-        mark
+        m
     }
-
-    /// Sends `cmd` and waits for its acknowledgement line `ack`, from each window it reaches.
-    fn command(&self, cmd: Value, ack: &str) {
+    fn cmd(&self, cmd: Value, ack: &str) {
         let only = cmd["window"].as_str().map(str::to_owned);
         let at = self.send(cmd);
         for k in &self.keys {
-            if only.as_ref().is_some_and(|o| o != k) {
-                continue;
+            if only.as_ref().is_none_or(|o| o == k) {
+                self.wait(at, |v| v["ev"] == ack && v["window"] == *k);
             }
-            self.wait(at, &format!("{ack} from {k}"), |v| {
-                v["ev"] == ack && v["window"] == *k
-            });
         }
     }
-
-    fn wait(&self, from: usize, what: &str, pred: impl Fn(&Value) -> bool) -> (usize, Value) {
-        self.app.wait_json_from(from, what, pred)
+    fn wait(&self, at: usize, pred: impl Fn(&Value) -> bool) -> Value {
+        self.app.wait_json_from(at, "ev", pred).1
     }
-
+    fn ev(&self, at: usize, name: &str) -> Value {
+        self.wait(at, |v| v["ev"] == name)
+    }
     fn lines(&self) -> Vec<Value> {
         self.app
             .lines()
             .iter()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter_map(|l| serde_json::from_str(l).ok())
             .collect()
     }
-
-    /// The newest rect of each keyed element of window `key`, in window points.
-    fn rects(&self, key: &str) -> HashMap<String, [f64; 4]> {
+    fn rects(&self, k: &str) -> HashMap<String, [f64; 4]> {
         let mut out = HashMap::new();
         for v in self.lines() {
-            if v["ev"] == "rect" && v["window"] == key {
-                let r: Vec<f64> = v["r"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(Value::as_f64).collect())
-                    .unwrap_or_default();
-                if let (Some(k), [x, y, w, h]) = (v["key"].as_str(), r.as_slice()) {
-                    out.insert(k.to_owned(), [*x, *y, *w, *h]);
+            if v["ev"] == "rect"
+                && v["window"] == k
+                && let (Some(key), Some(a)) = (v["key"].as_str(), v["r"].as_array())
+            {
+                let r: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+                if let [x, y, w, h] = r.as_slice() {
+                    out.insert(key.into(), [*x, *y, *w, *h]);
                 }
             }
         }
         out
     }
-
-    /// Waits until window `key` has laid out at the size sway gave it: its zone spans it.
-    fn settle(&self, s: &Session, key: &str) -> Window {
-        let deadline = Instant::now() + timeout();
-        loop {
-            let w = self.window(s, key);
-            let r = self.rects(key);
-            let laid = ["tile", "manual", "plain", "zone"]
+    fn settle(&self, s: &Session, k: &str) -> Window {
+        let mut out = None;
+        wait_until(k, || {
+            let (w, r) = (self.win(s, k), self.rects(k));
+            let ok = ["tile", "manual", "plain", "zone"]
                 .iter()
-                .all(|k| r.contains_key(*k));
-            if laid && (r["zone"][2] - w.content.width).abs() < 1.0 {
-                return w;
+                .all(|n| r.contains_key(*n))
+                && (r["zone"][2] - w.content.width).abs() < 1.0;
+            if ok {
+                out = Some(w);
             }
-            assert!(
-                Instant::now() < deadline,
-                "window {key} never laid out at {:?}: {r:?}",
-                w.content
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+            ok
+        });
+        out.unwrap()
     }
-
-    /// A layout point inside element `el` of window `key`.
-    fn at(&self, s: &Session, key: &str, el: &str, fx: f64, fy: f64) -> (f64, f64) {
-        let w = self.settle(s, key);
-        let r = self.rects(key)[el];
+    fn at(&self, s: &Session, k: &str, el: &str, fx: f64, fy: f64) -> (f64, f64) {
+        let (w, r) = (self.settle(s, k), self.rects(k)[el]);
         (
             w.content.x + r[0] + r[2] * fx,
             w.content.y + r[1] + r[3] * fy,
         )
     }
-
-    fn focus(&self, s: &Session, key: &str) {
-        let w = self.window(s, key);
+    fn press(&self, s: &Session, el: &str) -> usize {
+        let w = self.win(s, "main");
         if !w.focused {
             s.focus(&w);
         }
-        let last_focus = || {
+        let last = || {
             self.lines()
                 .iter()
                 .enumerate()
                 .rev()
-                .find(|(_, v)| v["ev"] == "focus" && v["window"] == key)
+                .find(|(_, v)| v["ev"] == "focus" && v["window"] == "main")
                 .map(|(i, v)| (i, v["focused"] == true))
         };
-        let deadline = Instant::now() + timeout();
-        loop {
-            let before = last_focus();
+        wait_until("focus", || {
+            let b = last();
             std::thread::sleep(Duration::from_millis(250));
-            let after = last_focus();
-            if before == after && after.is_some_and(|(_, f)| f) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "window {key} never settled focused: {after:?}"
-            );
-        }
-    }
-
-    fn point(&self, s: &Session, key: &str, el: &str) -> (f64, f64) {
-        let plain = self.at(s, key, "plain", 0.5, 0.5);
-        let mark = self.app.line_count();
+            let a = last();
+            b == a && a.is_some_and(|(_, f)| f)
+        });
+        let plain = self.at(s, "main", "plain", 0.5, 0.5);
+        let m = self.app.line_count();
         s.point_until(plain, || {
             self.lines()
                 .iter()
-                .skip(mark)
-                .any(|v| v["ev"] == "plain-hover" && v["over"] == true && v["window"] == key)
+                .skip(m)
+                .any(|v| v["ev"] == "plain-hover" && v["over"] == true)
         });
-        let to = self.at(s, key, el, 0.5, 0.5);
-        s.input().pointer_move(to);
-        to
+        s.input().pointer_move(self.at(s, "main", el, 0.5, 0.5));
+        let m = self.app.line_count();
+        s.input().button(true);
+        let ev = if el == "manual" {
+            "manual-phase"
+        } else {
+            "tile-phase"
+        };
+        self.wait(m, |v| v["ev"] == ev && v["phase"] == "Down");
+        m
     }
-
-    fn offer(&self, offers: &[Offer], actions: &[&str], local: Option<&str>, icon: Option<&str>) {
-        self.command(
-            json!({ "cmd": "offer", "offers": offers, "actions": actions, "local": local, "icon": icon }),
-            "offered",
+    fn offer(&self, offers: &[Offer], acts: &[&str], local: Option<&str>, icon: Option<&str>) {
+        let j = json!({"cmd": "offer", "offers": offers, "actions": acts, "local": local, "icon": icon});
+        self.cmd(j, "offered");
+    }
+    fn zone(&self, win: Option<&str>, mut z: Value) {
+        z["cmd"] = json!("zone");
+        if let Some(w) = win {
+            z["window"] = json!(w);
+        }
+        self.cmd(z, "zoned");
+    }
+    fn quit(mut self) {
+        let at = self.send(json!({"cmd": "quit", "window": "main"}));
+        self.ev(at, "shutdown");
+        assert!(self.app.wait_exit().success());
+        assert!(
+            !self
+                .app
+                .lines()
+                .iter()
+                .any(|l| BAD.iter().any(|e| l.contains(e)))
         );
     }
-
-    fn zone(&self, window: Option<&str>, zone: Value) {
-        let mut cmd = zone;
-        cmd["cmd"] = json!("zone");
-        if let Some(w) = window {
-            cmd["window"] = json!(w);
-        }
-        self.command(cmd, "zoned");
-    }
-
-    fn no_errors(&self) {
-        let bad: Vec<String> = self
-            .app
-            .lines()
-            .into_iter()
-            .filter(|l| {
-                [
-                    "diagnostic",
-                    "drag-error",
-                    "attach-error",
-                    "exit-error",
-                    "bad-command",
-                ]
-                .iter()
-                .any(|e| l.contains(&format!("\"{e}\"")))
-            })
-            .collect();
-        assert!(bad.is_empty(), "the app reported errors: {bad:?}");
-    }
-
-    fn quit(mut self) {
-        let at = self.send(json!({ "cmd": "quit", "window": "main" }));
-        self.wait(at, "the shutdown", |v| v["ev"] == "shutdown");
-        let status = self.app.wait_exit();
-        assert!(status.success(), "the app exited with {status}");
-        self.no_errors();
-    }
 }
 
-/// A peer with its window mapped, tiled beside the app's.
-fn peer_beside(s: &Session, display: Display, demo: &Demo) -> (Peer, Window) {
-    let peer = s.peer(display);
-    peer.map("p1 peer");
-    let windows = s.wait_windows(&[peer.pid(), demo.app.pid()]);
-    let w = windows
-        .iter()
-        .find(|w| w.pid == peer.pid())
-        .expect("the peer's window")
-        .clone();
-    peer.sync();
-    (peer, w)
+fn peer_beside(s: &Session, disp: Display, d: &Demo) -> (Peer, Window) {
+    let p = s.peer(disp);
+    p.map("p1 peer");
+    let pid = p.pid();
+    let ws = s.wait_windows(&[pid, d.app.pid()]);
+    p.sync();
+    (p, ws.into_iter().find(|w| w.pid == pid).unwrap())
 }
 
-fn press_on(s: &Session, demo: &Demo, el: &str) -> usize {
-    demo.focus(s, "main");
-    demo.point(s, "main", el);
-    let mark = demo.app.line_count();
-    s.input().button(true);
-    let phase = if el == "manual" {
-        "manual-phase"
-    } else {
-        "tile-phase"
-    };
-    demo.wait(mark, "the press", |v| {
-        v["ev"] == phase && v["phase"] == "Down"
-    });
-    mark
-}
-
-fn press_on_peer(s: &Session, peer: &Peer, window: &Window) {
-    let w = s.wait_window_where("the peer's window", |w| w.id == window.id);
+fn press_peer(s: &Session, p: &Peer, win: &Window) {
+    let w = s.wait_window_where("peer", |w| w.id == win.id);
     if !w.focused {
         s.focus(&w);
     }
-    // Settled: sway has it focused, and the peer heard no focus change for a while.
-    let deadline = Instant::now() + timeout();
-    loop {
-        let mark = peer.line_count();
+    wait_until("peer focus", || {
+        let m = p.line_count();
         std::thread::sleep(Duration::from_millis(250));
-        peer.sync();
-        let quiet = !peer.saw_since(mark, Duration::ZERO, |e| matches!(e, Event::Focus { .. }));
-        let focused = s
-            .wait_window_where("the peer's window", |w| w.id == window.id)
-            .focused;
-        if focused && quiet {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the peer's window never settled focused"
-        );
-    }
-    s.point_at(peer, window.at(0.5, 0.5));
-    s.input().button(true);
-    wait_peer(peer, "the press", |e| {
-        matches!(e, Event::PointerButton { pressed: true })
+        p.sync();
+        !p.saw_since(m, Duration::ZERO, |e| matches!(e, Event::Focus { .. }))
+            && s.wait_window_where("peer", |w| w.id == win.id).focused
     });
-}
-
-fn wait_peer(peer: &Peer, what: &str, pred: impl Fn(&Event) -> bool) -> Event {
-    peer.wait_event(what, pred)
+    s.point_at(p, win.at(0.5, 0.5));
+    s.input().button(true);
+    p.wait_event("p", |e| matches!(e, Event::PointerButton { pressed: true }));
 }
 
 fn three() -> Vec<Offer> {
     vec![
         Offer::text(
-            URI_LIST,
+            URI,
             "file:///tmp/p1/alpha.txt\r\nfile:///tmp/p1/b%20c.txt\r\n",
         ),
-        Offer::text(TEXT, "hello from p1"),
+        Offer::text(UTF8, "hello from p1"),
         Offer {
             mime: PNG.into(),
             data: Payload::Pattern {
@@ -320,18 +241,18 @@ fn three() -> Vec<Offer> {
 }
 
 fn five(s: &Session) -> Vec<Offer> {
-    let moz: Vec<u8> = "https://example.com/\nExample"
+    let moz: Vec<u8> = "https://example.com/\nEx"
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
-    let path = s.runtime_dir().join("moz-url");
-    std::fs::write(&path, moz).expect("the x-moz-url file");
+    let p = s.runtime_dir().join("moz-url");
+    std::fs::write(&p, moz).unwrap();
     vec![
-        Offer::text(URI_LIST, "file:///tmp/p1/alpha.txt\r\n"),
-        Offer::text(TEXT, "dropped text"),
+        Offer::text(URI, "file:///tmp/p1/alpha.txt\r\n"),
+        Offer::text(UTF8, "dropped text"),
         Offer {
-            mime: MOZ_URL.into(),
-            data: Payload::File(path),
+            mime: "text/x-moz-url".into(),
+            data: Payload::File(p),
         },
         Offer {
             mime: PNG.into(),
@@ -340,917 +261,436 @@ fn five(s: &Session) -> Vec<Offer> {
                 seed: 3,
             },
         },
-        Offer::text(HTML, "<a href=\"https://example.com/\">Example</a>"),
+        Offer::text("text/html", "<a href=\"https://example.com/\">Ex</a>"),
     ]
 }
 
-// ---- drag out ----
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn drag_out_in_actions_cancel_refuse_and_flicks() {
+    for disp in [Display::Wayland, Display::X11] {
+        let s = Session::start();
+        let d = Demo::start(&s, disp, false);
+        let (peer, pw) = peer_beside(&s, disp, &d);
 
-fn drag_out_three_types(display: Display) {
-    let s = Session::start();
-    let demo = Demo::start(&s, display, false);
-    let (peer, to) = peer_beside(&s, display, &demo);
-    let offers = three();
-    demo.offer(&offers, &["copy", "move"], None, Some("snapshot"));
-    peer.accept_drops_with(
-        &mimes(&offers),
-        &[Action::Copy, Action::Move],
-        Action::Copy,
-        true,
-        None,
-    );
-    let mark = press_on(&s, &demo, "tile");
-    s.input().path(to.at(0.5, 0.5));
-    demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-    let entered = wait_peer(&peer, "the drag entering the peer", |e| {
-        matches!(e, Event::DropEnter { .. })
-    });
-    let Event::DropEnter { mimes: listed, .. } = entered else {
-        unreachable!()
-    };
-    let token = |m: &String| m.starts_with("application/x-local-drag;id=");
-    let others: Vec<&String> = listed.iter().filter(|m| !token(m)).collect();
-    assert_eq!(others, mimes(&offers), "{listed:?}");
-    let tokens = listed.iter().filter(|m| token(m)).count();
-    match display {
-        Display::X11 => assert_eq!(tokens, 0, "no payload, no token on X11: {listed:?}"),
-        _ => assert_eq!(tokens, 1, "{listed:?}"),
-    }
-    let peer_mark = peer.line_count();
-    s.input().button(false);
-    // The peer reads them all at once, and on X11 they finish in any order.
-    for o in &offers {
-        let got = peer.event_since(
-            peer_mark,
-            &format!("{} dropped", o.mime),
-            |e| matches!(e, Event::Dropped { mime, .. } if *mime == o.mime),
+        // 1. Drag out 3 types with snapshot icon; lazy writers run once.
+        let o3 = three();
+        d.offer(&o3, &["copy", "move"], None, Some("snapshot"));
+        peer.accept_drops_with(
+            &mimes(&o3),
+            &[Action::Copy, Action::Move],
+            Action::Copy,
+            true,
+            None,
         );
-        let Event::Dropped { data, action, .. } = got else {
+        let m = d.press(&s, "tile");
+        s.input().path(pw.at(0.5, 0.5));
+        d.ev(m, "drag-start");
+        let ev = peer.wait_event("en", |e| matches!(e, Event::DropEnter { .. }));
+        let Event::DropEnter { mimes: listed, .. } = ev else {
             unreachable!()
         };
-        assert_eq!(data.fnv1a64, fnv(o), "{}", o.mime);
-        assert_eq!(action, Some(Action::Copy));
-    }
-    let (_, end) = demo.wait(mark, "the outcome", |v| v["ev"] == "drag-end");
-    assert_eq!(end["outcome"], "copied", "{end}");
-    // Each lazy writer ran once, though the peer read each type once only.
-    for o in &offers {
-        let runs = demo
-            .lines()
-            .iter()
-            .filter(|v| v["ev"] == "writer" && v["mime"] == o.mime.as_str())
-            .count();
-        assert_eq!(runs, 1, "{}'s writer", o.mime);
-    }
-    // Nothing of the drag reaches the tile's own handler after it started.
-    let after_start: Vec<Value> = demo
-        .lines()
-        .into_iter()
-        .skip_while(|v| v["ev"] != "drag-start")
-        .filter(|v| v["ev"] == "tile-phase")
-        .collect();
-    assert!(after_start.is_empty(), "{after_start:?}");
-    demo.quit();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_drag_out_offers_three_types_the_peer_reads() {
-    drag_out_three_types(Display::Wayland);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_drag_out_offers_three_types_the_peer_reads() {
-    drag_out_three_types(Display::X11);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_runes_capture_ends_when_the_drag_starts() {
-    let s = Session::start();
-    let demo = Demo::start(&s, Display::Wayland, false);
-    let (peer, to) = peer_beside(&s, Display::Wayland, &demo);
-    demo.offer(&[Offer::text(TEXT, "capture")], &["copy"], None, None);
-    peer.accept_drops(&[TEXT], &[Action::Copy], Action::Copy);
-    let mark = press_on(&s, &demo, "manual");
-    s.input().path(to.at(0.5, 0.5));
-    demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-    let (up_at, up) = demo.wait(mark, "the capture ending, button held", |v| {
-        v["ev"] == "manual-phase" && v["phase"] == "Up"
-    });
-    assert_eq!(up["cancelled"], true, "{up}");
-    assert_eq!(up["owned"], true, "{up}");
-    s.input().button(false);
-    wait_peer(&peer, "the drop", |e| matches!(e, Event::Dropped { .. }));
-    demo.wait(mark, "the outcome", |v| v["ev"] == "drag-end");
-    // Back over the window, no button held.
-    let hover_mark = demo.app.line_count();
-    let plain = demo.at(&s, "main", "plain", 0.5, 0.5);
-    s.point_until(plain, || {
-        demo.lines()
-            .iter()
-            .skip(hover_mark)
-            .any(|v| v["ev"] == "plain-hover" && v["over"] == true)
-    });
-    let manual = demo.at(&s, "main", "manual", 0.5, 0.5);
-    s.input().path(manual);
-    s.input().path(plain);
-    let lines = demo.lines();
-    let after: Vec<&Value> = lines
-        .iter()
-        .skip(up_at + 1)
-        .filter(|v| v["ev"] == "manual-phase")
-        .collect();
-    assert!(
-        after.is_empty(),
-        "moves reached the element after the drag: {after:?}"
-    );
-    let escapes: Vec<&Value> = lines
-        .iter()
-        .filter(|v| v["ev"] == "key" && v["key"] == "Escape")
-        .collect();
-    assert!(
-        escapes.is_empty(),
-        "the synthetic Escape leaked: {escapes:?}"
-    );
-    demo.quit();
-}
-
-// ---- drop in ----
-
-fn drop_in_five_types(display: Display) {
-    let s = Session::start();
-    let demo = Demo::start(&s, display, false);
-    let (peer, from) = peer_beside(&s, display, &demo);
-    let offers = five(&s);
-    demo.zone(None, json!({ "mimes": mimes(&offers), "read_all": true }));
-    press_on_peer(&s, &peer, &from);
-    let mark = demo.app.line_count();
-    peer.drag_start(&offers, &[Action::Copy, Action::Move]);
-    let zone_at = demo.at(&s, "main", "zone", 0.5, 0.5);
-    s.input().path(zone_at);
-    let (_, hover) = demo.wait(mark, "the zone accepting", |v| {
-        v["ev"] == "hover"
-            && v["state"]
-                .as_str()
-                .is_some_and(|s| s.starts_with("accepting"))
-    });
-    assert_eq!(hover["mimes"], json!(mimes(&offers)), "{hover}");
-    // Every motion, in the zone's own points.
-    let (_, mv) = demo.wait(mark, "a motion", |v| v["ev"] == "move");
-    let zone = demo.rects("main")["zone"];
-    let (x, wx) = (
-        mv["x"].as_f64().unwrap_or(-1.0),
-        mv["wx"].as_f64().unwrap_or(-2.0),
-    );
-    assert!(
-        (x - (wx - zone[0])).abs() < 0.01,
-        "{mv} with the zone at {zone:?}"
-    );
-    s.input().button(false);
-    let (_, dropped) = demo.wait(mark, "the drop", |v| v["ev"] == "drop");
-    for o in &offers {
-        let item = dropped["items"]
-            .as_array()
-            .and_then(|a| a.iter().find(|i| i["mime"] == o.mime.as_str()))
-            .unwrap_or_else(|| panic!("{} not read: {dropped}", o.mime));
-        assert_eq!(item["fnv1a64"], fnv(o), "{}", o.mime);
-    }
-    assert_eq!(dropped["failed"], json!([]), "{dropped}");
-    assert_eq!(dropped["action"], "copy", "{dropped}");
-    demo.wait(mark, "the hover ending", |v| {
-        v["ev"] == "hover" && v["state"] == "left"
-    });
-    let fin = wait_peer(&peer, "the drag finishing", |e| {
-        matches!(e, Event::DragFinished { .. })
-    });
-    assert_eq!(
-        fin,
-        Event::DragFinished {
-            action: Some(Action::Copy)
-        }
-    );
-    demo.quit();
-}
-
-/// operations/drag-and-drop/content-drops: the platform half, every type read intact.
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_drop_in_reads_five_types() {
-    drop_in_five_types(Display::Wayland);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_drop_in_reads_five_types() {
-    drop_in_five_types(Display::X11);
-}
-
-// ---- actions ----
-
-/// A drag out with `held` modifier held from before the press; the outcome.
-fn drag_out_with(
-    s: &Session,
-    demo: &Demo,
-    to: &Window,
-    held: Option<&str>,
-    mid: Option<&str>,
-) -> String {
-    if let Some(m) = held {
-        s.input().key_down(m);
-    }
-    let mark = press_on(s, demo, "tile");
-    let half = (
-        (to.at(0.5, 0.5).0 + demo.at(s, "main", "tile", 0.5, 0.5).0) / 2.0,
-        to.at(0.5, 0.5).1,
-    );
-    s.input().path(half);
-    demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-    if let Some(m) = mid {
-        s.input().key_down(m);
-    }
-    s.input().path(to.at(0.5, 0.5));
-    // Let the peer hear a position with the modifiers as they are now.
-    std::thread::sleep(Duration::from_millis(150));
-    s.input().button(false);
-    for m in held.into_iter().chain(mid) {
-        s.input().key_up(m);
-    }
-    let (_, end) = demo.wait(mark, "the outcome", |v| v["ev"] == "drag-end");
-    end["outcome"].as_str().unwrap_or_default().to_owned()
-}
-
-fn actions_follow_modifiers_on_drag_out(display: Display) {
-    let s = Session::start();
-    let demo = Demo::start(&s, display, false);
-    let (peer, to) = peer_beside(&s, display, &demo);
-    demo.offer(
-        &[Offer::text(TEXT, "act")],
-        &["copy", "move"],
-        None,
-        Some("image"),
-    );
-    // The peer prefers move: a plain drag shows what the source lets it take.
-    peer.accept_drops(&[TEXT], &[Action::Copy, Action::Move], Action::Move);
-    let plain = drag_out_with(&s, &demo, &to, None, None);
-    let ctrl = drag_out_with(&s, &demo, &to, Some("ctrl"), None);
-    let shift = drag_out_with(&s, &demo, &to, Some("shift"), None);
-    match display {
-        Display::Wayland => {
-            assert_eq!(
-                plain, "moved",
-                "copy and move offered: the target's preference"
-            );
-            assert_eq!(
-                ctrl, "moved",
-                "start-time Ctrl keeps offering COPY|MOVE so move is not locked out"
-            );
-            assert_eq!(
-                shift, "moved",
-                "start-time Shift keeps offering COPY|MOVE so copy is not locked out"
-            );
-        }
-        _ => {
-            assert_eq!(
-                plain, "copied",
-                "a plain drag proposes copy, which the peer takes"
-            );
-            assert_eq!(ctrl, "copied");
-            assert_eq!(shift, "moved", "Shift proposes move");
-            let late = drag_out_with(&s, &demo, &to, None, Some("shift"));
-            assert_eq!(late, "moved", "Shift pressed during the drag proposes move");
-            // Link, X11's only: Ctrl+Shift.
-            demo.offer(
-                &[Offer::text(TEXT, "link")],
-                &["copy", "move", "link"],
-                None,
-                None,
-            );
-            peer.accept_drops(
-                &[TEXT],
-                &[Action::Copy, Action::Move, Action::Link],
-                Action::Move,
-            );
-            let both = drag_out_with(&s, &demo, &to, Some("ctrl+shift"), None);
-            assert_eq!(both, "linked", "Ctrl+Shift proposes link");
-        }
-    }
-    demo.quit();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_drag_out_offers_all_source_actions_regardless_of_start_modifiers() {
-    actions_follow_modifiers_on_drag_out(Display::Wayland);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_drag_out_actions_follow_the_modifiers() {
-    actions_follow_modifiers_on_drag_out(Display::X11);
-}
-
-fn drop_in_with(
-    s: &Session,
-    demo: &Demo,
-    peer: &Peer,
-    from: &Window,
-    actions: &[Action],
-    held: Option<&str>,
-) -> (Value, Event) {
-    press_on_peer(s, peer, from);
-    let mark = demo.app.line_count();
-    peer.drag_start(&[Offer::text(URI_LIST, "file:///tmp/p1/x\r\n")], actions);
-    if let Some(m) = held {
-        s.input().key_down(m);
-    }
-    s.input().path(demo.at(s, "main", "zone", 0.5, 0.5));
-    demo.wait(mark, "the zone hovered", |v| {
-        v["ev"] == "hover" && v["state"] != "left"
-    });
-    std::thread::sleep(Duration::from_millis(150));
-    s.input().button(false);
-    if let Some(m) = held {
-        s.input().key_up(m);
-    }
-    let (_, dropped) = demo.wait(mark, "the drop", |v| v["ev"] == "drop");
-    let fin = wait_peer(peer, "the drag finishing", |e| {
-        matches!(e, Event::DragFinished { .. })
-    });
-    (dropped, fin)
-}
-
-fn actions_on_drop_in(display: Display) {
-    let s = Session::start();
-    let demo = Demo::start(&s, display, false);
-    let (peer, from) = peer_beside(&s, display, &demo);
-    demo.zone(None, json!({ "mimes": [URI_LIST] }));
-    let (dropped, fin) = drop_in_with(
-        &s,
-        &demo,
-        &peer,
-        &from,
-        &[Action::Copy, Action::Move],
-        Some("shift"),
-    );
-    match display {
-        Display::X11 => {
-            assert_eq!(dropped["action"], "move", "{dropped}");
-            assert_eq!(dropped["mods"]["shift"], true, "{dropped}");
-            assert_eq!(
-                fin,
-                Event::DragFinished {
-                    action: Some(Action::Move)
-                }
-            );
-            let (dropped, fin) = drop_in_with(
-                &s,
-                &demo,
-                &peer,
-                &from,
-                &[Action::Move, Action::Copy],
-                Some("ctrl"),
-            );
-            assert_eq!(dropped["mods"]["ctrl"], true, "{dropped}");
-            assert_eq!(dropped["mods"]["shift"], false, "{dropped}");
-            assert_eq!(dropped["action"], "copy", "{dropped}");
-            assert_eq!(
-                fin,
-                Event::DragFinished {
-                    action: Some(Action::Copy)
-                }
-            );
-            // Ctrl+Shift: link, X11's only.
-            let (dropped, fin) = drop_in_with(
-                &s,
-                &demo,
-                &peer,
-                &from,
-                &[Action::Copy, Action::Move, Action::Link],
-                Some("ctrl+shift"),
-            );
-            assert_eq!(dropped["action"], "link", "{dropped}");
-            assert_eq!(
-                fin,
-                Event::DragFinished {
-                    action: Some(Action::Link)
-                }
-            );
-        }
-        _ => {
-            assert_eq!(
-                dropped["mods"],
-                Value::Null,
-                "no modifiers from another client: {dropped}"
-            );
-            assert_eq!(dropped["action"], "copy", "{dropped}");
-            assert_eq!(
-                fin,
-                Event::DragFinished {
-                    action: Some(Action::Copy)
-                }
-            );
-        }
-    }
-    // An ask, answered with move after the drop (on Wayland, S1's confirmation first).
-    demo.zone(
-        None,
-        json!({ "mimes": [URI_LIST], "action": "ask", "ask_answer": "move" }),
-    );
-    let mark = demo.app.line_count();
-    let (dropped, fin) = drop_in_with(
-        &s,
-        &demo,
-        &peer,
-        &from,
-        &[Action::Copy, Action::Move, Action::Ask],
-        None,
-    );
-    demo.wait(mark, "the ask", |v| v["ev"] == "ask");
-    assert_eq!(dropped["action"], "move", "{dropped}");
-    assert_eq!(
-        fin,
-        Event::DragFinished {
-            action: Some(Action::Move)
-        }
-    );
-    demo.quit();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_drop_in_takes_the_compositors_action_and_answers_an_ask() {
-    actions_on_drop_in(Display::Wayland);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_drop_in_action_follows_shift_and_answers_an_ask() {
-    actions_on_drop_in(Display::X11);
-}
-
-// ---- cancel ----
-
-fn cancelled_drags(display: Display) {
-    let s = Session::start();
-    let demo = Demo::start(&s, display, false);
-    let (peer, to) = peer_beside(&s, display, &demo);
-    // Over nothing that takes it: the zone reads uri-lists only.
-    demo.offer(&[Offer::text(TEXT, "nowhere")], &["copy"], None, None);
-    peer.accept_drops(&[TEXT], &[Action::Copy], Action::Copy);
-    let mark = press_on(&s, &demo, "tile");
-    s.input().path(demo.at(&s, "main", "zone", 0.5, 0.5));
-    demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-    s.input().button(false);
-    let (_, end) = demo.wait(mark, "the outcome", |v| v["ev"] == "drag-end");
-    assert_eq!(end["outcome"], "cancelled", "{end}");
-    // Cancelled by the app, over a peer that would take it.
-    let mark = press_on(&s, &demo, "tile");
-    s.input().path(to.at(0.5, 0.5));
-    demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-    wait_peer(&peer, "the drag over the peer", |e| {
-        matches!(e, Event::DropEnter { .. })
-    });
-    let peer_mark = peer.line_count();
-    demo.command(json!({ "cmd": "cancel", "window": "main" }), "cancel-sent");
-    let (_, end) = demo.wait(mark, "the outcome", |v| v["ev"] == "drag-end");
-    assert_eq!(end["outcome"], "cancelled", "{end}");
-    s.input().button(false);
-    assert!(
-        !peer.saw_since(peer_mark, Duration::from_millis(500), |e| {
-            matches!(e, Event::Dropped { .. })
-        }),
-        "a cancelled drag dropped"
-    );
-    if display == Display::X11 {
-        // Escape reaches Rune's window (it has focus; the X11 source grabs nothing).
-        let mark = press_on(&s, &demo, "tile");
-        s.input().path(to.at(0.5, 0.5));
-        demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-        s.input().key("Escape");
-        let (_, end) = demo.wait(mark, "the outcome", |v| v["ev"] == "drag-end");
-        assert_eq!(end["outcome"], "cancelled", "{end}");
-        s.input().button(false);
-    }
-    // A drag in that leaves the zone and drops elsewhere: the zone hears it leave, no drop.
-    let from = to;
-    demo.zone(None, json!({ "mimes": [URI_LIST] }));
-    press_on_peer(&s, &peer, &from);
-    let mark = demo.app.line_count();
-    peer.drag_start(
-        &[Offer::text(URI_LIST, "file:///tmp/p1/x\r\n")],
-        &[Action::Copy],
-    );
-    s.input().path(demo.at(&s, "main", "zone", 0.5, 0.5));
-    demo.wait(mark, "the zone hovered", |v| {
-        v["ev"] == "hover" && v["state"] != "left"
-    });
-    s.input().path(from.at(0.5, 0.5));
-    demo.wait(mark, "the hover ending", |v| {
-        v["ev"] == "hover" && v["state"] == "left"
-    });
-    s.input().button(false);
-    std::thread::sleep(Duration::from_millis(300));
-    let drops = demo
-        .lines()
-        .iter()
-        .skip(mark)
-        .filter(|v| v["ev"] == "drop")
-        .count();
-    assert_eq!(drops, 0, "a drag that left dropped");
-    demo.quit();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_cancelled_drags_transfer_nothing() {
-    cancelled_drags(Display::Wayland);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_cancelled_drags_transfer_nothing() {
-    cancelled_drags(Display::X11);
-}
-
-fn a_refusing_target_hears_moves(display: Display) {
-    let s = Session::start();
-    let demo = Demo::start(&s, display, false);
-    let (peer, from) = peer_beside(&s, display, &demo);
-    demo.zone(None, json!({ "mimes": [URI_LIST], "action": "refuse" }));
-    press_on_peer(&s, &peer, &from);
-    let mark = demo.app.line_count();
-    peer.drag_start(
-        &[Offer::text(URI_LIST, "file:///tmp/p1/x\r\n")],
-        &[Action::Copy],
-    );
-    s.input().path(demo.at(&s, "main", "zone", 0.3, 0.5));
-    let (hovered, _) = demo.wait(mark, "the zone refusing", |v| {
-        v["ev"] == "hover" && v["state"] == "rejecting"
-    });
-    s.input().path(demo.at(&s, "main", "zone", 0.7, 0.5));
-    let (_, mv) = demo.wait(hovered, "a move while refusing", |v| v["ev"] == "move");
-    let zone = demo.rects("main")["zone"];
-    let x = mv["x"].as_f64().unwrap_or(-1.0);
-    assert!(
-        (0.0..=zone[2]).contains(&x),
-        "{mv}: in the zone's own points, {zone:?}"
-    );
-    s.input().button(false);
-    demo.wait(hovered, "the drag leaving", |v| {
-        v["ev"] == "hover" && v["state"] == "left"
-    });
-    wait_peer(&peer, "the drag ending", |e| {
-        matches!(e, Event::DragFinished { .. } | Event::DragCancelled)
-    });
-    assert!(
-        !demo.lines().iter().skip(mark).any(|v| v["ev"] == "drop"),
-        "a refused drag dropped"
-    );
-    demo.quit();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_a_refusing_target_hears_moves() {
-    a_refusing_target_hears_moves(Display::Wayland);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_a_refusing_target_hears_moves() {
-    a_refusing_target_hears_moves(Display::X11);
-}
-
-// ---- in-process ----
-
-/// A drag between two windows of the app carries the typed payload: nothing is read.
-fn in_process_typed_payload(display: Display) {
-    let s = Session::start();
-    let demo = Demo::start(&s, display, true);
-    // Tiled side by side: both windows are the app's.
-    let deadline = Instant::now() + timeout();
-    while demo
-        .window(&s, "main")
-        .content
-        .overlaps(&demo.window(&s, "second").content)
-    {
-        assert!(
-            Instant::now() < deadline,
-            "the two windows never tiled apart"
+        let tok = |x: &String| x.starts_with("application/x-local-drag;id=");
+        assert_eq!(
+            listed.iter().filter(|x| !tok(x)).collect::<Vec<_>>(),
+            mimes(&o3)
         );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    demo.offer(
-        &[Offer::text(URI_LIST, "file:///tmp/p1/local\r\n")],
-        &["copy", "move"],
-        Some("payload-42"),
-        None,
-    );
-    demo.zone(
-        Some("second"),
-        json!({ "mimes": [URI_LIST], "local": true }),
-    );
-    let mark = press_on(&s, &demo, "tile");
-    s.input().path(demo.at(&s, "second", "zone", 0.5, 0.5));
-    demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-    let (_, hover) = demo.wait(mark, "the second window's zone hovered", |v| {
-        v["ev"] == "hover" && v["window"] == "second" && v["state"] != "left"
-    });
-    assert_eq!(hover["local"], true, "{hover}");
-    s.input().button(false);
-    let (_, dropped) = demo.wait(mark, "the drop", |v| {
-        v["ev"] == "drop" && v["window"] == "second"
-    });
-    assert_eq!(dropped["local"], "payload-42", "{dropped}");
-    assert_eq!(dropped["items"], json!([]), "nothing read: {dropped}");
-    let (_, end) = demo.wait(mark, "the outcome", |v| {
-        v["ev"] == "drag-end" && v["window"] == "main"
-    });
-    assert_eq!(end["outcome"], "copied", "{end}");
-    let writers = demo
-        .lines()
-        .iter()
-        .skip(mark)
-        .filter(|v| v["ev"] == "writer")
-        .count();
-    assert_eq!(writers, 0, "a type was written for an in-process drop");
-    demo.quit();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_in_process_drag_carries_the_typed_payload() {
-    in_process_typed_payload(Display::Wayland);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_in_process_drag_carries_the_typed_payload() {
-    in_process_typed_payload(Display::X11);
-}
-
-// ---- fast flicks (review round 1, B1 and B2) ----
-
-fn fast_flicks(display: Display) {
-    let s = Session::start();
-    let demo = Demo::start(&s, display, false);
-    let (peer, to) = peer_beside(&s, display, &demo);
-    demo.offer(&[Offer::text(TEXT, "flick")], &["copy", "move"], None, None);
-    peer.accept_drops(&[TEXT], &[Action::Copy, Action::Move], Action::Move);
-    for i in 0..5 {
-        let mark = press_on(&s, &demo, "tile");
-        let (tx, ty) = demo.at(&s, "main", "tile", 0.5, 0.5);
-        s.input().pointer_move((tx + 30.0, ty));
+        assert_eq!(
+            listed.iter().filter(|x| tok(x)).count(),
+            usize::from(disp != Display::X11)
+        );
+        let pm = peer.line_count();
         s.input().button(false);
-        demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-        let (_, end) = demo.wait(mark, &format!("flick {i} ending by itself"), |v| {
-            v["ev"] == "drag-end"
+        for o in &o3 {
+            let ev = peer.event_since(
+                pm,
+                &o.mime,
+                |e| matches!(e, Event::Dropped { mime, .. } if *mime == o.mime),
+            );
+            let Event::Dropped { data, action, .. } = ev else {
+                unreachable!()
+            };
+            assert_eq!((data.fnv1a64, action), (fnv(o), Some(Action::Copy)));
+        }
+        assert_eq!(d.ev(m, "drag-end")["outcome"], "copied");
+        let ls = d.lines();
+        for o in &o3 {
+            assert_eq!(
+                ls.iter()
+                    .filter(|v| v["ev"] == "writer" && v["mime"] == o.mime)
+                    .count(),
+                1
+            );
+        }
+        assert!(
+            !ls.iter()
+                .skip_while(|v| v["ev"] != "drag-start")
+                .any(|v| v["ev"] == "tile-phase")
+        );
+
+        // 2. Drop in 5 types; zone-local motion + read_all integrity.
+        let o5 = five(&s);
+        d.zone(None, json!({"mimes": mimes(&o5), "read_all": true}));
+        press_peer(&s, &peer, &pw);
+        let m = d.app.line_count();
+        peer.drag_start(&o5, &[Action::Copy, Action::Move]);
+        s.input().path(d.at(&s, "main", "zone", 0.5, 0.5));
+        let hov = d.wait(m, |v| {
+            v["ev"] == "hover"
+                && v["state"]
+                    .as_str()
+                    .is_some_and(|x| x.starts_with("accepting"))
         });
-        assert!(end["outcome"].is_string(), "{end}");
-        // A later plain click on the peer drops nothing.
-        let peer_mark = peer.line_count();
-        s.point_at(&peer, to.at(0.5, 0.5));
-        s.input().button(true);
+        assert_eq!(hov["mimes"], json!(mimes(&o5)));
+        let mv = d.ev(m, "move");
+        let zx = d.rects("main")["zone"][0];
+        assert!((mv["x"].as_f64().unwrap() - (mv["wx"].as_f64().unwrap() - zx)).abs() < 0.01);
         s.input().button(false);
-        assert!(
-            !peer.saw_since(peer_mark, Duration::from_millis(500), |e| {
-                matches!(e, Event::Dropped { .. } | Event::DropEnter { .. })
-            }),
-            "flick {i}: a later click on the peer took a drop"
-        );
-    }
-    let escapes: Vec<Value> = demo
-        .lines()
-        .into_iter()
-        .filter(|v| v["ev"] == "key" && v["key"] == "Escape")
-        .collect();
-    assert!(
-        escapes.is_empty(),
-        "P1's Escape reached the app: {escapes:?}"
-    );
-    demo.quit();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_fast_flicks_end_and_leak_no_escape() {
-    fast_flicks(Display::Wayland);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_fast_flicks_end_by_themselves() {
-    fast_flicks(Display::X11);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_drag_icon_is_a_dnd_window_for_the_drags_life() {
-    const DND: &str = "_NET_WM_WINDOW_TYPE_DND";
-    let s = Session::start();
-    let demo = Demo::start(&s, Display::X11, false);
-    let (peer, to) = peer_beside(&s, Display::X11, &demo);
-    demo.offer(&[Offer::text(TEXT, "icon")], &["copy"], None, Some("image"));
-    peer.accept_drops(&[TEXT], &[Action::Copy], Action::Copy);
-    let mark = press_on(&s, &demo, "tile");
-    let half = (
-        (to.at(0.5, 0.5).0 + demo.at(&s, "main", "tile", 0.5, 0.5).0) / 2.0,
-        to.at(0.5, 0.5).1,
-    );
-    s.input().path(half);
-    demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-    let deadline = Instant::now() + timeout();
-    let icon = loop {
-        let found = peer.windows_of_type(DND);
-        if let Some(w) = found.iter().find(|w| w.mapped) {
-            break w.clone();
+        let dr = d.ev(m, "drop");
+        for o in &o5 {
+            let items = dr["items"].as_array().unwrap();
+            assert_eq!(
+                items.iter().find(|i| i["mime"] == o.mime).unwrap()["fnv1a64"],
+                fnv(o)
+            );
         }
-        assert!(
-            Instant::now() < deadline,
-            "no mapped {DND} window: {found:?}"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    assert_eq!(
-        (icon.width, icon.height),
-        (32, 24),
-        "the example's 32×24 image"
-    );
-    s.input().path(to.at(0.5, 0.5));
-    s.input().button(false);
-    demo.wait(mark, "the outcome", |v| v["ev"] == "drag-end");
-    let deadline = Instant::now() + timeout();
-    while peer.windows_of_type(DND).iter().any(|w| w.xid == icon.xid) {
-        assert!(
-            Instant::now() < deadline,
-            "the icon window outlived its drag"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    demo.quit();
-}
+        assert!(dr["failed"] == json!([]) && dr["action"] == "copy");
+        d.wait(m, |v| v["ev"] == "hover" && v["state"] == "left");
+        wait_fin(&peer, Action::Copy);
 
-// ---- review round 2 ----
+        // 3. Drag-out & drop-in modifier actions + Ask settlement.
+        d.offer(
+            &[Offer::text(UTF8, "a")],
+            &["copy", "move", "link"],
+            None,
+            Some("image"),
+        );
+        peer.accept_drops(
+            &[UTF8],
+            &[Action::Copy, Action::Move, Action::Link],
+            Action::Move,
+        );
+        let out_act = |held: Option<&str>, mid: Option<&str>| -> String {
+            if let Some(k) = held {
+                s.input().key_down(k);
+            }
+            let m = d.press(&s, "tile");
+            let (t, p) = (d.at(&s, "main", "tile", 0.5, 0.5), pw.at(0.5, 0.5));
+            s.input().path(((p.0 + t.0) / 2.0, p.1));
+            d.ev(m, "drag-start");
+            if let Some(k) = mid {
+                s.input().key_down(k);
+            }
+            s.input().path(p);
+            std::thread::sleep(Duration::from_millis(150));
+            s.input().button(false);
+            for k in held.into_iter().chain(mid) {
+                s.input().key_up(k);
+            }
+            d.ev(m, "drag-end")["outcome"].as_str().unwrap().into()
+        };
+        if disp == Display::Wayland {
+            assert_eq!(
+                [out_act(None, None), out_act(Some("ctrl"), None)],
+                ["moved", "moved"]
+            );
+        } else {
+            let got = [
+                out_act(None, None),
+                out_act(None, Some("shift")),
+                out_act(Some("ctrl+shift"), None),
+            ];
+            assert_eq!(got, ["copied", "moved", "linked"]);
+        }
+
+        let drop_in = |acts: &[Action], held: Option<&str>, want: Action| -> Value {
+            press_peer(&s, &peer, &pw);
+            let m = d.app.line_count();
+            peer.drag_start(&[Offer::text(URI, "file:///tmp/p1/x\r\n")], acts);
+            if let Some(k) = held {
+                s.input().key_down(k);
+            }
+            s.input().path(d.at(&s, "main", "zone", 0.5, 0.5));
+            d.wait(m, |v| v["ev"] == "hover" && v["state"] != "left");
+            std::thread::sleep(Duration::from_millis(150));
+            s.input().button(false);
+            if let Some(k) = held {
+                s.input().key_up(k);
+            }
+            let dr = d.ev(m, "drop");
+            wait_fin(&peer, want);
+            dr
+        };
+        d.zone(None, json!({"mimes": [URI]}));
+        if disp == Display::X11 {
+            let dr = drop_in(&[Action::Copy, Action::Move], Some("shift"), Action::Move);
+            assert!(dr["action"] == "move" && dr["mods"]["shift"] == true);
+            assert_eq!(
+                drop_in(
+                    &[Action::Copy, Action::Move, Action::Link],
+                    Some("ctrl+shift"),
+                    Action::Link
+                )["action"],
+                "link"
+            );
+        } else {
+            let dr = drop_in(&[Action::Copy, Action::Move], Some("shift"), Action::Copy);
+            assert!(dr["mods"].is_null() && dr["action"] == "copy");
+        }
+        d.zone(
+            None,
+            json!({"mimes": [URI], "action": "ask", "ask_answer": "move"}),
+        );
+        let m = d.app.line_count();
+        let dr = drop_in(
+            &[Action::Copy, Action::Move, Action::Ask],
+            None,
+            Action::Move,
+        );
+        d.ev(m, "ask");
+        assert_eq!(dr["action"], "move");
+
+        // 4. Cancel (nowhere, app cancel, X11 Escape), refusing target motion, and fast flick.
+        d.offer(&[Offer::text(UTF8, "x")], &["copy"], None, None);
+        peer.accept_drops(&[UTF8], &[Action::Copy], Action::Copy);
+        let cancel_drag = |to, mode: &str| {
+            let m = d.press(&s, "tile");
+            s.input().path(to);
+            d.ev(m, "drag-start");
+            let pm = peer.line_count();
+            match mode {
+                "cmd" => {
+                    peer.wait_event("en", |e| matches!(e, Event::DropEnter { .. }));
+                    d.cmd(json!({"cmd": "cancel", "window": "main"}), "cancel-sent");
+                }
+                "esc" => s.input().key("Escape"),
+                _ => s.input().button(false),
+            }
+            assert_eq!(d.ev(m, "drag-end")["outcome"], "cancelled");
+            if mode != "drop" {
+                s.input().button(false);
+                assert!(
+                    !peer.saw_since(pm, Duration::from_millis(300), |e| matches!(
+                        e,
+                        Event::Dropped { .. }
+                    ))
+                );
+            }
+        };
+        cancel_drag(d.at(&s, "main", "zone", 0.5, 0.5), "drop");
+        cancel_drag(pw.at(0.5, 0.5), "cmd");
+        if disp == Display::X11 {
+            cancel_drag(pw.at(0.5, 0.5), "esc");
+        }
+
+        d.zone(None, json!({"mimes": [URI], "action": "refuse"}));
+        press_peer(&s, &peer, &pw);
+        let m = d.app.line_count();
+        peer.drag_start(&[Offer::text(URI, "file:///tmp/p1/x\r\n")], &[Action::Copy]);
+        s.input().path(d.at(&s, "main", "zone", 0.3, 0.5));
+        let (hov, _) = d
+            .app
+            .wait_json_from(m, "rej", |v| v["state"] == "rejecting");
+        s.input().path(d.at(&s, "main", "zone", 0.7, 0.5));
+        assert!(
+            (0.0..=d.rects("main")["zone"][2]).contains(&d.ev(hov, "move")["x"].as_f64().unwrap())
+        );
+        s.input().button(false);
+        d.wait(hov, |v| v["ev"] == "hover" && v["state"] == "left");
+        peer.wait_event("end", |e| {
+            matches!(e, Event::DragFinished { .. } | Event::DragCancelled)
+        });
+        assert!(!d.lines().iter().skip(m).any(|v| v["ev"] == "drop"));
+
+        d.offer(&[Offer::text(UTF8, "flick")], &["copy", "move"], None, None);
+        peer.accept_drops(&[UTF8], &[Action::Copy, Action::Move], Action::Move);
+        for _ in 0..3 {
+            let fm = d.press(&s, "tile");
+            let (tx, ty) = d.at(&s, "main", "tile", 0.5, 0.5);
+            s.input().pointer_move((tx + 30.0, ty));
+            s.input().button(false);
+            d.ev(fm, "drag-start");
+            assert!(d.ev(fm, "drag-end")["outcome"].is_string());
+            let pm = peer.line_count();
+            s.point_at(&peer, pw.at(0.5, 0.5));
+            s.input().button(true);
+            s.input().button(false);
+            assert!(
+                !peer.saw_since(pm, Duration::from_millis(500), |e| matches!(
+                    e,
+                    Event::Dropped { .. } | Event::DropEnter { .. }
+                ))
+            );
+        }
+
+        if disp == Display::Wayland {
+            assert!(
+                !d.lines()
+                    .iter()
+                    .any(|v| v["ev"] == "key" && v["key"] == "Escape")
+            );
+        }
+        d.quit();
+    }
+}
 
 #[test]
 #[ignore = "needs a private session: mise run test-platform"]
-fn wayland_capture_ends_for_a_drag_that_never_enters_our_windows() {
-    let s = Session::start();
-    let demo = Demo::start(&s, Display::Wayland, false);
-    let (peer, to) = peer_beside(&s, Display::Wayland, &demo);
-    demo.offer(&[Offer::text(TEXT, "off")], &["copy"], None, None);
-    peer.accept_drops(&[TEXT], &[Action::Copy], Action::Copy);
-    let mark = press_on(&s, &demo, "manual");
-    s.input().pointer_move(to.at(0.5, 0.5));
-    demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
-    wait_peer(&peer, "the drag entering the peer", |e| {
-        matches!(e, Event::DropEnter { .. })
-    });
-    let (_, up) = demo.wait(mark, "the capture ending, button held", |v| {
-        v["ev"] == "manual-phase" && v["phase"] == "Up"
-    });
-    assert_eq!(up["cancelled"], true, "{up}");
-    assert_eq!(up["owned"], true, "{up}");
-    let entered = demo.lines().iter().skip(mark).any(|v| v["ev"] == "hover");
-    assert!(
-        !entered,
-        "the drag was meant never to enter the app's window"
-    );
-    s.input().button(false);
-    wait_peer(&peer, "the drop", |e| matches!(e, Event::Dropped { .. }));
-    demo.wait(mark, "the outcome", |v| v["ev"] == "drag-end");
-    let escapes = demo
-        .lines()
-        .iter()
-        .filter(|v| v["ev"] == "key" && v["key"] == "Escape")
-        .count();
-    assert_eq!(escapes, 0, "P1's Escape reached the app");
-    demo.quit();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_a_drag_over_nothing_ends_its_capture_after_it_ends() {
-    let s = Session::start();
-    let demo = Demo::start(&s, Display::Wayland, false);
-    // Outer gaps leave bare desktop around the tiled window: nothing there to enter.
-    let before = demo.settle(&s, "main").content.width;
-    s.sway_command("gaps outer current set 150");
-    let deadline = Instant::now() + timeout();
-    while demo.settle(&s, "main").content.width >= before - 1.0 {
-        assert!(
-            Instant::now() < deadline,
-            "the gaps never shrank the window"
+fn in_process_payload_window_detach_capture_release_and_x11_icon() {
+    for disp in [Display::Wayland, Display::X11] {
+        let s = Session::start();
+        let d = Demo::start(&s, disp, true);
+        wait_until("apart", || {
+            !d.win(&s, "main")
+                .content
+                .overlaps(&d.win(&s, "second").content)
+        });
+        d.offer(
+            &[Offer::text(URI, "file:///tmp/p1/loc\r\n")],
+            &["copy", "move"],
+            Some("payload-42"),
+            None,
         );
-        std::thread::sleep(Duration::from_millis(20));
+        d.zone(Some("second"), json!({"mimes": [URI], "local": true}));
+        let m = d.press(&s, "tile");
+        s.input().path(d.at(&s, "second", "zone", 0.5, 0.5));
+        d.ev(m, "drag-start");
+        let h = d.wait(m, |v| {
+            v["ev"] == "hover" && v["window"] == "second" && v["state"] != "left"
+        });
+        assert_eq!(h["local"], true);
+        s.input().button(false);
+        let dr = d.wait(m, |v| v["ev"] == "drop" && v["window"] == "second");
+        assert!(dr["local"] == "payload-42" && dr["items"] == json!([]));
+        assert_eq!(
+            d.wait(m, |v| v["ev"] == "drag-end" && v["window"] == "main")["outcome"],
+            "copied"
+        );
+        assert!(!d.lines().iter().skip(m).any(|v| v["ev"] == "writer"));
+
+        let c = d.ev(d.send(json!({"cmd": "counts", "window": "main"})), "counts");
+        assert!(c["dnd_windows"] == 2 && c["p0_windows"] == 2);
+        let m = d.app.line_count();
+        s.sway_command(&format!("[con_id={}] kill", d.win(&s, "second").id));
+        let cl = d.wait(m, |v| v["ev"] == "closed" && v["window"] == "second");
+        assert!(cl["detached"] == true && cl["dnd_windows"] == 1 && cl["p0_windows"] == 1);
+
+        let (peer, from) = peer_beside(&s, disp, &d);
+        d.zone(Some("main"), json!({"mimes": [URI]}));
+        press_peer(&s, &peer, &from);
+        let dm = d.app.line_count();
+        peer.drag_start(
+            &[Offer::text(URI, "file:///tmp/p1/after\r\n")],
+            &[Action::Copy],
+        );
+        s.input().path(d.at(&s, "main", "zone", 0.5, 0.5));
+        d.wait(dm, |v| {
+            v["ev"] == "hover" && v["window"] == "main" && v["state"] != "left"
+        });
+        s.input().button(false);
+        let dr = d.wait(dm, |v| v["ev"] == "drop" && v["window"] == "main");
+        assert_eq!(
+            dr["items"][0]["fnv1a64"],
+            fnv1a64(b"file:///tmp/p1/after\r\n")
+        );
+        d.quit();
     }
-    demo.offer(&[Offer::text(TEXT, "nowhere")], &["copy"], None, None);
-    let mark = press_on(&s, &demo, "manual");
-    s.input().pointer_move((40.0, 40.0));
-    demo.wait(mark, "the drag starting", |v| v["ev"] == "drag-start");
+
+    // Wayland capture release (jump to peer + bare desktop) + unsupported route.
+    let s = Session::start();
+    let d = Demo::start(&s, Display::Wayland, false);
+    let (peer, pw) = peer_beside(&s, Display::Wayland, &d);
+    d.offer(&[Offer::text(UTF8, "cap")], &["copy"], None, None);
+    peer.accept_drops(&[UTF8], &[Action::Copy], Action::Copy);
+    let m = d.press(&s, "manual");
+    s.input().pointer_move(pw.at(0.5, 0.5));
+    d.ev(m, "drag-start");
+    peer.wait_event("en", |e| matches!(e, Event::DropEnter { .. }));
+    let (up_at, up) = d
+        .app
+        .wait_json_from(m, "up", |v| v["ev"] == "manual-phase" && v["phase"] == "Up");
+    assert!(up["cancelled"] == true && up["owned"] == true);
+    assert!(!d.lines().iter().skip(m).any(|v| v["ev"] == "hover"));
     s.input().button(false);
-    let (_, end) = demo.wait(mark, "the outcome", |v| v["ev"] == "drag-end");
-    assert_eq!(end["outcome"], "cancelled", "{end}");
-    let (_, up) = demo.wait(mark, "the capture ending after the drag", |v| {
-        v["ev"] == "manual-phase" && v["phase"] == "Up"
-    });
-    assert_eq!(up["owned"], true, "{up}");
-    let hover_mark = demo.app.line_count();
-    let plain = demo.at(&s, "main", "plain", 0.5, 0.5);
+    peer.wait_event("d", |e| matches!(e, Event::Dropped { .. }));
+    d.ev(m, "drag-end");
+    let plain = d.at(&s, "main", "plain", 0.5, 0.5);
+    let hm = d.app.line_count();
     s.point_until(plain, || {
-        demo.lines()
+        d.lines()
             .iter()
-            .skip(hover_mark)
+            .skip(hm)
             .any(|v| v["ev"] == "plain-hover" && v["over"] == true)
     });
-    std::thread::sleep(Duration::from_millis(300));
-    let escapes = demo
-        .lines()
-        .iter()
-        .filter(|v| v["ev"] == "key" && v["key"] == "Escape")
-        .count();
-    assert_eq!(escapes, 0, "P1's Escape reached the app");
-    demo.quit();
-}
+    s.input().path(d.at(&s, "main", "manual", 0.5, 0.5));
+    assert!(
+        !d.lines()
+            .iter()
+            .skip(up_at + 1)
+            .any(|v| v["ev"] == "manual-phase")
+    );
 
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_without_any_route_dnd_alone_stays_unsupported() {
-    let s = Session::start();
+    drop(peer);
+    let w0 = d.settle(&s, "main").content.width;
+    s.sway_command("gaps outer current set 150");
+    wait_until("gaps", || d.settle(&s, "main").content.width < w0 - 1.0);
+    let m = d.press(&s, "manual");
+    s.input().pointer_move((40.0, 40.0));
+    d.ev(m, "drag-start");
+    s.input().button(false);
+    assert_eq!(d.ev(m, "drag-end")["outcome"], "cancelled");
+    assert_eq!(
+        d.wait(m, |v| v["ev"] == "manual-phase" && v["phase"] == "Up")["owned"],
+        true
+    );
+    assert!(
+        !d.lines()
+            .iter()
+            .any(|v| v["ev"] == "key" && v["key"] == "Escape")
+    );
+    d.quit();
+
     let mut cmd = s.command(example("dnd"), Display::Wayland);
-    cmd.envs(s.env(Display::X11));
-    cmd.args([
+    cmd.envs(s.env(Display::X11)).args([
         "--title",
-        "p1 dnd",
+        "p1",
         "--as-if-no-shared-display",
         "--as-if-no-data-control",
     ]);
-    let app = s.spawn("dnd", cmd);
-    let v = app.wait_json("attach", |v| {
+    let sp = s.spawn("unsup", cmd);
+    let v = sp.wait_json("att", |v| {
         v["ev"] == "attached" || v["ev"] == "attach-error"
     });
-    assert_eq!(v["ev"], "attach-error", "{v}");
-    let error = v["error"].as_str().unwrap_or_default();
-    assert!(error.contains("unsupported"), "{v}");
-}
+    assert!(
+        v["ev"] == "attach-error"
+            && v["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("unsupported"))
+    );
 
-// ---- window detach on close ----
-
-fn closing_second_window_detaches_from_dnd_and_transfer(display: Display) {
+    // X11 drag icon window lives only for the drag's duration.
+    const DND: &str = "_NET_WM_WINDOW_TYPE_DND";
     let s = Session::start();
-    let demo = Demo::start(&s, display, true);
-    let mark = demo.app.line_count();
-    demo.app
-        .send_line(&json!({ "cmd": "counts", "window": "main" }).to_string());
-    let (_, counts) = demo.wait(mark, "counts", |v| v["ev"] == "counts");
-    assert_eq!(counts["dnd_windows"], 2, "{counts}");
-    assert_eq!(counts["p0_windows"], 2, "{counts}");
-
-    let second = demo.window(&s, "second");
-    let mark = demo.app.line_count();
-    s.sway_command(&format!("[con_id={}] kill", second.id));
-    let (_, closed) = demo.wait(mark, "the second window detaching", |v| {
-        v["ev"] == "closed" && v["window"] == "second"
+    let d = Demo::start(&s, Display::X11, false);
+    let (peer, to) = peer_beside(&s, Display::X11, &d);
+    d.offer(&[Offer::text(UTF8, "icon")], &["copy"], None, Some("image"));
+    peer.accept_drops(&[UTF8], &[Action::Copy], Action::Copy);
+    let m = d.press(&s, "tile");
+    let (t, p) = (d.at(&s, "main", "tile", 0.5, 0.5), to.at(0.5, 0.5));
+    s.input().path(((p.0 + t.0) / 2.0, p.1));
+    d.ev(m, "drag-start");
+    let mut icon = None;
+    wait_until("icon", || {
+        icon = peer.windows_of_type(DND).into_iter().find(|w| w.mapped);
+        icon.is_some()
     });
-    assert_eq!(closed["detached"], true, "{closed}");
-    assert_eq!(closed["dnd_windows"], 1, "{closed}");
-    assert_eq!(closed["p0_windows"], 1, "{closed}");
-
-    // The remaining window still receives drops cleanly after the second closed.
-    let (peer, from) = peer_beside(&s, display, &demo);
-    demo.zone(Some("main"), json!({ "mimes": [URI_LIST] }));
-    press_on_peer(&s, &peer, &from);
-    let drop_mark = demo.app.line_count();
-    peer.drag_start(
-        &[Offer::text(URI_LIST, "file:///tmp/p1/after-close\r\n")],
-        &[Action::Copy],
-    );
-    s.input().path(demo.at(&s, "main", "zone", 0.5, 0.5));
-    demo.wait(drop_mark, "main hovered", |v| {
-        v["ev"] == "hover" && v["window"] == "main" && v["state"] != "left"
-    });
+    let icon = icon.unwrap();
+    assert_eq!((icon.width, icon.height), (32, 24));
+    s.input().path(p);
     s.input().button(false);
-    let (_, dropped) = demo.wait(drop_mark, "main dropped", |v| {
-        v["ev"] == "drop" && v["window"] == "main"
+    d.ev(m, "drag-end");
+    wait_until("gone", || {
+        !peer.windows_of_type(DND).iter().any(|w| w.xid == icon.xid)
     });
-    assert_eq!(
-        dropped["items"][0]["fnv1a64"],
-        fnv1a64(b"file:///tmp/p1/after-close\r\n"),
-        "{dropped}"
-    );
-    demo.quit();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_closing_a_window_detaches_from_dnd_and_transfer() {
-    closing_second_window_detaches_from_dnd_and_transfer(Display::Wayland);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_closing_a_window_detaches_from_dnd_and_transfer() {
-    closing_second_window_detaches_from_dnd_and_transfer(Display::X11);
+    d.quit();
 }

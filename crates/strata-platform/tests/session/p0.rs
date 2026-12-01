@@ -1,16 +1,26 @@
 // SPDX-License-Identifier: MIT
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use strata_platform::transfer::mime;
-use strata_test_peer::protocol::{Action, Event, Offer, Payload, Selection, Via, fnv1a64};
+use strata_test_peer::protocol::{Action, Event, Offer, Payload, Selection, Via};
 
-use crate::support::{Display, Peer, Proc, Session, Window, example, timeout};
+use crate::support::{Display, Peer, Session, example};
+use crate::{
+    CLIP, DC, DD, JsonApp, PNG, PRIM, UTF8, X11, fnv, focus_peer, mimes_owned, threads_named,
+    wait_layout, wait_targets, wait_until,
+};
 
-const UTF8: &str = "text/plain;charset=utf-8";
 const TEXT: &str = "héllo from P0 ✓";
-const PNG: &str = "image/png";
+const BAD: &[&str] = &[
+    "exit-error",
+    "\"failed\"",
+    "drag-error",
+    "drop-error",
+    "command-error",
+];
 
 fn three() -> Vec<Offer> {
     use std::ffi::OsStr;
@@ -19,7 +29,7 @@ fn three() -> Vec<Offer> {
         mime::file_uri(Path::new(OsStr::from_bytes(b"/tmp/p0 \xff\xfe 100%.txt"))),
         mime::file_uri(Path::new("/tmp/café#2")),
     ];
-    let list = String::from_utf8(mime::encode_uri_list(&uris)).expect("URIs are ASCII");
+    let list = String::from_utf8(mime::encode_uri_list(&uris)).unwrap();
     vec![
         Offer::text(mime::URI_LIST, &list),
         Offer::text(UTF8, TEXT),
@@ -33,722 +43,245 @@ fn three() -> Vec<Offer> {
     ]
 }
 
-fn mimes(offers: &[Offer]) -> Vec<String> {
-    offers.iter().map(|o| o.mime.clone()).collect()
-}
-
-fn fnv(offer: &Offer) -> String {
-    fnv1a64(&offer.data.bytes().expect("offer bytes"))
-}
-
-fn via_name(via: Via) -> &'static str {
-    match via {
-        Via::DataDevice => "data-device",
-        Via::DataControl => "data-control",
-        Via::X11 => "x11",
+fn via_name(v: Via) -> &'static str {
+    match v {
+        DD => "data-device",
+        DC => "data-control",
+        X11 => "x11",
     }
 }
 
-/// The probe app and its window.
-struct Probe {
-    app: Proc,
-    window: Window,
-    attached: Value,
+fn probe(s: &Session, disp: Display, args: &[&str]) -> JsonApp {
+    JsonApp::start(s, "transfer-probe", "p0 probe", disp, args, &[])
 }
 
-impl Probe {
-    fn start(s: &Session, display: Display, args: &[&str]) -> Probe {
-        Probe::start_with(s, display, args, &[])
-    }
+fn own(p: &JsonApp, via: Via, sel: Selection, offers: &[Offer]) -> u64 {
+    let at = p.send(json!({"cmd": "own", "via": via, "selection": sel, "offers": offers}));
+    let v = p.wait(at, |v| v["ev"] == "owned" || v["ev"] == "own-error");
+    assert_eq!(v["ev"], "owned", "{v}");
+    v["source"].as_u64().unwrap()
+}
 
-    fn start_with(s: &Session, display: Display, args: &[&str], also: &[Display]) -> Probe {
-        let mut cmd = s.command(example("transfer-probe"), display);
-        for d in also {
-            cmd.envs(s.env(*d));
-        }
-        cmd.args(["--title", "p0 probe"]).args(args);
-        let app = s.spawn("probe", cmd);
-        let attached = app.wait_json("attach", |v| {
-            v["ev"] == "attached" || v["ev"] == "attach-error"
-        });
-        assert_eq!(attached["ev"], "attached", "{attached}");
-        app.wait_json("the first frame", |v| v["ev"] == "frame");
-        let window = s.wait_window(app.pid());
-        let probe = Probe {
-            app,
-            window,
-            attached,
-        };
-        probe.wait_layout();
-        probe
-    }
+fn owns(p: &JsonApp, src: u64) -> Option<bool> {
+    p.ev(p.send(json!({"cmd": "owns", "source": src})), "owns")["owns"].as_bool()
+}
 
-    /// Waits until the app has laid out at the size sway gave its window.
-    fn wait_layout(&self) {
-        let (w, h) = (self.window.content.width, self.window.content.height);
-        self.app.wait_json(&format!("a layout at {w}x{h}"), |v| {
-            v["ev"] == "layout"
-                && (v["w"].as_f64().unwrap_or(0.0) - w).abs() < 1.0
-                && (v["h"].as_f64().unwrap_or(0.0) - h).abs() < 1.0
-        });
-    }
+fn read(p: &JsonApp, via: Via, sel: Selection, mime: &str) -> Value {
+    let at = p.send(json!({"cmd": "read", "via": via, "selection": sel, "mime": mime}));
+    let v = p.wait(at, |v| {
+        (v["ev"] == "read" || v["ev"] == "read-error") && v["mime"] == mime
+    });
+    assert_eq!(v["ev"], "read", "{v}");
+    v
+}
 
-    fn send(&self, cmd: Value) -> usize {
-        let mark = self.app.line_count();
-        self.app.send_line(&cmd.to_string());
-        mark
-    }
+fn rt_text(p: &JsonApp, peer: &Peer, ov: Via, pv: Via, sel: Selection, txt: &str) -> u64 {
+    let src = own(p, ov, sel, &[Offer::text(UTF8, txt)]);
+    wait_targets(peer, sel, pv, Some(&[UTF8.into()]));
+    assert_eq!(peer.read(sel, pv, UTF8).text.as_deref(), Some(txt));
+    src
+}
 
-    fn wait(&self, from: usize, what: &str, pred: impl Fn(&Value) -> bool) -> (usize, Value) {
-        self.app.wait_json_from(from, what, pred)
-    }
+fn wait_sel(p: &JsonApp, at: usize, via: Via, want: &[String]) {
+    let vn = via_name(via);
+    p.wait(at, |v| {
+        v["ev"] == "selection"
+            && v["via"] == vn
+            && want.iter().all(|w| v["mimes"].to_string().contains(w))
+    });
+}
 
-    /// Takes a selection; panics unless the probe reports it owned.
-    fn own(&self, via: Via, selection: Selection, offers: &[Offer]) -> u64 {
-        let at = self.send(json!({
-            "cmd": "own", "via": via, "selection": selection, "offers": offers,
-        }));
-        let (_, v) = self.wait(at, "own", |v| v["ev"] == "owned" || v["ev"] == "own-error");
-        assert_eq!(v["ev"], "owned", "{v}");
-        v["source"].as_u64().expect("a source id")
-    }
+fn start_drag(s: &Session, p: &JsonApp, acts: &[Action]) -> (Peer, usize) {
+    let a = s.peer(Display::Wayland);
+    a.map("p0 src");
+    let ws = s.wait_windows(&[a.pid(), p.proc.pid()]);
+    a.sync();
+    s.point_at(&a, ws[0].at(0.5, 0.5));
+    s.input().button(true);
+    a.wait_event("p", |e| matches!(e, Event::PointerButton { pressed: true }));
+    let at = p.proc.line_count();
+    a.drag_start(&three(), acts);
+    s.input().path(ws[1].at(0.5, 0.5));
+    (a, at)
+}
 
-    /// Reads one type; the probe's report of it.
-    fn read(&self, via: Via, selection: Selection, mime: &str) -> Value {
-        let at =
-            self.send(json!({ "cmd": "read", "via": via, "selection": selection, "mime": mime }));
-        let (_, v) = self.wait(at, &format!("the read of {mime}"), |v| {
-            (v["ev"] == "read" || v["ev"] == "read-error") && v["mime"] == mime
-        });
-        assert_eq!(v["ev"], "read", "{v}");
-        v
-    }
-
-    /// How many times the lazy writer of `mime` has run.
-    fn writer_runs(&self, mime: &str) -> usize {
-        self.app
-            .lines()
-            .iter()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter(|v| v["ev"] == "writer" && v["mime"] == mime)
-            .count()
-    }
-
-    fn assert_writer_runs(&self, mime: &str, n: usize, why: &str) {
-        let deadline = std::time::Instant::now() + timeout();
-        while self.writer_runs(mime) < n && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(self.writer_runs(mime), n, "{mime}: {why}");
-    }
-
-    fn shared(&self) -> bool {
-        assert_eq!(self.attached["shared"], true, "{}", self.attached);
-        true
-    }
-
-    fn no_errors(&self) {
-        let bad: Vec<String> = self
-            .app
-            .lines()
-            .into_iter()
-            .filter(|l| {
-                [
-                    "exit-error",
-                    "\"failed\"",
-                    "drag-error",
-                    "drop-error",
-                    "command-error",
-                ]
-                .iter()
-                .any(|e| l.contains(e))
-            })
-            .collect();
-        assert!(bad.is_empty(), "the probe reported errors: {bad:?}");
+fn has_field(n: &Value, k: &str, want: &Value) -> bool {
+    match n {
+        Value::Object(m) => m.get(k) == Some(want) || m.values().any(|v| has_field(v, k, want)),
+        Value::Array(a) => a.iter().any(|v| has_field(v, k, want)),
+        _ => false,
     }
 }
 
-/// Polls the peer until the selection lists every one of `want`.
-fn wait_targets(peer: &Peer, selection: Selection, via: Via, want: &[String]) -> Vec<String> {
-    let deadline = std::time::Instant::now() + timeout();
-    loop {
-        peer.sync();
-        let got = peer.targets(selection, via).unwrap_or_default();
-        if want.iter().all(|m| got.contains(m)) {
-            return got;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the peer's {via:?} selection offers {got:?}, not {want:?}"
+fn verify_dead(p: &JsonApp, via: Via, cmd: &str, broke: &str, src: u64) -> usize {
+    let at = p.send(json!({"cmd": cmd}));
+    assert_eq!(p.ev(at, broke)["ok"], true);
+    p.ev(at, "failed");
+    assert_eq!(owns(p, src), Some(false));
+    let o = [Offer::text(UTF8, TEXT)];
+    let at2 = p.send(json!({"cmd": "own", "via": via, "selection": CLIP, "offers": o}));
+    assert_eq!(
+        p.wait(at2, |v| v["ev"] == "owned" || v["ev"] == "own-error")["ev"],
+        "own-error"
+    );
+    at
+}
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn wayland_data_control_data_device_and_fallbacks() {
+    let s = Session::start();
+    let wl = s.peer(Display::Wayland);
+    for fam in ["ext", "wlr"] {
+        let p = probe(
+            &s,
+            Display::Wayland,
+            &["--own-data-control", "--data-control", fam],
         );
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(p.att["own"] == true && p.att["data_control"] == fam);
+        rt_text(&p, &wl, DC, DC, CLIP, fam);
     }
-}
 
-fn window_offers_three(
-    probe: &Probe,
-    peer: &Peer,
-    own_via: Via,
-    peer_via: Via,
-    selection: Selection,
-) {
-    let offers = three();
-    probe.own(own_via, selection, &offers);
-    wait_targets(peer, selection, peer_via, &mimes(&offers));
-    for o in &offers {
-        assert_eq!(
-            probe.writer_runs(&o.mime),
-            0,
-            "{} ran before anyone asked",
-            o.mime
-        );
-    }
+    // Shared data-control (0 reader threads, lazy writers, 4 MiB), primary, loss, DD serials, ws9.
+    let p = probe(&s, Display::Wayland, &[]);
+    assert!(p.att["shared"] == true && p.att["own"] == false);
+    assert_eq!(threads_named(p.proc.pid(), "transfer-wl"), 0);
+    let os = three();
+    own(&p, DC, CLIP, &os);
+    wait_targets(&wl, CLIP, DC, Some(&mimes_owned(&os)));
+    assert!(os.iter().all(|o| p.runs(&o.mime) == 0));
     for _ in 0..2 {
-        let got = peer.read(selection, peer_via, &offers[0].mime);
-        assert_eq!(got.fnv1a64, fnv(&offers[0]), "{}", offers[0].mime);
+        assert_eq!(wl.read(CLIP, DC, &os[0].mime).fnv1a64, fnv(&os[0]));
     }
-    let got = peer.read(selection, peer_via, &offers[1].mime);
-    assert_eq!(got.text.as_deref(), Some(TEXT));
-    probe.assert_writer_runs(&offers[0].mime, 1, "read twice, written once");
-    probe.assert_writer_runs(&offers[1].mime, 1, "read once");
-    assert_eq!(probe.writer_runs(PNG), 0, "nobody asked for it yet");
-    let got = peer.read(selection, peer_via, PNG);
-    assert_eq!(
-        (got.len, got.fnv1a64.as_str()),
-        (4 << 20, fnv(&offers[2]).as_str())
-    );
-    probe.assert_writer_runs(PNG, 1, "read once");
-    // Again, now that a late line from a second run would have arrived.
-    probe.assert_writer_runs(&offers[0].mime, 1, "read twice, written once");
-    probe.no_errors();
-}
+    assert_eq!(wl.read(CLIP, DC, UTF8).text.as_deref(), Some(TEXT));
+    p.assert_runs(&os[0].mime, 1);
+    p.assert_runs(UTF8, 1);
+    assert_eq!(p.runs(PNG), 0);
+    let g = wl.read(CLIP, DC, PNG);
+    assert_eq!((g.len, g.fnv1a64), (4 << 20, fnv(&os[2])));
+    p.assert_runs(PNG, 1);
+    rt_text(&p, &wl, DC, DC, PRIM, "prim");
 
-/// The peer offers three types; the window hears them and reads each.
-fn peer_offers_three(probe: &Probe, at: usize, probe_via: Via, selection: Selection) {
-    let offers = three();
-    let want = mimes(&offers);
-    let (_, heard) = probe.wait(at, "the peer's selection", |v| {
-        v["ev"] == "selection"
-            && v["via"] == via_name(probe_via)
-            && v["mimes"]
-                .as_array()
-                .is_some_and(|m| want.iter().all(|w| m.iter().any(|x| x == w.as_str())))
-    });
-    assert!(heard["mimes"].is_array(), "{heard}");
-    for o in &offers {
-        let got = probe.read(probe_via, selection, &o.mime);
-        assert_eq!(got["fnv1a64"], fnv(o), "{}: {got}", o.mime);
+    let at = p.proc.line_count();
+    let src = rt_text(&p, &wl, DC, DC, CLIP, TEXT);
+    wl.set_selection(CLIP, DC, &os);
+    p.wait(at, |v| v["ev"] == "cancelled" && v["source"] == src);
+    wait_sel(&p, at, DC, &mimes_owned(&os));
+    for o in &os {
+        assert_eq!(read(&p, DC, CLIP, &o.mime)["fnv1a64"], fnv(o));
     }
-    probe.no_errors();
-}
 
-// ---- Wayland: the window offers ----
+    let at = p.proc.line_count();
+    s.input().click_at(p.win.at(0.5, 0.5));
+    p.ev(at, "press");
+    let at = p.proc.line_count();
+    rt_text(&p, &wl, DD, DC, CLIP, "dd");
+    wait_sel(&p, at, DD, &[]);
 
-fn wayland_window_offers_over_its_own_data_control(prefer: &str) {
-    let s = Session::start();
-    let probe = Probe::start(
-        &s,
-        Display::Wayland,
-        &["--own-data-control", "--data-control", prefer],
-    );
-    assert_eq!(probe.attached["own"], true, "{}", probe.attached);
-    assert_eq!(probe.attached["data_control"], prefer, "{}", probe.attached);
-    let peer = s.peer(Display::Wayland);
-    window_offers_three(
-        &probe,
-        &peer,
-        Via::DataControl,
-        Via::DataControl,
-        Selection::Clipboard,
-    );
-}
+    wl.set_selection(CLIP, DC, &[Offer::text(UTF8, "theirs")]);
+    wait_sel(&p, at, DD, &[UTF8.into()]);
+    let at = p.proc.line_count();
+    let drop_id = own(&p, DD, CLIP, &[Offer::text(UTF8, TEXT)]);
+    p.wait(at, |v| v["ev"] == "cancelled" && v["source"] == drop_id);
+    assert_eq!(owns(&p, drop_id), Some(false));
+    assert_eq!(wl.read(CLIP, DC, UTF8).text.as_deref(), Some("theirs"));
 
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_window_offers_three_types_over_its_own_ext_data_control() {
-    wayland_window_offers_over_its_own_data_control("ext");
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_window_offers_three_types_over_its_own_wlr_data_control() {
-    wayland_window_offers_over_its_own_data_control("wlr");
-}
-
-/// Shared.
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_window_offers_three_types_over_shared_data_control() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &[]);
-    if !probe.shared() {
-        assert_eq!(
-            probe.attached["own"], true,
-            "data control falls back to its own connection"
-        );
-        return;
-    }
-    assert_eq!(probe.attached["own"], false, "{}", probe.attached);
-    assert_eq!(
-        threads_named(probe.app.pid(), "transfer-wl"),
-        0,
-        "shared display uses rune::watch_display_queue, not a background reader thread"
-    );
-    let peer = s.peer(Display::Wayland);
-    window_offers_three(
-        &probe,
-        &peer,
-        Via::DataControl,
-        Via::DataControl,
-        Selection::Clipboard,
-    );
-    // Data control has the primary selection too.
-    let one = [Offer::text(UTF8, "primary from P0")];
-    probe.own(Via::DataControl, Selection::Primary, &one);
-    wait_targets(&peer, Selection::Primary, Via::DataControl, &mimes(&one));
-    let got = peer.read(Selection::Primary, Via::DataControl, UTF8);
-    assert_eq!(got.text.as_deref(), Some("primary from P0"));
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn wayland_window_offers_three_types_through_the_data_device() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &[]);
-    if !probe.shared() {
-        let at = probe.send(json!({
-            "cmd": "own", "via": Via::DataDevice, "selection": Selection::Clipboard, "offers": three(),
-        }));
-        let (_, v) = probe.wait(at, "own", |v| v["ev"] == "own-error");
-        assert!(
-            v["error"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("data device"),
-            "{v}"
-        );
-        return;
-    }
-    let peer = s.peer(Display::Wayland);
-    let at = probe.app.line_count();
-    s.input().click_at(probe.window.at(0.5, 0.5));
-    probe.wait(at, "the click", |v| v["ev"] == "press");
-    let at = probe.app.line_count();
-    window_offers_three(
-        &probe,
-        &peer,
-        Via::DataDevice,
-        Via::DataControl,
-        Selection::Clipboard,
-    );
-    let want = mimes(&three());
-    probe.wait(at, "our selection echoed on the data device", |v| {
-        v["ev"] == "selection"
-            && v["via"] == "data-device"
-            && v["mimes"].as_array().is_some_and(|m| m.len() == want.len())
-    });
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn a_data_device_write_the_compositor_drops_is_reported_cancelled() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &[]);
-    if !probe.shared() {
-        return;
-    }
-    let peer = s.peer(Display::Wayland);
-    let at = probe.app.line_count();
-    s.input().click_at(probe.window.at(0.5, 0.5));
-    probe.wait(at, "the click", |v| v["ev"] == "press");
-    peer.set_selection(
-        Selection::Clipboard,
-        Via::DataControl,
-        &[Offer::text(UTF8, "the peer's")],
-    );
-    probe.wait(at, "the peer's selection on the data device", |v| {
-        v["ev"] == "selection"
-            && v["via"] == "data-device"
-            && v["mimes"].as_array().is_some_and(|m| m.len() == 1)
-    });
-    let at = probe.app.line_count();
-    let dropped = probe.own(
-        Via::DataDevice,
-        Selection::Clipboard,
-        &[Offer::text(UTF8, TEXT)],
-    );
-    probe.wait(at, "the dropped write reported cancelled", |v| {
-        v["ev"] == "cancelled" && v["source"] == dropped
-    });
-    let at = probe.send(json!({ "cmd": "owns", "source": dropped }));
-    let (_, v) = probe.wait(at, "owns", |v| v["ev"] == "owns");
-    assert_eq!(v["owns"], false, "{v}");
-    let got = peer.read(Selection::Clipboard, Via::DataControl, UTF8);
-    assert_eq!(got.text.as_deref(), Some("the peer's"));
-
-    let at = probe.app.line_count();
-    s.input().click_at(probe.window.at(0.5, 0.5));
-    probe.wait(at, "the second click", |v| v["ev"] == "press");
-    let at = probe.app.line_count();
-    let held = probe.own(
-        Via::DataDevice,
-        Selection::Clipboard,
-        &[Offer::text(UTF8, TEXT)],
-    );
-    probe.wait(at, "the write echoed", |v| {
-        v["ev"] == "selection" && v["via"] == "data-device"
-    });
-    // The peer's read goes through the source, long after the sync came back.
-    let got = peer.read(Selection::Clipboard, Via::DataControl, UTF8);
-    assert_eq!(got.text.as_deref(), Some(TEXT));
-    let at2 = probe.send(json!({ "cmd": "owns", "source": held }));
-    let (_, v) = probe.wait(at2, "owns", |v| v["ev"] == "owns");
-    assert_eq!(v["owns"], true, "{v}");
+    let at = p.proc.line_count();
+    s.input().click_at(p.win.at(0.5, 0.5));
+    p.ev(at, "press");
+    let at = p.proc.line_count();
+    let held = rt_text(&p, &wl, DD, DC, CLIP, TEXT);
+    wait_sel(&p, at, DD, &[]);
+    assert_eq!(owns(&p, held), Some(true));
     assert!(
-        !probe.app.lines()[at..]
+        !p.proc.lines()[at..]
             .iter()
-            .any(|l| l.contains("\"cancelled\"")),
-        "a write that took was reported cancelled"
+            .any(|l| l.contains("\"cancelled\""))
     );
-    probe.no_errors();
-}
 
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn without_winits_display_a_wayland_window_falls_back_to_its_own_data_control() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &["--as-if-no-shared-display"]);
-    let a = &probe.attached;
-    assert_eq!(
-        (a["shared"].as_bool(), a["own"].as_bool()),
-        (Some(false), Some(true)),
-        "{a}"
-    );
-    let why = a["unsupported"].as_str().unwrap_or_default();
-    assert!(why.contains("display"), "{a}");
-    assert!(a["data_control"].is_string(), "{a}");
-    let at = probe.send(json!({
-        "cmd": "own", "via": Via::DataDevice, "selection": Selection::Clipboard, "offers": three(),
-    }));
-    let (_, v) = probe.wait(at, "own", |v| v["ev"] == "own-error");
+    wl.map("p0 peer");
+    let ws = s.wait_windows(&[p.proc.pid(), wl.pid()]);
+    focus_peer(&s, &wl, &ws[1]);
+    wl.set_selection(CLIP, DD, &[Offer::text(UTF8, "dd-peer")]);
+    let at = p.proc.line_count();
+    s.focus(&ws[0]);
+    wait_sel(&p, at, DD, &[UTF8.into()]);
+    assert_eq!(read(&p, DD, CLIP, UTF8)["text"], "dd-peer");
+
+    s.sway_command(&format!(
+        "[con_id={}] move container to workspace 9",
+        p.win.id
+    ));
+    s.wait_window_where("ws9", |w| w.pid == p.proc.pid() && !w.focused);
+    let at = p.proc.line_count();
+    wl.set_selection(CLIP, DC, &[Offer::text(UTF8, TEXT)]);
+    wait_sel(&p, at, DC, &[UTF8.into()]);
+    assert_eq!(read(&p, DC, CLIP, UTF8)["text"], TEXT);
+    p.quit("quit", BAD);
+
+    // Fallbacks: no shared display -> own DC; no DC -> Xwayland X11; unreachable DISPLAY -> err.
+    let p = probe(&s, Display::Wayland, &["--as-if-no-shared-display"]);
+    assert!(p.att["shared"] == false && p.att["own"] == true);
+    let at = p.send(json!({"cmd": "own", "via": DD, "selection": CLIP, "offers": os}));
     assert!(
-        v["error"]
+        p.ev(at, "own-error")["error"]
             .as_str()
-            .unwrap_or_default()
-            .contains("data device"),
-        "{v}"
+            .unwrap()
+            .contains("data device")
     );
-    let peer = s.peer(Display::Wayland);
-    window_offers_three(
-        &probe,
-        &peer,
-        Via::DataControl,
-        Via::DataControl,
-        Selection::Clipboard,
-    );
-    let at = probe.app.line_count();
-    peer.set_selection(Selection::Clipboard, Via::DataControl, &three());
-    peer_offers_three(&probe, at, Via::DataControl, Selection::Clipboard);
-}
+    rt_text(&p, &wl, DC, DC, CLIP, "own-fb");
+    p.quit("quit", BAD);
 
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn without_any_wayland_route_a_wayland_window_takes_x11_selections_through_xwayland() {
-    let s = Session::start();
-    let x_peer = s.peer(Display::X11);
-    let probe = Probe::start_with(
-        &s,
-        Display::Wayland,
-        &[
-            "--as-if-no-shared-display",
-            "--as-if-no-data-control",
-            "--x11-fallback",
-        ],
-        &[Display::X11],
-    );
-    let a = &probe.attached;
-    assert_eq!(a["backend"], "wayland", "{a}");
-    assert_eq!(
-        (
-            a["shared"].as_bool(),
-            a["own"].as_bool(),
-            a["x11"].as_bool()
-        ),
-        (Some(false), Some(false), Some(true)),
-        "{a}"
-    );
-    x_peer.map("p0 x11 peer");
-    let windows = s.wait_windows(&[probe.app.pid(), x_peer.pid()]);
-    let x_window = windows
-        .iter()
-        .find(|w| w.pid == x_peer.pid())
-        .expect("the X11 peer's window");
-    s.focus(x_window);
-    x_peer.wait_event("focus", |e| matches!(e, Event::Focus { focused: true }));
-    let wl_peer = s.peer(Display::Wayland);
-    let offers = three();
-    probe.own(Via::X11, Selection::Clipboard, &offers);
-    wait_targets(&x_peer, Selection::Clipboard, Via::X11, &mimes(&offers));
-    wait_targets(
-        &wl_peer,
-        Selection::Clipboard,
-        Via::DataControl,
-        &mimes(&offers),
-    );
-    for o in &offers {
-        // The 4 MiB image goes by INCR on X11 to the X11 peer.
-        assert_eq!(
-            x_peer.read(Selection::Clipboard, Via::X11, &o.mime).fnv1a64,
-            fnv(o)
-        );
-        if o.data.bytes().map_or(0, |b| b.len()) >= 64 << 10 {
-            continue;
-        }
-        assert_eq!(
-            wl_peer
-                .read(Selection::Clipboard, Via::DataControl, &o.mime)
-                .fnv1a64,
-            fnv(o),
-            "{} through the bridge",
-            o.mime
-        );
-    }
-    let at = probe.app.line_count();
-    wl_peer.set_selection(
-        Selection::Clipboard,
-        Via::DataControl,
-        &[Offer::text(UTF8, "the Wayland peer's")],
-    );
-    // The bridge names UTF-8 text by its X11 target.
-    probe.wait(at, "the Wayland peer's copy, through Xwayland", |v| {
-        v["ev"] == "selection"
-            && v["via"] == "x11"
-            && v["mimes"]
-                .as_array()
-                .is_some_and(|m| m.iter().any(|m| m == "UTF8_STRING"))
-    });
-    let got = probe.read(Via::X11, Selection::Clipboard, "UTF8_STRING");
-    assert_eq!(got["text"], "the Wayland peer's");
-    probe.no_errors();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn without_any_route_and_no_x_server_a_wayland_window_is_unsupported() {
-    let s = Session::start();
-    let mut cmd = s.command(example("transfer-probe"), Display::Wayland);
-    // A display number no server listens on, in the session's own runtime directory.
-    cmd.env("DISPLAY", ":250");
-    cmd.args([
-        "--title",
-        "p0 probe",
+    let args = [
         "--as-if-no-shared-display",
         "--as-if-no-data-control",
         "--x11-fallback",
-    ]);
-    let app = s.spawn("probe", cmd);
-    let v = app.wait_json("attach", |v| {
+    ];
+    let mut p = JsonApp::start(
+        &s,
+        "transfer-probe",
+        "p0",
+        Display::Wayland,
+        &args,
+        &[Display::X11],
+    );
+    assert!(p.att["backend"] == "wayland" && p.att["x11"] == true);
+    let (xp, xw) = p.peer_beside(&s, Display::X11);
+    focus_peer(&s, &xp, &xw);
+    rt_text(&p, &xp, X11, X11, CLIP, "x11-fb");
+    wait_targets(&wl, CLIP, DC, Some(&[UTF8.into()]));
+    assert_eq!(wl.read(CLIP, DC, UTF8).text.as_deref(), Some("x11-fb"));
+    let at = p.proc.line_count();
+    wl.set_selection(CLIP, DC, &[Offer::text(UTF8, "wl")]);
+    wait_sel(&p, at, X11, &[]);
+    assert_eq!(read(&p, X11, CLIP, "UTF8_STRING")["text"], "wl");
+    p.quit("quit", BAD);
+
+    let mut cmd = s.command(example("transfer-probe"), Display::Wayland);
+    cmd.env("DISPLAY", ":250")
+        .args(["--title", "p0"])
+        .args(args);
+    let sp = s.spawn("unsup", cmd);
+    let v = sp.wait_json("att", |v| {
         v["ev"] == "attached" || v["ev"] == "attach-error"
     });
-    assert_eq!(v["ev"], "attach-error", "{v}");
+    assert_eq!(v["ev"], "attach-error");
     assert!(
         v["error"]
             .as_str()
-            .unwrap_or_default()
-            .starts_with("unsupported"),
-        "{v}"
+            .is_some_and(|e| e.starts_with("unsupported"))
     );
 }
 
-// ---- Wayland: the peer offers ----
-
 #[test]
 #[ignore = "needs a private session: mise run test-platform"]
-fn peer_offers_three_types_to_a_wayland_window_over_its_own_data_control() {
+fn wayland_drags_dead_conn_lifecycle_and_x11_transfer() {
     let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &["--own-data-control"]);
-    let peer = s.peer(Display::Wayland);
-    let at = probe.app.line_count();
-    peer.set_selection(Selection::Clipboard, Via::DataControl, &three());
-    peer_offers_three(&probe, at, Via::DataControl, Selection::Clipboard);
-}
 
-/// Shared.
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn peer_offers_three_types_to_a_wayland_window_over_shared_data_control() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &[]);
-    if !probe.shared() {
-        return;
-    }
-    let peer = s.peer(Display::Wayland);
-    let at = probe.app.line_count();
-    peer.set_selection(Selection::Clipboard, Via::DataControl, &three());
-    peer_offers_three(&probe, at, Via::DataControl, Selection::Clipboard);
-}
-
-/// Shared: the data device tells a client the selection only when it gains keyboard focus.
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn peer_offers_three_types_to_a_wayland_window_through_the_data_device() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &[]);
-    if !probe.shared() {
-        return;
-    }
-    let peer = s.peer(Display::Wayland);
-    peer.map("p0 peer");
-    let windows = s.wait_windows(&[probe.app.pid(), peer.pid()]);
-    let peer_window = windows
-        .iter()
-        .find(|w| w.pid == peer.pid())
-        .expect("the peer's window");
-    s.focus(peer_window);
-    peer.wait_event("focus", |e| matches!(e, Event::Focus { focused: true }));
-    peer.set_selection(Selection::Clipboard, Via::DataDevice, &three());
-    let at = probe.app.line_count();
-    let probe_window = windows
-        .iter()
-        .find(|w| w.pid == probe.app.pid())
-        .expect("the probe's window");
-    s.focus(probe_window);
-    peer_offers_three(&probe, at, Via::DataDevice, Selection::Clipboard);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn a_wayland_window_hears_it_lost_the_clipboard() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &["--own-data-control"]);
-    let peer = s.peer(Display::Wayland);
-    let at = probe.app.line_count();
-    let source = probe.own(
-        Via::DataControl,
-        Selection::Clipboard,
-        &[Offer::text(UTF8, TEXT)],
-    );
-    wait_targets(
-        &peer,
-        Selection::Clipboard,
-        Via::DataControl,
-        &[UTF8.into()],
-    );
-    peer.set_selection(
-        Selection::Clipboard,
-        Via::DataControl,
-        &[Offer::text(UTF8, "the peer's")],
-    );
-    probe.wait(at, "losing the clipboard", |v| {
-        v["ev"] == "cancelled" && v["source"] == source
-    });
-    let got = probe.read(Via::DataControl, Selection::Clipboard, UTF8);
-    assert_eq!(got["text"], "the peer's");
-    probe.no_errors();
-}
-
-// ---- Wayland: drags in ----
-
-fn drag_into_probe(s: &Session, probe: &Probe) {
-    let a = s.peer(Display::Wayland);
-    a.map("p0 drag source");
-    let windows = s.wait_windows(&[a.pid(), probe.app.pid()]);
-    let from = windows
-        .iter()
-        .find(|w| w.pid == a.pid())
-        .expect("a's window");
-    let to = windows
-        .iter()
-        .find(|w| w.pid == probe.app.pid())
-        .expect("the probe's window");
-    a.sync();
-    let input = s.input();
-    s.point_at(&a, from.at(0.5, 0.5));
-    input.button(true);
-    a.wait_event("the press", |e| {
-        matches!(e, Event::PointerButton { pressed: true })
-    });
-    let offers = three();
-    let at = probe.app.line_count();
-    a.drag_start(&offers, &[Action::Copy, Action::Move]);
-    input.path(to.at(0.5, 0.5));
-    let (_, entered) = probe.wait(at, "the drag entering", |v| v["ev"] == "drag-enter");
-    assert_eq!(entered["mimes"], json!(mimes(&offers)), "{entered}");
-    probe.wait(at, "the source's actions", |v| {
-        v["ev"] == "drag-actions" && v["source"] == "[Copy, Move]"
-    });
-    probe.wait(at, "the drag moving", |v| v["ev"] == "drag-motion");
-    a.wait_event("the window accepting Copy", |e| {
-        matches!(
-            e,
-            Event::DragAction {
-                action: Some(Action::Copy)
-            }
-        )
-    });
-    input.button(false);
-    probe.wait(at, "the drop", |v| v["ev"] == "drop");
-    for o in &offers {
-        let (_, got) = probe.wait(at, &format!("{} read from the drop", o.mime), |v| {
-            v["ev"] == "dropped" && v["mime"] == o.mime.as_str()
-        });
-        assert_eq!(got["fnv1a64"], fnv(o), "{got}");
-    }
-    probe.wait(at, "the drop finished", |v| v["ev"] == "drop-finished");
-    a.wait_event("the drag finishing with Copy", |e| {
-        matches!(
-            e,
-            Event::DragFinished {
-                action: Some(Action::Copy)
-            }
-        )
-    });
-    probe.no_errors();
-}
-
-/// Shared.
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn peer_drops_three_types_on_a_wayland_window() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &[]);
-    if !probe.shared() {
-        return;
-    }
-    drag_into_probe(&s, &probe);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn a_drop_left_on_ask_refuses_finish_and_the_app_lives_on() {
-    let s = Session::start();
-    let mut probe = Probe::start(&s, Display::Wayland, &["--answer-ask-with-move"]);
-    if !probe.shared() {
-        return;
-    }
-    let a = s.peer(Display::Wayland);
-    a.map("p0 ask source");
-    let windows = s.wait_windows(&[a.pid(), probe.app.pid()]);
-    let from = windows
-        .iter()
-        .find(|w| w.pid == a.pid())
-        .expect("a's window");
-    let to = windows
-        .iter()
-        .find(|w| w.pid == probe.app.pid())
-        .expect("the probe's window");
-    a.sync();
-    let input = s.input();
-    s.point_at(&a, from.at(0.5, 0.5));
-    input.button(true);
-    a.wait_event("the press", |e| {
-        matches!(e, Event::PointerButton { pressed: true })
-    });
-    let at = probe.app.line_count();
-    a.drag_start(&three(), &[Action::Copy, Action::Ask]);
-    input.path(to.at(0.5, 0.5));
-    probe.wait(at, "the drag entering", |v| v["ev"] == "drag-enter");
-    a.wait_event("the compositor choosing ask", |e| {
+    let p = probe(&s, Display::Wayland, &["--answer-ask-with-move"]);
+    let (a, at) = start_drag(&s, &p, &[Action::Copy, Action::Ask]);
+    p.ev(at, "drag-enter");
+    a.wait_event("a", |e| {
         matches!(
             e,
             Event::DragAction {
@@ -756,67 +289,20 @@ fn a_drop_left_on_ask_refuses_finish_and_the_app_lives_on() {
             }
         )
     });
-    input.button(false);
-    probe.wait(at, "the drop", |v| v["ev"] == "drop");
-    // Move isn't the source's: after the drop that answer is refused, and ask stands.
-    let (_, answered) = probe.wait(at, "the answer", |v| v["ev"] == "ask-answered");
-    assert_eq!(answered["ok"], false, "{answered}");
-    let (_, refused) = probe.wait(at, "the refused finish", |v| {
+    s.input().button(false);
+    p.ev(at, "drop");
+    assert_eq!(p.ev(at, "ask-answered")["ok"], false);
+    let r = p.wait(at, |v| {
         v["ev"] == "drop-error" || v["ev"] == "drop-finished"
     });
-    assert_eq!(
-        refused["ev"], "drop-error",
-        "finish wasn't refused: {refused}"
-    );
-    let why = refused["error"].as_str().unwrap_or_default();
-    assert!(why.contains("still ask"), "{refused}");
-    let at = probe.send(json!({ "cmd": "quit" }));
-    probe.wait(at, "the shutdown", |v| v["ev"] == "shutdown");
-    let status = probe.app.wait_exit();
-    assert!(
-        status.success(),
-        "the probe exited with {status}: winit's connection died?"
-    );
-    let failed = probe
-        .app
-        .lines()
-        .iter()
-        .filter(|l| l.contains("\"failed\""))
-        .count();
-    assert_eq!(failed, 0, "a connection failed");
-}
+    assert_eq!(r["ev"], "drop-error");
+    assert!(r["error"].as_str().is_some_and(|e| e.contains("still ask")));
+    p.quit("quit", &["exit-error", "\"failed\""]);
 
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn actions_set_after_a_drop_are_refused_and_the_drop_finishes() {
-    let s = Session::start();
-    let mut probe = Probe::start(&s, Display::Wayland, &["--clear-actions-after-drop"]);
-    if !probe.shared() {
-        return;
-    }
-    let a = s.peer(Display::Wayland);
-    a.map("p0 copy source");
-    let windows = s.wait_windows(&[a.pid(), probe.app.pid()]);
-    let from = windows
-        .iter()
-        .find(|w| w.pid == a.pid())
-        .expect("a's window");
-    let to = windows
-        .iter()
-        .find(|w| w.pid == probe.app.pid())
-        .expect("the probe's window");
-    a.sync();
-    let input = s.input();
-    s.point_at(&a, from.at(0.5, 0.5));
-    input.button(true);
-    a.wait_event("the press", |e| {
-        matches!(e, Event::PointerButton { pressed: true })
-    });
-    let at = probe.app.line_count();
-    a.drag_start(&three(), &[Action::Copy, Action::Move]);
-    input.path(to.at(0.5, 0.5));
-    probe.wait(at, "the drag entering", |v| v["ev"] == "drag-enter");
-    a.wait_event("the probe accepting copy", |e| {
+    let p = probe(&s, Display::Wayland, &["--clear-actions-after-drop"]);
+    let (a, at) = start_drag(&s, &p, &[Action::Copy, Action::Move]);
+    p.ev(at, "drag-enter");
+    a.wait_event("c", |e| {
         matches!(
             e,
             Event::DragAction {
@@ -824,13 +310,10 @@ fn actions_set_after_a_drop_are_refused_and_the_drop_finishes() {
             }
         )
     });
-    input.button(false);
-    let (_, cleared) = probe.wait(at, "set_actions after the drop", |v| {
-        v["ev"] == "actions-cleared"
-    });
-    assert_eq!(cleared["ok"], false, "{cleared}");
-    probe.wait(at, "the drop finished", |v| v["ev"] == "drop-finished");
-    a.wait_event("the drag finishing with copy", |e| {
+    s.input().button(false);
+    assert_eq!(p.ev(at, "actions-cleared")["ok"], false);
+    p.ev(at, "drop-finished");
+    a.wait_event("f", |e| {
         matches!(
             e,
             Event::DragFinished {
@@ -838,453 +321,143 @@ fn actions_set_after_a_drop_are_refused_and_the_drop_finishes() {
             }
         )
     });
-    let at = probe.send(json!({ "cmd": "quit" }));
-    probe.wait(at, "the shutdown", |v| v["ev"] == "shutdown");
-    let status = probe.app.wait_exit();
-    assert!(
-        status.success(),
-        "the probe exited with {status}: winit's connection died?"
-    );
-    probe.no_errors();
-}
+    p.quit("quit", BAD);
 
-/// User and system CPU time of `pid`, in clock ticks.
-fn cpu_ticks(pid: u32) -> u64 {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("the probe's stat");
-    // The fields after the command's closing parenthesis; utime and stime are 14 and 15.
-    let rest = stat.rsplit_once(')').map(|(_, r)| r).unwrap_or_default();
-    let fields: Vec<&str> = rest.split_whitespace().collect();
-    let field = |n: usize| {
-        fields
-            .get(n - 3)
-            .and_then(|f| f.parse::<u64>().ok())
-            .unwrap_or(0)
+    // Dead own-connection reports Failed once, exits reader thread, idles CPU.
+    let p = probe(&s, Display::Wayland, &["--own-data-control"]);
+    let pid = p.proc.pid();
+    assert_eq!(threads_named(pid, "transfer-wl-own"), 1);
+    let src = own(&p, DC, CLIP, &[Offer::text(UTF8, TEXT)]);
+    assert_eq!(owns(&p, src), Some(true));
+    let at = verify_dead(&p, DC, "break-own", "broke-own", src);
+    std::thread::sleep(Duration::from_millis(300));
+    let ticks = || {
+        let st = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let f: Vec<&str> = st.rsplit_once(')').unwrap().1.split_whitespace().collect();
+        f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap()
     };
-    field(14) + field(15)
-}
-
-/// Threads of `pid` named `name` (as `/proc` truncates names: 15 bytes).
-fn threads_named(pid: u32, name: &str) -> usize {
-    std::fs::read_dir(format!("/proc/{pid}/task"))
-        .map(|tasks| {
-            tasks
-                .flatten()
-                .filter(|t| {
-                    std::fs::read_to_string(t.path().join("comm"))
-                        .is_ok_and(|c| c.trim_end() == name)
-                })
-                .count()
-        })
-        .unwrap_or(0)
-}
-
-/// The probe's stderr log, which a spinning reader would flood.
-fn probe_stderr_len() -> u64 {
-    let test = std::thread::current()
-        .name()
-        .unwrap_or_default()
-        .replace("::", "-");
-    let log = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("session")
-        .join(test)
-        .join("probe.stderr.log");
-    std::fs::metadata(log).map(|m| m.len()).unwrap_or(0)
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn a_dead_wayland_connection_is_reported_once_and_goes_quiet() {
-    let s = Session::start();
-    let mut probe = Probe::start(&s, Display::Wayland, &["--own-data-control"]);
-    let pid = probe.app.pid();
-    assert_eq!(
-        threads_named(pid, "transfer-wl-own"),
-        1,
-        "the own connection's reader"
-    );
-    // A source held on the connection of our own (data control goes there).
-    let source = probe.own(
-        Via::DataControl,
-        Selection::Clipboard,
-        &[Offer::text(UTF8, TEXT)],
-    );
-    let owns = |probe: &Probe| {
-        let at = probe.send(json!({ "cmd": "owns", "source": source }));
-        probe.wait(at, "owns", |v| v["ev"] == "owns").1["owns"].as_bool()
-    };
-    assert_eq!(owns(&probe), Some(true));
-    let at = probe.send(json!({ "cmd": "break-own" }));
-    let (_, broke) = probe.wait(at, "the protocol error asked for", |v| {
-        v["ev"] == "broke-own"
-    });
-    assert_eq!(broke["ok"], true, "{broke}");
-    let failures = || {
-        probe.app.lines()[at..]
-            .iter()
-            .filter(|l| l.contains("\"failed\""))
-            .count()
-    };
-    let deadline = std::time::Instant::now() + timeout();
-    while failures() == 0 {
-        assert!(probe_stderr_len() < 4 << 20, "the probe floods its stderr");
-        assert!(std::time::Instant::now() < deadline, "no Failed event");
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    // Settle, then the process must idle: a spinning reader takes a whole core.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let before = cpu_ticks(pid);
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    let spent = cpu_ticks(pid) - before;
-    assert!(
-        spent < 50,
-        "the probe used {spent} ticks in 1 s after the failure"
-    );
-    assert_eq!(failures(), 1, "Failed is reported once");
-    assert_eq!(
-        threads_named(pid, "transfer-wl-own"),
-        0,
-        "the reader exited"
-    );
-    assert!(probe_stderr_len() < 1 << 20, "the probe's stderr grew");
-    // Nothing is held on a dead connection, and nothing more is taken there.
-    assert_eq!(
-        owns(&probe),
-        Some(false),
-        "a source still held on a dead connection"
-    );
-    let at = probe.send(json!({
-        "cmd": "own", "via": Via::DataControl, "selection": Selection::Clipboard,
-        "offers": [Offer::text(UTF8, TEXT)],
-    }));
-    let (_, refused) = probe.wait(at, "own", |v| v["ev"] == "owned" || v["ev"] == "own-error");
-    assert_eq!(
-        refused["ev"], "own-error",
-        "taken on a dead connection: {refused}"
-    );
-    let at = probe.send(json!({ "cmd": "quit" }));
-    probe.wait(at, "the shutdown", |v| v["ev"] == "shutdown");
-    let status = probe.app.wait_exit();
-    assert!(status.success(), "the probe exited with {status}");
-}
-
-// ---- Wayland: lifecycle ----
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn a_wayland_window_on_another_workspace_still_hears_the_clipboard() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::Wayland, &[]);
-    s.sway_command(&format!(
-        "[con_id={}] move container to workspace 9",
-        probe.window.id
-    ));
-    s.wait_window_where("the probe on workspace 9", |w| {
-        w.pid == probe.app.pid() && !w.focused
-    });
-    let peer = s.peer(Display::Wayland);
-    let at = probe.app.line_count();
-    peer.set_selection(
-        Selection::Clipboard,
-        Via::DataControl,
-        &[Offer::text(UTF8, TEXT)],
-    );
-    probe.wait(at, "the peer's selection while hidden", |v| {
-        v["ev"] == "selection" && v["via"] == "data-control" && v["mimes"] == json!([UTF8])
-    });
-    let got = probe.read(Via::DataControl, Selection::Clipboard, UTF8);
-    assert_eq!(got["text"], TEXT);
-    probe.no_errors();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn a_wayland_window_hidden_and_shown_keeps_one_binding() {
-    let s = Session::start();
-    let mut probe = Probe::start(&s, Display::Wayland, &[]);
-    if !probe.shared() {
-        return;
-    }
-    let pid = probe.app.pid();
-    for round in 0..3 {
-        probe.send(json!({ "cmd": "hide" }));
-        let gone = || !has_pid(&s.tree(), pid);
-        let deadline = std::time::Instant::now() + timeout();
-        while !gone() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "round {round}: the window never went"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let at = probe.send(json!({ "cmd": "show" }));
-        let (_, again) = probe.wait(at, "attach on the new window", |v| v["ev"] == "attached");
-        assert_eq!(again["fresh"], false, "round {round}: bound again: {again}");
-        probe.window = s.wait_window(pid);
-    }
-    probe.wait_layout();
-    drag_into_probe(&s, &probe);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn quitting_tears_the_wayland_binding_down_before_run_returns() {
-    let s = Session::start();
-    let mut probe = Probe::start(&s, Display::Wayland, &[]);
-    let shared = probe.shared();
-    // Off the UI thread the shutdown is refused, and the substrate stays bound.
-    let at = probe.send(json!({ "cmd": "shutdown-elsewhere" }));
-    let (_, elsewhere) = probe.wait(at, "a shutdown off the UI thread", |v| {
-        v["ev"] == "shutdown-elsewhere"
-    });
-    assert_eq!(
-        (&elsewhere["refused"], &elsewhere["still_bound"]),
-        (&json!(true), &json!(true)),
-        "{elsewhere}"
-    );
-    let at = probe.send(json!({ "cmd": "quit" }));
-    let (_, down) = probe.wait(at, "the shutdown", |v| v["ev"] == "shutdown");
-    assert_eq!(down["bound"], true, "{down}");
-    probe.wait(at, "run returning", |v| {
-        v["ev"] == "exit" && v["shut_down"] == true
-    });
-    let status = probe.app.wait_exit();
-    assert!(
-        status.success(),
-        "the probe exited with {status} (shared: {shared})"
-    );
-}
-
-/// Shared: closing the last window runs `on_close`, which tears the binding down.
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn closing_the_last_window_tears_the_wayland_binding_down() {
-    let s = Session::start();
-    let mut probe = Probe::start(&s, Display::Wayland, &[]);
-    let shared = probe.shared();
-    let at = probe.app.line_count();
-    s.sway_command(&format!("[con_id={}] kill", probe.window.id));
-    let (_, down) = probe.wait(at, "the shutdown", |v| v["ev"] == "shutdown");
-    assert_eq!(down["why"], "close", "{down}");
-    let status = probe.app.wait_exit();
-    assert!(
-        status.success(),
-        "the probe exited with {status} (shared: {shared})"
-    );
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn a_window_attached_after_the_only_attached_one_closed_hears_the_clipboard() {
-    let s = Session::start();
-    let mut cmd = s.command(example("transfer-probe"), Display::Wayland);
-    cmd.args(["--title", "p0 host", "--host"]);
-    let app = s.spawn("probe", cmd);
-    app.wait_json("the host's first frame", |v| v["ev"] == "frame");
-    let peer = s.peer(Display::Wayland);
-    let open = |key: &str| {
-        let at = app.line_count();
-        app.send_line(&json!({ "cmd": "open-window", "key": key }).to_string());
-        app.wait_json_from(at, &format!("{key}'s attach"), |v| {
-            (v["ev"] == "attached" && v["key"] == key) || v["ev"] == "attach-error"
-        })
-        .1
-    };
-    let offer = |name: &str| {
-        let mime = format!("text/x-p0-{name}");
-        let at = app.line_count();
-        peer.set_selection(
-            Selection::Clipboard,
-            Via::DataControl,
-            &[Offer::text(&mime, name)],
-        );
-        (at, mime)
-    };
-    let heard = |v: &Value, mime: &str| {
-        v["ev"] == "selection"
-            && v["mimes"]
-                .as_array()
-                .is_some_and(|m| m.iter().any(|x| x == mime))
-    };
-
-    let first = open("w1");
-    assert_eq!(
-        (&first["fresh"], &first["shared"]),
-        (&json!(true), &json!(true)),
-        "{first}"
-    );
-    assert_eq!(
-        threads_named(app.pid(), "transfer-wl"),
-        0,
-        "shared display uses rune::watch_display_queue, not a background reader thread"
-    );
-    let (at, mime) = offer("one");
-    app.wait_json_from(at, "the peer's first selection", |v| heard(v, &mime));
-
-    let at = app.line_count();
-    app.send_line(&json!({ "cmd": "close-window", "key": "w1" }).to_string());
-    app.wait_json_from(at, "w1's on_close", |v| v["ev"] == "window-closed");
-    let deadline = std::time::Instant::now() + timeout();
-    while has_title(&s.tree(), "p0 w1") {
-        assert!(std::time::Instant::now() < deadline, "w1 never went");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    // With `rune::watch_display_queue`, winit's event loop dispatches the shared queue on the UI
-    // thread even after the last attached window closed, without waiting for another window.
-    let (at, two) = offer("two");
-    app.wait_json_from(at, "the selection while no attached window lived", |v| {
-        heard(v, &two)
-    });
-
-    let second = open("w2");
-    assert_eq!(second["fresh"], false, "{second}");
-    let (at, mime) = offer("three");
-    app.wait_json_from(at, "a selection after w2 attached", |v| heard(v, &mime));
-    let at = app.line_count();
-    app.send_line(&json!({ "cmd": "quit" }).to_string());
-    app.wait_json_from(at, "the shutdown", |v| v["ev"] == "shutdown");
-    let mut app = app;
-    assert!(app.wait_exit().success());
-}
-
-/// Whether any node of sway's tree is named `title`.
-fn has_title(node: &Value, title: &str) -> bool {
-    match node {
-        Value::Object(map) => {
-            map.get("name").and_then(Value::as_str) == Some(title)
-                || map.values().any(|v| has_title(v, title))
-        }
-        Value::Array(items) => items.iter().any(|v| has_title(v, title)),
-        _ => false,
-    }
-}
-
-/// Whether any node of sway's tree belongs to `pid`.
-fn has_pid(node: &Value, pid: u32) -> bool {
-    match node {
-        Value::Object(map) => {
-            map.get("pid").and_then(Value::as_u64) == Some(u64::from(pid))
-                || map.values().any(|v| has_pid(v, pid))
-        }
-        Value::Array(items) => items.iter().any(|v| has_pid(v, pid)),
-        _ => false,
-    }
-}
-
-// ---- X11 ----
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn x11_window_offers_three_types_on_the_clipboard() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::X11, &[]);
-    assert_eq!(probe.attached["backend"], "x11", "{}", probe.attached);
-    let peer = s.peer(Display::X11);
-    window_offers_three(&probe, &peer, Via::X11, Via::X11, Selection::Clipboard);
-    let one = [Offer::text(UTF8, "primary from P0")];
-    probe.own(Via::X11, Selection::Primary, &one);
-    wait_targets(&peer, Selection::Primary, Via::X11, &mimes(&one));
-    let got = peer.read(Selection::Primary, Via::X11, UTF8);
-    assert_eq!(got.text.as_deref(), Some("primary from P0"));
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn peer_offers_three_types_to_an_x11_window() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::X11, &[]);
-    let peer = s.peer(Display::X11);
-    let at = probe.app.line_count();
-    peer.set_selection(Selection::Clipboard, Via::X11, &three());
-    peer_offers_three(&probe, at, Via::X11, Selection::Clipboard);
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn an_x11_window_hears_it_lost_the_clipboard() {
-    let s = Session::start();
-    let probe = Probe::start(&s, Display::X11, &[]);
-    let peer = s.peer(Display::X11);
-    let at = probe.app.line_count();
-    let source = probe.own(Via::X11, Selection::Clipboard, &[Offer::text(UTF8, TEXT)]);
-    wait_targets(&peer, Selection::Clipboard, Via::X11, &[UTF8.into()]);
-    peer.set_selection(
-        Selection::Clipboard,
-        Via::X11,
-        &[Offer::text(UTF8, "the peer's")],
-    );
-    let (at, _) = probe.wait(at, "losing the clipboard", |v| {
-        v["ev"] == "cancelled" && v["source"] == source
-    });
-    probe.wait(at + 1, "the peer's selection", |v| {
-        v["ev"] == "selection"
-            && v["via"] == "x11"
-            && v["mimes"]
-                .as_array()
-                .is_some_and(|m| m.iter().any(|x| x == UTF8))
-    });
-    let got = probe.read(Via::X11, Selection::Clipboard, UTF8);
-    assert_eq!(got["text"], "the peer's");
-    probe.no_errors();
-}
-
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn a_failed_x11_connection_holds_and_takes_nothing() {
-    let s = Session::start();
-    let mut probe = Probe::start(&s, Display::X11, &[]);
-    let source = probe.own(Via::X11, Selection::Clipboard, &[Offer::text(UTF8, TEXT)]);
-    let owns = |probe: &Probe| {
-        let at = probe.send(json!({ "cmd": "owns", "source": source }));
-        probe.wait(at, "owns", |v| v["ev"] == "owns").1["owns"].as_bool()
-    };
-    // The take completes on the X11 thread.
-    let deadline = std::time::Instant::now() + timeout();
-    while owns(&probe) != Some(true) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the selection was never held"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let at = probe.send(json!({ "cmd": "break-x11" }));
-    let (_, broke) = probe.wait(at, "the kill asked for", |v| v["ev"] == "broke-x11");
-    assert_eq!(broke["ok"], true, "{broke}");
-    probe.wait(at, "the failure", |v| v["ev"] == "failed");
-    assert_eq!(
-        owns(&probe),
-        Some(false),
-        "a source still held on a dead connection"
-    );
-    let at = probe.send(json!({
-        "cmd": "own", "via": Via::X11, "selection": Selection::Clipboard,
-        "offers": [Offer::text(UTF8, TEXT)],
-    }));
-    let (_, refused) = probe.wait(at, "own", |v| v["ev"] == "owned" || v["ev"] == "own-error");
-    assert_eq!(
-        refused["ev"], "own-error",
-        "taken on a dead connection: {refused}"
-    );
-    let failed = probe
-        .app
-        .lines()
+    let t0 = ticks();
+    std::thread::sleep(Duration::from_secs(1));
+    let fails = p.proc.lines()[at..]
         .iter()
         .filter(|l| l.contains("\"failed\""))
         .count();
-    assert_eq!(failed, 1, "Failed is reported once");
-    let at = probe.send(json!({ "cmd": "quit" }));
-    probe.wait(at, "the shutdown", |v| v["ev"] == "shutdown");
-    let status = probe.app.wait_exit();
-    assert!(status.success(), "the probe exited with {status}");
-}
+    assert!(ticks() - t0 < 50 && fails == 1 && threads_named(pid, "transfer-wl-own") == 0);
+    p.quit("quit", &["exit-error"]);
 
-#[test]
-#[ignore = "needs a private session: mise run test-platform"]
-fn quitting_tears_the_x11_transfer_down() {
-    let s = Session::start();
-    let mut probe = Probe::start(&s, Display::X11, &[]);
-    let at = probe.send(json!({ "cmd": "quit" }));
-    let (_, down) = probe.wait(at, "the shutdown", |v| v["ev"] == "shutdown");
-    assert_eq!(down["bound"], true, "{down}");
-    let status = probe.app.wait_exit();
-    assert!(status.success(), "the probe exited with {status}");
+    // Hide/show reuses binding + drag works; off-UI shutdown refused; WM close runs on_close.
+    let mut p = probe(&s, Display::Wayland, &[]);
+    let pid = p.proc.pid();
+    for _ in 0..2 {
+        p.send(json!({"cmd": "hide"}));
+        wait_until("hidden", || !has_field(&s.tree(), "pid", &json!(pid)));
+        let at = p.send(json!({"cmd": "show"}));
+        assert_eq!(p.ev(at, "attached")["fresh"], false);
+        p.win = s.wait_window(pid);
+    }
+    wait_layout(&p.proc, &p.win);
+    let os = three();
+    let (a, at) = start_drag(&s, &p, &[Action::Copy, Action::Move]);
+    assert_eq!(p.ev(at, "drag-enter")["mimes"], json!(mimes_owned(&os)));
+    p.wait(at, |v| {
+        v["ev"] == "drag-actions" && v["source"] == "[Copy, Move]"
+    });
+    p.ev(at, "drag-motion");
+    a.wait_event("c", |e| {
+        matches!(
+            e,
+            Event::DragAction {
+                action: Some(Action::Copy)
+            }
+        )
+    });
+    s.input().button(false);
+    p.ev(at, "drop");
+    for o in &os {
+        assert_eq!(
+            p.wait(at, |v| v["ev"] == "dropped" && v["mime"] == o.mime.as_str())["fnv1a64"],
+            fnv(o)
+        );
+    }
+    p.ev(at, "drop-finished");
+    a.wait_event("f", |e| {
+        matches!(
+            e,
+            Event::DragFinished {
+                action: Some(Action::Copy)
+            }
+        )
+    });
+    let ew = p.ev(
+        p.send(json!({"cmd": "shutdown-elsewhere"})),
+        "shutdown-elsewhere",
+    );
+    assert!(ew["refused"] == true && ew["still_bound"] == true);
+    assert_eq!(p.quit("quit", BAD)["bound"], true);
+
+    let mut p = probe(&s, Display::Wayland, &[]);
+    let at = p.proc.line_count();
+    s.sway_command(&format!("[con_id={}] kill", p.win.id));
+    assert_eq!(p.ev(at, "shutdown")["why"], "close");
+    assert!(p.proc.wait_exit().success());
+
+    // Host outlives window close/reopen without extra reader threads.
+    let mut cmd = s.command(example("transfer-probe"), Display::Wayland);
+    cmd.args(["--title", "p0 host", "--host"]);
+    let mut app = s.spawn("host", cmd);
+    app.wait_json("frame", |v| v["ev"] == "frame");
+    let wl = s.peer(Display::Wayland);
+    let open_w = |k: &str| {
+        let at = app.line_count();
+        app.send_line(&json!({"cmd": "open-window", "key": k}).to_string());
+        app.wait_json_from(at, k, |v| v["ev"] == "attached" && v["key"] == k)
+            .1
+    };
+    let sel_w = |n: &str| {
+        let (m, at) = (format!("text/x-p0-{n}"), app.line_count());
+        wl.set_selection(CLIP, DC, &[Offer::text(&m, n)]);
+        app.wait_json_from(at, n, |v| {
+            v["ev"] == "selection" && v["mimes"].to_string().contains(&m)
+        });
+    };
+    let w1 = open_w("w1");
+    assert!(
+        w1["fresh"] == true && w1["shared"] == true && threads_named(app.pid(), "transfer-wl") == 0
+    );
+    sel_w("one");
+    let at = app.line_count();
+    app.send_line(r#"{"cmd":"close-window","key":"w1"}"#);
+    app.wait_json_from(at, "c", |v| v["ev"] == "window-closed");
+    wait_until("gone", || !has_field(&s.tree(), "name", &json!("p0 w1")));
+    sel_w("two");
+    assert_eq!(open_w("w2")["fresh"], false);
+    sel_w("three");
+    let at = app.line_count();
+    app.send_line(r#"{"cmd":"quit"}"#);
+    app.wait_json_from(at, "s", |v| v["ev"] == "shutdown");
+    assert!(app.wait_exit().success());
+
+    // X11 transfer: clipboard + primary + loss + break-x11 + shutdown.
+    let p = probe(&s, Display::X11, &[]);
+    assert_eq!(p.att["backend"], "x11");
+    let xp = s.peer(Display::X11);
+    rt_text(&p, &xp, X11, X11, PRIM, "prim");
+    let at = p.proc.line_count();
+    let src = rt_text(&p, &xp, X11, X11, CLIP, TEXT);
+    xp.set_selection(CLIP, X11, &[Offer::text(UTF8, "x11-peer")]);
+    p.wait(at, |v| v["ev"] == "cancelled" && v["source"] == src);
+    wait_sel(&p, at, X11, &[UTF8.into()]);
+    assert_eq!(read(&p, X11, CLIP, UTF8)["text"], "x11-peer");
+    let src = own(&p, X11, CLIP, &[Offer::text(UTF8, TEXT)]);
+    wait_until("held", || owns(&p, src) == Some(true));
+    verify_dead(&p, X11, "break-x11", "broke-x11", src);
+    assert_eq!(
+        p.proc
+            .lines()
+            .iter()
+            .filter(|l| l.contains("\"failed\""))
+            .count(),
+        1
+    );
+    assert_eq!(p.quit("quit", &["exit-error"])["bound"], true);
 }

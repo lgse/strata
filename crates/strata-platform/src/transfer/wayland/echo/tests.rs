@@ -3,69 +3,29 @@
 use super::Echoes;
 
 #[test]
-fn a_write_with_no_selection_event_before_its_sync_was_dropped() {
-    let mut e = Echoes::default();
-    e.arm(7);
-    assert!(e.done(7));
-}
-
-#[test]
-fn a_write_echoed_before_its_sync_took() {
-    let mut e = Echoes::default();
-    e.arm(7);
-    e.selection();
-    assert!(!e.done(7));
-}
-
-#[test]
-fn a_selection_event_from_before_a_write_doesnt_count_for_it() {
-    let mut e = Echoes::default();
-    e.arm(1);
-    e.selection();
-    e.arm(2);
-    assert!(!e.done(1));
-    assert!(e.done(2));
-}
-
-#[test]
-fn a_sync_for_a_write_never_armed_says_nothing() {
+fn echoes_track_dropped_vs_accepted_writes_in_order() {
     let mut e = Echoes::default();
     assert!(!e.done(3));
     e.arm(3);
-    assert!(e.done(3));
-    assert!(!e.done(3), "each sync answers once");
-}
+    assert!(e.done(3) && !e.done(3) && e.was_dropped(3));
 
-#[test]
-fn with_two_writes_in_flight_one_echo_answers_only_the_first() {
+    // Selection before sync accepts; prior selection does not satisfy a later arm.
     let mut e = Echoes::default();
     e.arm(1);
-    e.arm(2);
     e.selection();
-    assert!(!e.done(1), "the first took");
-    assert!(e.done(2), "the second was dropped");
-}
+    e.arm(2);
+    assert!(!e.done(1) && !e.was_dropped(1));
+    assert!(e.done(2) && e.was_dropped(2) && !e.was_dropped(99));
 
-#[test]
-fn a_second_event_before_the_first_sync_answers_no_later_write() {
-    let mut e = Echoes::default();
-    e.arm(1);
-    e.arm(2);
-    e.selection();
-    e.selection();
-    assert!(!e.done(1));
-    assert!(e.done(2), "the second write had no echo of its own");
-}
-
-#[test]
-fn a_dropped_write_is_remembered_and_one_that_took_isnt() {
-    let mut e = Echoes::default();
-    e.arm(1);
-    e.done(1);
-    e.arm(2);
-    e.selection();
-    e.done(2);
-    assert!(e.was_dropped(1));
-    assert!(!e.was_dropped(2));
-    assert!(!e.was_dropped(3), "never written");
+    // Two writes in flight: even two selection events before first sync only answer the first.
+    for extra_sel in [false, true] {
+        let mut e = Echoes::default();
+        e.arm(1);
+        e.arm(2);
+        e.selection();
+        if extra_sel {
+            e.selection();
+        }
+        assert!(!e.done(1) && e.done(2));
+    }
 }

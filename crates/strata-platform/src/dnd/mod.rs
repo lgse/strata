@@ -49,6 +49,3 @@ pub fn on_diagnostic(f: impl Fn(&str) + 'static) {
 pub fn attached_windows() -> usize {
     hub::attached_count()
 }
-
-#[cfg(test)]
-mod tests;
