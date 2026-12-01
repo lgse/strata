@@ -35,12 +35,14 @@ pub(crate) fn chooser_app(window: ChooserWindow) -> rune::App<App> {
         ..AppSpec::new(OPENING_TITLE, window.size, || unreachable!(), shell::view)
     })
     .app_id(CHOOSER_APPLICATION_ID)
+    .float_on_open()
     .window_options(WindowOptions {
         borderless: true,
         visible: window.visible,
         transparent: true,
         ..WindowOptions::default()
     })
+    .centered()
     .on_field_menu(menus::open_field_menu)
     .on_modifiers(shell::modifiers)
     .on_rest(on_rest)

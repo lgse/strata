@@ -90,7 +90,8 @@ pub(super) fn build_indexed_select(
     let surface = kit
         .elevate(listbox, &kit.elevation.floating)
         .on_key_preview(crate::commands::key_preview)
-        .modal(true, move |app: &mut App| close_modal(app));
+        .modal(true, move |app: &mut App| close_modal(app))
+        .modal_wheel_outside(true);
     layer.push(popover::anchored(
         kit,
         surface,

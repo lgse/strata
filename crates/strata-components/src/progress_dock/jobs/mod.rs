@@ -409,6 +409,7 @@ impl<S: 'static> Jobs<S> {
                 .key(format!("{key}-list"))
                 .role("dialog")
                 .label(words.title.clone())
+                .directional_focus()
                 .w(LIST_WIDTH)
                 .max_w(LIST_WIDTH)
                 .max_h(LIST_MAX_HEIGHT)

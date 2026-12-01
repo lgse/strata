@@ -370,6 +370,7 @@ impl<S: 'static> Render<'_, S> {
             let modal_dismiss = self.on_dismiss.clone();
             top.focus_return(anchor_key)
                 .modal_tx(true, move |s: &mut S, tx: &mut Tx| modal_dismiss(s, tx))
+                .modal_secondary_repost(true)
         };
         layer.push(popover::anchored(
             kit,

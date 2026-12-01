@@ -93,9 +93,12 @@ pub(crate) fn open_requested(app: &mut App) {
     let ui = UI.with(|cell| cell.get().copied());
     match ui.zip(super::windowed::handle_of(id)) {
         Some((ui, handle)) => {
-            let placement = shell::window_handle(app).and_then(WindowHandle::placement);
+            let window = shell::window_handle(app);
+            let placement = window.and_then(WindowHandle::placement);
+            let display = window.and_then(WindowHandle::display);
             let size = resolved_chooser_size(
                 placement.as_ref(),
+                display.as_ref(),
                 rune::displays,
                 request.request.parent_size_hint,
             );
@@ -277,10 +280,11 @@ fn waking(completion: Completion, browser: AppHandle<App>) -> Completion {
 
 fn resolved_chooser_size(
     placement: Option<&rune::WindowPlacement>,
+    display: Option<&rune::Display>,
     displays: impl FnOnce() -> Vec<rune::Display>,
     parent_size_hint: Option<(i32, i32)>,
 ) -> (f32, f32) {
-    let monitor = super::monitor::resolve_floating_monitor(placement, displays);
+    let monitor = super::monitor::resolve_floating_monitor(placement, display, displays);
     let (width, height) = chooser_initial_dimensions(monitor, parent_size_hint);
     #[expect(clippy::cast_precision_loss, reason = "window dimensions fit f32")]
     (width as f32, height as f32)

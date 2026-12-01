@@ -3893,3 +3893,93 @@ fn update_model_remaps_anonymous_submenus_by_label_without_crossing_bars() {
     assert!(st.submenu().is_empty());
     assert_eq!(st.scroll_bar_count(), 1);
 }
+
+#[test]
+fn outside_secondary_click_dismisses_and_reposts_to_another_target() {
+    struct RetargetHost {
+        look: Look,
+        menu: ContextMenuState,
+        opened_for: Vec<u64>,
+        dismissed: u32,
+    }
+    fn open_for(s: &mut RetargetHost, id: u64, at: Point) {
+        s.opened_for.push(id);
+        let model =
+            MenuModel::new().section(Section::new([Item::new("open", format!("Open {id}"))]));
+        s.menu.open(MenuTarget::Entry(EntryId::new(id)), at, model);
+    }
+    fn view(s: &RetargetHost, _: &mut Cx<RetargetHost>) -> El {
+        let mut layer = Vec::new();
+        let anchor = ContextMenu::new(
+            "m",
+            |s: &RetargetHost| &s.menu,
+            |s: &mut RetargetHost| &mut s.menu,
+        )
+        .name("Target")
+        .on_dismiss(|s: &mut RetargetHost, _| s.dismissed += 1)
+        .build(s, &s.look, &mut layer);
+        let root = col()
+            .w_full()
+            .h_full()
+            .gap(16.0)
+            .padding(20.0)
+            .child(anchor)
+            .child(
+                rune::el()
+                    .key("target-1")
+                    .size(120.0, 32.0)
+                    .on_secondary_press(|s: &mut RetargetHost, p, _| {
+                        open_for(s, 1, Point::new(p.x, p.y));
+                    }),
+            )
+            .child(
+                rune::el()
+                    .key("target-2")
+                    .size(120.0, 32.0)
+                    .on_secondary_press(|s: &mut RetargetHost, p, _| {
+                        open_for(s, 2, Point::new(p.x, p.y));
+                    }),
+            );
+        rune_kit::root(root, layer)
+    }
+
+    let mut rt = Runtime::new(
+        RetargetHost {
+            look: Look::fallback(false),
+            menu: ContextMenuState::new(),
+            opened_for: Vec::new(),
+            dismissed: 0,
+        },
+        view,
+        (W, H),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    let click_secondary = |rt: &mut Runtime<RetargetHost>, key: &str| {
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .expect("target element")
+            .rect;
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        rt.secondary_down(cx, cy);
+        rt.frame(1.0 / 60.0);
+        rt.secondary_up(cx, cy);
+        rt.frame(1.0 / 60.0);
+    };
+
+    click_secondary(&mut rt, "target-1");
+    assert_eq!(rt.state.opened_for, [1]);
+    assert!(rt.state.menu.is_open());
+
+    // A single secondary click on target-2 dismisses target-1's menu and opens target-2's.
+    click_secondary(&mut rt, "target-2");
+    assert_eq!(rt.state.dismissed, 1);
+    assert_eq!(rt.state.opened_for, [1, 2]);
+    assert_eq!(
+        rt.state.menu.target().and_then(MenuTarget::entry),
+        Some(EntryId::new(2))
+    );
+}
