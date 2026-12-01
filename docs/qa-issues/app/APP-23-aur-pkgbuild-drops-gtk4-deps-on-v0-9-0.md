@@ -1,7 +1,7 @@
 ---
 id: APP-23
 title: "Committed AUR PKGBUILD and .SRCINFO drop GTK4 dependencies while still pointing at GTK4 release v0.9.0"
-status: open
+status: fixed
 severity: P2
 area: app
 source_pass: pass1
@@ -49,3 +49,9 @@ consolidated_ids: []
 
 - Either restore the transitional GTK4/SourceView/GStreamer dependencies in `packaging/aur/PKGBUILD.in` (and regenerate `PKGBUILD`/`.SRCINFO`) until the first Rune release tag is published (mirroring `install.sh:15-17`), or revert the committed `strata-bin`/`strata-rc-bin` files to `main`'s `0.9.0` state until the Rune release PR updates `_releasever` and `depends` together.
 - Verify with `scripts/update_aur.py --check` and `namcap` before merging `strata-next` to `main`.
+
+## Resolution
+
+- Commit `82c822401` (merged via PR #2891) restored `packaging/aur/PKGBUILD.in`, `packaging/aur/strata-bin/{PKGBUILD,.SRCINFO}`, and `packaging/aur/strata-rc-bin/{PKGBUILD,.SRCINFO}` to match `main`'s GTK4 `v0.9.0` state (`depends` retains `gstreamer>=1.20`, `gst-plugins-base`, `gtk4>=4.12`, and `gtksourceview5`; `optdepends` retains `gst-libav` and `gst-plugins-good`), keeping zero diff against `main` so merging `strata-next` does not trigger `.github/workflows/publish-aur.yml` before the first Rune release is published.
+- Added offline regression tests in `scripts/test_update_aur.py` (`test_committed_packages_match_template_and_srcinfo` and `test_committed_gtk4_packages_retain_gtk4_runtime_dependencies`) verifying that committed AUR packages match `PKGBUILD.in` and `.SRCINFO`, and retain GTK4/SourceView/GStreamer runtime dependencies whenever `_releasever` points at a pre-Rune (`<= 1.2.2`) release.
+- Verified with `python3 -m unittest discover -s scripts -p 'test_update_aur.py'` and `python3 scripts/update_aur.py --stable 0.9.0 --preview 0.9.0 --check`.
