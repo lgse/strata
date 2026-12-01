@@ -278,7 +278,7 @@ pub(crate) fn arm_chord(app: &mut App, kind: ChordKind, rows: Vec<(String, Strin
     if kind != ChordKind::BookmarkGo && std::mem::replace(&mut app.tenxer.bookmark_pending, false) {
         app.tenxer.bookmark_revision = app.tenxer.bookmark_revision.wrapping_add(1);
     }
-    crate::sidebar::show_keycaps(app, kind == ChordKind::Go);
+    crate::sidebar::show_keycaps(app, matches!(kind, ChordKind::Go | ChordKind::PreviewTop));
     let options = rows
         .into_iter()
         .filter(|(cap, _)| !cap.is_empty())
