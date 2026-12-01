@@ -24,6 +24,16 @@ impl Dates {
         self.epoch
     }
 
+    /// Whether a refresh period is currently armed.
+    pub(crate) fn is_armed(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// Disarms any active refresh period, returning whether one was armed.
+    pub(crate) fn disarm(&mut self) -> bool {
+        self.since.take().is_some()
+    }
+
     pub(crate) fn tick(&mut self, live: bool, clock: f64) -> Tick {
         if !live {
             self.since = None;

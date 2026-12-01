@@ -648,6 +648,9 @@ pub(super) fn render_ready(app: &mut App, loaded: Preview, tx: &mut Tx) {
     }
     app.preview.viewer.reset_viewport(tx);
     reapply_active_find(app, tx);
+    if super::is_relative_header_live(app) && !app.preview.dates.is_armed() {
+        tx.wake_after(Duration::ZERO);
+    }
 }
 
 fn build_ready_viewer(app: &mut App, loaded: Preview, focus_archive: bool, tx: &mut Tx) -> Viewer {

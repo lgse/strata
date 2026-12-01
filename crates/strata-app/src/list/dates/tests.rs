@@ -33,4 +33,15 @@ fn relative_dates_read_again_every_thirty_seconds_and_nothing_wakes_otherwise() 
         epochs.push(dates.epoch());
     }
     assert_eq!(epochs, [0, 0, 1, 1, 2, 2, 2, 2, 3]);
+    assert!(dates.is_armed());
+    assert!(dates.disarm());
+    assert!(!dates.is_armed());
+    assert!(!dates.disarm());
+    assert_eq!(
+        dates.tick(true, 132.0),
+        Tick {
+            moved: false,
+            wake: wake(30.0),
+        }
+    );
 }

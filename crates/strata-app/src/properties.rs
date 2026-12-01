@@ -77,6 +77,7 @@ struct Single {
     spinning: bool,
     contains: Option<String>,
     warning: Option<String>,
+    modified_unix_seconds: Option<i64>,
     modified: String,
     opens_with: String,
     hidden: String,
@@ -423,7 +424,10 @@ fn open_single(
         |entry| entry.display_name.clone(),
     );
     let initial_size = initial_size_text(entry.as_ref(), measuring);
-    let modified = initial_modified_text(entry.as_ref());
+    let modified_unix_seconds = entry
+        .as_ref()
+        .and_then(|entry| crate::listing::known(&entry.modified_unix_seconds));
+    let modified = format_modified_text(modified_unix_seconds);
     let header_icon = single_header_icon(
         &location,
         entry.as_ref(),
@@ -453,6 +457,7 @@ fn open_single(
         spinning: measuring,
         contains: measuring.then(|| measure::directory_counts_label(&DirectorySummary::default())),
         warning: None,
+        modified_unix_seconds,
         modified,
         opens_with: "—".to_owned(),
         hidden: tr(if name.starts_with('.') { "Yes" } else { "No" }),
@@ -483,11 +488,27 @@ fn initial_size_text(entry: Option<&FileEntry>, measuring: bool) -> String {
     }
 }
 
-fn initial_modified_text(entry: Option<&FileEntry>) -> String {
-    match entry.and_then(|entry| crate::listing::known(&entry.modified_unix_seconds)) {
+fn format_modified_text(seconds: Option<i64>) -> String {
+    match seconds {
         Some(seconds) => modified_date_for_seconds(seconds, DateDisplay::Full),
         None => "—".to_owned(),
     }
+}
+
+/// Reformats the open Properties dialog's modified timestamp for the active date format.
+pub(crate) fn sync_date_format(app: &mut App) -> bool {
+    if !app.properties.open {
+        return false;
+    }
+    let Some(Dialog::Single(single)) = app.properties.dialog.as_mut() else {
+        return false;
+    };
+    let next = format_modified_text(single.modified_unix_seconds);
+    if single.modified == next {
+        return false;
+    }
+    single.modified = next;
+    true
 }
 
 fn single_header_icon(
@@ -562,7 +583,9 @@ fn apply_info(app: &mut App, generation: u64, info: &gio::FileInfo) -> bool {
         single.size = file_size(info.size().max(0) as u64);
     }
     if let Some(time) = info.modification_date_time() {
-        single.modified = modified_date_for_seconds(time.to_unix(), DateDisplay::Full);
+        let seconds = time.to_unix();
+        single.modified_unix_seconds = Some(seconds);
+        single.modified = format_modified_text(Some(seconds));
     }
     single.hidden = tr(if info_is_hidden(info) { "Yes" } else { "No" });
     apply_content_type(single, info);

@@ -1069,3 +1069,107 @@ fn properties_media_and_raw_metadata_values_can_be_selected_and_copied() {
         },
     );
 }
+
+#[test]
+fn open_properties_dialog_reformats_modified_timestamp_live_on_date_format_change() {
+    use strata_core::util::{DateDisplay, DateFormat, modified_date_for_seconds, set_date_format};
+
+    hosted(
+        MODULE,
+        "open_properties_dialog_reformats_modified_timestamp_live_on_date_format_change",
+        |mut host| {
+            let folder = fixture();
+            let todo = folder.path().join("todo.txt");
+            let docs = folder.path().join("documents");
+            open_fixture(&mut host, folder.path());
+
+            let set_live_format = |host: &mut Offscreen, format: DateFormat| {
+                host.runtime().update(move |app: &mut App, tx: &mut Tx| {
+                    shell::saved(app)
+                        .change(|settings| settings.date_format = format.as_str().to_owned());
+                    shell::sync_live_preferences(app, tx);
+                });
+                idle(host);
+            };
+
+            let single_modified = |host: &Offscreen| match &host.app().properties.dialog {
+                Some(Dialog::Single(single)) => {
+                    (single.modified_unix_seconds, single.modified.clone())
+                }
+                _ => panic!("expected Single Properties dialog"),
+            };
+
+            let assert_rendered_modified = |host: &Offscreen, expected: &str| {
+                let elements = host.elements();
+                let (_, modified_val) = detail_row_pair(&elements, "MODIFIED");
+                assert_eq!(
+                    modified_val.label.as_deref(),
+                    Some(expected),
+                    "rendered Properties MODIFIED row must match active date format"
+                );
+            };
+
+            // 1. Single-file Properties opened from a listing row reformats live across formats.
+            let todo_id = shell::id_of(host.app(), &Location::local(&todo));
+            assert_eq!(run_on(&mut host, On::Row((0, todo_id))), Outcome::Ran);
+            assert!(
+                host.run_until(PATIENCE, |h| single_modified(h).0.is_some()),
+                "Single Properties retains modified_unix_seconds"
+            );
+            let (seconds, initial_text) = single_modified(&host);
+            let seconds = seconds.expect("known mtime");
+
+            set_date_format(DateFormat::Relative);
+            let expected_relative = modified_date_for_seconds(seconds, DateDisplay::Full);
+            assert_eq!(initial_text, expected_relative);
+            assert_rendered_modified(&host, &expected_relative);
+
+            set_live_format(&mut host, DateFormat::Iso8601);
+            let expected_iso = modified_date_for_seconds(seconds, DateDisplay::Full);
+            assert_ne!(expected_iso, expected_relative);
+            assert_eq!(single_modified(&host).1, expected_iso);
+            assert_rendered_modified(&host, &expected_iso);
+
+            set_live_format(&mut host, DateFormat::Long);
+            let expected_long = modified_date_for_seconds(seconds, DateDisplay::Full);
+            assert_ne!(expected_long, expected_iso);
+            assert_eq!(single_modified(&host).1, expected_long);
+            assert_rendered_modified(&host, &expected_long);
+
+            set_live_format(&mut host, DateFormat::Relative);
+            assert_eq!(single_modified(&host).1, expected_relative);
+            assert_rendered_modified(&host, &expected_relative);
+
+            // 2. Location-only Properties (populated asynchronously by apply_info) also reformats live.
+            press(&mut host, Key::Escape, Mods::default());
+            assert_eq!(
+                run_on(&mut host, On::Place(Location::local(&docs))),
+                Outcome::Ran
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| single_modified(h).0.is_some()),
+                "location-only Properties captures modified_unix_seconds from apply_info"
+            );
+            let docs_seconds = single_modified(&host).0.expect("docs mtime");
+
+            set_live_format(&mut host, DateFormat::Iso8601);
+            let docs_iso = modified_date_for_seconds(docs_seconds, DateDisplay::Full);
+            assert_eq!(single_modified(&host).1, docs_iso);
+            assert_rendered_modified(&host, &docs_iso);
+
+            set_live_format(&mut host, DateFormat::Long);
+            let docs_long = modified_date_for_seconds(docs_seconds, DateDisplay::Full);
+            assert_ne!(docs_long, docs_iso);
+            assert_eq!(single_modified(&host).1, docs_long);
+            assert_rendered_modified(&host, &docs_long);
+
+            // 3. Closed dialog reports no change on sync_date_format.
+            press(&mut host, Key::Escape, Mods::default());
+            set_date_format(DateFormat::Relative);
+            assert!(
+                !super::sync_date_format(host.app_mut()),
+                "closed Properties dialog must not report a change on sync_date_format"
+            );
+        },
+    );
+}

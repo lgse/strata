@@ -158,7 +158,7 @@ pub(crate) fn follow_look_tx(app: &mut App, tx: &mut Tx) {
     window.themes.apply_tx(look, next, tx);
     sync_window_backdrop_tx(app, tx);
     crate::appearance::density::follow_saved(app);
-    crate::preview::refresh_header(app);
+    let _ = crate::preview::refresh_header(app);
     crate::preview::sync_theme(app);
 }
 
@@ -170,10 +170,11 @@ pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
     app.columns.sync_date_format(format);
     app.icons.sync_date_format(format);
     app.list.sync_date_format(format);
+    let properties = crate::properties::sync_date_format(app);
     if app.list.is_relative_dates() {
         tx.wake_after(Duration::ZERO);
     }
-    if crate::preview::sync_preferences(app) {
+    if crate::preview::sync_preferences(app) || properties {
         tx.wake_after(Duration::ZERO);
     }
 }

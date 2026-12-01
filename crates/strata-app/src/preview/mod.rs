@@ -9,6 +9,7 @@ use strata_components::preview_drawer::{
 use strata_core::{
     i18n::tr,
     model::{EntryKind, FileEntry, Location, MetadataValue},
+    util::DateFormat,
 };
 use strata_fs::services::{
     PreviewContent,
@@ -93,6 +94,7 @@ pub(crate) struct Preview {
     outgoing_audio_art: Option<strata_components::media_player::Art>,
     /// A file opened externally, held from autoplaying until played by hand or replaced.
     handed_off: Option<Location>,
+    dates: crate::list::dates::Dates,
 }
 
 /// A preview load paused while a file operation holds a release fence.
@@ -321,10 +323,42 @@ pub(crate) fn show_message_body_for_test(app: &mut App, can_open: bool, tx: &mut
     arm_focus_handoff(app, tx);
 }
 
-pub(crate) fn refresh_header(app: &mut App) {
-    if let Some((entry, content_type)) = &app.preview.header_source {
-        app.preview.header = load::identity_for(&app.look, entry, content_type.as_deref());
+fn header_matches(a: &HeaderInfo, b: &HeaderInfo) -> bool {
+    a.icon.map(std::ptr::from_ref) == b.icon.map(std::ptr::from_ref)
+        && a.title == b.title
+        && a.details == b.details
+}
+
+pub(crate) fn refresh_header(app: &mut App) -> bool {
+    let Some((entry, content_type)) = &app.preview.header_source else {
+        return false;
+    };
+    let next = load::identity_for(&app.look, entry, content_type.as_deref());
+    if header_matches(&app.preview.header, &next) {
+        return false;
     }
+    app.preview.header = next;
+    true
+}
+
+pub(super) fn is_relative_header_live(app: &App) -> bool {
+    is_visible(app)
+        && app
+            .preview
+            .header_source
+            .as_ref()
+            .is_some_and(|(entry, _)| {
+                matches!(entry.modified_unix_seconds, MetadataValue::Known(_))
+            })
+        && strata_core::util::date_format() == DateFormat::Relative
+}
+
+fn redate(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
+    let tick = app.preview.dates.tick(is_relative_header_live(app), clock);
+    if let Some(wake) = tick.wake {
+        tx.wake_after(wake);
+    }
+    tick.moved && refresh_header(app)
 }
 
 /// Refreshes the open viewer's listing position eyebrow and media stepping bounds.
@@ -362,8 +396,9 @@ pub(crate) fn sync_preferences(app: &mut App) -> bool {
     let audio = app.preview.viewer.sync_audio(volume, muted);
     app.preview.loader.set_media_backend(backend);
     let keys = media::sync_keys(app);
-    refresh_header(app);
-    audio | keys | sync_theme_inner(app)
+    let header = refresh_header(app);
+    let dates_disarmed = !is_relative_header_live(app) && app.preview.dates.disarm();
+    audio | keys | header | dates_disarmed | sync_theme_inner(app)
 }
 
 /// Steps a visible media preview to the previous or next sibling media file.
@@ -427,6 +462,7 @@ impl Part for Preview {
             stepped: None,
             outgoing_audio_art: None,
             handed_off: None,
+            dates: crate::list::dates::Dates::default(),
         }
     }
 
@@ -467,6 +503,7 @@ impl Part for Preview {
         let pdf = pdf::poll(app, clock, tx);
         let route = route::poll(app, clock, tx);
         let media = media::poll(app, clock, tx);
+        let redated = redate(app, clock, tx);
         blocks
             | media_theme
             | viewer
@@ -479,6 +516,7 @@ impl Part for Preview {
             | msg_focus
             | focus_changed
             | sidebar_rail
+            | redated
     }
 
     fn switched(app: &mut App, tx: &mut Tx) {
@@ -507,6 +545,7 @@ impl Part for Preview {
         app.preview.viewer.stop();
         app.preview.viewer = Viewer::Empty;
         app.preview.last_content_width = None;
+        app.preview.dates.disarm();
         clear_focus_handoff(app);
         app.preview.content_focus = ContentFocus::None;
         session::evict_current(app);
@@ -517,11 +556,14 @@ impl Part for Preview {
         app.preview.reload_on_tab_shown = app.preview.enabled && app.preview.current.is_some();
     }
 
-    fn tab_shown(app: &mut App, _tx: &mut Tx) {
+    fn tab_shown(app: &mut App, tx: &mut Tx) {
         app.preview.tab_shown = true;
         clear_focus_handoff(app);
         ensure_operations_watch(app);
         let _ = sync_preferences(app);
+        if is_relative_header_live(app) && !app.preview.dates.is_armed() {
+            tx.wake_after(Duration::ZERO);
+        }
         let prefs = shell::preferences(app);
         app.columns.refresh_mirror_preferences(prefs);
         session::sync_reservation(app);
@@ -765,6 +807,9 @@ fn on_suspend(app: &mut App, suspended: bool, tx: &mut Tx) {
 fn suspend_drawer(app: &mut App, tx: &mut Tx) {
     clear_focus_handoff(app);
     app.preview.outgoing_audio_art = None;
+    if app.preview.dates.disarm() {
+        tx.wake_after(Duration::ZERO);
+    }
     if app.preview.loader.is_active() {
         app.preview.loader.cancel();
         app.preview.loader.defer_on_resume = true;
@@ -797,6 +842,9 @@ fn resume_drawer(app: &mut App, tx: &mut Tx) {
     let reload = std::mem::replace(&mut app.preview.loader.defer_on_resume, false);
     if !app.preview.enabled {
         return;
+    }
+    if refresh_header(app) || (is_relative_header_live(app) && !app.preview.dates.is_armed()) {
+        tx.wake_after(Duration::ZERO);
     }
     if reload {
         if let Some(entry) = app.preview.current.clone() {
