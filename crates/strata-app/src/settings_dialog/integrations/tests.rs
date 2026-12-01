@@ -29,7 +29,7 @@ use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
         PageId,
-        tests::{click, press},
+        tests::{click, press, resize_window},
     },
     test_support::{
         PATIENCE, hosted,
@@ -57,9 +57,15 @@ fn has(h: &Offscreen, key: &str) -> bool {
 fn label(h: &Offscreen, key: &str) -> String {
     view::text(find(&h.tree(), key).unwrap(), "name").to_owned()
 }
-fn entry(id: &str, name: &str, category: &str, script: &[u8]) -> Entry {
+fn entry_with_description(
+    id: &str,
+    name: &str,
+    description: &str,
+    category: &str,
+    script: &[u8],
+) -> Entry {
     let m = format!(
-        "schema_version = 1\nid = \"{id}\"\nname = \"{name}\"\ndescription = \"{name}\"\ncategory = \"{category}\"\nmaintainer = \"octocat\"\nruntime = \"sh\"\nentry = \"provider.sh\"\n[[requirements]]\ncommand = \"example-daemon\"\npackages = {{ pacman = \"example-pkg\" }}\n"
+        "schema_version = 1\nid = \"{id}\"\nname = \"{name}\"\ndescription = \"{description}\"\ncategory = \"{category}\"\nmaintainer = \"octocat\"\nruntime = \"sh\"\nentry = \"provider.sh\"\n[[requirements]]\ncommand = \"example-daemon\"\npackages = {{ pacman = \"example-pkg\" }}\n"
     );
     parse(
         id,
@@ -71,6 +77,16 @@ fn entry(id: &str, name: &str, category: &str, script: &[u8]) -> Entry {
         .collect(),
     )
     .unwrap()
+}
+fn entry(id: &str, name: &str, category: &str, script: &[u8]) -> Entry {
+    entry_with_description(id, name, name, category, script)
+}
+fn rect(h: &Offscreen, key: &str) -> [f32; 4] {
+    h.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing element {key}"))
+        .rect
 }
 fn example(script: &[u8]) -> Entry {
     entry("example", "Example Cloud", "cloud", script)
@@ -489,5 +505,138 @@ fn run_focus_menu_and_security(mut host: Offscreen) {
             .file_type()
             .is_symlink()
             && !target_dir.join("provider.sh").exists()
+    );
+}
+
+fn assert_independent_row_expansion(
+    host: &mut Offscreen,
+    (left, right): (&str, &str),
+    stacked: bool,
+) {
+    let context = if stacked {
+        "stacked 2-column row"
+    } else {
+        "wide 2-column row"
+    };
+    let left_card = format!("integration-{left}-card");
+    let right_card = format!("integration-{right}-card");
+    let left_req = format!("integration-{left}-requirements");
+    let right_req = format!("integration-{right}-requirements");
+    let left_details = format!("integration-{left}-requirements-details");
+
+    let before_left = rect(host, &left_card);
+    let before_right = rect(host, &right_card);
+    let left_desc = rect(host, &format!("integration-{left}-description"));
+    let left_install = rect(host, &format!("integration-{left}-install"));
+    assert_eq!(
+        left_install[1] >= left_desc[1] + left_desc[3],
+        stacked,
+        "{context}: action placement mismatch (desc={left_desc:?}, install={left_install:?})"
+    );
+    assert!(
+        (before_left[1] - before_right[1]).abs() < 1.0 && before_right[0] > before_left[0],
+        "{context}: cards must share a row ({before_left:?} vs {before_right:?})"
+    );
+    assert!(
+        (before_left[3] - before_right[3]).abs() < 1.0,
+        "{context}: collapsed sibling cards must stay balanced ({:.1} vs {:.1})",
+        before_left[3],
+        before_right[3]
+    );
+
+    click(host, &left_req);
+    wait(host, |h| has(h, &left_details));
+    idle(host);
+
+    let after_left = rect(host, &left_card);
+    let after_right = rect(host, &right_card);
+    let right_footer = rect(host, &right_req);
+    assert!(
+        after_left[3] > before_left[3] + 20.0,
+        "{context}: expanding requirements must grow the toggled card ({:.1} -> {:.1})",
+        before_left[3],
+        after_left[3]
+    );
+    assert!(
+        (after_right[3] - before_right[3]).abs() < 1.0,
+        "{context}: collapsed sibling card must not stretch ({:.1} -> {:.1})",
+        before_right[3],
+        after_right[3]
+    );
+    let right_bottom = after_right[1] + after_right[3];
+    let footer_bottom = right_footer[1] + right_footer[3];
+    assert!(
+        (right_bottom - footer_bottom).abs() <= 2.0,
+        "{context}: sibling footer ({footer_bottom:.1}) must stay flush at card bottom ({right_bottom:.1})"
+    );
+
+    click(host, &left_req);
+    wait(host, |h| !has(h, &left_details));
+    idle(host);
+    let recollapsed_left = rect(host, &left_card);
+    assert!(
+        (recollapsed_left[3] - before_left[3]).abs() < 1.0,
+        "{context}: collapsing must restore card height ({:.1} vs {:.1})",
+        recollapsed_left[3],
+        before_left[3]
+    );
+}
+
+#[test]
+fn expanding_catalog_requirements_does_not_stretch_collapsed_sibling_card() {
+    hosted(
+        MODULE,
+        "expanding_catalog_requirements_does_not_stretch_collapsed_sibling_card",
+        |mut host| {
+            let cfg = tempfile::tempdir().unwrap();
+            let root = cfg.path().join("strata/providers");
+            let short = entry_with_description(
+                "short",
+                "Short Sync",
+                "Send files to a phone.",
+                "devices",
+                b"#!/bin/sh\n",
+            );
+            let long = entry_with_description(
+                "long",
+                "Long Sync",
+                "Open selected files and folders from the Send to menu to share them with nearby devices over the local network.",
+                "devices",
+                b"#!/bin/sh\n",
+            );
+            strata_desktop::services::integration_catalog::install(&long, &root).unwrap();
+            let entries = vec![short, long];
+            host.app_mut().settings_dialog.integrations.source = make_source(
+                Arc::new(move || entries.clone()),
+                Some(root),
+                Arc::new(|e| {
+                    e.requirements()
+                        .into_iter()
+                        .map(|r| RequirementResult {
+                            satisfied: e.id == "long",
+                            requirement: r,
+                        })
+                        .collect()
+                }),
+                Some(PackageManager::Pacman),
+                None,
+            );
+
+            resize_window(&mut host, (1200.0, 760.0));
+            open_integrations(&mut host);
+            wait(&mut host, |h| {
+                has(h, "integration-short-card")
+                    && has(h, "integration-long-card")
+                    && ig(h).requirements.contains_key("short")
+                    && ig(h).requirements.contains_key("long")
+            });
+            idle(&mut host);
+
+            assert_independent_row_expansion(&mut host, ("short", "long"), false);
+
+            resize_window(&mut host, (1040.0, 760.0));
+            idle(&mut host);
+            assert_independent_row_expansion(&mut host, ("short", "long"), true);
+        },
     );
 }
