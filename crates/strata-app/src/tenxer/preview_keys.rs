@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use rune::{Key, KeyEvent, Tx};
-use strata_desktop::keys::{Command, KeyPress, Map, Match, Modifiers, bindings::*};
+use strata_desktop::keys::{Command, KeyPress, Match, Modifiers, bindings::*};
 
 use super::{ChordKind, arm_default_chord, go, keys};
 use crate::{
@@ -134,13 +134,11 @@ pub(super) fn in_preview(
         arm_default_chord(app, ChordKind::PreviewTop);
         return Some(Outcome::Ran);
     }
-    if let Some(outcome) = archive_key(app, press, at, tx) {
-        return Some(outcome);
-    }
-    if let Some(outcome) = message_key(app, press, at, tx) {
-        return Some(outcome);
-    }
-    if let Some(outcome) = document_key(app, press, at, tx) {
+    if let Some(outcome) = archive_key(app, press, at, tx)
+        .or_else(|| message_key(app, press, at, tx))
+        .or_else(|| document_key(app, press, at, tx))
+        .or_else(|| preview_hidden_key(app, press, tx))
+    {
         return Some(outcome);
     }
     if keeps_preview_key(app, press, at) {
@@ -228,10 +226,13 @@ fn document_key(app: &mut App, press: &KeyPress, at: &Situation, tx: &mut Tx) ->
     Some(Outcome::Ran)
 }
 
+fn preview_hidden_key(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    (press.is(HIDDEN_FILES) && press.binding().is_some_and(|binding| !binding.is_typed()))
+        .then(|| commands::run(app, "hidden", On::Focus, tx))
+}
+
 fn passes_through_preview(press: &KeyPress) -> bool {
     press.is_any(PASSES_THROUGH_PREVIEW)
-        || (press.is(HIDDEN_FILES.in_map(Map::Default))
-            && press.binding().is_some_and(|binding| !binding.is_typed()))
 }
 
 fn keeps_preview_key(app: &App, press: &KeyPress, at: &Situation) -> bool {

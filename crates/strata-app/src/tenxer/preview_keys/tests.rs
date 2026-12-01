@@ -998,3 +998,61 @@ fn focused_message_preview_open_button_navigation_trap_and_activation() {
         },
     );
 }
+
+#[test]
+fn focused_preview_ignores_default_table_hidden_override_and_keeps_ctrl_h_in_preview() {
+    hosted_after(
+        MODULE,
+        "focused_preview_ignores_default_table_hidden_override_and_keeps_ctrl_h_in_preview",
+        || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("settings dir")).expect("create dir");
+            let saved = concat!(
+                "tenxer_mode = true\n",
+                "single_click_previews = false\n",
+                "[keymap.default]\n",
+                "toggle_hidden_files = [\"<Control>h\", \"<Control>period\", \"F9\"]\n",
+            );
+            std::fs::write(file, saved).expect("write settings");
+        },
+        |mut host| {
+            let folder = open_names_and_focus(&mut host, &["alpha.txt", "beta.txt", ".secret.txt"]);
+            select_entry(&mut host, &folder.path().join("alpha.txt"));
+            focus_preview_via_l(&mut host, "preview-code");
+
+            let hidden_before = host.app().browser().preferences().show_hidden;
+
+            // Default-table F9 does not fire from focused preview in 10xer mode.
+            tap(&mut host, Key::Function(9), Mods::default());
+            assert_eq!(
+                host.app().browser().preferences().show_hidden,
+                hidden_before,
+                "default-table F9 must stay inert in 10xer preview"
+            );
+            assert_eq!(focused_key(&host).as_deref(), Some("preview-code"));
+
+            // 10xer non-typed Ctrl+H toggles hidden files without leaving preview.
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+            tap(&mut host, Key::Command('h'), ctrl);
+            assert_eq!(
+                host.app().browser().preferences().show_hidden,
+                !hidden_before,
+                "10xer Ctrl+H toggles hidden files in place from preview"
+            );
+            assert_eq!(focused_key(&host).as_deref(), Some("preview-code"));
+
+            // 10xer typed `.` still hands off to the listing while keeping preview open.
+            tap(&mut host, char_key("."), Mods::default());
+            wait_focused(&mut host, "columns");
+            assert_eq!(
+                host.app().browser().preferences().show_hidden,
+                hidden_before
+            );
+            assert!(preview::is_open(host.app()));
+        },
+    );
+}
