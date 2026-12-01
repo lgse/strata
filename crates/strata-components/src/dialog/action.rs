@@ -854,25 +854,17 @@ fn build_body<S: 'static>(key: &str, flex_body: bool, items: Vec<Body>, look: &L
     let bar = body_bar(key);
     let viewport = if flex_body {
         body_content
-            .key(scroll_key.clone())
-            .shrink()
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .on_scroll_offset(bar.watch())
     } else {
-        col()
-            .key(scroll_key.clone())
-            .w_full()
-            .shrink()
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .on_scroll_offset(bar.watch())
-            .child(body_content)
-    };
+        col().w_full().child(body_content)
+    }
+    .key(scroll_key.clone())
+    .shrink()
+    .min_h(0.0)
+    .scroll(ScrollSpec {
+        stick_bottom: false,
+    })
+    .scroll_margin(space.lg)
+    .on_scroll_offset(bar.watch());
     let bar_el = bar
         .build::<S>(&bar_key, &scroll_key, body_bar_look(look))
         .wheel_scrolls(scroll_key);

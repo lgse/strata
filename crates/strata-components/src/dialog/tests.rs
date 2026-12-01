@@ -1382,6 +1382,78 @@ fn overflowing_dialog_body_renders_visible_scrollbar_and_scrolls_to_bottom_conte
 }
 
 #[test]
+fn tabbing_to_clipped_dialog_body_control_scrolls_it_into_view_with_margin() {
+    const LONG_WARNING: &str = "The identity of the remote computer (192.0.2.10:2222) is unknown. \
+        This happens when you log in to a computer the first time. \
+        The identity sent by the remote computer is SHA256:abcdef0123456789abcdef0123456789.";
+    const SECOND_WARNING: &str = "If the server did not provide a fingerprint, verify it outside \
+        Strata before continuing so you can be sure no third party is intercepting the connection.";
+
+    for (text_size, paragraphs) in [
+        (14u16, vec![LONG_WARNING, SECOND_WARNING]),
+        (
+            24u16,
+            vec![
+                "The sftp:// backend isn't installed. Install your distribution's gvfs SFTP package.",
+            ],
+        ),
+    ] {
+        let mut rt = Runtime::new(
+            BodyScrollState {
+                look: Look::fallback(false).with_params(&LookParams {
+                    text_size,
+                    animations: false,
+                    ..LookParams::default()
+                }),
+                open: true,
+                paragraphs,
+                pinned: false,
+            },
+            body_scroll_view,
+            (420.0, 360.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+
+        let pin_before = find_scroll_el(&rt, "d-pin");
+        assert!(
+            pin_before.visible[3] < pin_before.rect[3] - 0.5,
+            "text_size={text_size}: fresh dialog should start with d-pin clipped"
+        );
+        for _ in 0..6 {
+            rt.key(KeyEvent {
+                key: Key::Tab,
+                mods: Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+            rt.frame(1.0 / 60.0);
+            if find_scroll_el(&rt, "d-pin").focused {
+                break;
+            }
+        }
+        let body = find_scroll_el(&rt, "d-body");
+        let pin = find_scroll_el(&rt, "d-pin");
+        assert!(
+            pin.focused,
+            "text_size={text_size}: Tab should reach the clipped body checkbox"
+        );
+        assert!(
+            pin.visible[3] >= pin.rect[3] - 0.5,
+            "text_size={text_size}: Tabbing to d-pin must reveal it completely: visible={:?} rect={:?}",
+            pin.visible,
+            pin.rect
+        );
+        assert!(
+            pin.rect[1] + pin.rect[3] < body.rect[1] + body.rect[3] - 0.5,
+            "text_size={text_size}: Tab scroll margin must keep d-pin clear of the bottom clip edge: pin={:?} body={:?}",
+            pin.rect,
+            body.rect
+        );
+    }
+}
+
+#[test]
 fn fitting_dialog_body_hides_scrollbar_and_tracks_resize_and_reopen() {
     let look = Look::fallback(false).with_params(&LookParams {
         text_size: 14,
