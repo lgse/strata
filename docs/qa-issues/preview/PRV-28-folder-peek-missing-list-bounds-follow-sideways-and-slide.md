@@ -1,7 +1,7 @@
 ---
 id: PRV-28
 title: "Folder peek lacks .bounds()/.follow_sideways() wiring in List view and 150 ms directional slide animation"
-status: open
+status: fixed
 severity: P3
 area: preview
 source_pass: pass1
@@ -55,3 +55,10 @@ consolidated_ids: []
 2. Provide clipped pane/window viewport bounds via `.bounds(...)` in `crates/strata-app/src/peek.rs:294-318` so peek cards flip or clamp cleanly inside the window at all `text_size` settings.
 3. Add a 150 ms directional slide transition matching `Placement::side` (`SlideRight` / `SlideLeft`) in `crates/strata-components/src/folder_peek/card.rs`, disabled when `!look.animations`.
 4. Add unit/offscreen tests verifying List-view folder peek stays within window bounds, dismisses on horizontal scroll, and respects `look.animations`.
+
+## Resolution
+
+- PR #3164 already wired `.bounds(list_bounds)`, `.follow_sideways(crate::peek::follow_sideways)`, and `.on_viewport(crate::peek::constrain_list_viewport)` for List view along with offscreen viewport/scroll tests in `crates/strata-app/src/peek/tests.rs`.
+- Added `PeekBehavior::slide` (default 150 ms) and replaced `HoverCard`'s default scale/fade in `crates/strata-components/src/folder_peek/card.rs` with a 150 ms directional slide+fade transition matching `Placement::side` (sliding rightward for `Side::Right` and `Side::Over`, leftward for `Side::Left`).
+- Passed `&Cx<S>` into `FolderPeek::card(...)` so the transition honors both `look.animations` and `!cx.is_reduced_motion()`, snapping immediately without lingering frames when animations are disabled or reduced motion is active.
+- Added behavioral tests in `crates/strata-components/src/folder_peek/tests.rs` and `crates/strata-app/src/peek/tests.rs` covering rightward, leftward, and trailing-edge slides, mid-slide hit-testing, folder switching/closing, and reduced-motion bypass.

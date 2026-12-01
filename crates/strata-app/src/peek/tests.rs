@@ -1116,3 +1116,82 @@ fn icons_peek_respects_narrow_and_resized_viewports() {
         },
     );
 }
+
+fn live_element(host: &Offscreen, key: &str) -> rune::ElementInfo {
+    host.elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no live element keyed {key:?}"))
+}
+
+#[test]
+fn list_peek_slides_over_150_ms_and_snaps_under_reduced_motion() {
+    in_mode(
+        "list",
+        "list_peek_slides_over_150_ms_and_snaps_under_reduced_motion",
+        |mut host| {
+            let _root = on_folder(&mut host, "documents");
+
+            // Animations on, reduced motion off: keyboard peek slides rightward over 150 ms.
+            host.runtime().set_system_reduced_motion(false);
+            host.step_virtual(0.0);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("i".to_owned()),
+                    mods: Mods::default(),
+                },
+            );
+            assert!(host.step_virtual(0.0), "opening peek starts 150 ms slide");
+            let at_0 = live_element(&host, "list-peek-card");
+            assert!(
+                at_0.rect[0] < at_0.target[0] - 8.0,
+                "List peek should slide rightward from left of target: rect={:?} target={:?}",
+                at_0.rect,
+                at_0.target
+            );
+            assert!(host.step_virtual(0.05), "still sliding at 50 ms");
+            let at_50 = live_element(&host, "list-peek-card");
+            assert!(
+                at_50.rect[0] > at_0.rect[0] && at_50.rect[0] < at_0.target[0],
+                "List peek advances rightward mid-slide: start={} at_50={} target={}",
+                at_0.rect[0],
+                at_50.rect[0],
+                at_0.target[0]
+            );
+            host.step_virtual(0.11);
+            let settled = live_element(&host, "list-peek-card");
+            assert!(
+                (settled.rect[0] - settled.target[0]).abs() < 0.1
+                    && (settled.opacity - 1.0).abs() < 1e-3,
+                "List peek settles cleanly after 150 ms: rect={:?} target={:?} op={}",
+                settled.rect,
+                settled.target,
+                settled.opacity
+            );
+
+            // Close and re-open with system reduced motion enabled: snaps immediately.
+            letter(&mut host, "i");
+            assert!(!open(&host));
+            host.runtime().set_system_reduced_motion(true);
+            host.step_virtual(0.0);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("i".to_owned()),
+                    mods: Mods::default(),
+                },
+            );
+            host.step_virtual(0.0);
+            let snapped = live_element(&host, "list-peek-card");
+            assert!(
+                (snapped.rect[0] - snapped.target[0]).abs() < 0.1
+                    && (snapped.opacity - 1.0).abs() < 1e-3,
+                "reduced motion skips the slide and snaps immediately: rect={:?} target={:?} op={}",
+                snapped.rect,
+                snapped.target,
+                snapped.opacity
+            );
+        },
+    );
+}
