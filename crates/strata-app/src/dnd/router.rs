@@ -483,7 +483,7 @@ impl Wiring {
         }
     }
 
-    fn zone(&self, key: &str) -> Option<DropZone<App>> {
+    pub(super) fn zone(&self, key: &str) -> Option<DropZone<App>> {
         self.0.registry.borrow().zone(key)
     }
 

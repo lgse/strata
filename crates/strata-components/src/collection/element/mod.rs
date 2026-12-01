@@ -855,19 +855,24 @@ fn background_zone<S: 'static>(cfg: &Rc<Config<S>>, on_drop: row::DropFn<S>) -> 
     })
     .on_move(move |s: &mut S, point, tx| {
         let st = (edge.get_mut)(s).1;
-        if st.drop_refused == Some(DropOver::Background) && !st.drop_refused_files {
+        if st.drop_refused == Some(DropOver::Background) && !st.drop_files {
             tx.live_only();
             return;
         }
         match &edge.on_drag_over {
-            Some(f) => {
+            Some(f) if st.drop_files => {
                 if !f(s, Some(Point::new(point.window_x, point.window_y)), tx) {
                     tx.live_only();
                 }
             }
+            Some(_) => tx.live_only(),
             None => route::drop_edge_scroll(&edge, s, point, false, tx),
         }
     })
+}
+
+fn offer_has_uris(offer: &crate::contract::DropOffer) -> bool {
+    offer.uris.is_some() || offer.offers(crate::contract::URI_LIST)
 }
 
 pub(super) fn note_drop_hover<S: 'static>(
@@ -881,6 +886,7 @@ pub(super) fn note_drop_hover<S: 'static>(
     let mine = |d: Option<DropOver>| d == Some(over);
     match hover {
         DropHover::Accepting => {
+            st.drop_files = offer.is_some_and(offer_has_uris);
             if mine(st.drop_refused) {
                 st.drop_refused = None;
             }
@@ -895,10 +901,7 @@ pub(super) fn note_drop_hover<S: 'static>(
             }
             st.drop_refused = match hover {
                 DropHover::Rejecting => {
-                    st.drop_refused_files = offer.is_some_and(|o| {
-                        o.uris.is_some()
-                            || o.mime_types.iter().any(|m| m == crate::contract::URI_LIST)
-                    });
+                    st.drop_files = offer.is_some_and(offer_has_uris);
                     Some(over)
                 }
                 _ if mine(st.drop_refused) => None,
@@ -920,12 +923,15 @@ pub(super) fn drag_over_hover<S: 'static>(
     let at = match hover {
         DropHover::Left => None,
         DropHover::Accepting | DropHover::Rejecting => {
-            let at = tx.drop_point().map(|p| Point::new(p.window_x, p.window_y));
-            let refused = hover == DropHover::Rejecting;
-            if refused && (at.is_none() || !(cfg.get)(s).1.drop_refused_files) {
-                return;
+            if !(cfg.get)(s).1.drop_files {
+                None
+            } else {
+                let at = tx.drop_point().map(|p| Point::new(p.window_x, p.window_y));
+                if hover == DropHover::Rejecting && at.is_none() {
+                    return;
+                }
+                at
             }
-            at
         }
     };
     f(s, at, tx);

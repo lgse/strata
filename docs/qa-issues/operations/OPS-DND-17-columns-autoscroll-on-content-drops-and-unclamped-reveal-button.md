@@ -1,7 +1,7 @@
 ---
 id: OPS-DND-17
 title: "Columns edge autoscroll activates on non-URI content drops and delete-error reveal button is unclamped"
-status: open
+status: fixed
 severity: P3
 area: operations
 source_pass: pass1
@@ -56,3 +56,9 @@ Two minor parity divergences exist relative to `main`: (1) in Columns view, acce
 
 1. Middle-truncate `reveal_label` (or apply `.truncate_middle()` with a ~36-char / dialog-bounded max width on `StrataDialog` action buttons; coordinate with `QA2-OPS-DND-03` and `APP-15`).
 2. Decide whether Columns edge autoscroll on non-URI content drops should be kept as an intentional UX improvement (updating `features/operations/drag-and-drop/column-autoscroll.md` and `content-drops.md`) or gated in `columns/intents.rs:290-303` by tracking `strip_uri_list: bool = offer.offers(URI_LIST)` and only calling `state.drag_over(at)` when `strip_uri_list` is true.
+
+## Resolution
+
+- **Columns edge autoscroll gated to URI-list drags**: Replaced `Columns::strip_refused` with `StripHover` (`Idle` / `Accepting { uri_list }` / `Rejecting { uri_list }`) in `crates/strata-app/src/columns/{mod.rs,intents.rs}` and gated `Collection`'s `on_drag_over` forwarding on `drop_files` (`offer.uris.is_some() || offer.offers(URI_LIST)`) in `crates/strata-components/src/collection/element/{state.rs,mod.rs,row.rs}`. Accepted non-URI content drags (such as `image/png` or `text/plain` without `text/uri-list`) no longer drive Columns edge autoscroll or column drop-wash highlighting while remaining accepted and saved when dropped; `text/uri-list` drags continue to drive edge autoscroll and column highlighting as on `main`.
+- **Delete-error reveal button clamping**: Confirmed already resolved on `strata-next` by `QA2-OPS-DND-03` (`4f9db969d`) and `APP-15` (`235a82bf1`), which middle-ellipsize blocker filenames to 36 characters in `crates/strata-app/src/trash/delete_error.rs::reveal_label`, preserve the untruncated accessible name, and stack narrow dialog footers cleanly in `crates/strata-components/src/dialog/action.rs`.
+- **Regression tests**: Added behavioral tests in `crates/strata-components/src/collection/element/tests/x2.rs`, `crates/strata-app/src/columns/tests/dnd.rs`, and `crates/strata-app/src/trash/delete_error/tests.rs` (including the 3-button mixed-failure dialog with a >60-character blocker filename).

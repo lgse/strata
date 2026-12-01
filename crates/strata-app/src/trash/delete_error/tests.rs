@@ -861,3 +861,131 @@ fn completed_with_errors_long_blocker_stays_inside_dialog_and_reveals_on_click()
         },
     );
 }
+
+#[test]
+fn mixed_failures_long_blocker_elides_reveal_stays_inside_dialog_and_reveals_on_click() {
+    hosted(
+        MODULE,
+        "mixed_failures_long_blocker_elides_reveal_stays_inside_dialog_and_reveals_on_click",
+        |mut host| {
+            let fixture = tempfile::tempdir().expect("fixture");
+            let retry_file = fixture.path().join("retryable.txt");
+            let long_name =
+                "very_long_mixed_blocker_0123456789_abcdefghijklmnopqrstuvwxyz_0123456789_end.txt";
+            assert!(long_name.chars().count() > 60);
+            let root = fixture.path().join("blk-mixed");
+            std::fs::write(&retry_file, b"retry").expect("retryable");
+            std::fs::create_dir_all(&root).expect("blocked dir");
+            std::fs::write(root.join(long_name), b"locked").expect("long blocker");
+
+            host.app().open(Location::local(fixture.path()));
+            assert!(host.run_until(PATIENCE, |host| {
+                host.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|counts| counts.total >= 2)
+            }));
+
+            let retry_location = Location::local(&retry_file);
+            let blocker = DeleteBlocker {
+                root: root.clone(),
+                child: PathBuf::from(long_name),
+                one_of_several: true,
+            };
+            let expected_visible = reveal_label(&blocker);
+            let expected_accessible = reveal_accessible_label(&blocker);
+            assert_ne!(expected_visible, expected_accessible);
+            assert!(expected_visible.contains('…'), "{expected_visible}");
+
+            host.runtime().update(move |app: &mut App, _| {
+                let names = HashSet::from(["retryable.txt".to_owned()]);
+                let request_id = OperationRequestId(2);
+                app.trash.foreground_trashing =
+                    Some((request_id, app.browser.entries_named(&names)));
+                completed_with_errors(
+                    app,
+                    Some(request_id),
+                    Failed {
+                        message: format!(
+                            "blk-mixed/{long_name}: Permission denied\n\n\
+• retryable.txt: This location doesn't support Trash."
+                        ),
+                        retryable: vec![retry_location],
+                        others_failed: true,
+                        blocker: Some(blocker),
+                    },
+                );
+            });
+
+            let (buttons, focused) = wait_dialog(&mut host, "Completed with errors");
+            assert_eq!(focused.as_deref(), Some("Delete Permanently"));
+            assert!(
+                buttons.iter().any(|name| name == &expected_accessible),
+                "expected untruncated accessible name {expected_accessible:?} in {buttons:?}"
+            );
+
+            for viewport in [(1200.0, 760.0), (460.0, 420.0)] {
+                host.runtime().set_viewport(viewport, 1.0);
+                for _ in 0..4 {
+                    let _ = host.step_virtual(1.0 / 60.0);
+                }
+                while host.turn() {
+                    host.runtime().settle_all();
+                }
+
+                let elements = host.runtime().elements();
+                let find_key = |key: &str| {
+                    elements
+                        .iter()
+                        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+                        .cloned()
+                        .unwrap_or_else(|| panic!("vp={viewport:?}: missing {key}"))
+                };
+                let dialog = find_key("error-dialog");
+                let reveal = find_key("error-reveal");
+                let done = find_key("error-secondary");
+                let retry = find_key("error-primary");
+                assert_eq!(reveal.label.as_deref(), Some(expected_accessible.as_str()));
+                assert!(
+                    elements.iter().any(|el| {
+                        !el.exiting && el.text.as_deref() == Some(expected_visible.as_str())
+                    }),
+                    "vp={viewport:?}: drawn reveal label must be middle-ellipsized ({expected_visible:?})"
+                );
+                for (name, btn) in [
+                    ("error-reveal", &reveal),
+                    ("error-secondary", &done),
+                    ("error-primary", &retry),
+                ] {
+                    assert!(
+                        btn.rect[0] >= dialog.rect[0] - 0.5
+                            && btn.rect[1] >= dialog.rect[1] - 0.5
+                            && btn.rect[0] + btn.rect[2] <= dialog.rect[0] + dialog.rect[2] + 0.5
+                            && btn.rect[1] + btn.rect[3] <= dialog.rect[1] + dialog.rect[3] + 0.5,
+                        "vp={viewport:?}: {name} {:?} overflows dialog {:?}",
+                        btn.rect,
+                        dialog.rect
+                    );
+                }
+            }
+
+            click_button(&mut host, &expected_accessible);
+            wait_no_dialog(&mut host);
+
+            let expected_item = Location::local(root.join(long_name));
+            let expected_dir = Location::local(&root);
+            let revealed = host.run_until(PATIENCE, |host| {
+                host.app().browser().active_location().as_ref() == Some(&expected_dir)
+                    && host
+                        .app()
+                        .browser()
+                        .focused_item()
+                        .is_some_and(|(_, _, entry)| entry.location == expected_item)
+            });
+            assert!(
+                revealed,
+                "long mixed blocker should be revealed and selected"
+            );
+        },
+    );
+}

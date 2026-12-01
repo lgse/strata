@@ -791,7 +791,8 @@ fn row_zone<S: 'static>(cfg: &Rc<Config<S>>, on_drop: DropFn<S>, id: EntryId) ->
         let under_stuck = super::route::under_stuck_header(&edge, s, point);
         let st = (edge.get_mut)(s).1;
         let refused = st.drop_refused == Some(DropOver::Row(id));
-        if refused && !st.drop_refused_files {
+        let drop_files = st.drop_files;
+        if refused && !drop_files {
             tx.live_only();
             return;
         }
@@ -805,9 +806,14 @@ fn row_zone<S: 'static>(cfg: &Rc<Config<S>>, on_drop: DropFn<S>, id: EntryId) ->
         let changed = st.drop != over;
         st.drop = over;
         match &edge.on_drag_over {
-            Some(f) => {
+            Some(f) if drop_files => {
                 let host = f(s, Some(Point::new(point.window_x, point.window_y)), tx);
                 if !changed && !host {
+                    tx.live_only();
+                }
+            }
+            Some(_) => {
+                if !changed {
                     tx.live_only();
                 }
             }
