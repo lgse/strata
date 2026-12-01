@@ -40,7 +40,7 @@ impl EmptyTrashOutcome {
 }
 
 /// gvfs reports a generic failure when its expunge rename fails after the item is already gone (#1854).
-async fn already_removed(
+pub(super) async fn already_removed(
     file: &gio::File,
     error: &glib::Error,
     cancellable: &gio::Cancellable,

@@ -1589,3 +1589,95 @@ fn dock_header_buttons_omit_duplicate_a11y_descriptions_while_keeping_tooltips()
         );
     }
 }
+
+#[test]
+fn jobs_escape_returns_focus_to_fallback_when_opened_programmatically_and_to_trigger_when_toggled()
+{
+    struct Host {
+        look: strata_kit::look::Look,
+        jobs_ui: jobs::JobsState,
+        rows: Vec<JobRow>,
+    }
+
+    fn view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        let button = jobs::Jobs::new(
+            "jobs",
+            |s: &Host| &s.jobs_ui,
+            |s: &mut Host| &mut s.jobs_ui,
+            |s: &Host| &s.rows,
+        )
+        .return_focus("listing")
+        .build(s, &s.look, &mut layer);
+        let root = rune::col()
+            .w_full()
+            .h_full()
+            .child(rune::el().key("listing").focusable(true).size(200.0, 200.0))
+            .children(button.into_iter().collect::<Vec<_>>());
+        rune_kit::root(root, layer)
+    }
+
+    let focused_key = |rt: &mut rune::Runtime<Host>| -> Option<String> {
+        let mut focused = None;
+        rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+        focused
+    };
+
+    let host = Host {
+        look: strata_kit::look::Look::fallback(false),
+        jobs_ui: jobs::JobsState::new(),
+        rows: vec![JobRow::new(1, "Resize", JobStatus::Succeeded, 0.0)],
+    };
+    let mut rt = rune::Runtime::new(host, view, (640.0, 480.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    // 1. Opening Jobs programmatically (as custom-action launch does) returns focus to `listing`
+    //    on Escape even while rows remain.
+    rt.update(|s, tx| {
+        tx.focus("listing", true);
+        s.jobs_ui.open(tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.jobs_ui.is_open());
+    rt.key(rune::KeyEvent::from(rune::Key::Escape));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.jobs_ui.is_open());
+    assert_eq!(
+        focused_key(&mut rt).as_deref(),
+        Some("listing"),
+        "programmatically opened Jobs must return focus to listing on Escape"
+    );
+
+    // 2. Activating the footer Jobs trigger button returns focus to `jobs` on Escape while rows
+    //    remain, following APG disclosure/popover focus return.
+    rt.update(|_, tx| tx.focus("jobs", true));
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.jobs_ui.is_open());
+    rt.key(rune::KeyEvent::from(rune::Key::Escape));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.jobs_ui.is_open());
+    assert_eq!(
+        focused_key(&mut rt).as_deref(),
+        Some("jobs"),
+        "trigger-opened Jobs must return focus to the jobs trigger while rows exist"
+    );
+
+    // 3. When all rows disappear while trigger-opened, closing falls back to `listing` because
+    //    the footer trigger unmounts.
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.jobs_ui.is_open());
+    rt.update(|s, _| s.rows.clear());
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent::from(rune::Key::Escape));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.jobs_ui.is_open());
+    assert_eq!(
+        focused_key(&mut rt).as_deref(),
+        Some("listing"),
+        "closing an emptied Jobs popover must fall back to listing"
+    );
+}

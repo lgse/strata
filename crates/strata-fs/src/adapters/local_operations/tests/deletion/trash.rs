@@ -361,3 +361,62 @@ fn a_trash_that_moves_nothing_is_retryable_and_records_no_undo() {
         },
     );
 }
+
+#[test]
+fn permanent_delete_of_trash_item_treats_already_removed_entries_as_deleted() {
+    let root = tempfile::tempdir().expect("fixture");
+    let present = root.path().join("present.txt");
+    fs::write(&present, b"keep").expect("present file");
+    let non_empty = root.path().join("non-empty");
+    fs::create_dir(&non_empty).expect("non-empty dir");
+    fs::write(non_empty.join("child.txt"), b"stay").expect("child");
+    let gone = root.path().join("already-gone.txt");
+
+    crate::test_support::PrivateContext::new().block_on(async {
+        let active = gio::Cancellable::new();
+        let cancelled = gio::Cancellable::new();
+        cancelled.cancel();
+
+        // Direct delete of an already-removed entry returns NotFound and resolves as Ok.
+        super::super::super::deletion::delete_trash_item(&gio::File::for_path(&gone), &active)
+            .await
+            .expect("already-removed trash entry must succeed without failure");
+
+        // A non-empty directory that still exists still fails.
+        let dir_err = super::super::super::deletion::delete_trash_item(
+            &gio::File::for_path(&non_empty),
+            &active,
+        )
+        .await
+        .expect_err("non-empty present entry must still fail");
+        assert!(dir_err.matches(gio::IOErrorEnum::NotEmpty), "{dir_err}");
+
+        // gvfs expunge-rename generic Failed error succeeds only when absence is confirmed.
+        let failed = || glib::Error::new(gio::IOErrorEnum::Failed, "expunge failed");
+        super::super::super::deletion::resolve_trash_delete(
+            &gio::File::for_path(&gone),
+            Err(failed()),
+            &active,
+        )
+        .await
+        .expect("generic failure on confirmed-absent entry must succeed");
+
+        let present_err = super::super::super::deletion::resolve_trash_delete(
+            &gio::File::for_path(&present),
+            Err(failed()),
+            &active,
+        )
+        .await
+        .expect_err("generic failure on still-present entry must remain an error");
+        assert!(present_err.matches(gio::IOErrorEnum::Failed));
+
+        let cancelled_err = super::super::super::deletion::resolve_trash_delete(
+            &gio::File::for_path(&gone),
+            Err(failed()),
+            &cancelled,
+        )
+        .await
+        .expect_err("cancelled delete must not be counted as already removed");
+        assert!(cancelled_err.matches(gio::IOErrorEnum::Cancelled));
+    });
+}

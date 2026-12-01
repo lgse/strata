@@ -327,22 +327,34 @@ fn row_entries(app: &App, (depth, id): At) -> (Vec<FileEntry>, bool) {
     }
 }
 
+fn parent_depth(browser: &strata_fs::app::Browser, entry: &FileEntry) -> Option<usize> {
+    let parent = entry.location.parent()?;
+    (0..)
+        .map_while(|depth| browser.location_at(depth).map(|location| (depth, location)))
+        .find(|(_, location)| *location == parent)
+        .map(|(depth, _)| depth)
+}
+
 fn trash_unsupported(app: &App, entries: &[FileEntry]) -> bool {
     let browser = &app.browser;
     let unsupported = |entry: &FileEntry| {
         if entry.location.is_administrator() {
             return true;
         }
-        let parent = entry.location.parent();
-        let depth = (0..)
-            .map_while(|depth| browser.location_at(depth).map(|location| (depth, location)))
-            .find(|(_, location)| Some(location) == parent.as_ref())
-            .map(|(depth, _)| depth);
-        depth.is_some_and(|depth| {
+        parent_depth(browser, entry).is_some_and(|depth| {
             browser.can_trash_at(depth) == Some(false) && browser.can_delete_at(depth) == Some(true)
         })
     };
     !entries.is_empty() && entries.iter().all(unsupported)
+}
+
+fn delete_unsupported(app: &App, entries: &[FileEntry]) -> bool {
+    let browser = &app.browser;
+    entries.iter().any(|entry| {
+        !is_trash(&entry.location)
+            && parent_depth(browser, entry)
+                .is_some_and(|depth| browser.can_delete_at(depth) == Some(false))
+    })
 }
 
 fn leave_folder_being_deleted(app: &App, entries: &[FileEntry]) {
@@ -370,6 +382,9 @@ fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool, tx: &mut Tx)
         return Outcome::Ran;
     }
     if permanent {
+        if delete_unsupported(app, &entries) {
+            return Outcome::Ran;
+        }
         show(app, entries, Kind::Permanent);
     } else if trash_unsupported(app, &entries) {
         show(app, entries, Kind::TrashUnavailable);
@@ -485,6 +500,9 @@ fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
         return;
     }
     let kind = if permanent {
+        if delete_unsupported(app, &entries) {
+            return;
+        }
         Kind::Permanent
     } else if trash_unsupported(app, &entries) {
         Kind::TrashUnavailable
