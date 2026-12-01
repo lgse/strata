@@ -1,6 +1,11 @@
 {
-  "%{category_keys} categories · %{search_keys} search · %{list_keys} list · %{move_keys} move · %{cycle_keys} cycle · %{close_keys} close": "%{category_keys} categorías · %{search_keys} buscar · %{list_keys} lista · %{move_keys} mover · %{cycle_keys} cambiar · %{close_keys} cerrar",
   "%{keys} Shortcuts": "%{keys} Atajos",
+  "%{keys} categories": "%{keys} categorías",
+  "%{keys} close": "%{keys} cerrar",
+  "%{keys} cycle": "%{keys} cambiar",
+  "%{keys} list": "%{keys} lista",
+  "%{keys} move": "%{keys} mover",
+  "%{keys} search": "%{keys} buscar",
   "%{keys}  navigate": "%{keys}  navegar",
   "%{keys}  open containing folder": "%{keys}  abrir la carpeta contenedora",
   "%{rate} Mb/s": "%{rate} Mb/s",

@@ -1,6 +1,11 @@
 {
-  "%{category_keys} categories · %{search_keys} search · %{list_keys} list · %{move_keys} move · %{cycle_keys} cycle · %{close_keys} close": "%{category_keys} categories · %{search_keys} search · %{list_keys} list · %{move_keys} move · %{cycle_keys} cycle · %{close_keys} close",
   "%{keys} Shortcuts": "%{keys} Shortcuts",
+  "%{keys} categories": "%{keys} categories",
+  "%{keys} close": "%{keys} close",
+  "%{keys} cycle": "%{keys} cycle",
+  "%{keys} list": "%{keys} list",
+  "%{keys} move": "%{keys} move",
+  "%{keys} search": "%{keys} search",
   "%{keys}  navigate": "%{keys}  navigate",
   "%{keys}  open containing folder": "%{keys}  open containing folder",
   "%{rate} Mb/s": "%{rate} Mb/s",

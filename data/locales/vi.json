@@ -1,6 +1,11 @@
 {
-  "%{category_keys} categories · %{search_keys} search · %{list_keys} list · %{move_keys} move · %{cycle_keys} cycle · %{close_keys} close": "%{category_keys} danh mục · %{search_keys} tìm kiếm · %{list_keys} danh sách · %{move_keys} di chuyển · %{cycle_keys} chuyển mục · %{close_keys} đóng",
   "%{keys} Shortcuts": "%{keys} Phím tắt",
+  "%{keys} categories": "%{keys} danh mục",
+  "%{keys} close": "%{keys} đóng",
+  "%{keys} cycle": "%{keys} chuyển mục",
+  "%{keys} list": "%{keys} danh sách",
+  "%{keys} move": "%{keys} di chuyển",
+  "%{keys} search": "%{keys} tìm kiếm",
   "%{keys}  navigate": "%{keys}  điều hướng",
   "%{keys}  open containing folder": "%{keys}  mở thư mục chứa",
   "%{rate} Mb/s": "%{rate} Mb/s",

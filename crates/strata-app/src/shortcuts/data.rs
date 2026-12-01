@@ -122,25 +122,33 @@ pub(super) fn labels() -> ReferenceLabels {
     }
 }
 
-/// `reference_note`, hint by hint.
+/// `reference_note`, hint by hint; unbound commands are omitted.
 fn note() -> Vec<String> {
-    let label = |keys| keys::label(&keys);
-    rust_i18n::t!(
-        "%{category_keys} categories · %{search_keys} search · %{list_keys} list · %{move_keys} move · %{cycle_keys} cycle · %{close_keys} close",
-        category_keys = label(Keys::One(REFERENCE_CATEGORIES.shown())),
-        search_keys = label(Keys::One(REFERENCE_SEARCH.shown())),
-        list_keys = label(Keys::One(REFERENCE_LIST.shown())),
-        move_keys = label(Keys::Any(shown![
-            DOWN.alternate(1),
-            UP.alternate(1),
-            UP.alternate(0),
-            DOWN.alternate(0)
-        ])),
-        cycle_keys = label(Keys::One(FOCUS_NEXT.shown())),
-        close_keys = label(Keys::One(ESCAPE.shown()))
-    )
-    .split(" · ")
-    .map(str::to_owned)
+    let hint = |keys, template| {
+        let keys = keys::label(&keys);
+        (!keys.is_empty()).then(|| rust_i18n::t!(template, keys = keys).into_owned())
+    };
+    [
+        hint(
+            Keys::One(REFERENCE_CATEGORIES.shown()),
+            "%{keys} categories",
+        ),
+        hint(Keys::One(REFERENCE_SEARCH.shown()), "%{keys} search"),
+        hint(Keys::One(REFERENCE_LIST.shown()), "%{keys} list"),
+        hint(
+            Keys::Any(shown![
+                DOWN.alternate(1),
+                UP.alternate(1),
+                UP.alternate(0),
+                DOWN.alternate(0)
+            ]),
+            "%{keys} move",
+        ),
+        hint(Keys::One(FOCUS_NEXT.shown()), "%{keys} cycle"),
+        hint(Keys::One(ESCAPE.shown()), "%{keys} close"),
+    ]
+    .into_iter()
+    .flatten()
     .collect()
 }
 

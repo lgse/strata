@@ -90,7 +90,7 @@ pub(super) fn panel<S: 'static>(r: &ShortcutReference<S>, s: &S, look: &Look) ->
             .min_h(0.0)
             .child(header)
             .child(body)
-            .child(note)
+            .children(note)
             .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key.panel_key(s, ev, tx))
             .fill(k.c.layer_01),
     ]
@@ -609,7 +609,10 @@ fn reference_keycap(at: &Placed<'_>, key_text: String, folded: &super::search::F
 }
 
 /// The note: hint by hint on one horizontally scrollable line, each but the last followed by "·".
-fn note<S: 'static>(r: &ShortcutReference<S>, look: &Look) -> El {
+fn note<S: 'static>(r: &ShortcutReference<S>, look: &Look) -> Option<El> {
+    if r.labels.note.is_empty() {
+        return None;
+    }
     let k = &look.kit;
     let n = r.labels.note.len();
     let hints = row()
@@ -627,13 +630,15 @@ fn note<S: 'static>(r: &ShortcutReference<S>, look: &Look) -> El {
                 .color(k.c.text_muted)
                 .a11y_hidden()
         }));
-    row()
-        .key(format!("{}-note", r.key))
-        .role("note")
-        .label(r.labels.note.join(" \u{b7} "))
-        .w_full()
-        .min_w(0.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.std_border)
-        .scroll_x()
-        .child(hints)
+    Some(
+        row()
+            .key(format!("{}-note", r.key))
+            .role("note")
+            .label(r.labels.note.join(" \u{b7} "))
+            .w_full()
+            .min_w(0.0)
+            .border_sides([1.0, 0.0, 0.0, 0.0], k.c.std_border)
+            .scroll_x()
+            .child(hints),
+    )
 }

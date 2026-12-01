@@ -3,7 +3,10 @@
 use rune::{Chord, ChordKey, ChordMod};
 use strata_desktop::keys::{
     Binding, CUSTOM_ACTIONS, Key, Keymap, Keys, Map,
-    bindings::{MEDIA_SEEK_BACK, MEDIA_SEEK_FORWARD, REFERENCE, REFERENCE_CATEGORIES, RENAME},
+    bindings::{
+        DOWN, ESCAPE, FOCUS_NEXT, MEDIA_SEEK_BACK, MEDIA_SEEK_FORWARD, REFERENCE,
+        REFERENCE_CATEGORIES, REFERENCE_LIST, REFERENCE_SEARCH, RENAME, UP,
+    },
     shown, use_keymap,
 };
 
@@ -256,4 +259,74 @@ fn tenxer_panel_keys_follow_reference_unbinds_and_rebinds() {
             .with(ChordMod::Ctrl)
             .with(ChordMod::Shift)]
     );
+}
+
+#[test]
+fn reference_note_omits_unbound_commands_without_blank_prefixes() {
+    library();
+
+    let _defaults = use_keymap(Keymap::defaults());
+    let full = labels().note;
+    assert_eq!(
+        full,
+        [
+            "Ctrl+B categories",
+            "Ctrl+F search",
+            "Ctrl+L list",
+            "j / k / ↑ / ↓ move",
+            "Tab cycle",
+            "Escape close",
+        ]
+    );
+    drop(_defaults);
+
+    // Unbinding REFERENCE_CATEGORIES drops the leading hint instead of leaving " categories".
+    let without_categories = Keymap::defaults().with(Map::Default, REFERENCE_CATEGORIES, vec![]);
+    let _guard = use_keymap(without_categories);
+    let note = labels().note;
+    assert_eq!(
+        note,
+        [
+            "Ctrl+F search",
+            "Ctrl+L list",
+            "j / k / ↑ / ↓ move",
+            "Tab cycle",
+            "Escape close",
+        ]
+    );
+    assert!(note.iter().all(|hint| !hint.starts_with(' ')));
+    drop(_guard);
+
+    // Unbinding multiple commands omits each unbound segment and keeps rebound labels.
+    let mixed = Keymap::defaults()
+        .with(
+            Map::Default,
+            REFERENCE_CATEGORIES,
+            vec![Binding::ctrl(Key::g)],
+        )
+        .with(Map::Default, REFERENCE_SEARCH, vec![])
+        .with(Map::Default, REFERENCE_LIST, vec![]);
+    let _guard = use_keymap(mixed);
+    assert_eq!(
+        labels().note,
+        [
+            "Ctrl+G categories",
+            "j / k / ↑ / ↓ move",
+            "Tab cycle",
+            "Escape close",
+        ]
+    );
+    drop(_guard);
+
+    // Unbinding every command in the note yields an empty note list.
+    let empty = Keymap::defaults()
+        .with(Map::Default, REFERENCE_CATEGORIES, vec![])
+        .with(Map::Default, REFERENCE_SEARCH, vec![])
+        .with(Map::Default, REFERENCE_LIST, vec![])
+        .with(Map::Default, UP, vec![])
+        .with(Map::Default, DOWN, vec![])
+        .with(Map::Default, FOCUS_NEXT, vec![])
+        .with(Map::Default, ESCAPE, vec![]);
+    let _guard = use_keymap(empty);
+    assert!(labels().note.is_empty());
 }

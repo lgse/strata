@@ -1070,3 +1070,50 @@ fn keyboard_navigation_reveals_and_activates_offscreen_compact_category_at_large
         "Tab moves from compact category strip into the results table"
     );
 }
+
+#[test]
+fn empty_note_omits_bottom_note_bar() {
+    let mut reference = ReferenceState::new();
+    reference.open();
+    let state = ScrollHost {
+        reference,
+        data: data(),
+        keys: ReferenceKeys::default(),
+        look: Look::fallback(false),
+        viewport: (1200.0, 800.0),
+        views: Cell::new(0),
+        passed_keys: Vec::new(),
+    };
+    fn view_without_note(s: &ScrollHost, _cx: &mut Cx<ScrollHost>) -> El {
+        let mut layer = Vec::new();
+        let labels = super::ReferenceLabels {
+            note: Vec::new(),
+            ..super::ReferenceLabels::default()
+        };
+        ShortcutReference::new(
+            "ref",
+            |s: &ScrollHost| &s.reference,
+            |s: &mut ScrollHost| &mut s.reference,
+            |s: &ScrollHost| &s.data,
+        )
+        .labels(labels)
+        .keys(s.keys.clone())
+        .reduced_motion(true)
+        .build(s, &s.look, &mut layer);
+        rune_kit::root(col().size(s.viewport.0, s.viewport.1), layer)
+    }
+    let mut rt = Runtime::new(
+        state,
+        view_without_note,
+        (1200.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("ref-note")),
+        "empty note labels should omit ref-note"
+    );
+}
