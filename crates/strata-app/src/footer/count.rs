@@ -196,18 +196,25 @@ fn single_entry(
         return None;
     };
     let entry = browser.entry_at(depth, *position)?;
+    Some(single_selection(entry, show_modified))
+}
+
+pub(super) fn single_selection(entry: FileEntry, show_modified: bool) -> SingleSelection {
     let is_directory = entry.is_directory();
     let size = match entry.size {
         MetadataValue::Known(bytes) => Some(bytes),
         _ => None,
     };
-    let modified = show_modified.then(|| strata_core::util::modified_date(&entry));
-    Some(SingleSelection {
+    let modified = (show_modified
+        && matches!(entry.modified_unix_seconds, MetadataValue::Known(_)))
+    .then(|| strata_core::util::modified_date(&entry))
+    .filter(|date| !date.is_empty() && date != "—");
+    SingleSelection {
         name: entry.display_name,
         is_directory,
         size,
         modified,
-    })
+    }
 }
 
 /// The selection's kinds and the selected files' known sizes.

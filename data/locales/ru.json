@@ -1,6 +1,11 @@
 {
-  "%{category_keys} categories · %{search_keys} search · %{list_keys} list · %{move_keys} move · %{cycle_keys} cycle · %{close_keys} close": "%{category_keys} категории · %{search_keys} поиск · %{list_keys} список · %{move_keys} перемещение · %{cycle_keys} смена области · %{close_keys} закрыть",
   "%{keys} Shortcuts": "%{keys} Комбинации клавиш",
+  "%{keys} categories": "%{keys} категории",
+  "%{keys} close": "%{keys} закрыть",
+  "%{keys} cycle": "%{keys} смена области",
+  "%{keys} list": "%{keys} список",
+  "%{keys} move": "%{keys} перемещение",
+  "%{keys} search": "%{keys} поиск",
   "%{keys}  navigate": "%{keys}  навигация",
   "%{keys}  open containing folder": "%{keys}  открыть содержащую папку",
   "%{rate} Mb/s": "%{rate} Мбит/с",

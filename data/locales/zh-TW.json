@@ -1,6 +1,11 @@
 {
-  "%{category_keys} categories · %{search_keys} search · %{list_keys} list · %{move_keys} move · %{cycle_keys} cycle · %{close_keys} close": "%{category_keys} 個分類 · %{search_keys} 搜尋 · %{list_keys} 清單 · %{move_keys} 移動 · %{cycle_keys} 循環 · %{close_keys} 關閉",
   "%{keys} Shortcuts": "%{keys} 快捷鍵",
+  "%{keys} categories": "%{keys} 分類",
+  "%{keys} close": "%{keys} 關閉",
+  "%{keys} cycle": "%{keys} 循環",
+  "%{keys} list": "%{keys} 清單",
+  "%{keys} move": "%{keys} 移動",
+  "%{keys} search": "%{keys} 搜尋",
   "%{keys}  navigate": "%{keys}  導覽",
   "%{keys}  open containing folder": "%{keys}  開啟所在資料夾",
   "%{rate} Mb/s": "%{rate} Mb/s",

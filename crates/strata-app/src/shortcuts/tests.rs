@@ -591,3 +591,36 @@ fn f1_reference_localizes_categories_and_results_accessible_names() {
         },
     );
 }
+
+#[test]
+fn f1_reference_note_omits_unbound_navigation_command() {
+    hosted(
+        MODULE,
+        "f1_reference_note_omits_unbound_navigation_command",
+        |mut host| {
+            let _folder = listed(&mut host);
+            host.runtime().update(|app: &mut App, _: &mut Tx| {
+                shell::saved(app).change(|settings| {
+                    settings.keymap.default.insert(
+                        "reference_categories".to_owned(),
+                        Vec::<String>::new().into(),
+                    );
+                });
+                shell::live_keys(app).follow(shell::preferences(app));
+            });
+            while host.turn() {}
+
+            press(&mut host, Key::Function(1));
+            assert!(open(&host), "F1 opens the reference");
+            assert!(focused_on(&mut host, "shortcuts-search"));
+
+            let tree = host.tree();
+            let note = a11y_by_key(&tree, "shortcuts-note");
+            assert_eq!(view::text(note, "role"), "note");
+            assert_eq!(
+                view::text(note, "name"),
+                "Ctrl+F search · Ctrl+L list · j / k / ↑ / ↓ move · Tab cycle · Escape close"
+            );
+        },
+    );
+}

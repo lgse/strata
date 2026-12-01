@@ -193,16 +193,16 @@ pub fn summary(listing: &Listing, words: &CountWords) -> Count {
 }
 
 fn selection_text(listing: &Listing, selected: &Selected, words: &CountWords) -> String {
+    if selected.count == 1
+        && let Some(entry) = selected.single.as_ref()
+    {
+        return single_entry(entry, words);
+    }
     if listing.total > 0 && selected.count == listing.total {
         return whole_listing(listing, words);
     }
     if selected.count > DETAILED_SELECTION {
         return (words.selected)(&(words.items)(selected.count));
-    }
-    if selected.count == 1
-        && let Some(entry) = selected.single.as_ref()
-    {
-        return single_entry(entry, words);
     }
     match selected.details {
         Some(d) => details(&d, words),
@@ -218,7 +218,11 @@ fn single_entry(entry: &SingleSelection, words: &CountWords) -> String {
             None => text.push_str(&words.size_unavailable),
         }
     }
-    if let Some(date) = entry.modified.as_deref().filter(|d| !d.is_empty()) {
+    if let Some(date) = entry
+        .modified
+        .as_deref()
+        .filter(|d| !d.is_empty() && *d != "—")
+    {
         text.push_str(&format!(" — {date}"));
     }
     text

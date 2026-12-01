@@ -1,6 +1,11 @@
 {
-  "%{category_keys} categories · %{search_keys} search · %{list_keys} list · %{move_keys} move · %{cycle_keys} cycle · %{close_keys} close": "%{category_keys} Kategorien · %{search_keys} Suche · %{list_keys} Liste · %{move_keys} bewegen · %{cycle_keys} wechseln · %{close_keys} schließen",
   "%{keys} Shortcuts": "%{keys} Tastenkürzel",
+  "%{keys} categories": "%{keys} Kategorien",
+  "%{keys} close": "%{keys} schließen",
+  "%{keys} cycle": "%{keys} wechseln",
+  "%{keys} list": "%{keys} Liste",
+  "%{keys} move": "%{keys} bewegen",
+  "%{keys} search": "%{keys} Suche",
   "%{keys}  navigate": "%{keys}  navigieren",
   "%{keys}  open containing folder": "%{keys}  enthaltenden Ordner öffnen",
   "%{rate} Mb/s": "%{rate} Mbit/s",

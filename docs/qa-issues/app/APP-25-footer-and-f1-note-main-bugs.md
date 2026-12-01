@@ -1,7 +1,7 @@
 ---
 id: APP-25
 title: "Footer double em-dash on unknown date, sole-item selected count, and keyless F1 bottom note remain from main"
-status: open
+status: fixed
 severity: P3
 area: app
 source_pass: pass1
@@ -64,3 +64,10 @@ Three of the four `main` bugs on `app/shortcut-reference` remain present on `str
 - In `crates/strata-app/src/footer/count.rs:204`, set `modified: None` unless `entry.modified_unix_seconds` is `MetadataValue::Known(_)`.
 - In `crates/strata-app/src/shortcuts/data.rs:126-145`, build each hint segment individually and skip segments whose key label is empty (mirroring `crates/strata-components/src/footer/reference/mod.rs:81-95`).
 - Add regression tests in `crates/strata-components/src/footer/tests.rs` and `crates/strata-app/src/shortcuts/tests.rs`.
+
+## Resolution
+
+- Moved `selected.count == 1` ahead of `listing.total > 0 && selected.count == listing.total` in `crates/strata-components/src/footer/count.rs` so selecting the sole item in a 1-item folder displays its name, size (for files), and modified date while preserving multi-item whole-listing summaries.
+- Guarded unknown/unavailable modified timestamps in `crates/strata-app/src/footer/count.rs` (`MetadataValue::Known(_)` check) and em-dash placeholders in `crates/strata-components/src/footer/count.rs` so unknown dates omit the `" — {date}"` suffix instead of rendering `" — —"`.
+- Replaced the fixed six-segment F1 bottom-note template with per-segment localized hints in `crates/strata-app/src/shortcuts/data.rs` and all 13 `data/locales/*.json` catalogs, skipping unbound commands and omitting the bottom note bar in `crates/strata-components/src/footer/reference/view.rs` when empty.
+- Added behavioral regression tests in `crates/strata-components/src/footer/tests.rs`, `crates/strata-components/src/footer/reference/tests.rs`, `crates/strata-app/src/footer/tests.rs`, `crates/strata-app/src/shortcuts/data/tests.rs`, and `crates/strata-app/src/shortcuts/tests.rs`.

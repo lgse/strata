@@ -187,16 +187,18 @@ fn a_single_selected_entry_names_itself_with_size_and_optional_modified_date() {
     });
     assert_eq!(count(&l).text, "README.md (803 B)");
 
-    // Unavailable file size and empty date string.
-    l.selected = single(SingleSelection {
-        name: "broken".to_owned(),
-        is_directory: false,
-        size: None,
-        modified: Some(String::new()),
-    });
-    assert_eq!(count(&l).text, "broken (size unavailable)");
+    // Unavailable file size and empty or em-dash date placeholder.
+    for placeholder in [String::new(), "—".to_owned()] {
+        l.selected = single(SingleSelection {
+            name: "broken".to_owned(),
+            is_directory: false,
+            size: None,
+            modified: Some(placeholder),
+        });
+        assert_eq!(count(&l).text, "broken (size unavailable)");
+    }
 
-    // Single folder omits size, keeps modified date when provided.
+    // Single folder omits size, keeps modified date when provided, and omits em-dash placeholder.
     l.selected = single(SingleSelection {
         name: "Projects".to_owned(),
         is_directory: true,
@@ -205,16 +207,18 @@ fn a_single_selected_entry_names_itself_with_size_and_optional_modified_date() {
     });
     assert_eq!(count(&l).text, "Projects — 3w ago");
 
-    l.selected = single(SingleSelection {
-        name: "Projects".to_owned(),
-        is_directory: true,
-        size: None,
-        modified: None,
-    });
-    assert_eq!(count(&l).text, "Projects");
+    for modified in [None, Some("—".to_owned())] {
+        l.selected = single(SingleSelection {
+            name: "Projects".to_owned(),
+            is_directory: true,
+            size: None,
+            modified,
+        });
+        assert_eq!(count(&l).text, "Projects");
+    }
 
-    // Selecting the sole item in a 1-item folder still uses the whole-listing summary.
-    let sole = Listing {
+    // Selecting the sole item in a 1-item folder still names the item instead of "1 file selected".
+    let sole_file = Listing {
         total: 1,
         files: 1,
         folders: 0,
@@ -226,7 +230,45 @@ fn a_single_selected_entry_names_itself_with_size_and_optional_modified_date() {
         }),
         filter: None,
     };
-    assert_eq!(count(&sole).text, "1 file selected");
+    let sole_file_count = count(&sole_file);
+    assert_eq!(sole_file_count.text, "only.txt (4 B) — Just now");
+    assert_eq!(
+        sole_file_count.description,
+        "1 of 1 item selected. Size includes selected files only; folder contents are not counted."
+    );
+
+    let sole_folder = Listing {
+        total: 1,
+        files: 0,
+        folders: 1,
+        selected: single(SingleSelection {
+            name: "only_dir".to_owned(),
+            is_directory: true,
+            size: None,
+            modified: Some("Just now".to_owned()),
+        }),
+        filter: None,
+    };
+    assert_eq!(count(&sole_folder).text, "only_dir — Just now");
+
+    // Selecting all items in a multi-item folder keeps the whole-listing breakdown.
+    let two_files = Listing {
+        total: 2,
+        files: 2,
+        folders: 0,
+        selected: selected(2, Some(details(2, 0, 2, 16))),
+        filter: None,
+    };
+    assert_eq!(count(&two_files).text, "2 files selected");
+
+    let mixed_two = Listing {
+        total: 2,
+        files: 1,
+        folders: 1,
+        selected: selected(2, Some(details(1, 1, 1, 8))),
+        filter: None,
+    };
+    assert_eq!(count(&mixed_two).text, "1 folder, 1 file selected");
 }
 
 #[test]

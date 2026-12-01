@@ -1,6 +1,11 @@
 {
-  "%{category_keys} categories · %{search_keys} search · %{list_keys} list · %{move_keys} move · %{cycle_keys} cycle · %{close_keys} close": "%{category_keys} kategória · %{search_keys} keresés · %{list_keys} lista · %{move_keys} mozgatás · %{cycle_keys} váltás · %{close_keys} bezárás",
   "%{keys} Shortcuts": "%{keys} Gyorsbillentyűk",
+  "%{keys} categories": "%{keys} kategória",
+  "%{keys} close": "%{keys} bezárás",
+  "%{keys} cycle": "%{keys} váltás",
+  "%{keys} list": "%{keys} lista",
+  "%{keys} move": "%{keys} mozgatás",
+  "%{keys} search": "%{keys} keresés",
   "%{keys}  navigate": "%{keys}  navigálás",
   "%{keys}  open containing folder": "%{keys}  tartalmazó mappa megnyitása",
   "%{rate} Mb/s": "%{rate} Mb/s",

@@ -797,3 +797,94 @@ fn chooser_footer_follows_tenxer_mode_and_omits_browser_badges() {
         },
     );
 }
+
+#[test]
+fn single_selection_omits_unknown_and_unavailable_modified_dates() {
+    use std::ffi::OsString;
+
+    use strata_components::footer::{CountWords, Listing, Selected, summary};
+    use strata_core::model::{EntryKind, FileEntry, MetadataValue};
+
+    let make_entry = |modified: MetadataValue<i64>| FileEntry {
+        location: Location::local(std::path::Path::new("/tmp/remote.txt")),
+        thumbnail_path: None,
+        native_name: OsString::from("remote.txt"),
+        display_name: "remote.txt".to_owned(),
+        kind: EntryKind::File,
+        size: MetadataValue::Known(42),
+        modified_unix_seconds: modified,
+        created_unix_seconds: MetadataValue::Unknown,
+        recent_unix_seconds: MetadataValue::Unknown,
+        mode: MetadataValue::Unknown,
+        image_dimensions: MetadataValue::Unknown,
+        child_count: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Unknown,
+        listable: MetadataValue::Unknown,
+        is_hidden: false,
+        recent_uri: None,
+    };
+
+    for modified in [MetadataValue::Unknown, MetadataValue::Unavailable] {
+        let single = super::count::single_selection(make_entry(modified), true);
+        assert_eq!(single.modified, None);
+        let listing = Listing {
+            total: 1,
+            files: 1,
+            folders: 0,
+            selected: Some(Selected {
+                count: 1,
+                details: None,
+                single: Some(single),
+            }),
+            filter: None,
+        };
+        assert_eq!(
+            summary(&listing, &CountWords::default()).text,
+            "remote.txt (42 B)"
+        );
+    }
+
+    let known =
+        super::count::single_selection(make_entry(MetadataValue::Known(1_700_000_000)), true);
+    assert!(
+        known
+            .modified
+            .as_deref()
+            .is_some_and(|date| !date.is_empty() && date != "—"),
+        "known timestamp should produce a formatted date, got {:?}",
+        known.modified
+    );
+
+    let hidden =
+        super::count::single_selection(make_entry(MetadataValue::Known(1_700_000_000)), false);
+    assert_eq!(hidden.modified, None);
+}
+
+#[test]
+fn selecting_sole_item_in_one_item_folder_shows_item_details() {
+    hosted(
+        MODULE,
+        "selecting_sole_item_in_one_item_folder_shows_item_details",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("sole-item dir");
+            std::fs::write(dir.path().join("only_one.txt"), "hello").expect("only_one.txt");
+            host.app().open(Location::local(dir.path()));
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().column_entry_counts(0).map(|c| c.total) == Some(1)
+                }),
+                "sole-item folder listed"
+            );
+            while host.turn() {}
+
+            host.app().browser().set_selection(0, &[0], Some(0));
+            wait_count_with_date(&mut host, "only_one.txt (5 B) — ");
+            assert_eq!(
+                drawn_with_description(&host).map(|(_, d)| d).as_deref(),
+                Some(
+                    "1 of 1 item selected. Size includes selected files only; folder contents are not counted."
+                )
+            );
+        },
+    );
+}
