@@ -9,7 +9,7 @@ use strata_core::model::{FolderColor, FolderColorValue, Location};
 use strata_desktop::settings::Preferences;
 use strata_kit::icons::IconName;
 
-use super::{Environment, Navigation, RecentTrackingWatch, listed, resolve_place_order};
+use super::{Environment, Navigation, RecentTrackingWatch, listed, pin_id, resolve_place_order};
 use crate::slots::color_of;
 
 fn order(ids: &[&str]) -> Vec<String> {
@@ -180,16 +180,26 @@ fn pins_leave_out_the_standard_folders_and_take_drops_only_when_local() {
         (Location::local("/home/user/Documents"), "Docs".to_owned()),
     ];
     let listed = list(&Preferences::default(), &pins, &environment(false));
+    let work_loc = Location::local("/srv/work");
+    let share_loc = Location::uri("sftp://host/share");
+    let work_id = pin_id(&work_loc);
+    let share_id = pin_id(&share_loc);
     let shown: Vec<(&str, &str, bool)> = listed
         .pins
         .iter()
         .map(|pin| (pin.id.as_str(), pin.label.as_str(), pin.accepts_drops))
         .collect();
-    assert_eq!(shown, [("1", "Work", true), ("2", "Share", false)]);
+    assert_eq!(
+        shown,
+        [
+            (work_id.as_str(), "Work", true),
+            (share_id.as_str(), "Share", false),
+        ]
+    );
     let work = listed
         .rows
         .iter()
-        .find(|row| row.item == ItemId::Pin("1".into()))
+        .find(|row| row.item == ItemId::Pin(work_id.clone()))
         .expect("the pin's row");
     assert_eq!(work.location, Location::local(Path::new("/srv/work")));
     assert_eq!(work.navigation, Navigation::Validate);
@@ -197,6 +207,70 @@ fn pins_leave_out_the_standard_folders_and_take_drops_only_when_local() {
         listed.pins[0].description.as_deref(),
         Some(Location::local("/srv/work").display_path().as_str())
     );
+}
+
+#[test]
+fn pin_ids_are_stable_across_reorders_and_disambiguate_duplicates() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let docs = Location::local("/srv/documents");
+    let archive = Location::local("/srv/archive");
+    let remote = Location::uri("sftp://user:secret@host/share");
+    let non_utf8_a = Location::local(Path::new(OsStr::from_bytes(b"/srv/pin-\xff")));
+    let non_utf8_b = Location::local(Path::new(OsStr::from_bytes(b"/srv/pin-\xfe")));
+
+    let before = list(
+        &Preferences::default(),
+        &[
+            (docs.clone(), "documents".to_owned()),
+            (archive.clone(), "archive".to_owned()),
+        ],
+        &environment(false),
+    );
+    let after = list(
+        &Preferences::default(),
+        &[
+            (Location::local("/home/user"), "Home".to_owned()),
+            (archive.clone(), "archive".to_owned()),
+            (remote.clone(), "Share".to_owned()),
+            (docs.clone(), "documents".to_owned()),
+        ],
+        &environment(false),
+    );
+    assert_eq!(
+        after.pins[0].id, before.pins[1].id,
+        "moving archive earlier must preserve its pin ID"
+    );
+    assert_eq!(
+        after.pins[2].id, before.pins[0].id,
+        "displacing documents later must preserve its pin ID"
+    );
+    assert_ne!(
+        pin_id(&non_utf8_a),
+        pin_id(&non_utf8_b),
+        "distinct non-UTF-8 paths must produce distinct pin IDs"
+    );
+    assert!(
+        !after.pins[1].id.contains("secret")
+            && after.pins[1].id.bytes().all(|b| b.is_ascii_hexdigit()),
+        "URI pin IDs must stay compact hex without leaking credentials: {:?}",
+        after.pins[1].id
+    );
+
+    let duplicated = list(
+        &Preferences::default(),
+        &[
+            (archive.clone(), "archive".to_owned()),
+            (archive.clone(), "archive copy".to_owned()),
+            (archive, "archive third".to_owned()),
+        ],
+        &environment(false),
+    );
+    let ids: Vec<&str> = duplicated.pins.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids.len(), 3);
+    assert_ne!(ids[0], ids[1]);
+    assert_ne!(ids[0], ids[2]);
+    assert_ne!(ids[1], ids[2]);
 }
 
 #[test]

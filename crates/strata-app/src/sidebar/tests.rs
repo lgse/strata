@@ -197,7 +197,7 @@ fn pins_come_from_the_bookmarks_file_and_follow_the_shared_store() {
             std::fs::write(file, pins).expect("the bookmarks file");
         },
         |mut host| {
-            let work = shown(&mut host, "sidebar-pin-1");
+            let work = shown(&mut host, &super::pin_key(&Location::local("/srv/work")));
             assert_eq!(text(&work, "role"), "button");
             assert_eq!(text(&work, "name"), "Work");
             let names = named_buttons(&host);
@@ -241,16 +241,19 @@ fn left_comes_into_the_sidebar_on_the_open_places_row() {
             seed_pins(&pin(&home().join("work"), "Work"));
         },
         |mut host| {
+            let work = Location::local(home().join("work"));
+            let work_key = super::pin_key(&work);
+            let work_item = ItemId::Pin(super::places::pin_id(&work));
             opened(&home().join("work"), &mut host);
-            shown(&mut host, "sidebar-pin-0");
+            shown(&mut host, &work_key);
             let reached = host.run_until(PATIENCE, |host| {
-                host.app().sidebar.current == Some(ItemId::Pin("0".into()))
+                host.app().sidebar.current.as_ref() == Some(&work_item)
             });
             assert!(reached, "the pin of the open folder is marked");
 
             press(&mut host, Key::Down, Mods::default());
             press(&mut host, Key::Left, Mods::default());
-            assert_eq!(focused(&host.tree()).as_deref(), Some("sidebar-pin-0"));
+            assert_eq!(focused(&host.tree()).as_deref(), Some(work_key.as_str()));
         },
     );
 }
@@ -732,19 +735,23 @@ fn down_from_the_header_returns_to_the_remembered_row_once() {
             std::fs::write(file, saved).expect("settings");
         },
         |mut host| {
+            let work = Location::local(home().join("work"));
+            let work_key = super::pin_key(&work);
+            let work_item = ItemId::Pin(super::places::pin_id(&work));
             opened(&home().join("work"), &mut host);
             let marked = host.run_until(PATIENCE, |host| {
-                host.app().sidebar.current == Some(ItemId::Pin("0".into()))
+                host.app().sidebar.current.as_ref() == Some(&work_item)
             });
             assert!(marked, "the open folder's pin is marked");
-            shown(&mut host, "sidebar-pin-0");
+            shown(&mut host, &work_key);
             assert!(host.app().sidebar.state.pinned_collapsed);
-            host.runtime().update(|app, _| {
-                app.sidebar.header_entry = Some("sidebar-pin-0".to_owned());
+            let entry_key = work_key.clone();
+            host.runtime().update(move |app, _| {
+                app.sidebar.header_entry = Some(entry_key);
             });
             for (back, why) in [
                 (
-                    "sidebar-pin-0",
+                    work_key.as_str(),
                     "the remembered pin, shown in the collapsed section",
                 ),
                 (
@@ -927,11 +934,12 @@ fn the_menu_key_on_a_pin_opens_its_menu_and_unpin_takes_it_out_of_the_bookmarks(
             ));
         },
         |mut host| {
+            let work_key = super::pin_key(&Location::local(home().join("work")));
             opened(&home().join("work"), &mut host);
-            shown(&mut host, "sidebar-pin-0");
+            shown(&mut host, &work_key);
             press(&mut host, Key::Down, Mods::default());
             press(&mut host, Key::Left, Mods::default());
-            focus_reaches(&mut host, "sidebar-pin-0", &Key::Left);
+            focus_reaches(&mut host, &work_key, &Key::Left);
             press(&mut host, Key::ContextMenu, Mods::default());
             let unpin = menu_lists(
                 &mut host,
@@ -978,8 +986,9 @@ fn unpin_takes_the_pin_its_menu_opened_on_after_a_relist() {
             ));
         },
         |mut host| {
-            shown(&mut host, "sidebar-pin-1");
-            right_click(&mut host, "sidebar-pin-1");
+            let notes_key = super::pin_key(&Location::local(home().join("notes")));
+            shown(&mut host, &notes_key);
+            right_click(&mut host, &notes_key);
             let unpin = menu_lists(
                 &mut host,
                 &["Open in New Tab", "Unpin", "Customize…", "Properties"],
@@ -1428,8 +1437,10 @@ fn reordering_pins_shows_error_dialog_and_preserves_order_when_bookmarks_cannot_
             ));
         },
         |mut host| {
-            let [x, y, w, h] = bounds(&mut host, "sidebar-pin-0");
-            let [_, notes_y, _, notes_h] = bounds(&mut host, "sidebar-pin-1");
+            let work_key = super::pin_key(&Location::local(home().join("work")));
+            let notes_key = super::pin_key(&Location::local(home().join("notes")));
+            let [x, y, w, h] = bounds(&mut host, &work_key);
+            let [_, notes_y, _, notes_h] = bounds(&mut host, &notes_key);
 
             let file = bookmarks_file();
             let original = std::fs::read_to_string(&file).expect("seeded bookmarks");
@@ -1564,7 +1575,7 @@ fn zero_pins_folder_drag_into_blank_sidebar_space_highlights_and_pins_in_full_an
                 "releasing folder in blank space below empty PINNED must pin it; pins={:?}",
                 host.app().sidebar.visible_pins()
             );
-            shown(&mut host, "sidebar-pin-0");
+            shown(&mut host, &super::pin_key(&documents));
 
             // Clear pins and verify Rail mode pins from blank space below PINNED too.
             glib::MainContext::default().spawn_local(async move {
@@ -1856,6 +1867,173 @@ fn update_notice_keeps_identical_height_between_full_and_rail_across_text_sizes(
                     "Rail update notice y ({rail_y}) must match Full ({full_y}) at text_size={size}"
                 );
             }
+        },
+    );
+}
+
+fn pin_names(host: &Offscreen) -> Vec<String> {
+    host.app()
+        .sidebar
+        .listed
+        .pins
+        .iter()
+        .map(|pin| pin.label.clone())
+        .collect()
+}
+
+fn seed_three_pins() {
+    for name in ["documents", "archive", "projects"] {
+        std::fs::create_dir_all(home().join(name)).expect("pinned folder");
+    }
+    seed_pins(&format!(
+        "{}{}{}",
+        pin(&home().join("documents"), "documents"),
+        pin(&home().join("archive"), "archive"),
+        pin(&home().join("projects"), "projects"),
+    ));
+}
+
+fn drag_pin_to_order(
+    host: &mut Offscreen,
+    source_key: &str,
+    target_key: &str,
+    after: bool,
+    expected: &[&str],
+) {
+    let [sx, sy, sw, sh] = bounds(host, source_key);
+    let [_, ty, _, th] = bounds(host, target_key);
+    let drop_y = if after { ty + th + 1.0 } else { ty + th * 0.1 };
+    drag(
+        host,
+        (sx + sw / 2.0, sy + sh / 2.0),
+        (sx + sw / 2.0, drop_y),
+    );
+    assert!(
+        host.run_until(PATIENCE, |h| pin_names(h) == expected),
+        "expected pins {expected:?}; got {:?}",
+        pin_names(host)
+    );
+    idle(host);
+}
+
+#[test]
+fn drag_reordering_pins_keeps_keyboard_focus_and_activation_on_moved_pin() {
+    hosted_after(
+        MODULE,
+        "drag_reordering_pins_keeps_keyboard_focus_and_activation_on_moved_pin",
+        seed_three_pins,
+        |mut host| {
+            let docs = Location::local(home().join("documents"));
+            let archive = Location::local(home().join("archive"));
+            let projects = Location::local(home().join("projects"));
+            let docs_key = super::pin_key(&docs);
+            let archive_key = super::pin_key(&archive);
+            let projects_key = super::pin_key(&projects);
+            let archive_item = ItemId::Pin(super::places::pin_id(&archive));
+
+            for key in [&docs_key, &archive_key, &projects_key] {
+                shown(&mut host, key);
+            }
+
+            // Drag archive (index 1) above documents (index 0): focus follows archive.
+            drag_pin_to_order(
+                &mut host,
+                &archive_key,
+                &docs_key,
+                false,
+                &["archive", "documents", "projects"],
+            );
+            assert_eq!(focused(&host.tree()).as_deref(), Some(archive_key.as_str()));
+
+            // Arrow navigation and Enter operate from archive's new slot (index 0).
+            press(&mut host, Key::Down, Mods::default());
+            assert_eq!(focused(&host.tree()).as_deref(), Some(docs_key.as_str()));
+            press(&mut host, Key::Up, Mods::default());
+            assert_eq!(focused(&host.tree()).as_deref(), Some(archive_key.as_str()));
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&archive)
+            }));
+            assert_eq!(host.app().sidebar.current.as_ref(), Some(&archive_item));
+
+            // Drag archive (index 0) below projects (index 2): focus and current stay on archive.
+            drag_pin_to_order(
+                &mut host,
+                &archive_key,
+                &projects_key,
+                true,
+                &["documents", "projects", "archive"],
+            );
+            assert_eq!(focused(&host.tree()).as_deref(), Some(archive_key.as_str()));
+            assert_eq!(host.app().sidebar.current.as_ref(), Some(&archive_item));
+
+            // Arrow navigation from index 2 reaches projects, and Enter re-opens archive.
+            press(&mut host, Key::Up, Mods::default());
+            assert_eq!(
+                focused(&host.tree()).as_deref(),
+                Some(projects_key.as_str())
+            );
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&projects)
+            }));
+            let focus_projects = projects_key.clone();
+            host.runtime()
+                .update(move |_, tx| tx.focus(focus_projects, true));
+            idle(&mut host);
+            press(&mut host, Key::Down, Mods::default());
+            assert_eq!(focused(&host.tree()).as_deref(), Some(archive_key.as_str()));
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&archive)
+            }));
+        },
+    );
+}
+
+#[test]
+fn external_pin_reorder_preserves_focus_on_unchanged_focused_pin() {
+    hosted_after(
+        MODULE,
+        "external_pin_reorder_preserves_focus_on_unchanged_focused_pin",
+        || {
+            std::fs::create_dir_all(home().join("documents")).expect("documents folder");
+            std::fs::create_dir_all(home().join("archive")).expect("archive folder");
+            seed_pins(&format!(
+                "{}{}",
+                pin(&home().join("documents"), "documents"),
+                pin(&home().join("archive"), "archive"),
+            ));
+        },
+        |mut host| {
+            let docs_key = super::pin_key(&Location::local(home().join("documents")));
+            let archive_key = super::pin_key(&Location::local(home().join("archive")));
+            shown(&mut host, &docs_key);
+            shown(&mut host, &archive_key);
+
+            let focus_docs = docs_key.clone();
+            host.runtime()
+                .update(move |_, tx| tx.focus(focus_docs, true));
+            idle(&mut host);
+            assert_eq!(focused(&host.tree()).as_deref(), Some(docs_key.as_str()));
+
+            let reordered = format!(
+                "{}{}",
+                pin(&home().join("archive"), "archive"),
+                pin(&home().join("documents"), "documents"),
+            );
+            glib::MainContext::default().spawn_local(async move {
+                bookmarks::update(move |_| Some(reordered.clone().into_bytes()))
+                    .await
+                    .expect("bookmarks updated");
+            });
+            assert!(host.run_until(PATIENCE, |h| pin_names(h) == ["archive", "documents"]));
+            idle(&mut host);
+            assert_eq!(
+                focused(&host.tree()).as_deref(),
+                Some(docs_key.as_str()),
+                "external bookmark reorder must keep focus on documents instead of index 0"
+            );
         },
     );
 }

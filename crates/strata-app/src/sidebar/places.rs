@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+};
 
 use gio::prelude::*;
 use glib::UserDirectory;
@@ -228,12 +232,15 @@ pub(super) fn listed(
             listed.places.push(place);
         }
     }
-    let shown = pins.iter().enumerate().filter(|(_, (location, _))| {
+    let shown = pins.iter().filter(|(location, _)| {
         !environment.is_standard(location)
             && (!environment.local_only || location.native_path().is_some())
     });
-    for (ordinal, (index, entry)) in shown.enumerate() {
-        let pin = build_pin(ordinal, index, entry, settings);
+    let mut used_ids = HashSet::new();
+    let mut next_suffix = HashMap::new();
+    for (ordinal, entry) in shown.enumerate() {
+        let id = unique_pin_id(&entry.0, &mut used_ids, &mut next_suffix);
+        let pin = build_pin(ordinal, id, entry, settings);
         listed.rows.push(Row {
             item: pin.item(),
             location: entry.0.clone(),
@@ -244,13 +251,54 @@ pub(super) fn listed(
     listed
 }
 
+/// Stable component ID for a pinned location, independent of list position.
+pub(super) fn pin_id(location: &Location) -> String {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0100_0000_01b3;
+
+    let mut hash = OFFSET_BASIS;
+    let mut feed = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(PRIME);
+        }
+    };
+    if let Some(path) = location.native_path() {
+        feed(b"path:");
+        feed(path.as_os_str().as_bytes());
+    } else if let Some(uri) = location.uri_value() {
+        feed(b"uri:");
+        feed(uri.as_bytes());
+    }
+    format!("{hash:016x}")
+}
+
+fn unique_pin_id(
+    location: &Location,
+    used: &mut HashSet<String>,
+    next_suffix: &mut HashMap<String, usize>,
+) -> String {
+    let base = pin_id(location);
+    if used.insert(base.clone()) {
+        return base;
+    }
+    let suffix = next_suffix.entry(base.clone()).or_insert(2);
+    loop {
+        let candidate = format!("{base}#{}", *suffix);
+        *suffix += 1;
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+}
+
 fn build_pin(
     ordinal: usize,
-    index: usize,
+    id: String,
     (location, name): &(Location, String),
     settings: &Preferences,
 ) -> Pin {
-    let pin = Pin::new(index.to_string(), name.as_str())
+    let pin = Pin::new(id, name.as_str())
         .accepts_drops(location.native_path().is_some())
         .description(location.display_path());
     let pin = match pin_keycap(ordinal) {

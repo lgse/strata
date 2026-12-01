@@ -328,10 +328,9 @@ fn middle_clicking_an_unmounted_remote_pin_mounts_and_opens_the_remote_folder() 
                 let written = bookmarks::update(move |_| Some(pin_line.clone().into_bytes())).await;
                 written.expect("bookmarks file written");
             });
+            let pin_key = crate::sidebar::pin_key(&share_location);
             assert!(
-                host.run_until(PATIENCE, |h| {
-                    find_by_key(&h.tree(), "sidebar-pin-0").is_some()
-                }),
+                host.run_until(PATIENCE, |h| { find_by_key(&h.tree(), &pin_key).is_some() }),
                 "remote pin appeared in sidebar"
             );
             idle(&mut host);
@@ -349,7 +348,7 @@ fn middle_clicking_an_unmounted_remote_pin_mounts_and_opens_the_remote_folder() 
                 set_window_probe(app, Some(probe));
             });
 
-            middle_click_key(&mut host, "sidebar-pin-0");
+            middle_click_key(&mut host, &pin_key);
             assert!(
                 host.run_until(PATIENCE, |h| {
                     tabs(h.app()).len() == 2
