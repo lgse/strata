@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-SEL-06
 title: "Ctrl+K global search footer shortcut hints ellipsize simultaneously to unreadable fragments in narrow (420x300) windows"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -65,3 +65,7 @@ Inside the `Ctrl+K` global search palette at narrow window widths (`420×300`, d
    - Either replace rigid `.h(FOOTER_HEIGHT)` with `.min_h(FOOTER_HEIGHT).py(...).flex_wrap()` so hints wrap cleanly onto a second line in narrow windows without truncating `"open"` or `"navigate"`, OR
    - Keep short primary hints non-shrinking (`no shrink` on `navigate` / `open`) and let only the longest trailing hint shrink/wrap or drop gracefully below a narrow width threshold.
 2. Add a layout test in `crates/strata-components/src/search_palette/tests.rs` at `420×300` verifying none of the primary hint labels (`"navigate"`, `"open"`) are truncated below their measured text width.
+
+## Resolution
+
+Updated `footer` in `crates/strata-components/src/search_palette/view.rs` to replace the fixed single-row `.h(FOOTER_HEIGHT)` container with a wrapping row (`.min_h(FOOTER_HEIGHT).py(look.space.sm).gaps(look.space.sm, FOOTER_GAP).flex_wrap()`), while keeping `.min_w(0.0).shrink()` and `.truncate()` on individual hints and the partial-results notice so hints wrap intact onto a second line in narrow dialogs instead of shrinking simultaneously, capping only a single item wider than the entire row. At normal desktop width (`1200×760`), hints remain on a single row at `FOOTER_HEIGHT`. Added relational layout tests in `crates/strata-components/src/search_palette/tests.rs` covering wide/narrow wrapping, partial-results positioning, usable results height, and oversized single-hint capping.
