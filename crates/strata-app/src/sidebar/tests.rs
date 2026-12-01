@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rune::{Key, Mods};
 use serde_json::Value;
 use strata_components::contract::dnd::DropHover;
-use strata_components::sidebar::{DropSite, ItemId, Step};
+use strata_components::sidebar::{DropSite, ItemId, PinVerdict, Step};
 use strata_core::model::Location;
 use strata_fs::adapters::bookmarks;
 
@@ -1627,19 +1627,53 @@ fn zero_pins_plain_file_drag_into_blank_sidebar_space_does_not_highlight_or_pin(
             let [px, py, pw, ph] = bounds(&mut host, "sidebar-places");
             let blank = (px + pw / 2.0, py + ph + 80.0);
             let from = entry_centre(&mut host, "todo.txt");
-            drag_to(&mut host, from, blank, false);
+            // Cross drag slop in the file listing, then jump directly into blank sidebar space.
+            host.runtime().pointer_move(from.0, from.1);
+            host.turn();
+            host.runtime().pointer_down(from.0, from.1);
+            host.turn();
+            host.runtime().pointer_move(from.0 - 12.0, from.1);
+            host.turn();
+            host.runtime().pointer_move(blank.0, blank.1);
+            host.turn();
+            idle(&mut host);
 
-            assert_ne!(
+            assert_eq!(
                 host.app().sidebar.drop_over(),
-                Some(&(DropSite::Gap(0), DropHover::Accepting)),
-                "plain file drag over blank empty PINNED area must not accept"
+                Some(&(DropSite::Gap(0), DropHover::Rejecting)),
+                "plain file drag entering blank empty PINNED area must land as Rejecting on Gap(0)"
+            );
+            assert_eq!(
+                host.app().sidebar.state.gap_verdict(),
+                PinVerdict::Refused,
+                "Gap(0) must keep the Refused verdict after transitioning from Background"
             );
             assert!(
                 !has_mounted(&mut host, "line"),
                 "plain file drag must not render a pin insertion line"
             );
 
-            host.runtime().pointer_up(blank.0, blank.1);
+            // Nudging inside the blank area must keep Gap(0) Rejecting and never flip to Accepting.
+            let nudged = (blank.0, blank.1 + 12.0);
+            host.runtime().pointer_move(nudged.0, nudged.1);
+            host.turn();
+            idle(&mut host);
+            assert_eq!(
+                host.app().sidebar.drop_over(),
+                Some(&(DropSite::Gap(0), DropHover::Rejecting)),
+                "nudging a plain file inside blank empty PINNED area must stay Rejecting"
+            );
+            assert_eq!(
+                host.app().sidebar.state.gap_verdict(),
+                PinVerdict::Refused,
+                "nudging must preserve PinVerdict::Refused"
+            );
+            assert!(
+                !has_mounted(&mut host, "line"),
+                "nudging a plain file must never flash a pin insertion line"
+            );
+
+            host.runtime().pointer_up(nudged.0, nudged.1);
             host.turn();
             idle(&mut host);
             host.run_until(std::time::Duration::from_millis(200), |_| false);

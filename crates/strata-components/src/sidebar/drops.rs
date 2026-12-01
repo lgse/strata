@@ -48,8 +48,10 @@ pub(crate) fn gap<S: 'static>(
     .on_hover(move |s: &mut S, hover, offer: &DropOffer, tx| {
         let st = access(s);
         st.set_drop_hover(DropSite::Gap(index), hover);
-        if hover == DropHover::Accepting {
+        if hover != DropHover::Left {
             st.note_drag(offer);
+        }
+        if hover == DropHover::Accepting {
             on_hover(
                 s,
                 SidebarIntent::PinHover {
