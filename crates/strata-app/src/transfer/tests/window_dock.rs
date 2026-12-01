@@ -14,7 +14,10 @@ use std::{
 use gio::prelude::*;
 use rune::{Key, KeyEvent, Mods};
 use serde_json::Value;
-use strata_components::progress_dock::{EndKind, IMMEDIATE_ITEMS, Notice, OpId};
+use strata_components::{
+    dialog::CLOSING_SHIELD_KEY,
+    progress_dock::{EndKind, IMMEDIATE_ITEMS, Notice, OpId},
+};
 use strata_core::model::{ArchiveFormat, EntryKind, FileEntry, Location};
 use strata_fs::{
     adapters::{FsOp, FsQuirks, Quirks},
@@ -63,6 +66,27 @@ fn collect_role<'a>(node: &'a Value, role: &str, out: &mut Vec<&'a Value>) {
         }
         collect_role(child, role, out);
     }
+}
+
+fn has_closing_shield(host: &Offscreen) -> bool {
+    host.runtime_ref()
+        .elements()
+        .iter()
+        .any(|el| el.key.as_deref() == Some(CLOSING_SHIELD_KEY))
+}
+
+fn wait_for_closing_shield_to_clear(host: &mut Offscreen) {
+    assert!(
+        has_closing_shield(host),
+        "closing shield mounts while the dismissed dialog fades out"
+    );
+    for _ in 0..30 {
+        let _ = host.step_virtual(1.0 / 60.0);
+        if !has_closing_shield(host) {
+            return;
+        }
+    }
+    panic!("closing shield did not unmount after the dialog exit fade");
 }
 
 fn click_key(host: &mut Offscreen, key: &str) {
@@ -379,6 +403,7 @@ fn operations_from_two_tabs_stack_and_cancel_routes_to_origin_tab() {
             );
             send_key(&mut host, KeyEvent::from(Key::Escape));
             host.step_virtual(0.0);
+            wait_for_closing_shield_to_clear(&mut host);
 
             // Clicking Cancel on Tab 1's card while Tab 2 is active cancels ONLY Tab 1's browser op.
             click_key(&mut host, &format!("dock-card-{op1}-cancel"));
