@@ -528,13 +528,20 @@ fn remove_empty_staging_reports_non_empty() -> Result<(), Box<dyn Error>> {
 fn archive_stem_strips_known_extensions() {
     for (name, expected) in [
         ("a.tar.gz", "a"),
+        ("a.TAR.GZ", "a"),
         ("a.TGZ", "a"),
         ("a.tar", "a"),
         ("a.zip", "a"),
+        ("helper.skill", "helper"),
+        ("helper.SKILL", "helper"),
+        ("café.skill", "café"),
+        (".hidden.skill", ".hidden"),
         ("a.7z", "a"),
         ("a.rar", "a"),
         ("archive", "archive"),
         (".zip", ".zip"),
+        (".skill", ".skill"),
+        ("..skill", "..skill"),
         ("..tar.gz", "..tar.gz"),
     ] {
         assert_eq!(archive_stem(name), expected, "{name}");

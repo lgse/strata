@@ -815,3 +815,37 @@ fn children_reject_names_that_would_escape_the_parent() {
         "a root has no name to carry into a destination"
     );
 }
+
+#[test]
+fn archive_stem_strips_every_registered_extension_case_insensitively() {
+    for &(suffix, format) in ArchiveFormat::SUFFIXES {
+        let lower = format!("bundle{suffix}");
+        let upper = format!("bundle{}", suffix.to_ascii_uppercase());
+        let expected_format =
+            (cfg!(feature = "rar") || format != ArchiveFormat::Rar).then_some(format);
+
+        assert_eq!(
+            ArchiveFormat::from_extension(&lower),
+            expected_format,
+            "{lower}"
+        );
+        assert_eq!(
+            ArchiveFormat::from_extension(&upper),
+            expected_format,
+            "{upper}"
+        );
+        assert_eq!(ArchiveFormat::stem(&lower), "bundle", "{lower}");
+        assert_eq!(ArchiveFormat::stem(&upper), "bundle", "{upper}");
+        assert_eq!(ArchiveFormat::stem(suffix), suffix, "bare {suffix}");
+        let dot_prefixed = format!(".{suffix}");
+        assert_eq!(
+            ArchiveFormat::stem(&dot_prefixed),
+            dot_prefixed,
+            "dot-only {dot_prefixed}"
+        );
+    }
+
+    assert_eq!(ArchiveFormat::stem("café.skill"), "café");
+    assert_eq!(ArchiveFormat::stem(".hidden.skill"), ".hidden");
+    assert_eq!(ArchiveFormat::stem("archive"), "archive");
+}
