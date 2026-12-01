@@ -492,6 +492,14 @@ fn capture_release_across_backends_mutations_and_modals() {
     assert_eq!(fx.rt.state.phases.last(), Some(&(Phase::Down, false)));
     assert!(fx.rt.state.keys.is_empty());
 
+    let mut flick = Fx::new(Release::CancelPointer, Mode::Plain);
+    let (fx0, fy0) = flick.rt.find("tile").unwrap();
+    flick.press(fx0, fy0);
+    flick.rt.pointer_move(fx0 + 12.0, fy0);
+    flick.rt.pointer_up(fx0 + 12.0, fy0);
+    flick.rt.frame(0.0);
+    assert!(flick.rt.state.started == 1 && !flick.rt.pressing() && flick.rt.state.keys.is_empty());
+
     let mut x11 = Fx::new(Release::RealUp, Mode::Plain);
     let (x, y) = x11.rt.find("tile").unwrap();
     x11.drag(x, y);

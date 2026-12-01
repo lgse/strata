@@ -332,6 +332,9 @@ fn wayland_edge_cases_xwayland_and_window_detach() {
     assert_eq!(wl.read(CLIP, DC, UTF8).text.as_deref(), Some("theirs"));
 
     let at = d.proc.line_count();
+    for i in 1..=5 {
+        wl.set_selection(CLIP, DC, &[Offer::text(UTF8, &format!("burst-{i}"))]);
+    }
     let big = format!(
         "{}file:///tmp/last\r\n",
         "file:///tmp/item\r\n".repeat(4500)
@@ -340,6 +343,7 @@ fn wayland_edge_cases_xwayland_and_window_detach() {
     d.wait(at, |v| {
         v["kind"] == "offered" && v["mimes"].to_string().contains(URIS)
     });
+    assert_eq!(read(&d, CLIP, &[URIS], Some(64 << 10))["error"], "TooLarge");
     assert_eq!(read(&d, CLIP, &[URIS], None)["len"], big.len() as u64);
     d.quit("quit", BAD);
 

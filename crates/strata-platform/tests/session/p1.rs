@@ -502,6 +502,27 @@ fn drag_out_in_actions_cancel_refuse_and_flicks() {
         });
         assert!(!d.lines().iter().skip(m).any(|v| v["ev"] == "drop"));
 
+        d.offer(&[Offer::text(UTF8, "flick")], &["copy", "move"], None, None);
+        peer.accept_drops(&[UTF8], &[Action::Copy, Action::Move], Action::Move);
+        for _ in 0..3 {
+            let fm = d.press(&s, "tile");
+            let (tx, ty) = d.at(&s, "main", "tile", 0.5, 0.5);
+            s.input().pointer_move((tx + 30.0, ty));
+            s.input().button(false);
+            d.ev(fm, "drag-start");
+            assert!(d.ev(fm, "drag-end")["outcome"].is_string());
+            let pm = peer.line_count();
+            s.point_at(&peer, pw.at(0.5, 0.5));
+            s.input().button(true);
+            s.input().button(false);
+            assert!(
+                !peer.saw_since(pm, Duration::from_millis(500), |e| matches!(
+                    e,
+                    Event::Dropped { .. } | Event::DropEnter { .. }
+                ))
+            );
+        }
+
         if disp == Display::Wayland {
             assert!(
                 !d.lines()
