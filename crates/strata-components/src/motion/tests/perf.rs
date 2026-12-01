@@ -19,7 +19,6 @@ fn time(rt: &mut Runtime<Host>, frames: usize) -> Vec<f64> {
         .collect()
 }
 
-/// A dissolve of 15 rows, at Strata's full budget of 192 fragments.
 fn dissolve_run(ghost: bool) {
     let mut host = Host::new(15);
     host.ghost = ghost;
@@ -30,61 +29,24 @@ fn dissolve_run(ghost: bool) {
     let rest = p95(time(&mut rt, 60));
     let rows: Vec<u64> = (0..15).collect();
     dissolve(&mut rt, &rows).unwrap();
-    let pieces = rt
-        .state
-        .fx
-        .dissolve
-        .as_ref()
-        .unwrap()
-        .plan
-        .borrow()
-        .as_ref()
-        .unwrap()
-        .pieces
-        .len();
     rt.frame(DT);
-    let instances = rt.instances.len();
-    let start = time(&mut rt, 1)[0];
     let playing = time(&mut rt, 30);
-    let label = if ghost {
-        "A ghost pieces"
-    } else {
-        "A' canvas shards"
-    };
     println!(
-        "{label}: {pieces} fragments, {instances} instances; rest p95 {rest:.3} ms; \
-         playing p95 {:.3} ms, max {:.3} ms; mount frame {start:.3} ms",
-        p95(playing.clone()),
-        playing.iter().copied().fold(0.0, f64::max),
+        "ghost={ghost}: rest p95 {rest:.3} ms; playing p95 {:.3} ms",
+        p95(playing)
     );
 }
 
 #[test]
 #[ignore = "perf: run in release with --ignored"]
-fn perf_dissolve_ghost_pieces() {
+fn perf_dissolve_and_flight() {
     dissolve_run(true);
-}
-
-#[test]
-#[ignore = "perf: run in release with --ignored"]
-fn perf_dissolve_canvas_shards() {
     dissolve_run(false);
-}
-
-#[test]
-#[ignore = "perf: run in release with --ignored"]
-fn perf_flight_of_seven() {
     let mut rt = runtime(Host::new(15));
     for _ in 0..30 {
         rt.frame(DT);
     }
-    let rest = p95(time(&mut rt, 60));
     let rows: Vec<u64> = (0..15).collect();
     trash(&mut rt, &rows).unwrap();
-    let flying = time(&mut rt, 30);
-    println!(
-        "flight of 7: rest p95 {rest:.3} ms; flying p95 {:.3} ms, max {:.3} ms",
-        p95(flying.clone()),
-        flying.iter().copied().fold(0.0, f64::max),
-    );
+    println!("flight p95 {:.3} ms", p95(time(&mut rt, 30)));
 }

@@ -5,7 +5,6 @@ use std::time::Instant;
 use super::super::fixture;
 use super::super::{IndexRow, SettingsSearchState};
 
-/// Strata's index has about 300 rows with every Keyboard row; this is 2,000 or more.
 #[test]
 fn a_keystroke_searches_two_thousand_rows_within_a_frame() {
     let mut index = fixture::index();
@@ -24,9 +23,11 @@ fn a_keystroke_searches_two_thousand_rows_within_a_frame() {
     let mut times = Vec::new();
     for round in 0..20 {
         for end in 1..=query.len() {
-            // Alternate a trailing character so every keystroke is a new query.
-            let text = format!("{}{}", &query[..end], if round % 2 == 0 { "" } else { "x" });
-            st.set_text(&text);
+            st.set_text(&format!(
+                "{}{}",
+                &query[..end],
+                if round % 2 == 0 { "" } else { "x" }
+            ));
             let t = Instant::now();
             if let Some(r) = st.plan(&index) {
                 st.store(r);
@@ -36,13 +37,9 @@ fn a_keystroke_searches_two_thousand_rows_within_a_frame() {
     }
     times.sort_by(f64::total_cmp);
     let p95 = times[times.len() * 95 / 100];
-    let max = times[times.len() - 1];
     eprintln!(
-        "settings search, {} rows: keystroke p95 {p95:.2} ms, max {max:.2} ms",
+        "settings search, {} rows: keystroke p95 {p95:.2} ms",
         index.rows.len()
     );
-    assert!(
-        p95 < 16.0,
-        "a keystroke's search fits a frame: p95 {p95:.2} ms"
-    );
+    assert!(p95 < 16.0, "p95 {p95:.2} ms");
 }

@@ -13,22 +13,18 @@ struct Host {
     look: Look,
 }
 
-const NAME: &str = "a-long-name-whose-cut-depends-on-the-font-it-is-measured-in.tar.gz";
-
-fn base(_: &Host) -> Collection<Host> {
-    Collection::new(
-        "grid",
-        |s: &Host| (&s.src, &s.coll),
-        |s: &mut Host| (&s.src, &mut s.coll),
-        |s: &Host| &s.look,
-        |_: &Host| 1,
-    )
-}
-
 fn view(s: &Host, _: &mut Cx<Host>) -> El {
     let grid = IconsGrid::new(
         "grid",
-        base,
+        |_: &Host| {
+            Collection::new(
+                "grid",
+                |s: &Host| (&s.src, &s.coll),
+                |s: &mut Host| (&s.src, &mut s.coll),
+                |s: &Host| &s.look,
+                |_| 1,
+            )
+        },
         |s: &Host| IconsParts {
             source: &s.src,
             collection: &s.coll,
@@ -43,20 +39,12 @@ fn view(s: &Host, _: &mut Cx<Host>) -> El {
     col().size(600.0, 400.0).child(grid.build(s))
 }
 
-fn label(rt: &Runtime<Host>) -> String {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("label") && e.path.contains("row-1"))
-        .and_then(|e| e.text)
-        .expect("the name")
-}
-
 #[test]
 fn a_tile_cuts_its_name_again_when_the_fonts_move() {
     let host = Host {
         src: ListSource::new(vec![ListEntry::new(
             EntryId::new(1),
-            NAME.to_owned(),
+            "a-long-name-whose-cut-depends-on-the-font-it-is-measured-in.tar.gz",
             EntryKind::File,
             "",
         )]),
@@ -66,20 +54,23 @@ fn a_tile_cuts_its_name_again_when_the_fonts_move() {
     };
     let text = rune::text::TextSystem::new(&[], ("Inter", "Inter"));
     let mut rt = Runtime::with_text(host, view, (600.0, 400.0), Env::new(false, 1.0), text);
-    // Register Strata's bundled JetBrains Mono alongside Rune's bundled Inter so switching
-    // families never depends on host-installed fonts.
     rt.add_font(strata_kit::fonts::JETBRAINS_MONO);
+    let label = |rt: &Runtime<Host>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("label") && e.path.contains("row-1"))
+            .and_then(|e| e.text)
+            .unwrap()
+    };
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
     let before = label(&rt);
-    assert!(before.contains('…'), "cut in the first font: {before}");
+    assert!(before.contains('…'));
     let epoch = rune::text::font_epoch();
     rt.update(|_, tx| tx.set_font_families(strata_kit::fonts::FAMILY, strata_kit::fonts::FAMILY));
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
-    assert_ne!(rune::text::font_epoch(), epoch);
-    let after = label(&rt);
-    assert_ne!(after, before, "cut again in the new fonts");
+    assert!(rune::text::font_epoch() != epoch && label(&rt) != before);
 }
