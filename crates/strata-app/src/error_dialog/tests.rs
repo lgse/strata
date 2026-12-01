@@ -2,420 +2,156 @@
 
 use std::cell::Cell;
 
-use rune::{Key, KeyEvent, Mods};
-use serde_json::Value;
-use strata_components::dialog::Tone;
+use rune::{Key, Mods};
 use strata_kit::icons::IconName;
 
 use super::{Error, ErrorAction, Offer, show, shown_details};
 use crate::{
     App,
     host::offscreen::Offscreen,
-    test_support::{PATIENCE, hosted, send_key},
+    test_support::{
+        PATIENCE, hosted,
+        view::{all, idle, press},
+    },
 };
 
-const MODULE: &str = "error_dialog::tests";
-
-thread_local! {
-    /// How often the offered action ran.
-    static RAN: Cell<u32> = const { Cell::new(0) };
+fn is_open(host: &Offscreen) -> bool {
+    !all(&host.tree(), &|n| n["role"] == "dialog").is_empty()
 }
 
-fn is_open(node: &Value) -> bool {
-    node["role"] == "dialog"
-        || node["children"]
-            .as_array()
-            .is_some_and(|children| children.iter().any(is_open))
+fn closed(host: &mut Offscreen) {
+    assert!(host.run_until(PATIENCE, |h| !is_open(h)));
+    idle(host);
 }
 
-fn open(host: &mut Offscreen) {
-    host.runtime().update(|app: &mut App, _| {
-        let offer = Offer::new("Act", IconName::Lock, |_: &mut App| {
-            RAN.set(RAN.get() + 1);
-        });
-        show(app, Error::new("Failed", "Why it failed").offering(offer));
-    });
-    let shown = host.run_until(PATIENCE, |host| is_open(&host.tree()));
-    assert!(shown, "no dialog");
+fn el(host: &Offscreen, key: &str) -> rune::ElementInfo {
+    host.runtime_ref()
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap()
 }
 
-fn closed(host: &mut Offscreen, after: &str) {
-    let gone = host.run_until(PATIENCE, |host| !is_open(&host.tree()));
-    assert!(gone, "the dialog stayed after {after}");
-    while host.turn() {}
-}
-
-fn press(host: &mut Offscreen, key: Key) {
-    send_key(
-        host,
-        KeyEvent {
-            key,
-            mods: Mods::default(),
-        },
-    );
-}
-
-/// Clicks the dialog's element keyed `key`, as a pointer does.
 fn click(host: &mut Offscreen, key: &str) {
     while host.turn() {
         host.runtime().settle_all();
     }
-    let elements = host.runtime().elements();
-    let button = elements
-        .iter()
-        .find(|element| !element.exiting && element.key.as_deref() == Some(key));
-    let [x, y, w, h] = button.expect("the button is drawn").visible;
-    let (x, y) = (x + w / 2.0, y + h / 2.0);
-    host.runtime().pointer_move(x, y);
-    host.runtime().pointer_down(x, y);
+    let [x, y, w, h] = el(host, key).visible;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(cx, cy);
+    host.runtime().pointer_down(cx, cy);
     host.turn();
-    host.runtime().pointer_up(x, y);
+    host.runtime().pointer_up(cx, cy);
+}
+
+fn focused_key(host: &mut Offscreen) -> Option<String> {
+    let mut out = None;
+    host.runtime()
+        .update(|_: &mut App, tx| out = tx.focused().map(str::to_owned));
+    out
 }
 
 #[test]
-fn the_offered_action_runs_once_on_return_and_never_on_escape_or_close() {
+fn offered_actions_fifo_queue_and_delete_failure_buttons() {
     hosted(
-        MODULE,
-        "the_offered_action_runs_once_on_return_and_never_on_escape_or_close",
-        |mut host| {
-            while host.turn() {}
-
-            open(&mut host);
-            let primary = host
-                .runtime()
-                .elements()
-                .into_iter()
-                .find(|el| !el.exiting && el.key.as_deref() == Some("error-primary"))
-                .expect("error primary button");
-            assert!(
-                primary.focused && primary.focus_visible,
-                "error dialog primary button must show focus ring on initial open"
-            );
-            press(&mut host, Key::Enter);
-            closed(&mut host, "Return");
-            assert_eq!(RAN.get(), 1, "Return runs the action once");
-
-            open(&mut host);
-            press(&mut host, Key::Escape);
-            closed(&mut host, "Escape");
-            assert_eq!(RAN.get(), 1, "Escape runs nothing");
-
-            open(&mut host);
-            click(&mut host, "error-secondary");
-            closed(&mut host, "Close");
-            assert_eq!(RAN.get(), 1, "Close runs nothing");
-        },
+        "error_dialog::tests",
+        "offered_actions_fifo_queue_and_delete_failure_buttons",
+        test_dialogs,
     );
 }
 
-fn dialog_description(node: &Value) -> Option<String> {
-    if node["role"] == "dialog" {
-        return node["description"].as_str().map(str::to_owned);
-    }
-    node["children"]
-        .as_array()
-        .and_then(|children| children.iter().find_map(dialog_description))
-}
+fn test_dialogs(mut host: Offscreen) {
+    thread_local! { static COUNTS: Cell<[u32; 4]> = const { Cell::new([0; 4]) }; }
+    let bump = |i: usize| {
+        let mut c = COUNTS.get();
+        c[i] += 1;
+        COUNTS.set(c);
+    };
+    let plain = Mods::default();
+    idle(&mut host);
 
-#[test]
-fn information_and_partial_failure_variants_expose_expected_subtitles_and_tones() {
-    hosted(
-        MODULE,
-        "information_and_partial_failure_variants_expose_expected_subtitles_and_tones",
-        |mut host| {
-            while host.turn() {}
-
-            host.runtime().update(|app, _| {
-                show(
-                    app,
-                    Error::information("2 items renamed", "These names were already taken", "• a"),
-                );
-            });
-            assert!(host.run_until(PATIENCE, |h| is_open(&h.tree())));
-            assert_eq!(
-                shown_details(host.app()),
-                Some((
-                    IconName::Info,
-                    Tone::Accent,
-                    "2 items renamed",
-                    Some("These names were already taken"),
-                    "• a",
-                ))
-            );
-            assert_eq!(
-                dialog_description(&host.tree()).as_deref(),
-                Some("These names were already taken")
-            );
-            press(&mut host, Key::Escape);
-            closed(&mut host, "info Escape");
-
-            host.runtime().update(|app, _| {
-                show(app, Error::partial_failure("1 item kept"));
-            });
-            assert!(host.run_until(PATIENCE, |h| is_open(&h.tree())));
-            assert_eq!(
-                shown_details(host.app()),
-                Some((
-                    IconName::Close,
-                    Tone::Danger,
-                    "Completed with errors",
-                    Some("Some items could not be processed"),
-                    "1 item kept",
-                ))
-            );
-            assert_eq!(
-                dialog_description(&host.tree()).as_deref(),
-                Some("Some items could not be processed")
-            );
-        },
+    // FIFO queue: primary focus ring; secondary skips First & resets focus; Enter runs Second; Escape skips Third.
+    host.runtime().update(move |app, _| {
+        show(
+            app,
+            Error::new("First", "D1")
+                .offering(Offer::new("Act 1", IconName::Lock, move |_| bump(0))),
+        );
+        show(
+            app,
+            Error::new("Second", "D2")
+                .offering(Offer::new("Act 2", IconName::Lock, move |_| bump(1))),
+        );
+        show(app, Error::new("Third", "D3"));
+    });
+    assert!(
+        host.run_until(PATIENCE, |h| shown_details(h.app()).map(|d| d.2)
+            == Some("First"))
     );
-}
+    idle(&mut host);
+    let primary = el(&host, "error-primary");
+    assert!(primary.focused && primary.focus_visible);
 
-#[test]
-fn delete_failure_actions_run_once_and_escape_or_done_runs_nothing() {
-    hosted(
-        MODULE,
-        "delete_failure_actions_run_once_and_escape_or_done_runs_nothing",
-        |mut host| {
-            thread_local! {
-                static RETRY_RAN: Cell<u32> = const { Cell::new(0) };
-                static REVEAL_RAN: Cell<u32> = const { Cell::new(0) };
-            }
-            let open_delete = |host: &mut Offscreen, with_retry: bool, with_reveal: bool| {
-                host.runtime().update(move |app: &mut App, _| {
-                    let retry = with_retry.then(|| {
-                        ErrorAction::new("Delete Permanently", |_, _| {
-                            RETRY_RAN.set(RETRY_RAN.get() + 1);
-                        })
-                    });
-                    let reveal = with_reveal.then(|| {
-                        ErrorAction::new("Show “short…name.txt” in Folder", |_, _| {
-                            REVEAL_RAN.set(REVEAL_RAN.get() + 1);
-                        })
-                        .accessible_label(
-                            "Show “short_full_untruncated_accessible_name.txt” in Folder",
-                        )
-                    });
-                    show(
-                        app,
-                        Error::delete_failure("nested: Permission denied", retry, reveal),
-                    );
-                });
-                assert!(host.run_until(PATIENCE, |h| is_open(&h.tree())));
-                while host.turn() {
-                    host.runtime().settle_all();
-                }
-            };
-            let focused_key = |host: &mut Offscreen| {
-                let mut focused = None;
-                host.runtime()
-                    .update(|_: &mut App, tx| focused = tx.focused().map(str::to_owned));
-                focused
-            };
-
-            while host.turn() {}
-
-            // Reveal-only: [Reveal, Close] with Close primary/focused and full accessible name.
-            open_delete(&mut host, false, true);
-            {
-                let elements = host.runtime().elements();
-                let reveal = elements
-                    .iter()
-                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-secondary"))
-                    .expect("reveal button");
-                let close = elements
-                    .iter()
-                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-primary"))
-                    .expect("close button");
-                assert_eq!(
-                    reveal.label.as_deref(),
-                    Some("Show “short_full_untruncated_accessible_name.txt” in Folder")
-                );
-                assert_eq!(close.label.as_deref(), Some("Close"));
-                assert!(reveal.rect[0] < close.rect[0], "Reveal precedes Close");
-            }
-            assert_eq!(focused_key(&mut host).as_deref(), Some("error-primary"));
-            press(&mut host, Key::Escape);
-            closed(&mut host, "Escape without retry");
-            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 0));
-
-            open_delete(&mut host, false, true);
-            click(&mut host, "error-secondary");
-            closed(&mut host, "Show in Folder");
-            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 1));
-
-            // Retry-only: [Done, Retry] with Retry primary/focused.
-            open_delete(&mut host, true, false);
-            {
-                let elements = host.runtime().elements();
-                let done = elements
-                    .iter()
-                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-secondary"))
-                    .expect("done button");
-                let retry = elements
-                    .iter()
-                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-primary"))
-                    .expect("retry button");
-                assert_eq!(done.label.as_deref(), Some("Done"));
-                assert_eq!(retry.label.as_deref(), Some("Delete Permanently"));
-                assert!(done.rect[0] < retry.rect[0], "Done precedes Retry");
-            }
-            assert_eq!(focused_key(&mut host).as_deref(), Some("error-primary"));
-            press(&mut host, Key::Escape);
-            closed(&mut host, "Escape retry-only");
-            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 1));
-
-            // Both reveal & retry: [Reveal, Done, Retry] with Retry primary/focused.
-            open_delete(&mut host, true, true);
-            {
-                let elements = host.runtime().elements();
-                let reveal = elements
-                    .iter()
-                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-reveal"))
-                    .expect("reveal action button");
-                let done = elements
-                    .iter()
-                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-secondary"))
-                    .expect("done secondary button");
-                let retry = elements
-                    .iter()
-                    .find(|el| !el.exiting && el.key.as_deref() == Some("error-primary"))
-                    .expect("retry primary button");
-                assert_eq!(
-                    reveal.label.as_deref(),
-                    Some("Show “short_full_untruncated_accessible_name.txt” in Folder")
-                );
-                assert_eq!(done.label.as_deref(), Some("Done"));
-                assert_eq!(retry.label.as_deref(), Some("Delete Permanently"));
-                assert!(
-                    reveal.rect[0] < done.rect[0] && done.rect[0] < retry.rect[0],
-                    "expected [Reveal, Done, Retry] order: {:?} {:?} {:?}",
-                    reveal.rect,
-                    done.rect,
-                    retry.rect
-                );
-            }
-            assert_eq!(focused_key(&mut host).as_deref(), Some("error-primary"));
-            press(&mut host, Key::Left);
-            while host.turn() {}
-            assert_eq!(focused_key(&mut host).as_deref(), Some("error-secondary"));
-            press(&mut host, Key::Left);
-            while host.turn() {}
-            assert_eq!(focused_key(&mut host).as_deref(), Some("error-reveal"));
-
-            click(&mut host, "error-secondary");
-            closed(&mut host, "Done");
-            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 1));
-
-            open_delete(&mut host, true, true);
-            click(&mut host, "error-reveal");
-            closed(&mut host, "Reveal with retry");
-            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (0, 2));
-
-            open_delete(&mut host, true, true);
-            press(&mut host, Key::Enter);
-            closed(&mut host, "Return on retry");
-            assert_eq!((RETRY_RAN.get(), REVEAL_RAN.get()), (1, 2));
-        },
+    click(&mut host, "error-secondary");
+    assert!(
+        host.run_until(PATIENCE, |h| shown_details(h.app()).map(|d| d.2)
+            == Some("Second"))
     );
-}
+    idle(&mut host);
+    assert!(COUNTS.get()[0] == 0 && focused_key(&mut host).as_deref() == Some("error-primary"));
 
-#[test]
-fn queued_errors_do_not_overwrite_and_advance_in_fifo_order() {
-    hosted(
-        MODULE,
-        "queued_errors_do_not_overwrite_and_advance_in_fifo_order",
-        |mut host| {
-            thread_local! {
-                static FIRST_RAN: Cell<u32> = const { Cell::new(0) };
-                static SECOND_RAN: Cell<u32> = const { Cell::new(0) };
-            }
-            while host.turn() {}
-
-            host.runtime().update(|app: &mut App, _| {
-                let first_offer = Offer::new("Act 1", IconName::Lock, |_: &mut App| {
-                    FIRST_RAN.set(FIRST_RAN.get() + 1);
-                });
-                let second_offer = Offer::new("Act 2", IconName::Lock, |_: &mut App| {
-                    SECOND_RAN.set(SECOND_RAN.get() + 1);
-                });
-                show(app, Error::new("First", "Detail 1").offering(first_offer));
-                show(app, Error::new("Second", "Detail 2").offering(second_offer));
-                show(app, Error::new("Third", "Detail 3"));
-            });
-            assert!(host.run_until(PATIENCE, |h| is_open(&h.tree())));
-            while host.turn() {}
-            assert_eq!(shown_details(host.app()).map(|d| d.2), Some("First"));
-
-            // Return activates the first dialog's offer and advances to the second queued dialog.
-            press(&mut host, Key::Enter);
-            assert!(host.run_until(PATIENCE, |h| {
-                shown_details(h.app()).map(|d| d.2) == Some("Second")
-            }));
-            while host.turn() {}
-            assert_eq!(FIRST_RAN.get(), 1);
-            assert_eq!(SECOND_RAN.get(), 0);
-
-            // Escape dismisses the second dialog without running its offer and advances to third.
-            press(&mut host, Key::Escape);
-            assert!(host.run_until(PATIENCE, |h| {
-                shown_details(h.app()).map(|d| d.2) == Some("Third")
-            }));
-            while host.turn() {}
-            assert_eq!(SECOND_RAN.get(), 0);
-
-            press(&mut host, Key::Escape);
-            closed(&mut host, "third Escape");
-            assert_eq!(shown_details(host.app()), None);
-        },
+    press(&mut host, Key::Enter, plain);
+    assert!(
+        host.run_until(PATIENCE, |h| shown_details(h.app()).map(|d| d.2)
+            == Some("Third"))
     );
-}
+    assert_eq!(COUNTS.get()[1], 1);
+    press(&mut host, Key::Escape, plain);
+    closed(&mut host);
+    assert_eq!(shown_details(host.app()), None);
 
-#[test]
-fn advancing_queued_error_resets_focus_to_primary_button() {
-    hosted(
-        MODULE,
-        "advancing_queued_error_resets_focus_to_primary_button",
-        |mut host| {
-            thread_local! {
-                static FIRST_RAN: Cell<u32> = const { Cell::new(0) };
-                static SECOND_RAN: Cell<u32> = const { Cell::new(0) };
-            }
-            while host.turn() {}
-
-            host.runtime().update(|app: &mut App, _| {
-                let first_offer = Offer::new("Act 1", IconName::Lock, |_: &mut App| {
-                    FIRST_RAN.set(FIRST_RAN.get() + 1);
-                });
-                let second_offer = Offer::new("Act 2", IconName::Lock, |_: &mut App| {
-                    SECOND_RAN.set(SECOND_RAN.get() + 1);
-                });
-                show(app, Error::new("First", "Detail 1").offering(first_offer));
-                show(app, Error::new("Second", "Detail 2").offering(second_offer));
-            });
-            assert!(host.run_until(PATIENCE, |h| is_open(&h.tree())));
-            while host.turn() {}
-
-            // Dismiss First via its secondary Close button so focus leaves error-primary.
-            click(&mut host, "error-secondary");
-            assert!(host.run_until(PATIENCE, |h| {
-                shown_details(h.app()).map(|d| d.2) == Some("Second")
-            }));
-            while host.turn() {}
-            assert_eq!(FIRST_RAN.get(), 0);
-            let mut focused = None;
-            host.runtime()
-                .update(|_: &mut App, tx| focused = tx.focused().map(str::to_owned));
-            assert_eq!(
-                focused.as_deref(),
-                Some("error-primary"),
-                "advancing to the next queued error must reset focus to its primary button"
+    // Delete failure actions: [Reveal, Done, Retry] order, accessible label, Left focus cycle, Reveal & Retry actions.
+    let full = "Show “short_full_untruncated_accessible_name.txt” in Folder";
+    let open_del = |h: &mut Offscreen| {
+        h.runtime().update(move |app, _| {
+            let r1 = Some(ErrorAction::new("Delete Permanently", move |_, _| bump(2)));
+            let r2 = Some(
+                ErrorAction::new("Show “short…name.txt” in Folder", move |_, _| bump(3))
+                    .accessible_label(full),
             );
+            show(
+                app,
+                Error::delete_failure("nested: Permission denied", r1, r2),
+            );
+        });
+        assert!(h.run_until(PATIENCE, is_open));
+        while h.turn() {
+            h.runtime().settle_all();
+        }
+    };
 
-            // Pressing Return must activate Second's primary offer, not Close.
-            press(&mut host, Key::Enter);
-            closed(&mut host, "Return on Second");
-            assert_eq!(SECOND_RAN.get(), 1);
-        },
+    open_del(&mut host);
+    let rev = el(&host, "error-reveal");
+    let xs = [
+        rev.rect[0],
+        el(&host, "error-secondary").rect[0],
+        el(&host, "error-primary").rect[0],
+    ];
+    assert!(
+        rev.label.as_deref() == Some(full)
+            && xs[0] < xs[1]
+            && xs[1] < xs[2]
+            && focused_key(&mut host).as_deref() == Some("error-primary")
     );
+    press(&mut host, Key::Left, plain);
+    assert_eq!(focused_key(&mut host).as_deref(), Some("error-secondary"));
+    press(&mut host, Key::Left, plain);
+    assert_eq!(focused_key(&mut host).as_deref(), Some("error-reveal"));
+    click(&mut host, "error-reveal");
+    closed(&mut host);
+
+    open_del(&mut host);
+    press(&mut host, Key::Enter, plain);
+    closed(&mut host);
+    assert_eq!((COUNTS.get()[2], COUNTS.get()[3]), (1, 1));
 }

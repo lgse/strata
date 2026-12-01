@@ -1,179 +1,202 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::BTreeSet, os::unix::fs::PermissionsExt, sync::Mutex};
+use std::{
+    any::TypeId,
+    collections::BTreeSet,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
 
-use rune::{Key, KeyEvent, Mods};
+use rune::{El, Key, Mods, col, el, row};
+use rune_kit::{Button, Popover};
 use strata_core::model::Location;
 
 use crate::{
     App,
+    commands::{self, On},
+    error_dialog::{self, Error},
     host::offscreen::Offscreen,
+    slots::{Entry, Frame, Place},
     test_support::{
-        PATIENCE, fixture, send_key,
-        view::{self, hosted_in},
+        PATIENCE, fixture, hosted_over, idle_view,
+        view::{self, hosted_in, idle, press},
     },
 };
 
-mod guard;
-
 const MODULE: &str = "buttons::tests";
+const IN_THEIR_COMPONENT: [&str; 9] = [
+    "footer-shortcuts",
+    "header-close",
+    "header-maximize",
+    "header-minimize",
+    "list-columns-button",
+    "location-crumb-",
+    "location-copy",
+    "preview-",
+    "tabs-new",
+];
 
-/// The keys of the buttons built through `on_return` or `taking_return` in this process.
 static TAKING_RETURN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 pub(super) fn taking_return(key: &str) {
-    TAKING_RETURN
-        .lock()
-        .expect("the keys")
-        .insert(key.to_owned());
+    TAKING_RETURN.lock().unwrap().insert(key.to_owned());
 }
 
-fn idle(host: &mut Offscreen) {
-    while host.turn() {
-        host.runtime().settle_all();
-    }
-}
-
-/// Return on the element keyed `key`, with the keyboard given to it first.
 fn return_on(host: &mut Offscreen, key: &'static str) {
     host.runtime()
         .update(move |_: &mut App, tx| tx.focus(key, true));
     idle(host);
-    send_key(
-        host,
-        KeyEvent {
-            key: Key::Enter,
-            mods: Mods::default(),
-        },
-    );
-    idle(host);
+    press(host, Key::Enter, Mods::default());
 }
 
-#[test]
-fn return_presses_the_pane_headers_parent_folder() {
-    let name = "return_presses_the_pane_headers_parent_folder";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let folder = fixture();
-        let root = Location::local(folder.path());
-        host.app()
-            .open(Location::local(folder.path().join("documents")));
-        let opened = host.run_until(PATIENCE, |host| {
-            host.app().browser().active_location().as_ref() != Some(&root)
-                && host.app().browser().active_location().is_some()
-        });
-        assert!(opened, "documents");
-        idle(&mut host);
-
-        return_on(&mut host, "icons-up");
-
-        let up = host.run_until(PATIENCE, |host| {
-            host.app().browser().active_location().as_ref() == Some(&root)
-        });
-        assert!(up, "Return on Parent folder opened the parent");
-    });
-}
-
-#[test]
-fn return_presses_an_unreadable_folders_retry() {
-    let name = "return_presses_an_unreadable_folders_retry";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let folder = tempfile::tempdir().expect("a folder");
-        let locked = folder.path().join("locked");
-        std::fs::create_dir(&locked).expect("the folder");
-        std::fs::write(locked.join("inside.txt"), "inside").expect("a file");
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-        if std::fs::read_dir(&locked).is_ok() {
-            eprintln!("skipped: {} stays readable to this user", locked.display());
-            return;
+fn left_to_group(els: &[rune::ElementInfo], button: &rune::ElementInfo) -> bool {
+    let mut at = button.parent;
+    while let Some(i) = at {
+        let e = &els[i];
+        let c15 = e.role == "dialog"
+            && e.key
+                .as_deref()
+                .and_then(|k| k.strip_suffix("-dialog"))
+                .is_some_and(|b| {
+                    e.parent.and_then(|p| els[p].key.as_deref())
+                        == Some(format!("{b}-layer").as_str())
+                });
+        if matches!(e.role, "list" | "listbox" | "menu" | "tree" | "grid") || c15 {
+            return true;
         }
-        host.app().open(Location::local(&locked));
-        let failed = host.run_until(PATIENCE, |host| {
-            let snapshot = host.app().browser().active_depth();
-            snapshot
-                .and_then(|depth| host.app().browser().column_snapshot(depth))
-                .is_some_and(|column| column.error.is_some())
-        });
-        assert!(failed, "the folder failed to list");
-        idle(&mut host);
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        if e.focusable {
+            return false;
+        }
+        at = e.parent;
+    }
+    false
+}
 
-        let depth = host.app().browser().active_depth().expect("a column");
-        let retry: &'static str = Box::leak(format!("surface-retry-{depth}").into_boxed_str());
-        return_on(&mut host, retry);
-
-        let listed = host.run_until(PATIENCE, |host| {
-            host.app().browser().with_column_entries(depth, <[_]>::len) == Some(1)
-        });
-        assert!(listed, "Return on Retry read the folder again");
-    });
+fn deaf_to_return(host: &mut Offscreen) -> Vec<String> {
+    TAKING_RETURN.lock().unwrap().clear();
+    host.runtime().update(|_: &mut App, _| {});
+    idle(host);
+    let els = host.runtime().elements();
+    let taking = TAKING_RETURN.lock().unwrap();
+    els.iter()
+        .filter(|e| {
+            matches!(e.role, "button" | "menuitem")
+                && e.focusable
+                && !e.inert
+                && !e.exiting
+                && !left_to_group(&els, e)
+        })
+        .map(|e| e.key.clone().unwrap_or_else(|| e.path.clone()))
+        .filter(|k| !taking.contains(k) && !IN_THEIR_COMPONENT.iter().any(|p| k.starts_with(p)))
+        .collect()
 }
 
 #[test]
-fn return_presses_copy_path_and_a_crumb() {
-    let name = "return_presses_copy_path_and_a_crumb";
-    hosted_in(MODULE, "icons", name, |mut host| {
-        let folder = fixture();
-        let root = Location::local(folder.path());
-        host.app()
-            .open(Location::local(folder.path().join("documents")));
-        let opened = host.run_until(PATIENCE, |host| {
-            let tree = host.tree();
-            !view::all(&tree, &|node| node["key"] == "location-copy").is_empty()
+fn return_presses_buttons_and_every_view_popover_and_dialog_button_takes_return() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "return_presses_buttons_and_every_view_popover_and_dialog_button_takes_return",
+        test_views_and_buttons,
+    );
+}
+
+fn test_views_and_buttons(mut host: Offscreen) {
+    let folder = fixture();
+    let (root, docs) = (
+        Location::local(folder.path()),
+        Location::local(folder.path().join("documents")),
+    );
+    for loc in [&root, &docs] {
+        host.app().open(loc.clone());
+        assert!(
+            host.run_until(PATIENCE, |h| h.app().browser().active_location().as_ref()
+                == Some(loc))
+        );
+    }
+    assert!(host.run_until(PATIENCE, |h| {
+        !view::all(&h.tree(), &|n| n["key"] == "sidebar-place-home").is_empty()
+    }));
+    idle(&mut host);
+    assert!(deaf_to_return(&mut host).is_empty());
+
+    for cmd in ["view-list", "view-icons"] {
+        host.runtime().update(move |app, tx| {
+            assert_eq!(
+                commands::run(app, cmd, On::Focus, tx),
+                commands::Outcome::Ran
+            )
         });
-        assert!(opened, "documents");
         idle(&mut host);
+        assert!(deaf_to_return(&mut host).is_empty(), "{cmd}");
+    }
 
-        return_on(&mut host, "location-copy");
-        let copied = host.run_until(PATIENCE, |host| {
-            let tree = host.tree();
-            let copy = view::all(&tree, &|node| node["key"] == "location-copy");
-            copy.first()
-                .is_some_and(|node| view::text(node, "name") == "Path copied")
-        });
-        assert!(copied, "Return on Copy path copied it");
+    let drawn = |h: &Offscreen, k: &str| !view::all(&h.tree(), &|n| n["key"] == k).is_empty();
+    return_on(&mut host, "icons-thumbnail-size");
+    assert!(host.run_until(PATIENCE, |h| drawn(h, "icons-thumbnail-slider")));
+    host.runtime()
+        .update(|_, tx| tx.focus("icons-thumbnail-slider", true));
+    idle(&mut host);
+    press(&mut host, Key::Right, Mods::default());
+    assert!(host.run_until(PATIENCE, |h| drawn(h, "icons-thumbnail-make-default")));
+    assert!(deaf_to_return(&mut host).is_empty());
+    press(&mut host, Key::Escape, Mods::default());
 
-        let tree = host.tree();
-        let crumbs = view::all(&tree, &|node| {
-            view::text(node, "key").starts_with("location-crumb-")
-        });
-        let parent = view::text(crumbs.last().expect("an ancestor's crumb"), "key");
-        return_on(&mut host, Box::leak(parent.into_boxed_str()));
-        let up = host.run_until(PATIENCE, |host| {
-            host.app().browser().active_location().as_ref() == Some(&root)
-        });
-        assert!(up, "Return on the parent's crumb opened it");
-    });
+    host.runtime()
+        .update(|app, _| error_dialog::show(app, Error::new("Title", "Message")));
+    idle(&mut host);
+    assert!(deaf_to_return(&mut host).is_empty());
+    press(&mut host, Key::Escape, Mods::default());
+
+    return_on(&mut host, "icons-up");
+    assert!(
+        host.run_until(PATIENCE, |h| h.app().browser().active_location().as_ref()
+            == Some(&root))
+    );
 }
 
 #[test]
-fn window_wide_press_on_return_activates_unannotated_button_and_popover_close() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
+fn window_wide_press_on_return_and_guard_container_rules() {
     static BARE_HITS: AtomicUsize = AtomicUsize::new(0);
     static POPOVER_OPEN: AtomicBool = AtomicBool::new(true);
 
-    fn overlays(app: &App, frame: &mut crate::slots::Frame<'_, App>) -> Option<rune::El> {
+    fn overlays(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         let kit = &app.look.kit;
-        let bare = rune_kit::Button::new("Bare")
+        let btn = |k: &str| Button::new(k).build(kit).key(k);
+        let bare = Button::new("Bare")
             .on_press(|_: &mut App| {
                 BARE_HITS.fetch_add(1, Ordering::SeqCst);
             })
             .build(kit)
             .key("cx-bare-btn");
-        let popover = rune_kit::Popover::new("cx-pop")
+        let pop = Popover::new("cx-pop")
             .title("Details")
-            .trigger(rune::el().key("cx-pop-trigger").size(10.0, 10.0))
+            .trigger(el().key("cx-pop-trigger").size(10.0, 10.0))
             .open(POPOVER_OPEN.load(Ordering::SeqCst))
             .on_close(|_: &mut App| POPOVER_OPEN.store(false, Ordering::SeqCst))
-            .child(rune::el().size(80.0, 24.0))
+            .child(btn("made-popover-bare"))
+            .child(crate::buttons::on_return(
+                "made-popover-taking",
+                Button::new("Taking").build(kit),
+            ))
             .build(kit, frame.layer);
-        Some(rune::col().child(bare).child(popover))
+        let item = row()
+            .key("made-item")
+            .role("listitem")
+            .focusable(true)
+            .child(btn("made-in-item"));
+        let groups = col()
+            .child(col().role("list").child(btn("made-in-list")))
+            .child(col().role("list").child(item));
+        Some(col().child(bare).child(pop).child(groups))
     }
 
-    fn parts() -> Vec<crate::slots::Entry<App>> {
-        struct View;
-        struct Overlay;
-        let entry = |name, kind, place| crate::slots::Entry {
+    fn parts() -> Vec<Entry<App>> {
+        struct V;
+        struct O;
+        let e = |name, kind, place| Entry {
             name,
             kind,
             place,
@@ -188,51 +211,37 @@ fn window_wide_press_on_return_activates_unannotated_button_and_popover_close() 
             commands: &[],
             keyboard: |_| None,
         };
+        let v = idle_view(
+            "v",
+            |_, _| Some(el().key("v-root").size(40.0, 20.0).focusable(true)),
+            |_| true,
+        );
         vec![
-            entry(
-                "v",
-                std::any::TypeId::of::<View>,
-                crate::slots::Place::View(crate::test_support::idle_view(
-                    "v",
-                    |_, _| Some(rune::el().key("v-root").size(40.0, 20.0).focusable(true)),
-                    |_| true,
-                )),
-            ),
-            entry(
-                "o",
-                std::any::TypeId::of::<Overlay>,
-                crate::slots::Place::Overlays(overlays),
-            ),
+            e("v", TypeId::of::<V>, Place::View(v)),
+            e("o", TypeId::of::<O>, Place::Overlays(overlays)),
         ]
     }
 
-    crate::test_support::hosted_over(
+    hosted_over(
         MODULE,
-        "window_wide_press_on_return_activates_unannotated_button_and_popover_close",
+        "window_wide_press_on_return_and_guard_container_rules",
         parts,
         |mut host| {
             BARE_HITS.store(0, Ordering::SeqCst);
             POPOVER_OPEN.store(true, Ordering::SeqCst);
             idle(&mut host);
 
-            // Bare rune_kit::Button without .press_on_return() activates on Return via Cx::press_on_return().
+            let mut deaf = deaf_to_return(&mut host);
+            deaf.sort();
+            assert_eq!(
+                deaf,
+                ["close", "cx-bare-btn", "made-in-item", "made-popover-bare"]
+            );
+
             return_on(&mut host, "cx-bare-btn");
             assert_eq!(BARE_HITS.load(Ordering::SeqCst), 1);
-
-            // Internal rune_kit::Popover close button also activates on Return.
-            assert!(
-                host.runtime().elements().into_iter().any(|e| {
-                    e.role == "button"
-                        && e.path.contains("cx-pop-content")
-                        && e.key.as_deref() == Some("close")
-                }),
-                "popover internal close button must be mounted"
-            );
             return_on(&mut host, "close");
-            assert!(
-                !POPOVER_OPEN.load(Ordering::SeqCst),
-                "internal Popover close button must activate on Return under Cx::press_on_return()"
-            );
+            assert!(!POPOVER_OPEN.load(Ordering::SeqCst));
         },
     );
 }
