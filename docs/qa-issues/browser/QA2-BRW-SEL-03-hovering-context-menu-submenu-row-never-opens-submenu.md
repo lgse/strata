@@ -1,7 +1,7 @@
 ---
 id: QA2-BRW-SEL-03
 title: "Hovering a context menu submenu row (Open in…) never opens the submenu"
-status: open
+status: fixed
 severity: P2
 area: browser
 source_pass: pass2
@@ -55,3 +55,12 @@ Moving the pointer onto a context menu submenu row (such as `Open in…`) highli
 1. Add pointer-hover submenu opening (with a short hover-open delay, e.g., ~150–200 ms, and aim-triangle/grace delay before closing when moving toward an open submenu) in `crates/strata-components/src/context_menu/` (`view.rs` + `state.rs`), invoking `on_submenu` on submenu row hover and `close_to` when hovering a sibling leaf row.
 2. Preserve existing click-to-toggle and keyboard `Right`/`Left`/`Enter` behavior so keyboard navigation is never disrupted by a stationary pointer.
 3. Add a runtime test in `crates/strata-components/src/context_menu/tests.rs` verifying pointer hover opens a submenu and hovering a sibling item closes it.
+
+## Resolution
+
+Added pointer-hover submenu opening and sibling-row submenu closing to `strata-components`'s `ContextMenu` (`state.rs`, `menu.rs`, `view.rs`) using Rune's `El::hover_delays` (200 ms rest delay) and `El::on_hover_change`:
+
+- Hovering an enabled submenu row opens its submenu after the 200 ms rest delay (waking automatically in both real windowed sessions and virtual-clock `step_ms` frames); leaving early cancels the pending open, and disabled submenu rows never open.
+- Hovering a sibling non-submenu or disabled row closes open submenus at that depth after the same 200 ms grace delay, allowing diagonal pointer moves across sibling rows into the open submenu panel (which cancels the pending close immediately).
+- Keyboard navigation suppresses hover-driven submenu changes until the pointer enters a menu row, preventing stationary pointers from reopening a `Left`-closed submenu or closing a keyboard-opened submenu, while preserving click-to-open/toggle and nested submenu depth handling.
+- Added behavioral regression tests in `crates/strata-components/src/context_menu/tests.rs` and `crates/strata-app/src/menus/tests.rs`.

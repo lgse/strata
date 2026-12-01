@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use rune::{
     Align, El, Key, KeyEvent, Mods, Side, SurfaceFit, TextStyle, Tx, col, el, icon, row, text,
@@ -44,6 +45,9 @@ const CHEVRON_SIZE: f32 = 14.0;
 /// Trailing check indicator slot size, in points.
 const INDICATOR_SIZE: f32 = 16.0;
 const BAR_INSET: f32 = 2.0;
+/// How long the pointer rests on a row before its submenu opens, or before a sibling row closes
+/// an open submenu (giving diagonal moves into the open submenu grace across sibling rows).
+const SUBMENU_HOVER_DELAY: Duration = Duration::from_millis(200);
 
 fn shown(line: &str) -> Cow<'_, str> {
     elide_middle(line, HEADER_CHARS)
@@ -58,7 +62,18 @@ type Select<S> = Rc<dyn Fn(&mut S, &[usize], &mut Tx)>;
 type Submenu<S> = Rc<dyn Fn(&mut S, Vec<usize>)>;
 type CloseTo<S> = Rc<dyn Fn(&mut S, usize)>;
 type Dismiss<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+type HoverOpen<S> = Rc<dyn Fn(&mut S, &[usize]) -> bool>;
+type HoverClose<S> = Rc<dyn Fn(&mut S, usize) -> bool>;
+type HoverFlag<S> = Rc<dyn Fn(&mut S)>;
 pub(super) type KeyHook<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
+
+/// Pointer-hover submenu coordination hooks for menus that can open submenus.
+pub(super) struct HoverHooks<S> {
+    pub open_submenu: HoverOpen<S>,
+    pub close_to: HoverClose<S>,
+    pub suppress: HoverFlag<S>,
+    pub allow: HoverFlag<S>,
+}
 
 /// One menu to draw.
 pub(super) struct Render<'a, S> {
@@ -90,6 +105,8 @@ pub(super) struct Render<'a, S> {
     pub close_to: CloseTo<S>,
     /// Escape, or a press outside: close the whole menu.
     pub on_dismiss: Dismiss<S>,
+    /// Pointer-hover open/close and keyboard-suppression hooks (`None` for flat menus).
+    pub hover: Option<HoverHooks<S>>,
 }
 
 /// A row as the surfaces' key handlers see it.
@@ -122,6 +139,7 @@ struct RowSpec<'a> {
     path: &'a [usize],
     is_open: bool,
     has_icons: bool,
+    has_submenus: bool,
 }
 
 /// Visual state flags for styling a menu row's highlight and ink.
@@ -409,6 +427,7 @@ impl<S: 'static> Render<'_, S> {
             close_to: self.close_to.clone(),
             dismiss: self.keeps_text_selection.then(|| self.on_dismiss.clone()),
             before_keys: self.before_keys.clone(),
+            suppress_hover: self.hover.as_ref().map(|h| h.suppress.clone()),
         };
         crate::key_preview::attach_modal_key_preview(surface.on_key(
             move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| menu_key(s, ev, tx, depth, &rows, &hands),
@@ -424,6 +443,8 @@ impl<S: 'static> Render<'_, S> {
         subs: &mut Vec<El>,
     ) -> El {
         let has_icons = super::model::items(spec.sections).any(|i| i.icon.is_some());
+        let has_submenus = !spec.open.is_empty()
+            || super::model::items(spec.sections).any(|i| i.submenu.is_some());
         let mut list = col().key("rows").items_stretch();
         if has_body || spec.header.is_empty() {
             list = list.padding(LIST_PAD);
@@ -463,6 +484,7 @@ impl<S: 'static> Render<'_, S> {
                     path: &here,
                     is_open,
                     has_icons,
+                    has_submenus,
                 };
                 list = list.child(self.build_item(&row_spec));
                 if is_open {
@@ -539,10 +561,47 @@ impl<S: 'static> Render<'_, S> {
         e = e.child(item_content(look, item, tone.danger, row_spec.has_icons));
         e = append_trailing(e, look, item);
         e = apply_sensitivity(e, item, disabled);
-        if disabled {
-            return e;
+        if !disabled {
+            e = self.attach_press(e, row_spec);
         }
-        self.attach_press(e, row_spec)
+        self.attach_hover(e, row_spec, disabled)
+    }
+
+    fn attach_hover(&self, e: El, row_spec: &RowSpec<'_>, disabled: bool) -> El {
+        let Some(hover) = self.hover.as_ref().filter(|_| row_spec.has_submenus) else {
+            return e;
+        };
+        // Immediate row enter clears keyboard hover suppression before Rune's `hover_delays` timer
+        // fires (even inside a single coarse headless `frame(dt)` step).
+        let allow = hover.allow.clone();
+        let row = e.on_hover_change(move |s: &mut S, inside: bool, tx: &mut Tx| {
+            if inside {
+                allow(s);
+            }
+            tx.live_only();
+        });
+        let depth = row_spec.path.len() - 1;
+        let wrapper = col()
+            .key(format!("{}-hover", row_spec.key))
+            .items_stretch()
+            .hover_delays(SUBMENU_HOVER_DELAY, Duration::ZERO)
+            .child(row);
+        if !disabled && row_spec.item.submenu.is_some() {
+            let at = row_spec.path.to_vec();
+            let open_submenu = hover.open_submenu.clone();
+            wrapper.on_hover_change(move |s: &mut S, inside: bool, tx: &mut Tx| {
+                if !inside || !open_submenu(s, &at) {
+                    tx.live_only();
+                }
+            })
+        } else {
+            let close_to = hover.close_to.clone();
+            wrapper.on_hover_change(move |s: &mut S, inside: bool, tx: &mut Tx| {
+                if !inside || !close_to(s, depth) {
+                    tx.live_only();
+                }
+            })
+        }
     }
 
     fn attach_press(&self, e: El, row_spec: &RowSpec<'_>) -> El {
@@ -877,6 +936,7 @@ struct Hands<S> {
     /// Present for non-modal (`keeps_text_selection`) menus so Escape closes the menu.
     dismiss: Option<Dismiss<S>>,
     before_keys: Option<KeyHook<S>>,
+    suppress_hover: Option<HoverFlag<S>>,
 }
 
 fn menu_key<S>(
@@ -887,6 +947,9 @@ fn menu_key<S>(
     rows: &[Row],
     hands: &Hands<S>,
 ) -> bool {
+    if let Some(suppress) = &hands.suppress_hover {
+        suppress(s);
+    }
     if let Some(before) = &hands.before_keys
         && before(s, ev, tx)
     {

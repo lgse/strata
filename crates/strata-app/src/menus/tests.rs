@@ -1418,6 +1418,67 @@ fn chooser_mode_hides_restore_on_trash_items() {
     );
 }
 
+#[test]
+fn hovering_open_in_submenu_on_folder_context_menu_opens_and_sibling_hover_closes() {
+    hosted(
+        "menus::tests",
+        "hovering_open_in_submenu_on_folder_context_menu_opens_and_sibling_hover_closes",
+        |mut host| {
+            let folder = fixture();
+            listed(&mut host, folder.path(), 5);
+            let documents = Location::local(folder.path().join("documents"));
+            host.runtime().update(move |app: &mut App, tx| {
+                let id = shell::id_of(app, &documents);
+                super::open(
+                    app,
+                    Request {
+                        depth: 0,
+                        entry: Some(id),
+                        anchor: Rect::new(40.0, 40.0, 0.0, 0.0),
+                    },
+                    tx,
+                );
+            });
+            while host.turn() {}
+
+            let center_of = |host: &mut Offscreen, key: &str| {
+                host.runtime()
+                    .find(key)
+                    .unwrap_or_else(|| panic!("missing menu element {key}"))
+            };
+
+            let (ox, oy) = center_of(&mut host, "menu-item-open-in");
+            host.runtime().pointer_move(ox, oy);
+            let _ = host.step_virtual(0.5);
+            assert!(
+                host.runtime().find("menu-item-open-in-sub-menu").is_some(),
+                "hovering Open in… opens its submenu after virtual time step"
+            );
+            assert!(
+                host.runtime()
+                    .find("menu-item-open-in-sub-item-open-in-tab")
+                    .is_some(),
+                "Open in… submenu mounts New Tab"
+            );
+            assert!(
+                host.runtime()
+                    .find("menu-item-open-in-sub-item-open-in-window")
+                    .is_some(),
+                "Open in… submenu mounts New Window"
+            );
+
+            // Hovering a sibling non-submenu row and resting closes the open submenu.
+            let (cx, cy) = center_of(&mut host, "menu-item-copy");
+            host.runtime().pointer_move(cx, cy);
+            let _ = host.step_virtual(0.5);
+            assert!(
+                host.app().menu.state.submenu().is_empty(),
+                "resting on sibling Copy closes Open in… submenu"
+            );
+        },
+    );
+}
+
 mod gating;
 mod rename_field;
 mod send_to;

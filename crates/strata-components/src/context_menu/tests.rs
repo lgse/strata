@@ -3252,3 +3252,250 @@ fn max_height_still_clamps_to_short_window_margins_and_reaches_last_item() {
     assert!(!rt.state.menu.is_open());
     assert_eq!(rt.state.heard, ["back-19 Some(4)"]);
 }
+
+fn center(rt: &Runtime<Host>, key: &str) -> (f32, f32) {
+    let [x, y, w, h] = live(rt, key)
+        .unwrap_or_else(|| panic!("no live element {key}"))
+        .rect;
+    (x + w * 0.5, y + h * 0.5)
+}
+
+fn move_to(rt: &mut Runtime<Host>, key: &str) {
+    let (x, y) = center(rt, key);
+    rt.pointer_move(x, y);
+}
+
+fn hover_submenu_model() -> MenuModel {
+    MenuModel::new().section(Section::new([
+        Item::new("open", "Open"),
+        Item::submenu(
+            "open-in",
+            "Open in…",
+            [Section::new([
+                Item::new("new-tab", "New Tab"),
+                Item::new("new-window", "New Window"),
+            ])],
+        ),
+        Item::submenu(
+            "send",
+            "Send to",
+            [Section::new([
+                Item::new("desktop", "Desktop"),
+                Item::new("mail", "Mail"),
+            ])],
+        ),
+        Item::submenu(
+            "disabled-sub",
+            "Unavailable…",
+            [Section::new([Item::new("never", "Never")])],
+        )
+        .enabled(false),
+        Item::new("copy", "Copy"),
+        Item::new("locked", "Locked").enabled(false),
+    ]))
+}
+
+#[test]
+fn hovering_a_submenu_row_opens_after_delay_cancels_on_early_leave_and_switches_siblings() {
+    let mut rt = opened_with(hover_submenu_model());
+
+    // Passing briefly over a submenu row and leaving before the delay expires opens nothing.
+    move_to(&mut rt, "m-item-open-in");
+    rt.frame(0.08);
+    assert!(rt.state.menu.submenu().is_empty(), "not yet due at 80 ms");
+    assert!(
+        rt.wake_deadline().is_some(),
+        "pending hover delay schedules a wake"
+    );
+    rt.pointer_move(550.0, 350.0);
+    rt.frame(0.5);
+    assert!(
+        rt.state.menu.submenu().is_empty(),
+        "leaving before delay cancels pending open"
+    );
+
+    // Moving onto Open in… and advancing virtual time in a single step_ms-style frame opens it.
+    move_to(&mut rt, "m-item-open-in");
+    rt.frame(0.5);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    assert!(live(&rt, "m-item-open-in-sub-item-new-tab").is_some());
+    assert!(live(&rt, "m-item-open-in-sub-item-new-window").is_some());
+
+    // Moving onto a different submenu row switches cleanly after the hover delay.
+    move_to(&mut rt, "m-item-send");
+    rt.frame(0.08);
+    assert_eq!(
+        rt.state.menu.submenu(),
+        [1],
+        "brief crossing over sibling submenu keeps Open in… open"
+    );
+    rt.frame(0.2);
+    assert_eq!(rt.state.menu.submenu(), [2]);
+    assert!(live(&rt, "m-item-send-sub-item-desktop").is_some());
+    assert!(live(&rt, "m-item-open-in-sub-menu").is_none());
+    assert!(rt.live_only_warnings().is_empty());
+}
+
+#[test]
+fn diagonal_move_into_submenu_keeps_it_open_while_resting_on_sibling_or_disabled_row_closes_it() {
+    let mut rt = opened_with(hover_submenu_model());
+
+    // Hovering a disabled submenu row never opens it.
+    move_to(&mut rt, "m-item-disabled-sub");
+    rt.frame(0.5);
+    assert!(
+        rt.state.menu.submenu().is_empty(),
+        "disabled submenu row must never open on hover"
+    );
+
+    // Open Open in… by hover, then move diagonally across Copy and into the open submenu panel.
+    move_to(&mut rt, "m-item-open-in");
+    rt.frame(0.25);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    move_to(&mut rt, "m-item-copy");
+    rt.frame(0.08);
+    assert_eq!(
+        rt.state.menu.submenu(),
+        [1],
+        "brief diagonal pass over Copy preserves the open submenu"
+    );
+    move_to(&mut rt, "m-item-open-in-sub-item-new-window");
+    rt.frame(0.5);
+    assert_eq!(
+        rt.state.menu.submenu(),
+        [1],
+        "entering the open submenu cancels the pending sibling close"
+    );
+
+    // Resting on a sibling leaf row closes the open submenu.
+    move_to(&mut rt, "m-item-copy");
+    rt.frame(0.25);
+    assert!(
+        rt.state.menu.submenu().is_empty(),
+        "resting on Copy closes the submenu"
+    );
+
+    // Resting on a disabled sibling row also closes an open submenu without opening anything.
+    move_to(&mut rt, "m-item-open-in");
+    rt.frame(0.25);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    move_to(&mut rt, "m-item-locked");
+    rt.frame(0.25);
+    assert!(
+        rt.state.menu.submenu().is_empty(),
+        "resting on a disabled sibling closes the open submenu"
+    );
+    assert!(rt.live_only_warnings().is_empty());
+}
+
+#[test]
+fn keyboard_navigation_and_click_toggle_are_never_disrupted_by_stationary_pointer() {
+    let mut rt = opened_with(hover_submenu_model());
+
+    // 1. Keyboard Left closing a hover-opened submenu keeps it closed under a stationary pointer.
+    move_to(&mut rt, "m-item-open-in");
+    rt.frame(0.25);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    key(&mut rt, Key::Right);
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-open-in-sub-item-new-tab")
+    );
+    key(&mut rt, Key::Left);
+    assert!(rt.state.menu.submenu().is_empty());
+    rt.frame(0.5);
+    assert!(
+        rt.state.menu.submenu().is_empty(),
+        "stationary pointer over Open in… must not reopen after Left"
+    );
+
+    // 2. Pending hover-open is also suppressed if keyboard Right+Left happens before delay elapses.
+    move_to(&mut rt, "m-item-copy");
+    rt.frame(0.02);
+    move_to(&mut rt, "m-item-open-in");
+    rt.frame(0.05);
+    assert!(rt.state.menu.submenu().is_empty());
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    key(&mut rt, Key::Left);
+    assert!(rt.state.menu.submenu().is_empty());
+    rt.frame(0.5);
+    assert!(
+        rt.state.menu.submenu().is_empty(),
+        "pending Open in… hover must not reopen after Left while pointer stays still"
+    );
+
+    // 3. Pending sibling hover is suppressed once keyboard takes over, and clears on pointer move.
+    move_to(&mut rt, "m-item-copy");
+    rt.frame(0.05);
+    key(&mut rt, Key::Up);
+    key(&mut rt, Key::Up);
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("m-item-open-in-sub-item-new-tab")
+    );
+    rt.frame(0.5);
+    assert_eq!(
+        rt.state.menu.submenu(),
+        [1],
+        "pending Copy hover must not close keyboard-opened submenu while pointer is still"
+    );
+
+    // Moving the pointer to another row re-enables hover even inside a single coarse frame.
+    move_to(&mut rt, "m-item-send");
+    rt.frame(0.5);
+    assert_eq!(rt.state.menu.submenu(), [2]);
+
+    // 4. Clicking opens immediately before the hover delay and toggles closed cleanly.
+    move_to(&mut rt, "m-item-open-in");
+    rt.frame(0.02);
+    tap(&mut rt, "m-item-open-in");
+    assert_eq!(rt.state.menu.submenu(), [1], "click opens immediately");
+    tap(&mut rt, "m-item-open-in");
+    assert!(
+        rt.state.menu.submenu().is_empty(),
+        "second click toggles closed"
+    );
+    rt.frame(0.5);
+    assert!(
+        rt.state.menu.submenu().is_empty(),
+        "stationary pointer after click-close does not reopen"
+    );
+    assert!(rt.live_only_warnings().is_empty());
+}
+
+#[test]
+fn hover_opens_and_closes_nested_submenus_at_each_depth() {
+    let mut rt = opened_with(nested(true));
+
+    // Depth 0 -> Depth 1 -> Depth 2 by hover.
+    move_to(&mut rt, "m-item-send");
+    rt.frame(0.25);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    move_to(&mut rt, "m-item-send-sub-item-more");
+    rt.frame(0.25);
+    assert_eq!(rt.state.menu.submenu(), [1, 1]);
+    assert!(live(&rt, "m-item-send-sub-item-more-sub-item-x").is_some());
+
+    // Brief diagonal crossing over depth-1 sibling Mail into depth-2 panel keeps depth 2 open.
+    move_to(&mut rt, "m-item-send-sub-item-mail");
+    rt.frame(0.08);
+    assert_eq!(rt.state.menu.submenu(), [1, 1]);
+    move_to(&mut rt, "m-item-send-sub-item-more-sub-item-y");
+    rt.frame(0.5);
+    assert_eq!(rt.state.menu.submenu(), [1, 1]);
+
+    // Resting on depth-1 sibling Mail closes only depth 2, keeping depth 1 open.
+    move_to(&mut rt, "m-item-send-sub-item-mail");
+    rt.frame(0.25);
+    assert_eq!(rt.state.menu.submenu(), [1]);
+    assert!(live(&rt, "m-item-send-sub-item-more-sub-menu").is_none());
+
+    // Resting on depth-0 sibling Copy closes depth 1.
+    move_to(&mut rt, "m-item-copy");
+    rt.frame(0.25);
+    assert!(rt.state.menu.submenu().is_empty());
+    assert!(rt.live_only_warnings().is_empty());
+}
