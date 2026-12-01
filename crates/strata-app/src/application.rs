@@ -6,7 +6,12 @@ pub(crate) mod argument;
 mod argument;
 mod reveal;
 
-use std::{cell::RefCell, collections::VecDeque, ffi::OsString, path::Path};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    ffi::{OsStr, OsString},
+    path::Path,
+};
 
 use strata_core::model::Location;
 use strata_fs::adapters::{RevealMethod, RevealRequest, location_for_file, reveal_requests};
@@ -155,10 +160,14 @@ fn revealed(reveal: &Reveal) -> Vec<Opening> {
 
 pub(crate) const UNLOCK_VOLUME: &str = "--unlock-volume";
 
-pub(crate) fn unlock_inline_operand(option: &str) -> Option<&str> {
+/// Matches `--unlock-volume=<bytes>` on raw `OsStr` bytes so non-UTF-8 operands
+/// are still recognized as `--unlock-volume` (returning `Some(None)`) rather than paths.
+pub(crate) fn unlock_inline_operand(option: &OsStr) -> Option<Option<&str>> {
     option
-        .strip_prefix(UNLOCK_VOLUME)
-        .and_then(|rest| rest.strip_prefix('='))
+        .as_encoded_bytes()
+        .strip_prefix(UNLOCK_VOLUME.as_bytes())
+        .and_then(|rest| rest.strip_prefix(b"="))
+        .map(|rest| std::str::from_utf8(rest).ok())
 }
 
 /// The operand of `--unlock-volume DEVICE` or `--unlock-volume=DEVICE`, before any `--`.
@@ -172,8 +181,8 @@ fn unlock_operand(arguments: &[OsString]) -> Option<&str> {
         }
         if argument == UNLOCK_VOLUME {
             operand = options.next().and_then(|value| value.to_str());
-        } else if let Some(value) = argument.to_str().and_then(unlock_inline_operand) {
-            operand = Some(value);
+        } else if let Some(value) = unlock_inline_operand(argument) {
+            operand = value;
         }
     }
     operand

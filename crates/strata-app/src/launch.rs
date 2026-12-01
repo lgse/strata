@@ -5,9 +5,11 @@
 mod gvfs;
 mod setup;
 
+#[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
+use std::ffi::OsStr;
 use std::{
     env,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     path::PathBuf,
     process::ExitCode,
     time::{Duration, Instant},
@@ -48,15 +50,15 @@ enum Command {
     Help,
 }
 
-fn valid_unlock_operand(operand: &OsStr) -> bool {
-    operand.to_str().and_then(UnlockTarget::parse).is_some()
+fn valid_unlock_operand(operand: Option<&str>) -> bool {
+    operand.and_then(UnlockTarget::parse).is_some()
 }
 
 #[derive(Default)]
 struct ParsedOptions {
     paths: Vec<OsString>,
     portals: usize,
-    unlock: Option<OsString>,
+    unlock: Option<Option<String>>,
     service: bool,
 }
 
@@ -85,15 +87,10 @@ fn apply_option(
             let operand = arguments
                 .next()
                 .ok_or_else(|| format!("invalid {UNLOCK_VOLUME} operand"))?;
-            parsed.unlock = Some(operand);
+            parsed.unlock = Some(operand.to_str().map(str::to_owned));
             Ok(OptionStep::Continue)
         }
-        text => {
-            let operand =
-                unlock_inline_operand(text).ok_or_else(|| format!("unknown option {text}"))?;
-            parsed.unlock = Some(OsString::from(operand));
-            Ok(OptionStep::Continue)
-        }
+        unknown => Err(format!("unknown option {unknown}")),
     }
 }
 
@@ -101,7 +98,7 @@ fn finish_parse(parsed: ParsedOptions) -> Result<Command, String> {
     let has_paths = !parsed.paths.is_empty();
     match (parsed.portals, parsed.unlock, parsed.service, has_paths) {
         (0, None, false, _) => Ok(Command::Open(parsed.paths)),
-        (0, Some(operand), false, false) => valid_unlock_operand(&operand)
+        (0, Some(operand), false, false) => valid_unlock_operand(operand.as_deref())
             .then_some(Command::Unlock)
             .ok_or_else(|| format!("invalid {UNLOCK_VOLUME} operand")),
         (0, Some(_), false, true) => Err(format!(
@@ -115,12 +112,16 @@ fn finish_parse(parsed: ParsedOptions) -> Result<Command, String> {
     }
 }
 
-/// Byte-safe: an argument that is not UTF-8 is a path, never an option.
+/// Byte-safe: non-UTF-8 arguments are paths unless they carry a `--unlock-volume=` prefix before `--`.
 fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     let mut arguments = arguments.into_iter();
     let mut parsed = ParsedOptions::default();
     let mut options_ended = false;
     while let Some(argument) = arguments.next() {
+        if !options_ended && let Some(operand) = unlock_inline_operand(&argument) {
+            parsed.unlock = Some(operand.map(str::to_owned));
+            continue;
+        }
         let option = (!options_ended)
             .then(|| argument.to_str())
             .flatten()

@@ -177,6 +177,39 @@ fn an_argument_that_is_not_utf8_is_a_path() {
 }
 
 #[test]
+fn non_utf8_inline_unlock_volume_operand_matches_space_separated_form() {
+    let inline_non_utf8 = OsString::from_vec(b"--unlock-volume=/dev/sdb\xff".to_vec());
+    let operand_non_utf8 = OsString::from_vec(b"/dev/sdb\xff".to_vec());
+    let expected_err = Err("invalid --unlock-volume operand".to_owned());
+
+    assert_eq!(parse([inline_non_utf8.clone()]), expected_err);
+    assert_eq!(
+        parse([OsString::from("--unlock-volume"), operand_non_utf8]),
+        expected_err
+    );
+    assert_eq!(
+        parse([
+            inline_non_utf8.clone(),
+            OsString::from("--unlock-volume"),
+            OsString::from("/dev/sdb1"),
+        ]),
+        Ok(Command::Unlock)
+    );
+    assert_eq!(
+        parse([
+            OsString::from("--unlock-volume"),
+            OsString::from("/dev/sda1"),
+            inline_non_utf8.clone(),
+        ]),
+        expected_err
+    );
+    assert_eq!(
+        parse([OsString::from("--"), inline_non_utf8.clone()]),
+        Ok(Command::Open(vec![inline_non_utf8]))
+    );
+}
+
+#[test]
 fn only_a_first_argument_makes_a_thumbnail_worker() {
     for (list, worker) in [
         (&["strata", "--browser-worker"][..], true),
