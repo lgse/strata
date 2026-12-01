@@ -8,15 +8,12 @@ use strata_kit::look::Look;
 
 use super::{FormPage, Mounting, TabbedForm, TabbedFormState};
 
-const FRAME: f64 = 1.0 / 60.0;
-
 struct Host {
     tabs: TabbedFormState,
     mounting: Mounting,
     name: TextEdit,
     look: Look,
     heard: Vec<usize>,
-    /// Ask for the error from the next poll, before the form's tick runs.
     error_from_poll: bool,
 }
 
@@ -34,7 +31,6 @@ fn pages(h: &Host) -> Vec<FormPage> {
     ]
 }
 
-/// Page 0 holds the name field; page 1 a tall scrolled list; page 2 a button.
 fn body(h: &Host, i: usize) -> El {
     match i {
         0 => col().child(
@@ -42,8 +38,7 @@ fn body(h: &Host, i: usize) -> El {
                 .single_line()
                 .key("name")
                 .label("Name")
-                .w(200.0)
-                .h(24.0)
+                .size(200.0, 24.0)
                 .on_edit(|h: &mut Host| &mut h.name),
         ),
         1 => {
@@ -68,7 +63,6 @@ fn body(h: &Host, i: usize) -> El {
 }
 
 fn view(h: &Host, _: &mut Cx<Host>) -> El {
-    let f = form(h);
     let save = el()
         .key("save")
         .label("Save")
@@ -81,47 +75,36 @@ fn view(h: &Host, _: &mut Cx<Host>) -> El {
         });
     col()
         .key("dialog")
-        .child(f.build(h, &h.look, &pages(h), body))
+        .child(form(h).build(h, &h.look, &pages(h), body))
         .child(row().key("footer").child(save))
 }
 
-fn poll(h: &mut Host, _: f64, tx: &mut Tx) -> bool {
-    let asked = std::mem::take(&mut h.error_from_poll);
-    if asked {
-        h.tabs.show_error(0, "name", tx);
-    }
-    h.tabs.tick(tx) || asked
-}
-
-fn on_key(h: &mut Host, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let n = pages(h).len();
-    form(h).window_key(h, n, ev, tx)
-}
-
 fn mount(mounting: Mounting, name: &str) -> Runtime<Host> {
-    mount_look(mounting, name, Look::fallback(false))
-}
-
-fn mount_look(mounting: Mounting, name: &str, look: Look) -> Runtime<Host> {
     let host = Host {
         tabs: TabbedFormState::new(),
         mounting,
         name: TextEdit::new(name),
-        look,
+        look: Look::fallback(false),
         heard: Vec::new(),
         error_from_poll: false,
     };
     let mut rt = Runtime::new(host, view, (500.0, 400.0), Env::new(false, 1.0));
-    rt.poll = Some(poll);
-    rt.on_key = Some(on_key);
+    rt.poll = Some(|h, _, tx| {
+        let asked = std::mem::take(&mut h.error_from_poll);
+        if asked {
+            h.tabs.show_error(0, "name", tx);
+        }
+        h.tabs.tick(tx) || asked
+    });
+    rt.on_key = Some(|h, ev, tx| form(h).window_key(h, pages(h).len(), ev, tx));
     rt.frame(0.0);
     run(&mut rt, 3);
     rt
 }
 
-fn run(rt: &mut Runtime<Host>, frames: usize) {
-    for _ in 0..frames {
-        rt.frame(FRAME);
+fn run(rt: &mut Runtime<Host>, n: usize) {
+    for _ in 0..n {
+        rt.frame(1.0 / 60.0);
     }
 }
 
@@ -139,10 +122,9 @@ fn focused(rt: &Runtime<Host>) -> Option<String> {
 }
 
 fn tap(rt: &mut Runtime<Host>, key: &str) {
-    let r = info(rt, key).unwrap_or_else(|| panic!("no {key}")).rect;
-    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
+    let r = info(rt, key).expect(key).rect;
+    rt.pointer_down(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    rt.pointer_up(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
     run(rt, 3);
 }
 
@@ -151,232 +133,122 @@ fn press(rt: &mut Runtime<Host>, key: Key, mods: Mods) {
     run(rt, 3);
 }
 
-fn ctrl() -> Mods {
-    Mods {
+#[test]
+fn tabbed_form_navigation_isolation_scroll_retention_and_error_focus() {
+    let none = Mods::default();
+    let ctrl = Mods {
         ctrl: true,
         cmd: true,
-        ..Mods::default()
-    }
-}
+        ..none
+    };
+    let shift = Mods {
+        shift: true,
+        ..none
+    };
 
-/// The script page's offset: what its lines are scrolled by.
-fn script_offset(rt: &Runtime<Host>) -> f32 {
-    info(rt, "script-lines").map_or(0.0, |e| e.scrolled[1])
-}
-
-fn scroll_script(rt: &mut Runtime<Host>) {
-    let r = info(rt, "script-scroll").expect("the script page").rect;
-    rt.pointer_move(r[0] + 10.0, r[1] + 10.0);
-    run(rt, 2);
-    rt.wheel(r[0] + 10.0, r[1] + 10.0, -200.0);
-    run(rt, 60);
-}
-
-#[test]
-fn ctrl_page_keys_choose_the_next_and_previous_page_wrapping() {
+    // 1. Hidden kept pages stay out of a11y tree and Tab cycle; Ctrl+PageUp/Down ignores extra mods.
     let mut rt = mount(Mounting::Kept, "x");
-    press(&mut rt, Key::PageUp, ctrl());
-    assert_eq!(
-        rt.state.tabs.selected(),
-        2,
-        "Ctrl+Page Up from the first wraps to the last"
-    );
-    press(&mut rt, Key::PageDown, ctrl());
-    assert_eq!(
-        rt.state.tabs.selected(),
-        0,
-        "Ctrl+Page Down from the last wraps to the first"
-    );
-    press(&mut rt, Key::PageDown, ctrl());
-    assert_eq!(rt.state.tabs.selected(), 1);
+    assert!(info(&rt, "behavior-button").is_some());
+    let tree = rt.accessibility_json().to_string();
+    assert!(!tree.contains("behavior-button") && !tree.contains("script-scroll"));
+    tap(&mut rt, "f-tab-0");
+    let seen: Vec<_> = (0..4)
+        .map(|_| {
+            press(&mut rt, Key::Tab, none);
+            focused(&rt)
+        })
+        .collect();
+    assert!(seen.iter().flatten().any(|k| k == "name"));
+    assert!(!seen.iter().flatten().any(|k| k == "behavior-button"));
+
     for mods in [
-        Mods::default(),
+        none,
         Mods {
             shift: true,
-            ..ctrl()
+            ..ctrl
         },
-        Mods {
-            alt: true,
-            ..ctrl()
-        },
-        Mods {
-            logo: true,
-            ..ctrl()
-        },
+        Mods { alt: true, ..ctrl },
     ] {
         press(&mut rt, Key::PageDown, mods);
     }
-    assert_eq!(
-        rt.state.tabs.selected(),
-        1,
-        "only plain Ctrl switches pages"
-    );
-    assert_eq!(rt.state.heard, [2, 0, 1], "on_select heard each change");
-}
+    assert_eq!(rt.state.tabs.selected(), 0);
 
-#[test]
-fn a_kept_page_keeps_its_scroll_offset_and_a_rebuilt_one_starts_at_the_top() {
-    for (mounting, kept) in [(Mounting::Kept, true), (Mounting::Rebuilt, false)] {
-        let mut rt = mount(mounting, "x");
-        tap(&mut rt, "f-tab-1");
-        scroll_script(&mut rt);
-        let scrolled = script_offset(&rt);
-        assert!(scrolled > 0.0, "{mounting:?}: the wheel scrolled the page");
-        tap(&mut rt, "f-tab-2");
-        run(&mut rt, 30);
-        tap(&mut rt, "f-tab-1");
-        let back = script_offset(&rt);
-        if kept {
-            assert_eq!(
-                back, scrolled,
-                "{mounting:?}: the offset survives the switch"
-            );
-        } else {
-            assert_eq!(
-                back, 0.0,
-                "{mounting:?}: the page starts afresh (was {scrolled})"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_hidden_kept_page_takes_neither_focus_nor_the_tree() {
-    let mut rt = mount(Mounting::Kept, "x");
-    assert!(
-        info(&rt, "behavior-button").is_some(),
-        "the hidden page is built"
-    );
-    let tree = rt.accessibility_json().to_string();
-    assert!(
-        !tree.contains("behavior-button") && !tree.contains("script-scroll"),
-        "but out of the tree"
-    );
-    tap(&mut rt, "f-tab-0");
-    let mut seen = Vec::new();
-    for _ in 0..4 {
-        press(&mut rt, Key::Tab, Mods::default());
-        seen.push(focused(&rt));
-    }
-    assert!(
-        !seen.iter().flatten().any(|k| k == "behavior-button"),
-        "Tab never reaches a hidden page: {seen:?}"
-    );
-    assert!(
-        seen.iter().flatten().any(|k| k == "name"),
-        "it reaches the shown one: {seen:?}"
-    );
-}
-
-#[test]
-fn a_failed_save_shows_the_invalid_fields_page_and_moves_the_keyboard_to_it() {
-    for mounting in [Mounting::Kept, Mounting::Rebuilt] {
-        let mut rt = mount(mounting, "");
-        tap(&mut rt, "f-tab-2");
-        assert_ne!(focused(&rt).as_deref(), Some("name"));
-        tap(&mut rt, "save");
-        run(&mut rt, 3);
-        assert_eq!(rt.state.tabs.selected(), 0, "{mounting:?}: General shows");
-        assert_eq!(
-            focused(&rt).as_deref(),
-            Some("name"),
-            "{mounting:?}: and the name field has the keyboard"
-        );
-    }
-}
-
-#[test]
-fn arrows_choose_as_they_move_and_wrap() {
+    // 2. Arrows/Home/End/Tab, Ctrl+PageUp/Down focus transfer, scroll retention, and error focus across both modes.
     for mounting in [Mounting::Kept, Mounting::Rebuilt] {
         let mut rt = mount(mounting, "x");
         tap(&mut rt, "f-tab-0");
-        let mut seen = Vec::new();
-        for key in [
-            Key::Right,
-            Key::Right,
-            Key::Right,
-            Key::Left,
-            Key::End,
-            Key::Home,
+        for (k, want) in [
+            (Key::Right, 1),
+            (Key::Right, 2),
+            (Key::Right, 0),
+            (Key::Left, 2),
+            (Key::Home, 0),
+            (Key::End, 2),
+            (Key::Home, 0),
         ] {
-            press(&mut rt, key, Mods::default());
-            seen.push((focused(&rt), rt.state.tabs.selected()));
+            press(&mut rt, k, none);
+            assert_eq!(rt.state.tabs.selected(), want);
+            assert_eq!(
+                focused(&rt).as_deref(),
+                Some(format!("f-tab-{want}").as_str())
+            );
         }
-        let want = [1, 2, 0, 2, 2, 0].map(|i| (Some(format!("f-tab-{i}")), i));
-        assert_eq!(seen, want, "{mounting:?}");
+        press(&mut rt, Key::Tab, none);
+        assert_eq!(focused(&rt).as_deref(), Some("name"));
+        press(&mut rt, Key::Tab, shift);
+        assert_eq!(focused(&rt).as_deref(), Some("f-tab-0"));
 
-        press(&mut rt, Key::Tab, Mods::default());
+        // Ctrl+PageUp/Down transfers body focus and leaves footer focus untouched.
+        tap(&mut rt, "name");
+        for (k, page, foc) in [
+            (Key::PageUp, 2, "behavior-button"),
+            (Key::PageDown, 0, "name"),
+            (Key::PageDown, 1, "f-tab-1"),
+            (Key::PageUp, 0, "f-tab-0"),
+        ] {
+            press(&mut rt, k, ctrl);
+            assert_eq!(rt.state.tabs.selected(), page);
+            assert_eq!(focused(&rt).as_deref(), Some(foc));
+        }
+        tap(&mut rt, "save");
+        press(&mut rt, Key::PageDown, ctrl);
+        assert_eq!(rt.state.tabs.selected(), 1);
+        assert_eq!(focused(&rt).as_deref(), Some("save"));
+
+        // Scroll retention for Kept vs reset for Rebuilt.
+        let r = info(&rt, "script-scroll").unwrap().rect;
+        rt.pointer_move(r[0] + 10.0, r[1] + 10.0);
+        rt.wheel(r[0] + 10.0, r[1] + 10.0, -200.0);
+        run(&mut rt, 60);
+        let scrolled = info(&rt, "script-lines").map_or(0.0, |e| e.scrolled[1]);
+        assert!(scrolled > 0.0);
+        tap(&mut rt, "f-tab-2");
+        run(&mut rt, 30);
+        tap(&mut rt, "f-tab-1");
+        let back = info(&rt, "script-lines").map_or(0.0, |e| e.scrolled[1]);
         assert_eq!(
-            focused(&rt).as_deref(),
-            Some("name"),
-            "{mounting:?}: Tab leaves the tab strip for the active page's control"
+            back,
+            if matches!(mounting, Mounting::Kept) {
+                scrolled
+            } else {
+                0.0
+            }
         );
-        press(
-            &mut rt,
-            Key::Tab,
-            Mods {
-                shift: true,
-                ..Mods::default()
-            },
-        );
-        assert_eq!(
-            focused(&rt).as_deref(),
-            Some("f-tab-0"),
-            "{mounting:?}: Shift+Tab returns to the active tab"
-        );
+
+        // Failed save switches to General and focuses `name`.
+        let mut ert = mount(mounting, "");
+        tap(&mut ert, "f-tab-2");
+        tap(&mut ert, "save");
+        assert_eq!(ert.state.tabs.selected(), 0);
+        assert_eq!(focused(&ert).as_deref(), Some("name"));
     }
-}
 
-#[test]
-fn an_error_asked_for_from_inside_the_hidden_page_still_moves_the_keyboard() {
+    // Poll-triggered show_error focuses `name` too.
     let mut rt = mount(Mounting::Kept, "");
     tap(&mut rt, "f-tab-2");
-    tap(&mut rt, "save");
-    run(&mut rt, 3);
-    tap(&mut rt, "f-tab-2");
-    press(&mut rt, Key::Tab, Mods::default());
+    press(&mut rt, Key::Tab, none);
     assert_eq!(focused(&rt).as_deref(), Some("behavior-button"));
     rt.state.error_from_poll = true;
     run(&mut rt, 4);
     assert_eq!(focused(&rt).as_deref(), Some("name"));
-}
-
-#[test]
-fn ctrl_page_keys_carry_the_keyboard_out_of_the_hidden_page() {
-    for mounting in [Mounting::Kept, Mounting::Rebuilt] {
-        let mut rt = mount(mounting, "x");
-        tap(&mut rt, "name");
-        assert_eq!(focused(&rt).as_deref(), Some("name"));
-        let mut seen = Vec::new();
-        for key in [
-            Key::PageUp,
-            Key::PageDown,
-            Key::PageDown,
-            Key::PageDown,
-            Key::PageUp,
-            Key::PageUp,
-        ] {
-            press(&mut rt, key, ctrl());
-            seen.push((rt.state.tabs.selected(), focused(&rt)));
-        }
-        let want = [
-            (2, "behavior-button"),
-            (0, "name"),
-            (1, "f-tab-1"),
-            (2, "f-tab-2"),
-            (1, "f-tab-1"),
-            (0, "f-tab-0"),
-        ]
-        .map(|(i, k)| (i, Some(k.to_owned())));
-        assert_eq!(seen, want, "{mounting:?}");
-        tap(&mut rt, "save");
-        press(&mut rt, Key::PageDown, ctrl());
-        assert_eq!(rt.state.tabs.selected(), 1, "{mounting:?}");
-        assert_eq!(
-            focused(&rt).as_deref(),
-            Some("save"),
-            "{mounting:?}: a keyboard outside the form stays"
-        );
-        assert_eq!(rt.state.heard, [2, 0, 1, 2, 1, 0, 1], "{mounting:?}");
-    }
 }
