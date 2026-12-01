@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
 };
 
@@ -10,8 +10,8 @@ use gio::glib;
 
 use crate::{
     app::navigation::{EntrySplice, FolderSortResolver, sort_metadata_missing},
-    model::{FolderSort, SortKey, ViewPreferences},
-    services::RequestId,
+    model::{FolderSort, Location, MetadataValue, SortKey, ViewPreferences},
+    services::{MetadataUpdate, RequestId},
 };
 
 use super::{Browser, BrowserEvent};
@@ -23,6 +23,33 @@ pub(super) enum SortOrigin {
     Followed,
 }
 
+struct MediaProbed {
+    directory: RequestId,
+    key: SortKey,
+    locations: HashSet<Location>,
+}
+
+pub(super) struct MediaSortBatch {
+    fill_request: RequestId,
+    locations: Vec<Location>,
+    seen_updates: HashSet<Location>,
+    resolved_any: bool,
+}
+
+impl MediaSortBatch {
+    pub(super) fn resolved_any(&self) -> bool {
+        self.resolved_any
+    }
+}
+
+fn update_resolves_media_sort_key(key: SortKey, update: &MetadataUpdate) -> bool {
+    match key {
+        SortKey::Duration => matches!(update.duration_seconds, MetadataValue::Known(_)),
+        SortKey::Dimensions => matches!(update.image_dimensions, MetadataValue::Known(_)),
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SortResync {
     pending: Cell<bool>,
@@ -30,6 +57,8 @@ pub(super) struct SortResync {
     scheduled: Cell<bool>,
     attempted: RefCell<Vec<(usize, ViewPreferences)>>,
     media_changes: RefCell<HashMap<usize, (RequestId, RequestId)>>,
+    media_probed: RefCell<HashMap<usize, MediaProbed>>,
+    media_batches: RefCell<HashMap<usize, MediaSortBatch>>,
 }
 
 impl SortResync {
@@ -52,6 +81,132 @@ impl SortResync {
         }
     }
 
+    pub(super) fn is_media_probed(
+        &self,
+        depth: usize,
+        directory: Option<RequestId>,
+        key: SortKey,
+        location: &Location,
+    ) -> bool {
+        if !key.uses_media_metadata() {
+            return false;
+        }
+        let Some(directory) = directory else {
+            return false;
+        };
+        self.media_probed
+            .borrow()
+            .get(&depth)
+            .is_some_and(|probed| {
+                probed.directory == directory
+                    && probed.key == key
+                    && probed.locations.contains(location)
+            })
+    }
+
+    pub(super) fn clear_probed_media(
+        &self,
+        depth: usize,
+        locations: impl IntoIterator<Item = Location>,
+    ) {
+        if let Some(probed) = self.media_probed.borrow_mut().get_mut(&depth) {
+            for location in locations {
+                probed.locations.remove(&location);
+            }
+        }
+    }
+
+    pub(super) fn begin_media_batch(
+        &self,
+        depth: usize,
+        fill_request: RequestId,
+        locations: Vec<Location>,
+    ) {
+        self.media_batches.borrow_mut().insert(
+            depth,
+            MediaSortBatch {
+                fill_request,
+                locations,
+                seen_updates: HashSet::new(),
+                resolved_any: false,
+            },
+        );
+    }
+
+    pub(super) fn note_media_batch_updates(
+        &self,
+        depth: usize,
+        fill_request: RequestId,
+        key: SortKey,
+        updates: &[MetadataUpdate],
+    ) {
+        let mut batches = self.media_batches.borrow_mut();
+        let Some(batch) = batches
+            .get_mut(&depth)
+            .filter(|batch| batch.fill_request == fill_request)
+        else {
+            return;
+        };
+        for update in updates {
+            batch.seen_updates.insert(update.location.clone());
+            if update_resolves_media_sort_key(key, update) {
+                batch.resolved_any = true;
+            }
+        }
+    }
+
+    pub(super) fn take_media_batch(
+        &self,
+        depth: usize,
+        fill_request: RequestId,
+    ) -> Option<MediaSortBatch> {
+        let mut batches = self.media_batches.borrow_mut();
+        if batches
+            .get(&depth)
+            .is_some_and(|batch| batch.fill_request == fill_request)
+        {
+            batches.remove(&depth)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn drop_media_batch(&self, depth: usize) {
+        self.media_batches.borrow_mut().remove(&depth);
+    }
+
+    pub(super) fn record_probed_media(
+        &self,
+        depth: usize,
+        directory: RequestId,
+        key: SortKey,
+        batch: MediaSortBatch,
+        truncated: bool,
+    ) -> usize {
+        let mut map = self.media_probed.borrow_mut();
+        let entry = map.entry(depth).or_insert_with(|| MediaProbed {
+            directory,
+            key,
+            locations: HashSet::new(),
+        });
+        if entry.directory != directory || entry.key != key {
+            entry.directory = directory;
+            entry.key = key;
+            entry.locations.clear();
+        }
+        let mut newly_probed = 0;
+        if truncated {
+            for location in batch.seen_updates {
+                newly_probed += usize::from(entry.locations.insert(location));
+            }
+        } else {
+            for location in batch.locations {
+                newly_probed += usize::from(entry.locations.insert(location));
+            }
+        }
+        newly_probed
+    }
+
     pub(super) fn note_attempt(
         &self,
         origin: SortOrigin,
@@ -65,6 +220,12 @@ impl SortResync {
 
     pub(super) fn retain_depths(&self, len: usize) {
         self.media_changes
+            .borrow_mut()
+            .retain(|depth, _| *depth < len);
+        self.media_probed
+            .borrow_mut()
+            .retain(|depth, _| *depth < len);
+        self.media_batches
             .borrow_mut()
             .retain(|depth, _| *depth < len);
         self.attempted
@@ -109,14 +270,19 @@ impl Browser {
         else {
             return;
         };
-        if !key.uses_media_metadata()
-            || !splices
-                .iter()
-                .flat_map(|splice| &splice.entries)
-                .any(|entry| sort_metadata_missing(key, entry))
-        {
+        if !key.uses_media_metadata() {
             return;
         }
+        let changed: Vec<Location> = splices
+            .iter()
+            .flat_map(|splice| &splice.entries)
+            .filter(|entry| sort_metadata_missing(key, entry))
+            .map(|entry| entry.location.clone())
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        self.sort_resync.clear_probed_media(depth, changed);
         self.schedule_media_sort(depth);
     }
 

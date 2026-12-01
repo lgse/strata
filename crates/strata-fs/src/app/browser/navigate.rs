@@ -151,9 +151,14 @@ impl Browser {
     }
 
     pub fn navigate_to_ancestor(self: &Rc<Self>, location: Location) {
-        let selection = self
-            .came_from_child(&location)
-            .map_or(LoadSelection::FirstEntry, LoadSelection::Prefer);
+        let selection =
+            self.came_from_child(&location)
+                .map_or(LoadSelection::FirstEntry, |location| {
+                    LoadSelection::Prefer {
+                        location,
+                        fallback_position: None,
+                    }
+                });
         self.navigate_for_selection(location, selection);
     }
 
@@ -311,7 +316,7 @@ impl Browser {
         let selection = match (self.deferred_reveal.take(), selection) {
             (
                 Some((directory, targets)),
-                LoadSelection::FirstEntry | LoadSelection::Nothing | LoadSelection::Prefer(_),
+                LoadSelection::FirstEntry | LoadSelection::Nothing | LoadSelection::Prefer { .. },
             ) if directory == location => LoadSelection::Target(targets),
             (_, selection) => selection,
         };

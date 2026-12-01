@@ -254,14 +254,15 @@ impl Browser {
             REMOTE_DIRECTORY_BATCH_SIZE
         };
         // Size/date loads stat inline: sorting placeholders and re-sorting afterwards
-        // costs more than one stat per file up front.
+        // costs more than one stat per file up front. `admin://` also fetches stat
+        // attributes up front so scrolling never triggers post-expiry polkit prompts.
         let sort_key = self
             .state
             .borrow()
             .column_preferences(depth)
             .map(|preferences| preferences.sort_key)
             .unwrap_or_else(|| self.preferences.get().sort_key);
-        let include_metadata = sort_key.uses_file_stat();
+        let include_metadata = sort_key.uses_file_stat() || location.is_administrator();
         let (max_entries, time_budget) = if location.is_camera_photo_root() {
             (usize::MAX, Duration::MAX)
         } else {
