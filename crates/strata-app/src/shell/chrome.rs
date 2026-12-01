@@ -493,13 +493,17 @@ impl Placed {
         let footer = built(app, Slot::Footer, frame);
         let mut anchors = built(app, Slot::Overlays, frame);
         let shield_at = frame.layer.len();
-        let (dialogs, closing_shield) =
-            strata_components::dialog::with_closing_shield::<App, _>(&app.look, || {
-                built(app, Slot::Dialogs, frame)
-            });
+        let animate_dialogs = app.look.animations && !frame.cx.is_reduced_motion();
+        let (dialogs, closing_shield) = app
+            .window
+            .dialog_shield
+            .scope::<App, _>(animate_dialogs, || built(app, Slot::Dialogs, frame));
         anchors.extend(dialogs);
         if let Some(closing_shield) = closing_shield {
-            frame.layer.insert(shield_at, closing_shield);
+            frame.layer.insert(
+                shield_at,
+                strata_platform::dnd::pass_through(closing_shield),
+            );
         }
         if let Some(field_menu) = crate::menus::build_field_menu(app, frame) {
             anchors.push(field_menu);

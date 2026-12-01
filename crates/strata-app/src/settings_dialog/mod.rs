@@ -9,7 +9,7 @@ use strata_components::{
         number_field::{NumberFieldState, Range},
         settings_search::{SearchIndex, SettingsSearchState},
     },
-    dialog::DialogShell,
+    dialog::{ClosingShield, DialogShell},
     scroll::{Bar, overlay},
 };
 use strata_core::i18n::tr;
@@ -78,6 +78,7 @@ pub(super) const COMPACT_SEARCH_KEY: &str = "settings-search-compact";
 pub(super) const COMPACT_SEARCH_POPOVER_KEY: &str = "settings-search-popover";
 const COMPACT_SEARCH_POPOVER_WIDTH: f32 = 260.0;
 const RAIL_SCROLL: &str = "settings-rail-scroll";
+pub(super) const STACKED_CLOSING_SHIELD_KEY: &str = "settings-stacked-closing-shield";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum PageId {
@@ -245,6 +246,7 @@ pub(crate) struct SettingsDialog {
     integrations: integrations::IntegrationsState,
     diagnostics: diagnostics::DiagnosticsState,
     desktop_integration: desktop_integration::DesktopIntegrationState,
+    stacked_shield: ClosingShield,
     #[cfg(test)]
     folder_picker: Option<folder_picker::FolderPickerOverride>,
     #[cfg(test)]
@@ -345,6 +347,7 @@ impl SettingsDialog {
             integrations: integrations::IntegrationsState::new(later.clone()),
             diagnostics: diagnostics::DiagnosticsState::new(later.clone()),
             desktop_integration: desktop_integration::DesktopIntegrationState::new(later),
+            stacked_shield: ClosingShield::new(STACKED_CLOSING_SHIELD_KEY),
             #[cfg(test)]
             folder_picker: None,
             #[cfg(test)]
@@ -622,9 +625,11 @@ impl Part for SettingsDialog {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         if !app.settings_dialog.open {
+            app.settings_dialog.stacked_shield.disarm();
             return updates::poll_background(app, tx);
         }
         let mut changed = false;
+        changed |= app.settings_dialog.stacked_shield.poll::<App>(clock, tx);
         changed |= sync_open_settings(app);
         changed |= controls::search_handle().tick(app, clock, tx);
         changed |= follow_visible_search_page(app, tx);
@@ -757,6 +762,7 @@ fn sync_open_settings(app: &mut App) -> bool {
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     if !app.settings_dialog.open {
         app.settings_dialog.in_tree.set(false);
+        app.settings_dialog.stacked_shield.disarm();
         notice::build_dialog(app, frame);
         updates::dialog::build(app, frame);
         return None;
@@ -778,10 +784,27 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .instant_changes()
         .child(rail)
         .child(main);
+    let mut stacked_layer = Vec::new();
+    let animate_stacked = app.look.animations && !frame.cx.is_reduced_motion();
+    let ((), stacked_shield) =
+        app.settings_dialog
+            .stacked_shield
+            .scope::<App, _>(animate_stacked, || {
+                let mut stacked_frame = Frame {
+                    cx: frame.cx,
+                    layer: &mut stacked_layer,
+                };
+                actions::build_overlays(app, stacked_frame.layer);
+                keyboard::build_reset_all_dialog(app, &mut stacked_frame);
+                theme_editor::build_delete_dialog(app, &mut stacked_frame);
+                notice::build_dialog(app, &mut stacked_frame);
+                updates::dialog::build(app, &mut stacked_frame);
+            });
     let stacked = crate::transfer::dialog_open(app) || crate::conflict_dialog::is_open(app);
     let mut shell = DialogShell::new("settings", tr("Settings"), close_settings)
         .on_dismiss_tx(dismiss_settings_or_notice)
         .open(true)
+        .blocking(app.settings_dialog.stacked_shield.is_closing())
         .stacked(stacked)
         .instant()
         .reduced_motion(frame.cx.is_reduced_motion())
@@ -791,16 +814,15 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .fill(app.look.transparency.overlay_color(app.look.kit.c.bg_base))
         .panel_radius(app.look.kit.radius.xl)
         .child(body);
+    if let Some(stacked_shield) = stacked_shield {
+        shell = shell.child(strata_platform::dnd::pass_through(stacked_shield));
+    }
     if let Some(target) = return_focus_target(app) {
         shell = shell.return_focus(target);
     }
     shell.build(&app.look, frame.layer);
     frame.layer.extend(menu_layer);
-    actions::build_overlays(app, frame.layer);
-    keyboard::build_reset_all_dialog(app, frame);
-    theme_editor::build_delete_dialog(app, frame);
-    notice::build_dialog(app, frame);
-    updates::dialog::build(app, frame);
+    frame.layer.extend(stacked_layer);
     None
 }
 

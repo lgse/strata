@@ -137,7 +137,9 @@ pub fn setup(g: &mut Gallery, waker: Waker) {
 
 /// Runs the open page's poll.
 pub fn poll(g: &mut Gallery, t: f64, tx: &mut Tx) -> bool {
-    (scenes::open_page(g).poll)(g, t, tx)
+    let mut changed = (scenes::open_page(g).poll)(g, t, tx);
+    changed |= strata_components::dialog::poll_standalone_closing_shields::<Gallery>(t, tx);
+    changed
 }
 
 /// Gives the key to the open page first; a key it leaves goes to [`route_key`]'s fallback.

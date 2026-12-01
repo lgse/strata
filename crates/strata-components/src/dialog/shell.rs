@@ -2,8 +2,10 @@
 
 //! The modal shell: backdrop, motion, dismissal, sizing and key routing around any panel.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use rune::{
     Anim, Color, Cursor, El, Key, KeyEvent, Mods, Spring, SpringPair, Transition, Tx, col, el,
@@ -16,14 +18,213 @@ use super::{
     WIDTH,
 };
 
+const MAX_KEPT_STANDALONE_SHIELDS: usize = 64;
+/// Delay before querying `Tx::read_presented` for a closing shield's `Spring::new(MOTION_SECONDS, 0.0)`
+/// opacity fade (`1.0 -> 0.0`). The spring crosses Rune's `0.001` hit-test cutoff at `~0.294 s`,
+/// so waiting `0.31 s` avoids per-frame commits during the fade and usually unmounts in one read.
+const SHIELD_POLL_INITIAL_DELAY: f64 = 0.31;
+const SHIELD_POLL_RETRY_STEP: f64 = 1.0 / 60.0;
+const HIT_TEST_OPACITY_CUTOFF: f32 = 0.001;
+
 #[derive(Clone, Copy, Default)]
 struct ShieldPass {
     animated_open: bool,
     instant_open: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum ShieldPhase {
+    #[default]
+    Idle,
+    Open,
+    Closing {
+        generation: u64,
+        next_check_at: Option<f64>,
+    },
+}
+
+#[derive(Debug)]
+struct ShieldCore {
+    key: String,
+    phase: Cell<ShieldPhase>,
+    last_clock: Cell<Option<f64>>,
+    generation: Cell<u64>,
+}
+
+/// Tracks the lifecycle of a full-window non-modal closing shield for one dialog layer.
+///
+/// Nothing is mounted at startup or while idle. Once an animated dialog opens inside
+/// [`ClosingShield::scope`], the shield mounts inert behind it (`opacity = 1.0`). When the last
+/// animated dialog in that scope closes, the shield fades out on the same exit spring as the
+/// backdrop (`MOTION_SECONDS`), swallowing pointer and wheel input until [`ClosingShield::poll`]
+/// observes the presented shield drop to or below Rune's hit-test opacity cutoff (`0.001`) and
+/// unmounts it cleanly.
+#[derive(Debug)]
+pub struct ClosingShield {
+    core: Rc<ShieldCore>,
+}
+
+impl Default for ClosingShield {
+    fn default() -> Self {
+        Self::new(CLOSING_SHIELD_KEY)
+    }
+}
+
+impl ClosingShield {
+    pub fn new(key: impl Into<String>) -> Self {
+        Self {
+            core: Rc::new(ShieldCore {
+                key: key.into(),
+                phase: Cell::new(ShieldPhase::Idle),
+                last_clock: Cell::new(None),
+                generation: Cell::new(0),
+            }),
+        }
+    }
+
+    /// Runs `build` while tracking dialogs built inside it, returning `build`'s output together
+    /// with an optional full-window closing shield to insert into the overlay layer before those
+    /// dialogs.
+    ///
+    /// Pass `animate = look.animations && !cx.is_reduced_motion()`. Disabling animations or
+    /// opening an instant dialog immediately disarms and unmounts any in-flight closing shield.
+    pub fn scope<S: 'static, R>(
+        &self,
+        animate: bool,
+        build: impl FnOnce() -> R,
+    ) -> (R, Option<El>) {
+        let previous = SHIELD_PASS.replace(Some(ShieldPass::default()));
+        let _guard = RestoreShieldPass(previous);
+        let value = build();
+        let pass = SHIELD_PASS.get().unwrap_or_default();
+        drop(_guard);
+
+        let shield = if !animate || pass.instant_open {
+            self.disarm();
+            None
+        } else if pass.animated_open {
+            self.mark_open();
+            Some(closing_shield::<S>(
+                self.core.key.clone(),
+                1.0,
+                Anim::INSTANT,
+            ))
+        } else {
+            self.begin_or_continue_closing::<S>()
+        };
+        (value, shield)
+    }
+
+    /// Disarms any active or closing shield so the next view build omits it immediately.
+    pub fn disarm(&self) {
+        self.core.phase.set(ShieldPhase::Idle);
+    }
+
+    /// Whether a closing shield fade is currently in progress.
+    pub fn is_closing(&self) -> bool {
+        matches!(self.core.phase.get(), ShieldPhase::Closing { .. })
+    }
+
+    /// Polls an active closing shield so it unmounts once its exit fade crosses Rune's hit-test
+    /// cutoff (`opacity <= 0.001`). Call from the host's `poll(state, clock, tx)`.
+    pub fn poll<S: 'static>(&self, clock: f64, tx: &mut Tx) -> bool {
+        self.core.last_clock.set(Some(clock));
+        let ShieldPhase::Closing {
+            generation,
+            next_check_at,
+        } = self.core.phase.get()
+        else {
+            return false;
+        };
+        let due = next_check_at.unwrap_or_else(|| {
+            let at = clock + SHIELD_POLL_INITIAL_DELAY;
+            self.core.phase.set(ShieldPhase::Closing {
+                generation,
+                next_check_at: Some(at),
+            });
+            at
+        });
+        if clock + 1e-6 < due {
+            let wait = (due - clock).max(SHIELD_POLL_RETRY_STEP);
+            tx.wake_after(Duration::from_secs_f64(wait));
+            return false;
+        }
+        let core = Rc::clone(&self.core);
+        tx.read_presented(
+            self.core.key.clone(),
+            move |_: &mut S, drawn, tx: &mut Tx| {
+                let ShieldPhase::Closing {
+                    generation: current,
+                    ..
+                } = core.phase.get()
+                else {
+                    return;
+                };
+                if current != generation {
+                    return;
+                }
+                if drawn.is_none_or(|(_, opacity)| opacity <= HIT_TEST_OPACITY_CUTOFF) {
+                    core.phase.set(ShieldPhase::Idle);
+                } else {
+                    core.phase.set(ShieldPhase::Closing {
+                        generation,
+                        next_check_at: Some(clock + SHIELD_POLL_RETRY_STEP),
+                    });
+                    tx.wake_after(Duration::from_secs_f64(SHIELD_POLL_RETRY_STEP));
+                }
+            },
+        );
+        false
+    }
+
+    fn clone_handle(&self) -> Self {
+        Self {
+            core: Rc::clone(&self.core),
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.core.phase.get() == ShieldPhase::Idle
+    }
+
+    fn mark_open(&self) {
+        self.core.phase.set(ShieldPhase::Open);
+    }
+
+    fn begin_or_continue_closing<S: 'static>(&self) -> Option<El> {
+        match self.core.phase.get() {
+            ShieldPhase::Idle => None,
+            ShieldPhase::Open => {
+                let generation = self.core.generation.get().wrapping_add(1);
+                self.core.generation.set(generation);
+                let next_check_at = self
+                    .core
+                    .last_clock
+                    .get()
+                    .map(|t| t + SHIELD_POLL_INITIAL_DELAY);
+                self.core.phase.set(ShieldPhase::Closing {
+                    generation,
+                    next_check_at,
+                });
+                Some(closing_shield::<S>(
+                    self.core.key.clone(),
+                    0.0,
+                    Spring::new(MOTION_SECONDS, 0.0).into(),
+                ))
+            }
+            ShieldPhase::Closing { .. } => Some(closing_shield::<S>(
+                self.core.key.clone(),
+                0.0,
+                Spring::new(MOTION_SECONDS, 0.0).into(),
+            )),
+        }
+    }
+}
+
 thread_local! {
     static SHIELD_PASS: Cell<Option<ShieldPass>> = const { Cell::new(None) };
+    static STANDALONE_SHIELDS: RefCell<HashMap<(u64, String), ClosingShield>> =
+        RefCell::new(HashMap::new());
 }
 
 struct RestoreShieldPass(Option<ShieldPass>);
@@ -34,26 +235,19 @@ impl Drop for RestoreShieldPass {
     }
 }
 
-/// Runs `build` while tracking open dialogs built inside it, returning `build`'s output together
-/// with an optional full-window closing shield to place in the overlay layer before the dialogs.
-///
-/// While any animated dialog is open the shield sits inert behind it (`opacity = 1.0`). When the
-/// last animated dialog closes, the shield fades out on the same exit spring as the backdrop
-/// (`MOTION_SECONDS`), swallowing pointer and wheel input over the window until the exit
-/// transition finishes without blocking focus restoration or keyboard input. Returning `None`
-/// while an instant dialog is open or animations are disabled immediately unmounts any in-flight
-/// closing shield.
-pub fn with_closing_shield<S: 'static, R>(
-    look: &Look,
-    build: impl FnOnce() -> R,
-) -> (R, Option<El>) {
-    let previous = SHIELD_PASS.replace(Some(ShieldPass::default()));
-    let _guard = RestoreShieldPass(previous);
-    let value = build();
-    let pass = SHIELD_PASS.get().unwrap_or_default();
-    drop(_guard);
-    let shield = shield_for_pass::<S>(CLOSING_SHIELD_KEY.to_owned(), pass, look.animations);
-    (value, shield)
+/// Polls closing shields armed by standalone [`DialogShell`] callers (outside
+/// [`ClosingShield::scope`]) so they unmount cleanly once their exit fade settles.
+pub fn poll_standalone_closing_shields<S: 'static>(clock: f64, tx: &mut Tx) -> bool {
+    let active: Vec<ClosingShield> = STANDALONE_SHIELDS.with(|shields| {
+        let mut shields = shields.borrow_mut();
+        shields.retain(|_, shield| !shield.is_idle());
+        shields.values().map(ClosingShield::clone_handle).collect()
+    });
+    let mut changed = false;
+    for shield in active {
+        changed |= shield.poll::<S>(clock, tx);
+    }
+    changed
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -220,15 +414,8 @@ impl<S: 'static> DialogShell<S> {
                 }
                 SHIELD_PASS.set(Some(pass));
             }
-        } else {
-            let shield_key = format!("{}-closing-shield", self.key);
-            let pass = ShieldPass {
-                animated_open: self.open && animated_shell,
-                instant_open: self.open && !animated_shell,
-            };
-            if let Some(shield) = shield_for_pass::<S>(shield_key, pass, animated_shell) {
-                layer.push(shield);
-            }
+        } else if let Some(shield) = standalone_shield::<S>(&self.key, self.open, animated_shell) {
+            layer.push(shield);
         }
         if !self.open {
             return;
@@ -321,15 +508,34 @@ fn backdrop(kit: &rune_kit::Kit, motion: Transition) -> El {
         .a11y_hidden()
 }
 
-fn shield_for_pass<S: 'static>(key: String, pass: ShieldPass, animate: bool) -> Option<El> {
-    let (opacity, opacity_motion) = if pass.animated_open {
-        (1.0, Anim::INSTANT)
-    } else if pass.instant_open || !animate {
-        return None;
-    } else {
-        (0.0, Spring::new(MOTION_SECONDS, 0.0).into())
-    };
-    Some(closing_shield::<S>(key, opacity, opacity_motion))
+fn standalone_shield<S: 'static>(dialog_key: &str, open: bool, animated_shell: bool) -> Option<El> {
+    let shield_key = format!("{dialog_key}-closing-shield");
+    let id = (rune::current_runtime_id(), shield_key.clone());
+    STANDALONE_SHIELDS.with(|shields| {
+        let mut shields = shields.borrow_mut();
+        shields.retain(|_, shield| !shield.is_idle());
+        if !animated_shell {
+            shields.remove(&id);
+            return None;
+        }
+        if open {
+            if shields.len() >= MAX_KEPT_STANDALONE_SHIELDS && !shields.contains_key(&id) {
+                shields.clear();
+            }
+            let shield = shields
+                .entry(id)
+                .or_insert_with(|| ClosingShield::new(shield_key));
+            shield.mark_open();
+            return Some(closing_shield::<S>(
+                shield.core.key.clone(),
+                1.0,
+                Anim::INSTANT,
+            ));
+        }
+        shields
+            .get(&id)
+            .and_then(ClosingShield::begin_or_continue_closing::<S>)
+    })
 }
 
 fn closing_shield<S: 'static>(key: String, opacity: f32, opacity_motion: Anim) -> El {
