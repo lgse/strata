@@ -47,7 +47,7 @@ type Case = (&'static [&'static [u8]], bool, Vec<Opening>);
 #[test]
 fn a_launch_asks_for_a_window_for_each_path_it_names() {
     let cwd = Path::new("/srv/launch");
-    let cases: [Case; 9] = [
+    let cases: [Case; 13] = [
         (&[], false, vec![Opening::Plain]),
         (&[], true, vec![Opening::Present]),
         (
@@ -77,12 +77,46 @@ fn a_launch_asks_for_a_window_for_each_path_it_names() {
             )],
         ),
         (
+            &[b"--unlock-volume=/dev/sdb1"],
+            true,
+            vec![Opening::Unlock(
+                UnlockTarget::parse("/dev/sdb1").expect("device operand"),
+            )],
+        ),
+        (
+            &[
+                b"--unlock-volume",
+                b"/dev/sda1",
+                b"--unlock-volume=/dev/sdb1",
+            ],
+            true,
+            vec![Opening::Unlock(
+                UnlockTarget::parse("/dev/sdb1").expect("last device operand"),
+            )],
+        ),
+        (
+            &[
+                b"--unlock-volume=/dev/sda1",
+                b"--unlock-volume",
+                b"/dev/sdb1",
+            ],
+            true,
+            vec![Opening::Unlock(
+                UnlockTarget::parse("/dev/sdb1").expect("last device operand"),
+            )],
+        ),
+        (
             &[b"--", b"--unlock-volume", b"/dev/sdb1"],
             true,
             vec![
                 argument("/srv/launch/--unlock-volume"),
                 argument("/dev/sdb1"),
             ],
+        ),
+        (
+            &[b"--", b"--unlock-volume=/dev/sdb1"],
+            true,
+            vec![argument("/srv/launch/--unlock-volume=/dev/sdb1")],
         ),
     ];
     for (arguments, handed_over, expected) in cases {

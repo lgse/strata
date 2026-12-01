@@ -5,11 +5,9 @@
 mod gvfs;
 mod setup;
 
-#[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
-use std::ffi::OsStr;
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::PathBuf,
     process::ExitCode,
     time::{Duration, Instant},
@@ -27,7 +25,7 @@ use strata_platform::single_instance::{Activation, Claim, Launch};
 use strata_preview::sandbox_helper;
 
 use crate::{
-    application::{self, Opening, UNLOCK_VOLUME},
+    application::{self, Opening, UNLOCK_VOLUME, unlock_inline_operand},
     host,
     settings::Saved,
     sidebar::unlock_argument::UnlockTarget,
@@ -50,19 +48,77 @@ enum Command {
     Help,
 }
 
-fn valid_unlock_operand(operand: Option<OsString>) -> bool {
-    operand
-        .as_deref()
-        .and_then(|operand| operand.to_str())
-        .and_then(UnlockTarget::parse)
-        .is_some()
+fn valid_unlock_operand(operand: &OsStr) -> bool {
+    operand.to_str().and_then(UnlockTarget::parse).is_some()
+}
+
+#[derive(Default)]
+struct ParsedOptions {
+    paths: Vec<OsString>,
+    portals: usize,
+    unlock: Option<OsString>,
+    service: bool,
+}
+
+enum OptionStep {
+    Continue,
+    Immediate(Command),
+}
+
+fn apply_option(
+    option: &str,
+    arguments: &mut impl Iterator<Item = OsString>,
+    parsed: &mut ParsedOptions,
+) -> Result<OptionStep, String> {
+    match option {
+        "--help" | "-h" => Ok(OptionStep::Immediate(Command::Help)),
+        "--version" | "-V" => Ok(OptionStep::Immediate(Command::Version)),
+        "--portal" => {
+            parsed.portals += 1;
+            Ok(OptionStep::Continue)
+        }
+        SERVICE => {
+            parsed.service = true;
+            Ok(OptionStep::Continue)
+        }
+        UNLOCK_VOLUME => {
+            let operand = arguments
+                .next()
+                .ok_or_else(|| format!("invalid {UNLOCK_VOLUME} operand"))?;
+            parsed.unlock = Some(operand);
+            Ok(OptionStep::Continue)
+        }
+        text => {
+            let operand =
+                unlock_inline_operand(text).ok_or_else(|| format!("unknown option {text}"))?;
+            parsed.unlock = Some(OsString::from(operand));
+            Ok(OptionStep::Continue)
+        }
+    }
+}
+
+fn finish_parse(parsed: ParsedOptions) -> Result<Command, String> {
+    let has_paths = !parsed.paths.is_empty();
+    match (parsed.portals, parsed.unlock, parsed.service, has_paths) {
+        (0, None, false, _) => Ok(Command::Open(parsed.paths)),
+        (0, Some(operand), false, false) => valid_unlock_operand(&operand)
+            .then_some(Command::Unlock)
+            .ok_or_else(|| format!("invalid {UNLOCK_VOLUME} operand")),
+        (0, Some(_), false, true) => Err(format!(
+            "cannot combine {UNLOCK_VOLUME} with file arguments"
+        )),
+        (0, None, true, false) => Ok(Command::Service),
+        (1, None, false, false) => Ok(Command::Portal),
+        (0, None, true, true) => Err(format!("{SERVICE} takes no directory")),
+        (0, Some(_), true, _) => Err(format!("cannot combine {UNLOCK_VOLUME} with {SERVICE}")),
+        _ => Err("--portal cannot be combined with a directory".to_owned()),
+    }
 }
 
 /// Byte-safe: an argument that is not UTF-8 is a path, never an option.
 fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
     let mut arguments = arguments.into_iter();
-    let mut paths = Vec::new();
-    let (mut portals, mut unlocks, mut service) = (0_usize, 0_usize, false);
+    let mut parsed = ParsedOptions::default();
     let mut options_ended = false;
     while let Some(argument) = arguments.next() {
         let option = (!options_ended)
@@ -71,31 +127,17 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, Strin
             .filter(|text| text.starts_with('-') && *text != "-");
         match option {
             Some("--") => options_ended = true,
-            Some("--help" | "-h") => return Ok(Command::Help),
-            Some("--version" | "-V") => return Ok(Command::Version),
-            Some("--portal") => portals += 1,
-            Some(SERVICE) => service = true,
-            Some(UNLOCK_VOLUME) => {
-                if !valid_unlock_operand(arguments.next()) {
-                    return Err(format!("invalid {UNLOCK_VOLUME} operand"));
+            Some(text) => {
+                if let OptionStep::Immediate(command) =
+                    apply_option(text, &mut arguments, &mut parsed)?
+                {
+                    return Ok(command);
                 }
-                unlocks += 1;
             }
-            Some(unknown) => return Err(format!("unknown option {unknown}")),
-            None => paths.push(argument),
+            None => parsed.paths.push(argument),
         }
     }
-    match (portals, unlocks, service, paths.is_empty()) {
-        (0, 0, false, _) => Ok(Command::Open(paths)),
-        (0, 1, false, true) => Ok(Command::Unlock),
-        (0, 0, true, true) => Ok(Command::Service),
-        (1, 0, false, true) => Ok(Command::Portal),
-        (0, _, false, _) => Err(format!(
-            "cannot combine {UNLOCK_VOLUME} with file arguments"
-        )),
-        (0, 0, true, false) => Err(format!("{SERVICE} takes no directory")),
-        _ => Err("--portal cannot be combined with a directory".to_owned()),
-    }
+    finish_parse(parsed)
 }
 
 #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
@@ -350,7 +392,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
         }
         Err(error) => {
             eprintln!("strata: {error}\n{USAGE}");
-            ExitCode::from(2)
+            ExitCode::FAILURE
         }
     }
 }

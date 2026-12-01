@@ -155,21 +155,32 @@ fn revealed(reveal: &Reveal) -> Vec<Opening> {
 
 pub(crate) const UNLOCK_VOLUME: &str = "--unlock-volume";
 
-/// The operand of `--unlock-volume DEVICE`, before any `--`.
-fn unlock_operand(arguments: &[OsString]) -> Option<&OsString> {
-    let mut options = arguments
-        .iter()
-        .skip(1)
-        .take_while(|argument| *argument != "--");
-    options
-        .find(|argument| *argument == UNLOCK_VOLUME)
-        .and_then(|_| options.next())
+pub(crate) fn unlock_inline_operand(option: &str) -> Option<&str> {
+    option
+        .strip_prefix(UNLOCK_VOLUME)
+        .and_then(|rest| rest.strip_prefix('='))
+}
+
+/// The operand of `--unlock-volume DEVICE` or `--unlock-volume=DEVICE`, before any `--`.
+/// Follows GLib's last-wins semantics when repeated.
+fn unlock_operand(arguments: &[OsString]) -> Option<&str> {
+    let mut operand = None;
+    let mut options = arguments.iter().skip(1);
+    while let Some(argument) = options.next() {
+        if argument == "--" {
+            break;
+        }
+        if argument == UNLOCK_VOLUME {
+            operand = options.next().and_then(|value| value.to_str());
+        } else if let Some(value) = argument.to_str().and_then(unlock_inline_operand) {
+            operand = Some(value);
+        }
+    }
+    operand
 }
 
 fn unlock_target(arguments: &[OsString]) -> Option<UnlockTarget> {
-    unlock_operand(arguments)
-        .and_then(|operand| operand.to_str())
-        .and_then(UnlockTarget::parse)
+    unlock_operand(arguments).and_then(UnlockTarget::parse)
 }
 
 fn openings(arguments: &[OsString], cwd: Option<&Path>, handed_over: bool) -> Vec<Opening> {
