@@ -158,4 +158,28 @@ fn list_tooltip_visibility_updates_and_suppression() {
         hover_name(&mut rt, "row-1").as_deref(),
         Some("short.txt\nNov 12, 2026")
     );
+
+    // Keyboard & wheel suppress tooltip until pointer moves again.
+    rt.update(|s, _| s.coll.keyboard_moved());
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip(), None);
+    assert_eq!(
+        hover_name(&mut rt, "row-2").as_deref(),
+        Some(format!("{LONG_NAME}\nNov 12, 2026")).as_deref()
+    );
+    let r = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("cell-name") && e.path.contains("row-2"))
+        .unwrap()
+        .rect;
+    rt.wheel_event(rune::WheelEvent::new(0.0, -60.0).at(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5));
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    assert_eq!(rt.help_tooltip(), None);
+    assert_eq!(
+        hover_name(&mut rt, "row-1").as_deref(),
+        Some("short.txt\nNov 12, 2026")
+    );
 }

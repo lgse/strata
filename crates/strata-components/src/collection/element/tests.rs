@@ -63,6 +63,7 @@ struct Host {
     vanished: Vec<EntryId>,
     followers: Option<FollowerLog>,
     host_takes_keys: Option<bool>,
+    single: bool,
 }
 
 impl Host {
@@ -99,6 +100,7 @@ impl Host {
             vanished: Vec::new(),
             followers: None,
             host_takes_keys: None,
+            single: false,
         }
     }
 }
@@ -736,39 +738,58 @@ fn default_pointer_scroll_vanished_rows_and_a11y() {
     );
 
     // Band from outside viewport selects only when multi-select is allowed.
-    let mut host = Host::new(20);
-    host.coll.controllers.pointer =
-        Some(Box::new(crate::collection::pointer::PointerIntent::new()));
-    host.coll.controllers.marquee = Some(Box::new(crate::collection::marquee::Marquee::new()));
-    let mut rt = Runtime::new(
-        host,
-        |s: &Host, _| {
-            let strip = rune::el()
-                .key("origin")
-                .w(60.0)
-                .h_full()
-                .on_drag(|s: &mut Host, d, tx| {
-                    collection(s).origin_drag(s, (d, true), tx);
-                });
-            rune::row()
-                .size(W, H)
-                .child(strip)
-                .child(col().w(W - 60.0).h_full().child(collection(s).build(s)))
-        },
-        (W, H),
-        Env::new(false, 1.0),
-    );
-    settle(&mut rt);
-    rt.state.coll.selection.select_only(&rt.state.src, 5);
-    let rh = row_h(&rt);
-    rt.pointer_down(30.0, 2.0);
-    rt.frame(DT);
-    for k in 1..=6 {
-        move_to(&mut rt, 30.0 + 20.0 * k as f32, 2.0 + rh * 0.5 * k as f32);
+    fn orig(s: &Host) -> Collection<Host> {
+        let c = collection(s);
+        if s.single {
+            c.settings(crate::collection::pointer::PointerSettings::default().multiple(false))
+        } else {
+            c
+        }
     }
-    rt.pointer_up(120.0, 2.0 + rh * 2.5);
-    settle(&mut rt);
-    assert_eq!(sel(&rt), [id(0), id(1), id(2)]);
+    for single in [false, true] {
+        let mut host = Host::new(20);
+        host.single = single;
+        host.coll.controllers.pointer =
+            Some(Box::new(crate::collection::pointer::PointerIntent::new()));
+        host.coll.controllers.marquee = Some(Box::new(crate::collection::marquee::Marquee::new()));
+        let mut rt = Runtime::new(
+            host,
+            |s: &Host, _| {
+                let strip =
+                    rune::el()
+                        .key("origin")
+                        .w(60.0)
+                        .h_full()
+                        .on_drag(|s: &mut Host, d, tx| {
+                            orig(s).origin_drag(s, (d, true), tx);
+                        });
+                rune::row()
+                    .size(W, H)
+                    .child(strip)
+                    .child(col().w(W - 60.0).h_full().child(orig(s).build(s)))
+            },
+            (W, H),
+            Env::new(false, 1.0),
+        );
+        settle(&mut rt);
+        rt.state.coll.selection.select_only(&rt.state.src, 5);
+        let rh = row_h(&rt);
+        rt.pointer_down(30.0, 2.0);
+        rt.frame(DT);
+        for k in 1..=6 {
+            move_to(&mut rt, 30.0 + 20.0 * k as f32, 2.0 + rh * 0.5 * k as f32);
+        }
+        rt.pointer_up(120.0, 2.0 + rh * 2.5);
+        settle(&mut rt);
+        assert_eq!(
+            sel(&rt),
+            if single {
+                vec![]
+            } else {
+                vec![id(0), id(1), id(2)]
+            }
+        );
+    }
 
     let mut host = Host::new(10);
     host.per_line = 4;
