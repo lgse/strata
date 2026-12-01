@@ -3,6 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    io::Cursor,
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -13,8 +14,8 @@ use strata_components::{
     contract::{
         Dnd,
         dnd::{
-            DragPayload, DropAction, DropActions, DropData, DropOffer, DropZone, Dropped, URI_LIST,
-            file_uri,
+            DragPayload, DropAction, DropActions, DropData, DropItem, DropOffer, DropZone, Dropped,
+            URI_LIST, file_uri,
         },
         entry::EntryId,
     },
@@ -476,6 +477,180 @@ fn dragging_missing_and_unmounted_folders_onto_tab_strip_uses_open_argument_pipe
                 "Retry opens the dropped folder after creation"
             );
             assert!(status_node(&host).is_none());
+        },
+    );
+}
+
+fn png_bytes() -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    let pixel = image::RgbImage::from_pixel(2, 2, image::Rgb([40, 120, 220]));
+    pixel
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .expect("encode png");
+    bytes.into_inner()
+}
+
+fn png_count(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .expect("read dir")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "png"))
+        .count()
+}
+
+#[test]
+fn modal_image_drop_on_a_tab_saves_without_switching_while_file_and_text_drops_stay_blocked() {
+    hosted(
+        MODULE,
+        "modal_image_drop_on_a_tab_saves_without_switching_while_file_and_text_drops_stay_blocked",
+        |mut host| {
+            ZONES.with(|zones| zones.borrow_mut().clear());
+            let folder = fixture();
+            let root = folder.path();
+            let dest = root.join("archive");
+            let root_loc = Location::local(root);
+            opened(&mut host, &dest);
+            act(&mut host, |app, _| {
+                set_dnd(app, recording_dnd());
+                crate::shell::saved(app).change(|settings| settings.open_folder_after_drop = true);
+            });
+            let dest_tab = shown_tab(host.app());
+            act(&mut host, |app, tx| {
+                open_in_new_tab(app, root_loc.clone(), tx);
+            });
+            let _ = located(&mut host, 2);
+            let root_tab = shown_tab(host.app());
+            let dest_zone = zone_for(&tab_key("tabs", TabId(dest_tab.0)));
+
+            // Open a modal dialog while root_tab is active.
+            act(&mut host, |app, _| {
+                error_dialog::show(app, Error::new("Notice", "Modal open"));
+            });
+            assert!(crate::shell::modal_open(host.app()));
+
+            let png = png_bytes();
+
+            // 1. External image drop onto an inactive tab saves without switching or navigating.
+            let image_offer = DropOffer::new(vec!["image/png".into()], DropActions::COPY);
+            assert_eq!(
+                dest_zone.choose(host.app(), &image_offer, Mods::default()),
+                Some(DropAction::Copy),
+                "external image offer on a local tab is accepted while modal is open"
+            );
+            let image_drop = Dropped::new(
+                image_offer,
+                DropData::new(vec![DropItem::new("image/png", png.clone())]),
+                Mods::default(),
+            );
+            act(&mut host, |app, tx| dest_zone.deliver(app, image_drop, tx));
+            assert!(
+                host.run_until(PATIENCE, |_| png_count(&dest) == 1),
+                "image was saved into the dropped tab's directory"
+            );
+            idle(&mut host);
+            assert_eq!(
+                shown_tab(host.app()),
+                root_tab,
+                "modal image drop must not switch to the dropped tab"
+            );
+            assert_eq!(
+                host.app().browser().active_location().as_ref(),
+                Some(&root_loc),
+                "open_folder_after_drop must not navigate the active tab during a modal image drop"
+            );
+
+            // 2. Regular file list, text-only, and file+image drops remain blocked under a modal.
+            let todo_uri = file_uri(&root.join("todo.txt"));
+            let file_offer =
+                DropOffer::new(vec![URI_LIST.into()], DropActions::COPY | DropActions::MOVE)
+                    .uris(vec![todo_uri.clone()]);
+            assert_eq!(
+                dest_zone.choose(host.app(), &file_offer, Mods::default()),
+                None
+            );
+            let file_drop = Dropped::new(
+                file_offer,
+                DropData::files(&[root.join("todo.txt")]),
+                Mods::default(),
+            );
+            act(&mut host, |app, tx| dest_zone.deliver(app, file_drop, tx));
+            assert!(!dest.join("todo.txt").exists());
+            assert!(root.join("todo.txt").exists());
+
+            let mixed_offer = DropOffer::new(
+                vec![URI_LIST.into(), "image/png".into()],
+                DropActions::COPY | DropActions::MOVE,
+            )
+            .uris(vec![todo_uri]);
+            assert_eq!(
+                dest_zone.choose(host.app(), &mixed_offer, Mods::default()),
+                None
+            );
+            let mixed_drop = Dropped::new(
+                mixed_offer,
+                DropData::new(vec![
+                    DropItem::new(
+                        URI_LIST,
+                        format!("{}\r\n", file_uri(&root.join("todo.txt"))).into_bytes(),
+                    ),
+                    DropItem::new("image/png", png.clone()),
+                ]),
+                Mods::default(),
+            );
+            act(&mut host, |app, tx| dest_zone.deliver(app, mixed_drop, tx));
+            assert_eq!(
+                png_count(&dest),
+                1,
+                "file+image drop is blocked under modal"
+            );
+            assert!(!dest.join("todo.txt").exists());
+
+            let text_offer = DropOffer::new(vec!["text/plain".into()], DropActions::COPY);
+            assert_eq!(
+                dest_zone.choose(host.app(), &text_offer, Mods::default()),
+                None
+            );
+            let text_drop = Dropped::new(
+                text_offer,
+                DropData::new(vec![DropItem::new("text/plain", b"hello".to_vec())]),
+                Mods::default(),
+            );
+            act(&mut host, |app, tx| dest_zone.deliver(app, text_drop, tx));
+            assert_eq!(
+                std::fs::read_dir(&dest)
+                    .expect("read dest")
+                    .filter_map(Result::ok)
+                    .filter(|e| e.path().extension().is_some_and(|ext| ext == "txt"))
+                    .count(),
+                0,
+                "text-only drop stays blocked under modal"
+            );
+            assert_eq!(shown_tab(host.app()), root_tab);
+
+            // 3. After closing the modal, dropping an image selects the destination tab as usual.
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                },
+            );
+            assert!(host.run_until(PATIENCE, |h| !crate::shell::modal_open(h.app())));
+            let image_drop = Dropped::new(
+                DropOffer::new(vec!["image/png".into()], DropActions::COPY),
+                DropData::new(vec![DropItem::new("image/png", png)]),
+                Mods::default(),
+            );
+            act(&mut host, |app, tx| dest_zone.deliver(app, image_drop, tx));
+            assert_eq!(
+                shown_tab(host.app()),
+                dest_tab,
+                "image drop selects the destination tab when no modal is open"
+            );
+            assert!(
+                host.run_until(PATIENCE, |_| png_count(&dest) == 2),
+                "second image saved after modal closed"
+            );
         },
     );
 }
