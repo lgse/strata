@@ -1,7 +1,7 @@
 ---
 id: QA2-INT-DSK-09
 title: "`Ctrl+Alt+T` in Trash displays `\"This location is not a local folder\"` instead of `\"Terminal cannot be opened in Trash\"`"
-status: open
+status: fixed
 severity: P3
 area: integration
 source_pass: pass2
@@ -70,3 +70,8 @@ Pressing `Ctrl+Alt+T` (**Open in Terminal**) while viewing `trash:///` displays 
 
 - Swap the two checks in `crates/strata-app/src/terminal.rs:176-184` so `if paths::is_trash(location)` runs **before** `let Some(path) = location.native_path() else { ... }` (this handles both `trash:///` and local `~/.local/share/Trash/files` paths).
 - Add a unit test in `crates/strata-app/src/terminal/tests.rs` (or `terminal.rs`) calling `launch_at` with `Location::parse("trash:///")` and asserting the error dialog message equals `"Terminal cannot be opened in Trash"`.
+
+## Resolution
+
+- Reordered the guards in `terminal::launch_at` (`crates/strata-app/src/terminal.rs`) so `paths::is_trash(location)` is evaluated before `location.native_path()`. `trash:///` and trashed folders now report `"Terminal cannot be opened in Trash"` while other non-local locations (`recent:///`, `sftp://`, `smb://`) continue to report `"This location is not a local folder"`.
+- Added regression tests in `crates/strata-app/src/terminal/tests.rs` covering `Ctrl+Alt+T` and `On::Place` across `trash:///`, a trashed folder, `recent:///`, `sftp://`, and `smb://`.
