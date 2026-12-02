@@ -119,7 +119,9 @@ fn sibling_window_audio_sync_live_mid_open_parked_and_ease_in() {
                 "follow.wav",
                 "audio/vnd.wave",
             );
-            wait_until(&mut w2, |h| state(h).is_some());
+            w2.step_virtual(0.0);
+            while state(&w2).is_none() && w2.turn_virtual_zero() {}
+            assert!(state(&w2).is_some(), "window 2 constructs MediaViewer");
             assert!(audio_levels(&w2).is_none());
 
             let c1 = commits(&mut w1);
@@ -162,9 +164,12 @@ fn sibling_window_audio_sync_live_mid_open_parked_and_ease_in() {
             });
             while w2.turn() {}
             let (_p3, _f3) = open_media(&mut w2, &[("long.mp4", MP4)], "long.mp4", "video/mp4");
-            wait_until(&mut w2, |h| {
-                state(h).is_some_and(MediaState::playing) && audio_levels(h).is_some()
-            });
+            assert!(
+                w2.run_until(PATIENCE, |h| {
+                    state(h).is_some_and(MediaState::playing) && audio_levels(h).is_some()
+                }),
+                "window 2 autoplays long video"
+            );
             assert!(is_easing(&w2) && audio_levels(&w2).unwrap().0 < 0.2);
 
             set_prefs(&mut w1, |p| p.preview_text_wrap = !p.preview_text_wrap);

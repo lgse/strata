@@ -30,7 +30,7 @@ use crate::{
     commands::{On, Outcome, run},
     host::offscreen::Offscreen,
     shell,
-    test_support::{PATIENCE, remote::remote_file_entry, send_key},
+    test_support::{PATIENCE, send_key},
 };
 
 const MODULE: &str = "preview::tests";
@@ -303,7 +303,24 @@ pub(super) fn file_entry(path: PathBuf) -> FileEntry {
         .and_then(|n| n.to_str())
         .unwrap_or("f")
         .to_owned();
-    remote_file_entry(Location::local(path), &name)
+    FileEntry {
+        location: Location::local(path),
+        thumbnail_path: None,
+        native_name: name.clone().into(),
+        display_name: name,
+        kind: strata_core::model::EntryKind::File,
+        size: MetadataValue::Unknown,
+        modified_unix_seconds: MetadataValue::Unknown,
+        created_unix_seconds: MetadataValue::Unknown,
+        recent_unix_seconds: MetadataValue::Unknown,
+        recent_uri: None,
+        mode: MetadataValue::Unknown,
+        image_dimensions: MetadataValue::Unknown,
+        child_count: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Unknown,
+        listable: MetadataValue::Unknown,
+        is_hidden: false,
+    }
 }
 fn set_probed(h: &mut Offscreen, known: &[&str], unavail: &[&str]) {
     let known: Vec<String> = known.iter().map(|&x| x.into()).collect();

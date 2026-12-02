@@ -108,8 +108,43 @@ fn monitor_queue_coalescing_hiding_bursts_and_uri_preservation() {
     let _serial = serial();
     let mut p = HashMap::new();
     queue_monitor_change(&mut p, Some(new.clone()), mv());
-    queue_monitor_change(&mut p, Some(old.clone()), PendingMonitorChange::Upsert(old));
+    queue_monitor_change(
+        &mut p,
+        Some(old.clone()),
+        PendingMonitorChange::Upsert(old.clone()),
+    );
     assert!(matches!(flush(p).as_slice(), [DirectoryChange::Rescan]));
+
+    // Opposite moves (e.g. rapid rename + undo) collapse to Rescan, and a missing move target
+    // rescans instead of removing a source that may have returned on disk.
+    let mut rev = HashMap::new();
+    queue_monitor_change(&mut rev, Some(new.clone()), mv());
+    queue_monitor_change(
+        &mut rev,
+        Some(old.clone()),
+        PendingMonitorChange::Move {
+            from: new.clone(),
+            to: old.clone(),
+        },
+    );
+    assert!(matches!(flush(rev).as_slice(), [DirectoryChange::Rescan]));
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let existing = tmp.path().join("todo.txt");
+    fs::write(&existing, b"keep").expect("write existing");
+    let changes: Changes = Rc::default();
+    let c = changes.clone();
+    query_monitored_entry(
+        Location::local(tmp.path().join("vanished")),
+        Some(Location::local(&existing)),
+        Rc::new(move |ch| c.borrow_mut().push(ch)),
+        Rc::new(Cell::new(false)),
+    );
+    drain_until(|| !changes.borrow().is_empty());
+    assert!(matches!(
+        changes.borrow().as_slice(),
+        [DirectoryChange::Rescan]
+    ));
 }
 
 #[test]

@@ -84,8 +84,10 @@ pub(crate) fn open_local(host: &mut Offscreen, path: &Path) {
     let loc = Location::local(path);
     host.app().open(loc.clone());
     wait(host, |h| {
-        h.app().browser().active_location() == Some(loc.clone())
-            && h.app().browser().column_entry_counts(0).is_some()
+        let b = h.app().browser();
+        b.pending_navigation_generation().is_none()
+            && b.active_location() == Some(loc.clone())
+            && b.column_entry_counts(0).is_some()
     });
     idle(host);
 }
@@ -288,10 +290,12 @@ fn run_nav_places_and_drops(mut host: Offscreen) {
     wait(&mut host, |h| {
         h.app().sidebar.state.width.shown() == Step::Hidden && !h.app().sidebar.menu.is_open()
     });
+    idle(&mut host);
     sibling.change(|s| s.sidebar_expanded = true);
     wait(&mut host, |h| {
         h.app().sidebar.state.width.shown() == Step::Full
     });
+    idle(&mut host);
     click_key(&mut host, "sidebar-place-home", true);
     click_key(&mut host, "sidebar-menu-item-unpin", false);
     wait(&mut host, |h| {
@@ -300,8 +304,8 @@ fn run_nav_places_and_drops(mut host: Offscreen) {
             && std::fs::read_to_string(settings_file())
                 .is_ok_and(|s| s.contains("sidebar_show_home = false"))
     });
+    idle(&mut host);
 
-    open_local(&mut host, root);
     assert!(keyed(&host.tree(), "sidebar-heading-pinned").is_none());
     let entry_mid = |h: &mut Offscreen, name: &str| {
         let [x, y, w, hh] = h
@@ -318,10 +322,11 @@ fn run_nav_places_and_drops(mut host: Offscreen) {
 
     let file_pt = entry_mid(&mut host, "todo.txt");
     drag(&mut host, file_pt, blank, false);
-    assert!(
-        host.app().sidebar.drop_over() == Some(&(DropSite::Gap(0), DropHover::Rejecting))
-            && host.app().sidebar.state.gap_verdict() == PinVerdict::Refused
+    assert_eq!(
+        host.app().sidebar.drop_over(),
+        Some(&(DropSite::Gap(0), DropHover::Rejecting)),
     );
+    assert_eq!(host.app().sidebar.state.gap_verdict(), PinVerdict::Refused);
     host.runtime().pointer_up(blank.0, blank.1);
     idle(&mut host);
     assert!(host.app().sidebar.visible_pins().is_empty() && root.join("todo.txt").exists());
