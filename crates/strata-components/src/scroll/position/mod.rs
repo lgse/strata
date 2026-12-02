@@ -16,7 +16,9 @@ use rune::{Color, Live, ScrollPos, Tx};
 use crate::scroll::BarLook;
 use crate::scroll::bar::thumb;
 
-pub(crate) use view::{PositionBarSpec, PositionConfig, configure_position_bar, position_bar};
+pub(crate) use view::{
+    PositionBarSpec, PositionConfig, configure_position_bar, position_bar, position_slot,
+};
 
 /// Quiet interval after the last scroll step before rebuilding to update `a11y_value`.
 const SAID_SETTLE_SECS: f64 = 0.15;
@@ -49,6 +51,7 @@ struct Inner {
     /// The track's length: the bar's height.
     track: Cell<f32>,
     look: Cell<Option<BarLook>>,
+    trough: Live<[f32; 4]>,
     thumb: Live<[f32; 4]>,
     fill: Live<Color>,
     over: Cell<bool>,
@@ -75,6 +78,7 @@ impl Default for Inner {
             span: Cell::new(0.0),
             track: Cell::new(0.0),
             look: Cell::new(None),
+            trough: Live::new([0.0; 4]),
             thumb: Live::new([0.0; 4]),
             fill: Live::new(Color::TRANSPARENT),
             over: Cell::new(false),
@@ -111,24 +115,35 @@ impl Position {
         i.dragging.set(false);
         i.over.set(false);
         i.stepped.set(false);
+        if let Some(look) = i.look.get() {
+            i.fill.snap(look.trough);
+        }
+        self.layout();
     }
 
     /// Takes the view's keys, row count and look on each build.
     pub fn configure(&self, keys: PositionKeys, rows: usize, look: BarLook) {
         let i = &self.0;
+        let mut changed = false;
         if *i.keys.borrow() != keys {
             *i.keys.borrow_mut() = keys;
             i.published.set(None);
+            changed = true;
         }
-        i.rows.set(rows);
+        if i.rows.replace(rows) != rows {
+            changed = true;
+        }
         if i.look.replace(Some(look)) != Some(look) {
             i.fill.snap(if self.held() {
                 look.trough_hover
             } else {
                 look.trough
             });
+            changed = true;
         }
-        self.layout();
+        if changed {
+            self.layout();
+        }
     }
 
     /// Updates the visible row range and re-publishes thumb/progress state.
@@ -153,8 +168,10 @@ impl Position {
     }
 
     pub fn track(&self, length: f32) {
-        self.0.track.set(length);
-        self.layout();
+        if (self.0.track.get() - length).abs() > 0.001 {
+            self.0.track.set(length);
+            self.layout();
+        }
     }
 
     /// Row `row` is drawn at `rect`. Takes a drag's pending target once its row is mounted.
@@ -319,6 +336,10 @@ impl Position {
         self.0.span.get()
     }
 
+    pub fn trough_live(&self) -> &Live<[f32; 4]> {
+        &self.0.trough
+    }
+
     pub fn thumb_live(&self) -> &Live<[f32; 4]> {
         &self.0.thumb
     }
@@ -395,8 +416,10 @@ impl Position {
         }
         let next = Some((start, progress.clamp(0.0, 1.0)));
         let changed = i.published.replace(next) != next;
-        i.span.set(visible);
-        self.layout();
+        let span_changed = i.span.replace(visible) != visible;
+        if changed || span_changed {
+            self.layout();
+        }
         changed
     }
 
@@ -415,15 +438,46 @@ impl Position {
         Some((start + look.ends, len, track))
     }
 
+    fn rects(&self, look: BarLook) -> ([f32; 4], [f32; 4]) {
+        let i = &self.0;
+        let hit_thickness = look.expanded_thickness();
+        let (vis_thickness, vis_thumb_width) = look.active_widths(self.held());
+        let vis_offset = hit_thickness - vis_thickness;
+        let track_h = i.track.get().max(0.0);
+        let trough = [vis_offset, 0.0, vis_thickness, track_h];
+        let thumb = match self.thumb_at() {
+            Some((start, len, _)) => {
+                let inset = (vis_thickness - vis_thumb_width) / 2.0;
+                [inset, start, vis_thumb_width, len]
+            }
+            None => [0.0; 4],
+        };
+        (trough, thumb)
+    }
+
     fn layout(&self) {
         let i = &self.0;
         let Some(look) = i.look.get() else { return };
-        let Some((start, len, _)) = self.thumb_at() else {
-            i.thumb.snap([0.0; 4]);
+        let (trough, thumb) = self.rects(look);
+        i.trough.snap(trough);
+        i.thumb.snap(thumb);
+    }
+
+    /// Smoothly expands or contracts the bar across its thickness axis when hover/drag flips.
+    fn layout_resize(&self) {
+        let i = &self.0;
+        let Some(look) = i.look.get() else { return };
+        if look.expanded_thickness() <= look.thickness {
             return;
-        };
-        let inset = (look.thickness - look.thumb_width) / 2.0;
-        i.thumb.snap([inset, start, look.thumb_width, len]);
+        }
+        let (trough, thumb) = self.rects(look);
+        if look.animations {
+            i.trough.set(trough);
+            i.thumb.set(thumb);
+        } else {
+            i.trough.snap(trough);
+            i.thumb.snap(thumb);
+        }
     }
 
     pub fn end_drag(&self) {
@@ -433,12 +487,21 @@ impl Position {
             if let Some(look) = i.look.get() {
                 i.fill.snap(look.trough);
             }
+            self.layout();
+        }
+    }
+
+    fn finish_hold_change(&self, was_held: bool) {
+        self.tint();
+        if self.held() != was_held {
+            self.layout_resize();
         }
     }
 
     pub fn hover(&self, inside: bool) {
+        let was_held = self.held();
         self.0.over.set(inside);
-        self.tint();
+        self.finish_hold_change(was_held);
     }
 
     fn tint(&self) {
@@ -454,8 +517,9 @@ impl Position {
     pub fn drag(&self, phase: rune::Phase, y: f32, tx: &mut Tx) {
         let i = &self.0;
         if phase == rune::Phase::Up {
+            let was_held = self.held();
             i.dragging.set(false);
-            self.tint();
+            self.finish_hold_change(was_held);
             return;
         }
         let Some((start, len, track)) = self.thumb_at() else {
@@ -466,8 +530,9 @@ impl Position {
         }
         if phase == rune::Phase::Down {
             i.stepped.set(false);
+            let was_held = self.held();
             i.dragging.set(true);
-            self.tint();
+            self.finish_hold_change(was_held);
             let on_thumb = (start..=start + len).contains(&y);
             i.grab.set(if on_thumb { y - start } else { len / 2.0 });
             if on_thumb {

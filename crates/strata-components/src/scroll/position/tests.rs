@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cx, Env, Phase, Runtime, ScrollPos, Tx, el};
+use rune::{Cursor, Cx, Env, Phase, Runtime, ScrollPos, Tx, col, el, row};
 use strata_kit::look::Look;
 
-use super::{MAX_STEP_IDLE_POLLS, Position, PositionKeys, PositionSync, SAID_SETTLE_SECS};
+use super::{
+    MAX_STEP_IDLE_POLLS, Position, PositionBarSpec, PositionConfig, PositionKeys, PositionSync,
+    SAID_SETTLE_SECS, configure_position_bar, position_bar, position_slot,
+};
 use crate::scroll::BarLook;
 
 fn bar(n: usize) -> Position {
@@ -151,4 +154,124 @@ fn position_sync_bounds_stale_steps_settle_drag_and_nan() {
     rt.update(|h, tx| h.pos.drag(Phase::Down, 50.0, tx));
     assert!(!rt.state.pos.is_stepped());
     rt.update(|h, tx| h.pos.drag(Phase::Up, 50.0, tx));
+}
+
+#[test]
+fn position_bar_hover_expansion_drag_hold_and_disabled_setting() {
+    struct BarHost {
+        pos: Position,
+        look: Look,
+    }
+
+    let heights = vec![20.0; 100];
+    let pos = Position::default();
+    let mut look = Look::fallback(false);
+    look.animations = false;
+    look.slots.scroll.hover_width = Some(16.0);
+    let mut rt = Runtime::new(
+        BarHost { pos, look },
+        |h: &BarHost, cx: &mut Cx<BarHost>| {
+            let bar_look = BarLook::app(&h.look);
+            configure_position_bar(
+                &h.pos,
+                cx,
+                PositionConfig {
+                    key: "doc",
+                    keys: PositionKeys {
+                        scroll: "s".into(),
+                        list: "l".into(),
+                        row_prefix: "r".into(),
+                        fixed: Some(20.0),
+                    },
+                    rows: 100,
+                    look: bar_look,
+                },
+            );
+            row()
+                .w_full()
+                .h_full()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full()
+                        .hit()
+                        .cursor(Cursor::Text),
+                )
+                .child(position_slot(bar_look))
+                .child(position_bar(
+                    h,
+                    PositionBarSpec {
+                        key: "doc",
+                        scroll_key: "s",
+                        label: "Document position".into(),
+                        value: "0%".into(),
+                        rows: 100,
+                        look: bar_look,
+                        focus: h.look.kit.c.border_focus,
+                    },
+                    |h: &BarHost| h.pos.clone(),
+                ))
+        },
+        (300.0, 200.0),
+        Env::new(false, 1.0),
+    );
+    let spans = |rt: &Runtime<BarHost>| {
+        let bar = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("doc-position"))
+            .unwrap()
+            .rect;
+        let t = rt.state.pos.trough_live().get();
+        let th = rt.state.pos.thumb_live().get();
+        ((bar[0], bar[2]), (bar[0] + t[0], t[2], th[2]))
+    };
+
+    rt.frame(0.0);
+    rt.state.pos.viewport([0.0, 0.0, 296.0, 200.0]);
+    scroll(&rt.state.pos, 0.0, &heights);
+    rt.frame(1.0 / 60.0);
+
+    assert_eq!(spans(&rt), ((284.0, 16.0), (296.0, 4.0, 4.0)));
+
+    rt.pointer_move(100.0, 100.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), Cursor::Text);
+
+    // Entering the expanded target zone expands trough & thumb leftward and resets cursor.
+    rt.pointer_move(286.0, 20.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(spans(&rt), ((284.0, 16.0), (284.0, 16.0, 16.0)));
+    assert_eq!(rt.cursor(), Cursor::Default);
+
+    // Dragging outside keeps expanded width until release.
+    rt.pointer_down(286.0, 20.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(100.0, 100.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.pos.dragging());
+    assert_eq!(spans(&rt), ((284.0, 16.0), (284.0, 16.0, 16.0)));
+
+    rt.pointer_up(100.0, 100.0);
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.pos.dragging());
+    assert_eq!(spans(&rt), ((284.0, 16.0), (296.0, 4.0, 4.0)));
+
+    // Live preference changes update hover width and disable expansion when off.
+    rt.pointer_move(286.0, 20.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(spans(&rt), ((284.0, 16.0), (284.0, 16.0, 16.0)));
+
+    rt.update(|h, _| h.look.slots.scroll.hover_width = Some(20.0));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(spans(&rt), ((280.0, 20.0), (280.0, 20.0, 20.0)));
+
+    rt.update(|h, _| h.look.slots.scroll.hover_width = None);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(spans(&rt), ((296.0, 4.0), (296.0, 4.0, 4.0)));
+
+    rt.pointer_move(298.0, 20.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(spans(&rt), ((296.0, 4.0), (296.0, 4.0, 4.0)));
 }

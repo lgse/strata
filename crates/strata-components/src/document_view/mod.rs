@@ -23,6 +23,7 @@ use crate::code_view::highlight::CodeBlocks;
 use crate::contract::Point as ScreenPoint;
 use crate::scroll::position::{
     PositionBarSpec, PositionConfig, PositionKeys, configure_position_bar, position_bar,
+    position_slot,
 };
 use crate::scroll::{BarLook, anchor, overlay};
 
@@ -203,7 +204,7 @@ impl<S: 'static> DocumentView<S> {
             .child(col().grow(1.0).min_w(0.0).h_full().child(viewport_body));
         if st.position_sync.overflow() {
             let percent = (st.position.progress() * 100.0).round() as u32;
-            body = body.child(position_bar(
+            body = body.child(position_slot(bar_look)).child(position_bar(
                 s,
                 PositionBarSpec {
                     key: &key,

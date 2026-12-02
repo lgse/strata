@@ -343,6 +343,41 @@ fn code_view_selection_leave_divider_scrollbar_a11y_sticky_gutter_and_editor() {
     send(&mut rt, Key::Home, Mods::default());
     settle(&mut rt);
     assert_eq!(rt.state.code.scroll_offset(), 0.0);
+
+    // Position scrollbar expands to configured hover_width on hover and stays rest-width when disabled.
+    rt.update(|h, _| {
+        h.look.animations = false;
+        h.look.slots.scroll.hover_width = Some(16.0);
+    });
+    settle(&mut rt);
+    let br = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("preview-code-position"))
+        .unwrap()
+        .rect;
+    assert_eq!(rt.state.code.position.trough_live().get()[2], 4.0);
+    rt.pointer_move(br[0] + 2.0, br[1] + 20.0);
+    rt.frame(DT);
+    assert_eq!(
+        (
+            rt.state.code.position.trough_live().get()[2],
+            rt.state.code.position.thumb_live().get()[2],
+        ),
+        (16.0, 16.0)
+    );
+    rt.update(|h, _| h.look.slots.scroll.hover_width = None);
+    settle(&mut rt);
+    rt.pointer_move(br[0] + br[2] - 2.0, br[1] + 20.0);
+    rt.frame(DT);
+    assert_eq!(
+        (
+            rt.state.code.position.trough_live().get()[2],
+            rt.state.code.position.thumb_live().get()[2],
+        ),
+        (4.0, 4.0)
+    );
+
     rt.update(|h, _| h.code.set_text("short\n"));
     settle(&mut rt);
     assert!(

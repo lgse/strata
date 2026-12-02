@@ -2,11 +2,14 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cx, El, Key, KeyEvent, Orientation, PointerButton, Tx, col};
+use rune::{
+    Color, Cursor, Cx, El, Key, KeyEvent, Live, Orientation, PointerButton, Spring, Tx, col, el,
+};
 
 use super::{Position, PositionKeys};
 use crate::dialog::FOCUS_RING_WIDTH;
 use crate::scroll::BarLook;
+use crate::scroll::bar::TINT;
 
 /// Configuration updated on every build for a view's [`Position`] controller.
 pub(crate) struct PositionConfig<'a> {
@@ -41,7 +44,15 @@ pub(crate) fn configure_position_bar<S: 'static>(
     pos.configure(spec.keys, spec.rows, spec.look);
 }
 
-/// Non-overlaying, focusable vertical scrollbar beside a virtualized document viewport.
+/// Reserves the resting track width beside a virtualized document viewport so the pinned
+/// [`position_bar`] does not cover content at rest while expanding leftward over the viewport
+/// edge on hover.
+pub(crate) fn position_slot(look: BarLook) -> El {
+    el().w(look.thickness).h_full().a11y_hidden().inert()
+}
+
+/// Focusable vertical scrollbar pinned to the right edge of a virtualized document viewport.
+/// Pair with [`position_slot`] in the viewport row so resting content never sits under the bar.
 pub(crate) fn position_bar<S: 'static>(
     s: &S,
     spec: PositionBarSpec<'_>,
@@ -53,27 +64,17 @@ pub(crate) fn position_bar<S: 'static>(
     let said = pos.start().round().min(max);
     pos.said(said, max);
     let look = spec.look;
-    let thumb = col()
-        .key("thumb")
-        .absolute(0.0, 0.0)
-        .live_rect(pos.thumb_live())
-        .radius(look.thumb_radius)
-        .fill(look.thumb);
-    let trough = col()
-        .key("trough")
-        .w_full()
-        .h_full()
-        .radius(look.trough_radius)
-        .live_fill(pos.fill_live())
-        .child(thumb);
+    let bar_key = format!("{}-position", spec.key);
+    let trough = position_trough(&pos, &bar_key, look, spec.focus);
     let (hover, drag, track) = (pos.clone(), pos.clone(), pos.clone());
     let step_pos = get_pos.clone();
     let limit_pos = get_pos.clone();
     let set_pos = get_pos.clone();
     col()
-        .key(format!("{}-position", spec.key))
-        .w(look.thickness)
-        .h_full()
+        .key(bar_key)
+        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+        .w(look.expanded_thickness())
+        .instant_changes()
         .role("scrollbar")
         .orientation(Orientation::Vertical)
         .controls(spec.scroll_key)
@@ -81,7 +82,9 @@ pub(crate) fn position_bar<S: 'static>(
         .a11y_value(spec.value)
         .range_value(said, 0.0, max)
         .range_step(1.0)
-        .focus_ring(FOCUS_RING_WIDTH, 0.0, spec.focus)
+        .no_focus_ring()
+        .cursor(Cursor::Default)
+        .wheel_scrolls(spec.scroll_key.to_owned())
         .on_step(move |s: &mut S, d, tx| {
             step_pos(s).step_said(f64::from(d), tx);
         })
@@ -110,6 +113,32 @@ pub(crate) fn position_bar<S: 'static>(
             drag.drag(d.phase, d.y, tx);
         })
         .child(trough)
+}
+
+fn position_trough(pos: &Position, bar_key: &str, look: BarLook, focus: Color) -> El {
+    let tint = if look.animations { TINT } else { Spring::NONE };
+    let expandable = look.expanded_thickness() > look.thickness;
+    let bind_rect = |live: &Live<[f32; 4]>| {
+        if look.animations && expandable {
+            live.smooth(tint)
+        } else {
+            live.into()
+        }
+    };
+    let thumb = col()
+        .key("thumb")
+        .absolute(0.0, 0.0)
+        .live_rect(bind_rect(pos.thumb_live()))
+        .radius(look.thumb_radius)
+        .fill(look.thumb);
+    col()
+        .key("trough")
+        .absolute(0.0, 0.0)
+        .live_rect(bind_rect(pos.trough_live()))
+        .radius(look.trough_radius)
+        .live_fill(pos.fill_live().smooth(tint))
+        .focus_ring_for(bar_key, FOCUS_RING_WIDTH, 0.0, focus)
+        .child(thumb)
 }
 
 fn key_on_position_bar(pos: &Position, ev: &KeyEvent, tx: &mut Tx) -> bool {
