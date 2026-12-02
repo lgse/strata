@@ -7,7 +7,7 @@ use strata_kit::look::Look;
 
 use super::super::keys::BADGE;
 use super::super::*;
-use crate::collection::element::{ICON, RowMarks, Slot};
+use crate::collection::element::{ICON, LABEL, NameMatches, RowMarks, Slot};
 use crate::collection::selection::Listing;
 use crate::contract::{EntryId, EntryKind, EntrySource, ListEntry, ListSource};
 use crate::scroll::Autoscroll;
@@ -251,4 +251,49 @@ fn columns_tooltips_updates_regions_widening_and_suppression() {
     rt.frame(1.0 / 60.0);
     let (wi, wy) = part_mid(&rt, "row-2", ICON);
     assert_eq!(hover_at(&mut rt, wi, wy), None);
+}
+
+fn sampled_text_offsets(rt: &Runtime<Host>, row: &str) -> (bool, Vec<usize>) {
+    let needle = format!("/{row}/");
+    let info = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(LABEL) && e.path.contains(&needle))
+        .expect("row label element");
+    let [x0, y0, w, h] = info.rect;
+    let y = y0 + h * 0.5;
+    let offsets = (1..32)
+        .filter_map(|i| {
+            let x = x0 + w * (i as f32 / 32.0);
+            rt.text_offset_at(&info.path, x, y)
+        })
+        .collect();
+    (info.text_cut, offsets)
+}
+
+#[test]
+fn columns_row_labels_middle_ellipsize_keeping_extensions() {
+    let mut rt = runtime(
+        vec![
+            ListEntry::new(EntryId::new(1), LONG_NAME, EntryKind::File, ""),
+            ListEntry::new(EntryId::new(2), LONG_FOLDER, EntryKind::Folder, ""),
+        ],
+        None,
+        None,
+    );
+    // Also exercise match highlight spans across middle-elided labels.
+    rt.state.marks.name_matches = NameMatches::new([0..9, LONG_NAME.len() - 4..LONG_NAME.len()]);
+    rt.frame(1.0 / 60.0);
+
+    for (row, name, suffix_len) in [("row-1", LONG_NAME, 4), ("row-2", LONG_FOLDER, 5)] {
+        let (cut, offsets) = sampled_text_offsets(&rt, row);
+        assert!(cut, "{row} should truncate in standard column width");
+        let has_prefix = offsets.iter().any(|&o| o > 0 && o < 16);
+        let tail_start = name.len() - suffix_len;
+        let has_suffix = offsets.iter().any(|&o| o >= tail_start && o < name.len());
+        assert!(
+            has_prefix && has_suffix,
+            "{row} must middle-ellipsize to keep both prefix and suffix visible; offsets={offsets:?}"
+        );
+    }
 }

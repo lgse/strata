@@ -10,28 +10,12 @@ use strata_kit::slots::list as tokens;
 use super::Shared;
 use super::column::CellContent;
 use super::resolve::Resolved;
-use crate::collection::element::{ContentSlot, LABEL, Region, RowCx, Slot};
+use crate::collection::element::{ContentSlot, Region, RowCx};
 use crate::contract::Point;
 
 /// The key of a row's cell in column `id`, under its row (`row-{entry}/cell-{id}`).
 pub fn cell_key(id: &str) -> String {
     format!("cell-{id}")
-}
-
-pub(super) fn label<S: 'static>() -> Slot<S> {
-    Slot::pure(|_: &S, rcx: &RowCx<'_>| {
-        let kit = &rcx.look.kit;
-        let spans = rcx.state.marks.name_matches.spans(rcx.look);
-        text(rcx.entry.shown_name().to_owned())
-            .spans(spans)
-            .key(LABEL)
-            .a11y_hidden()
-            .font(kit.ty.ui_compact)
-            .color(kit.c.text_base)
-            .truncate_middle()
-            .shrink()
-            .min_w(0.0)
-    })
 }
 
 /// What every row's cells draw with, worked out once per build rather than per row.

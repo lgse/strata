@@ -300,7 +300,7 @@ impl<S: 'static> Collection<S> {
         self
     }
 
-    /// The label part (matched text, say). By default, the name in `ty.ui_compact`.
+    /// The label part (matched text, say). By default, the name in `ty.ui_compact`, middle-ellipsized.
     pub fn label(mut self, slot: Slot<S>) -> Self {
         self.cfg.label = Some(slot);
         self
