@@ -11,7 +11,7 @@ use strata_kit::look::Look;
 use super::state::{FilterIntent, FilterState, Polled};
 use super::target::Results;
 use crate::collection::selection::Position;
-use crate::filter_bar::field::{self, Handlers, Spec};
+use crate::filter_bar::field::{self, Handlers, MenuFn, Spec};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilterLabels {
@@ -45,6 +45,7 @@ pub struct FilterBar<S> {
     tab_to_results: bool,
     tab_index: i32,
     focus_return: Option<String>,
+    field_menu: bool,
 }
 
 impl<S> Clone for FilterBar<S> {
@@ -61,6 +62,7 @@ impl<S> Clone for FilterBar<S> {
             tab_to_results: self.tab_to_results,
             tab_index: self.tab_index,
             focus_return: self.focus_return.clone(),
+            field_menu: self.field_menu,
         }
     }
 }
@@ -84,6 +86,7 @@ impl<S: 'static> FilterBar<S> {
             tab_to_results: true,
             tab_index: 0,
             focus_return: None,
+            field_menu: true,
         }
     }
 
@@ -128,6 +131,13 @@ impl<S: 'static> FilterBar<S> {
 
     pub fn focus_return(mut self, key: impl Into<String>) -> Self {
         self.focus_return = Some(key.into());
+        self
+    }
+
+    /// Whether secondary presses emit [`FilterIntent::FieldMenu`] instead of reaching Rune's
+    /// native field menu (`App::on_field_menu`). Enabled by default.
+    pub fn field_menu(mut self, emit: bool) -> Self {
+        self.field_menu = emit;
         self
     }
 
@@ -210,7 +220,15 @@ pub fn status(look: &Look, key: impl Into<String>, words: impl Into<String>) -> 
 }
 
 fn handlers<S: 'static>(bar: &Rc<FilterBar<S>>) -> Handlers<S> {
-    let (b_edit, b_key, b_change, b_menu) = (bar.clone(), bar.clone(), bar.clone(), bar.clone());
+    let (b_edit, b_key, b_change) = (bar.clone(), bar.clone(), bar.clone());
+    let menu = bar.field_menu.then(|| {
+        let b_menu = bar.clone();
+        Rc::new(move |s: &mut S, at, tx: &mut Tx| {
+            let mut polled = Polled::default();
+            polled.push(FilterIntent::FieldMenu { at });
+            b_menu.route(s, polled, tx);
+        }) as MenuFn<S>
+    });
     Handlers {
         edit: Rc::new(move |s: &mut S| &mut (b_edit.get_mut)(s).edit),
         key: Rc::new(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| key(&b_key, s, ev, tx)),
@@ -226,11 +244,7 @@ fn handlers<S: 'static>(bar: &Rc<FilterBar<S>>) -> Handlers<S> {
             let polled = (b_change.get_mut)(s).text_changed(|| before);
             b_change.route(s, polled, tx);
         }),
-        menu: Some(Rc::new(move |s: &mut S, at, tx: &mut Tx| {
-            let mut polled = Polled::default();
-            polled.push(FilterIntent::FieldMenu { at });
-            b_menu.route(s, polled, tx);
-        })),
+        menu,
     }
 }
 

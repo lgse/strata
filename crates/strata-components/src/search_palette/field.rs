@@ -42,12 +42,12 @@ pub(super) fn field<S: 'static>(
     if !editable {
         return field;
     }
-    let (change, keys, menu) = (cx.emit.clone(), cx.emit.clone(), cx.emit.clone());
+    let (change, keys) = (cx.emit.clone(), cx.emit.clone());
     let new_tab = cx.new_tab.clone();
     let reveal = cx.reveal.clone();
     let results = super::results_key(&cx.key);
     let key = cx.key.clone();
-    field
+    let mut field = field
         .on_edit(move |s: &mut S| &mut access(s).edit)
         .on_input_change(move |s: &mut S, tx: &mut Tx| {
             let polled = access(s).edited();
@@ -57,8 +57,10 @@ pub(super) fn field<S: 'static>(
             let (polled, taken) = on_key(access(s), ev, tx, &new_tab, &reveal, &key, &results);
             route(&keys, s, polled, tx);
             taken
-        })
-        .on_secondary_press(move |s: &mut S, p: PointerPress, tx: &mut Tx| {
+        });
+    if cx.field_menu {
+        let menu = cx.emit.clone();
+        field = field.on_secondary_press(move |s: &mut S, p: PointerPress, tx: &mut Tx| {
             let polled = Polled {
                 changed: true,
                 intents: vec![PaletteIntent::FieldMenu {
@@ -66,7 +68,9 @@ pub(super) fn field<S: 'static>(
                 }],
             };
             route(&menu, s, polled, tx);
-        })
+        });
+    }
+    field
 }
 
 /// Whether `ev` is `chord`, or `chord` with `extra` held too.
