@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{
-    Anim, Cursor, Curve, Easing, El, PointerEvent, Tx, WheelEvent, col, el, icon, row, text,
+    Anim, Cursor, Curve, Easing, El, PointerEvent, TextStyle, Tx, WheelEvent, col, el, icon, row,
+    text,
 };
 use strata_kit::icons::IconName;
 
@@ -50,7 +51,11 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
                     .items_center()
                     .a11y_hidden()
                     .on_press_tx(opens_the_entry(cx))
-                    .child(text("/").font(look.kit.ty.ui).color(look.kit.c.text_weak)),
+                    .child(
+                        text("/")
+                            .font(look.kit.ty.ui_compact)
+                            .color(look.kit.c.text_weak),
+                    ),
             );
         }
         if i + 1 < n {
@@ -180,7 +185,7 @@ fn ancestor<S: 'static>(cx: &Ctx<'_, S>, i: usize, crumb: &Crumb) -> El {
     let lit = hovered || cx.state.hovered_crumb() == Some(i);
     button = button.child(
         text(elide_middle(&crumb.label, CRUMB_CHARS).into_owned())
-            .font(k.ty.ui)
+            .font(k.ty.ui_compact)
             .color(if lit { k.c.text_base } else { k.c.text_weak })
             .a11y_hidden(),
     );
@@ -299,9 +304,13 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
                 .a11y_hidden(),
         );
     }
+    let current_font = TextStyle {
+        weight: k.ty.ui_medium.weight,
+        ..k.ty.ui_compact
+    };
     name = name.child(
         text(elide_middle(&crumb.label, CRUMB_CHARS).into_owned())
-            .font(k.ty.ui_medium)
+            .font(current_font)
             .color(k.c.text_accent)
             .label(crumb.label.clone())
             .description(crumb.description.clone()),

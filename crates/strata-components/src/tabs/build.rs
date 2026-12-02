@@ -279,7 +279,7 @@ impl<'a, S: 'static> BrowserTabs<'a, S> {
             .w_full()
             .h(sc.band_h)
             .pl(0.0)
-            .pr(look.space.sm)
+            .pr(crate::header::trailing_inset(look))
             .gap(look.space.sm)
             .items_center()
             .fill(slot::strip_fill(look))
