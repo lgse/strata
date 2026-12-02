@@ -79,6 +79,9 @@ pub(crate) struct Window {
     tabs: Tabs,
     /// Which view the shown tab shows, as a part the window keeps one of reads it later.
     shown: ShownView,
+    /// `(view_kind, mounted_at_commit)` last built by `chrome::Placed::build`, so a view swap
+    /// lands its entering subtree whole across every measure pass of that commit.
+    rendered_view: Cell<Option<(std::any::TypeId, u64)>>,
     /// The table that names an entry for the components: every part holds the same one.
     ids: Ids,
     /// The saved item colours and icons, indexed by [`EntryId`].
@@ -863,6 +866,7 @@ impl Window {
             here: first.here,
             tabs: first.tabs,
             shown: first.shown,
+            rendered_view: Cell::new(None),
             ids: first.ids,
             worn: first.worn,
             trashed_customizations: TrashedValues::default(),
