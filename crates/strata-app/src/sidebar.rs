@@ -607,6 +607,10 @@ impl Sidebar {
     pub(crate) fn collapsed_sections(&self) -> (bool, bool) {
         (self.state.pinned_collapsed, self.state.devices_collapsed)
     }
+
+    pub(crate) fn keycaps_shown(&self) -> bool {
+        self.state.keycaps
+    }
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {

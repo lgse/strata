@@ -503,3 +503,104 @@ fn remapped_preview_keys_default_override_and_search_hit_activation() {
         },
     );
 }
+
+#[test]
+fn preview_go_chord_shows_sidebar_keycaps_and_clears_on_cancel_or_completion() {
+    use strata_fs::services::{ArchiveDirectory, ArchiveNode, ArchivePreviewTree};
+
+    hosted(
+        MODULE,
+        "preview_go_chord_shows_sidebar_keycaps_and_clears_on_cancel_or_completion",
+        |mut h| {
+            set_tenxer(&mut h, true);
+            assert!(h.run_until(PATIENCE, |h| h.app().sidebar.is_started()));
+            let dir = tempfile::tempdir().unwrap();
+            let (alpha, zip) = (dir.path().join("alpha.txt"), dir.path().join("bundle.zip"));
+            std::fs::write(&alpha, "hello\n").unwrap();
+            std::fs::write(&zip, b"PK\x03\x04fixture").unwrap();
+            open_dir(&mut h, dir.path());
+
+            assert!(!h.app().sidebar.keycaps_shown());
+
+            // 1. Code preview: `g` shows sidebar keycaps, Escape clears them and keeps preview focus.
+            select_entry(&mut h, &alpha);
+            focus_code(&mut h);
+            k(&mut h, "g");
+            assert_eq!(h.app().tenxer.armed, Some(ChordKind::PreviewTop));
+            assert!(h.app().sidebar.keycaps_shown());
+            assert!(
+                h.app()
+                    .sidebar
+                    .places()
+                    .iter()
+                    .any(|p| p.id == "home" && p.keycap.as_deref() == Some("h"))
+            );
+            key(&mut h, Key::Escape);
+            assert_eq!(h.app().tenxer.armed, None);
+            assert!(!h.app().sidebar.keycaps_shown());
+            assert_eq!(focused(&h).as_deref(), Some("preview-code"));
+
+            // Non-go chord does not enable sidebar keycaps.
+            k(&mut h, ",");
+            assert_eq!(h.app().tenxer.armed, Some(ChordKind::Sort));
+            assert!(!h.app().sidebar.keycaps_shown());
+            key(&mut h, Key::Escape);
+
+            // 2. Archive preview: `g` shows sidebar keycaps; `gg` jumps to top and clears them.
+            select_entry(&mut h, &zip);
+            let tree = ArchivePreviewTree {
+                root: ArchiveDirectory {
+                    name: String::new(),
+                    children: vec![
+                        ArchiveNode::File {
+                            name: "a.txt".into(),
+                            size: 1,
+                        },
+                        ArchiveNode::File {
+                            name: "z.txt".into(),
+                            size: 1,
+                        },
+                    ],
+                },
+                file_count: 2,
+            };
+            h.runtime()
+                .update(move |a, tx| preview::show_archive_tree_for_test(a, tree, tx));
+            while h.turn() {}
+            wait_f(&mut h, "preview-archive");
+            tap(&mut h, char_key("G"), mods(false, true));
+            assert_eq!(
+                preview::archive_cursor_name_for_test(h.app()).as_deref(),
+                Some("z.txt")
+            );
+            k(&mut h, "g");
+            assert_eq!(h.app().tenxer.armed, Some(ChordKind::PreviewTop));
+            assert!(h.app().sidebar.keycaps_shown());
+            k(&mut h, "g");
+            assert_eq!(h.app().tenxer.armed, None);
+            assert!(!h.app().sidebar.keycaps_shown());
+            assert_eq!(
+                preview::archive_cursor_name_for_test(h.app()).as_deref(),
+                Some("a.txt")
+            );
+            assert_eq!(focused(&h).as_deref(), Some("preview-archive"));
+
+            // 3. Completing a sidebar go-chord (`g h`) from preview navigates, returns focus, and clears keycaps.
+            k(&mut h, "h");
+            wait_f(&mut h, "columns");
+            select_entry(&mut h, &alpha);
+            focus_code(&mut h);
+            k(&mut h, "g");
+            assert!(h.app().sidebar.keycaps_shown());
+            k(&mut h, "h");
+            wait_f(&mut h, "columns");
+            assert_eq!(h.app().tenxer.armed, None);
+            assert!(!h.app().sidebar.keycaps_shown());
+            let home = Location::local(crate::launch::home_directory());
+            assert!(
+                h.run_until(PATIENCE, |h| h.app().browser().active_location()
+                    == Some(home.clone()))
+            );
+        },
+    );
+}
