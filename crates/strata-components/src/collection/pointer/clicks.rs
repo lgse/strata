@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-use super::machine::Button;
+use super::machine::{Button, Press};
+use super::settings::PointerSettings;
 use crate::contract::{EntryId, Point};
 
 /// The last press, for the next one to count on from.
 #[derive(Clone, Copy, Debug)]
 struct Last {
     button: Button,
+    mods: (bool, bool),
     target: Option<EntryId>,
     window: Point,
     at: f64,
@@ -22,26 +24,28 @@ impl Clicks {
     /// Counts a press: 1, or one more than the press before when it continues the run.
     pub(super) fn press(
         &mut self,
-        button: Button,
+        press: &Press,
         target: Option<EntryId>,
-        window: Point,
-        now: f64,
-        interval: f64,
-        distance: f32,
+        settings: &PointerSettings,
     ) -> u32 {
+        let mods = (press.mods.ctrl, press.mods.shift);
+        let interval = settings.double_click.as_secs_f64();
+        let distance = settings.double_click_distance;
         let continues = self.last.filter(|l| {
-            l.button == button
+            l.button == press.button
+                && l.mods == mods
                 && l.target == target
-                && now - l.at < interval
-                && (window.x - l.window.x).abs() <= distance
-                && (window.y - l.window.y).abs() <= distance
+                && press.now - l.at < interval
+                && (press.window.x - l.window.x).abs() <= distance
+                && (press.window.y - l.window.y).abs() <= distance
         });
         let count = continues.map_or(1, |l| l.count.saturating_add(1));
         self.last = Some(Last {
-            button,
+            button: press.button,
+            mods,
             target,
-            window,
-            at: now,
+            window: press.window,
+            at: press.now,
             count,
         });
         count

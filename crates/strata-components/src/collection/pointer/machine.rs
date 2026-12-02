@@ -238,14 +238,7 @@ impl PointerMachine {
         entry: Option<(usize, EntryId)>,
         settings: &PointerSettings,
     ) -> u32 {
-        self.clicks.press(
-            press.button,
-            entry.map(|(_, id)| id),
-            press.window,
-            press.now,
-            settings.double_click.as_secs_f64(),
-            settings.double_click_distance,
-        )
+        self.clicks.press(press, entry.map(|(_, id)| id), settings)
     }
 
     /// The held pointer moved; `travel` is its travel since the press.
@@ -557,7 +550,7 @@ fn primary_release(
     apply_deferred(g, index, settings, s);
     let mods = g.press.mods;
     if mods.ctrl || mods.shift {
-        if g.count == 2 {
+        if g.count == 2 && s.selection().is_selected_at(s.source(), index) {
             s.emit(Outcome::Activate {
                 id,
                 how: ActivateBy::DoubleClick,
