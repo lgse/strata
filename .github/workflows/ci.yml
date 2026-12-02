@@ -3,9 +3,8 @@ name: CI
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, strata-next]
   pull_request:
-    branches-ignore: [strata-next]
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:

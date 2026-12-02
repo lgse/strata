@@ -2,13 +2,12 @@ name: Integrations
 
 on:
   push:
-    branches: [main]
+    branches: [main, strata-next]
     paths:
       - integrations/**
       - scripts/integration_tests.py
       - .github/workflows/integrations.yml
   pull_request:
-    branches-ignore: [strata-next]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - integrations/**
