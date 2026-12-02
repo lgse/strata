@@ -5,7 +5,7 @@ use std::rc::Rc;
 use rune::{Color, Cursor, El, col, el, icon, row, text};
 use strata_core::i18n::{integer, tr};
 use strata_desktop::services::integration_catalog::{Category, RequirementResult, Status};
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{icons::IconName, look::Look, typography};
 
 use super::{
     CatalogRow, IntegrationsState, copy_command, install_entry, install_key, run_command,
@@ -25,7 +25,7 @@ const MAX_COLUMNS: usize = 3;
 const MIN_COLUMN_WIDTH: f32 = 320.0;
 const NARROW_CARD_WIDTH: f32 = 360.0;
 const GRID_GAP: f32 = 12.0;
-const DESCRIPTION_MAX_LINES: usize = 2;
+const DESCRIPTION_MAX_LINES: u8 = 2;
 
 #[derive(Clone, Copy)]
 struct CardLayout {
@@ -60,7 +60,7 @@ pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLa
                 .min_w(0.0)
                 .equal_columns(cols)
                 .gaps(GRID_GAP, GRID_GAP)
-                .items_stretch()
+                .items_start()
                 .children(cards),
         );
     } else if state.loaded {
@@ -190,6 +190,11 @@ fn catalog_card(
     let compact = card.compact;
     let pad = if compact { 10.0 } else { 18.0 };
     let name = tr(&entry.name);
+    let description_min_h = typography::line_of(kit.ty.small) * f32::from(DESCRIPTION_MAX_LINES);
+    let description = note_text(look, tr(&entry.description), false)
+        .key(format!("integration-{}-description", entry.id))
+        .wrap_anywhere()
+        .max_lines(usize::from(DESCRIPTION_MAX_LINES));
     let mut copy = col()
         .grow(1.0)
         .min_w(0.0)
@@ -201,10 +206,11 @@ fn catalog_card(
                 .wrap(),
         )
         .child(
-            note_text(look, tr(&entry.description), false)
-                .key(format!("integration-{}-description", entry.id))
-                .wrap_anywhere()
-                .max_lines(DESCRIPTION_MAX_LINES),
+            col()
+                .w_full()
+                .min_w(0.0)
+                .min_h(description_min_h)
+                .child(description),
         );
     if row_data.status == Status::NotInstalled
         && let Some(message) = state.row_messages.get(&entry.id)
@@ -224,7 +230,7 @@ fn catalog_card(
         .radius(look.round(10.0))
         .fill(card_surface(look))
         .border(1.0, panel_border(look))
-        .child(body.grow(1.0))
+        .child(body)
         .child(requirements_section(
             look,
             state,
@@ -283,11 +289,12 @@ fn card_trailing(look: &Look, state: &IntegrationsState, row_data: &CatalogRow, 
         );
     }
     let c = &look.kit.c;
+    let action_min_h = 28.0_f32.max(typography::line_of(look.kit.ty.ui) + 8.0);
     row()
         .key(format!("integration-{}-installed", entry.id))
+        .min_h(action_min_h)
         .gap(6.0)
         .items_center()
-        .pt(4.0)
         .child(
             icon(look.icon(IconName::Check), 14.0)
                 .color(c.icon_accent)
