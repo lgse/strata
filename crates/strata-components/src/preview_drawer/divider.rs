@@ -161,6 +161,7 @@ pub(super) fn overlays<S: 'static>(
             .key(key)
             .font(k.ty.small)
             .color(colors.ink)
+            .truncate()
             .px(look.space.sm)
             .py(look.space.xxs)
             .radius(look.round(k.radius.sm))
@@ -186,6 +187,7 @@ pub(super) fn overlays<S: 'static>(
     }
     if st.dragging {
         let width = value(st, layout.solved, layout.columns).min(layout.available);
+        let max_w = (width - 2.0 * look.space.sm).max(0.0);
         out.push(
             col()
                 .key("preview-minimum-outline")
@@ -194,6 +196,7 @@ pub(super) fn overlays<S: 'static>(
                 .absolute((layout.available - width).max(0.0), 0.0)
                 .w(width)
                 .h_full()
+                .items_start()
                 .border(1.0, k.c.border_strong)
                 .border_dash(4.0, 4.0)
                 .pt(caption_y)
@@ -206,7 +209,7 @@ pub(super) fn overlays<S: 'static>(
                 } else {
                     Transition::none()
                 })
-                .child(caption("preview-minimum-outline-caption")),
+                .child(caption("preview-minimum-outline-caption").max_w(max_w)),
         );
     }
     out
