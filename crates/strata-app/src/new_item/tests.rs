@@ -30,14 +30,42 @@ fn type_text(host: &mut Offscreen, text: &str) {
 }
 
 fn name_it(host: &mut Offscreen, proposed: &str, name: &str) {
-    assert!(host.run_until(PATIENCE, |h| focused_field(h).as_deref() == Some(proposed)));
+    assert!(
+        host.run_until(PATIENCE, |h| focused_field(h).as_deref() == Some(proposed)),
+        "expected focused field {proposed:?}, got {:?}",
+        focused_field(host)
+    );
+    idle(host);
     type_text(host, name);
-    assert!(host.run_until(PATIENCE, |h| focused_field(h).as_deref() == Some(name)));
+    assert!(
+        host.run_until(PATIENCE, |h| focused_field(h).as_deref() == Some(name)),
+        "expected typed field {name:?}, got {:?}",
+        focused_field(host)
+    );
     press(host, Key::Enter, Mods::default());
 }
 
 fn wait_disk(host: &mut Offscreen, path: &Path, exists: bool) {
     assert!(host.run_until(PATIENCE, |_| path.exists() == exists));
+}
+
+fn settled(host: &Offscreen) -> bool {
+    !host.app().browser().has_foreground_operation() && !host.app().rename.holds_freshness()
+}
+
+fn wait_group_undone(host: &mut Offscreen, root: &Path, folder: &str) {
+    let gone = Location::local(root.join(folder));
+    wait_disk(host, &root.join("readme.md"), true);
+    wait_disk(host, &root.join("todo.txt"), true);
+    wait_disk(host, &root.join(folder), false);
+    assert!(host.run_until(PATIENCE, |h| {
+        settled(h)
+            && !listed(h, folder)
+            && listed(h, "readme.md")
+            && listed(h, "todo.txt")
+            && h.app().browser().location_at(1).as_ref() != Some(&gone)
+    }));
+    idle(host);
 }
 
 fn listed(host: &Offscreen, name: &str) -> bool {
@@ -91,11 +119,13 @@ fn test_new_items(mut host: Offscreen) {
     assert!(root.join("readme.md").is_file() && root.join("todo.txt").is_file());
     press(&mut host, Key::Escape, plain);
     press(&mut host, Key::Command('z'), ctrl);
-    assert!(
-        host.run_until(PATIENCE, |h| !root.join("new folder").exists()
-            && !h.app().browser().has_foreground_operation()
-            && !listed(h, "new folder"))
-    );
+    let empty_new_folder = Location::local(root.join("new folder"));
+    assert!(host.run_until(PATIENCE, |h| {
+        !root.join("new folder").exists()
+            && settled(h)
+            && !listed(h, "new folder")
+            && h.app().browser().location_at(1).as_ref() != Some(&empty_new_folder)
+    }));
     idle(&mut host);
 
     // Grouping selected items + naming collapses into one undo step.
@@ -103,19 +133,12 @@ fn test_new_items(mut host: Offscreen) {
     press(&mut host, Key::Command('n'), ctrl_alt);
     name_it(&mut host, "new folder", "grouped");
     wait_disk(&mut host, &root.join("grouped/readme.md"), true);
-    assert!(
-        host.run_until(PATIENCE, |h| !h.app().browser().has_foreground_operation()
-            && listed(h, "grouped"))
-    );
+    assert!(host.run_until(PATIENCE, |h| settled(h) && listed(h, "grouped")));
+    idle(&mut host);
     press(&mut host, Key::Command('z'), ctrl);
-    wait_disk(&mut host, &root.join("readme.md"), true);
-    wait_disk(&mut host, &root.join("grouped"), false);
+    wait_group_undone(&mut host, root, "grouped");
     assert!(host.run_until(PATIENCE, |h| {
-        !h.app().browser().has_foreground_operation()
-            && !listed(h, "grouped")
-            && listed(h, "readme.md")
-            && listed(h, "todo.txt")
-            && crate::test_support::view::drawn(h).contains(&"readme.md".into())
+        crate::test_support::view::drawn(h).contains(&"readme.md".into())
     }));
     idle(&mut host);
 
@@ -124,32 +147,31 @@ fn test_new_items(mut host: Offscreen) {
     let id = crate::shell::id_of(host.app(), &Location::local(root.join("readme.md")));
     host.runtime()
         .update(move |app, tx| assert_eq!(run(app, "group", On::Row((0, id)), tx), Outcome::Ran));
-    assert!(host.run_until(PATIENCE, |h| focused_field(h).as_deref()
-        == Some("new folder")));
-    type_text(&mut host, "archive");
-    press(&mut host, Key::Enter, plain);
+    name_it(&mut host, "new folder", "archive");
     assert!(host.run_until(PATIENCE, |h| {
         crate::error_dialog::shown_details(h.app()).is_some()
     }));
     press(&mut host, Key::Escape, plain);
+    assert!(host.run_until(PATIENCE, |h| {
+        crate::error_dialog::shown_details(h.app()).is_none() && settled(h)
+    }));
     select(&mut host, &["new folder"]);
     press(&mut host, Key::Function(2), plain);
     name_it(&mut host, "new folder", "later");
-    assert!(
-        host.run_until(PATIENCE, |h| root.join("later/readme.md").is_file()
-            && !h.app().browser().has_foreground_operation()
-            && listed(h, "later"))
-    );
-    press(&mut host, Key::Command('z'), ctrl);
-    assert!(
-        host.run_until(PATIENCE, |h| root.join("new folder/readme.md").is_file()
-            && !root.join("later").exists()
-            && !h.app().browser().has_foreground_operation())
-    );
-    press(&mut host, Key::Command('z'), ctrl);
-    wait_disk(&mut host, &root.join("readme.md"), true);
-    wait_disk(&mut host, &root.join("new folder"), false);
+    assert!(host.run_until(PATIENCE, |h| {
+        root.join("later/readme.md").is_file() && settled(h) && listed(h, "later")
+    }));
     idle(&mut host);
+    press(&mut host, Key::Command('z'), ctrl);
+    assert!(host.run_until(PATIENCE, |h| {
+        root.join("new folder/readme.md").is_file()
+            && !root.join("later").exists()
+            && settled(h)
+            && listed(h, "new folder")
+    }));
+    idle(&mut host);
+    press(&mut host, Key::Command('z'), ctrl);
+    wait_group_undone(&mut host, root, "new folder");
 
     // new-file with trailing slash -> folder; competing rename yields pending new-folder naming.
     host.runtime()
@@ -157,6 +179,10 @@ fn test_new_items(mut host: Offscreen) {
     name_it(&mut host, "new file", "docs/");
     wait_disk(&mut host, &root.join("docs"), true);
     assert!(root.join("docs").is_dir());
+    assert!(host.run_until(PATIENCE, |h| {
+        !root.join("new file").exists() && settled(h) && listed(h, "docs")
+    }));
+    idle(&mut host);
 
     let archive = Location::local(root.join("archive"));
     host.runtime().update(|app, tx| {
@@ -172,6 +198,7 @@ fn test_new_items(mut host: Offscreen) {
         );
     });
     assert!(host.run_until(PATIENCE, |h| focused_field(h).as_deref() == Some("archive")));
+    idle(&mut host);
     press(&mut host, Key::End, plain);
     type_text(&mut host, ".kept");
     wait_disk(&mut host, &root.join("new folder"), true);
