@@ -253,6 +253,32 @@ fn heading(rt: &Runtime<Host>, pane: usize, id: &str) -> [f32; 4] {
         ),
     )
 }
+fn a11y_contains(rt: &Runtime<Host>, ancestor: &str, descendant: &str) -> bool {
+    let update = rt.accessibility_tree();
+    let by_id: std::collections::HashMap<_, _> =
+        update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let Some((root_id, _)) = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some(ancestor))
+    else {
+        return false;
+    };
+    let mut stack = vec![*root_id];
+    while let Some(id) = stack.pop() {
+        let Some(node) = by_id.get(&id) else { continue };
+        for &child in node.children() {
+            if by_id
+                .get(&child)
+                .is_some_and(|n| n.author_id() == Some(descendant))
+            {
+                return true;
+            }
+            stack.push(child);
+        }
+    }
+    false
+}
 fn click_el(rt: &mut Runtime<Host>, id: &str) {
     let r = rect(rt, id);
     let (x, y) = (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
@@ -513,7 +539,15 @@ fn sideways_scroll_vertical_bar_bottom_row_menu_handoff_and_a11y() {
     );
     rt.update(|s, _| s.panes[0].table = ListTableState::new());
     settle(&mut rt);
+    assert!(
+        !a11y_contains(&rt, "list0", "t0-headings")
+            && !a11y_contains(&rt, "list0", "head-name")
+            && a11y_contains(&rt, "list0", "row-1")
+    );
+    click_el(&mut rt, "row-1");
+    assert!(rt.state.panes[0].coll.focused());
     click_el(&mut rt, "head-name");
+    assert!(rt.state.panes[0].coll.focused());
     assert_eq!(
         a11y(&rt, "head-name").map(|(_, _, d, s)| (d, s)),
         Some((

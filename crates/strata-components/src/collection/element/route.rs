@@ -471,6 +471,9 @@ fn handle_deferred_header<S: 'static>(
     (input, on_header): (&PointerInput, bool),
 ) -> Option<bool> {
     let Some(threshold) = cfg.header_defer else {
+        if on_header && !cfg.keys_by_host {
+            tx.focus(&*cfg.key, false);
+        }
         return Some(false);
     };
     let st = (cfg.get_mut)(s).1;
@@ -490,6 +493,9 @@ fn handle_deferred_header<S: 'static>(
                 return None;
             }
             let down = st.deferred.take().expect("checked");
+            if !cfg.keys_by_host {
+                tx.focus(&*cfg.key, false);
+            }
             Some(route_pointer(cfg, s, tx, &down))
         }
         PointerPhase::Up if st.deferred.is_some() => {

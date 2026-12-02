@@ -693,94 +693,18 @@ impl<S: 'static> Collection<S> {
             })
             .child(rows);
 
-        let drag_cfg = cfg.clone();
-        let secondary_cfg = cfg.clone();
-        let key_cfg = cfg.clone();
-        let move_cfg = cfg.clone();
-        let a11y_cfg = cfg.clone();
-        let mut root = col()
-            .key(cfg.key.to_string())
-            .role(cfg.roles.container)
-            .w_full()
-            .h_full()
-            .min_h(0.0)
-            .clip_soft(0.0)
-            .pointer_buttons([PointerButton::Middle])
-            .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))
-            .on_secondary_press_local(move |s: &mut S, e, tx| {
-                route::on_secondary(&secondary_cfg, s, e, tx)
-            })
-            .on_pointer_move_local(move |s: &mut S, p, tx| {
-                route::on_pointer_move(&move_cfg, s, p, tx)
-            })
-            .on_a11y_action(move |s: &mut S, key, action, tx| {
-                route::on_a11y_action(&a11y_cfg, s, key, action, tx)
-            });
-        if cfg.rest.is_some() {
-            let leave_cfg = cfg.clone();
-            root = root
-                .hover_delays(std::time::Duration::ZERO, REENTER)
-                .on_hover_change(move |s: &mut S, inside, tx| {
-                    route::on_hover(&leave_cfg, s, inside, tx)
-                });
-        }
-        if !cfg.keys_by_host {
-            let focus_cfg = cfg.clone();
-            root = root
-                .focusable(true)
-                .on_focus_change(move |s: &mut S, focused, tx| {
-                    route::on_focus_change(&focus_cfg, s, focused, tx);
-                })
-                .on_key(move |s: &mut S, e, tx| route::on_key(&key_cfg, s, e, tx) != KeyTaken::No);
-        }
-        if let Some(name) = &cfg.name {
-            root = root.label(name.clone());
-        }
-        if let Some(description) = &cfg.description {
-            root = root.description(description.clone());
-        }
-        let vanished = |i: usize| {
-            cfg.marks
-                .as_ref()
-                .is_some_and(|f| f(s, src.id_at(i)).vanished)
-        };
-        if !cfg.keys_by_host
-            && let Some(index) = st.selection.cursor_index(src)
-            && !vanished(index)
-        {
-            root = root.active_descendant(keys::entry_path(&cfg.key, src, index, per));
-        }
-        if let Some(header) = cfg.header.as_ref().and_then(|f| f(s)) {
-            let header_cfg = cfg.clone();
-            root = root.child(
-                col()
-                    .w_full()
-                    .on_layout_tx(move |s: &mut S, r, tx| {
-                        (header_cfg.get_mut)(s).1.header.set(Rect::from(r));
-                        tx.live_only();
-                    })
-                    .child(header),
-            );
-        } else {
-            // No header now: a press where one was is outside the collection again.
-            st.header.set(Rect::default());
-        }
-        let mut over = col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .clip_soft(0.0)
-            .child(viewport);
+        let header = cfg.header.as_ref().and_then(|f| f(s));
+        let mut list = build_list_container(&cfg, s, per, header.is_some()).child(viewport);
         if let Some(fill) = cfg.viewport_fill {
-            over = over.fill(fill);
+            list = list.fill(fill);
         }
         if cfg.viewport_bottom_pad > 0.0 {
-            over = over.pb(cfg.viewport_bottom_pad);
+            list = list.pb(cfg.viewport_bottom_pad);
         }
         if len == 0
             && let Some(empty) = cfg.empty.as_ref().and_then(|f| f(s))
         {
-            over = over.child(pinned(empty));
+            list = list.child(pinned(empty));
         }
         if let Some(part) = stuck_part {
             let part = col()
@@ -790,7 +714,7 @@ impl<S: 'static> Collection<S> {
                 .a11y_hidden()
                 .inert()
                 .child(part);
-            over = over.child(part);
+            list = list.child(part);
         }
         if let Some(band) = st
             .controllers
@@ -802,34 +726,147 @@ impl<S: 'static> Collection<S> {
                 .pin(Some(0.0), Some(0.0), Some(0.0), None)
                 .live_offset(&st.scroll_layer)
                 .child(band);
-            over = over.child(pinned(content).inert());
+            list = list.child(pinned(content).inert());
         }
         if let Some(overlay) = cfg.overlay.as_ref().and_then(|f| f(s)) {
-            over = over.child(pinned(overlay).inert());
+            list = list.child(pinned(overlay).inert());
         }
         for edge in cfg.edge.iter().filter_map(|f| f(s)) {
-            over = over.child(crate::scroll::anchor(0.0, 0.0, edge));
+            list = list.child(crate::scroll::anchor(0.0, 0.0, edge));
         }
-        root = root.child(over);
+        if let Some(on_drop) = &cfg.on_drop
+            && !cfg.read_only
+        {
+            list = cfg.dnd.drop_zone_keyed(
+                list,
+                cfg.key.to_string(),
+                background_zone(&cfg, on_drop.clone()),
+            );
+        }
+        let list = attach_pointer_handlers(list, &cfg);
         let announcement = st.announcement();
         let line = match &cfg.announce {
             Some(f) => f(s, &announcement),
             None => String::new(),
         };
-        if let Some(status) = a11y::status(&line) {
-            root = root.child(status);
+        let status = a11y::status(&line);
+        match header {
+            Some(header) => wrap_with_header(&cfg, header, list, status),
+            None => {
+                // No header now: a press where one was is outside the collection again.
+                st.header.set(Rect::default());
+                match status {
+                    Some(status) => list.child(status),
+                    None => list,
+                }
+            }
         }
-        if let Some(on_drop) = &cfg.on_drop
-            && !cfg.read_only
-        {
-            root = cfg.dnd.drop_zone_keyed(
-                root,
-                cfg.key.to_string(),
-                background_zone(&cfg, on_drop.clone()),
-            );
-        }
-        root
     }
+}
+
+fn attach_pointer_handlers<S: 'static>(el: El, cfg: &Rc<Config<S>>) -> El {
+    let drag_cfg = cfg.clone();
+    let secondary_cfg = cfg.clone();
+    let move_cfg = cfg.clone();
+    let mut el = el
+        .pointer_buttons([PointerButton::Middle])
+        .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))
+        .on_secondary_press_local(move |s: &mut S, e, tx| {
+            route::on_secondary(&secondary_cfg, s, e, tx)
+        })
+        .on_pointer_move_local(move |s: &mut S, p, tx| route::on_pointer_move(&move_cfg, s, p, tx));
+    if cfg.rest.is_some() {
+        let leave_cfg = cfg.clone();
+        el = el
+            .hover_delays(std::time::Duration::ZERO, REENTER)
+            .on_hover_change(move |s: &mut S, inside, tx| {
+                route::on_hover(&leave_cfg, s, inside, tx)
+            });
+    }
+    el
+}
+
+fn build_list_container<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &S,
+    per: usize,
+    has_header: bool,
+) -> El {
+    let (src, st) = (cfg.get)(s);
+    let a11y_cfg = cfg.clone();
+    let mut list = col()
+        .key(cfg.key.to_string())
+        .role(cfg.roles.container)
+        .w_full()
+        .min_h(0.0)
+        .clip_soft(0.0)
+        .on_a11y_action(move |s: &mut S, key, action, tx| {
+            route::on_a11y_action(&a11y_cfg, s, key, action, tx)
+        });
+    list = if has_header {
+        list.grow(1.0)
+    } else {
+        list.h_full()
+    };
+    if !cfg.keys_by_host {
+        let focus_cfg = cfg.clone();
+        let key_cfg = cfg.clone();
+        list = list
+            .focusable(true)
+            .on_focus_change(move |s: &mut S, focused, tx| {
+                route::on_focus_change(&focus_cfg, s, focused, tx);
+            })
+            .on_key(move |s: &mut S, e, tx| route::on_key(&key_cfg, s, e, tx) != KeyTaken::No);
+    }
+    if let Some(name) = &cfg.name {
+        list = list.label(name.clone());
+    }
+    if let Some(description) = &cfg.description {
+        list = list.description(description.clone());
+    }
+    let vanished = |i: usize| {
+        cfg.marks
+            .as_ref()
+            .is_some_and(|f| f(s, src.id_at(i)).vanished)
+    };
+    if !cfg.keys_by_host
+        && let Some(index) = st.selection.cursor_index(src)
+        && !vanished(index)
+    {
+        list = list.active_descendant(keys::entry_path(&cfg.key, src, index, per));
+    }
+    list
+}
+
+fn wrap_with_header<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    header: El,
+    list: El,
+    status: Option<El>,
+) -> El {
+    let header_cfg = cfg.clone();
+    let drag_cfg = cfg.clone();
+    let header_box = col()
+        .w_full()
+        .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))
+        .on_layout_tx(move |s: &mut S, r, tx| {
+            (header_cfg.get_mut)(s).1.header.set(Rect::from(r));
+            tx.live_only();
+        })
+        .child(header);
+    // Keep header and status outside the semantic list/listbox/grid container while
+    // header_box still routes blank-header presses/drags through `route::on_drag`.
+    let mut frame = col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .clip_soft(0.0)
+        .child(header_box)
+        .child(list);
+    if let Some(status) = status {
+        frame = frame.child(status);
+    }
+    frame
 }
 
 pub(super) fn vertical_bar_shown(
