@@ -183,6 +183,32 @@ fn el_of<S: 'static>(rt: &Runtime<S>, k: &str) -> Option<ElementInfo> {
         .into_iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some(k))
 }
+fn a11y_contains<S: 'static>(rt: &Runtime<S>, ancestor: &str, descendant: &str) -> bool {
+    let update = rt.accessibility_tree();
+    let by_id: std::collections::HashMap<_, _> =
+        update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let Some((root_id, _)) = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some(ancestor))
+    else {
+        return false;
+    };
+    let mut stack = vec![*root_id];
+    while let Some(id) = stack.pop() {
+        let Some(node) = by_id.get(&id) else { continue };
+        for &child in node.children() {
+            if by_id
+                .get(&child)
+                .is_some_and(|n| n.author_id() == Some(descendant))
+            {
+                return true;
+            }
+            stack.push(child);
+        }
+    }
+    false
+}
 fn a11y<S: 'static>(rt: &Runtime<S>, k: &str) -> Option<String> {
     let mut st = vec![rt.accessibility_json()];
     while let Some(mut v) = st.pop() {
@@ -625,6 +651,12 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
             Some("200 items selected".into()),
             Some(rune::accesskit::Live::Polite)
         ))
+    );
+    assert!(
+        !a11y_contains(&rt, SCOPE, "head")
+            && !a11y_contains(&rt, SCOPE, "head-btn")
+            && !a11y_contains(&rt, SCOPE, STATUS)
+            && a11y_contains(&rt, SCOPE, "row-0")
     );
 
     // Grouped stuck header, drops, regroup, and rest hover delays + reload deferral.

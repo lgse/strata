@@ -45,6 +45,7 @@ pub(super) fn strip<S: 'static>(shared: &Rc<Shared<S>>, resolved: &Rc<Resolved>,
         .w_full()
         .h(tokens::heading_height(look))
         .pl(resolved.lead)
+        .preserve_focus_on_press(true)
         .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
             (layout_shared.table_mut)(s).strip = Rect::from(r);
             tx.live_only();

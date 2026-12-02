@@ -16,6 +16,25 @@ use crate::{
 
 const MODULE: &str = "pane_header::nav::tests";
 
+fn tree_contains(node: &serde_json::Value, key: &str) -> bool {
+    node.get("children")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+        .any(|child| {
+            child.get("key").and_then(|k| k.as_str()) == Some(key) || tree_contains(child, key)
+        })
+}
+fn find_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    if node.get("key").and_then(|k| k.as_str()) == Some(key) {
+        return Some(node);
+    }
+    node.get("children")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+        .find_map(|child| find_node(child, key))
+}
 fn fkey(host: &mut Offscreen) -> Option<String> {
     let mut k = None;
     host.runtime()
@@ -179,8 +198,38 @@ fn header_arrow_tab_filter_and_empty_folder_navigation_across_views() {
             tap(&mut host, Key::Right);
             assert!(host.run_until(PATIENCE, |h| h.app().browser().active_depth() == Some(1)));
             idle(&mut host);
+            let col1 = host.app().columns.column_key(1).unwrap();
+            let header1 = strata_components::columns::keys::header(&col1);
             press(&mut host, Key::Command('f'), ctrl());
             let field = fkey(&mut host).unwrap();
+            let tree = host.tree();
+            let col_node = find_node(&tree, &col1).expect("column list node");
+            let slot_node = {
+                let mut stack = vec![&tree];
+                let mut found = None;
+                while let Some(n) = stack.pop() {
+                    let is_slot = n.get("role").and_then(|r| r.as_str()) == Some("group")
+                        && n.get("key")
+                            .and_then(|k| k.as_str())
+                            .is_some_and(|k| k.starts_with("columns-slot-"))
+                        && tree_contains(n, &col1);
+                    if is_slot {
+                        found = Some(n);
+                        break;
+                    }
+                    if let Some(children) = n.get("children").and_then(|c| c.as_array()) {
+                        stack.extend(children);
+                    }
+                }
+                found
+            }
+            .expect("column pane group");
+            for key in [header1.as_str(), close1.as_str(), field.as_str()] {
+                assert!(
+                    tree_contains(slot_node, key) && !tree_contains(col_node, key),
+                    "{key} must live under the column pane group and outside {col1}"
+                );
+            }
             tap(&mut host, Key::Tab);
             assert_eq!(fkey(&mut host).as_deref(), Some("columns"));
             press(&mut host, Key::Tab, shift());

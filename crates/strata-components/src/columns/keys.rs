@@ -20,7 +20,7 @@ pub fn blank(view: &str) -> String {
     format!("{view}-blank")
 }
 
-/// The key of a column's header, under its collection: `{column}-header`.
+/// The key of a column's header, a sibling of `{column}` inside `{column}-body`: `{column}-header`.
 pub fn header(column: &str) -> String {
     format!("{column}-header")
 }
