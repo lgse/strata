@@ -422,3 +422,127 @@ fn empty_space_middle_secondary_and_chooser_settings() {
     r.up_at(Point::new(0.0, -30.0), PLAIN, false);
     assert!(r.out().iter().any(drag(&[2, 4])));
 }
+
+#[test]
+fn rapid_ctrl_click_toggle_off_never_activates() {
+    let ctrl = m(true, false, false);
+    for count in [ClickCount::Two, ClickCount::One] {
+        for (index, spot) in [(1, Spot::Name), (4, Spot::Name), (4, Spot::Gutter)] {
+            let mut r = Rig::new(modes(count, count));
+            r.select(&[6]);
+            r.wait(1.0).click(index, spot, ctrl);
+            assert_eq!(r.sel(), [index as u64, 6]);
+            assert!(r.out().is_empty());
+
+            // Rapid toggle-off within double-click interval must deselect without activating.
+            r.wait(0.1).click(index, spot, ctrl);
+            assert_eq!(r.sel(), [6], "{count:?} {spot:?} on {index}");
+            assert!(r.out().is_empty(), "{count:?} {spot:?} on {index}");
+            assert!(!r.m.rename_pending());
+
+            // A rapid third Ctrl+click re-selects without activating either.
+            r.wait(0.1).click(index, spot, ctrl);
+            r.settle();
+            assert_eq!(r.sel(), [index as u64, 6]);
+            assert!(r.out().is_empty());
+        }
+    }
+}
+
+#[test]
+fn modifier_mismatch_resets_click_run() {
+    let (ctrl, shift) = (m(true, false, false), m(false, true, false));
+
+    // Plain click then rapid Ctrl+click deselects without activating.
+    let mut r = Rig::dbl();
+    r.click(4, Spot::Name, PLAIN);
+    assert_eq!(r.out(), [Outcome::Clicked { id: id(4) }]);
+    r.wait(0.1).click(4, Spot::Name, ctrl);
+    assert!(r.sel().is_empty() && r.out().is_empty());
+
+    // Plain click then rapid Shift+click starts a fresh click run instead of activating.
+    let mut r = Rig::dbl();
+    r.click(4, Spot::Name, PLAIN);
+    r.out();
+    r.wait(0.1).click(4, Spot::Name, shift);
+    assert_eq!(r.sel(), [4]);
+    assert!(r.out().is_empty());
+
+    // Ctrl+click then rapid plain click collapses selection without double-click activating.
+    let mut r = Rig::dbl();
+    r.select(&[6]);
+    r.wait(1.0).click(4, Spot::Name, ctrl);
+    assert_eq!(r.sel(), [4, 6]);
+    r.wait(0.1).click(4, Spot::Name, PLAIN);
+    assert_eq!(r.sel(), [4]);
+    assert_eq!(r.out(), [Outcome::Clicked { id: id(4) }]);
+}
+
+#[test]
+fn intentional_modified_double_click_still_activates() {
+    struct Case {
+        settings: PointerSettings,
+        initial: &'static [usize],
+        index: usize,
+        mods: Mods,
+        expected: &'static [u64],
+    }
+    let case = |settings, initial, index, mods, expected| Case {
+        settings,
+        initial,
+        index,
+        mods,
+        expected,
+    };
+    let (ctrl, shift, ctrl_shift) = (
+        m(true, false, false),
+        m(false, true, false),
+        m(true, true, false),
+    );
+    let two = modes(ClickCount::Two, ClickCount::Two);
+    let one = modes(ClickCount::One, ClickCount::One);
+    let single = PointerSettings::default().multiple(false);
+    let cases = [
+        case(two, &[6], 1, shift, &[1, 2, 3, 4, 5, 6]),
+        case(one, &[6], 4, shift, &[4, 5, 6]),
+        case(two, &[6], 4, ctrl_shift, &[4, 5, 6]),
+        case(two, &[6, 4], 4, ctrl, &[4, 6]),
+        case(one, &[6, 1], 1, ctrl, &[1, 6]),
+        case(single, &[6], 4, ctrl, &[4]),
+    ];
+
+    for c in cases {
+        let mut r = Rig::new(c.settings);
+        r.select(c.initial);
+        r.wait(1.0).click(c.index, Spot::Name, c.mods);
+        assert!(r.out().is_empty() && !r.m.rename_pending());
+
+        r.wait(0.1).click(c.index, Spot::Name, c.mods);
+        assert_eq!(r.sel(), c.expected);
+        assert_eq!(r.out(), [act(c.index as u64, ActivateBy::DoubleClick)]);
+        assert!(!r.m.rename_pending());
+
+        r.wait(0.1).click(c.index, Spot::Name, c.mods);
+        r.settle();
+        assert!(r.out().is_empty());
+    }
+}
+
+#[test]
+fn dragged_second_modified_press_begins_drag_without_activating() {
+    let (ctrl, shift) = (m(true, false, false), m(false, true, false));
+    for mods in [ctrl, shift] {
+        let mut r = Rig::dbl();
+        r.select(&[6]);
+        r.wait(1.0).click(4, Spot::Content, mods);
+        assert!(r.out().is_empty());
+
+        r.wait(0.1).down(4, Spot::Content, mods);
+        r.to(0.0, 20.0);
+        r.up_at(Point::new(0.0, 20.0), mods, false);
+        let out = r.out();
+        assert!(out.iter().any(|o| matches!(o, Outcome::BeginDrag { .. })));
+        assert!(!out.iter().any(|o| matches!(o, Outcome::Activate { .. })));
+        assert!(r.sel().contains(&4));
+    }
+}

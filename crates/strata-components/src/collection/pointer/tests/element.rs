@@ -286,3 +286,58 @@ fn pointer_intent_element_integration() {
     rt.frame(DT);
     assert_eq!(heard(&mut rt), ["clicked 4"]);
 }
+
+#[test]
+fn ctrl_toggle_off_and_modified_double_click_through_element() {
+    for count in [ClickCount::Two, ClickCount::One] {
+        let mut rt = runtime(PointerSettings::default().modes(ClickModes::new(count, count)));
+        click(&mut rt, 6, "label");
+        heard(&mut rt);
+
+        // Rapid Ctrl+click ON then OFF with Ctrl continuously held never activates.
+        rt.frame(1.0);
+        rt.physical_input(PhysicalInput::Modifiers(CTRL));
+        click(&mut rt, 4, "label");
+        assert_eq!(selected(&rt), [4, 6]);
+        assert!(heard(&mut rt).is_empty());
+        rt.frame(0.1);
+        click(&mut rt, 4, "label");
+        rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+        assert_eq!(selected(&rt), [6]);
+        assert!(heard(&mut rt).is_empty());
+
+        // Intentional Shift+double-click extends from Ctrl's anchor (4) to 2 and activates.
+        rt.frame(1.0);
+        rt.physical_input(PhysicalInput::Modifiers(SHIFT));
+        click(&mut rt, 2, "label");
+        assert!(heard(&mut rt).is_empty());
+        rt.frame(0.1);
+        click(&mut rt, 2, "label");
+        rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+        assert_eq!(selected(&rt), [2, 3, 4]);
+        assert_eq!(heard(&mut rt), ["activate 2 DoubleClick"]);
+
+        // Intentional Ctrl+double-click on an already-selected entry (OFF -> ON) still activates.
+        rt.frame(1.0);
+        rt.physical_input(PhysicalInput::Modifiers(CTRL));
+        click(&mut rt, 4, "label");
+        assert_eq!(selected(&rt), [2, 3]);
+        assert!(heard(&mut rt).is_empty());
+        rt.frame(0.1);
+        click(&mut rt, 4, "label");
+        rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+        assert_eq!(selected(&rt), [2, 3, 4]);
+        assert_eq!(heard(&mut rt), ["activate 4 DoubleClick"]);
+    }
+
+    // Plain click followed rapidly by Ctrl+click deselects without activating.
+    let mut rt = runtime(PointerSettings::default());
+    click(&mut rt, 4, "label");
+    assert_eq!(heard(&mut rt), ["clicked 4"]);
+    rt.frame(0.1);
+    rt.physical_input(PhysicalInput::Modifiers(CTRL));
+    click(&mut rt, 4, "label");
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    assert!(selected(&rt).is_empty());
+    assert!(heard(&mut rt).is_empty());
+}
