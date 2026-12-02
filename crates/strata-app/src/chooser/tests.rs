@@ -437,7 +437,7 @@ fn run_chooser_hosted() {
             ui,
             "list",
             "tenxer_mode = true\n",
-            open_one(folder.path(), png_all),
+            open_one(&folder.path().join("documents"), png_all),
             None,
         );
 
@@ -527,6 +527,18 @@ fn run_chooser_hosted() {
         type_text(&mut h, "oj");
         assert!(active(&h).name.text == "oj" && chosen.borrow().is_none());
 
+        let dir = Location::local(folder.path());
+        if h.app().browser().active_location().as_ref() != Some(&dir) {
+            h.app().open(dir.clone());
+        }
+        assert!(h.run_until(PATIENCE, |h| {
+            h.app().browser().active_location().as_ref() == Some(&dir)
+                && h.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|c| c.total > 1)
+        }));
+        idle(&mut h);
         upd(&mut h, |a, tx| {
             a.chooser.active.as_mut().unwrap().name.focused = false;
             tx.focus(crate::shell::view_focus(a).unwrap().to_owned(), true);
@@ -535,7 +547,7 @@ fn run_chooser_hosted() {
         let cur = |h: &Offscreen| h.app().browser().focused_entry().map(|e| e.display_name);
         let first = cur(&h);
         press(&mut h, Key::Command('j'), ctrl());
-        assert_ne!(cur(&h), first);
+        assert!(first.is_some() && cur(&h) != first);
 
         click_node_by_key(&mut h, "chooser-filter-trigger");
         let before_opt = h.runtime().presented_focus_key().map(str::to_owned);
