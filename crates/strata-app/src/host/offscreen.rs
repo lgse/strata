@@ -168,18 +168,18 @@ impl Offscreen {
     }
 
     /// Pumps ready GLib callbacks and runs a zero-dt frame only when non-animation work is
-    /// pending (GLib sources, queued browser changes, or a due wake), without advancing virtual
-    /// time or calling `settle_all()`. Returns whether any such work ran or remains pending.
+    /// pending (yielded GLib sources, queued browser changes, or a due wake), without advancing
+    /// virtual time or calling `settle_all()`. Returns whether any such work ran or remains pending.
     #[cfg(any(test, feature = "qa"))]
     pub(crate) fn turn_virtual_zero(&mut self) -> bool {
         shell::publish(&mut self.runtime.state);
-        let dispatched = self.dispatch_ready();
+        let yielded = self.dispatch_ready();
         let queued = self.runtime.state.has_queued_changes();
         let due_before = self
             .runtime
             .wake_deadline()
             .is_some_and(|deadline| deadline <= self.runtime.clock);
-        if !(dispatched || queued || due_before) {
+        if !(yielded || queued || due_before) {
             return false;
         }
         let _ = self.runtime.frame(0.0);
@@ -189,7 +189,7 @@ impl Offscreen {
             .runtime
             .wake_deadline()
             .is_some_and(|deadline| deadline <= self.runtime.clock);
-        dispatched || queued || left || due_after
+        yielded || queued || left || due_after
     }
 
     /// Blocks on GLib for up to `limit` without advancing or consulting wall-clock Rune timers.
@@ -226,23 +226,21 @@ impl Offscreen {
         self.runtime.elements()
     }
 
-    /// Dispatches the sources GLib has ready. Returns whether any ran.
+    /// Dispatches the sources GLib has ready. Returns whether it yielded early with more work waiting.
     fn dispatch_ready(&self) -> bool {
         let started = Instant::now();
-        let mut dispatched = false;
         while self.context.iteration(false) {
-            dispatched = true;
             if self.runtime.state.take_yield_paint() || started.elapsed() >= super::DISPATCH_BUDGET
             {
-                break;
+                return self.context.pending();
             }
         }
-        dispatched
+        false
     }
 
     pub(crate) fn turn(&mut self) -> bool {
         shell::publish(&mut self.runtime.state);
-        let dispatched = self.dispatch_ready();
+        let yielded = self.dispatch_ready();
         let queued = self.runtime.state.has_queued_changes();
         let now = Instant::now();
         let animating = self.runtime.frame((now - self.stepped).as_secs_f64());
@@ -253,7 +251,7 @@ impl Offscreen {
             .runtime
             .wake_deadline()
             .is_some_and(|deadline| deadline <= self.runtime.clock);
-        dispatched || queued || animating || left || due
+        yielded || queued || animating || left || due
     }
 
     /// Blocks until GLib has work or Rune's next timer is due, and for `limit` at most.

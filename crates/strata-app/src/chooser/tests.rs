@@ -145,7 +145,7 @@ fn spawn_chooser(
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     std::fs::write(
         cfg,
-        format!("mode = \"theme\"\ntheme = \"azure-glow\"\nshow_thumbnails = false\nbrowser_mode = \"{mode}\"\n{extra}"),
+        format!("mode = \"theme\"\ntheme = \"azure-glow\"\nreduce_motion = true\nshow_thumbnails = false\nbrowser_mode = \"{mode}\"\n{extra}"),
     )
     .unwrap();
     let initial = req.initial_directory.clone();
