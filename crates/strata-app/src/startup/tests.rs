@@ -9,8 +9,8 @@ use strata_desktop::{
     settings::Preferences,
 };
 
-use super::UiThread;
-use crate::test_support::{hosted, in_own_process};
+use super::{UiThread, load_settings};
+use crate::test_support::in_own_process;
 
 struct Foreign;
 
@@ -41,7 +41,7 @@ impl Backend for Foreign {
     }
 }
 
-fn check_window(_: crate::host::offscreen::Offscreen) {
+fn check_window_keys() {
     let press = KeyPress::from_parts(KeyPressParts {
         key: Key::c,
         modifiers: Modifiers::CONTROL_MASK,
@@ -62,21 +62,28 @@ fn check_window(_: crate::host::offscreen::Offscreen) {
     assert_eq!(Key::from_char('ψ').name().as_deref(), Some("Greek_psi"));
     assert_eq!(Key::Cyrillic_ES.to_lower(), Key::Cyrillic_es);
     assert_eq!(Key::from_name("guillemetleft"), None);
-
-    // UiThread::claim already initialized InstallSource::detect.
-    assert!(
-        std::panic::catch_unwind(|| InstallSource::seed_for_test("manager = \"pacman\"\n"))
-            .is_err()
-    );
-    let _ = Preferences::default().release_channel();
 }
 
 #[test]
 fn window_matches_labels_and_resolves_vendor_keys_and_warms_install_source() {
-    hosted(
-        "startup::tests",
-        "window_matches_labels_and_resolves_vendor_keys_and_warms_install_source",
-        check_window,
+    in_own_process(
+        "startup::tests::window_matches_labels_and_resolves_vendor_keys_and_warms_install_source",
+        &[],
+        || {
+            let settings = load_settings();
+            assert!(
+                !InstallSource::is_detected_for_test(),
+                "InstallSource must stay uninitialized until UiThread::claim runs"
+            );
+            let ui = UiThread::claim().expect("the UI thread");
+            assert!(
+                InstallSource::is_detected_for_test(),
+                "UiThread::claim must initialize InstallSource::detect before marking the UI thread"
+            );
+            let _ = Preferences::default().release_channel();
+            let _host = crate::host::offscreen::Offscreen::new(ui, settings);
+            check_window_keys();
+        },
     );
 }
 
