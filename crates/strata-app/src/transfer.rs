@@ -224,7 +224,7 @@ impl Part for Transfer {
 }
 
 impl Part for ProgressDock {
-    const PLACE: Place<App> = Place::Overlays(dock::build_overlay);
+    const PLACE: Place<App> = Place::Ambient(dock::build_overlay);
     const SCOPE: Scope = Scope::Window;
 
     fn new(_: &Setup<'_>) -> Self {

@@ -140,7 +140,7 @@ impl Motion {
 
 impl Part for Motion {
     const SCOPE: Scope = Scope::Window;
-    const PLACE: Place<App> = Place::Overlays(build);
+    const PLACE: Place<App> = Place::Ambient(build);
 
     fn new(_: &Setup<'_>) -> Self {
         Self::new()

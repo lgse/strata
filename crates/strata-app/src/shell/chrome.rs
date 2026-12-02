@@ -473,13 +473,18 @@ fn built(app: &App, slot: Slot, frame: &mut Frame<'_, App>) -> Vec<El> {
 
 impl Placed {
     fn build(app: &App, chrome: &WindowChrome, frame: &mut Frame<'_, App>) -> Self {
+        let mut chrome_layer = Vec::new();
+        let mut chrome_frame = Frame {
+            cx: &mut *frame.cx,
+            layer: &mut chrome_layer,
+        };
         let close = strip_close(app, chrome);
         let strip = app.window.here.parts.strip();
-        let tabs = strip.and_then(|strip| (strip.build)(app, close, frame));
-        let location = built(app, Slot::Location, frame).pop();
-        let sidebar = built(app, Slot::Sidebar, frame).pop();
+        let tabs = strip.and_then(|strip| (strip.build)(app, close, &mut chrome_frame));
+        let location = built(app, Slot::Location, &mut chrome_frame).pop();
+        let sidebar = built(app, Slot::Sidebar, &mut chrome_frame).pop();
         let view_switched = view_switched(app);
-        let mut files = built(app, Slot::View, frame).pop().map(|view| {
+        let mut files = built(app, Slot::View, &mut chrome_frame).pop().map(|view| {
             let mut view = view
                 .transition(rune::Transition::none())
                 .on_focus_within_change(|app: &mut App, within, tx: &mut Tx| {
@@ -495,10 +500,14 @@ impl Placed {
             view
         });
         if let Some(wrap) = app.window.here.parts.drawer() {
-            files = files.map(|files| wrap(app, files, frame));
+            files = files.map(|files| wrap(app, files, &mut chrome_frame));
         }
-        let footer = built(app, Slot::Footer, frame);
-        let mut anchors = built(app, Slot::Overlays, frame);
+        let footer = built(app, Slot::Footer, &mut chrome_frame);
+        // Ambient non-modal overlays paint below popovers, menus, and dialogs so
+        // visual stacking matches Rune's modal hit-test stack.
+        let mut anchors = built(app, Slot::Ambient, frame);
+        frame.layer.extend(chrome_layer);
+        anchors.extend(built(app, Slot::Overlays, frame));
         let shield_at = frame.layer.len();
         let animate_dialogs = app.look.animations && !frame.cx.is_reduced_motion();
         let (dialogs, closing_shield) = app
