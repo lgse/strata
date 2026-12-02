@@ -89,6 +89,23 @@ fn select_entry(h: &mut Offscreen, path: &Path) {
     });
     while h.turn() {}
 }
+fn install_noop_text_handler() {
+    let apps = std::path::PathBuf::from(std::env::var_os("XDG_DATA_HOME").expect("data"))
+        .join("applications");
+    let cfg = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").expect("cfg"));
+    std::fs::create_dir_all(&apps).expect("apps");
+    std::fs::create_dir_all(&cfg).expect("cfg");
+    std::fs::write(
+        apps.join("strata-test-noop.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Noop\nExec=/bin/true %U\nMimeType=text/plain;\n",
+    )
+    .expect("desktop");
+    std::fs::write(
+        cfg.join("mimeapps.list"),
+        "[Default Applications]\ntext/plain=strata-test-noop.desktop;\n",
+    )
+    .expect("mimeapps");
+}
 
 #[test]
 fn preview_command_handoff_capability_routing_inputs_and_controls() {
@@ -96,6 +113,7 @@ fn preview_command_handoff_capability_routing_inputs_and_controls() {
         MODULE,
         "preview_command_handoff_capability_routing_inputs_and_controls",
         |mut h| {
+            install_noop_text_handler();
             set_tenxer(&mut h, true);
             let dir = tempfile::tempdir().unwrap();
             let (alpha, pic, zip) = (
@@ -186,12 +204,14 @@ fn preview_command_handoff_capability_routing_inputs_and_controls() {
             h.runtime()
                 .update(|a, tx| preview::show_message_for_test(a, false, tx));
             while h.turn() {}
+            wait_f(&mut h, "preview-message");
             k(&mut h, "/");
             assert_eq!(h.app().tenxer.prompt.kind(), Some(PromptKind::Find));
             key(&mut h, Key::Escape);
             h.runtime()
                 .update(|a, tx| preview::show_message_for_test(a, false, tx));
             while h.turn() {}
+            wait_f(&mut h, "preview-message");
             k(&mut h, "g");
             wait_f(&mut h, "columns");
             assert_eq!(h.app().tenxer.armed, Some(ChordKind::Go));
@@ -201,6 +221,7 @@ fn preview_command_handoff_capability_routing_inputs_and_controls() {
                 h.runtime()
                     .update(|a, tx| preview::show_message_body_for_test(a, true, tx));
                 while h.turn() {}
+                wait_f(&mut h, "preview-message");
                 key(&mut h, enter_k);
                 wait_f(&mut h, "preview-open-external");
             }
@@ -209,11 +230,14 @@ fn preview_command_handoff_capability_routing_inputs_and_controls() {
                 assert_eq!(focused(&h).as_deref(), Some("preview-open-external"));
             }
             key(&mut h, Key::Enter);
+            assert_eq!(opened.borrow().as_slice(), &[Location::local(&alpha)]);
+            assert_eq!(focused(&h).as_deref(), Some("preview-open-external"));
             k(&mut h, " ");
             assert_eq!(
                 opened.borrow().as_slice(),
                 &[Location::local(&alpha), Location::local(&alpha)]
             );
+            assert_eq!(focused(&h).as_deref(), Some("preview-open-external"));
             k(&mut h, "h");
             wait_f(&mut h, "columns");
             focus_el(&mut h, "preview-open-external");
@@ -224,6 +248,7 @@ fn preview_command_handoff_capability_routing_inputs_and_controls() {
             h.runtime()
                 .update(|a, tx| preview::show_message_body_for_test(a, true, tx));
             while h.turn() {}
+            wait_f(&mut h, "preview-message");
             key(&mut h, Key::Down);
             wait_f(&mut h, "preview-open-external");
             key(&mut h, Key::Left);
@@ -427,6 +452,7 @@ fn remapped_preview_keys_default_override_and_search_hit_activation() {
         &[],
         || {
             let ui = UiThread::claim().expect("UI thread");
+            install_noop_text_handler();
             let file = strata_core::storage::config_directory().join("settings.toml");
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
 
