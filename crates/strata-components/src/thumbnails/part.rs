@@ -26,9 +26,11 @@ pub const GLYPH: &str = "glyph";
 /// The key of an optional corner badge over the part.
 pub const BADGE: &str = "badge";
 
-/// Corner badge side for a `points × points` slot, matching Strata's `ThumbnailSlot`.
-fn badge_size(points: f32) -> f32 {
-    (points * 0.55).clamp(10.0, 24.0)
+/// Corner badge side for a `points × points` slot, matching Strata's `ThumbnailSlot`
+/// while staying smaller than the slot itself at small text sizes.
+pub(crate) fn badge_size(points: f32) -> f32 {
+    let floor = (points * 0.65).min(10.0);
+    (points * 0.55).clamp(floor, 24.0).max(1.0)
 }
 
 /// Overlays `badge` in the bottom-right corner of a `(inset, slot_points)` box.

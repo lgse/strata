@@ -489,4 +489,62 @@ fn mounted_middle_press_copy_reveal_overflow_pinning_and_ancestor_menu() {
     assert!(rt.state.state.menu().is_none() && rt.state.secondary_hits == 1);
 }
 
+#[test]
+fn overflowing_breadcrumbs_stay_unclipped_quiet_at_rest_and_interactive() {
+    let trail = Trail::new(
+        vec![
+            Crumb::new("/", "/").joins_next(true),
+            Crumb::new("/tmp", "tmp"),
+            Crumb::new(
+                "/tmp/strata-rune-fixture-nwAe8v",
+                "strata-rune-fixture-nwAe8v",
+            ),
+        ],
+        "/tmp/strata-rune-fixture-nwAe8v",
+    );
+    for (text_size, width, height) in [(48_u16, 472.0_f32, 97.0_f32), (14, 195.0, 36.0)] {
+        let mut look =
+            strata_kit::look::Look::fallback(false).with_params(&strata_kit::look::LookParams {
+                text_size,
+                ..Default::default()
+            });
+        look.animations = false;
+        look.slots.scroll.hover_width = Some(8.0);
+        let host = CrumbHost {
+            look,
+            trail: trail.clone(),
+            state: LocationBarState::new(),
+            open_in_new: true,
+            with_scroller: false,
+            intents: Vec::new(),
+            secondary_hits: 0,
+        };
+        let mut rt = rune::Runtime::new(host, crumb_view, (width, height), rune::Env::default());
+        frames(&mut rt, 6);
+
+        // Initial programmatic end-pin does not flash the overlay scrollbar and keeps the
+        // current crumb and Copy path button reachable inside the strip.
+        assert_eq!(el(&rt, "loc-crumbs-bar").opacity, 0.0);
+        assert_current_visible(&rt);
+        let copy = el(&rt, "loc-copy");
+        assert!(copy.visible[2] > 0.0);
+
+        // Clicking Copy path routes CopyPath even in tight overflowing headers.
+        let (bx, by) = center(&rt, "loc-copy");
+        rt.pointer_move(bx, by);
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        frames(&mut rt, 1);
+        assert_eq!(rt.state.intents, [LocationIntent::CopyPath]);
+
+        // Vertical wheel scrolling reveals the overlay bar and moves left into ancestors.
+        let before = rt.state.state.feed.get().offset[0];
+        let (sx, sy) = center(&rt, "loc-crumbs");
+        rt.wheel_xy(sx, sy, 0.0, 120.0);
+        frames(&mut rt, 4);
+        assert!(rt.state.state.feed.get().offset[0] < before);
+        assert!(el(&rt, "loc-crumbs-bar").opacity > 0.0);
+    }
+}
+
 mod perf;

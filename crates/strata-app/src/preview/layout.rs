@@ -98,7 +98,8 @@ fn publish_column_width_cap(app: &mut App, split_width: f32) {
     } else {
         0.0
     };
-    let cap = (split_width - reserved - shell::sidebar_held_back(app)).max(standard);
+    let floor = standard.min(split_width);
+    let cap = (split_width - reserved - shell::sidebar_held_back(app)).max(floor);
     app.columns.set_width_cap(Some(cap));
 }
 

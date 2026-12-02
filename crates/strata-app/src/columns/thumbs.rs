@@ -9,11 +9,9 @@ use strata_components::{
     thumbnails::{Step, ThumbnailStore, ViewerId, Viewport, icon_slot},
 };
 use strata_core::model::Location;
-use strata_kit::look::Look;
+use strata_kit::{look::Look, slots::collection::row_icon_box};
 
 use crate::{App, fills::ScrollSettle, listing::Column, shell, slots::Later, thumbnails::Viewer};
-
-const ROW_THUMBNAIL: f32 = 17.0;
 
 #[derive(Default, Clone)]
 pub(crate) struct Synced {
@@ -150,8 +148,12 @@ impl Thumbs {
         }
     }
 
-    fn step(&self, look: &Look) -> Step {
-        Step::for_tile(look, ROW_THUMBNAIL, self.scale.get())
+    pub(super) fn icon_points(look: &Look) -> f32 {
+        row_icon_box(look, look.row.columns)
+    }
+
+    pub(super) fn step(&self, look: &Look) -> Step {
+        Step::for_tile(look, Self::icon_points(look), self.scale.get())
     }
 
     /// Whether column `depth` is currently deferring thumbnail handles mid-thumb-drag.
@@ -162,7 +164,7 @@ impl Thumbs {
     }
 
     pub(super) fn icon(&self, look: &Look, depth: usize) -> Slot<App> {
-        icon_slot(shell::thumbnails, self.step(look), ROW_THUMBNAIL)
+        icon_slot(shell::thumbnails, self.step(look), Self::icon_points(look))
             .dim_files()
             .dragging(move |app: &App| {
                 let dragging = app

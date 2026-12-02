@@ -24,6 +24,12 @@ pub fn row_inset(look: &Look) -> f32 {
     look.slots.collection.row_inset.unwrap_or(5.0)
 }
 
+/// The square box holding a collection row's leading icon or thumbnail, scaled from
+/// `icon_size.md` and capped to `row_height` so it stays within its row.
+pub fn row_icon_box(look: &Look, row_height: f32) -> f32 {
+    look.icon_size.md.round().min(row_height).max(1.0)
+}
+
 pub fn row_radius(look: &Look) -> f32 {
     look.slots
         .collection
