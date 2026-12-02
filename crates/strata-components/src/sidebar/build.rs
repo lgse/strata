@@ -146,6 +146,8 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             return root.w(0.0).a11y_hidden();
         }
         let rail = shown == Step::Rail;
+        let bar_look = sidebar_bar_look(look, rail);
+        let bar_shown = self.state.sync_bar_shown(bar_look);
         let action_row = (!rail && !self.state.devices_collapsed)
             .then_some(self.state.action_row.as_ref())
             .flatten()
@@ -166,11 +168,12 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             action_row,
             reorder: self.reorder,
             rail,
+            bar_shown,
             new_tabs: self.new_tabs,
             tenxer: self.tenxer,
             labels: self.data.labels,
         };
-        let list = build_list(&ctx, &self.data, self.trash);
+        let list = build_list(&ctx, &self.data, bar_look, self.trash);
         let width = if rail {
             slot::rail_width(look)
         } else {
@@ -180,9 +183,9 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             list,
             ScrollAreaSpec {
                 key: &self.key,
-                look,
+                access: self.access,
                 bar: &self.state.scroll_bar,
-                rail,
+                bar_look,
                 emit: &self.emit,
                 background_drag: self.background_drag,
             },
@@ -218,15 +221,31 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
 fn build_list<S: 'static>(
     ctx: &Ctx<'_, S>,
     data: &SidebarData<'_>,
+    bar_look: BarLook,
     trash_hook: Option<Box<dyn FnOnce(El) -> El + '_>>,
 ) -> El {
     let fill_empty_pins = data.pins.is_empty() && ctx.state.dragging() && data.devices.is_empty();
+    let pad = ctx.look.space.xs;
+    let pr = list_trailing_pad(ctx.look, ctx.rail, ctx.bar_shown, bar_look);
+    let access = ctx.access;
     let mut list = col()
         .key(format!("{}-list", ctx.key))
         .role("list")
         .focus_group()
         .w_full()
-        .padding(ctx.look.space.xs)
+        .pt(pad)
+        .pb(pad)
+        .pl(pad)
+        .pr(pr)
+        .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
+            let st = access(s);
+            st.list_height = rect[3];
+            if st.sync_bar_shown_changed(bar_look) {
+                tx.instant();
+            } else {
+                tx.live_only();
+            }
+        })
         .child(places(ctx, data, trash_hook));
     if fill_empty_pins {
         list = list.grow(1.0);
@@ -251,10 +270,28 @@ pub(crate) fn full_bar_edge(look: &Look) -> f32 {
     full_grip_width(look) + 1.0
 }
 
-pub(crate) fn full_row_trailing_pad(look: &Look) -> f32 {
-    let clear = full_bar_edge(look) + strata_kit::slots::scroll::bar_width(look) + look.space.xxs
-        - look.space.xs;
-    clear.max(look.space.md)
+/// Trailing padding on the list container: balanced `space.xs` when fitting, and enough gutter
+/// when overflowing so row highlights stay clear of the resting vertical scrollbar.
+fn list_trailing_pad(look: &Look, rail: bool, bar_shown: bool, bar_look: BarLook) -> f32 {
+    if !bar_shown {
+        return look.space.xs;
+    }
+    if rail {
+        let min_row = slot::ROW_INSET + slot::icon_box(look);
+        let max_pr = (slot::rail_width(look) - look.space.xs - min_row).max(look.space.xs);
+        return (bar_look.edge + bar_look.thickness + 1.0)
+            .min(max_pr)
+            .max(look.space.xs);
+    }
+    (bar_look.edge + bar_look.thickness + look.space.xs).max(look.space.xs)
+}
+
+pub(crate) fn full_row_trailing_pad(look: &Look, bar_shown: bool) -> f32 {
+    if bar_shown {
+        slot::ROW_INSET
+    } else {
+        look.space.md
+    }
 }
 
 fn sidebar_bar_look(look: &Look, rail: bool) -> BarLook {
@@ -270,9 +307,9 @@ fn sidebar_bar_look(look: &Look, rail: bool) -> BarLook {
 
 struct ScrollAreaSpec<'a, S> {
     key: &'a str,
-    look: &'a Look,
+    access: fn(&mut S) -> &mut SidebarState,
     bar: &'a Bar,
-    rail: bool,
+    bar_look: BarLook,
     emit: &'a super::Emit<S>,
     background_drag: Option<DragFn<S>>,
 }
@@ -281,6 +318,8 @@ fn scroll_area<S: 'static>(list: El, spec: ScrollAreaSpec<'_, S>) -> El {
     let scroll_key = format!("{}-scroll", spec.key);
     let bar_key = format!("{}-scrollbar", spec.key);
     let emit = spec.emit.clone();
+    let access = spec.access;
+    let bar_look = spec.bar_look;
     let scroll = col()
         .key(scroll_key.clone())
         .w_full()
@@ -290,6 +329,15 @@ fn scroll_area<S: 'static>(list: El, spec: ScrollAreaSpec<'_, S>) -> El {
             stick_bottom: false,
         })
         .on_scroll_offset(spec.bar.watch())
+        .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
+            let st = access(s);
+            st.viewport_height = rect[3];
+            if st.sync_bar_shown_changed(bar_look) {
+                tx.instant();
+            } else {
+                tx.live_only();
+            }
+        })
         .child(list)
         .on_secondary_press(move |s: &mut S, point: PointerPress, tx: &mut Tx| {
             emit(s, SidebarIntent::ContextMenu { item: None, point }, tx)
@@ -303,11 +351,7 @@ fn scroll_area<S: 'static>(list: El, spec: ScrollAreaSpec<'_, S>) -> El {
     };
     let bar_el = spec
         .bar
-        .build::<S>(
-            &bar_key,
-            &scroll_key,
-            sidebar_bar_look(spec.look, spec.rail),
-        )
+        .build::<S>(&bar_key, &scroll_key, bar_look)
         .wheel_scrolls(scroll_key);
     col()
         .w_full()

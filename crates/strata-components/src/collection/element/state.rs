@@ -91,6 +91,7 @@ pub struct CollectionState {
     pub(super) header: Cell<Rect>,
     pub(super) deferred: Option<super::seam::PointerInput>,
     pub(crate) origin_press: Option<(Point, rune::Mods)>,
+    pub(super) v_bar_shown: Cell<bool>,
 }
 
 impl Default for CollectionState {
@@ -133,6 +134,7 @@ impl Default for CollectionState {
             header: Cell::new(Rect::default()),
             deferred: None,
             origin_press: None,
+            v_bar_shown: Cell::new(false),
         }
     }
 }
@@ -174,6 +176,11 @@ impl CollectionState {
     /// The viewport's rect in window points, as last laid out.
     pub fn viewport(&self) -> Rect {
         self.viewport
+    }
+
+    /// Whether a vertical scrollbar registered with `Collection::vertical_bar_clearance` is currently shown.
+    pub fn vertical_bar_shown(&self) -> bool {
+        self.v_bar_shown.get()
     }
 
     /// How far the viewport is scrolled, in points, as last drawn.

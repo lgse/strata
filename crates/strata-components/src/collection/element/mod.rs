@@ -50,6 +50,7 @@ use crate::contract::{
     CollectionGeometry, Dnd, DropAction, DropHover, DropOffer, DropZone, Dropped, EntryId,
     EntrySource, Point, Rect,
 };
+use crate::scroll::BarLook;
 
 const REENTER: std::time::Duration = std::time::Duration::from_millis(100);
 
@@ -108,6 +109,7 @@ pub(crate) struct Config<S> {
     header: Option<PartFn<S>>,
     viewport_fill: Option<rune::Color>,
     viewport_bottom_pad: f32,
+    vertical_bar: Option<BarLook>,
     overlay: Option<PartFn<S>>,
     empty: Option<PartFn<S>>,
     /// Every part [`Collection::edge`] added, in order.
@@ -182,6 +184,7 @@ impl<S: 'static> Collection<S> {
                 header: None,
                 viewport_fill: None,
                 viewport_bottom_pad: 0.0,
+                vertical_bar: None,
                 overlay: None,
                 empty: None,
                 edge: Vec::new(),
@@ -346,6 +349,13 @@ impl<S: 'static> Collection<S> {
     /// Reserves `pad` points below the vertical viewport inside the filled area below `Collection::header` (e.g.
     pub fn viewport_bottom_pad(mut self, pad: f32) -> Self {
         self.cfg.viewport_bottom_pad = pad.max(0.0);
+        self
+    }
+
+    /// Reserves trailing horizontal inset on single-column rows whenever the vertical viewport
+    /// overflows enough for `bar` to show, keeping row highlights clear of an inset scrollbar.
+    pub fn vertical_bar_clearance(mut self, bar: BarLook) -> Self {
+        self.cfg.vertical_bar = Some(bar);
         self
     }
 
@@ -568,11 +578,18 @@ impl<S: 'static> Collection<S> {
             .or_else(|| map.top_group(st.scroll.get(), row_height))
             .filter(|_| len > 0);
         st.stuck_shown.set(shown);
+        let bar_shown = cfg.vertical_bar.is_some_and(|bar| {
+            let shown = vertical_bar_shown(lines, row_height, st.viewport.h, bar);
+            st.v_bar_shown.set(shown);
+            shown
+        });
+        let row_trailing_inset = row_trailing_inset(look, cfg.vertical_bar, bar_shown);
         let frame = row::Frame {
             look_key: row::look_key(look),
             config_key: row::config_key(&cfg),
             row_height,
             row_gap_y: cfg.row_gap_y,
+            row_trailing_inset,
             per_line: per,
             inset: if per > 1 { cfg.lines.inset() } else { 0.0 },
             len,
@@ -812,6 +829,26 @@ impl<S: 'static> Collection<S> {
             );
         }
         root
+    }
+}
+
+pub(super) fn vertical_bar_shown(
+    lines: usize,
+    row_height: f32,
+    viewport_h: f32,
+    bar: BarLook,
+) -> bool {
+    let trough = (viewport_h - bar.start).max(0.0);
+    let track = trough - 2.0 * bar.ends;
+    (lines as f32 * row_height - viewport_h) > 0.5 && track >= bar.min_length
+}
+
+/// Trailing horizontal inset for a single-column row, reserving space for `bar` when shown.
+pub fn row_trailing_inset(look: &Look, bar: Option<BarLook>, shown: bool) -> f32 {
+    let base = strata_kit::slots::collection::row_inset(look);
+    match bar.filter(|_| shown) {
+        Some(bar) => (bar.edge + bar.thickness + look.space.xs).max(base),
+        None => base,
     }
 }
 

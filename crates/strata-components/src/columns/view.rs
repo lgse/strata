@@ -536,7 +536,8 @@ pub(super) fn collection<S: 'static>(sh: &Rc<Shared<S>>, s: &S, serial: u64) -> 
         })
         .content(super::badge::content(sh, serial))
         .describe(super::badge::describe(sh, serial))
-        .viewport_bottom_pad(strip_bottom_pad(p.state, look));
+        .viewport_bottom_pad(strip_bottom_pad(p.state, look))
+        .vertical_bar_clearance(BarLook::column(look));
     let c = attach_column_dnd(sh, serial, c);
     attach_column_scroll(sh, column, &key, c)
 }

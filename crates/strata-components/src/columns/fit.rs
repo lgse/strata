@@ -39,8 +39,16 @@ pub(super) fn content_width(
     let title = tokens::header_inset(look)
         + measure(sources.title(depth), tokens::header_title_font(look))
         + look.space.xs;
-    let row_chrome =
-        2.0 * collection::row_inset(look) + 2.0 * look.space.xs + look.icon_size.md + look.space.sm;
+    let trailing = crate::collection::element::row_trailing_inset(
+        look,
+        Some(crate::scroll::BarLook::column(look)),
+        column.collection.vertical_bar_shown(),
+    );
+    let row_chrome = collection::row_inset(look)
+        + trailing
+        + 2.0 * look.space.xs
+        + look.icon_size.md
+        + look.space.sm;
     let source = sources.source(depth);
     let rows = column.collection.visible_range();
     let names = (rows.start..rows.end.min(source.len()))

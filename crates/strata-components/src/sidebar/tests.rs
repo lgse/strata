@@ -521,3 +521,96 @@ fn dividers_focus_tenxer_pending_rail_and_zero_pins_drop_zone() {
     r.settle(40);
     assert!(r.el("places-section-pinned").is_none());
 }
+
+#[test]
+fn overflowing_row_highlights_clear_scrollbar_and_rebalance_when_fitting() {
+    let mut look = Look::default();
+    look.slots.scroll.hover_width = Some(14.0);
+    let mut h = Host::new(look);
+    h.pins.clear();
+    h.places = (0..6)
+        .map(|i| Place::folder(format!("p{i}"), format!("Place {i}"), IconName::Folder))
+        .collect();
+    h.devices = (0..6)
+        .map(|i| {
+            dev(&format!("usb{i}"))
+                .mounted(true)
+                .release(Release::Eject)
+        })
+        .collect();
+    let mut r = Rig::new(h, (260.0, 220.0));
+    assert!(r.0.state.sb.scroll_bar.overflows() && r.0.wake_deadline().is_none());
+
+    // Full mode overflowing: row highlights stop strictly left of the resting trough/thumb.
+    let trough = r.el("trough").unwrap().visible;
+    let thumb = r.el("thumb").unwrap().visible;
+    for key in ["places-place-p0", "places-place-p1"] {
+        let row = r.el(key).unwrap().visible;
+        assert!(
+            row[0] + row[2] < trough[0] && row[0] + row[2] < thumb[0],
+            "{key} right {} must stay clear of trough left {} / thumb left {}",
+            row[0] + row[2],
+            trough[0],
+            thumb[0]
+        );
+    }
+
+    // Hover-expanding the scrollbar expands leftward without rows ever extending past its right edge.
+    let (tx, ty) = r.mid("thumb");
+    r.0.pointer_move(tx, ty);
+    r.settle(30);
+    let expanded = r.el("trough").unwrap().visible;
+    let row = r.el("places-place-p0").unwrap().visible;
+    assert!(
+        expanded[2] > trough[2] && row[0] + row[2] < expanded[0] + expanded[2],
+        "expanded trough {expanded:?}, row {row:?}"
+    );
+    r.0.pointer_move(10.0, 10.0);
+    r.settle(30);
+
+    // Scroll to devices: heading and device row stay clear of the scrollbar, and eject stays clickable.
+    let (lx, ly) = r.mid("places-place-p1");
+    r.0.wheel(lx, ly, -400.0);
+    r.settle(8);
+    let trough = r.el("trough").unwrap().visible;
+    for key in ["places-heading-devices", "places-device-usb0"] {
+        let box_rect = r.el(key).unwrap().visible;
+        assert!(
+            box_rect[0] + box_rect[2] < trough[0],
+            "{key} right {} must stay clear of trough left {}",
+            box_rect[0] + box_rect[2],
+            trough[0]
+        );
+    }
+    r.click("places-device-usb0-eject");
+    assert_eq!(r.0.state.intents, [SidebarIntent::Eject("usb0".into())]);
+
+    // Rail mode overflowing: row highlight does not extend under or past the rail scrollbar.
+    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
+    r.settle(40);
+    let rail_trough = r.el("trough").unwrap().visible;
+    let rail_row = r.el("places-place-p0").unwrap().visible;
+    assert!(
+        rail_row[0] + rail_row[2] <= rail_trough[0],
+        "rail row right {} must not cross rail trough left {}",
+        rail_row[0] + rail_row[2],
+        rail_trough[0]
+    );
+
+    // Returning to Full and fitting within the viewport restores balanced left/right row padding.
+    r.0.update(|h, _| {
+        h.sb.width.choose(Step::Full);
+        h.places.truncate(2);
+        h.devices.clear();
+    });
+    r.settle(40);
+    assert!(!r.0.state.sb.scroll_bar.overflows());
+    let scroll = r.rect("places-scroll");
+    let row = r.rect("places-place-p0");
+    let left_gap = row[0] - scroll[0];
+    let right_gap = (scroll[0] + scroll[2]) - (row[0] + row[2]);
+    assert!(
+        (left_gap - right_gap).abs() < 0.5,
+        "non-overflowing sidebar margins must stay balanced: left={left_gap}, right={right_gap}"
+    );
+}

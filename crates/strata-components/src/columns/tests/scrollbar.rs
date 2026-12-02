@@ -255,3 +255,84 @@ fn overflowing_strip_shells_dividers_and_bottom_row_hit_targets() {
     let bar = crate::scroll::BarLook::strip(&rt.state.look);
     assert!(last_rect[1] + last_rect[3] <= strip[1] + strip[3] - (bar.edge + bar.band()) + 0.5);
 }
+
+fn find_bar_part(rt: &Runtime<Host>, bar_key: &str, part: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(part) && e.path.contains(bar_key))
+        .expect(part)
+        .visible
+}
+
+fn selected_highlight_rect(rt: &Runtime<Host>, row: [f32; 4]) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting
+                && e.key.is_none()
+                && e.fill.a > 0.0
+                && e.rect[0] >= row[0] - 0.5
+                && e.rect[1] >= row[1] - 0.5
+                && e.rect[0] + e.rect[2] <= row[0] + row[2] + 0.5
+                && e.rect[1] + e.rect[3] <= row[1] + row[3] + 0.5
+                && e.rect[2] > row[2] * 0.5
+        })
+        .expect("selected row highlight")
+        .rect
+}
+
+#[test]
+fn overflowing_column_row_highlights_clear_scrollbar_and_rebalance_when_fitting() {
+    let mut rt = runtime(W, 1, 30, false);
+    rt.update(|s, _| s.look.slots.scroll.hover_width = Some(14.0));
+    settle(&mut rt);
+
+    let first_id = EntryId::new(1);
+    let col_key = rt.state.columns.column_key(0).unwrap();
+    let bar_key = format!("{col_key}-bar");
+    let row = find_rect(&rt, &row_key(first_id));
+    tap(&mut rt, row[0] + 40.0, row[1] + row[3] / 2.0);
+    assert!(
+        rt.state
+            .columns
+            .column(0)
+            .unwrap()
+            .collection
+            .selection
+            .contains(&rt.state.sources.0[0], first_id)
+    );
+
+    // Overflowing column: selected row highlight stops strictly left of the resting trough/thumb.
+    let trough = find_bar_part(&rt, &bar_key, "trough");
+    let thumb = find_bar_part(&rt, &bar_key, "thumb");
+    let highlight = selected_highlight_rect(&rt, find_rect(&rt, &row_key(first_id)));
+    assert!(
+        highlight[0] + highlight[2] < trough[0] && highlight[0] + highlight[2] < thumb[0],
+        "column highlight right {} must stay clear of trough left {} / thumb left {}",
+        highlight[0] + highlight[2],
+        trough[0],
+        thumb[0]
+    );
+
+    // Hover-expanding the scrollbar expands leftward without the highlight extending past its right edge.
+    rt.pointer_move(thumb[0] + thumb[2] / 2.0, thumb[1] + thumb[3] / 2.0);
+    settle(&mut rt);
+    let expanded = find_bar_part(&rt, &bar_key, "trough");
+    assert!(
+        expanded[2] > trough[2] && highlight[0] + highlight[2] < expanded[0] + expanded[2],
+        "expanded trough {expanded:?}, highlight {highlight:?}"
+    );
+
+    // Fitting column restores balanced left/right row highlight margins.
+    rt.update(|s, _| s.sources.0[0] = listing(0, 3));
+    settle(&mut rt);
+    assert!(!rt.state.columns.column(0).unwrap().bar.overflows());
+    let row = find_rect(&rt, &row_key(first_id));
+    let highlight = selected_highlight_rect(&rt, row);
+    let left_gap = highlight[0] - row[0];
+    let right_gap = (row[0] + row[2]) - (highlight[0] + highlight[2]);
+    assert!(
+        (left_gap - right_gap).abs() < 0.5,
+        "non-overflowing column margins must stay balanced: left={left_gap}, right={right_gap}"
+    );
+}
