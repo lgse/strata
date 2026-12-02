@@ -76,8 +76,8 @@ fn ui_view(s: &UiHost, _: &mut rune::Cx<UiHost>) -> El {
         jobs = jobs.return_focus(t);
         dock = dock.return_focus(t);
     }
-    let btn = jobs.build(s, &s.look, &mut layer);
     dock.build(s, &s.look, &mut layer);
+    let btn = jobs.build(s, &s.look, &mut layer);
     let root = rune::col()
         .w_full()
         .h_full()
@@ -505,5 +505,15 @@ fn mounted_a11y_focus_pause_return_focus_notices_jobs_escape_and_elision() {
         s.jobs_ui.toggle_details(1);
     });
     rt2.frame(DT);
+    let elements = rt2.elements();
+    let dock_idx = elements
+        .iter()
+        .position(|e| !e.exiting && e.key.as_deref() == Some("dock"))
+        .expect("dock");
+    let jobs_idx = elements
+        .iter()
+        .position(|e| !e.exiting && e.key.as_deref() == Some("jobs-list"))
+        .expect("jobs-list");
+    assert!(dock_idx < jobs_idx, "jobs-list must paint above dock");
     assert!(el_info(&rt2, "jobs-row-1").clips && el_info(&rt2, "jobs-row-1-name").text_cut);
 }

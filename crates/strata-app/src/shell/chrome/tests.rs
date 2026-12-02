@@ -298,3 +298,202 @@ fn view_switches_never_crossfade_or_drop_opaque_backing() {
         },
     );
 }
+
+fn element_index(host: &Offscreen, key: &str) -> usize {
+    host.runtime_ref()
+        .elements()
+        .into_iter()
+        .position(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("expected mounted element {key}"))
+}
+
+fn focused_key(host: &mut Offscreen) -> Option<String> {
+    let mut key = None;
+    host.runtime()
+        .update(|_, tx| key = tx.focused().map(str::to_owned));
+    idle(host);
+    key
+}
+
+fn has_element(host: &Offscreen, key: &str) -> bool {
+    host.runtime_ref()
+        .elements()
+        .iter()
+        .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+}
+
+fn show_pinned_dock_card(host: &mut Offscreen) -> strata_components::progress_dock::OpId {
+    let mut op_id = 0;
+    host.runtime().update(|app, tx| {
+        let card = strata_components::progress_dock::NoticeCard {
+            icon: strata_kit::icons::IconName::Copy,
+            title: "Copy complete".into(),
+            text: "20 items copied".into(),
+            action: "Complete".into(),
+            shown_for: 15.0,
+        };
+        op_id = crate::transfer::show_notice_card(app, card, |_, _| {}, tx);
+    });
+    host.step_virtual(0.0);
+    let pin = center(host, &format!("dock-card-{op_id}-pin"));
+    click(host, pin, PointerButton::Primary);
+    op_id
+}
+
+fn enqueue_finished_job(host: &mut Offscreen, folder: &std::path::Path, file: &str) {
+    use strata_components::progress_dock::jobs::JobStatus;
+    use strata_fs::services::{InvocationSource, JobRequest};
+
+    let act_dir = strata_core::storage::config_directory().join("actions/repro-job");
+    std::fs::create_dir_all(&act_dir).expect("action dir");
+    std::fs::write(
+        act_dir.join("action.toml"),
+        "schema_version = 1\nid = \"repro-job\"\nname = \"Repro Job\"\nmenu = \"top\"\n\
+         [when]\nextensions = [\"txt\"]\n\
+         [run]\nruntime = \"command\"\nprogram = \"/bin/sh\"\nargs = [\"-c\", \"printf 'REPRO_OK\\\\n'\"]\n",
+    )
+    .expect("action.toml");
+    host.runtime().update(|app, _| {
+        crate::custom_actions::shared_registry(app);
+    });
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app()
+            .custom_actions
+            .catalog()
+            .is_some_and(|c| !c.actions().is_empty())
+    }));
+    let target = folder.join(file);
+    let parent = folder.to_path_buf();
+    host.runtime().update(move |app, tx| {
+        let action = app.custom_actions.catalog().unwrap().actions()[0].clone();
+        assert!(
+            crate::custom_actions::shared_jobs(app)
+                .enqueue(JobRequest {
+                    action,
+                    inputs: vec![target],
+                    parent,
+                    source: InvocationSource::Selection,
+                })
+                .is_ok()
+        );
+        app.custom_actions.jobs_state.open(tx);
+    });
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app()
+            .custom_actions
+            .job_rows
+            .first()
+            .is_some_and(|r| r.status == JobStatus::Succeeded)
+    }));
+    idle(host);
+}
+
+fn assert_jobs_above_dock(
+    host: &mut Offscreen,
+    folder: &std::path::Path,
+    op_id: strata_components::progress_dock::OpId,
+    listing_focus: &str,
+) {
+    let focus = listing_focus.to_owned();
+    host.runtime().update(move |_, tx| tx.focus(focus, true));
+    idle(host);
+    enqueue_finished_job(host, folder, "sample.txt");
+
+    assert!(
+        element_index(host, "dock") < element_index(host, "jobs-list"),
+        "modal jobs-list must paint above non-modal progress dock"
+    );
+
+    let details_pt = center(host, "jobs-row-1-details");
+    click(host, details_pt, PointerButton::Primary);
+    assert!(host.app().custom_actions.jobs_state.is_expanded(1));
+    assert!(has_element(host, "jobs-row-1-output"));
+
+    let minimize_pt = center(host, "jobs-minimize");
+    click(host, minimize_pt, PointerButton::Primary);
+    assert!(!host.app().custom_actions.jobs_state.is_open());
+    assert!(has_element(host, "dock"));
+
+    let focus = listing_focus.to_owned();
+    host.runtime().update(move |app, tx| {
+        tx.focus(focus, true);
+        app.custom_actions.jobs_state.open(tx);
+    });
+    idle(host);
+    assert!(element_index(host, "dock") < element_index(host, "jobs-list"));
+    esc(host);
+    assert!(!host.app().custom_actions.jobs_state.is_open());
+    assert_eq!(focused_key(host).as_deref(), Some(listing_focus));
+
+    // Re-open Jobs and clear finished job while dock remains mounted underneath.
+    host.runtime()
+        .update(|app, tx| app.custom_actions.jobs_state.open(tx));
+    idle(host);
+    let clear_pt = center(host, "jobs-clear");
+    click(host, clear_pt, PointerButton::Primary);
+    assert!(
+        host.app().custom_actions.job_rows.is_empty()
+            && !host.app().custom_actions.jobs_state.is_open()
+    );
+
+    // Once Jobs closes, the pinned dock card underneath accepts clicks normally.
+    let complete_pt = center(host, &format!("dock-card-{op_id}-complete"));
+    click(host, complete_pt, PointerButton::Primary);
+    assert!(!has_element(host, "dock"));
+}
+
+#[test]
+fn ambient_progress_dock_stacks_below_jobs_popovers_and_dialogs() {
+    hosted_in(
+        "shell::chrome::tests",
+        "columns",
+        "ambient_progress_dock_stacks_below_jobs_popovers_and_dialogs",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            std::fs::write(dir.path().join("sample.txt"), b"hello\n").expect("sample");
+            let root = Location::local(dir.path());
+            host.app().open(root.clone());
+            wait_loc(&mut host, &root);
+
+            let listing_focus = shell::view_focus(host.app())
+                .expect("view focus")
+                .to_owned();
+            let op_id = show_pinned_dock_card(&mut host);
+            assert_jobs_above_dock(&mut host, dir.path(), op_id, &listing_focus);
+
+            // Interactive overlays (Appearance popover, context menu) and Slot::Dialogs both
+            // stack above dock, and Slot::Dialogs stacks above Jobs.
+            let _op2 = show_pinned_dock_card(&mut host);
+            let appearance_btn = center(&mut host, "header-appearance");
+            click(&mut host, appearance_btn, PointerButton::Primary);
+            assert!(
+                element_index(&host, "dock") < element_index(&host, "appearance-popover"),
+                "appearance popover must paint above progress dock"
+            );
+            esc(&mut host);
+
+            host.runtime().update(|a, tx| {
+                let _ = shell::show_view(a, "list", tx);
+            });
+            idle(&mut host);
+            let listing_pt = center(&mut host, "body-files");
+            click(&mut host, listing_pt, PointerButton::Secondary);
+            assert!(
+                element_index(&host, "dock") < element_index(&host, "menu-scrim"),
+                "context menu must paint above progress dock"
+            );
+            esc(&mut host);
+
+            host.runtime().update(|app, tx| {
+                app.custom_actions.jobs_state.open(tx);
+                crate::error_dialog::show(
+                    app,
+                    crate::error_dialog::Error::new("Stack check", "Above popovers"),
+                );
+            });
+            idle(&mut host);
+            assert!(element_index(&host, "dock") < element_index(&host, "jobs-list"));
+            assert!(element_index(&host, "jobs-list") < element_index(&host, "error-dialog"));
+        },
+    );
+}

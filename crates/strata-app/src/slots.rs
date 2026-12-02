@@ -35,6 +35,7 @@ pub(crate) enum Slot {
     View,
     Drawer,
     Footer,
+    Ambient,
     Overlays,
     Dialogs,
 }
@@ -176,6 +177,9 @@ pub(crate) enum Place<S: 'static> {
     View(View<S>),
     Drawer(Wrap<S>),
     Footer(Build<S>),
+    /// Non-modal ambient overlays (motion effects, progress dock) painted below
+    /// popovers, menus, and dialogs.
+    Ambient(Build<S>),
     Overlays(Build<S>),
     Dialogs(Build<S>),
 }
@@ -189,6 +193,7 @@ impl<S> Place<S> {
             Self::View(_) => Slot::View,
             Self::Drawer(_) => Slot::Drawer,
             Self::Footer(_) => Slot::Footer,
+            Self::Ambient(_) => Slot::Ambient,
             Self::Overlays(_) => Slot::Overlays,
             Self::Dialogs(_) => Slot::Dialogs,
         }
@@ -201,6 +206,7 @@ impl<S> Place<S> {
             Self::Drawer(_) | Self::Tabs(_) => None,
             Self::Location(build)
             | Self::Footer(build)
+            | Self::Ambient(build)
             | Self::Overlays(build)
             | Self::Dialogs(build) => Some(*build),
         }
