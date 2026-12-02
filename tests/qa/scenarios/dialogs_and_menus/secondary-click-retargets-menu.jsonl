@@ -7,7 +7,8 @@
 {"wait":{"menu_items":{}},"message":"the grouped context menu"}
 {"expect":{"menu_items":{"excludes":["Rename"]}}}
 {"click":{"kept":"archive"},"button":3}
-{"wait":{"selected":["archive"],"dir":"$root"},"message":"the selection to become ['archive']"}
-{"wait":{"menu_items":{"contains":["Rename"]}},"message":"the retargeted item menu"}
+{"wait":{"menu_items":{"contains":["Rename","Pin to sidebar","Open in…"]}},"message":"the retargeted folder menu for 'archive'"}
+{"expect":{"name":{"target":{"role":"menu"},"text":"archive"}},"message":"the retargeted menu to belong to 'archive'"}
 {"key":"Escape"}
 {"wait":{"menu_items":null},"message":"the menu to close"}
+{"wait":{"selected":["archive"],"dir":"$root"},"message":"the selection to become ['archive']"}
