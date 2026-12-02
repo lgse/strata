@@ -2,7 +2,7 @@ name: Packaging
 
 on:
   push:
-    branches: [main, strata-next]
+    branches: [main]
     paths:
       - 'packaging/aur/**'
       - 'scripts/update_aur.py'
@@ -11,6 +11,7 @@ on:
       - '.github/workflows/publish-aur.yml'
       - '.github/workflows/release.yml'
   pull_request:
+    branches-ignore: [strata-next]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'packaging/aur/**'

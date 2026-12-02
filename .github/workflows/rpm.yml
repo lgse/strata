@@ -3,7 +3,7 @@ name: RPM packaging
 on:
   workflow_dispatch:
   push:
-    branches: [main, strata-next]
+    branches: [main]
     paths:
       - 'packaging/rpm/**'
       - 'scripts/build_srpm.py'
@@ -22,6 +22,7 @@ on:
       - '.github/workflows/publish-copr.yml'
       - '.github/workflows/rpm.yml'
   pull_request:
+    branches-ignore: [strata-next]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'packaging/rpm/**'
