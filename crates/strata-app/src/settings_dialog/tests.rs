@@ -546,3 +546,85 @@ fn run_language_restart() {
     assert!(spawns.load(Ordering::SeqCst) == 1 && shell::close_requested(first.app()));
     assert!(sibling.run_until(PATIENCE, |h| shell::close_requested(h.app())));
 }
+
+#[test]
+fn settings_and_reduced_motion_dialogs_open_at_full_opacity() {
+    hosted_with(
+        MODULE,
+        "list",
+        "reduce_motion = false\n".into(),
+        "settings_and_reduced_motion_dialogs_open_at_full_opacity",
+        run_instant_open_opacity,
+    );
+}
+fn assert_full_opacity(host: &Offscreen, keys: &[&str], context: &str) {
+    let elements = host.elements();
+    for &key in keys {
+        let el = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{context}: missing mounted element {key}"));
+        assert!(
+            el.opacity >= 0.999,
+            "{context}: {key} opacity was {} instead of 1.0",
+            el.opacity
+        );
+    }
+}
+fn run_instant_open_opacity(mut host: Offscreen) {
+    let settings_keys = [
+        strata_components::dialog::BACKDROP_KEY,
+        "settings-layer",
+        "settings-dialog",
+        "settings-body",
+        "settings-nav-general",
+    ];
+    host.runtime().set_system_reduced_motion(false);
+    idle(&mut host);
+    assert!(host.app().look.animations);
+
+    let ctrl_comma_ev = || KeyEvent {
+        key: Key::Text(",".into()),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    };
+    for pass in [1u8, 2] {
+        send_key(&mut host, ctrl_comma_ev());
+        let _ = host.step_virtual(1.0 / 60.0);
+        assert_full_opacity(&host, &settings_keys, &format!("settings open pass {pass}"));
+
+        send_key(&mut host, KeyEvent::from(Key::Escape));
+        let _ = host.step_virtual(1.0 / 60.0);
+        assert!(
+            !host.app().settings_dialog.is_open()
+                && host
+                    .elements()
+                    .iter()
+                    .all(|e| e.key.as_deref() != Some("settings-dialog"))
+        );
+    }
+
+    host.runtime().set_system_reduced_motion(true);
+    idle(&mut host);
+    assert!(!host.app().look.animations);
+    send_key(&mut host, KeyEvent::from(Key::Function(1)));
+    let _ = host.step_virtual(1.0 / 60.0);
+    assert_full_opacity(
+        &host,
+        &[
+            strata_components::dialog::BACKDROP_KEY,
+            "shortcuts-layer",
+            "shortcuts-dialog",
+        ],
+        "shortcuts dialog under reduced motion",
+    );
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    let _ = host.step_virtual(1.0 / 60.0);
+    assert!(
+        host.elements()
+            .iter()
+            .all(|e| e.key.as_deref() != Some("shortcuts-dialog"))
+    );
+}

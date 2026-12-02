@@ -455,19 +455,23 @@ impl<S: 'static> DialogShell<S> {
         let padding = self.margin.unwrap_or(look.space.lg);
         let panel = self.build_panel(look);
 
-        layer.push(
-            col()
-                .key(layer_key)
-                .role("none")
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                // A narrow window: the panel fills its width less this margin.
-                .padding(padding)
-                .center()
-                .transition(panel_motion)
-                .child(panel),
-        );
+        let mut layer_col = col()
+            .key(layer_key)
+            .role("none")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            // A narrow window: the panel fills its width less this margin.
+            .padding(padding)
+            .center()
+            .transition(panel_motion)
+            .child(panel);
+        if !animated_shell {
+            // `Transition::none()` mounts the layer as already present, so keyed descendants
+            // would not ride an entering parent and would play Rune's default opacity fade.
+            layer_col = layer_col.instant_entrances();
+        }
+        layer.push(layer_col);
     }
 
     fn build_panel(self, look: &Look) -> El {
