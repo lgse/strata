@@ -60,7 +60,8 @@ wildcards = "deny"
 highlight = "simplest-path"
 
 # The crate layering. Each entry names the only crates that may depend directly on one:
-# GTK, GDK, SourceView and GStreamer are retired and banned workspace-wide; a shared crate
+# GTK, GDK, SourceView and GStreamer are retired and banned workspace-wide; gdk-pixbuf is
+# restricted to strata-preview (sandboxed preview/thumbnail helpers only); a shared crate
 # is used only by the layers above it (core, then preview, then fs, then desktop); the Rune
 # crates (platform, kit, components, gallery) use Rune and never the shared crates;
 # strata-app is the one crate that joins both sides, and only the root `strata` binary uses
@@ -73,6 +74,7 @@ deny = [
   { crate = "sourceview5" },
   { crate = "gstreamer" },
   { crate = "gstreamer-app" },
+  { crate = "gdk-pixbuf", wrappers = ["strata-preview"] },
   { crate = "strata-core", wrappers = ["strata-app", "strata-desktop", "strata-fs", "strata-preview"] },
   { crate = "strata-preview", wrappers = ["strata-app", "strata-desktop", "strata-fs"] },
   { crate = "strata-fs", wrappers = ["strata-app", "strata-desktop"] },
