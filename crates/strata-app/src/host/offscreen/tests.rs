@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use strata_core::model::{Location, NameComparison, SortDirection, SortKey, ViewPreferences};
 
@@ -83,6 +87,24 @@ fn offscreen_host_glib_listing_launch_wait_and_modifiers() {
                 host.turn();
                 assert_eq!(crate::shell::held_modifiers(host.app()), mods);
             }
+
+            // 5. A no-op periodic GLib timer does not keep `turn` or `turn_virtual_zero` spinning.
+            while host.turn() {}
+            let ticks = Rc::new(Cell::new(0_u32));
+            let count = ticks.clone();
+            let timer = glib::timeout_add_local(Duration::from_millis(50), move || {
+                count.set(count.get() + 1);
+                glib::ControlFlow::Continue
+            });
+            std::thread::sleep(Duration::from_millis(60));
+            let worked = host.turn();
+            let after_turn = ticks.get();
+            std::thread::sleep(Duration::from_millis(60));
+            let worked_virtual = host.turn_virtual_zero();
+            let after_virtual = ticks.get();
+            timer.remove();
+            assert!(after_turn >= 1 && !worked);
+            assert!(after_virtual > after_turn && !worked_virtual);
         },
     );
 }
