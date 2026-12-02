@@ -75,7 +75,8 @@ impl Styles {
             }
             0x00bd => {
                 // MulRK: one (XF, RK) pair per column, then a final column index
-                for (col, rk) in (col..).zip(body.chunks_exact(6)) {
+                let (pairs, _) = body.as_chunks::<6>();
+                for (col, rk) in (col..).zip(pairs) {
                     self.cells
                         .insert((row, col), u16::from_le_bytes([rk[0], rk[1]]));
                 }
@@ -125,9 +126,7 @@ fn format_string(data: &[u8], unicode: bool, codepage: u16) -> Option<String> {
                 .collect(),
         );
     }
-    let units = text
-        .get(..length * 2)?
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let (pairs, _) = text.get(..length * 2)?.as_chunks::<2>();
+    let units = pairs.iter().copied().map(u16::from_le_bytes);
     char::decode_utf16(units).collect::<Result<_, _>>().ok()
 }
