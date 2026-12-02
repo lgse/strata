@@ -555,7 +555,7 @@ impl RowClick {
     }
 
     /// A still, unmodified release on a row that was already selected.
-    fn releases_into_rename(&self, gesture: &gtk::GestureClick, count: i32) -> bool {
+    fn reselects_on_release(&self, gesture: &gtk::GestureClick, count: i32) -> bool {
         count == 1
             && !self.press_moved.get()
             && !gesture
@@ -578,8 +578,11 @@ impl RowClick {
             .current_event()
             .and_then(|event| event.position())
             .unwrap_or((x, y));
-        if pending.is_none() && self.releases_into_rename(gesture, count) {
-            self.schedule_click_rename();
+        if self.reselects_on_release(gesture, count) {
+            crate::ui::preview::confirm_file_click(gesture);
+            if pending.is_none() {
+                self.schedule_click_rename();
+            }
         }
         let Some(mut pending) = pending else {
             return;

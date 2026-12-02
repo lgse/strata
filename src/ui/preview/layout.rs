@@ -103,6 +103,7 @@ impl PreviewDrawer {
         }));
         self.state.refresh_panel_action();
         browser.bind_preview_scrolling(&self.state.revealer);
+        self.state.bind_listing_actions(browser);
         follow_browser(browser, &self.state);
         split.set_end_child(Some(&self.state.slot));
         self.state.revealer.set_visible(self.state.is_enabled());
@@ -128,12 +129,20 @@ fn follow_browser(browser: &BrowserView, state: &Rc<PreviewState>) {
     let weak = Rc::downgrade(state);
     let weak_browser = browser.downgrade();
     browser.connect_search_selection_changed(Rc::new(move || {
-        let request_at_selection = weak.upgrade().and_then(|state| state.current_request.get());
+        let Some(state) = weak
+            .upgrade()
+            .filter(|state| !state.context_menu_owns_selection())
+        else {
+            return;
+        };
+        let request_at_selection = state.current_request.get();
         let weak = weak.clone();
         let weak_browser = weak_browser.clone();
         glib::idle_add_local_once(move || {
             let Some(state) = weak.upgrade().filter(|state| {
-                state.is_enabled() && state.current_request.get() == request_at_selection
+                state.is_enabled()
+                    && state.current_request.get() == request_at_selection
+                    && !state.context_menu_owns_selection()
             }) else {
                 return;
             };
@@ -169,6 +178,51 @@ fn track_split(split: &gtk::Paned, state: &Rc<PreviewState>) {
 }
 
 impl PreviewState {
+    pub(super) fn context_menu_owns_selection(&self) -> bool {
+        self.sizing
+            .browser()
+            .is_some_and(|view| view.context_menu_owns_selection())
+    }
+
+    fn bind_listing_actions(self: &Rc<Self>, browser: &BrowserView) {
+        let group = gio::SimpleActionGroup::new();
+        for (name, run) in [
+            ("dismiss", Self::close as fn(&Rc<Self>)),
+            ("confirm-selection", Self::confirm_selection),
+        ] {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(state) = weak.upgrade()
+                    && state.is_enabled()
+                    && state.current.borrow().is_some()
+                {
+                    run(&state);
+                }
+            });
+            group.add_action(&action);
+        }
+        browser
+            .widget()
+            .insert_action_group("preview", Some(&group));
+    }
+
+    fn confirm_selection(self: &Rc<Self>) {
+        if self.pending_show.borrow().is_some() {
+            return;
+        }
+        let (entry, depth) = self.selected_entry();
+        if let Some(entry) = entry
+            && self
+                .current
+                .borrow()
+                .as_ref()
+                .is_some_and(|old| old.location != entry.location)
+        {
+            self.show_after_focus_change(entry, depth);
+        }
+    }
+
     fn view_mode_changed(&self) {
         self.refresh_panel_action();
         if !self.is_enabled() && !self.reserves_column_space() {

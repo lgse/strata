@@ -157,9 +157,12 @@ impl PreviewDrawer {
     }
 
     pub fn handle_browser_event(&self, browser: &Browser, event: &BrowserEvent) {
+        let follows_selection = || self.is_enabled() && !self.state.context_menu_owns_selection();
         match event {
             BrowserEvent::PreviewRequested { entry, automatic } => {
-                if *automatic && self.state.dismissed.get() {
+                if *automatic
+                    && (self.state.dismissed.get() || self.state.context_menu_owns_selection())
+                {
                     return;
                 }
                 self.show(entry.clone(), browser.active_depth());
@@ -179,7 +182,7 @@ impl PreviewDrawer {
                 depth,
                 focused: position,
                 ..
-            } if self.is_enabled() => self.follow_focus(browser, *depth, *position),
+            } if follows_selection() => self.follow_focus(browser, *depth, *position),
             BrowserEvent::FocusChanged {
                 depth,
                 position: None,
@@ -188,7 +191,7 @@ impl PreviewDrawer {
             | BrowserEvent::SelectionSynced {
                 depth,
                 focused: None,
-            } if self.is_enabled() => {
+            } if follows_selection() => {
                 self.state.lend_slot_to_child(browser, *depth, None);
                 self.clear_target()
             }

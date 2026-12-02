@@ -29,3 +29,5 @@
 {"clipboard":"alp","variants":["md","rtf"]}
 {"clipboard":"Qua","variants":["docx"]}
 {"expect":{"selected":["$filename"]}}
+{"click":{"pane":"$root"},"at":["50%",-60]}
+{"wait":{"all":[{"preview":null},{"selected":[],"dir":"$root"}]},"message":"one click on empty file-list space dismisses the document and clears the selection"}

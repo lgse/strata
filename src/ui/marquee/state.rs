@@ -208,8 +208,15 @@ impl MarqueeState {
     /// keep the selection until release so marquee can still union or range from it.
     pub(super) fn clear_at_press(&self) {
         if self.modifiers.get() == (false, false) && self.clear_on_click.replace(false) {
-            (self.clear_selection)();
+            self.clear_background();
         }
+    }
+
+    fn clear_background(&self) {
+        if let Some(view) = self.view() {
+            let _ = view.activate_action("preview.dismiss", None);
+        }
+        (self.clear_selection)();
     }
 
     pub(super) fn finish(&self) {
@@ -227,7 +234,7 @@ impl MarqueeState {
             && self.modifiers.get() == (false, false);
         self.end();
         if clear {
-            (self.clear_selection)();
+            self.clear_background();
         }
     }
 

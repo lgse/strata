@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
+use super::{ContextResolver, ContextTarget};
 use crate::model::{FileEntry, Location};
-use crate::ui::browser::ViewState;
+use crate::ui::browser::{BrowserView, ViewState};
 use crate::ui::browser_modes::BrowserMode;
 use gtk::glib;
 use gtk::prelude::*;
@@ -147,7 +148,30 @@ pub(in crate::ui::browser) fn focus_context_column(state: &Rc<ViewState>, depth:
     state.pointer_navigation();
 }
 
-pub(in crate::ui::browser) fn focus_context_entry(
+impl BrowserView {
+    pub(in crate::ui) fn context_menu_owns_selection(&self) -> bool {
+        self.state.context_menu_column.get().is_some()
+    }
+}
+
+pub(in crate::ui::browser) fn resolve_menu_entry(
+    state: &Rc<ViewState>,
+    depth: usize,
+    resolve: &ContextResolver,
+    picked: &gtk::Widget,
+) -> Option<ContextTarget> {
+    // Resolving a row also selects it, synchronously notifying the preview.
+    let previous = state.context_menu_column.replace(Some(depth));
+    let Some((position, entry)) = resolve(picked) else {
+        state.context_menu_column.set(previous);
+        return None;
+    };
+    focus_context_entry(state, depth, position, &entry);
+    focus_context_column(state, depth);
+    Some((position, entry))
+}
+
+pub(super) fn focus_context_entry(
     state: &Rc<ViewState>,
     depth: usize,
     position: Option<usize>,
@@ -162,7 +186,6 @@ pub(in crate::ui::browser) fn focus_context_entry(
     } else {
         focus_search_result(state, depth, entry);
     }
-    focus_context_column(state, depth);
 }
 
 pub(super) fn current_context_position(

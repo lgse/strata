@@ -9,6 +9,10 @@
 {"expect":{"selected":["photo.png"],"dir":"$root"}}
 {"expect":{"preview":"photo.png"}}
 {"expect":{"pane":"$root"},"modes":["columns"]}
+{"click":{"pane":"$root"},"at":["50%",-60]}
+{"wait":{"all":[{"preview":null},{"selected":[],"dir":"$root"}]},"message":"the same click outside the image dismisses it and clears the file selection"}
+{"select":{"entry":"photo.png","dir":"$root"}}
+{"wait":{"preview":"photo.png"},"message":"a normal file click opens the image again"}
 {"wait":{"entry":"readme.md","dir":"$root"},"message":"the entry 'readme.md' in '$root' to appear"}
 {"drag":{"from":{"preview":true},"from_at":["50%",-30],"to":{"entry":"readme.md","dir":"$root"}}}
 {"wait":{"selected":{"contains":["readme.md"],"excludes":["photo.png"]},"dir":"$root"},"message":"a plain marquee from the preview to replace the selection"}

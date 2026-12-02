@@ -137,6 +137,9 @@ impl PreviewClick {
             position,
             entry,
         } = clicked;
+        if release.press_count == 1 && self.slow_click.was_sole_selection() {
+            crate::ui::preview::confirm_file_click(release.gesture);
+        }
         if should_activate_filtered_pointer(release.press_count, &self.filter_query) {
             release.gesture.set_state(gtk::EventSequenceState::Claimed);
             browser.select(self.depth, *position);

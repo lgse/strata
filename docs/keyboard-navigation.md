@@ -488,6 +488,9 @@ Icons, in the browser or the file chooser, they list the back history instead.
 Right-clicking an item also makes it the keyboard cursor, without opening it.
 An already-selected item keeps the existing multi-selection; an unselected item
 becomes the only selected item. Escape returns keyboard focus to that clicked item.
+The menu targets the clicked item without switching or closing an open preview,
+so a playing video or audio file keeps its place. Choose **Quick preview** to
+show the clicked item instead.
 
 Once open: **Up/Down** move between enabled actions, wrapping past the first/last;
 **Home/End** jump to the first/last enabled action; separators and disabled actions

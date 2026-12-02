@@ -13,9 +13,9 @@ use super::{
     ViewState,
     context_menu::{
         ContextResolver, bind_column_context_owner, context_menu_danger_option,
-        context_menu_option, context_menu_popover, focus_context_column, focus_context_entry,
-        move_to_trash_is_visible, permanently_delete_is_visible, preview_context_entry,
-        rename_context_entry, show_context_popover,
+        context_menu_option, context_menu_popover, focus_context_column, move_to_trash_is_visible,
+        permanently_delete_is_visible, preview_context_entry, rename_context_entry,
+        resolve_menu_entry, show_context_popover,
     },
     paths::is_trash_location,
 };
@@ -150,10 +150,9 @@ pub(super) fn install_item(
         let Some(state) = weak.upgrade() else {
             return false;
         };
-        let Some((source, entry)) = resolve(&picked) else {
+        let Some((source, entry)) = resolve_menu_entry(&state, depth, &resolve, &picked) else {
             return false;
         };
-        focus_context_entry(&state, depth, source, &entry);
         let single = source.is_none() || state.browser.selected_entries().len() == 1;
         let in_trash = state
             .browser

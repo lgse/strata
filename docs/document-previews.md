@@ -54,7 +54,7 @@ The virtual document's scrollbar follows document positions rather than GTK's ch
 
 ## Text selection and find
 
-Rendered prose and code support double-click word selection, triple-click line selection, Shift-click extension, and Shift with the arrow or Home/End keys. Ctrl+Shift+Left/Right extends by words; Ctrl+Home/End moves to the start/end of the loaded document. Selection and copy use document coordinates and survive recycled rows. Source previews also support native keyboard text selection and remain read-only.
+Rendered prose and code support double-click word selection, triple-click line selection, Shift-click extension, and Shift with the arrow or Home/End keys. Ctrl+Shift+Left/Right extends by words; Ctrl+Home/End moves to the start/end of the loaded document. Selection and copy use document coordinates and survive recycled rows. Source previews also support native keyboard text selection and remain read-only. After selecting text in the document, click empty space in the **file listing** to dismiss the preview. Clicking another file still selects it normally.
 
 Use the header's **Find in preview** button, or **Ctrl+F** (**/** in 10xer mode) while the preview owns focus, to search loaded source text or rendered prose/code. Search is literal and case-insensitive. The selected match is revealed and can be copied; the find bar shows its position or **No matches**. **Enter** / **Shift+Enter** and the next/previous buttons navigate matches and wrap at either end. **Escape** dismisses find and returns focus to the document without closing its preview. The query follows Source/Rendered switching and is cleared when a different file is previewed or the drawer is closed.
 

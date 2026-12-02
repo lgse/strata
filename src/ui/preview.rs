@@ -227,6 +227,13 @@ mod tests;
 
 pub(crate) const PREVIEW_LABEL: &str = "Preview";
 
+/// Re-clicking a context menu’s already selected file emits no GTK selection change.
+pub(in crate::ui) fn confirm_file_click(gesture: &gtk::GestureClick) {
+    if let Some(row) = gesture.widget() {
+        let _ = row.activate_action("preview.confirm-selection", None);
+    }
+}
+
 #[derive(Clone)]
 pub struct PreviewDrawer {
     state: Rc<PreviewState>,

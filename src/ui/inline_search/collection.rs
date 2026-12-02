@@ -466,6 +466,9 @@ fn install_result_interactions(
             .upgrade()
             .and_then(|item| collection_entry(&model_for_release, item.position()))
         {
+            if press_count == 1 {
+                crate::ui::preview::confirm_file_click(gesture);
+            }
             pointer_click(entry, press_count);
         }
     });
