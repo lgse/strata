@@ -10,7 +10,7 @@ stack live in layered crates under `crates/`.
 | --- | --- | --- | --- |
 | `strata-core` | Model, localization (`data/locales`), storage, I/O error text, logging, trusted commands, the UI-thread guard, file-activity tracking | none (`strata-test-support` dev) | `gio`, `glib` |
 | `strata-preview` | Sandbox launcher, the preview helper it runs, document parsers, preview types | `strata-core` (`strata-test-support` dev) | `gio`, `glib`, `poppler`, `gdk-pixbuf` |
-| `strata-fs` | Listing, file operations, trash, volumes, search, jobs, actions, the browser's state (`app`) | `strata-core`, `strata-preview`, optional `strata-test-support` (`test-support` feature / dev) | `gio`, `glib`, `gdk-pixbuf`, `pango` |
+| `strata-fs` | Listing, file operations, trash, volumes, search, jobs, actions, the browser's state (`app`) | `strata-core`, `strata-preview`, optional `strata-test-support` (`test-support` feature / dev) | `gio`, `glib`, `pango` |
 | `strata-desktop` | Portal and D-Bus setup, the updater, integrations, build information, saved settings and per-folder views (`settings`), tab sessions (`tabs_session`), and the key catalog with `KeyPress`, key labels, and `xkbcommon` layout resolution (`keys`) | `strata-core`, `strata-preview`, `strata-fs` (`strata-test-support` dev) | `gio`, `glib`, `xkbcommon` |
 | `strata-qa` | The `--qa` protocol (steps, targets, predicates and their parsers) and the engine that runs a session through its `Backend` trait | none | none (toolkit- and GLib-free) |
 | `strata-test-support` | Test helpers that need no UI toolkit (dev-dependency) | none | `glib`, `rustix`, `tempfile`, `tracing` |
@@ -22,8 +22,9 @@ stack live in layered crates under `crates/`.
 | `strata-app` | The Strata application on Rune: shell, slots, parts, startup, settings UI, file chooser portal, sandboxed thumbnail worker (`--browser-worker`), windowed/offscreen hosts, and (behind `qa`) the `strata-qa` backend | `strata-platform`, `strata-kit`, `strata-components`, `strata-core`, `strata-preview`, `strata-fs`, `strata-desktop`, optional `strata-qa` (`strata-test-support` dev) | `rune`, `rune-kit`, `rune-fx`, `gio`, `glib`, `wgpu`, `xkbcommon` |
 | `strata` (root) | The `strata` binary (`src/main.rs`), integration QA runner (`tests/qa.rs`), and windowed session tests (`tests/window.rs`) | `strata-app` (`strata-qa`, `strata-test-peer` dev) | — |
 
-`cargo deny --workspace check` (`deny.toml`) enforces the layering and bans `gtk4`, `gdk4`,
-`gdk4-wayland`, `gdk4-x11`, `sourceview5`, `gstreamer`, and `gstreamer-app` workspace-wide:
+`cargo deny --workspace check` (`deny.toml`) enforces the layering, restricts `gdk-pixbuf` to
+`strata-preview`, and bans `gtk4`, `gdk4`, `gdk4-wayland`, `gdk4-x11`, `sourceview5`, `gstreamer`,
+and `gstreamer-app` workspace-wide:
 
 - **Rune is pinned once.** `rune`, `rune-kit`, `rune-fx`, and Rune's `[patch.crates-io]`
   entries pin one git rev in the root `Cargo.toml`. Move them together in a dedicated change.
