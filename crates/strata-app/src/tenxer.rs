@@ -224,7 +224,9 @@ impl Part for Tenxer {
         }
         app.tenxer.was_enabled = enabled;
         let reference_open = app.shortcuts.reference.is_open();
-        app.tenxer.prompt.hold_open(reference_open);
+        app.tenxer
+            .prompt
+            .hold_open(reference_open || crate::menus::field_menu_open(app, tx));
         if reference_open {
             changed |= cancel_chord(app);
         }

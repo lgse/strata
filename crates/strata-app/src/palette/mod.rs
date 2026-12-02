@@ -277,6 +277,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     .new_tab_keys(Vec::new())
     .middle_click_opens(false)
     .reduced_motion(frame.cx.is_reduced_motion())
+    .field_menu(false)
     .on_intent(heard);
     if let Some(return_to) = shell::view_focus(app) {
         palette = palette.return_focus_on_open(return_to);

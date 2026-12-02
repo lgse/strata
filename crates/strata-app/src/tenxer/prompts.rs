@@ -77,6 +77,7 @@ pub(crate) fn prompt_builder(app: &App) -> FooterPrompt<App, PromptKind> {
         |app: &mut App| &mut app.tenxer.prompt,
     )
     .labels(spec::prompt_labels())
+    .field_menu(false)
     .on_intent(on_intent);
     match shell::view_focus(app) {
         Some(focus) => builder.focus_return(focus),

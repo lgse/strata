@@ -223,6 +223,7 @@ fn bar(app: &App) -> FilterBar<App> {
     .results(results)
     .previews(|app: &App| field_preview_entry(app).is_some())
     .tab_to_results(false)
+    .field_menu(false)
     .on_intent(heard);
     match place {
         Where::Columns => bar

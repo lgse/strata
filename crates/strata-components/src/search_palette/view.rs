@@ -55,6 +55,8 @@ pub(super) struct Ctx<S> {
     pub reveal: Rc<[Chord]>,
     /// Whether a middle click opens a result ([`SearchPalette::middle_click_opens`]).
     pub middle_opens: bool,
+    /// Whether secondary presses on the field emit [`PaletteIntent::FieldMenu`].
+    pub field_menu: bool,
 }
 
 pub struct SearchPalette<S> {
@@ -68,6 +70,7 @@ pub struct SearchPalette<S> {
     return_focus_on_open: Option<String>,
     reduced_motion: bool,
     middle_opens: bool,
+    field_menu: bool,
     emit: Emit<S>,
 }
 
@@ -88,6 +91,7 @@ impl<S: 'static> SearchPalette<S> {
             return_focus_on_open: None,
             reduced_motion: false,
             middle_opens: true,
+            field_menu: true,
             emit: Rc::new(|_, _, _| {}),
         }
     }
@@ -127,6 +131,13 @@ impl<S: 'static> SearchPalette<S> {
         self
     }
 
+    /// Whether secondary presses on the field emit [`PaletteIntent::FieldMenu`] instead of
+    /// reaching Rune's native field menu (`App::on_field_menu`). Enabled by default.
+    pub fn field_menu(mut self, emit: bool) -> Self {
+        self.field_menu = emit;
+        self
+    }
+
     /// Where the palette's intents go.
     pub fn on_intent(mut self, f: impl Fn(&mut S, PaletteIntent, &mut Tx) + 'static) -> Self {
         self.emit = Rc::new(f);
@@ -153,6 +164,7 @@ impl<S: 'static> SearchPalette<S> {
             new_tab: self.new_tab.into(),
             reveal: self.reveal.into(),
             middle_opens: self.middle_opens,
+            field_menu: self.field_menu,
         };
         let mode = state.mode();
         let title = mode.map_or(String::new(), |m| m.title.clone());
@@ -554,7 +566,7 @@ fn result_row<S: 'static>(
     let k = &look.kit;
     let actions = row_actions(rows, &item.id, handler);
     let (press_box, press_opt) = (actions.press.clone(), actions.press);
-    let (menu_box, menu_opt) = (actions.menu.clone(), actions.menu);
+    let menu_box = actions.menu;
     let middle = actions.middle;
     let pressable = col()
         .key(format!("result-{}", escape(&item.id)))
@@ -577,8 +589,9 @@ fn result_row<S: 'static>(
         .w_full()
         .h(look.row.palette)
         .preserve_focus_on_press(true)
+        // Secondary press stays on the inner pointer box so `active_descendant` does not steal
+        // `Menu` / `Shift+F10` from the focused search field's text-editing menu.
         .on_press_tx(move |s, tx| press_opt(s, tx))
-        .on_secondary_press(move |s, p, tx| menu_opt(s, p, tx))
         .child(pressable)
 }
 

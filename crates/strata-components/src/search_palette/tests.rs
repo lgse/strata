@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use rune::{Color, Cx, El, Env, Key, KeyEvent, PointerButton, Runtime, Tx};
+use rune::{Color, Cx, El, Env, Key, KeyEvent, Mods, PointerButton, Runtime, Tx};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
@@ -47,6 +47,7 @@ struct Host {
     palette: PaletteState,
     thumbs: Option<ThumbnailStore>,
     middle_click: bool,
+    field_menu: bool,
     return_focus: Option<&'static str>,
     show_view: bool,
     heard: Vec<PaletteIntent>,
@@ -58,6 +59,7 @@ impl Host {
             palette,
             thumbs: None,
             middle_click: true,
+            field_menu: true,
             return_focus: None,
             show_view: false,
             heard: Vec::new(),
@@ -69,6 +71,7 @@ fn host_view(h: &Host, _: &mut Cx<Host>) -> El {
     let mut layer = Vec::new();
     let mut p = SearchPalette::new("p", |h: &Host| &h.palette, |h: &mut Host| &mut h.palette)
         .middle_click_opens(h.middle_click)
+        .field_menu(h.field_menu)
         .reduced_motion(true)
         .on_intent(|h: &mut Host, intent, _| h.heard.push(intent));
     if let Some(t) = h.return_focus {
@@ -404,4 +407,76 @@ fn mounted_memoization_a11y_middle_click_return_focus_footer_and_icons() {
         rt.state.palette.highlighted() == Some(1)
             && row(&rt, 0).iter().any(|e| e.text.as_deref() == Some("🔥"))
     );
+}
+
+fn rclick(rt: &mut Runtime<Host>, key: &str) {
+    let [x, y, w, h] = find(rt, key).visible;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.secondary_down(x + w / 2.0, y + h / 2.0);
+    rt.secondary_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn field_menu_and_context_menu_keys_keep_result_row_right_click_separate() {
+    let shift_f10 = KeyEvent {
+        key: Key::Function(10),
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    };
+    let assert_field = |rt: &Runtime<Host>, emit: bool| {
+        let field = rt
+            .state
+            .heard
+            .iter()
+            .any(|i| matches!(i, PaletteIntent::FieldMenu { .. }));
+        let result = rt
+            .state
+            .heard
+            .iter()
+            .any(|i| matches!(i, PaletteIntent::ResultMenu { .. }));
+        assert_eq!(
+            (field, result, rt.popup_menu().is_some()),
+            (emit, false, !emit)
+        );
+    };
+    for field_menu in [true, false] {
+        let (mut p, g) = typed("re");
+        let _ = p.deliver(
+            Answer::new(g, items(&["report.md", "readme.md"])),
+            &mut Tx::default(),
+        );
+        let mut h = Host::new(p);
+        h.field_menu = field_menu;
+        let mut rt = Runtime::new(h, host_view, (960.0, 640.0), Env::new(false, 1.0));
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.palette.highlighted(), Some(0));
+
+        rclick(&mut rt, &field_key("p"));
+        assert_field(&rt, field_menu);
+
+        for ev in [KeyEvent::from(Key::ContextMenu), shift_f10.clone()] {
+            rt.state.heard.clear();
+            let _ = rt.resolve_popup(None);
+            rt.frame(1.0 / 60.0);
+            rt.key(ev);
+            rt.frame(1.0 / 60.0);
+            assert_field(&rt, field_menu);
+        }
+
+        rt.state.heard.clear();
+        let _ = rt.resolve_popup(None);
+        rt.frame(1.0 / 60.0);
+        rclick(&mut rt, &option_key("p", 1));
+        assert!(
+            rt.state
+                .heard
+                .iter()
+                .any(|i| matches!(i, PaletteIntent::ResultMenu { id, .. } if id == "readme.md"))
+                && rt.popup_menu().is_none()
+        );
+    }
 }

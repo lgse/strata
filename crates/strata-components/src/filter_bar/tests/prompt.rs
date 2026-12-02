@@ -243,3 +243,73 @@ fn prompt_lifecycle_candidates_waiting_submit_guards_and_position_hint() {
         );
     }
 }
+
+#[test]
+fn field_menu_toggle_routes_between_intent_and_runes_native_menu() {
+    struct Host {
+        look: strata_kit::look::Look,
+        prompt: PromptState<P>,
+        field_menu: bool,
+        heard: Vec<PromptIntent<P>>,
+    }
+    fn view(h: &Host, cx: &mut rune::Cx<Host>) -> rune::El {
+        let mut layer = Vec::new();
+        let prompt =
+            FooterPrompt::new("prompt", |h: &Host| &h.prompt, |h: &mut Host| &mut h.prompt)
+                .field_menu(h.field_menu)
+                .on_intent(|h: &mut Host, intent, _| h.heard.push(intent));
+        let bar = rune::col()
+            .w_full()
+            .h_full()
+            .children(prompt.build(h, &h.look, cx, &mut layer));
+        rune_kit::root(bar, layer)
+    }
+    let shift_f10 = KeyEvent {
+        key: Key::Function(10),
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    };
+    let check = |rt: &rune::Runtime<Host>, emit: bool| {
+        let emitted = rt
+            .state
+            .heard
+            .iter()
+            .any(|i| matches!(i, PromptIntent::FieldMenu { .. }));
+        assert_eq!((emitted, rt.popup_menu().is_some()), (emit, !emit));
+    };
+    for field_menu in [true, false] {
+        let mut prompt = PromptState::new();
+        let g = query(&prompt.open(P::Go, PromptSpec::go(), "~/d", None));
+        let _ = deliver(&mut prompt, g, &["dev", "docs"], true);
+        let host = Host {
+            look: strata_kit::look::Look::fallback(false),
+            prompt,
+            field_menu,
+            heard: Vec::new(),
+        };
+        let mut rt = rune::Runtime::new(host, view, (600.0, 300.0), rune::Env::new(false, 1.0));
+        rt.frame(1.0 / 60.0);
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("prompt-field"))
+            .expect("prompt-field")
+            .visible;
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        rt.secondary_down(x + w / 2.0, y + h / 2.0);
+        rt.secondary_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(1.0 / 60.0);
+        check(&rt, field_menu);
+
+        for ev in [KeyEvent::from(Key::ContextMenu), shift_f10.clone()] {
+            rt.state.heard.clear();
+            let _ = rt.resolve_popup(None);
+            rt.frame(1.0 / 60.0);
+            rt.key(ev);
+            rt.frame(1.0 / 60.0);
+            check(&rt, field_menu);
+        }
+    }
+}

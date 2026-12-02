@@ -219,3 +219,69 @@ fn filter_targeting_pick_modes_reveal_close_and_focus_handoff() {
     rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
     assert!(!rt.state.filter.is_open() && focused.as_deref() == Some("results"));
 }
+
+#[test]
+fn field_menu_toggle_routes_between_intent_and_runes_native_menu() {
+    struct Host {
+        look: strata_kit::look::Look,
+        filter: FilterState,
+        field_menu: bool,
+        heard: Vec<FilterIntent>,
+    }
+    fn view(h: &Host, _: &mut rune::Cx<Host>) -> rune::El {
+        let bar = FilterBar::new("bar", |h: &Host| &h.filter, |h: &mut Host| &mut h.filter)
+            .field_menu(h.field_menu)
+            .on_intent(|h: &mut Host, intent, _| h.heard.push(intent));
+        rune::col()
+            .w_full()
+            .h_full()
+            .children(bar.build(h, &h.look))
+    }
+    let shift_f10 = KeyEvent {
+        key: Key::Function(10),
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    };
+    let check = |rt: &rune::Runtime<Host>, emit: bool| {
+        let emitted = rt
+            .state
+            .heard
+            .iter()
+            .any(|i| matches!(i, FilterIntent::FieldMenu { .. }));
+        assert_eq!((emitted, rt.popup_menu().is_some()), (emit, !emit));
+    };
+    for field_menu in [true, false] {
+        let mut filter = FilterState::new();
+        let _ = typed(&mut filter, "notes");
+        let host = Host {
+            look: strata_kit::look::Look::fallback(false),
+            filter,
+            field_menu,
+            heard: Vec::new(),
+        };
+        let mut rt = rune::Runtime::new(host, view, (400.0, 200.0), rune::Env::new(false, 1.0));
+        rt.frame(1.0 / 60.0);
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("bar-field"))
+            .expect("bar-field")
+            .visible;
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        rt.secondary_down(x + w / 2.0, y + h / 2.0);
+        rt.secondary_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(1.0 / 60.0);
+        check(&rt, field_menu);
+
+        for ev in [KeyEvent::from(Key::ContextMenu), shift_f10.clone()] {
+            rt.state.heard.clear();
+            let _ = rt.resolve_popup(None);
+            rt.frame(1.0 / 60.0);
+            rt.key(ev);
+            rt.frame(1.0 / 60.0);
+            check(&rt, field_menu);
+        }
+    }
+}

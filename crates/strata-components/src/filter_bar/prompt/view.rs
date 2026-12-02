@@ -10,7 +10,7 @@ use strata_kit::look::Look;
 
 use super::state::{Polled, PromptIntent, PromptState};
 use crate::contract::MatchedText;
-use crate::filter_bar::field::{self, Handlers, Spec};
+use crate::filter_bar::field::{self, Handlers, MenuFn, Spec};
 
 /// The most candidate rows the list shows before it scrolls (Strata's 280 px).
 const ROWS_SHOWN: f32 = 8.0;
@@ -58,6 +58,7 @@ pub struct FooterPrompt<S, K> {
     labels: PromptLabels,
     focus_return: Option<String>,
     on_intent: Option<IntentFn<S, K>>,
+    field_menu: bool,
 }
 
 impl<S, K> Clone for FooterPrompt<S, K> {
@@ -69,6 +70,7 @@ impl<S, K> Clone for FooterPrompt<S, K> {
             labels: self.labels.clone(),
             focus_return: self.focus_return.clone(),
             on_intent: self.on_intent.clone(),
+            field_menu: self.field_menu,
         }
     }
 }
@@ -87,6 +89,7 @@ impl<S: 'static, K: Copy + PartialEq + std::fmt::Debug + 'static> FooterPrompt<S
             labels: PromptLabels::default(),
             focus_return: None,
             on_intent: None,
+            field_menu: true,
         }
     }
 
@@ -104,6 +107,13 @@ impl<S: 'static, K: Copy + PartialEq + std::fmt::Debug + 'static> FooterPrompt<S
     /// Hears the prompt's intents.
     pub fn on_intent(mut self, f: impl Fn(&mut S, PromptIntent<K>, &mut Tx) + 'static) -> Self {
         self.on_intent = Some(Rc::new(f));
+        self
+    }
+
+    /// Whether secondary presses emit [`PromptIntent::FieldMenu`] instead of reaching Rune's
+    /// native field menu (`App::on_field_menu`). Enabled by default.
+    pub fn field_menu(mut self, emit: bool) -> Self {
+        self.field_menu = emit;
         self
     }
 
@@ -366,7 +376,15 @@ impl<S: 'static, K: Copy + PartialEq + std::fmt::Debug + 'static> FooterPrompt<S
 fn handlers<S: 'static, K: Copy + PartialEq + std::fmt::Debug + 'static>(
     p: &Rc<FooterPrompt<S, K>>,
 ) -> Handlers<S> {
-    let (p_edit, p_key, p_change, p_menu) = (p.clone(), p.clone(), p.clone(), p.clone());
+    let (p_edit, p_key, p_change) = (p.clone(), p.clone(), p.clone());
+    let menu = p.field_menu.then(|| {
+        let p_menu = p.clone();
+        Rc::new(move |s: &mut S, at, tx: &mut Tx| {
+            let mut polled = Polled::default();
+            polled.push(PromptIntent::FieldMenu { at });
+            p_menu.route(s, polled, tx);
+        }) as MenuFn<S>
+    });
     Handlers {
         edit: Rc::new(move |s: &mut S| &mut (p_edit.get_mut)(s).edit),
         key: Rc::new(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
@@ -383,10 +401,6 @@ fn handlers<S: 'static, K: Copy + PartialEq + std::fmt::Debug + 'static>(
             let polled = (p_change.get_mut)(s).edited();
             p_change.route(s, polled, tx);
         }),
-        menu: Some(Rc::new(move |s: &mut S, at, tx: &mut Tx| {
-            let mut polled = Polled::default();
-            polled.push(PromptIntent::FieldMenu { at });
-            p_menu.route(s, polled, tx);
-        })),
+        menu,
     }
 }
