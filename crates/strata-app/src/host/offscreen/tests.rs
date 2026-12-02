@@ -92,14 +92,14 @@ fn offscreen_host_glib_listing_launch_wait_and_modifiers() {
             while host.turn() {}
             let ticks = Rc::new(Cell::new(0_u32));
             let count = ticks.clone();
-            let timer = glib::timeout_add_local(Duration::from_millis(1), move || {
+            let timer = glib::timeout_add_local(Duration::from_millis(50), move || {
                 count.set(count.get() + 1);
                 glib::ControlFlow::Continue
             });
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(60));
             let worked = host.turn();
             let after_turn = ticks.get();
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(60));
             let worked_virtual = host.turn_virtual_zero();
             let after_virtual = ticks.get();
             timer.remove();
