@@ -107,12 +107,14 @@ fn idle(host: &mut Offscreen) {
 }
 
 fn open_local(host: &mut Offscreen, path: &Path, count: usize) {
-    host.app().open(Location::local(path));
+    let target = Location::local(path);
+    host.app().open(target.clone());
     assert!(host.run_until(PATIENCE, |h| {
-        h.app()
-            .browser()
-            .column_snapshot(0)
-            .is_some_and(|s| !s.loading && s.count == count)
+        h.app().browser().location_at(0).as_ref() == Some(&target)
+            && h.app()
+                .browser()
+                .column_snapshot(0)
+                .is_some_and(|s| !s.loading && s.count == count)
     }));
     idle(host);
 }
@@ -302,10 +304,19 @@ fn run_local_and_non_utf8(mut host: Offscreen) {
     open_new_item(&mut host, e1, Naming::NewItem);
     replace_field(&mut host, "a/b");
     press(&mut host, Key::Enter, Mods::default());
-    assert!(
-        host.run_until(PATIENCE, |_| folder.path().join("a/b").is_file()
-            && !first.exists())
-    );
+    assert!(host.run_until(PATIENCE, |h| {
+        folder.path().join("a/b").is_file()
+            && !first.exists()
+            && !h.app().browser().has_foreground_operation()
+            && h.app()
+                .browser()
+                .column_snapshot(0)
+                .is_some_and(|s| !s.loading)
+            && h.app().browser().with_column_entries(0, |es| {
+                es.iter().any(|e| e.display_name == "a")
+                    && es.iter().any(|e| e.display_name == "second file")
+            }) == Some(true)
+    }));
     while host.turn() {}
 
     let e2 = entry_named(&host, "second file").1;
@@ -362,10 +373,11 @@ fn run_local_and_non_utf8(mut host: Offscreen) {
         .join(OsStr::from_bytes(b"bad\xffname (1).txt"));
     assert!(host.run_until(PATIENCE, |h| {
         dup.is_file()
+            && !h.app().browser().has_foreground_operation()
             && h.app()
                 .browser()
-                .column_entry_counts(0)
-                .is_some_and(|c| c.total == 2)
+                .column_snapshot(0)
+                .is_some_and(|s| !s.loading && s.count == 2)
     }));
     while host.turn() {}
     let dup_idx = host
