@@ -6,8 +6,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Align, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonMetrics, ButtonVariant, IconButton, IconButtonVariant, Spinner};
+use rune::{Align, Anim, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_kit::{
+    Button, ButtonMetrics, ButtonVariant, IconButton, IconButtonMetrics, IconButtonVariant, Spinner,
+};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::typography;
@@ -63,6 +65,7 @@ const MAX_KEPT_BARS: usize = 64;
 thread_local! {
     static BODY_BARS: RefCell<HashMap<(u64, String), Bar>> = RefCell::new(HashMap::new());
     static FOOTER_WIDTHS: RefCell<HashMap<(u64, String), f32>> = RefCell::new(HashMap::new());
+    static HEADER_HEIGHTS: RefCell<HashMap<(u64, String), f32>> = RefCell::new(HashMap::new());
 }
 
 #[derive(Clone, Copy)]
@@ -79,7 +82,7 @@ impl FooterFit {
     }
 }
 
-fn footer_width_id(key: &str) -> (u64, String) {
+fn dialog_layout_id(key: &str) -> (u64, String) {
     (rune::current_runtime_id(), key.to_owned())
 }
 
@@ -88,7 +91,7 @@ fn stored_footer_width(id: &(u64, String)) -> Option<f32> {
 }
 
 fn release_footer_width(key: &str) {
-    let id = footer_width_id(key);
+    let id = dialog_layout_id(key);
     FOOTER_WIDTHS.with(|widths| {
         widths.borrow_mut().remove(&id);
     });
@@ -103,6 +106,51 @@ fn record_footer_width(id: &(u64, String), width: f32, fit: FooterFit, was_stack
         widths.insert(id.clone(), width);
     });
     fit.stacks(width) != was_stacked
+}
+
+fn stored_header_height(id: &(u64, String)) -> Option<f32> {
+    HEADER_HEIGHTS.with(|heights| heights.borrow().get(id).copied())
+}
+
+fn release_header_height(key: &str) {
+    let id = dialog_layout_id(key);
+    HEADER_HEIGHTS.with(|heights| {
+        heights.borrow_mut().remove(&id);
+    });
+}
+
+fn close_button_top(header_height: f32, close_size: f32) -> f32 {
+    ((header_height - close_size) * 0.5).max(0.0)
+}
+
+fn record_header_height(id: &(u64, String), height: f32, prev_top: f32, close_size: f32) -> bool {
+    HEADER_HEIGHTS.with(|heights| {
+        let mut heights = heights.borrow_mut();
+        if heights.len() >= MAX_KEPT_BARS && !heights.contains_key(id) {
+            heights.clear();
+        }
+        heights.insert(id.clone(), height);
+    });
+    (close_button_top(height, close_size) - prev_top).abs() > 0.25
+}
+
+fn estimated_header_height(
+    look: &Look,
+    has_icon: bool,
+    has_subtitle: bool,
+    has_loading: bool,
+) -> f32 {
+    let mut content_h = typography::line_of(look.ty.title);
+    if has_subtitle {
+        content_h += look.space.xxs + typography::line_of(look.kit.ty.small);
+    }
+    if has_icon {
+        content_h = content_h.max(icon_box_side(look));
+    }
+    if has_loading {
+        content_h = content_h.max(look.icon_size.md);
+    }
+    2.0 * look.space.lg + content_h
 }
 
 fn body_bar(key: &str) -> Bar {
@@ -665,6 +713,7 @@ impl<S: 'static> StrataDialog<S> {
         if !self.shell.is_open() {
             release_body_bar(&self.key);
             release_footer_width(&self.key);
+            release_header_height(&self.key);
             self.shell.build(look, layer);
             return;
         }
@@ -726,7 +775,7 @@ impl<S: 'static> StrataDialog<S> {
 
         let footer_pt = (space.lg - space.sm).max(0.0);
         let fit = footer_fit(&footer, look);
-        let width_id = footer_width_id(&self.key);
+        let width_id = dialog_layout_id(&self.key);
         let stacked =
             fit.stacks(stored_footer_width(&width_id).unwrap_or(self.shell.panel_width()));
         let mut buttons = if stacked { col() } else { row().justify_end() }
@@ -758,6 +807,61 @@ impl<S: 'static> StrataDialog<S> {
             });
         }
 
+        let (header, close_top) = self.build_header(look, danger);
+
+        let body = build_body::<S>(&self.key, self.flex_body, self.body, look);
+
+        let dismiss = self.dismiss.clone();
+        let close_key = format!("{}-close", self.key);
+        let mut close = IconButton::new(look.icon(IconName::Close))
+            .variant(IconButtonVariant::Ghost)
+            .label(self.close_label.clone())
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
+            .build(kit)
+            .key(close_key.clone())
+            .focus_ring(FOCUS_RING_WIDTH, 0.0, accent_ring.alpha(FOCUS_RING_ALPHA))
+            .frame_motion(Anim::INSTANT)
+            .pin(None, Some(close_top), Some(space.lg), None);
+        if self.initial == Focus::Close {
+            close = autofocus_button::<S>(close, &close_key, show_initial_ring);
+        }
+
+        let mut shell = self
+            .shell
+            .footer_keys(footer_keys)
+            .child(header)
+            .child(body)
+            .child(buttons);
+        if self.closable {
+            shell = shell.child(close);
+        }
+        if let Some(sub) = self.subtitle {
+            shell = shell.description(sub);
+        }
+        shell.build(look, layer);
+    }
+
+    fn build_header(&self, look: &Look, danger: bool) -> (El, f32) {
+        let kit = &look.kit;
+        let space = look.space;
+        let close_size = kit
+            .metrics
+            .icon_button
+            .unwrap_or_else(|| IconButtonMetrics::kit(kit))
+            .regular
+            .size;
+        let close_right = space.lg;
+        let header_id = dialog_layout_id(&self.key);
+        let header_h = stored_header_height(&header_id).unwrap_or_else(|| {
+            estimated_header_height(
+                look,
+                self.icon.is_some(),
+                self.subtitle.is_some(),
+                self.loading.is_some(),
+            )
+        });
+        let close_top = close_button_top(header_h, close_size);
+
         let mut title = text(keep_words_whole(&self.title))
             .key(format!("{}-title", self.key))
             .font(look.ty.title)
@@ -779,9 +883,9 @@ impl<S: 'static> StrataDialog<S> {
             .center_y()
             .padding(space.lg)
             .px(space.xl)
-            // Room for the close button pinned in the corner.
+            // Room for the close button pinned vertically centered at the header's right edge.
             .pr(if self.closable {
-                space.xl + look.frame.control + space.md
+                close_right + close_size + space.lg
             } else {
                 space.xl
             })
@@ -804,36 +908,18 @@ impl<S: 'static> StrataDialog<S> {
                     ),
             );
         }
-
-        let body = build_body::<S>(&self.key, self.flex_body, self.body, look);
-
-        let dismiss = self.dismiss.clone();
-        let close_key = format!("{}-close", self.key);
-        let mut close = IconButton::new(look.icon(IconName::Close))
-            .variant(IconButtonVariant::Ghost)
-            .label(self.close_label.clone())
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
-            .build(kit)
-            .key(close_key.clone())
-            .focus_ring(FOCUS_RING_WIDTH, 0.0, accent_ring.alpha(FOCUS_RING_ALPHA))
-            .pin(None, Some(space.lg), Some(space.lg), None);
-        if self.initial == Focus::Close {
-            close = autofocus_button::<S>(close, &close_key, show_initial_ring);
-        }
-
-        let mut shell = self
-            .shell
-            .footer_keys(footer_keys)
-            .child(header)
-            .child(body)
-            .child(buttons);
         if self.closable {
-            shell = shell.child(close);
+            header = header.on_layout_any(move |[_, _, _, h], tx: &mut Tx| {
+                if !h.is_finite() || h <= 0.0 {
+                    tx.live_only();
+                    return;
+                }
+                if !record_header_height(&header_id, h, close_top, close_size) {
+                    tx.live_only();
+                }
+            });
         }
-        if let Some(sub) = self.subtitle {
-            shell = shell.description(sub);
-        }
-        shell.build(look, layer);
+        (header, close_top)
     }
 }
 

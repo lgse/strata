@@ -600,3 +600,84 @@ fn closing_shield_swallows_events_skips_instant_reopens_supersedes_and_isolates_
     click_xy(&mut primary, hx, hy);
     assert_eq!(primary.state.under, 0);
 }
+
+#[test]
+fn loading_spinner_aligns_with_header_close_button() {
+    struct LoadingCase {
+        title: &'static str,
+        subtitle: Option<&'static str>,
+        icon: bool,
+        text_size: u16,
+    }
+    let cases = [
+        LoadingCase {
+            title: "Unlocking volume",
+            subtitle: Some("31 GB Encrypted"),
+            icon: true,
+            text_size: 14,
+        },
+        LoadingCase {
+            title: "Unlocking a very long encrypted external backup volume name",
+            subtitle: Some("31 GB Encrypted"),
+            icon: true,
+            text_size: 14,
+        },
+        LoadingCase {
+            title: "Unlocking volume",
+            subtitle: Some("31 GB Encrypted"),
+            icon: true,
+            text_size: 20,
+        },
+        LoadingCase {
+            title: "Working",
+            subtitle: None,
+            icon: false,
+            text_size: 14,
+        },
+    ];
+    for case in cases {
+        let mut rt = start(
+            case,
+            |s: &LoadingCase, _| {
+                let lk = look(s.text_size);
+                let mut layer = Vec::new();
+                let mut d = StrataDialog::new("unlock", s.title, |_: &mut LoadingCase| {})
+                    .open(true)
+                    .width(440.0)
+                    .blocking(true)
+                    .loading(Some(s.title.into()))
+                    .message("Unlocking will continue in the background.")
+                    .primary("Hide", |_: &mut LoadingCase| {})
+                    .initial_focus(Focus::First)
+                    .close_label("Close dialog");
+                if let Some(sub) = s.subtitle {
+                    d = d.subtitle(sub);
+                }
+                if s.icon {
+                    d = d.icon(IconName::Lock);
+                }
+                d.build(&lk, &mut layer);
+                rune_kit::root(col(), layer)
+            },
+            (720.0, 480.0),
+        );
+        frames(&mut rt, 3);
+        let spinner = find(&rt, "unlock-loading").rect;
+        let close = find(&rt, "unlock-close").rect;
+        let spinner_cy = spinner[1] + spinner[3] * 0.5;
+        let close_cy = close[1] + close[3] * 0.5;
+        assert!(
+            (spinner_cy - close_cy).abs() <= 0.5,
+            "title={:?} text_size={}: spinner center y ({spinner_cy}) != close center y ({close_cy})",
+            rt.state.title,
+            rt.state.text_size,
+        );
+        assert!(
+            spinner[0] + spinner[2] < close[0],
+            "title={:?} text_size={}: spinner ({spinner:?}) overlaps close ({close:?})",
+            rt.state.title,
+            rt.state.text_size,
+        );
+        assert_eq!(foc(&rt).as_deref(), Some("unlock-primary"));
+    }
+}
