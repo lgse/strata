@@ -30,9 +30,14 @@ fn drawn(host: &Offscreen, key: &str) -> bool {
 }
 
 fn focused(host: &mut Offscreen) -> Option<String> {
-    let mut out = None;
-    host.runtime()
-        .update(|_: &mut App, tx: &mut Tx| out = tx.focused().map(str::to_owned));
+    focused_state(host).0
+}
+
+fn focused_state(host: &mut Offscreen) -> (Option<String>, bool) {
+    let mut out = (None, false);
+    host.runtime().update(|_: &mut App, tx: &mut Tx| {
+        out = (tx.focused().map(str::to_owned), tx.focus_visible())
+    });
     idle(host);
     out
 }
@@ -60,12 +65,12 @@ fn open_popover(host: &mut Offscreen) {
     let pt = centre(host, BUTTON);
     click_at(host, pt);
     assert!(host.run_until(PATIENCE, |h| drawn(h, SLIDER)));
-    assert_eq!(focused(host).as_deref(), Some(SLIDER));
+    assert_eq!(focused_state(host), (Some(SLIDER.into()), false));
 }
 
-fn assert_closed(host: &mut Offscreen) {
+fn assert_closed(host: &mut Offscreen, ring: bool) {
     assert!(host.run_until(PATIENCE, |h| !drawn(h, SLIDER)));
-    assert_eq!(focused(host).as_deref(), Some(BUTTON));
+    assert_eq!(focused_state(host), (Some(BUTTON.into()), ring));
 }
 
 #[test]
@@ -138,7 +143,7 @@ fn test_popover(mut host: Offscreen) {
             ..plain
         },
     );
-    assert_closed(&mut host);
+    assert_closed(&mut host, true);
 
     // Focus blur, outside primary/secondary clicks (swallowed), and outside wheel (closes & scrolls).
     open_popover(&mut host);
@@ -149,7 +154,7 @@ fn test_popover(mut host: Offscreen) {
 
     open_popover(&mut host);
     click_at(&mut host, third);
-    assert_closed(&mut host);
+    assert_closed(&mut host, false);
     assert_eq!(browser_holds(&host).0, before_sel);
 
     open_popover(&mut host);
@@ -157,7 +162,7 @@ fn test_popover(mut host: Offscreen) {
     host.runtime().secondary_down(third.0, third.1);
     host.runtime().secondary_up(third.0, third.1);
     idle(&mut host);
-    assert_closed(&mut host);
+    assert_closed(&mut host, false);
     assert_eq!(view::open_menu(&host), None);
 
     open_popover(&mut host);
@@ -173,7 +178,7 @@ fn test_popover(mut host: Offscreen) {
             .phase(GesturePhase::Ended),
     );
     idle(&mut host);
-    assert_closed(&mut host);
+    assert_closed(&mut host, false);
     assert!(host.run_until(PATIENCE, |h| top_of_first(h) != top));
 }
 
@@ -303,7 +308,7 @@ fn nested_popover_keeps_parent_on_child_focus_and_closes_both_on_outside_click()
             let pt = centre(&mut host, P[0]);
             click_at(&mut host, pt);
             assert!(host.run_until(PATIENCE, |_| OPEN.get() == (false, false)));
-            assert_eq!(focused(&mut host).as_deref(), Some(ANCHOR));
+            assert_eq!(focused_state(&mut host), (Some(ANCHOR.into()), false));
         },
     );
 }

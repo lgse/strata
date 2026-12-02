@@ -574,7 +574,7 @@ fn group_row(app: &App) -> El {
                 crate::filter::close_for_regroup(app, tx);
                 shell::regroup(app, tx);
                 close(app);
-                tx.focus(BUTTON, true);
+                tx.focus(BUTTON, tx.focus_visible() || tx.by_keys());
             },
         },
     );
