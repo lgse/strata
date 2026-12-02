@@ -335,7 +335,8 @@ impl Session {
         proc
     }
 
-    /// A new peer process on `display`.
+    /// Spawns a new peer process on `display`. Keep the returned [`Peer`] bound
+    /// for as long as its selections, offers, or windows are needed.
     pub fn peer(&self, display: Display) -> Peer {
         let name = match display {
             Display::Wayland => "peer-wayland",
