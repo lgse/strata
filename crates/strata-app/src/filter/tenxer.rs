@@ -102,15 +102,8 @@ pub(crate) fn current_hit_path(app: &App) -> Option<String> {
     if !open_shown(app, open) {
         return None;
     }
-    let root = open.folder.native_path()?;
     let (_, entry) = targets::under_cursor(app)?;
-    let path = entry.location.native_path()?;
-    Some(
-        path.strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .into_owned(),
-    )
+    super::hits::relative_display_path(&open.folder, &entry.location)
 }
 
 fn non_empty_open(app: &App) -> bool {

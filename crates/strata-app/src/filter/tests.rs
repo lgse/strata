@@ -100,6 +100,19 @@ mod hosted {
             .map(|n| (text(n, "role"), text(n, "name")))
             .collect()
     }
+    fn row_description(h: &Offscreen, name: &str) -> String {
+        let t = h.tree();
+        let node = all(&t, &|n| {
+            matches!(
+                n["role"].as_str(),
+                Some("list-box-option" | "list-item" | "grid-cell")
+            ) && n["name"] == name
+        })
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("row `{name}` not found in tree"));
+        text(node, "description")
+    }
     fn deliver(h: &mut Offscreen, query: &str, items: Vec<SearchItem>, coverage: SearchCoverage) {
         h.runtime().update(|a, tx| {
             let b = Batch {
@@ -251,6 +264,10 @@ mod hosted {
                 std::fs::create_dir(&sub).unwrap();
                 std::fs::write(sub.join("note-b.md"), "nested").unwrap();
                 std::fs::write(sub.join("deep.txt"), "deep").unwrap();
+                let inner = sub.join("inner");
+                std::fs::create_dir(&inner).unwrap();
+                std::fs::write(inner.join("leaf.md"), "leaf").unwrap();
+                let root_prefix = dir.path().to_string_lossy().into_owned();
 
                 // 1. Toggling 10xer & Include subfolders + partial coverage banner across Columns, List, Icons.
                 for (mode, place) in [
@@ -287,7 +304,23 @@ mod hosted {
                     press(&mut h, Key::Text("f".into()), ctrl());
                     type_text(&mut h, "note-b");
                     wait_names(&mut h, place, &["note-b.md"]);
+                    let desc = row_description(&h, "note-b.md");
+                    assert!(
+                        desc.ends_with("alpha-folder/note-b.md") && !desc.contains(&root_prefix),
+                        "{mode} recursive description should be relative, got `{desc}`"
+                    );
                     if mode == "columns" {
+                        // Columns -> List -> Columns preserves relative path in Columns.
+                        press(&mut h, Key::Text("3".into()), ctrl());
+                        assert!(
+                            h.run_until(PATIENCE, |h| Where::shown(h.app()) == Some(Where::List)
+                                && row_description(h, "note-b.md") == "alpha-folder/note-b.md")
+                        );
+                        press(&mut h, Key::Text("1".into()), ctrl());
+                        assert!(h.run_until(PATIENCE, |h| Where::shown(h.app())
+                            == Some(Where::Columns)
+                            && row_description(h, "note-b.md") == "File, alpha-folder/note-b.md"));
+
                         let hit = h.app().filter.items[0].clone();
                         let limit_cov = SearchCoverage {
                             entry_limit: true,
@@ -315,8 +348,40 @@ mod hosted {
 
                     toggle_subfolders(&mut h, false);
                     wait_names(&mut h, place, &[]);
+                    if mode == "columns" {
+                        // Direct child with subfolders off carries no path subtitle.
+                        press(&mut h, Key::Escape, Mods::default());
+                        press(&mut h, Key::Text("f".into()), ctrl());
+                        type_text(&mut h, "note-a");
+                        wait_names(&mut h, place, &["note-a.md"]);
+                        assert_eq!(row_description(&h, "note-a.md"), "File");
+                        press(&mut h, Key::Escape, Mods::default());
+                        press(&mut h, Key::Text("f".into()), ctrl());
+                        type_text(&mut h, "note-b");
+                        wait_names(&mut h, place, &[]);
+                    }
                     toggle_subfolders(&mut h, true);
                     wait_names(&mut h, place, &["note-b.md"]);
+                    if mode == "columns" {
+                        // Filtering nested column (depth 1) strips column 1's folder, not column 0.
+                        press(&mut h, Key::Escape, Mods::default());
+                        h.app().browser().select(0, 0);
+                        assert!(h.run_until(PATIENCE, |h| {
+                            h.app().columns.column_count() >= 2 && Where::Columns.listed(h.app(), 1)
+                        }));
+                        h.runtime()
+                            .update(|_, tx| tx.focus(Where::Columns.view_key(), true));
+                        idle(&mut h);
+                        press(&mut h, Key::Right, Mods::default());
+                        assert!(h.run_until(PATIENCE, |h| h.app().columns.active() == 1));
+                        press(&mut h, Key::Text("f".into()), ctrl());
+                        type_text(&mut h, "leaf");
+                        assert!(h.run_until(PATIENCE, |h| {
+                            !has_pending_search(h.app())
+                                && Where::Columns.shows_hits(h.app(), 1)
+                                && row_description(h, "leaf.md") == "File, inner/leaf.md"
+                        }));
+                    }
                 }
 
                 // 2. 10xer `f`/`s` scope isolation & exit close, low entry limit E2E.
@@ -349,6 +414,14 @@ mod hosted {
                 type_text(&mut h, "deep");
                 press(&mut h, Key::Enter, Mods::default());
                 wait_names(&mut h, Where::Columns, &["deep.txt"]);
+                assert_eq!(
+                    super::super::current_hit_path(h.app()).as_deref(),
+                    Some("alpha-folder/deep.txt")
+                );
+                assert_eq!(
+                    row_description(&h, "deep.txt"),
+                    "File, alpha-folder/deep.txt"
+                );
                 let g1 = h.app().filter.session.generation();
                 h.runtime()
                     .update(|a, _| shell::saved(a).change(|s| s.filter_include_subfolders = true));

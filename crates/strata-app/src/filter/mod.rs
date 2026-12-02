@@ -103,8 +103,11 @@ impl OpenIn {
         update.hits.set_worn(shell::worn(app));
         match self.place {
             Where::Columns => {
-                let paths = hits::paths(&app.filter.found);
                 let details = app.filter.pane.recursive;
+                let paths = match details {
+                    true => hits::paths(&self.folder, &app.filter.found),
+                    false => HashMap::new(),
+                };
                 app.columns.describe_hits(paths, details);
                 app.columns.show_hits(self.depth, update, tx);
             }
