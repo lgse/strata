@@ -891,6 +891,11 @@ pub(super) fn on_layout<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, r: [f32; 4],
     {
         st.reveal(&cfg.key, src, index, tx);
     }
+    if let Some(bar) = cfg.vertical_bar {
+        let lines = line_map(cfg, s).count((cfg.get)(s).0.len());
+        let shown = super::vertical_bar_shown(lines, row_height, viewport.h, bar);
+        changed |= (cfg.get)(s).1.v_bar_shown.replace(shown) != shown;
+    }
     if let Some(on_viewport) = cfg.rest.as_ref().and_then(|r| r.on_viewport.as_ref()) {
         changed |= on_viewport(s, viewport, tx);
     }

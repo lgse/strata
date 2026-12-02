@@ -126,9 +126,21 @@ fn column_width_in(p: &ColumnsParts<'_>, depth: Option<usize>) -> Option<f32> {
     )
 }
 
-fn name_truncated(col_w: f32, rcx: &RowCx<'_>) -> bool {
+fn column_trailing_inset(p: &ColumnsParts<'_>, depth: Option<usize>) -> f32 {
+    let bar_shown = depth
+        .and_then(|d| p.state.column(d))
+        .is_some_and(|c| c.collection.vertical_bar_shown());
+    crate::collection::element::row_trailing_inset(
+        p.look,
+        Some(crate::scroll::BarLook::column(p.look)),
+        bar_shown,
+    )
+}
+
+fn name_truncated(col_w: f32, trailing_inset: f32, rcx: &RowCx<'_>) -> bool {
     let look = rcx.look;
-    let row_chrome = 2.0 * strata_kit::slots::collection::row_inset(look)
+    let row_chrome = strata_kit::slots::collection::row_inset(look)
+        + trailing_inset
         + 2.0 * look.space.xs
         + look.icon_size.md
         + look.space.sm;
@@ -161,7 +173,8 @@ fn row_tooltip_in<'s>(
         return Some(tip);
     }
     let col_w = column_width_in(p, Some(depth))?;
-    name_truncated(col_w, rcx).then(|| Cow::Owned(rcx.entry.shown_name().to_owned()))
+    let trailing = column_trailing_inset(p, Some(depth));
+    name_truncated(col_w, trailing, rcx).then(|| Cow::Owned(rcx.entry.shown_name().to_owned()))
 }
 
 pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlot<S> {

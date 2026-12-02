@@ -329,6 +329,7 @@ pub(super) struct Frame {
     pub config_key: u64,
     pub row_height: f32,
     pub row_gap_y: f32,
+    pub row_trailing_inset: f32,
     pub per_line: usize,
     /// The space left and right of a line of several entries (`Lines::inset`).
     pub inset: f32,
@@ -500,6 +501,7 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
         frame.look_key,
         frame.config_key,
         frame.row_height.to_bits(),
+        frame.row_trailing_inset.to_bits(),
         frame.hover_live,
         versions,
         place,
@@ -667,7 +669,8 @@ fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) 
         .label(entry.name)
         .focus_selected(state.selected)
         .h(frame.row_height)
-        .px(tokens::row_inset(look))
+        .pl(tokens::row_inset(look))
+        .pr(frame.row_trailing_inset)
         .py(frame.row_gap_y)
         .child(inner);
     finish_item(cfg, frame, s, rcx, outer)

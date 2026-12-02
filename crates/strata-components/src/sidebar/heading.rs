@@ -92,7 +92,7 @@ fn heading_body<S>(
         .a11y_hidden();
     let mut h = h
         .pl(slot::ROW_INSET)
-        .pr(super::build::full_row_trailing_pad(look))
+        .pr(super::build::full_row_trailing_pad(look, ctx.bar_shown))
         .gap(look.space.sm)
         .child(
             text(ctx.labels.heading(section))
