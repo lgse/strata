@@ -85,7 +85,7 @@ fn toggle(app: &mut App, tx: &mut Tx) {
     state.slider.set_value(shown);
     state.over = over;
     state.open = true;
-    tx.focus(SLIDER, true);
+    tx.focus(SLIDER, tx.by_keys());
 }
 
 pub(crate) fn follow(app: &mut App, tx: &Tx) -> bool {

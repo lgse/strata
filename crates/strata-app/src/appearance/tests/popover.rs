@@ -167,9 +167,21 @@ fn popover_list_controls_group_hidden_and_customize_columns() {
             shell::preferences(host.app()).group_by_type
                 && !host.app().filter.pane.shows()
                 && view::browser_holds(&host) == held_before
+                && element_of(&host, BUTTON).focus_visible
         );
         view::wait(&mut host, LIST, "grouped", |s| s.entries.len() == 5);
         assert!(host.app().browser().shows_type_groups(0));
+
+        // Pointer-toggling Group by file type returns focus to Appearance without a focus ring.
+        click_visible(&mut host, BUTTON);
+        assert!(host.run_until(PATIENCE, popover_open));
+        click_visible(&mut host, "appearance-group");
+        wait_popover_closed(&mut host, "Group pointer");
+        assert!(
+            !shell::preferences(host.app()).group_by_type
+                && focused(&mut host).as_deref() == Some(BUTTON)
+                && !element_of(&host, BUTTON).focus_visible
+        );
 
         // Hidden files toggles show_hidden; Customize columns opens List headings menu and hides in Columns view.
         open_popover(&mut host);

@@ -166,7 +166,7 @@ impl Closes {
         if let Some(parent) = self.parent {
             parent(app);
         }
-        tx.focus(&self.anchor, true);
+        tx.return_focus(&self.anchor, false);
     }
 }
 

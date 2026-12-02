@@ -38,11 +38,24 @@ fn is_disabled(host: &Offscreen, key: &str) -> bool {
 }
 
 fn focused(host: &mut Offscreen) -> Option<String> {
-    let mut out = None;
-    host.runtime()
-        .update(|_: &mut App, tx: &mut Tx| out = tx.focused().map(str::to_owned));
+    focused_state(host).0
+}
+
+fn focused_state(host: &mut Offscreen) -> (Option<String>, bool) {
+    let mut out = (None, false);
+    host.runtime().update(|_: &mut App, tx: &mut Tx| {
+        out = (tx.focused().map(str::to_owned), tx.focus_visible())
+    });
     idle(host);
     out
+}
+
+fn click_at(host: &mut Offscreen, (cx, cy): (f32, f32)) {
+    host.runtime().pointer_move(cx, cy);
+    host.runtime().pointer_down(cx, cy);
+    host.turn();
+    host.runtime().pointer_up(cx, cy);
+    idle(host);
 }
 
 fn click(host: &mut Offscreen, key: &str) {
@@ -53,12 +66,19 @@ fn click(host: &mut Offscreen, key: &str) {
         .find(|e| !e.exiting && e.key.as_deref() == Some(key))
         .unwrap()
         .visible;
-    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-    host.runtime().pointer_move(cx, cy);
-    host.runtime().pointer_down(cx, cy);
-    host.turn();
-    host.runtime().pointer_up(cx, cy);
-    idle(host);
+    click_at(host, (x + w / 2.0, y + h / 2.0));
+}
+
+fn click_outside_menu(host: &mut Offscreen) {
+    let [x, _, w, _] = host
+        .runtime()
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("sort-menu"))
+        .unwrap()
+        .visible;
+    let px = if x > 16.0 { 8.0 } else { x + w + 16.0 };
+    click_at(host, (px, 8.0));
 }
 
 fn sorted_by(host: &Offscreen, depth: usize) -> Option<SortKey> {
@@ -237,4 +257,117 @@ fn test_recent(mut host: Offscreen) {
     }
     press(&mut host, Key::End, Mods::default());
     assert_eq!(focused(&mut host).as_deref(), Some("sort-case-sensitive"));
+}
+
+fn open_menu_by_keys(host: &mut Offscreen, button: &str) {
+    let key = button.to_owned();
+    host.runtime()
+        .update(move |_: &mut App, tx: &mut Tx| tx.focus(key, true));
+    idle(host);
+    press(host, Key::Enter, Mods::default());
+    assert!(host.run_until(PATIENCE, |h| drawn(h, NAME)));
+    assert_eq!(focused_state(host), (Some(NAME.into()), true));
+}
+
+struct SortCase {
+    button: &'static str,
+    item: &'static str,
+    depth: usize,
+    expected: SortKey,
+}
+
+fn check_sort_button_focus_ring(host: &mut Offscreen, case: SortCase) {
+    let plain = Mods::default();
+
+    // Pointer open + item pick + outside click leaves no visible focus ring on the button.
+    click(host, case.button);
+    assert!(host.run_until(PATIENCE, |h| drawn(h, NAME)));
+    assert_eq!(focused_state(host), (Some(NAME.into()), false));
+    click(host, case.item);
+    assert!(host.run_until(PATIENCE, |h| sorted_by(h, case.depth)
+        == Some(case.expected)));
+    click_outside_menu(host);
+    assert!(host.run_until(PATIENCE, |h| !drawn(h, NAME)));
+    assert_eq!(focused_state(host), (Some(case.button.into()), false));
+
+    // Pointer open + item pick + Escape leaves no visible focus ring on the button.
+    click(host, case.button);
+    assert!(host.run_until(PATIENCE, |h| drawn(h, NAME)));
+    click(host, NAME);
+    assert!(host.run_until(PATIENCE, |h| sorted_by(h, case.depth)
+        == Some(SortKey::Name)));
+    press(host, Key::Escape, plain);
+    assert!(host.run_until(PATIENCE, |h| !drawn(h, NAME)));
+    assert_eq!(focused_state(host), (Some(case.button.into()), false));
+
+    // Keyboard open + Escape preserves the keyboard focus ring on the button.
+    open_menu_by_keys(host, case.button);
+    press(host, Key::Escape, plain);
+    assert!(host.run_until(PATIENCE, |h| !drawn(h, NAME)));
+    assert_eq!(focused_state(host), (Some(case.button.into()), true));
+
+    // Keyboard open + outside pointer click clears the focus ring on the button.
+    open_menu_by_keys(host, case.button);
+    click_outside_menu(host);
+    assert!(host.run_until(PATIENCE, |h| !drawn(h, NAME)));
+    assert_eq!(focused_state(host), (Some(case.button.into()), false));
+}
+
+#[test]
+fn sort_menu_focus_ring_follows_pointer_vs_keyboard_across_views() {
+    hosted_in(
+        MODULE,
+        "columns",
+        "sort_menu_focus_ring_follows_pointer_vs_keyboard_across_views",
+        |mut host| {
+            let folder = folder_of(&[]);
+            let inner = folder.path().join("inner");
+            std::fs::create_dir(&inner).unwrap();
+            std::fs::write(inner.join("a.txt"), "a").unwrap();
+            host.app().open(Location::local(folder.path()));
+            assert!(host.run_until(PATIENCE, |h| view::drawn(h).contains(&"inner".into())));
+            idle(&mut host);
+
+            press(&mut host, Key::Right, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_depth() == Some(1)
+                    && view::drawn(h).contains(&"a.txt".into())
+            }));
+            idle(&mut host);
+
+            check_sort_button_focus_ring(
+                &mut host,
+                SortCase {
+                    button: "columns-sort-1",
+                    item: SIZE,
+                    depth: 1,
+                    expected: SortKey::Size,
+                },
+            );
+
+            switch_view(&mut host, "view-list");
+            let depth = host.app().browser().active_depth().unwrap();
+            check_sort_button_focus_ring(
+                &mut host,
+                SortCase {
+                    button: "list-sort",
+                    item: "sort-field-duration",
+                    depth,
+                    expected: SortKey::Duration,
+                },
+            );
+
+            switch_view(&mut host, "view-icons");
+            let depth = host.app().browser().active_depth().unwrap();
+            check_sort_button_focus_ring(
+                &mut host,
+                SortCase {
+                    button: "icons-sort",
+                    item: SIZE,
+                    depth,
+                    expected: SortKey::Size,
+                },
+            );
+        },
+    );
 }

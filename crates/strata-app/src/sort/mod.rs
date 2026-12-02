@@ -117,7 +117,7 @@ pub(crate) fn toggle(app: &mut App, opener: Opener, tx: &mut Tx) {
         focusing_surface_at: None,
     });
     if let Some(first) = menu::stops(app).first() {
-        tx.focus_when_shown(*first, true);
+        tx.focus_when_shown(*first, tx.by_keys());
     }
 }
 
