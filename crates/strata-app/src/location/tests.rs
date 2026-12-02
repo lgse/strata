@@ -203,13 +203,18 @@ fn strip_focus_hierarchy_menu_middle_click_and_local_submit_flows() {
             host.runtime().button_down(x, y, PointerButton::Middle);
             host.turn();
             host.runtime().button_up(x, y, PointerButton::Middle);
+            let ancestor = Location::local(folder.path());
+            assert!(host.run_until(PATIENCE, |h| {
+                shell::tabs::tabs(h.app()).len() == 2
+                    && h.app().browser().active_location().as_ref() == Some(&ancestor)
+            }));
             idle(&mut host);
             assert_eq!(
                 (
                     shell::tabs::tabs(host.app()).len(),
                     host.app().browser().active_location()
                 ),
-                (2, Some(Location::local(folder.path())))
+                (2, Some(ancestor))
             );
         },
     );

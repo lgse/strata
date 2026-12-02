@@ -250,7 +250,7 @@ fn columns_rename_validation_shortcuts_draft_paths_tab_and_mirror_off() {
             press(&mut host, "Tab");
             wait_field(&mut host, "epsilon");
             let followed = wait(&mut host, "d2 pane", |s| {
-                s.pane_names() == [troot2.as_str(), "d2"]
+                s.pane_names() == [troot2.as_str(), "d2"] && host_listed(s, "d2")
             });
             assert_eq!(followed.panes[1].names(), ["in-delta.txt"]);
             assert_browser_agrees(&host, "Tab no mirror");

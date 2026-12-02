@@ -17,12 +17,14 @@ use crate::{
 const MODULE: &str = "trash::tests";
 
 pub(super) fn open_dir(host: &mut Offscreen, path: &Path, expected: usize) {
-    host.app().open(Location::local(path));
+    let target = Location::local(path);
+    host.app().open(target.clone());
     wait(host, |h| {
-        h.app()
-            .browser()
-            .column_entry_counts(0)
-            .is_some_and(|c| c.total == expected)
+        h.app().browser().location_at(0).as_ref() == Some(&target)
+            && h.app()
+                .browser()
+                .column_snapshot(0)
+                .is_some_and(|s| !s.loading && s.count == expected)
     });
     while host.turn() {}
 }
@@ -364,19 +366,21 @@ fn run_sizing_and_perms(mut host: Offscreen) {
     super::sizes::hold_test_directory_walks(true);
     let _guard = WalkGuard;
     let folder = tempfile::tempdir().unwrap();
-    let (target, link, link_b, sub) = (
+    let (target, link, target_b, link_b, sub) = (
         folder.path().join("target.txt"),
         folder.path().join("link.txt"),
+        folder.path().join("longer_target_b.txt"),
         folder.path().join("link_b.txt"),
         folder.path().join("sub_dir"),
     );
     std::fs::write(&target, vec![b'a'; 4096]).unwrap();
     std::os::unix::fs::symlink("target.txt", &link).unwrap();
+    std::fs::write(&target_b, vec![b'c'; 512]).unwrap();
     std::os::unix::fs::symlink("longer_target_b.txt", &link_b).unwrap();
     std::fs::create_dir(&sub).unwrap();
     std::fs::write(sub.join("nested.bin"), vec![b'b'; 2048]).unwrap();
 
-    open_dir(&mut host, folder.path(), 4);
+    open_dir(&mut host, folder.path(), 5);
     let get = |n: &str| {
         host.app()
             .browser()

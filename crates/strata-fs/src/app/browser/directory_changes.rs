@@ -180,7 +180,7 @@ impl Browser {
     }
 
     fn check_watching_columns_remain(self: &Rc<Self>, depth: usize) {
-        if self.departure_check_pending() || self.file_operation_defers_changes() {
+        if self.file_operation_defers_changes() {
             return;
         }
         let first = (1..=depth)
@@ -191,9 +191,41 @@ impl Browser {
             })
             .last()
             .map_or(depth, |watched| watched - 1);
+        if self.departure_check_pending_at(first) {
+            return;
+        }
         if let Some(location) = self.location_at(first) {
             self.check_departed_directory(first, location, DepartureEvidence::DeeperRemovalReport);
         }
+    }
+
+    /// After `depth` finishes loading, verify an open child column absent from its listing.
+    /// A monitor rescan or manual refresh drops per-entry removal reports, so a removed child
+    /// would otherwise stay open beside the refreshed parent.
+    pub(super) fn check_unlisted_open_child(self: &Rc<Self>, depth: usize) {
+        if self.file_operation_defers_changes() {
+            return;
+        }
+        let child = {
+            let state = self.state.borrow();
+            let Some(parent) = state.location_at(depth) else {
+                return;
+            };
+            let Some(child) = state
+                .location_at(depth + 1)
+                .filter(|child| child.parent().as_ref() == Some(&parent))
+            else {
+                return;
+            };
+            if state.location_position(depth, &child).is_some() {
+                return;
+            }
+            child
+        };
+        if self.departure_check_pending_at(depth + 1) {
+            return;
+        }
+        self.check_departed_directory(depth + 1, child, DepartureEvidence::DeeperRemovalReport);
     }
 
     pub(super) fn handle_root_departure(
@@ -266,13 +298,16 @@ impl Browser {
             }
         });
         let probe = self.source.validate_location_async(departed, emit);
-        self.keep_departure_probe(generation, &answered, probe);
+        self.keep_departure_probe(depth, generation, &answered, probe);
     }
 
-    pub(super) fn departure_check_pending(&self) -> bool {
-        self.departure_probe.borrow().as_ref().is_some_and(|probe| {
-            !probe.answered.get() && probe.generation == self.navigation_generation()
-        })
+    pub(super) fn departure_check_pending_at(&self, depth: usize) -> bool {
+        self.departure_probes
+            .borrow()
+            .get(&depth)
+            .is_some_and(|probe| {
+                !probe.answered.get() && probe.generation == self.navigation_generation()
+            })
     }
 
     fn departure_check_is_current(
@@ -286,13 +321,26 @@ impl Browser {
     }
 
     /// A step that already answered may have started the next one, which must stay.
-    fn keep_departure_probe(&self, generation: u64, answered: &Rc<Cell<bool>>, probe: LoadHandle) {
+    fn keep_departure_probe(
+        &self,
+        depth: usize,
+        generation: u64,
+        answered: &Rc<Cell<bool>>,
+        probe: LoadHandle,
+    ) {
         if !answered.get() && self.navigation_generation() == generation {
-            self.departure_probe.replace(Some(DepartureProbe {
-                generation,
-                answered: answered.clone(),
-                _probe: probe,
-            }));
+            let mut probes = self.departure_probes.borrow_mut();
+            probes.retain(|_, existing| {
+                !existing.answered.get() && existing.generation == generation
+            });
+            probes.insert(
+                depth,
+                DepartureProbe {
+                    generation,
+                    answered: answered.clone(),
+                    _probe: probe,
+                },
+            );
         }
     }
 
@@ -343,7 +391,7 @@ impl Browser {
             }
         });
         let probe = self.source.find_by_identity(departed, identity, emit);
-        self.keep_departure_probe(generation, &answered, probe);
+        self.keep_departure_probe(depth, generation, &answered, probe);
     }
 
     fn leave_departed_directory(
@@ -407,7 +455,7 @@ impl Browser {
             }
         });
         let probe = self.source.validate_location_async(ancestor, emit);
-        self.keep_departure_probe(generation, &answered, probe);
+        self.keep_departure_probe(0, generation, &answered, probe);
     }
 
     pub(super) fn refresh_search_indexes_for(watched: &Location, change: Option<&DirectoryChange>) {

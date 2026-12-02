@@ -173,6 +173,7 @@ impl Browser {
                 if retry_metadata {
                     self.ensure_sorted_after_load(depth);
                 }
+                self.check_unlisted_open_child(depth);
             }
             PublishTerminal::SortingFinished { generation, .. } => {
                 if let Some(generation) = generation {

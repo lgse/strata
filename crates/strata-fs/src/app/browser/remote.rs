@@ -234,6 +234,7 @@ impl Browser {
                     self.emit(BrowserEvent::LoadFinished { depth, truncated });
                     self.report_unresolved_location_reveal(depth, request_id);
                     self.ensure_sorted_after_load(depth);
+                    self.check_unlisted_open_child(depth);
                 }
             }
             RemoteTerminal::Failed {

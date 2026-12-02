@@ -509,8 +509,8 @@ pub struct Browser {
     monitors: RefCell<Vec<ColumnMonitor>>,
     /// The depth-0 folder's identity when it loaded, which finds it after a rename.
     root_identity: RefCell<Option<(Location, ItemIdentity)>>,
-    /// The current step of the one departure check that runs at a time.
-    departure_probe: RefCell<Option<directory_changes::DepartureProbe>>,
+    /// The current step of each depth's in-flight departure check.
+    departure_probes: RefCell<HashMap<usize, directory_changes::DepartureProbe>>,
     freshness: freshness::Freshness,
     metadata_pending: RefCell<HashMap<usize, metadata_fills::PendingQueue>>,
     folder_counts_after_load: RefCell<HashMap<usize, RequestId>>,
@@ -596,7 +596,7 @@ impl Browser {
             loads: RefCell::new(Vec::new()),
             monitors: RefCell::new(Vec::new()),
             root_identity: RefCell::new(None),
-            departure_probe: RefCell::new(None),
+            departure_probes: RefCell::new(HashMap::new()),
             freshness: freshness::Freshness::default(),
             metadata_pending: RefCell::new(HashMap::new()),
             folder_counts_after_load: RefCell::new(HashMap::new()),
