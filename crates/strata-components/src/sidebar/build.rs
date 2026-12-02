@@ -137,13 +137,19 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
         if self.state.last_shown.replace(Some(shown)) != Some(shown) || shown == Step::Hidden {
             self.state.scroll_bar.release();
         }
+        // Keep fill and border color attached while hidden (at zero width) so
+        // `Hidden -> Full` disclosure motion never interpolates from transparent.
         let root = col()
             .key(self.key.clone())
             .h_full()
             .min_h(0.0)
+            .fill(look.kit.c.bg_deep)
             .motion(look.kit.motion.disclosure);
         if shown == Step::Hidden {
-            return root.w(0.0).a11y_hidden();
+            return root
+                .w(0.0)
+                .border_sides([0.0; 4], look.kit.c.border_base)
+                .a11y_hidden();
         }
         let rail = shown == Step::Rail;
         let bar_look = sidebar_bar_look(look, rail);
@@ -192,7 +198,6 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
         );
         let mut root = root
             .w(width)
-            .fill(look.kit.c.bg_deep)
             .border_sides([0.0, 1.0, 0.0, 0.0], look.kit.c.border_base)
             .child(scroll);
         if let Some(f) = self.footer {

@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use rune::{Cursor, Key, KeyEvent, Mods, PointerButton, Runtime};
 use strata_kit::icons::IconName;
-use strata_kit::look::Look;
+use strata_kit::look::{Look, LookParams};
+use strata_kit::transparency::TransparencyParams;
 
 use super::*;
 use crate::contract::dnd::{DropAction, DropActions, DropHover, DropOffer, URI_LIST};
@@ -613,4 +614,65 @@ fn overflowing_row_highlights_clear_scrollbar_and_rebalance_when_fitting() {
         (left_gap - right_gap).abs() < 0.5,
         "non-overflowing sidebar margins must stay balanced: left={left_gap}, right={right_gap}"
     );
+}
+
+fn assert_sidebar_fill_on_step(r: &mut Rig, step: Step, want_fill: rune::Color, label: &str) {
+    r.0.update(move |h, _| h.sb.width.choose(step));
+    for frame in 0..20 {
+        r.0.frame(DT);
+        let el = r.el("places").expect("sidebar mounted");
+        assert_eq!(el.fill, want_fill, "{label} {step:?} frame {frame} fill");
+    }
+}
+
+#[test]
+fn hidden_to_full_keeps_sidebar_fill_and_border_without_transparent_flash() {
+    let transparent_look = Look::fallback(true).with_params(&LookParams {
+        transparency: TransparencyParams {
+            enabled: true,
+            raised_percent: 10,
+            ..TransparencyParams::default()
+        },
+        ..LookParams::default()
+    });
+    let cases = [
+        ("dark opaque", Look::fallback(true), false),
+        ("light opaque", Look::fallback(false), false),
+        ("dark transparent", transparent_look, true),
+    ];
+
+    for (name, look, start_hidden) in cases {
+        let want_fill = look.kit.c.bg_deep;
+        let want_border = look.kit.c.border_base;
+        let mut h = Host::new(look);
+        if start_hidden {
+            h.sb.width.choose(Step::Hidden);
+        }
+        let mut r = Rig::new(h, (460.0, 500.0));
+
+        if !start_hidden {
+            assert_sidebar_fill_on_step(&mut r, Step::Rail, want_fill, name);
+            assert_sidebar_fill_on_step(&mut r, Step::Hidden, want_fill, name);
+        }
+
+        let hidden = r.el("places").expect("hidden sidebar mounted");
+        assert_eq!(hidden.fill, want_fill, "{name} hidden fill");
+        assert_eq!(hidden.border_color, None, "{name} hidden paints no border");
+        assert!(
+            r.el("places-scroll").is_none(),
+            "{name} hidden unmounts scroll"
+        );
+
+        r.0.update(|h, _| h.sb.width.choose(Step::Full));
+        for frame in 0..25 {
+            r.0.frame(DT);
+            let el = r.el("places").expect("reopened sidebar mounted");
+            assert_eq!(el.fill, want_fill, "{name} Hidden->Full frame {frame} fill");
+            assert_eq!(
+                el.border_color,
+                Some(want_border),
+                "{name} Hidden->Full frame {frame} border"
+            );
+        }
+    }
 }
