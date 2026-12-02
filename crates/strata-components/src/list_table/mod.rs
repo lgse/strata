@@ -369,7 +369,8 @@ impl<S: 'static> ListTable<S> {
             .copied()
             .unwrap_or_default()
             .drag_selected_rows(false);
-        base.roles(Roles::LIST)
+        let mut coll = base
+            .roles(Roles::LIST)
             .settings(pointer)
             .on_scroll(move |p| {
                 feed.set(p);
@@ -382,7 +383,6 @@ impl<S: 'static> ListTable<S> {
             })
             .row_height(|_: &S, look: &Look| strata_kit::slots::list::row_height(look))
             .row_gap_y(1.0)
-            .label(self.shared.label.clone().unwrap_or_else(rows::label))
             .content(rows::content(
                 shared,
                 resolved,
@@ -395,7 +395,11 @@ impl<S: 'static> ListTable<S> {
                 }
                 let name = parts.source.entry(index).shown_name();
                 rows::region(&region_resolved, parts.look, name, local)
-            })
+            });
+        if let Some(label) = self.shared.label.clone() {
+            coll = coll.label(label);
+        }
+        coll
     }
 
     /// The table: `base` with its parts and the heading strip.

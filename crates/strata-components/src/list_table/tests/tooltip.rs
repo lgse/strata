@@ -8,7 +8,7 @@ use rune::{Cx, El, Env, Runtime, col, el};
 use strata_kit::look::Look;
 
 use super::super::*;
-use crate::collection::element::{Collection, CollectionState, RowMarks, Slot};
+use crate::collection::element::{Collection, CollectionState, LABEL, RowMarks, Slot};
 use crate::contract::{EntryId, EntryKind, ListEntry, ListSource};
 
 const LONG_NAME: &str = "very-long-list-filename-that-must-be-middle-truncated-in-name-column.txt";
@@ -114,6 +114,24 @@ fn list_tooltip_visibility_updates_and_suppression() {
     let mut rt = Runtime::new(host, view, (640.0, 300.0), Env::new(false, 1.0));
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
+
+    // Primary column inherits Collection's middle-ellipsized default label.
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(LABEL) && e.path.contains("/row-2/"))
+        .expect("list row label");
+    assert!(label.text_cut);
+    let [lx, ly, lw, lh] = label.rect;
+    let offsets: Vec<usize> = (1..32)
+        .filter_map(|i| rt.text_offset_at(&label.path, lx + lw * (i as f32 / 32.0), ly + lh * 0.5))
+        .collect();
+    assert!(offsets.iter().any(|&o| o > 0 && o < 16));
+    assert!(
+        offsets
+            .iter()
+            .any(|&o| o >= LONG_NAME.len() - 4 && o < LONG_NAME.len())
+    );
 
     // Modified visible -> only truncated names show tooltip, waiting 900 ms (resetting on drift).
     assert_eq!(hover_name(&mut rt, "row-1"), None);

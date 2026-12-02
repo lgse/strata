@@ -799,7 +799,7 @@ fn default_icon(rcx: &RowCx<'_>) -> El {
     }
 }
 
-/// The entry's name, cut short with an ellipsis.
+/// The entry's name, middle-ellipsized so the extension stays visible.
 fn default_label(rcx: &RowCx<'_>) -> El {
     let kit = &rcx.look.kit;
     let spans = rcx.state.marks.name_matches.spans(rcx.look);
@@ -809,7 +809,7 @@ fn default_label(rcx: &RowCx<'_>) -> El {
         .a11y_hidden()
         .font(kit.ty.ui_compact)
         .color(kit.c.text_base)
-        .truncate()
+        .truncate_middle()
         .shrink()
         .min_w(0.0)
 }
