@@ -97,9 +97,9 @@ fn qa_session_window_input_clipboard_capture_and_floating_chooser() {
     ] {
         passes(&app, step);
     }
+    let source = s.peer(Display::Wayland);
     let offer = Offer::text("text/plain;charset=utf-8", "pasted.txt");
-    s.peer(Display::Wayland)
-        .set_selection(Selection::Clipboard, Via::DataControl, &[offer]);
+    source.set_selection(Selection::Clipboard, Via::DataControl, &[offer]);
     let copy = json!({"clipboard": format!("copy\nfile://{}/notes.txt", folder.display()), "mime": "x-special/gnome-copied-files"}).to_string();
     let cut = json!({"clipboard_set": {"offers": [{"mime": "x-special/gnome-copied-files", "text": format!("cut\nfile://{}/beta/inside.txt", folder.display())}]}}).to_string();
     for step in [
@@ -145,6 +145,13 @@ fn qa_session_window_input_clipboard_capture_and_floating_chooser() {
         chooser.app_id.as_deref(),
         Some("io.github.lgse.Strata.FileChooser")
     );
+    // Keep the floating chooser out of the left file pane so pointer clicks hit the browser.
+    if chooser.floating {
+        s.sway_command(&format!(
+            "[con_id={}] resize set width 640 px height 460 px, move position 640 340",
+            chooser.id
+        ));
+    }
     s.focus(&browser);
     ask_to_copy(&app);
     let deadline = std::time::Instant::now() + crate::support::timeout();

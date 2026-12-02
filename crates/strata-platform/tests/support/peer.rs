@@ -14,6 +14,10 @@ use strata_test_peer::protocol::{
 use super::{Display, Proc, Session};
 
 /// One peer process, connected to one display of a session.
+///
+/// Dropping a `Peer` kills its child process and tears down any selections,
+/// offers, or windows it owns, so callers must keep it bound while needed.
+#[must_use = "dropping a Peer kills its process and clears its selections and windows"]
 pub struct Peer {
     proc: Proc,
     next_id: Cell<u64>,
@@ -279,6 +283,7 @@ impl Peer {
 
     // ---- selections ----
 
+    /// Claims `selection` via `via`; stays active only while `self` remains alive.
     pub fn set_selection(&self, selection: Selection, via: Via, offers: &[Offer]) {
         self.request(Command::SelectionSet {
             selection,
