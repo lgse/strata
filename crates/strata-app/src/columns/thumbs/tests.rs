@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use strata_core::model::Location;
+use strata_kit::look::{Look, LookParams};
 
-use super::{Sync, Synced};
-use crate::fills::SCROLL_SETTLE;
+use super::{Sync, Synced, Thumbs};
+use crate::{fills::SCROLL_SETTLE, slots::Inbox};
 
 #[test]
 fn poll_sync_decisions_and_held_thumb_deferral_lifecycle() {
@@ -39,4 +40,35 @@ fn poll_sync_decisions_and_held_thumb_deferral_lifecycle() {
     assert!(drag.is_deferring(true) && drag.settled_for_drag(&folder, 2.0, true).is_err());
     assert_eq!(drag.settled_for_drag(&folder, 2.01, false), Ok(true));
     assert!(!drag.is_deferring(false));
+}
+
+#[test]
+fn row_icon_and_thumbnail_step_scale_with_text_size() {
+    let look_at = |text_size| {
+        Look::fallback(false).with_params(&LookParams {
+            text_size,
+            ..Default::default()
+        })
+    };
+    let thumbs = Thumbs::new(Inbox::new().later());
+    let points: Vec<f32> = [8, 13, 14, 24, 48]
+        .into_iter()
+        .map(|ts| {
+            let look = look_at(ts);
+            let pts = Thumbs::icon_points(&look);
+            assert_eq!(pts, look.icon_size.md);
+            assert!(pts <= look.row.columns);
+            pts
+        })
+        .collect();
+    assert!(points.windows(2).all(|w| w[0] < w[1]));
+
+    let (default_look, large_look) = (look_at(13), look_at(48));
+    assert!(thumbs.step(&large_look) > thumbs.step(&default_look));
+    thumbs.set_scale(2.0);
+    assert!(thumbs.step(&large_look) > thumbs.step(&default_look));
+
+    let mut tight = look_at(48);
+    tight.row.columns = 32.0;
+    assert_eq!(Thumbs::icon_points(&tight), 32.0);
 }

@@ -316,5 +316,26 @@ layout_test!(
                 && narrow < wide - 100.0
                 && shell::preferences(h.app()).browser_column_width == saved
         );
+
+        // 4. At extreme text_size=48 on 1200x760, the root column fits inside the strip so
+        // its header Filter button stays clickable, without overwriting saved browser_column_width.
+        h.runtime().update(|a, tx| {
+            shell::saved(a).change(|s| s.text_size = TextSize::new(48));
+            shell::follow_look_tx(a, tx);
+        });
+        settle(&mut h);
+        let filter_btn = el_key(&mut h, "columns-filter-0");
+        assert!(filter_btn.visible[2] > 0.0);
+        let (fx, fy) = (
+            filter_btn.visible[0] + filter_btn.visible[2] * 0.5,
+            filter_btn.visible[1] + filter_btn.visible[3] * 0.5,
+        );
+        h.runtime().pointer_move(fx, fy);
+        h.runtime().pointer_down(fx, fy);
+        h.turn();
+        h.runtime().pointer_up(fx, fy);
+        settle(&mut h);
+        assert!(crate::filter::is_open_in_column(h.app(), 0));
+        assert_eq!(shell::preferences(h.app()).browser_column_width, saved);
     }
 );

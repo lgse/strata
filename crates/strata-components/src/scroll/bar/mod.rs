@@ -253,6 +253,11 @@ impl Bar {
         self.0.follow(p);
     }
 
+    /// Tracks `p` without pulsing an overlay bar visible (for programmatic reveal/pin scrolls).
+    pub fn follow_quiet(&self, p: ScrollPos) {
+        self.0.follow_quiet(p);
+    }
+
     pub fn follow_across(&self, p: ScrollPos) {
         self.0.outer.set(Some(p));
         self.0.layout();
@@ -526,6 +531,13 @@ impl Inner {
         } else if (prev.offset[a] - p.offset[a]).abs() >= 0.5 {
             self.reveal();
         }
+    }
+
+    fn follow_quiet(&self, mut p: ScrollPos) {
+        p.viewport = p.drawn;
+        self.pos.set(p);
+        self.layout();
+        self.settle();
     }
 
     fn reveal(&self) {

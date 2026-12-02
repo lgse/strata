@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{
-    Anim, Cursor, Curve, Easing, El, PointerEvent, TextStyle, Tx, WheelEvent, col, el, icon, row,
-    text,
+    Anim, Cursor, Curve, Easing, El, PointerEvent, ScrollSource, TextStyle, Tx, WheelEvent, col,
+    el, icon, row, text,
 };
 use strata_kit::icons::IconName;
 
@@ -27,8 +27,25 @@ pub(crate) fn viewport_key(key: &str) -> String {
 }
 
 pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
-    let look = cx.look;
     let viewport = viewport_key(cx.key);
+    let content = trail_content(cx, &viewport);
+    let strip = scroll_strip(cx, &viewport, content);
+    let bar_el =
+        cx.state
+            .bar
+            .build::<S>(&format!("{}-crumbs-bar", cx.key), &viewport, cx.bar_look());
+    let bar_row = crate::scroll::anchor(0.0, 0.0, bar_el);
+    let column = col()
+        .w_full()
+        .h(cx.row())
+        .min_w(0.0)
+        .child(strip)
+        .child(bar_row);
+    cx.state.bar.area(column)
+}
+
+fn trail_content<S: 'static>(cx: &Ctx<'_, S>, viewport: &str) -> El {
+    let look = cx.look;
     let crumbs = &cx.trail.crumbs;
     let n = crumbs.len();
     let mut content = row()
@@ -72,47 +89,73 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
             .on_press_tx(opens_the_entry(cx)),
     );
     let access = cx.access;
-    let reveal_key = viewport.clone();
-    content = content.on_layout_tx(move |s: &mut S, _, tx: &mut Tx| {
+    let reveal_key = viewport.to_owned();
+    content.on_layout_tx(move |s: &mut S, _, tx: &mut Tx| {
         let bar = access(s);
         if bar.take_reveal() || bar.should_follow_end() {
+            bar.quiet_scroll.set(true);
             tx.scroll_to_x(reveal_key.clone(), f32::MAX);
         }
         tx.live_only();
-    });
+    })
+}
 
-    let (feed, pin, bar) = (
+fn scroll_strip<S: 'static>(cx: &Ctx<'_, S>, viewport: &str, content: El) -> El {
+    let access = cx.access;
+    let (feed, pin, bar, quiet) = (
         cx.state.feed.clone(),
         cx.state.pin.clone(),
         cx.state.bar.clone(),
+        cx.state.quiet_scroll.clone(),
     );
     let wheel_feed = cx.state.feed.clone();
-    let wheel_key = viewport.clone();
-    let resize_key = viewport.clone();
+    let wheel_quiet = cx.state.quiet_scroll.clone();
+    let wheel_key = viewport.to_owned();
+    let resize_key = viewport.to_owned();
     let menu_bottom = cx.menu_bottom();
-    let strip = row()
-        .key(viewport.clone())
+    row()
+        .key(viewport.to_owned())
         .cursor(Cursor::Text)
         .w_full()
         .h(cx.row())
         .scroll_x()
-        .scroll_edge_fade(look.space.xl)
-        .on_layout_tx(move |s: &mut S, _, tx: &mut Tx| {
-            if access(s).should_follow_end() {
+        .scroll_edge_fade(cx.look.space.xl)
+        .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
+            let state = access(s);
+            let width_changed = state.set_strip_width(rect[2]);
+            if state.should_follow_end() || (width_changed && state.pin.is_pinned()) {
+                state.quiet_scroll.set(true);
                 tx.scroll_to_x(resize_key.clone(), f32::MAX);
             }
-            tx.live_only();
+            if width_changed {
+                tx.instant();
+            } else {
+                tx.live_only();
+            }
         })
         .on_scroll_offset(move |p| {
             feed.set(p);
             pin.observe(p);
-            bar.follow(p);
+            let suppress = match p.source {
+                ScrollSource::None => true,
+                ScrollSource::Programmatic => quiet.replace(false),
+                _ => {
+                    quiet.set(false);
+                    false
+                }
+            };
+            if suppress {
+                bar.follow_quiet(p);
+            } else {
+                bar.follow(p);
+            }
         })
         .on_wheel(move |_: &mut S, ev: WheelEvent, tx: &mut Tx| {
             let p = wheel_feed.get();
             if ev.dy.abs() <= ev.dx.abs() || p.max[0] <= 0.0 {
                 return false;
             }
+            wheel_quiet.set(false);
             tx.scroll_to_x(
                 wheel_key.clone(),
                 (p.offset[0] - ev.dy).clamp(0.0, p.max[0]),
@@ -123,20 +166,7 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
         .on_secondary_press_local(move |s: &mut S, p: PointerEvent, _: &mut Tx| {
             access(s).open_menu(p.window_x, p.window_y - p.y + menu_bottom);
         })
-        .child(content);
-
-    let bar_el =
-        cx.state
-            .bar
-            .build::<S>(&format!("{}-crumbs-bar", cx.key), &viewport, cx.bar_look());
-    let bar_row = crate::scroll::anchor(0.0, cx.band(), bar_el);
-    let column = col()
-        .w_full()
-        .h(cx.row())
-        .min_w(0.0)
-        .child(strip)
-        .child(bar_row);
-    cx.state.bar.area(column)
+        .child(content)
 }
 
 fn gap<S: 'static>(cx: &Ctx<'_, S>, name: String) -> El {
@@ -280,6 +310,18 @@ fn copy_path_button<S: 'static>(cx: &Ctx<'_, S>, fade: Anim) -> El {
         )
 }
 
+/// Max width for the current crumb so it stays clear of the left edge fade and viewport
+/// boundary while leaving room for the trailing Copy path button and end click target.
+fn current_max_width<S>(cx: &Ctx<'_, S>, n: usize) -> Option<f32> {
+    let strip_w = cx.state.strip_width();
+    if strip_w <= 0.0 {
+        return None;
+    }
+    let fade = if n > 1 { cx.look.space.xl } else { 0.0 };
+    let reserved = cx.row() + cx.look.space.xl + fade;
+    Some((strip_w - reserved).max(cx.row()))
+}
+
 /// The current folder: a label in the accent, and the Copy path button.
 fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
     let look = cx.look;
@@ -297,24 +339,37 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
         .px(look.space.xs)
         .gap(look.space.xxs)
         .items_center();
-    if let Some(badge) = crumb.badge {
+    let max_w = current_max_width(cx, n);
+    if let Some(max_w) = max_w {
+        name = name.max_w(max_w).min_w(0.0);
+    }
+    let badge_w = if let Some(badge) = crumb.badge {
         name = name.child(
             icon(look.icon(badge), look.icon_size.sm)
                 .color(k.c.icon_accent)
                 .a11y_hidden(),
         );
-    }
+        look.icon_size.sm + look.space.xxs
+    } else {
+        0.0
+    };
     let current_font = TextStyle {
         weight: k.ty.ui_medium.weight,
         ..k.ty.ui_compact
     };
-    name = name.child(
-        text(elide_middle(&crumb.label, CRUMB_CHARS).into_owned())
-            .font(current_font)
-            .color(k.c.text_accent)
-            .label(crumb.label.clone())
-            .description(crumb.description.clone()),
-    );
+    let mut label = text(elide_middle(&crumb.label, CRUMB_CHARS).into_owned())
+        .font(current_font)
+        .color(k.c.text_accent)
+        .truncate_middle()
+        .shrink()
+        .min_w(0.0)
+        .label(crumb.label.clone())
+        .description(crumb.description.clone());
+    if let Some(max_w) = max_w {
+        let text_max = (max_w - 2.0 * look.space.xs - badge_w).max(0.0);
+        label = label.max_w(text_max);
+    }
+    name = name.child(label);
     row()
         .key(format!("{}-item-{}", cx.key, n - 1))
         .role("none")

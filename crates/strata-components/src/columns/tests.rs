@@ -73,4 +73,29 @@ fn columns_fit_and_entrance_transitions() {
         (2, Entrance::Fade, slot)
     );
     assert_ne!(st.column_key(1), Some("t-col-2".into()));
+
+    // Extreme text_size where scaled STANDARD exceeds viewport cap narrows drawn width without
+    // corrupting the saved base width, and zooming back restores the saved width.
+    let large = Look::fallback(false).with_params(&strata_kit::look::LookParams {
+        text_size: 48,
+        ..Default::default()
+    });
+    let mut capped = super::ColumnsState::new("c", crate::scroll::Autoscroll::new());
+    capped.push(open, super::Focus::Column, &large, &mut tx);
+    capped.set_width_cap(Some(999.0));
+    assert!(capped.narrow_to_cap(&large, &mut tx));
+    let fit_large = super::fit::columns_fit(&capped, &large, &DrawerRules::STRATA);
+    assert_eq!(
+        (
+            fit_large.navigated,
+            fit_large.standard_column,
+            capped.column(0).unwrap().width()
+        ),
+        (999.0, 999.0, STANDARD)
+    );
+    let _ = capped.tick_widths(&look, &mut tx);
+    assert_eq!(
+        super::fit::columns_fit(&capped, &look, &DrawerRules::STRATA).navigated,
+        STANDARD
+    );
 }

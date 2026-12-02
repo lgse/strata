@@ -216,6 +216,9 @@ impl<S> Ctx<'_, S> {
     }
 
     pub fn bar_look(&self) -> BarLook {
-        BarLook::app(self.look).horizontal()
+        let mut bar = BarLook::app(self.look).horizontal();
+        let max_thick = (self.row() * 0.5).max(bar.thickness);
+        bar.hover_thickness = bar.hover_thickness.map(|w| w.min(max_thick));
+        bar
     }
 }

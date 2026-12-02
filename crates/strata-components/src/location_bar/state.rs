@@ -116,9 +116,12 @@ pub struct LocationBarState {
     reveal: bool,
     /// Navigations so far: the crumb row's key, so each new trail mounts afresh.
     trail_generation: u64,
+    /// Last laid-out width of the breadcrumb viewport, used to bound the current crumb.
+    strip_width: f32,
     pub(crate) feed: ScrollFeed,
     pub(crate) pin: EndPin,
     pub(crate) bar: Bar,
+    pub(crate) quiet_scroll: Rc<Cell<bool>>,
     pub(crate) handler: HandlerSlot,
 }
 
@@ -157,9 +160,11 @@ impl Default for LocationBarState {
             copied: None,
             reveal: true,
             trail_generation: 0,
+            strip_width: 0.0,
             feed: ScrollFeed::new(),
             pin: EndPin::new(),
             bar: Bar::new(),
+            quiet_scroll: Rc::new(Cell::new(false)),
             handler: HandlerSlot::default(),
         }
     }
@@ -467,6 +472,18 @@ impl LocationBarState {
 
     pub(crate) fn trail_generation(&self) -> u64 {
         self.trail_generation
+    }
+
+    pub(crate) fn strip_width(&self) -> f32 {
+        self.strip_width
+    }
+
+    pub(crate) fn set_strip_width(&mut self, width: f32) -> bool {
+        if !width.is_finite() || width <= 0.0 || (self.strip_width - width).abs() <= 0.5 {
+            return false;
+        }
+        self.strip_width = width;
+        true
     }
 
     /// Whether the crumbs should scroll to their end the next time they lay out, and forgets it.

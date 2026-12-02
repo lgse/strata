@@ -812,18 +812,31 @@ impl ColumnsState {
             .collect()
     }
 
+    /// Effective minimum drawn width: one scaled standard column, narrowed to `self.cap`
+    /// when the viewport itself is narrower than a standard column.
+    pub(super) fn drawn_floor(&self, scale: f32) -> f32 {
+        let standard = width::drawn(width::STANDARD, scale);
+        match self.cap {
+            Some(cap) => standard.min(cap),
+            None => standard,
+        }
+    }
+
     /// Column `depth`'s width as drawn now: its own, or a resize's live one.
     pub(super) fn drawn_width(&self, depth: usize, c: &ColumnState, scale: f32) -> f32 {
-        match &self.resize {
+        let standard = width::drawn(width::STANDARD, scale);
+        let floor = self.drawn_floor(scale);
+        let w = match &self.resize {
             Some(r) if r.depth == depth => width::drawn(r.live, scale),
             _ => {
                 let w = width::drawn(c.width, scale);
                 match c.limit {
-                    Some(limit) => w.min(limit.max(width::drawn(width::STANDARD, scale))),
+                    Some(limit) => w.min(limit.max(floor)),
                     None => w,
                 }
             }
-        }
+        };
+        if floor < standard { w.min(floor) } else { w }
     }
 
     /// Every open column at `base` points (an edge's release spreads its width), none narrowed.
@@ -848,8 +861,7 @@ impl ColumnsState {
             return false;
         };
         let scale = width::scale(look);
-        let floor = width::drawn(width::STANDARD, scale);
-        let target = cap.max(floor);
+        let target = cap.max(self.drawn_floor(scale));
         let mut narrowed = false;
         for c in &mut self.columns {
             if width::drawn(c.width, scale).min(c.limit.unwrap_or(f32::INFINITY)) > target {

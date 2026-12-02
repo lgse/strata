@@ -508,4 +508,11 @@ fn cancellation_backoff_toggle_relocate_upgrades_pruning_and_recovery() {
     assert_eq!(st.ready_pixels(k).unwrap().1, [16, 9]);
     st.set_enabled(false);
     assert!(st.ready_pixels(k).is_none());
+
+    // Corner badges stay strictly inside small icons (text_size = 8) while keeping large tile caps.
+    let small = part::badge_size(10.0);
+    assert!((1.0..10.0).contains(&small));
+    assert_eq!(part::badge_size(16.0), 10.0);
+    assert_eq!(part::badge_size(59.0), 24.0);
+    assert_eq!(part::badge_size(256.0), 24.0);
 }

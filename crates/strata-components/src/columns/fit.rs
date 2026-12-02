@@ -9,7 +9,7 @@ use crate::preview_drawer::{ColumnsFit, DrawerRules};
 
 pub(super) fn columns_fit(st: &ColumnsState, look: &Look, rules: &DrawerRules) -> ColumnsFit {
     let spans = st.spans(look);
-    let standard = width::drawn(width::STANDARD, width::scale(look));
+    let standard = st.drawn_floor(width::scale(look));
     let Some(&(left, right)) = spans.get(st.active.min(spans.len().saturating_sub(1))) else {
         return ColumnsFit::new(rules, 0.0, 0.0).standard_column(standard);
     };
