@@ -299,9 +299,12 @@ impl ShownView {
 
     /// Whether the view shown now is part `P`.
     pub(crate) fn is<P: 'static>(&self) -> bool {
-        self.0
-            .get()
-            .is_some_and(|(_, kind)| kind == TypeId::of::<P>())
+        self.kind() == Some(TypeId::of::<P>())
+    }
+
+    /// The `TypeId` of the view shown now, if any.
+    pub(crate) fn kind(&self) -> Option<TypeId> {
+        self.0.get().map(|(_, kind)| kind)
     }
 
     pub(crate) fn follow<S>(&self, registry: Registry<'_, S>) {

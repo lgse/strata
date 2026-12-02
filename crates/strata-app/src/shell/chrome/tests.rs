@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Key, KeyEvent, Mods, PointerButton};
+use rune::{Color, Key, KeyEvent, Mods, PointerButton};
 use strata_core::model::Location;
 
 use super::mouse_history_blocked;
@@ -10,7 +10,7 @@ use crate::{
     shell,
     test_support::{
         PATIENCE, send_key,
-        view::{hosted_in, idle},
+        view::{hosted_in, hosted_with, idle},
     },
 };
 
@@ -147,6 +147,154 @@ fn mouse_history_navigates_across_views_and_is_blocked_by_overlays_and_edits() {
             assert!(!mouse_history_blocked(host.app()));
             click(&mut host, listing, PointerButton::Back);
             wait_loc(&mut host, &root);
+        },
+    );
+}
+
+const VIEW_ROOTS: [&str; 3] = ["columns-host", "icons-pane", "list-pane"];
+const FRAME_DT: f64 = 1.0 / 60.0;
+
+fn ctrl() -> Mods {
+    Mods {
+        ctrl: true,
+        cmd: true,
+        ..Mods::default()
+    }
+}
+
+fn assert_body_files_fill(host: &Offscreen, transparent: bool, ctx: &str) {
+    let body = host
+        .runtime_ref()
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("body-files"))
+        .expect("body-files mounted");
+    if transparent {
+        assert_eq!(body.fill, Color::TRANSPARENT, "{ctx}: no double-composite");
+    } else {
+        assert_eq!(body.fill, host.app().look.kit.c.bg_base, "{ctx}: bg_base");
+        assert_eq!(body.fill.a, 1.0, "{ctx}: opaque alpha");
+    }
+}
+
+fn assert_view_switch_frames(
+    host: &mut Offscreen,
+    root_key: &str,
+    header_key: Option<&str>,
+    transparent: bool,
+    ctx: &str,
+) {
+    for frame in 0..8 {
+        host.step_virtual(if frame == 0 { 0.0 } else { FRAME_DT });
+        assert_body_files_fill(host, transparent, ctx);
+        let elements = host.runtime_ref().elements();
+        for key in VIEW_ROOTS {
+            let exiting = elements
+                .iter()
+                .any(|e| e.exiting && e.key.as_deref() == Some(key));
+            assert!(
+                !exiting,
+                "{ctx} frame {frame}: {key} must not linger exiting"
+            );
+        }
+        let root = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(root_key))
+            .unwrap_or_else(|| panic!("{ctx} frame {frame}: {root_key} mounted"));
+        assert_eq!(root.opacity, 1.0, "{ctx} frame {frame}: {root_key} opacity");
+        if let Some(header) = header_key {
+            let bar = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(header))
+                .unwrap_or_else(|| panic!("{ctx} frame {frame}: {header} mounted"));
+            assert_eq!(bar.opacity, 1.0, "{ctx} frame {frame}: {header} opacity");
+        }
+    }
+}
+
+fn configure_look(host: &mut Offscreen, transparent: bool, reduce_motion: bool) {
+    host.runtime().update(move |app, tx| {
+        shell::saved(app).change(|s| s.reduce_motion = reduce_motion);
+        shell::saved(app).change_transparency(|t| {
+            t.enabled = transparent;
+            t.background_transparency = 15;
+            t.raised_surface_transparency = 10;
+        });
+        shell::follow_look(app);
+        tx.instant();
+    });
+    idle(host);
+}
+
+#[test]
+fn view_switches_never_crossfade_or_drop_opaque_backing() {
+    let switches = [
+        ('2', "icons-pane", Some("icons-header"), "Columns->Icons"),
+        ('3', "list-pane", Some("list-header"), "Icons->List"),
+        ('2', "icons-pane", Some("icons-header"), "List->Icons"),
+        ('1', "columns-host", None, "Icons->Columns"),
+        ('3', "list-pane", Some("list-header"), "Columns->List"),
+        ('1', "columns-host", None, "List->Columns"),
+    ];
+    let cases = [
+        ("opaque-animated", false, false),
+        ("opaque-reduce-motion", false, true),
+        ("transparent-animated", true, false),
+    ];
+
+    hosted_with(
+        "shell::chrome::tests",
+        "columns",
+        "transparency_enabled = false\nreduce_motion = false\n".to_owned(),
+        "view_switches_never_crossfade_or_drop_opaque_backing",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let child = dir.path().join("documents");
+            std::fs::create_dir(&child).expect("documents");
+            std::fs::write(child.join("note.txt"), b"hello\n").expect("note");
+            std::fs::write(dir.path().join("readme.md"), b"hi\n").expect("readme");
+            let root = Location::local(dir.path());
+            host.app().open(root.clone());
+            wait_loc(&mut host, &root);
+
+            for (label, transparent, reduce_motion) in cases {
+                configure_look(&mut host, transparent, reduce_motion);
+                assert_body_files_fill(&host, transparent, &format!("{label} at rest"));
+                for (digit, root_key, header_key, step) in switches {
+                    send_key(
+                        &mut host,
+                        KeyEvent {
+                            key: Key::Command(digit),
+                            mods: ctrl(),
+                        },
+                    );
+                    let ctx = format!("{label} {step}");
+                    assert_view_switch_frames(&mut host, root_key, header_key, transparent, &ctx);
+                }
+            }
+
+            // Toggling transparency off restores opaque backing without restart, and opening
+            // a child column on a later commit still animates normally.
+            configure_look(&mut host, false, false);
+            assert_body_files_fill(&host, false, "live toggle transparency off");
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            let child_loaded = host.run_until(PATIENCE, |h| {
+                h.app()
+                    .browser()
+                    .column_snapshot(1)
+                    .is_some_and(|c| !c.loading)
+            });
+            assert!(child_loaded, "child column loaded after view round-trip");
+            assert!(
+                host.step_virtual(FRAME_DT),
+                "child column entrance still animates after view switch"
+            );
         },
     );
 }

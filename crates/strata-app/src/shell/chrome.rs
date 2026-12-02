@@ -478,14 +478,21 @@ impl Placed {
         let tabs = strip.and_then(|strip| (strip.build)(app, close, frame));
         let location = built(app, Slot::Location, frame).pop();
         let sidebar = built(app, Slot::Sidebar, frame).pop();
+        let view_switched = view_switched(app);
         let mut files = built(app, Slot::View, frame).pop().map(|view| {
-            view.on_focus_within_change(|app: &mut App, within, tx: &mut Tx| {
-                if !within && app.tenxer.bookmark_pending {
-                    crate::tenxer::cancel_chord(app);
-                } else {
-                    tx.live_only();
-                }
-            })
+            let mut view = view
+                .transition(rune::Transition::none())
+                .on_focus_within_change(|app: &mut App, within, tx: &mut Tx| {
+                    if !within && app.tenxer.bookmark_pending {
+                        crate::tenxer::cancel_chord(app);
+                    } else {
+                        tx.live_only();
+                    }
+                });
+            if view_switched {
+                view = view.instant_entrances();
+            }
+            view
         });
         if let Some(wrap) = app.window.here.parts.drawer() {
             files = files.map(|files| wrap(app, files, frame));
@@ -519,6 +526,27 @@ impl Placed {
     }
 }
 
+/// Whether the active `Slot::View` kind is mounting on this commit.
+///
+/// Tracks `mounted_at_commit` against `rune::commit_generation()` so multi-pass virtual-list
+/// measurements within the same commit keep `.instant_entrances()` attached, while subsequent
+/// commits in the same view animate normally.
+fn view_switched(app: &App) -> bool {
+    let Some(current) = app.window.shown.kind() else {
+        app.window.rendered_view.set(None);
+        return false;
+    };
+    let commit = rune::commit_generation();
+    let mounted_at = match app.window.rendered_view.get() {
+        Some((prev, mounted_at)) if prev == current => mounted_at,
+        _ => {
+            app.window.rendered_view.set(Some((current, commit)));
+            commit
+        }
+    };
+    mounted_at == commit
+}
+
 const BODY_FILES: &str = "body-files";
 
 /// The key of the files viewport above the footer and outside the sidebar and preview drawer.
@@ -549,7 +577,7 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0);
-    if files.is_none() {
+    if files.is_none() || !app.look.transparency.enabled {
         files_col = files_col.fill(app.look.kit.c.bg_base);
     }
     let files = files_col
