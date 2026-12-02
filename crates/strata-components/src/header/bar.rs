@@ -110,7 +110,7 @@ impl<'a> Header<'a> {
             .w_full()
             .h(look.frame.bar + 2.0 * look.frame.inset)
             .pl(look.space.xs)
-            .pr(look.space.sm)
+            .pr(trailing_inset(look))
             .gap(look.space.xs)
             .items_center()
             .fill(k.c.bg_deep)
@@ -155,7 +155,21 @@ pub fn warning_icon(look: &Look, key: impl Into<String>, message: &str) -> El {
         )
 }
 
+/// Horizontal trailing inset for top-bar chrome so the rightmost square action button sits
+/// equidistant from the top and right edges across frame densities and text sizes.
+pub fn trailing_inset(look: &Look) -> f32 {
+    let bar_height = look.frame.bar + 2.0 * look.frame.inset;
+    let (_, button_size) = control_spec(look);
+    ((bar_height - 1.0 - button_size) / 2.0)
+        .round()
+        .max(look.space.xs)
+}
+
 fn control_size(look: &Look) -> ControlSize {
+    control_spec(look).0
+}
+
+fn control_spec(look: &Look) -> (ControlSize, f32) {
     let m = look
         .kit
         .metrics
@@ -171,5 +185,7 @@ fn control_size(look: &Look) -> ControlSize {
     ]
     .into_iter()
     .min_by(|a, b| (a.0 - points).abs().total_cmp(&(b.0 - points).abs()))
-    .map_or(ControlSize::Regular, |(_, size)| size)
+    .map_or((ControlSize::Regular, m.regular.size), |(width, size)| {
+        (size, width)
+    })
 }

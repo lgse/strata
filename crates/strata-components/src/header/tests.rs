@@ -200,3 +200,137 @@ fn chrome_buttons_frame_resize_bands_and_header_return() {
         assert_eq!(rt.state.actions, [want]);
     }
 }
+
+struct AlignmentHost {
+    look: Look,
+    trail: crate::location_bar::Trail,
+    loc: crate::location_bar::LocationBarState,
+    window_buttons: WindowButtons,
+}
+
+fn alignment_view(h: &AlignmentHost, cx: &mut Cx<AlignmentHost>) -> El {
+    use crate::location_bar::LocationBar;
+    use strata_kit::icons::IconName;
+
+    let mut layer = Vec::new();
+    let loc = LocationBar::new(
+        "location",
+        &h.look,
+        &h.trail,
+        &h.loc,
+        |h: &mut AlignmentHost| &mut h.loc,
+        |_, _, _| {},
+    )
+    .build(cx, &mut layer);
+    let toggle = super::action(&h.look, IconName::Sidebar, "Compact sidebar")
+        .build(&h.look.accent_icon_kit())
+        .key("header-sidebar-toggle");
+    let settings = super::action(&h.look, IconName::Settings, "Settings")
+        .build(&h.look.accent_icon_kit())
+        .key("header-settings");
+    let bar = Header::new("header", &h.look)
+        .leading(toggle)
+        .center(loc)
+        .action(settings)
+        .window_buttons(
+            h.window_buttons,
+            &WindowChrome::default(),
+            &HeaderLabels::default(),
+            |_: &mut AlignmentHost, _, _| {},
+        )
+        .build();
+    rune_kit::root(rune::col().w_full().h_full().child(bar), layer)
+}
+
+fn mount_alignment(
+    frame_density: u8,
+    text_size: u16,
+    scale: f32,
+    window_buttons: WindowButtons,
+) -> Runtime<AlignmentHost> {
+    use crate::location_bar::{Crumb, LocationBarState, Trail};
+    use strata_kit::fonts::{FAMILIES, FONTS};
+    use strata_kit::look::LookParams;
+
+    fn unused() -> AlignmentHost {
+        unreachable!()
+    }
+    let look = Look::fallback(false).with_params(&LookParams {
+        frame_density,
+        text_size,
+        ..LookParams::default()
+    });
+    let host = AlignmentHost {
+        look,
+        trail: Trail::new(
+            vec![Crumb::new("0", "~"), Crumb::new("1", "my-vault")],
+            "~/my-vault",
+        ),
+        loc: LocationBarState::new(),
+        window_buttons,
+    };
+    let mut rt = rune::App::new(rune::AppSpec {
+        fonts: FONTS,
+        families: FAMILIES,
+        ..rune::AppSpec::new("HeaderAlignment", (800.0, 100.0), unused, alignment_view)
+    })
+    .init(move || host)
+    .headless_runtime((800.0, 100.0), Env::new(false, scale));
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn breadcrumb_alignment_matches_edit_entry_and_trailing_button_balances_edge_insets() {
+    let glyph_y_bands = |rt: &Runtime<AlignmentHost>, scale: f32| -> Vec<(f32, f32)> {
+        // Skip the leading sidebar toggle icon (x < 30 pt) and collect the trail/entry glyphs.
+        rt.instances
+            .iter()
+            .filter(|i| {
+                i.params[1] == 2.0 && i.rect[0] >= 30.0 * scale && i.rect[0] < 260.0 * scale
+            })
+            .map(|i| (i.rect[1], i.rect[1] + i.rect[3]))
+            .collect()
+    };
+
+    let tiled = WindowButtons {
+        minimize: false,
+        maximize: false,
+        close: false,
+    };
+
+    for (frame_density, text_size, scale, buttons, rightmost_key) in [
+        (0, 13, 1.0, WindowButtons::default(), "header-close"),
+        (0, 13, 1.25, WindowButtons::default(), "header-close"),
+        (4, 13, 1.0, WindowButtons::default(), "header-close"),
+        (4, 13, 1.0, tiled, "header-settings"),
+        (0, 12, 1.0, tiled, "header-settings"),
+        (0, 16, 1.0, WindowButtons::default(), "header-close"),
+    ] {
+        let mut rt = mount_alignment(frame_density, text_size, scale, buttons);
+        let rightmost = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(rightmost_key))
+            .expect(rightmost_key);
+        let top_inset = rightmost.rect[1];
+        let right_inset = 800.0 - (rightmost.rect[0] + rightmost.rect[2]);
+        assert!(
+            (top_inset - right_inset).abs() <= 0.01,
+            "density={frame_density} sz={text_size} scale={scale} {rightmost_key}: top={top_inset} right={right_inset}"
+        );
+
+        let crumb_y = glyph_y_bands(&rt, scale);
+        assert_eq!(crumb_y.len(), 10, "expected 10 glyphs for `~ / my-vault`");
+
+        rt.update(|h, _| {
+            let _ = h.loc.begin_edit("~/my-vault");
+        });
+        rt.frame(0.0);
+        let edit_y = glyph_y_bands(&rt, scale);
+        assert_eq!(
+            crumb_y, edit_y,
+            "breadcrumb and edit glyphs must share vertical alignment (density={frame_density} sz={text_size} scale={scale})"
+        );
+    }
+}
