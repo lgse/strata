@@ -152,7 +152,25 @@ fn open_folder_departures_multi_column_and_navigation_boundaries() {
     let events = observe_events(&browser);
     source.missing.borrow_mut().insert(open.clone());
     source.directory_monitor(&open)(DirectoryChange::Remove(open.clone()));
-    assert!(open_path(&browser) == [parent, open.clone()] && events.borrow().is_empty());
+    assert!(open_path(&browser) == [parent.clone(), open.clone()] && events.borrow().is_empty());
+
+    // Parent rescan truncates a removed open child column while keeping a surviving one.
+    for missing in [false, true] {
+        let source = Rc::new(DepartingSource::default());
+        let browser = Browser::new(source.clone());
+        browser.navigate(parent.clone());
+        browser.show_child(0, open.clone());
+        if missing {
+            source.missing.borrow_mut().insert(open.clone());
+        }
+        source.directory_monitor(&parent)(DirectoryChange::Rescan);
+        let expected = if missing {
+            vec![parent.clone()]
+        } else {
+            vec![parent.clone(), open.clone()]
+        };
+        assert_eq!(open_path(&browser), expected, "missing={missing}");
+    }
 
     let (r, c) = (open, loc("/fixture/a/b/c"));
     let source = Rc::new(DepartingSource::default());

@@ -326,8 +326,18 @@ fn created(app: &mut App, location: Location) {
 
 /// `created_entry_expired`: the time is up, or the folder left its column.
 fn expired(app: &App, pending: &Pending, until: Instant) -> bool {
-    Instant::now() >= until
-        || app.browser.location_at(pending.depth).as_ref() != Some(&pending.parent)
+    Instant::now() >= until || left_parent(app, pending)
+}
+
+fn left_parent(app: &App, pending: &Pending) -> bool {
+    app.browser.location_at(pending.depth).as_ref() != Some(&pending.parent)
+}
+
+/// Whether the group folder's move is still preparing or running.
+fn moving_group_sources(app: &App, pending: &Pending, location: &Location) -> bool {
+    pending.selected
+        && !pending.group_sources.is_empty()
+        && (transfer::is_preparing_to(app, location) || app.browser.has_foreground_operation())
 }
 
 /// Where the created item is listed in its column, once the column is read.
@@ -417,6 +427,17 @@ fn tick(app: &mut App, tx: &mut Tx) -> bool {
     let Some((location, until)) = pending.created.clone() else {
         return false;
     };
+    if left_parent(app, pending) {
+        cancel(app);
+        return false;
+    }
+    if moving_group_sources(app, pending, &location) {
+        if let Some(pending) = &mut app.new_item.pending {
+            pending.created = Some((location, Instant::now() + PATIENCE));
+        }
+        tx.wake_after(AGAIN);
+        return false;
+    }
     if expired(app, pending, until) {
         cancel(app);
         return false;

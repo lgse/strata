@@ -197,6 +197,7 @@ impl Browser {
             });
             self.report_unresolved_location_reveal(task.depth, task.request_id);
             self.ensure_sorted_after_load(task.depth);
+            self.check_unlisted_open_child(task.depth);
         } else {
             self.resort_installed_column(task, current);
         }
