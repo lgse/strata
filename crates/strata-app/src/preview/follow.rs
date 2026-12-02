@@ -123,14 +123,14 @@ fn follow_removal(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
     false
 }
 
-/// Updates an already-open preview when the user moves the selection among filtered results.
+/// Updates an already-open preview when the user moves the cursor or selection among filtered results.
 pub(crate) fn follow_filter_pick(app: &mut App) {
     if !app.preview.enabled {
         return;
     }
     let later = app.preview.loader.later.clone();
     later.then(
-        |app: &mut App, tx: &mut Tx| match filter::targets::preview_result(app) {
+        |app: &mut App, tx: &mut Tx| match filter::targets::focused_or_selected(app) {
             Some((depth, entry)) => follow_synced_focus(app, depth, Some(entry), tx),
             None => false,
         },

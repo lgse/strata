@@ -61,8 +61,20 @@ fn filter_targeting_pick_modes_reveal_close_and_focus_handoff() {
     assert_eq!(st.target(r(&src, &sel)), Some(id(2)));
     assert_eq!(st.outlined(r(&src, &sel)), None);
     assert!(!st.shown("x") && st.tracker.picked);
+    st.edit.text = "xy".into();
+    let _ = st.text_changed(Position::default);
+    assert!(st.shown("xy") && !st.tracker.picked);
+    st.pick();
+    st.edit.text = "xyz".into();
+    let _ = st.text_changed(Position::default);
+    st.pick();
+    assert!(!st.shown("xyz") && st.tracker.picked && st.tracker.query.as_deref() == Some("xyz"));
+    st.edit.text = "xyzw".into();
+    let _ = st.text_changed(Position::default);
+    assert!(st.shown("xyzw") && !st.tracker.picked);
+    st.pick();
     st.restart();
-    assert!(st.shown("x") && !st.tracker.picked);
+    assert!(st.shown("xyzw") && !st.tracker.picked);
     let _ = sel.clear();
     assert_eq!(st.outlined(r(&src, &sel)), Some(id(1)));
 

@@ -4,10 +4,13 @@ use std::time::Duration;
 
 use rune::{Key, Mods};
 use strata_core::model::Location;
-use strata_fs::services::{DocumentLayout, DocumentUnit, DocumentUnitKind, PreviewContent};
+use strata_fs::services::{
+    DocumentLayout, DocumentUnit, DocumentUnitKind, PreviewContent, SearchItem,
+};
 
 use super::*;
 use crate::{
+    filter,
     host::offscreen::Offscreen,
     preview::session,
     shell,
@@ -395,5 +398,131 @@ hosted_test!(
         );
         key(&mut h, Key::Down);
         wait_until(&mut h, |h| previews(h, &page_loc));
+    }
+);
+
+fn assert_unselected_space_and_field_space(h: &mut Offscreen, notes: &Location, nested: &Location) {
+    select(h, notes);
+    focus_view(h);
+    press(h, Key::Text("f".into()), CTRL);
+    type_text(h, "nested-notes");
+    wait_until(h, |h| {
+        filter::targets::displayed_at(h.app(), 0).is_some_and(|e| {
+            e.len() == 1 && e[0].location == *nested && !filter::has_pending_search(h.app())
+        })
+    });
+    key(h, Key::Down);
+    space(h);
+    wait_until(h, |h| previews(h, nested));
+
+    press(h, Key::Text(" ".into()), CTRL);
+    assert!(filter::targets::selected(h.app()).is_some_and(|s| s.is_empty()));
+    assert!(
+        filter::targets::under_cursor(h.app()).is_some_and(|(_, e)| e.location == *nested)
+            && h.app().preview.enabled
+    );
+    space(h);
+    assert!(!h.app().preview.enabled);
+
+    space(h);
+    wait_until(h, |h| previews(h, nested));
+    press(h, Key::Text(" ".into()), SHIFT);
+    assert!(!h.app().preview.enabled);
+
+    press(h, Key::Text("f".into()), CTRL);
+    assert!(filter::targets::selected(h.app()).is_some_and(|s| s.is_empty()));
+    assert!(filter::targets::under_cursor(h.app()).is_some_and(|(_, e)| e.location == *nested));
+    assert_eq!(
+        crate::test_support::view::field(h),
+        Some(("nested-notes".into(), true))
+    );
+    space(h);
+    assert_eq!(
+        crate::test_support::view::field(h),
+        Some(("nested-notes ".into(), true))
+    );
+    assert!(!h.app().preview.enabled);
+    esc(h);
+    wait_until(h, |h| !filter::is_open(h.app()));
+}
+
+fn assert_empty_hits_and_late_batch_race(
+    h: &mut Offscreen,
+    notes: &Location,
+    nested: &Location,
+    nested_path: &std::path::Path,
+) {
+    // Empty search results: Space closes an open preview and never previews the hidden listing.
+    select(h, notes);
+    focus_view(h);
+    space(h);
+    wait_until(h, |h| previews(h, notes));
+    press(h, Key::Text("f".into()), CTRL);
+    type_text(h, "zz-no-match");
+    upd(h, |a, tx| {
+        filter::show_test_hits(a, "zz-no-match", vec![], tx)
+    });
+    focus_view(h);
+    space(h);
+    assert!(!h.app().preview.enabled);
+    space(h);
+    assert!(!h.app().preview.enabled && h.app().preview.current.is_none());
+    esc(h);
+    wait_until(h, |h| !filter::is_open(h.app()));
+
+    // Late-arriving batch for a newly edited query keeps a post-edit pick and allows Space close.
+    focus_view(h);
+    press(h, Key::Text("f".into()), CTRL);
+    type_text(h, "nested-note");
+    let hit = SearchItem::for_test(nested_path.to_path_buf(), false);
+    let prefix = vec![hit.clone()];
+    upd(h, move |a, tx| {
+        filter::show_test_hits(a, "nested-note", prefix, tx)
+    });
+    ch(h, "s");
+    key(h, Key::Down);
+    space(h);
+    wait_until(h, |h| previews(h, nested));
+    upd(h, move |a, tx| {
+        filter::show_test_hits(a, "nested-notes", vec![hit], tx)
+    });
+    assert!(
+        filter::targets::selected(h.app())
+            .is_some_and(|s| s.len() == 1 && s[0].location == *nested)
+    );
+    space(h);
+    assert!(!h.app().preview.enabled);
+    esc(h);
+    wait_until(h, |h| !filter::is_open(h.app()));
+}
+
+hosted_test!(
+    filtered_unselected_space_empty_hits_and_late_batch_race_across_views,
+    |h| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("folder")).unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "the quick brown fox\n").unwrap();
+        let nested_path = dir.path().join("folder/nested-notes.txt");
+        std::fs::write(&nested_path, "nested preview fixture\n").unwrap();
+        h.app().open(Location::local(dir.path()));
+        wait_until(&mut h, |h| {
+            h.app()
+                .browser()
+                .column_entry_counts(0)
+                .is_some_and(|c| c.total == 2)
+        });
+        disable_auto_preview(&mut h);
+        set_prefs(&mut h, |s| {
+            s.type_to_search = false;
+            s.filter_include_subfolders = true;
+        });
+        let notes = Location::local(dir.path().join("notes.txt"));
+        let nested = Location::local(&nested_path);
+
+        for mode in ["columns", "list", "icons"] {
+            switch_view(&mut h, mode);
+            assert_unselected_space_and_field_space(&mut h, &notes, &nested);
+            assert_empty_hits_and_late_batch_race(&mut h, &notes, &nested, &nested_path);
+        }
     }
 );

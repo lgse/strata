@@ -36,6 +36,8 @@ pub(crate) struct Tracker {
     pub edited: bool,
     /// The user picked a result since the query last changed.
     pub picked: bool,
+    /// The user picked a result after the latest pending edit, before its batch arrived.
+    pub picked_after_edit: bool,
     /// The user scrolled the results since the query last changed.
     pub scrolled: bool,
 }
@@ -43,6 +45,7 @@ pub(crate) struct Tracker {
 impl Tracker {
     pub fn show_query(&mut self, query: &str, tenxer: bool) -> bool {
         let edited = std::mem::take(&mut self.edited);
+        let picked_after_edit = std::mem::take(&mut self.picked_after_edit);
         let query = query.trim();
         if query.is_empty() {
             self.clear();
@@ -50,7 +53,7 @@ impl Tracker {
         }
         let changed = edited || self.query.as_deref() != Some(query);
         self.query = Some(query.to_owned());
-        if !changed || tenxer {
+        if !changed || tenxer || picked_after_edit {
             return false;
         }
         self.picked = false;
