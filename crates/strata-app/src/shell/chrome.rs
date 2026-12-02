@@ -594,6 +594,24 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     body.child(beside)
 }
 
+/// Whether the active tab is mounting on this commit.
+///
+/// Tracks `mounted_at_commit` against `rune::commit_generation()` so multi-pass virtual-list
+/// measurements within the same commit keep `.instant_entrances()` attached, while subsequent
+/// commits in the same tab animate normally.
+fn tab_switched(app: &App) -> bool {
+    let current = app.window.here.key;
+    let commit = rune::commit_generation();
+    let mounted_at = match app.window.rendered_tab.get() {
+        Some((prev, mounted_at)) if prev == current => mounted_at,
+        _ => {
+            app.window.rendered_tab.set(Some((current, commit)));
+            commit
+        }
+    };
+    mounted_at == commit
+}
+
 pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
     // A label drawn in this run reads the map and type-to-search as they are now.
     live_keys(app);
@@ -617,8 +635,9 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
             Placed::build(app, &chrome, frame)
         });
     let bar = bar(app, &chrome, placed.location);
-    let tab = col()
+    let mut tab = col()
         .key(format!("tab-{}", app.window.here.key.0))
+        .transition(rune::Transition::none())
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -626,6 +645,9 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(body(app, placed.sidebar, placed.files))
         .children(placed.footer)
         .children(placed.anchors);
+    if tab_switched(app) {
+        tab = tab.instant_entrances();
+    }
     let content = col()
         .w_full()
         .h_full()

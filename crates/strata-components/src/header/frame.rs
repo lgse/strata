@@ -13,7 +13,10 @@ const RESIZE_EDGE_THICKNESS: f32 = 6.0;
 const RESIZE_CORNER_SIZE: f32 = 12.0;
 
 pub fn frame(key: &str, content: El, look: &Look, chrome: &WindowChrome) -> El {
-    let root = col().key(key.to_owned()).w_full().h_full().child(content);
+    let mut root = col().key(key.to_owned()).w_full().h_full().child(content);
+    if !look.transparency.enabled {
+        root = root.fill(look.kit.c.bg_base);
+    }
     if !chrome.framed() {
         return root;
     }
