@@ -681,3 +681,148 @@ fn loading_spinner_aligns_with_header_close_button() {
         assert_eq!(foc(&rt).as_deref(), Some("unlock-primary"));
     }
 }
+
+#[derive(Clone, Copy)]
+struct EntranceCase {
+    animations: bool,
+    reduced: bool,
+    system_reduced: bool,
+    instant: bool,
+    expect_animated: bool,
+}
+
+struct EntranceState {
+    open: bool,
+    case: EntranceCase,
+}
+
+fn entrance_runtime(case: EntranceCase) -> Runtime<EntranceState> {
+    let mut rt = Runtime::new(
+        EntranceState { open: false, case },
+        |s: &EntranceState, _| {
+            let mut lk = Look::fallback(false);
+            lk.animations = s.case.animations;
+            let base = col().size(800.0, 600.0).child(
+                Button::new("Open")
+                    .on_press(|s: &mut EntranceState| s.open = true)
+                    .build(&lk.kit)
+                    .key("opener"),
+            );
+            let mut layer = Vec::new();
+            let mut sh = DialogShell::new("d", "Dialog", |s: &mut EntranceState| s.open = false)
+                .open(s.open)
+                .return_focus("opener")
+                .reduced_motion(s.case.reduced)
+                .width(260.0)
+                .child(
+                    col()
+                        .key("d-body")
+                        .child(Button::new("Confirm").build(&lk.kit).key("d-confirm")),
+                );
+            if s.case.instant {
+                sh = sh.instant();
+            }
+            sh.build(&lk, &mut layer);
+            rune_kit::root(base, layer)
+        },
+        (800.0, 600.0),
+        Env::new(case.system_reduced, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(DT);
+    focus(&mut rt, "opener", false);
+    rt
+}
+
+fn run_entrance_case(case: EntranceCase) {
+    let mut rt = entrance_runtime(case);
+    let keys = [
+        super::BACKDROP_KEY,
+        "d-layer",
+        "d-dialog",
+        "d-body",
+        "d-confirm",
+    ];
+    for pass in [1u8, 2] {
+        rt.key(KeyEvent::from(Key::Text(" ".into())));
+        rt.frame(DT);
+        if case.expect_animated {
+            assert!(
+                rt.animating && find(&rt, "d-layer").opacity < 0.5,
+                "animated control should still fade in"
+            );
+            return;
+        }
+        assert!(
+            !rt.animating,
+            "pass {pass} anim={} reduced={} sys={} instant={}",
+            case.animations, case.reduced, case.system_reduced, case.instant
+        );
+        for key in keys {
+            let el = find(&rt, key);
+            assert!(
+                (el.opacity - 1.0).abs() < 1e-3,
+                "pass {pass} {key} opacity={} anim={} reduced={} sys={} instant={}",
+                el.opacity,
+                case.animations,
+                case.reduced,
+                case.system_reduced,
+                case.instant
+            );
+        }
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(DT);
+        assert!(
+            !rt.state.open
+                && !rt.animating
+                && rt
+                    .elements()
+                    .iter()
+                    .all(|e| e.key.as_deref() != Some("d-dialog"))
+        );
+    }
+}
+
+#[test]
+fn instant_and_reduced_motion_shells_mount_children_at_full_opacity() {
+    let cases = [
+        EntranceCase {
+            animations: true,
+            reduced: false,
+            system_reduced: false,
+            instant: true,
+            expect_animated: false,
+        },
+        EntranceCase {
+            animations: false,
+            reduced: true,
+            system_reduced: true,
+            instant: true,
+            expect_animated: false,
+        },
+        EntranceCase {
+            animations: false,
+            reduced: false,
+            system_reduced: false,
+            instant: false,
+            expect_animated: false,
+        },
+        EntranceCase {
+            animations: true,
+            reduced: true,
+            system_reduced: true,
+            instant: false,
+            expect_animated: false,
+        },
+        EntranceCase {
+            animations: true,
+            reduced: false,
+            system_reduced: false,
+            instant: false,
+            expect_animated: true,
+        },
+    ];
+    for case in cases {
+        run_entrance_case(case);
+    }
+}
