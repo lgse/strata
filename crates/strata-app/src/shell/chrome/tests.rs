@@ -162,19 +162,31 @@ fn ctrl() -> Mods {
     }
 }
 
-fn assert_body_files_fill(host: &Offscreen, transparent: bool, ctx: &str) {
-    let body = host
+fn assert_surface_backing(host: &Offscreen, key: &str, transparent: bool, ctx: &str) {
+    let surface = host
         .runtime_ref()
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some("body-files"))
-        .expect("body-files mounted");
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{ctx}: {key} mounted"));
     if transparent {
-        assert_eq!(body.fill, Color::TRANSPARENT, "{ctx}: no double-composite");
+        assert_eq!(
+            surface.fill,
+            Color::TRANSPARENT,
+            "{ctx}: {key} no double-composite"
+        );
     } else {
-        assert_eq!(body.fill, host.app().look.kit.c.bg_base, "{ctx}: bg_base");
-        assert_eq!(body.fill.a, 1.0, "{ctx}: opaque alpha");
+        assert_eq!(
+            surface.fill,
+            host.app().look.kit.c.bg_base,
+            "{ctx}: {key} bg_base"
+        );
+        assert_eq!(surface.fill.a, 1.0, "{ctx}: {key} opaque alpha");
     }
+}
+
+fn assert_body_files_fill(host: &Offscreen, transparent: bool, ctx: &str) {
+    assert_surface_backing(host, "body-files", transparent, ctx);
 }
 
 fn assert_view_switch_frames(
@@ -294,6 +306,216 @@ fn view_switches_never_crossfade_or_drop_opaque_backing() {
             assert!(
                 host.step_virtual(FRAME_DT),
                 "child column entrance still animates after view switch"
+            );
+        },
+    );
+}
+
+struct TabSwitchCheck<'a> {
+    before_tab: crate::slots::TabKey,
+    view_root: &'a str,
+    transparent: bool,
+    expect_underline_motion: bool,
+    ctx: &'a str,
+}
+
+fn assert_tab_switch_frames(host: &mut Offscreen, check: &TabSwitchCheck<'_>) {
+    let mut underline_moved = false;
+    let mut tab_key = String::new();
+    for frame in 0..8 {
+        let animating = host.step_virtual(if frame == 0 { 0.0 } else { FRAME_DT });
+        if frame == 0 {
+            let after_tab = shell::tabs::shown_tab(host.app());
+            assert_ne!(
+                after_tab, check.before_tab,
+                "{}: tab must switch",
+                check.ctx
+            );
+            tab_key = format!("tab-{}", after_tab.0);
+        }
+        if frame == 1 {
+            underline_moved = animating;
+        }
+        assert_surface_backing(host, "window-frame", check.transparent, check.ctx);
+        assert_body_files_fill(host, check.transparent, check.ctx);
+        let elements = host.runtime_ref().elements();
+        let exiting_tab = elements
+            .iter()
+            .any(|e| e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("tab-")));
+        assert!(
+            !exiting_tab,
+            "{} frame {frame}: tab-* must not exit-fade",
+            check.ctx
+        );
+        for key in [
+            tab_key.as_str(),
+            "header",
+            "sidebar",
+            "body-files",
+            check.view_root,
+            "footer",
+        ] {
+            let el = elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{} frame {frame}: {key} mounted", check.ctx));
+            assert_eq!(
+                el.opacity, 1.0,
+                "{} frame {frame}: {key} opacity",
+                check.ctx
+            );
+        }
+    }
+    if check.expect_underline_motion {
+        assert!(
+            underline_moved,
+            "{}: tab-strip underline must still animate on tab switch",
+            check.ctx,
+        );
+    }
+}
+
+fn open_tab(host: &mut Offscreen, loc: &Location, count: usize) {
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Text("t".into()),
+            mods: ctrl(),
+        },
+    );
+    assert!(host.run_until(PATIENCE, |h| shell::tabs::tabs(h.app()).len() == count));
+    host.app().open(loc.clone());
+    wait_loc(host, loc);
+}
+
+fn assert_tab_switch_modes(
+    host: &mut Offscreen,
+    label: &str,
+    transparent: bool,
+    reduce_motion: bool,
+) {
+    const MODES: [(char, &str, &str); 3] = [
+        ('1', "columns-host", "columns"),
+        ('2', "icons-pane", "icons"),
+        ('3', "list-pane", "list"),
+    ];
+    configure_look(host, transparent, reduce_motion);
+    assert_surface_backing(host, "window-frame", transparent, label);
+    for (digit, view_root, mode_label) in MODES {
+        send_key(
+            host,
+            KeyEvent {
+                key: Key::Command(digit),
+                mods: ctrl(),
+            },
+        );
+        idle(host);
+        // First switch catches up the parked tab to the new view mode; second switches back
+        // within the same view mode (where the tab-strip underline still animates).
+        for (key, dir_label) in [(Key::PageDown, "next"), (Key::PageUp, "prev")] {
+            let before_tab = shell::tabs::shown_tab(host.app());
+            send_key(host, KeyEvent { key, mods: ctrl() });
+            let ctx = format!("{label} {mode_label} {dir_label}");
+            assert_tab_switch_frames(
+                host,
+                &TabSwitchCheck {
+                    before_tab,
+                    view_root,
+                    transparent,
+                    expect_underline_motion: !reduce_motion && dir_label == "prev",
+                    ctx: &ctx,
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn tab_switches_never_crossfade_or_drop_opaque_backing() {
+    let cases = [
+        ("opaque-animated", false, false),
+        ("transparent-animated", true, false),
+        ("opaque-reduce-motion", false, true),
+    ];
+
+    hosted_with(
+        "shell::chrome::tests",
+        "columns",
+        "transparency_enabled = false\nreduce_motion = false\n".to_owned(),
+        "tab_switches_never_crossfade_or_drop_opaque_backing",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let tabs: Vec<Location> = ["alpha", "beta"]
+                .into_iter()
+                .map(|name| {
+                    let folder = dir.path().join(name);
+                    let child = folder.join("documents");
+                    std::fs::create_dir_all(&child).expect("folder");
+                    std::fs::write(child.join("note.txt"), b"hello\n").expect("note");
+                    std::fs::write(folder.join("readme.md"), b"hi\n").expect("readme");
+                    Location::local(folder)
+                })
+                .collect();
+
+            host.app().open(tabs[0].clone());
+            wait_loc(&mut host, &tabs[0]);
+            open_tab(&mut host, &tabs[1], 2);
+
+            for (label, transparent, reduce_motion) in cases {
+                assert_tab_switch_modes(&mut host, label, transparent, reduce_motion);
+            }
+
+            // Live transparency toggle restores opaque window-frame backing; opening and closing
+            // a tab stays solid; in-tab animations still run on a subsequent commit.
+            configure_look(&mut host, false, false);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Command('1'),
+                    mods: ctrl(),
+                },
+            );
+            idle(&mut host);
+            assert_surface_backing(&host, "window-frame", false, "live toggle opaque");
+            for (ch, ctx) in [("t", "Ctrl+T new tab"), ("w", "Ctrl+W close tab")] {
+                let before_tab = shell::tabs::shown_tab(host.app());
+                send_key(
+                    &mut host,
+                    KeyEvent {
+                        key: Key::Text(ch.into()),
+                        mods: ctrl(),
+                    },
+                );
+                assert_tab_switch_frames(
+                    &mut host,
+                    &TabSwitchCheck {
+                        before_tab,
+                        view_root: "columns-host",
+                        transparent: false,
+                        expect_underline_motion: false,
+                        ctx,
+                    },
+                );
+            }
+            idle(&mut host);
+
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Enter,
+                    mods: Mods::default(),
+                },
+            );
+            let child_loaded = host.run_until(PATIENCE, |h| {
+                h.app()
+                    .browser()
+                    .column_snapshot(1)
+                    .is_some_and(|c| !c.loading)
+            });
+            assert!(child_loaded, "child column loaded after tab switches");
+            assert!(
+                host.step_virtual(FRAME_DT),
+                "child column entrance still animates after tab switch"
             );
         },
     );
