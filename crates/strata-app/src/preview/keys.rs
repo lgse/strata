@@ -59,7 +59,7 @@ pub(super) const COMMANDS: &[Action<App>] = &[
         .keys(&[
             Keys::at(
                 Stage::FilterAndLocationCommands,
-                &[PREVIEW.in_map(Map::Default)],
+                &[PREVIEW.in_map(Map::Default).ignoring(PREVIEW_IGNORED)],
             )
             .when(on_filtered_result),
             Keys::at(
@@ -136,9 +136,7 @@ pub(super) const COMMANDS: &[Action<App>] = &[
 ];
 
 fn on_filtered_result(app: &App, at: &Situation) -> bool {
-    !shell::preferences(app).tenxer_mode
-        && at.in_view()
-        && filter::targets::preview_result(app).is_some()
+    !shell::preferences(app).tenxer_mode && at.in_view() && filter::targets::showing_results(app)
 }
 
 fn password_prompt_focused(app: &App, _: &Situation) -> bool {
@@ -274,11 +272,21 @@ fn space_preview(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
         .press
         .is_none_or(|press| press.is(PREVIEW.in_map(Map::Default)));
     shell::publish(app);
-    if let Some(target) = filter::targets::preview_result(app) {
-        return preview_or_enter_filtered(app, target, plain_space, tx);
+    if filter::targets::showing_results(app) {
+        return toggle_filtered_from_space(app, plain_space, tx);
     }
     toggle_focused_from_space(app, plain_space, tx);
     Outcome::Ran
+}
+
+fn toggle_filtered_from_space(app: &mut App, plain_space: bool, tx: &mut Tx) -> Outcome {
+    let Some(target) = filter::targets::focused_or_selected(app) else {
+        if app.preview.enabled {
+            session::close(app, tx);
+        }
+        return Outcome::Ran;
+    };
+    preview_or_enter_filtered(app, target, plain_space, tx)
 }
 
 fn toggle_focused_from_space(app: &mut App, plain_space: bool, tx: &mut Tx) {

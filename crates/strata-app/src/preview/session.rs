@@ -46,8 +46,9 @@ pub(super) fn ended_band(app: &App, depth: usize) -> bool {
 }
 
 pub(super) fn selected_entry(app: &App) -> (Option<usize>, Option<FileEntry>) {
-    if let Some((depth, entry)) = filter::targets::preview_result(app) {
-        return (Some(depth), Some(entry));
+    if let Some(depth) = filter::targets::showing_depth(app) {
+        let entry = filter::targets::focused_or_selected(app).map(|(_, entry)| entry);
+        return (Some(depth), entry);
     }
     if let Some((depth, _, entry)) = app.browser.focused_item() {
         return (Some(depth), Some(entry));

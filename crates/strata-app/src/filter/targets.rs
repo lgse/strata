@@ -8,10 +8,15 @@ use strata_core::model::FileEntry;
 
 use crate::App;
 
-/// The column showing results, while one does.
-fn showing(app: &App) -> Option<usize> {
+/// The column showing replacement search results, while one does.
+pub(crate) fn showing_depth(app: &App) -> Option<usize> {
     let open = app.filter.open_in.as_ref()?;
     open.place.shows_hits(app, open.depth).then_some(open.depth)
+}
+
+/// Whether replacement search results currently show in the open filter's column.
+pub(crate) fn showing_results(app: &App) -> bool {
+    showing_depth(app).is_some()
 }
 
 /// What the results' column shows, and their selection.
@@ -26,7 +31,7 @@ pub(crate) fn selected(app: &App) -> Option<Vec<FileEntry>> {
 
 /// [`selected`], with the column the results show in.
 pub(crate) fn selected_with_depth(app: &App) -> Option<(Vec<FileEntry>, usize)> {
-    let depth = showing(app)?;
+    let depth = showing_depth(app)?;
     let (source, selection) = shown(app, depth)?;
     let selected = (0..source.len())
         .filter(|index| selection.is_selected_at(source, *index))
@@ -36,14 +41,14 @@ pub(crate) fn selected_with_depth(app: &App) -> Option<(Vec<FileEntry>, usize)> 
 }
 
 pub(crate) fn under_cursor(app: &App) -> Option<(usize, FileEntry)> {
-    let depth = showing(app)?;
+    let depth = showing_depth(app)?;
     let (_, selection) = shown(app, depth)?;
     let entry = app.filter.found.get(&selection.cursor()?)?;
     Some((depth, entry.clone()))
 }
 
 pub(crate) fn preview_result(app: &App) -> Option<(usize, FileEntry)> {
-    let depth = showing(app)?;
+    let depth = showing_depth(app)?;
     let (source, selection) = shown(app, depth)?;
     let id = selection
         .cursor()
@@ -57,9 +62,14 @@ pub(crate) fn preview_result(app: &App) -> Option<(usize, FileEntry)> {
     Some((depth, entry))
 }
 
+/// The selected result, or the result under the keyboard cursor when selection is empty.
+pub(crate) fn focused_or_selected(app: &App) -> Option<(usize, FileEntry)> {
+    preview_result(app).or_else(|| under_cursor(app))
+}
+
 /// Whether column `depth` currently displays replacement search results.
 pub(crate) fn showing_at(app: &App, depth: usize) -> bool {
-    showing(app) == Some(depth)
+    showing_depth(app) == Some(depth)
 }
 
 /// The selected or focused result in column `depth`, when results replace its listing.
@@ -67,9 +77,7 @@ pub(crate) fn cursor_at(app: &App, depth: usize) -> Option<FileEntry> {
     if !showing_at(app, depth) {
         return None;
     }
-    preview_result(app)
-        .or_else(|| under_cursor(app))
-        .map(|(_, entry)| entry)
+    focused_or_selected(app).map(|(_, entry)| entry)
 }
 
 /// Filtered entries currently displayed in column `depth`, when a filter or search
@@ -101,7 +109,7 @@ pub(crate) fn displayed_at(app: &App, depth: usize) -> Option<Vec<FileEntry>> {
 
 /// Result `id`'s entry, when column `depth` shows results.
 pub(crate) fn at(app: &App, depth: usize, id: EntryId) -> Option<FileEntry> {
-    (showing(app)? == depth)
+    (showing_depth(app)? == depth)
         .then(|| app.filter.found.get(&id).cloned())
         .flatten()
 }
