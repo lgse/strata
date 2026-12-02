@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 use strata_components::contract::{EntryId, EntrySource};
 use strata_core::model::{FileEntry, Location, MetadataValue};
@@ -57,9 +57,29 @@ pub(crate) fn entry_of(item: &SearchItem) -> FileEntry {
     }
 }
 
-pub(super) fn paths(found: &HashMap<EntryId, FileEntry>) -> HashMap<EntryId, String> {
+/// `location` relative to `root` when both are native paths, falling back to `location`
+/// if it lies outside `root`.
+pub(super) fn relative_path<'a>(root: &Location, location: &'a Location) -> Option<&'a Path> {
+    let root = root.native_path()?;
+    let path = location.native_path()?;
+    Some(path.strip_prefix(root).unwrap_or(path))
+}
+
+pub(super) fn relative_display_path(root: &Location, location: &Location) -> Option<String> {
+    relative_path(root, location).map(|path| path.to_string_lossy().into_owned())
+}
+
+pub(super) fn paths(
+    root: &Location,
+    found: &HashMap<EntryId, FileEntry>,
+) -> HashMap<EntryId, String> {
     found
         .iter()
-        .map(|(id, entry)| (*id, entry.location.display_path()))
+        .filter_map(|(id, entry)| {
+            relative_display_path(root, &entry.location).map(|path| (*id, path))
+        })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -398,10 +398,8 @@ pub(crate) fn relative_path_of(app: &App, id: EntryId) -> Option<&std::path::Pat
         return None;
     }
     let open = app.filter.open_in.as_ref()?;
-    let root = open.folder.native_path()?;
     let entry = app.filter.found.get(&id)?;
-    let path = entry.location.native_path()?;
-    Some(path.strip_prefix(root).unwrap_or(path))
+    super::hits::relative_path(&open.folder, &entry.location)
 }
 
 pub(crate) fn path_of(app: &App, id: EntryId) -> Option<String> {

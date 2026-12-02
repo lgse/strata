@@ -199,6 +199,7 @@ impl Listings {
         let taken = self.hits.take()?;
         self.swaps = self.swaps.wrapping_add(1);
         self.hit_paths.clear();
+        self.hit_details = false;
         Some(taken)
     }
 
@@ -290,7 +291,7 @@ impl ColumnSources for Listings {
     }
 
     fn has_details(&self, depth: usize) -> bool {
-        self.hit_details && self.hits_at(depth)
+        self.hit_details && self.hits_at(depth) && !self.hit_paths.is_empty()
     }
 
     /// A result's path under its name, while the results come from the subfolders too.
