@@ -132,7 +132,7 @@ fn startup_migration_and_overrides_apply_across_theme_modes() {
     with_isolated_env(
         &format!("{MODULE}::startup_migration_and_overrides_apply_across_theme_modes"),
         Some(
-            "mode = \"theme\"\ntheme = \"catppuccin-mocha\"\ncorner_roundness = \"none\"\nelement_glow = true\n",
+            "mode = \"theme\"\ntheme = \"catppuccin-mocha\"\ncorner_roundness = 0\nelement_glow = true\n",
         ),
         &[],
         || {
@@ -235,7 +235,7 @@ fn startup_migration_and_overrides_apply_across_theme_modes() {
 fn live_reload_errors_debounce_stale_guard_deletion_and_drop() {
     with_isolated_env(
         &format!("{MODULE}::live_reload_errors_debounce_stale_guard_deletion_and_drop"),
-        Some("mode = \"theme\"\ntheme = \"tokyo-night\"\ncorner_roundness = \"none\"\n"),
+        Some("mode = \"theme\"\ntheme = \"tokyo-night\"\ncorner_roundness = 0\n"),
         &[],
         || {
             let path = overrides_path();

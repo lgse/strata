@@ -78,7 +78,9 @@ fn press(host: &mut Offscreen, key: Key) {
 fn wait_disk(host: &mut Offscreen, folder: &Path, name: &str, exists: bool) {
     let p = folder.join(name);
     assert!(
-        host.run_until(PATIENCE, |_| p.exists() == exists),
+        host.run_until(PATIENCE, |h| {
+            p.exists() == exists && !h.app().browser().has_foreground_operation()
+        }),
         "{name} exists={exists}"
     );
 }
@@ -584,16 +586,25 @@ fn run_slow_and_replaced(mut host: Offscreen) {
     wait_disk(&mut host, folder.path(), "todo.txt", true);
 
     replacing_move(&mut host, "emptied.txt", "in", "orig");
+    let emptied_gen = host
+        .app()
+        .browser()
+        .pending_undo_move()
+        .expect("emptied move")
+        .0;
     std::fs::remove_file(folder.path().join("archive/emptied.txt")).expect("rm 3");
     let trash = PathBuf::from(std::env::var_os("XDG_DATA_HOME").expect("XDG")).join("Trash");
     if trash.exists() {
         std::fs::remove_dir_all(&trash).expect("empty");
     }
     assert_eq!(undo_now(&mut host), Some(Outcome::Ran));
-    assert!(
-        host.run_until(PATIENCE, |h| h.app().undo.checking.is_empty()
-            && h.app().browser().pending_undo_move().is_none())
-    );
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().undo.checking.is_empty()
+            && h.app()
+                .browser()
+                .pending_undo_move()
+                .is_none_or(|(g, _)| g != emptied_gen)
+    }));
     while host.turn() {}
     assert!(error_dialog::shown_details(host.app()).is_none());
 }
