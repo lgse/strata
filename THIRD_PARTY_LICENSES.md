@@ -196,13 +196,18 @@ crate starts from the published upstream version and applies the matching patch 
   (`gfx-rs/wgpu#7793`).
 - **`accesskit_windows` 0.35.2** (<https://github.com/AccessKit/accesskit>, Copyright
   2021 The AccessKit Authors, MIT OR Apache-2.0): exposes headings and landmarks to UI
-  Automation, preserves text patterns past Rune's 64 KiB text-run limit, and reads
-  item-level `size_of_set` before container fallback (present in `[patch.crates-io]`
-  to match Rune; not compiled on Linux).
+  Automation, preserves text patterns past Rune's 64 KiB text-run limit, reads
+  item-level `size_of_set` before container fallback, disconnects its cached UIA
+  providers on window teardown, and gives tables and their cells UIA's Grid and
+  GridItem patterns (present in `[patch.crates-io]` to match Rune; not compiled on
+  Linux).
 - **`accesskit_atspi_common` 0.21.1** (<https://github.com/AccessKit/accesskit>,
   Copyright 2022 The AccessKit Authors, MIT OR Apache-2.0): reads item-level
   `size_of_set` before falling back to `size_of_set_from_container` so levelled items
-  in a flat tree report their level's `setsize` to AT-SPI.
+  in a flat tree report their level's `setsize` to AT-SPI, maps `aria_current` to the
+  AT-SPI2 `current` object attribute, exposes custom accessibility actions on the
+  `Action` interface, and lists the TableCell interface for a table cell that has its
+  row and column.
 - **`accesskit_unix` 0.24.1** (<https://github.com/AccessKit/accesskit>, Copyright
   2022 The AccessKit Authors, MIT OR Apache-2.0): implements and registers the
   `org.a11y.atspi.TableCell` D-Bus interface (`TableCellInterface`) on the AT-SPI
@@ -210,9 +215,11 @@ crate starts from the published upstream version and applies the matching patch 
   and owning table.
 - **`accesskit_macos` 0.27.2** (<https://github.com/AccessKit/accesskit>, Copyright
   2022 The AccessKit Authors, MIT OR Apache-2.0): maps headings to `AXHeading` with
-  level for VoiceOver, avoids off-main-thread adapter borrows, and preserves text
-  ranges past Rune's 64 KiB text-run limit (present in `[patch.crates-io]` to match
-  Rune; not compiled on Linux).
+  level for VoiceOver, avoids off-main-thread adapter borrows, preserves text
+  ranges past Rune's 64 KiB text-run limit, maps scroll views to `AXScrollArea`,
+  exposes `aria_current` and custom actions, keeps native AppKit subviews reachable,
+  and reports a table cell's row and column ranges (present in `[patch.crates-io]` to
+  match Rune; not compiled on Linux).
 - **`rune-tiny-skia-path` 0.11.4** (vendored fork of `tiny-skia-path` 0.11.4,
   <https://github.com/RazrFalcon/tiny-skia/tree/master/path>, Copyright 2011 Google
   Inc. and 2020 Yevhenii Reizner, BSD-3-Clause): pulled in by `rune-text`; restores
