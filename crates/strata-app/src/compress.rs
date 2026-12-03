@@ -24,9 +24,10 @@ use crate::{
     conflict_dialog::{
         self, ConflictActions, ConflictChoice, ConflictFocus, ConflictPrompt, compact_display_path,
     },
+    error_dialog::{self, Error},
     launch, menus, shell,
     slots::{Later, Part, Place, Setup},
-    tenxer,
+    tenxer, transfer,
 };
 
 /// One open or closing Compress dialog.
@@ -394,6 +395,19 @@ fn start_compression(
 }
 
 fn run_compression(app: &mut App, pending: PendingCompression, conflict: TransferConflict) {
+    // The name probe is asynchronous: starting now would replace a move begun meanwhile.
+    let tab = shell::tabs::shown_tab(app);
+    transfer::dock_foreground_if_backgroundable(app, tab);
+    if app.browser.has_foreground_operation() {
+        error_dialog::show(
+            app,
+            Error::new(
+                tr("Another operation is active"),
+                tr("Wait for the running operation to finish, then try again."),
+            ),
+        );
+        return;
+    }
     archive::prepare_compression(app, pending.destination.clone());
     shell::publish(app);
     app.browser.compress(

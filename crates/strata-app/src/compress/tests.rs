@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use rune::{Key, Mods, Tx};
 use strata_core::model::{ArchiveFormat, Location};
 use strata_desktop::keys::bindings::ACTIONS_COMPRESS;
+use strata_fs::{
+    services::{PasteItem, TransferConflict},
+    test_support::operations::{HeldOperations, entry},
+};
 
-use super::{Compress, normalized_archive_name};
+use super::{Compress, PendingCompression, normalized_archive_name};
 use crate::{
     App,
     commands::{self, Holds, On, Outcome},
+    error_dialog,
     host::offscreen::Offscreen,
     shell,
     slots::Part,
@@ -92,6 +97,54 @@ fn normalized_archive_name_strips_only_selected_suffix() {
     ] {
         assert_eq!(normalized_archive_name(typed, fmt), exp);
     }
+}
+
+#[test]
+fn a_compression_does_not_start_over_a_running_move() {
+    hosted(
+        "compress::tests",
+        "a_compression_does_not_start_over_a_running_move",
+        |mut host| {
+            let folder = fixture();
+            let here = Location::local(folder.path());
+            host.app().open(here.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            idle(&mut host);
+            let held = Rc::new(HeldOperations::default());
+            host.app().browser().set_operation_provider(held.clone());
+
+            let source = Location::local(folder.path().join("todo.txt"));
+            let into = Location::local(folder.path().join("archive"));
+            host.runtime().update(move |app, _| {
+                let item = PasteItem {
+                    source,
+                    conflict: TransferConflict::FailIfExists,
+                    target_name: None,
+                };
+                app.browser.transfer(into, vec![item], true, false);
+            });
+            let moving = host.app().browser().last_started_operation().unwrap();
+            let readme = entry(Location::local(folder.path().join("readme.md")));
+            host.runtime().update(move |app, _| {
+                let pending = PendingCompression {
+                    entries: vec![readme],
+                    destination: here,
+                    archive_name: "bundle".into(),
+                    format: ArchiveFormat::Zip,
+                    password: None,
+                };
+                super::run_compression(app, pending, TransferConflict::FailIfExists);
+            });
+
+            assert!(host.app().browser().is_current_operation(moving) && !held.cancelled(moving));
+            assert!(host.run_until(PATIENCE, |h| {
+                error_dialog::shown_details(h.app())
+                    .is_some_and(|d| d.2 == "Another operation is active")
+            }));
+        },
+    );
 }
 
 #[test]
