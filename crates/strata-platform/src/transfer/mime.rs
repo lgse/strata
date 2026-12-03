@@ -80,6 +80,10 @@ fn valid_scheme(scheme: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
 }
 
+fn has_ascii_control(s: &str) -> bool {
+    s.bytes().any(|b| b.is_ascii_control())
+}
+
 fn has_uri_whitespace_or_control(s: &str) -> bool {
     s.bytes()
         .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
@@ -94,7 +98,7 @@ fn is_forbidden_non_file_byte(b: u8) -> bool {
 
 fn split_uri(uri: &str) -> Result<(&str, &str), UriError> {
     let (scheme, rest) = uri.split_once(':').ok_or(UriError::NotAUri)?;
-    if !valid_scheme(scheme) || rest.is_empty() || has_uri_whitespace_or_control(rest) {
+    if !valid_scheme(scheme) || rest.is_empty() || has_ascii_control(rest) {
         return Err(UriError::NotAUri);
     }
     Ok((scheme, rest))
@@ -105,6 +109,7 @@ fn split_file_authority_path(rest: &str) -> Result<(&str, &str), UriError> {
         Some(authority) => authority
             .find('/')
             .map(|i| (&authority[..i], &authority[i..]))
+            .filter(|(host, _)| !host.contains(' '))
             .ok_or(UriError::NotAUri),
         None if rest.starts_with('/') => Ok(("", rest)),
         None => Err(UriError::NotAUri),
@@ -140,25 +145,29 @@ fn validate_escapes(s: &str, reject_seps: bool) -> Result<(), UriError> {
 }
 
 fn validate_non_file_rest(rest: &str) -> Result<(), UriError> {
-    if rest == "//" || rest.bytes().any(is_forbidden_non_file_byte) {
+    if rest == "//"
+        || has_uri_whitespace_or_control(rest)
+        || rest.bytes().any(is_forbidden_non_file_byte)
+    {
         return Err(UriError::NotAUri);
     }
     validate_escapes(rest, false)
 }
 
-fn is_uri(uri: &str) -> bool {
-    let Ok((scheme, rest)) = split_uri(uri) else {
-        return false;
-    };
+fn normalize_uri(uri: &str) -> Option<String> {
+    let (scheme, rest) = split_uri(uri).ok()?;
     if !scheme.eq_ignore_ascii_case("file") {
-        return validate_non_file_rest(rest).is_ok();
+        validate_non_file_rest(rest).ok()?;
+        return Some(uri.to_owned());
     }
-    split_file_authority_path(rest)
-        .and_then(|(_, path)| {
-            let path = path.split(['?', '#']).next().unwrap_or_default();
-            validate_escapes(path, true)
-        })
-        .is_ok()
+    let (_, path) = split_file_authority_path(rest).ok()?;
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    validate_escapes(path, true).ok()?;
+    if uri.contains(' ') {
+        Some(uri.replace(' ', "%20"))
+    } else {
+        Some(uri.to_owned())
+    }
 }
 
 pub fn file_path(uri: &str) -> Result<FileUri, UriError> {
@@ -213,8 +222,8 @@ pub fn encode_uri_list<S: AsRef<str>>(uris: &[S]) -> Vec<u8> {
 
 pub fn decode_uri_list(payload: &[u8]) -> Vec<String> {
     lines(payload)
-        .filter(|l| !l.starts_with('#') && is_uri(l))
-        .map(str::to_owned)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(normalize_uri)
         .collect()
 }
 
@@ -250,7 +259,7 @@ pub fn decode_gnome_copied_files(payload: &[u8]) -> Option<(bool, Vec<String>)> 
         "copy" => false,
         _ => return None,
     };
-    let uris: Vec<String> = lines.filter(|l| is_uri(l)).map(str::to_owned).collect();
+    let uris: Vec<String> = lines.filter_map(normalize_uri).collect();
     (!uris.is_empty()).then_some((cut, uris))
 }
 

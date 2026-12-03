@@ -117,7 +117,7 @@ The source distribution retains this notice for builds that enable RAR support.
 ## Rune
 
 - Project: <https://github.com/anomalyco/rune>
-- Revision: `7a7ed14e93ef00782a6c7c9a672608a9ba778cdb` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
+- Revision: `657ec3e90ec15812630dc2107ba9dc0866eae9e1` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
 - Copyright: 2026 Anomaly
 - License: MIT
 
@@ -203,6 +203,11 @@ crate starts from the published upstream version and applies the matching patch 
   Copyright 2022 The AccessKit Authors, MIT OR Apache-2.0): reads item-level
   `size_of_set` before falling back to `size_of_set_from_container` so levelled items
   in a flat tree report their level's `setsize` to AT-SPI.
+- **`accesskit_unix` 0.24.1** (<https://github.com/AccessKit/accesskit>, Copyright
+  2022 The AccessKit Authors, MIT OR Apache-2.0): implements and registers the
+  `org.a11y.atspi.TableCell` D-Bus interface (`TableCellInterface`) on the AT-SPI
+  bus so screen readers such as Orca can read a cell's position, row/column span,
+  and owning table.
 - **`accesskit_macos` 0.27.2** (<https://github.com/AccessKit/accesskit>, Copyright
   2022 The AccessKit Authors, MIT OR Apache-2.0): maps headings to `AXHeading` with
   level for VoiceOver, avoids off-main-thread adapter borrows, and preserves text

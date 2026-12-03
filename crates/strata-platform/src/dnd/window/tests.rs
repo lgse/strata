@@ -549,3 +549,117 @@ fn capture_release_across_backends_mutations_and_modals() {
     assert!(next.rt.pressing() && next.rt.state.own == [(Phase::Down, false)]);
     assert!(modal.rt.state.dialog && modal.rt.state.dismissed == 0);
 }
+
+type DeferredRead = Box<dyn FnOnce(Result<Vec<u8>, ReadError>) + Send>;
+
+struct DeferredPort {
+    pending_reads: RefCell<Vec<DeferredRead>>,
+    finished: RefCell<Vec<Option<DragAction>>>,
+}
+
+impl DeferredPort {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            pending_reads: RefCell::default(),
+            finished: RefCell::default(),
+        })
+    }
+}
+
+impl InPort for DeferredPort {
+    fn status(&self, _: Option<&str>, _: Option<DragAction>) {}
+
+    fn read(&self, _: &str, done: DeferredRead) {
+        self.pending_reads.borrow_mut().push(done);
+    }
+
+    fn dropped_action(&self, chosen: DragAction) -> DragAction {
+        chosen
+    }
+
+    fn finish(&self, action: Option<DragAction>) {
+        self.finished.borrow_mut().push(action);
+    }
+}
+
+#[test]
+fn detach_and_drop_finish_in_flight_and_active_offers() {
+    // 1. Detaching mid-read finishes the pending drop offer once and ignores late read completion.
+    let mut fx = Fx::new(Release::CancelPointer, Mode::Plain);
+    let port = DeferredPort::new();
+    let p_in: Rc<dyn InPort> = port.clone();
+    fx.run(move |s, tx| {
+        let landing = Landing::Accepting {
+            key: "folder".into(),
+            action: DragAction::Copy,
+            accept: "text/uri-list".into(),
+        };
+        *s.dnd.0.drag.borrow_mut() = Some(InDrag {
+            port: p_in,
+            offer: make_offer(&["text/uri-list"]),
+            local: None,
+            landing,
+            at: (0.0, 0.0),
+            peeks: HashSet::new(),
+            peek_dirty: false,
+        });
+        s.dnd.clone().0.dropped(s, tx);
+    });
+    assert_eq!(port.pending_reads.borrow().len(), 1);
+    assert!(port.finished.borrow().is_empty());
+
+    fx.rt.state.dnd.detach();
+    assert_eq!(*port.finished.borrow(), [None]);
+
+    // A second detach and a late read callback must not double-finish or deliver the drop.
+    fx.rt.state.dnd.detach();
+    if let Some(done) = port.pending_reads.borrow_mut().pop() {
+        done(Ok(b"file:///tmp/late\r\n".to_vec()));
+    }
+    fx.drain();
+    assert_eq!(*port.finished.borrow(), [None]);
+    assert!(fx.rt.state.drops.is_empty());
+
+    // 2. Detaching while a drag hovers finishes the active drag offer.
+    let hover_port = DeferredPort::new();
+    let h_in: Rc<dyn InPort> = hover_port.clone();
+    fx.run(move |s, _| {
+        *s.dnd.0.drag.borrow_mut() = Some(InDrag {
+            port: h_in,
+            offer: make_offer(&["text/uri-list"]),
+            local: None,
+            landing: Landing::Nowhere,
+            at: (0.0, 0.0),
+            peeks: HashSet::new(),
+            peek_dirty: false,
+        });
+    });
+    fx.rt.state.dnd.detach();
+    assert_eq!(*hover_port.finished.borrow(), [None]);
+
+    // 3. Dropping Dnd/Core without calling detach still finishes pending drop offers.
+    let drop_port = DeferredPort::new();
+    {
+        let mut fx2 = Fx::new(Release::CancelPointer, Mode::Plain);
+        let d_in: Rc<dyn InPort> = drop_port.clone();
+        fx2.run(move |s, tx| {
+            let landing = Landing::Accepting {
+                key: "folder".into(),
+                action: DragAction::Move,
+                accept: "text/uri-list".into(),
+            };
+            *s.dnd.0.drag.borrow_mut() = Some(InDrag {
+                port: d_in,
+                offer: make_offer(&["text/uri-list"]),
+                local: None,
+                landing,
+                at: (0.0, 0.0),
+                peeks: HashSet::new(),
+                peek_dirty: false,
+            });
+            s.dnd.clone().0.dropped(s, tx);
+        });
+        assert!(drop_port.finished.borrow().is_empty());
+    }
+    assert_eq!(*drop_port.finished.borrow(), [None]);
+}

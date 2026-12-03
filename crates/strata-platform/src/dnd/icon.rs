@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 
+use rune::render::cpu_boot::{CpuPainter, Scene, Target};
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
 use rune::{Cx, El, Env, Runtime};
 
@@ -187,8 +188,13 @@ pub(crate) fn stop() {
     }
 }
 
-/// One headless GPU for the process's snapshots, made on first use.
-static GPU: OnceLock<Gpu> = OnceLock::new();
+/// One headless GPU for the process's snapshots, probed once without panicking.
+static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
+
+fn headless_gpu() -> Option<&'static Gpu> {
+    GPU.get_or_init(|| Gpu::try_new(Gpu::instance(), None).ok())
+        .as_ref()
+}
 
 fn render<T: 'static>(
     state: T,
@@ -197,14 +203,31 @@ fn render<T: 'static>(
     scale: f32,
     dark: bool,
 ) -> Option<DragImage> {
-    let gpu = GPU.get_or_init(Gpu::headless);
+    render_with_gpu(headless_gpu(), state, view, size, scale, dark)
+}
+
+fn render_with_gpu<T: 'static>(
+    gpu: Option<&Gpu>,
+    state: T,
+    view: fn(&T, &mut Cx<T>) -> El,
+    size: (f32, f32),
+    scale: f32,
+    dark: bool,
+) -> Option<DragImage> {
     let mut rt = Runtime::new(state, view, size, Env::new(dark, scale));
     rt.frame(0.0);
     let (w, h) = (
         (size.0 * scale).round().max(1.0) as u32,
         (size.1 * scale).round().max(1.0) as u32,
     );
-    let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+    let px = gpu
+        .and_then(|gpu| render_gpu(gpu, &mut rt, (w, h)))
+        .or_else(|| render_cpu(&mut rt, (w, h)))?;
+    DragImage::new(px, w, h).map(|i| i.scale(scale))
+}
+
+fn render_gpu<T: 'static>(gpu: &Gpu, rt: &mut Runtime<T>, (w, h): (u32, u32)) -> Option<Vec<u8>> {
+    let mut renderer = Renderer::try_new(&gpu.device, OFFSCREEN_FORMAT).ok()?;
     let target = Offscreen::new(&gpu.device, w, h);
     renderer.upload_images(&gpu.device, &gpu.queue, &mut rt.images);
     renderer.prepare(
@@ -220,7 +243,32 @@ fn render<T: 'static>(
     renderer.submit(&gpu.queue, enc);
     let mut px = target.read(&gpu.device);
     unpremultiply_srgb(&mut px);
-    DragImage::new(px, w, h).map(|i| i.scale(scale))
+    Some(px)
+}
+
+fn render_cpu<T: 'static>(rt: &mut Runtime<T>, (w, h): (u32, u32)) -> Option<Vec<u8>> {
+    let len = usize::try_from(u64::from(w) * u64::from(h) * 4).ok()?;
+    let mut px = vec![0u8; len];
+    let mut painter = CpuPainter::new(1);
+    painter.fill_masks(&mut rt.text.atlas);
+    let scene = Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (w, h), [0.0; 4])
+        .lcd(false)
+        .srgb_blend(rt.srgb_blend())
+        .fade_stops(rt.fade_stops())
+        .font_smoothing(rt.font_smoothing());
+    let mut target = Target::new(&mut px, w, h);
+    if painter.paint(&scene, &mut target).is_err() {
+        painter.paint(&scene.degraded(true), &mut target).ok()?;
+    }
+    bgra_to_rgba(&mut px);
+    unpremultiply_srgb(&mut px);
+    Some(px)
+}
+
+fn bgra_to_rgba(px: &mut [u8]) {
+    for p in px.as_chunks_mut::<4>().0 {
+        p.swap(0, 2);
+    }
 }
 
 pub(crate) fn unpremultiply_srgb(rgba: &mut [u8]) {

@@ -118,3 +118,71 @@ fn file_uri_lists_gnome_kde_aliases_meta_and_mime_matching() {
         assert_eq!(names(x, y), ok);
     }
 }
+
+#[test]
+fn file_uris_accept_raw_spaces_and_reject_controls_or_junk() {
+    for (uri, want) in [
+        (
+            "file:///tmp/my file.txt",
+            Ok(FileUri::Local(PathBuf::from("/tmp/my file.txt"))),
+        ),
+        (
+            "file://localhost/tmp/a b/c d.png",
+            Ok(FileUri::Local(PathBuf::from("/tmp/a b/c d.png"))),
+        ),
+        (
+            "FILE:/tmp/raw space",
+            Ok(FileUri::Local(PathBuf::from("/tmp/raw space"))),
+        ),
+        (
+            "file://fileserver/share/my doc.pdf",
+            Ok(FileUri::Remote {
+                host: "fileserver".into(),
+                path: PathBuf::from("/share/my doc.pdf"),
+            }),
+        ),
+    ] {
+        assert_eq!(file_path(uri), want, "{uri}");
+    }
+
+    for bad in [
+        "file://bad host/tmp/a",
+        "file:///tmp/a\tb",
+        "file:///tmp/a\rb",
+        "file:///tmp/a\nb",
+        "file:///tmp/a\x00b",
+        "file:///tmp/a\x1fb",
+        "file:///tmp/a\x7fb",
+        "http://example.com/a b",
+        "note: hello world",
+    ] {
+        assert_eq!(file_path(bad), Err(UriError::NotAUri), "{bad:?}");
+    }
+
+    let uri_list = b"file:///tmp/my file.txt\r\n\
+        file:///tmp/already%20encoded.txt\r\n\
+        file:///tmp/has\ttab.txt\r\n\
+        file:///tmp/has\rcr.txt\n\
+        file:///tmp/has\x01ctrl.txt\r\n\
+        file://bad host/tmp/x.txt\r\n\
+        note: hello world\r\n\
+        https://example.com/a b\r\n";
+    let decoded = decode_uri_list(uri_list);
+    assert_eq!(
+        decoded,
+        [
+            "file:///tmp/my%20file.txt",
+            "file:///tmp/already%20encoded.txt",
+        ]
+    );
+    assert_eq!(
+        file_path(&decoded[0]),
+        Ok(FileUri::Local(PathBuf::from("/tmp/my file.txt")))
+    );
+
+    let gnome = b"copy\nfile:///tmp/my file.txt\nfile:///tmp/bad\ttab\nfile://bad host/a\nnote: hello world";
+    assert_eq!(
+        decode_gnome_copied_files(gnome),
+        Some((false, vec!["file:///tmp/my%20file.txt".into()]))
+    );
+}
