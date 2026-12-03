@@ -369,18 +369,16 @@ fn run_late_preparing_move_guard(mut host: Offscreen) {
 
     // 3. Copy finishes preparing: it must refuse cleanly instead of cancelling the running move.
     disk.release();
+    // The held move's progress animates once revealed, so `turn` never goes idle until it ends.
     assert!(host.run_until(PATIENCE, |h| {
         error_dialog::shown_details(h.app()).is_some_and(|d| d.2 == "Another operation is active")
+            && dock_op(h, prep_op).is_none()
+            && h.app().transfer.preparing.is_empty()
     }));
-    while host.turn() {}
-    assert!(
-        !held.cancelled(mv_req)
-            && host.app().browser().is_current_operation(mv_req)
-            && dock_op(&host, prep_op).is_none()
-            && host.app().transfer.preparing.is_empty()
-    );
+    host.step_virtual(0.0);
+    assert!(!held.cancelled(mv_req) && host.app().browser().is_current_operation(mv_req));
     send_key(&mut host, KeyEvent::from(Key::Escape));
-    while host.turn() {}
+    assert!(host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_none()));
     held.emit(
         mv_req,
         OperationEvent::Pasted {
