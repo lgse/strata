@@ -312,14 +312,45 @@ fn staged_remote_file_copy_and_special_files() -> Result<(), Box<dyn Error>> {
         Some(num)
     );
     let err = copy_failure_after_cleanup(
-        glib::Error::new(gio::IOErrorEnum::Cancelled, "c"),
-        Err(glib::Error::new(gio::IOErrorEnum::Failed, "cleanup")),
+        glib::Error::new(gio::IOErrorEnum::Cancelled, "injected cancellation"),
+        Err(glib::Error::new(
+            gio::IOErrorEnum::Failed,
+            "injected cleanup failure",
+        )),
     );
+    assert!(!err.matches(gio::IOErrorEnum::Cancelled));
     assert!(
-        !err.matches(gio::IOErrorEnum::Cancelled)
-            && err
-                .to_string()
-                .contains("incomplete copy could not be removed")
+        err.to_string()
+            .contains("incomplete copy could not be removed")
+    );
+    assert!(err.to_string().contains("injected cleanup failure"));
+
+    // Cancelling a remote staged copy whose incomplete stage cannot be deleted reports a failure, not a cancel.
+    let cancel_cleanup_fail: RemoteFileStageCopy = Rc::new(|_, st, _| {
+        Box::pin(async move {
+            let p = st.path().expect("native stage");
+            fs::remove_file(&p).map_err(super::super::io_error)?;
+            fs::create_dir(&p).map_err(super::super::io_error)?;
+            fs::write(p.join("stuck"), b"x").map_err(super::super::io_error)?;
+            Err(glib::Error::new(
+                gio::IOErrorEnum::Cancelled,
+                "injected cancellation",
+            ))
+        })
+    });
+    let cleanup_err = run_rem(
+        &src,
+        &dst,
+        Taken::Fail,
+        cancel_cleanup_fail,
+        Rc::new(|_, _, _| Box::pin(async { panic!("cancelled copy must not commit") })),
+    )
+    .expect_err("failed stage cleanup must fail");
+    assert!(!cleanup_err.matches(gio::IOErrorEnum::Cancelled));
+    assert!(
+        cleanup_err
+            .to_string()
+            .contains("incomplete copy could not be removed")
     );
 
     // 2. Special files: FIFO mode/mtime + socket skipped; FAT skips keep un-sanitized names; FIFO errnos & vfat error.

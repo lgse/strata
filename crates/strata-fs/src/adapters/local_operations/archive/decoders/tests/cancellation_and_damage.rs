@@ -337,3 +337,74 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
     );
     Ok(())
 }
+
+struct FailsOnceAt {
+    data: Vec<u8>,
+    position: usize,
+    fail_at: usize,
+    failed: bool,
+}
+
+impl Read for FailsOnceAt {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let available = io::BufRead::fill_buf(self)?;
+        let count = available.len().min(buffer.len());
+        buffer[..count].copy_from_slice(&available[..count]);
+        io::BufRead::consume(self, count);
+        Ok(count)
+    }
+}
+
+impl io::BufRead for FailsOnceAt {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.position == self.fail_at && !self.failed {
+            self.failed = true;
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let end = if self.position < self.fail_at {
+            self.fail_at
+        } else {
+            self.data.len()
+        };
+        Ok(&self.data[self.position..end])
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.position += amount;
+    }
+}
+
+#[test]
+fn a_failed_read_between_gzip_members_does_not_end_the_stream() -> Result<(), Box<dyn Error>> {
+    let gzip = |contents: &[u8]| -> io::Result<Vec<u8>> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(contents)?;
+        encoder.finish()
+    };
+    let first = gzip(b"first member, ")?;
+    let mut data = first.clone();
+    data.extend(gzip(b"second member")?);
+    let mut members = super::super::GzipMembers::new(FailsOnceAt {
+        data,
+        position: 0,
+        fail_at: first.len(),
+        failed: false,
+    });
+
+    let mut decoded = Vec::new();
+    let mut interruptions = 0;
+    let mut buffer = [0; 64];
+    loop {
+        match members.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => decoded.extend_from_slice(&buffer[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => interruptions += 1,
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    assert_eq!(interruptions, 1);
+    assert_eq!(decoded, b"first member, second member");
+    assert_eq!(members.verify_padding(&never_cancelled()), Ok(()));
+    Ok(())
+}
