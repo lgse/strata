@@ -5,7 +5,10 @@ use std::{collections::HashSet, path::PathBuf, rc::Rc};
 use rune::{Key, KeyEvent, Mods};
 use strata_core::model::Location;
 use strata_fs::{
-    services::{CancelledOperation, DeleteBlocker, OperationEvent, OperationRequestId},
+    services::{
+        CancelledOperation, DeleteBlocker, OperationEvent, OperationRequestId, PasteItem,
+        TransferConflict,
+    },
     test_support::operations::HeldOperations,
 };
 
@@ -16,6 +19,7 @@ use super::{
 use crate::{
     App, error_dialog,
     host::offscreen::Offscreen,
+    shell,
     test_support::{PATIENCE, hosted, send_key},
     trash::tests::{click_role_named, select, wait_dialog_title, wait_no_dialog},
 };
@@ -24,6 +28,30 @@ const MODULE: &str = "trash::delete_error::tests";
 
 fn click_button(host: &mut Offscreen, label: &str) {
     click_role_named(host, &["button", "default-button"], label);
+}
+
+fn click_button_virtual(host: &mut Offscreen, label: &str) {
+    host.step_virtual(0.0);
+    let key = host
+        .runtime_ref()
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.label.as_deref() == Some(label))
+        .and_then(|el| el.key)
+        .expect(label);
+    let [x, y, w, h] = host
+        .runtime_ref()
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some(key.as_str()))
+        .expect("visible button")
+        .visible;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    host.runtime().pointer_move(cx, cy);
+    host.runtime().pointer_down(cx, cy);
+    host.step_virtual(0.0);
+    host.runtime().pointer_up(cx, cy);
+    host.step_virtual(0.0);
 }
 
 fn start_docked_trash(host: &mut Offscreen, location: &Location) -> OperationRequestId {
@@ -350,4 +378,350 @@ fn run_delete_error(mut host: Offscreen) {
         host.run_until(PATIENCE, |h| h.app().trash.foreground_trashing.is_none()
             && h.app().trash.docked_trashing.is_empty())
     );
+}
+
+fn start_foreground_move(
+    host: &mut Offscreen,
+    src: &Location,
+    dst: &Location,
+) -> OperationRequestId {
+    let prev = host.app().browser().last_started_operation();
+    let (s, d) = (src.clone(), dst.clone());
+    host.runtime().update(move |app, _| {
+        app.browser.transfer(
+            d,
+            vec![PasteItem {
+                source: s,
+                conflict: TransferConflict::FailIfExists,
+                target_name: None,
+            }],
+            true,
+            false,
+        );
+    });
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().last_started_operation() != prev
+            && h.app().browser().has_foreground_operation()
+    }));
+    host.app().browser().last_started_operation().expect("move")
+}
+
+#[test]
+fn retry_and_confirm_guard_running_foreground_operations() {
+    hosted(
+        MODULE,
+        "retry_and_confirm_guard_running_foreground_operations",
+        run_foreground_guards,
+    );
+}
+
+fn run_foreground_guards(mut host: Offscreen) {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let dst = fixture.path().join("dst");
+    std::fs::create_dir(&dst).expect("dst");
+    let (f1, f2, mv_src) = (
+        fixture.path().join("first.txt"),
+        fixture.path().join("second.txt"),
+        fixture.path().join("moving.txt"),
+    );
+    for f in [&f1, &f2, &mv_src] {
+        std::fs::write(f, b"x").expect("write");
+    }
+    let (start, dst_l, l1, l2, mv_l) = (
+        Location::local(fixture.path()),
+        Location::local(&dst),
+        Location::local(&f1),
+        Location::local(&f2),
+        Location::local(&mv_src),
+    );
+    host.app().open(start.clone());
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().location_at(0).as_ref() == Some(&start)
+            && h.app()
+                .browser()
+                .column_entry_counts(0)
+                .is_some_and(|c| c.total >= 4)
+    }));
+    let held = Rc::new(HeldOperations::default());
+    host.app().browser().set_operation_provider(held.clone());
+
+    // 1. Retry while a non-backgroundable move is active refuses instead of cancelling the move.
+    let trash_req = start_docked_trash(&mut host, &l1);
+    let mv_req = start_foreground_move(&mut host, &mv_l, &dst_l);
+    held.emit(
+        trash_req,
+        OperationEvent::CompletedWithErrors {
+            request_id: trash_req,
+            deleted_locations: Vec::new(),
+            retryable_locations: vec![l1.clone()],
+            has_non_retryable_failures: false,
+            message: "first.txt: This location doesn't support Trash.".into(),
+            blocker: None,
+        },
+    );
+    assert!(host.run_until(PATIENCE, |h| {
+        error_dialog::shown_details(h.app()).is_some_and(|d| d.2 == "Completed with errors")
+    }));
+    click_button_virtual(&mut host, "Delete Permanently");
+    assert!(host.run_until(PATIENCE, |h| {
+        error_dialog::shown_details(h.app()).is_some_and(|d| d.2 == "Another operation is active")
+    }));
+    assert_eq!(
+        error_dialog::shown_details(host.app()).expect("err").4,
+        "Finish or minimize that operation before retrying deletion. The failed items have not been deleted."
+    );
+    assert!(
+        !host.app().trash.open
+            && !held.cancelled(mv_req)
+            && host.app().browser().is_current_operation(mv_req)
+    );
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    assert!(host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_none()));
+
+    // Finish the move, then open confirmation and start another move before confirming.
+    held.emit(
+        mv_req,
+        OperationEvent::Pasted {
+            request_id: mv_req,
+            locations: Vec::new(),
+        },
+    );
+    assert!(host.run_until(PATIENCE, |h| !h.app().browser().has_foreground_operation()));
+
+    // 2. delete_confirmed refuses if a foreground move starts while the confirmation dialog is open.
+    let trash_req2 = start_docked_trash(&mut host, &l2);
+    held.emit(
+        trash_req2,
+        OperationEvent::CompletedWithErrors {
+            request_id: trash_req2,
+            deleted_locations: Vec::new(),
+            retryable_locations: vec![l2.clone()],
+            has_non_retryable_failures: false,
+            message: "second.txt: This location doesn't support Trash.".into(),
+            blocker: None,
+        },
+    );
+    wait_dialog_title(&mut host, "Permanently delete 1 item?");
+    let mv_req2 = start_foreground_move(&mut host, &mv_l, &dst_l);
+    click_button_virtual(&mut host, "Permanently delete 1 item");
+    assert!(host.run_until(PATIENCE, |h| {
+        error_dialog::shown_details(h.app()).is_some_and(|d| d.2 == "Another operation is active")
+    }));
+    assert!(!held.cancelled(mv_req2) && host.app().browser().is_current_operation(mv_req2));
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    assert!(host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_none()));
+    held.emit(
+        mv_req2,
+        OperationEvent::Pasted {
+            request_id: mv_req2,
+            locations: Vec::new(),
+        },
+    );
+    assert!(host.run_until(PATIENCE, |h| !h.app().browser().has_foreground_operation()));
+
+    // 3. Retry docks an undocked backgroundable copy before opening confirmation.
+    let mut copy_req = None;
+    host.runtime().update(|app, _| {
+        let entry = app
+            .browser
+            .entries_named(&HashSet::from(["first.txt".into()]));
+        app.browser.transfer(
+            dst_l.clone(),
+            vec![PasteItem {
+                source: mv_l.clone(),
+                conflict: TransferConflict::FailIfExists,
+                target_name: None,
+            }],
+            false,
+            false,
+        );
+        copy_req = app.browser.last_started_operation();
+        let tab = shell::tabs::shown_tab(app);
+        let action = super::delete_retry_action(tab, entry);
+        let mut tx = rune::Tx::default();
+        error_dialog::run_action_for_test(&action, app, &mut tx);
+    });
+    let copy_req = copy_req.expect("copy");
+    wait_dialog_title(&mut host, "Permanently delete 1 item?");
+    assert!(
+        !held.cancelled(copy_req)
+            && host.app().browser().is_background_operation(copy_req)
+            && !host.app().browser().has_foreground_operation()
+    );
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    wait_no_dialog(&mut host);
+    held.emit(
+        copy_req,
+        OperationEvent::Pasted {
+            request_id: copy_req,
+            locations: Vec::new(),
+        },
+    );
+    assert!(host.run_until(PATIENCE, |h| !h.app().browser().has_background_operations()));
+}
+
+#[test]
+fn hidden_tab_delete_retry_survives_unrelated_tab_close_and_targets_origin_tab() {
+    hosted(
+        MODULE,
+        "hidden_tab_delete_retry_survives_unrelated_tab_close_and_targets_origin_tab",
+        run_hidden_tab_delete_retry,
+    );
+}
+
+fn run_hidden_tab_delete_retry(mut host: Offscreen) {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let (dir1, dir2) = (fixture.path().join("tab1"), fixture.path().join("tab2"));
+    std::fs::create_dir_all(&dir1).expect("dir1");
+    std::fs::create_dir_all(&dir2).expect("dir2");
+    let (f1, f2) = (dir1.join("a.txt"), dir1.join("b.txt"));
+    std::fs::write(&f1, b"a").expect("f1");
+    std::fs::write(&f2, b"b").expect("f2");
+    let (loc1, loc2, l1, l2) = (
+        Location::local(&dir1),
+        Location::local(&dir2),
+        Location::local(&f1),
+        Location::local(&f2),
+    );
+
+    host.app().open(loc1.clone());
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().location_at(0).as_ref() == Some(&loc1)
+            && h.app()
+                .browser()
+                .column_entry_counts(0)
+                .is_some_and(|c| c.total >= 2)
+    }));
+    let held1 = Rc::new(HeldOperations::default());
+    host.app().browser().set_operation_provider(held1.clone());
+    let tab1 = shell::tabs::shown_tab(host.app());
+
+    let req1 = start_docked_trash(&mut host, &l1);
+    let req2 = start_docked_trash(&mut host, &l2);
+
+    // Open Tab 2 so Tab 1 is hidden, with its own HeldOperations provider.
+    let held2 = Rc::new(HeldOperations::default());
+    let mut tab2 = tab1;
+    host.runtime().update(|app, tx| {
+        tab2 = shell::tabs::open(app, Some(loc2.clone()), 1, tx);
+        app.browser.set_operation_provider(held2.clone());
+    });
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().active_location().as_ref() == Some(&loc2)
+    }));
+
+    // 1. Hidden Tab 1 error dialog with retry opens over Tab 2; confirming deletes on Tab 1's browser.
+    let tab1_before = shell::tabs::tab_browser(host.app(), tab1)
+        .expect("tab1")
+        .last_started_operation();
+    held1.emit(
+        req1,
+        OperationEvent::CompletedWithErrors {
+            request_id: req1,
+            deleted_locations: Vec::new(),
+            retryable_locations: vec![l1.clone()],
+            has_non_retryable_failures: true,
+            message:
+                "other.txt: Permission denied\n\n• a.txt: This location doesn't support Trash."
+                    .into(),
+            blocker: None,
+        },
+    );
+    wait_dialog_title(&mut host, "Completed with errors");
+    click_button(&mut host, "Delete Permanently");
+    wait_dialog_title(&mut host, "Permanently delete 1 item?");
+    click_button(&mut host, "Permanently delete 1 item");
+    wait_no_dialog(&mut host);
+    assert!(host.run_until(PATIENCE, |h| {
+        shell::tabs::tab_browser(h.app(), tab1)
+            .expect("tab1")
+            .last_started_operation()
+            != tab1_before
+    }));
+    assert_eq!(
+        shell::tabs::tab_browser(host.app(), tab2)
+            .expect("tab2")
+            .last_started_operation(),
+        None
+    );
+    let retry_req = shell::tabs::tab_browser(host.app(), tab1)
+        .expect("tab1")
+        .last_started_operation()
+        .expect("retry_req");
+    held1.emit(
+        retry_req,
+        OperationEvent::Deleted {
+            request_id: retry_req,
+            locations: vec![l1],
+        },
+    );
+    assert!(host.run_until(PATIENCE, |h| {
+        !shell::tabs::tab_browser(h.app(), tab1)
+            .expect("tab1")
+            .is_background_operation(retry_req)
+    }));
+
+    // 2. Hidden Tab 1 direct confirmation survives closing unrelated shown Tab 2 and runs on Tab 1.
+    held1.emit(
+        req2,
+        OperationEvent::CompletedWithErrors {
+            request_id: req2,
+            deleted_locations: Vec::new(),
+            retryable_locations: vec![l2.clone()],
+            has_non_retryable_failures: false,
+            message: "b.txt: This location doesn't support Trash.".into(),
+            blocker: None,
+        },
+    );
+    wait_dialog_title(&mut host, "Permanently delete 1 item?");
+    host.runtime()
+        .update(move |app, tx| assert!(shell::tabs::close(app, tab2, tx)));
+    assert_eq!(shell::tabs::shown_tab(host.app()), tab1);
+    assert!(host.app().trash.open);
+    let before2 = host.app().browser().last_started_operation();
+    click_button(&mut host, "Permanently delete 1 item");
+    wait_no_dialog(&mut host);
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().last_started_operation() != before2
+    }));
+    let retry_req2 = host
+        .app()
+        .browser()
+        .last_started_operation()
+        .expect("retry2");
+    held1.emit(
+        retry_req2,
+        OperationEvent::Deleted {
+            request_id: retry_req2,
+            locations: vec![l2],
+        },
+    );
+    assert!(host.run_until(PATIENCE, |h| {
+        !h.app().browser().has_background_operations()
+    }));
+
+    // 3. carry_confirm defers into waiting instead of stacking on an open Empty Trash dialog.
+    let mut tab3 = tab1;
+    host.runtime().update(|app, tx| {
+        tab3 = shell::tabs::open(app, Some(loc2.clone()), 1, tx);
+        app.trash.empty.open = true;
+        shell::tabs::show(app, tab1, tx);
+        let entries = app.browser.entries_named(&HashSet::from(["a.txt".into()]));
+        crate::trash::show_for_tab(app, tab1, entries, crate::trash::Kind::TrashUnavailable);
+        assert!(app.trash.open);
+        shell::tabs::show(app, tab3, tx);
+    });
+    assert!(
+        !host.app().trash.open
+            && host.app().trash.empty.open
+            && !host.app().trash.waiting.is_empty()
+    );
+    host.runtime().update(|app, _| app.trash.empty.open = false);
+    wait_dialog_title(&mut host, "Permanently delete 1 item?");
+    assert_eq!(
+        host.app().trash.confirm.as_ref().map(|c| c.origin_tab),
+        Some(tab1)
+    );
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    wait_no_dialog(&mut host);
 }

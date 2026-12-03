@@ -11,7 +11,7 @@ use crate::{
     App,
     commands::Holds,
     conflict_dialog, drop_dialog, shell,
-    slots::{Frame, Later, Part, Place, Setup},
+    slots::{Frame, Later, Part, Place, Scope, Setup, TabKey},
 };
 
 /// What an offered action does once the dialog has closed.
@@ -86,6 +86,8 @@ pub(crate) struct Error {
     buttons: Buttons,
     /// Where the keyboard goes when the dialog closes, when not where it was as it opened.
     returns_to: Option<&'static str>,
+    /// Tab whose operation owns this prompt, if closing that tab should dismiss it.
+    origin_tab: Option<TabKey>,
 }
 
 impl Error {
@@ -98,6 +100,7 @@ impl Error {
             tone: Tone::Danger,
             buttons: Buttons::Close,
             returns_to: None,
+            origin_tab: None,
         }
     }
 
@@ -110,6 +113,7 @@ impl Error {
             tone: Tone::Danger,
             buttons: Buttons::Close,
             returns_to: None,
+            origin_tab: None,
         }
     }
 
@@ -139,6 +143,7 @@ impl Error {
             tone: Tone::Accent,
             buttons: Buttons::Close,
             returns_to: None,
+            origin_tab: None,
         }
     }
 
@@ -150,6 +155,11 @@ impl Error {
 
     pub(crate) fn returning_to(mut self, key: Option<&'static str>) -> Self {
         self.returns_to = key;
+        self
+    }
+
+    pub(crate) fn for_tab(mut self, tab: TabKey) -> Self {
+        self.origin_tab = Some(tab);
         self
     }
 }
@@ -205,6 +215,22 @@ fn schedule_advance(app: &mut App) {
     }
     let later = app.error_dialog.later.clone();
     later.then(open_next);
+}
+
+/// Drops queued or open error dialogs bound to a closing tab.
+pub(crate) fn on_tab_closed(app: &mut App, tab: TabKey) {
+    app.error_dialog
+        .queued
+        .retain(|error| error.origin_tab != Some(tab));
+    if app.error_dialog.open
+        && app
+            .error_dialog
+            .shown
+            .as_ref()
+            .is_some_and(|error| error.origin_tab == Some(tab))
+    {
+        close(app);
+    }
 }
 
 fn dismiss(app: &mut App) -> bool {
@@ -354,6 +380,11 @@ fn dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<rune::El> {
 }
 
 #[cfg(test)]
+pub(crate) fn run_action_for_test(action: &ErrorAction, app: &mut App, tx: &mut Tx) {
+    (action.run)(app, tx);
+}
+
+#[cfg(test)]
 pub(crate) fn shown_details(app: &App) -> Option<(IconName, Tone, &str, Option<&str>, &str)> {
     let dialog = &app.error_dialog;
     if !dialog.open {
@@ -371,6 +402,7 @@ pub(crate) fn shown_details(app: &App) -> Option<(IconName, Tone, &str, Option<&
 
 impl Part for ErrorDialog {
     const PLACE: Place<App> = Place::Dialogs(dialog);
+    const SCOPE: Scope = Scope::Window;
 
     fn new(setup: &Setup<'_>) -> Self {
         Self {

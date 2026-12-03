@@ -63,22 +63,37 @@ pub(crate) fn background_completed_with_errors(
     request_id: OperationRequestId,
     failed: Failed,
 ) -> bool {
+    let Some(has_foreground) =
+        shell::tabs::tab_browser(app, tab).map(|browser| browser.has_foreground_operation())
+    else {
+        return false;
+    };
     let entries = shell::tabs::with_tab_trash(app, tab, |_, trash| {
         trash.docked_trashing.remove(&request_id)
     })
     .flatten()
     .unwrap_or_default();
     let entries = retryable_delete_entries(entries, &failed.retryable);
-    let require_choice = failed.others_failed || app.browser.has_foreground_operation();
-    show_partial_operation_failure(
+    let require_choice = failed.others_failed || has_foreground;
+    show_partial_operation_failure_for_tab(
         app,
-        failed.message,
-        failed.blocker,
-        DeleteErrorRetry {
-            entries,
-            require_choice,
+        PartialFailure {
+            origin_tab: tab,
+            message: failed.message,
+            blocker: failed.blocker,
+            retry: DeleteErrorRetry {
+                entries,
+                require_choice,
+            },
         },
     )
+}
+
+struct PartialFailure {
+    origin_tab: TabKey,
+    message: String,
+    blocker: Option<DeleteBlocker>,
+    retry: DeleteErrorRetry,
 }
 
 pub(super) fn show_partial_operation_failure(
@@ -87,16 +102,40 @@ pub(super) fn show_partial_operation_failure(
     blocker: Option<DeleteBlocker>,
     retry: DeleteErrorRetry,
 ) -> bool {
+    let origin_tab = shell::tabs::shown_tab(app);
+    show_partial_operation_failure_for_tab(
+        app,
+        PartialFailure {
+            origin_tab,
+            message,
+            blocker,
+            retry,
+        },
+    )
+}
+
+fn show_partial_operation_failure_for_tab(app: &mut App, failure: PartialFailure) -> bool {
+    let PartialFailure {
+        origin_tab,
+        message,
+        blocker,
+        retry,
+    } = failure;
     if !retry.entries.is_empty() && !retry.require_choice {
-        super::show(app, retry.entries, Kind::TrashUnavailable);
+        super::show_for_tab(app, origin_tab, retry.entries, Kind::TrashUnavailable);
         return true;
     }
     let reveal = blocker.map(delete_reveal_action);
-    let retry = (!retry.entries.is_empty()).then(|| delete_retry_action(retry.entries));
+    let has_retry = !retry.entries.is_empty();
+    let retry = has_retry.then(|| delete_retry_action(origin_tab, retry.entries));
     if reveal.is_none() && retry.is_none() {
         error_dialog::show(app, Error::partial_failure(message));
     } else {
-        error_dialog::show(app, Error::delete_failure(message, retry, reveal));
+        let mut error = Error::delete_failure(message, retry, reveal);
+        if has_retry {
+            error = error.for_tab(origin_tab);
+        }
+        error_dialog::show(app, error);
     }
     true
 }
@@ -118,9 +157,27 @@ fn delete_retry_label(entries: &[FileEntry]) -> String {
     })
 }
 
-fn delete_retry_action(entries: Vec<FileEntry>) -> ErrorAction {
+fn delete_retry_action(origin_tab: TabKey, entries: Vec<FileEntry>) -> ErrorAction {
     ErrorAction::new(delete_retry_label(&entries), move |app: &mut App, _| {
-        super::show(app, entries.clone(), Kind::TrashUnavailable);
+        if shell::tabs::tab_browser(app, origin_tab).is_none() {
+            return;
+        }
+        crate::transfer::dock_foreground_if_backgroundable(app, origin_tab);
+        let foreground_busy = shell::tabs::tab_browser(app, origin_tab)
+            .is_some_and(|browser| browser.has_foreground_operation());
+        if foreground_busy {
+            error_dialog::show(
+                app,
+                Error::new(
+                    tr("Another operation is active"),
+                    tr(
+                        "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.",
+                    ),
+                ),
+            );
+            return;
+        }
+        super::show_for_tab(app, origin_tab, entries.clone(), Kind::TrashUnavailable);
     })
 }
 

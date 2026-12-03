@@ -85,6 +85,12 @@ impl Browser {
         !self.background_operations.borrow().is_empty()
     }
 
+    pub fn is_background_operation(&self, request_id: OperationRequestId) -> bool {
+        self.background_operations
+            .borrow()
+            .contains_key(&request_id)
+    }
+
     pub fn cancel_background_operations(&self) {
         let ids: Vec<_> = self
             .background_operations

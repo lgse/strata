@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+};
 
 use rune::Tx;
-use strata_core::model::{FileEntry, Location, MetadataValue};
+use strata_core::{
+    i18n::tr,
+    model::{FileEntry, Location, MetadataValue},
+};
 use strata_desktop::keys::{
     Map, Modifiers,
     bindings::{DELETE_PERMANENTLY, LEFT, MOVE_TO_TRASH, RIGHT, TENXER_DELETE_CONFIRM},
@@ -13,6 +20,7 @@ use strata_fs::{app::BrowserEvent, services::OperationRequestId};
 use crate::{
     App,
     commands::{Action, Call, Holds, Keys, On, Outcome, Stage},
+    error_dialog::{self, Error},
     filter, shell,
     slots::{At, Heard, Later, Listener, Part, Place, Setup, TabKey},
 };
@@ -23,7 +31,7 @@ pub(crate) mod empty;
 pub(crate) mod restore;
 mod sizes;
 
-use dialog::{Confirm, Kind};
+use dialog::{Confirm, ConfirmSpec, Kind};
 pub(crate) use sizes::{Reach, deletion_reach};
 use sizes::{permanent_delete_subtitle, size_text};
 
@@ -36,16 +44,30 @@ const DIALOG_ARROW_MODIFIERS: Modifiers = Modifiers::SHIFT_MASK.union(Modifiers:
 
 enum Queued {
     Trash {
+        origin_tab: TabKey,
         entries: Vec<FileEntry>,
     },
     Delete {
+        origin_tab: TabKey,
         entries: Vec<FileEntry>,
         remote: bool,
+        retrying: bool,
     },
     Cancel {
+        origin_tab: TabKey,
         cursor: Option<(usize, Location)>,
         entries: Vec<FileEntry>,
     },
+}
+
+impl Queued {
+    fn origin_tab(&self) -> TabKey {
+        match self {
+            Self::Trash { origin_tab, .. }
+            | Self::Delete { origin_tab, .. }
+            | Self::Cancel { origin_tab, .. } => *origin_tab,
+        }
+    }
 }
 
 pub(crate) struct Trash {
@@ -54,7 +76,7 @@ pub(crate) struct Trash {
     confirm: Option<Confirm>,
     open: bool,
     queued: Vec<Queued>,
-    waiting: Option<(Vec<FileEntry>, Kind)>,
+    waiting: VecDeque<(TabKey, Vec<FileEntry>, Kind)>,
     sizing: Option<glib::JoinHandle<()>>,
     /// Counts the confirmations, so a size task's answer finds its own.
     opened: u64,
@@ -87,7 +109,7 @@ impl Part for Trash {
             confirm: None,
             open: false,
             queued: Vec::new(),
-            waiting: None,
+            waiting: VecDeque::new(),
             sizing: None,
             opened: 0,
             foreground_trashing: None,
@@ -140,18 +162,18 @@ impl Part for Trash {
             || app.trash.empty.open
             || app.trash.empty.is_running()
             || app.trash.restore.open;
-        let mut waiting = app.trash.waiting.take_if(|_| !modal_open);
-        if queued.is_empty() && waiting.is_none() {
+        let has_waiting = !modal_open && !app.trash.waiting.is_empty();
+        if queued.is_empty() && !has_waiting {
             if restoring {
                 shell::settle(app, tx);
             }
             return emptying || restoring;
         }
         for queued in queued {
-            apply_queued(app, queued, &mut waiting, tx);
+            apply_queued(app, queued, tx);
         }
-        if let Some((entries, kind)) = waiting.filter(|(entries, _)| !entries.is_empty()) {
-            show(app, entries, kind);
+        if !modal_open {
+            open_next_waiting(app);
         }
         shell::settle(app, tx);
         true
@@ -213,26 +235,108 @@ impl Part for Trash {
     ];
 }
 
-fn apply_queued(
-    app: &mut App,
-    queued: Queued,
-    waiting: &mut Option<(Vec<FileEntry>, Kind)>,
-    tx: &mut Tx,
-) {
+fn apply_queued(app: &mut App, queued: Queued, tx: &mut Tx) {
     match queued {
-        Queued::Trash { entries } => {
-            if let Some((asked, _)) = waiting {
-                not_again(asked, &entries);
-            }
-            move_to_trash(app, entries, tx);
+        Queued::Trash {
+            origin_tab,
+            entries,
+        } => {
+            prune_waiting(app, origin_tab, &entries);
+            move_to_trash(app, origin_tab, entries, tx);
         }
-        Queued::Delete { entries, remote } => {
-            if let Some((asked, _)) = waiting {
-                not_again(asked, &entries);
-            }
-            delete_confirmed(app, entries, remote, tx);
+        Queued::Delete {
+            origin_tab,
+            entries,
+            remote,
+            retrying,
+        } => {
+            prune_waiting(app, origin_tab, &entries);
+            delete_confirmed(
+                app,
+                DeleteRequest {
+                    origin_tab,
+                    entries,
+                    remote,
+                    retrying,
+                },
+                tx,
+            );
         }
-        Queued::Cancel { cursor, entries } => return_cursor(app, cursor, &entries),
+        Queued::Cancel {
+            origin_tab,
+            cursor,
+            entries,
+        } => return_cursor(app, origin_tab, cursor, &entries),
+    }
+}
+
+fn prune_waiting(app: &mut App, origin_tab: TabKey, deleting: &[FileEntry]) {
+    for (tab, asked, _) in &mut app.trash.waiting {
+        if *tab == origin_tab {
+            not_again(asked, deleting);
+        }
+    }
+    app.trash.waiting.retain(|(_, asked, _)| !asked.is_empty());
+}
+
+fn open_next_waiting(app: &mut App) {
+    let modal_open = app.trash.open
+        || app.trash.empty.open
+        || app.trash.empty.is_running()
+        || app.trash.restore.open;
+    if modal_open {
+        return;
+    }
+    while let Some((origin_tab, entries, kind)) = app.trash.waiting.pop_front() {
+        if !entries.is_empty() && shell::tabs::tab_browser(app, origin_tab).is_some() {
+            show_for_tab(app, origin_tab, entries, kind);
+            return;
+        }
+    }
+}
+
+/// Moves any live delete confirmation, queued decision, or waiting prompt across a tab switch
+/// so a confirmation belonging to another tab survives switching or closing an unrelated tab.
+pub(crate) fn carry_confirm(from: &mut Trash, to: &mut Trash) {
+    if from.open {
+        from.open = false;
+        let sizing = from.sizing.take();
+        let to_busy = to.open || to.empty.open || to.empty.is_running() || to.restore.open;
+        if to_busy {
+            if let Some(task) = sizing {
+                task.abort();
+            }
+            if let Some(confirm) = from.confirm.take() {
+                to.waiting
+                    .push_front((confirm.origin_tab, confirm.entries, confirm.kind));
+            }
+        } else {
+            to.opened = to.opened.max(from.opened);
+            to.confirm = from.confirm.take();
+            to.open = true;
+            if let Some(earlier) = to.sizing.take() {
+                earlier.abort();
+            }
+            to.sizing = sizing;
+        }
+    }
+    to.queued.append(&mut from.queued);
+    to.waiting.append(&mut from.waiting);
+}
+
+/// Drops any open, queued, or waiting delete confirmations owned by a closing tab.
+pub(crate) fn on_tab_closed(app: &mut App, tab: TabKey) {
+    app.trash.waiting.retain(|(owner, _, _)| *owner != tab);
+    app.trash.queued.retain(|queued| queued.origin_tab() != tab);
+    if app.trash.open
+        && app
+            .trash
+            .confirm
+            .as_ref()
+            .is_some_and(|confirm| confirm.origin_tab == tab)
+    {
+        close(app);
+        open_next_waiting(app);
     }
 }
 
@@ -357,8 +461,7 @@ fn delete_unsupported(app: &App, entries: &[FileEntry]) -> bool {
     })
 }
 
-fn leave_folder_being_deleted(app: &App, entries: &[FileEntry]) {
-    let browser = &app.browser;
+fn leave_folder_being_deleted(browser: &strata_fs::app::Browser, entries: &[FileEntry]) {
     let open = browser
         .active_depth()
         .and_then(|depth| browser.location_at(depth));
@@ -389,7 +492,8 @@ fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool, tx: &mut Tx)
     } else if trash_unsupported(app, &entries) {
         show(app, entries, Kind::TrashUnavailable);
     } else {
-        move_to_trash(app, entries, tx);
+        let origin_tab = shell::tabs::shown_tab(app);
+        move_to_trash(app, origin_tab, entries, tx);
     }
     Outcome::Ran
 }
@@ -421,19 +525,38 @@ pub(crate) fn forget_docked_trashing(app: &mut App, tab: TabKey, request_id: Ope
 }
 
 /// `move_to_trash`.
-fn move_to_trash(app: &mut App, entries: Vec<FileEntry>, tx: &mut Tx) {
-    leave_folder_being_deleted(app, &entries);
-    let before = app.browser.last_started_operation();
-    app.browser.delete(entries.clone(), false);
-    if let Some(request_id) = app
-        .browser
+fn move_to_trash(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, tx: &mut Tx) {
+    let Some(browser) = shell::tabs::tab_browser(app, origin_tab).cloned() else {
+        return;
+    };
+    crate::transfer::dock_foreground_if_backgroundable(app, origin_tab);
+    if browser.has_foreground_operation() {
+        error_dialog::show(
+            app,
+            Error::new(
+                tr("Another operation is active"),
+                tr("Wait for the running operation to finish, then try again."),
+            ),
+        );
+        return;
+    }
+    leave_folder_being_deleted(&browser, &entries);
+    let before = browser.last_started_operation();
+    browser.delete(entries.clone(), false);
+    if let Some(request_id) = browser
         .last_started_operation()
         .filter(|&id| Some(id) != before)
     {
-        crate::motion::prepare_trash_flight(app, request_id, &entries, tx);
-        app.trash.foreground_trashing = Some((request_id, entries));
+        if origin_tab == shell::tabs::shown_tab(app) {
+            crate::motion::prepare_trash_flight(app, request_id, &entries, tx);
+        }
+        shell::tabs::with_tab_trash(app, origin_tab, |_, trash| {
+            trash.foreground_trashing = Some((request_id, entries));
+        });
     }
-    app.browser.focus_active();
+    if origin_tab == shell::tabs::shown_tab(app) {
+        browser.focus_active();
+    }
 }
 
 /// The menu's or the key's items, and whether their folder is the Trash.
@@ -513,26 +636,35 @@ fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
 }
 
 fn show(app: &mut App, entries: Vec<FileEntry>, kind: Kind) {
+    let origin_tab = shell::tabs::shown_tab(app);
+    show_for_tab(app, origin_tab, entries, kind);
+}
+
+fn show_for_tab(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, kind: Kind) {
+    let Some(browser) = shell::tabs::tab_browser(app, origin_tab).cloned() else {
+        return;
+    };
     if app.trash.open
         || app.trash.empty.open
         || app.trash.empty.is_running()
         || app.trash.restore.open
     {
-        app.trash.waiting = Some((entries, kind));
+        app.trash.waiting.push_back((origin_tab, entries, kind));
         return;
     }
-    if let Some((asked, _)) = &mut app.trash.waiting {
-        not_again(asked, &entries);
-        if asked.is_empty() {
-            app.trash.waiting = None;
-        }
-    }
+    prune_waiting(app, origin_tab, &entries);
     let reach = deletion_reach(&entries);
+    let later = shell::window_later(app);
     let trash = &mut app.trash;
     trash.opened += 1;
-    let mut confirm = Confirm::new(entries, kind, reach, trash.opened);
-    confirm.cursor = app
-        .browser
+    let mut confirm = Confirm::new(ConfirmSpec {
+        origin_tab,
+        entries,
+        kind,
+        reach,
+        generation: trash.opened,
+    });
+    confirm.cursor = browser
         .focused_item()
         .map(|(depth, _, entry)| (depth, entry.location));
     let needs_size = confirm.needs_size_task();
@@ -547,8 +679,9 @@ fn show(app: &mut App, entries: Vec<FileEntry>, kind: Kind) {
         return;
     }
     let task = size_in_background(
-        &trash.later,
+        &later,
         SizeRequest {
+            origin_tab,
             entries,
             kind,
             reach,
@@ -561,32 +694,55 @@ fn show(app: &mut App, entries: Vec<FileEntry>, kind: Kind) {
 }
 
 struct SizeRequest {
+    origin_tab: TabKey,
     entries: Vec<FileEntry>,
     kind: Kind,
     reach: Reach,
     generation: u64,
 }
 
-fn active_confirm(app: &mut App, generation: u64) -> Option<&mut Confirm> {
+struct LinkSizeTarget {
+    origin_tab: Option<TabKey>,
+    generation: u64,
+    index: usize,
+}
+
+fn active_confirm(
+    app: &mut App,
+    origin_tab: Option<TabKey>,
+    generation: u64,
+) -> Option<&mut Confirm> {
     if !app.trash.open {
         return None;
     }
-    app.trash
-        .confirm
-        .as_mut()
-        .filter(|confirm| confirm.generation == generation)
+    app.trash.confirm.as_mut().filter(|confirm| {
+        confirm.generation == generation && origin_tab.is_none_or(|tab| confirm.origin_tab == tab)
+    })
 }
 
+#[cfg(test)]
 fn publish_link_size(later: &Later<App>, generation: u64, index: usize, size: &MetadataValue<u64>) {
-    if index >= dialog::MAX_ROWS {
+    publish_link_size_for(
+        later,
+        LinkSizeTarget {
+            origin_tab: None,
+            generation,
+            index,
+        },
+        size,
+    );
+}
+
+fn publish_link_size_for(later: &Later<App>, target: LinkSizeTarget, size: &MetadataValue<u64>) {
+    if target.index >= dialog::MAX_ROWS {
         return;
     }
     let text = size_text(size);
     later.then(move |app: &mut App, _| {
-        let Some(confirm) = active_confirm(app, generation) else {
+        let Some(confirm) = active_confirm(app, target.origin_tab, target.generation) else {
             return false;
         };
-        let Some(metadata) = confirm.metadata.get_mut(index) else {
+        let Some(metadata) = confirm.metadata.get_mut(target.index) else {
             return false;
         };
         if *metadata == text {
@@ -601,6 +757,7 @@ fn size_in_background(later: &Later<App>, request: SizeRequest) -> glib::JoinHan
     let later = later.clone();
     glib::MainContext::default().spawn_local(async move {
         let SizeRequest {
+            origin_tab,
             entries,
             kind,
             reach,
@@ -608,18 +765,34 @@ fn size_in_background(later: &Later<App>, request: SizeRequest) -> glib::JoinHan
         } = request;
         if kind == Kind::Trash {
             sizes::size_visible_file_links(&entries, dialog::MAX_ROWS, |index, size| {
-                publish_link_size(&later, generation, index, size);
+                publish_link_size_for(
+                    &later,
+                    LinkSizeTarget {
+                        origin_tab: Some(origin_tab),
+                        generation,
+                        index,
+                    },
+                    size,
+                );
             })
             .await;
             return;
         }
         let summary = sizes::aggregate_directory_summary(&entries, |index, size| {
-            publish_link_size(&later, generation, index, size);
+            publish_link_size_for(
+                &later,
+                LinkSizeTarget {
+                    origin_tab: Some(origin_tab),
+                    generation,
+                    index,
+                },
+                size,
+            );
         })
         .await;
         let subtitle = permanent_delete_subtitle(reach, &summary);
         later.then(move |app: &mut App, _| {
-            let Some(confirm) = active_confirm(app, generation) else {
+            let Some(confirm) = active_confirm(app, Some(origin_tab), generation) else {
                 return false;
             };
             confirm.subtitle = subtitle;
@@ -648,12 +821,15 @@ fn confirmed(app: &mut App) {
     };
     let queued = if confirm.kind == Kind::Trash {
         Queued::Trash {
+            origin_tab: confirm.origin_tab,
             entries: confirm.entries.clone(),
         }
     } else {
         Queued::Delete {
+            origin_tab: confirm.origin_tab,
             entries: confirm.entries.clone(),
             remote: confirm.reach == Reach::Remote,
+            retrying: confirm.kind == Kind::TrashUnavailable,
         }
     };
     app.trash.queued.push(queued);
@@ -665,6 +841,7 @@ fn cancelled(app: &mut App) {
         return;
     };
     let queued = Queued::Cancel {
+        origin_tab: confirm.origin_tab,
         cursor: confirm.cursor.clone(),
         entries: confirm.entries.clone(),
     };
@@ -675,34 +852,69 @@ fn not_again(asked: &mut Vec<FileEntry>, deleting: &[FileEntry]) {
     asked.retain(|entry| !deleting.iter().any(|gone| gone.location == entry.location));
 }
 
-fn delete_confirmed(app: &mut App, entries: Vec<FileEntry>, remote: bool, tx: &mut Tx) {
-    leave_folder_being_deleted(app, &entries);
-    let before = app.browser.last_started_operation();
-    app.browser.delete_permanently(entries.clone(), remote);
-    if let Some(request_id) = app
-        .browser
-        .last_started_operation()
-        .filter(|&id| Some(id) != before)
-    {
-        crate::motion::prepare_delete_dissolve(app, request_id, &entries, tx);
-    }
-    app.browser.focus_active();
+struct DeleteRequest {
+    origin_tab: TabKey,
+    entries: Vec<FileEntry>,
+    remote: bool,
+    retrying: bool,
 }
 
-fn return_cursor(app: &mut App, cursor: Option<(usize, Location)>, entries: &[FileEntry]) {
+fn delete_confirmed(app: &mut App, request: DeleteRequest, tx: &mut Tx) {
+    let DeleteRequest {
+        origin_tab,
+        entries,
+        remote,
+        retrying,
+    } = request;
+    let Some(browser) = shell::tabs::tab_browser(app, origin_tab).cloned() else {
+        return;
+    };
+    crate::transfer::dock_foreground_if_backgroundable(app, origin_tab);
+    if browser.has_foreground_operation() {
+        let detail = if retrying {
+            tr(
+                "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.",
+            )
+        } else {
+            tr("Wait for the running operation to finish, then try again.")
+        };
+        error_dialog::show(app, Error::new(tr("Another operation is active"), detail));
+        return;
+    }
+    leave_folder_being_deleted(&browser, &entries);
+    let before = browser.last_started_operation();
+    browser.delete_permanently(entries.clone(), remote);
+    if origin_tab == shell::tabs::shown_tab(app) {
+        if let Some(request_id) = browser
+            .last_started_operation()
+            .filter(|&id| Some(id) != before)
+        {
+            crate::motion::prepare_delete_dissolve(app, request_id, &entries, tx);
+        }
+        browser.focus_active();
+    }
+}
+
+fn return_cursor(
+    app: &mut App,
+    origin_tab: TabKey,
+    cursor: Option<(usize, Location)>,
+    entries: &[FileEntry],
+) {
+    let Some(browser) = shell::tabs::tab_browser(app, origin_tab) else {
+        return;
+    };
     let Some((depth, cursor)) = cursor else {
         return;
     };
-    let stayed = app
-        .browser
+    let stayed = browser
         .focused_item()
         .is_some_and(|(now, _, entry)| now == depth && entry.location == cursor);
     if !stayed {
         let locations: Vec<Location> = std::iter::once(cursor)
             .chain(entries.iter().map(|entry| entry.location.clone()))
             .collect();
-        app.browser
-            .select_shown_entries_by_location_at(depth, &locations);
+        browser.select_shown_entries_by_location_at(depth, &locations);
     }
 }
 

@@ -1607,5 +1607,7 @@
   "unknown size": "tamaño desconocido",
   "Discard": "Descartar",
   "Sorted ascending": "Ordenado de forma ascendente",
-  "Sorted descending": "Ordenado de forma descendente"
+  "Sorted descending": "Ordenado de forma descendente",
+  "Another operation is active": "Hay otra operación activa",
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Finaliza o minimiza esa operación antes de volver a intentar la eliminación. Los elementos con errores no se han eliminado."
 }
