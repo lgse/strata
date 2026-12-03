@@ -26,6 +26,43 @@ impl Seek for CancelAfter<'_> {
     }
 }
 
+fn gzip(contents: &[u8]) -> io::Result<Vec<u8>> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(contents)?;
+    encoder.finish()
+}
+
+#[test]
+fn gzip_trailer_check_is_cancellable() -> Result<(), Box<dyn Error>> {
+    let valid = gzip(&[b'x'; 4096])?;
+    let mut corrupt = valid.clone();
+    let crc = corrupt.len() - 8;
+    corrupt[crc] ^= 0xff;
+    for (label, stream, cancelled, expected) in [
+        ("valid", &valid, never_cancelled(), Ok(())),
+        (
+            "cancelled",
+            &valid,
+            always_cancelled(),
+            Err(ArchiveError::Cancelled),
+        ),
+        (
+            "corrupt",
+            &corrupt,
+            never_cancelled(),
+            Err(ArchiveError::Failed(INVALID_ARCHIVE.to_owned())),
+        ),
+    ] {
+        let members = super::super::GzipMembers::new(Cursor::new(stream));
+        assert_eq!(
+            super::super::verify_gzip_trailer(members, &cancelled),
+            expected,
+            "{label}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn cancellation_pending_lists_sanitization_and_sevenz_mid_copy() -> Result<(), Box<dyn Error>> {
     let root = tempfile::tempdir()?;

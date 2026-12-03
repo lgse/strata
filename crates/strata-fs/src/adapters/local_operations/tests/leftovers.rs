@@ -292,6 +292,144 @@ fn restoring_originals_never_replaces_an_item() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn restoring_a_merge_folder_puts_each_original_in_its_folder() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let container = root.path().join(HiddenName::Merge.fresh());
+    for (path, content) in [
+        ("a.txt", "old a"),
+        ("sub/b.txt", "old b"),
+        ("sub/deeper/c.txt", "old c"),
+        ("gone/d.txt", "old d"),
+    ] {
+        let original = container.join(path);
+        fs::create_dir_all(original.parent().ok_or("a parent")?)?;
+        fs::write(original, content)?;
+    }
+    fs::write(root.path().join("a.txt"), b"merged a")?;
+    fs::create_dir_all(root.path().join("sub/deeper"))?;
+    let _scope = FsQuirks::install(root.path(), Quirks::ext4());
+
+    let (events, report) = recover(&container);
+
+    let Some(OperationEvent::Restored {
+        locations,
+        restored: placed,
+        ..
+    }) = events.last()
+    else {
+        return Err(format!("the restore completes: {events:?}").into());
+    };
+    assert_eq!(locations, &[Location::local(&container)]);
+    let mut placed: Vec<_> = placed.iter().filter_map(Location::native_path).collect();
+    placed.sort();
+    let expected = ["a (1).txt", "gone/d.txt", "sub/b.txt", "sub/deeper/c.txt"]
+        .map(|path| root.path().join(path));
+    assert_eq!(placed, expected);
+    for (path, content) in [
+        ("a.txt", "merged a"),
+        ("a (1).txt", "old a"),
+        ("sub/b.txt", "old b"),
+        ("sub/deeper/c.txt", "old c"),
+        ("gone/d.txt", "old d"),
+    ] {
+        assert_eq!(
+            fs::read_to_string(root.path().join(path))?,
+            content,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        report.renamed,
+        [RenamedItem {
+            requested: Location::local(root.path().join("a.txt")),
+            saved_as: Location::local(root.path().join("a (1).txt")),
+            cause: RenameCause::Taken,
+        }]
+    );
+    assert_eq!(names(root.path())?, ["a (1).txt", "a.txt", "gone", "sub"]);
+    Ok(())
+}
+
+fn moves_touching(scope: &FsQuirks, names: &[String]) -> Vec<super::fs_quirks::Call> {
+    let named = |name: &OsString| names.iter().any(|left| OsStr::new(left) == name);
+    scope
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call.op, Op::Rename | Op::Unlink | Op::Link))
+        .filter(|call| call.names.iter().any(named))
+        .collect()
+}
+
+#[test]
+fn a_container_holding_only_another_program_s_leftover_is_never_restored()
+-> Result<(), Box<dyn Error>> {
+    use HiddenName::{Merge, Originals};
+    let _serial = serial()?;
+    let program = || Holder::Program("Text Editor".to_owned());
+    let rows: [(&str, Preset, HiddenName, &str); 5] = [
+        ("nfs3", Quirks::nfs3, Originals, "song.flac"),
+        ("sshfs", Quirks::sshfs, Originals, "song.flac"),
+        ("nfs3", Quirks::nfs3, Originals, "album/song.flac"),
+        ("cifs-posix", Quirks::cifs_posix, Originals, "song.flac"),
+        ("sshfs", Quirks::sshfs, Merge, "sub/song.flac"),
+    ];
+    for (mount, preset, kind, held) in rows {
+        let row = format!("{mount}, {kind:?}, {held}");
+        let holder = (mount == "cifs-posix").then(program);
+        let _clock = ClockGuard::set(SystemTime::now());
+        let root = tempfile::tempdir()?;
+        let container = root.path().join(kind.fresh());
+        let original = container.join(held);
+        let folder = original.parent().ok_or("a parent")?;
+        fs::create_dir_all(folder)?;
+        fs::write(&original, b"old")?;
+        let scope = FsQuirks::install(
+            root.path(),
+            Quirks {
+                holder: holder.clone(),
+                ..preset()
+            },
+        );
+        let _hold = super::fs_quirks::hold(&original);
+        let dir = open_local_parent_directory(folder)?;
+        fs().unlink(
+            Entry::new(&dir, OsStr::new("song.flac")),
+            rustix::fs::AtFlags::empty(),
+        )
+        .map_err(|error| format!("{row}: {error}"))?;
+        let inside = names(&container)?;
+        let leftover = names(folder)?;
+        scope.clear_calls();
+
+        let (events, report) = recover(&container);
+
+        assert!(
+            matches!(
+                events.last(),
+                Some(OperationEvent::Restored { locations, restored, .. })
+                    if locations.is_empty() && restored.is_empty()
+            ),
+            "{row}: {events:?}"
+        );
+        assert_eq!(
+            report.kept,
+            [KeptItem {
+                location: Location::local(folder),
+                cause: KeptCause::StillOpen(holder),
+            }],
+            "{row}"
+        );
+        assert_eq!(names(&container)?, inside, "{row}");
+        let file_name = container.file_name().ok_or("a name")?.to_string_lossy();
+        assert_eq!(names(root.path())?, [file_name.as_ref()], "{row}");
+        let touched = moves_touching(&scope, &leftover);
+        assert!(touched.is_empty(), "{row}: {touched:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn recover_probe_sweep_and_leftover_review() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     let r = tempfile::tempdir()?;

@@ -30,11 +30,76 @@ fn make_trash(path: PathBuf) -> PathBuf {
 }
 
 #[test]
-fn valid_plans_and_escape_or_mount_rejections() {
-    for bad in ["", "   ", "%00"] {
-        assert_eq!(decode_trashinfo_path(bad), None);
+fn trash_paths_follow_the_freedesktop_layouts() {
+    for (encoded, decoded) in [
+        ("/home/user/My%20File.txt", Some("/home/user/My File.txt")),
+        (
+            "Documents/%2e%2e/%2e%2e/etc/passwd",
+            Some("Documents/../../etc/passwd"),
+        ),
+        ("", None),
+        ("   ", None),
+        ("%00", None),
+    ] {
+        assert_eq!(
+            decode_trashinfo_path(encoded),
+            decoded.map(PathBuf::from),
+            "{encoded:?}"
+        );
     }
 
+    for (root, topdir, tree) in [
+        (
+            "/media/usb/.Trash-1000",
+            "/media/usb",
+            "/media/usb/.Trash-1000",
+        ),
+        ("/media/usb/.Trash/1000", "/media/usb", "/media/usb/.Trash"),
+        (
+            "/home/user/.local/share/Trash",
+            "/home/user/.local/share",
+            "/home/user/.local/share/Trash",
+        ),
+    ] {
+        let root = Path::new(root);
+        assert_eq!(topdir_for_trash_root(root), Some(Path::new(topdir)));
+        assert_eq!(trash_tree_root(root), Path::new(tree));
+    }
+
+    for (path, root, info) in [
+        (
+            "/media/usb/.Trash-1000/files/report.txt",
+            Some("/media/usb/.Trash-1000"),
+            Some("/media/usb/.Trash-1000/info/report.txt.trashinfo"),
+        ),
+        ("/media/usb/.Trash-1000/info/report.txt", None, None),
+        ("/media/usb/Documents/report.txt", None, None),
+    ] {
+        let path = Path::new(path);
+        let root = root.map(PathBuf::from);
+        assert_eq!(trash_root_from_files_path(path), root, "{path:?}");
+        let item = trash_item_from_files_path(path)
+            .map(|item| (item.trash_root, item.source_path, item.trash_info));
+        let expected = root.map(|root| (root, path.to_path_buf(), info.map(PathBuf::from)));
+        assert_eq!(item, expected, "{path:?}");
+    }
+
+    for (path, normalized) in [
+        ("/media/usb/./docs/a.txt", Some("/media/usb/docs/a.txt")),
+        ("/media/usb/../../etc/passwd", None),
+        ("/media/usb/docs/../../../etc/passwd", None),
+        ("media/usb/docs/a.txt", None),
+    ] {
+        assert_eq!(
+            lexically_normalize(Path::new(path)),
+            normalized.map(PathBuf::from),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn valid_plans_and_escape_or_mount_rejections() {
     // Valid plans for per-user volume trash and home trash.
     let fixture = tempfile::tempdir().expect("fixture");
     let mount = fixture.path().canonicalize().expect("canon");
@@ -45,13 +110,17 @@ fn valid_plans_and_escape_or_mount_rejections() {
     let ctx = context_for(&mount.join("home-trash"), uid, &mount);
     let src = vol.join("files/report.txt");
     fs::write(&src, b"ok").expect("w");
-    for orig in [
-        PathBuf::from("Documents/report.txt"),
-        mount.join("Documents/report.txt"),
+    let shared_src = shared.join("files/payload");
+    fs::write(&shared_src, b"bad").expect("w");
+    for (source, root, orig) in [
+        (&src, &vol, PathBuf::from("Documents/report.txt")),
+        (&src, &vol, mount.join("Documents/report.txt")),
+        (&shared_src, &shared, PathBuf::from("Documents/report.txt")),
     ] {
-        let plan = plan_restore_from_known_paths(&src, &orig, &vol, None, &ctx).expect("plan");
+        let plan = plan_restore_from_known_paths(source, &orig, root, None, &ctx).expect("plan");
         assert!(
-            plan.destination == mount.join("Documents/report.txt") && plan.allowed_root == mount
+            plan.destination == mount.join("Documents/report.txt") && plan.allowed_root == mount,
+            "{root:?}, {orig:?}: {plan:?}"
         );
     }
     let xdg = mount.join("xdg-data");
@@ -69,8 +138,6 @@ fn valid_plans_and_escape_or_mount_rejections() {
     assert_eq!(plan.destination, xdg.join("Documents/r.txt"));
 
     // Security rejections: escapes, traversal, %2e%2e, sibling prefix, missing/non-dir/symlink parent, trash target, empty mounts, nested bind/btrfs mounts.
-    let shared_src = shared.join("files/payload");
-    fs::write(&shared_src, b"bad").expect("w");
     fs::write(mount.join("not-a-folder"), b"f").expect("f");
     fs::create_dir_all(mount.join("pictures")).expect("p");
     symlink(mount.join("pictures"), mount.join("Documents/nested")).expect("s");
@@ -100,6 +167,12 @@ fn valid_plans_and_escape_or_mount_rejections() {
         &vol,
         decode_trashinfo_path("%2e%2e/%2e%2e/etc/passwd").expect("d"),
         "",
+    );
+    check_rej(
+        &src,
+        &vol,
+        mount.join("Documents/../../../etc/passwd"),
+        "invalid",
     );
     check_rej(
         &src,
@@ -287,6 +360,25 @@ fn cross_device_discovery_ownership_and_batch_concurrency() -> std::io::Result<(
         find_trash_item_by_orig_path(&shared_vol, &orig).expect("shared trash relative path");
     assert_eq!(shared_hit.source_path, shared_vol.join("files/report.txt"));
     assert_eq!(shared_hit.trash_root, shared_vol);
+    assert!(
+        find_trash_item_by_orig_path(&shared_vol, Path::new("/elsewhere/Documents/report.txt"))
+            .is_none()
+    );
+    fs::set_permissions(mount.join(".Trash"), fs::Permissions::from_mode(0o1777))?;
+    let shared_named = format!(
+        "trash:///{}",
+        glib::Uri::escape_string(
+            &shared_vol
+                .join("files/report.txt")
+                .to_string_lossy()
+                .replace('/', "\\"),
+            None,
+            false,
+        )
+    );
+    let shared_gvfs = discover_trash_item(&Location::uri(shared_named), None, Some(&orig), &ctx)
+        .expect("gvfs-named shared trash item from relative trashinfo");
+    assert_eq!(shared_gvfs.source_path, shared_vol.join("files/report.txt"));
 
     let rd = tempfile::tempdir()?;
     let home = rd.path().join("home-trash");
