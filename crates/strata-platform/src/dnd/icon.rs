@@ -100,7 +100,8 @@ impl DragIcon {
         scale: f32,
         dark: bool,
     ) -> DragIcon {
-        let render: Render = Box::new(move || render(state, view, size, scale, dark));
+        let frame = SnapshotFrame { size, scale, dark };
+        let render: Render = Box::new(move || render(state, view, frame));
         DragIcon(IconKind::Snapshot(Arc::new(Mutex::new(Some(render)))))
     }
 
@@ -196,24 +197,28 @@ fn headless_gpu() -> Option<&'static Gpu> {
         .as_ref()
 }
 
-fn render<T: 'static>(
-    state: T,
-    view: fn(&T, &mut Cx<T>) -> El,
+#[derive(Clone, Copy)]
+struct SnapshotFrame {
     size: (f32, f32),
     scale: f32,
     dark: bool,
+}
+
+fn render<T: 'static>(
+    state: T,
+    view: fn(&T, &mut Cx<T>) -> El,
+    frame: SnapshotFrame,
 ) -> Option<DragImage> {
-    render_with_gpu(headless_gpu(), state, view, size, scale, dark)
+    render_with_gpu(headless_gpu(), state, view, frame)
 }
 
 fn render_with_gpu<T: 'static>(
     gpu: Option<&Gpu>,
     state: T,
     view: fn(&T, &mut Cx<T>) -> El,
-    size: (f32, f32),
-    scale: f32,
-    dark: bool,
+    frame: SnapshotFrame,
 ) -> Option<DragImage> {
+    let SnapshotFrame { size, scale, dark } = frame;
     let mut rt = Runtime::new(state, view, size, Env::new(dark, scale));
     rt.frame(0.0);
     let (w, h) = (

@@ -19,3 +19,39 @@ fn button_mapping_ask_descriptions_and_icon_crop() {
         (ICON_MAX as u16, 2, ICON_MAX as usize * 2 * 4)
     );
 }
+
+#[test]
+fn finish_suppresses_pre_drop_hover_and_sends_post_drop_reply() {
+    let make_incoming = |serial: u64, version: u32, drop_time: Option<u32>| Incoming {
+        serial,
+        source: 10,
+        target: 20,
+        key: "win".into(),
+        version,
+        mimes: Vec::new(),
+        listed: Actions::COPY,
+        time: 1,
+        drop_time,
+        told: true,
+    };
+
+    let mut incoming = Some(make_incoming(7, 5, None));
+    assert_eq!(take_finished(&mut incoming, 99, None, |_| 0), None);
+    assert!(incoming.is_some());
+    assert_eq!(take_finished(&mut incoming, 7, None, |_| 0), None);
+    assert!(incoming.is_none());
+
+    incoming = Some(make_incoming(8, 5, Some(42)));
+    assert_eq!(
+        take_finished(&mut incoming, 8, Some(DragAction::Copy), |_| 77),
+        Some((10, [20, 1, 77, 0, 0]))
+    );
+    assert!(incoming.is_none());
+
+    incoming = Some(make_incoming(9, 4, Some(43)));
+    assert_eq!(
+        take_finished(&mut incoming, 9, None, |_| 0),
+        Some((10, [20, 0, 0, 0, 0]))
+    );
+    assert!(incoming.is_none());
+}

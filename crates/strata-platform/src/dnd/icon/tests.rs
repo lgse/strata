@@ -81,9 +81,18 @@ fn cpu_fallback_renders_snapshot_without_gpu_or_panic() {
         )
     }
 
-    let img = render_with_gpu(None, (), translucent, (32.0, 32.0), 2.0, true)
-        .expect("CPU fallback rendered translucent snapshot")
-        .hotspot(10.0, 12.0);
+    let img = render_with_gpu(
+        None,
+        (),
+        translucent,
+        SnapshotFrame {
+            size: (32.0, 32.0),
+            scale: 2.0,
+            dark: true,
+        },
+    )
+    .expect("CPU fallback rendered translucent snapshot")
+    .hotspot(10.0, 12.0);
     let (w, h) = img.size();
     assert_eq!((w, h), (64, 64));
     let px = |x: u32, y: u32| -> [u8; 4] {
@@ -104,8 +113,17 @@ fn cpu_fallback_renders_snapshot_without_gpu_or_panic() {
     );
     assert_eq!(img.hotspot, (10.0, 12.0));
 
-    let degraded = render_with_gpu(None, (), blurred, (32.0, 32.0), 1.0, true)
-        .expect("CPU fallback degraded blurred snapshot");
+    let degraded = render_with_gpu(
+        None,
+        (),
+        blurred,
+        SnapshotFrame {
+            size: (32.0, 32.0),
+            scale: 1.0,
+            dark: true,
+        },
+    )
+    .expect("CPU fallback degraded blurred snapshot");
     assert_eq!(degraded.size(), (32, 32));
     assert!(degraded.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
 }

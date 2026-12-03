@@ -523,22 +523,11 @@ impl Xdnd {
     }
 
     fn finish(&mut self, cx: &mut HookCx<'_>, a: &Atoms, serial: u64, action: Option<DragAction>) {
-        let Some(inc) = self.incoming.take_if(|i| i.serial == serial) else {
-            return;
-        };
-        let accepted = action.is_some();
-        let data = if inc.version >= 5 {
-            [
-                inc.target,
-                u32::from(accepted),
-                Self::action_atom(a, action),
-                0,
-                0,
-            ]
-        } else {
-            [inc.target, 0, 0, 0, 0]
-        };
-        Self::message(cx, inc.source, inc.source, a.XdndFinished, data);
+        if let Some((source, data)) = take_finished(&mut self.incoming, serial, action, |act| {
+            Self::action_atom(a, act)
+        }) {
+            Self::message(cx, source, source, a.XdndFinished, data);
+        }
     }
 
     // ---- source: the drag this process started ----
@@ -1146,6 +1135,28 @@ impl Hook for Xdnd {
         }
         cx.flush();
     }
+}
+
+fn take_finished(
+    incoming: &mut Option<Incoming>,
+    serial: u64,
+    action: Option<DragAction>,
+    action_atom: impl FnOnce(Option<DragAction>) -> u32,
+) -> Option<(Window, [u32; 5])> {
+    let inc = incoming.take_if(|i| i.serial == serial)?;
+    inc.drop_time?;
+    let data = if inc.version >= 5 {
+        [
+            inc.target,
+            u32::from(action.is_some()),
+            action_atom(action),
+            0,
+            0,
+        ]
+    } else {
+        [inc.target, 0, 0, 0, 0]
+    };
+    Some((inc.source, data))
 }
 
 #[cfg(test)]
