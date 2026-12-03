@@ -832,20 +832,17 @@ pub(super) fn on_archive_started(app: &mut App, tab: TabKey, start: StartedArchi
     app.progress_dock.ops.set_just_docked(tab, docked);
     let op_id = kept.unwrap_or_else(|| app.progress_dock.ops.allocate_id());
     let title = extraction_title(batch);
-    track_archive(
-        app,
-        tab,
+    let card = ArchiveCard {
         start,
-        ArchiveCard {
-            op_id,
-            docked,
-            title,
-        },
-        tx,
-    );
+        op_id,
+        docked,
+        title,
+    };
+    track_archive(app, tab, card, tx);
 }
 
 struct ArchiveCard {
+    start: StartedArchive,
     op_id: OpId,
     docked: Option<OperationRequestId>,
     title: String,
@@ -853,32 +850,23 @@ struct ArchiveCard {
 
 /// The start of a compression whose card early docking held back: its worker reports it only
 /// after the browser has let the operation go.
-fn on_early_docked_compression(
-    app: &mut App,
-    tab: TabKey,
-    request_id: OperationRequestId,
-    start: StartedArchive,
-    tx: &mut Tx,
-) {
+fn on_early_docked_compression(app: &mut App, tab: TabKey, start: StartedArchive, tx: &mut Tx) {
     let card = ArchiveCard {
         op_id: app.progress_dock.ops.allocate_id(),
-        docked: Some(request_id),
+        docked: start.request_id,
         title: String::new(),
+        start,
     };
-    track_archive(app, tab, start, card, tx);
+    track_archive(app, tab, card, tx);
 }
 
-fn track_archive(
-    app: &mut App,
-    tab: TabKey,
-    start: StartedArchive,
-    ArchiveCard {
+fn track_archive(app: &mut App, tab: TabKey, card: ArchiveCard, tx: &mut Tx) {
+    let ArchiveCard {
+        start,
         op_id,
         docked,
         title: extraction,
-    }: ArchiveCard,
-    tx: &mut Tx,
-) {
+    } = card;
     let archive_destination = docked.and_then(|_| archive::take_pending_destination(app, tab));
     let (title, cancel_label, placement) = if start.compressing {
         (
@@ -1457,7 +1445,7 @@ pub(super) fn on_background_event(
             match early {
                 Some(early) => {
                     let start = early.compression(request_id, total);
-                    on_early_docked_compression(app, tab, request_id, start, tx);
+                    on_early_docked_compression(app, tab, start, tx);
                     true
                 }
                 None => on_archive_progress(app, tab, Some(request_id), (0, total), tx),
