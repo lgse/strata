@@ -33,10 +33,22 @@ const HIT_TEST_OPACITY_CUTOFF: f32 = 0.001;
 
 type StandaloneKey = (TypeId, u64, String);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum InstantCover {
+    #[default]
+    None,
+    Open,
+    Closing,
+}
+
 #[derive(Clone, Copy, Default)]
 struct ShieldPass {
     animated_open: bool,
     instant_open: bool,
+    instant_after_animated: bool,
+    animated_above_instant: bool,
+    animated_insert_at: Option<usize>,
+    cover_instant: InstantCover,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -57,6 +69,19 @@ struct ShieldCore {
     phase: Cell<ShieldPhase>,
     last_clock: Cell<Option<f64>>,
     generation: Cell<u64>,
+    instant_was_open: Cell<bool>,
+    above_instant: Cell<bool>,
+    last_insert_at: Cell<Option<usize>>,
+    cover_synced: Cell<bool>,
+}
+
+impl ShieldCore {
+    fn reset_to_idle(&self) {
+        self.phase.set(ShieldPhase::Idle);
+        self.above_instant.set(false);
+        self.last_insert_at.set(None);
+        self.cover_synced.set(true);
+    }
 }
 
 /// Tracks the lifecycle of a full-window non-modal closing shield for one dialog layer.
@@ -86,32 +111,57 @@ impl ClosingShield {
                 phase: Cell::new(ShieldPhase::Idle),
                 last_clock: Cell::new(None),
                 generation: Cell::new(0),
+                instant_was_open: Cell::new(false),
+                above_instant: Cell::new(false),
+                last_insert_at: Cell::new(None),
+                cover_synced: Cell::new(true),
             }),
         }
     }
 
     /// Runs `build` while tracking dialogs built inside it, returning `build`'s output together
-    /// with an optional full-window closing shield to insert into the overlay layer before those
-    /// dialogs.
+    /// with an optional full-window closing shield to insert into the overlay layer at
+    /// [`ClosingShield::insert_index`].
     ///
-    /// Pass `animate = look.animations && !cx.is_reduced_motion()`. Disabling animations or
-    /// opening an instant dialog immediately disarms and unmounts any in-flight closing shield.
+    /// Pass `animate = look.animations && !cx.is_reduced_motion()`. Disabling animations or newly
+    /// opening an instant dialog to supersede a closing fade immediately disarms and unmounts the
+    /// shield; an already-open instant sibling underneath an animated dialog never disarms it.
     pub fn scope<S: 'static, R>(
         &self,
         animate: bool,
         build: impl FnOnce() -> R,
     ) -> (R, Option<El>) {
-        let previous = SHIELD_PASS.replace(Some(ShieldPass::default()));
+        let cover_instant = if animate && self.core.above_instant.get() {
+            match self.core.phase.get() {
+                ShieldPhase::Idle => InstantCover::None,
+                ShieldPhase::Open => InstantCover::Open,
+                ShieldPhase::Closing { .. } => InstantCover::Closing,
+            }
+        } else {
+            InstantCover::None
+        };
+        let initial = ShieldPass {
+            cover_instant,
+            ..ShieldPass::default()
+        };
+        let previous = SHIELD_PASS.replace(Some(initial));
         let _guard = RestoreShieldPass(previous);
         let value = build();
         let pass = SHIELD_PASS.get().unwrap_or_default();
         drop(_guard);
 
-        let shield = if !animate || pass.instant_open {
+        let prev_instant = self.core.instant_was_open.replace(pass.instant_open);
+        let superseded_by_instant = !pass.animated_open && pass.instant_open && !prev_instant;
+        let still_covering = pass.animated_open
+            && (!pass.instant_open
+                || pass.animated_above_instant
+                || !self.core.above_instant.get());
+
+        let shield = if !animate || superseded_by_instant {
             self.disarm();
             None
-        } else if pass.animated_open {
-            self.mark_open();
+        } else if still_covering {
+            self.mark_open(pass.animated_above_instant, pass.animated_insert_at);
             Some(closing_shield::<S>(
                 self.core.key.clone(),
                 1.0,
@@ -123,14 +173,41 @@ impl ClosingShield {
         (value, shield)
     }
 
+    /// Layer index at which to insert the element returned by [`ClosingShield::scope`], given the
+    /// layer length before (`base`) and after (`end`) building the scoped dialogs.
+    ///
+    /// When an animated dialog stacks above an open `.instant()` dialog, the shield sits right
+    /// above that instant dialog (below the animated dialog while open, and at `end` while fading
+    /// out) so clicks during the fade cannot fall through onto the instant dialog beneath.
+    pub fn insert_index(&self, base: usize, end: usize) -> usize {
+        if !self.core.above_instant.get() {
+            return base.min(end);
+        }
+        match self.core.phase.get() {
+            ShieldPhase::Open => self
+                .core
+                .last_insert_at
+                .get()
+                .unwrap_or(base)
+                .clamp(base, end),
+            ShieldPhase::Closing { .. } => end,
+            ShieldPhase::Idle => base.min(end),
+        }
+    }
+
     /// Disarms any active or closing shield so the next view build omits it immediately.
     pub fn disarm(&self) {
-        self.core.phase.set(ShieldPhase::Idle);
+        self.core.reset_to_idle();
     }
 
     /// Whether a closing shield fade is currently in progress.
     pub fn is_closing(&self) -> bool {
         matches!(self.core.phase.get(), ShieldPhase::Closing { .. })
+    }
+
+    /// Whether the shield is currently armed or fading out above an open `.instant()` dialog.
+    pub fn is_above_instant(&self) -> bool {
+        self.core.above_instant.get() && !self.is_idle()
     }
 
     /// Polls an active closing shield so it unmounts once its exit fade crosses Rune's hit-test
@@ -145,7 +222,7 @@ impl ClosingShield {
             next_check_at,
         } = self.core.phase.get()
         else {
-            return false;
+            return !self.is_idle() && !self.core.cover_synced.replace(true);
         };
         let started = started_at.unwrap_or(clock);
         let due = next_check_at.unwrap_or(started + SHIELD_POLL_INITIAL_DELAY);
@@ -158,13 +235,19 @@ impl ClosingShield {
         }
         let deadline = started + SHIELD_POLL_MAX_DURATION;
         if clock + 1e-6 >= deadline {
-            self.core.phase.set(ShieldPhase::Idle);
+            self.core.reset_to_idle();
             return true;
+        }
+        let sync_cover = !self.core.cover_synced.replace(true);
+        if sync_cover {
+            // Keep the inner panel cover's opacity spring animated even though this follow-up
+            // commit originates from `poll` rather than direct input.
+            tx.animated();
         }
         if clock + 1e-6 < due {
             let wait = (due - clock).max(SHIELD_POLL_RETRY_STEP);
             tx.wake_after(Duration::from_secs_f64(wait));
-            return false;
+            return sync_cover;
         }
         let core = Rc::clone(&self.core);
         tx.read_presented(
@@ -182,7 +265,7 @@ impl ClosingShield {
                 }
                 let expired = clock + SHIELD_POLL_RETRY_STEP + 1e-6 >= deadline;
                 if expired || drawn.is_none_or(|(_, opacity)| opacity <= HIT_TEST_OPACITY_CUTOFF) {
-                    core.phase.set(ShieldPhase::Idle);
+                    core.reset_to_idle();
                 } else {
                     core.phase.set(ShieldPhase::Closing {
                         generation,
@@ -206,8 +289,14 @@ impl ClosingShield {
         self.core.phase.get() == ShieldPhase::Idle
     }
 
-    fn mark_open(&self) {
+    fn mark_open(&self, above_instant: bool, insert_at: Option<usize>) {
+        let newly_above = above_instant && (!self.core.above_instant.get() || self.is_idle());
         self.core.phase.set(ShieldPhase::Open);
+        self.core.above_instant.set(above_instant);
+        self.core.last_insert_at.set(insert_at);
+        if newly_above {
+            self.core.cover_synced.set(false);
+        }
     }
 
     fn begin_or_continue_closing<S: 'static>(&self) -> Option<El> {
@@ -218,6 +307,7 @@ impl ClosingShield {
                 self.core.generation.set(generation);
                 let started_at = self.core.last_clock.get();
                 let next_check_at = started_at.map(|t| t + SHIELD_POLL_INITIAL_DELAY);
+                self.core.cover_synced.set(!self.core.above_instant.get());
                 self.core.phase.set(ShieldPhase::Closing {
                     generation,
                     started_at,
@@ -427,15 +517,25 @@ impl<S: 'static> DialogShell<S> {
         self
     }
 
-    pub fn build(self, look: &Look, layer: &mut Vec<El>) {
+    pub fn build(mut self, look: &Look, layer: &mut Vec<El>) {
         let animate = look.animations && !self.reduced_motion;
         let animated_shell = animate && self.motion != ShellMotion::Instant;
+        let mut cover_instant = InstantCover::None;
         if let Some(mut pass) = SHIELD_PASS.get() {
             if self.open {
                 if animated_shell {
+                    if pass.animated_insert_at.is_none() || pass.instant_after_animated {
+                        pass.animated_insert_at = Some(layer.len());
+                    }
                     pass.animated_open = true;
+                    pass.animated_above_instant |= pass.instant_open;
+                    pass.instant_after_animated = false;
                 } else {
                     pass.instant_open = true;
+                    cover_instant = pass.cover_instant;
+                    if pass.animated_open {
+                        pass.instant_after_animated = true;
+                    }
                 }
                 SHIELD_PASS.set(Some(pass));
             }
@@ -444,6 +544,23 @@ impl<S: 'static> DialogShell<S> {
         }
         if !self.open {
             return;
+        }
+        if cover_instant != InstantCover::None {
+            // An animated dialog stacked above this instant dialog is open or fading out.
+            // Because Rune's modal scope ignores sibling overlays outside the active modal,
+            // mount a matching cover inside this panel and suppress outside-click dismissal
+            // until the exit fade settles.
+            self.blocking = true;
+            let (opacity, motion) = match cover_instant {
+                InstantCover::Open => (1.0, Anim::INSTANT),
+                InstantCover::Closing => (0.0, Spring::new(MOTION_SECONDS, 0.0).into()),
+                InstantCover::None => unreachable!(),
+            };
+            self.children.push(closing_shield::<S>(
+                format!("{}-panel-cover", self.key),
+                opacity,
+                motion,
+            ));
         }
         let kit = &look.kit;
         let (panel_motion, backdrop_motion) = motion(animate, self.motion);
@@ -560,7 +677,7 @@ fn standalone_shield<S: 'static>(dialog_key: &str, open: bool, animated_shell: b
             let shield = shields
                 .entry(id)
                 .or_insert_with(|| ClosingShield::new(shield_key));
-            shield.mark_open();
+            shield.mark_open(false, None);
             return Some(closing_shield::<S>(
                 shield.core.key.clone(),
                 1.0,

@@ -488,7 +488,7 @@ fn cancel_own_preview(app: &mut App, tx: Option<&mut Tx>) {
     }
 }
 
-/// Validates every picker's hex field, committing valid pending edits or failing on invalid text.
+/// Validates every picker's color field, committing valid pending edits or failing on invalid text.
 fn validate_and_commit_pickers(state: &mut ThemeEditorState) -> Result<(), &'static str> {
     for field in ColorField::ALL {
         validate_and_commit_picker(field, &mut state.pickers[field.index()])?;
@@ -507,7 +507,7 @@ fn validate_and_commit_picker(
     if text == picker.value().hex() {
         return Ok(());
     }
-    let parsed = Srgba::parse_hex(&text).ok_or("Every color must be a valid CSS color")?;
+    let parsed = Srgba::parse_css(&text).ok_or("Every color must be a valid CSS color")?;
     let color = if field.has_alpha() {
         parsed
     } else {
@@ -609,8 +609,7 @@ fn finish_save(
 }
 
 fn select_saved_theme(app: &mut App, id: &str, tx: &mut Tx) {
-    let keep_system =
-        shell::themes(app).system_available() && shell::preferences(app).mode == "system";
+    let keep_system = shell::preferences(app).mode == "system";
     let mode = if keep_system { "system" } else { "theme" };
     let chosen = id.to_owned();
     shell::saved(app).change(|s| {

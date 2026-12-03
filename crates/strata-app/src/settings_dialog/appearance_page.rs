@@ -626,8 +626,7 @@ fn theme_card(app: &App, theme: &Theme, state: ThemeCardState) -> El {
 fn select_theme_id(app: &mut App, id: &str, tx: &mut Tx) {
     theme_editor::discard_for_switch(app);
     shell::saved(app).clear_theme_preview();
-    let keep_system =
-        shell::themes(app).system_available() && shell::preferences(app).mode == "system";
+    let keep_system = shell::preferences(app).mode == "system";
     let mode = if keep_system { "system" } else { "theme" };
     let chosen = id.to_owned();
     shell::saved(app).change(|s| {

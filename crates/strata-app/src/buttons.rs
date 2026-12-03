@@ -1,6 +1,26 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Key, KeyEvent, Mods, Tx};
+use rune::{El, KeyEvent, Tx};
+use strata_desktop::keys::{
+    KeyPress,
+    bindings::{DOWN, END_KEY, HOME_KEY, LEFT, RIGHT, UP},
+};
+
+use crate::{
+    App,
+    commands::{self, Situation},
+};
+
+pub(crate) trait KeyContext: 'static {
+    fn read_key(&self, ev: &KeyEvent, tx: &Tx) -> KeyPress;
+}
+
+impl KeyContext for App {
+    fn read_key(&self, ev: &KeyEvent, tx: &Tx) -> KeyPress {
+        let at = Situation::of(self, tx);
+        commands::read(self, ev, &at, tx).untyped()
+    }
+}
 
 pub(crate) fn on_return(key: impl Into<String>, button: El) -> El {
     taking_return(key, button).press_on_return()
@@ -13,14 +33,14 @@ pub(crate) fn taking_return(key: impl Into<String>, button: El) -> El {
     button.key(key)
 }
 
-/// Opens a closed menu or popover trigger on unmodified `Down`, consuming key repeats.
-pub(crate) fn open_on_down<S: 'static>(
+/// Opens a closed menu or popover trigger on `DOWN`, consuming key repeats.
+pub(crate) fn open_on_down<S: KeyContext>(
     button: El,
     is_open: impl Fn(&S) -> bool + 'static,
     open: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     button.on_key(move |state: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-        if ev.key != Key::Down || ev.mods != Mods::default() || is_open(state) {
+        if !state.read_key(ev, tx).is(DOWN) || is_open(state) {
             return false;
         }
         if !tx.key_repeat() {
@@ -30,14 +50,14 @@ pub(crate) fn open_on_down<S: 'static>(
     })
 }
 
-/// Moves focus across `keys` on unmodified `Left`/`Right`/`Home`/`End` without changing Tab order.
-pub(crate) fn horizontal_arrows<S: 'static>(container: El, keys: Vec<String>) -> El {
+/// Moves focus across `keys` on `LEFT`/`RIGHT`/`HOME_KEY`/`END_KEY` without changing Tab order.
+pub(crate) fn horizontal_arrows<S: KeyContext>(container: El, keys: Vec<String>) -> El {
     arrow_strip::<S>(container, keys, false, None)
 }
 
-/// Moves focus across `keys` on unmodified `Up`/`Down`/`Home`/`End` without changing Tab order,
+/// Moves focus across `keys` on `UP`/`DOWN`/`HOME_KEY`/`END_KEY` without changing Tab order,
 /// revealing the newly focused item inside `scroll_key`.
-pub(crate) fn vertical_arrows<S: 'static>(
+pub(crate) fn vertical_arrows<S: KeyContext>(
     container: El,
     keys: Vec<String>,
     scroll_key: &'static str,
@@ -45,7 +65,7 @@ pub(crate) fn vertical_arrows<S: 'static>(
     arrow_strip::<S>(container, keys, true, Some(scroll_key))
 }
 
-fn arrow_strip<S: 'static>(
+fn arrow_strip<S: KeyContext>(
     container: El,
     keys: Vec<String>,
     vertical: bool,
@@ -54,30 +74,15 @@ fn arrow_strip<S: 'static>(
     if keys.len() < 2 {
         return container;
     }
-    container.on_key(move |_: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-        if ev.mods != Mods::default() {
-            return false;
-        }
+    container.on_key(move |state: &mut S, ev: &KeyEvent, tx: &mut Tx| {
         let Some(index) = tx
             .focused()
             .and_then(|focused| keys.iter().position(|k| k == focused))
         else {
             return false;
         };
-        let last = keys.len() - 1;
-        let (back, ahead) = if vertical {
-            (Key::Up, Key::Down)
-        } else {
-            (Key::Left, Key::Right)
-        };
-        let target = match &ev.key {
-            Key::Home => Some(0),
-            Key::End => Some(last),
-            key if *key == back => index.checked_sub(1),
-            key if *key == ahead => (index < last).then_some(index + 1),
-            _ => return false,
-        };
-        let Some(next) = target else {
+        let press = state.read_key(ev, tx);
+        let Some(next) = arrow_target(&press, index, keys.len() - 1, vertical) else {
             return false;
         };
         if next != index {
@@ -89,6 +94,21 @@ fn arrow_strip<S: 'static>(
         }
         true
     })
+}
+
+fn arrow_target(press: &KeyPress, index: usize, last: usize, vertical: bool) -> Option<usize> {
+    let (back, ahead) = if vertical { (UP, DOWN) } else { (LEFT, RIGHT) };
+    if press.is(HOME_KEY) {
+        Some(0)
+    } else if press.is(END_KEY) {
+        Some(last)
+    } else if press.is(back) {
+        index.checked_sub(1)
+    } else if press.is(ahead) {
+        (index < last).then_some(index + 1)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
