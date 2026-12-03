@@ -73,6 +73,13 @@ fn omarchy_presentation_command_runs_the_launcher_only_when_installed() {
     );
 }
 
+fn write_script(directory: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    let script = directory.join(name);
+    fs::write(&script, format!("#!/bin/sh\n{body}\n")).expect("script");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("executable");
+    script
+}
+
 #[test]
 fn ghostty_opens_directories_through_new_window_only_from_1_3() {
     const DIRECTORY: &str = "--working-directory=/tmp/work";
@@ -102,9 +109,11 @@ fn ghostty_opens_directories_through_new_window_only_from_1_3() {
     ];
     for (version_output, terminal_var, directory_args, exec_args) in cases {
         let directory = tempfile::tempdir().expect("PATH fixture");
-        let program = directory.path().join("ghostty");
-        fs::write(&program, format!("#!/bin/sh\necho '{version_output}'\n")).expect("terminal");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
+        write_script(
+            directory.path(),
+            "ghostty",
+            &format!("echo '{version_output}'"),
+        );
 
         let terminal = Terminal::resolve_with(
             Some(directory.path().as_os_str()),
@@ -124,5 +133,91 @@ fn ghostty_opens_directories_through_new_window_only_from_1_3() {
             exec_args.iter().map(OsStr::new).collect::<Vec<_>>(),
             "{version_output:?} via {terminal_var:?}"
         );
+    }
+}
+
+struct LauncherCase {
+    launch: Option<&'static str>,
+    ghostty: Option<&'static str>,
+    terminal: Option<&'static str>,
+    opens: &'static [&'static str],
+}
+
+#[test]
+fn launcher_hands_directories_to_ghostty_only_for_its_stock_entry() {
+    const STOCK: &str = "ghostty --gtk-single-instance=true";
+    const NEW_WINDOW: &[&str] = &["+new-window", "--working-directory=/tmp/work"];
+    const LAUNCHER: &[&str] = &["--dir=/tmp/work"];
+    let case = |launch, ghostty, opens| LauncherCase {
+        launch,
+        ghostty,
+        terminal: None,
+        opens,
+    };
+    let cases = [
+        case(Some(STOCK), Some("Ghostty 1.4.0"), NEW_WINDOW),
+        case(Some("ghostty"), Some("Ghostty 1.3.1"), NEW_WINDOW),
+        case(Some(STOCK), Some("Ghostty 1.2.3"), LAUNCHER),
+        case(Some(STOCK), None, LAUNCHER),
+        case(
+            Some("ghostty --config-file=/tmp/x"),
+            Some("Ghostty 1.4.0"),
+            LAUNCHER,
+        ),
+        case(
+            Some("flatpak run com.mitchellh.ghostty"),
+            Some("Ghostty 1.4.0"),
+            LAUNCHER,
+        ),
+        case(Some("kitty"), Some("Ghostty 1.4.0"), LAUNCHER),
+        case(None, Some("Ghostty 1.4.0"), LAUNCHER),
+        LauncherCase {
+            terminal: Some("xdg-terminal-exec --app-id=strata"),
+            ..case(
+                Some(STOCK),
+                Some("Ghostty 1.4.0"),
+                &["--app-id=strata", "--dir=/tmp/work"],
+            )
+        },
+    ];
+    for LauncherCase {
+        launch,
+        ghostty,
+        terminal,
+        opens,
+    } in cases
+    {
+        let context = format!("{launch:?} with {ghostty:?} via {terminal:?}");
+        let directory = tempfile::tempdir().expect("PATH fixture");
+        let launched = directory.path().join("launched");
+        let prints_cmd = launch
+            .map(|launch| format!("[ \"$1\" = --print-cmd ] && printf '%s\\n' {launch} && exit 0"))
+            .unwrap_or_default();
+        let launcher = write_script(
+            directory.path(),
+            PREFERRED_LAUNCHER,
+            &format!("{prints_cmd}\ntouch '{}'", launched.display()),
+        );
+        let ghostty = ghostty
+            .map(|version| write_script(directory.path(), GHOSTTY, &format!("echo '{version}'")));
+        let resolved =
+            Terminal::resolve_with(Some(directory.path().as_os_str()), terminal.map(OsStr::new))
+                .expect("launcher");
+
+        let opener = resolved.clone().for_directories();
+        let open = opener.directory_command(Path::new("/tmp/work"));
+        let program = match &ghostty {
+            Some(ghostty) if opens == NEW_WINDOW => ghostty,
+            _ => &launcher,
+        };
+        assert_eq!(open.get_program(), program.as_os_str(), "{context}");
+        assert_eq!(opener.program(), program.as_os_str(), "{context}");
+        assert_eq!(
+            open.get_args().collect::<Vec<_>>(),
+            opens.iter().map(OsStr::new).collect::<Vec<_>>(),
+            "{context}"
+        );
+        assert_eq!(resolved.program(), launcher.as_os_str(), "{context}");
+        assert!(!launched.exists(), "probing opened a terminal: {context}");
     }
 }

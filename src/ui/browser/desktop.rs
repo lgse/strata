@@ -392,7 +392,8 @@ pub(in crate::ui) fn launch_terminal(location: &Location, parent: &impl IsA<gtk:
     );
     let parent = parent.as_ref().downgrade();
     let launched = terminal::spawn_reaped(move || {
-        let Some(terminal) = terminal::Terminal::resolve() else {
+        let Some(terminal) = terminal::Terminal::resolve().map(terminal::Terminal::for_directories)
+        else {
             tracing::warn!("no terminal emulator found on PATH");
             return Err(terminal::no_terminal_message());
         };
