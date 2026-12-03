@@ -40,6 +40,8 @@ pub(crate) fn heading<S: 'static>(
     let access = ctx.access;
     let toggle = move |s: &mut S, tx: &mut Tx, emit: &super::Emit<S>| {
         let collapsed = access(s).toggle(section);
+        // A section opens and closes at once: its rows neither fade nor slide.
+        tx.instant();
         emit(s, SidebarIntent::SectionToggled { section, collapsed }, tx);
     };
     let press_emit = ctx.emit.clone();

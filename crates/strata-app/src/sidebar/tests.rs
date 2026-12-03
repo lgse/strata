@@ -497,3 +497,42 @@ fn run_pins_reorder(mut host: Offscreen) {
     });
     assert_eq!(focused(&host.tree()).as_deref(), Some(ak.as_str()));
 }
+
+fn press_heading(host: &mut Offscreen, key: &str) {
+    let bounds = keyed(&host.tree(), key).expect("the heading")["bounds"].clone();
+    let side = |index: usize| bounds[index].as_f64().expect("a bound") as f32;
+    let at = (side(0) + side(2) / 2.0, side(1) + side(3) / 2.0);
+    host.runtime().pointer_move(at.0, at.1);
+    host.runtime().pointer_down(at.0, at.1);
+    host.runtime().pointer_up(at.0, at.1);
+    host.step_virtual(0.0);
+}
+
+#[test]
+fn a_section_closes_and_opens_at_once() {
+    hosted_after(
+        MODULE,
+        "a_section_closes_and_opens_at_once",
+        || {
+            std::fs::create_dir_all(home().join("work")).unwrap();
+            seed_pins(&pin_line(&home().join("work"), "Work"));
+        },
+        |mut host| {
+            let pin = super::pin_key(&Location::local(home().join("work")));
+            wait_key(&mut host, &pin);
+            for collapsed in [true, false] {
+                press_heading(&mut host, "sidebar-heading-pinned");
+                assert_eq!(host.app().sidebar.state.pinned_collapsed, collapsed);
+                let leaving: Vec<_> = host
+                    .runtime_ref()
+                    .elements()
+                    .into_iter()
+                    .filter(|element| element.exiting)
+                    .filter_map(|element| element.key.clone())
+                    .collect();
+                assert!(leaving.is_empty(), "still leaving: {leaving:?}");
+                assert_eq!(keyed(&host.tree(), &pin).is_some(), !collapsed);
+            }
+        },
+    );
+}
