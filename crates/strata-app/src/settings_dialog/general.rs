@@ -902,7 +902,7 @@ fn opening_mode_row(
     row()
         .w_full()
         .min_w(0.0)
-        .min_h(47.0)
+        .min_h(46.0)
         .pl(18.0)
         .pr(20.0)
         .gap(24.0)

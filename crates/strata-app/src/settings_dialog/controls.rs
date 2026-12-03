@@ -30,7 +30,8 @@ use crate::{
 };
 
 pub(super) use super::surfaces::{
-    action_surface, form_button, form_surface, prerelease_badge, row_pad, section_description,
+    accent_button, action_surface, cancel_surface, confirm_surface, disabled_surface, form_button,
+    form_surface, prerelease_badge, row_pad, section_description,
 };
 
 #[cfg(test)]
@@ -238,20 +239,26 @@ pub(super) fn group_card(look: &Look, rows: Vec<Option<El>>) -> Option<El> {
         .min_w(0.0)
         .radius(look.round(10.0))
         .fill(card_surface(look))
-        .border(1.0, border);
+        .border(1.0, border)
+        .border_layout();
     for (idx, item) in visible.into_iter().enumerate() {
-        let wrapped = if idx > 0 {
-            col()
-                .w_full()
-                .min_w(0.0)
-                .border_sides([1.0, 0.0, 0.0, 0.0], border)
-                .child(item)
+        card = card.child(if idx > 0 {
+            under_divider(border, item)
         } else {
             item
-        };
-        card = card.child(wrapped);
+        });
     }
     Some(card)
+}
+
+/// A card row below another: the line between them takes its own pixel, as GTK's border did.
+fn under_divider(border: Color, item: El) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], border)
+        .border_layout()
+        .child(item)
 }
 
 pub(super) struct RowSpec<'a> {
@@ -1022,19 +1029,26 @@ pub(super) fn segmented_toggles_named(
             buttons::on_return(keys[idx].clone(), btn)
         })
         .collect();
-    let border = kit.alpha(c.std_border, c.std_border.a * 0.45);
-    let mut bar = row()
+    let mut bar = segment_track(look, count)
         .key(key_prefix.to_owned())
-        .equal_columns(count)
-        .padding(2.0)
-        .radius(kit.radius.md)
-        .fill(kit.alpha(c.bg_base, 0.25))
-        .border(1.0, border)
         .children(items);
     if let Some(label) = group_label {
         bar = bar.role("group").label(label);
     }
     buttons::horizontal_arrows::<App>(bar, keys)
+}
+
+/// The bordered track the segments sit in, two pixels inside its border.
+fn segment_track(look: &Look, count: usize) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    row()
+        .equal_columns(count)
+        .padding(2.0)
+        .radius(kit.radius.md)
+        .fill(kit.alpha(c.bg_base, 0.25))
+        .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.45))
+        .border_layout()
 }
 
 fn index_changed(current: &SearchIndex, fresh: &SearchIndex, same_locale: bool) -> bool {

@@ -180,7 +180,8 @@ fn push_note(notes: &mut Vec<(String, Severity)>, text: String, severity: Severi
 fn copy_column(page: &Page<'_>, (map, command): (Map, Command), rendered: &Rendered) -> El {
     let look = &page.app.look;
     let c = &look.kit.c;
-    let mut copy = col().gap(4.0).child(
+    // GTK's title line is a pixel shorter, which decides the height of a one-line row.
+    let mut copy = col().gap(4.0).mb(-1.0).child(
         page.ctx
             .search
             .title(page.app, look, &title(command), fonts::title(look))
@@ -215,8 +216,9 @@ pub(super) fn finding_label(look: &Look, note: &str, severity: Severity) -> El {
         Severity::Error => c.danger.fg,
         Severity::Warning => c.text_accent,
     };
+    let font = fonts::description(look);
     text(note.to_owned())
-        .font(fonts::description(look))
+        .font(font.lh(font.line_height + 1.0))
         .color(color)
         .wrap()
 }

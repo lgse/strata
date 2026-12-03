@@ -251,7 +251,8 @@ fn system_card(look: &Look, environment: &[(String, String)], narrow: bool) -> E
         .py(15.0)
         .radius(look.round(10.0))
         .fill(card_surface(look))
-        .border(1.0, panel_border(look));
+        .border(1.0, panel_border(look))
+        .border_layout();
     for (label, value) in environment {
         let label_el = text(label.clone())
             .font(fonts::title(look))

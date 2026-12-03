@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::settings_dialog::fonts;
-use rune::{El, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune::{El, Tx, col, row, text};
 use strata_components::dialog::keep_words_whole;
 use strata_core::i18n::tr;
 use strata_desktop::portal_setup::udiskie::UdiskieStatus;
@@ -14,7 +13,10 @@ use super::{
 };
 use crate::{
     App, buttons,
-    settings_dialog::controls::{PageCtx, group_card, row_pad},
+    settings_dialog::controls::{
+        PageCtx, accent_button, cancel_surface, confirm_surface, disabled_surface, form_button,
+        group_card, row_pad,
+    },
 };
 
 const PORTAL_DESCRIPTION: &str = "Use Strata for Open and Save dialogs, opening folders, and Reveal in File Manager. On Omarchy, this also sets file-manager keyboard shortcuts. Close open file dialogs before changing setup.";
@@ -23,8 +25,9 @@ const UDISKIE_DESCRIPTION: &str = "When you plug in an encrypted drive, open Str
 struct ActionButton {
     key: &'static str,
     label: String,
-    variant: ButtonVariant,
+    primary: bool,
     disabled: bool,
+    stretched: bool,
     on_press: fn(&mut App, &mut Tx),
 }
 
@@ -144,7 +147,7 @@ fn portal_row(ctx: PageCtx<'_>, state: &RowState<PortalPair>) -> Option<El> {
         content = content.child(inline_message(look, "settings-desktop-message", message));
     }
     content = content.child(row_actions(
-        look,
+        ctx,
         state,
         portal_flags(state.status),
         &PORTAL_ACTIONS,
@@ -171,7 +174,7 @@ fn udiskie_row(ctx: PageCtx<'_>, state: &DesktopIntegrationState) -> Option<El> 
         content = content.child(inline_message(look, "settings-udiskie-message", message));
     }
     content = content.child(row_actions(
-        look,
+        ctx,
         udiskie,
         udiskie_flags(udiskie.status),
         &UDISKIE_ACTIONS,
@@ -244,17 +247,25 @@ fn row_disabled<T>(state: &RowState<T>) -> bool {
     !state.known || state.busy() || setup_running()
 }
 
-fn row_actions<T>(look: &Look, state: &RowState<T>, flags: RowFlags, config: &ActionConfig) -> El {
+fn row_actions<T>(
+    ctx: PageCtx<'_>,
+    state: &RowState<T>,
+    flags: RowFlags,
+    config: &ActionConfig,
+) -> El {
+    let look = &ctx.app.look;
+    let stretched = ctx.layout.compact_content;
     let disabled = row_disabled(state);
-    let mut bar = actions_bar(look);
+    let mut bar = actions_bar(stretched);
     if state.known && flags.installed {
         bar = bar.child(action_button(
             look,
             ActionButton {
                 key: config.restore_key,
                 label: restore_button_label(state),
-                variant: ButtonVariant::Neutral,
+                primary: false,
                 disabled,
+                stretched,
                 on_press: config.on_restore,
             },
         ));
@@ -265,8 +276,9 @@ fn row_actions<T>(look: &Look, state: &RowState<T>, flags: RowFlags, config: &Ac
             ActionButton {
                 key: config.enable_key,
                 label: enable_button_label(state, config.enable_idle, config.enable_busy),
-                variant: ButtonVariant::Submit,
+                primary: true,
                 disabled,
+                stretched,
                 on_press: config.on_enable,
             },
         ));
@@ -275,7 +287,7 @@ fn row_actions<T>(look: &Look, state: &RowState<T>, flags: RowFlags, config: &Ac
 }
 
 fn indicator_list(look: &Look, items: &[(&'static str, &'static str, Option<bool>)]) -> El {
-    let mut list = col().w_full().min_w(0.0).pt(8.0).pb(4.0).gap(4.0);
+    let mut list = col().w_full().min_w(0.0).py(7.0).gap(4.0);
     for &(key, name, configured) in items {
         let Some(configured) = configured else {
             continue;
@@ -292,11 +304,6 @@ fn indicator_row(look: &Look, key: &'static str, name: &'static str, configured:
     } else {
         IconName::Close
     };
-    let glyph_color = if configured {
-        kit.c.icon_accent
-    } else {
-        kit.c.text_muted
-    };
     let description = indicator_description(name, configured);
     row()
         .key(key)
@@ -306,14 +313,10 @@ fn indicator_row(look: &Look, key: &'static str, name: &'static str, configured:
         .min_w(0.0)
         .gap(8.0)
         .items_center()
-        .child(
-            icon(look.icon(glyph), look.icon_size.sm)
-                .color(glyph_color)
-                .a11y_hidden(),
-        )
+        .child(fonts::glyph(look, glyph, 16.0).color(kit.c.icon_accent))
         .child(
             text(tr(name))
-                .font(kit.ty.ui)
+                .font(fonts::text(look))
                 .color(kit.c.text_base)
                 .wrap()
                 .a11y_hidden(),
@@ -350,22 +353,35 @@ fn inline_message(look: &Look, key: &'static str, message: &InlineMessage) -> El
     )
 }
 
-fn actions_bar(look: &Look) -> El {
-    row()
-        .w_full()
-        .min_w(0.0)
-        .pt(10.0)
-        .gap(look.space.sm)
-        .flex_wrap()
-        .justify_end()
-        .items_center()
+/// Side by side at the row's end, or one full-width button per line once the content reflows.
+fn actions_bar(stacked: bool) -> El {
+    let bar = if stacked {
+        col()
+    } else {
+        row().justify_end().items_center()
+    };
+    bar.w_full().min_w(0.0).gap(8.0)
 }
 
 fn action_button(look: &Look, spec: ActionButton) -> El {
-    let button = Button::new(spec.label)
-        .variant(spec.variant)
+    let button = if spec.primary && !spec.disabled {
+        accent_button(look, spec.label)
+    } else {
+        form_button(spec.label)
+    };
+    let built = button
         .disabled(spec.disabled)
         .on_press_tx(spec.on_press)
         .build(&look.kit);
-    buttons::on_return(spec.key, button)
+    let surface = match (spec.disabled, spec.primary) {
+        (true, _) => disabled_surface(look, built),
+        (false, true) => confirm_surface(look, built),
+        (false, false) => cancel_surface(look, built),
+    };
+    let surface = if spec.stretched {
+        surface.w_full()
+    } else {
+        surface
+    };
+    buttons::on_return(spec.key, surface)
 }

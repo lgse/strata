@@ -5,7 +5,6 @@
 use std::path::Path;
 
 use rune::{El, Tx, row};
-use rune_kit::{Button, ButtonVariant};
 use strata_components::controls::number_field::NumberField;
 use strata_core::{
     i18n::tr,
@@ -19,8 +18,9 @@ use strata_preview::sandbox::{MediaPreviewBackend, polaris_gpu_available};
 
 use super::{
     controls::{
-        ChoiceOption, ChoiceSpec, PageCtx, RowSpec, choice_menu, group_card, number_field,
-        option_row, option_row_narrow, pref_switch, section_heading, switch_row,
+        ChoiceOption, ChoiceSpec, PageCtx, RowSpec, choice_menu, form_button, form_surface,
+        group_card, number_field, option_row, option_row_narrow, pref_switch, section_heading,
+        switch_row,
     },
     folder_picker,
 };
@@ -342,25 +342,30 @@ fn startup_section(ctx: PageCtx<'_>) -> Option<El> {
         || tr("Home directory"),
         |dir| abbreviate_home(Path::new(dir)),
     );
-    let choose = Button::new(default_dir_label.clone())
-        .variant(ButtonVariant::Neutral)
+    let look = &app.look;
+    let choose = form_button(default_dir_label.clone())
         .on_press_tx(choose_default_directory)
-        .build(&app.look.kit)
+        .build(&look.kit)
         .label(tr("Default directory"))
         .description(default_dir_label);
-    let reset = Button::new(tr("Reset"))
-        .variant(ButtonVariant::Neutral)
+    let reset = form_button(tr("Reset"))
         .disabled(prefs.default_directory.is_none())
         .on_press_tx(|app: &mut App, _: &mut Tx| {
             shell::saved(app).change(|s| s.default_directory = None);
         })
-        .build(&app.look.kit)
+        .build(&look.kit)
         .description(tr("Restore the home directory as default"));
     let mut dir_controls = row()
-        .gap(app.look.space.sm)
+        .gap(8.0)
         .items_center()
-        .child(buttons::on_return("settings-default-dir-choose", choose))
-        .child(buttons::on_return("settings-default-dir-reset", reset));
+        .child(buttons::on_return(
+            "settings-default-dir-choose",
+            form_surface(look, choose),
+        ))
+        .child(buttons::on_return(
+            "settings-default-dir-reset",
+            form_surface(look, reset),
+        ));
     if ctx.layout.compact_content {
         dir_controls = dir_controls.w_full().min_w(0.0).flex_wrap();
     }

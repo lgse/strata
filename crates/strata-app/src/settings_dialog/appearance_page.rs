@@ -312,6 +312,7 @@ fn theme_library_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<E
         .clip_soft(radius)
         .fill(card_surface(look))
         .border(1.0, panel_border(look))
+        .border_layout()
         .child(theme_catalog_scroller(app, cards))
         .child(theme_editor::library_footer(ctx, follows_omarchy));
     let top = if ctx.layout.compact_content {
@@ -405,6 +406,7 @@ fn push_catalog_row(rows: &mut Vec<El>, item: El, divider: Color) {
             col()
                 .w_full()
                 .border_sides([1.0, 0.0, 0.0, 0.0], divider)
+                .border_layout()
                 .child(item),
         );
     }

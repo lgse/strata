@@ -7,7 +7,26 @@ use strata_kit::{icons::IconName, look::Look};
 
 /// A line as tall as GTK laid it out: the font's own height, not the ramp's looser one.
 fn natural(style: TextStyle) -> TextStyle {
-    style.lh((style.size * 1.4).ceil())
+    hinted(style).lh((style.size * 1.4).ceil())
+}
+
+/// GTK hinted its text to a whole-pixel size and whole-pixel advances, which on a fixed-pitch
+/// face is a uniform tracking. Without it a line holds fewer characters and wraps before GTK's.
+fn hinted(style: TextStyle) -> TextStyle {
+    let plain = TextStyle {
+        tracking: 0.0,
+        ..style
+    };
+    let advance = |glyph: &str| rune::text::measure(glyph, &[], plain, None).0;
+    let (narrow, wide) = (advance("i"), advance("M"));
+    if wide <= 0.0 || (wide - narrow).abs() > 0.05 {
+        return style;
+    }
+    let hinted = (wide * style.size.round() / style.size).round();
+    TextStyle {
+        tracking: style.tracking + hinted - wide,
+        ..style
+    }
 }
 
 /// Body text, control labels and values: the interface size at the regular weight.
@@ -39,10 +58,10 @@ pub(super) fn heading(look: &Look) -> TextStyle {
 
 /// The dialog's page title: 1.125em, bold.
 pub(super) fn page_title(look: &Look) -> TextStyle {
-    TextStyle {
+    hinted(TextStyle {
         weight: 700.0,
         ..look.ty.title
-    }
+    })
 }
 
 /// A name set above the body size: `em` times the interface size, bold.

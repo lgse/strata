@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, KeyEvent, TextStyle, Tx, text};
-use rune_kit::{Button, ButtonVariant};
+use rune::{El, KeyEvent, Tx};
 use strata_core::i18n::tr;
 use strata_desktop::keys::{
     Active, Binding, Command, Key, KeyPress, Map,
@@ -16,7 +15,7 @@ use super::{
 };
 use crate::{
     App, buttons, commands,
-    settings_dialog::controls::{action_surface, form_button},
+    settings_dialog::controls::{accent_button, action_surface, form_button},
     shell,
 };
 
@@ -71,17 +70,7 @@ pub(super) fn controls(
         description.push(' ');
     }
     description.push_str(&help());
-    let accent = kit.c.text_accent;
-    let capture = Button::new(shown.clone())
-        .variant(ButtonVariant::Ghost)
-        .label_with(move |font, _| {
-            text(shown)
-                .font(TextStyle {
-                    weight: 400.0,
-                    ..font
-                })
-                .color(accent)
-        })
+    let capture = accent_button(look, shown)
         .on_press(|_: &mut App| {})
         .build(kit)
         .label(rust_i18n::t!(

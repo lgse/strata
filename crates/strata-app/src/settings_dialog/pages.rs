@@ -47,9 +47,9 @@ fn about_logo_tile(look: &Look) -> El {
     .color(kit.c.text_base)
     .a11y_hidden();
     el().key(ABOUT_LOGO_TILE_KEY)
-        .size(58.0, 58.0)
-        .min_w(58.0)
-        .min_h(58.0)
+        .size(60.0, 60.0)
+        .min_w(60.0)
+        .min_h(60.0)
         .radius(look.round(14.0))
         .fill(kit.c.layer_01)
         .border(1.0, kit.c.border_base)
@@ -88,9 +88,10 @@ fn about_identity(ctx: PageCtx<'_>) -> Option<El> {
             .wrap(),
     );
     let card = if ctx.layout.compact_content {
+        // GTK's tagline line is a pixel shorter.
         col()
             .child(row().child(logo))
-            .child(identity_copy)
+            .child(identity_copy.mb(-1.0))
             .child(copy_action)
     } else {
         row()

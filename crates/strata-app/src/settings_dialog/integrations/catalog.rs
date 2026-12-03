@@ -26,6 +26,8 @@ const MAX_COLUMNS: usize = 3;
 const MIN_COLUMN_WIDTH: f32 = 320.0;
 const NARROW_CARD_WIDTH: f32 = 360.0;
 const GRID_GAP: f32 = 12.0;
+/// GTK's flow box pads each card by this much on every side.
+const GRID_CHILD_PAD: f32 = 3.0;
 const DESCRIPTION_MAX_LINES: u8 = 2;
 
 #[derive(Clone, Copy)]
@@ -55,15 +57,7 @@ pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLa
             .into_iter()
             .map(|row| catalog_card(look, state, row, card))
             .collect();
-        items.push(
-            el().key("integrations-catalog-grid")
-                .w_full()
-                .min_w(0.0)
-                .equal_columns(cols)
-                .gaps(GRID_GAP, GRID_GAP)
-                .items_start()
-                .children(cards),
-        );
+        items.push(catalog_grid(cols, cards));
     } else if state.loaded {
         items.push(
             text(tr("No integrations are bundled with this build."))
@@ -126,6 +120,30 @@ fn category_filters(look: &Look, state: &IntegrationsState) -> Option<El> {
             .flex_wrap()
             .children(chips),
     )
+}
+
+/// The cards in equal columns, each padded as GTK's flow box padded its children.
+fn catalog_grid(cols: usize, cards: Vec<El>) -> El {
+    let gap = GRID_GAP + 2.0 * GRID_CHILD_PAD;
+    el().key("integrations-catalog-grid")
+        .w_full()
+        .min_w(0.0)
+        .equal_columns(cols)
+        .padding(GRID_CHILD_PAD)
+        .gaps(gap, gap)
+        .items_start()
+        .children(cards)
+}
+
+/// Whether an integration's requirements are all met, beside the toggle's title.
+fn requirements_glyph(look: &Look, met: bool) -> El {
+    let c = &look.kit.c;
+    let (glyph, tint) = if met {
+        (IconName::Success, c.icon_accent)
+    } else {
+        (IconName::CircleX, c.danger.icon)
+    };
+    fonts::glyph(look, glyph, 14.0).color(tint)
 }
 
 fn filter_chip(look: &Look, category: Option<Category>, count: usize, active: bool) -> El {
@@ -232,6 +250,7 @@ fn catalog_card(
         .radius(look.round(10.0))
         .fill(card_surface(look))
         .border(1.0, panel_border(look))
+        .border_layout()
         .child(body)
         .child(requirements_section(
             look,
@@ -357,7 +376,7 @@ fn requirements_toggle(
     let mut heading = row()
         .w_full()
         .min_w(0.0)
-        .min_h(fonts::icon_size(look, 18.0) + if compact { 22.0 } else { 26.0 })
+        .min_h(fonts::icon_size(look, 18.0) + if compact { 24.0 } else { 28.0 })
         .px(if compact { 10.0 } else { 18.0 })
         .py(if compact { 10.0 } else { 12.0 })
         .gap(6.0)
@@ -368,14 +387,7 @@ fn requirements_toggle(
                 .color(c.text_muted)
                 .a11y_hidden(),
         );
-    if let Some(met) = met {
-        let (glyph, tint) = if met {
-            (IconName::Success, c.icon_accent)
-        } else {
-            (IconName::CircleX, c.danger.icon)
-        };
-        heading = heading.child(fonts::glyph(look, glyph, 14.0).color(tint));
-    }
+    heading = heading.children(met.map(|met| requirements_glyph(look, met)));
     let chevron = fonts::glyph(look, chevron, 14.0).color(kit.alpha(c.icon_accent, 0.65));
     heading = heading.child(el().grow(1.0)).child(chevron);
     let toggle_id = id.to_owned();
@@ -384,6 +396,7 @@ fn requirements_toggle(
         .label(accessible.into_owned())
         .expanded(expanded)
         .border_sides([1.0, 0.0, 0.0, 0.0], panel_border(look))
+        .border_layout()
         .fill(Color::TRANSPARENT)
         .hover(kit.alpha(c.bg_accent, 0.08))
         .press(kit.alpha(c.bg_accent, 0.14))
