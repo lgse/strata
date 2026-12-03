@@ -327,3 +327,40 @@ fn floating_destination_and_confined_send_to_choosers_lifecycle() {
         },
     );
 }
+
+#[test]
+fn concurrent_windows_generate_distinct_tokens_and_dropped_completion_resets_open() {
+    crate::test_support::in_own_process(
+        &format!(
+            "{MODULE}::concurrent_windows_generate_distinct_tokens_and_dropped_completion_resets_open"
+        ),
+        &[],
+        || {
+            let ui = crate::startup::UiThread::claim().unwrap();
+            let temp = tempfile::tempdir().unwrap();
+            let file = temp.path().join("note.txt");
+            std::fs::write(&file, "x\n").unwrap();
+
+            let mut w1 = Offscreen::new(ui, crate::startup::load_settings());
+            let mut w2 = Offscreen::new(ui, crate::startup::load_settings());
+            open_listing(&mut w1, temp.path(), "note.txt");
+            open_listing(&mut w2, temp.path(), "note.txt");
+
+            let req1 = ask(&mut w1, "copy-to", 0, &file).expect("first window chooser");
+            let req2 = ask(&mut w2, "copy-to", 0, &file).expect("second window chooser");
+            assert_ne!(
+                req1.request.token, req2.request.token,
+                "simultaneous floating choosers across windows must not collide on window key"
+            );
+
+            // Dropping a floating request without invoking its completion still clears `open`.
+            drop(req1);
+            idle(&mut w1);
+            let retry = ask(&mut w1, "copy-to", 0, &file).expect("reopened after dropped request");
+            assert_ne!(retry.request.token, req2.request.token);
+
+            answer(&mut w1, retry, None);
+            answer(&mut w2, req2, None);
+        },
+    );
+}

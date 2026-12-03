@@ -7,6 +7,7 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use rune::Tx;
@@ -28,7 +29,7 @@ use crate::{
     menus,
     portal::{ChooserKind, ChooserRequest, Completion, PortalError, SelectedResult},
     removable, shell,
-    slots::Later,
+    slots::{Later, WeakLater},
     transfer::{SendToTransferContext, send_to_display_name},
 };
 
@@ -50,7 +51,12 @@ pub(crate) struct Floating {
     pending: Option<FloatingRequest>,
     open: bool,
     raise: bool,
-    opened: u64,
+}
+
+/// Process-unique window key so simultaneous choosers in separate windows never collide.
+fn next_token() -> String {
+    static TOKENS: AtomicU64 = AtomicU64::new(1);
+    format!("floating-{}", TOKENS.fetch_add(1, Ordering::Relaxed))
 }
 
 /// What the folder chosen is for.
@@ -392,10 +398,9 @@ fn open_spec(app: &mut App, spec: OpenSpec) {
         return;
     }
     floating.open = true;
-    floating.opened += 1;
     let confined = spec.root_limit.is_some();
     let request = ChooserRequest {
-        token: format!("floating-{}", floating.opened),
+        token: next_token(),
         title: spec.title,
         accept_label: spec.accept_label,
         modal: true,
@@ -423,9 +428,33 @@ fn open_spec(app: &mut App, spec: OpenSpec) {
     });
 }
 
+/// Resets `floating.open` if a chooser completion is dropped without being invoked.
+struct ResetOpen(Option<WeakLater<App>>);
+
+impl ResetOpen {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for ResetOpen {
+    fn drop(&mut self) {
+        if let Some(later) = self.0.take().and_then(|weak| weak.upgrade()) {
+            later.then(|app: &mut App, _: &mut Tx| {
+                app.chooser.floating.open = false;
+                app.chooser.floating.raise = false;
+                true
+            });
+            crate::host::queues::wake_pending();
+        }
+    }
+}
+
 /// The chooser's answer, applied by the asking window.
 fn answered(later: Later<App>, destined: Destined) -> Completion {
+    let mut guard = ResetOpen(Some(later.downgrade()));
     Box::new(move |result| {
+        guard.disarm();
         let folder = chosen_folder(result);
         later.then(move |app: &mut App, tx: &mut Tx| {
             app.chooser.floating.open = false;

@@ -425,29 +425,50 @@ fn restored_remote_tabs_awaited_arrival_failures_mounts_and_navigation_away() {
             );
             drop(host);
 
-            // 2) Missing validation, mount fail, auth cancel, and mount success arrival.
-            let (act_m, unm_f, unm_ok) = (
+            // 2) Missing validation, mount fail, auth cancel, single-tab cancel fallback, and mount success arrival.
+            let home = Location::local(launch::home_directory());
+            let (act_m, unm_f, unm_cancel, unm_ok) = (
                 "sftp://host/active-missing",
                 "sftp://host/unmounted-fail",
+                "sftp://host/unmounted-cancel",
                 "sftp://host/unmounted-ok",
             );
-            let (uf_loc, uok_loc) = (Location::uri(unm_f), Location::uri(unm_ok));
+            let (uf_loc, uc_loc, uok_loc) = (
+                Location::uri(unm_f),
+                Location::uri(unm_cancel),
+                Location::uri(unm_ok),
+            );
             seed(
-                &[alpha, Location::uri(act_m), uf_loc.clone(), uok_loc.clone()],
+                &[
+                    alpha,
+                    Location::uri(act_m),
+                    uf_loc.clone(),
+                    uc_loc.clone(),
+                    uok_loc.clone(),
+                ],
                 1,
             );
             let src = DeferredRemoteSource::default();
             let mut host = start_remote(ui, &src);
-            assert!(host.run_until(PATIENCE, |h| tabs(h.app()).len() == 4
-                && [act_m, unm_f, unm_ok].iter().all(|u| src.has(u))));
+            assert!(host.run_until(PATIENCE, |h| {
+                tabs(h.app()).len() == 5
+                    && [act_m, unm_f, unm_cancel, unm_ok]
+                        .iter()
+                        .all(|u| src.has(u))
+            }));
             idle(&mut host);
             let keys = tabs(host.app()).to_vec();
 
+            // Missing validation shows an error modal -> falls back to default folder instead of empty tab.
             assert!(src.finish(act_m, Err(LocationValidationError::Missing)));
-            idle(&mut host);
-            assert!(awaited(host.app(), keys[1]).is_none() && host.app().title() == "Strata");
+            assert!(
+                host.run_until(PATIENCE, |h| awaited(h.app(), keys[1]).is_none()
+                    && tab_browser(h.app(), keys[1]).and_then(|b| b.active_location())
+                        == Some(home.clone()))
+            );
             esc_modal(&mut host);
 
+            // Transport mount failure shows an error modal -> falls back to default folder.
             assert!(act(&mut host, |app, tx| show(app, keys[2], tx)));
             let fg = begin_mount(&mut host, &src, unm_f, &uf_loc);
             assert_eq!(awaited(host.app(), keys[2]), Some(uf_loc));
@@ -455,13 +476,16 @@ fn restored_remote_tabs_awaited_arrival_failures_mounts_and_navigation_away() {
                 gio::IOErrorEnum::HostUnreachable,
                 "down",
             )));
-            assert!(host.run_until(PATIENCE, |h| awaited(h.app(), keys[2]).is_none()));
-            idle(&mut host);
-            assert_eq!(host.app().title(), "Strata");
+            assert!(
+                host.run_until(PATIENCE, |h| awaited(h.app(), keys[2]).is_none()
+                    && tab_browser(h.app(), keys[2]).and_then(|b| b.active_location())
+                        == Some(home.clone()))
+            );
             esc_modal(&mut host);
 
+            // Auth retry cancel with other tabs open and no modal closes the empty restored tab.
             assert!(act(&mut host, |app, tx| show(app, keys[3], tx)));
-            let ag = begin_mount(&mut host, &src, unm_ok, &uok_loc);
+            let ag = begin_mount(&mut host, &src, unm_cancel, &uc_loc);
             ag.finish(Err(glib::Error::new(
                 gio::IOErrorEnum::PermissionDenied,
                 "denied",
@@ -469,18 +493,17 @@ fn restored_remote_tabs_awaited_arrival_failures_mounts_and_navigation_away() {
             assert!(host.run_until(PATIENCE, |h| {
                 h.app().mount_prompts.prompt.password_form().is_some()
             }));
-            assert_eq!(awaited(host.app(), keys[3]), Some(uok_loc.clone()));
+            assert_eq!(awaited(host.app(), keys[3]), Some(uc_loc));
             crate::test_support::view::press(&mut host, rune::Key::Escape, rune::Mods::default());
-            assert!(host.run_until(PATIENCE, |h| awaited(h.app(), keys[3]).is_none()));
+            assert!(host.run_until(PATIENCE, |h| !tabs(h.app()).contains(&keys[3])));
 
-            act(&mut host, |app, tx| {
-                super::reopen_tab(app, keys[3], uok_loc.clone(), tx)
-            });
+            // Closing `keys[3]` automatically advances to its right neighbor `keys[4]`.
+            assert_eq!(shown_tab(host.app()), keys[4]);
             let og = begin_mount(&mut host, &src, unm_ok, &uok_loc);
             og.finish(Ok(None));
             assert!(
                 host.run_until(PATIENCE, |_| src.has(unm_ok))
-                    && awaited(host.app(), keys[3]) == Some(uok_loc.clone())
+                    && awaited(host.app(), keys[4]) == Some(uok_loc.clone())
             );
             assert!(src.finish(unm_ok, Ok(())));
             assert!(
@@ -488,7 +511,21 @@ fn restored_remote_tabs_awaited_arrival_failures_mounts_and_navigation_away() {
                     == Some(&uok_loc))
             );
             idle(&mut host);
-            assert_eq!(awaited(host.app(), keys[3]), None);
+            assert_eq!(awaited(host.app(), keys[4]), None);
+            drop(host);
+
+            // Single restored remote tab falls back to default folder when mount is cancelled.
+            seed(std::slice::from_ref(&uok_loc), 0);
+            let src = DeferredRemoteSource::default();
+            let mut host = start_remote(ui, &src);
+            assert!(host.run_until(PATIENCE, |h| tabs(h.app()).len() == 1 && src.has(unm_ok)));
+            idle(&mut host);
+            let cg = begin_mount(&mut host, &src, unm_ok, &uok_loc);
+            cg.finish(Err(glib::Error::new(
+                gio::IOErrorEnum::Cancelled,
+                "cancelled",
+            )));
+            wait_locs(&mut host, &[&home]);
             drop(host);
 
             // 3) Navigating away clears stale awaited immediately.

@@ -2,6 +2,7 @@
 
 use std::{
     cell::Cell,
+    collections::VecDeque,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -107,6 +108,7 @@ pub(crate) struct ReleaseProgressOverlay {
 #[derive(Default)]
 pub(crate) struct MountPromptsPart {
     pub(super) prompt: MountPromptState<PromptTicket>,
+    pub(super) queued: VecDeque<(MountRequest, PromptTicket)>,
     pub(super) forget_password: Option<ForgetPasswordDialog>,
     pub(super) unlock_progress: Option<UnlockProgressOverlay>,
     pub(super) release_overlay: Option<ReleaseProgressOverlay>,
@@ -137,35 +139,84 @@ impl Part for MountPromptsPart {
     }
 }
 
-/// Opens a C26 mount prompt (`ask-password`, `ask-question`, or `show-processes`). Any replaced
-/// prompt aborts.
+/// Opens a C26 mount prompt (`ask-password`, `ask-question`, or `show-processes`), queueing it
+/// behind any prompt already shown so concurrent mounts never abort each other.
 pub(crate) fn open_prompt(app: &mut App, request: MountRequest, ticket: PromptTicket) {
     if ticket.withdrawn.get() {
         return;
     }
-    if let Some(old) = app.mount_prompts.prompt.open(request, ticket) {
-        old.answer(MountResponse::Abort);
+    if app.mount_prompts.prompt.is_open() {
+        app.mount_prompts.queued.push_back((request, ticket));
+        return;
+    }
+    let replaced = app.mount_prompts.prompt.open(request, ticket);
+    debug_assert!(replaced.is_none());
+}
+
+pub(super) fn answer_prompt(app: &mut App, ticket: PromptTicket, answer: MountResponse) {
+    ticket.answer(answer);
+    advance_prompt_queue(app);
+}
+
+fn advance_prompt_queue(app: &mut App) {
+    if app.mount_prompts.prompt.is_open() {
+        return;
+    }
+    while let Some((request, ticket)) = app.mount_prompts.queued.pop_front() {
+        if ticket.withdrawn.get() {
+            continue;
+        }
+        let replaced = app.mount_prompts.prompt.open(request, ticket);
+        debug_assert!(replaced.is_none());
+        break;
     }
 }
 
-/// Updates an active `show-processes` prompt in place when GVfs refreshes the blocking process list.
+/// Updates an active or queued `show-processes` prompt in place when GVfs refreshes the blocking
+/// process list.
 pub(crate) fn update_processes_prompt(app: &mut App, id: u64, request: ProcessesRequest) -> bool {
     let matches = app
         .mount_prompts
         .prompt
         .ticket()
         .is_some_and(|ticket| ticket.id == id);
-    matches && app.mount_prompts.prompt.update_processes(request)
+    if matches {
+        return app.mount_prompts.prompt.update_processes(request);
+    }
+    if let Some((MountRequest::Processes(processes), _)) = app
+        .mount_prompts
+        .queued
+        .iter_mut()
+        .find(|(_, ticket)| ticket.id == id)
+    {
+        *processes = request;
+        return true;
+    }
+    false
 }
 
-/// Closes the active C26 mount prompt without replying when GIO aborts or finishes its operation.
+/// Closes or unqueues a C26 mount prompt without replying when GIO aborts or finishes its
+/// operation, advancing to the next queued prompt if the active one was withdrawn.
 pub(crate) fn withdraw_prompt(app: &mut App, id: u64) {
-    let matches = app
+    let matches_active = app
         .mount_prompts
         .prompt
         .ticket()
         .is_some_and(|ticket| ticket.id == id);
-    if matches && let Some(ticket) = app.mount_prompts.prompt.withdraw() {
+    if matches_active {
+        if let Some(ticket) = app.mount_prompts.prompt.withdraw() {
+            ticket.withdrawn.set(true);
+        }
+        advance_prompt_queue(app);
+        return;
+    }
+    if let Some(pos) = app
+        .mount_prompts
+        .queued
+        .iter()
+        .position(|(_, ticket)| ticket.id == id)
+        && let Some((_, ticket)) = app.mount_prompts.queued.remove(pos)
+    {
         ticket.withdrawn.set(true);
     }
 }

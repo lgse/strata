@@ -92,19 +92,20 @@ impl PendingMount {
 pub(super) fn mount_then_navigate(app: &mut App, location: Location, strategy: MountStrategy) {
     let credentials = super::take_pending_credentials(app, &location);
     let connect_attempt = connect_server::start_mount_attempt(app);
+    let generation = app.browser.navigation_generation();
     let cancellable = match &connect_attempt {
         Some((_, cancellable)) => {
-            super::track_active_mount(app, cancellable.clone());
+            super::track_active_mount(app, cancellable.clone(), None);
             cancellable.clone()
         }
-        None => super::replace_active_mount(app),
+        None => super::replace_active_mount(app, Some(generation)),
     };
     let mount = PendingMount {
         location,
         strategy,
         cancellable,
         goal: MountGoal::Navigate {
-            generation: app.browser.navigation_generation(),
+            generation,
             connect_attempt,
         },
     };
@@ -117,7 +118,7 @@ pub(super) fn mount_then_descend(
     location: Location,
     strategy: MountStrategy,
 ) {
-    let cancellable = super::replace_active_mount(app);
+    let cancellable = super::replace_active_mount(app, None);
     let mount = PendingMount {
         location,
         strategy,
@@ -273,6 +274,8 @@ fn complete_mount_success(
             if already_active {
                 crate::location::clear_typed(app);
             }
+            let tab = shell::tabs::shown_tab(app);
+            let restored = shell::tabs::is_restored_awaited(app, tab);
             shell::publish(app);
             app.browser.navigate_location(target.clone(), true);
             super::record_mounted_attempt(
@@ -282,7 +285,11 @@ fn complete_mount_success(
                 &target,
             );
             if app.browser.active_location().is_none() {
-                shell::tabs::set_awaited(app, shell::tabs::shown_tab(app), Some(target));
+                if restored {
+                    shell::tabs::set_restored_awaited(app, tab, target);
+                } else {
+                    shell::tabs::set_awaited(app, tab, Some(target));
+                }
             }
             shell::settle(app, tx);
         }
@@ -301,11 +308,15 @@ fn complete_mount_success(
 }
 
 fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error, tx: &mut Tx) {
+    let tab = shell::tabs::shown_tab(app);
+    let restored = matches!(mount.goal, MountGoal::Navigate { .. })
+        && mount.connect_attempt_id().is_none()
+        && shell::tabs::is_restored_awaited(app, tab);
     if matches!(mount.goal, MountGoal::Navigate { .. }) {
         app.browser.cancel_deferred_reveal();
         crate::properties::clear_pending_reveal(app);
         crate::location::clear_typed(app);
-        shell::tabs::clear_awaited_and_retitle(app, shell::tabs::shown_tab(app), tx);
+        shell::tabs::clear_awaited_and_retitle(app, tab, tx);
     }
     let message = mount_failure_message(&mount.location, error);
     let reported = mount
@@ -313,6 +324,9 @@ fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error
         .is_some_and(|id| connect_server::fail_attempt(app, id, message.clone(), tx));
     if !reported && let Some(message) = message {
         show_connect_error(app, message);
+    }
+    if restored && app.browser.active_location().is_none() {
+        shell::tabs::session::fallback_restored_tab(app, tab, tx);
     }
 }
 
@@ -372,14 +386,23 @@ fn abandon_mount_retry(app: &mut App, mount: &PendingMount, tx: &mut Tx) {
     if !matches!(mount.goal, MountGoal::Navigate { .. }) {
         return;
     }
+    let tab = shell::tabs::shown_tab(app);
+    let restored =
+        mount.connect_attempt_id().is_none() && shell::tabs::is_restored_awaited(app, tab);
     app.browser.cancel_deferred_reveal();
     crate::properties::clear_pending_reveal(app);
     crate::location::clear_typed(app);
-    shell::tabs::clear_awaited_and_retitle(app, shell::tabs::shown_tab(app), tx);
+    shell::tabs::clear_awaited_and_retitle(app, tab, tx);
     let handled = mount
         .connect_attempt_id()
         .is_some_and(|id| connect_server::fail_attempt(app, id, None, tx));
-    if !handled && let Some(view) = shell::view_focus(app) {
+    if restored && app.browser.active_location().is_none() {
+        shell::tabs::session::fallback_restored_tab(app, tab, tx);
+    }
+    if !handled
+        && !shell::modal_open(app)
+        && let Some(view) = shell::view_focus(app)
+    {
         tx.focus(view, true);
     }
 }

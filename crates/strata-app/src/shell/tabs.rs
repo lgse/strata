@@ -25,6 +25,7 @@ pub(crate) const HELD_ROWS: u64 = 20_000;
 struct Awaited {
     location: Location,
     generation: u64,
+    restored: bool,
 }
 
 impl Awaited {
@@ -424,6 +425,14 @@ pub(super) fn refresh_location(app: &mut App, key: TabKey, tx: &mut Tx) -> bool 
 }
 
 pub(crate) fn set_awaited(app: &mut App, key: TabKey, awaited: Option<Location>) {
+    set_awaited_inner(app, key, awaited, false);
+}
+
+pub(crate) fn set_restored_awaited(app: &mut App, key: TabKey, location: Location) {
+    set_awaited_inner(app, key, Some(location), true);
+}
+
+fn set_awaited_inner(app: &mut App, key: TabKey, awaited: Option<Location>, restored: bool) {
     let Some((here, browser)) = tab_parts_mut(app, key) else {
         return;
     };
@@ -431,7 +440,19 @@ pub(crate) fn set_awaited(app: &mut App, key: TabKey, awaited: Option<Location>)
     here.awaited = awaited.map(|location| Awaited {
         location,
         generation,
+        restored,
     });
+}
+
+pub(crate) fn is_restored_awaited(app: &App, key: TabKey) -> bool {
+    let Some(browser) = tab_browser(app, key) else {
+        return false;
+    };
+    here_of(app, key)
+        .and_then(|here| here.awaited.as_ref())
+        .is_some_and(|awaited| {
+            awaited.restored && awaited.generation == browser.navigation_generation()
+        })
 }
 
 pub(crate) fn clear_awaited(app: &mut App, key: TabKey) -> bool {

@@ -25,16 +25,25 @@ impl Browser {
 
     pub(super) fn descend_with_selection(self: &Rc<Self>, descent: Descent) {
         let _update = self.navigation_update();
+        if descent.keep_parent_active {
+            // Child-column mirroring keeps the parent active and only cancels a pending
+            // validation, matching `truncate_columns` and `escape`.
+            if self.pending_navigation_generation().is_some() {
+                self.bump_navigation_generation();
+            }
+            if self.is_open_child(descent.parent_depth, &descent.location) {
+                return;
+            }
+            self.close_peek();
+            self.descend_validated(descent);
+            return;
+        }
         self.cancel_deferred_reveal();
         self.bump_navigation_generation();
         if self.is_open_child(descent.parent_depth, &descent.location) {
             return;
         }
         self.close_peek();
-        if descent.keep_parent_active {
-            self.descend_validated(descent);
-            return;
-        }
         self.validate_descent(descent);
     }
 
