@@ -12,7 +12,10 @@ use super::sizes::{
     Reach, entry_kind_summary, item_count_label, metadata_text, reach_description,
     trash_unavailable_reason,
 };
-use crate::{App, shell, slots::Frame};
+use crate::{
+    App, shell,
+    slots::{Frame, TabKey},
+};
 
 /// `DELETE_CONFIRMATION_MAX_ROWS`: more collapse into one line.
 pub(super) const MAX_ROWS: usize = 50;
@@ -34,6 +37,7 @@ pub(super) enum Kind {
 
 /// One confirmation: what it was opened for, and what the size task has said since.
 pub(super) struct Confirm {
+    pub(super) origin_tab: TabKey,
     pub(super) entries: Vec<FileEntry>,
     pub(super) kind: Kind,
     pub(super) reach: Reach,
@@ -49,9 +53,16 @@ pub(super) struct Confirm {
 }
 
 impl Confirm {
-    pub(super) fn new(entries: Vec<FileEntry>, kind: Kind, reach: Reach, generation: u64) -> Self {
+    pub(super) fn new(
+        origin_tab: TabKey,
+        entries: Vec<FileEntry>,
+        kind: Kind,
+        reach: Reach,
+        generation: u64,
+    ) -> Self {
         let metadata = entries.iter().take(MAX_ROWS).map(metadata_text).collect();
         Self {
+            origin_tab,
             subtitle: entry_kind_summary(&entries),
             metadata,
             entries,

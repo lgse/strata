@@ -1607,5 +1607,7 @@
   "unknown size": "không rõ dung lượng",
   "Discard": "Loại bỏ",
   "Sorted ascending": "Đã sắp xếp tăng dần",
-  "Sorted descending": "Đã sắp xếp giảm dần"
+  "Sorted descending": "Đã sắp xếp giảm dần",
+  "Another operation is active": "Một thao tác khác đang hoạt động",
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Hoàn tất hoặc thu nhỏ thao tác đó trước khi thử xóa lại. Các mục bị lỗi chưa bị xóa."
 }

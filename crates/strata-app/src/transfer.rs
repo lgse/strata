@@ -1019,6 +1019,24 @@ pub(crate) fn dismiss_preparing(app: &mut App, op_id: OpId) {
     app.progress_dock.ops.dismiss_preparing(op_id);
 }
 
+/// Docks `tab`'s foreground operation if it can run in the background, freeing the foreground slot.
+pub(crate) fn dock_foreground_if_backgroundable(app: &mut App, tab: TabKey) -> bool {
+    let Some(browser) = shell::tabs::tab_browser(app, tab).cloned() else {
+        return false;
+    };
+    let Some(request_id) = browser.backgroundable_operation() else {
+        return false;
+    };
+    if !browser.background_file_operation(request_id) {
+        return false;
+    }
+    crate::trash::dock_trashing(app, tab, request_id);
+    app.progress_dock
+        .ops
+        .promote_foreground_to_background(tab, request_id);
+    true
+}
+
 fn ready_targets(
     app: &mut App,
     op_id: OpId,

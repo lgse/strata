@@ -488,7 +488,6 @@ impl Columns {
         let Change::Selection {
             depth,
             marks,
-            active,
             reveal,
             explicit,
             landed,
@@ -502,7 +501,7 @@ impl Columns {
             .is_some_and(|column| column.collection.restore_pending());
         if pending {
             if !explicit {
-                self.activate(active, hands);
+                self.activate(hands);
                 return;
             }
             if let Some(column) = self.state.column_mut(depth) {
@@ -510,7 +509,7 @@ impl Columns {
             }
         }
         self.adopt(depth, &marks);
-        self.activate(active, hands);
+        self.activate(hands);
         if reveal {
             self.reveal_cursor(depth, hands.tx);
         }
@@ -588,7 +587,11 @@ impl Columns {
             }
             let opening = Opening::new(&self.listings.columns[depth], Listing::Loading);
             // The browser places the cursor of a folder it opens, once it is listed.
-            let focus = if active { Focus::Column } else { Focus::No };
+            let active_now = hands
+                .browser
+                .active_depth()
+                .map_or(active, |live| live == depth);
+            let focus = if active_now { Focus::Column } else { Focus::No };
             self.state
                 .swap_from(depth, opening, focus, hands.look, hands.tx);
         }
@@ -700,17 +703,20 @@ impl Columns {
         }
     }
 
-    fn activate(&mut self, active: Option<usize>, hands: &mut Hands<'_>) {
-        self.follow_active(active, hands.look, hands.tx);
+    fn activate(&mut self, hands: &mut Hands<'_>) {
+        // Follow the browser's live active depth so a queued selection event never
+        // snaps focus back to an earlier column and desyncs `published_active`.
+        self.follow_active(hands.browser.active_depth(), hands.look, hands.tx);
     }
 
     pub(crate) fn follow_active(&mut self, active: Option<usize>, look: &Look, tx: &mut Tx) {
-        if let Some(active) = active.filter(|active| *active < self.open())
-            && active != self.state.active()
-        {
+        let Some(active) = active.filter(|active| *active < self.open()) else {
+            return;
+        };
+        if active != self.state.active() {
             self.state.set_active(active, look, tx);
-            self.published_active = Some(active);
         }
+        self.published_active = Some(active);
     }
 
     fn reveal_cursor(&self, depth: usize, tx: &mut Tx) {

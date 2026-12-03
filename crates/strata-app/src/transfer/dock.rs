@@ -267,6 +267,25 @@ impl Ops {
             }
         }
     }
+
+    pub(super) fn promote_foreground_to_background(
+        &mut self,
+        tab: TabKey,
+        request_id: OperationRequestId,
+    ) {
+        let Some(mut tracked) = self
+            .foreground
+            .get(&tab)
+            .is_some_and(|op| op.request_id == Some(request_id))
+            .then(|| self.foreground.remove(&tab))
+            .flatten()
+        else {
+            return;
+        };
+        tracked.docked = true;
+        self.background.insert((tab, request_id), tracked);
+        self.set_just_docked(tab, Some(request_id));
+    }
 }
 
 #[derive(Clone)]
@@ -527,9 +546,9 @@ pub(super) fn on_transfer_started(app: &mut App, tab: TabKey, start: StartedTran
         app.progress_dock.ops.dock.remove(previous.op_id);
         crate::motion::discard_for_op(app, tab, previous.request_id);
     }
-    let docked = start
-        .backgroundable
-        .filter(|req_id| browser.background_file_operation(*req_id));
+    let docked = start.backgroundable.filter(|req_id| {
+        browser.background_file_operation(*req_id) || browser.is_background_operation(*req_id)
+    });
     app.progress_dock.ops.set_just_docked(tab, docked);
     if docked.is_some() {
         super::chosen::forget_navigation(app, tab);
@@ -754,9 +773,9 @@ pub(super) fn on_archive_started(app: &mut App, tab: TabKey, start: StartedArchi
     if let Some(replaced) = previous.filter(|_| kept.is_none()) {
         app.progress_dock.ops.dock.remove(replaced);
     }
-    let docked = start
-        .backgroundable
-        .filter(|req_id| browser.background_file_operation(*req_id));
+    let docked = start.backgroundable.filter(|req_id| {
+        browser.background_file_operation(*req_id) || browser.is_background_operation(*req_id)
+    });
     app.progress_dock.ops.set_just_docked(tab, docked);
     let archive_destination = docked.and_then(|_| archive::take_pending_destination(app, tab));
     let op_id = kept.unwrap_or_else(|| app.progress_dock.ops.allocate_id());

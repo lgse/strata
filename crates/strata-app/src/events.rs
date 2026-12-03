@@ -102,7 +102,6 @@ pub(crate) enum Change {
     Selection {
         depth: usize,
         marks: Marks,
-        active: Option<usize>,
         /// The browser asks for the cursor's row to be shown.
         reveal: bool,
         /// Explicit selection/reveal (`SelectionSetChanged { take_focus: true }`) that overrides a pending restore.
@@ -277,7 +276,6 @@ impl Reader<'_> {
         self.changes.push(Change::Selection {
             depth,
             marks: self.marks(depth),
-            active: self.browser.active_depth(),
             reveal,
             explicit,
             landed,

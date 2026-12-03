@@ -17,6 +17,7 @@ use crate::{
         self, ConflictActions, ConflictChoice, ConflictFocus, ConflictPrompt, compact_display_path,
         covered_by_answer, shown_name, unreplaceable_explanation,
     },
+    error_dialog::{self, Error},
     shell,
     slots::TabKey,
 };
@@ -212,6 +213,22 @@ pub(super) fn start_resolved_transfer(
         }
         return;
     }
+    super::dock_foreground_if_backgroundable(app, plan.origin_tab);
+    let foreground_busy = shell::tabs::tab_browser(app, plan.origin_tab)
+        .is_some_and(|browser| browser.has_foreground_operation());
+    if foreground_busy {
+        if let Some(op_id) = preparing_op {
+            app.progress_dock.ops.dismiss_preparing(op_id);
+        }
+        error_dialog::show(
+            app,
+            Error::new(
+                tr("Another operation is active"),
+                tr("Wait for the running operation to finish, then try again."),
+            ),
+        );
+        return;
+    }
     let destination = plan.destination;
     let pending_navigate = plan.navigate_if_unrevealed.then(|| destination.clone());
     let send_to = plan.send_to.map(|ctx| PendingSendToCompletion {
@@ -279,8 +296,9 @@ pub(super) fn resolve(
         discard: false,
         focus: plan.focus,
     };
-    conflict_dialog::prompt(
+    conflict_dialog::prompt_for_tab(
         app,
+        plan.origin_tab,
         ConflictPrompt {
             name,
             explanation,

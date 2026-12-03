@@ -329,3 +329,92 @@ fn key_sequences_pointer_override_promotion_and_loading_return() {
         },
     );
 }
+
+#[test]
+fn stale_queued_selection_and_added_do_not_desync_active_column() {
+    super::hosted(
+        "keys::stale_queued_selection_and_added_do_not_desync_active_column",
+        |mut host| {
+            let dir = fixture();
+            let docs = Location::local(dir.path().join("documents"));
+            open(&mut host, dir.path());
+            press(&mut host, "Down");
+            wait(&mut host, "docs mirrored", |s| {
+                s.focused.as_deref() == Some("documents") && s.pane("documents").is_some()
+            });
+            // Advance into column 1 (`documents`).
+            press(&mut host, "Right");
+            wait(&mut host, "in docs", |s| {
+                s.focused.as_deref() == Some("notes.txt")
+            });
+            assert_eq!(
+                (
+                    host.app().columns.active_depth(),
+                    host.app().browser().active_depth(),
+                    host.app().columns.published_active,
+                ),
+                (1, Some(1), Some(1))
+            );
+
+            // Apply a stale Change::Selection for depth 0 while browser.active_depth() is Some(1).
+            host.runtime().update(|a: &mut App, tx| {
+                let marks = crate::events::marks(&a.browser, 0, &a.columns.ids);
+                let mut h = Hands {
+                    browser: &a.browser,
+                    look: &a.look,
+                    tx,
+                };
+                a.columns.apply(
+                    Change::Selection {
+                        depth: 0,
+                        marks,
+                        reveal: false,
+                        explicit: false,
+                        landed: None,
+                    },
+                    &mut h,
+                );
+            });
+            idle(&mut host);
+            assert_eq!(
+                (
+                    host.app().columns.active_depth(),
+                    host.app().browser().active_depth(),
+                    host.app().columns.published_active,
+                ),
+                (1, Some(1), Some(1))
+            );
+            assert_browser_agrees(&host, "stale Change::Selection");
+
+            // Also verify a stale Change::Added { active: false } follows live browser.active_depth() == Some(1).
+            host.runtime().update(|a: &mut App, tx| {
+                let mut h = Hands {
+                    browser: &a.browser,
+                    look: &a.look,
+                    tx,
+                };
+                a.columns.apply(
+                    Change::Added(Added {
+                        depth: 1,
+                        location: docs,
+                        show_hidden: false,
+                        active: false,
+                        grouping: None,
+                        reveal: false,
+                        not_responding: false,
+                    }),
+                    &mut h,
+                );
+            });
+            idle(&mut host);
+            assert_eq!(
+                (
+                    host.app().columns.active_depth(),
+                    host.app().browser().active_depth(),
+                    host.app().columns.published_active,
+                ),
+                (1, Some(1), Some(1))
+            );
+        },
+    );
+}

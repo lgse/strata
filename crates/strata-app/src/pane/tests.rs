@@ -173,7 +173,6 @@ fn column_visibility_truncation_hidden_updates_grouping_and_reset() {
     f.apply(Change::Selection {
         depth: 1,
         marks: mark(left, false),
-        active: Some(1),
         reveal: true,
         explicit: false,
         landed: None,
@@ -291,7 +290,6 @@ fn remembered_position_reveal_failed_read_fallbacks_and_reload_restore() {
     f.apply(Change::Selection {
         depth: 0,
         marks: mark(a, false),
-        active: Some(0),
         reveal: true,
         explicit: false,
         landed: None,

@@ -726,6 +726,9 @@ pub(crate) fn show(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
     std::mem::swap(&mut app.browser, &mut parked.browser);
     std::mem::swap(&mut app.window.here, &mut parked.here);
     app.swap_parts(&mut parked.parts);
+    if let Some(left_trash) = parked.parts.trash.as_mut() {
+        crate::trash::carry_confirm(left_trash, &mut app.trash);
+    }
     let left = parked.here.key;
     // What still waits in the queue for it is routed to it from now on.
     let (queued, waiting) = app.window.events.queued_for(left);
@@ -808,6 +811,9 @@ fn can_restore_focus(app: &App, key: &str) -> bool {
 }
 
 fn give_back_the_keyboard(app: &mut App, tx: &mut Tx) {
+    if super::modal_open(app) {
+        return;
+    }
     let key = app
         .window
         .here
@@ -837,6 +843,9 @@ pub(crate) fn close(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
         show(app, next, tx);
     }
     crate::transfer::on_tab_closed(app, key);
+    crate::conflict_dialog::on_tab_closed(app, key);
+    crate::error_dialog::on_tab_closed(app, key);
+    crate::trash::on_tab_closed(app, key);
     drop(app.window.tabs.take(key));
     super::ids_prune::prune_if_needed(app);
     session::persist_session(app);
