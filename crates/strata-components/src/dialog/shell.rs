@@ -41,11 +41,10 @@ struct ShieldPass {
     animated_above_instant: bool,
     animated_insert_at: Option<usize>,
     cover_instant: bool,
-    cover_closing: bool,
 }
 
 impl ShieldPass {
-    fn record_open(&mut self, animated_shell: bool, layer_len: usize) -> Option<bool> {
+    fn record_open(&mut self, animated_shell: bool, layer_len: usize) -> bool {
         if animated_shell {
             if self.animated_insert_at.is_none() || self.instant_after_animated {
                 self.animated_insert_at = Some(layer_len);
@@ -53,13 +52,13 @@ impl ShieldPass {
             self.animated_open = true;
             self.animated_above_instant |= self.instant_open;
             self.instant_after_animated = false;
-            None
+            false
         } else {
             self.instant_open = true;
             if self.animated_open {
                 self.instant_after_animated = true;
             }
-            self.cover_instant.then_some(self.cover_closing)
+            self.cover_instant
         }
     }
 }
@@ -147,7 +146,6 @@ impl ClosingShield {
             && !self.is_idle();
         let initial = ShieldPass {
             cover_instant,
-            cover_closing: cover_instant && self.is_closing(),
             ..ShieldPass::default()
         };
         let previous = SHIELD_PASS.replace(Some(initial));
@@ -515,30 +513,26 @@ impl<S: 'static> DialogShell<S> {
     pub fn build(mut self, look: &Look, layer: &mut Vec<El>) {
         let animate = look.animations && !self.reduced_motion;
         let animated_shell = animate && self.motion != ShellMotion::Instant;
-        let cover_closing = if let Some(mut pass) = SHIELD_PASS.get() {
-            let cover = self
-                .open
-                .then(|| pass.record_open(animated_shell, layer.len()))
-                .flatten();
+        let cover_instant = if let Some(mut pass) = SHIELD_PASS.get() {
+            let cover = self.open && pass.record_open(animated_shell, layer.len());
             SHIELD_PASS.set(Some(pass));
             cover
         } else {
             if let Some(shield) = standalone_shield::<S>(&self.key, self.open, animated_shell) {
                 layer.push(shield);
             }
-            None
+            false
         };
         if !self.open {
             return;
         }
-        if let Some(closing) = cover_closing {
+        if cover_instant {
             // An animated dialog stacked above this instant dialog is open or fading out.
             // Because Rune's modal scope ignores sibling overlays outside the active modal,
             // mount an inert cover inside this panel and suppress outside-click dismissal
             // until the outer closing shield settles.
             self.blocking = true;
-            self.children
-                .push(instant_panel_cover::<S>(&self.key, closing));
+            self.children.push(instant_panel_cover::<S>(&self.key));
         }
         let kit = &look.kit;
         let (panel_motion, backdrop_motion) = motion(animate, self.motion);
@@ -668,13 +662,8 @@ fn standalone_shield<S: 'static>(dialog_key: &str, open: bool, animated_shell: b
     })
 }
 
-fn instant_panel_cover<S: 'static>(dialog_key: &str, closing: bool) -> El {
-    let (opacity, motion) = if closing {
-        (0.0, Spring::new(MOTION_SECONDS, 0.0).into())
-    } else {
-        (1.0, Anim::INSTANT)
-    };
-    closing_shield::<S>(format!("{dialog_key}-panel-cover"), opacity, motion)
+fn instant_panel_cover<S: 'static>(dialog_key: &str) -> El {
+    closing_shield::<S>(format!("{dialog_key}-panel-cover"), 1.0, Anim::INSTANT)
 }
 
 fn closing_shield<S: 'static>(key: String, opacity: f32, opacity_motion: Anim) -> El {

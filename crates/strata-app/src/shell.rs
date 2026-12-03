@@ -1127,6 +1127,13 @@ pub(crate) fn sync_freshness_hold(app: &App) {
     app.window.here.freshness_hold.set(held);
 }
 
+#[cfg(any(test, feature = "qa"))]
+pub(crate) fn disarm_closing_dialog_shield(app: &App) {
+    if app.window.dialog_shield.is_closing() {
+        app.window.dialog_shield.disarm();
+    }
+}
+
 pub(crate) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let mut ran = settle(app, tx);
     folder_views::poll(app, clock, tx);

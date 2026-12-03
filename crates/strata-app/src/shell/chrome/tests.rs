@@ -772,7 +772,9 @@ fn closing_dialog_over_settings_blocks_clicks_until_fade_settles() {
                 "closing shield must remain mounted above Settings during exit fade"
             );
 
-            // Mid-fade clicks on Settings controls and outside Settings must be swallowed.
+            // Mid-fade unrelated non-input rebuilds and clicks on/outside Settings must stay blocked.
+            host.runtime().update(|_, _| {});
+            let _ = host.step_virtual(FRAME_DT);
             step_click(&mut host, nav_at);
             step_click(&mut host, (10.0, 10.0));
             assert!(

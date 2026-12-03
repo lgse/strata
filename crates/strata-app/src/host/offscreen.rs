@@ -146,6 +146,13 @@ impl Offscreen {
         &self.runtime
     }
 
+    /// Lands every running motion and any fading dialog closing shield before the next frame.
+    #[cfg(any(test, feature = "qa"))]
+    pub(crate) fn settle_all(&mut self) {
+        shell::disarm_closing_dialog_shield(&self.runtime.state);
+        self.runtime.settle_all();
+    }
+
     /// Captures the current offscreen window to a PNG file, initializing the GPU lazily on first call.
     #[cfg(any(test, feature = "qa"))]
     pub(crate) fn snap_png(

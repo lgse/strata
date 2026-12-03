@@ -201,7 +201,7 @@ pub(crate) fn seen(host: &Offscreen, shape: Shape) -> Seen {
 /// Turns the host until neither GLib nor Rune has anything ready, landing each motion.
 pub(crate) fn idle(host: &mut Offscreen) {
     while host.turn() {
-        host.runtime().settle_all();
+        host.settle_all();
     }
 }
 

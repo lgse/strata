@@ -586,6 +586,10 @@ fn closing_shield_swallows_events_skips_instant_reopens_supersedes_and_isolates_
     assert!(!rt.state.open && rt.state.second);
     rt.frame(0.02);
     assert!(has_sh(&rt, true) && rt.state.shield.is_above_instant());
+    // An unrelated non-input commit mid-fade must not snap the instant-dialog cover to 0.0.
+    rt.update(|_, _| {});
+    rt.frame(DT);
+    assert!(has_sh(&rt, true) && rt.state.shield.is_above_instant());
     click_xy(&mut rt, ax, ay);
     click_xy(&mut rt, hx, hy);
     assert!(rt.state.second && rt.state.primary == 12);
