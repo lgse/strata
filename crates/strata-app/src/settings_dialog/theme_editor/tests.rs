@@ -170,13 +170,18 @@ fn run_validation_and_picker(mut host: Offscreen) {
     );
 
     upd(&mut host, |a, _| {
-        for (f, hex) in [
+        for (f, raw) in [
             (ColorField::Accent, "ff00aa"),
+            (ColorField::Background, "rgba(17, 34, 51, 0.5)"),
+            (ColorField::Surface, "rgb(24, 36, 48)"),
+            (ColorField::Danger, "hsl(0, 100%, 50%)"),
+            (ColorField::Highlight, "rebeccapurple"),
             (ColorField::SyntaxKeyword, "11223380"),
         ] {
             let p = &mut a.settings_dialog.theme_editor.pickers[f.index()];
-            p.edit_mut().replace_text(hex);
+            p.edit_mut().replace_text(raw);
             p.edited();
+            assert!(!p.invalid(), "{raw} must parse as a valid CSS color");
         }
     });
     click(&mut host, SAVE_KEY);
@@ -186,11 +191,89 @@ fn run_validation_and_picker(mut host: Offscreen) {
     let raw = fs::read_to_string(themes_directory().join("hashless-theme.toml")).unwrap();
     let parsed = parse_custom("hashless-theme", &raw).unwrap();
     assert_eq!(
-        (parsed.colors.accent, parsed.colors.syntax.keyword),
+        (
+            parsed.colors.accent,
+            parsed.colors.background,
+            parsed.colors.surface,
+            parsed.colors.danger,
+            parsed.colors.highlight,
+            parsed.colors.syntax.keyword,
+        ),
         (
             Rgba8::rgb(0xff, 0x00, 0xaa),
-            Some(Rgba8::rgb(0x11, 0x22, 0x33))
+            Rgba8 {
+                r: 0x11,
+                g: 0x22,
+                b: 0x33,
+                a: 0x80,
+            },
+            Rgba8::rgb(24, 36, 48),
+            Rgba8::rgb(255, 0, 0),
+            Rgba8::rgb(0x66, 0x33, 0x99),
+            Some(Rgba8::rgb(0x11, 0x22, 0x33)),
         )
+    );
+}
+
+#[test]
+fn picking_and_saving_theme_preserves_system_mode_without_portal() {
+    let path = format!("{MODULE}::picking_and_saving_theme_preserves_system_mode_without_portal");
+    let empty_schemas = tempfile::tempdir().unwrap();
+    let empty = empty_schemas.path().as_os_str();
+    let env = [
+        ("GSETTINGS_SCHEMA_DIR", empty),
+        ("XDG_DATA_DIRS", empty),
+        ("GSETTINGS_BACKEND", std::ffi::OsStr::new("memory")),
+    ];
+    in_own_process(&path, &env, run_system_mode_without_portal);
+}
+fn run_system_mode_without_portal() {
+    let p = settings_path();
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(&p, "mode = \"system\"\ntheme = \"azure-glow\"\n").unwrap();
+    let mut host = Offscreen::new(UiThread::claim().unwrap(), startup::load_settings());
+    resize_window(&mut host, (1300.0, 760.0));
+    shell::themes(host.app())
+        .system_appearance()
+        .apply_probe_result(None);
+    wait(&mut host, |h| {
+        !shell::themes(h.app()).system_available() && shell::preferences(h.app()).mode == "system"
+    });
+
+    open_appearance(&mut host);
+    upd(&mut host, |a, _| {
+        a.settings_dialog.theme_query.replace_text("Dracula");
+    });
+    click(&mut host, "settings-theme-card-dracula");
+    let dracula_accent = shell::themes(host.app())
+        .library()
+        .resolve(Some("dracula"))
+        .look()
+        .kit
+        .c
+        .bg_accent;
+    assert_eq!(
+        (
+            shell::preferences(host.app()).mode.as_str(),
+            shell::preferences(host.app()).theme.as_str(),
+            accent(&host),
+        ),
+        ("system", "dracula", dracula_accent)
+    );
+
+    upd(&mut host, |a, _| {
+        a.settings_dialog.theme_query.replace_text("");
+    });
+    click(&mut host, ADD_THEME_KEY);
+    set_name(&mut host, "Portal Free");
+    set_color(&mut host, ColorField::Accent, Srgba::rgb(0x22, 0x99, 0xee));
+    click(&mut host, SAVE_KEY);
+    wait(&mut host, |h| {
+        !te(h).is_open() && shell::preferences(h.app()).theme == "portal-free"
+    });
+    assert_eq!(
+        (shell::preferences(host.app()).mode.as_str(), accent(&host),),
+        ("system", Rgba8::rgb(0x22, 0x99, 0xee).color())
     );
 }
 

@@ -449,17 +449,18 @@ impl<S: 'static> Render<'_, S> {
         if non_modal {
             surface = surface.on_wheel(|_: &mut S, wheel: WheelEvent, _: &mut Tx| wheel.mods.ctrl);
         }
-        let depth = spec.depth;
-        let rows = rows.clone();
         let hands = Hands {
+            depth: spec.depth,
+            has_open_child: !spec.open.is_empty(),
             open: self.on_submenu.clone(),
             close_to: self.close_to.clone(),
             dismiss: non_modal.then(|| self.on_dismiss.clone()),
             before_keys: self.before_keys.clone(),
             suppress_hover: self.hover.as_ref().map(|h| h.suppress.clone()),
         };
+        let rows = rows.clone();
         let surface = surface.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-            menu_key(s, ev, tx, depth, &rows, &hands)
+            menu_key(s, ev, tx, &rows, &hands)
         });
         if non_modal {
             surface
@@ -966,6 +967,8 @@ fn collect_rows(scope: &CollectScope<'_>, rows: &mut Vec<Row>) {
 
 /// What a surface's keys can ask of the menu.
 struct Hands<S> {
+    depth: usize,
+    has_open_child: bool,
     open: Submenu<S>,
     close_to: CloseTo<S>,
     /// Present for non-modal (`keeps_text_selection`) menus so Escape closes the menu.
@@ -974,14 +977,7 @@ struct Hands<S> {
     suppress_hover: Option<HoverFlag<S>>,
 }
 
-fn menu_key<S>(
-    s: &mut S,
-    ev: &KeyEvent,
-    tx: &mut Tx,
-    depth: usize,
-    rows: &[Row],
-    hands: &Hands<S>,
-) -> bool {
+fn menu_key<S>(s: &mut S, ev: &KeyEvent, tx: &mut Tx, rows: &[Row], hands: &Hands<S>) -> bool {
     if let Some(suppress) = &hands.suppress_hover {
         suppress(s);
     }
@@ -1015,9 +1011,17 @@ fn menu_key<S>(
     match &ev.key {
         Key::Right | Key::Enter => {}
         Key::Text(t) if t == " " => {}
-        Key::Left if depth > 0 => {
-            (hands.close_to)(s, depth - 1);
+        Key::Left if hands.has_open_child => {
+            (hands.close_to)(s, hands.depth);
             return true;
+        }
+        Key::Left if hands.depth > 0 => {
+            (hands.close_to)(s, hands.depth - 1);
+            return true;
+        }
+        Key::Up | Key::Down | Key::Home | Key::End if hands.has_open_child => {
+            (hands.close_to)(s, hands.depth);
+            return false;
         }
         _ => return false,
     }

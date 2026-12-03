@@ -272,7 +272,7 @@ impl Stage {
         let host = self.host();
         let worked = host.turn();
         if worked {
-            host.runtime().settle_all();
+            host.settle_all();
         }
         worked
     }

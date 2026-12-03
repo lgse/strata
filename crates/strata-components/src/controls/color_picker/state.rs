@@ -272,9 +272,9 @@ impl ColorPickerState {
 
     // ---- The hex field ----
 
-    /// The text read as a colour: opaque without alpha (eight digits drop theirs).
+    /// The text read as a colour: opaque without alpha (alpha channels are dropped when disabled).
     fn parse(&self) -> Option<Srgba> {
-        let c = Srgba::parse_hex(&self.edit.text)?;
+        let c = Srgba::parse_css(&self.edit.text)?;
         Some(if self.alpha { c } else { c.opaque() })
     }
 

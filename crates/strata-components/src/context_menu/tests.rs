@@ -576,6 +576,25 @@ fn field_menu_clamping_hover_submenus_handoff_and_repost() {
     wide.frame(0.25);
     assert!(wide.state.menu.submenu().is_empty());
 
+    // Hover-opened submenu can be closed from keyboard with Left or vertical navigation.
+    mv(&mut wide, "m-item-open-in");
+    wide.frame(0.25);
+    assert_eq!(wide.state.menu.submenu(), &[1]);
+    key(&mut wide, Key::Left);
+    assert!(wide.state.menu.is_open() && wide.state.menu.submenu().is_empty());
+
+    mv(&mut wide, "m-item-open");
+    wide.frame(0.05);
+    mv(&mut wide, "m-item-open-in");
+    wide.frame(0.25);
+    assert_eq!(wide.state.menu.submenu(), &[1]);
+    key(&mut wide, Key::Down);
+    assert!(
+        wide.state.menu.is_open()
+            && wide.state.menu.submenu().is_empty()
+            && focused(&wide).is_some()
+    );
+
     // Keeps text selection, wheel handoff, and outside secondary-click repost.
     let mut rt = rt_scaled(W, H, 1.0);
     rt.update(|s, _| {

@@ -460,10 +460,8 @@ fn closing_shield_swallows_events_skips_instant_reopens_supersedes_and_isolates_
                 };
                 let mut layer = Vec::new();
                 if s.hosted {
+                    let shield_at = layer.len();
                     let ((), sh) = s.shield.scope::<S, _>(lk.animations, || {
-                        if s.open {
-                            build_d(&mut layer, true);
-                        }
                         if s.second {
                             DialogShell::new("s", "Settings", |s: &mut S| s.second = false)
                                 .open(true)
@@ -477,9 +475,13 @@ fn closing_shield_swallows_events_skips_instant_reopens_supersedes_and_isolates_
                                 )
                                 .build(&lk, &mut layer);
                         }
+                        if s.open {
+                            build_d(&mut layer, true);
+                        }
                     });
                     if let Some(sh) = sh {
-                        layer.insert(0, sh);
+                        let at = s.shield.insert_index(shield_at, layer.len());
+                        layer.insert(at, sh);
                     }
                 } else {
                     build_d(&mut layer, s.open);
@@ -570,6 +572,58 @@ fn closing_shield_swallows_events_skips_instant_reopens_supersedes_and_isolates_
     let (ax, ay) = center(&rt, "s-apply");
     click_xy(&mut rt, ax, ay);
     assert!(!has_sh(&rt, true) && rt.state.primary == 11);
+
+    // Animated dialog stacked above an already-open instant dialog arms the shield above it,
+    // blocks fall-through clicks until the fade settles, handles mid-fade reopen cleanly, and
+    // disarms when the instant dialog closes and reopens mid-fade.
+    rt.update(|s, _| s.open = true);
+    frames(&mut rt, 20);
+    assert!(has_sh(&rt, true) && rt.state.shield.is_above_instant());
+    let (cx, cy) = center(&rt, "d-confirm");
+    click_xy(&mut rt, cx, cy);
+    assert_eq!(rt.state.primary, 12);
+    click_xy(&mut rt, hx, hy);
+    assert!(!rt.state.open && rt.state.second);
+    rt.frame(0.02);
+    assert!(has_sh(&rt, true) && rt.state.shield.is_above_instant());
+    // An unrelated non-input commit mid-fade must not snap the instant-dialog cover to 0.0.
+    rt.update(|_, _| {});
+    rt.frame(DT);
+    assert!(has_sh(&rt, true) && rt.state.shield.is_above_instant());
+    click_xy(&mut rt, ax, ay);
+    click_xy(&mut rt, hx, hy);
+    assert!(rt.state.second && rt.state.primary == 12);
+
+    // Reopen animated dialog mid-fade over Settings, confirm, dismiss again, then let fade settle.
+    rt.update(|s, _| s.open = true);
+    rt.frame(DT);
+    click_xy(&mut rt, cx, cy);
+    assert_eq!(rt.state.primary, 13);
+    click_xy(&mut rt, hx, hy);
+    rt.frame(0.02);
+    click_xy(&mut rt, ax, ay);
+    assert!(rt.state.second && rt.state.primary == 13);
+    frames(&mut rt, 30);
+    assert!(!has_sh(&rt, true) && !rt.state.shield.is_above_instant());
+    click_xy(&mut rt, ax, ay);
+    assert_eq!(rt.state.primary, 23);
+
+    // Close both dialogs, then reopen the instant dialog mid-fade: shield disarms and outside click works.
+    rt.update(|s, _| s.open = true);
+    frames(&mut rt, 20);
+    rt.update(|s, _| {
+        s.open = false;
+        s.second = false;
+    });
+    rt.frame(0.02);
+    assert!(has_sh(&rt, true));
+    rt.update(|s, _| s.second = true);
+    rt.frame(DT);
+    assert!(!has_sh(&rt, true) && !rt.state.shield.is_above_instant());
+    click_xy(&mut rt, ax, ay);
+    assert_eq!(rt.state.primary, 33);
+    click_xy(&mut rt, hx, hy);
+    assert!(!rt.state.second);
 
     let mut frozen = rt_for(true, false, false);
     frozen.update(|s, _| s.open = true);

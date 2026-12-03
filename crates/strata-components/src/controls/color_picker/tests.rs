@@ -37,6 +37,18 @@ fn srgba_hsv_picker_state_and_recent_cap() {
     ] {
         assert_eq!(Srgba::parse_hex(bad), None, "{bad:?}");
     }
+    for (css, want) in [
+        ("abc", Srgba::rgb(0xaa, 0xbb, 0xcc)),
+        ("red", Srgba::rgb(255, 0, 0)),
+        ("RebeccaPurple", Srgba::rgb(0x66, 0x33, 0x99)),
+        ("rgb(10, 20, 30)", Srgba::rgb(10, 20, 30)),
+        ("rgba(10, 20, 30, 0.5)", Srgba::rgba(10, 20, 30, 128)),
+        ("hsl(120, 100%, 50%)", Srgba::rgb(0, 255, 0)),
+        ("transparent", Srgba::rgba(0, 0, 0, 0)),
+    ] {
+        assert_eq!(Srgba::parse_css(css), Some(want), "{css:?}");
+    }
+    assert_eq!(Srgba::parse_css("not-a-color"), None);
     assert_eq!("#12".parse::<Srgba>(), Err(ParseHexError));
 
     for text in ["#abc", "#1e1e2e", "#4fd6ff80", "#00000000"] {
@@ -112,12 +124,20 @@ fn srgba_hsv_picker_state_and_recent_cap() {
             && st.value() == Srgba::rgb(0x11, 0x22, 0x33)
             && st.edit().text == "#112233"
     );
-    let glass = ColorPickerState::new(Srgba::WHITE)
+    let mut glass = ColorPickerState::new(Srgba::WHITE)
         .alpha(true)
         .with_value(Srgba::rgba(1, 2, 3, 4));
     assert_eq!(
         (glass.value(), glass.edit().text.as_str()),
         (Srgba::rgba(1, 2, 3, 4), "#01020304")
+    );
+    glass.edit_mut().replace_text("rgba(16, 32, 48, 0.5)");
+    glass.edited();
+    assert!(
+        !glass.invalid()
+            && glass.commit_text()
+            && glass.value() == Srgba::rgba(16, 32, 48, 128)
+            && glass.edit().text == "#10203080"
     );
 
     // Plane corners, hue preservation through black, cancel restore, unmoved noop, and keyboard steps.

@@ -516,10 +516,13 @@ impl Placed {
             .scope::<App, _>(animate_dialogs, || built(app, Slot::Dialogs, frame));
         anchors.extend(dialogs);
         if let Some(closing_shield) = closing_shield {
-            frame.layer.insert(
-                shield_at,
-                strata_platform::dnd::pass_through(closing_shield),
-            );
+            let at = app
+                .window
+                .dialog_shield
+                .insert_index(shield_at, frame.layer.len());
+            frame
+                .layer
+                .insert(at, strata_platform::dnd::pass_through(closing_shield));
         }
         if let Some(field_menu) = crate::menus::build_field_menu(app, frame) {
             anchors.push(field_menu);

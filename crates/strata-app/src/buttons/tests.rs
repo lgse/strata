@@ -245,3 +245,144 @@ fn window_wide_press_on_return_and_guard_container_rules() {
         },
     );
 }
+
+#[test]
+fn open_on_down_and_arrow_strips_route_through_keymap() {
+    static OPENED: AtomicUsize = AtomicUsize::new(0);
+    static IS_OPEN: AtomicBool = AtomicBool::new(false);
+
+    fn overlays(app: &App, _frame: &mut Frame<'_, App>) -> Option<El> {
+        let kit = &app.look.kit;
+        let trigger = super::open_on_down(
+            Button::new("Trigger").build(kit).key("kb-trigger"),
+            |_: &App| IS_OPEN.load(Ordering::SeqCst),
+            |_: &mut App, _| {
+                IS_OPEN.store(true, Ordering::SeqCst);
+                OPENED.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        let h_keys: Vec<String> = ["kb-h0", "kb-h1", "kb-h2"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let h_strip = super::horizontal_arrows::<App>(
+            row()
+                .child(Button::new("H0").build(kit).key("kb-h0"))
+                .child(Button::new("H1").build(kit).key("kb-h1"))
+                .child(Button::new("H2").build(kit).key("kb-h2")),
+            h_keys,
+        );
+        let v_keys: Vec<String> = ["kb-v0", "kb-v1", "kb-v2"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let v_strip = super::vertical_arrows::<App>(
+            col()
+                .child(Button::new("V0").build(kit).key("kb-v0"))
+                .child(Button::new("V1").build(kit).key("kb-v1"))
+                .child(Button::new("V2").build(kit).key("kb-v2")),
+            v_keys,
+            "kb-v-scroll",
+        );
+        Some(col().child(trigger).child(h_strip).child(v_strip))
+    }
+
+    fn parts() -> Vec<Entry<App>> {
+        struct V;
+        struct O;
+        let e = |name, kind, place| Entry {
+            name,
+            kind,
+            place,
+            listen: |_| None,
+            publish: |_| {},
+            caught_up: |_| {},
+            customized: |_| {},
+            poll: |_, _, _| false,
+            switched: |_, _| {},
+            tab_hidden: |_, _| {},
+            tab_shown: |_, _| {},
+            commands: &[],
+            keyboard: |_| None,
+        };
+        let v = idle_view(
+            "v",
+            |_, _| Some(el().key("v-root").size(40.0, 20.0).focusable(true)),
+            |_| true,
+        );
+        vec![
+            e("v", TypeId::of::<V>, Place::View(v)),
+            e("o", TypeId::of::<O>, Place::Overlays(overlays)),
+        ]
+    }
+
+    hosted_over(
+        MODULE,
+        "open_on_down_and_arrow_strips_route_through_keymap",
+        parts,
+        |mut host| {
+            OPENED.store(0, Ordering::SeqCst);
+            IS_OPEN.store(false, Ordering::SeqCst);
+            host.runtime().update(|app, _| {
+                crate::shell::saved(app).change(|prefs| {
+                    prefs.keymap.default.insert(
+                        "down".into(),
+                        toml::Value::Array(vec!["Down".into(), "<Control>n".into()]),
+                    );
+                    prefs.keymap.default.insert(
+                        "right".into(),
+                        toml::Value::Array(vec!["Right".into(), "<Control>f".into()]),
+                    );
+                });
+                crate::shell::live_keys(app).follow(crate::shell::preferences(app));
+            });
+            idle(&mut host);
+
+            let focus_k = |h: &mut Offscreen, key: &'static str| {
+                h.runtime().update(move |_, tx| tx.focus(key, true));
+                idle(h);
+            };
+            let focused = |h: &mut Offscreen| h.runtime().presented_focus_key().map(str::to_owned);
+            let shift = Mods {
+                shift: true,
+                ..Mods::default()
+            };
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            };
+
+            // open_on_down ignores Shift+Down, honors remapped Ctrl+N, and ignores while open.
+            focus_k(&mut host, "kb-trigger");
+            press(&mut host, Key::Down, shift);
+            assert_eq!(OPENED.load(Ordering::SeqCst), 0);
+            press(&mut host, Key::Command('n'), ctrl);
+            assert_eq!(OPENED.load(Ordering::SeqCst), 1);
+            press(&mut host, Key::Down, Mods::default());
+            assert_eq!(OPENED.load(Ordering::SeqCst), 1);
+
+            // horizontal_arrows honors remapped Ctrl+F, End, Home, Left, and ignores Shift+Right.
+            focus_k(&mut host, "kb-h0");
+            press(&mut host, Key::Right, shift);
+            assert_eq!(focused(&mut host).as_deref(), Some("kb-h0"));
+            press(&mut host, Key::Command('f'), ctrl);
+            assert_eq!(focused(&mut host).as_deref(), Some("kb-h1"));
+            press(&mut host, Key::End, Mods::default());
+            assert_eq!(focused(&mut host).as_deref(), Some("kb-h2"));
+            press(&mut host, Key::Home, Mods::default());
+            assert_eq!(focused(&mut host).as_deref(), Some("kb-h0"));
+
+            // vertical_arrows honors remapped Ctrl+N, Up, End, Home.
+            focus_k(&mut host, "kb-v0");
+            press(&mut host, Key::Command('n'), ctrl);
+            assert_eq!(focused(&mut host).as_deref(), Some("kb-v1"));
+            press(&mut host, Key::End, Mods::default());
+            assert_eq!(focused(&mut host).as_deref(), Some("kb-v2"));
+            press(&mut host, Key::Up, Mods::default());
+            assert_eq!(focused(&mut host).as_deref(), Some("kb-v1"));
+            press(&mut host, Key::Home, Mods::default());
+            assert_eq!(focused(&mut host).as_deref(), Some("kb-v0"));
+        },
+    );
+}

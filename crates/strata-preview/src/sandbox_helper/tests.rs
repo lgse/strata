@@ -11,9 +11,9 @@ use std::{
 
 use super::{
     bounded_output, bounded_output_with_timeout, exceeds_decoded_frame_budget,
-    extract_text_with_limit, read_exif_thumbnail, read_limited, read_png_dimensions,
-    render_camera_raw, render_camera_raw_preview, render_raw, run, scale_embedded_thumbnail,
-    svg_source,
+    extract_text_with_duration_limit, extract_text_with_limit, read_exif_thumbnail, read_limited,
+    read_png_dimensions, render_camera_raw, render_camera_raw_preview, render_raw, run,
+    scale_embedded_thumbnail, svg_source,
 };
 use crate::sandbox::browser::wire::Operation;
 
@@ -197,6 +197,8 @@ fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
     let cap = extract_text_with_limit(&multi, &json, idx.pages[0].as_ref().expect("p0").len() + 4)
         .expect("cap");
     assert!(cap.truncated && cap.pages == vec![idx.pages[0].clone(), None]);
+    let timed = extract_text_with_duration_limit(&multi, &json, Duration::ZERO).expect("timed");
+    assert!(timed.truncated && timed.pages == vec![idx.pages[0].clone()]);
 }
 
 #[test]

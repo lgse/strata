@@ -719,3 +719,82 @@ fn tab_switches_never_crossfade_or_drop_opaque_backing() {
         },
     );
 }
+
+#[test]
+fn closing_dialog_over_settings_blocks_clicks_until_fade_settles() {
+    hosted_with(
+        "shell::chrome::tests",
+        "columns",
+        "reduce_motion = false\n".to_owned(),
+        "closing_dialog_over_settings_blocks_clicks_until_fade_settles",
+        |mut host| {
+            host.runtime().update(|a, tx| {
+                let _ = commands::run(a, "settings", On::Focus, tx);
+            });
+            idle(&mut host);
+            let nav_at = center(&mut host, "settings-nav-theme");
+
+            host.runtime().update(|a, _| {
+                crate::error_dialog::show(
+                    a,
+                    crate::error_dialog::Error::new("Delete failed", "Permission denied"),
+                );
+            });
+            for _ in 0..20 {
+                let _ = host.step_virtual(FRAME_DT);
+            }
+            let has_key = |h: &Offscreen, key: &str| {
+                h.runtime_ref()
+                    .elements()
+                    .iter()
+                    .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+            };
+            let has_shield = |h: &Offscreen| {
+                h.runtime_ref().elements().iter().any(|e| {
+                    e.key.as_deref() == Some(strata_components::dialog::CLOSING_SHIELD_KEY)
+                })
+            };
+            assert!(has_shield(&host), "shield must arm above open Settings");
+
+            let step_click = |h: &mut Offscreen, (x, y): (f32, f32)| {
+                let rt = h.runtime();
+                rt.pointer_move(x, y);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                let _ = h.step_virtual(FRAME_DT);
+            };
+            step_click(&mut host, (10.0, 10.0));
+            let _ = host.step_virtual(0.02);
+            assert!(
+                !has_key(&host, "error-dialog")
+                    && host.app().settings_dialog.is_open()
+                    && has_shield(&host),
+                "closing shield must remain mounted above Settings during exit fade"
+            );
+
+            // Mid-fade unrelated non-input rebuilds and clicks on/outside Settings must stay blocked.
+            host.runtime().update(|_, _| {});
+            let _ = host.step_virtual(FRAME_DT);
+            step_click(&mut host, nav_at);
+            step_click(&mut host, (10.0, 10.0));
+            assert!(
+                host.app().settings_dialog.is_open()
+                    && has_key(&host, "settings-nav-general")
+                    && !has_key(&host, "settings-theme-add"),
+                "Settings must stay open and not activate controls mid-fade"
+            );
+
+            for _ in 0..35 {
+                let _ = host.step_virtual(FRAME_DT);
+            }
+            assert!(!has_shield(&host), "closing shield unmounts once faded");
+
+            step_click(&mut host, nav_at);
+            idle(&mut host);
+            assert!(
+                has_key(&host, "settings-theme-add"),
+                "Settings controls work again after fade settles"
+            );
+        },
+    );
+}

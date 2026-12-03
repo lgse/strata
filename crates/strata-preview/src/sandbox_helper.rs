@@ -32,7 +32,7 @@ mod route;
 
 pub use browser::browser_render;
 #[cfg(test)]
-use pdf::extract_text_with_limit;
+use pdf::{extract_text_with_duration_limit, extract_text_with_limit};
 pub use process::run_command_with_timeout;
 use process::{bounded_output, bounded_output_with_timeout, read_limited, stop_child};
 #[cfg(test)]

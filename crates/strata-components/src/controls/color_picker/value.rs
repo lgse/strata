@@ -66,6 +66,15 @@ impl Srgba {
         }
     }
 
+    /// Parses CSS color syntax (`#hex`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `transparent`, or
+    /// CSS named colors) as well as `#`-omitted hex shorthand.
+    pub fn parse_css(text: &str) -> Option<Srgba> {
+        Srgba::parse_hex(text).or_else(|| {
+            let c = strata_kit::theme::Rgba8::parse(text)?;
+            Some(Srgba::rgba(c.r, c.g, c.b, c.a))
+        })
+    }
+
     pub fn hex(self) -> String {
         if self.is_opaque() {
             self.hex_rgb()
