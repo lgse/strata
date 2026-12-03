@@ -224,25 +224,69 @@ fn cross_device_discovery_ownership_and_batch_concurrency() -> std::io::Result<(
         );
     }
 
-    // Discovery prefers orig_path match; candidate roots require sticky .Trash, matching uid, and reject symlinks.
+    // Discovery prefers orig_path match over a basename collision and resolves relative .trashinfo paths.
     let fixture = tempfile::tempdir()?;
     let mount = fixture.path().canonicalize()?;
     let uid = rustix::process::getuid().as_raw();
     let home_trash = make_trash(mount.join("home-trash"));
+    fs::write(home_trash.join("files/report.txt"), b"home")?;
+    fs::write(
+        home_trash.join("info/report.txt.trashinfo"),
+        "[Trash Info]\nPath=/elsewhere/report.txt\nDeletionDate=2026-01-01T00:00:00\n",
+    )?;
     let vol = make_trash(mount.join(format!(".Trash-{uid}")));
     fs::write(vol.join("files/report.txt"), b"v")?;
     fs::write(
         vol.join("info/report.txt.trashinfo"),
         "[Trash Info]\nPath=Documents/report.txt\nDeletionDate=2026-01-01T00:00:00\n",
     )?;
+    let orig = mount.join("Documents/report.txt");
+    let ctx = context_for(&home_trash, uid, &mount);
     let discovered = discover_trash_item(
         &Location::uri("trash:///report.txt"),
         None,
-        Some(&mount.join("Documents/report.txt")),
-        &context_for(&home_trash, uid, &mount),
+        Some(&orig),
+        &ctx,
     )
-    .expect("hit");
+    .expect("orig-path hit over home basename collision");
     assert_eq!(discovered.source_path, vol.join("files/report.txt"));
+    assert_eq!(
+        discovered.trash_info.as_deref(),
+        Some(vol.join("info/report.txt.trashinfo").as_path())
+    );
+
+    // Relative .trashinfo discovery in per-user volume trash, GVfs-escaped URI, and shared .Trash/<uid>.
+    let found = find_trash_item_by_orig_path(&vol, &orig).expect("per-user relative path");
+    assert_eq!(found.source_path, vol.join("files/report.txt"));
+    assert_eq!(found.trash_root, vol);
+    assert!(
+        find_trash_item_by_orig_path(&vol, Path::new("/elsewhere/Documents/report.txt")).is_none()
+    );
+    let gvfs_escaped = format!(
+        "trash:///{}",
+        glib::Uri::escape_string(
+            &format!("{}/.Trash-{uid}/files/report.txt", mount.display()).replace('/', "\\"),
+            None,
+            false,
+        )
+    );
+    let gvfs_hit = discover_trash_item(&Location::uri(gvfs_escaped), None, Some(&orig), &ctx)
+        .expect("gvfs-named volume item from relative trashinfo");
+    assert_eq!(gvfs_hit.source_path, vol.join("files/report.txt"));
+    assert_eq!(
+        gvfs_hit.trash_info.as_deref(),
+        Some(vol.join("info/report.txt.trashinfo").as_path())
+    );
+    let shared_vol = make_trash(mount.join(".Trash").join(uid.to_string()));
+    fs::write(shared_vol.join("files/report.txt"), b"shared")?;
+    fs::write(
+        shared_vol.join("info/report.txt.trashinfo"),
+        "[Trash Info]\nPath=Documents/report.txt\nDeletionDate=2026-01-01T00:00:00\n",
+    )?;
+    let shared_hit =
+        find_trash_item_by_orig_path(&shared_vol, &orig).expect("shared trash relative path");
+    assert_eq!(shared_hit.source_path, shared_vol.join("files/report.txt"));
+    assert_eq!(shared_hit.trash_root, shared_vol);
 
     let rd = tempfile::tempdir()?;
     let home = rd.path().join("home-trash");

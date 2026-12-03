@@ -9,7 +9,7 @@ use strata_fs::services::{
     DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError, RequestId,
 };
 
-use super::super::{DEBOUNCE, Where, bar, descent, has_pending_search, is_open};
+use super::super::{Where, bar, descent, has_pending_search, is_open};
 use crate::{
     App,
     host::offscreen::Offscreen,
@@ -444,8 +444,7 @@ fn slash_descent_waits_for_deferred_loading_and_queued_debounce_search() {
                 assert!(h.run_until(PATIENCE, |h| h.app().filter.found.len() == 1));
                 press(&mut h, Key::Command('a'), ctrl());
                 type_fast(&mut h, "beta/");
-                std::thread::sleep(DEBOUNCE * 3);
-                while glib::MainContext::default().iteration(false) {}
+                super::wait_for_debounce(&h);
                 h.runtime().update(move |a, tx| {
                     assert!(a.filter.debounce.borrow().is_none() && has_pending_search(a));
                     if tenxer {

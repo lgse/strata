@@ -11,7 +11,9 @@ use crate::{
     App,
     commands::{On, Outcome, run},
     host::offscreen::Offscreen,
-    test_support::{PATIENCE, fixture, held, hosted, remote::remote_file_entry, send_key},
+    test_support::{
+        PATIENCE, fixture, held, hosted, hosted_after, remote::remote_file_entry, send_key,
+    },
 };
 
 const MODULE: &str = "trash::tests";
@@ -489,4 +491,38 @@ fn run_sizing_and_perms(mut host: Offscreen) {
 
     std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::set_permissions(&ro_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+#[test]
+fn outside_columns_delete_with_nothing_selected_trashes_nothing() {
+    hosted_after(
+        MODULE,
+        "outside_columns_delete_with_nothing_selected_trashes_nothing",
+        || {
+            let file = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(file.parent().expect("a folder")).expect("settings folder");
+            let saved = "mode = \"theme\"\ntheme = \"azure-glow\"\nbrowser_mode = \"list\"\n";
+            std::fs::write(file, saved).expect("settings");
+        },
+        |mut host| {
+            let folder = fixture();
+            host.app().open(Location::local(folder.path()));
+            wait(&mut host, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            });
+            while host.turn() {}
+            let todo = folder.path().join("todo.txt");
+            select(&mut host, &Location::local(&todo));
+            k0(&mut host, Key::Escape);
+            assert!(
+                host.app().browser().selected_entries().is_empty(),
+                "Escape cleared the selection"
+            );
+
+            k0(&mut host, Key::Delete);
+            host.run_until(std::time::Duration::from_millis(500), |_| false);
+            assert!(todo.exists(), "Delete trashed the cursor's entry");
+            assert_eq!(trashed_count(), 0);
+        },
+    );
 }

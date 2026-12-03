@@ -20,6 +20,8 @@ fn a_lone_slash_over_a_query_enters_and_any_other_edit_types() {
         ("doc/", "/", None, false),
         ("été", "été/", sl("été", 5), true),
         ("café", "ca/fé", sl("café", 2), true),
+        ("café", "caé", None, false),
+        ("日本語", "本語", None, false),
         ("doc", "doc//", None, false),
     ] {
         let got = slash_over(before, after);
@@ -31,6 +33,23 @@ fn a_lone_slash_over_a_query_enters_and_any_other_edit_types() {
     }
 }
 
+/// Polls the GLib main context until the filter debounce timer fires and queues
+/// its Rune update, without advancing Rune frames prematurely.
+fn wait_for_debounce(host: &crate::host::offscreen::Offscreen) {
+    let deadline = std::time::Instant::now() + crate::test_support::PATIENCE;
+    while host.app().filter.debounce.borrow().is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "filter debounce timer did not fire within {:?}",
+            crate::test_support::PATIENCE
+        );
+        if !glib::MainContext::default().iteration(false) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    while glib::MainContext::default().iteration(false) {}
+}
+
 mod hosted {
     use rune::{Key, Mods};
     use strata_components::collection::selection::Extend;
@@ -38,8 +57,8 @@ mod hosted {
     use strata_fs::services::{SearchCoverage, SearchItem};
 
     use super::super::{
-        DEBOUNCE, Where, delivered, has_pending_search, is_open, open, picked, queried,
-        session::Batch, status,
+        Where, delivered, has_pending_search, is_open, open, picked, queried, session::Batch,
+        status,
     };
     use crate::{
         commands::Holds,
@@ -158,8 +177,7 @@ mod hosted {
                     assert!(open(a, None, tx));
                     queried(a, "readme".into(), tx);
                 });
-                std::thread::sleep(DEBOUNCE * 3);
-                while glib::MainContext::default().iteration(false) {}
+                super::wait_for_debounce(&h);
                 h.runtime().update(|a, tx| queried(a, "todo".into(), tx));
                 h.runtime().frame(0.0);
                 assert!(!h.app().filter.session.is_active());

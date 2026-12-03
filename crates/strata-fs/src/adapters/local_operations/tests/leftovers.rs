@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::os::unix::fs::MetadataExt;
+
 use rustix::io::Errno;
 
 use super::super::fs_ops::{Entry, fs};
@@ -10,7 +12,8 @@ use crate::{
     adapters::mount_lanes::Progress,
     model::hidden_names::{Leftover, classify},
     services::{
-        Holder, KeptCause, KeptItem, LeftoverInside, RecoverRequest, RenameCause, TransferReport,
+        Holder, KeptCause, KeptItem, LeftoverInside, RecoverRequest, RenameCause, RenamedItem,
+        TransferReport,
     },
 };
 
@@ -112,66 +115,199 @@ fn unplug_leaves_recoverable_leftovers_and_never_loses_originals() -> Result<(),
     Ok(())
 }
 
-#[test]
-fn recover_probe_sweep_and_leftover_review() -> Result<(), Box<dyn Error>> {
-    let _serial = serial()?;
-    for case in ["free", "merge-taken", "lost", "same", "ro"] {
-        let r = tempfile::tempdir()?;
-        let cont = r.path().join(if case == "merge-taken" {
-            HiddenName::Merge.fresh()
-        } else {
-            HiddenName::Originals.fresh()
-        });
-        fs::create_dir(&cont)?;
-        fs::write(cont.join("s.flac"), b"old")?;
-        if case == "merge-taken" {
-            fs::write(r.path().join("s.flac"), b"merged")?;
-        }
-        if case == "same" {
-            fs::hard_link(cont.join("s.flac"), r.path().join("s.flac"))?;
-        }
-        let mut q = if case == "ro" {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RestoreTarget {
+    Free,
+    Taken,
+    TakenMeanwhile,
+    LostReply,
+    SameFile,
+    FolderTaken,
+    ReadOnlyNtfs3,
+    EmptyReadOnlyNtfs3,
+}
+
+fn restore_quirks(target: RestoreTarget, racing: PathBuf) -> Quirks {
+    let read_only = matches!(
+        target,
+        RestoreTarget::ReadOnlyNtfs3 | RestoreTarget::EmptyReadOnlyNtfs3
+    );
+    Quirks {
+        before: match target {
+            RestoreTarget::TakenMeanwhile => vec![(
+                Op::Rename,
+                "song.flac",
+                0,
+                Box::new(move || fs::write(&racing, b"racer").expect("the racer's item"))
+                    as super::fs_quirks::Racer,
+            )],
+            _ => Vec::new(),
+        },
+        lost_reply: match target {
+            RestoreTarget::LostReply => vec![(Op::Rename, "song.flac", Errno::IO)],
+            _ => Vec::new(),
+        },
+        fail: match target {
+            RestoreTarget::ReadOnlyNtfs3 => vec![
+                (Op::Rename, "song.flac", 0, Errno::ROFS),
+                (Op::Unlink, ".strata-originals-*", 0, Errno::ROFS),
+            ],
+            RestoreTarget::EmptyReadOnlyNtfs3 => {
+                vec![(Op::Unlink, ".strata-originals-*", 0, Errno::ROFS)]
+            }
+            _ => Vec::new(),
+        },
+        ..if read_only {
             Quirks::ntfs3()
         } else {
             Quirks::ext4()
-        };
-        if case == "lost" {
-            q.lost_reply.push((Op::Rename, "s.flac", Errno::IO));
-        }
-        if case == "ro" {
-            q.fail.push((Op::Rename, "s.flac", 0, Errno::ROFS));
-            q.fail
-                .push((Op::Unlink, ".strata-originals-*", 0, Errno::ROFS));
-        }
-        let _s = FsQuirks::install(r.path(), q);
-        let (ev, rep) = recover(&cont);
-        if case == "ro" {
-            assert!(
-                matches!(ev.last(), Some(OperationEvent::RestoreCompletedWithErrors { message, .. }) if message.contains("read-only"))
-            );
-            continue;
-        }
-        let rp = r.path().join(if case == "merge-taken" {
-            "s (1).flac"
-        } else {
-            "s.flac"
-        });
-        assert!(
-            matches!(ev.last(), Some(OperationEvent::Restored { restored, .. }) if restored == &[Location::local(&rp)])
-        );
-        assert!(fs::read(&rp)? == b"old");
-        if case == "merge-taken" {
-            assert!(rep.renamed[0].cause == RenameCause::Taken);
-        } else {
-            assert!(rep.renamed.is_empty());
-        }
-        if case == "same" {
-            assert_eq!(
-                std::os::unix::fs::MetadataExt::nlink(&fs::metadata(&rp)?),
-                1
-            );
         }
     }
+}
+
+fn assert_read_only_restore(
+    target: RestoreTarget,
+    container: &Path,
+    name: &str,
+    events: &[OperationEvent],
+    report: &TransferReport,
+) -> Result<(), Box<dyn Error>> {
+    let row = format!("{target:?}");
+    let Some(OperationEvent::RestoreCompletedWithErrors { message, .. }) = events.last() else {
+        return Err(format!("{row}: expected restore error: {events:?}").into());
+    };
+    let check = crate::i18n::tr(
+        "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.",
+    );
+    assert!(message.contains(&check), "{row}: {message}");
+    let container_name = container.file_name().ok_or("a name")?.to_string_lossy();
+    assert_eq!(
+        message.contains(container_name.as_ref()),
+        target == RestoreTarget::EmptyReadOnlyNtfs3,
+        "{row}: {message}"
+    );
+    assert!(report.kept.is_empty(), "{row}: {report:?}");
+    let inside: &[&str] = if target == RestoreTarget::EmptyReadOnlyNtfs3 {
+        &[]
+    } else {
+        &[name]
+    };
+    assert_eq!(names(container)?, inside, "{row}");
+    Ok(())
+}
+
+fn assert_restore_target(target: RestoreTarget) -> Result<(), Box<dyn Error>> {
+    let row = format!("{target:?}");
+    let root = tempfile::tempdir()?;
+    let container = root.path().join(HiddenName::Originals.fresh());
+    fs::create_dir(&container)?;
+    let (name, numbered) = if target == RestoreTarget::FolderTaken {
+        fs::create_dir(container.join("album"))?;
+        fs::write(container.join("album/song.flac"), b"old")?;
+        fs::create_dir(root.path().join("album"))?;
+        ("album", "album (1)")
+    } else {
+        if target != RestoreTarget::EmptyReadOnlyNtfs3 {
+            fs::write(container.join("song.flac"), b"old")?;
+        }
+        ("song.flac", "song (1).flac")
+    };
+    match target {
+        RestoreTarget::Taken => fs::write(root.path().join(name), b"new")?,
+        RestoreTarget::SameFile => fs::hard_link(container.join(name), root.path().join(name))?,
+        _ => {}
+    }
+    let _scope = FsQuirks::install(root.path(), restore_quirks(target, root.path().join(name)));
+    let (events, report) = recover(&container);
+    let (restored_as, untouched) = match target {
+        RestoreTarget::Taken => (Some(numbered), Some(&b"new"[..])),
+        RestoreTarget::TakenMeanwhile => (Some(numbered), Some(&b"racer"[..])),
+        RestoreTarget::FolderTaken => (Some(numbered), None),
+        RestoreTarget::ReadOnlyNtfs3 | RestoreTarget::EmptyReadOnlyNtfs3 => (None, None),
+        RestoreTarget::Free | RestoreTarget::LostReply | RestoreTarget::SameFile => {
+            (Some(name), None)
+        }
+    };
+    let Some(restored_as) = restored_as else {
+        return assert_read_only_restore(target, &container, name, &events, &report);
+    };
+    let restored = root.path().join(restored_as);
+    assert!(
+        matches!(
+            events.last(),
+            Some(OperationEvent::Restored { locations, restored: placed, .. })
+                if locations == &[Location::local(&container)]
+                    && placed == &[Location::local(&restored)]
+        ),
+        "{row}: {events:?}"
+    );
+    let content = if target == RestoreTarget::FolderTaken {
+        restored.join("song.flac")
+    } else {
+        restored.clone()
+    };
+    assert_eq!(fs::read(&content)?, b"old", "{row}");
+    if let Some(untouched) = untouched {
+        assert_eq!(fs::read(root.path().join(name))?, untouched, "{row}");
+    }
+    let mut expected = vec![name.to_owned()];
+    if restored_as != name {
+        expected.push(restored_as.to_owned());
+        assert_eq!(
+            report.renamed,
+            [RenamedItem {
+                requested: Location::local(root.path().join(name)),
+                saved_as: Location::local(&restored),
+                cause: RenameCause::Taken,
+            }],
+            "{row}"
+        );
+    } else {
+        assert!(report.is_empty(), "{row}: {report:?}");
+    }
+    expected.sort();
+    assert_eq!(names(root.path())?, expected, "{row}");
+    if target == RestoreTarget::SameFile {
+        assert_eq!(fs::metadata(&restored)?.nlink(), 1, "{row}");
+    }
+    Ok(())
+}
+
+#[test]
+fn restoring_originals_never_replaces_an_item() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for target in [
+        RestoreTarget::Free,
+        RestoreTarget::Taken,
+        RestoreTarget::TakenMeanwhile,
+        RestoreTarget::LostReply,
+        RestoreTarget::SameFile,
+        RestoreTarget::FolderTaken,
+        RestoreTarget::ReadOnlyNtfs3,
+        RestoreTarget::EmptyReadOnlyNtfs3,
+    ] {
+        assert_restore_target(target)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn recover_probe_sweep_and_leftover_review() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let r = tempfile::tempdir()?;
+    let cont = r.path().join(HiddenName::Merge.fresh());
+    fs::create_dir(&cont)?;
+    fs::write(cont.join("s.flac"), b"old")?;
+    fs::write(r.path().join("s.flac"), b"merged")?;
+    let _s = FsQuirks::install(r.path(), Quirks::ext4());
+    let (ev, rep) = recover(&cont);
+    let rp = r.path().join("s (1).flac");
+    assert!(
+        matches!(ev.last(), Some(OperationEvent::Restored { restored, .. }) if restored == &[Location::local(&rp)])
+    );
+    assert_eq!(fs::read(&rp)?, b"old");
+    assert_eq!(fs::read(r.path().join("s.flac"))?, b"merged");
+    assert_eq!(rep.renamed[0].cause, RenameCause::Taken);
 
     let r = tempfile::tempdir()?;
     let hour = Duration::from_secs(3600);
