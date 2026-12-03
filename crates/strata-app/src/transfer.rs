@@ -1027,13 +1027,14 @@ pub(crate) fn dock_foreground_if_backgroundable(app: &mut App, tab: TabKey) -> b
     let Some(request_id) = browser.backgroundable_operation() else {
         return false;
     };
+    let early = dock::EarlyDock::capture(&browser);
     if !browser.background_file_operation(request_id) {
         return false;
     }
     crate::trash::dock_trashing(app, tab, request_id);
     app.progress_dock
         .ops
-        .promote_foreground_to_background(tab, request_id);
+        .promote_foreground_to_background(tab, request_id, early);
     true
 }
 

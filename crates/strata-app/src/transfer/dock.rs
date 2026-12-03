@@ -59,7 +59,7 @@ pub(super) struct Ops {
     preparing_handoffs: HashMap<BgKey, OpId>,
     pending_send_to: HashMap<BgKey, PendingSendToCompletion>,
     finished_send_to: HashMap<TabKey, FinishedSendToCompletion>,
-    pre_docked: HashSet<BgKey>,
+    pre_docked: HashMap<BgKey, EarlyDock>,
     pub(super) just_docked: HashMap<TabKey, OperationRequestId>,
     pub(super) queued_cancels: Vec<OpId>,
     pub(super) notice_actions: HashMap<OpId, NoticeAction>,
@@ -79,7 +79,7 @@ impl Default for Ops {
             preparing_handoffs: HashMap::new(),
             pending_send_to: HashMap::new(),
             finished_send_to: HashMap::new(),
-            pre_docked: HashSet::new(),
+            pre_docked: HashMap::new(),
             just_docked: HashMap::new(),
             queued_cancels: Vec::new(),
             notice_actions: HashMap::new(),
@@ -152,7 +152,7 @@ impl Ops {
             .retain(|&(owner, _), _| owner != tab);
         self.pending_send_to.retain(|&(owner, _), _| owner != tab);
         self.finished_send_to.remove(&tab);
-        self.pre_docked.retain(|&(owner, _)| owner != tab);
+        self.pre_docked.retain(|&(owner, _), _| owner != tab);
         self.just_docked.remove(&tab);
         if let Some(fg) = self.foreground.remove(&tab) {
             self.dock.remove(fg.op_id);
@@ -272,13 +272,14 @@ impl Ops {
     }
 
     fn take_pre_docked(&mut self, tab: TabKey, request_id: OperationRequestId) -> bool {
-        self.pre_docked.remove(&(tab, request_id))
+        self.pre_docked.remove(&(tab, request_id)).is_some()
     }
 
     pub(super) fn promote_foreground_to_background(
         &mut self,
         tab: TabKey,
         request_id: OperationRequestId,
+        early: EarlyDock,
     ) {
         let Some(mut tracked) = self
             .foreground
@@ -290,7 +291,7 @@ impl Ops {
             // The matching `*_Started` event has not drained yet; remember that this op
             // was already docked so `on_*_started` still tracks it in `background` even
             // if it finishes before `*_Started` runs.
-            self.pre_docked.insert((tab, request_id));
+            self.pre_docked.insert((tab, request_id), early);
             return;
         };
         tracked.docked = true;
@@ -321,6 +322,36 @@ impl StartedTransfer {
             destination_description: browser.operation_destination_description(),
             request_id: browser.last_started_operation(),
             backgroundable: browser.backgroundable_operation(),
+        }
+    }
+}
+
+/// What a card says about an operation, read before docking clears it from the browser.
+pub(super) struct EarlyDock {
+    info: String,
+    destination: String,
+    destination_description: String,
+}
+
+impl EarlyDock {
+    pub(super) fn capture(browser: &Browser) -> Self {
+        Self {
+            info: browser.operation_description(),
+            destination: browser.operation_destination_label(),
+            destination_description: browser.operation_destination_description(),
+        }
+    }
+
+    /// A compression docked before its worker reported the start.
+    fn compression(self, request_id: OperationRequestId, total: usize) -> StartedArchive {
+        StartedArchive {
+            total,
+            compressing: true,
+            info: self.info,
+            destination: self.destination,
+            destination_description: self.destination_description,
+            request_id: Some(request_id),
+            backgroundable: Some(request_id),
         }
     }
 }
@@ -799,8 +830,56 @@ pub(super) fn on_archive_started(app: &mut App, tab: TabKey, start: StartedArchi
         })
     });
     app.progress_dock.ops.set_just_docked(tab, docked);
-    let archive_destination = docked.and_then(|_| archive::take_pending_destination(app, tab));
     let op_id = kept.unwrap_or_else(|| app.progress_dock.ops.allocate_id());
+    let title = extraction_title(batch);
+    track_archive(
+        app,
+        tab,
+        start,
+        ArchiveCard {
+            op_id,
+            docked,
+            title,
+        },
+        tx,
+    );
+}
+
+struct ArchiveCard {
+    op_id: OpId,
+    docked: Option<OperationRequestId>,
+    title: String,
+}
+
+/// The start of a compression whose card early docking held back: its worker reports it only
+/// after the browser has let the operation go.
+fn on_early_docked_compression(
+    app: &mut App,
+    tab: TabKey,
+    request_id: OperationRequestId,
+    start: StartedArchive,
+    tx: &mut Tx,
+) {
+    let card = ArchiveCard {
+        op_id: app.progress_dock.ops.allocate_id(),
+        docked: Some(request_id),
+        title: String::new(),
+    };
+    track_archive(app, tab, start, card, tx);
+}
+
+fn track_archive(
+    app: &mut App,
+    tab: TabKey,
+    start: StartedArchive,
+    ArchiveCard {
+        op_id,
+        docked,
+        title: extraction,
+    }: ArchiveCard,
+    tx: &mut Tx,
+) {
+    let archive_destination = docked.and_then(|_| archive::take_pending_destination(app, tab));
     let (title, cancel_label, placement) = if start.compressing {
         (
             tr("Compressing items"),
@@ -809,7 +888,7 @@ pub(super) fn on_archive_started(app: &mut App, tab: TabKey, start: StartedArchi
         )
     } else {
         (
-            extraction_title(batch),
+            extraction,
             tr("Cancel archive processing"),
             Placement::Dialog,
         )
@@ -1374,7 +1453,15 @@ pub(super) fn on_background_event(
         ),
         BrowserEvent::FlushingToDevice => on_flushing(app, tab, Some(request_id), tx),
         BrowserEvent::ArchiveStarted { total } => {
-            on_archive_progress(app, tab, Some(request_id), (0, total), tx)
+            let early = app.progress_dock.ops.pre_docked.remove(&(tab, request_id));
+            match early {
+                Some(early) => {
+                    let start = early.compression(request_id, total);
+                    on_early_docked_compression(app, tab, request_id, start, tx);
+                    true
+                }
+                None => on_archive_progress(app, tab, Some(request_id), (0, total), tx),
+            }
         }
         BrowserEvent::ArchiveProgress { completed, total } => {
             on_archive_progress(app, tab, Some(request_id), (completed, total), tx)

@@ -52,6 +52,56 @@ fn click_dialog_button(host: &mut Offscreen, label: &str) {
 }
 
 #[test]
+fn a_compression_docked_before_its_worker_started_still_gets_its_card() {
+    hosted(
+        MODULE,
+        "a_compression_docked_before_its_worker_started_still_gets_its_card",
+        |mut host| {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let folder = Location::local(temp.path());
+            host.app().open(folder.clone());
+            wait_listed(&mut host, &folder);
+            let held = Rc::new(HeldOperations::default());
+            held.late_archive_start.set(true);
+            host.app().browser().set_operation_provider(held.clone());
+            let tab = shell::tabs::shown_tab(host.app());
+
+            let entries = file_entries(temp.path(), 1);
+            host.runtime().update(move |app: &mut App, _| {
+                archive::prepare_compression(app, folder.clone());
+                app.browser.compress(
+                    entries,
+                    folder,
+                    "bundle".into(),
+                    TransferConflict::FailIfExists,
+                    ArchiveFormat::Zip,
+                    None,
+                );
+                assert!(crate::transfer::dock_foreground_if_backgroundable(app, tab));
+            });
+            let request_id = last_op(&host);
+            held.emit(
+                request_id,
+                OperationEvent::ArchiveStarted {
+                    request_id,
+                    total: 1,
+                },
+            );
+            host.step_virtual(0.0);
+            host.step_virtual(0.4);
+
+            let card = host
+                .app()
+                .progress_dock
+                .ops
+                .dock_op_for_request(tab, request_id)
+                .expect("the compression has no card");
+            assert!(a11y_node(&host, &format!("dock-card-{card}")).is_some());
+        },
+    );
+}
+
+#[test]
 fn dock_cards_notices_and_two_tab_stacking_survive_tab_switches_and_route_cancel() {
     hosted(
         MODULE,
