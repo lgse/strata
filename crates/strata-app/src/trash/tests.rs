@@ -520,9 +520,13 @@ fn outside_columns_delete_with_nothing_selected_trashes_nothing() {
             );
 
             k0(&mut host, Key::Delete);
-            host.run_until(std::time::Duration::from_millis(500), |_| false);
+
+            let readme = folder.path().join("readme.md");
+            select(&mut host, &Location::local(&readme));
+            k0(&mut host, Key::Delete);
+            wait(&mut host, |_| !readme.exists());
             assert!(todo.exists(), "Delete trashed the cursor's entry");
-            assert_eq!(trashed_count(), 0);
+            assert_eq!(trashed_count(), 1);
         },
     );
 }
