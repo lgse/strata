@@ -311,15 +311,10 @@ fn staged_remote_file_copy_and_special_files() -> Result<(), Box<dyn Error>> {
         run_rem(&src, &long, Taken::Number, copy_stage(), ren)?.path(),
         Some(num)
     );
-    let cancel = || glib::Error::new(gio::IOErrorEnum::Cancelled, "c");
+    let cancel = || glib::Error::new(gio::IOErrorEnum::Cancelled, "injected cancellation");
     assert!(copy_failure_after_cleanup(cancel(), Ok(())).matches(gio::IOErrorEnum::Cancelled));
-    let err = copy_failure_after_cleanup(
-        glib::Error::new(gio::IOErrorEnum::Cancelled, "injected cancellation"),
-        Err(glib::Error::new(
-            gio::IOErrorEnum::Failed,
-            "injected cleanup failure",
-        )),
-    );
+    let cleanup = glib::Error::new(gio::IOErrorEnum::Failed, "injected cleanup failure");
+    let err = copy_failure_after_cleanup(cancel(), Err(cleanup));
     assert!(!err.matches(gio::IOErrorEnum::Cancelled));
     assert!(
         err.to_string()

@@ -55,6 +55,13 @@ fn run_cmd(host: &mut Offscreen, id: &'static str, on: On) {
         let _ = commands::run(a, id, on, tx);
     });
 }
+fn wait_for_entry(host: &mut Offscreen, name: &str) {
+    let named = std::collections::HashSet::from([name.to_owned()]);
+    assert!(host.run_until(PATIENCE, |h| {
+        !h.app().browser().entries_named(&named).is_empty()
+    }));
+    while host.turn() {}
+}
 fn open_dir(host: &mut Offscreen, path: &Path, total: Option<usize>) {
     host.app().open(Location::local(path));
     assert!(host.run_until(PATIENCE, |h| {
@@ -186,11 +193,7 @@ fn clipboard_badge_lifecycle_visibility_and_paste_keymap() {
 
             std::fs::write(folder.path().join("alpha.txt"), "a").unwrap();
             open_dir(&mut host, folder.path(), None);
-            let alpha = std::collections::HashSet::from(["alpha.txt".to_owned()]);
-            assert!(host.run_until(PATIENCE, |h| {
-                !h.app().browser().entries_named(&alpha).is_empty()
-            }));
-            while host.turn() {}
+            wait_for_entry(&mut host, "alpha.txt");
             host.app().browser().select(0, 0);
             while host.turn() {}
             press(&mut host, Key::Command('c'), mods(true, false, false));

@@ -150,54 +150,33 @@ fn valid_plans_and_escape_or_mount_rejections() {
             err.message()
         );
     };
-    check_rej(
-        &src,
-        &vol,
-        PathBuf::from("/home/victim/.config/p.desktop"),
-        "outside the trash volume",
-    );
-    check_rej(
-        &src,
-        &vol,
-        PathBuf::from("../../home/victim/.ssh/authorized_keys"),
-        "",
-    );
-    check_rej(
-        &src,
-        &vol,
-        decode_trashinfo_path("%2e%2e/%2e%2e/etc/passwd").expect("d"),
-        "",
-    );
-    check_rej(
-        &src,
-        &vol,
-        mount.join("Documents/../../../etc/passwd"),
-        "invalid",
-    );
-    check_rej(
-        &src,
-        &vol,
-        PathBuf::from(format!("{}-evil/payload", mount.display())),
-        "",
-    );
-    check_rej(
-        &src,
-        &vol,
-        mount.join("gone/nested/r.txt"),
-        "parent folder no longer exists",
-    );
-    check_rej(
-        &src,
-        &vol,
-        mount.join("not-a-folder/r.txt"),
-        "parent folder no longer exists",
-    );
-    check_rej(
-        &src,
-        &vol,
-        PathBuf::from("Documents/nested/inner.txt"),
-        "symlink",
-    );
+    for (orig, needle) in [
+        (
+            PathBuf::from("/home/victim/.config/p.desktop"),
+            "outside the trash volume",
+        ),
+        (PathBuf::from("../../home/victim/.ssh/authorized_keys"), ""),
+        (
+            decode_trashinfo_path("%2e%2e/%2e%2e/etc/passwd").expect("d"),
+            "",
+        ),
+        (mount.join("Documents/../../../etc/passwd"), "invalid"),
+        (
+            PathBuf::from(format!("{}-evil/payload", mount.display())),
+            "",
+        ),
+        (
+            mount.join("gone/nested/r.txt"),
+            "parent folder no longer exists",
+        ),
+        (
+            mount.join("not-a-folder/r.txt"),
+            "parent folder no longer exists",
+        ),
+        (PathBuf::from("Documents/nested/inner.txt"), "symlink"),
+    ] {
+        check_rej(&src, &vol, orig, needle);
+    }
     check_rej(
         &shared_src,
         &shared,
@@ -238,6 +217,44 @@ fn valid_plans_and_escape_or_mount_rejections() {
                 .contains("bind mount or subvolume boundary")
         );
     }
+}
+
+fn assert_shared_trash_discovery(
+    mount: &Path,
+    uid: u32,
+    orig: &Path,
+    ctx: &RestoreContext,
+) -> std::io::Result<()> {
+    let shared_vol = make_trash(mount.join(".Trash").join(uid.to_string()));
+    fs::write(shared_vol.join("files/report.txt"), b"shared")?;
+    fs::write(
+        shared_vol.join("info/report.txt.trashinfo"),
+        "[Trash Info]\nPath=Documents/report.txt\nDeletionDate=2026-01-01T00:00:00\n",
+    )?;
+    let shared_hit =
+        find_trash_item_by_orig_path(&shared_vol, orig).expect("shared trash relative path");
+    assert_eq!(shared_hit.source_path, shared_vol.join("files/report.txt"));
+    assert_eq!(shared_hit.trash_root, shared_vol);
+    assert!(
+        find_trash_item_by_orig_path(&shared_vol, Path::new("/elsewhere/Documents/report.txt"))
+            .is_none()
+    );
+    fs::set_permissions(mount.join(".Trash"), fs::Permissions::from_mode(0o1777))?;
+    let shared_named = format!(
+        "trash:///{}",
+        glib::Uri::escape_string(
+            &shared_vol
+                .join("files/report.txt")
+                .to_string_lossy()
+                .replace('/', "\\"),
+            None,
+            false,
+        )
+    );
+    let shared_gvfs = discover_trash_item(&Location::uri(shared_named), None, Some(orig), ctx)
+        .expect("gvfs-named shared trash item from relative trashinfo");
+    assert_eq!(shared_gvfs.source_path, shared_vol.join("files/report.txt"));
+    Ok(())
 }
 
 #[test]
@@ -350,35 +367,7 @@ fn cross_device_discovery_ownership_and_batch_concurrency() -> std::io::Result<(
         gvfs_hit.trash_info.as_deref(),
         Some(vol.join("info/report.txt.trashinfo").as_path())
     );
-    let shared_vol = make_trash(mount.join(".Trash").join(uid.to_string()));
-    fs::write(shared_vol.join("files/report.txt"), b"shared")?;
-    fs::write(
-        shared_vol.join("info/report.txt.trashinfo"),
-        "[Trash Info]\nPath=Documents/report.txt\nDeletionDate=2026-01-01T00:00:00\n",
-    )?;
-    let shared_hit =
-        find_trash_item_by_orig_path(&shared_vol, &orig).expect("shared trash relative path");
-    assert_eq!(shared_hit.source_path, shared_vol.join("files/report.txt"));
-    assert_eq!(shared_hit.trash_root, shared_vol);
-    assert!(
-        find_trash_item_by_orig_path(&shared_vol, Path::new("/elsewhere/Documents/report.txt"))
-            .is_none()
-    );
-    fs::set_permissions(mount.join(".Trash"), fs::Permissions::from_mode(0o1777))?;
-    let shared_named = format!(
-        "trash:///{}",
-        glib::Uri::escape_string(
-            &shared_vol
-                .join("files/report.txt")
-                .to_string_lossy()
-                .replace('/', "\\"),
-            None,
-            false,
-        )
-    );
-    let shared_gvfs = discover_trash_item(&Location::uri(shared_named), None, Some(&orig), &ctx)
-        .expect("gvfs-named shared trash item from relative trashinfo");
-    assert_eq!(shared_gvfs.source_path, shared_vol.join("files/report.txt"));
+    assert_shared_trash_discovery(&mount, uid, &orig, &ctx)?;
 
     let rd = tempfile::tempdir()?;
     let home = rd.path().join("home-trash");
