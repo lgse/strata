@@ -64,11 +64,33 @@ struct InDrag {
 /// Each type a drop read, as the reads finish.
 type Results = Arc<Mutex<Vec<(String, Result<Vec<u8>, ReadError>)>>>;
 
+/// Refuses an in-flight drop offer if dropped before being handed over or finished.
+struct FinishGuard(Option<Rc<dyn InPort>>);
+
+impl FinishGuard {
+    fn new(port: Rc<dyn InPort>) -> Self {
+        Self(Some(port))
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for FinishGuard {
+    fn drop(&mut self) {
+        if let Some(port) = self.0.take() {
+            port.finish(None);
+        }
+    }
+}
+
 /// A drop whose reads are running.
 struct Pending<S> {
     target: DropTarget<S>,
     data: DropData,
     reader: Reader,
+    guard: FinishGuard,
 }
 
 /// What reads a drop's types: the drag's port, and the reads' results as they come in.
@@ -142,6 +164,7 @@ pub(crate) struct Core<S: 'static> {
 
 impl<S: 'static> Drop for Core<S> {
     fn drop(&mut self) {
+        self.abandon_incoming();
         let key = self.key.get_mut().take();
         hub::detach(self.id, key.as_deref());
     }
@@ -246,9 +269,7 @@ impl<S: 'static> Dnd<S> {
     pub fn detach(&self) -> bool {
         let key = self.0.key.borrow_mut().take();
         *self.0.poster.borrow_mut() = None;
-        self.0.queue.borrow_mut().clear();
-        *self.0.drag.borrow_mut() = None;
-        self.0.pending.borrow_mut().clear();
+        self.0.abandon_incoming();
         self.0.ends.borrow_mut().clear();
         self.0.registry.borrow_mut().clear();
         hub::detach(self.0.id, key.as_deref())
@@ -410,6 +431,23 @@ impl<S: 'static> Dnd<S> {
 }
 
 impl<S: 'static> Core<S> {
+    /// Finishes and drops every incoming offer this window still owns (in-flight drops,
+    /// active hover, or queued enters) before detaching from the platform substrate.
+    fn abandon_incoming(&self) {
+        let pending = std::mem::take(&mut *self.pending.borrow_mut());
+        let drag = self.drag.borrow_mut().take();
+        let queue = std::mem::take(&mut *self.queue.borrow_mut());
+        drop(pending);
+        if let Some(d) = drag {
+            d.port.finish(None);
+        }
+        for item in queue {
+            if let Routed::In(InEvent::Enter { port, .. }) = item {
+                port.finish(None);
+            }
+        }
+    }
+
     /// Handles what was routed to this window. True if app code ran.
     fn drain(self: &Rc<Self>, s: &mut S, tx: &mut Tx) -> bool {
         let mut changed = false;
@@ -733,6 +771,7 @@ impl<S: 'static> Core<S> {
             target,
             data,
             reader: reader.clone(),
+            guard: FinishGuard::new(d.port),
         };
         self.pending.borrow_mut().insert(id, pending);
         if reads.is_empty() {
@@ -759,12 +798,18 @@ impl<S: 'static> Core<S> {
 
     /// The target hears drop `p`, every read in, and the source its end.
     fn hand_over(p: Pending<S>, s: &mut S, tx: &mut Tx) -> bool {
-        let port = &p.reader.port;
-        let mut data = p.data;
+        let Pending {
+            target,
+            mut data,
+            reader,
+            mut guard,
+        } = p;
+        let port = &reader.port;
         if data.action == DragAction::Ask {
-            if let Some(f) = &p.target.on_ask {
+            if let Some(f) = &target.on_ask {
                 let port = port.clone();
                 let reply = AskReply(Some(Box::new(move |a| port.finish(a))));
+                guard.disarm();
                 f(s, data, reply, tx);
                 return true;
             }
@@ -772,13 +817,14 @@ impl<S: 'static> Core<S> {
             match negotiate::drop_action(None, session::allowed(&data.offer), data.offer.mods) {
                 Some(a) => data.action = a,
                 None => {
-                    port.finish(None);
+                    drop(guard);
                     return false;
                 }
             }
         }
         let action = data.action;
-        (p.target.on_drop)(s, data, tx);
+        (target.on_drop)(s, data, tx);
+        guard.disarm();
         port.finish(Some(action));
         true
     }

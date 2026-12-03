@@ -269,6 +269,22 @@ struct DragInner {
     home: Home,
 }
 
+impl Drop for DragInner {
+    fn drop(&mut self) {
+        if self.home.here()
+            && let Some(p) = self
+                .cell
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .proxy
+                .take()
+        {
+            p.destroy();
+            self.home.flush();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DragOffer(Arc<DragInner>);
 
