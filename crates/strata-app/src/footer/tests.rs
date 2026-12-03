@@ -62,6 +62,14 @@ fn wait_for_entry(host: &mut Offscreen, name: &str) {
     }));
     while host.turn() {}
 }
+/// Pastes and waits for the operation itself, which outlives the file's arrival on disk.
+fn paste_note_into(host: &mut Offscreen, dest: &Path) {
+    run_cmd(host, "paste", On::Place(Location::local(dest)));
+    assert!(host.run_until(PATIENCE, |h| {
+        dest.join("note.txt").exists() && !h.app().browser().has_foreground_operation()
+    }));
+    while host.turn() {}
+}
 fn open_dir(host: &mut Offscreen, path: &Path, total: Option<usize>) {
     host.app().open(Location::local(path));
     assert!(host.run_until(PATIENCE, |h| {
@@ -179,17 +187,13 @@ fn clipboard_badge_lifecycle_visibility_and_paste_keymap() {
                     "Press Ctrl+V to paste into a supported directory.".into()
                 ))
             );
-            run_cmd(&mut host, "paste", On::Place(Location::local(&dest)));
-            assert!(host.run_until(PATIENCE, |_| dest.join("note.txt").exists()));
-            while host.turn() {}
+            paste_note_into(&mut host, &dest);
             assert!(has_key(&host, "footer-clipboard"));
             std::fs::remove_file(dest.join("note.txt")).unwrap();
 
             run_cmd(&mut host, "cut", On::Row((0, note_id)));
-            run_cmd(&mut host, "paste", On::Place(Location::local(&dest)));
-            assert!(host.run_until(PATIENCE, |_| dest.join("note.txt").exists()));
-            while host.turn() {}
-            assert!(!has_key(&host, "footer-clipboard"));
+            paste_note_into(&mut host, &dest);
+            assert!(host.run_until(PATIENCE, |h| !has_key(h, "footer-clipboard")));
 
             std::fs::write(folder.path().join("alpha.txt"), "a").unwrap();
             open_dir(&mut host, folder.path(), None);
