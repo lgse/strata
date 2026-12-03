@@ -11,8 +11,9 @@ pub(super) use selection::{
     pdf_apply_ranges, pdf_desired_ranges, pdf_drop_unselected_layer, pdf_selected_text,
 };
 use zoom::{
-    pdf_page_width, pdf_zoom_after_scroll, preserve_pdf_view_center, resize_pdf_pages,
-    set_adjustment_value, set_pdf_page_texture,
+    PDF_PLACEHOLDER_HEIGHT, pdf_page_width, pdf_zoom_after_scroll, png_ratio,
+    preserve_pdf_view_center, resize_pdf_page, resize_pdf_pages, set_adjustment_value,
+    set_pdf_page_texture,
 };
 
 type PdfPages = HashMap<i32, (gtk::Overlay, gtk::Picture, gtk::DrawingArea)>;
@@ -55,6 +56,8 @@ impl PdfPress {
 struct PdfViewer {
     zoom: Cell<f64>,
     page_width: Rc<Cell<i32>>,
+    /// The first page's width-to-height ratio, which sizes pages not yet rendered.
+    page_ratio: Cell<f64>,
     pages: RefCell<PdfPages>,
     layers: Rc<RefCell<PdfLayers>>,
     ranges: Rc<RefCell<PdfRanges>>,
@@ -78,9 +81,16 @@ impl PreviewState {
         let model = gtk::StringList::new(&labels);
         let selection = gtk::NoSelection::new(Some(model));
         let viewer = Rc::new(PdfViewer::new());
+        viewer.page_ratio.set(png_ratio(&first.png));
         if let Some(layer) = first.text_layer {
             viewer.layers.borrow_mut().insert(first.page, layer);
         }
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
         let loader = Rc::new(pages::PageLoader {
             viewer: viewer.clone(),
             provider: self.provider.clone(),
@@ -89,6 +99,10 @@ impl PreviewState {
             render_size: self.media_preview_size(),
             initial: RefCell::new(Some((first.page, first.png))),
             next_request: Cell::new(self.next_request.get().saturating_add(10_000)),
+            scroll: scroll.downgrade(),
+            pending: Rc::default(),
+            refresh_queued: Cell::new(false),
+            checked_offset: Cell::new(0.0),
         });
         let factory = pages::page_factory(&loader);
 
@@ -96,13 +110,8 @@ impl PreviewState {
         list.add_css_class("preview-pdf-list");
         list.set_hexpand(true);
         list.set_vexpand(true);
-        let scroll = gtk::ScrolledWindow::builder()
-            .child(&list)
-            .hscrollbar_policy(gtk::PolicyType::Automatic)
-            .vscrollbar_policy(gtk::PolicyType::Automatic)
-            .hexpand(true)
-            .vexpand(true)
-            .build();
+        scroll.set_child(Some(&list));
+        loader.watch(&scroll.vadjustment());
 
         scroll.add_css_class("preview-pdf-scroll");
         install_zoom(&scroll, &viewer);
@@ -226,6 +235,7 @@ impl PdfViewer {
         Self {
             zoom: Cell::new(PDF_MIN_ZOOM),
             page_width: Rc::new(Cell::new(0)),
+            page_ratio: Cell::new(0.0),
             pages: RefCell::new(HashMap::new()),
             layers: Rc::new(RefCell::new(HashMap::new())),
             ranges: Rc::new(RefCell::new(HashMap::new())),
@@ -259,7 +269,7 @@ impl PdfViewer {
         }
         let width = pdf_page_width(scroll, next);
         self.page_width.set(width);
-        resize_pdf_pages(&self.pages.borrow(), width);
+        resize_pdf_pages(&self.pages.borrow(), width, self.page_ratio.get());
         Some(previous)
     }
 
@@ -274,7 +284,7 @@ impl PdfViewer {
         if scroll.width() > PDF_PAGE_GAP * 2 + 1 {
             let width = pdf_page_width(scroll, self.zoom.get());
             if width != self.page_width.replace(width) {
-                resize_pdf_pages(&self.pages.borrow(), width);
+                resize_pdf_pages(&self.pages.borrow(), width, self.page_ratio.get());
             }
         }
     }

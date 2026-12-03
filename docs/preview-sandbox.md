@@ -250,6 +250,16 @@ changes while retaining the selected camera; another file starts from the defaul
 front-left view. The helper reports whether its PNG came from a mesh or an
 embedded thumbnail, and mesh results must identify the requested camera view.
 
+A PDF preview requests only the pages on screen and one page on each side,
+nearest first, checking at most every 80 ms while it scrolls or resizes. The page
+list binds far more rows than it shows, so binding alone never starts a render.
+No render starts while the view moves more than a screen between checks, such as
+while dragging the scrollbar, and a queued render is cancelled once its page leaves
+the screen, so the one heavy-preview permit goes to the page where scrolling stops.
+Pages more than four pages from the ones on screen drop their image but keep their
+text layer for selection. Pages not yet rendered take the first page's proportions,
+and page PNGs decode off the main thread.
+
 Input, package and geometry limits are centralized in
 `crates/strata-preview/src/services/model_preview.rs`. These are compile-time constants, not Settings
 options or environment variables:

@@ -4,22 +4,26 @@ use gtk::gdk::{Key, ModifierType as M};
 
 use super::*;
 
-fn pdf_keys(drawer: &PreviewDrawer) -> gtk::EventControllerKey {
+fn pdf_scroll(drawer: &PreviewDrawer) -> gtk::ScrolledWindow {
     let mut child = drawer.state.content.first_child();
     while let Some(widget) = child {
         if widget.has_css_class("preview-pdf-scroll") {
-            let controllers = widget.observe_controllers();
-            return (0..controllers.n_items())
-                .find_map(|index| {
-                    controllers
-                        .item(index)
-                        .and_downcast::<gtk::EventControllerKey>()
-                })
-                .expect("PDF key controller");
+            return widget.downcast().expect("PDF scroll");
         }
         child = widget.next_sibling();
     }
     panic!("no PDF view");
+}
+
+fn pdf_keys(drawer: &PreviewDrawer) -> gtk::EventControllerKey {
+    let controllers = pdf_scroll(drawer).observe_controllers();
+    (0..controllers.n_items())
+        .find_map(|index| {
+            controllers
+                .item(index)
+                .and_downcast::<gtk::EventControllerKey>()
+        })
+        .expect("PDF key controller")
 }
 
 fn clipboard_text(clipboard: &gtk::gdk::Clipboard) -> String {
@@ -150,6 +154,83 @@ fn password_protected_pdf_failures_offer_external_opening_only_where_allowed() {
                     );
                 }
             }
+        },
+    );
+}
+
+fn page_png(width: u32, height: u32) -> Vec<u8> {
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::new(width, height))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encode page");
+    png
+}
+
+fn run_for(duration: Duration) {
+    let done = Rc::new(Cell::new(false));
+    let finished = done.clone();
+    glib::timeout_add_local_once(duration, move || finished.set(true));
+    while !done.get() {
+        glib::MainContext::default().iteration(true);
+    }
+}
+
+fn requested_pages(provider: &Provider, from: usize) -> Vec<i32> {
+    provider.0.borrow()[from..]
+        .iter()
+        .map(|pending| pending.request.pdf_page)
+        .collect()
+}
+
+#[test]
+fn long_pdf_renders_only_the_pages_near_the_view() {
+    crate::test_support::gtk_test(
+        "ui::preview::tests::pdf::long_pdf_renders_only_the_pages_near_the_view",
+        || {
+            let provider = Rc::new(Provider::default());
+            let drawer = PreviewDrawer::new(provider.clone(), false);
+            let window = gtk::Window::builder()
+                .default_width(700)
+                .default_height(600)
+                .build();
+            window.set_child(Some(&drawer.widget()));
+            crate::test_support::present_window(&window);
+            drawer.show(entry("long.pdf"), None);
+            let (request, emit) = {
+                let pending = provider.0.borrow();
+                (pending[0].request.clone(), pending[0].emit.clone())
+            };
+            emit(PreviewEvent::Ready(Preview {
+                request_id: request.id,
+                entry: request.entry,
+                content_type: "application/pdf".into(),
+                content: PreviewContent::Pdf {
+                    png: page_png(100, 140),
+                    page: 0,
+                    pages: 400,
+                    text_layer: None,
+                },
+            }));
+            run_for(Duration::from_millis(500));
+            let opened = requested_pages(&provider, 1);
+            assert!(
+                !opened.is_empty() && opened.iter().all(|page| *page < 8),
+                "opening renders only the first pages: {opened:?}"
+            );
+
+            let adjustment = pdf_scroll(&drawer).vadjustment();
+            let middle = adjustment.upper() / 2.0;
+            for step in 1..=25 {
+                adjustment.set_value(middle * f64::from(step) / 25.0);
+                run_for(Duration::from_millis(20));
+            }
+            run_for(Duration::from_millis(500));
+            let landed = requested_pages(&provider, 1 + opened.len());
+            assert!(
+                !landed.is_empty() && landed.iter().all(|page| (190..210).contains(page)),
+                "dragging renders only the pages where it stops: {landed:?}"
+            );
+            drawer.close();
         },
     );
 }

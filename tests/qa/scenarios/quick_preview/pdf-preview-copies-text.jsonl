@@ -4,7 +4,7 @@
 {"key":"space"}
 {"wait":{"present":{"role":"image","name":"PDF page text","within":{"preview":true}}},"message":"the PDF page to appear in the preview"}
 {"remember":{"role":"image","name":"PDF page text","within":{"preview":true}},"as":"page"}
-{"wait":{"compare":{"left":{"of":{"remembered":"page"},"get":"height"},"op":"!=","right":560}},"message":"the rendered PDF page to replace the placeholder"}
+{"wait":{"state":{"target":{"remembered":"page"},"busy":false}},"message":"the rendered PDF page to replace the placeholder"}
 {"remember":{"remembered":"page"},"as":"bounds"}
 {"drag":{"from":{"kept":"bounds"},"from_at":["13%","11%"],"to":{"kept":"bounds"},"to_at":["48%","11%"]}}
 {"key":"ctrl+c"}
