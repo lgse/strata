@@ -27,7 +27,18 @@ impl PreviewDrawer {
 
         let (raw_details, raw_details_scroll) = raw_details_section();
         pane.append(&raw_details_scroll);
-        let (revealer, slot, resize_grip) = drawer_slot(&pane);
+        let narrow_hint = gtk::Label::builder()
+            .label(crate::i18n::tr("Widen the window to see the preview."))
+            .css_classes(["preview-feedback-detail"])
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .valign(gtk::Align::Center)
+            .margin_start(8)
+            .margin_end(8)
+            .can_target(false)
+            .visible(false)
+            .build();
+        let (revealer, slot, resize_grip) = drawer_slot(&pane, &narrow_hint);
 
         let state = PreviewState::new(DrawerParts {
             provider,
@@ -40,6 +51,7 @@ impl PreviewDrawer {
             raw_details_scroll,
             revealer,
             slot,
+            narrow_hint,
             resize_grip,
         });
         connect_panel_action(&state);
@@ -262,6 +274,7 @@ struct DrawerParts<'a> {
     raw_details_scroll: gtk::ScrolledWindow,
     revealer: gtk::Revealer,
     slot: gtk::Box,
+    narrow_hint: gtk::Label,
     resize_grip: gtk::Box,
 }
 
@@ -272,6 +285,7 @@ impl PreviewState {
             provider: parts.provider,
             revealer: parts.revealer,
             slot: parts.slot,
+            narrow_hint: parts.narrow_hint,
             resize_grip: parts.resize_grip,
             reserve_columns: Cell::new(true),
             enabled: Cell::new(false),
@@ -477,7 +491,7 @@ fn raw_details_section() -> (super::super::raw_details::RawDetails, gtk::Scrolle
 }
 
 /// The revealer that slides the pane, inside the clipping slot with its resize grip.
-fn drawer_slot(pane: &gtk::Box) -> (gtk::Revealer, gtk::Box, gtk::Box) {
+fn drawer_slot(pane: &gtk::Box, narrow_hint: &gtk::Label) -> (gtk::Revealer, gtk::Box, gtk::Box) {
     let revealer = gtk::Revealer::builder()
         .child(pane)
         .transition_duration(0)
@@ -497,6 +511,8 @@ fn drawer_slot(pane: &gtk::Box) -> (gtk::Revealer, gtk::Box, gtk::Box) {
     let slot_overlay = gtk::Overlay::new();
     slot_overlay.set_hexpand(true);
     slot_overlay.set_child(Some(&revealer));
+    // An overlay can explain the empty slot without reserving space for the text.
+    slot_overlay.add_overlay(narrow_hint);
     slot_overlay.add_overlay(&resize_grip);
     slot.append(&slot_overlay);
     (revealer, slot, resize_grip)

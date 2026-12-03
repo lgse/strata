@@ -109,7 +109,9 @@ Constants live in `src/ui/preview/layout.rs` and `src/ui/preview.rs`.
   minimum, then its content hides when less than 240 px would remain beside
   the focused column. In Columns the reserved slot itself never disappears: it
   keeps whatever remains beside the focused column, down to zero, so the
-  columns keep their offset at every width. A hidden preview pauses media and
+  columns keep their offset at every width. When width is what hides a selected
+  file’s preview, the reserved slot asks the user to widen the window. Dismissing
+  the preview clears the hint. A hidden preview pauses media and
   defers loading; widening the window restores it with the same selection and
   manual width. The sidebar
   collapses to a rail while a preview is present and space is short, with 24 px

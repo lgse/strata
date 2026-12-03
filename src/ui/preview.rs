@@ -147,6 +147,7 @@ struct PreviewState {
     provider: Rc<dyn PreviewProvider>,
     revealer: gtk::Revealer,
     slot: gtk::Box,
+    narrow_hint: gtk::Label,
     resize_grip: gtk::Box,
     reserve_columns: Cell<bool>,
     // Dismissing content stops selection-following without reclaiming its column slot.

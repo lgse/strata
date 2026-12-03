@@ -14,9 +14,11 @@ impl PreviewState {
         if self.preview_present() {
             geometry = self.sync_sidebar_rail(split, geometry);
         }
+        let fits = geometry.can_show_preview();
+        self.narrow_hint
+            .set_visible(reserved && split.is_mapped() && !fits && self.current.borrow().is_some());
         // Keep the slot even below the content threshold to prevent scroll clamping.
-        let bare = reserved
-            && (self.slot_is_empty() || !split.is_mapped() || !geometry.can_show_preview());
+        let bare = reserved && (self.slot_is_empty() || !split.is_mapped() || !fits);
         if bare {
             self.sync_bare_slot(split, geometry);
             return;
@@ -26,7 +28,7 @@ impl PreviewState {
         if !showing && !self.show_empty_preview(geometry) {
             return;
         }
-        if !split.is_mapped() || !geometry.can_show_preview() {
+        if !split.is_mapped() || !fits {
             self.suspend_panel();
             return;
         }
