@@ -423,6 +423,8 @@ fn layered_photoshop_files_read_only_their_first_frame() {
     }
 }
 
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
 #[test]
 fn photoshop_files_thumbnail_their_merged_composite() {
     let Some(executable) = imagemagick() else {
@@ -440,11 +442,14 @@ fn photoshop_files_thumbnail_their_merged_composite() {
         "ImageMagick writes the layered PSD fixture"
     );
 
-    // Layered PSDs have no pixbuf dimensions, so they reach ImageMagick through the
-    // dimension-less fallback and keep the merged composite's own size.
-    assert_eq!(image_dimensions(&path), None);
     let thumbnail = render_imagemagick(&path, 256).expect("PSD thumbnail");
     assert_eq!(png_size(&thumbnail), Some((60, 40)));
+    // Without the first-frame selector ImageMagick also emits one PNG per layer.
+    let png_count = thumbnail
+        .windows(PNG_SIGNATURE.len())
+        .filter(|window| *window == PNG_SIGNATURE)
+        .count();
+    assert_eq!(png_count, 1, "only the merged composite is rendered");
 }
 
 #[test]
