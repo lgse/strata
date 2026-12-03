@@ -371,7 +371,7 @@ fn handle_rejection(app: &mut App, rejection: Rejection, tx: &mut Tx) {
     }
     let tab = shell::tabs::shown_tab(app);
     let restored =
-        matches!(rejection.opened, Opened::ByPath) && shell::tabs::is_restored_awaited(app, tab);
+        matches!(rejection.opened, Opened::ByPath) && shell::tabs::take_restored_remote(app, tab);
     if matches!(rejection.opened, Opened::ByPath)
         && fail_by_path_rejection(app, &rejection.error, tx)
     {

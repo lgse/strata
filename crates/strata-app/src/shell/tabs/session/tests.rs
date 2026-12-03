@@ -528,6 +528,39 @@ fn restored_remote_tabs_awaited_arrival_failures_mounts_and_navigation_away() {
             wait_locs(&mut host, &[&home]);
             drop(host);
 
+            // Parked restored remote tab rejecting silently (`NotAuthorized`) closes re-entrantly
+            // during `show`/`catch_up` without running remaining held updates against its neighbor.
+            let beta = Location::local(&mk_dirs(&root, &["beta"])[0]);
+            let denied_u = "sftp://host/parked-denied";
+            seed(&[beta.clone(), Location::uri(denied_u)], 0);
+            let src = DeferredRemoteSource::default();
+            let mut host = start_remote(ui, &src);
+            assert!(host.run_until(PATIENCE, |h| tabs(h.app()).len() == 2
+                && tab_browser(h.app(), tabs(h.app())[0]).and_then(|b| b.active_location())
+                    == Some(beta.clone())
+                && src.has(denied_u)));
+            idle(&mut host);
+            let keys = tabs(host.app()).to_vec();
+            let parked_key = keys[1];
+            let trailing_ran = Rc::new(Cell::new(false));
+            let ran = Rc::clone(&trailing_ran);
+            assert!(src.finish(denied_u, Err(LocationValidationError::NotAuthorized)));
+            // Queue a follow-up update for the parked tab behind the rejection; it must NOT run on `keys[0]`.
+            act(&mut host, move |app, _| {
+                crate::shell::tabs::later_for(app, parked_key).then(move |_, _| {
+                    ran.set(true);
+                    true
+                });
+            });
+            assert!(act(&mut host, |app, tx| show(app, parked_key, tx)));
+            assert!(
+                tabs(host.app()) == [keys[0]]
+                    && shown_tab(host.app()) == keys[0]
+                    && host.app().browser().active_location() == Some(beta)
+                    && !trailing_ran.get()
+            );
+            drop(host);
+
             // 3) Navigating away clears stale awaited immediately.
             let repl_u = "sftp://other/replacement";
             seed(&[share], 0);

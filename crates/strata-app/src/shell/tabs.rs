@@ -25,7 +25,6 @@ pub(crate) const HELD_ROWS: u64 = 20_000;
 struct Awaited {
     location: Location,
     generation: u64,
-    restored: bool,
 }
 
 impl Awaited {
@@ -51,6 +50,8 @@ pub(crate) struct Here {
     /// The element that had the keyboard when the tab was hidden.
     focus: Option<String>,
     awaited: Option<Awaited>,
+    /// Navigation generation of a restored remote tab that has not yet arrived at a location.
+    restored_remote: Option<u64>,
     /// The browser's active location last seen by [`session::observe_locations`].
     observed: Option<Location>,
     /// Per-tab published location hold state across Columns folder presses and remote validation.
@@ -69,6 +70,7 @@ impl Here {
             grouped: false,
             focus: None,
             awaited: None,
+            restored_remote: None,
             observed: None,
             tab_location: TabLocation::default(),
             freshness_hold: Rc::new(Cell::new(false)),
@@ -76,13 +78,21 @@ impl Here {
     }
 
     fn prune_stale_awaited(&mut self, browser: &Browser) {
+        let generation = browser.navigation_generation();
         if browser.active_location().is_some()
             || self
                 .awaited
                 .as_ref()
-                .is_some_and(|awaited| awaited.generation != browser.navigation_generation())
+                .is_some_and(|awaited| awaited.generation != generation)
         {
             self.awaited = None;
+        }
+        if browser.active_location().is_some()
+            || self
+                .restored_remote
+                .is_some_and(|restored| restored != generation)
+        {
+            self.restored_remote = None;
         }
     }
 }
@@ -425,14 +435,6 @@ pub(super) fn refresh_location(app: &mut App, key: TabKey, tx: &mut Tx) -> bool 
 }
 
 pub(crate) fn set_awaited(app: &mut App, key: TabKey, awaited: Option<Location>) {
-    set_awaited_inner(app, key, awaited, false);
-}
-
-pub(crate) fn set_restored_awaited(app: &mut App, key: TabKey, location: Location) {
-    set_awaited_inner(app, key, Some(location), true);
-}
-
-fn set_awaited_inner(app: &mut App, key: TabKey, awaited: Option<Location>, restored: bool) {
     let Some((here, browser)) = tab_parts_mut(app, key) else {
         return;
     };
@@ -440,19 +442,23 @@ fn set_awaited_inner(app: &mut App, key: TabKey, awaited: Option<Location>, rest
     here.awaited = awaited.map(|location| Awaited {
         location,
         generation,
-        restored,
     });
 }
 
-pub(crate) fn is_restored_awaited(app: &App, key: TabKey) -> bool {
-    let Some(browser) = tab_browser(app, key) else {
+pub(crate) fn mark_restored_remote(app: &mut App, key: TabKey) {
+    let Some((here, browser)) = tab_parts_mut(app, key) else {
+        return;
+    };
+    here.restored_remote = Some(browser.navigation_generation());
+}
+
+pub(crate) fn take_restored_remote(app: &mut App, key: TabKey) -> bool {
+    let Some((here, browser)) = tab_parts_mut(app, key) else {
         return false;
     };
-    here_of(app, key)
-        .and_then(|here| here.awaited.as_ref())
-        .is_some_and(|awaited| {
-            awaited.restored && awaited.generation == browser.navigation_generation()
-        })
+    here.restored_remote
+        .take()
+        .is_some_and(|generation| generation == browser.navigation_generation())
 }
 
 pub(crate) fn clear_awaited(app: &mut App, key: TabKey) -> bool {
@@ -753,7 +759,9 @@ pub(crate) fn show(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
     parked.held = Held::since(queued - waiting);
     app.window.tabs.parked.push((left, parked));
     app.window.shown.follow(app.window.here.parts);
-    catch_up(app, held, tx);
+    if !catch_up(app, key, held, tx) {
+        return true;
+    }
     super::presence::follow(app);
     let parts = app.window.here.parts;
     super::retitle_now(app, tx);
@@ -788,7 +796,8 @@ fn leave(app: &mut App, tx: &mut Tx) {
 }
 
 /// Applies what the tab shown now was held, and what changed while it was hidden.
-fn catch_up(app: &mut App, held: Held, tx: &mut Tx) {
+/// Returns `false` if a held update switched or closed `key` re-entrantly.
+fn catch_up(app: &mut App, key: TabKey, held: Held, tx: &mut Tx) -> bool {
     let saved = preferences(app);
     let (sort, mode) = (
         strata_desktop::settings::sort_preferences(saved),
@@ -797,6 +806,9 @@ fn catch_up(app: &mut App, held: Held, tx: &mut Tx) {
     let outran = held.outran;
     for (_, update) in held.updates {
         update(app, tx);
+        if app.window.here.key != key {
+            return false;
+        }
     }
     let parts = app.window.here.parts;
     for part in parts.active() {
@@ -810,6 +822,7 @@ fn catch_up(app: &mut App, held: Held, tx: &mut Tx) {
     } else if outran || super::grouping_changed(app) {
         super::regroup(app, tx);
     }
+    true
 }
 
 fn can_restore_focus(app: &App, key: &str) -> bool {

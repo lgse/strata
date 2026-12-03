@@ -275,7 +275,7 @@ fn complete_mount_success(
                 crate::location::clear_typed(app);
             }
             let tab = shell::tabs::shown_tab(app);
-            let restored = shell::tabs::is_restored_awaited(app, tab);
+            let restored = shell::tabs::take_restored_remote(app, tab);
             shell::publish(app);
             app.browser.navigate_location(target.clone(), true);
             super::record_mounted_attempt(
@@ -285,10 +285,9 @@ fn complete_mount_success(
                 &target,
             );
             if app.browser.active_location().is_none() {
+                shell::tabs::set_awaited(app, tab, Some(target));
                 if restored {
-                    shell::tabs::set_restored_awaited(app, tab, target);
-                } else {
-                    shell::tabs::set_awaited(app, tab, Some(target));
+                    shell::tabs::mark_restored_remote(app, tab);
                 }
             }
             shell::settle(app, tx);
@@ -311,7 +310,7 @@ fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error
     let tab = shell::tabs::shown_tab(app);
     let restored = matches!(mount.goal, MountGoal::Navigate { .. })
         && mount.connect_attempt_id().is_none()
-        && shell::tabs::is_restored_awaited(app, tab);
+        && shell::tabs::take_restored_remote(app, tab);
     if matches!(mount.goal, MountGoal::Navigate { .. }) {
         app.browser.cancel_deferred_reveal();
         crate::properties::clear_pending_reveal(app);
@@ -388,7 +387,7 @@ fn abandon_mount_retry(app: &mut App, mount: &PendingMount, tx: &mut Tx) {
     }
     let tab = shell::tabs::shown_tab(app);
     let restored =
-        mount.connect_attempt_id().is_none() && shell::tabs::is_restored_awaited(app, tab);
+        mount.connect_attempt_id().is_none() && shell::tabs::take_restored_remote(app, tab);
     app.browser.cancel_deferred_reveal();
     crate::properties::clear_pending_reveal(app);
     crate::location::clear_typed(app);

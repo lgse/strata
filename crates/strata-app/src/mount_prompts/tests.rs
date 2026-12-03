@@ -440,6 +440,21 @@ fn concurrent_prompts_queue_without_aborting_and_advance_on_answer_or_withdraw()
             });
             assert!(host.run_until(PATIENCE, |h| !h.app().mount_prompts.prompt.is_open()));
             assert!(reply_d.borrow().is_none());
+
+            // Dropping the window/App aborts both active and queued mount prompts.
+            let drop_active = Rc::new(RefCell::new(None));
+            let drop_queued = Rc::new(RefCell::new(None));
+            let (_, t_active) = make_ticket(&drop_active);
+            let (_, t_queued) = make_ticket(&drop_queued);
+            host.runtime().update(move |app, _| {
+                open_prompt(app, pw("Active on close"), t_active);
+                open_prompt(app, pw("Queued on close"), t_queued);
+            });
+            idle(&mut host);
+            assert!(drop_active.borrow().is_none() && drop_queued.borrow().is_none());
+            drop(host);
+            assert_eq!(drop_active.borrow().as_ref(), Some(&MountResponse::Abort));
+            assert_eq!(drop_queued.borrow().as_ref(), Some(&MountResponse::Abort));
         },
     );
 }

@@ -12,8 +12,8 @@ use strata_fs::{
 };
 
 use super::{
-    App, Here, close, give_back_the_keyboard, located, open, preferences, publish, set_awaited,
-    set_restored_awaited, settle, show, shown_tab, tab_browser, tabs,
+    App, Here, close, give_back_the_keyboard, located, mark_restored_remote, open, preferences,
+    publish, set_awaited, settle, show, shown_tab, tab_browser, tabs,
 };
 use crate::slots::TabKey;
 
@@ -151,7 +151,8 @@ fn reopen_remote_tab(app: &mut App, key: TabKey, location: Location, tx: &mut Tx
     };
     browser.navigate_location(location.clone(), true);
     if browser.active_location().is_none() {
-        set_restored_awaited(app, key, location);
+        set_awaited(app, key, Some(location));
+        mark_restored_remote(app, key);
     }
     settle(app, tx);
     if key == shown_tab(app) {

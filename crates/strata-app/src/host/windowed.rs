@@ -148,7 +148,7 @@ fn shut_down_subsystems() {
 /// What the process holds for all its windows goes with the last.
 fn shut_down() {
     shut_down_subsystems();
-    application::release();
+    let _ = application::release();
 }
 
 struct WindowLaunch {
@@ -294,23 +294,25 @@ fn rearm_glib() {
     });
 }
 
-struct LastWindowCloseHooks<D, O, R, S, A> {
+struct LastWindowCloseHooks<D, O, R, C, S, A> {
     drain: D,
     open: O,
     release: R,
+    reclaim: C,
     shut_down_subsystems: S,
     rearm: A,
 }
 
 /// Drains pending GLib launch callbacks before tearing down so a forwarded activation or launch
 /// accepted just as the last window closes opens its window instead of being dropped.
-fn finish_last_window_close_with<D, O, R, S, A>(
-    mut hooks: LastWindowCloseHooks<D, O, R, S, A>,
+fn finish_last_window_close_with<D, O, R, C, S, A>(
+    mut hooks: LastWindowCloseHooks<D, O, R, C, S, A>,
 ) -> bool
 where
     D: Fn(),
     O: FnMut() -> bool,
-    R: FnOnce(),
+    R: FnOnce() -> bool,
+    C: FnOnce(),
     S: FnOnce(),
     A: FnOnce(),
 {
@@ -319,9 +321,12 @@ where
         (hooks.rearm)();
         return false;
     }
-    (hooks.release)();
+    let was_claimed = (hooks.release)();
     (hooks.drain)();
     if application::has_asked() && (hooks.open)() {
+        if was_claimed {
+            (hooks.reclaim)();
+        }
         (hooks.rearm)();
         return false;
     }
@@ -334,6 +339,7 @@ fn finish_last_window_close(app: &App) {
         drain: drain_glib,
         open: || open_asked(app),
         release: application::release,
+        reclaim: application::reclaim,
         shut_down_subsystems,
         rearm: rearm_glib,
     });
