@@ -186,9 +186,15 @@ fn clipboard_badge_lifecycle_visibility_and_paste_keymap() {
 
             std::fs::write(folder.path().join("alpha.txt"), "a").unwrap();
             open_dir(&mut host, folder.path(), None);
+            let alpha = std::collections::HashSet::from(["alpha.txt".to_owned()]);
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().browser().entries_named(&alpha).is_empty()
+            }));
+            while host.turn() {}
             host.app().browser().select(0, 0);
             while host.turn() {}
             press(&mut host, Key::Command('c'), mods(true, false, false));
+            assert!(host.run_until(PATIENCE, |h| has_key(h, "footer-clipboard")));
             for (keys, desc) in [
                 (
                     &["<Control><Shift>v"][..],
