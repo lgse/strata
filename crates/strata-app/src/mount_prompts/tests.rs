@@ -9,7 +9,8 @@ use gio::prelude::*;
 use rune::{Key, Mods};
 use serde_json::Value;
 use strata_components::mount_prompts::{
-    MountRequest, MountResponse, PasswordRequest, Remember, Secret,
+    BlockingProcess, Choice, MountRequest, MountResponse, PasswordRequest, ProcessesRequest,
+    QuestionRequest, Remember, Secret,
 };
 use strata_kit::icons::IconName;
 
@@ -20,6 +21,7 @@ use super::{
         authentication_retry_message, credentials_from_location_input,
     },
     show_forget_password, show_release_overlay, show_release_safe_to_remove,
+    update_processes_prompt, withdraw_prompt,
 };
 use crate::{
     App,
@@ -283,4 +285,176 @@ fn window_close_aborts_pending_ask_password() {
     assert_eq!(rep.get(), None);
     drop(inbox);
     assert_eq!(rep.get(), Some(gio::MountOperationResult::Aborted));
+}
+
+#[test]
+fn concurrent_prompts_queue_without_aborting_and_advance_on_answer_or_withdraw() {
+    hosted(
+        MODULE,
+        "concurrent_prompts_queue_without_aborting_and_advance_on_answer_or_withdraw",
+        |mut host| {
+            let reply_a = Rc::new(RefCell::new(None));
+            let reply_b = Rc::new(RefCell::new(None));
+            let reply_c = Rc::new(RefCell::new(None));
+            let reply_d = Rc::new(RefCell::new(None));
+            let make_ticket = |sink: &Rc<RefCell<Option<MountResponse>>>| {
+                let id = next_id();
+                let s = Rc::clone(sink);
+                (
+                    id,
+                    PromptTicket::new(id, Rc::new(Cell::new(false)), move |r| {
+                        s.replace(Some(r));
+                    }),
+                )
+            };
+            let pw = |msg: &str| {
+                MountRequest::Password(PasswordRequest {
+                    message: msg.into(),
+                    needs_password: true,
+                    secret: Secret::Passphrase,
+                    ..PasswordRequest::default()
+                })
+            };
+
+            let (id_a, ticket_a) = make_ticket(&reply_a);
+            let (id_b, ticket_b) = make_ticket(&reply_b);
+            let (id_c, ticket_c) = make_ticket(&reply_c);
+            let (id_d, ticket_d) = make_ticket(&reply_d);
+
+            host.runtime().update(move |app, _| {
+                open_prompt(app, pw("First volume"), ticket_a);
+            });
+            wait_key(&mut host, "mount-password-dialog", true);
+            press(&mut host, Key::Text("typed-pass".into()), Mods::default());
+
+            // Second, third, and fourth prompts queue without aborting or clearing the active form.
+            host.runtime().update(move |app, _| {
+                open_prompt(app, pw("Second volume"), ticket_b);
+                open_prompt(
+                    app,
+                    MountRequest::Question(QuestionRequest {
+                        message: "Trust host?".into(),
+                        choices: vec![
+                            Choice {
+                                label: "Continue".into(),
+                                rejects: false,
+                            },
+                            Choice {
+                                label: "Cancel".into(),
+                                rejects: true,
+                            },
+                        ],
+                        host_key: false,
+                    }),
+                    ticket_c,
+                );
+                open_prompt(
+                    app,
+                    MountRequest::Processes(ProcessesRequest {
+                        message: "Busy".into(),
+                        processes: vec![BlockingProcess {
+                            pid: 100,
+                            name: "old-proc".into(),
+                            command: None,
+                        }],
+                        choices: vec![Choice {
+                            label: "Cancel".into(),
+                            rejects: true,
+                        }],
+                    }),
+                    ticket_d,
+                );
+            });
+            idle(&mut host);
+            assert_eq!(
+                host.app().mount_prompts.prompt.ticket().map(|t| t.id),
+                Some(id_a)
+            );
+            assert_eq!(
+                host.app()
+                    .mount_prompts
+                    .prompt
+                    .password_form()
+                    .expect("form")
+                    .secret
+                    .text,
+                "typed-pass"
+            );
+            assert!(
+                reply_a.borrow().is_none()
+                    && reply_b.borrow().is_none()
+                    && reply_c.borrow().is_none()
+                    && reply_d.borrow().is_none()
+            );
+
+            // Withdrawing a queued prompt removes it silently; updating a queued processes prompt works in place.
+            host.runtime().update(move |app, _| {
+                withdraw_prompt(app, id_b);
+                assert!(update_processes_prompt(
+                    app,
+                    id_d,
+                    ProcessesRequest {
+                        message: "Busy".into(),
+                        processes: vec![BlockingProcess {
+                            pid: 200,
+                            name: "fresh-proc".into(),
+                            command: None,
+                        }],
+                        choices: vec![Choice {
+                            label: "Cancel".into(),
+                            rejects: true,
+                        }],
+                    },
+                ));
+            });
+            idle(&mut host);
+            assert!(reply_b.borrow().is_none());
+
+            // Answering A delivers its typed passphrase and advances to C (skipping withdrawn B).
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().mount_prompts.prompt.ticket().map(|t| t.id) == Some(id_c)
+            }));
+            assert!(matches!(
+                reply_a.borrow().as_ref(),
+                Some(MountResponse::Password(creds)) if creds.password.as_deref() == Some("typed-pass")
+            ));
+
+            // Withdrawing active C silently advances to D with the updated process list.
+            host.runtime().update(move |app, _| {
+                withdraw_prompt(app, id_c);
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().mount_prompts.prompt.ticket().map(|t| t.id) == Some(id_d)
+            }));
+            assert!(reply_c.borrow().is_none());
+            assert!(
+                !all(&host.tree(), &|n| {
+                    n["name"].as_str().is_some_and(|s| s.contains("fresh-proc"))
+                })
+                .is_empty()
+            );
+
+            host.runtime().update(move |app, _| {
+                withdraw_prompt(app, id_d);
+            });
+            assert!(host.run_until(PATIENCE, |h| !h.app().mount_prompts.prompt.is_open()));
+            assert!(reply_d.borrow().is_none());
+
+            // Dropping the window/App aborts both active and queued mount prompts.
+            let drop_active = Rc::new(RefCell::new(None));
+            let drop_queued = Rc::new(RefCell::new(None));
+            let (_, t_active) = make_ticket(&drop_active);
+            let (_, t_queued) = make_ticket(&drop_queued);
+            host.runtime().update(move |app, _| {
+                open_prompt(app, pw("Active on close"), t_active);
+                open_prompt(app, pw("Queued on close"), t_queued);
+            });
+            idle(&mut host);
+            assert!(drop_active.borrow().is_none() && drop_queued.borrow().is_none());
+            drop(host);
+            assert_eq!(drop_active.borrow().as_ref(), Some(&MountResponse::Abort));
+            assert_eq!(drop_queued.borrow().as_ref(), Some(&MountResponse::Abort));
+        },
+    );
 }

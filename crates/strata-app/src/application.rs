@@ -71,9 +71,19 @@ pub(crate) fn attach(primary: single_instance::Primary) {
     PRIMARY.with(|kept| *kept.borrow_mut() = Some(primary));
 }
 
-pub(crate) fn release() {
-    if let Some(primary) = PRIMARY.with(|kept| kept.borrow_mut().take()) {
-        primary.release();
+pub(crate) fn release() -> bool {
+    let Some(primary) = PRIMARY.with(|kept| kept.borrow_mut().take()) else {
+        return false;
+    };
+    let was_claimed = primary.is_claimed();
+    primary.release();
+    was_claimed
+}
+
+/// Re-claims the single-instance bus name if a launch arrived right before `release` completed.
+pub(crate) fn reclaim() {
+    if let Claim::Primary(primary) = claim(Launch::default(), true) {
+        attach(primary);
     }
 }
 

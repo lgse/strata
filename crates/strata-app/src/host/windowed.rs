@@ -67,7 +67,7 @@ pub(super) fn pump(app: &mut App, tx: &mut Tx) -> bool {
     });
     let settled = shell::settle(app, tx);
     super::queues::wake_pending();
-    open_asked(app);
+    let _ = open_asked(app);
     settled
 }
 
@@ -138,13 +138,17 @@ fn focused(app: &mut App, focused: bool, _: &mut Tx) {
     }
 }
 
-/// What the process holds for all its windows goes with the last.
-fn shut_down() {
+fn shut_down_subsystems() {
     crate::settings_dialog::shutdown_updates();
     crate::file_providers::shutdown();
     crate::dnd::shutdown();
     crate::clipboard::shutdown();
-    application::release();
+}
+
+/// What the process holds for all its windows goes with the last.
+fn shut_down() {
+    shut_down_subsystems();
+    let _ = application::release();
 }
 
 struct WindowLaunch {
@@ -190,20 +194,21 @@ pub(crate) struct RuneToolLaunch {
     pub(crate) system_dark: Option<bool>,
 }
 
-fn open_asked(app: &App) {
+fn open_asked(app: &App) -> bool {
+    let Some(ui) = UI.with(|ui| ui.get().copied()) else {
+        return false;
+    };
     let asked = application::take_asked();
     if asked.is_empty() {
-        return;
+        return false;
     }
-    let Some(ui) = UI.with(|ui| ui.get().copied()) else {
-        return;
-    };
     for application::Asked { opening, token } in asked {
         let settings = shell::share_settings(app);
         let initial = launch::initial_for(opening, &settings);
         let window = window(WindowLaunch::browser(ui, settings, initial, token));
         rune::open_window(WindowSpec::from_app(next_key(), window));
     }
+    true
 }
 
 /// A key no window of the process has had, for `rune::open_window`.
@@ -276,14 +281,92 @@ fn on_close_request(app: &mut App, _: &mut Tx) -> CloseResponse {
     CloseResponse::Defer
 }
 
-fn close_window(app: &mut App, _: &mut Tx) {
+fn drain_glib() {
+    let context = glib::MainContext::default();
+    while context.iteration(false) {}
+}
+
+fn rearm_glib() {
+    GLIB.with(|glib| {
+        if let Some(glib) = glib.get() {
+            glib.pump(super::DISPATCH_BUDGET);
+        }
+    });
+}
+
+struct LastWindowCloseHooks<D, O, R, C, S, A> {
+    drain: D,
+    open: O,
+    release: R,
+    reclaim: C,
+    shut_down_subsystems: S,
+    rearm: A,
+}
+
+/// Drains pending GLib launch callbacks before tearing down so a forwarded activation or launch
+/// accepted just as the last window closes opens its window instead of being dropped.
+fn finish_last_window_close_with<D, O, R, C, S, A>(
+    mut hooks: LastWindowCloseHooks<D, O, R, C, S, A>,
+) -> bool
+where
+    D: Fn(),
+    O: FnMut() -> bool,
+    R: FnOnce() -> bool,
+    C: FnOnce(),
+    S: FnOnce(),
+    A: FnOnce(),
+{
+    (hooks.drain)();
+    if application::has_asked() && (hooks.open)() {
+        (hooks.rearm)();
+        return false;
+    }
+    let was_claimed = (hooks.release)();
+    (hooks.drain)();
+    if application::has_asked() && (hooks.open)() {
+        if was_claimed {
+            (hooks.reclaim)();
+        }
+        (hooks.rearm)();
+        return false;
+    }
+    (hooks.shut_down_subsystems)();
+    true
+}
+
+fn finish_last_window_close(app: &App) {
+    let _ = finish_last_window_close_with(LastWindowCloseHooks {
+        drain: drain_glib,
+        open: || open_asked(app),
+        release: application::release,
+        reclaim: application::reclaim,
+        shut_down_subsystems,
+        rearm: rearm_glib,
+    });
+}
+
+fn detach_window(app: &mut App) -> bool {
     let id = shell::window_id(app);
     super::queues::forget(id);
     super::floating::close_with_browser(id);
     folder_views::flush_at_exit(app);
     crate::dnd::detach(app);
     crate::clipboard::detach(app);
-    if closed(id) {
+    closed(id)
+}
+
+fn close_window(app: &mut App, _: &mut Tx) {
+    if detach_window(app) {
+        if rune::quitting() {
+            shut_down();
+        } else {
+            finish_last_window_close(app);
+        }
+    }
+}
+
+fn quit_window(app: &mut App, _: &mut Tx) {
+    if detach_window(app) {
         shut_down();
     }
 }
@@ -334,7 +417,7 @@ fn window(mut launch: WindowLaunch) -> rune::App<App> {
     .compositor(crate::fx::FxCompositor::with_look(|app: &App| &app.look))
     .on_close_request(on_close_request)
     .on_close(close_window)
-    .on_quit(close_window)
+    .on_quit(quit_window)
     .on_field_menu(menus::open_field_menu)
     .on_modifiers(shell::modifiers)
     .on_focus(focused)

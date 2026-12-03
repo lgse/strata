@@ -106,6 +106,18 @@ impl FileSource for RemoteFileSource {
         }
     }
 
+    fn validate_location_async(
+        &self,
+        location: Location,
+        emit: Rc<dyn Fn(Result<(), LocationValidationError>)>,
+    ) -> LoadHandle {
+        if location.native_path().is_some() {
+            return LocalFileSource.validate_location_async(location, emit);
+        }
+        emit(self.validate_location(&location));
+        LoadHandle::new(|| {})
+    }
+
     fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
         if request.location.native_path().is_some() {
             return LocalFileSource.enumerate(request, emit);

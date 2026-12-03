@@ -9,7 +9,7 @@ use strata_core::i18n::tr;
 use strata_kit::icons::IconName;
 
 use super::{
-    ForgetPasswordDialog, PromptTicket, ReleaseProgressOverlay, UnlockProgressOverlay,
+    ForgetPasswordDialog, ReleaseProgressOverlay, UnlockProgressOverlay, answer_prompt,
     cancel_forget_password, confirm_forget_password, dismiss_or_hide_release_overlay,
     hide_unlock_progress,
 };
@@ -37,7 +37,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         "mount",
         |app: &App| &app.mount_prompts.prompt,
         |app: &mut App| &mut app.mount_prompts.prompt,
-        |_app: &mut App, ticket: PromptTicket, answer| ticket.answer(answer),
+        answer_prompt,
     )
     .labels(translated_labels())
     .stacked(stacked)

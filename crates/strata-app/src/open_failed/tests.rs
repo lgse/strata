@@ -522,14 +522,16 @@ fn run_withdrawal_and_activity(mut host: Offscreen, test_source: RemoteFileSourc
         let d = MountPromptDetails::fallback(&Location::uri("smb://nas.example/tab-two"));
         let _ = show_retry_prompt(app, &d, None, |_| {}, || {});
     });
-    let has_t2 = |h: &Offscreen| {
-        dialog(&h.tree()).is_some_and(|(_, ls)| ls.iter().any(|l| l.contains("tab-two")))
+    let has_text = |h: &Offscreen, needle: &str| {
+        dialog(&h.tree()).is_some_and(|(_, ls)| ls.iter().any(|l| l.contains(needle)))
     };
-    assert!(host.run_until(PATIENCE, has_t2));
+    idle(&mut host);
+    // Queueing preserves tab 1's active prompt until tab 1 closes and withdraws it.
+    assert!(has_text(&host, "superseded"));
     host.runtime()
         .update(move |app, tx| assert!(shell::tabs::close(app, t1, tx)));
-    idle(&mut host);
-    assert!(has_t2(&host) && shell::tabs::shown_tab(host.app()) == t2);
+    assert!(host.run_until(PATIENCE, |h| has_text(h, "tab-two")));
+    assert_eq!(shell::tabs::shown_tab(host.app()), t2);
     send_key(&mut host, KeyEvent::from(Key::Escape));
     idle(&mut host);
 
@@ -599,4 +601,112 @@ fn run_withdrawal_and_activity(mut host: Offscreen, test_source: RemoteFileSourc
     assert!(!spinner(&host));
     finish(&active);
     wait_active(&mut host, &Location::uri("smb://nas.example/dialog"));
+}
+
+#[test]
+fn columns_mirror_preserves_inflight_mount_and_explicit_descent_cancels_it() {
+    let source = RemoteFileSource::new();
+    let ts = source.clone();
+    hosted_with_source(
+        MODULE,
+        "columns_mirror_preserves_inflight_mount_and_explicit_descent_cancels_it",
+        move || Rc::new(source),
+        move |mut host| {
+            let root = folder_of(&["file.txt"]);
+            let (sub1, sub2) = (root.path().join("sub1"), root.path().join("sub2"));
+            std::fs::create_dir(&sub1).unwrap();
+            std::fs::create_dir(&sub2).unwrap();
+            let (start, loc1, loc2) = (
+                Location::local(root.path()),
+                Location::local(&sub1),
+                Location::local(&sub2),
+            );
+            host.app().open(start.clone());
+            wait_active(&mut host, &start);
+
+            // 1. Moving cursor onto a folder in Columns (`show_child`) does not discard a finishing mount.
+            type Gate = Rc<RefCell<(bool, Option<std::task::Waker>)>>;
+            let gate: Gate = Rc::default();
+            let (g_run, ms) = (Rc::clone(&gate), ts.clone());
+            let runner: MountRunner = Rc::new(move |loc, _, _| {
+                let uri = loc.uri_value().unwrap_or_default().to_owned();
+                let (g, ms) = (Rc::clone(&g_run), ms.clone());
+                Box::pin(async move {
+                    std::future::poll_fn(|cx| {
+                        let mut s = g.borrow_mut();
+                        if s.0 {
+                            std::task::Poll::Ready(())
+                        } else {
+                            s.1 = Some(cx.waker().clone());
+                            std::task::Poll::Pending
+                        }
+                    })
+                    .await;
+                    ms.mark_mounted(&uri);
+                    Ok(None)
+                })
+            });
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+
+            let docs = Location::uri("smb://nas.example/docs");
+            navigate(&mut host, docs.clone());
+            assert!(host.run_until(PATIENCE, |_| gate.borrow().1.is_some()));
+
+            let mirror_target = loc1.clone();
+            host.runtime()
+                .update(move |app, _| app.browser.show_child(0, mirror_target));
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().browser().location_at(1).as_ref()
+                    == Some(&loc1))
+            );
+
+            let waker = {
+                let mut s = gate.borrow_mut();
+                s.0 = true;
+                s.1.take()
+            };
+            if let Some(w) = waker {
+                w.wake();
+            }
+            wait_active(&mut host, &docs);
+
+            // 2. Explicit `descend` supersedes an in-flight Navigate mount and withdraws its prompt.
+            host.app().open(start.clone());
+            wait_active(&mut host, &start);
+            let dropped = Rc::new(Cell::new(false));
+            let df = Rc::clone(&dropped);
+            let hang_runner: MountRunner = Rc::new(move |_, _, op| {
+                let flag = Rc::clone(&df);
+                Box::pin(async move {
+                    struct Guard(Rc<Cell<bool>>);
+                    impl Drop for Guard {
+                        fn drop(&mut self) {
+                            self.0.set(true);
+                        }
+                    }
+                    let _g = Guard(flag);
+                    op.emit_by_name::<()>(
+                        "ask-password",
+                        &[&"Password", &"", &"", &gio::AskPasswordFlags::NEED_PASSWORD],
+                    );
+                    std::future::pending::<()>().await;
+                    unreachable!()
+                })
+            });
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(hang_runner)));
+            navigate(&mut host, Location::uri("sftp://hang.invalid/home"));
+            wait_pw(&mut host);
+
+            let descend_target = loc2.clone();
+            host.runtime()
+                .update(move |app, _| app.browser.descend(0, descend_target));
+            assert!(host.run_until(PATIENCE, |h| {
+                dropped.get()
+                    && !h.app().mount_prompts.prompt.is_open()
+                    && h.app().browser().active_location().as_ref() == Some(&loc2)
+            }));
+        },
+    );
 }

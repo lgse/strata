@@ -22,6 +22,8 @@ use crate::{
 struct ActiveMount {
     cancellable: gio::Cancellable,
     retry_prompt: Option<(u64, WeakLater<App>)>,
+    /// Generation for a non-dialog `Navigate` mount; supersedes on explicit descent.
+    navigation_generation: Option<u64>,
 }
 
 struct MountedAttempt {
@@ -174,17 +176,35 @@ pub(crate) fn cancel_active_mount_if_same(app: &mut App, cancellable: &gio::Canc
     }
 }
 
-pub(crate) fn track_active_mount(app: &mut App, cancellable: gio::Cancellable) {
+fn cancel_stale_active_mount(app: &mut App, generation: u64) -> bool {
+    let stale = app
+        .open_failed
+        .active_mount
+        .as_ref()
+        .and_then(|active| active.navigation_generation)
+        .is_some_and(|expected| expected != generation);
+    stale && cancel_active_mount(app)
+}
+
+pub(super) fn track_active_mount(
+    app: &mut App,
+    cancellable: gio::Cancellable,
+    navigation_generation: Option<u64>,
+) {
     cancel_active_mount_inner(app);
     app.open_failed.active_mount = Some(ActiveMount {
         cancellable,
         retry_prompt: None,
+        navigation_generation,
     });
 }
 
-pub(super) fn replace_active_mount(app: &mut App) -> gio::Cancellable {
+pub(super) fn replace_active_mount(
+    app: &mut App,
+    navigation_generation: Option<u64>,
+) -> gio::Cancellable {
     let cancellable = gio::Cancellable::new();
-    track_active_mount(app, cancellable.clone());
+    track_active_mount(app, cancellable.clone(), navigation_generation);
     cancellable
 }
 
@@ -349,6 +369,9 @@ fn handle_rejection(app: &mut App, rejection: Rejection, tx: &mut Tx) {
     if mount_requested && reported.is_none() {
         return;
     }
+    let tab = shell::tabs::shown_tab(app);
+    let restored =
+        matches!(rejection.opened, Opened::ByPath) && shell::tabs::take_restored_remote(app, tab);
     if matches!(rejection.opened, Opened::ByPath)
         && fail_by_path_rejection(app, &rejection.error, tx)
     {
@@ -356,6 +379,9 @@ fn handle_rejection(app: &mut App, rejection: Rejection, tx: &mut Tx) {
     }
     if let Some(admin) = reported {
         report(app, rejection.opened, &rejection.error, admin);
+    }
+    if restored && app.browser.active_location().is_none() {
+        shell::tabs::session::fallback_restored_tab(app, tab, tx);
     }
 }
 
@@ -385,6 +411,10 @@ impl Part for OpenFailed {
 
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
         Some(Box::new(|event, browser, heard| match event {
+            BrowserEvent::NavigationStarting { .. } => {
+                let generation = browser.navigation_generation();
+                heard.then(move |app: &mut App, _| cancel_stale_active_mount(app, generation));
+            }
             BrowserEvent::Reset => {
                 heard.then(|app: &mut App, _| {
                     clear_pending_credentials(app);

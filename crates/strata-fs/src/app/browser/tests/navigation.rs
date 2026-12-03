@@ -55,9 +55,11 @@ fn boundary_worker_validation_retry_cancellation_and_recent() {
     assert_eq!(browser.location_at(1), None);
     tree.answer_validation(&child);
     assert_eq!(browser.location_at(1), Some(child.clone()));
+    let gen_before_show = browser.navigation_generation();
     browser.show_child(1, shown.clone());
     assert!(tree.validations.borrow().is_empty());
     assert_eq!(browser.location_at(2), Some(shown));
+    assert_eq!(browser.navigation_generation(), gen_before_show);
     assert_eq!(browser.navigate_input("/elsewhere"), Ok(()));
     assert_eq!(browser.active_location(), Some(child));
     tree.answer_validation(&typed);
