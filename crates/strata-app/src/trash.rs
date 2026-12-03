@@ -31,7 +31,7 @@ pub(crate) mod empty;
 pub(crate) mod restore;
 mod sizes;
 
-use dialog::{Confirm, Kind};
+use dialog::{Confirm, ConfirmSpec, Kind};
 pub(crate) use sizes::{Reach, deletion_reach};
 use sizes::{permanent_delete_subtitle, size_text};
 
@@ -251,7 +251,16 @@ fn apply_queued(app: &mut App, queued: Queued, tx: &mut Tx) {
             retrying,
         } => {
             prune_waiting(app, origin_tab, &entries);
-            delete_confirmed(app, origin_tab, entries, remote, retrying, tx);
+            delete_confirmed(
+                app,
+                DeleteRequest {
+                    origin_tab,
+                    entries,
+                    remote,
+                    retrying,
+                },
+                tx,
+            );
         }
         Queued::Cancel {
             origin_tab,
@@ -290,13 +299,26 @@ fn open_next_waiting(app: &mut App) {
 /// so a confirmation belonging to another tab survives switching or closing an unrelated tab.
 pub(crate) fn carry_confirm(from: &mut Trash, to: &mut Trash) {
     if from.open {
-        to.opened = to.opened.max(from.opened);
-        to.confirm = from.confirm.take();
-        to.open = std::mem::replace(&mut from.open, false);
-        if let Some(earlier) = to.sizing.take() {
-            earlier.abort();
+        from.open = false;
+        let sizing = from.sizing.take();
+        let to_busy = to.open || to.empty.open || to.empty.is_running() || to.restore.open;
+        if to_busy {
+            if let Some(task) = sizing {
+                task.abort();
+            }
+            if let Some(confirm) = from.confirm.take() {
+                to.waiting
+                    .push_front((confirm.origin_tab, confirm.entries, confirm.kind));
+            }
+        } else {
+            to.opened = to.opened.max(from.opened);
+            to.confirm = from.confirm.take();
+            to.open = true;
+            if let Some(earlier) = to.sizing.take() {
+                earlier.abort();
+            }
+            to.sizing = sizing;
         }
-        to.sizing = from.sizing.take();
     }
     to.queued.append(&mut from.queued);
     to.waiting.append(&mut from.waiting);
@@ -635,7 +657,13 @@ fn show_for_tab(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, kind
     let later = shell::window_later(app);
     let trash = &mut app.trash;
     trash.opened += 1;
-    let mut confirm = Confirm::new(origin_tab, entries, kind, reach, trash.opened);
+    let mut confirm = Confirm::new(ConfirmSpec {
+        origin_tab,
+        entries,
+        kind,
+        reach,
+        generation: trash.opened,
+    });
     confirm.cursor = browser
         .focused_item()
         .map(|(depth, _, entry)| (depth, entry.location));
@@ -653,6 +681,7 @@ fn show_for_tab(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, kind
     let task = size_in_background(
         &later,
         SizeRequest {
+            origin_tab,
             entries,
             kind,
             reach,
@@ -665,32 +694,55 @@ fn show_for_tab(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, kind
 }
 
 struct SizeRequest {
+    origin_tab: TabKey,
     entries: Vec<FileEntry>,
     kind: Kind,
     reach: Reach,
     generation: u64,
 }
 
-fn active_confirm(app: &mut App, generation: u64) -> Option<&mut Confirm> {
+struct LinkSizeTarget {
+    origin_tab: Option<TabKey>,
+    generation: u64,
+    index: usize,
+}
+
+fn active_confirm(
+    app: &mut App,
+    origin_tab: Option<TabKey>,
+    generation: u64,
+) -> Option<&mut Confirm> {
     if !app.trash.open {
         return None;
     }
-    app.trash
-        .confirm
-        .as_mut()
-        .filter(|confirm| confirm.generation == generation)
+    app.trash.confirm.as_mut().filter(|confirm| {
+        confirm.generation == generation && origin_tab.is_none_or(|tab| confirm.origin_tab == tab)
+    })
 }
 
+#[cfg(test)]
 fn publish_link_size(later: &Later<App>, generation: u64, index: usize, size: &MetadataValue<u64>) {
-    if index >= dialog::MAX_ROWS {
+    publish_link_size_for(
+        later,
+        LinkSizeTarget {
+            origin_tab: None,
+            generation,
+            index,
+        },
+        size,
+    );
+}
+
+fn publish_link_size_for(later: &Later<App>, target: LinkSizeTarget, size: &MetadataValue<u64>) {
+    if target.index >= dialog::MAX_ROWS {
         return;
     }
     let text = size_text(size);
     later.then(move |app: &mut App, _| {
-        let Some(confirm) = active_confirm(app, generation) else {
+        let Some(confirm) = active_confirm(app, target.origin_tab, target.generation) else {
             return false;
         };
-        let Some(metadata) = confirm.metadata.get_mut(index) else {
+        let Some(metadata) = confirm.metadata.get_mut(target.index) else {
             return false;
         };
         if *metadata == text {
@@ -705,6 +757,7 @@ fn size_in_background(later: &Later<App>, request: SizeRequest) -> glib::JoinHan
     let later = later.clone();
     glib::MainContext::default().spawn_local(async move {
         let SizeRequest {
+            origin_tab,
             entries,
             kind,
             reach,
@@ -712,18 +765,34 @@ fn size_in_background(later: &Later<App>, request: SizeRequest) -> glib::JoinHan
         } = request;
         if kind == Kind::Trash {
             sizes::size_visible_file_links(&entries, dialog::MAX_ROWS, |index, size| {
-                publish_link_size(&later, generation, index, size);
+                publish_link_size_for(
+                    &later,
+                    LinkSizeTarget {
+                        origin_tab: Some(origin_tab),
+                        generation,
+                        index,
+                    },
+                    size,
+                );
             })
             .await;
             return;
         }
         let summary = sizes::aggregate_directory_summary(&entries, |index, size| {
-            publish_link_size(&later, generation, index, size);
+            publish_link_size_for(
+                &later,
+                LinkSizeTarget {
+                    origin_tab: Some(origin_tab),
+                    generation,
+                    index,
+                },
+                size,
+            );
         })
         .await;
         let subtitle = permanent_delete_subtitle(reach, &summary);
         later.then(move |app: &mut App, _| {
-            let Some(confirm) = active_confirm(app, generation) else {
+            let Some(confirm) = active_confirm(app, Some(origin_tab), generation) else {
                 return false;
             };
             confirm.subtitle = subtitle;
@@ -783,14 +852,20 @@ fn not_again(asked: &mut Vec<FileEntry>, deleting: &[FileEntry]) {
     asked.retain(|entry| !deleting.iter().any(|gone| gone.location == entry.location));
 }
 
-fn delete_confirmed(
-    app: &mut App,
+struct DeleteRequest {
     origin_tab: TabKey,
     entries: Vec<FileEntry>,
     remote: bool,
     retrying: bool,
-    tx: &mut Tx,
-) {
+}
+
+fn delete_confirmed(app: &mut App, request: DeleteRequest, tx: &mut Tx) {
+    let DeleteRequest {
+        origin_tab,
+        entries,
+        remote,
+        retrying,
+    } = request;
     let Some(browser) = shell::tabs::tab_browser(app, origin_tab).cloned() else {
         return;
     };

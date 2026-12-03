@@ -59,6 +59,7 @@ pub(super) struct Ops {
     preparing_handoffs: HashMap<BgKey, OpId>,
     pending_send_to: HashMap<BgKey, PendingSendToCompletion>,
     finished_send_to: HashMap<TabKey, FinishedSendToCompletion>,
+    pre_docked: HashSet<BgKey>,
     pub(super) just_docked: HashMap<TabKey, OperationRequestId>,
     pub(super) queued_cancels: Vec<OpId>,
     pub(super) notice_actions: HashMap<OpId, NoticeAction>,
@@ -78,6 +79,7 @@ impl Default for Ops {
             preparing_handoffs: HashMap::new(),
             pending_send_to: HashMap::new(),
             finished_send_to: HashMap::new(),
+            pre_docked: HashSet::new(),
             just_docked: HashMap::new(),
             queued_cancels: Vec::new(),
             notice_actions: HashMap::new(),
@@ -150,6 +152,7 @@ impl Ops {
             .retain(|&(owner, _), _| owner != tab);
         self.pending_send_to.retain(|&(owner, _), _| owner != tab);
         self.finished_send_to.remove(&tab);
+        self.pre_docked.retain(|&(owner, _)| owner != tab);
         self.just_docked.remove(&tab);
         if let Some(fg) = self.foreground.remove(&tab) {
             self.dock.remove(fg.op_id);
@@ -268,6 +271,10 @@ impl Ops {
         }
     }
 
+    fn take_pre_docked(&mut self, tab: TabKey, request_id: OperationRequestId) -> bool {
+        self.pre_docked.remove(&(tab, request_id))
+    }
+
     pub(super) fn promote_foreground_to_background(
         &mut self,
         tab: TabKey,
@@ -280,9 +287,14 @@ impl Ops {
             .then(|| self.foreground.remove(&tab))
             .flatten()
         else {
+            // The matching `*_Started` event has not drained yet; remember that this op
+            // was already docked so `on_*_started` still tracks it in `background` even
+            // if it finishes before `*_Started` runs.
+            self.pre_docked.insert((tab, request_id));
             return;
         };
         tracked.docked = true;
+        self.dock.set_placement(tracked.op_id, Placement::Dock);
         self.background.insert((tab, request_id), tracked);
         self.set_just_docked(tab, Some(request_id));
     }
@@ -546,8 +558,13 @@ pub(super) fn on_transfer_started(app: &mut App, tab: TabKey, start: StartedTran
         app.progress_dock.ops.dock.remove(previous.op_id);
         crate::motion::discard_for_op(app, tab, previous.request_id);
     }
-    let docked = start.backgroundable.filter(|req_id| {
-        browser.background_file_operation(*req_id) || browser.is_background_operation(*req_id)
+    let pre_docked = start
+        .backgroundable
+        .filter(|req_id| app.progress_dock.ops.take_pre_docked(tab, *req_id));
+    let docked = pre_docked.or_else(|| {
+        start.backgroundable.filter(|req_id| {
+            browser.background_file_operation(*req_id) || browser.is_background_operation(*req_id)
+        })
     });
     app.progress_dock.ops.set_just_docked(tab, docked);
     if docked.is_some() {
@@ -773,8 +790,13 @@ pub(super) fn on_archive_started(app: &mut App, tab: TabKey, start: StartedArchi
     if let Some(replaced) = previous.filter(|_| kept.is_none()) {
         app.progress_dock.ops.dock.remove(replaced);
     }
-    let docked = start.backgroundable.filter(|req_id| {
-        browser.background_file_operation(*req_id) || browser.is_background_operation(*req_id)
+    let pre_docked = start
+        .backgroundable
+        .filter(|req_id| app.progress_dock.ops.take_pre_docked(tab, *req_id));
+    let docked = pre_docked.or_else(|| {
+        start.backgroundable.filter(|req_id| {
+            browser.background_file_operation(*req_id) || browser.is_background_operation(*req_id)
+        })
     });
     app.progress_dock.ops.set_just_docked(tab, docked);
     let archive_destination = docked.and_then(|_| archive::take_pending_destination(app, tab));
@@ -911,13 +933,16 @@ pub(super) fn on_removal_started(app: &mut App, tab: TabKey, start: StartedRemov
         crate::motion::discard_for_op(app, tab, previous.request_id);
     }
     // No longer the browser's own: docked by someone else, or over before this ran.
+    let pre_docked = start
+        .backgroundable
+        .filter(|req_id| app.progress_dock.ops.take_pre_docked(tab, *req_id));
     let backgrounded = start
         .backgroundable
         .filter(|req_id| browser.background_file_operation(*req_id));
     if let Some(req_id) = backgrounded {
         crate::trash::dock_trashing(app, tab, req_id);
     }
-    let docked = backgrounded.or_else(|| {
+    let docked = pre_docked.or(backgrounded).or_else(|| {
         start
             .backgroundable
             .filter(|req_id| !browser.is_current_operation(*req_id))

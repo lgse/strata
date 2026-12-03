@@ -389,6 +389,40 @@ fn run_late_preparing_move_guard(mut host: Offscreen) {
         },
     );
     assert!(host.run_until(PATIENCE, |h| !h.app().browser().has_foreground_operation()));
+
+    // 4. Pre-docking a backgroundable copy that finishes before TransferStarted drains leaves no stuck dialog.
+    let tab = shell::tabs::shown_tab(host.app());
+    let (dst_l2, cp_l) = (Location::local(&disk.disk), Location::local(&move_src));
+    let held_finish = held.clone();
+    host.runtime().update(move |app, _| {
+        app.browser.transfer(
+            dst_l2,
+            vec![PasteItem {
+                source: cp_l,
+                conflict: TransferConflict::FailIfExists,
+                target_name: None,
+            }],
+            false,
+            false,
+        );
+        let cp_req = app.browser.last_started_operation().expect("cp_req");
+        assert!(super::super::dock_foreground_if_backgroundable(app, tab));
+        held_finish.emit(
+            cp_req,
+            OperationEvent::Pasted {
+                request_id: cp_req,
+                locations: Vec::new(),
+            },
+        );
+    });
+    host.step_virtual(0.0);
+    host.step_virtual(0.4);
+    assert!(
+        !dialog_open(host.app())
+            && host.app().progress_dock.ops.foreground_op_id(tab).is_none()
+            && !host.app().browser().has_foreground_operation()
+            && !host.app().browser().has_background_operations()
+    );
 }
 
 #[test]
@@ -450,4 +484,33 @@ fn run_hidden_tab_conflict_prompt(mut host: Offscreen) {
     host.step_virtual(0.0);
     assert_eq!(shell::tabs::shown_tab(host.app()), tab3);
     assert!(!conflict_dialog::is_open(host.app()));
+
+    // 3. Closing the shown origin tab dismisses its modal before switching so focus restores to next tab.
+    let other3 = tempfile::tempdir().expect("other3");
+    let ol3 = Location::local(other3.path());
+    let mut tab4 = tab3;
+    host.runtime().update(|app, tx| {
+        tab4 = shell::tabs::open(app, Some(ol3.clone()), 1, tx);
+        shell::tabs::show(app, tab3, tx);
+    });
+    host.step_virtual(0.0);
+    let mut disk3 = SlowDisk::new(true);
+    disk3.paste(&mut host, false);
+    host.step_virtual(0.0);
+    disk3.release();
+    assert!(host.run_until(PATIENCE, |h| conflict_dialog::is_open(h.app())));
+    while host.turn() {}
+
+    host.runtime()
+        .update(move |app, tx| assert!(shell::tabs::close(app, tab3, tx)));
+    host.step_virtual(0.0);
+    let mut focused_after = None;
+    let mut expected_view = None;
+    host.runtime().update(|app, tx| {
+        focused_after = tx.focused().map(str::to_owned);
+        expected_view = shell::view_focus(app).map(str::to_owned);
+    });
+    assert_eq!(shell::tabs::shown_tab(host.app()), tab4);
+    assert!(!conflict_dialog::is_open(host.app()));
+    assert_eq!(focused_after, expected_view);
 }

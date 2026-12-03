@@ -52,14 +52,24 @@ pub(super) struct Confirm {
     pub(super) generation: u64,
 }
 
+/// Parameters needed to construct one [`Confirm`] prompt.
+pub(super) struct ConfirmSpec {
+    pub(super) origin_tab: TabKey,
+    pub(super) entries: Vec<FileEntry>,
+    pub(super) kind: Kind,
+    pub(super) reach: Reach,
+    pub(super) generation: u64,
+}
+
 impl Confirm {
-    pub(super) fn new(
-        origin_tab: TabKey,
-        entries: Vec<FileEntry>,
-        kind: Kind,
-        reach: Reach,
-        generation: u64,
-    ) -> Self {
+    pub(super) fn new(spec: ConfirmSpec) -> Self {
+        let ConfirmSpec {
+            origin_tab,
+            entries,
+            kind,
+            reach,
+            generation,
+        } = spec;
         let metadata = entries.iter().take(MAX_ROWS).map(metadata_text).collect();
         Self {
             origin_tab,

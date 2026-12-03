@@ -411,6 +411,18 @@ impl Dock {
         self.ops.iter().find(|o| o.id == id)
     }
 
+    /// Moves an existing operation between `Placement::Dialog` and `Placement::Dock`.
+    pub fn set_placement(&mut self, id: OpId, placement: Placement) -> bool {
+        let Some(op) = self.op_mut(id) else {
+            return false;
+        };
+        if op.spec.placement == placement {
+            return false;
+        }
+        op.spec.placement = placement;
+        true
+    }
+
     fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
         self.ops.iter_mut().find(|o| o.id == id)
     }

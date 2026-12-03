@@ -837,15 +837,17 @@ pub(crate) fn close(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
     let next = order.get(at + 1).or_else(|| order.get(at - 1)).copied();
     // Out of the order first: showing a tab drains the queue, where another close may run.
     app.window.tabs.order.remove(at);
+    // Dismiss modals owned by the closing tab before showing `next` so `show` can restore
+    // keyboard focus cleanly while unrelated-tab modals stay open and carried across.
+    crate::conflict_dialog::on_tab_closed(app, key);
+    crate::error_dialog::on_tab_closed(app, key);
+    crate::trash::on_tab_closed(app, key);
     if key == app.window.here.key
         && let Some(next) = next
     {
         show(app, next, tx);
     }
     crate::transfer::on_tab_closed(app, key);
-    crate::conflict_dialog::on_tab_closed(app, key);
-    crate::error_dialog::on_tab_closed(app, key);
-    crate::trash::on_tab_closed(app, key);
     drop(app.window.tabs.take(key));
     super::ids_prune::prune_if_needed(app);
     session::persist_session(app);

@@ -699,4 +699,29 @@ fn run_hidden_tab_delete_retry(mut host: Offscreen) {
     assert!(host.run_until(PATIENCE, |h| {
         !h.app().browser().has_background_operations()
     }));
+
+    // 3. carry_confirm defers into waiting instead of stacking on an open Empty Trash dialog.
+    let mut tab3 = tab1;
+    host.runtime().update(|app, tx| {
+        tab3 = shell::tabs::open(app, Some(loc2.clone()), 1, tx);
+        app.trash.empty.open = true;
+        shell::tabs::show(app, tab1, tx);
+        let entries = app.browser.entries_named(&HashSet::from(["a.txt".into()]));
+        crate::trash::show_for_tab(app, tab1, entries, crate::trash::Kind::TrashUnavailable);
+        assert!(app.trash.open);
+        shell::tabs::show(app, tab3, tx);
+    });
+    assert!(
+        !host.app().trash.open
+            && host.app().trash.empty.open
+            && !host.app().trash.waiting.is_empty()
+    );
+    host.runtime().update(|app, _| app.trash.empty.open = false);
+    wait_dialog_title(&mut host, "Permanently delete 1 item?");
+    assert_eq!(
+        host.app().trash.confirm.as_ref().map(|c| c.origin_tab),
+        Some(tab1)
+    );
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    wait_no_dialog(&mut host);
 }

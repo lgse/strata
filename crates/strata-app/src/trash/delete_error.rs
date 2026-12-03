@@ -77,14 +77,23 @@ pub(crate) fn background_completed_with_errors(
     let require_choice = failed.others_failed || has_foreground;
     show_partial_operation_failure_for_tab(
         app,
-        tab,
-        failed.message,
-        failed.blocker,
-        DeleteErrorRetry {
-            entries,
-            require_choice,
+        PartialFailure {
+            origin_tab: tab,
+            message: failed.message,
+            blocker: failed.blocker,
+            retry: DeleteErrorRetry {
+                entries,
+                require_choice,
+            },
         },
     )
+}
+
+struct PartialFailure {
+    origin_tab: TabKey,
+    message: String,
+    blocker: Option<DeleteBlocker>,
+    retry: DeleteErrorRetry,
 }
 
 pub(super) fn show_partial_operation_failure(
@@ -94,16 +103,24 @@ pub(super) fn show_partial_operation_failure(
     retry: DeleteErrorRetry,
 ) -> bool {
     let origin_tab = shell::tabs::shown_tab(app);
-    show_partial_operation_failure_for_tab(app, origin_tab, message, blocker, retry)
+    show_partial_operation_failure_for_tab(
+        app,
+        PartialFailure {
+            origin_tab,
+            message,
+            blocker,
+            retry,
+        },
+    )
 }
 
-fn show_partial_operation_failure_for_tab(
-    app: &mut App,
-    origin_tab: TabKey,
-    message: String,
-    blocker: Option<DeleteBlocker>,
-    retry: DeleteErrorRetry,
-) -> bool {
+fn show_partial_operation_failure_for_tab(app: &mut App, failure: PartialFailure) -> bool {
+    let PartialFailure {
+        origin_tab,
+        message,
+        blocker,
+        retry,
+    } = failure;
     if !retry.entries.is_empty() && !retry.require_choice {
         super::show_for_tab(app, origin_tab, retry.entries, Kind::TrashUnavailable);
         return true;

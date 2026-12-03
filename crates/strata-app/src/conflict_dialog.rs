@@ -198,13 +198,7 @@ pub(crate) fn prompt(
     prompt: ConflictPrompt,
     on_choice: impl Fn(&mut App, ConflictChoice, bool) + 'static,
 ) {
-    prompt_with_icon_for_tab(
-        app,
-        shell::tabs::shown_tab(app),
-        IconName::Copy,
-        prompt,
-        on_choice,
-    );
+    prompt_for_tab(app, shell::tabs::shown_tab(app), prompt, on_choice);
 }
 
 /// Opens a conflict prompt owned by `origin_tab`, so it survives closing unrelated tabs
@@ -215,7 +209,16 @@ pub(crate) fn prompt_for_tab(
     prompt: ConflictPrompt,
     on_choice: impl Fn(&mut App, ConflictChoice, bool) + 'static,
 ) {
-    prompt_with_icon_for_tab(app, origin_tab, IconName::Copy, prompt, on_choice);
+    enqueue_prompt(
+        app,
+        origin_tab,
+        Queued {
+            origin_tab: Some(origin_tab),
+            icon: IconName::Copy,
+            prompt,
+            on_choice: Rc::new(on_choice),
+        },
+    );
 }
 
 pub(crate) fn prompt_with_icon(
@@ -224,26 +227,24 @@ pub(crate) fn prompt_with_icon(
     prompt: ConflictPrompt,
     on_choice: impl Fn(&mut App, ConflictChoice, bool) + 'static,
 ) {
-    prompt_with_icon_for_tab(app, shell::tabs::shown_tab(app), icon, prompt, on_choice);
+    let origin_tab = shell::tabs::shown_tab(app);
+    enqueue_prompt(
+        app,
+        origin_tab,
+        Queued {
+            origin_tab: Some(origin_tab),
+            icon,
+            prompt,
+            on_choice: Rc::new(on_choice),
+        },
+    );
 }
 
-pub(crate) fn prompt_with_icon_for_tab(
-    app: &mut App,
-    origin_tab: TabKey,
-    icon: IconName,
-    prompt: ConflictPrompt,
-    on_choice: impl Fn(&mut App, ConflictChoice, bool) + 'static,
-) {
+fn enqueue_prompt(app: &mut App, origin_tab: TabKey, item: Queued) {
     if shell::tabs::tab_browser(app, origin_tab).is_none() {
         return;
     }
     let dialog = &mut app.conflict_dialog;
-    let item = Queued {
-        origin_tab: Some(origin_tab),
-        icon,
-        prompt,
-        on_choice: Rc::new(on_choice),
-    };
     if should_queue(dialog) {
         dialog.queued.push_back(item);
         if !dialog.open && !dialog.pending_callback {
@@ -318,6 +319,13 @@ fn dismiss(app: &mut App) {
     });
 }
 
+struct ChoiceCallback {
+    origin_tab: Option<TabKey>,
+    on_choice: OnChoice,
+    choice: ConflictChoice,
+    apply_to_all: bool,
+}
+
 fn choose(app: &mut App, choice: ConflictChoice) {
     if !app.conflict_dialog.open {
         return;
@@ -329,29 +337,36 @@ fn choose(app: &mut App, choice: ConflictChoice) {
     let Some(on_choice) = shown.on_choice.take() else {
         return;
     };
-    let apply_to_all = shown.apply_to_all;
+    let callback = ChoiceCallback {
+        origin_tab: shown.origin_tab,
+        on_choice,
+        choice,
+        apply_to_all: shown.apply_to_all,
+    };
     app.conflict_dialog.pending_callback = true;
     let later = app.conflict_dialog.later.clone();
     later.then(move |app, _| {
-        run_choice_callback(app, on_choice, choice, apply_to_all);
+        run_choice_callback(app, callback);
         true
     });
 }
 
-fn run_choice_callback(
-    app: &mut App,
-    on_choice: OnChoice,
-    choice: ConflictChoice,
-    apply_to_all: bool,
-) {
-    app.conflict_dialog.in_callback = true;
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        on_choice(app, choice, apply_to_all);
-    }));
-    app.conflict_dialog.in_callback = false;
-    app.conflict_dialog.pending_callback = false;
-    if let Err(payload) = outcome {
-        std::panic::resume_unwind(payload);
+fn run_choice_callback(app: &mut App, callback: ChoiceCallback) {
+    let alive = callback
+        .origin_tab
+        .is_none_or(|tab| shell::tabs::tab_browser(app, tab).is_some());
+    if alive {
+        app.conflict_dialog.in_callback = true;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (callback.on_choice)(app, callback.choice, callback.apply_to_all);
+        }));
+        app.conflict_dialog.in_callback = false;
+        app.conflict_dialog.pending_callback = false;
+        if let Err(payload) = outcome {
+            std::panic::resume_unwind(payload);
+        }
+    } else {
+        app.conflict_dialog.pending_callback = false;
     }
     advance_or_refocus(app);
 }

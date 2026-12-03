@@ -596,6 +596,7 @@ impl Columns {
                 .swap_from(depth, opening, focus, hands.look, hands.tx);
         }
         self.published_active = Some(self.state.active());
+        self.follow_active(hands.browser.active_depth(), hands.look, hands.tx);
         self.read_menu_keys(depth);
         self.held.push(self.held_now(depth));
         self.kept.push(Kept::default());
