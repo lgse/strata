@@ -569,3 +569,40 @@ fn run_chooser_hosted() {
         ));
     }
 }
+
+#[test]
+fn save_name_keeps_focus_when_a_folder_loads() {
+    let path = format!("{MODULE}::save_name_keeps_focus_when_a_folder_loads");
+    in_own_process(&path, &[], || {
+        let ui = UiThread::claim().expect("UI thread");
+        let folder = fixture();
+        let documents = Location::local(folder.path().join("documents"));
+        for mode in ["columns", "list", "icons"] {
+            let req = chooser_request(
+                folder.path().to_path_buf(),
+                ChooserKind::SaveFile {
+                    current_name: Some("report.md".into()),
+                },
+                vec![],
+            );
+            let (mut h, _chosen) = spawn_chooser(ui, mode, "", req, None);
+            // A folder that lists after the name took focus, as a slow first listing does.
+            h.app().open(documents.clone());
+            assert!(
+                h.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location() == Some(documents.clone())
+                        && h.app().browser().column_entry_counts(0).is_some()
+                }),
+                "{mode}: the chooser enters documents"
+            );
+            idle(&mut h);
+            type_text(&mut h, "notes");
+            idle(&mut h);
+            assert_eq!(
+                active(&h).name.text,
+                "notes.md",
+                "{mode}: typing replaces the stem"
+            );
+        }
+    });
+}

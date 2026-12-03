@@ -25,6 +25,7 @@ fn apply(app: &mut App, change: Change, tx: &mut Tx) -> bool {
         browser: &app.browser,
         look: &app.look,
         tx,
+        focus_on_enter: !app.chooser.name_focused(),
     };
     app.columns.apply(change, hands);
     for (from, to) in app.columns.take_relocated_thumbnails() {
