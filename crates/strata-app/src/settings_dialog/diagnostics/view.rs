@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, Tx, col, el, icon, row, text};
@@ -17,7 +18,7 @@ use super::{
 use crate::{
     App, buttons,
     settings_dialog::{
-        controls::{PageCtx, card_surface, group_card, panel_border},
+        controls::{PageCtx, card_surface, group_card, panel_border, row_pad},
         install_command::{CommandBoxSpec, command_box},
     },
 };
@@ -52,7 +53,7 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
             .iter()
             .copied()
             .filter(|id| check_enabled(*id, updater))
-            .map(|id| Some(check_row(&app.look, state, id)))
+            .map(|id| Some(check_row(ctx, state, id)))
             .collect();
         if let Some(card) = group_card(&app.look, rows) {
             items.push(card);
@@ -76,14 +77,17 @@ fn header_card(ctx: PageCtx<'_>, state: &DiagnosticsState) -> Option<El> {
     } else {
         "Copy report"
     });
-    let actions = row()
+    let stacked = ctx.layout.compact_content;
+    let actions = if stacked {
+        col()
+    } else {
+        row().flex_wrap().justify_end().items_center()
+    };
+    let actions = actions
         .w_full()
         .min_w(0.0)
         .pt(10.0)
         .gap(8.0)
-        .flex_wrap()
-        .justify_end()
-        .items_center()
         .child(action_button(
             look,
             ActionButtonSpec {
@@ -91,6 +95,7 @@ fn header_card(ctx: PageCtx<'_>, state: &DiagnosticsState) -> Option<El> {
                 label: copy_label,
                 primary: false,
                 disabled: !state.can_copy(),
+                stretched: stacked,
                 on_press: copy_report,
             },
         ))
@@ -101,23 +106,23 @@ fn header_card(ctx: PageCtx<'_>, state: &DiagnosticsState) -> Option<El> {
                 label: tr("Run"),
                 primary: true,
                 disabled: state.running,
+                stretched: stacked,
                 on_press: start,
             },
         ));
     let content = col()
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
-        .gap(3.0)
+        .padding(row_pad(ctx.app))
+        .gap(2.0)
         .child(
             ctx.search
-                .title(app, look, &tr("Run diagnostics"), kit.ty.ui_medium),
+                .title(app, look, &tr("Run diagnostics"), fonts::title(look)),
         )
         .child(
             text(keep_words_whole(&description))
                 .label(description)
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .wrap(),
         )
@@ -131,25 +136,33 @@ struct ActionButtonSpec {
     label: String,
     primary: bool,
     disabled: bool,
+    stretched: bool,
     on_press: fn(&mut App, &mut Tx),
 }
 
 fn action_button(look: &Look, spec: ActionButtonSpec) -> El {
-    let kit = &look.kit;
     let (fill, border, ink, hover, press, ring) = button_palette(look, spec.primary, spec.disabled);
     let mut btn = row()
         .role("button")
         .label(spec.label.clone())
-        .min_h(26.0)
+        .min_h(32.0)
         .px(11.0)
-        .py(4.0)
+        .py(3.0)
         .center()
         .radius(look.round(5.0))
         .fill(fill)
         .border(1.0, border)
         .focusable(!spec.disabled)
         .disabled(spec.disabled)
-        .child(text(spec.label).font(kit.ty.ui).color(ink).a11y_hidden());
+        .child(
+            text(spec.label)
+                .font(fonts::text(look))
+                .color(ink)
+                .a11y_hidden(),
+        );
+    if spec.stretched {
+        btn = btn.w_full();
+    }
     if spec.disabled {
         btn = btn.key(spec.key).layer_opacity(0.7);
         return btn;
@@ -212,7 +225,7 @@ fn summary_banner(look: &Look, state: &DiagnosticsState) -> El {
     };
     text(summary)
         .key("settings-diagnostics-summary")
-        .font(look.kit.ty.ui)
+        .font(fonts::text(look))
         .color(look.kit.c.text_muted)
         .px(4.0)
         .pt(18.0)
@@ -221,10 +234,10 @@ fn summary_banner(look: &Look, state: &DiagnosticsState) -> El {
 
 fn group_heading(look: &Look, heading: &str) -> El {
     text(tr(heading))
-        .font(look.ty.heading)
+        .font(fonts::heading(look))
         .color(look.kit.c.text_muted)
         .px(4.0)
-        .pt(24.0)
+        .pt(30.0)
         .pb(10.0)
 }
 
@@ -241,10 +254,10 @@ fn system_card(look: &Look, environment: &[(String, String)], narrow: bool) -> E
         .border(1.0, panel_border(look));
     for (label, value) in environment {
         let label_el = text(label.clone())
-            .font(kit.ty.ui_medium)
+            .font(fonts::title(look))
             .color(c.text_base);
         let value_el = text(value.clone())
-            .font(kit.ty.mono)
+            .font(fonts::text(look))
             .color(c.text_muted)
             .selectable(true)
             .wrap();
@@ -263,7 +276,7 @@ fn system_card(look: &Look, environment: &[(String, String)], narrow: bool) -> E
                 .min_w(0.0)
                 .px(18.0)
                 .py(3.0)
-                .gap(look.space.xl)
+                .gap(16.0)
                 .items_center()
                 .child(label_el.grow(1.0).min_w(0.0))
                 .child(value_el)
@@ -273,13 +286,14 @@ fn system_card(look: &Look, environment: &[(String, String)], narrow: bool) -> E
     card
 }
 
-fn check_row(look: &Look, state: &DiagnosticsState, id: CheckId) -> El {
+fn check_row(ctx: PageCtx<'_>, state: &DiagnosticsState, id: CheckId) -> El {
+    let look = &ctx.app.look;
     let kit = &look.kit;
     let c = &kit.c;
     let status = state.results.get(&id).map(|check| check.status);
     let mut copy = col().grow(1.0).min_w(0.0).gap(3.0).child(
         text(tr(format::title(id)))
-            .font(kit.ty.ui_medium)
+            .font(fonts::title(look))
             .color(c.text_base)
             .wrap(),
     );
@@ -288,7 +302,7 @@ fn check_row(look: &Look, state: &DiagnosticsState, id: CheckId) -> El {
         .key(format!("settings-diagnostics-row-{}", id.key()))
         .w_full()
         .min_w(0.0)
-        .padding(18.0)
+        .padding(row_pad(ctx.app))
         .gap(14.0)
         .items_start()
         .child(status_badge(look, status))
@@ -311,7 +325,11 @@ fn status_badge(look: &Look, status: Option<Status>) -> El {
             };
             el().role("image")
                 .label(tr(format::status_label(status)))
-                .child(icon(look.icon(glyph), 18.0).color(tint).a11y_hidden())
+                .child(
+                    icon(look.icon(glyph), fonts::icon_size(look, 18.0))
+                        .color(tint)
+                        .a11y_hidden(),
+                )
         }
     };
     el().size(18.0, 18.0).pt(1.0).center().child(inner)
@@ -323,7 +341,7 @@ fn append_check_body(look: &Look, state: &DiagnosticsState, id: CheckId, mut cop
     let Some(check) = state.results.get(&id) else {
         return copy.child(
             text(tr("Checking…"))
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .wrap(),
         );
@@ -337,7 +355,7 @@ fn append_check_body(look: &Look, state: &DiagnosticsState, id: CheckId, mut cop
     copy = copy.child(
         text(keep_words_whole(&msg))
             .label(msg)
-            .font(kit.ty.small)
+            .font(fonts::description(look))
             .color(msg_color)
             .selectable(true)
             .wrap(),
@@ -368,7 +386,7 @@ fn fix_block(look: &Look, state: &DiagnosticsState, id: CheckId, hint: InstallHi
             box_el = box_el
                 .child(
                     text(tr("Install with:"))
-                        .font(kit.ty.small)
+                        .font(fonts::description(look))
                         .color(c.text_muted)
                         .wrap(),
                 )
@@ -378,7 +396,12 @@ fn fix_block(look: &Look, state: &DiagnosticsState, id: CheckId, hint: InstallHi
                     Ok(msg) => (msg.clone(), c.text_muted),
                     Err(err) => (err.clone(), c.danger.fg),
                 };
-                box_el = box_el.child(text(message).font(kit.ty.small).color(color).wrap());
+                box_el = box_el.child(
+                    text(message)
+                        .font(fonts::description(look))
+                        .color(color)
+                        .wrap(),
+                );
             }
         }
         InstallHint::Package(package) => {
@@ -387,7 +410,12 @@ fn fix_block(look: &Look, state: &DiagnosticsState, id: CheckId, hint: InstallHi
                 package = package
             )
             .into_owned();
-            box_el = box_el.child(text(text_val).font(kit.ty.small).color(c.text_muted).wrap());
+            box_el = box_el.child(
+                text(text_val)
+                    .font(fonts::description(look))
+                    .color(c.text_muted)
+                    .wrap(),
+            );
         }
     }
     box_el

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{Placement, TextInput, popover};
 use strata_components::scroll::Bar;
@@ -292,7 +293,12 @@ fn category_chip(look: &Look, name: &'static str, active: bool) -> El {
         .focusable(true)
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)
-        .child(text(label).font(kit.ty.small).color(ink).a11y_hidden())
+        .child(
+            text(label)
+                .font(fonts::description(look))
+                .color(ink)
+                .a11y_hidden(),
+        )
         .on_press(move |app: &mut App| {
             if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
                 editor.examples_category = name;
@@ -314,7 +320,7 @@ fn template_list(look: &Look, bar: &Bar, visible: &[&'static ActionExample]) -> 
     if visible.is_empty() {
         inner = inner.child(
             text(tr("No templates match your search."))
-                .font(look.kit.ty.small)
+                .font(fonts::description(look))
                 .color(look.kit.c.text_muted)
                 .padding(8.0)
                 .wrap(),
@@ -355,7 +361,7 @@ fn template_row(look: &Look, example: &'static ActionExample) -> El {
     let req_line = rust_i18n::t!("Requires: %{value1}", value1 = requirement_text).into_owned();
     let note = |copy: String| {
         text(copy)
-            .font(kit.ty.small)
+            .font(fonts::description(look))
             .color(c.text_muted)
             .wrap()
             .a11y_hidden()
@@ -395,7 +401,7 @@ fn template_row_heading(look: &Look, name: &str, runtime_label: &str) -> El {
         .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.40))
         .child(
             text(runtime_label.to_owned())
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .a11y_hidden(),
         );
@@ -405,7 +411,7 @@ fn template_row_heading(look: &Look, name: &str, runtime_label: &str) -> El {
         .items_center()
         .child(
             text(name.to_owned())
-                .font(kit.ty.ui_medium)
+                .font(fonts::title(look))
                 .color(c.text_base)
                 .grow(1.0)
                 .a11y_hidden(),
@@ -447,7 +453,12 @@ fn replace_confirmation(look: &Look, pending: &'static ActionExample, divider: C
         .py(10.0)
         .gap(8.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], divider)
-        .child(text(question).font(kit.ty.small).color(c.text_muted).wrap())
+        .child(
+            text(question)
+                .font(fonts::description(look))
+                .color(c.text_muted)
+                .wrap(),
+        )
         .child(
             row()
                 .w_full()

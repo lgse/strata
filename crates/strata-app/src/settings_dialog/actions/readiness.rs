@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use rune::{El, icon, row, text};
 use strata_core::{
     i18n::tr,
@@ -173,12 +174,16 @@ pub(super) fn indicator(look: &Look, state: &ReadinessState) -> Option<El> {
             .key("settings-action-readiness")
             .gap(6.0)
             .items_center()
-            .child(icon(look.icon(glyph), 15.0).color(icon_color).a11y_hidden())
+            .child(
+                icon(look.icon(glyph), fonts::icon_size(look, 15.0))
+                    .color(icon_color)
+                    .a11y_hidden(),
+            )
             .child(
                 text(label.clone())
                     .label(label)
                     .description(detail)
-                    .font(kit.ty.small)
+                    .font(fonts::description(look))
                     .color(text_color),
             ),
     )

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, Icon, Pixels, SurfaceFit, Tx, col, el, icon, row, text};
@@ -11,7 +12,7 @@ use strata_kit::{icons::IconName, look::Look};
 use super::{REFRESH_KEY, catalog, installed, open_folder, refresh};
 use crate::{
     App, buttons,
-    settings_dialog::controls::{PageCtx, PickHandler, group_card, panel_border},
+    settings_dialog::controls::{PageCtx, PickHandler, group_card, panel_border, row_pad},
 };
 
 const HEADER_DESCRIPTION: &str = "Optional integrations bundled with Strata connect the context menu to other apps and services, such as sending files to a phone. They run with your permissions, like any program you install.";
@@ -26,7 +27,7 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
     if let Some(header) = header_card(ctx) {
         items.push(header);
     }
-    if let Some(section) = installed::section(app, state, ctx.layout.compact_content) {
+    if let Some(section) = installed::section(app, state) {
         items.push(section);
     }
     items.extend(catalog::section(app, state, ctx.layout));
@@ -39,27 +40,32 @@ fn header_card(ctx: PageCtx<'_>) -> Option<El> {
     let kit = &look.kit;
     let c = &kit.c;
     let description = tr(HEADER_DESCRIPTION);
-    let mut actions = row()
-        .w_full()
-        .min_w(0.0)
-        .pt(8.0)
-        .gap(8.0)
-        .flex_wrap()
-        .justify_end()
-        .items_center()
-        .child(icon_label_button(
-            look,
-            IconLabelButton {
-                key: REFRESH_KEY.to_owned(),
-                icon: IconName::Refresh,
-                label: tr("Refresh"),
-                accessible: tr("Refresh"),
-                disabled: false,
-                on_press: Rc::new(|app, _| refresh(app)),
-            },
-        ));
+    let stacked = ctx.layout.compact_content;
+    let stretch = |button: El| if stacked { button.w_full() } else { button };
+    let actions = if stacked {
+        col()
+    } else {
+        row().flex_wrap().justify_end().items_center()
+    };
+    let mut actions =
+        actions
+            .w_full()
+            .min_w(0.0)
+            .pt(6.0)
+            .gap(8.0)
+            .child(stretch(icon_label_button(
+                look,
+                IconLabelButton {
+                    key: REFRESH_KEY.to_owned(),
+                    icon: IconName::Refresh,
+                    label: tr("Refresh"),
+                    accessible: tr("Refresh"),
+                    disabled: false,
+                    on_press: Rc::new(|app, _| refresh(app)),
+                },
+            )));
     if app.settings_dialog.integrations.source.root.is_some() {
-        actions = actions.child(icon_label_button(
+        actions = actions.child(stretch(icon_label_button(
             look,
             IconLabelButton {
                 key: "integrations-open-folder".to_owned(),
@@ -69,22 +75,21 @@ fn header_card(ctx: PageCtx<'_>) -> Option<El> {
                 disabled: false,
                 on_press: Rc::new(|app, _| open_folder(app)),
             },
-        ));
+        )));
     }
     let content = col()
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
-        .gap(3.0)
+        .padding(row_pad(ctx.app))
+        .gap(2.0)
         .child(
             ctx.search
-                .title(app, look, &tr("Integrations"), kit.ty.ui_medium),
+                .title(app, look, &tr("Integrations"), fonts::title(look)),
         )
         .child(
             text(keep_words_whole(&description))
                 .label(description)
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .wrap(),
         )
@@ -103,7 +108,11 @@ pub(super) fn counted_heading(look: &Look, heading: &str, count: usize) -> El {
         .px(4.0)
         .gap(8.0)
         .items_center()
-        .child(text(tr(heading)).font(look.ty.heading).color(c.text_muted))
+        .child(
+            text(tr(heading))
+                .font(fonts::heading(look))
+                .color(c.text_muted),
+        )
         .child(
             el().px(7.0)
                 .py(1.0)
@@ -111,7 +120,7 @@ pub(super) fn counted_heading(look: &Look, heading: &str, count: usize) -> El {
                 .fill(kit.alpha(c.std_border, c.std_border.a * 0.35))
                 .child(
                     text(integer(count as u64))
-                        .font(kit.ty.small)
+                        .font(fonts::badge(look))
                         .color(c.text_muted),
                 ),
         )
@@ -166,8 +175,7 @@ pub(super) fn icon_label_button(look: &Look, spec: IconLabelButton) -> El {
         .role("button")
         .label(spec.accessible)
         .min_h(28.0)
-        .px(11.0)
-        .py(4.0)
+        .px(8.0)
         .gap(6.0)
         .center()
         .radius(look.round(5.0))
@@ -175,8 +183,17 @@ pub(super) fn icon_label_button(look: &Look, spec: IconLabelButton) -> El {
         .border(1.0, border)
         .focusable(!spec.disabled)
         .disabled(spec.disabled)
-        .child(icon(look.icon(spec.icon), 14.0).color(ink).a11y_hidden())
-        .child(text(spec.label).font(kit.ty.ui).color(ink).a11y_hidden());
+        .child(
+            icon(look.icon(spec.icon), fonts::icon_size(look, 16.0))
+                .color(ink)
+                .a11y_hidden(),
+        )
+        .child(
+            text(spec.label)
+                .font(fonts::text(look))
+                .color(ink)
+                .a11y_hidden(),
+        );
     if spec.disabled {
         return btn.key(spec.key).layer_opacity(0.6);
     }
@@ -198,7 +215,7 @@ pub(super) fn note_text(look: &Look, message: String, error: bool) -> El {
     };
     text(keep_words_whole(&message))
         .label(message)
-        .font(look.kit.ty.small)
+        .font(fonts::description(look))
         .color(color)
         .wrap()
 }

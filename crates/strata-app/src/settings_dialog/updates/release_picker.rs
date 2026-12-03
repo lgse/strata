@@ -2,9 +2,10 @@
 
 //! "Install a specific release" picker row and lazily loaded release menu.
 
+use crate::settings_dialog::fonts;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use rune::{Cursor, El, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, KeyEvent, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Placement, popover};
 use strata_components::scroll::Bar;
 use strata_core::i18n::tr;
@@ -20,8 +21,9 @@ use crate::{
     App, buttons,
     commands::{self, Situation},
     settings_dialog::controls::{
-        PageCtx, RowSpec, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar,
-        choice_colors, next_choice_stop, option_row, settings_bar, settings_bar_look,
+        ChoiceWidth, PageCtx, RowSpec, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET,
+        bounded_scroll_with_bar, choice_face, next_choice_stop, option_row, settings_bar,
+        settings_bar_look,
     },
     shell,
 };
@@ -400,62 +402,17 @@ fn toggle_button(
     (title, current): (&str, &str),
     (compact, disabled, is_open): (bool, bool, bool),
 ) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
-    let (fill, border, ink) = choice_colors(look, disabled, is_open);
-    let label_slot = if compact {
-        row().grow(1.0).min_w(0.0).child(
-            text(current.to_owned())
-                .font(kit.ty.ui)
-                .color(ink)
-                .truncate()
-                .a11y_hidden(),
-        )
+    let width = if compact {
+        ChoiceWidth::Stretched
     } else {
-        el().grow(1.0).center().child(
-            text(current.to_owned())
-                .font(kit.ty.ui)
-                .color(ink)
-                .a11y_hidden(),
-        )
+        ChoiceWidth::Roomy
     };
-    let mut toggle = row()
-        .role("button")
-        .label(title.to_owned())
-        .description(current.to_owned())
-        .checked(is_open)
-        .min_h(32.0)
-        .px(12.0)
-        .py(6.0)
-        .gap(8.0)
-        .items_center()
-        .radius(look.round(8.0))
-        .fill(fill)
-        .border(1.0, border)
-        .focus_ring(2.0, -2.0, c.border_focus)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .child(label_slot)
-        .child(
-            icon(look.icon(IconName::ChevronDown), 14.0)
-                .color(ink)
-                .a11y_hidden(),
-        );
-    toggle = if compact {
-        toggle.w_full().min_w(0.0)
-    } else {
-        toggle.min_w(160.0)
-    };
+    let toggle = choice_face(look, (title, current), (width, disabled, is_open));
     if disabled {
-        return toggle.layer_opacity(0.45);
+        return toggle;
     }
-    let toggle = toggle
-        .cursor(Cursor::Pointer)
-        .hover(c.hover)
-        .press(look.fill.highlight)
-        .on_press_tx(toggle_popover);
     buttons::open_on_down(
-        toggle,
+        toggle.on_press_tx(toggle_popover),
         |app: &App| app.settings_dialog.updates.release_picker.open,
         open_popover,
     )
@@ -523,7 +480,7 @@ fn status_message(look: &Look, message: String) -> El {
     col().w_full().max_w(320.0).px(12.0).py(10.0).child(
         text(message)
             .key(STATUS_KEY)
-            .font(look.kit.ty.small)
+            .font(fonts::description(look))
             .color(look.kit.c.text_muted)
             .wrap(),
     )
@@ -543,7 +500,7 @@ fn error_state(look: &Look, message: &str) -> El {
         .child(
             text(message.to_owned())
                 .key(STATUS_KEY)
-                .font(look.kit.ty.small)
+                .font(fonts::description(look))
                 .color(look.kit.c.text_muted)
                 .wrap(),
         )
@@ -603,7 +560,11 @@ fn release_option(look: &Look, key: &str, choice: &ReleaseChoice, is_installed: 
         .gap(2.0)
         .a11y_hidden()
         .child(text(name.clone()).font(kit.ty.ui).color(c.text_base))
-        .child(text(detail.clone()).font(kit.ty.small).color(c.text_muted));
+        .child(
+            text(detail.clone())
+                .font(fonts::description(look))
+                .color(c.text_muted),
+        );
     let choice = choice.clone();
     let item = row()
         .w_full()
@@ -626,7 +587,7 @@ fn release_option(look: &Look, key: &str, choice: &ReleaseChoice, is_installed: 
         })
         .child(copy)
         .children(is_installed.then(|| {
-            icon(look.icon(IconName::Check), 16.0)
+            icon(look.icon(IconName::Check), fonts::icon_size(look, 16.0))
                 .color(c.icon_accent)
                 .a11y_hidden()
         }));

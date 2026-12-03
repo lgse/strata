@@ -2,8 +2,9 @@
 
 //! View builders for the Updates settings page.
 
+use crate::settings_dialog::fonts;
 use rune::{Color, El, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::ButtonVariant;
 use strata_core::i18n::tr;
 use strata_desktop::{
     build_info::{build_kind, installed_version},
@@ -29,7 +30,8 @@ use crate::{
     buttons,
     settings_dialog::controls::{
         ChoiceOption, ChoiceSpec, DISABLED_OPACITY, PageCtx, RowSpec, choice_menu, control_border,
-        first_section_heading, group_card, option_row, section_heading, switch_row,
+        first_section_heading, form_button, form_surface, group_card, option_row, row_pad,
+        section_heading, switch_row,
     },
     shell,
 };
@@ -115,17 +117,16 @@ fn managed_banner_row(ctx: PageCtx<'_>, managed: &ManagedInstall) -> Option<El> 
             .key(MANAGED_BANNER_KEY)
             .w_full()
             .min_w(0.0)
-            .px(18.0)
-            .py(16.0)
+            .padding(row_pad(ctx.app))
             .gap(4.0)
             .child(
                 text(tr("Package-managed installation"))
-                    .font(kit.ty.ui_medium)
+                    .font(fonts::title(look))
                     .color(kit.c.text_base),
             )
             .child(
                 text(managed_install_summary(managed))
-                    .font(kit.ty.small)
+                    .font(fonts::description(look))
                     .color(kit.c.text_muted)
                     .selectable(true)
                     .wrap(),
@@ -158,11 +159,11 @@ fn channel_row(
         .gap(3.0)
         .child(
             ctx.search
-                .title(app, look, &tr("Release channel"), kit.ty.ui_medium),
+                .title(app, look, &tr("Release channel"), fonts::title(look)),
         )
         .child(
             text(managed_channel_description(managed))
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(kit.c.text_muted)
                 .wrap(),
         );
@@ -173,8 +174,7 @@ fn channel_row(
         col()
             .w_full()
             .min_w(0.0)
-            .px(18.0)
-            .py(16.0)
+            .padding(row_pad(ctx.app))
             .gap(look.space.sm)
             .child(copy.w_full())
             .child(col().w_full().min_w(0.0).child(menu))
@@ -182,8 +182,7 @@ fn channel_row(
         row()
             .w_full()
             .min_w(0.0)
-            .px(18.0)
-            .py(16.0)
+            .padding(row_pad(ctx.app))
             .gap(look.space.xl)
             .items_center()
             .child(copy.grow(1.0))
@@ -205,23 +204,23 @@ fn check_status_row(
     let look = &app.look;
     let presentation = status_presentation(updates, managed);
     let heading = row()
-        .gap(8.0)
+        .gap(10.0)
         .items_center()
         .child(
-            icon(look.icon(presentation.icon), 18.0)
+            icon(look.icon(presentation.icon), fonts::icon_size(look, 18.0))
                 .color(presentation.icon_color(look))
                 .a11y_hidden(),
         )
         .child(
             text(presentation.title)
                 .key(STATUS_TITLE_KEY)
-                .font(look.kit.ty.ui_medium)
+                .font(fonts::title(look))
                 .color(look.kit.c.text_base),
         );
 
     let mut copy = col()
         .min_w(0.0)
-        .gap(6.0)
+        .gap(2.0)
         .child(heading)
         .child(status_detail(look, updates, method, managed));
 
@@ -229,18 +228,23 @@ fn check_status_row(
         copy = copy.child(progress);
     }
 
-    let action = Button::new(presentation.button_label)
+    let plain = presentation.button_variant == ButtonVariant::Neutral;
+    let action = form_button(presentation.button_label)
         .variant(presentation.button_variant)
         .disabled(presentation.button_disabled)
         .on_press_tx(on_action_press)
         .build(&look.kit);
+    let action = if plain {
+        form_surface(look, action)
+    } else {
+        action
+    };
     let summary = status_summary_row(ctx, copy, buttons::on_return(ACTION_BUTTON_KEY, action));
 
     let mut content = col()
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
+        .padding(row_pad(ctx.app))
         .gap(look.space.md)
         .child(summary);
     if let UpdatePhase::Available { release, .. } = &updates.phase {
@@ -251,19 +255,18 @@ fn check_status_row(
 }
 
 fn status_summary_row(ctx: PageCtx<'_>, copy: El, action_btn: El) -> El {
-    let look = &ctx.app.look;
     if ctx.layout.compact_content {
         col()
             .w_full()
             .min_w(0.0)
-            .gap(look.space.md)
+            .gap(16.0)
             .child(copy.w_full())
             .child(action_btn)
     } else {
         row()
             .w_full()
             .min_w(0.0)
-            .gap(look.space.xl)
+            .gap(16.0)
             .items_center()
             .child(copy.grow(1.0))
             .child(action_btn)
@@ -435,7 +438,7 @@ fn status_detail(
         UpdatePhase::InstallCancelled => plain_status(look, tr("Update cancelled")),
         UpdatePhase::InstallFailed { message } => text(install_failure_message(message.clone()))
             .key(STATUS_TEXT_KEY)
-            .font(kit.ty.small)
+            .font(fonts::description(look))
             .color(kit.c.danger.fg)
             .wrap(),
         UpdatePhase::CheckFailed { message } => {
@@ -467,7 +470,7 @@ fn available_detail(
     if let Some(managed) = managed {
         stack = stack.child(
             text(managed.update_instruction())
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(kit.c.text_muted)
                 .wrap(),
         );
@@ -477,14 +480,14 @@ fn available_detail(
             text(tr(
                 "Another install is already running — try again shortly.",
             ))
-            .font(kit.ty.small)
+            .font(fonts::description(look))
             .color(kit.c.danger.fg)
             .wrap(),
         );
     } else if let Some(extra) = managed_status {
         stack = stack.child(
             text(extra.to_owned())
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(kit.c.text_muted)
                 .wrap(),
         );
@@ -511,7 +514,7 @@ fn installing_detail(
 fn plain_status(look: &Look, message: String) -> El {
     text(message)
         .key(STATUS_TEXT_KEY)
-        .font(look.kit.ty.small)
+        .font(fonts::description(look))
         .color(look.kit.c.text_muted)
         .wrap()
 }
@@ -530,7 +533,7 @@ fn status_with_link(look: &Look, localized: &str, url: &str) -> El {
     if !prefix.is_empty() {
         line = line.child(
             text(prefix.to_owned())
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(kit.c.text_muted),
         );
     }
@@ -543,7 +546,7 @@ fn status_with_link(look: &Look, localized: &str, url: &str) -> El {
     if !suffix.is_empty() {
         line = line.child(
             text(suffix.to_owned())
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(kit.c.text_muted),
         );
     }

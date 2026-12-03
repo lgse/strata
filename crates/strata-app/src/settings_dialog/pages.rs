@@ -2,16 +2,15 @@
 
 //! Updates and About pages.
 
+use crate::settings_dialog::fonts;
 use rune::{Cursor, El, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant};
 use strata_core::i18n::tr;
-use strata_desktop::{
-    build_info::{AUTHOR, COMMIT, REPOSITORY, build_kind, displayed_version},
-    services::BuildKind,
-};
+use strata_desktop::build_info::{AUTHOR, COMMIT, REPOSITORY, build_kind, displayed_version};
 use strata_kit::{icons::IconName, look::Look};
 
-use super::controls::{PageCtx, group_card, section_heading};
+use super::controls::{
+    PageCtx, form_button, form_surface, group_card, prerelease_badge, row_pad, section_heading,
+};
 use crate::{App, buttons};
 
 pub(super) const ABOUT_LOGO_TILE_KEY: &str = "settings-about-logo-tile";
@@ -40,10 +39,13 @@ pub(super) fn about_page(ctx: PageCtx<'_>) -> Vec<El> {
 
 fn about_logo_tile(look: &Look) -> El {
     let kit = &look.kit;
-    let glyph = icon(look.icon(IconName::StrataLogo), 36.0)
-        .key(ABOUT_LOGO_ICON_KEY)
-        .color(kit.c.text_base)
-        .a11y_hidden();
+    let glyph = icon(
+        look.icon(IconName::StrataLogo),
+        fonts::icon_size(look, 36.0),
+    )
+    .key(ABOUT_LOGO_ICON_KEY)
+    .color(kit.c.text_base)
+    .a11y_hidden();
     el().key(ABOUT_LOGO_TILE_KEY)
         .size(58.0, 58.0)
         .min_w(58.0)
@@ -63,61 +65,44 @@ fn about_identity(ctx: PageCtx<'_>) -> Option<El> {
     }
     let look = &app.look;
     let kit = &look.kit;
-    let mut heading = row()
-        .gap(look.space.sm)
+    let heading = row()
+        .gap(10.0)
         .items_center()
-        .child(text("Strata").font(look.ty.title).color(kit.c.text_base));
-    let kind = build_kind();
-    if kind != BuildKind::Stable {
-        heading = heading.child(
-            text(kind.localized_label())
-                .font(kit.ty.small)
-                .color(kit.c.text_muted),
-        );
-    }
-    let copy_btn = Button::new(tr("Copy version info"))
-        .variant(ButtonVariant::Neutral)
+        .child(
+            text("Strata")
+                .font(fonts::display(look, 1.25))
+                .color(kit.c.text_base),
+        )
+        .children(prerelease_badge(look, build_kind()));
+    let copy_btn = form_button(tr("Copy version info"))
         .on_press_tx(|app: &mut App, _: &mut Tx| {
             app.clipboard.write_text(&version_info_string());
         })
         .build(kit);
-    let copy_action = buttons::on_return("settings-about-copy", copy_btn);
+    let copy_action = buttons::on_return("settings-about-copy", form_surface(look, copy_btn));
     let logo = about_logo_tile(look);
-    let identity_copy = col().min_w(0.0).gap(3.0).child(heading).child(
+    let identity_copy = col().min_w(0.0).gap(6.0).child(heading).child(
         text(tr("Navigate every layer."))
-            .font(kit.ty.small)
+            .font(fonts::text(look))
             .color(kit.c.text_muted)
             .wrap(),
     );
-    let line = if ctx.layout.compact_content {
-        let top = row()
-            .w_full()
-            .min_w(0.0)
-            .gap(look.space.md)
-            .items_center()
-            .child(logo)
-            .child(identity_copy.grow(1.0));
+    let card = if ctx.layout.compact_content {
         col()
-            .w_full()
-            .min_w(0.0)
-            .px(18.0)
-            .py(18.0)
-            .gap(look.space.md)
-            .child(top)
+            .child(row().child(logo))
+            .child(identity_copy)
             .child(copy_action)
     } else {
         row()
-            .w_full()
-            .min_w(0.0)
-            .px(18.0)
-            .py(18.0)
-            .gap(look.space.xl)
             .items_center()
             .child(logo)
             .child(identity_copy.grow(1.0))
             .child(copy_action)
     };
-    group_card(look, vec![Some(line)])
+    group_card(
+        look,
+        vec![Some(card.w_full().min_w(0.0).padding(20.0).gap(20.0))],
+    )
 }
 
 fn about_build_card(ctx: PageCtx<'_>) -> Option<El> {
@@ -197,45 +182,34 @@ fn about_link_row(ctx: PageCtx<'_>, spec: AboutLink) -> Option<El> {
     let kit = &look.kit;
     let icon_color = kit.alpha(kit.c.icon_accent, 0.65);
     let label = tr(spec.label);
-    let pad_x = if ctx.layout.compact_content {
-        12.0
-    } else {
-        18.0
-    };
-    let pad_y = if ctx.layout.compact_content {
-        12.0
-    } else {
-        16.0
-    };
-    let gap = if ctx.layout.compact_content {
-        look.space.md
-    } else {
-        look.space.lg
-    };
-    let leading = icon(look.icon(spec.icon), 18.0)
+    let leading = icon(look.icon(spec.icon), fonts::icon_size(look, 18.0))
         .color(icon_color)
         .a11y_hidden();
     let title = ctx
         .search
-        .title(ctx.app, look, &label, kit.ty.ui_medium)
+        .title(ctx.app, look, &label, fonts::text(look))
         .wrap()
         .grow(1.0)
         .min_w(0.0)
         .a11y_hidden();
-    let mut trailing = row().gap(look.space.md).items_center().a11y_hidden();
+    let mut trailing = row().gap(16.0).items_center().a11y_hidden();
     if !spec.detail.is_empty() {
-        trailing = trailing.child(text(spec.detail).font(kit.ty.small).color(kit.c.text_muted));
+        trailing = trailing.child(
+            text(spec.detail)
+                .font(fonts::description(look))
+                .color(kit.c.text_muted),
+        );
     }
-    trailing = trailing.child(icon(look.icon(IconName::Open), 16.0).color(icon_color));
+    trailing = trailing
+        .child(icon(look.icon(IconName::Open), fonts::icon_size(look, 16.0)).color(icon_color));
     let uri = spec.uri;
     let mut link = row()
         .role("link")
         .label(label)
         .w_full()
         .min_w(0.0)
-        .px(pad_x)
-        .py(pad_y)
-        .gap(gap)
+        .padding(row_pad(ctx.app))
+        .gap(16.0)
         .items_center()
         .hover(kit.c.hover)
         .press(kit.c.pressed)
@@ -258,33 +232,23 @@ fn about_link_row(ctx: PageCtx<'_>, spec: AboutLink) -> Option<El> {
 fn detail_row(ctx: PageCtx<'_>, label: &str, value: &str) -> El {
     let look = &ctx.app.look;
     let label_el = text(label.to_owned())
-        .font(look.kit.ty.ui_medium)
+        .font(fonts::title(look))
         .color(look.kit.c.text_base);
     let value_el = text(value.to_owned())
-        .font(look.kit.ty.mono)
+        .font(fonts::text(look))
         .color(look.kit.c.text_muted)
         .selectable(true)
         .wrap();
-    if ctx.layout.narrow_controls {
-        col()
-            .w_full()
-            .min_w(0.0)
-            .px(18.0)
-            .py(16.0)
-            .gap(look.space.xs)
-            .child(label_el)
-            .child(value_el)
+    let line = if ctx.layout.narrow_controls {
+        col().gap(look.space.xs).child(label_el).child(value_el)
     } else {
         row()
-            .w_full()
-            .min_w(0.0)
-            .px(18.0)
-            .py(16.0)
-            .gap(look.space.xl)
+            .gap(16.0)
             .items_center()
             .child(label_el.grow(1.0).min_w(0.0))
             .child(value_el)
-    }
+    };
+    line.w_full().min_w(0.0).padding(row_pad(ctx.app))
 }
 
 fn version_info_string() -> String {

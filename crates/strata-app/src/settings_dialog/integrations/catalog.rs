@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, col, el, icon, row, text};
@@ -67,7 +68,7 @@ pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLa
         items.push(
             text(tr("No integrations are bundled with this build."))
                 .key("integrations-empty")
-                .font(look.kit.ty.small)
+                .font(fonts::description(look))
                 .color(look.kit.c.text_muted)
                 .px(4.0)
                 .wrap(),
@@ -164,7 +165,7 @@ fn filter_chip(look: &Look, category: Option<Category>, count: usize, active: bo
         .child(text(label).font(kit.ty.ui).color(ink).a11y_hidden())
         .child(
             text(count_text)
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .a11y_hidden(),
         )
@@ -190,7 +191,8 @@ fn catalog_card(
     let compact = card.compact;
     let pad = if compact { 10.0 } else { 18.0 };
     let name = tr(&entry.name);
-    let description_min_h = typography::line_of(kit.ty.small) * f32::from(DESCRIPTION_MAX_LINES);
+    let description_min_h =
+        typography::line_of(fonts::description(look)) * f32::from(DESCRIPTION_MAX_LINES);
     let description = note_text(look, tr(&entry.description), false)
         .key(format!("integration-{}-description", entry.id))
         .wrap_anywhere()
@@ -201,7 +203,7 @@ fn catalog_card(
         .gap(6.0)
         .child(
             text(name.clone())
-                .font(kit.ty.ui_medium)
+                .font(fonts::title(look))
                 .color(c.text_base)
                 .wrap(),
         )
@@ -296,13 +298,13 @@ fn card_trailing(look: &Look, state: &IntegrationsState, row_data: &CatalogRow, 
         .gap(6.0)
         .items_center()
         .child(
-            icon(look.icon(IconName::Check), 14.0)
+            icon(look.icon(IconName::Check), fonts::icon_size(look, 14.0))
                 .color(c.icon_accent)
                 .a11y_hidden(),
         )
         .child(
             text(tr("Installed"))
-                .font(look.kit.ty.small)
+                .font(fonts::caption(look))
                 .color(c.text_accent),
         )
 }
@@ -355,13 +357,14 @@ fn requirements_toggle(
     let mut heading = row()
         .w_full()
         .min_w(0.0)
+        .min_h(fonts::icon_size(look, 18.0) + if compact { 22.0 } else { 26.0 })
         .px(if compact { 10.0 } else { 18.0 })
         .py(if compact { 10.0 } else { 12.0 })
         .gap(6.0)
         .items_center()
         .child(
             text(title)
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .a11y_hidden(),
         );
@@ -371,13 +374,10 @@ fn requirements_toggle(
         } else {
             (IconName::CircleX, c.danger.icon)
         };
-        heading = heading.child(icon(look.icon(glyph), 14.0).color(tint).a11y_hidden());
+        heading = heading.child(fonts::glyph(look, glyph, 14.0).color(tint));
     }
-    heading = heading.child(el().grow(1.0)).child(
-        icon(look.icon(chevron), 14.0)
-            .color(kit.alpha(c.icon_accent, 0.65))
-            .a11y_hidden(),
-    );
+    let chevron = fonts::glyph(look, chevron, 14.0).color(kit.alpha(c.icon_accent, 0.65));
+    heading = heading.child(el().grow(1.0)).child(chevron);
     let toggle_id = id.to_owned();
     let mut btn = heading
         .role("button")
@@ -416,9 +416,17 @@ fn requirements_details(
         .gap(6.0)
         .items_center()
         .flex_wrap()
-        .child(text(tr("Requires:")).font(kit.ty.small).color(c.text_muted));
+        .child(
+            text(tr("Requires:"))
+                .font(fonts::description(look))
+                .color(c.text_muted),
+        );
     let Some(results) = results else {
-        chips = chips.child(text(tr("Checking…")).font(kit.ty.small).color(c.text_muted));
+        chips = chips.child(
+            text(tr("Checking…"))
+                .font(fonts::description(look))
+                .color(c.text_muted),
+        );
         return col()
             .key(format!("integration-{id}-requirements-details"))
             .w_full()
@@ -465,11 +473,15 @@ fn requirement_chip(look: &Look, id: &str, idx: usize, result: &RequirementResul
         .key(format!("integration-{id}-req-{idx}"))
         .gap(4.0)
         .items_center()
-        .child(icon(look.icon(glyph), 14.0).color(icon_color).a11y_hidden())
+        .child(
+            icon(look.icon(glyph), fonts::icon_size(look, 14.0))
+                .color(icon_color)
+                .a11y_hidden(),
+        )
         .child(
             text(name.to_owned())
                 .label(accessible)
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(text_color),
         )
 }

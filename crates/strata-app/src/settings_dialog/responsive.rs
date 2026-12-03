@@ -8,12 +8,23 @@ use crate::{App, shell};
 
 pub(super) const DIALOG_WIDTH: f32 = 1250.0;
 pub(super) const DIALOG_HEIGHT: f32 = 800.0;
-pub(super) const RAIL_WIDTH: f32 = 240.0;
-pub(super) const COMPACT_RAIL_WIDTH: f32 = 56.0;
+const RAIL_CHROME: f32 = 75.0;
+const RAIL_LABELS: f32 = 175.0;
+const COMPACT_RAIL_WIDTH: f32 = 61.0;
 
 pub(super) const COMPACT_NAV_BREAKPOINT: f32 = 900.0;
 pub(super) const COMPACT_CONTENT_BREAKPOINT: f32 = DIALOG_WIDTH;
 pub(super) const NARROW_CONTROLS_BREAKPOINT: f32 = 620.0;
+
+const ACTIVATION_MATRIX_MIN: f32 = 620.0;
+const ACTIVATION_MATRIX_SCALE_ALLOWANCE: f32 = 320.0;
+const ACTIVATION_INLINE_OPTIONS_MIN: f32 = 350.0;
+const ACTIVATION_CHROME: f32 = 330.0;
+const COMPACT_ACTIVATION_CHROME: f32 = 100.0;
+
+const ROW_PAD: f32 = 18.0;
+const COMPACT_ROW_PAD: f32 = 10.0;
+const DEPENDENT_ROW_PAD: f32 = 20.0;
 
 const CONTENT_PAD_X: f32 = 48.0;
 const CONTENT_PAD_Y: f32 = 24.0;
@@ -69,11 +80,12 @@ impl ResponsiveLayout {
         }
     }
 
-    pub(super) const fn rail_width(self) -> f32 {
+    /// GTK sized the rail to its labels, so it widens with the text.
+    pub(super) fn rail_width(self) -> f32 {
         if self.compact_nav {
             COMPACT_RAIL_WIDTH
         } else {
-            RAIL_WIDTH
+            (RAIL_CHROME + RAIL_LABELS * self.scale).round()
         }
     }
 
@@ -87,6 +99,44 @@ impl ResponsiveLayout {
         } else {
             (CONTENT_PAD_X, CONTENT_PAD_Y, CONTENT_BOTTOM_PAD)
         }
+    }
+
+    pub(super) const fn row_padding(self) -> f32 {
+        if self.compact_content {
+            COMPACT_ROW_PAD
+        } else {
+            ROW_PAD
+        }
+    }
+
+    /// A dependent row starts 20 px in until the content reflows.
+    pub(super) const fn row_start_padding(self, indented: bool) -> f32 {
+        if indented && !self.compact_content {
+            DEPENDENT_ROW_PAD
+        } else {
+            self.row_padding()
+        }
+    }
+
+    fn activation_width(self) -> f32 {
+        let chrome = if self.compact_nav {
+            COMPACT_ACTIVATION_CHROME
+        } else {
+            ACTIVATION_CHROME
+        };
+        self.dialog_width - chrome
+    }
+
+    /// The click-activation matrix gives way to one stacked block per view.
+    pub(super) fn activation_stacked(self) -> bool {
+        let needed =
+            ACTIVATION_MATRIX_MIN + (self.scale - 1.0).max(0.0) * ACTIVATION_MATRIX_SCALE_ALLOWANCE;
+        self.activation_width() < needed
+    }
+
+    /// In the stacked block, each control drops below its own label.
+    pub(super) fn activation_options_stacked(self) -> bool {
+        self.activation_width() < ACTIVATION_INLINE_OPTIONS_MIN
     }
 
     pub(super) fn content_width(self) -> f32 {

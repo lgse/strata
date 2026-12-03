@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
-use rune::{Cursor, El, Tx, col, icon, row, text};
+use rune::{Cursor, El, TextStyle, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_components::controls::number_field::{NumberField, NumberFieldState};
 use strata_core::{
@@ -13,13 +14,14 @@ use strata_desktop::settings::{
     Preferences, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES, UnitSystem,
     sort_preferences,
 };
-use strata_kit::icons::IconName;
+use strata_kit::{icons::IconName, look::Look};
 
 use super::{
     controls::{
         ChoiceOption, ChoiceSpec, NamedSegment, PageCtx, RowSpec, choice_menu,
-        first_section_heading, group_card, mix_srgb, number_field, option_row, option_row_narrow,
-        panel_border, pref_switch, section_heading, segmented_toggles, segmented_toggles_named,
+        choice_menu_in_group, first_section_heading, form_button, form_surface, group_card,
+        mix_srgb, number_field, option_row, option_row_narrow, panel_border, pref_switch, row_pad,
+        section_description, section_heading, segmented_toggles, segmented_toggles_named,
         switch_row,
     },
     general_more,
@@ -57,6 +59,7 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
         section_heading(ctx, "sidebar", "SIDEBAR"),
         sidebar_section(ctx),
         section_heading(ctx, "opening", "OPENING ITEMS"),
+        opening_description(ctx),
         opening_section(ctx),
     ];
     blocks.extend(general_more::build(ctx, menu_layer));
@@ -156,8 +159,22 @@ fn units_control(ctx: PageCtx<'_>, unit_system: UnitSystem) -> El {
     if ctx.layout.compact_content {
         toggle.w_full().min_w(0.0)
     } else {
-        toggle.min_w(220.0)
+        toggle.w(units_width(ctx))
     }
+}
+
+/// GTK split the row's spare width evenly between the copy and this expanding control.
+fn units_width(ctx: PageCtx<'_>) -> f32 {
+    let look = &ctx.app.look;
+    let width = |label: &str, font| rune::text::measure(&tr(label), &[], font, None).0;
+    let copy = width("Units", fonts::title(look)).max(width(
+        "For things like distances, heights and volumes.",
+        fonts::description(look),
+    ));
+    let segment = width("Metric", fonts::text(look)).max(width("Imperial", fonts::text(look)));
+    let natural = (segment + UNITS_SEGMENT_PAD) * 2.0 + CLICK_BAR_INSET;
+    let row = ctx.layout.content_width() - ctx.layout.row_padding() * 2.0 - 16.0;
+    (natural + ((row - copy - natural) / 2.0).max(0.0)).round()
 }
 
 type BoolSwitchDef = (
@@ -312,22 +329,15 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
             .gap(app.look.space.xs)
             .child(key_menu)
             .child(dir_menu)
-    } else if ctx.layout.compact_content {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(app.look.space.sm)
-            .child(col().grow(1.0).min_w(0.0).child(key_menu))
-            .child(col().grow(1.0).min_w(0.0).child(dir_menu))
     } else {
-        row().gap(app.look.space.sm).child(key_menu).child(dir_menu)
+        row().gap(8.0).child(key_menu).child(dir_menu)
     };
-    let clear = Button::new(tr("Clear"))
-        .variant(ButtonVariant::Neutral)
+    let clear = form_button(tr("Clear"))
         .disabled(!folder_views::has_saved(app))
         .on_press_tx(folder_views::forget_all)
         .build(&app.look.kit)
         .label(tr("Forget all folder settings"));
+    let clear = form_surface(&app.look, clear);
     vec![
         switch_row(
             ctx,
@@ -378,7 +388,7 @@ fn default_sort_key_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
         .iter()
         .find_map(|&(l, k)| (k == current_key).then(|| tr(l)))
         .unwrap_or_else(|| tr("Name"));
-    choice_menu(
+    choice_menu_in_group(
         ctx,
         ChoiceSpec {
             id: "default-sort-key",
@@ -413,7 +423,7 @@ fn default_sort_dir_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
         ("Ascending", SortDirection::Ascending),
         ("Descending", SortDirection::Descending),
     ];
-    choice_menu(
+    choice_menu_in_group(
         ctx,
         ChoiceSpec {
             id: "default-sort-dir",
@@ -593,7 +603,7 @@ const SIDEBAR_PLACES: [PlaceToggle; 10] = [
         "Network",
         "Show Network in sidebar",
         "Show Network in the sidebar.",
-        IconName::Network,
+        IconName::Globe,
         |s| s.sidebar_show_network,
         |s, v| s.sidebar_show_network = v,
     ),
@@ -609,7 +619,7 @@ const SIDEBAR_PLACES: [PlaceToggle; 10] = [
         "Desktop",
         "Show Desktop in sidebar",
         "Show the Desktop folder in the sidebar.",
-        IconName::Desktop,
+        IconName::Monitor,
         |s| s.sidebar_show_desktop,
         |s, v| s.sidebar_show_desktop = v,
     ),
@@ -669,21 +679,20 @@ fn sidebar_section(ctx: PageCtx<'_>) -> Option<El> {
     let content = col()
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
-        .gap(app.look.space.md)
+        .padding(row_pad(ctx.app))
+        .gap(18.0)
         .child(
             col()
-                .gap(3.0)
+                .gap(2.0)
                 .child(ctx.search.title(
                     app,
                     &app.look,
                     &tr("Items shown in sidebar"),
-                    kit.ty.ui_medium,
+                    fonts::title(&app.look),
                 ))
                 .child(
                     text(tr("Toggle which locations appear in the sidebar."))
-                        .font(kit.ty.small)
+                        .font(fonts::description(&app.look))
                         .color(kit.c.text_muted)
                         .wrap(),
                 ),
@@ -693,7 +702,7 @@ fn sidebar_section(ctx: PageCtx<'_>) -> Option<El> {
                 .w_full()
                 .min_w(0.0)
                 .flex_wrap()
-                .gap(app.look.space.sm)
+                .gap(8.0)
                 .children(chips),
         );
     let wrapped = ctx.search.row(app, &app.look, "sidebar-places", content);
@@ -728,9 +737,8 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
         .label(tr(full))
         .description(tr(desc))
         .checked(on)
-        .min_h(28.0)
         .px(12.0)
-        .py(4.0)
+        .py(6.0)
         .gap(6.0)
         .items_center()
         .radius(pill_radius)
@@ -742,11 +750,16 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
         .focus_ring(2.0, 2.0, c.border_focus)
         .cursor(Cursor::Pointer)
         .child(
-            icon(look.icon(glyph_name), 14.0)
+            icon(look.icon(glyph_name), fonts::icon_size(look, 16.0))
                 .color(icon_color)
                 .a11y_hidden(),
         )
-        .child(text(tr(short)).font(kit.ty.ui).color(ink).a11y_hidden())
+        .child(
+            text(tr(short))
+                .font(fonts::text(look))
+                .color(ink)
+                .a11y_hidden(),
+        )
         .on_press_tx(move |app: &mut App, _: &mut Tx| {
             shell::saved(app).change(|s| write(s, !on));
             sidebar::relist_if_started(app);
@@ -756,6 +769,33 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
 
 type ClickSlot = (u8, fn(&mut Preferences, u8));
 type OpeningModeRow = (&'static str, &'static str, ClickSlot, ClickSlot);
+
+const CLICK_CONTROL_WIDTH: f32 = 180.0;
+const CLICK_SEGMENT_PAD: f32 = 28.0;
+const CLICK_BAR_INSET: f32 = 6.0;
+const UNITS_SEGMENT_PAD: f32 = 20.0;
+
+fn opening_description(ctx: PageCtx<'_>) -> Option<El> {
+    ctx.search.shows_section(ctx.app, "opening").then(|| {
+        section_description(
+            &ctx.app.look,
+            tr("How many clicks open a file or folder in each view."),
+        )
+    })
+}
+
+/// Both click columns share one width, so the headings stay over controls that grow for
+/// longer translations.
+fn click_control_width(look: &Look) -> f32 {
+    let font = fonts::text(look);
+    let widest = ["Single", "Double"]
+        .into_iter()
+        .map(|choice| rune::text::measure(&tr(choice), &[], font, None).0)
+        .fold(0.0_f32, f32::max);
+    ((widest + CLICK_SEGMENT_PAD) * 2.0 + CLICK_BAR_INSET)
+        .ceil()
+        .max(CLICK_CONTROL_WIDTH)
+}
 
 fn opening_section(ctx: PageCtx<'_>) -> Option<El> {
     let app = ctx.app;
@@ -785,20 +825,49 @@ fn opening_section(ctx: PageCtx<'_>) -> Option<El> {
             (prefs.list_folder_clicks, |s, n| s.list_folder_clicks = n),
         ),
     ];
-    let rows: Vec<Option<El>> = modes
-        .into_iter()
-        .map(|(slug, title, files, folders)| {
-            Some(opening_mode_row(ctx, slug, title, (files, folders)))
-        })
+    let width = click_control_width(&app.look);
+    let header = (!ctx.layout.activation_stacked()).then(|| opening_header(&app.look, width));
+    let rows: Vec<Option<El>> = std::iter::once(header)
+        .chain(modes.into_iter().map(|(slug, title, files, folders)| {
+            Some(opening_mode_row(
+                ctx,
+                (slug, title, width),
+                (files, folders),
+            ))
+        }))
         .collect();
     let card = group_card(&app.look, rows)?;
     ctx.search.row(app, &app.look, "opening", card)
 }
 
+fn opening_header(look: &Look, width: f32) -> El {
+    let font = TextStyle {
+        tracking: 1.5,
+        ..fonts::caption(look)
+    };
+    let column = |heading: &str| {
+        row().w(width).center().a11y_hidden().child(
+            text(tr(heading))
+                .font(font)
+                .color(look.kit.c.text_muted)
+                .truncate(),
+        )
+    };
+    row()
+        .w_full()
+        .min_w(0.0)
+        .min_h(32.0)
+        .px(20.0)
+        .gap(24.0)
+        .items_center()
+        .child(row().grow(1.0).min_w(0.0))
+        .child(column("FILES"))
+        .child(column("FOLDERS"))
+}
+
 fn opening_mode_row(
     ctx: PageCtx<'_>,
-    slug: &str,
-    title: &str,
+    (slug, title, width): (&str, &str, f32),
     (files, folders): (ClickSlot, ClickSlot),
 ) -> El {
     let app = ctx.app;
@@ -811,86 +880,74 @@ fn opening_mode_row(
         &format!("settings-clicks-{slug}-files"),
         &format!("{view_name} {files_label}"),
         files,
-    );
+    )
+    .w(width);
     let folders_ctl = click_pair_control(
         app,
         &format!("settings-clicks-{slug}-folders"),
         &format!("{view_name} {folders_label}"),
         folders,
-    );
-    if ctx.layout.compact_content {
-        return compact_opening_mode_row(
+    )
+    .w(width);
+    let title = text(view_name)
+        .font(fonts::title(look))
+        .color(look.kit.c.text_base);
+    if ctx.layout.activation_stacked() {
+        return stacked_opening_mode_row(
             ctx,
-            view_name,
-            (files_label, files_ctl),
-            (folders_label, folders_ctl),
+            title,
+            [(files_label, files_ctl), (folders_label, folders_ctl)],
         );
     }
     row()
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
-        .gap(look.space.xl)
+        .min_h(47.0)
+        .pl(18.0)
+        .pr(20.0)
+        .gap(24.0)
         .items_center()
-        .child(
-            text(view_name)
-                .font(look.kit.ty.ui_medium)
-                .color(look.kit.c.text_base)
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(title.grow(1.0).min_w(0.0))
         .child(files_ctl)
         .child(folders_ctl)
 }
 
-fn compact_opening_mode_row(
-    ctx: PageCtx<'_>,
-    view_name: String,
-    (files_label, files_ctl): (String, El),
-    (folders_label, folders_ctl): (String, El),
-) -> El {
+/// The reflowed row: the view's name over one labelled control per line.
+fn stacked_opening_mode_row(ctx: PageCtx<'_>, title: El, options: [(String, El); 2]) -> El {
     let look = &ctx.app.look;
-    let labelled = |heading: String, ctl: El| {
-        col()
-            .w_full()
-            .min_w(0.0)
-            .gap(look.space.xxs)
-            .child(
-                text(heading)
-                    .font(look.kit.ty.small)
-                    .color(look.kit.c.text_muted),
-            )
-            .child(ctl.w_full().min_w(0.0))
-    };
-    let pairs = if ctx.layout.narrow_controls {
-        col()
-            .w_full()
-            .min_w(0.0)
-            .gap(look.space.sm)
-            .child(labelled(files_label, files_ctl))
-            .child(labelled(folders_label, folders_ctl))
-    } else {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(look.space.md)
-            .child(labelled(files_label, files_ctl).grow(1.0))
-            .child(labelled(folders_label, folders_ctl).grow(1.0))
+    let narrow = ctx.layout.activation_options_stacked();
+    let label_width = fonts::caption(look).size * 5.0;
+    let option = |(heading, ctl): (String, El)| {
+        let label = text(heading)
+            .font(fonts::description(look))
+            .color(look.kit.c.text_muted);
+        if narrow {
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(2.0)
+                .pb(8.0)
+                .child(label)
+                .child(ctl.w_full().min_w(0.0))
+        } else {
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(6.0)
+                .pb(8.0)
+                .items_center()
+                .child(row().grow(1.0).min_w(0.0))
+                .child(label.min_w(label_width))
+                .child(ctl)
+        }
     };
     col()
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
-        .gap(look.space.sm)
-        .child(
-            text(view_name)
-                .font(look.kit.ty.ui_medium)
-                .color(look.kit.c.text_base)
-                .wrap(),
-        )
-        .child(pairs)
+        .padding(10.0)
+        .gap(4.0)
+        .child(title.wrap())
+        .children(options.into_iter().map(option))
 }
 
 fn click_pair_control(app: &App, key: &str, a11y_prefix: &str, (current, write): ClickSlot) -> El {

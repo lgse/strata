@@ -2,6 +2,7 @@
 
 //! `StrataDialog` view builder for the standalone Update Dialog.
 
+use crate::settings_dialog::fonts;
 use rune::{El, ScrollSpec, col, el, row, text};
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::i18n::{join_sentences, tr};
@@ -170,7 +171,7 @@ fn body_children(look: &Look, active: &ActiveDialog, managed: Option<&ManagedIns
         .gap(look.space.xs)
         .child(
             text(tr("What's new"))
-                .font(kit.ty.ui_medium)
+                .font(fonts::title(look))
                 .color(kit.c.text_base),
         )
         .child(notes_scroller(look, release))
@@ -217,7 +218,7 @@ fn release_details_card(look: &Look, release: &ReleaseMetadata) -> El {
         let value_font = if label == "Commit" {
             kit.ty.mono
         } else {
-            kit.ty.small
+            fonts::description(look)
         };
         rows.push(
             row()
@@ -227,7 +228,7 @@ fn release_details_card(look: &Look, release: &ReleaseMetadata) -> El {
                 .items_center()
                 .child(
                     text(tr(label))
-                        .font(kit.ty.small)
+                        .font(fonts::description(look))
                         .color(kit.c.text_muted)
                         .grow(1.0)
                         .min_w(0.0),
@@ -351,7 +352,7 @@ fn status_el(look: &Look, active: &ActiveDialog, managed: Option<&ManagedInstall
     };
     text(message)
         .key(STATUS_KEY)
-        .font(kit.ty.small)
+        .font(fonts::description(look))
         .color(color)
         .wrap()
         .w_full()

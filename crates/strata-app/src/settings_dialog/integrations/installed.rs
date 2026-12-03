@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, Pixels, Tx, col, el, icon, row, text};
@@ -16,7 +17,7 @@ use super::{
 };
 use crate::{
     App, buttons,
-    settings_dialog::controls::{PickHandler, group_card, panel_border},
+    settings_dialog::controls::{PickHandler, group_card, panel_border, row_pad},
 };
 
 struct InstalledRowData<'a> {
@@ -47,17 +48,18 @@ pub(super) fn ordered_ids(state: &IntegrationsState) -> Vec<String> {
     rows.into_iter().map(|(_, id)| id.to_owned()).collect()
 }
 
-pub(super) fn section(app: &App, state: &IntegrationsState, compact: bool) -> Option<El> {
+pub(super) fn section(app: &App, state: &IntegrationsState) -> Option<El> {
     let mut rows = collect_installed_rows(state);
     if rows.is_empty() {
         return None;
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     let look = &app.look;
+    let pad = row_pad(app);
     let count = rows.len();
     let built: Vec<Option<El>> = rows
         .into_iter()
-        .map(|(_, data)| Some(build_installed_row(look, state, data, compact)))
+        .map(|(_, data)| Some(build_installed_row(look, state, data, pad)))
         .collect();
     let card = group_card(look, built)?;
     Some(
@@ -137,7 +139,7 @@ fn build_installed_row(
     look: &Look,
     state: &IntegrationsState,
     data: InstalledRowData<'_>,
-    compact: bool,
+    pad: f32,
 ) -> El {
     let kit = &look.kit;
     let c = &kit.c;
@@ -150,25 +152,24 @@ fn build_installed_row(
         .gap(2.0)
         .child(
             text(data.name.clone())
-                .font(kit.ty.ui_medium)
+                .font(fonts::title(look))
                 .color(c.text_base)
                 .wrap(),
         )
         .child(
             text(tr(data.origin))
                 .key(format!("integration-{id}-origin"))
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted),
         );
     let actions = row_actions(look, &data, locked);
     let logo = logo_tile(look, data.logo, data.category);
-    let heading = installed_row_heading(look, (logo, copy, actions), compact);
+    let heading = installed_row_heading(logo, copy, actions);
     let mut container = col()
         .key(format!("integration-{id}"))
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
+        .padding(pad)
         .gap(6.0)
         .child(heading);
     if let Some(message) = state.row_messages.get(id) {
@@ -181,23 +182,7 @@ fn build_installed_row(
     container
 }
 
-fn installed_row_heading(look: &Look, (logo, copy, actions): (El, El, El), compact: bool) -> El {
-    if compact {
-        return col()
-            .w_full()
-            .min_w(0.0)
-            .gap(look.space.sm)
-            .child(
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(12.0)
-                    .items_center()
-                    .child(logo)
-                    .child(copy),
-            )
-            .child(row().w_full().min_w(0.0).justify_end().child(actions));
-    }
+fn installed_row_heading(logo: El, copy: El, actions: El) -> El {
     row()
         .w_full()
         .min_w(0.0)
@@ -208,28 +193,31 @@ fn installed_row_heading(look: &Look, (logo, copy, actions): (El, El, El), compa
         .child(actions)
 }
 
-fn row_actions(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
+fn enabled_toggle(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
     let id = data.id.to_owned();
     let enabled = data.enabled;
-    let state_label = tr(if enabled { "Enabled" } else { "Disabled" });
+    let state_label = text(tr(if enabled { "Enabled" } else { "Disabled" }))
+        .font(fonts::description(look))
+        .color(look.kit.c.text_muted);
     let switch = Switch::new(enabled)
         .label(rust_i18n::t!("Enable %{name}", name = data.name).into_owned())
         .disabled(locked)
         .on_toggle_tx(move |app: &mut App, tx: &mut Tx| set_enabled(app, id.clone(), !enabled, tx))
         .build(look)
         .key(enabled_key(data.id));
-    let toggle_group = row()
+    row()
         .gap(8.0)
         .items_center()
-        .child(text(state_label).font(kit.ty.small).color(c.text_muted))
-        .child(switch);
+        .child(state_label)
+        .child(switch)
+}
+
+fn row_actions(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
     let separator = el().w(1.0).h(20.0).mx(2.0).fill(panel_border(look));
     let mut bar = row()
         .gap(6.0)
         .items_center()
-        .child(toggle_group)
+        .child(enabled_toggle(look, data, locked))
         .child(separator);
     if let Some((entry, modified)) = data.update_entry.clone() {
         let name = data.name.clone();
@@ -322,7 +310,11 @@ fn borderless_icon_button(look: &Look, spec: IconActionSpec) -> El {
         .fill(Color::TRANSPARENT)
         .focusable(!spec.disabled)
         .disabled(spec.disabled)
-        .child(icon(look.icon(spec.icon), 16.0).color(ink).a11y_hidden());
+        .child(
+            icon(look.icon(spec.icon), fonts::icon_size(look, 16.0))
+                .color(ink)
+                .a11y_hidden(),
+        );
     if spec.disabled {
         return btn.key(spec.key).layer_opacity(0.45);
     }

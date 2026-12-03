@@ -2,7 +2,10 @@
 
 use std::cell::Cell;
 
-use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, text};
+use rune::{
+    Color, Cursor, El, KeyEvent, ScrollSpec, Side, TextEdit, TextStyle, Tx, col, el, icon, row,
+    text,
+};
 use rune_kit::{Placement, popover};
 use strata_components::{
     controls::{
@@ -40,6 +43,7 @@ mod diagnostics;
 mod exclusions;
 mod folder_picker;
 mod font_picker;
+mod fonts;
 mod general;
 mod general_more;
 mod install_command;
@@ -50,6 +54,7 @@ mod pages;
 mod responsive;
 mod search_index;
 mod slider_field;
+mod surfaces;
 #[cfg(test)]
 pub(crate) mod tests;
 mod theme_editor;
@@ -865,25 +870,27 @@ fn build_rail(
         .min_h(0.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], controls::panel_border(look));
     if compact {
-        rail.pt(look.space.md)
-            .gap(look.space.sm)
+        rail.pt(12.0)
+            .gap(10.0)
             .items_center()
             .child(compact_search_button(app))
             .child(nav_list)
     } else {
-        rail.pt(look.space.xl)
-            .gap(look.space.lg)
+        rail.pt(18.0)
+            .gap(14.0)
             .child(
                 text(tr("SETTINGS"))
-                    .font(look.ty.heading)
+                    .font(TextStyle {
+                        tracking: 2.0,
+                        ..fonts::heading(look)
+                    })
                     .color(look.kit.c.text_muted)
-                    .px(look.space.lg + 10.0)
-                    .pt(2.0),
+                    .px(22.0),
             )
             .child(
                 col()
                     .w_full()
-                    .px(look.space.lg)
+                    .px(12.0)
                     .pb(2.0)
                     .child(search.field(app, look)),
             )
@@ -897,9 +904,9 @@ fn rail_nav_list(app: &App, nav_items: Vec<El>, nav_keys: Vec<String>, compact: 
     let mut inner = col()
         .w_full()
         .min_w(0.0)
-        .px(if compact { 8.0 } else { look.space.lg })
-        .pb(look.space.xl)
-        .gap(look.space.xs)
+        .px(if compact { 8.0 } else { 12.0 })
+        .pb(if compact { 12.0 } else { 16.0 })
+        .gap(2.0)
         .children(nav_items);
     if compact {
         inner = inner.items_center();
@@ -939,33 +946,35 @@ fn compact_search_button(app: &App) -> El {
     let c = &kit.c;
     let open = app.settings_dialog.search_popover_open;
     let active = open || app.settings_dialog.search.searching();
-    let (fill, hover, icon_color) = if active {
-        (
-            kit.alpha(c.bg_accent, 0.18),
-            kit.alpha(c.bg_accent, 0.24),
-            c.icon_accent,
-        )
+    let hover = kit.alpha(c.bg_accent, 0.14);
+    let (fill, border, icon_color) = if active {
+        (hover, c.border_active, c.icon_accent)
     } else {
-        (Color::TRANSPARENT, c.hover, kit.alpha(c.icon_accent, 0.65))
+        (
+            look.fill.muted,
+            controls::control_border(look),
+            kit.alpha(c.icon_accent, 0.65),
+        )
     };
     let label = tr("Search settings");
-    let mut btn = el()
+    let btn = el()
         .role("button")
         .label(label.clone())
         .help(label)
         .help_side(Side::Right)
         .expanded(open)
-        .size(40.0, 40.0)
+        .size(42.0, 42.0)
         .center()
         .radius(look.round(8.0))
         .fill(fill)
+        .border(1.0, border)
         .hover(hover)
         .press(c.pressed)
         .focusable(true)
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)
         .child(
-            icon(look.icon(IconName::Search), 18.0)
+            icon(look.icon(IconName::Search), fonts::icon_size(look, 18.0))
                 .color(icon_color)
                 .a11y_hidden(),
         )
@@ -976,9 +985,6 @@ fn compact_search_button(app: &App) -> El {
                 open_compact_search_popover(app, tx);
             }
         });
-    if active {
-        btn = btn.border(1.0, c.border_active);
-    }
     let btn = buttons::open_on_down(
         btn,
         |app: &App| app.settings_dialog.search_popover_open,
@@ -1049,11 +1055,11 @@ fn nav_colors(look: &strata_kit::look::Look, active: bool) -> NavColors {
     let c = &kit.c;
     if active {
         NavColors {
-            fill: kit.alpha(c.bg_accent, 0.14),
-            hover: kit.alpha(c.bg_accent, 0.18),
+            fill: kit.alpha(c.bg_accent, 0.10),
+            hover: kit.alpha(c.bg_accent, 0.14),
             icon: c.icon_accent,
             title: c.text_base,
-            subtitle: kit.alpha(c.text_base, 0.78),
+            subtitle: c.text_base,
         }
     } else {
         NavColors {
@@ -1094,7 +1100,7 @@ fn nav_button_body(
     (compact, show_badge): (bool, bool),
 ) -> El {
     let kit = &look.kit;
-    let glyph = icon(look.icon(entry.icon), 18.0)
+    let glyph = icon(look.icon(entry.icon), fonts::icon_size(look, 18.0))
         .color(colors.icon)
         .a11y_hidden();
     if compact {
@@ -1103,7 +1109,7 @@ fn nav_button_body(
             .label(tr(entry.accessible))
             .help(tr(entry.label))
             .help_side(Side::Right)
-            .size(40.0, 40.0)
+            .size(44.0, 44.0)
             .center()
             .child(glyph);
         if show_badge {
@@ -1117,7 +1123,7 @@ fn nav_button_body(
         .w_full()
         .min_h(46.0)
         .px(11.0)
-        .py(7.0)
+        .py(4.0)
         .gap(10.0)
         .items_center()
         .child(glyph)
@@ -1125,17 +1131,16 @@ fn nav_button_body(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(2.0)
                 .child(
                     text(tr(entry.label))
-                        .font(kit.ty.ui_medium)
+                        .font(fonts::title(look))
                         .color(colors.title)
                         .truncate()
                         .a11y_hidden(),
                 )
                 .child(
                     text(tr(entry.subtitle))
-                        .font(kit.ty.small)
+                        .font(fonts::nav_subtitle(look))
                         .color(colors.subtitle)
                         .truncate()
                         .a11y_hidden(),
@@ -1181,7 +1186,9 @@ fn close_button(look: &strata_kit::look::Look) -> El {
         "settings-close",
         el().role("button")
             .label(tr("Close settings"))
-            .size(28.0, 28.0)
+            .padding(4.0)
+            .min_w(32.0)
+            .min_h(32.0)
             .center()
             .radius(kit.radius.sm)
             .fill(Color::TRANSPARENT)
@@ -1191,7 +1198,7 @@ fn close_button(look: &strata_kit::look::Look) -> El {
             .focus_ring(2.0, -2.0, c.border_focus)
             .cursor(Cursor::Pointer)
             .child(
-                icon(look.icon(IconName::Close), 18.0)
+                icon(look.icon(IconName::Close), fonts::icon_size(look, 18.0))
                     .color(kit.alpha(c.icon_accent, 0.65))
                     .a11y_hidden(),
             )
@@ -1215,6 +1222,7 @@ fn build_main_column(
     };
     let topbar = row()
         .w_full()
+        .h(58.0)
         .pl(24.0)
         .pr(12.0)
         .py(12.0)
@@ -1223,7 +1231,7 @@ fn build_main_column(
         .border_sides([0.0, 0.0, 1.0, 0.0], controls::panel_border(look))
         .child(
             text(heading)
-                .font(look.ty.title)
+                .font(fonts::page_title(look))
                 .color(c.text_base)
                 .grow(1.0),
         )

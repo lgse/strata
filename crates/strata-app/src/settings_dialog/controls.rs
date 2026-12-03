@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
@@ -26,6 +27,10 @@ use crate::{
     App, buttons,
     commands::{self, Situation},
     shell,
+};
+
+pub(super) use super::surfaces::{
+    action_surface, form_button, form_surface, prerelease_badge, row_pad, section_description,
 };
 
 #[cfg(test)]
@@ -194,7 +199,7 @@ pub(super) fn first_section_heading(
 }
 
 pub(super) fn section_heading(ctx: PageCtx<'_>, section_key: &str, heading: &str) -> Option<El> {
-    heading_with_top(ctx, section_key, heading, 24.0)
+    heading_with_top(ctx, section_key, heading, 30.0)
 }
 
 fn heading_with_top(
@@ -214,7 +219,7 @@ fn heading_with_top(
     let look = &ctx.app.look;
     Some(
         text(tr(heading))
-            .font(look.ty.heading)
+            .font(fonts::heading(look))
             .color(look.kit.c.text_muted)
             .px(4.0)
             .pt(top_pad)
@@ -308,29 +313,31 @@ fn build_row_copy(ctx: PageCtx<'_>, spec: &RowSpec<'_>, stacked: bool) -> El {
     let c = &look.kit.c;
     let title_str = translated(spec.title);
     let desc_str = translated(spec.description);
-    let mut title_line = row().gap(look.space.xs).items_center();
+    let mut title_line = row().gap(8.0).items_center();
     if spec.indented {
         title_line = title_line.child(
-            icon(look.icon(IconName::CornerDownRight), look.icon_size.sm)
-                .color(look.kit.alpha(c.icon_accent, 0.65))
-                .a11y_hidden(),
+            icon(
+                look.icon(IconName::CornerDownRight),
+                fonts::icon_size(look, 18.0),
+            )
+            .color(look.kit.alpha(c.icon_accent, 0.45))
+            .a11y_hidden(),
         );
     }
-    title_line =
-        title_line.child(
-            ctx.search
-                .title(ctx.app, look, &title_str, look.kit.ty.ui_medium),
-        );
+    title_line = title_line.child(
+        ctx.search
+            .title(ctx.app, look, &title_str, fonts::title(look)),
+    );
     let mut copy = if stacked {
-        col().w_full().min_w(0.0).gap(3.0)
+        col().w_full().min_w(0.0).gap(2.0)
     } else {
-        col().grow(1.0).min_w(0.0).gap(3.0)
+        col().grow(1.0).min_w(0.0).gap(2.0)
     }
     .child(title_line);
     if !desc_str.is_empty() {
         copy = copy.child(
             text(desc_str)
-                .font(look.kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .wrap(),
         );
@@ -338,7 +345,7 @@ fn build_row_copy(ctx: PageCtx<'_>, spec: &RowSpec<'_>, stacked: bool) -> El {
     if let Some(extra) = spec.note.filter(|s| !s.is_empty()) {
         copy = copy.child(
             text(tr(extra))
-                .font(look.kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .wrap(),
         );
@@ -350,40 +357,47 @@ fn build_row_copy(ctx: PageCtx<'_>, spec: &RowSpec<'_>, stacked: bool) -> El {
 }
 
 fn inline_option_row(ctx: PageCtx<'_>, spec: RowSpec<'_>, control: El) -> Option<El> {
-    if !ctx.search.shows_row(ctx.app, spec.key) {
-        return None;
-    }
-    let look = &ctx.app.look;
-    let copy = build_row_copy(ctx, &spec, false);
-    let line = row()
-        .w_full()
-        .min_w(0.0)
-        .pl(if spec.indented { 28.0 } else { 18.0 })
-        .pr(18.0)
-        .py(16.0)
-        .gap(look.space.xl)
-        .items_center()
-        .child(copy)
-        .child(control);
-    ctx.search.row(ctx.app, look, spec.key, line)
+    laid_option_row(ctx, spec, (None, control), false)
 }
 
 fn stacked_option_row(ctx: PageCtx<'_>, spec: RowSpec<'_>, control: El) -> Option<El> {
+    laid_option_row(ctx, spec, (None, control), true)
+}
+
+/// A compact numeric control's row, with `hint` under its description.
+pub(super) fn option_row_narrow_hinted(
+    ctx: PageCtx<'_>,
+    spec: RowSpec<'_>,
+    hint: El,
+    control: El,
+) -> Option<El> {
+    laid_option_row(ctx, spec, (Some(hint), control), ctx.layout.narrow_controls)
+}
+
+fn laid_option_row(
+    ctx: PageCtx<'_>,
+    spec: RowSpec<'_>,
+    (hint, control): (Option<El>, El),
+    stacked: bool,
+) -> Option<El> {
     if !ctx.search.shows_row(ctx.app, spec.key) {
         return None;
     }
-    let look = &ctx.app.look;
-    let copy = build_row_copy(ctx, &spec, true);
-    let line = col()
+    let copy = build_row_copy(ctx, &spec, stacked).children(hint.map(|hint| hint.pt(6.0)));
+    let line = if stacked {
+        col()
+            .child(copy)
+            .child(col().w_full().min_w(0.0).child(control))
+    } else {
+        row().items_center().child(copy).child(control)
+    };
+    let line = line
         .w_full()
         .min_w(0.0)
-        .pl(if spec.indented { 28.0 } else { 18.0 })
-        .pr(18.0)
-        .py(16.0)
-        .gap(look.space.sm)
-        .child(copy)
-        .child(col().w_full().min_w(0.0).child(control));
-    ctx.search.row(ctx.app, look, spec.key, line)
+        .padding(ctx.layout.row_padding())
+        .pl(ctx.layout.row_start_padding(spec.indented))
+        .gap(16.0);
+    ctx.search.row(ctx.app, &ctx.app.look, spec.key, line)
 }
 
 pub(super) fn switch_row(
@@ -474,9 +488,52 @@ pub(super) fn choice_colors(look: &Look, disabled: bool, is_open: bool) -> (Colo
     }
 }
 
+/// How wide a dropdown's closed face is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChoiceWidth {
+    /// At least GTK's 160 px.
+    Roomy,
+    /// The whole row, once the content reflows.
+    Stretched,
+    /// Its label and chevron only.
+    Fitted,
+}
+
+impl ChoiceWidth {
+    pub(super) const fn for_layout(layout: ResponsiveLayout) -> Self {
+        if layout.compact_content {
+            Self::Stretched
+        } else {
+            Self::Roomy
+        }
+    }
+}
+
 pub(super) fn choice_menu(ctx: PageCtx<'_>, spec: ChoiceSpec<'_>, menu_layer: &mut Vec<El>) -> El {
+    choice_menu_sized(ctx, spec, ChoiceWidth::for_layout(ctx.layout), menu_layer)
+}
+
+/// A dropdown that sits beside another in one row: as wide as its label once the content reflows.
+pub(super) fn choice_menu_in_group(
+    ctx: PageCtx<'_>,
+    spec: ChoiceSpec<'_>,
+    menu_layer: &mut Vec<El>,
+) -> El {
+    let width = if ctx.layout.compact_content {
+        ChoiceWidth::Fitted
+    } else {
+        ChoiceWidth::Roomy
+    };
+    choice_menu_sized(ctx, spec, width, menu_layer)
+}
+
+fn choice_menu_sized(
+    ctx: PageCtx<'_>,
+    spec: ChoiceSpec<'_>,
+    compact: ChoiceWidth,
+    menu_layer: &mut Vec<El>,
+) -> El {
     let app = ctx.app;
-    let compact = ctx.layout.compact_content;
     let id = spec.id;
     let is_open = !spec.disabled && app.settings_dialog.open_choice == Some(id);
     let title = tr(spec.title);
@@ -505,37 +562,27 @@ pub(super) fn choice_menu(ctx: PageCtx<'_>, spec: ChoiceSpec<'_>, menu_layer: &m
     buttons::on_return(toggle_key, toggle)
 }
 
-fn choice_toggle_button(
+/// The closed face of a dropdown: its value centred beside a chevron on a form control.
+pub(super) fn choice_face(
     look: &Look,
-    (title, current, id): (&str, &str, &'static str),
-    (compact, disabled, is_open): (bool, bool, bool),
-    first_opt_key: &str,
+    (title, current): (&str, &str),
+    (width, disabled, is_open): (ChoiceWidth, bool, bool),
 ) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
+    let c = &look.kit.c;
     let (fill, border, ink) = choice_colors(look, disabled, is_open);
-    let label_slot = if compact {
-        row().grow(1.0).min_w(0.0).child(
-            text(current.to_owned())
-                .font(kit.ty.ui)
-                .color(ink)
-                .truncate()
-                .a11y_hidden(),
-        )
-    } else {
-        el().grow(1.0).center().child(
-            text(current.to_owned())
-                .font(kit.ty.ui)
-                .color(ink)
-                .a11y_hidden(),
-        )
-    };
-    let mut toggle = row()
+    let mut label = text(current.to_owned())
+        .font(fonts::text(look))
+        .color(ink)
+        .a11y_hidden();
+    if width == ChoiceWidth::Stretched {
+        label = label.truncate();
+    }
+    let face = row()
         .role("button")
         .label(title.to_owned())
         .description(current.to_owned())
         .checked(is_open)
-        .min_h(32.0)
+        .min_h(fonts::text(look).line_height + 14.0)
         .px(12.0)
         .py(6.0)
         .gap(8.0)
@@ -546,29 +593,43 @@ fn choice_toggle_button(
         .focus_ring(2.0, -2.0, c.border_focus)
         .focusable(!disabled)
         .disabled(disabled)
-        .child(label_slot)
+        .child(el().grow(1.0).min_w(0.0).center().child(label))
         .child(
-            icon(look.icon(IconName::ChevronDown), 14.0)
-                .color(ink)
-                .a11y_hidden(),
+            icon(
+                look.icon(IconName::ChevronDown),
+                fonts::icon_size(look, 14.0),
+            )
+            .color(ink)
+            .a11y_hidden(),
         );
-    toggle = if compact {
-        toggle.w_full().min_w(0.0)
-    } else {
-        toggle.min_w(160.0)
+    let face = match width {
+        ChoiceWidth::Roomy => face.min_w(160.0),
+        ChoiceWidth::Stretched => face.w_full().min_w(0.0),
+        ChoiceWidth::Fitted => face,
     };
     if disabled {
-        return toggle.layer_opacity(DISABLED_OPACITY);
+        return face.layer_opacity(DISABLED_OPACITY);
+    }
+    face.cursor(Cursor::Pointer)
+        .hover(look.kit.alpha(c.bg_accent, 0.14))
+        .press(look.fill.highlight)
+}
+
+fn choice_toggle_button(
+    look: &Look,
+    (title, current, id): (&str, &str, &'static str),
+    (width, disabled, is_open): (ChoiceWidth, bool, bool),
+    first_opt_key: &str,
+) -> El {
+    let toggle = choice_face(look, (title, current), (width, disabled, is_open));
+    if disabled {
+        return toggle;
     }
     let first_opt_key = first_opt_key.to_owned();
     let down_opt_key = first_opt_key.clone();
-    let toggle = toggle
-        .cursor(Cursor::Pointer)
-        .hover(c.hover)
-        .press(look.fill.highlight)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
-            toggle_choice_popup(app, id, &first_opt_key, tx);
-        });
+    let toggle = toggle.on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        toggle_choice_popup(app, id, &first_opt_key, tx);
+    });
     buttons::open_on_down(
         toggle,
         move |app: &App| app.settings_dialog.open_choice == Some(id),
@@ -711,7 +772,7 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
     if let Some(sub) = sub {
         copy = copy.child(
             text(sub)
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .a11y_hidden(),
         );
@@ -852,9 +913,14 @@ pub(super) fn search_field(app: &App, spec: SearchField) -> El {
     let look = &app.look;
     let edit = (spec.edit)(app);
     let (key, edit_mut) = (spec.key, spec.edit_mut);
+    let font = fonts::text(look);
     let mut input = TextInput::new(edit)
         .label(spec.label.clone())
         .placeholder(spec.label)
+        .text_style(font)
+        .height(font.line_height + 14.0)
+        .leading_icon(look.icon(IconName::Search))
+        .leading_icon_size(fonts::icon_size(look, 16.0))
         .width(spec.width)
         .on_edit(edit_mut);
     if !edit.text.is_empty() {
@@ -863,7 +929,11 @@ pub(super) fn search_field(app: &App, spec: SearchField) -> El {
             tx.focus(key, true);
         }));
     }
-    let mut field = finish_search_input(look, edit, key, input);
+    let mut field = finish_search_input(look, edit, key, input)
+        .px(3.0)
+        .radius(look.round(8.0))
+        .fill(look.fill.muted)
+        .border(1.0, control_border(look));
     if spec.width.is_none() {
         field = field.min_w(0.0);
     }
@@ -921,7 +991,7 @@ pub(super) fn segmented_toggles_named(
                 (Color::TRANSPARENT, c.hover, c.text_muted)
             };
             let mut label = text(seg.visible)
-                .font(kit.ty.ui)
+                .font(fonts::text(look))
                 .color(ink)
                 .truncate()
                 .a11y_hidden();
@@ -935,7 +1005,7 @@ pub(super) fn segmented_toggles_named(
                 .label(seg.accessible)
                 .checked(seg.active)
                 .min_w(0.0)
-                .min_h(28.0)
+                .min_h(30.0)
                 .px(14.0)
                 .py(3.0)
                 .center()

@@ -3,7 +3,7 @@
 use rune::{Key, KeyEvent, Mods};
 use strata_desktop::settings::TextSize;
 
-use super::{COMPACT_RAIL_WIDTH, RAIL_WIDTH, ResponsiveLayout};
+use super::ResponsiveLayout;
 use crate::{
     host::offscreen::Offscreen,
     shell,
@@ -31,15 +31,9 @@ fn text_scale_shifts_compact_breakpoints_and_rejects_invalid_factors() {
         (1300, s16, 1.25, true, true, false),
     ] {
         let l = ResponsiveLayout::from_dimensions(Some(w), m, size, scale);
-        let rail = if nav { COMPACT_RAIL_WIDTH } else { RAIL_WIDTH };
         assert_eq!(
-            (
-                l.compact_nav,
-                l.compact_content,
-                l.narrow_controls,
-                l.rail_width()
-            ),
-            (nav, content, narrow, rail),
+            (l.compact_nav, l.compact_content, l.narrow_controls),
+            (nav, content, narrow),
             "w={w} size={size:?} scale={scale}"
         );
     }

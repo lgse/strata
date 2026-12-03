@@ -81,16 +81,18 @@ pub(super) fn node_bounds(tree: &Value, key: &str) -> Option<[f32; 4]> {
         b[3].as_f64()? as f32,
     ])
 }
+/// Fully inside the page, or beside it in the dialog's rail, which never scrolls.
+fn needs_no_scroll(r: [f32; 4], [px, py, pw, ph]: [f32; 4]) -> bool {
+    let beside = r[0] + r[2] <= px || r[0] >= px + pw;
+    beside || (r[1] >= py && r[1] + r[3] <= py + ph)
+}
 fn reveal_and_center(host: &mut Offscreen, key: &str) -> (f32, f32) {
     assert!(host.run_until(PATIENCE, |h| is_mounted(h, key)), "{key}");
     for _ in 0..24 {
         let tree = host.tree();
         let r = node_bounds(&tree, key).expect("node bounds");
         let pane = node_bounds(&tree, "settings-page");
-        if r[2] > 0.0
-            && r[3] > 0.0
-            && pane.is_none_or(|[_, py, _, ph]| r[1] >= py && r[1] + r[3] <= py + ph)
-        {
+        if r[2] > 0.0 && r[3] > 0.0 && pane.is_none_or(|pane| needs_no_scroll(r, pane)) {
             return (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
         }
         let (wx, wy, dy) = pane.map_or((600.0, 380.0, -160.0), |[px, py, pw, ph]| {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use rune::{Color, Cursor, El, KeyEvent, LiveRegion, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, TextInput};
 use strata_components::{
@@ -17,7 +18,7 @@ use super::{
 use crate::{
     App, buttons,
     commands::{self, Situation},
-    settings_dialog::controls::{PageCtx, card_surface, panel_border},
+    settings_dialog::controls::{PageCtx, card_surface, panel_border, row_pad},
     slots::Frame,
 };
 
@@ -32,58 +33,74 @@ pub(in crate::settings_dialog) const EDITOR_HEADING_KEY: &str = "settings-theme-
 
 const ERROR_KEY: &str = "settings-theme-editor-error";
 
-pub(in crate::settings_dialog) fn build_footer_and_editor(
+pub(in crate::settings_dialog) fn editor(
     ctx: PageCtx<'_>,
     disabled: bool,
     menu_layer: &mut Vec<El>,
-) -> Vec<El> {
-    let mut blocks = vec![library_footer(ctx, disabled)];
-    if ctx.app.settings_dialog.theme_editor.is_open() {
-        blocks.push(editor_panel(ctx, disabled, menu_layer));
-    }
-    blocks
+) -> Option<El> {
+    ctx.app
+        .settings_dialog
+        .theme_editor
+        .is_open()
+        .then(|| editor_panel(ctx, disabled, menu_layer))
 }
 
-fn library_footer(ctx: PageCtx<'_>, disabled: bool) -> El {
+/// The catalog card's last row: where custom themes live, and the button that adds one.
+pub(in crate::settings_dialog) fn library_footer(ctx: PageCtx<'_>, disabled: bool) -> El {
     let look = &ctx.app.look;
-    let kit = &look.kit;
     let location = text(tr("Custom themes live in ~/.config/strata/themes"))
-        .font(kit.ty.small)
-        .color(kit.c.text_muted)
+        .font(fonts::description(look))
+        .color(look.kit.c.text_muted)
         .wrap();
-    // Hide the footer trigger while Create mode is open so its "Add theme" submit button is unique.
-    if ctx.app.settings_dialog.theme_editor.is_creating() {
-        return row()
-            .w_full()
-            .min_w(0.0)
-            .px(4.0)
-            .items_center()
-            .child(location.grow(1.0).min_w(0.0));
-    }
-    let add_btn = Button::new(tr("Add theme"))
-        .variant(ButtonVariant::Neutral)
-        .disabled(disabled)
-        .on_press_tx(open_create)
-        .build(kit);
-    let add = buttons::on_return(ADD_THEME_KEY, add_btn);
-    if ctx.layout.compact_content {
-        col()
-            .w_full()
-            .min_w(0.0)
-            .px(4.0)
-            .gap(look.space.sm)
-            .child(location)
-            .child(row().w_full().justify_end().child(add))
+    let footer = if ctx.layout.compact_content {
+        col().child(location)
     } else {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .px(4.0)
-            .gap(look.space.md)
-            .items_center()
-            .child(location.grow(1.0).min_w(0.0))
-            .child(add)
+        row().items_center().child(location.grow(1.0).min_w(0.0))
+    };
+    // Hide the footer trigger while Create mode is open so its "Add theme" submit button is unique.
+    let add = (!ctx.app.settings_dialog.theme_editor.is_creating())
+        .then(|| add_theme_button(look, disabled));
+    footer
+        .w_full()
+        .min_w(0.0)
+        .padding(row_pad(ctx.app))
+        .gap(12.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], panel_border(look))
+        .children(add)
+}
+
+fn add_theme_button(look: &Look, disabled: bool) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let font = fonts::description(look);
+    let label = tr("Add theme");
+    let mut button = row()
+        .role("button")
+        .label(label.clone())
+        .h(font.line_height + 14.0)
+        .px(12.0)
+        .gap(7.0)
+        .center()
+        .radius(look.round(8.0))
+        .fill(look.fill.muted)
+        .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.8))
+        .focusable(!disabled)
+        .disabled(disabled)
+        .child(
+            icon(look.icon(IconName::Plus), fonts::icon_size(look, 16.0))
+                .color(c.icon_accent)
+                .a11y_hidden(),
+        )
+        .child(text(label).font(font).color(c.text_muted).a11y_hidden());
+    if !disabled {
+        button = button
+            .cursor(Cursor::Pointer)
+            .hover(kit.alpha(c.bg_accent, 0.15))
+            .press(kit.alpha(c.bg_accent, 0.22))
+            .focus_ring(2.0, -2.0, c.border_focus)
+            .on_press_tx(open_create);
     }
+    buttons::on_return(ADD_THEME_KEY, button)
 }
 
 fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> El {
@@ -108,7 +125,7 @@ fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> E
             text(heading)
                 .key(EDITOR_HEADING_KEY)
                 .pt(18.0)
-                .font(look.kit.ty.ui_medium)
+                .font(fonts::title(look))
                 .color(look.kit.c.text_base),
         )
         .child(name_input(app, disabled))
@@ -120,7 +137,7 @@ fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> E
                 .key(ERROR_KEY)
                 .role("alert")
                 .live_region(LiveRegion::Assertive)
-                .font(look.kit.ty.small)
+                .font(fonts::description(look))
                 .color(look.kit.c.danger.fg)
                 .wrap(),
         );
@@ -346,7 +363,11 @@ fn card_icon_button(
         .focusable(!spec.disabled)
         .disabled(spec.disabled)
         .focus_ring(2.0, 1.0, ring)
-        .child(icon(look.icon(spec.glyph), 16.0).color(ink).a11y_hidden());
+        .child(
+            icon(look.icon(spec.glyph), fonts::icon_size(look, 16.0))
+                .color(ink)
+                .a11y_hidden(),
+        );
     if !spec.disabled {
         btn = btn
             .cursor(Cursor::Pointer)

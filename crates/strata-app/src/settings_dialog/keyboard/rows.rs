@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::collections::HashMap;
 
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant};
+use rune::{Cursor, El, TextStyle, Tx, col, icon, row, text};
 use strata_core::i18n::tr;
 use strata_desktop::keys::{
     Active, Binding, Command, CommandKind, Key, Map,
@@ -18,7 +18,11 @@ use super::{
     names::{slot_action, title},
     sections::trigger,
 };
-use crate::{App, buttons, shell};
+use crate::{
+    App, buttons,
+    settings_dialog::controls::{action_surface, form_button, row_pad},
+    shell,
+};
 
 /// Every finding of `map`'s table, by command.
 pub(super) fn audit(page: &Page<'_>, map: Map) -> HashMap<Command, Vec<Finding>> {
@@ -68,32 +72,25 @@ struct Rendered {
     turn_off_typing: bool,
 }
 
+/// The copy keeps this many ems before the keys drop to their own line.
+const COPY_MIN_EM: f32 = 12.0;
+
 pub(super) fn command_row(page: &Page<'_>, map: Map, command: Command, found: &[Finding]) -> El {
     let look = &page.app.look;
     let keys = RowKeys::of(map, command);
     let rendered = render(page, map, command, found);
     let copy = copy_column(page, (map, command), &rendered);
     let controls = controls_row(page, (map, command), &keys, &rendered);
-    if page.layout.compact_content {
-        return col()
-            .key(keys.base.clone())
-            .w_full()
-            .min_w(0.0)
-            .px(18.0)
-            .py(16.0)
-            .gap(look.space.sm)
-            .child(copy.w_full())
-            .child(controls.w_full().min_w(0.0));
-    }
     row()
         .key(keys.base.clone())
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
-        .gap(look.space.xl)
+        .padding(row_pad(page.app))
+        .gap(16.0)
+        .flex_wrap()
+        .justify_end()
         .items_center()
-        .child(copy.grow(1.0))
+        .child(copy.grow(1.0).min_w(fonts::text(look).size * COPY_MIN_EM))
         .child(controls)
 }
 
@@ -183,55 +180,66 @@ fn push_note(notes: &mut Vec<(String, Severity)>, text: String, severity: Severi
 fn copy_column(page: &Page<'_>, (map, command): (Map, Command), rendered: &Rendered) -> El {
     let look = &page.app.look;
     let c = &look.kit.c;
-    let mut copy = col().min_w(0.0).gap(look.space.xxs).child(
+    let mut copy = col().gap(4.0).child(
         page.ctx
             .search
-            .title(page.app, look, &title(command), look.kit.ty.ui_medium)
+            .title(page.app, look, &title(command), fonts::title(look))
             .wrap(),
     );
     if let Some(action) = slot_action(command, page.catalog.as_deref()) {
         copy = copy.child(
             text(action)
-                .font(look.kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .wrap(),
         );
     }
+    let mut findings = col().w_full().min_w(0.0).gap(2.0);
     for (note, severity) in &rendered.notes {
-        copy = copy.child(finding_label(look, note, *severity));
-    }
-    for refusal in capture::refusals(page.app, map, command) {
-        copy = copy.child(finding_label(look, refusal, Severity::Error));
+        findings = findings.child(finding_label(look, note, *severity));
     }
     if rendered.turn_off_typing && shell::preferences(page.app).type_to_search {
-        copy = copy.child(turn_off_typing(look, &RowKeys::of(map, command).base));
+        findings = findings.child(turn_off_typing(look, &RowKeys::of(map, command).base));
     }
-    copy
+    let pending = col().w_full().min_w(0.0).gap(2.0).children(
+        capture::refusals(page.app, map, command)
+            .iter()
+            .map(|refusal| finding_label(look, refusal, Severity::Error)),
+    );
+    copy.child(findings).child(pending)
 }
 
 pub(super) fn finding_label(look: &Look, note: &str, severity: Severity) -> El {
     let c = &look.kit.c;
     let color = match severity {
         Severity::Error => c.danger.fg,
-        Severity::Warning => c.warning.fg,
+        Severity::Warning => c.text_accent,
     };
     text(note.to_owned())
-        .font(look.kit.ty.small)
+        .font(fonts::description(look))
         .color(color)
         .wrap()
 }
 
 fn turn_off_typing(look: &Look, base: &str) -> El {
-    let button = Button::new(tr("Turn off type-to-search"))
-        .variant(ButtonVariant::Neutral)
+    let button = form_button(tr("Turn off type-to-search"))
         .on_press_tx(|app: &mut App, _: &mut Tx| {
             shell::saved(app).change(|s| s.type_to_search = false);
             shell::live_keys(app);
         })
         .build(&look.kit);
-    row()
-        .pt(look.space.xxs)
-        .child(buttons::on_return(format!("{base}-typing"), button))
+    row().pt(4.0).child(buttons::on_return(
+        format!("{base}-typing"),
+        action_surface(look, button),
+    ))
+}
+
+/// A chip's or a chord prefix's key: 0.875em at weight 600.
+fn key_font(look: &Look) -> TextStyle {
+    TextStyle {
+        weight: 600.0,
+        ..fonts::caption(look)
+    }
 }
 
 fn controls_row(
@@ -243,11 +251,11 @@ fn controls_row(
     let look = &page.app.look;
     let c = &look.kit.c;
     let action = title(command);
-    let mut controls = row().gap(look.space.xs).items_center().flex_wrap();
+    let mut controls = row().gap(6.0).items_center().flex_wrap().justify_end();
     if let Some(prefix) = rendered.prefix {
         controls = controls.child(
             text(key_label(prefix))
-                .font(look.kit.ty.mono)
+                .font(key_font(look))
                 .color(c.text_muted),
         );
     }
@@ -257,7 +265,7 @@ fn controls_row(
     if rendered.chips.is_empty() {
         controls = controls.child(
             text(tr("Not bound"))
-                .font(look.kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted),
         );
     }
@@ -276,25 +284,7 @@ fn chip_el(
 ) -> El {
     let kit = &look.kit;
     let label = key_label(chip.binding);
-    let binding = chip.binding;
-    let keys = RowKeys::of(map, command);
-    let key = format!("{}-chip-{index}", keys.base);
-    let add = keys.add;
-    let mut remove = IconButton::new(look.icon(IconName::Close))
-        .variant(IconButtonVariant::Ghost)
-        .label(rust_i18n::t!(
-            "Remove %{keys} from “%{action}”",
-            keys = label.as_str(),
-            action = action
-        ))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
-            remove_key(app, (map, command), binding);
-            tx.focus(add.clone(), true);
-        })
-        .build(kit);
-    if !chip.notes.is_empty() {
-        remove = remove.description(chip.notes.join(" "));
-    }
+    let key = format!("{}-chip-{index}", RowKeys::of(map, command).base);
     let ink = if chip.inactive {
         kit.c.text_muted
     } else {
@@ -302,26 +292,69 @@ fn chip_el(
     };
     let mut key_text = text(label.clone())
         .key(format!("{key}-label"))
-        .font(kit.ty.mono)
+        .font(key_font(look))
         .color(ink);
     if chip.inactive {
         key_text = key_text.strike(0, label.len(), None);
     }
-    let mut chip_row = row()
+    let remove = chip_remove(look, (map, command), action, (&key, chip));
+    let chip_row = row()
         .key(format!("{key}-box"))
-        .gap(look.space.xxs)
+        .gap(2.0)
         .items_center()
-        .pl(look.space.sm)
-        .radius(kit.radius.sm)
-        .border(1.0, kit.c.border_strong)
+        .pl(8.0)
+        .pr(3.0)
+        .py(2.0)
+        .radius(look.round(5.0))
+        .border(1.0, kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.8))
         .child(key_text)
-        .child(buttons::on_return(key, remove));
+        .child(remove);
     if chip.inactive {
-        chip_row = chip_row.border_dash(3.0, 2.0);
+        chip_row.border_dash(3.0, 2.0)
     } else {
-        chip_row = chip_row.fill(look.fill.muted);
+        chip_row.fill(look.fill.muted)
     }
-    chip_row
+}
+
+fn chip_remove(
+    look: &Look,
+    (map, command): (Map, Command),
+    action: &str,
+    (key, chip): (&str, &Chip),
+) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let binding = chip.binding;
+    let add = RowKeys::of(map, command).add;
+    let mut remove = row()
+        .role("button")
+        .label(rust_i18n::t!(
+            "Remove %{keys} from “%{action}”",
+            keys = key_label(binding),
+            action = action
+        ))
+        .help(tr("Remove"))
+        .size(18.0, 18.0)
+        .center()
+        .radius(look.round(4.0))
+        .focusable(true)
+        .focus_ring(2.0, 0.0, kit.alpha(c.border_focus, 0.5))
+        .cursor(Cursor::Pointer)
+        .hover(kit.alpha(c.bg_accent, 0.15))
+        .press(kit.alpha(c.bg_accent, 0.22))
+        .child(
+            icon(look.icon(IconName::Close), fonts::icon_size(look, 12.0))
+                .color(c.icon_accent)
+                .a11y_hidden(),
+        )
+        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+            remove_key(app, (map, command), binding);
+            tx.focus(add.clone(), true);
+        });
+    if !chip.notes.is_empty() {
+        remove = remove.description(chip.notes.join(" "));
+    }
+    buttons::on_return(key.to_owned(), remove)
 }
 
 fn remove_key(app: &mut App, (map, command): (Map, Command), binding: Binding) {
@@ -340,8 +373,7 @@ fn remove_key(app: &mut App, (map, command): (Map, Command), binding: Binding) {
 
 fn reset_button(look: &Look, (map, command): (Map, Command), keys: &RowKeys, action: &str) -> El {
     let add = keys.add.clone();
-    let button = Button::new(tr("Reset"))
-        .variant(ButtonVariant::Neutral)
+    let button = form_button(tr("Reset"))
         .on_press_tx(move |app: &mut App, tx: &mut Tx| {
             app.settings_dialog.keyboard.end_capture();
             shell::saved(app).change(|s| s.keymap.reset_binding(map, command));
@@ -354,5 +386,5 @@ fn reset_button(look: &Look, (map, command): (Map, Command), keys: &RowKeys, act
             "Restore the default keys of “%{action}”",
             action = action
         ));
-    buttons::on_return(format!("{}-reset", keys.base), button)
+    buttons::on_return(format!("{}-reset", keys.base), action_surface(look, button))
 }

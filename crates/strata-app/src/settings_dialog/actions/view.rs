@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, Tx, col, icon, row, text};
@@ -22,7 +23,7 @@ use crate::{
     App, buttons,
     custom_actions::action_icon_glyph,
     settings_dialog::{
-        controls::{PageCtx, first_section_heading, group_card},
+        controls::{PageCtx, first_section_heading, group_card, row_pad, section_description},
         search_index::CUSTOM_ACTIONS,
     },
 };
@@ -52,15 +53,12 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
     if let Some(heading) = first_section_heading(ctx, "actions-group", "CUSTOM ACTIONS") {
         items.push(heading);
     }
-    items.push(
-        text(tr(
+    items.push(section_description(
+        look,
+        tr(
             "Add your own scripts to the file and folder context menus. Actions run with your permissions, so only enable scripts you trust.",
-        ))
-        .font(look.kit.ty.small)
-        .color(look.kit.c.text_muted)
-        .px(4.0)
-        .wrap(),
-    );
+        ),
+    ));
     items.push(toolbar(look, show_new, show_import));
     if show_list {
         let catalog = app.settings_dialog.actions.catalog(app);
@@ -76,8 +74,7 @@ fn toolbar(look: &Look, show_new: bool, show_import: bool) -> El {
     let mut bar = row()
         .w_full()
         .min_w(0.0)
-        .pt(12.0)
-        .pb(12.0)
+        .py(8.0)
         .gap(8.0)
         .flex_wrap()
         .justify_end()
@@ -112,8 +109,8 @@ fn toolbar_button(
     let btn = row()
         .role("button")
         .label(label.clone())
-        .min_h(28.0)
-        .px(11.0)
+        .min_h(36.0)
+        .px(10.0)
         .py(4.0)
         .center()
         .radius(look.round(5.0))
@@ -124,7 +121,12 @@ fn toolbar_button(
         .focusable(true)
         .focus_ring(2.0, 1.0, kit.alpha(c.border_focus, 0.50))
         .cursor(Cursor::Pointer)
-        .child(text(label).font(kit.ty.ui).color(c.text_base).a11y_hidden())
+        .child(
+            text(label)
+                .font(fonts::text(look))
+                .color(c.text_base)
+                .a11y_hidden(),
+        )
         .on_press_tx(on_press);
     buttons::on_return(key, btn)
 }
@@ -142,9 +144,9 @@ fn installed_card(
                 "No custom actions yet. Create one to add it to the context menu.",
             ))
             .key("settings-actions-empty")
-            .font(look.kit.ty.small)
+            .font(fonts::description(look))
             .color(look.kit.c.text_muted)
-            .padding(18.0)
+            .padding(row_pad(ctx.app))
             .wrap(),
         ));
     } else {
@@ -181,12 +183,12 @@ fn action_row(ctx: PageCtx<'_>, action: &Rc<ActionHandle>) -> El {
         .gap(2.0)
         .child(
             ctx.search
-                .title(ctx.app, look, &name, kit.ty.ui_medium)
+                .title(ctx.app, look, &name, fonts::title(look))
                 .truncate(),
         )
         .child(
             text(summary(action))
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .w_full()
                 .min_w(0.0)
@@ -194,22 +196,22 @@ fn action_row(ctx: PageCtx<'_>, action: &Rc<ActionHandle>) -> El {
         );
     let glyph = icon(
         action_icon_glyph(look, action.definition.icon.as_deref()),
-        20.0,
+        fonts::icon_size(look, 20.0),
     )
-    .color(c.icon_accent)
+    .color(c.text_base)
     .a11y_hidden();
+    let pad = row_pad(ctx.app);
     let action_buttons = action_row_buttons(look, &id, &name);
     let key = format!("settings-action-row-{id}");
     if ctx.layout.compact_content {
-        compact_action_row(look, key, (glyph, copy, enabled_switch), action_buttons)
+        compact_action_row((key, pad), (glyph, copy, enabled_switch), action_buttons)
     } else {
         row()
             .key(key)
             .w_full()
             .min_w(0.0)
             .min_h(64.0)
-            .px(18.0)
-            .py(14.0)
+            .padding(pad)
             .gap(12.0)
             .items_center()
             .child(glyph)
@@ -220,8 +222,7 @@ fn action_row(ctx: PageCtx<'_>, action: &Rc<ActionHandle>) -> El {
 }
 
 fn compact_action_row(
-    look: &Look,
-    key: String,
+    (key, pad): (String, f32),
     (glyph, copy, enabled_switch): (El, El, El),
     action_buttons: El,
 ) -> El {
@@ -237,9 +238,8 @@ fn compact_action_row(
         .key(key)
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(14.0)
-        .gap(look.space.sm)
+        .padding(pad)
+        .gap(12.0)
         .child(top)
         .child(
             row()
@@ -339,7 +339,7 @@ fn row_icon_button(look: &Look, spec: RowButtonSpec) -> El {
     } else {
         (
             kit.alpha(c.std_border, c.std_border.a * 0.54),
-            c.icon_accent,
+            c.text_base,
             kit.alpha(c.bg_accent, 0.15),
             kit.alpha(c.bg_accent, 0.22),
             kit.alpha(c.border_focus, 0.50),
@@ -362,7 +362,11 @@ fn row_icon_button(look: &Look, spec: RowButtonSpec) -> El {
         .focusable(true)
         .focus_ring(2.0, 1.0, ring)
         .cursor(Cursor::Pointer)
-        .child(icon(look.icon(spec.glyph), 16.0).color(ink).a11y_hidden())
+        .child(
+            icon(look.icon(spec.glyph), fonts::icon_size(look, 16.0))
+                .color(ink)
+                .a11y_hidden(),
+        )
         .on_press_tx(move |app: &mut App, tx: &mut Tx| match kind {
             RowActionKind::Edit => start_edit(app, id.clone()),
             RowActionKind::Duplicate => duplicate_action(app, id.clone(), name.clone()),
@@ -390,7 +394,7 @@ fn problems_section(ctx: PageCtx<'_>, failures: &[ActionLoadFailure]) -> Vec<El>
     };
     vec![
         text(tr("PROBLEMS"))
-            .font(look.ty.heading)
+            .font(fonts::heading(look))
             .color(look.kit.c.text_muted)
             .px(4.0)
             .pt(24.0)
@@ -398,7 +402,7 @@ fn problems_section(ctx: PageCtx<'_>, failures: &[ActionLoadFailure]) -> Vec<El>
         text(tr(
             "These files could not be loaded. Fix them in the actions folder, or remove them.",
         ))
-        .font(look.kit.ty.small)
+        .font(fonts::description(look))
         .color(look.kit.c.text_muted)
         .px(4.0)
         .pb(10.0)
@@ -422,7 +426,7 @@ fn problem_row(look: &Look, failure: &ActionLoadFailure) -> El {
         .py(14.0)
         .child(
             text(line)
-                .font(look.kit.ty.ui_medium)
+                .font(fonts::title(look))
                 .color(look.kit.c.danger.fg)
                 .w_full()
                 .min_w(0.0)

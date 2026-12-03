@@ -106,7 +106,7 @@ pub(super) const fn index(name: IconName) -> usize {
         IconName::Info => i::STRATA_INFO,
         IconName::Warning => i::STRATA_TRIANGLE_ALERT,
         IconName::Error => i::STRATA_X,
-        IconName::Success => i::STRATA_CHECK,
+        IconName::Success => i::STRATA_CIRCLE_CHECK,
         IconName::ListChecks => i::STRATA_LIST_CHECKS,
         IconName::Enter => i::STRATA_CORNER_DOWN_LEFT,
         IconName::CornerDownRight => i::STRATA_CORNER_DOWN_RIGHT,

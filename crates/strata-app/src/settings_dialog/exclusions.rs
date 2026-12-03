@@ -2,10 +2,11 @@
 
 //! Interactive Global Search Exclusions editor in General settings.
 
+use crate::settings_dialog::fonts;
 use rune::{
     Color, Cursor, El, KeyEvent, LiveRegion, ScrollSpec, TextEdit, Tx, col, icon, row, text,
 };
-use rune_kit::{Button, ButtonVariant, TextInput};
+use rune_kit::TextInput;
 use strata_components::scroll::Bar;
 use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::ENTER;
@@ -14,8 +15,9 @@ use strata_kit::{icons::IconName, look::Look};
 
 use super::{
     controls::{
-        PageCtx, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar,
-        control_border, panel_border, settings_bar, settings_bar_look,
+        PageCtx, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, action_surface,
+        bounded_scroll_with_bar, control_border, form_button, panel_border, row_pad, settings_bar,
+        settings_bar_look,
     },
     folder_picker, general_more,
 };
@@ -35,7 +37,7 @@ pub(super) const ERROR_KEY: &str = "settings-search-exclusions-error";
 pub(super) const EMPTY_KEY: &str = "settings-search-exclusions-empty";
 const SCROLL_KEY: &str = "settings-search-exclusions-scroll";
 const SCROLLBAR_KEY: &str = "settings-search-exclusions-scrollbar";
-const LIST_MAX_HEIGHT: f32 = 180.0;
+const LIST_HEIGHT: f32 = 180.0;
 
 pub(super) struct ExclusionsState {
     pub(super) input: TextEdit,
@@ -80,17 +82,16 @@ pub(super) fn build_row(ctx: PageCtx<'_>) -> Option<El> {
     let mut content = col()
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
-        .gap(look.space.sm)
-        .child(header_copy(ctx))
+        .padding(row_pad(ctx.app))
+        .gap(8.0)
+        .child(header_copy(ctx).pb(8.0))
         .child(input_row(ctx, state));
 
     if let Some(error) = &state.error {
         content = content.child(
             text(error.clone())
                 .key(ERROR_KEY)
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(kit.c.danger.fg)
                 .live_region(LiveRegion::Polite)
                 .wrap(),
@@ -105,18 +106,18 @@ fn header_copy(ctx: PageCtx<'_>) -> El {
     let look = &ctx.app.look;
     let kit = &look.kit;
     col()
-        .gap(3.0)
+        .gap(2.0)
         .child(ctx.search.title(
             ctx.app,
             look,
             &tr("Global search exclusions"),
-            kit.ty.ui_medium,
+            fonts::title(look),
         ))
         .child(
             text(tr(
                 "Exclude folder names or directory paths from global search.",
             ))
-            .font(kit.ty.small)
+            .font(fonts::description(look))
             .color(kit.c.text_muted)
             .wrap(),
         )
@@ -145,40 +146,43 @@ fn input_row(ctx: PageCtx<'_>, state: &ExclusionsState) -> El {
     if let Some(error) = &state.error {
         field = field.description(error.clone());
     }
-    let input = field.build(kit).key(INPUT_KEY);
+    let input = field
+        .build(kit)
+        .key(INPUT_KEY)
+        .h(fonts::text(look).line_height + 14.0)
+        .radius(look.round(8.0))
+        .fill(look.fill.muted)
+        .border(1.0, control_border(look));
 
-    let browse = Button::new(tr("Browse…"))
-        .variant(ButtonVariant::Neutral)
+    let browse = form_button(tr("Browse…"))
         .on_press_tx(browse_folder)
         .build(kit);
-    let add = Button::new(tr("Add"))
-        .variant(ButtonVariant::Neutral)
+    let add = form_button(tr("Add"))
         .on_press_tx(|app: &mut App, _: &mut Tx| add_exclusion(app))
         .build(kit);
-    let browse_btn = buttons::on_return(BROWSE_KEY, browse);
-    let add_btn = buttons::on_return(ADD_KEY, add);
+    let browse_btn = buttons::on_return(BROWSE_KEY, action_surface(look, browse));
+    let add_btn = buttons::on_return(ADD_KEY, action_surface(look, add));
 
     if ctx.layout.compact_content {
         col()
             .w_full()
             .min_w(0.0)
-            .gap(look.space.sm)
+            .gap(8.0)
             .child(input.w_full().min_w(0.0))
             .child(
                 row()
                     .w_full()
                     .min_w(0.0)
-                    .gap(look.space.sm)
-                    .justify_end()
+                    .gap(8.0)
                     .items_center()
-                    .child(browse_btn)
-                    .child(add_btn),
+                    .child(browse_btn.grow(1.0))
+                    .child(add_btn.grow(1.0)),
             )
     } else {
         row()
             .w_full()
             .min_w(0.0)
-            .gap(look.space.sm)
+            .gap(8.0)
             .items_center()
             .child(input.grow(1.0).min_w(0.0))
             .child(browse_btn)
@@ -188,14 +192,14 @@ fn input_row(ctx: PageCtx<'_>, state: &ExclusionsState) -> El {
 
 fn exclusions_list(look: &Look, list_bar: &Bar, exclusions: &[String]) -> El {
     let kit = &look.kit;
-    let border = panel_border(look);
+    let border = kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.35);
     let inner = if exclusions.is_empty() {
-        col().w_full().min_w(0.0).px(12.0).py(10.0).child(
+        col().w_full().min_w(0.0).padding(8.0).child(
             text(tr(
                 "No custom exclusions added. Common tool caches (.venv, node_modules, target, etc.) are excluded automatically.",
             ))
             .key(EMPTY_KEY)
-            .font(kit.ty.small)
+            .font(fonts::description(look))
             .color(kit.c.text_muted)
             .wrap(),
         )
@@ -211,9 +215,7 @@ fn exclusions_list(look: &Look, list_bar: &Bar, exclusions: &[String]) -> El {
     let viewport = col()
         .key(SCROLL_KEY)
         .w_full()
-        .max_h(LIST_MAX_HEIGHT)
-        .shrink()
-        .min_h(0.0)
+        .h(LIST_HEIGHT)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -230,8 +232,8 @@ fn exclusions_list(look: &Look, list_bar: &Bar, exclusions: &[String]) -> El {
         .w_full()
         .min_w(0.0)
         .radius(look.round(8.0))
-        .fill(look.fill.muted)
-        .border(1.0, control_border(look))
+        .fill(look.transparency.overlay_color(kit.c.bg_base))
+        .border(1.0, panel_border(look))
         .child(scrolled)
 }
 
@@ -248,12 +250,11 @@ fn exclusion_row(look: &Look, idx: usize, item: &str, border: Color) -> El {
         .key(format!("settings-search-exclusion-row-{idx}"))
         .w_full()
         .min_w(0.0)
-        .px(12.0)
-        .py(8.0)
+        .padding(8.0)
         .gap(9.0)
         .items_center()
         .child(
-            icon(look.icon(IconName::Folder), 16.0)
+            icon(look.icon(IconName::Folder), fonts::icon_size(look, 16.0))
                 .color(c.icon_accent)
                 .a11y_hidden(),
         )
@@ -265,7 +266,11 @@ fn exclusion_row(look: &Look, idx: usize, item: &str, border: Color) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(text(kind_label).font(kit.ty.small).color(c.text_muted))
+        .child(
+            text(kind_label)
+                .font(fonts::description(look))
+                .color(c.text_muted),
+        )
         .child(remove);
     if idx > 0 {
         line = line.border_sides([1.0, 0.0, 0.0, 0.0], border);
@@ -293,7 +298,7 @@ fn remove_button(look: &Look, idx: usize, item: &str) -> El {
         .focus_ring(2.0, 1.0, c.danger.fg)
         .cursor(Cursor::Pointer)
         .child(
-            icon(look.icon(IconName::Trash), 16.0)
+            icon(look.icon(IconName::Trash), fonts::icon_size(look, 16.0))
                 .color(c.danger.icon)
                 .a11y_hidden(),
         )

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{
-    Color, Cursor, El, GrowthSpec, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon, row, text,
+    Color, Cursor, El, GrowthSpec, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text,
 };
 use rune_kit::{Placement, TextInput, popover};
 use strata_components::scroll::Bar;
@@ -19,8 +20,8 @@ use strata_kit::{
 };
 
 use super::controls::{
-    PageCtx, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, choice_colors,
-    finish_search_input, search_clear_button, settings_bar, settings_bar_look,
+    ChoiceWidth, PageCtx, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar,
+    choice_face, finish_search_input, search_clear_button, settings_bar, settings_bar_look,
 };
 use crate::{
     App, buttons,
@@ -378,55 +379,13 @@ fn toggle_button(
     (title, current): (&str, &str),
     (compact, is_open): (bool, bool),
 ) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
-    let (fill, border, ink) = choice_colors(look, false, is_open);
-    let label_slot = if compact {
-        row().grow(1.0).min_w(0.0).child(
-            text(current.to_owned())
-                .font(kit.ty.ui)
-                .color(ink)
-                .truncate()
-                .a11y_hidden(),
-        )
+    let width = if compact {
+        ChoiceWidth::Stretched
     } else {
-        el().grow(1.0).center().child(
-            text(current.to_owned())
-                .font(kit.ty.ui)
-                .color(ink)
-                .a11y_hidden(),
-        )
+        ChoiceWidth::Roomy
     };
-    let mut toggle = row()
-        .role("button")
-        .label(title.to_owned())
-        .description(current.to_owned())
-        .checked(is_open)
-        .min_h(32.0)
-        .px(12.0)
-        .py(6.0)
-        .gap(8.0)
-        .items_center()
-        .radius(look.round(8.0))
-        .fill(fill)
-        .border(1.0, border)
-        .focus_ring(2.0, -2.0, c.border_focus)
-        .focusable(true)
-        .cursor(Cursor::Pointer)
-        .hover(c.hover)
-        .press(look.fill.highlight)
-        .on_press_tx(toggle_popover)
-        .child(label_slot)
-        .child(
-            icon(look.icon(IconName::ChevronDown), 14.0)
-                .color(ink)
-                .a11y_hidden(),
-        );
-    toggle = if compact {
-        toggle.w_full().min_w(0.0)
-    } else {
-        toggle.min_w(160.0)
-    };
+    let toggle =
+        choice_face(look, (title, current), (width, false, is_open)).on_press_tx(toggle_popover);
     buttons::open_on_down(
         toggle,
         |app: &App| app.settings_dialog.font_picker.open,
@@ -518,7 +477,7 @@ fn search_bar(look: &Look, edit: &TextEdit, active_key: Option<String>) -> El {
 fn empty_state(look: &Look) -> El {
     text(tr("No fonts match"))
         .key(EMPTY_KEY)
-        .font(look.kit.ty.small)
+        .font(fonts::description(look))
         .color(look.kit.c.text_muted)
         .w_full()
         .px(look.space.lg)
@@ -652,7 +611,7 @@ fn build_option_row(data: &FontListData, idx: usize) -> El {
                 .a11y_hidden(),
         )
         .children(selected.then(|| {
-            icon(look.icon(IconName::Check), 16.0)
+            icon(look.icon(IconName::Check), fonts::icon_size(look, 16.0))
                 .color(c.icon_accent)
                 .a11y_hidden()
         }));

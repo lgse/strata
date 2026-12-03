@@ -2,6 +2,7 @@
 
 //! Structured release-notes rendering and the installed-release expander.
 
+use crate::settings_dialog::fonts;
 use std::ops::Range;
 
 use rune::{
@@ -12,10 +13,7 @@ use strata_core::{
     i18n::{count, tr},
     util::localized_date,
 };
-use strata_desktop::{
-    build_info::installed_version,
-    services::{BuildKind, ReleaseMetadata},
-};
+use strata_desktop::{build_info::installed_version, services::ReleaseMetadata};
 use strata_kit::{icons::IconName, look::Look};
 use strata_preview::services::{
     DocumentBlock, DocumentListChildKind, has_web_scheme, parse_markdown,
@@ -26,7 +24,7 @@ use super::{
 };
 use crate::{
     App, buttons,
-    settings_dialog::controls::{PageCtx, control_border, panel_border},
+    settings_dialog::controls::{PageCtx, control_border, panel_border, row_pad},
 };
 
 #[cfg(test)]
@@ -211,7 +209,7 @@ pub(super) fn current_notes_expander(ctx: PageCtx<'_>, updates: &UpdatesState) -
         .min_w(0.0)
         .child(toggle);
     if expanded {
-        container = container.child(current_notes_details(look, updates));
+        container = container.child(current_notes_details(look, updates, row_pad(ctx.app)));
     }
     ctx.search.row(app, look, "notes", container)
 }
@@ -221,19 +219,23 @@ fn current_notes_toggle(ctx: PageCtx<'_>, (title, summary): (&str, &str), expand
     let look = &app.look;
     let kit = &look.kit;
     let chevron = if expanded {
-        IconName::ChevronDown
+        IconName::ChevronUp
     } else {
-        IconName::ChevronRight
+        IconName::ChevronDown
     };
     let copy = col()
         .grow(1.0)
         .min_w(0.0)
-        .gap(3.0)
+        .gap(6.0)
         .a11y_hidden()
-        .child(ctx.search.title(app, look, title, kit.ty.ui_medium).wrap())
+        .child(
+            ctx.search
+                .title(app, look, title, fonts::title(look))
+                .wrap(),
+        )
         .child(
             text(summary.to_owned())
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(kit.c.text_muted)
                 .wrap(),
         );
@@ -244,19 +246,18 @@ fn current_notes_toggle(ctx: PageCtx<'_>, (title, summary): (&str, &str), expand
         .expanded(expanded)
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
-        .gap(look.space.md)
+        .padding(row_pad(ctx.app))
+        .gap(16.0)
         .items_center()
-        .hover(kit.c.hover)
+        .hover(kit.alpha(kit.c.bg_accent, 0.08))
         .press(kit.c.pressed)
         .focusable(true)
         .focus_ring(2.0, -2.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)
         .child(copy)
         .child(
-            icon(look.icon(chevron), 16.0)
-                .color(kit.c.icon_muted)
+            icon(look.icon(chevron), fonts::icon_size(look, 16.0))
+                .color(kit.alpha(kit.c.icon_accent, 0.65))
                 .a11y_hidden(),
         )
         .on_press_tx(on_toggle_current_notes);
@@ -279,13 +280,12 @@ fn current_notes_header_copy(updates: &UpdatesState) -> (String, String) {
     (title, summary)
 }
 
-fn current_notes_details(look: &Look, updates: &UpdatesState) -> El {
+fn current_notes_details(look: &Look, updates: &UpdatesState, pad: f32) -> El {
     let mut details = col()
         .key(CURRENT_NOTES_BODY_KEY)
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
+        .padding(pad)
         .gap(look.space.sm)
         .border_sides([1.0, 0.0, 0.0, 0.0], panel_border(look));
 
@@ -354,24 +354,7 @@ fn muted_notice(look: &Look, message: String) -> El {
         .min_w(0.0)
 }
 
-pub(super) fn prerelease_badge(look: &Look, kind: BuildKind) -> Option<El> {
-    if kind == BuildKind::Stable {
-        return None;
-    }
-    let kit = &look.kit;
-    Some(
-        el().px(8.0)
-            .py(2.0)
-            .radius(look.round(999.0))
-            .fill(look.fill.highlight)
-            .border(1.0, kit.alpha(kit.c.text_accent, 0.35))
-            .child(
-                text(kind.localized_label())
-                    .font(kit.ty.small_medium)
-                    .color(kit.c.text_accent),
-            ),
-    )
-}
+pub(super) use crate::settings_dialog::controls::prerelease_badge;
 
 pub(super) fn release_body(look: &Look, key_prefix: &str, release: &ReleaseMetadata) -> El {
     let mut rendered = Vec::new();

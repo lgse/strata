@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{El, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant};
 use strata_components::controls::settings_search::SettingsSearch;
 use strata_core::i18n::tr;
 use strata_desktop::keys::{Active, Command, Keymap, Map, conflicts::Policy};
 use strata_fs::services::ActionCatalog;
 
 use super::{
-    controls::{PageCtx, SearchField, group_card, search_field, segmented_toggles},
+    controls::{
+        PageCtx, SearchField, action_surface, form_button, group_card, search_field,
+        segmented_toggles,
+    },
     responsive::ResponsiveLayout,
     search_index::KEYBOARD_SHORTCUTS,
 };
@@ -209,8 +212,8 @@ pub(super) fn build(ctx: PageCtx<'_>) -> Vec<El> {
         .any(|command| page.keymap.overrides(shown, *command));
     let mut content = vec![controls(&page, tables.is_empty(), overridden)];
     let findings = rows::audit(&page, shown);
-    for (title, commands) in tables {
-        content.push(heading(app, title));
+    for (index, (title, commands)) in tables.into_iter().enumerate() {
+        content.push(heading(app, title, index == 0));
         let rows = commands
             .into_iter()
             .map(|command| {
@@ -225,13 +228,14 @@ pub(super) fn build(ctx: PageCtx<'_>) -> Vec<El> {
     content
 }
 
-fn heading(app: &App, title: &str) -> El {
+/// The first heading sits right under the page's controls.
+fn heading(app: &App, title: &str, first: bool) -> El {
     let look = &app.look;
     text(tr(title))
-        .font(look.ty.heading)
+        .font(fonts::heading(look))
         .color(look.kit.c.text_muted)
         .px(4.0)
-        .pt(24.0)
+        .pt(if first { 0.0 } else { 30.0 })
         .pb(10.0)
 }
 
@@ -242,7 +246,7 @@ fn controls(page: &Page<'_>, no_match: bool, overridden: bool) -> El {
         col()
             .w_full()
             .min_w(0.0)
-            .gap(look.space.sm)
+            .gap(8.0)
             .child(map_switcher(app).w_full().min_w(0.0))
             .child(
                 row()
@@ -254,7 +258,7 @@ fn controls(page: &Page<'_>, no_match: bool, overridden: bool) -> El {
         row()
             .w_full()
             .min_w(0.0)
-            .gap(look.space.sm)
+            .gap(8.0)
             .items_center()
             .child(map_switcher(app))
             .child(col().grow(1.0))
@@ -262,14 +266,14 @@ fn controls(page: &Page<'_>, no_match: bool, overridden: bool) -> El {
     };
     let mut controls = col()
         .w_full()
-        .gap(look.space.md)
-        .pb(look.space.lg)
+        .gap(12.0)
+        .pb(24.0)
         .child(toolbar)
         .child(keybind_search(app));
     if no_match {
         controls = controls.child(
             text(tr("No matching shortcuts"))
-                .font(look.kit.ty.small)
+                .font(fonts::description(look))
                 .color(look.kit.c.text_muted),
         );
     }
@@ -305,14 +309,16 @@ fn map_switcher(app: &App) -> El {
 }
 
 fn reset_all_button(app: &App, overridden: bool) -> El {
-    let button = Button::new(tr("Reset all"))
-        .variant(ButtonVariant::Neutral)
+    let button = form_button(tr("Reset all"))
         .disabled(!overridden)
         .on_press(reset_all::ask)
         .build(&app.look.kit)
         .description(tr(
             "Restore the shipped keys of every action in the shown mode.",
         ));
+    let button = action_surface(&app.look, button)
+        .h(fonts::text(&app.look).line_height + 15.0)
+        .px(10.0);
     buttons::on_return(RESET_ALL_KEY, button)
 }
 

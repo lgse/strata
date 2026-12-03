@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
-use rune::{Align, Color, Cursor, El, LiveRegion, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{
+    Align, Color, Cursor, El, LiveRegion, ScrollSpec, TextStyle, Tx, col, el, icon, row, text,
+};
 use strata_components::controls::number_field::NumberField;
 use strata_core::i18n::tr;
-use strata_desktop::settings::{
-    CornerRoundness, FileIconColors, OmarchyVariant, Preferences, ScrollbarHoverWidth, TextSize,
+use strata_desktop::{
+    keys::{
+        self, Binding, Keys, Shown,
+        bindings::{TEXT_LARGER, TEXT_RESET, TEXT_SMALLER},
+    },
+    settings::{
+        CornerRoundness, FileIconColors, OmarchyVariant, Preferences, ScrollbarHoverWidth, TextSize,
+    },
 };
 use strata_kit::{
     icons::IconName,
@@ -17,8 +26,10 @@ use strata_kit::{
 use super::controls::{
     ChoiceOption, ChoiceSpec, PageCtx, RowSpec, SearchField, bounded_scroll_with_bar, card_surface,
     choice_menu, first_section_heading, group_card, number_field, option_row, option_row_narrow,
-    panel_border, search_field, section_heading, segmented_toggles, settings_bar_look, switch_row,
+    option_row_narrow_hinted, panel_border, search_field, section_heading, segmented_toggles,
+    settings_bar_look, switch_row,
 };
+use super::responsive::ResponsiveLayout;
 use super::slider_field::{SliderField, slider_field_access};
 use super::theme_editor;
 use crate::{App, buttons, shell};
@@ -27,6 +38,7 @@ pub(super) const THEME_CATALOG_EMPTY_KEY: &str = "settings-theme-catalog-empty";
 pub(super) const THEME_CATALOG_SCROLL_KEY: &str = "settings-theme-catalog-scroll";
 pub(super) const YOUR_THEMES_HEADING_KEY: &str = "settings-your-themes-heading";
 pub(super) const BUILTIN_THEMES_HEADING_KEY: &str = "settings-builtin-themes-heading";
+const THEME_CATALOG_HEIGHT: f32 = 336.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum ThemeFilter {
@@ -265,7 +277,7 @@ fn current_theme_row(
     let preview = row()
         .gap(app.look.space.md)
         .items_center()
-        .child(theme_swatch(&app.look, &resolved.colors))
+        .child(theme_swatch(&app.look, &resolved.colors, false))
         .child(
             text(resolved.name)
                 .font(app.look.kit.ty.ui)
@@ -292,15 +304,28 @@ fn theme_library_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<E
 
     let look = &app.look;
     let cards = build_catalog_cards(app, (filter, &query), (&effective_id, follows_omarchy));
-    let scroller = theme_catalog_scroller(app, cards);
-    let editor_blocks = theme_editor::build_footer_and_editor(ctx, follows_omarchy, menu_layer);
+    let radius = look.round(10.0);
+    let catalog = col()
+        .w_full()
+        .min_w(0.0)
+        .radius(radius)
+        .clip_soft(radius)
+        .fill(card_surface(look))
+        .border(1.0, panel_border(look))
+        .child(theme_catalog_scroller(app, cards))
+        .child(theme_editor::library_footer(ctx, follows_omarchy));
+    let top = if ctx.layout.compact_content {
+        24.0
+    } else {
+        30.0
+    };
     let mut section = col()
         .w_full()
-        .pt(24.0)
+        .pt(top)
         .gap(10.0)
         .child(library_toolbar(ctx))
-        .child(scroller)
-        .children(editor_blocks);
+        .child(catalog)
+        .children(theme_editor::editor(ctx, follows_omarchy, menu_layer));
     if follows_omarchy {
         section = section.inert().layer_opacity(0.45);
     }
@@ -367,7 +392,7 @@ fn build_catalog_cards(
 fn catalog_group_heading(look: &Look, key: &str, title: &str) -> El {
     row().key(key).w_full().px(18.0).pt(12.0).pb(6.0).child(
         text(tr(title))
-            .font(look.ty.heading)
+            .font(fonts::heading(look))
             .color(look.kit.c.text_muted),
     )
 }
@@ -430,25 +455,18 @@ fn theme_catalog_scroller(app: &App, cards: Vec<El>) -> El {
     let viewport = col()
         .key(THEME_CATALOG_SCROLL_KEY)
         .w_full()
-        .max_h(336.0)
-        .shrink()
-        .min_h(0.0)
+        .h(THEME_CATALOG_HEIGHT)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
         .on_scroll_offset(theme_bar.watch())
         .child(inner);
-    let radius = look.round(10.0);
     bounded_scroll_with_bar(
         viewport,
         theme_bar,
         ("settings-theme-catalog-scrollbar", THEME_CATALOG_SCROLL_KEY),
         settings_bar_look(look, 3.0, 6.0),
     )
-    .radius(radius)
-    .clip_soft(radius)
-    .fill(card_surface(look))
-    .border(1.0, panel_border(look))
 }
 
 fn theme_catalog_empty(look: &Look) -> El {
@@ -490,39 +508,26 @@ fn library_toolbar(ctx: PageCtx<'_>) -> El {
     );
     let filters = theme_filter_toggles(look, app.settings_dialog.theme_filter);
     let heading = text(tr("THEME LIBRARY"))
-        .font(look.ty.heading)
-        .color(look.kit.c.text_muted);
-    if !compact {
-        return row()
-            .w_full()
-            .gap(look.space.md)
-            .items_center()
-            .child(heading.grow(1.0))
-            .child(search_box)
-            .child(filters);
-    }
-    let controls = if ctx.layout.narrow_controls {
+        .font(fonts::heading(look))
+        .color(look.kit.c.text_muted)
+        .px(4.0);
+    if compact {
         col()
             .w_full()
             .min_w(0.0)
-            .gap(look.space.sm)
+            .gap(10.0)
+            .child(heading)
             .child(search_box)
             .child(filters.w_full().min_w(0.0))
     } else {
         row()
             .w_full()
-            .min_w(0.0)
-            .gap(look.space.sm)
+            .gap(10.0)
             .items_center()
-            .child(col().grow(1.0).min_w(0.0).child(search_box))
+            .child(heading.grow(1.0))
+            .child(search_box)
             .child(filters)
-    };
-    col()
-        .w_full()
-        .min_w(0.0)
-        .gap(look.space.sm)
-        .child(heading.px(4.0))
-        .child(controls)
+    }
 }
 
 fn theme_filter_toggles(look: &Look, current: ThemeFilter) -> El {
@@ -574,7 +579,7 @@ fn theme_card(app: &App, theme: &Theme, state: ThemeCardState) -> El {
     let c = &kit.c;
     let id = theme.id.clone();
     let name = theme.name.clone();
-    let swatch = theme_swatch(look, &theme.colors);
+    let swatch = theme_swatch(look, &theme.colors, state.selected);
     let kind_text = tr(if theme.is_light() { "LIGHT" } else { "DARK" });
     let check = look.icon(IconName::Check);
     let fill = if state.selected && state.paint_selected_fill {
@@ -582,22 +587,33 @@ fn theme_card(app: &App, theme: &Theme, state: ThemeCardState) -> El {
     } else {
         Color::TRANSPARENT
     };
-    let mut right = row().gap(12.0).items_center().child(
+    let kind_font = TextStyle {
+        tracking: 1.0,
+        ..fonts::caption(look)
+    };
+    let mut right = row().gap(16.0).items_center().child(
         text(kind_text)
-            .font(kit.ty.small)
+            .font(kind_font)
             .color(c.text_muted)
             .a11y_hidden(),
     );
+    let layout = ResponsiveLayout::for_app(app);
+    if !layout.compact_content {
+        right = right.pr(44.0);
+    }
     if state.selected {
-        right = right.child(icon(check, 14.0).color(c.icon_accent).a11y_hidden());
+        right = right.child(
+            icon(check, fonts::icon_size(look, 14.0))
+                .color(c.icon_accent)
+                .a11y_hidden(),
+        );
     }
     let mut card = row()
         .role("button")
         .label(name.clone())
         .checked(state.selected)
         .w_full()
-        .px(18.0)
-        .py(14.0)
+        .padding(layout.row_padding())
         .gap(16.0)
         .items_center()
         .fill(fill)
@@ -607,7 +623,7 @@ fn theme_card(app: &App, theme: &Theme, state: ThemeCardState) -> El {
         .child(swatch)
         .child(
             text(name)
-                .font(kit.ty.ui_medium)
+                .font(fonts::text(look))
                 .color(c.text_base)
                 .grow(1.0)
                 .a11y_hidden(),
@@ -636,7 +652,14 @@ fn select_theme_id(app: &mut App, id: &str, tx: &mut Tx) {
     shell::follow_look_tx(app, tx);
 }
 
-fn theme_swatch(look: &Look, colors: &Colors) -> El {
+/// A theme's own colours behind this dialog's border; the chosen theme's is ringed.
+fn theme_swatch(look: &Look, colors: &Colors, selected: bool) -> El {
+    let kit = &look.kit;
+    let (width, border) = if selected {
+        (2.0, kit.c.border_focus)
+    } else {
+        (1.0, kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.6))
+    };
     let pill_r = look.round(999.0).min(5.0);
     let pills = [
         (colors.accent, 14.0),
@@ -647,13 +670,13 @@ fn theme_swatch(look: &Look, colors: &Colors) -> El {
     .into_iter()
     .map(|(c, w)| el().size(w, 10.0).radius(pill_r).fill(c.color()));
     row()
-        .size(80.0, 28.0)
-        .px(8.0)
+        .size(82.0, 30.0)
+        .px(9.0)
         .gap(4.0)
         .items_center()
         .radius(look.round(6.0))
         .fill(colors.background.color())
-        .border(1.0, colors.border.color())
+        .border(width, border)
         .a11y_hidden()
         .children(pills)
 }
@@ -673,17 +696,75 @@ fn text_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
                 ),
                 font_picker,
             ),
-            option_row_narrow(
+            option_row_narrow_hinted(
                 ctx,
                 RowSpec::new(
                     "text",
                     "Text size",
                     "Logical pixels, 8–48. Display scaling applies on top.",
                 ),
+                text_size_keys(&app.look),
                 text_size_field().build(app, &app.look),
             ),
         ],
     )
+}
+
+/// The keys that change the text size, with modifiers they all share shown once.
+fn text_size_keys(look: &Look) -> El {
+    let bindings: Vec<Binding> = [TEXT_LARGER, TEXT_SMALLER, TEXT_RESET]
+        .into_iter()
+        .filter_map(|command| command.primary())
+        .collect();
+    let shared = bindings
+        .first()
+        .map(|first| first.modifiers())
+        .filter(|modifiers| {
+            !modifiers.is_empty()
+                && bindings
+                    .iter()
+                    .all(|binding| binding.modifiers() == *modifiers)
+        });
+    let mut caps: Vec<El> = shared
+        .map(|modifiers| keycap(look, keys::modifiers_label(modifiers)))
+        .into_iter()
+        .collect();
+    for (index, binding) in bindings.into_iter().enumerate() {
+        if index > 0 {
+            caps.push(
+                text("/")
+                    .font(fonts::caption(look))
+                    .color(look.kit.c.text_muted),
+            );
+        }
+        let shown = if shared.is_some() {
+            Binding::plain(binding.key())
+        } else {
+            binding
+        };
+        caps.push(keycap(look, keys::label(&Keys::One(Shown::Binding(shown)))));
+    }
+    row()
+        .flex_wrap()
+        .gap(6.0)
+        .items_center()
+        .a11y_hidden()
+        .children(caps)
+}
+
+fn keycap(look: &Look, label: String) -> El {
+    let kit = &look.kit;
+    let font = TextStyle {
+        weight: 600.0,
+        ..fonts::caption(look)
+    };
+    row()
+        .px(7.0)
+        .py(3.0)
+        .radius(look.round(5.0))
+        .fill(look.fill.muted)
+        .border(1.0, kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.8))
+        .child(text(label).font(font).color(kit.c.text_base))
 }
 
 fn shape_section(ctx: PageCtx<'_>) -> Option<El> {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, KeyEvent, Tx};
+use rune::{El, KeyEvent, TextStyle, Tx, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_core::i18n::tr;
 use strata_desktop::keys::{
@@ -14,7 +14,11 @@ use super::{
     policy,
     rows::RowKeys,
 };
-use crate::{App, buttons, commands, shell};
+use crate::{
+    App, buttons, commands,
+    settings_dialog::controls::{action_surface, form_button},
+    shell,
+};
 
 pub(super) struct Capturing {
     map: Map,
@@ -46,15 +50,18 @@ pub(super) fn controls(
     keys: &RowKeys,
     action: &str,
 ) -> Vec<El> {
-    let kit = &app.look.kit;
+    let look = &app.look;
+    let kit = &look.kit;
     let capturing = app.settings_dialog.keyboard.capture.as_ref();
     let Some(capturing) = capturing.filter(|capturing| capturing.is(map, command)) else {
-        let add = Button::new(tr("Add"))
-            .variant(ButtonVariant::Neutral)
+        let add = form_button(tr("Add"))
             .on_press_tx(move |app: &mut App, tx: &mut Tx| start(app, (map, command), tx))
             .build(kit)
             .label(rust_i18n::t!("Add a key for “%{action}”", action = action));
-        return vec![buttons::on_return(keys.add.clone(), add)];
+        return vec![buttons::on_return(
+            keys.add.clone(),
+            action_surface(look, add),
+        )];
     };
     let shown = capturing
         .pressed
@@ -64,8 +71,17 @@ pub(super) fn controls(
         description.push(' ');
     }
     description.push_str(&help());
-    let capture = Button::new(shown)
-        .variant(ButtonVariant::Neutral)
+    let accent = kit.c.text_accent;
+    let capture = Button::new(shown.clone())
+        .variant(ButtonVariant::Ghost)
+        .label_with(move |font, _| {
+            text(shown)
+                .font(TextStyle {
+                    weight: 400.0,
+                    ..font
+                })
+                .color(accent)
+        })
         .on_press(|_: &mut App| {})
         .build(kit)
         .label(rust_i18n::t!(
@@ -74,9 +90,11 @@ pub(super) fn controls(
         ))
         .description(description)
         .on_key(on_key);
+    let capture = action_surface(look, capture)
+        .fill(kit.alpha(kit.c.bg_accent, 0.10))
+        .border(1.0, kit.c.bg_accent);
     let add = keys.add.clone();
-    let cancel = Button::new(tr("Cancel"))
-        .variant(ButtonVariant::Neutral)
+    let cancel = form_button(tr("Cancel"))
         .on_press_tx(move |app: &mut App, tx: &mut Tx| {
             app.settings_dialog.keyboard.end_capture();
             tx.focus(add.clone(), true);
@@ -84,7 +102,7 @@ pub(super) fn controls(
         .build(kit);
     vec![
         buttons::taking_return(keys.capture.clone(), capture),
-        buttons::on_return(keys.cancel.clone(), cancel),
+        buttons::on_return(keys.cancel.clone(), action_surface(look, cancel)),
     ]
 }
 

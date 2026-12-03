@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_components::dialog::keep_words_whole;
@@ -13,7 +14,7 @@ use super::{
 };
 use crate::{
     App, buttons,
-    settings_dialog::controls::{PageCtx, group_card},
+    settings_dialog::controls::{PageCtx, group_card, row_pad},
 };
 
 const PORTAL_DESCRIPTION: &str = "Use Strata for Open and Save dialogs, opening folders, and Reveal in File Manager. On Omarchy, this also sets file-manager keyboard shortcuts. Close open file dialogs before changing setup.";
@@ -93,17 +94,16 @@ fn row_container(ctx: PageCtx<'_>, title: &str, description: &str) -> El {
     col()
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .py(16.0)
+        .padding(row_pad(ctx.app))
         .gap(3.0)
         .child(
             ctx.search
-                .title(ctx.app, look, &tr(title), kit.ty.ui_medium),
+                .title(ctx.app, look, &tr(title), fonts::title(look)),
         )
         .child(
             text(keep_words_whole(description))
                 .label(description.to_owned())
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(kit.c.text_muted)
                 .wrap(),
         )
@@ -344,7 +344,7 @@ fn inline_message(look: &Look, key: &'static str, message: &InlineMessage) -> El
         text(keep_words_whole(&message.text))
             .key(key)
             .label(message.text.clone())
-            .font(kit.ty.small)
+            .font(fonts::description(look))
             .color(color)
             .wrap(),
     )

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, KeyEvent, LiveRegion, ScrollSpec, TextEdit, Tx, col, row, text};
@@ -390,7 +391,7 @@ fn arguments_section(look: &Look, session: &EditorSession) -> El {
         )
         .child(
             text(tr("One per line · {path}, {paths}, or {parent}"))
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(kit.c.text_muted),
         )
         .child(examples::library_button(look, session.examples_open));
@@ -713,7 +714,11 @@ fn field_block(look: &Look, title: &str, hint: &str, control: El) -> El {
             .grow(1.0),
     );
     if !hint.is_empty() {
-        heading = heading.child(text(tr(hint)).font(kit.ty.small).color(c.text_muted));
+        heading = heading.child(
+            text(tr(hint))
+                .font(fonts::description(look))
+                .color(c.text_muted),
+        );
     }
     col().w_full().gap(8.0).child(heading).child(control)
 }
@@ -739,7 +744,7 @@ fn option_row(look: &Look, spec: OptionRow<'_>) -> El {
         )
         .child(
             text(tr(spec.description))
-                .font(kit.ty.small)
+                .font(fonts::description(look))
                 .color(c.text_muted)
                 .wrap(),
         );
@@ -867,7 +872,7 @@ fn error_banner(look: &Look, message: &str) -> El {
     text(keep_words_whole(message))
         .key("settings-action-editor-error")
         .label(message.to_owned())
-        .font(look.kit.ty.small)
+        .font(fonts::description(look))
         .color(look.kit.c.danger.fg)
         .pt(8.0)
         .wrap()
