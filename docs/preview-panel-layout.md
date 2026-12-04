@@ -239,7 +239,7 @@ instead.
 | Drags, autofit, and restored widths stay within the visible browser area | `tests/qa/scenarios/view_switching/column-autofit-stays-inside.jsonl` |
 | Columns open, swap, and close as described in Column motion | `crates/strata-components/src/columns/` unit tests |
 | Reservation survives closing; Appearance releases it | `tests/qa/scenarios/quick_preview/columns-preview-reopens-after-closing.jsonl` |
-| Narrow windows shrink then hide the preview | `tests/qa/scenarios/quick_preview/narrow-window-keeps-last-column.jsonl` |
+| Narrow windows shrink then hide the preview; the reserved slot asks for a wider window | `tests/qa/scenarios/quick_preview/narrow-window-keeps-last-column.jsonl`, `crates/strata-components/src/preview_drawer/` unit tests |
 | Peek strips reveal clipped columns | `tests/qa/scenarios/preview_session/peek-click-reveals-column.jsonl` |
 | Blank clicks and disabled controls in a showing preview keep the selection; the empty reserved slot clears; preview drags still marquee | `tests/qa/scenarios/background_selection/preview-blank-click-keeps-selection.jsonl`, `disabled-transport-click.jsonl`, `beside-last-column-clears.jsonl` |
 

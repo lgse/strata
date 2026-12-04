@@ -12,7 +12,7 @@ mod tests;
 
 use std::rc::Rc;
 
-use rune::{Cx, Drag, El, Icon, KeyEvent, Phase, Transition, Tx, col, el, row, text};
+use rune::{Align, Cx, Drag, El, Icon, KeyEvent, Phase, Transition, Tx, col, el, row, text};
 use strata_kit::look::Look;
 
 use crate::contract::{Dnd, DragSource};
@@ -71,6 +71,8 @@ pub struct DrawerLabels {
     pub match_of: fn(usize, usize) -> String,
     /// The divider's name and the caption over it.
     pub divider: String,
+    /// Shown in the reserved Columns slot while width alone hides the preview.
+    pub narrow: String,
     /// Accessible descriptions for the three header detail labels (`Size`, `Modified`, `Type`).
     pub detail_descriptions: [String; 3],
 }
@@ -93,6 +95,7 @@ impl Default for DrawerLabels {
             partial_results: "Partial results".into(),
             match_of: |n, total| format!("Match {n} of {total}"),
             divider: "Preview panel minimum width".into(),
+            narrow: "Widen the window to see the preview.".into(),
             detail_descriptions: ["Size".into(), "Modified".into(), "Type".into()],
         }
     }
@@ -348,6 +351,7 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
         let has_body = !matches!(body, Body::Empty);
         // The pane shows while the drawer is open, has something to show, and fits.
         let shown = st.is_open() && has_body && solved.fits;
+        let narrow = columns && st.is_open() && matches!(body, Body::View(_)) && !solved.fits;
         let slot_width = compute_slot_width(solved, rules.line, shown, (columns, st));
         let shared = Shared {
             access,
@@ -387,6 +391,7 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
                 EmptySlot {
                     width: slot_width,
                     lit: st.lit,
+                    narrow,
                 },
                 look,
             );
@@ -703,6 +708,7 @@ fn stub(key: String, to: &str) -> El {
 struct EmptySlot {
     width: f32,
     lit: bool,
+    narrow: bool,
 }
 
 fn empty_reserved_slot<S: 'static>(
@@ -711,10 +717,14 @@ fn empty_reserved_slot<S: 'static>(
     empty_slot: EmptySlot,
     look: &Look,
 ) -> El {
-    let slot = slot.a11y_hidden();
     if empty_slot.width <= 0.0 {
-        return slot;
+        return slot.a11y_hidden();
     }
+    let slot = if empty_slot.narrow {
+        slot.child(narrow_hint(shared, look))
+    } else {
+        slot.a11y_hidden()
+    };
     let empty = shared.clone();
     let slot = if let Some(bg) = shared.background_drag.clone() {
         slot.preserve_focus_on_press(true)
@@ -742,6 +752,19 @@ fn empty_reserved_slot<S: 'static>(
             .fill(line_color)
             .a11y_hidden()
             .inert(),
+    )
+}
+
+fn narrow_hint<S: 'static>(shared: &Shared<S>, look: &Look) -> El {
+    let k = &look.kit;
+    col().w_full().h_full().center().px(look.space.md).child(
+        text(shared.labels.narrow.clone())
+            .key("preview-narrow-hint")
+            .font(k.ty.ui)
+            .color(k.c.text_muted)
+            .align(Align::Center)
+            .wrap()
+            .shrink(),
     )
 }
 

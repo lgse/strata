@@ -118,6 +118,8 @@ struct DrawerHost {
     overlay_hits: u32,
     closed: bool,
     focus_events: Vec<bool>,
+    arrangement: Arrangement,
+    slot_presses: u32,
 }
 impl DrawerHost {
     fn open(look: Look) -> Self {
@@ -134,6 +136,8 @@ impl DrawerHost {
             overlay_hits: 0,
             closed: false,
             focus_events: Vec::new(),
+            arrangement: Arrangement::List,
+            slot_presses: 0,
         }
     }
 }
@@ -153,11 +157,12 @@ fn mount_drawer(host: DrawerHost, size: (f32, f32)) -> Runtime<DrawerHost> {
                 ..DrawerLabels::default()
             };
             let mut d = PreviewDrawer::new(&h.drawer, |h: &mut DrawerHost| &mut h.drawer)
-                .arrangement(Arrangement::List)
+                .arrangement(h.arrangement)
                 .labels(labels)
                 .on_intent(|h, intent, _| match intent {
                     DrawerIntent::Closed => h.closed = true,
                     DrawerIntent::FocusWithin(on) => h.focus_events.push(on),
+                    DrawerIntent::EmptySlotPressed => h.slot_presses += 1,
                     _ => {}
                 });
             if let Some(hdr) = &h.header {
@@ -511,4 +516,41 @@ fn find_bar_responsive_focus_header_details_a11y_and_divider_caption() {
         caption[1] >= header[1] + header[3] - 0.5
             && !overlaps(caption, active_el(&rt, "preview-find-bar").rect)
     );
+}
+
+#[test]
+fn narrow_columns_slot_explains_hidden_content() {
+    let hint = DrawerLabels::default().narrow;
+    // A 501 pt split leaves 200 pt beside a 300 pt focused column, below the 240 pt threshold.
+    for (width, placeholder, open, want) in [
+        (501.0, false, true, true),
+        (501.0, true, true, false),
+        (501.0, false, false, false),
+        (1200.0, false, true, false),
+    ] {
+        let mut host = DrawerHost::open(Look::fallback(false));
+        host.arrangement = Arrangement::Columns(
+            ColumnsFit::new(&R, 300.0, 300.0)
+                .keep_focused_standard(300.0)
+                .standard_column(300.0),
+        );
+        host.placeholder = placeholder.then_some("No preview for this selection");
+        if !open {
+            host.drawer = DrawerState::new();
+            host.drawer.reserve(true);
+        }
+        let mut rt = mount_drawer(host, (width, 400.0));
+        let case = (width, placeholder, open);
+        let announced = rt
+            .accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.value() == Some(hint.as_str()));
+        assert_eq!(announced, want, "{case:?}");
+        if want {
+            let rect = active_el(&rt, "preview-narrow-hint").rect;
+            click_rect(&mut rt, rect);
+            assert_eq!(rt.state.slot_presses, 1, "{case:?}");
+        }
+    }
 }
