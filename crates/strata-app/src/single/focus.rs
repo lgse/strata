@@ -28,7 +28,8 @@ pub(super) fn leave<V: SinglePane>(app: &mut App, history: bool, tx: &Tx) {
 }
 
 /// Focuses `V::KEY` after a folder arrives, when `V` is the active view, no modal, popover,
-/// menu, prompt, location edit, or inline rename holds the keyboard, and the route permits it.
+/// menu, prompt, location edit, inline rename, or chooser name holds the keyboard, and the
+/// route permits it.
 pub(super) fn arrive<V: SinglePane>(app: &mut App, tx: &mut Tx) {
     let policy = std::mem::take(&mut V::single_mut(app).navigation_focus);
     if !can_take_focus::<V>(app) {
@@ -45,7 +46,9 @@ pub(super) fn arrive<V: SinglePane>(app: &mut App, tx: &mut Tx) {
 }
 
 fn can_take_focus<V: SinglePane>(app: &App) -> bool {
-    shell::view_focus(app) == Some(V::KEY) && !overlay_or_edit_holds_keyboard(app)
+    shell::view_focus(app) == Some(V::KEY)
+        && !overlay_or_edit_holds_keyboard(app)
+        && !app.chooser.name_focused()
 }
 
 fn overlay_or_edit_holds_keyboard(app: &App) -> bool {

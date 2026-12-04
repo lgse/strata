@@ -60,6 +60,8 @@ struct Hands<'a> {
     browser: &'a Rc<Browser>,
     look: &'a Look,
     tx: &'a mut Tx,
+    /// A new location focuses the view, unless a chooser's name field holds focus.
+    focus_on_enter: bool,
 }
 
 /// Hover state of a drag over `columns-host`.
@@ -580,7 +582,9 @@ impl Columns {
             // Another location: the old columns go with no exit.
             self.state
                 .replace(&self.listings, 0, &|_| None, hands.look, hands.tx);
-            hands.tx.focus(VIEW, false);
+            if hands.focus_on_enter {
+                hands.tx.focus(VIEW, false);
+            }
         } else {
             if !self.rebuilding.get() && hands.look.animations {
                 hands.tx.animated();

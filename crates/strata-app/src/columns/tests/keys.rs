@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use rune::Tx;
 use strata_core::model::Location;
 
 use super::{Seen, assert_browser_agrees, fixture, folder_name, idle, open, press, wait};
@@ -9,6 +10,18 @@ use crate::{
     events::{Added, Change, Marks},
     listing::{Edit, Load, Row},
 };
+
+fn apply_changes(a: &mut App, tx: &mut Tx, changes: impl IntoIterator<Item = Change>) {
+    let mut hands = Hands {
+        browser: &a.browser,
+        look: &a.look,
+        tx,
+        focus_on_enter: true,
+    };
+    for change in changes {
+        a.columns.apply(change, &mut hands);
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Ex {
@@ -271,13 +284,10 @@ fn key_sequences_pointer_override_promotion_and_loading_return() {
                 s.focused.as_deref() == Some("documents")
             });
             host.runtime().update(|a: &mut App, tx| {
-                let mut h = Hands {
-                    browser: &a.browser,
-                    look: &a.look,
+                apply_changes(
+                    a,
                     tx,
-                };
-                a.columns.apply(
-                    Change::Added(Added {
+                    [Change::Added(Added {
                         depth: 1,
                         location: docs.clone(),
                         show_hidden: false,
@@ -285,8 +295,7 @@ fn key_sequences_pointer_override_promotion_and_loading_return() {
                         grouping: None,
                         reveal: false,
                         not_responding: false,
-                    }),
-                    &mut h,
+                    })],
                 );
             });
             idle(&mut host);
@@ -294,29 +303,24 @@ fn key_sequences_pointer_override_promotion_and_loading_return() {
             assert_eq!(host.app().columns.active_depth(), 1);
             host.runtime().update(|a: &mut App, tx| {
                 let row = Row::of(&notes, &a.columns.ids);
-                let mut h = Hands {
-                    browser: &a.browser,
-                    look: &a.look,
+                apply_changes(
+                    a,
                     tx,
-                };
-                a.columns.apply(
-                    Change::Rows {
-                        depth: 1,
-                        edit: Edit::Insert(vec![(0, vec![row])]),
-                        marks: Some(Marks::default()),
-                        grouping: None,
-                    },
-                    &mut h,
-                );
-                a.columns.apply(
-                    Change::Loaded {
-                        depth: 1,
-                        load: Load::Listed,
-                        truncated: false,
-                        marks: Marks::default(),
-                        grouping: None,
-                    },
-                    &mut h,
+                    [
+                        Change::Rows {
+                            depth: 1,
+                            edit: Edit::Insert(vec![(0, vec![row])]),
+                            marks: Some(Marks::default()),
+                            grouping: None,
+                        },
+                        Change::Loaded {
+                            depth: 1,
+                            load: Load::Listed,
+                            truncated: false,
+                            marks: Marks::default(),
+                            grouping: None,
+                        },
+                    ],
                 );
             });
             idle(&mut host);
@@ -359,20 +363,16 @@ fn stale_queued_selection_and_added_do_not_desync_active_column() {
             // Apply a stale Change::Selection for depth 0 while browser.active_depth() is Some(1).
             host.runtime().update(|a: &mut App, tx| {
                 let marks = crate::events::marks(&a.browser, 0, &a.columns.ids);
-                let mut h = Hands {
-                    browser: &a.browser,
-                    look: &a.look,
+                apply_changes(
+                    a,
                     tx,
-                };
-                a.columns.apply(
-                    Change::Selection {
+                    [Change::Selection {
                         depth: 0,
                         marks,
                         reveal: false,
                         explicit: false,
                         landed: None,
-                    },
-                    &mut h,
+                    }],
                 );
             });
             idle(&mut host);
@@ -388,13 +388,10 @@ fn stale_queued_selection_and_added_do_not_desync_active_column() {
 
             // Also verify a stale Change::Added { active: false } follows live browser.active_depth() == Some(1).
             host.runtime().update(|a: &mut App, tx| {
-                let mut h = Hands {
-                    browser: &a.browser,
-                    look: &a.look,
+                apply_changes(
+                    a,
                     tx,
-                };
-                a.columns.apply(
-                    Change::Added(Added {
+                    [Change::Added(Added {
                         depth: 1,
                         location: docs,
                         show_hidden: false,
@@ -402,8 +399,7 @@ fn stale_queued_selection_and_added_do_not_desync_active_column() {
                         grouping: None,
                         reveal: false,
                         not_responding: false,
-                    }),
-                    &mut h,
+                    })],
                 );
             });
             idle(&mut host);
