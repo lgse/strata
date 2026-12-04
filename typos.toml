@@ -77,6 +77,8 @@ tese = "tese"
 criticals = "criticals"
 # A legacy accelerator modifier abbreviation (`<Shft>` for Shift).
 shft = "shft"
+# Yann Collet, named in the bundled zstd notice.
+Collet = "Collet"
 
 # Patch files (the QA mutation patches and the toolkit patches): `git diff` writes an `index`
 # line of abbreviated hashes and copies the hunk's enclosing line, cut, after each `@@` header.
