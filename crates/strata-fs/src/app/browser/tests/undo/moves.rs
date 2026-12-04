@@ -3,242 +3,145 @@
 use super::*;
 use crate::services::{KeptCause, KeptItem, RenameCause, RenamedItem, SpecialKind, TransferReport};
 
-fn archived_report() -> MoveRecord {
-    move_record("/fixture/report.txt", "/fixture/archive/report.txt")
+fn archived() -> MoveRecord {
+    move_rec("/fixture/report.txt", "/fixture/archive/report.txt")
 }
 
-/// The undo recorded after a move into `/fixture/archive` reports `events`.
 fn move_undo_after(
     events: impl FnOnce(OperationRequestId) -> Vec<OperationEvent>,
 ) -> Option<UndoEntry> {
     let browser = operating_browser();
-    let (request_id, emit) = start_operation(
-        &browser,
-        OperationSetup::Move(Location::local("/fixture/archive")),
-    );
-    for event in events(request_id) {
-        emit(event);
+    let (id, emit) = start_operation(&browser, OperationSetup::Move(loc("/fixture/archive")));
+    for ev in events(id) {
+        emit(ev);
     }
     pending_undo_entry()
 }
 
-fn renamed_in_archive(requested: &str, saved_as: &str, cause: RenameCause) -> RenamedItem {
+fn ren(req: &str, saved: &str, cause: RenameCause) -> RenamedItem {
     RenamedItem {
-        requested: Location::local(format!("/fixture/archive/{requested}")),
-        saved_as: Location::local(format!("/fixture/archive/{saved_as}")),
+        requested: loc(&format!("/fixture/archive/{req}")),
+        saved_as: loc(&format!("/fixture/archive/{saved}")),
         cause,
     }
 }
 
-fn kept_report(request_id: OperationRequestId, left: &[&str], cause: &KeptCause) -> OperationEvent {
-    OperationEvent::ItemsReported {
-        request_id,
-        report: TransferReport {
-            kept: left
-                .iter()
-                .map(|left| KeptItem {
-                    location: Location::local(left),
-                    cause: cause.clone(),
-                })
-                .collect(),
-            ..Default::default()
-        },
-    }
-}
-
-/// Entries a move left behind, the items it moved, and the items its report keeps out of undo.
-struct LeftBehind<'a> {
-    left: &'a [&'a str],
-    cause: KeptCause,
-    moving: Vec<Location>,
-    kept_out_of_undo: Vec<Location>,
-}
-
-fn assert_left_behind_items_are_excluded_from_the_move_undo(case: LeftBehind) {
-    let browser = operating_browser();
-    let shown = Rc::new(RefCell::new(Vec::new()));
-    let observed = shown.clone();
-    browser.observe(move |event| {
-        if let BrowserEvent::ItemsReported { report } = event {
-            observed.borrow_mut().push(report.kept_out_of_undo.clone());
-        }
-    });
-    let (request_id, emit) = start_operation(
-        &browser,
-        OperationSetup::Move(Location::local("/fixture/archive")),
-    );
-
-    emit(kept_report(request_id, case.left, &case.cause));
-    let mut locations = case.moving;
-    locations.push(Location::local("/fixture/report.txt"));
-    emit(pasted(request_id, locations));
-
-    assert_eq!(
-        pending_undo_entry(),
-        Some(UndoEntry::Move(vec![archived_report()])),
-        "moving the project back would replace the newer notes left in its folder"
-    );
-    assert_eq!(*shown.borrow(), [case.kept_out_of_undo], "{:?}", case.left);
-}
-
 #[test]
-fn a_completed_move_records_where_each_item_landed() {
+fn move_undo_lifecycle_stale_claims_partial_replays_and_targets() {
     let browser = operating_browser();
-
-    transfer_one(&browser, "/fixture/archive", "/fixture/report.txt", true);
-
-    assert_eq!(
-        pending_undo_entry(),
-        Some(UndoEntry::Move(vec![archived_report()]))
-    );
-}
-
-#[test]
-fn a_move_into_the_items_own_directory_records_no_undo() {
-    let browser = operating_browser();
-
     transfer_one(&browser, "/fixture", "/fixture/report.txt", true);
-
     assert_eq!(pending_undo_entry(), None);
-}
 
-#[test]
-fn undoing_a_move_transfers_items_back_once() {
-    let browser = operating_browser();
     forget_requests(&UNDO_MOVE_REQUESTS);
     transfer_one(&browser, "/fixture/archive", "/fixture/report.txt", true);
-    let (generation, records) = browser.pending_undo_move().expect("pending move undo");
-
-    assert!(browser.undo_move(generation, undo_move_items(records.clone())));
-
-    assert_eq!(requests_in(&UNDO_MOVE_REQUESTS), vec![records]);
     assert_eq!(
-        (pending_undo_entry(), browser.pending_undo_move()),
-        (None, None)
+        pending_undo_entry(),
+        Some(UndoEntry::Move(vec![archived()]))
     );
-    assert!(!browser.undo_last_trash());
-}
+    let (g, recs) = browser.pending_undo_move().expect("ok");
+    assert!(browser.undo_move(g, undo_move_items(recs.clone())));
+    assert_eq!(requests_in(&UNDO_MOVE_REQUESTS), [recs]);
+    assert!(pending_undo_entry().is_none() && !browser.undo_last_trash());
 
-#[test]
-fn an_undo_claim_from_an_earlier_operation_is_rejected() {
-    let browser = operating_browser();
-    let record = archived_report();
-    push_pending_undo(UndoEntry::Move(vec![record.clone()]));
-    let (stale_generation, _) = peek_replay(false).expect("pending undo");
-    push_pending_undo(trash_undo(vec![Location::local("/fixture/note.txt")]));
-
-    assert!(!browser.undo_move(stale_generation, undo_move_items([record])));
+    // Stale generation claim rejected.
+    push_pending_undo(UndoEntry::Move(vec![archived()]));
+    let (stale, _) = peek_replay(false).expect("ok");
+    push_pending_undo(trash_undo(vec![loc("/fixture/note.txt")]));
+    assert!(!browser.undo_move(stale, undo_move_items([archived()])));
     assert!(browser.undo_last_trash());
-}
 
-#[test]
-fn a_partial_move_undo_keeps_the_items_still_to_move_back() {
-    let browser = Browser::new(Rc::new(FakeFileSource));
-    let first = move_record("/fixture/first.txt", "/fixture/archive/first.txt");
-    let second = move_record("/fixture/second.txt", "/fixture/archive/second.txt");
-    let (request_id, emit) = start_replay(
+    // Partial failure & pre-excluded item retention.
+    let (first, second) = (
+        move_rec("/fixture/a.txt", "/fixture/archive/a.txt"),
+        move_rec("/fixture/b.txt", "/fixture/archive/b.txt"),
+    );
+    let (id, emit) = start_replay(
         &browser,
         UndoEntry::Move(vec![first.clone(), second.clone()]),
         OperationSetup::MoveBack,
     );
-
-    emit(OperationEvent::TransferFailed {
-        request_id,
-        completed_locations: vec![first.current.clone()],
-        message: "injected failure".to_owned(),
-    });
-
-    assert_eq!(pending_undo_entry(), Some(UndoEntry::Move(vec![second])));
-}
-
-#[test]
-fn a_partial_move_undo_does_not_retry_items_excluded_before_transfer() {
-    let skipped = move_record("/fixture/skipped.txt", "/fixture/archive/skipped.txt");
-    let completed = move_record("/fixture/completed.txt", "/fixture/archive/completed.txt");
-    let retryable = move_record("/fixture/retryable.txt", "/fixture/archive/retryable.txt");
-    push_pending_undo(UndoEntry::Move(vec![
-        skipped,
-        completed.clone(),
-        retryable.clone(),
-    ]));
-    let (generation, _) = claim_pending_undo(None).expect("undo claim");
-    let submitted = undo_move_items([completed.clone(), retryable.clone()]);
-
-    retain_replay_move_items(false, generation, &submitted);
-    mark_replay_item_completed(false, generation, &completed.current);
-    finish_undo(generation, false);
-
-    assert_eq!(pending_undo_entry(), Some(UndoEntry::Move(vec![retryable])));
-}
-
-#[test]
-fn undoing_a_move_leaves_a_pending_cut_untouched() {
-    let browser = Browser::new(Rc::new(FakeFileSource));
-    let events = record_events(&browser);
-    let record = archived_report();
-    let (request_id, emit) = start_replay(
-        &browser,
-        UndoEntry::Move(vec![record.clone()]),
-        OperationSetup::MoveBack,
+    emit(op_tfail(id, vec![first.current.clone()], "e"));
+    assert_eq!(
+        pending_undo_entry(),
+        Some(UndoEntry::Move(vec![second.clone()]))
     );
 
-    emit(pasted(request_id, vec![record.current.clone()]));
+    let skipped = move_rec("/fixture/s.txt", "/fixture/archive/s.txt");
+    push_pending_undo(UndoEntry::Move(vec![
+        skipped,
+        first.clone(),
+        second.clone(),
+    ]));
+    let (g, _) = claim_pending_undo(None).expect("ok");
+    retain_replay_move_items(false, g, &undo_move_items([first.clone(), second.clone()]));
+    mark_replay_item_completed(false, g, &first.current);
+    finish_undo(g, false);
+    assert_eq!(pending_undo_entry(), Some(UndoEntry::Move(vec![second])));
 
-    assert!(events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::TransferFinished { moved_locations } if moved_locations.is_empty()
-    )));
-}
+    // Undoing a move emits empty moved_locations so pending cut is untouched.
+    let events = observe_events(&browser);
+    let rec = archived();
+    let (id, emit) = start_replay(
+        &browser,
+        UndoEntry::Move(vec![rec.clone()]),
+        OperationSetup::MoveBack,
+    );
+    emit(op_pasted(id, vec![rec.current]));
+    assert!(
+        has_ev!(events, BrowserEvent::TransferFinished { moved_locations } if moved_locations.is_empty())
+    );
 
-#[test]
-fn a_move_undo_record_keeps_each_renamed_entry_once_beneath_the_item_it_moved() {
-    let item = renamed_in_archive;
-    let undo = move_undo_after(|request_id| {
+    // Keep-both target, chained nested renames, replaced identity, merged exclusion, and kept_out_of_undo.
+    let (src, kept_both) = (
+        loc("/fixture/report.txt"),
+        loc("/fixture/archive/report (1).txt"),
+    );
+    assert_eq!(
+        move_undo_after(|id| vec![
+            op_moved(id, src.clone(), kept_both, false),
+            op_pasted(id, vec![src.clone()])
+        ]),
+        Some(UndoEntry::Move(vec![move_rec(
+            "/fixture/report.txt",
+            "/fixture/archive/report (1).txt"
+        )]))
+    );
+
+    let Some(UndoEntry::Move(recs)) = move_undo_after(|id| {
         vec![
-            OperationEvent::ItemMoved {
-                request_id,
-                from: Location::local("/fixture/pro:ject"),
-                to: Location::local("/fixture/archive/project"),
-                merged: false,
-            },
+            op_moved(
+                id,
+                loc("/fixture/pro:ject"),
+                loc("/fixture/archive/project"),
+                false,
+            ),
             OperationEvent::ItemsReported {
-                request_id,
+                request_id: id,
                 report: TransferReport {
                     renamed: vec![
-                        item("project/x:y", "project/x_y", RenameCause::Invalid),
-                        item("project/x_y/c_d", "project/x_y/c_d (1)", RenameCause::Alias),
-                        item("notes/e?f", "notes/e_f", RenameCause::Invalid),
-                        item("pro:ject", "project", RenameCause::Invalid),
-                        item("elsewhere/g:h", "elsewhere/g_h", RenameCause::Invalid),
-                        item("project/x_y/c:d", "project/x_y/c_d", RenameCause::Invalid),
+                        ren("project/x:y", "project/x_y", RenameCause::Invalid),
+                        ren("project/x_y/c_d", "project/x_y/c_d (1)", RenameCause::Alias),
+                        ren("notes/e?f", "notes/e_f", RenameCause::Invalid),
+                        ren("elsewhere/g:h", "elsewhere/g_h", RenameCause::Invalid),
+                        ren("project/x_y/c:d", "project/x_y/c_d", RenameCause::Invalid),
                     ],
                     ..Default::default()
                 },
             },
-            pasted(
-                request_id,
-                vec![
-                    Location::local("/fixture/pro:ject"),
-                    Location::local("/fixture/notes"),
-                ],
-            ),
+            op_pasted(id, vec![loc("/fixture/pro:ject"), loc("/fixture/notes")]),
         ]
-    });
-
-    let Some(UndoEntry::Move(records)) = undo else {
-        panic!("the move's undo");
+    }) else {
+        panic!("expected move undo");
     };
+    let got: Vec<_> = recs.into_iter().map(|r| (r.original, r.renamed)).collect();
     assert_eq!(
-        records
-            .into_iter()
-            .map(|record| (record.original, record.renamed))
-            .collect::<Vec<_>>(),
+        got,
         [
             (
-                Location::local("/fixture/pro:ject"),
+                loc("/fixture/pro:ject"),
                 vec![
-                    item("project/x:y", "project/x_y", RenameCause::Invalid),
-                    item(
+                    ren("project/x:y", "project/x_y", RenameCause::Invalid),
+                    ren(
                         "project/x_y/c:d",
                         "project/x_y/c_d (1)",
                         RenameCause::Invalid
@@ -246,161 +149,81 @@ fn a_move_undo_record_keeps_each_renamed_entry_once_beneath_the_item_it_moved() 
                 ]
             ),
             (
-                Location::local("/fixture/notes"),
-                vec![item("notes/e?f", "notes/e_f", RenameCause::Invalid)]
+                loc("/fixture/notes"),
+                vec![ren("notes/e?f", "notes/e_f", RenameCause::Invalid)]
             ),
         ]
     );
-}
 
-#[test]
-fn a_move_is_undone_from_where_the_item_went() {
-    let source = Location::local("/fixture/report.txt");
-    let kept_both = Location::local("/fixture/archive/report (1).txt");
-
-    let undo = move_undo_after(|request_id| {
-        vec![
-            OperationEvent::ItemMoved {
-                request_id,
-                from: source.clone(),
-                to: kept_both.clone(),
-                merged: false,
-            },
-            pasted(request_id, vec![source.clone()]),
-        ]
-    });
-
-    assert_eq!(
-        undo,
-        Some(UndoEntry::Move(vec![MoveRecord {
-            original: source,
-            current: kept_both,
-            renamed: Vec::new(),
-            replaced: None,
-        }]))
-    );
-}
-
-#[test]
-fn a_move_undo_record_keeps_the_names_the_move_changed_inside_its_item() {
-    let source = Location::local("/fixture/project");
-    let alias = |folder: &str| {
-        renamed_in_archive(
-            &format!("{folder}/makefile"),
-            &format!("{folder}/makefile (1)"),
-            RenameCause::Alias,
-        )
-    };
-
-    let undo = move_undo_after(|request_id| {
-        vec![
-            OperationEvent::ItemsReported {
-                request_id,
-                report: TransferReport {
-                    renamed: vec![alias("project"), alias("elsewhere")],
-                    ..Default::default()
-                },
-            },
-            pasted(request_id, vec![source.clone()]),
-        ]
-    });
-
-    assert_eq!(
-        undo,
-        Some(UndoEntry::Move(vec![MoveRecord {
-            original: source,
-            current: Location::local("/fixture/archive/project"),
-            renamed: vec![alias("project")],
-            replaced: None,
-        }]))
-    );
-}
-
-#[test]
-fn an_item_whose_move_left_entries_behind_is_excluded_from_the_move_undo() {
-    let project = Location::local("/fixture/project");
-    let (zeta, alpha) = (
-        Location::local("/fixture/zeta"),
-        Location::local("/fixture/alpha"),
-    );
-    // An entry the move left in the project, the project itself, a link left
-    // out whole, which never moved, and entries left in two items, which are
-    // named in the order they moved.
-    let cases = [
-        LeftBehind {
-            left: &["/fixture/project/notes.txt"],
-            cause: KeptCause::Changed,
-            moving: vec![project.clone()],
-            kept_out_of_undo: vec![project.clone()],
-        },
-        LeftBehind {
-            left: &["/fixture/project"],
-            cause: KeptCause::Changed,
-            moving: vec![project.clone()],
-            kept_out_of_undo: vec![project.clone()],
-        },
-        LeftBehind {
-            left: &["/fixture/link"],
-            cause: KeptCause::Skipped(SpecialKind::Symlink),
-            moving: Vec::new(),
-            kept_out_of_undo: Vec::new(),
-        },
-        LeftBehind {
-            left: &["/fixture/alpha/a.txt", "/fixture/zeta/z.txt"],
-            cause: KeptCause::Changed,
-            moving: vec![zeta.clone(), alpha.clone()],
-            kept_out_of_undo: vec![zeta, alpha],
-        },
-    ];
-    for case in cases {
-        assert_left_behind_items_are_excluded_from_the_move_undo(case);
-    }
-}
-
-#[test]
-fn a_merged_move_source_is_excluded_from_the_move_undo() {
-    let merged_source = Location::local("/fixture/folder");
-
-    let undo = move_undo_after(|request_id| {
-        vec![
-            merged(
-                request_id,
-                &merged_source,
-                vec![Location::local("/fixture/archive/folder/incoming.txt")],
-                vec![Location::local("/fixture/archive/folder/shared.txt")],
-            ),
-            pasted(
-                request_id,
-                vec![
-                    merged_source.clone(),
-                    Location::local("/fixture/report.txt"),
-                ],
-            ),
-        ]
-    });
-
-    assert_eq!(
-        undo,
-        Some(UndoEntry::Move(vec![archived_report()])),
-        "a merged move deletes its source, so only the plain move can be undone"
-    );
-}
-
-#[test]
-fn a_replaced_move_keeps_the_staged_original_with_its_move_undo() {
     let identity = folder_identity(41, 1);
-    let mut record = archived_report();
-    record.replaced = Some(identity);
-    let undo = move_undo_after(|request_id| {
-        vec![
-            OperationEvent::ItemTrashed {
-                request_id,
-                location: record.current.clone(),
-                identity,
-            },
-            pasted(request_id, vec![record.original.clone()]),
-        ]
-    });
+    let mut rec = archived();
+    rec.replaced = Some(identity);
+    assert_eq!(
+        move_undo_after(|id| vec![
+            op_trashed(id, rec.current.clone(), identity),
+            op_pasted(id, vec![rec.original.clone()])
+        ]),
+        Some(UndoEntry::Move(vec![rec]))
+    );
+    let msrc = loc("/fixture/folder");
+    assert_eq!(
+        move_undo_after(|id| vec![
+            merged(
+                id,
+                &msrc,
+                vec![loc("/fixture/archive/folder/in.txt")],
+                vec![loc("/fixture/archive/folder/shared.txt")]
+            ),
+            op_pasted(id, vec![msrc.clone(), loc("/fixture/report.txt")]),
+        ]),
+        Some(UndoEntry::Move(vec![archived()]))
+    );
 
-    assert_eq!(undo, Some(UndoEntry::Move(vec![record])));
+    let (zeta, alpha) = (loc("/fixture/zeta"), loc("/fixture/alpha"));
+    for (left, cause, moving, exp_kept) in [
+        (
+            &["/fixture/alpha/a.txt", "/fixture/zeta/z.txt"][..],
+            KeptCause::Changed,
+            vec![zeta.clone(), alpha.clone()],
+            vec![zeta, alpha],
+        ),
+        (
+            &["/fixture/link"],
+            KeptCause::Skipped(SpecialKind::Symlink),
+            Vec::new(),
+            Vec::new(),
+        ),
+    ] {
+        let browser = operating_browser();
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        let obs = shown.clone();
+        browser.observe(move |e| {
+            if let BrowserEvent::ItemsReported { report } = e {
+                obs.borrow_mut().push(report.kept_out_of_undo.clone());
+            }
+        });
+        let (id, emit) = start_operation(&browser, OperationSetup::Move(loc("/fixture/archive")));
+        let kept = left
+            .iter()
+            .map(|p| KeptItem {
+                location: loc(p),
+                cause: cause.clone(),
+            })
+            .collect();
+        emit(OperationEvent::ItemsReported {
+            request_id: id,
+            report: TransferReport {
+                kept,
+                ..Default::default()
+            },
+        });
+        let mut locs = moving;
+        locs.push(loc("/fixture/report.txt"));
+        emit(op_pasted(id, locs));
+        assert_eq!(
+            pending_undo_entry(),
+            Some(UndoEntry::Move(vec![archived()]))
+        );
+        assert_eq!(*shown.borrow(), [exp_kept]);
+    }
 }

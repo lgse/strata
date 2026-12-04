@@ -221,14 +221,11 @@ impl TransferProgressTracker {
         }
     }
 
-    /// Credits what the item owes beyond what it `reported`, so concurrent
-    /// items are never counted twice.
-    pub(super) fn finish_item(
+    fn reconcile_reported(
         &self,
         reported: Reported,
         expected_bytes: Option<u64>,
         expected_files: Option<usize>,
-        created_location: Option<Location>,
     ) {
         let mut excess = self.excess.get();
         if let Some(expected_bytes) = expected_bytes {
@@ -252,10 +249,33 @@ impl TransferProgressTracker {
                 .saturating_add(reported.files.saturating_sub(expected_files));
         }
         self.excess.set(excess);
+    }
+
+    pub(super) fn finish_item(
+        &self,
+        reported: Reported,
+        expected_bytes: Option<u64>,
+        expected_files: Option<usize>,
+        created_location: Option<Location>,
+    ) {
+        self.reconcile_reported(reported, expected_bytes, expected_files);
         self.completed_items
             .set(self.completed_items.get().saturating_add(1));
         self.last_emit.set(Some(Instant::now()));
         self.emit_progress(created_location);
+    }
+
+    /// Reconciles extra transfer work (such as restoring a replaced original)
+    /// without incrementing `completed_items` past the request item total.
+    pub(super) fn finish_extra(
+        &self,
+        reported: Reported,
+        expected_bytes: Option<u64>,
+        expected_files: Option<usize>,
+    ) {
+        self.reconcile_reported(reported, expected_bytes, expected_files);
+        self.last_emit.set(Some(Instant::now()));
+        self.emit_progress(None);
     }
 }
 
@@ -267,8 +287,6 @@ pub(super) struct ProgressFollower {
 }
 
 impl ProgressFollower {
-    /// Stops following and folds in the last report, so a late tick cannot
-    /// count it twice.
     pub(super) fn stop(mut self) -> Reported {
         if let Some(source) = self.source.take() {
             source.remove();

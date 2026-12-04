@@ -316,7 +316,7 @@ impl Browser {
             failed
                 && kept.background
                 && !Self::operation_touches(location)
-                && !self.departure_check_pending()
+                && !self.departure_check_pending_at(depth)
         }) {
             self.check_departed_directory(depth, location, DepartureEvidence::FailedLoad);
         }

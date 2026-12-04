@@ -16,8 +16,6 @@ pub(in crate::adapters::local_operations) struct Options {
     pub names: NamePolicy,
     pub workers: Option<usize>,
     pub manifest: bool,
-    /// What only the copy will hold is deleted once its [`Barrier`] is reached,
-    /// so files that barrier cannot reach are synced as written.
     pub durable: bool,
 }
 
@@ -110,12 +108,11 @@ pub(in crate::adapters::local_operations) async fn copy_to_stage(
     Ok((staged, followed.manifest, left_report(&root, followed.left)))
 }
 
-/// For a mount that can place neither the item nor a stage. A failed copy
-/// removes only what it made.
 pub(in crate::adapters::local_operations) async fn copy_in_place(
     (source, name, expected): (Arc<OwnedFd>, OsString, LocalFileIdentity),
     (parent, target): (Arc<OwnedFd>, PathBuf),
     options: Options,
+    progress: Option<Rc<TransferProgressTracker>>,
     cancellable: &gio::Cancellable,
 ) -> Result<(Manifest, TransferReport), glib::Error> {
     let Some(target_name) = target.file_name().map(OsStr::to_os_string) else {
@@ -130,7 +127,7 @@ pub(in crate::adapters::local_operations) async fn copy_in_place(
     let followed = following(
         Item::Pinned(source, name),
         options,
-        None,
+        progress,
         cancellable,
         move |copy, source| {
             let new = NewItem::InPlace(expected);

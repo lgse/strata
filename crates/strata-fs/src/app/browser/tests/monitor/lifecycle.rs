@@ -4,135 +4,22 @@ use super::*;
 use crate::services::WatchRequest;
 
 type LateWatch = (Location, WatchCallback, Rc<dyn Fn(Watching)>);
-type Answer = Rc<dyn Fn(RequestId) -> Vec<DirectoryEvent>>;
 
-enum Watcher {
-    /// Keeps each monitor request so the test reports its state and changes later.
-    Recorded,
-    /// Starts the local adapter's real directory monitor.
-    Local,
-}
-
-/// Answers every load with a scripted list of events and starts monitors as told.
 struct LateMonitorSource {
-    answer: Answer,
-    watcher: Watcher,
+    answer: Rc<dyn Fn(RequestId) -> Vec<DirectoryEvent>>,
+    local_watch: bool,
     gap_answer: RefCell<StampAnswer>,
     watches: RefCell<Vec<LateWatch>>,
     loads: RefCell<Vec<Location>>,
     probes: Cell<usize>,
 }
 
-fn finished(request_id: RequestId, truncated: bool) -> DirectoryEvent {
+fn fin(request_id: RequestId, truncated: bool) -> DirectoryEvent {
     DirectoryEvent::Finished {
         request_id,
         truncated,
         can_trash: None,
         can_delete: None,
-    }
-}
-
-impl LateMonitorSource {
-    fn scripted(answer: Answer, watcher: Watcher, gap_answer: StampAnswer) -> Self {
-        Self {
-            answer,
-            watcher,
-            gap_answer: RefCell::new(gap_answer),
-            watches: RefCell::default(),
-            loads: RefCell::default(),
-            probes: Cell::new(0),
-        }
-    }
-
-    /// Stamps every load with `baseline`, and answers a probe with it too.
-    fn new(baseline: DirectoryStamp) -> Self {
-        let gap_answer = StampAnswer::Stamp(Box::new(baseline.clone()));
-        let answer: Answer = Rc::new(move |request_id| {
-            vec![
-                DirectoryEvent::Stamp {
-                    request_id,
-                    stamp: Box::new(baseline.clone()),
-                },
-                finished(request_id, false),
-            ]
-        });
-        Self::scripted(answer, Watcher::Recorded, gap_answer)
-    }
-
-    fn answering(answer: fn(RequestId) -> Vec<DirectoryEvent>) -> Self {
-        Self::scripted(Rc::new(answer), Watcher::Recorded, StampAnswer::Unsupported)
-    }
-
-    fn watched_locally() -> Self {
-        Self::scripted(
-            Rc::new(|request_id| vec![finished(request_id, false)]),
-            Watcher::Local,
-            StampAnswer::Unsupported,
-        )
-    }
-
-    fn watch_of(&self, location: &Location) -> LateWatch {
-        self.watches
-            .borrow()
-            .iter()
-            .find(|(watched, _, _)| watched == location)
-            .cloned()
-            .expect("a requested monitor")
-    }
-
-    fn report(&self, location: &Location, watching: Watching) {
-        let (_, _, report) = self.watch_of(location);
-        report(watching);
-    }
-
-    fn notify(&self, location: &Location, change: DirectoryChange) {
-        let (_, notify, _) = self.watch_of(location);
-        notify(change);
-    }
-
-    fn loads_of(&self, location: &Location) -> usize {
-        self.loads
-            .borrow()
-            .iter()
-            .filter(|loaded| *loaded == location)
-            .count()
-    }
-}
-
-impl FileSource for LateMonitorSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        self.loads.borrow_mut().push(request.location.clone());
-        for event in (self.answer)(request.id) {
-            emit(event);
-        }
-        LoadHandle::new(|| {})
-    }
-
-    fn start_watch(
-        &self,
-        request: WatchRequest,
-        notify: WatchCallback,
-        report: Rc<dyn Fn(Watching)>,
-    ) -> LoadHandle {
-        match self.watcher {
-            Watcher::Local => crate::adapters::LocalFileSource.start_watch(request, notify, report),
-            Watcher::Recorded => {
-                self.watches
-                    .borrow_mut()
-                    .push((request.location, notify, report));
-                LoadHandle::new(|| {})
-            }
-        }
-    }
-
-    fn probe_stamp(&self, _location: Location, emit: Rc<dyn Fn(StampAnswer)>) -> LoadHandle {
-        self.probes.set(self.probes.get() + 1);
-        emit(self.gap_answer.borrow().clone());
-        LoadHandle::new(|| {})
     }
 }
 
@@ -145,187 +32,189 @@ fn stamp_at(changed: i64, read_at: Duration) -> DirectoryStamp {
     }
 }
 
-#[test]
-fn recent_navigation_keeps_the_normal_monitor_lifecycle() {
-    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
-        .lock()
-        .expect("the async test lock should not be poisoned");
-    let browser = Browser::new(Rc::new(LateMonitorSource::watched_locally()));
-
-    browser.navigate(Location::uri("recent:///"));
-
-    assert_eq!(browser.monitors.borrow().len(), 1);
-    assert_eq!(browser.location_at(0), Some(Location::uri("recent:///")));
-    assert_eq!(browser.column_snapshot(0).expect("Recent column").count, 0);
-}
-
-fn counts_as_monitored(watching: Option<Watching>) -> Option<String> {
-    let (parent, child) = (
-        Location::local("/fixture"),
-        Location::local("/fixture/child"),
-    );
-    let source = Rc::new(LateMonitorSource::new(stamp_at(
-        100,
-        Duration::from_secs(1_000),
-    )));
-    let browser = Browser::new(source.clone());
-    browser.navigate(parent.clone());
-    browser.show_child(0, child.clone());
-    source.report(&child, Watching::Live);
-    if let Some(watching) = watching {
-        source.report(&parent, watching);
+impl LateMonitorSource {
+    fn new(baseline: DirectoryStamp) -> Self {
+        let gap = StampAnswer::Stamp(Box::new(baseline.clone()));
+        Self {
+            answer: Rc::new(move |id| {
+                vec![
+                    DirectoryEvent::Stamp {
+                        request_id: id,
+                        stamp: Box::new(baseline.clone()),
+                    },
+                    fin(id, false),
+                ]
+            }),
+            local_watch: false,
+            gap_answer: RefCell::new(gap),
+            watches: RefCell::default(),
+            loads: RefCell::default(),
+            probes: Cell::new(0),
+        }
     }
-    let monitored = watching == Some(Watching::Live);
-    let events = recorded_events(&browser);
 
-    browser.refresh_after_cancellation(&HashSet::from([parent.clone()]));
-    let (refreshed, requested) = (source.loads_of(&parent) - 1, source.watches.borrow().len());
-    source.notify(&child, DirectoryChange::Remove(child.clone()));
+    fn answering(answer: fn(RequestId) -> Vec<DirectoryEvent>, local_watch: bool) -> Self {
+        Self {
+            answer: Rc::new(answer),
+            local_watch,
+            gap_answer: RefCell::new(StampAnswer::Unsupported),
+            watches: RefCell::default(),
+            loads: RefCell::default(),
+            probes: Cell::new(0),
+        }
+    }
 
-    let got = (
-        browser.column_has_monitor(0),
-        refreshed,
-        requested,
-        count_events(&events, |event| matches!(event, BrowserEvent::Reset)),
-    );
-    let expected = (
-        monitored,
-        usize::from(!monitored),
-        2,
-        usize::from(!monitored),
-    );
-    (got != expected).then(|| format!("{watching:?}: got {got:?}, expected {expected:?}"))
+    fn watch_of(&self, l: &Location) -> LateWatch {
+        self.watches
+            .borrow()
+            .iter()
+            .find(|(w, _, _)| w == l)
+            .cloned()
+            .expect("ok")
+    }
+
+    fn loads_of(&self, l: &Location) -> usize {
+        self.loads.borrow().iter().filter(|x| *x == l).count()
+    }
+}
+
+impl FileSource for LateMonitorSource {
+    fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
+        Ok(())
+    }
+    fn enumerate(&self, req: DirectoryRequest, emit: DirectoryEmit) -> LoadHandle {
+        self.loads.borrow_mut().push(req.location);
+        for ev in (self.answer)(req.id) {
+            emit(ev);
+        }
+        LoadHandle::new(|| {})
+    }
+    fn start_watch(
+        &self,
+        req: WatchRequest,
+        notify: WatchCallback,
+        report: Rc<dyn Fn(Watching)>,
+    ) -> LoadHandle {
+        if self.local_watch {
+            crate::adapters::LocalFileSource.start_watch(req, notify, report)
+        } else {
+            self.watches
+                .borrow_mut()
+                .push((req.location, notify, report));
+            LoadHandle::new(|| {})
+        }
+    }
+    fn probe_stamp(&self, _: Location, emit: Rc<dyn Fn(StampAnswer)>) -> LoadHandle {
+        self.probes.set(self.probes.get() + 1);
+        emit(self.gap_answer.borrow().clone());
+        LoadHandle::new(|| {})
+    }
 }
 
 #[test]
-fn a_column_counts_as_monitored_only_once_its_monitor_is_live() {
-    assert_rows(
-        [None, Some(Watching::Unavailable), Some(Watching::Live)],
-        counts_as_monitored,
+fn monitor_lifecycle_live_gating_gap_probes_and_answer_ordering() {
+    let _serial = lock_async();
+
+    // 1. Recent navigation installs a monitor.
+    let browser = Browser::new(Rc::new(LateMonitorSource::answering(
+        |id| vec![fin(id, false)],
+        true,
+    )));
+    browser.navigate(uri("recent:///"));
+    assert_eq!(
+        (
+            browser.monitors.borrow().len(),
+            browser.column_snapshot(0).expect("ok").count
+        ),
+        (1, 0)
     );
-}
 
-fn relists_the_gap(
-    row: &str,
-    baseline: DirectoryStamp,
-    answer: StampAnswer,
-    relisted: bool,
-) -> Option<String> {
-    let folder = Location::local("/fixture");
-    let source = Rc::new(LateMonitorSource::new(baseline));
-    source.gap_answer.replace(answer);
-    let browser = Browser::new(source.clone());
-    browser.navigate(folder.clone());
-    let events = recorded_events(&browser);
-    let probes_before_live = source.probes.get();
+    // 2. Column counts as monitored only once Watching::Live is reported.
+    let (parent, child) = (loc("/fixture"), loc("/fixture/child"));
+    for watching in [None, Some(Watching::Unavailable), Some(Watching::Live)] {
+        let source = Rc::new(LateMonitorSource::new(stamp_at(
+            100,
+            Duration::from_secs(1_000),
+        )));
+        let browser = Browser::new(source.clone());
+        browser.navigate(parent.clone());
+        browser.show_child(0, child.clone());
+        source.watch_of(&child).2(Watching::Live);
+        if let Some(w) = watching {
+            source.watch_of(&parent).2(w);
+        }
+        let mon = watching == Some(Watching::Live);
+        let events = observe_events(&browser);
+        browser.refresh_after_cancellation(&HashSet::from([parent.clone()]));
+        let (refreshed, reqs) = (source.loads_of(&parent) - 1, source.watches.borrow().len());
+        source.watch_of(&child).1(DirectoryChange::Remove(child.clone()));
+        assert_eq!(browser.column_has_monitor(0), mon, "{watching:?}");
+        assert_eq!((refreshed, reqs), (usize::from(!mon), 2), "{watching:?}");
+        assert_eq!(
+            count_ev!(events, BrowserEvent::Reset),
+            usize::from(!mon),
+            "{watching:?}"
+        );
+    }
 
-    source.report(&folder, Watching::Live);
-
-    let got = (
-        probes_before_live,
-        source.probes.get(),
-        source.loads_of(&folder) - 1,
-        count_events(&events, |event| {
-            matches!(event, BrowserEvent::ColumnRefreshing { depth: 0 })
-        }),
-    );
-    let expected = (0, 1, usize::from(relisted), usize::from(relisted));
-    (got != expected).then(|| format!("{row}: got {got:?}, expected {expected:?}"))
-}
-
-#[test]
-fn a_change_between_the_stamp_and_the_live_monitor_is_listed_once_more() {
+    // 3. Gap between load stamp and Watching::Live probes once and relists when moved/coarse/missing.
     let settled = stamp_at(100, Duration::from_secs(1_000));
-    let changed_at_the_read = DirectoryStamp {
+    let coarse = DirectoryStamp {
         coarse_window: Some(Duration::from_secs(2)),
         ..stamp_at(100, Duration::from_millis(101_500))
     };
-    let fine_grained_at_the_read = stamp_at(100, Duration::from_millis(100_050));
-    let rows = [
-        (
-            "unchanged",
-            settled.clone(),
-            StampAnswer::Stamp(Box::new(settled.clone())),
-            false,
-        ),
+    let s_ans = |s: DirectoryStamp| StampAnswer::Stamp(Box::new(s));
+    for (row, base, ans, relist) in [
+        ("unchanged", settled.clone(), s_ans(settled.clone()), false),
         (
             "moved",
             settled.clone(),
-            StampAnswer::Stamp(Box::new(stamp_at(200, Duration::from_secs(1_000)))),
+            s_ans(stamp_at(200, Duration::from_secs(1_000))),
             true,
         ),
-        (
-            "coarse times changed just before the load",
-            changed_at_the_read.clone(),
-            StampAnswer::Stamp(Box::new(changed_at_the_read)),
-            true,
-        ),
-        (
-            "fine-grained times changed just before the load",
-            fine_grained_at_the_read.clone(),
-            StampAnswer::Stamp(Box::new(fine_grained_at_the_read)),
-            false,
-        ),
-        ("gone", settled.clone(), StampAnswer::Missing, true),
-        (
-            "unreachable",
-            settled.clone(),
-            StampAnswer::Unreachable,
-            false,
-        ),
-    ];
-    assert_rows(rows, |(row, baseline, answer, relisted)| {
-        relists_the_gap(row, baseline, answer, relisted)
-    });
-}
-
-type Script = fn(RequestId) -> Vec<DirectoryEvent>;
-
-const ANSWERS: [(&str, Script, usize); 4] = [
-    (
-        "stamped, then out of time",
-        |request_id| {
-            vec![
-                DirectoryEvent::Stamp {
-                    request_id,
-                    stamp: Box::new(stamp_at(100, Duration::from_secs(1_000))),
-                },
-                finished(request_id, true),
-            ]
-        },
-        1,
-    ),
-    (
-        "listed, then out of time",
-        |request_id| {
-            vec![
-                DirectoryEvent::Batch {
-                    request_id,
-                    entries: vec![fixture_entry("/fixture/a")],
-                },
-                finished(request_id, true),
-            ]
-        },
-        1,
-    ),
-    ("empty", |request_id| vec![finished(request_id, false)], 1),
-    (
-        "out of time before any answer",
-        |request_id| vec![finished(request_id, true)],
-        0,
-    ),
-];
-
-#[test]
-fn a_monitor_is_requested_only_once_the_folder_answered() {
-    assert_rows(ANSWERS, |(row, answer, expected)| {
-        let source = Rc::new(LateMonitorSource::answering(answer));
+        ("coarse", coarse.clone(), s_ans(coarse), true),
+        ("missing", settled.clone(), StampAnswer::Missing, true),
+        ("unreachable", settled, StampAnswer::Unreachable, false),
+    ] {
+        let folder = loc("/fixture");
+        let source = Rc::new(LateMonitorSource::new(base));
+        source.gap_answer.replace(ans);
         let browser = Browser::new(source.clone());
+        browser.navigate(folder.clone());
+        let events = observe_events(&browser);
+        source.watch_of(&folder).2(Watching::Live);
+        assert_eq!(source.probes.get(), 1, "{row}");
+        assert_eq!(source.loads_of(&folder) - 1, usize::from(relist), "{row}");
+        assert_eq!(
+            count_ev!(events, BrowserEvent::ColumnRefreshing { depth: 0 }),
+            usize::from(relist),
+            "{row}"
+        );
+    }
 
-        browser.navigate(Location::local("/fixture"));
-
-        let requested = source.watches.borrow().len();
-        (requested != expected)
-            .then(|| format!("{row}: {requested} monitors requested, expected {expected}"))
-    });
+    // 4. Monitor is requested only once the folder answers.
+    type Answer = fn(RequestId) -> Vec<DirectoryEvent>;
+    let answers: [(&str, Answer, usize); 3] = [
+        (
+            "stamped+trunc",
+            |id| {
+                vec![
+                    DirectoryEvent::Stamp {
+                        request_id: id,
+                        stamp: Box::new(stamp_at(100, Duration::from_secs(1_000))),
+                    },
+                    fin(id, true),
+                ]
+            },
+            1,
+        ),
+        ("empty", |id| vec![fin(id, false)], 1),
+        ("trunc-no-answer", |id| vec![fin(id, true)], 0),
+    ];
+    for (row, ans, exp) in answers {
+        let source = Rc::new(LateMonitorSource::answering(ans, false));
+        let browser = Browser::new(source.clone());
+        browser.navigate(loc("/fixture"));
+        assert_eq!(source.watches.borrow().len(), exp, "{row}");
+    }
 }

@@ -30,7 +30,8 @@ qa_container_prepare() {
 
   user_id="$(id -u)"
   group_id="$(id -g)"
-  accounts="$repository/target/qa-container/accounts-$user_id-$group_id"
+  mkdir -p "$repository/$cargo_cache"
+  accounts="$repository/$cargo_cache/accounts-$user_id-$group_id"
   mkdir -p "$accounts"
   printf 'root:x:0:0:root:/root:/bin/sh\n' > "$accounts/passwd"
   printf 'root:x:0:\n' > "$accounts/group"
@@ -43,9 +44,27 @@ qa_container_prepare() {
 }
 
 qa_container_options() {
-  # /tmp is a tmpfs; artifacts and the Cargo cache must live under /workspace.
-  options=("$@" --platform=linux/amd64 --user "$user_id:$group_id" --shm-size=512m
-    --tmpfs /tmp:rw,exec,mode=1777)
+  # /tmp is a tmpfs; artifacts and the Cargo cache must live under /workspace or /cache.
+  # Podman caps a container at 2048 tasks by default; parallel QA/test runs can exceed that.
+  options=("$@" --platform=linux/amd64 --user "$user_id:$group_id" --shm-size=512m --pids-limit=-1
+    --tmpfs /tmp:rw,exec,nosuid,nodev,size=2g,mode=1777)
+  if [[ -z "${CI:-}" || -n "${STRATA_CONTAINER_CPU_SHARES:-}" ]]; then
+    local cpu_shares="${STRATA_CONTAINER_CPU_SHARES:-128}"
+    if [[ "$cpu_shares" != 0 ]]; then
+      options+=(--cpu-shares="$cpu_shares")
+    fi
+  fi
+  local cpus="${STRATA_CONTAINER_CPUS:-}"
+  if [[ -z "$cpus" && -z "${CI:-}" ]]; then
+    local host_cpus
+    host_cpus="$(nproc 2>/dev/null || echo 0)"
+    if ((host_cpus >= 6)); then
+      cpus="$((host_cpus * 2 / 3))"
+    fi
+  fi
+  if [[ -n "$cpus" && "$cpus" != 0 ]]; then
+    options+=(--cpus="$cpus")
+  fi
   if [[ "$(basename "$engine")" == podman ]]; then
     options+=(--userns=keep-id --passwd=false --security-opt 'unmask=/proc/*')
   else
@@ -56,12 +75,13 @@ qa_container_options() {
 qa_container_mounts() {
   mounts=(
     --mount "type=bind,source=$repository,target=/workspace"
+    --mount "type=bind,source=$repository/$cargo_cache,target=/cache"
     --mount "type=bind,source=$accounts/passwd,target=/etc/passwd,readonly"
     --mount "type=bind,source=$accounts/group,target=/etc/group,readonly"
     --workdir /workspace
     --env HOME=/tmp/strata-build-home
-    --env "CARGO_HOME=/workspace/$cargo_cache/cargo"
-    --env "CARGO_TARGET_DIR=/workspace/$cargo_cache/build"
+    --env CARGO_HOME=/cache/cargo
+    --env CARGO_TARGET_DIR=/cache/build
     --env CARGO_PROFILE_DEV_DEBUG=0 --env CARGO_INCREMENTAL=0
     --env STRATA_QA_CONTAINER=1
   )

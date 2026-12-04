@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: MIT
+
+use std::{borrow::Cow, time::Duration};
+
+use rune::{Align, El, LiveRegion, Tx, col, icon, row, text};
+use strata_components::{
+    contract::EntrySource,
+    dialog::{form, outline_button},
+};
+use strata_core::{i18n::tr, model::Location};
+use strata_kit::{icons::IconName, look::Look};
+
+use crate::{
+    App, buttons,
+    listing::{Column, Load},
+    shell,
+};
+
+pub(crate) const GRACE: Duration = Duration::from_millis(150);
+
+#[derive(Debug, Default)]
+struct Reading {
+    of: Option<Location>,
+    since: f64,
+    announced: bool,
+}
+
+/// What a listing with no shown entries communicates to visuals and assistive technology.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Status<'a> {
+    /// Reading within [`GRACE`]: silent description and blank viewport.
+    Pending,
+    /// Reading past [`GRACE`]: announced as loading and rendered as a view-shaped skeleton.
+    Loading(&'a str),
+    /// Finished reading with no entries: rendered as the empty-directory message.
+    Empty(&'a str),
+    /// Failed to read: rendered as the error message with Retry (and optional Administrator) actions.
+    Failed(String),
+}
+
+impl<'a> Status<'a> {
+    pub(crate) fn description(&self) -> Cow<'a, str> {
+        match self {
+            Self::Pending => Cow::Borrowed(""),
+            Self::Loading(said) | Self::Empty(said) => Cow::Borrowed(said),
+            Self::Failed(said) => Cow::Owned(said.clone()),
+        }
+    }
+}
+
+/// GTK drew a column's status page (`.directory-feedback`) apart from a pane's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Page {
+    /// Padded, dim and centre-justified.
+    Column,
+    /// Unpadded, in the text colour, its lines left-justified.
+    Pane,
+}
+
+const MESSAGE_EM: f32 = 0.95;
+const PAGE_GAP: f32 = 8.0;
+/// `.retry-button`'s top margin.
+const ACTION_MARGIN: f32 = 4.0;
+/// `.directory-feedback`'s padding.
+const COLUMN_PAD: f32 = 24.0;
+
+/// What a view's listings say while they show no entry, and the reads they are waiting out.
+pub(crate) struct Surface {
+    page: Page,
+    empty: String,
+    loading: String,
+    retry: String,
+    administrator: String,
+    not_responding: String,
+    administrator_notice: String,
+    readings: Vec<Reading>,
+}
+
+/// The listing is being read and shows nothing yet.
+fn reading(listing: &Column) -> bool {
+    listing.len() == 0 && listing.is_loading() && !matches!(listing.load(), Load::Failed(_))
+}
+
+impl Reading {
+    fn watch(&mut self, listing: Option<&Column>, clock: f64, tx: &mut Tx) -> bool {
+        let Some(listing) = listing.filter(|listing| reading(listing)) else {
+            *self = Self::default();
+            return false;
+        };
+        if self.of.as_ref() != Some(listing.location()) {
+            *self = Self {
+                of: Some(listing.location().clone()),
+                since: clock,
+                announced: false,
+            };
+            tx.wake_after(GRACE);
+            return false;
+        }
+        if self.announced {
+            return false;
+        }
+        let left = GRACE.as_secs_f64() - (clock - self.since);
+        // A wake lands on its deadline give or take the clock's rounding.
+        if left > 1e-6 {
+            tx.wake_after(Duration::from_secs_f64(left));
+            return false;
+        }
+        self.announced = true;
+        true
+    }
+}
+
+impl Surface {
+    pub(crate) fn translated(page: Page) -> Self {
+        Self {
+            page,
+            empty: tr("This directory is empty"),
+            loading: tr("Loading"),
+            retry: tr("Retry"),
+            administrator: tr("Open as Administrator"),
+            not_responding: tr("Not responding. This list may be out of date."),
+            administrator_notice: tr(
+                "Browsing as administrator. New items belong to root, and deleted items skip Trash.",
+            ),
+            readings: Vec::new(),
+        }
+    }
+
+    pub(crate) fn status<'a>(&'a self, place: usize, listing: &'a Column) -> Option<Status<'a>> {
+        if listing.len() > 0 {
+            return None;
+        }
+        let announced = self.readings.get(place).is_some_and(|read| read.announced);
+        match listing.load() {
+            Load::Failed(message) => Some(Status::Failed(unreadable(message))),
+            _ if reading(listing) && announced => Some(Status::Loading(&self.loading)),
+            _ if reading(listing) => Some(Status::Pending),
+            _ => Some(Status::Empty(&self.empty)),
+        }
+    }
+
+    pub(crate) fn watch<'a>(
+        &mut self,
+        listings: impl ExactSizeIterator<Item = Option<&'a Column>>,
+        clock: f64,
+        tx: &mut Tx,
+    ) -> bool {
+        self.readings.resize_with(listings.len(), Reading::default);
+        let mut changed = false;
+        for (read, listing) in self.readings.iter_mut().zip(listings) {
+            changed |= read.watch(listing, clock, tx);
+        }
+        changed
+    }
+}
+
+fn unreadable(message: &str) -> String {
+    rust_i18n::t!(
+        "Unable to read this directory\n%{message}",
+        message = message
+    )
+    .into_owned()
+}
+
+pub(crate) fn drawn(app: &App, surface: &Surface, said: &str, failed: Option<usize>) -> El {
+    let look = &app.look;
+    let c = &look.kit.c;
+    let column = surface.page == Page::Column;
+    let colour = match (failed, column) {
+        (Some(_), _) => c.text_accent,
+        (None, true) => c.text_muted,
+        (None, false) => c.text_base,
+    };
+    let justify = if column { Align::Center } else { Align::Start };
+    let message = text(said.to_owned())
+        .font(form::font(look, MESSAGE_EM))
+        .color(colour)
+        .align(justify)
+        .wrap();
+    let page = col()
+        .w_full()
+        .h_full()
+        .padding(if column { COLUMN_PAD } else { 0.0 })
+        .gap(PAGE_GAP)
+        .items_center()
+        .justify_center()
+        .child(message);
+    let Some(depth) = failed else {
+        return page;
+    };
+    let button = |label: &str, key: String, act: fn(&mut App, usize, &mut Tx)| {
+        let button = outline_button(look, label.to_owned(), move |app: &mut App, tx| {
+            act(app, depth, tx)
+        });
+        buttons::on_return(key, button).mt(ACTION_MARGIN)
+    };
+    let page = match administrator(app, depth) {
+        Some(_) => page.child(button(
+            &surface.administrator,
+            format!("surface-administrator-{depth}"),
+            open_as_administrator,
+        )),
+        None => page,
+    };
+    page.child(button(
+        &surface.retry,
+        format!("surface-retry-{depth}"),
+        retry,
+    ))
+}
+
+pub(crate) fn failed(listing: &Column, depth: usize) -> Option<usize> {
+    matches!(listing.load(), Load::Failed(_)).then_some(depth)
+}
+
+/// A status or informational notice banner placed above a listing.
+pub(crate) struct Notice<'a> {
+    pub(crate) key: String,
+    pub(crate) glyph: IconName,
+    pub(crate) text: &'a str,
+    pub(crate) live: bool,
+}
+
+/// Renders one listing notice banner using semantic accent-tint and border tokens.
+pub(crate) fn notice_banner(look: &Look, notice: Notice<'_>) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let body = col().grow(1.0).min_w(0.0).child(
+        text(notice.text.to_owned())
+            .font(kit.ty.small)
+            .color(c.text_base)
+            .wrap_anywhere()
+            .w_full()
+            .a11y_hidden(),
+    );
+    let mut banner = row()
+        .key(notice.key)
+        .role("status")
+        .label(notice.text.to_owned())
+        .w_full()
+        .min_w(0.0)
+        .px(look.space.lg)
+        .py(look.space.sm)
+        .gap(look.space.md)
+        .items_start()
+        .fill(kit.alpha(c.bg_accent, 0.12))
+        .border_sides([0.0, 0.0, 1.0, 0.0], kit.alpha(c.std_border, 0.5))
+        .child(
+            icon(look.icon(notice.glyph), look.icon_size.md)
+                .color(c.icon_accent)
+                .a11y_hidden(),
+        )
+        .child(body);
+    if notice.live {
+        banner = banner.live_region(LiveRegion::Polite);
+    }
+    banner
+}
+
+/// Where listing notices are placed for a column.
+pub(crate) struct NoticeSlot<'a> {
+    pub(crate) scope: &'a str,
+    pub(crate) listing: &'a Column,
+    pub(crate) administrator: bool,
+}
+
+/// Listing notices stacked above a column's entries (stalled-mount and administrator warnings).
+pub(crate) fn notices(look: &Look, surface: &Surface, slot: NoticeSlot<'_>) -> Option<El> {
+    let mut banners = Vec::new();
+    if slot.listing.not_responding() && !matches!(slot.listing.load(), Load::Failed(_)) {
+        banners.push(notice_banner(
+            look,
+            Notice {
+                key: format!("{}-not-responding", slot.scope),
+                glyph: IconName::Warning,
+                text: &surface.not_responding,
+                live: true,
+            },
+        ));
+    }
+    if slot.administrator && slot.listing.location().is_administrator() {
+        banners.push(notice_banner(
+            look,
+            Notice {
+                key: format!("{}-administrator", slot.scope),
+                glyph: IconName::Lock,
+                text: &surface.administrator_notice,
+                live: false,
+            },
+        ));
+    }
+    match banners.len() {
+        0 => None,
+        1 => banners.pop(),
+        _ => Some(col().w_full().min_w(0.0).children(banners)),
+    }
+}
+
+fn administrator(app: &App, depth: usize) -> Option<Location> {
+    app.browser.column_snapshot(depth)?.administrator
+}
+
+/// Retry: the column's folder is read again (`install_pane_surface`'s `retry_column`).
+fn retry(app: &mut App, depth: usize, tx: &mut Tx) {
+    shell::publish(app);
+    app.browser.retry_column(depth);
+    shell::settle(app, tx);
+}
+
+fn open_as_administrator(app: &mut App, depth: usize, tx: &mut Tx) {
+    let Some(administrator) = administrator(app, depth) else {
+        return;
+    };
+    shell::publish(app);
+    app.browser.navigate_location(administrator, true);
+    shell::settle(app, tx);
+}
+
+#[cfg(test)]
+mod tests;

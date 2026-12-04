@@ -5,13 +5,9 @@ use std::{fs, time::Duration};
 mod archive;
 mod cache;
 mod cancellation;
-mod cover_preview;
-mod heavy_queue;
-mod model_preview;
-mod pdf;
 mod remote_preview;
 mod resolution;
-mod route_preview;
+mod specialized;
 
 use super::*;
 use crate::services::{MediaPreviewSize, PreviewContent};
@@ -20,7 +16,6 @@ type RecordedEvents = Rc<RefCell<Vec<PreviewEvent>>>;
 
 fn preview_entry(location: crate::model::Location, name: &str) -> crate::model::FileEntry {
     use crate::model::{EntryKind, FileEntry, MetadataValue};
-
     FileEntry {
         location,
         thumbnail_path: None,
@@ -64,6 +59,7 @@ fn parse_output(data: Vec<u8>, page: i32, pages: i32) -> crate::sandbox::ParseOu
         data,
         page,
         pages,
+        source_size: None,
         text_layer: None,
         model_mesh: None,
     }
@@ -71,11 +67,8 @@ fn parse_output(data: Vec<u8>, page: i32, pages: i32) -> crate::sandbox::ParseOu
 
 fn event_recorder() -> (RecordedEvents, Rc<dyn Fn(PreviewEvent)>) {
     let events = RecordedEvents::default();
-    let events_for_emit = events.clone();
-    (
-        events,
-        Rc::new(move |event| events_for_emit.borrow_mut().push(event)),
-    )
+    let emit = events.clone();
+    (events, Rc::new(move |e| emit.borrow_mut().push(e)))
 }
 
 fn wait_for_first_event(context: &glib::MainContext, events: &RecordedEvents) {
@@ -87,8 +80,6 @@ fn wait_for_first_event(context: &glib::MainContext, events: &RecordedEvents) {
     });
 }
 
-/// Loads `request` with an injected renderer and returns the events seen
-/// until the first one arrives or five seconds pass.
 fn load_until_first_event(
     provider: &LocalPreviewProvider,
     context: &glib::MainContext,
@@ -109,13 +100,12 @@ fn load_until_first_event(
     events.borrow().clone()
 }
 
-/// Runs `test` while owning the shared default main context.
 fn with_default_main_context(test: impl FnOnce(&LocalPreviewProvider, &glib::MainContext)) {
-    let _main_context = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+    let _lock = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
         .lock()
-        .expect("main context lock");
+        .expect("lock");
     let context = glib::MainContext::default();
-    let _owner = context.acquire().expect("main context owner");
+    let _owner = context.acquire().expect("owner");
     test(&software_provider(), &context);
 }
 
@@ -123,8 +113,8 @@ fn heavy_preview_is_waiting(waiter: &mut HeavyPreviewWaiter) -> bool {
     waiter
         .receive
         .as_mut()
-        .expect("heavy preview receiver")
+        .expect("rx")
         .try_recv()
-        .expect("heavy preview receiver open")
+        .expect("open")
         .is_none()
 }

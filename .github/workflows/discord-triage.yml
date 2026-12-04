@@ -16,6 +16,7 @@ permissions:
 jobs:
   triage:
     name: Check Discord reports
+    if: github.repository == 'lgse/strata'
     runs-on: ubuntu-24.04
 
     steps:

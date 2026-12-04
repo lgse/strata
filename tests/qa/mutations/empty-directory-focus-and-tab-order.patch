@@ -1,0 +1,11 @@
+diff --git a/crates/strata-app/src/surface.rs b/crates/strata-app/src/surface.rs
+--- a/crates/strata-app/src/surface.rs
++++ b/crates/strata-app/src/surface.rs
+@@ -115,6 +115,6 @@ impl Surface {
+             Load::Failed(message) => Some(Status::Failed(unreadable(message))),
+             _ if reading(listing) && announced => Some(Status::Loading(&self.loading)),
+             _ if reading(listing) => Some(Status::Pending),
+-            _ => Some(Status::Empty(&self.empty)),
++            _ => Some(Status::Empty(&self.loading)),
+         }
+     }

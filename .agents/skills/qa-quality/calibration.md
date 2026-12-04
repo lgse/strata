@@ -8,9 +8,11 @@ scenario files; whoever applies the rubric writes those fields.
 Re-check an anchor's evidence before relying on it after the code or the
 corpus changes. The re-score triggers in SKILL.md apply to anchors too.
 
-Anchors 9 and 10, and `permanent-delete-confirmation`, were later removed from
-the suite for their low score per unit of cost; they stay here as scoring
-examples at that revision.
+Anchors 8, 9, and 10, and `permanent-delete-confirmation`, were later removed
+from the suite (visual baselines were retired with the Rune rewrite, and #9/#10
+were dropped for low score per unit of cost); they stay here as historical
+scoring examples at that revision. Blind-score anchors #1–#7 against the live
+files in `tests/qa/scenarios/`.
 
 | # | Scenario | I | C | K | D | Score | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -20,7 +22,7 @@ examples at that revision.
 | 4 | `dialogs_and_menus/modal-dialog-blocks-window-shortcuts` | 3 | 4 | 4 | 5 | 54 | window shortcuts stay blocked over a modal; added by a fix, no unit or other scenario covers it |
 | 5 | `copy_conflicts/keep-both-then-undo` | 4 | 2 | 4 | 3 | 17 | Keep Both by click, then undo; every assertion repeated by keep-both-then-undo-remaining |
 | 6 | `accessibility/toolbar-controls-named` | 3 | 3 | 3 | 5 | 31 | toolbar buttons expose names; Search and Toggle sidebar names checked nowhere else |
-| 7 | `view_switching/appearance-menu-switches-view` | 3 | 2 | 3 | 4 | 14 | Icons switch via Appearance menu persists; appearance-menu-switches-view-list covers the same path for List |
+| 7 | `view_switching/appearance-menu-switches-view` | 3 | 2 | 2 | 4 | 12 | Icons switch via Appearance menu persists; appearance-menu-switches-view-list covers the same path for List |
 | 8 | `visual_baselines/icons-hover-baseline` | 2 | 2 | 3 | 1 | 7 | hovered Icons tile rendering; only hover capture, fixture shared with icons-view-baseline |
 | 9 | `filter_results/filter-selection-uses-theme` | 2 | 2 | 3 | 3 | 10 | filter text selection uses the theme accent; unique but cosmetic, added with fix #778 |
 | 10 | `column_headers/column-header-titles-bounded` | 2 | 1 | 2 | 2 | 0 | column title bounds and centring; geometry-only assertions |
@@ -28,7 +30,7 @@ examples at that revision.
 I = impact, C = coverage, K = criticality, D = diagnostic. Scores follow
 `(50*(C-1)*P + 32) // 64` with `P = 3*(I-1) + 3*(K-1) + 2*(D-1)`.
 
-By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
+By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 12, #9 10, #8 7,
 #10 0.
 
 ## 1. dismissing-conflict-preserves-both: 5 / 5 / 4 / 4 → 84
@@ -43,13 +45,13 @@ By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
 - **Coverage 5:** four dismissal routes that reach different handlers (key,
   button, window close, move instead of copy). `similar` ranks
   `replace-restores-original-on-undo` and `keep-both-then-undo` closest, and
-  they share only setup. `src/ui/browser/transfer/tests.rs` checks which
-  choices the dialog offers (`conflict_dialog_offers_skip_for_a_multi_item_paste`)
-  but not the outcome of dismissing it. `archive-conflict-keyboard-choices`
-  dismisses a different dialog (an archive name collision).
-- **Criticality 4:** `crates/strata-fs/src/adapters/local_operations` has ~96 commits and ~55
-  `fix` commits, `src/ui/browser/transfer*` ~30 and ~15; the outcome spans
-  dialog, operation and listing. Not 5: no race or external process.
+  they share only setup. Unit tests check which choices the conflict dialog
+  offers (`conflict_dialog_offers_skip_for_a_multi_item_paste`), not the
+  outcome of dismissing it. `archive-conflict-keyboard-choices` dismisses a
+  different dialog (an archive name collision).
+- **Criticality 4:** `crates/strata-fs/src/adapters/local_operations` and the
+  transfer/conflict dialog code have high fix churn; the outcome spans dialog,
+  operation and listing. Not 5: no race or external process.
 - **Diagnostic 4:** each variant takes one route, and the failing file check
   names the file that changed. Not 5: it does not say whether the dialog or
   the operation applied the choice.
@@ -102,12 +104,12 @@ By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
 - **Impact 3:** a keyboard user loses the dialog's focus, or a preference
   flips silently. No data is at risk: the file survives.
 - **Coverage 4:** no other scenario sends window shortcuts over a modal.
-  `src/ui/modal/tests.rs` covers Escape pass-through and focus restoration, not
-  window accelerators. Not 5: three shortcuts take one route, through the
-  window's accelerators.
+  Modal unit tests cover Escape pass-through and focus restoration, not
+  window shortcuts. Not 5: three shortcuts take one route, through the
+  window's key router.
 - **Criticality 4:** `git log -S` on the assertion's name finds its origin in
-  fix c4d858af (triage batch 5, "shortcuts"); `src/ui/modal.rs` has 18
-  commits, 11 of them fixes. Only real key events through the window show it.
+  fix c4d858af (triage batch 5, "shortcuts"); modal routing had frequent fix
+  commits. Only real key events through the window show it.
 - **Diagnostic 5:** every check names its shortcut and what leaked
   (`ctrl+k opened a palette`).
 
@@ -137,12 +139,12 @@ By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
   present and Toggle sidebar are checked only here. No unit test asserts
   these names.
 - **Criticality 3:** names are built from key-binding labels
-  (`shortcut_reference::with_keys`), which the #1576 key catalog feeds; the
+  (`crates/strata-app/src/location/labels.rs::with_keys`), which the #1576 key catalog feeds; the
   sidebar toggle was added in fix #1606. A plausible refactor regression, but
   simple code.
 - **Diagnostic 5:** each failure reads `'<name>' is unnamed`.
 
-## 7. appearance-menu-switches-view: 3 / 2 / 3 / 4 → 14
+## 7. appearance-menu-switches-view: 3 / 2 / 2 / 4 → 12
 
 - **Behaviour:** choose Icons from the Appearance menu; the view switches, the
   location is kept and `browser_mode = "icons"` is saved.
@@ -153,8 +155,7 @@ By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
   cover the checked state. Only the `icons` value is unique. `similar` misses
   this pair (2 of 7 steps shared), because one value differs: grep for
   `"radio menu item","name":"Icons"` and `browser_mode` instead.
-- **Criticality 3:** `src/ui/browser_modes` is high churn (81 commits, 36
-  fixes), but the menu-to-mode wiring is simple.
+- **Criticality 2:** view-mode menu-to-mode wiring is straightforward and stable.
 - **Diagnostic 4:** seven steps. A failure says that the view did not switch,
   the location was lost, or the preference was not written.
 
@@ -179,10 +180,10 @@ By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
 - **Impact 2:** a wrongly coloured or invisible selection highlight in one
   field; selection still works.
 - **Coverage 2:** it is the only `accent_pixels` check in the corpus, but its
-  unique assertion is a colour, so it is capped at 2. Theme unit tests
-  (`src/ui/theme/tests.rs`) check generated palettes, not this widget.
+  unique assertion is a colour, so it is capped at 2. Theme unit tests check
+  generated palettes, not this widget.
 - **Criticality 3:** its origin is fix #778, and theme colours were fixed again
-  in triage batch 5. Low churn in `src/ui/browser/listing_filter.rs`.
+  in triage batch 5. Low churn in listing-filter code.
 - **Diagnostic 3:** one focused check, but a pixel-count heuristic. A failure
   could be the theme, the field's styling or render timing.
 
@@ -196,9 +197,7 @@ By score: #1 84, #4 54, #2 52, #3 42, #6 31, #5 17, #7 14, #9 10, #8 7,
 - **Coverage 1:** every assertion is geometry, which AGENTS.md "Test value"
   rules out ("Never write layout tests"). The `short` variant takes the same
   route as `long` and adds nothing.
-- **Criticality 2:** `src/ui/browser/pane_header.rs` changes moderately (20
-  commits), but layout regressions are verified with screenshots, not at this
-  level.
+- **Criticality 2:** pane-header code changes moderately, but layout regressions are verified with screenshots, not at this level.
 - **Diagnostic 2:** unlabelled geometry comparisons. A failure gives two
   numbers, and the artifacts are needed to see what moved.
 

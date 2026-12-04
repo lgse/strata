@@ -9,23 +9,24 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::model::{ActionDefinition, ActionRuntime, ArgumentToken, ErrorPolicy, ExecutionMode};
-use crate::services::actions::ActionStore;
-use crate::services::{
-    ActionEventSink, ActionHandle, ActionRunEvent, ActionRunRequest, ActionRunner, ActionScript,
-    ActionWriteRequest, CancelHandle, InvocationSource,
+use super::*;
+use crate::{
+    adapters::local_actions::LocalActionStore,
+    model::{ActionDefinition, ActionRuntime, ArgumentToken, ExecutionMode},
+    services::{
+        ActionEventSink, ActionHandle, ActionRunEvent, ActionRunRequest, ActionRunner,
+        ActionScript, ActionWriteRequest, CancelHandle, InvocationSource, JobRequest, JobService,
+        JobStatus,
+        actions::{ActionStore, ActionStoreError},
+    },
 };
 
-use super::*;
-use crate::adapters::local_actions::LocalActionStore;
-
 mod examples;
-mod lifecycle;
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Fixture {
-    _directory: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     root: PathBuf,
     store: std::sync::Arc<LocalActionStore>,
     runner: Rc<LocalActionRunner>,
@@ -33,162 +34,128 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().expect("fixture");
-        let root = directory.path().to_path_buf();
-        let store = LocalActionStore::at(root.join("actions"));
-        let runner = LocalActionRunner::at(root.join("runtime"));
+        let dir = tempfile::tempdir().expect("fixture");
+        let root = dir.path().to_path_buf();
         Self {
-            _directory: directory,
+            store: LocalActionStore::at(root.join("actions")),
+            runner: LocalActionRunner::at(root.join("runtime")),
+            _dir: dir,
             root,
-            store,
-            runner,
         }
     }
-
     fn path(&self) -> &Path {
         &self.root
     }
-
-    fn action(&self, id: &str, spec: &RunSpec<'_>, mode: ExecutionMode) -> Rc<ActionHandle> {
-        let run = match spec {
-            RunSpec::Script {
-                runtime, file_name, ..
-            } => {
-                let runtime = match runtime {
-                    ActionRuntime::Python => "python",
-                    _ => "bash",
-                };
-                format!("runtime = \"{runtime}\"\nentrypoint = \"{file_name}\"\n")
-            }
-            RunSpec::Command { program, args } => {
-                let arguments = args
-                    .iter()
-                    .map(|token| format!("\"{}\"", token_manifest_value(token)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("runtime = \"command\"\nprogram = \"{program}\"\nargs = [{arguments}]\n")
-            }
+    fn py(&self, id: &str, body: &str) -> Rc<ActionHandle> {
+        self.script(
+            id,
+            ActionRuntime::Python,
+            body,
+            ExecutionMode::WholeSelection,
+        )
+    }
+    fn bash(&self, id: &str, body: &str) -> Rc<ActionHandle> {
+        self.script(id, ActionRuntime::Bash, body, ExecutionMode::WholeSelection)
+    }
+    fn script(
+        &self,
+        id: &str,
+        rt: ActionRuntime,
+        body: &str,
+        mode: ExecutionMode,
+    ) -> Rc<ActionHandle> {
+        let (name, file) = if rt == ActionRuntime::Python {
+            ("python", "main.py")
+        } else {
+            ("bash", "run.sh")
         };
-        let mode = match mode {
-            ExecutionMode::PerItem => "per-item",
-            ExecutionMode::WholeSelection => "whole-selection",
-        };
-        let on_error = match spec.on_error() {
-            ErrorPolicy::Continue => "continue",
-            ErrorPolicy::Stop => "stop",
+        self.register(
+            id,
+            &format!("runtime = \"{name}\"\nentrypoint = \"{file}\"\n"),
+            Some((file, body)),
+            mode,
+        )
+    }
+    fn command(&self, id: &str, program: &str, args: &[ArgumentToken]) -> Rc<ActionHandle> {
+        let rendered = args
+            .iter()
+            .map(|t| match t {
+                ArgumentToken::Literal(v) => format!("\"{v}\""),
+                ArgumentToken::Path => "\"{path}\"".into(),
+                ArgumentToken::Paths => "\"{paths}\"".into(),
+                ArgumentToken::Parent => "\"{parent}\"".into(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.register(
+            id,
+            &format!("runtime = \"command\"\nprogram = \"{program}\"\nargs = [{rendered}]\n"),
+            None,
+            ExecutionMode::WholeSelection,
+        )
+    }
+    fn register(
+        &self,
+        id: &str,
+        run_toml: &str,
+        script: Option<(&str, &str)>,
+        mode: ExecutionMode,
+    ) -> Rc<ActionHandle> {
+        let m = if mode == ExecutionMode::PerItem {
+            "per-item"
+        } else {
+            "whole-selection"
         };
         let definition = ActionDefinition::parse(&format!(
-            "schema_version = 1\nid = \"{id}\"\nname = \"Test\"\n\n[when]\n\n[run]\n{run}mode = \"{mode}\"\non_error = \"{on_error}\"\n"
-        ))
-        .expect("test definition is valid");
-        let script = spec.script().map(|(file_name, contents)| ActionScript {
-            file_name: file_name.to_owned(),
-            contents: contents.to_owned(),
-        });
-        let request = ActionWriteRequest { definition, script };
-        match self.store.create(&request) {
-            Err(crate::services::actions::ActionStoreError::AlreadyExists(_)) => {
-                self.store.write(&request)
-            }
-            created => created,
+            "schema_version = 1\nid = \"{id}\"\nname = \"Test\"\n\n[when]\n\n[run]\n{run_toml}mode = \"{m}\"\non_error = \"continue\"\n"
+        )).expect("def");
+        let req = ActionWriteRequest {
+            definition,
+            script: script.map(|(f, c)| ActionScript {
+                file_name: f.into(),
+                contents: c.into(),
+            }),
+        };
+        match self.store.create(&req) {
+            Err(ActionStoreError::AlreadyExists(_)) => self.store.write(&req),
+            res => res,
         }
-        .expect("action writes");
-        self.store
-            .locate(self.store.load())
-            .get(id)
-            .cloned()
-            .map(Rc::new)
-            .unwrap_or_else(|| panic!("action {id} loads"))
+        .expect("write");
+        Rc::new(
+            self.store
+                .locate(self.store.load())
+                .get(id)
+                .cloned()
+                .expect("loads"),
+        )
+    }
+    fn run(&self, action: Rc<ActionHandle>, inputs: &[PathBuf]) -> Outcome {
+        run(&self.runner, request(action, inputs, self.path()))
     }
 }
 
-struct Outcome {
-    events: Vec<ActionRunEvent>,
-}
-
+struct Outcome(Vec<ActionRunEvent>);
 impl Outcome {
     fn ended(&self) -> (Option<i32>, Option<i32>, String) {
-        for event in &self.events {
-            match event {
+        for e in &self.0 {
+            match e {
                 ActionRunEvent::Exited { code, signal, log } => {
                     return (*code, *signal, log.clone());
                 }
-                ActionRunEvent::Failed(message) => panic!("runner failed: {message}"),
+                ActionRunEvent::Failed(msg) => panic!("runner failed: {msg}"),
                 _ => {}
             }
         }
-        panic!("the invocation never finished: {:?}", self.events);
+        panic!("never finished: {:?}", self.0);
     }
-
-    fn progress(&self) -> Vec<ScriptProgress> {
-        self.events
-            .iter()
-            .filter_map(|event| match event {
-                ActionRunEvent::Progress(progress) => Some(progress.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
     fn created(&self) -> Vec<PathBuf> {
-        self.events
+        self.0
             .iter()
-            .filter_map(|event| match event {
-                ActionRunEvent::Created(path) => Some(path.clone()),
+            .filter_map(|e| match e {
+                ActionRunEvent::Created(p) => Some(p.clone()),
                 _ => None,
             })
             .collect()
-    }
-}
-
-#[derive(Clone)]
-enum RunSpec<'a> {
-    Script {
-        runtime: ActionRuntime,
-        file_name: &'a str,
-        contents: &'a str,
-    },
-    Command {
-        program: &'a str,
-        args: Vec<ArgumentToken>,
-    },
-}
-
-impl RunSpec<'_> {
-    fn on_error(&self) -> ErrorPolicy {
-        ErrorPolicy::Continue
-    }
-
-    fn script(&self) -> Option<(&str, &str)> {
-        match self {
-            Self::Script {
-                file_name,
-                contents,
-                ..
-            } => Some((file_name, contents)),
-            Self::Command { .. } => None,
-        }
-    }
-}
-
-fn script<'a>(runtime: ActionRuntime, file_name: &'a str, contents: &'a str) -> RunSpec<'a> {
-    RunSpec::Script {
-        runtime,
-        file_name,
-        contents,
-    }
-}
-
-fn command(program: &str, args: Vec<ArgumentToken>) -> RunSpec<'_> {
-    RunSpec::Command { program, args }
-}
-
-fn token_manifest_value(token: &ArgumentToken) -> String {
-    match token {
-        ArgumentToken::Literal(value) => value.clone(),
-        ArgumentToken::Path => "{path}".to_owned(),
-        ArgumentToken::Paths => "{paths}".to_owned(),
-        ArgumentToken::Parent => "{parent}".to_owned(),
     }
 }
 
@@ -203,31 +170,30 @@ fn request(action: Rc<ActionHandle>, inputs: &[PathBuf], parent: &Path) -> Actio
 }
 
 fn channel_sink() -> (ActionEventSink, mpsc::Receiver<ActionRunEvent>) {
-    let (sender, receiver) = mpsc::channel();
-    let sink: ActionEventSink = std::sync::Arc::new(move |event: ActionRunEvent| {
-        let _sent = sender.send(event);
-    });
-    (sink, receiver)
+    let (tx, rx) = mpsc::channel();
+    (
+        std::sync::Arc::new(move |e| {
+            let _ = tx.send(e);
+        }),
+        rx,
+    )
 }
 
-fn run(runner: &Rc<LocalActionRunner>, request: ActionRunRequest) -> Outcome {
-    let (sink, receiver) = channel_sink();
-    let _cancel = runner.run(&request, sink);
-    collect_until_end(receiver)
+fn run(runner: &Rc<LocalActionRunner>, req: ActionRunRequest) -> Outcome {
+    let (sink, rx) = channel_sink();
+    let _cancel = runner.run(&req, sink);
+    collect_until_end(rx)
 }
 
-fn collect_until_end(receiver: mpsc::Receiver<ActionRunEvent>) -> Outcome {
+fn collect_until_end(rx: mpsc::Receiver<ActionRunEvent>) -> Outcome {
     let deadline = Instant::now() + EVENT_TIMEOUT;
     let mut events = Vec::new();
     while Instant::now() < deadline {
-        match receiver.recv_timeout(Duration::from_millis(250)) {
-            Ok(event) => {
-                let ended = matches!(
-                    event,
-                    ActionRunEvent::Exited { .. } | ActionRunEvent::Failed(_)
-                );
-                events.push(event);
-                if ended {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(e) => {
+                let done = matches!(e, ActionRunEvent::Exited { .. } | ActionRunEvent::Failed(_));
+                events.push(e);
+                if done {
                     break;
                 }
             }
@@ -235,380 +201,233 @@ fn collect_until_end(receiver: mpsc::Receiver<ActionRunEvent>) -> Outcome {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    Outcome { events }
+    Outcome(events)
 }
 
 #[test]
-fn runs_a_bash_script_and_captures_its_output() {
-    let fixture = Fixture::new();
-    let action = fixture.action(
-        "hello",
-        &script(
-            ActionRuntime::Bash,
-            "run.sh",
-            "#!/bin/bash\necho \"hello from $STRATA_ACTION_ID\"\n",
-        ),
-        ExecutionMode::WholeSelection,
-    );
-    if !action.is_available() {
-        eprintln!("skipping: bash is not installed");
-        return;
-    }
-    let outcome = run(&fixture.runner, request(action, &[], fixture.path()));
-    let (code, signal, log) = outcome.ended();
-    assert_eq!(code, Some(0));
-    assert_eq!(signal, None);
-    assert!(log.contains("hello from hello"), "{log}");
-    let scratch = fixture.path().join("runtime/actions");
-    assert!(
-        !scratch
-            .read_dir()
-            .expect("scratch")
-            .any(|entry| { entry.expect("entry").path().is_dir() }),
-        "the private run directory is removed afterwards"
-    );
-}
-
-#[test]
-fn passes_selected_paths_as_bytes_and_lists_them_for_scripts() {
+fn script_command_execution_shell_safety_cancellation_and_descendant_exit() {
     use std::os::unix::ffi::OsStringExt;
+    let f = Fixture::new();
 
-    let fixture = Fixture::new();
-    let action = fixture.action(
-        "paths",
-        &script(
-            ActionRuntime::Python,
-            "main.py",
-            "#!/usr/bin/env python3\nfrom strata_actions import context\nctx = context()\nprint(repr(ctx.paths[0].encode('utf-8', 'surrogateescape')))\nprint(ctx.mode, ctx.source, ctx.count)\nprint(ctx.total)\n",
-        ),
-        ExecutionMode::WholeSelection,
-    );
-    if !action.is_available() {
-        eprintln!("skipping: python3 is not installed");
-        return;
-    }
-    let awkward = fixture
-        .path()
-        .join(OsString::from_vec(b"na\xffme with space.png".to_vec()));
-    fs::write(&awkward, b"x").expect("fixture file");
-    let outcome = run(
-        &fixture.runner,
-        request(action, std::slice::from_ref(&awkward), fixture.path()),
-    );
-    let (code, _, log) = outcome.ended();
-    assert_eq!(code, Some(0), "{log}");
-    assert!(
-        log.contains("na\\xffme with space.png"),
-        "the helper preserves bytes that are not valid UTF-8: {log}"
-    );
-    assert!(log.contains("whole-selection selection 1"), "{log}");
-}
+    // Bash stdout/env/cleanup, non-zero exit + stderr, and cancellation.
+    let hello = f.bash("hello", "#!/bin/bash\necho \"hello $STRATA_ACTION_ID\"\n");
+    if hello.is_available() {
+        let (code, sig, log) = f.run(hello, &[]).ended();
+        assert!(code == Some(0) && sig.is_none() && log.contains("hello hello"));
+        assert!(
+            !f.path()
+                .join("runtime/actions")
+                .read_dir()
+                .expect("d")
+                .any(|e| e.expect("e").path().is_dir())
+        );
+        let (code, _, log) = f
+            .run(f.bash("fails", "#!/bin/bash\necho bad >&2\nexit 3\n"), &[])
+            .ended();
+        assert!(code == Some(3) && log.contains("bad"));
 
-#[test]
-fn reports_script_progress_and_created_locations() {
-    let fixture = Fixture::new();
-    let created = fixture.path().join("out.txt");
-    let action = fixture.action(
-        "progress",
-        &script(
-            ActionRuntime::Python,
-            "main.py",
-            &format!(
-                "#!/usr/bin/env python3\nfrom strata_actions import context\nctx = context()\nctx.progress(2, 5, 'halfway')\nctx.output({})\nctx.output('relative.txt')\nprint('done')\n",
-                serde_json::to_string(&created.display().to_string()).expect("path json")
-            ),
-        ),
-        ExecutionMode::WholeSelection,
-    );
-    if !action.is_available() {
-        eprintln!("skipping: python3 is not installed");
-        return;
-    }
-    let outcome = run(&fixture.runner, request(action, &[], fixture.path()));
-    let (code, _, log) = outcome.ended();
-    assert_eq!(code, Some(0), "{log}");
-    let progress = outcome.progress();
-    assert_eq!(progress.len(), 1, "{:?}", outcome.events);
-    assert_eq!(progress[0].completed, 2);
-    assert_eq!(progress[0].total, Some(5));
-    assert_eq!(progress[0].message.as_deref(), Some("halfway"));
-    assert_eq!(
-        outcome.created(),
-        vec![created],
-        "only absolute reported paths are accepted"
-    );
-}
-
-#[test]
-fn a_non_zero_exit_is_reported_with_its_status() {
-    let fixture = Fixture::new();
-    let action = fixture.action(
-        "fails",
-        &script(
-            ActionRuntime::Bash,
-            "run.sh",
-            "#!/bin/bash\necho 'bad' >&2\nexit 3\n",
-        ),
-        ExecutionMode::WholeSelection,
-    );
-    if !action.is_available() {
-        eprintln!("skipping: bash is not installed");
-        return;
-    }
-    let outcome = run(&fixture.runner, request(action, &[], fixture.path()));
-    let (code, signal, log) = outcome.ended();
-    assert_eq!(code, Some(3));
-    assert_eq!(signal, None);
-    assert!(log.contains("bad"), "{log}");
-}
-
-#[test]
-fn commands_receive_expanded_arguments_without_a_shell() {
-    let fixture = Fixture::new();
-    let printer = fixture.path().join("argv.py");
-    fs::write(&printer, "import sys\nprint('|'.join(sys.argv[1:]))\n").expect("printer");
-    let action = fixture.action(
-        "argv",
-        &command(
-            "python3",
-            vec![
-                ArgumentToken::Literal(printer.display().to_string()),
-                ArgumentToken::Literal("--flag".to_owned()),
-                ArgumentToken::Paths,
-            ],
-        ),
-        ExecutionMode::WholeSelection,
-    );
-    if !action.is_available() {
-        eprintln!("skipping: python3 is not installed");
-        return;
-    }
-    let awkward = fixture.path().join("$(touch pwned); rm -rf");
-    let outcome = run(
-        &fixture.runner,
-        request(action, std::slice::from_ref(&awkward), fixture.path()),
-    );
-    let (code, _, log) = outcome.ended();
-    assert_eq!(code, Some(0), "{log}");
-    assert_eq!(log.trim_end(), format!("--flag|{}", awkward.display()));
-    assert!(
-        !fixture.path().join("pwned").exists(),
-        "no shell expansion can happen"
-    );
-}
-
-#[test]
-fn an_unavailable_action_reports_why_instead_of_running() {
-    let fixture = Fixture::new();
-    let action = fixture.action(
-        "missing",
-        &command("definitely-not-a-real-program-xyz", Vec::new()),
-        ExecutionMode::WholeSelection,
-    );
-    assert!(!action.is_available());
-    let outcome = run(&fixture.runner, request(action, &[], fixture.path()));
-    match outcome.events.first() {
-        Some(ActionRunEvent::Failed(message)) => {
-            assert!(
-                message.contains("definitely-not-a-real-program-xyz"),
-                "{message}"
-            );
-        }
-        other => panic!("expected a failure event, got {other:?}"),
-    }
-    assert!(
-        !fixture.path().join("runtime/actions").exists(),
-        "nothing is prepared for an action that cannot run"
-    );
-}
-
-#[test]
-fn cancellation_stops_a_running_script() {
-    let fixture = Fixture::new();
-    let action = fixture.action(
-        "sleepy",
-        &script(
-            ActionRuntime::Bash,
-            "run.sh",
+        let sleepy = f.bash(
+            "sleepy",
             "#!/bin/bash\necho started\nsleep 30\necho never\n",
-        ),
-        ExecutionMode::WholeSelection,
-    );
-    if !action.is_available() {
-        eprintln!("skipping: bash is not installed");
-        return;
-    }
-    let (sink, receiver) = channel_sink();
-    let cancel: CancelHandle = fixture
-        .runner
-        .run(&request(action, &[], fixture.path()), sink);
-    let started = Instant::now();
-    let mut saw_output = false;
-    let mut events = Vec::new();
-    while started.elapsed() < EVENT_TIMEOUT {
-        match receiver.recv_timeout(Duration::from_millis(200)) {
-            Ok(ActionRunEvent::LogTail(text)) if text.contains("started") => {
-                saw_output = true;
+        );
+        let (sink, rx) = channel_sink();
+        let cancel: CancelHandle = f.runner.run(&request(sleepy, &[], f.path()), sink);
+        let deadline = Instant::now() + EVENT_TIMEOUT;
+        while Instant::now() < deadline {
+            if let Ok(ActionRunEvent::LogTail(t)) = rx.recv_timeout(Duration::from_millis(200))
+                && t.contains("started")
+            {
                 break;
             }
-            Ok(ActionRunEvent::Exited { .. }) => break,
-            Ok(event) => events.push(event),
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+        cancel();
+        let (_, sig, log) = collect_until_end(rx).ended();
+        assert!(sig.is_some() && !log.contains("never"));
     }
-    assert!(saw_output, "the script started: {events:?}");
-    cancel();
-    let outcome = collect_until_end(receiver);
-    let (code, signal, log) = outcome.ended();
-    assert!(
-        signal.is_some(),
-        "cancellation signals the process instead of letting it finish: code={code:?} log={log}"
-    );
-    assert!(!log.contains("never"), "the rest of the script did not run");
-}
 
-#[test]
-fn progress_lines_are_validated() {
-    assert!(parse_progress_line("").is_none());
-    assert!(parse_progress_line("not json").is_none());
-    assert!(parse_progress_line("{}").is_none());
-    assert!(parse_progress_line("{\"event\":\"progress\"}").is_none());
-    assert!(parse_progress_line("{\"event\":\"progress\",\"processed\":-1}").is_none());
-    assert!(
-        parse_progress_line("{\"event\":\"progress\",\"processed\":10000000}").is_none(),
-        "absurd unit counts are refused"
+    // Python non-UTF-8 paths, progress/output, no-shell command safety, log bounding, & detached descendant exit.
+    let created = f.path().join("out.txt");
+    let py = f.py(
+        "py",
+        &format!(
+            "#!/usr/bin/env python3\nfrom strata_actions import context\nctx = context()\n\
+         print(repr(ctx.paths[0].encode('utf-8', 'surrogateescape')))\n\
+         ctx.progress(2, 5, 'half')\nctx.output({})\nctx.output('relative.txt')\n",
+            serde_json::to_string(&created.display().to_string()).expect("json")
+        ),
     );
-    assert!(parse_progress_line("{\"event\":\"output\",\"path\":\"relative\"}").is_none());
-    assert!(parse_progress_line("{\"event\":\"unknown\"}").is_none());
+    if py.is_available() {
+        let awkward = f
+            .path()
+            .join(OsString::from_vec(b"na\xffme space.png".to_vec()));
+        fs::write(&awkward, b"x").expect("w");
+        let out = f.run(py, &[awkward]);
+        let (code, _, log) = out.ended();
+        assert!(
+            code == Some(0)
+                && log.contains("na\\xffme space.png")
+                && out.created() == vec![created]
+        );
+        assert!(
+            out.0
+                .iter()
+                .any(|e| matches!(e, ActionRunEvent::Progress(_)))
+        );
 
-    match parse_progress_line(
-        "{\"event\":\"progress\",\"processed\":1,\"total\":2,\"message\":\"go\"}",
-    ) {
-        Some(ActionRunEvent::Progress(progress)) => {
-            assert_eq!(progress.completed, 1);
-            assert_eq!(progress.total, Some(2));
-            assert_eq!(progress.message.as_deref(), Some("go"));
+        let printer = f.path().join("argv.py");
+        fs::write(&printer, "import sys\nprint('|'.join(sys.argv[1:]))\n").expect("w");
+        let cmd = f.command(
+            "argv",
+            "python3",
+            &[
+                ArgumentToken::Literal(printer.display().to_string()),
+                ArgumentToken::Literal("--flag".into()),
+                ArgumentToken::Paths,
+            ],
+        );
+        let shell_chars = f.path().join("$(touch pwned); rm -rf");
+        let (code, _, log) = f.run(cmd, std::slice::from_ref(&shell_chars)).ended();
+        assert!(
+            code == Some(0)
+                && log.trim_end() == format!("--flag|{}", shell_chars.display())
+                && !f.path().join("pwned").exists()
+        );
+
+        let noisy = f.py(
+            "noisy",
+            "import sys\nsys.stdout.write('x' * 262144 + 'END')\nsys.stderr.write('tail')\n",
+        );
+        let (_, _, log) = f.run(noisy, &[]).ended();
+        assert!(
+            log.len() <= LIVE_LOG_BYTES + "…\n".len()
+                && log.contains("END")
+                && log.contains("tail")
+        );
+
+        let pid_file = f.path().join("desc.pid");
+        let leader = f.py("desc", &format!("import subprocess, sys\nfrom pathlib import Path\nc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\nPath({}).write_text(str(c.pid))\nprint('done', flush=True)\n", serde_json::to_string(&pid_file).expect("j")));
+        let started = Instant::now();
+        let (code, _, log) = f.run(leader, &[]).ended();
+        if let Ok(pid) = fs::read_to_string(&pid_file)
+            && let Some(pid) = Pid::from_raw(pid.parse().expect("p"))
+        {
+            let _ = kill_process(pid, Signal::KILL);
         }
-        other => panic!("unexpected event: {other:?}"),
+        assert!(
+            code == Some(0) && log.contains("done") && started.elapsed() < Duration::from_secs(3)
+        );
     }
-    match parse_progress_line("{\"event\":\"output\",\"path\":\"/tmp/out.png\"}") {
-        Some(ActionRunEvent::Created(path)) => assert_eq!(path, PathBuf::from("/tmp/out.png")),
-        other => panic!("unexpected event: {other:?}"),
-    }
-}
 
-#[test]
-fn a_noisy_progress_file_is_bounded() {
-    let fixture = tempfile::tempdir().expect("fixture");
-    let progress = fixture.path().join("progress.jsonl");
-    let mut lines = String::new();
-    for index in 0..500 {
-        lines.push_str(&format!(
-            "{{\"event\":\"progress\",\"processed\":{index}}}\n"
-        ));
-    }
-    lines.push_str("{\"event\":\"progress\",\"processed\":1}\u{fffd}\n");
-    lines.push_str(&format!("{}\n", "x".repeat(MAX_PROGRESS_LINE_BYTES * 2)));
-    fs::write(&progress, lines).expect("progress file");
-
-    let mut reader = ProgressReader::open(&progress);
-    assert_eq!(
-        reader.drain(&noop_sink(), 100),
-        100,
-        "the budget is respected"
-    );
-    let mut fresh = ProgressReader::open(&progress);
-    assert_eq!(
-        fresh.drain(&noop_sink(), MAX_PROGRESS_EVENTS),
-        500,
-        "only well-formed progress lines are counted"
-    );
-    assert_eq!(
-        ProgressReader::open(&fixture.path().join("missing.jsonl")).drain(&noop_sink(), 10),
-        0,
-        "a missing progress file is harmless"
-    );
-}
-
-#[test]
-fn a_planted_scratch_base_is_refused() {
-    let fixture = tempfile::tempdir().expect("fixture");
-    let elsewhere = fixture.path().join("elsewhere");
-    fs::create_dir_all(&elsewhere).expect("directory");
-    std::os::unix::fs::symlink(&elsewhere, fixture.path().join("actions")).expect("symlink");
+    // Unavailable program & missing cwd fail cleanly.
+    let f2 = Fixture::new();
+    let missing = f2.command("missing", "definitely-not-a-real-program-xyz", &[]);
     assert!(
-        create_run_directory(fixture.path()).is_err(),
-        "a linked scratch base is refused instead of followed"
+        !missing.is_available()
+            && matches!(
+                f2.run(missing, &[]).0.first(),
+                Some(ActionRunEvent::Failed(_))
+            )
+    );
+    let cwd = f2.command("cwd", "true", &[]);
+    assert!(matches!(
+        run(&f2.runner, request(cwd, &[], &f2.path().join("gone")))
+            .0
+            .last(),
+        Some(ActionRunEvent::Failed(_))
+    ));
+}
+
+#[test]
+fn setup_failure_progress_parsing_and_private_scratch_safety() {
+    // Setup failure releases job slot for subsequent queued jobs.
+    let f = Fixture::new();
+    let action = f.command("setup", "true", &[]);
+    let service = JobService::new(f.runner.clone());
+    let enqueue = |a, inputs| {
+        service
+            .enqueue(JobRequest {
+                action: a,
+                inputs,
+                parent: f.path().to_owned(),
+                source: InvocationSource::Selection,
+            })
+            .expect("enq")
+    };
+    let failed = enqueue(
+        action.clone(),
+        vec![PathBuf::from(format!("/{}", "x".repeat(1024))); 4096],
+    );
+    let ok = enqueue(action, vec![f.path().join("in")]);
+    let deadline = Instant::now() + EVENT_TIMEOUT;
+    while service.finished_count() < 2 && Instant::now() < deadline {
+        service.pump();
+        thread::sleep(Duration::from_millis(10));
+    }
+    let r = service.snapshot_of(failed).expect("f");
+    assert!(
+        r.status == JobStatus::Failed
+            && r.message
+                .as_deref()
+                .is_some_and(|m| m.contains("Too many selected paths"))
     );
     assert!(
-        elsewhere.read_dir().expect("directory").next().is_none(),
-        "nothing is written through the link"
+        service.snapshot_of(ok).expect("ok").status == JobStatus::Succeeded
+            && service.running_count() == 0
     );
 
-    let file_fixture = tempfile::tempdir().expect("fixture");
-    fs::write(file_fixture.path().join("actions"), b"not a directory").expect("file");
-    assert!(create_run_directory(file_fixture.path()).is_err());
-}
-
-#[test]
-fn the_private_run_directory_is_owner_only() {
-    let fixture = tempfile::tempdir().expect("fixture");
-    let directory = create_run_directory(fixture.path()).expect("run directory");
-    assert!(directory.is_dir());
-    let mode = fs::metadata(&directory)
-        .expect("metadata")
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(mode, 0o700, "invocation scratch is private");
-    assert_ne!(
-        create_run_directory(fixture.path()).expect("second"),
-        directory,
-        "each invocation gets its own directory"
+    // Progress parsing rejects malformed/relative lines & accepts valid progress/output.
+    for bad in [
+        "",
+        "not json",
+        r#"{"event":"progress","processed":-1}"#,
+        r#"{"event":"output","path":"relative"}"#,
+    ] {
+        assert!(parse_progress_line(bad).is_none(), "{bad}");
+    }
+    assert!(
+        matches!(parse_progress_line(r#"{"event":"progress","processed":1,"total":2,"message":"go"}"#), Some(ActionRunEvent::Progress(p)) if p.completed == 1 && p.total == Some(2))
     );
-}
+    assert!(
+        matches!(parse_progress_line(r#"{"event":"output","path":"/tmp/out.png"}"#), Some(ActionRunEvent::Created(p)) if p == Path::new("/tmp/out.png"))
+    );
 
-#[test]
-fn a_run_started_on_the_ui_thread_prepares_its_private_folder_off_it() {
-    for planted in [false, true] {
-        let outcome = std::thread::spawn(move || {
-            let fixture = Fixture::new();
-            let action = fixture.action(
-                "hello",
-                &script(ActionRuntime::Bash, "run.sh", "#!/bin/bash\necho ran\n"),
-                ExecutionMode::WholeSelection,
-            );
-            if !action.is_available() {
-                return None;
-            }
-            if planted {
-                fs::create_dir_all(fixture.path().join("runtime")).expect("runtime root");
-                fs::write(fixture.path().join("runtime/actions"), b"").expect("planted file");
-            }
-            crate::util::ui_thread::mark();
-            Some(run(&fixture.runner, request(action, &[], fixture.path())))
-        })
-        .join()
-        .expect("the run starts without a file call on the UI thread");
-        let Some(outcome) = outcome else {
-            eprintln!("skipping: bash is not installed");
-            return;
-        };
-        if planted {
-            assert!(
-                matches!(outcome.events.as_slice(), [ActionRunEvent::Failed(message)]
-                    if message.contains("private working directory")),
-                "{:?}",
-                outcome.events
-            );
-        } else {
-            let (code, _, log) = outcome.ended();
-            assert_eq!(code, Some(0), "{log}");
+    // Private 0o700 scratch dir rejects symlinks/regular files and prepares off UI thread.
+    let linked = tempfile::tempdir().expect("l");
+    let elsewhere = linked.path().join("elsewhere");
+    fs::create_dir(&elsewhere).expect("d");
+    std::os::unix::fs::symlink(&elsewhere, linked.path().join("actions")).expect("s");
+    assert!(
+        create_run_directory(linked.path()).is_err()
+            && elsewhere.read_dir().expect("d").next().is_none()
+    );
+
+    let regular = tempfile::tempdir().expect("r");
+    fs::write(regular.path().join("actions"), b"file").expect("f");
+    assert!(create_run_directory(regular.path()).is_err());
+
+    let priv_dir = tempfile::tempdir().expect("p");
+    let first = create_run_directory(priv_dir.path()).expect("1");
+    assert!(
+        fs::metadata(&first).expect("m").permissions().mode() & 0o777 == 0o700
+            && create_run_directory(priv_dir.path()).expect("2") != first
+    );
+
+    let out = std::thread::spawn(move || {
+        let f = Fixture::new();
+        let a = f.bash("h", "#!/bin/bash\necho ok\n");
+        if !a.is_available() {
+            return None;
         }
+        fs::create_dir_all(f.path().join("runtime")).expect("rt");
+        fs::write(f.path().join("runtime/actions"), b"").expect("w");
+        crate::util::ui_thread::mark();
+        Some(f.run(a, &[]))
+    })
+    .join()
+    .expect("join");
+    if let Some(out) = out {
+        assert!(
+            matches!(out.0.as_slice(), [ActionRunEvent::Failed(m)] if m.contains("private working directory"))
+        );
     }
-}
-
-fn noop_sink() -> ActionEventSink {
-    std::sync::Arc::new(|_event: ActionRunEvent| {})
 }

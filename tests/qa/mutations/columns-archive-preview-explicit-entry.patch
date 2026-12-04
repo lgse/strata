@@ -1,0 +1,8 @@
+diff --git a/crates/strata-app/src/preview/keys.rs b/crates/strata-app/src/preview/keys.rs
+--- a/crates/strata-app/src/preview/keys.rs
++++ b/crates/strata-app/src/preview/keys.rs
+@@ -148,3 +148,3 @@ fn password_prompt_focused(app: &App, _: &Situation) -> bool {
+ fn opens_archive_key(press: &KeyPress) -> bool {
+-    press.is(RIGHT) || press.is(SPACE)
++    press.is(RIGHT)
+ }

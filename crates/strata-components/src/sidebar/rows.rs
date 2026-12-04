@@ -1,0 +1,874 @@
+// SPDX-License-Identifier: MIT
+
+use rune::{Cursor, El, Key, KeyEvent, PointerPress, Side, Tx, icon, row, text};
+use rune_kit::{Keybind, Spinner};
+use strata_kit::icons::IconName;
+use strata_kit::look::Look;
+use strata_kit::slots::sidebar as slot;
+
+use super::data::{Device, ItemId, LockState, PlaceKind, RowIcon, SidebarLabels};
+use super::drag::{self, Block, Landing, RowDrag};
+use super::intent::{DropSite, SidebarIntent, Via};
+use super::state::SidebarState;
+use super::{ActionFn, Emit, trash_target_key};
+use crate::contract::dnd::{Dnd, DropHover};
+
+fn raw_action_icon_size(look: &Look) -> f32 {
+    ((look.icon_size.sm + look.icon_size.md) / 2.0).round()
+}
+
+/// Square container for a trailing action or heading chevron, capped to `max_height`.
+pub(crate) fn action_slot_for(look: &Look, max_height: f32) -> f32 {
+    (raw_action_icon_size(look) + look.space.sm)
+        .min(max_height)
+        .max(1.0)
+}
+
+/// Glyph size inside an [`action_slot_for`] box, capped so it never overflows its container.
+pub(crate) fn action_icon_size_for(look: &Look, slot_size: f32) -> f32 {
+    let max_icon = (slot_size - 2.0).max(1.0).min(slot_size);
+    raw_action_icon_size(look).min(max_icon).max(1.0)
+}
+
+pub(crate) fn action_slot(look: &Look) -> f32 {
+    action_slot_for(look, slot::row_height(look))
+}
+
+pub(crate) fn action_icon_size(look: &Look) -> f32 {
+    action_icon_size_for(look, action_slot(look))
+}
+
+/// Opacity applied to a disabled (pending-release) row's icon and label, matching `rune-kit`
+/// controls while keeping the trailing status spinner at full contrast.
+const DISABLED_CONTENT_OPACITY: f32 = 0.5;
+
+fn icon_slot(look: &Look, icon: El, dimmed: bool) -> El {
+    let size = slot::icon_box(look);
+    let slot = row()
+        .key("icon")
+        .size(size, size)
+        .center()
+        .child(icon)
+        .a11y_hidden();
+    if dimmed {
+        slot.layer_opacity(DISABLED_CONTENT_OPACITY)
+    } else {
+        slot
+    }
+}
+
+fn row_shell(look: &Look, leading: El, selected: bool, interactive: bool) -> El {
+    let mut r = row()
+        .w_full()
+        .h(slot::row_height(look))
+        .center_y()
+        .radius(look.kit.radius.md)
+        .motion(look.kit.motion.control)
+        .child(leading);
+    if interactive {
+        r = look.kit.interactive(
+            r.hover_group()
+                .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+                .focusable(true)
+                .focus_selected(selected),
+        );
+    }
+    r
+}
+
+/// A rail row: the icon alone, where the full row has it, so a step moves no icon.
+fn rail_row(look: &Look, icon: El, selected: bool) -> El {
+    row_shell(look, icon_slot(look, icon, false), selected, true)
+}
+
+struct FullRow<'a> {
+    icon: El,
+    label: &'a str,
+    selected: bool,
+    dimmed: bool,
+    trailing: Option<El>,
+}
+
+fn full_row(look: &Look, spec: FullRow<'_>) -> El {
+    let mut label = text(spec.label)
+        .key("label")
+        .font(look.kit.ty.ui_compact)
+        .color(look.kit.c.text_base)
+        .truncate()
+        .grow(1.0)
+        .shrink()
+        .a11y_hidden();
+    if spec.dimmed {
+        label = label.layer_opacity(DISABLED_CONTENT_OPACITY);
+    }
+    let mut r = row_shell(
+        look,
+        icon_slot(look, spec.icon, spec.dimmed),
+        spec.selected,
+        !spec.dimmed,
+    )
+    .pr(look.space.md)
+    .gap(look.space.md)
+    .child(label);
+    if let Some(t) = spec.trailing {
+        r = r.child(t);
+    }
+    r
+}
+
+/// The busy spinner shown while a device release is running (trailing in full mode, or in
+/// place of the drive icon in collapsed rail mode).
+fn busy_slot(look: &Look, box_size: f32, spinner_size: f32, label: &str) -> El {
+    let slot = row()
+        .key("status")
+        .role("progressbar")
+        .size(box_size, box_size)
+        .center()
+        // The wrapper carries the localized progress label; hide the inner spinner's
+        // default "Loading" label so assistive tech never reads duplicates.
+        .child(
+            Spinner::new()
+                .size(spinner_size)
+                .color(look.kit.c.icon_accent)
+                .build(&look.kit)
+                .a11y_hidden(),
+        );
+    if label.is_empty() {
+        slot
+    } else {
+        slot.label(label)
+    }
+}
+
+/// What every row builder shares.
+pub(crate) struct Ctx<'a, S> {
+    pub key: &'a str,
+    pub look: &'a Look,
+    pub state: &'a SidebarState,
+    pub access: fn(&mut S) -> &mut SidebarState,
+    pub emit: Emit<S>,
+    pub dnd: &'a Dnd<S>,
+    pub content: &'static [&'static str],
+    pub action: Option<&'a ActionFn<S>>,
+    pub action_row: Option<&'a ItemId>,
+    pub reorder: bool,
+    pub rail: bool,
+    pub bar_shown: bool,
+    pub new_tabs: bool,
+    pub tenxer: bool,
+    pub labels: SidebarLabels<'a>,
+}
+
+impl<S> Ctx<'_, S> {
+    /// Which row represents the `focus_group` in Rune's `tab_order()`: normally `data.current`,
+    /// or the owning device row while one of its `tab_index(-1)` inline actions holds focus so
+    /// `Tab` out of the last action button always leaves the sidebar.
+    pub(crate) fn focus_selected(&self, item: &ItemId, selected: bool) -> bool {
+        match self.action_row {
+            Some(active) => active == item,
+            None => selected,
+        }
+    }
+}
+
+/// What one row shows and does.
+pub(crate) struct Spec<'a> {
+    pub item: ItemId,
+    pub label: &'a str,
+    pub selected: bool,
+    pub disabled: bool,
+    pub accepts_drops: bool,
+    /// A middle click opens a new tab.
+    pub new_tab: bool,
+    pub keycap: Option<&'a str>,
+    /// The row's accessible description, if the host gave one.
+    pub description: Option<&'a str>,
+    /// The row's place in its reorderable list: index and count.
+    pub reorder: Option<(usize, usize)>,
+    /// The row is lifted by its reorder drag.
+    pub lifted: bool,
+}
+
+pub(crate) fn over(top: rune::Color, bottom: rune::Color) -> rune::Color {
+    use rune::theme::{blends_srgb, srgb_decode, srgb_encode};
+    let a = top.a + bottom.a * (1.0 - top.a);
+    if a <= 0.0 {
+        return rune::Color::TRANSPARENT;
+    }
+    type Channel = fn(f32) -> f32;
+    let (enc, dec): (Channel, Channel) = if blends_srgb() {
+        (srgb_encode, srgb_decode)
+    } else {
+        (|c| c, |c| c)
+    };
+    let mix = |t: f32, b: f32| dec((enc(t) * top.a + enc(b) * bottom.a * (1.0 - top.a)) / a);
+    rune::Color {
+        r: mix(top.r, bottom.r),
+        g: mix(top.g, bottom.g),
+        b: mix(top.b, bottom.b),
+        a,
+    }
+}
+
+pub(crate) fn row_icon(look: &Look, i: &RowIcon, tint: Option<rune::Color>, selected: bool) -> El {
+    let badge_fill = tint.unwrap_or(look.kit.c.icon_accent);
+    let size = slot::icon_glyph(look);
+    match i {
+        RowIcon::Catalog(name) => crate::thumbnails::folder_badge(
+            look,
+            crate::contract::EntryGlyph::Icon(name),
+            size,
+            badge_fill,
+        ),
+        RowIcon::Emoji(emoji) => crate::thumbnails::folder_badge(
+            look,
+            crate::contract::EntryGlyph::Emoji(emoji),
+            size,
+            badge_fill,
+        ),
+        RowIcon::Name(n) => {
+            let colour = tint.unwrap_or_else(|| {
+                if selected {
+                    slot::selected_icon(look)
+                } else {
+                    look.kit.c.icon_accent
+                }
+            });
+            icon(look.icon(*n), size).color(colour)
+        }
+    }
+}
+
+pub(crate) fn trash_icon(
+    key: &str,
+    look: &Look,
+    full: bool,
+    selected: bool,
+    hook: Option<Box<dyn FnOnce(El) -> El + '_>>,
+) -> El {
+    let name = if full {
+        IconName::TrashFull
+    } else {
+        IconName::Trash
+    };
+    let glyph = row_icon(look, &RowIcon::Name(name), None, selected);
+    let size = slot::icon_box(look);
+    let target = row()
+        .key(trash_target_key(key))
+        .size(size, size)
+        .center()
+        .child(glyph);
+    match hook {
+        Some(f) => f(target),
+        None => target,
+    }
+}
+
+struct RowHandlers {
+    item: ItemId,
+    new_tab: bool,
+    first_action: Option<String>,
+}
+
+fn activate<S: 'static>(ctx: &Ctx<'_, S>, el: El, handlers: RowHandlers) -> El {
+    let access = ctx.access;
+    let press_emit = ctx.emit.clone();
+    let menu_emit = ctx.emit.clone();
+    let press_item = handlers.item.clone();
+    let menu_item = handlers.item.clone();
+    let laid_out = handlers.item.clone();
+    let el = el
+        .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
+            access(s).boxes.insert(laid_out.clone(), rect);
+            tx.live_only();
+        })
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            let cancelled = access(s).cancelled_press.take();
+            if !tx.by_keys() && cancelled.as_ref() == Some(&press_item) {
+                return;
+            }
+            let via = if tx.by_keys() {
+                Via::Keyboard
+            } else {
+                Via::Pointer
+            };
+            press_emit(
+                s,
+                SidebarIntent::Open {
+                    item: press_item.clone(),
+                    via,
+                },
+                tx,
+            );
+        })
+        .on_secondary_press(move |s: &mut S, point: PointerPress, tx: &mut Tx| {
+            menu_emit(
+                s,
+                SidebarIntent::ContextMenu {
+                    item: Some(menu_item.clone()),
+                    point,
+                },
+                tx,
+            );
+        });
+    optional_row_handlers(ctx, el, handlers)
+}
+
+fn optional_row_handlers<S: 'static>(ctx: &Ctx<'_, S>, mut el: El, handlers: RowHandlers) -> El {
+    if handlers.new_tab {
+        let middle_emit = ctx.emit.clone();
+        let middle_item = handlers.item.clone();
+        el = el.on_middle_press(move |s: &mut S, tx: &mut Tx| {
+            middle_emit(
+                s,
+                SidebarIntent::OpenInNewTab {
+                    item: middle_item.clone(),
+                },
+                tx,
+            );
+        });
+    }
+    if ctx.tenxer || handlers.first_action.is_some() {
+        let key_emit = ctx.emit.clone();
+        let tenxer = ctx.tenxer;
+        let row_key = handlers.item.key(ctx.key);
+        let first_action = handlers.first_action;
+        let item = handlers.item;
+        el = el.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            if tx.focused() != Some(row_key.as_str()) {
+                return false;
+            }
+            if let Some(target) = &first_action
+                && plain_tab(ev)
+            {
+                focus_row(tx, target);
+                return true;
+            }
+            if !tenxer {
+                return false;
+            }
+            let open = |s: &mut S, tx: &mut Tx| {
+                key_emit(
+                    s,
+                    SidebarIntent::Open {
+                        item: item.clone(),
+                        via: Via::Keyboard,
+                    },
+                    tx,
+                );
+                true
+            };
+            tenxer_key(s, ev, tx, &key_emit, open)
+        });
+    }
+    el
+}
+
+fn plain_tab(ev: &KeyEvent) -> bool {
+    ev.key == Key::Tab
+        && !ev.mods.shift
+        && !ev.mods.ctrl
+        && !ev.mods.alt
+        && !ev.mods.cmd
+        && !ev.mods.logo
+}
+
+pub(crate) fn tenxer_key<S: 'static>(
+    s: &mut S,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+    emit: &Emit<S>,
+    activate: impl FnOnce(&mut S, &mut Tx) -> bool,
+) -> bool {
+    let step = |tx: &mut Tx, key| {
+        tx.send_key(KeyEvent { key, mods: ev.mods });
+        true
+    };
+    match &ev.key {
+        Key::Text(t) if t == "j" => step(tx, Key::Down),
+        Key::Text(t) if t == "k" => step(tx, Key::Up),
+        Key::Text(t) if t == "l" => activate(s, tx),
+        Key::Text(t) if t == "h" => {
+            emit(s, SidebarIntent::LeaveToFiles, tx);
+            true
+        }
+        Key::Left | Key::Backspace => {
+            emit(s, SidebarIntent::LeaveToFiles, tx);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn named(el: El, spec: &Spec<'_>) -> El {
+    let el = el.role("button").label(spec.label);
+    match spec.description {
+        Some(description) if !description.is_empty() => el.description(description),
+        _ => el,
+    }
+}
+
+fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
+    let look = ctx.look;
+    let c = &look.kit.c;
+    let dragging = ctx.state.dragging();
+    let hovered = matches!(
+        ctx.state.drop_over(),
+        Some((DropSite::Item(i), DropHover::Accepting)) if *i == spec.item
+    );
+    let mut el = named(el.key(spec.item.key(ctx.key)), spec);
+    if spec.selected && spec.lifted {
+        let lift = over(c.pressed, c.bg_deep);
+        el = el.fill(over(slot::selected_fill(look), lift));
+    } else if spec.selected {
+        el = el.fill(slot::selected_fill(look));
+    } else if hovered && !spec.lifted {
+        el = el.fill(slot::hover_fill(look));
+    }
+    if hovered {
+        el = el.border(1.0, c.border_focus);
+    }
+    if !spec.disabled {
+        el = el.hover(if dragging {
+            rune::Color::TRANSPARENT
+        } else {
+            slot::hover_fill(look)
+        });
+    }
+    if dragging {
+        // No focus ring while a drag is over the sidebar.
+        el = el.focus_ring(0.0, 0.0, rune::Color::TRANSPARENT);
+    }
+    if ctx.rail {
+        let help = match spec.description {
+            Some(desc) if spec.disabled && !desc.is_empty() => {
+                format!("{} — {desc}", spec.label)
+            }
+            _ => spec.label.to_owned(),
+        };
+        el = el
+            .help(crate::tooltip::wrappable(&help).into_owned())
+            .help_side(Side::Right);
+        if spec.description.is_none_or(str::is_empty) {
+            el = el.description("");
+        }
+    }
+    el
+}
+
+pub(crate) type Reordering<'a> = (
+    &'a RowDrag,
+    Block,
+    std::rc::Rc<dyn Fn(usize, Landing) -> SidebarIntent>,
+);
+
+/// A built-in place or a pin. Both widths drag to reorder ([`super::drag`]).
+pub(crate) fn folder_row<S: 'static>(
+    ctx: &Ctx<'_, S>,
+    spec: Spec<'_>,
+    icon: El,
+    reorder: Option<Reordering<'_>>,
+) -> El {
+    let look = ctx.look;
+    let focus_selected = ctx.focus_selected(&spec.item, spec.selected);
+    let built = if ctx.rail {
+        rail_row(look, icon, focus_selected)
+    } else {
+        let trailing = match (spec.keycap, ctx.state.keycaps) {
+            (Some(cap), true) => Some(
+                Keybind::new(&[cap])
+                    .keep_case()
+                    .build(&look.kit)
+                    .a11y_hidden(),
+            ),
+            _ => None,
+        };
+        full_row(
+            look,
+            FullRow {
+                icon,
+                label: spec.label,
+                selected: focus_selected,
+                dimmed: false,
+                trailing,
+            },
+        )
+    };
+    let built = match (spec.reorder, reorder) {
+        (Some((index, count)), Some((state, block, intent))) => drag::attach(
+            built,
+            drag::AttachSpec {
+                look,
+                state,
+                block,
+                access: ctx.access,
+                emit: ctx.emit.clone(),
+                item: spec.item.clone(),
+                index,
+                count,
+                intent,
+            },
+        ),
+        _ => built,
+    };
+    let el = activate(
+        ctx,
+        built,
+        RowHandlers {
+            item: spec.item.clone(),
+            new_tab: spec.new_tab,
+            first_action: None,
+        },
+    );
+    let el = dress(ctx, el, &spec);
+    let el = match spec.reorder {
+        Some((index, count)) => el.position_in_set(index + 1, count),
+        None => el,
+    };
+    attach(ctx, el, &spec)
+}
+
+fn attach<S: 'static>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
+    if spec.accepts_drops {
+        let zone = super::drops::row(ctx.access, &ctx.emit, ctx.action, spec.item.clone())
+            .takes_content(ctx.content);
+        ctx.dnd.drop_zone_keyed(el, spec.item.key(ctx.key), zone)
+    } else {
+        el
+    }
+}
+
+/// Row-level keyboard navigation targets for a device row's inline action buttons.
+#[derive(Clone)]
+pub(crate) struct RowNav {
+    pub prev: Option<String>,
+    pub next: Option<String>,
+    pub first: String,
+    pub last: String,
+}
+
+struct ActionButton<'a> {
+    key: String,
+    glyph: IconName,
+    label: &'a str,
+    intent: SidebarIntent,
+    prev_tab: String,
+    next_tab: Option<String>,
+}
+
+struct ActionKey<S> {
+    nav: RowNav,
+    prev_tab: String,
+    next_tab: Option<String>,
+    tenxer: bool,
+    emit: Emit<S>,
+    intent: SidebarIntent,
+}
+
+fn focus_row(tx: &mut Tx, key: &str) {
+    tx.focus(key, true);
+    tx.scroll_into_view(key);
+}
+
+fn tenxer_action_key<S: 'static>(
+    s: &mut S,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+    spec: &ActionKey<S>,
+) -> bool {
+    match &ev.key {
+        Key::Text(t) if t == "j" => {
+            if let Some(next) = &spec.nav.next {
+                focus_row(tx, next);
+            }
+            true
+        }
+        Key::Text(t) if t == "k" => {
+            if let Some(prev) = &spec.nav.prev {
+                focus_row(tx, prev);
+            }
+            true
+        }
+        Key::Text(t) if t == "l" => {
+            if !tx.key_repeat() {
+                (spec.emit)(s, spec.intent.clone(), tx);
+            }
+            true
+        }
+        Key::Text(t) if t == "h" => {
+            (spec.emit)(s, SidebarIntent::LeaveToFiles, tx);
+            true
+        }
+        Key::Left | Key::Backspace => {
+            (spec.emit)(s, SidebarIntent::LeaveToFiles, tx);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn device_action_key<S: 'static>(
+    s: &mut S,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+    spec: &ActionKey<S>,
+) -> bool {
+    if ev.mods.ctrl || ev.mods.alt || ev.mods.cmd || ev.mods.logo {
+        return false;
+    }
+    if ev.key == Key::Tab {
+        if ev.mods.shift {
+            focus_row(tx, &spec.prev_tab);
+            return true;
+        }
+        if let Some(next) = &spec.next_tab {
+            focus_row(tx, next);
+            return true;
+        }
+        return false;
+    }
+    if ev.mods.shift {
+        return false;
+    }
+    match &ev.key {
+        Key::Up => {
+            if let Some(prev) = &spec.nav.prev {
+                focus_row(tx, prev);
+            }
+            true
+        }
+        Key::Down => {
+            if let Some(next) = &spec.nav.next {
+                focus_row(tx, next);
+            }
+            true
+        }
+        Key::Home => {
+            focus_row(tx, &spec.nav.first);
+            true
+        }
+        Key::End => {
+            focus_row(tx, &spec.nav.last);
+            true
+        }
+        _ if spec.tenxer => tenxer_action_key(s, ev, tx, spec),
+        _ => false,
+    }
+}
+
+fn first_device_action_key<S>(ctx: &Ctx<'_, S>, d: &Device, item: &ItemId) -> Option<String> {
+    if ctx.rail || d.pending {
+        return None;
+    }
+    let base = item.key(ctx.key);
+    if d.lock.is_some() {
+        Some(format!("{base}-lock"))
+    } else if d.release.is_some() {
+        Some(format!("{base}-eject"))
+    } else {
+        None
+    }
+}
+
+fn pending_device_el<S>(ctx: &Ctx<'_, S>, d: &Device, selected: bool, focus_selected: bool) -> El {
+    let look = ctx.look;
+    if ctx.rail {
+        let size = slot::icon_box(look);
+        let spinner = busy_slot(look, size, size, ctx.labels.device.releasing);
+        return row_shell(look, spinner, focus_selected, false);
+    }
+    let icon = row_icon(look, &RowIcon::Name(d.icon), None, selected);
+    let trailing = Some(busy_slot(
+        look,
+        action_slot(look),
+        action_icon_size(look),
+        ctx.labels.device.releasing,
+    ));
+    full_row(
+        look,
+        FullRow {
+            icon,
+            label: d.label.as_str(),
+            selected: focus_selected,
+            dimmed: true,
+            trailing,
+        },
+    )
+}
+
+pub(crate) fn device_row<S: 'static>(
+    ctx: &Ctx<'_, S>,
+    d: &Device,
+    selected: bool,
+    nav: &RowNav,
+) -> El {
+    let look = ctx.look;
+    let item = d.item();
+    let spec = Spec {
+        item: item.clone(),
+        label: &d.label,
+        selected,
+        disabled: d.pending,
+        accepts_drops: d.accepts_drops && d.mounted && !d.pending,
+        new_tab: ctx.new_tabs && d.mounted,
+        keycap: None,
+        description: Some(if d.pending {
+            ctx.labels.device.releasing
+        } else {
+            &d.description
+        }),
+        reorder: None,
+        lifted: false,
+    };
+    let focus_selected = ctx.focus_selected(&item, selected);
+    if d.pending {
+        let el = pending_device_el(ctx, d, selected, focus_selected);
+        return dress(ctx, el, &spec).disabled(true);
+    }
+    let icon = row_icon(look, &RowIcon::Name(d.icon), None, selected);
+    let el = if ctx.rail {
+        rail_row(look, icon, focus_selected)
+    } else {
+        let trailing =
+            (d.lock.is_some() || d.release.is_some()).then(|| device_actions(ctx, d, nav));
+        full_row(
+            look,
+            FullRow {
+                icon,
+                label: d.label.as_str(),
+                selected: focus_selected,
+                dimmed: false,
+                trailing,
+            },
+        )
+    };
+    let first_action = first_device_action_key(ctx, d, &item);
+    let el = activate(
+        ctx,
+        el,
+        RowHandlers {
+            item,
+            new_tab: spec.new_tab,
+            first_action,
+        },
+    );
+    let el = dress(ctx, el, &spec);
+    attach(ctx, el, &spec)
+}
+
+fn device_action_button<S: 'static>(ctx: &Ctx<'_, S>, nav: &RowNav, spec: ActionButton<'_>) -> El {
+    let look = ctx.look;
+    let slot_size = action_slot(look);
+    let icon_size = action_icon_size(look);
+    let press_emit = ctx.emit.clone();
+    let press_intent = spec.intent.clone();
+    let action_key = ActionKey {
+        nav: nav.clone(),
+        prev_tab: spec.prev_tab,
+        next_tab: spec.next_tab,
+        tenxer: ctx.tenxer,
+        emit: ctx.emit.clone(),
+        intent: spec.intent,
+    };
+    let glyph = icon(look.icon(spec.glyph), icon_size)
+        .key("icon")
+        .color(look.kit.c.icon_accent)
+        .group_opacity(0.75, 1.0)
+        .opacity_motion(rune::Anim::INSTANT)
+        .a11y_hidden();
+    let btn = row()
+        .key(spec.key)
+        .role("button")
+        .label(spec.label)
+        .help(spec.label)
+        .size(slot_size, slot_size)
+        .center()
+        .radius(look.kit.radius.sm)
+        .cursor(Cursor::Pointer)
+        .hover_group()
+        .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+        .focusable(true)
+        .tab_index(-1)
+        .keyboard_focus_only()
+        .preserve_focus_on_press(true)
+        .press_on_return()
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| press_emit(s, press_intent.clone(), tx))
+        .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            device_action_key(s, ev, tx, &action_key)
+        })
+        .child(glyph);
+    if ctx.state.dragging() {
+        btn.focus_ring(0.0, 0.0, rune::Color::TRANSPARENT)
+    } else {
+        btn.focus_ring(2.0, -2.0, look.kit.c.border_focus)
+    }
+}
+
+fn device_actions<S: 'static>(ctx: &Ctx<'_, S>, d: &Device, nav: &RowNav) -> El {
+    let look = ctx.look;
+    let mut actions = row().gap(look.space.xxs).center_y();
+    let base = d.item().key(ctx.key);
+    let words = ctx.labels.device;
+    let eject_key = d.release.map(|_| format!("{base}-eject"));
+    let mut prev_tab = base.clone();
+    if let Some(lock) = d.lock {
+        let key = format!("{base}-lock");
+        let (glyph, label, intent) = match lock {
+            LockState::Locked => (
+                IconName::Lock,
+                words.unlock,
+                SidebarIntent::Unlock(d.id.clone()),
+            ),
+            LockState::Unlocked => (
+                IconName::Unlock,
+                words.lock,
+                SidebarIntent::Lock(d.id.clone()),
+            ),
+        };
+        actions = actions.child(device_action_button(
+            ctx,
+            nav,
+            ActionButton {
+                key: key.clone(),
+                glyph,
+                label,
+                intent,
+                prev_tab: base,
+                next_tab: eject_key.clone(),
+            },
+        ));
+        prev_tab = key;
+    }
+    if let (Some(release), Some(key)) = (d.release, eject_key) {
+        actions = actions.child(device_action_button(
+            ctx,
+            nav,
+            ActionButton {
+                key,
+                glyph: IconName::Eject,
+                label: words.release(release),
+                intent: SidebarIntent::Eject(d.id.clone()),
+                prev_tab,
+                next_tab: None,
+            },
+        ));
+    }
+    let access = ctx.access;
+    let item = d.item();
+    actions.on_focus_within_change(move |s: &mut S, within, _| {
+        let state = access(s);
+        if within {
+            state.action_row = Some(item.clone());
+        } else if state.action_row.as_ref() == Some(&item) {
+            state.action_row = None;
+        }
+    })
+}
+
+/// Whether a place is the Trash, and full.
+pub(crate) fn trash_full(kind: PlaceKind) -> Option<bool> {
+    match kind {
+        PlaceKind::Trash { full } => Some(full),
+        _ => None,
+    }
+}

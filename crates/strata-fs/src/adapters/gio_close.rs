@@ -3,7 +3,7 @@
 use std::{cell::RefCell, ops::Deref, time::Duration};
 
 use gio::prelude::*;
-use glib::translate::{IntoGlib, ToGlibPtr};
+use glib::translate::{IntoGlib, ToGlibPtr, from_glib_full};
 
 const FIRST_RECHECK: Duration = Duration::from_millis(50);
 const LAST_RECHECK: Duration = Duration::from_secs(1);
@@ -68,6 +68,71 @@ pub async fn enumerate_children(
         cancellable.set_error_if_cancelled()?;
     }
     Ok(enumerator)
+}
+
+// gio 0.22 treats load_finish's optional content type as a non-null GString.
+// GVfs preview icons may return a stream without a type. Request only the stream
+// until the binding is corrected; decoding still happens exclusively in the sandbox.
+#[expect(
+    unsafe_code,
+    reason = "GIO's nullable content-type output is incorrectly bound as non-null in gio 0.22"
+)]
+pub async fn load_icon_stream(
+    icon: &gio::LoadableIcon,
+) -> Result<Closing<gio::InputStream>, glib::Error> {
+    type Completion = gio::GioFutureResult<Result<Closing<gio::InputStream>, glib::Error>>;
+
+    unsafe extern "C" fn completed(
+        source: *mut glib::gobject_ffi::GObject,
+        result: *mut gio::ffi::GAsyncResult,
+        data: glib::ffi::gpointer,
+    ) {
+        // SAFETY: load_async receives this box exactly once; its callback retains
+        // ownership even when GioFuture is dropped, and runs on the initiating context.
+        let completion = unsafe { Box::from_raw(data.cast::<Completion>()) };
+        let mut error = std::ptr::null_mut();
+        // SAFETY: GIO supplies the matching live source/result; the type output is optional.
+        let raw_stream = unsafe {
+            gio::ffi::g_loadable_icon_load_finish(
+                source.cast(),
+                result,
+                std::ptr::null_mut(),
+                &mut error,
+            )
+        };
+        // SAFETY: load_finish transfers ownership of the stream, or returns null.
+        let stream: Option<gio::InputStream> = unsafe { from_glib_full(raw_stream) };
+        let result = if !error.is_null() {
+            // SAFETY: the non-null GError is transferred to this caller by load_finish.
+            Err(unsafe { from_glib_full(error) })
+        } else {
+            stream.ok_or_else(|| {
+                glib::Error::new(
+                    gio::IOErrorEnum::Failed,
+                    "Camera returned no thumbnail stream",
+                )
+            })
+        };
+        completion.resolve(result.map(Closing::new));
+    }
+
+    gio::GioFuture::new(icon, |icon, cancellable, completion: Completion| {
+        let icon_ptr = icon.to_glib_none();
+        let cancellable_ptr = cancellable.to_glib_none();
+        let data = Box::into_raw(Box::new(completion)).cast();
+        // SAFETY: source/cancellable are live; GIO retains them until its callback.
+        // Completion is boxed for that single callback, including after cancellation.
+        unsafe {
+            gio::ffi::g_loadable_icon_load_async(
+                icon_ptr.0,
+                256,
+                cancellable_ptr.0,
+                Some(completed),
+                data,
+            );
+        }
+    })
+    .await
 }
 
 fn close_soon(object: impl Closable) {

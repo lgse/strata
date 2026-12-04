@@ -12,6 +12,17 @@ pub enum ArchiveFormat {
 }
 
 impl ArchiveFormat {
+    /// Recognized archive filename suffixes, compound suffixes before single ones.
+    pub(super) const SUFFIXES: &[(&str, Self)] = &[
+        (".tar.gz", Self::TarGz),
+        (".tgz", Self::TarGz),
+        (".tar", Self::Tar),
+        (".zip", Self::Zip),
+        (".skill", Self::Zip),
+        (".7z", Self::SevenZ),
+        (".rar", Self::Rar),
+    ];
+
     pub fn extension(self) -> &'static str {
         match self {
             Self::Zip => "zip",
@@ -27,19 +38,22 @@ impl ArchiveFormat {
     }
 
     pub fn from_extension(name: &str) -> Option<Self> {
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-            Some(Self::TarGz)
-        } else if lower.ends_with(".tar") {
-            Some(Self::Tar)
-        } else if lower.ends_with(".zip") || lower.ends_with(".skill") {
-            Some(Self::Zip)
-        } else if lower.ends_with(".7z") {
-            Some(Self::SevenZ)
-        } else if cfg!(feature = "rar") && lower.ends_with(".rar") {
-            Some(Self::Rar)
+        Self::SUFFIXES.iter().find_map(|&(suffix, format)| {
+            let enabled = cfg!(feature = "rar") || format != Self::Rar;
+            (enabled && strip_ascii_suffix(name, suffix).is_some()).then_some(format)
+        })
+    }
+
+    /// Removes a recognized archive suffix when a non-dot stem remains.
+    pub fn stem(name: &str) -> &str {
+        let stem = Self::SUFFIXES
+            .iter()
+            .find_map(|&(suffix, _)| strip_ascii_suffix(name, suffix))
+            .unwrap_or(name);
+        if stem.trim_matches('.').is_empty() {
+            name
         } else {
-            None
+            stem
         }
     }
 
@@ -49,4 +63,10 @@ impl ArchiveFormat {
         }
         Self::from_extension(&entry.display_name)
     }
+}
+
+fn strip_ascii_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    let prefix_len = name.len().checked_sub(suffix.len())?;
+    (name.is_char_boundary(prefix_len) && name[prefix_len..].eq_ignore_ascii_case(suffix))
+        .then(|| &name[..prefix_len])
 }

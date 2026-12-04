@@ -25,14 +25,15 @@ ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo-rpm-macros >= 26
 BuildRequires:  desktop-file-utils
 BuildRequires:  gcc
-BuildRequires:  /usr/bin/glib-compile-resources
+BuildRequires:  pkgconfig(cairo)
+BuildRequires:  pkgconfig(cairo-gobject)
 BuildRequires:  pkgconfig(fontconfig)
+BuildRequires:  pkgconfig(gdk-pixbuf-2.0)
 BuildRequires:  pkgconfig(gio-unix-2.0)
-BuildRequires:  pkgconfig(gstreamer-1.0) >= 1.20
-BuildRequires:  pkgconfig(gstreamer-app-1.0) >= 1.20
-BuildRequires:  pkgconfig(gtk4) >= 4.12
-BuildRequires:  pkgconfig(gtksourceview-5)
+BuildRequires:  pkgconfig(pango)
 BuildRequires:  pkgconfig(poppler-glib)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(xkbcommon)
 
 # Executed rather than linked, so no automatic dependency covers them.
 Requires:       bubblewrap
@@ -40,19 +41,31 @@ Requires:       gvfs
 Requires:       hicolor-icon-theme
 Requires:       xdg-utils
 
+# Loaded by name at run time, so no automatic dependency covers these either: the
+# Wayland and X11 clients, the Vulkan loader, and the sound servers' client libraries.
+Requires:       fontconfig
+Requires:       libwayland-client.so.0()(64bit)
+
 Recommends:     /usr/bin/ffmpeg
+Recommends:     alsa-lib
 Recommends:     dcraw
 Recommends:     ffmpegthumbnailer
-Recommends:     gstreamer1-plugin-libav
-Recommends:     gstreamer1-plugins-good
 Recommends:     gvfs-smb
 Recommends:     ImageMagick
+Recommends:     libX11
+Recommends:     libxcb
+Recommends:     libXcursor
+Recommends:     libXi
+Recommends:     libXrandr
+Recommends:     libxkbcommon-x11
+Recommends:     pulseaudio-libs
+Recommends:     vulkan-loader
 Recommends:     LibRaw-samples
 Recommends:     squashfs-tools
 Recommends:     xdg-terminal-exec
 
 %description
-Strata is a fast, keyboard-first file manager for Linux built with GTK 4. It
+Strata is a fast, keyboard-first file manager for Linux built with Rune. It
 offers column, list, and icon views, previews and thumbnails rendered in a
 sandbox, archives, remote locations, and file operations that stay responsive
 on large directories.
@@ -63,6 +76,9 @@ the package repository.
 %prep
 %autosetup -n strata-@TAG_VERSION@ -a1 -p1
 %cargo_prep -v vendor
+if [ -f vendor-git-config.toml ]; then
+    cat vendor-git-config.toml >> .cargo/config.toml
+fi
 
 %build
 export STRATA_UPDATER=disabled

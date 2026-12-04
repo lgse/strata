@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 use super::fs_quirks::{Births, HoldGuard, Op, Racer, Trash, hold};
 use super::*;
 use crate::adapters::local_operations::{
@@ -21,10 +23,8 @@ mod workers;
 
 fn delete_root(path: &Path) -> Result<PinnedEntry, Box<dyn Error>> {
     Ok(PinnedEntry {
-        parent: Arc::new(super::super::open_local_parent_directory(
-            path.parent().ok_or("no parent")?,
-        )?),
-        name: path.file_name().ok_or("no name")?.to_owned(),
+        parent: Arc::new(open_local_parent_directory(path.parent().ok_or("p")?)?),
+        name: path.file_name().ok_or("n")?.to_owned(),
         identity: None,
     })
 }
@@ -41,6 +41,58 @@ fn enqueue_root(queue: &Arc<LocalDeleteQueue>, root: PinnedEntry) {
 }
 
 fn process_next(queue: &Arc<LocalDeleteQueue>) {
-    process_local_delete_job(queue, queue.next_job().expect("queued job"));
+    process_local_delete_job(queue, queue.next_job().expect("job"));
     queue.finish_job();
+}
+
+fn delete_settled(event: &OperationEvent) -> bool {
+    matches!(
+        event,
+        OperationEvent::Deleted { .. }
+            | OperationEvent::CompletedWithErrors { .. }
+            | OperationEvent::Failed { .. }
+            | OperationEvent::Cancelled { .. }
+    )
+}
+
+fn delete_and_wait(entries: Vec<FileEntry>, permanent: bool) -> Vec<OperationEvent> {
+    let ev = Rc::new(RefCell::new(Vec::new()));
+    let em = ev.clone();
+    let req = DeleteRequest {
+        id: OperationRequestId(20),
+        entries,
+        permanent,
+    };
+    let _op = LocalOperationProvider.delete(req, Rc::new(move |e| em.borrow_mut().push(e)));
+    wait_for_operation(&ev, delete_settled);
+    ev.take()
+}
+
+fn delete_folders(folders: &[PathBuf], permanent: bool) -> Vec<OperationEvent> {
+    let ev = Rc::new(RefCell::new(Vec::new()));
+    let em = ev.clone();
+    let targets = folders
+        .iter()
+        .map(|f| DeletionTarget::from_entry(&directory_entry(f)))
+        .collect();
+    glib::MainContext::default().block_on(run_deletion_in(
+        Rc::new(SystemTrash),
+        OperationRequestId(1590),
+        targets,
+        permanent,
+        Rc::new(move |e| em.borrow_mut().push(e)),
+        gio::Cancellable::new(),
+    ));
+    ev.take()
+}
+
+fn perm_del(
+    path: PathBuf,
+    exp: Option<super::super::native_fs::Recorded>,
+) -> Result<(), glib::Error> {
+    glib::MainContext::default().block_on(permanently_delete_local_path_if_unchanged(
+        path,
+        exp,
+        gio::Cancellable::new(),
+    ))
 }
