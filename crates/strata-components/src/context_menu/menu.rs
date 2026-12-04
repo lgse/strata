@@ -20,6 +20,8 @@ pub struct ContextMenu<S> {
     min_width: f32,
     max_height: Option<f32>,
     keeps_text_selection: bool,
+    full_width_separators: bool,
+    start_aligned: bool,
     wheel_handoff: Option<WheelHandoff>,
     before_keys: Option<KeyHook<S>>,
     emit: Option<Emit<S>>,
@@ -40,6 +42,8 @@ impl<S: 'static> ContextMenu<S> {
             min_width: MIN_WIDTH,
             max_height: None,
             keeps_text_selection: false,
+            full_width_separators: false,
+            start_aligned: false,
             wheel_handoff: None,
             before_keys: None,
             emit: None,
@@ -52,7 +56,8 @@ impl<S: 'static> ContextMenu<S> {
         self
     }
 
-    /// The least width the top-level menu opens at, in window points (floored at 160 pt).
+    /// The least width of the top-level menu's rows, inside its padding and border, in window
+    /// points (floored at 160 pt).
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
         self
@@ -66,6 +71,20 @@ impl<S: 'static> ContextMenu<S> {
 
     pub fn keeps_text_selection(mut self, on: bool) -> Self {
         self.keeps_text_selection = on;
+        self
+    }
+
+    /// Runs the top-level menu's separators across its whole width instead of inside the
+    /// rows' padding, as GTK's native popover menus drew them.
+    pub fn full_width_separators(mut self, on: bool) -> Self {
+        self.full_width_separators = on;
+        self
+    }
+
+    /// Opens the menu with its left edge at the point, as a menu dropped from a button does,
+    /// instead of centred under it.
+    pub fn start_aligned(mut self, on: bool) -> Self {
+        self.start_aligned = on;
         self
     }
 
@@ -121,6 +140,8 @@ impl<S: 'static> ContextMenu<S> {
             top_width,
             max_height: self.max_height,
             keeps_text_selection: self.keeps_text_selection,
+            full_width_separators: self.full_width_separators,
+            start_aligned: self.start_aligned,
             wheel_handoff: self.wheel_handoff,
             scroll_bars,
             look,

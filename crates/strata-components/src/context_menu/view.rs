@@ -27,15 +27,26 @@ pub(super) const MIN_WIDTH: f32 = 160.0;
 /// The widest a menu grows to show its rows whole; past it, labels end in an ellipsis.
 pub(super) const MAX_WIDTH: f32 = 360.0;
 pub(super) const HEADER_CHARS: usize = 30;
-/// A compact row's height, and a group label's.
-const ROW: f32 = 28.0;
-/// Row left padding, in points.
-const ROW_PL: f32 = 12.0;
-const ROW_PR: f32 = 14.0;
+/// A compact row's height, and a group label's (`.item-context-option`, 26 px).
+const ROW: f32 = 26.0;
+/// Row side padding, in points.
+const ROW_PL: f32 = 8.0;
+const ROW_PR: f32 = 8.0;
 /// Gap between a row's leading icon, label, shortcut, indicator, and chevron.
 const ROW_GAP: f32 = 8.0;
-/// List padding inside the menu frame, in points.
-const LIST_PAD: f32 = 2.0;
+/// List padding inside the menu frame, in points (`.item-context-menu`, 8 px).
+const LIST_PAD: f32 = 8.0;
+/// Space above and below a separator, in points.
+const SEPARATOR_GAP: f32 = 5.0;
+/// The menu frame's border width.
+const BORDER: f32 = 1.0;
+/// The item header's padding and line gap (`.item-context-header`).
+const HEADER_PAD_TOP: f32 = 6.0;
+const HEADER_PAD_X: f32 = 8.0;
+const HEADER_PAD_BOTTOM: f32 = 7.0;
+const HEADER_GAP: f32 = 2.0;
+/// A header line's height against its size, as GTK laid out the interface font.
+const HEADER_LINE_EM: f32 = 1.4;
 const ICON_SIZE: f32 = 15.0;
 /// Section heading icon size, in points.
 const HEADING_ICON_SIZE: f32 = 14.0;
@@ -50,13 +61,20 @@ const BAR_INSET: f32 = 2.0;
 /// an open submenu (giving diagonal moves into the open submenu grace across sibling rows).
 const SUBMENU_HOVER_DELAY: Duration = Duration::from_millis(200);
 
+/// A header line as it is measured: GTK capped its natural width at 30 characters.
 fn shown(line: &str) -> Cow<'_, str> {
     elide_middle(line, HEADER_CHARS)
 }
 
-/// Whether the menu draws a line of `header` shortened.
-fn shortens(header: &[String]) -> bool {
-    header.iter().any(|l| matches!(shown(l), Cow::Owned(_)))
+/// Whether the menu draws a line of its header shortened.
+fn shortens(look: &Look, spec: &SurfaceSpec<'_>) -> bool {
+    let room = header_room(spec.width);
+    spec.header.iter().enumerate().any(|(index, line)| {
+        matches!(
+            fitted(line, header_line_style(look, index).0, room),
+            Cow::Owned(_)
+        )
+    })
 }
 
 type Select<S> = Rc<dyn Fn(&mut S, &[usize], &mut Tx)>;
@@ -94,6 +112,10 @@ pub(super) struct Render<'a, S> {
     pub max_height: Option<f32>,
     /// Keeps underlying selectable text non-inert while open (omits Rune's modal trap).
     pub keeps_text_selection: bool,
+    /// Separators span the top-level surface instead of its rows' padding.
+    pub full_width_separators: bool,
+    /// The top-level menu starts at `at` instead of centring under it.
+    pub start_aligned: bool,
     /// Opt-in outside-wheel dismissal and viewport handoff (uses a non-modal scrim).
     pub wheel_handoff: Option<WheelHandoff>,
     pub scroll_bars: Vec<Bar>,
@@ -227,19 +249,31 @@ const CARRIER_SLACK: f32 = 0.25;
 /// Mounts the two-stage point anchor for a top-level context menu and returns the key to anchor
 /// the menu surface against with [`Placement::RightStart`].
 ///
-/// Stage 1 anchors a zero-height horizontal carrier of the menu's width below `at` so Rune
-/// flips or slides `x` inside `[8, window_w - 8]` without half-viewport width clamping. Stage 2
+/// Stage 1 anchors a zero-height horizontal carrier of the menu's width below `at`, centred on
+/// it as GTK centred a popover on its 1 px pointing rectangle, or starting at it with
+/// `start_aligned`, so Rune flips or slides `x` inside `[8, window_w - 8]` without
+/// half-viewport width clamping. Stage 2
 /// places a `0×0` edge anchor at the carrier's left edge so `Placement::RightStart` treats the
 /// vertical axis as the cross axis: the menu flips above/below or slides whole inside
 /// `[8, window_h - 8]` and only scrolls when taller than `window_h - 16`.
-fn push_point_anchors(layer: &mut Vec<El>, key: &str, at: Point, width: f32) -> String {
+fn push_point_anchors(
+    layer: &mut Vec<El>,
+    key: &str,
+    (at, width): (Point, f32),
+    start_aligned: bool,
+) -> String {
     let point_key = format!("{key}-point");
     let carrier_key = format!("{key}-x-anchor");
     let edge_key = format!("{key}-edge");
+    let (x, pointer_h, align) = if start_aligned {
+        (at.x, 0.0, Align::Start)
+    } else {
+        (at.x + CARRIER_SLACK / 2.0, 1.0, Align::Center)
+    };
     layer.push(
         el().key(point_key.clone())
-            .absolute(at.x, at.y)
-            .size(0.0, 0.0)
+            .absolute(x, at.y)
+            .size(0.0, pointer_h)
             .a11y_hidden()
             .instant_changes(),
     );
@@ -254,7 +288,7 @@ fn push_point_anchors(layer: &mut Vec<El>, key: &str, at: Point, width: f32) -> 
                     .size(0.0, 0.0)
                     .a11y_hidden(),
             )
-            .anchored(&point_key, Side::Bottom, Align::Start, 0.0)
+            .anchored(&point_key, Side::Bottom, align, 0.0)
             .instant_changes(),
     );
     edge_key
@@ -314,7 +348,12 @@ impl<S: 'static> Render<'_, S> {
             .child(el().size(0.0, 0.0))
             .absolute(0.0, 0.0);
 
-        let edge_key = push_point_anchors(layer, self.key, self.at, self.top_width);
+        let edge_key = push_point_anchors(
+            layer,
+            self.key,
+            (self.at, self.top_width),
+            self.start_aligned,
+        );
         let non_modal = self.non_modal();
         let wheel_handoff = self.wheel_handoff.take();
         let scrim_dismiss = self.on_dismiss.clone();
@@ -416,11 +455,12 @@ impl<S: 'static> Render<'_, S> {
                 frame.radius(look.round(RADIUS)).fill(kit.c.layer_01),
                 &kit.elevation.floating,
             )
-            .border(1.0, look.transparency.frosted_border(kit.c.border_base))
+            .border(BORDER, look.transparency.frosted_border(kit.c.border_base))
+            .border_layout()
             .label(spec.name.to_owned())
             .keeps_text_selection()
             .child(surface_shield(spec.prefix));
-        if let Some(header) = header_section(look, spec.prefix, spec.header, has_body) {
+        if let Some(header) = header_section(look, spec, has_body) {
             surface = surface.child(header);
         }
         surface = surface.child(body);
@@ -434,7 +474,7 @@ impl<S: 'static> Render<'_, S> {
                 look.glow.color.alpha(look.glow.opacity),
             );
         }
-        if spec.depth == 0 && shortens(spec.header) {
+        if spec.depth == 0 && shortens(look, spec) {
             surface = surface.description(spec.header.join("\n"));
         }
         if spec.depth > 0
@@ -482,8 +522,10 @@ impl<S: 'static> Render<'_, S> {
         let has_submenus = !spec.open.is_empty()
             || super::model::items(spec.sections).any(|i| i.submenu.is_some());
         let mut list = col().key("rows").items_stretch();
-        if has_body || spec.header.is_empty() {
+        if spec.header.is_empty() {
             list = list.padding(LIST_PAD);
+        } else if has_body {
+            list = list.px(LIST_PAD).pb(LIST_PAD);
         }
         let mut item_index = 0usize;
         let mut section_tokens = UniqueTokens::default();
@@ -498,7 +540,8 @@ impl<S: 'static> Render<'_, S> {
             let sec_token = section_token(&mut section_tokens, section);
             if sec_i > 0 {
                 let sep_key = format!("{}-sep-section-{sec_token}", spec.prefix);
-                list = list.child(separator_row(self.look, sep_key));
+                let full = self.full_width_separators && spec.depth == 0;
+                list = list.child(separator_row(self.look, sep_key, full));
             }
             if let Some(label) = &section.label {
                 let label_key = format!("{}-label-section-{sec_token}", spec.prefix);
@@ -681,24 +724,32 @@ fn surface_shield(prefix: &str) -> El {
         .on_press_tx_any(|tx| tx.live_only())
 }
 
-/// Pinned non-scrolling header block rendered above the menu's scroll viewport.
-fn header_section(look: &Look, prefix: &str, header: &[String], has_body: bool) -> Option<El> {
-    if header.is_empty() {
+/// Pinned non-scrolling header block rendered above the menu's scroll viewport: GTK's
+/// `.item-context-header`, a bold accent title over dim summary lines.
+fn header_section(look: &Look, spec: &SurfaceSpec<'_>, has_body: bool) -> Option<El> {
+    if spec.header.is_empty() {
         return None;
     }
+    let prefix = spec.prefix;
+    let room = header_room(spec.width);
     let mut lines = col()
         .key(format!("{prefix}-header-lines"))
         .items_stretch()
-        .pt(LIST_PAD)
-        .px(LIST_PAD)
-        .pb(LIST_PAD);
-    for (index, line) in header.iter().enumerate() {
-        lines = lines.child(label_row(
-            look,
-            format!("{prefix}-header-{index}"),
-            shown(line).into_owned(),
-            None,
-        ));
+        .mt(LIST_PAD)
+        .mx(LIST_PAD)
+        .pt(HEADER_PAD_TOP)
+        .px(HEADER_PAD_X)
+        .pb(HEADER_PAD_BOTTOM)
+        .gap(HEADER_GAP);
+    for (index, line) in spec.header.iter().enumerate() {
+        let (font, color) = header_line_style(look, index);
+        lines = lines.child(
+            text(fitted(line, font, room).into_owned())
+                .key(format!("{prefix}-header-{index}"))
+                .font(font)
+                .color(color)
+                .truncate(),
+        );
     }
     let mut block = col()
         .key(format!("{prefix}-header"))
@@ -710,9 +761,63 @@ fn header_section(look: &Look, prefix: &str, header: &[String], has_body: bool) 
     Some(block)
 }
 
+/// The width a header line has inside a menu `width` points wide.
+fn header_room(width: f32) -> f32 {
+    width - 2.0 * (BORDER + LIST_PAD + HEADER_PAD_X)
+}
+
+/// The font and colour of header line `index`: the bold accent title first, then summaries in
+/// the dim ink. GTK set both at the interface size, one font height tall.
+fn header_line_style(look: &Look, index: usize) -> (TextStyle, rune::Color) {
+    let kit = &look.kit;
+    let ui = kit.ty.ui_compact;
+    let line = TextStyle {
+        line_height: (ui.size * HEADER_LINE_EM).round(),
+        ..ui
+    };
+    if index == 0 {
+        let title = TextStyle {
+            weight: 700.0,
+            ..line
+        };
+        (title, kit.c.text_accent)
+    } else {
+        let summary = TextStyle {
+            weight: 400.0,
+            ..line
+        };
+        (summary, kit.c.text_faint)
+    }
+}
+
+fn header_height(look: &Look, header: &[String]) -> f32 {
+    if header.is_empty() {
+        return 0.0;
+    }
+    let lines: f32 = (0..header.len())
+        .map(|index| header_line_style(look, index).0.line_px())
+        .sum();
+    LIST_PAD + HEADER_PAD_TOP + lines + HEADER_GAP * (header.len() - 1) as f32 + HEADER_PAD_BOTTOM
+}
+
+/// `line` cut in the middle to the most of it that fits `room` points, as GTK ellipsized it.
+fn fitted(line: &str, font: TextStyle, room: f32) -> Cow<'_, str> {
+    let fits = |t: &str| rune::text::measure(t, &[], font, None).0 <= room;
+    if fits(line) {
+        return Cow::Borrowed(line);
+    }
+    let chars = line.chars().count();
+    (1..chars)
+        .rev()
+        .map(|max| elide_middle(line, max))
+        .find(|t| fits(t))
+        .unwrap_or(Cow::Borrowed(line))
+}
+
 fn header_separator(look: &Look, key: String) -> El {
     el().key(key)
         .h(1.0)
+        .my(SEPARATOR_GAP)
         .fill(look.kit.c.border_muted)
         .a11y_hidden()
 }
@@ -815,14 +920,31 @@ fn leading_icon(look: &Look, item: &Item, danger: bool) -> El {
     match &item.icon {
         Some(MenuIcon::Named(name)) => {
             let color = if danger { c.danger.fg } else { c.icon_accent };
-            icon(look.icon(*name), ICON_SIZE).key("icon").color(color)
+            icon_slot(look, icon(look.icon(*name), ICON_SIZE).color(color)).key("icon")
         }
-        Some(MenuIcon::Pixels(pixels)) => el()
-            .key("icon")
-            .size(ICON_SIZE, ICON_SIZE)
-            .pixels_fit(pixels, SurfaceFit::Fit),
-        None => el().key("icon-spacer").size(ICON_SIZE, ICON_SIZE),
+        Some(MenuIcon::Pixels(pixels)) => icon_slot(
+            look,
+            el().size(ICON_SIZE, ICON_SIZE)
+                .pixels_fit(pixels, SurfaceFit::Fit),
+        )
+        .key("icon"),
+        None => el()
+            .key("icon-spacer")
+            .size(icon_slot_width(look), ICON_SIZE),
     }
+}
+
+/// The leading icon's box: GTK's 1.25 em in whole pixels, wider than the icon at most text sizes.
+fn icon_slot_width(look: &Look) -> f32 {
+    (look.kit.ty.ui_compact.size * 1.25).ceil().max(ICON_SIZE)
+}
+
+fn icon_slot(look: &Look, glyph: El) -> El {
+    row()
+        .w(icon_slot_width(look))
+        .h(ICON_SIZE)
+        .center()
+        .child(glyph)
 }
 
 /// Shortcut hint, check mark, and submenu chevron at the trailing edge of a menu row.
@@ -896,13 +1018,12 @@ fn label_row(look: &Look, key: String, label: String, heading_icon: Option<&Menu
     )
 }
 
-fn separator_row(look: &Look, key: String) -> El {
+fn separator_row(look: &Look, key: String, full_width: bool) -> El {
+    let bleed = if full_width { -LIST_PAD } else { 0.0 };
     el().key(key)
         .h(1.0)
-        .mt(LIST_PAD)
-        .mb(LIST_PAD)
-        .ml(-LIST_PAD)
-        .mr(-LIST_PAD)
+        .my(SEPARATOR_GAP)
+        .mx(bleed)
         .fill(look.kit.c.border_muted)
         .a11y_hidden()
 }
@@ -1080,9 +1201,9 @@ pub(super) fn width_with_min(
     };
     let row_pad = ROW_PL + ROW_PR;
     let has_icons = super::model::items(sections).any(|i| i.icon.is_some());
-    let header_w = header
-        .iter()
-        .map(|l| row_pad + measure(&shown(l), k.ty.small_medium));
+    let header_w = header.iter().enumerate().map(|(index, l)| {
+        2.0 * HEADER_PAD_X + measure(&shown(l), header_line_style(look, index).0)
+    });
     let section_label_w = sections.iter().filter_map(|s| {
         let label = s.label.as_deref()?;
         let icon_extra = if s.icon.is_some() {
@@ -1100,7 +1221,7 @@ pub(super) fn width_with_min(
         }
         let mut row = row_pad + text;
         if has_icons {
-            row += ICON_SIZE + ROW_GAP;
+            row += icon_slot_width(look) + ROW_GAP;
         }
         if let Some(s) = &item.shortcut {
             row += ROW_GAP + measure(s, hint);
@@ -1113,10 +1234,12 @@ pub(super) fn width_with_min(
         }
         w = w.max(row);
     }
-    let floor = min_width.max(MIN_WIDTH);
+    // The floor counts the rows' width alone, as GTK's `min-width` did, so the frame adds to it.
+    let frame = 2.0 * (LIST_PAD + BORDER);
+    let floor = min_width.max(MIN_WIDTH) + frame;
     let scale = strata_kit::typography::factor(k.ty.ui_compact.size).max(1.0);
     let ceiling = (MAX_WIDTH * scale).round().max(floor);
-    (w + 2.0 * LIST_PAD).clamp(floor, ceiling)
+    (w + frame).clamp(floor, ceiling)
 }
 
 fn item_height(look: &Look, item: &Item) -> f32 {
@@ -1132,11 +1255,22 @@ pub(super) fn height(look: &Look, header: &[String], sections: &[Section]) -> f3
     let sections: Vec<&Section> = sections.iter().filter(|s| !s.items.is_empty()).collect();
     let separators =
         sections.len().saturating_sub(1) + usize::from(!header.is_empty() && !sections.is_empty());
-    let labels = header.len() + sections.iter().filter(|s| s.label.is_some()).count();
+    let labels = sections.iter().filter(|s| s.label.is_some()).count();
+    let (list_top, list_bottom) = match (header.is_empty(), sections.is_empty()) {
+        (true, _) => (LIST_PAD, LIST_PAD),
+        (false, false) => (0.0, LIST_PAD),
+        (false, true) => (0.0, 0.0),
+    };
     let rows: f32 = sections
         .iter()
         .flat_map(|s| s.items.iter())
         .map(|i| item_height(look, i))
         .sum();
-    2.0 * LIST_PAD + ROW * labels as f32 + rows + (1.0 + 2.0 * LIST_PAD) * separators as f32
+    2.0 * BORDER
+        + header_height(look, header)
+        + list_top
+        + list_bottom
+        + ROW * labels as f32
+        + rows
+        + (1.0 + 2.0 * SEPARATOR_GAP) * separators as f32
 }

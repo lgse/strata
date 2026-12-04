@@ -230,17 +230,22 @@ fn build_list<S: 'static>(
     trash_hook: Option<Box<dyn FnOnce(El) -> El + '_>>,
 ) -> El {
     let fill_empty_pins = data.pins.is_empty() && ctx.state.dragging() && data.devices.is_empty();
-    let pad = ctx.look.space.xs;
+    let pad = slot::LIST_PAD;
     let pr = list_trailing_pad(ctx.look, ctx.rail, ctx.bar_shown, bar_look);
+    let pl = if ctx.rail {
+        (slot::rail_width(ctx.look) - pr - slot::icon_box(ctx.look)).clamp(0.0, pad)
+    } else {
+        pad
+    };
     let access = ctx.access;
     let mut list = col()
         .key(format!("{}-list", ctx.key))
         .role("list")
         .focus_group()
         .w_full()
-        .pt(pad)
+        .pt(pad + slot::row_gap(ctx.look))
         .pb(pad)
-        .pl(pad)
+        .pl(pl)
         .pr(pr)
         .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
             let st = access(s);
@@ -279,16 +284,15 @@ pub(crate) fn full_bar_edge(look: &Look) -> f32 {
 /// when overflowing so row highlights stay clear of the resting vertical scrollbar.
 fn list_trailing_pad(look: &Look, rail: bool, bar_shown: bool, bar_look: BarLook) -> f32 {
     if !bar_shown {
-        return look.space.xs;
+        return slot::LIST_PAD;
     }
     if rail {
-        let min_row = slot::ROW_INSET + slot::icon_box(look);
-        let max_pr = (slot::rail_width(look) - look.space.xs - min_row).max(look.space.xs);
+        let max_pr = (slot::rail_width(look) - slot::icon_box(look)).max(slot::LIST_PAD);
         return (bar_look.edge + bar_look.thickness + 1.0)
             .min(max_pr)
-            .max(look.space.xs);
+            .max(slot::LIST_PAD);
     }
-    (bar_look.edge + bar_look.thickness + look.space.xs).max(look.space.xs)
+    (bar_look.edge + bar_look.thickness + slot::LIST_PAD).max(slot::LIST_PAD)
 }
 
 pub(crate) fn full_row_trailing_pad(look: &Look, bar_shown: bool) -> f32 {
@@ -701,15 +705,11 @@ fn row_nav(row_keys: &[String], row: String) -> RowNav {
 /// Subtle inset hairline separating consecutive drive groups in DEVICES.
 fn drive_divider<S>(ctx: &Ctx<'_, S>, id: &str) -> El {
     let look = ctx.look;
-    let inset = if ctx.rail {
-        look.space.xxs
-    } else {
-        look.space.md
-    };
+    let inset = if ctx.rail { 2.0 } else { 10.0 };
     el().key(format!("{}-device-divider-{id}", ctx.key))
         .h(1.0)
         .mx(inset)
-        .my(look.space.xxs)
+        .my(4.0)
         .fill(slot::divider_color(look))
         .a11y_hidden()
 }
@@ -726,7 +726,9 @@ fn separator<S>(ctx: &Ctx<'_, S>, section: Section) -> El {
     el().key(format!("{}-separator-{}", ctx.key, section.id()))
         .h(1.0)
         .w_full()
-        .my(look.space.sm)
+        // The block above ends in a row gap, as GTK's drop gaps did.
+        .mt(look.space.sm + slot::row_gap(look))
+        .mb(look.space.sm)
         .fill(fill)
         .a11y_hidden()
 }

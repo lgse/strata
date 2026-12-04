@@ -5,11 +5,15 @@ use rune::Color;
 use crate::look::Look;
 use crate::tokens::Token;
 
-pub const DEFAULT_PANE_WIDTH: f32 = 201.0;
+/// The full sidebar's width, its trailing border included.
+pub const DEFAULT_PANE_WIDTH: f32 = 202.0;
 
 pub const ROW_INSET: f32 = 4.0;
 
 pub const ICON_BOX: f32 = 16.0;
+
+/// The padding around the sidebar's rows.
+pub const LIST_PAD: f32 = 5.0;
 
 /// PlacesSidebar's slot tokens. `None` inherits.
 #[derive(Clone, Debug, Default)]
@@ -91,17 +95,27 @@ pub fn heading_height(look: &Look) -> f32 {
         .unwrap_or(look.frame.control)
 }
 
-/// The square box holding a sidebar row's leading icon, scaled from `icon_size.md`
-/// and capped to [`row_height`] so the glyph stays within its row.
+/// The square box holding a sidebar row's leading icon: the control size, capped to
+/// [`row_height`] so the glyph stays within its row.
 pub fn icon_box(look: &Look) -> f32 {
-    look.icon_size.md.round().min(row_height(look)).max(1.0)
+    look.frame
+        .control
+        .round()
+        .max(look.icon_size.md.round())
+        .min(row_height(look))
+        .max(1.0)
+}
+
+/// The leading glyph inside [`icon_box`]: 17 px in the 24 px box, scaled with it.
+pub fn icon_glyph(look: &Look) -> f32 {
+    (icon_box(look) * 17.0 / 24.0).round().max(1.0)
 }
 
 pub fn rail_width(look: &Look) -> f32 {
     look.slots
         .sidebar
         .rail_width
-        .unwrap_or_else(|| icon_box(look) + 2.0 * (ROW_INSET + look.space.xs))
+        .unwrap_or_else(|| icon_box(look) + 2.0 * LIST_PAD)
 }
 
 pub fn pane_width(look: &Look) -> f32 {

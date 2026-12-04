@@ -17,10 +17,7 @@ use crate::{
     slots::{Frame, Part, Place, Setup},
 };
 
-pub(crate) use controls::{
-    column, direction_and_menu, direction_enabled, list_menu, recent_direction,
-    recent_direction_enabled,
-};
+pub(crate) use controls::{column, direction_and_menu, direction_enabled};
 
 /// The sort controls' state: the open menu, if any, and the words.
 pub(crate) struct Sort {
@@ -32,8 +29,6 @@ pub(crate) struct Sort {
 struct Open {
     depth: usize,
     anchor: String,
-    /// List's menu adds the two directions.
-    list: bool,
     over: Option<Location>,
     /// The shown view's listing as it opened.
     view: Option<&'static str>,
@@ -47,8 +42,6 @@ pub(crate) struct Labels {
     choose: String,
     sort_by: String,
     name_order: String,
-    ascending: String,
-    descending: String,
     natural: String,
     alphabetical: String,
     case_sensitive: String,
@@ -66,8 +59,6 @@ impl Labels {
             choose: tr("Choose sort field"),
             sort_by: tr("SORT BY"),
             name_order: tr("NAME ORDER"),
-            ascending: tr("Ascending"),
-            descending: tr("Descending"),
             natural: tr("Natural"),
             alphabetical: tr("Alphabetical"),
             case_sensitive: tr("Case-sensitive names"),
@@ -89,11 +80,10 @@ impl Labels {
     }
 }
 
-/// What opens the menu: the column, its button's key, and whether it is List's.
+/// What opens the menu: the column and its button's key.
 pub(crate) struct Opener {
     pub(crate) depth: usize,
     pub(crate) anchor: String,
-    pub(crate) list: bool,
 }
 
 pub(crate) fn toggle(app: &mut App, opener: Opener, tx: &mut Tx) {
@@ -111,7 +101,6 @@ pub(crate) fn toggle(app: &mut App, opener: Opener, tx: &mut Tx) {
     app.sort.open = Some(Open {
         depth: opener.depth,
         anchor: opener.anchor,
-        list: opener.list,
         over,
         view,
         focusing_surface_at: None,

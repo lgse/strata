@@ -148,8 +148,12 @@ impl Thumbs {
         }
     }
 
+    /// GTK's 1.307692 rem file icon: 17 points at 13 point text.
     pub(super) fn icon_points(look: &Look) -> f32 {
-        row_icon_box(look, look.row.columns)
+        (look.kit.ty.ui.size * 17.0 / 13.0)
+            .round()
+            .max(row_icon_box(look, look.row.columns))
+            .min(look.row.columns)
     }
 
     pub(super) fn step(&self, look: &Look) -> Step {

@@ -52,17 +52,6 @@ pub(super) fn skeleton_bar_width(column_id: &str) -> f32 {
     }
 }
 
-pub(crate) fn is_visible(settings: &Preferences, column: ListColumnId) -> bool {
-    if column == ListColumnId::Name {
-        return true;
-    }
-    if column.definition().optional {
-        settings.list_shown_columns.contains(&column)
-    } else {
-        !settings.list_hidden_columns.contains(&column)
-    }
-}
-
 pub(super) fn fill_details(layout: &ColumnLayout) -> Details {
     let media = ListColumnId::ALL.into_iter().any(|column| {
         column

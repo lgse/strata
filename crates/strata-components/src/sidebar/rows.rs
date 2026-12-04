@@ -61,7 +61,6 @@ fn row_shell(look: &Look, leading: El, selected: bool, interactive: bool) -> El 
     let mut r = row()
         .w_full()
         .h(slot::row_height(look))
-        .pl(slot::ROW_INSET)
         .center_y()
         .radius(look.kit.radius.md)
         .motion(look.kit.motion.control)
@@ -214,7 +213,7 @@ pub(crate) fn over(top: rune::Color, bottom: rune::Color) -> rune::Color {
 
 pub(crate) fn row_icon(look: &Look, i: &RowIcon, tint: Option<rune::Color>, selected: bool) -> El {
     let badge_fill = tint.unwrap_or(look.kit.c.icon_accent);
-    let size = slot::icon_box(look);
+    let size = slot::icon_glyph(look);
     match i {
         RowIcon::Catalog(name) => crate::thumbnails::folder_badge(
             look,

@@ -457,8 +457,11 @@ fn clears_selection_on_press(phase: Phase, clears: bool, m: Mods) -> bool {
     phase == Phase::Down && clears && is_plain_mods(m)
 }
 
-/// Vertical gap on each side of a column row inside its `look.row.columns` slot.
+/// Vertical gap on each side of a column row, around its `look.row.columns` height.
 pub(super) const ROW_GAP_Y: f32 = 1.0;
+
+/// The blank space above a column's first row: GTK's list padding.
+const TOP_PAD: f32 = 4.0;
 
 fn row_height<S: 'static>(sh: &Shared<S>, s: &S, serial: u64, look: &Look) -> f32 {
     let p = (sh.parts)(s);
@@ -467,10 +470,11 @@ fn row_height<S: 'static>(sh: &Shared<S>, s: &S, serial: u64, look: &Look) -> f3
         .depth_of(serial)
         .filter(|d| *d < p.sources.len())
         .is_some_and(|d| p.sources.has_details(d));
-    match details {
+    let row = match details {
         true => super::badge::detailed_height(look),
         false => look.row.columns,
-    }
+    };
+    row + 2.0 * ROW_GAP_Y
 }
 
 /// Column `serial`'s collection as the view builds it.
@@ -510,6 +514,7 @@ pub(super) fn collection<S: 'static>(sh: &Rc<Shared<S>>, s: &S, serial: u64) -> 
         .name(title)
         .row_height(move |s: &S, l: &Look| row_height(&tall, s, serial, l))
         .row_gap_y(ROW_GAP_Y)
+        .top_pad(TOP_PAD)
         .keys_by_host()
         .settings(pointer)
         .settings(autoscroll)

@@ -109,6 +109,7 @@ pub(crate) struct Config<S> {
     header: Option<PartFn<S>>,
     viewport_fill: Option<rune::Color>,
     viewport_bottom_pad: f32,
+    top_pad: f32,
     vertical_bar: Option<BarLook>,
     overlay: Option<PartFn<S>>,
     empty: Option<PartFn<S>>,
@@ -184,6 +185,7 @@ impl<S: 'static> Collection<S> {
                 header: None,
                 viewport_fill: None,
                 viewport_bottom_pad: 0.0,
+                top_pad: 0.0,
                 vertical_bar: None,
                 overlay: None,
                 empty: None,
@@ -349,6 +351,13 @@ impl<S: 'static> Collection<S> {
     /// Reserves `pad` points below the vertical viewport inside the filled area below `Collection::header` (e.g.
     pub fn viewport_bottom_pad(mut self, pad: f32) -> Self {
         self.cfg.viewport_bottom_pad = pad.max(0.0);
+        self
+    }
+
+    /// Blank space above the first row, inside the scrolled content, for an ungrouped list of
+    /// one entry per line, such as a Columns column.
+    pub fn top_pad(mut self, pad: f32) -> Self {
+        self.cfg.top_pad = pad.max(0.0);
         self
     }
 
@@ -562,11 +571,7 @@ impl<S: 'static> Collection<S> {
         }
         let look = (cfg.look)(s);
         let len = src.len();
-        let per = if st.viewport.w > 0.0 {
-            cfg.lines.per_line(st.viewport.w).max(1)
-        } else {
-            st.per_line.get().max(1)
-        };
+        let per = per_line(&cfg, st.viewport.w, st.per_line.get());
         st.per_line.set(per);
         let map = LineMap::new(per, Some(&st.groups), len);
         let lines = map.count(len);
@@ -579,7 +584,8 @@ impl<S: 'static> Collection<S> {
             .filter(|_| len > 0);
         st.stuck_shown.set(shown);
         let bar_shown = cfg.vertical_bar.is_some_and(|bar| {
-            let shown = vertical_bar_shown(lines, row_height, st.viewport.h, bar);
+            let content_h = lines as f32 * row_height + cfg.top_pad;
+            let shown = vertical_bar_shown(content_h, st.viewport.h, bar);
             st.v_bar_shown.set(shown);
             shown
         });
@@ -614,6 +620,7 @@ impl<S: 'static> Collection<S> {
         let rows = col()
             .key(ROWS)
             .w_full()
+            .pt(cfg.top_pad)
             .growth(GrowthSpec::default())
             .instant_changes()
             .virtual_rows(
@@ -869,15 +876,19 @@ fn wrap_with_header<S: 'static>(
     frame
 }
 
-pub(super) fn vertical_bar_shown(
-    lines: usize,
-    row_height: f32,
-    viewport_h: f32,
-    bar: BarLook,
-) -> bool {
+/// Entries per line: from the viewport once it is laid out, else the last count.
+fn per_line<S>(cfg: &Config<S>, viewport_w: f32, last: usize) -> usize {
+    if viewport_w > 0.0 {
+        cfg.lines.per_line(viewport_w).max(1)
+    } else {
+        last.max(1)
+    }
+}
+
+pub(super) fn vertical_bar_shown(content_h: f32, viewport_h: f32, bar: BarLook) -> bool {
     let trough = (viewport_h - bar.start).max(0.0);
     let track = trough - 2.0 * bar.ends;
-    (lines as f32 * row_height - viewport_h) > 0.5 && track >= bar.min_length
+    (content_h - viewport_h) > 0.5 && track >= bar.min_length
 }
 
 /// Trailing horizontal inset for a single-column row, reserving space for `bar` when shown.

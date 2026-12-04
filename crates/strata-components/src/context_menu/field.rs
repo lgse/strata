@@ -318,6 +318,8 @@ impl<S: 'static, F: Copy + PartialEq + 'static> FieldMenu<S, F> {
             top_width: width(look, &[], &sections),
             max_height: None,
             keeps_text_selection: false,
+            full_width_separators: false,
+            start_aligned: false,
             wheel_handoff: None,
             scroll_bars: vec![scroll_bar],
             look,

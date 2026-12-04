@@ -239,10 +239,7 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx
     let by_keys = tx.by_keys();
     let keyboard = by_keys.then(|| app.sidebar.state.row_box(item)).flatten();
     let pointed = keyboard.unwrap_or_else(|| point.map_or([0.0; 4], |p| [p.x, p.y, 0.0, 0.0]));
-    let at = under(
-        pointed,
-        model.width_with_min(&app.look, min_width(&app.look)),
-    );
+    let at = under(pointed);
     app.sidebar.menu_focus_fallback = None;
     tx.focus(item.key(super::KEY), by_keys);
     app.sidebar
@@ -279,8 +276,9 @@ pub(crate) fn open_focused(app: &mut App, tx: &mut Tx) -> bool {
     open(app, &item, None, tx)
 }
 
-fn under([x, y, w, h]: [f32; 4], width: f32) -> Point {
-    Point::new(x + (w - width) / 2.0, y + h)
+/// The point the menu centres under: the pointer, or the middle of a row's bottom edge.
+fn under([x, y, w, h]: [f32; 4]) -> Point {
+    Point::new(x + w / 2.0, y + h)
 }
 
 /// The probe found the Trash's contents changed: an open Trash menu takes them at once.

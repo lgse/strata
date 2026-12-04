@@ -37,8 +37,9 @@ pub(super) fn geometry<S: 'static>(cfg: &Config<S>, s: &S) -> Box<dyn Collection
                 .inset_y(cfg.row_gap_y)
                 .viewport_height(st.viewport.h),
         ),
-        LineMap::Packed(1) if cfg.row_gap_y > 0.0 => Box::new(
+        LineMap::Packed(1) if cfg.row_gap_y > 0.0 || cfg.top_pad > 0.0 => Box::new(
             crate::contract::UniformRows::new(src.len(), row_height, st.viewport.w)
+                .top(cfg.top_pad)
                 .inset_y(cfg.row_gap_y)
                 .viewport_height(st.viewport.h),
         ),
@@ -871,6 +872,7 @@ pub(super) fn on_layout<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, r: [f32; 4],
     let (src, st) = (cfg.get_mut)(s);
     st.viewport = Rect::from(r);
     st.row_height = row_height;
+    st.top_pad = cfg.top_pad;
     let viewport = st.viewport;
     if r[2] <= 0.0 {
         let changed = cfg
@@ -899,7 +901,8 @@ pub(super) fn on_layout<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, r: [f32; 4],
     }
     if let Some(bar) = cfg.vertical_bar {
         let lines = line_map(cfg, s).count((cfg.get)(s).0.len());
-        let shown = super::vertical_bar_shown(lines, row_height, viewport.h, bar);
+        let content_h = lines as f32 * row_height + cfg.top_pad;
+        let shown = super::vertical_bar_shown(content_h, viewport.h, bar);
         changed |= (cfg.get)(s).1.v_bar_shown.replace(shown) != shown;
     }
     if let Some(on_viewport) = cfg.rest.as_ref().and_then(|r| r.on_viewport.as_ref()) {

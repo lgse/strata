@@ -460,11 +460,12 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
     commands::run(app, &action, on, tx);
 }
 
-const MENU_MIN_WIDTH: f32 = 310.0;
+/// GTK's 310 px floor on its native file menus, less the rows' 8 px margins on each side.
+const MENU_ROWS_MIN_WIDTH: f32 = 294.0;
 
 fn min_width(look: &strata_kit::look::Look) -> f32 {
     let scale = strata_kit::typography::factor(look.kit.ty.ui_compact.size);
-    (MENU_MIN_WIDTH * scale).round()
+    (MENU_ROWS_MIN_WIDTH * scale).round()
 }
 
 fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
@@ -500,7 +501,9 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     .on_intent(chosen)
     .on_dismiss_tx(dismissed);
     if !app.browser.is_chooser_mode() && !preview_text {
-        menu = menu.min_width(min_width(&app.look));
+        menu = menu
+            .min_width(min_width(&app.look))
+            .full_width_separators(true);
     }
     Some(menu.build(app, &app.look, frame.layer))
 }

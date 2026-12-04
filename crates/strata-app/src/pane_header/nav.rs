@@ -80,7 +80,6 @@ fn pane_controls(app: &App, view: &str) -> Vec<String> {
 
 fn push_list_actions(app: &App, depth: Option<usize>, keys: &mut Vec<String>) {
     if let Some(depth) = depth {
-        keys.push("list-sort".to_owned());
         if leftovers::present(app, depth) {
             keys.push("list-leftovers".to_owned());
         }
@@ -91,9 +90,10 @@ fn push_list_actions(app: &App, depth: Option<usize>, keys: &mut Vec<String>) {
             keys.push("list-new-folder".to_owned());
         }
         keys.push("list-refresh".to_owned());
-        if crate::sort::recent_direction_enabled(app, depth) {
+        if crate::sort::direction_enabled(app, depth) {
             keys.push("list-sort-direction".to_owned());
         }
+        keys.push("list-sort".to_owned());
     }
     keys.push(LIST_COLUMNS_BUTTON.to_owned());
 }

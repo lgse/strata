@@ -136,6 +136,8 @@ pub(crate) fn bar(app: &App, spec: PaneHeaderSpec<'_>) -> El {
         .children(actions::pane(app, view));
     if view == crate::icons::VIEW {
         actions = actions.child(thumbnail_size::button(app));
+    }
+    if view == crate::icons::VIEW || view == crate::list::VIEW {
         actions = actions.children(crate::sort::direction_and_menu(app, view));
     }
     actions = actions.children(spec.own);
@@ -344,6 +346,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     )
     .name(tr("Back history"))
     .max_height(history::MAX_HEIGHT)
+    .start_aligned(true)
     .wheel_handoff(WheelHandoff::new(listing, viewports))
     .before_keys(history_menu_key)
     .on_intent(chosen)

@@ -56,9 +56,6 @@ pub(super) fn pane(app: &App, view: &str) -> Vec<El> {
     };
     let list = view == crate::list::VIEW;
     let mut actions = Vec::new();
-    if list {
-        actions.extend(crate::sort::list_menu(app, view));
-    }
     if let Some(button) = leftovers::built(app, depth) {
         actions.push(buttons::on_return(format!("{view}-leftovers"), button));
     }
@@ -70,9 +67,6 @@ pub(super) fn pane(app: &App, view: &str) -> Vec<El> {
         format!("{view}-refresh"),
         refresh::built(app, depth),
     ));
-    if list {
-        actions.extend(crate::sort::recent_direction(app, view));
-    }
     actions
 }
 

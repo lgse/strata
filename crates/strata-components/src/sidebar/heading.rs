@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, KeyEvent, Side, Tx, el, icon, row, text};
+use rune::{El, KeyEvent, Side, TextStyle, Tx, el, icon, row, text};
 use strata_kit::icons::IconName;
 use strata_kit::slots::sidebar as slot;
 
@@ -86,26 +86,33 @@ fn heading_body<S>(
             .help(ctx.labels.heading(section))
             .help_side(Side::Right);
     }
+    // GTK set the title over the row icons and ended the chevron 2 px inside the row.
+    let font = TextStyle {
+        size: look.kit.ty.ui.size * 0.78,
+        weight: 700.0,
+        ..look.ty.heading
+    };
     let chevron_slot = row()
         .key("chevron-slot")
-        .size(chevron_slot_size, chevron_slot_size)
+        .w(chevron_size)
+        .h(chevron_slot_size)
+        .mr(2.0)
         .center()
         .child(chevron)
         .a11y_hidden();
     let mut h = h
-        .pl(slot::ROW_INSET)
-        .pr(super::build::full_row_trailing_pad(look, ctx.bar_shown))
-        .gap(look.space.sm)
+        .pl(((slot::icon_box(look) - slot::icon_glyph(look)) / 2.0).floor())
         .child(
             text(ctx.labels.heading(section))
                 .key("title")
-                .font(look.ty.heading)
+                .font(font)
                 .color(c.text_muted)
                 .a11y_hidden(),
         )
         .child(
             el().key("rule")
                 .h(1.0)
+                .mx(8.0)
                 .grow(1.0)
                 .fill(slot::divider_color(look))
                 .a11y_hidden(),
@@ -114,8 +121,8 @@ fn heading_body<S>(
         h = h.child(
             text(rows.to_string())
                 .key("count")
-                .font(look.ty.heading)
-                .color(c.text_faint)
+                .font(font)
+                .color(c.text_muted)
                 .a11y_hidden(),
         );
     }

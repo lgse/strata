@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Tx, text};
-use rune_kit::{Button, ButtonVariant};
+use rune::{El, Tx};
 use strata_components::header;
 use strata_core::{
     i18n::tr,
-    model::{SortDirection, SortKey, ViewPreferences},
+    model::{SortDirection, SortKey},
 };
-use strata_desktop::settings::{ListColumnId, Preferences};
 use strata_kit::icons::IconName;
 
 use super::{Opener, open_at, toggle};
-use crate::{App, buttons, shell};
+use crate::{App, buttons};
 
 pub(crate) fn direction_enabled(app: &App, depth: usize) -> bool {
     let prefs = app.browser.column_preferences(depth).unwrap_or_default();
     !matches!(prefs.sort_key, SortKey::DeviceOrder | SortKey::Unsorted)
-}
-
-pub(crate) fn recent_direction_enabled(app: &App, depth: usize) -> bool {
-    app.browser
-        .location_at(depth)
-        .is_some_and(|location| location.is_recent_root())
-        && direction_enabled(app, depth)
 }
 
 pub(crate) fn column(app: &App, depth: usize) -> [El; 2] {
@@ -32,12 +23,11 @@ pub(crate) fn column(app: &App, depth: usize) -> [El; 2] {
     )
     .tab_index(-1);
     let anchor = format!("columns-sort-{depth}");
-    let menu =
-        buttons::on_return(anchor.clone(), menu_button(app, depth, &anchor, false)).tab_index(-1);
+    let menu = buttons::on_return(anchor.clone(), menu_button(app, depth, &anchor)).tab_index(-1);
     [direction, menu]
 }
 
-/// Icons' direction button and Sort by, after the thumbnail size, over the view keyed `view`.
+/// The single-pane direction button and Sort by, over the view keyed `view`.
 pub(crate) fn direction_and_menu(app: &App, view: &str) -> Vec<El> {
     let Some(depth) = app.browser.active_depth() else {
         return Vec::new();
@@ -48,34 +38,11 @@ pub(crate) fn direction_and_menu(app: &App, view: &str) -> Vec<El> {
             format!("{view}-sort-direction"),
             direction_button(app, depth),
         ),
-        buttons::on_return(anchor.clone(), menu_button(app, depth, &anchor, false)),
+        buttons::on_return(anchor.clone(), menu_button(app, depth, &anchor)),
     ]
 }
 
-pub(crate) fn list_menu(app: &App, view: &str) -> Option<El> {
-    let depth = app.browser.active_depth()?;
-    let anchor = format!("{view}-sort");
-    Some(buttons::on_return(
-        anchor.clone(),
-        menu_button(app, depth, &anchor, true),
-    ))
-}
-
-pub(crate) fn recent_direction(app: &App, view: &str) -> Option<El> {
-    let depth = app.browser.active_depth()?;
-    let recent = app
-        .browser
-        .location_at(depth)
-        .is_some_and(|location| location.is_recent_root());
-    recent.then(|| {
-        buttons::on_return(
-            format!("{view}-sort-direction"),
-            direction_button(app, depth),
-        )
-    })
-}
-
-fn menu_button(app: &App, depth: usize, anchor: &str, list: bool) -> El {
+fn menu_button(app: &App, depth: usize, anchor: &str) -> El {
     let look = &app.look;
     let pressed = open_at(app, anchor);
     let owned = anchor.to_owned();
@@ -83,23 +50,13 @@ fn menu_button(app: &App, depth: usize, anchor: &str, list: bool) -> El {
         let opener = Opener {
             depth,
             anchor: owned.clone(),
-            list,
         };
         toggle(app, opener, tx);
     };
-    let label = list.then(|| labelled(app, depth)).flatten();
-    match label {
-        Some(label) => Button::new(label.clone())
-            .variant(ButtonVariant::Ghost)
-            .label_with(move |font, ink| text(label).font(font).color(ink))
-            .on_press_tx(press)
-            .build(&look.kit)
-            .expanded(pressed),
-        None => header::action(look, IconName::ViewSettings, &app.sort.labels.choose)
-            .on_press_tx(press)
-            .build(&look.accent_icon_kit())
-            .expanded(pressed),
-    }
+    header::action(look, IconName::ViewSettings, &app.sort.labels.choose)
+        .on_press_tx(press)
+        .build(&look.accent_icon_kit())
+        .expanded(pressed)
 }
 
 fn direction_button(app: &App, depth: usize) -> El {
@@ -138,51 +95,4 @@ fn reverse(app: &mut App, depth: usize) {
         SortDirection::Descending => SortDirection::Ascending,
     };
     browser.set_sort_direction(depth, direction);
-}
-
-fn labelled(app: &App, depth: usize) -> Option<String> {
-    let prefs = app.browser.column_preferences(depth).unwrap_or_default();
-    let settings = shell::preferences(app);
-    if !needs_label(prefs, settings) {
-        return None;
-    }
-    let mut field = app.sort.labels.field(prefs.sort_key).to_owned();
-    if special_names(prefs) {
-        let order = if prefs.name_comparison.natural {
-            &app.sort.labels.natural
-        } else {
-            &app.sort.labels.alphabetical
-        };
-        field = rust_i18n::t!("%{field} · %{order}", field = field, order = order).to_string();
-        if prefs.name_comparison.case_sensitive {
-            field = rust_i18n::t!("%{field} · case-sensitive", field = field).to_string();
-        }
-    }
-    let direction = if prefs.sort_direction == SortDirection::Ascending {
-        "↑"
-    } else {
-        "↓"
-    };
-    Some(
-        rust_i18n::t!(
-            "Sort: %{field} %{direction}",
-            field = field,
-            direction = direction
-        )
-        .to_string(),
-    )
-}
-
-fn special_names(prefs: ViewPreferences) -> bool {
-    prefs.sort_key == SortKey::Name
-        && (!prefs.name_comparison.natural || prefs.name_comparison.case_sensitive)
-}
-
-fn needs_label(prefs: ViewPreferences, settings: &Preferences) -> bool {
-    !matches!(prefs.sort_key, SortKey::Unsorted | SortKey::DeviceOrder)
-        && (special_names(prefs)
-            || !ListColumnId::ALL.into_iter().any(|column| {
-                column.definition().sort_key == Some(prefs.sort_key)
-                    && crate::list::is_column_visible(settings, column)
-            }))
 }

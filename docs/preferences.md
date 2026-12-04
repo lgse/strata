@@ -183,11 +183,9 @@ discovery order, retaining that order within the folder/file groups when Folders
 first is on. Returning to Unsorted reloads the directory. Its direction and
 name-comparison controls are disabled.
 
-List view keeps an icon-only sort menu before Refresh. A labelled **Sort** control
-appears when the active field has no visible matching column, or Name uses a
-non-default comparison. Unsorted and camera device order have no label or column
-arrow; a hidden sort column remains active. The List sort menu includes Ascending
-and Descending, including for fields without a matching column header.
+List view has the same direction button and sort menu as Icons, after Refresh.
+Unsorted and camera device order disable the direction button and show no column
+arrow; a hidden sort column remains active.
 
 The column picker also offers **Duration** for audio and video, **Dimensions**
 for images and video, and **Created** for files and folders. These start hidden.

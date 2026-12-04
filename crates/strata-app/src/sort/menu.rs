@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Cursor, El, Tx, col, el, icon, row, spacer, text};
-use strata_core::model::{FolderSort, NameComparison, SortDirection, SortKey, ViewPreferences};
+use strata_core::model::{FolderSort, NameComparison, SortKey, ViewPreferences};
 use strata_desktop::settings::folder_sort_policy::{self, DefaultSort};
 use strata_kit::{icons::IconName, look::Look, typography};
 
@@ -14,8 +14,6 @@ use crate::{
 };
 
 pub(super) const SURFACE: &str = "sort-menu";
-const ASCENDING: &str = "sort-ascending";
-const DESCENDING: &str = "sort-descending";
 const NATURAL: &str = "sort-natural";
 const ALPHABETICAL: &str = "sort-alphabetical";
 const CASE_SENSITIVE: &str = "sort-case-sensitive";
@@ -40,7 +38,6 @@ pub(super) const FIELDS: [(&str, SortKey, &str); 10] = [
 struct Shown {
     prefs: ViewPreferences,
     fields: Vec<(&'static str, SortKey, &'static str)>,
-    list: bool,
     is_recent: bool,
     make_default: bool,
     reset: bool,
@@ -69,7 +66,6 @@ impl Shown {
         Self {
             prefs,
             fields,
-            list: open.list,
             is_recent,
             make_default,
             reset: matches!(folder_sort, FolderSort::Saved(..)),
@@ -83,13 +79,6 @@ impl Shown {
         )
     }
 
-    fn direction_live(&self) -> bool {
-        !matches!(
-            self.prefs.sort_key,
-            SortKey::Unsorted | SortKey::DeviceOrder
-        )
-    }
-
     fn folders_live(&self) -> bool {
         !self.is_recent && self.prefs.sort_key != SortKey::Recency
     }
@@ -97,9 +86,6 @@ impl Shown {
     /// The rows the keys move through, in order: the sensitive ones that show.
     fn stops(&self) -> Vec<&'static str> {
         let mut stops: Vec<_> = self.fields.iter().map(|(_, _, key)| *key).collect();
-        if self.list && self.direction_live() {
-            stops.extend([ASCENDING, DESCENDING]);
-        }
         if self.names_live() {
             stops.extend([NATURAL, ALPHABETICAL, CASE_SENSITIVE]);
         }
@@ -145,11 +131,6 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
                 },
             )
         }));
-    if shown.list {
-        body = body
-            .child(separator(look))
-            .children(direction_rows(app, &shown));
-    }
     body = body
         .child(separator(look))
         .child(heading(look, &labels.name_order))
@@ -213,39 +194,6 @@ fn field_row(app: &App, key: SortKey, row_key: &'static str) -> Row {
         sensitive: true,
         press,
     }
-}
-
-fn direction_rows(app: &App, shown: &Shown) -> Vec<El> {
-    let labels = &app.sort.labels;
-    let ascending = shown.prefs.sort_direction == SortDirection::Ascending;
-    let row = |key, name, checked, press| Row {
-        key,
-        role: "menuitemradio",
-        name,
-        description: None,
-        checked,
-        sensitive: shown.direction_live(),
-        press,
-    };
-    vec![
-        option(
-            &app.look,
-            row(ASCENDING, labels.ascending.clone(), ascending, |app, _| {
-                direction(app, SortDirection::Ascending);
-            }),
-        ),
-        option(
-            &app.look,
-            row(
-                DESCENDING,
-                labels.descending.clone(),
-                !ascending,
-                |app, _| {
-                    direction(app, SortDirection::Descending);
-                },
-            ),
-        ),
-    ]
 }
 
 fn name_rows(app: &App, shown: &Shown) -> Vec<El> {
@@ -428,12 +376,6 @@ fn field(app: &mut App, key: SortKey) {
         .column_preferences(depth)
         .is_some_and(|prefs| prefs.sort_key == key);
     browser.set_sort_key(depth, if active { SortKey::Unsorted } else { key });
-}
-
-fn direction(app: &mut App, direction: SortDirection) {
-    if let Some(depth) = depth(app) {
-        app.browser.clone().set_sort_direction(depth, direction);
-    }
 }
 
 fn names(app: &mut App, change: fn(&mut NameComparison)) {

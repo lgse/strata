@@ -180,16 +180,15 @@ fn test_sort_views(mut host: Offscreen) {
     press(&mut host, Key::Escape, plain);
     assert_eq!(focused(&mut host).as_deref(), Some("icons-sort"));
 
-    // List: optional Duration sort + heading direction toggle.
+    // List: Icons' direction button and menu, plus the heading's direction toggle.
     switch_view(&mut host, "view-list");
     open_menu(&mut host, "list-sort");
     assert!(drawn(&host, "sort-field-duration") && drawn(&host, "sort-field-dimensions"));
     click(&mut host, "sort-field-duration");
     assert!(host.run_until(PATIENCE, |h| sorted_by(h, depth) == Some(SortKey::Duration)));
     press(&mut host, Key::Escape, plain);
-    assert!(host.run_until(PATIENCE, |h| {
-        node(&h.tree(), "list-sort").is_some_and(|b| view::text(b, "name") == "Sort: Duration ↑")
-    }));
+    click(&mut host, "list-sort-direction");
+    assert!(host.run_until(PATIENCE, |h| sorted(h, depth, SortDirection::Descending)));
 
     host.runtime().update(|app: &mut App, _| {
         shell::saved(app).change(|s| {
@@ -199,19 +198,16 @@ fn test_sort_views(mut host: Offscreen) {
         app.list.sync_columns(&prefs, false);
     });
     idle(&mut host);
-    assert!(host.run_until(PATIENCE, |h| {
-        node(&h.tree(), "list-sort").is_some_and(|b| view::text(b, "name") == "Choose sort field")
-            && drawn(h, "head-duration")
-    }));
+    assert!(host.run_until(PATIENCE, |h| drawn(h, "head-duration")));
     click(&mut host, "head-duration");
-    assert!(host.run_until(PATIENCE, |h| {
-        h.app()
-            .browser()
-            .column_preferences(depth)
-            .is_some_and(|p| {
-                p.sort_key == SortKey::Duration && p.sort_direction == SortDirection::Descending
-            })
-    }));
+    assert!(host.run_until(PATIENCE, |h| sorted(h, depth, SortDirection::Ascending)));
+}
+
+fn sorted(h: &Offscreen, depth: usize, direction: SortDirection) -> bool {
+    h.app()
+        .browser()
+        .column_preferences(depth)
+        .is_some_and(|p| p.sort_key == SortKey::Duration && p.sort_direction == direction)
 }
 
 #[test]

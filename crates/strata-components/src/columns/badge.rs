@@ -209,9 +209,9 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             let mut content = row()
                 .w_full()
                 .h_full()
-                .gap(look.space.sm)
+                .gap(look.space.md)
                 .center_y()
-                .child(row_icon)
+                .child(row_icon.ml(1.0))
                 .child(middle);
             if rcx.entry.kind.is_folder_like() {
                 content = content.child(folder_chevron(look, rcx));
@@ -273,8 +273,7 @@ fn chip(look: &Look, t: &str, rcx: &RowCx<'_>, hover_live: bool) -> El {
         kit.c.surface_raised
     };
     let inset = tokens::badge_inset(look);
-    let inner_h = look.row.columns - 2.0 * super::view::ROW_GAP_Y;
-    let h = (inner_h - 2.0 * inset).max(1.0);
+    let h = (look.row.columns - 2.0 * inset).max(1.0);
     text(t.to_owned())
         .key(BADGE)
         .font(kit.ty.small)
