@@ -21,7 +21,7 @@ fn trash_keys_wait_for_confirmation(fixture: &KeyboardFixture, directory: &Path)
     }
 }
 
-/// `d d` confirms from any button; Ctrl+Z brings the item back.
+/// `d d` confirms from any button; Ctrl+Z brings the item back selected.
 fn d_d_confirms_and_undo_restores(fixture: &KeyboardFixture, directory: &Path) {
     let browser = fixture.view.browser();
     move_to_named(fixture, &browser, "a.txt");
@@ -36,6 +36,10 @@ fn d_d_confirms_and_undo_restores(fixture: &KeyboardFixture, directory: &Path) {
     focus_files(fixture);
     undo(fixture);
     wait_until(|| directory.join("a.txt").exists());
+    wait_until(|| {
+        focused_name(&browser) == "a.txt"
+            && matches!(browser.selected_entries().as_slice(), [entry] if entry.display_name == "a.txt")
+    });
 }
 
 /// Shift+D and Shift+Delete focus Permanently delete, which the size summary
@@ -97,6 +101,8 @@ fn tenxer_delete_confirms_trash_and_permanent_deletion() {
 
             trash_keys_wait_for_confirmation(&fixture, &directory);
             d_d_confirms_and_undo_restores(&fixture, &directory);
+            // The next commands target the cursor; 10xer keeps the restored fill as it moves.
+            fixture.view.browser().clear_active_selection();
             permanent_keys_cancel_with_escape(&fixture, &directory);
             d_never_confirms_permanent_deletion(&fixture, &directory);
             enter_confirms_permanent_deletion(&fixture, &directory);

@@ -208,6 +208,18 @@ impl ViewState {
         self.pending_properties.take();
     }
 
+    pub(super) fn reselect_restored_entries(self: &Rc<Self>, locations: &[Location]) {
+        let Some(folder) = locations.first().and_then(Location::parent) else {
+            return;
+        };
+        let Some(depth) = self.browser.open_depth(&folder) else {
+            return;
+        };
+        self.pending_location_selection
+            .replace(Some((folder, locations.to_vec())));
+        self.reveal_pending_transfer_at(depth);
+    }
+
     pub(super) fn reveal_pending_transfer_at(self: &Rc<Self>, depth: usize) -> bool {
         let (selected, complete) = {
             let pending = self.pending_location_selection.borrow();

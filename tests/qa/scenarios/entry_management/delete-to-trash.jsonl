@@ -4,3 +4,5 @@
 {"fs":{"path":"todo.txt","exists":false},"message":"the file to leave the fixture tree"}
 {"wait":{"entry_gone":"todo.txt"},"message":"the entry 'todo.txt' to disappear"}
 {"fs":{"path":"$data/Trash/files","empty":false},"timeout_ms":0,"message":"the file should be recoverable from the isolated trash directory"}
+{"key":"ctrl+z"}
+{"wait":{"all":[{"selected":["todo.txt"],"dir":"$root"},{"focused":"todo.txt"}]},"message":"Undo to select and focus the restored file"}

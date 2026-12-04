@@ -3,10 +3,9 @@
 use super::entry_animation::{animate, bounds_in_overlay, collect_entry_targets};
 use crate::model::FileEntry;
 use crate::ui::modal::window_overlay;
-use gtk::glib;
-use gtk::gsk::prelude::IsRenderNode;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
+use gtk::{cairo, glib};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
@@ -14,6 +13,7 @@ const DURATION: Duration = Duration::from_millis(560);
 const MIN_FRAGMENT_BUDGET: usize = 80;
 const MAX_FRAGMENT_BUDGET: usize = 192;
 const FRAGMENTS_PER_ROW: usize = 48;
+const FALL_DISTANCE: f64 = 14.0;
 
 pub(super) struct PreparedDissolve {
     overlay: gtk::Overlay,
@@ -36,23 +36,16 @@ impl Drop for PreparedDissolve {
     }
 }
 
-#[derive(Clone)]
 struct FragmentMotion {
     source: gtk::graphene::Rect,
     offset: (f64, f64),
     delay: f64,
 }
 
-#[derive(Clone)]
-struct Fragment {
-    node: gtk::gsk::RenderNode,
-    motion: FragmentMotion,
-}
-
-#[derive(Clone)]
 struct DissolveRow {
     origin: gtk::graphene::Point,
-    fragments: Vec<Fragment>,
+    image: cairo::ImageSurface,
+    fragments: Vec<FragmentMotion>,
 }
 
 mod imp {
@@ -61,6 +54,7 @@ mod imp {
     #[derive(Default)]
     pub(super) struct DissolveCanvas {
         pub(super) rows: RefCell<Vec<DissolveRow>>,
+        pub(super) paint_bounds: Cell<gtk::graphene::Rect>,
         pub(super) backdrop: RefCell<Option<gtk::gsk::RenderNode>>,
         pub(super) progress: Cell<f64>,
     }
@@ -79,10 +73,15 @@ mod imp {
             if let Some(backdrop) = self.backdrop.borrow().as_ref() {
                 snapshot.append_node(backdrop);
             }
+            // One bounded node for every tile instead of a transformed opacity node per tile.
+            let cr = snapshot.append_cairo(&self.paint_bounds.get());
+            cr.set_antialias(cairo::Antialias::None);
             let progress = self.progress.get();
             for row in self.rows.borrow().iter() {
-                for fragment in &row.fragments {
-                    snapshot_fragment(snapshot, row, fragment, progress);
+                for tile in &row.fragments {
+                    if tile.paint(&cr, row, progress).is_err() {
+                        return;
+                    }
                 }
             }
         }
@@ -96,9 +95,10 @@ glib::wrapper! {
 }
 
 impl DissolveCanvas {
-    fn new(rows: Vec<DissolveRow>) -> Self {
+    fn new(rows: Vec<DissolveRow>, paint_bounds: gtk::graphene::Rect) -> Self {
         let canvas: Self = glib::Object::new();
         canvas.imp().rows.replace(rows);
+        canvas.imp().paint_bounds.set(paint_bounds);
         canvas.set_halign(gtk::Align::Fill);
         canvas.set_valign(gtk::Align::Fill);
         canvas.set_hexpand(true);
@@ -146,7 +146,7 @@ pub(super) fn prepare_dissolve(
     let mut rendered_rows = Vec::with_capacity(measured.len());
     let mut rendered_bounds = Vec::with_capacity(measured.len());
     for (index, (row, bounds)) in measured.iter().enumerate() {
-        let Some(node) = snapshot_row(row, bounds.width(), bounds.height()) else {
+        let Some(image) = rasterize_row(row, bounds) else {
             continue;
         };
         let fragments = fragments_for_size(
@@ -155,22 +155,26 @@ pub(super) fn prepare_dissolve(
             tile_size,
             index,
             &mut random,
-        )
-        .into_iter()
-        .map(|motion| Fragment {
-            node: gtk::gsk::ClipNode::new(&node, &motion.source).upcast(),
-            motion,
-        })
-        .collect();
+        );
         rendered_bounds.push(*bounds);
         rendered_rows.push(DissolveRow {
             origin: gtk::graphene::Point::new(bounds.x(), bounds.y()),
+            image,
             fragments,
         });
     }
-    if rendered_rows.is_empty() {
-        return None;
-    }
+    let bleed = rendered_rows
+        .iter()
+        .flat_map(|row| &row.fragments)
+        .fold(0.0_f64, |max, tile| {
+            max.max(tile.offset.0.abs())
+                .max(tile.offset.1.abs() + FALL_DISTANCE)
+        }) as f32;
+    let paint_bounds = rendered_bounds
+        .iter()
+        .copied()
+        .reduce(|all, bounds| all.union(&bounds))?
+        .inset_r(-bleed, -bleed);
 
     let source_bounds = bounds_in_overlay(source, &overlay)?;
     let source_node = snapshot_row(source, source_bounds.width(), source_bounds.height())?;
@@ -193,8 +197,12 @@ pub(super) fn prepare_dissolve(
         backdrop.restore();
         backdrop.pop();
     }
-    let canvas = DissolveCanvas::new(rendered_rows);
-    canvas.imp().backdrop.replace(backdrop.to_node());
+    let canvas = DissolveCanvas::new(rendered_rows, paint_bounds);
+    canvas.imp().backdrop.replace(
+        backdrop
+            .to_node()
+            .map(|node| flatten(source, node, &source_bounds)),
+    );
     Some(PreparedDissolve {
         overlay,
         canvas,
@@ -283,30 +291,73 @@ fn snapshot_row(row: &gtk::Widget, width: f32, height: f32) -> Option<gtk::gsk::
     snapshot.to_node()
 }
 
-fn snapshot_fragment(
-    snapshot: &gtk::Snapshot,
-    row: &DissolveRow,
-    fragment: &Fragment,
-    progress: f64,
-) {
-    let motion = &fragment.motion;
-    let local = ((progress - motion.delay) / (1.0 - motion.delay)).clamp(0.0, 1.0);
-    let movement = ease_out_cubic(local);
-    let opacity = 1.0 - ease_in_cubic(local);
-    if opacity <= 0.0 {
-        return;
-    }
+fn rasterize_row(row: &gtk::Widget, bounds: &gtk::graphene::Rect) -> Option<cairo::ImageSurface> {
+    let node = snapshot_row(row, bounds.width(), bounds.height())?;
+    let scale = row.native()?.surface()?.scale();
+    let image = cairo::ImageSurface::create(
+        cairo::Format::ARgb32,
+        (f64::from(bounds.width()) * scale).ceil() as i32,
+        (f64::from(bounds.height()) * scale).ceil() as i32,
+    )
+    .ok()?;
+    image.set_device_scale(scale, scale);
+    let cr = cairo::Context::new(&image).ok()?;
+    node.draw(&cr);
+    cr.status().ok()?;
+    Some(image)
+}
 
-    let lift = motion.offset.1 * movement + 14.0 * local * local;
-    snapshot.save();
-    snapshot.translate(&gtk::graphene::Point::new(
-        row.origin.x() + (motion.offset.0 * movement) as f32,
-        row.origin.y() + lift as f32,
-    ));
-    snapshot.push_opacity(opacity);
-    snapshot.append_node(&fragment.node);
-    snapshot.pop();
-    snapshot.restore();
+// Every frame redraws the frozen list under the tiles; one texture costs far less than its nodes.
+fn flatten(
+    widget: &gtk::Widget,
+    node: gtk::gsk::RenderNode,
+    bounds: &gtk::graphene::Rect,
+) -> gtk::gsk::RenderNode {
+    let Some((renderer, scale)) = widget
+        .native()
+        .and_then(|native| Some((native.renderer()?, native.surface()?.scale() as f32)))
+    else {
+        return node;
+    };
+    let scaled =
+        gtk::gsk::TransformNode::new(&node, Some(&gtk::gsk::Transform::new().scale(scale, scale)));
+    let viewport = gtk::graphene::Rect::new(
+        bounds.x() * scale,
+        bounds.y() * scale,
+        bounds.width() * scale,
+        bounds.height() * scale,
+    );
+    let texture = renderer.render_texture(&scaled, Some(&viewport));
+    gtk::gsk::TextureNode::new(&texture, bounds).upcast()
+}
+
+impl FragmentMotion {
+    fn paint(
+        &self,
+        cr: &cairo::Context,
+        row: &DissolveRow,
+        progress: f64,
+    ) -> Result<(), cairo::Error> {
+        let local = ((progress - self.delay) / (1.0 - self.delay)).clamp(0.0, 1.0);
+        if local >= 1.0 {
+            return Ok(());
+        }
+        let movement = ease_out_cubic(local);
+        let x = f64::from(row.origin.x()) + self.offset.0 * movement;
+        let y =
+            f64::from(row.origin.y()) + self.offset.1 * movement + FALL_DISTANCE * local * local;
+        cr.save()?;
+        cr.rectangle(
+            x + f64::from(self.source.x()),
+            y + f64::from(self.source.y()),
+            self.source.width().into(),
+            self.source.height().into(),
+        );
+        cr.clip();
+        cr.set_source_surface(&row.image, x, y)?;
+        cr.paint_with_alpha(1.0 - ease_in_cubic(local))?;
+        cr.restore()
+    }
 }
 
 fn bounds_intersect_viewport(bounds: gtk::graphene::Rect, width: i32, height: i32) -> bool {

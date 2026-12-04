@@ -37,6 +37,45 @@ fn another_browser_can_undo_the_latest_trash_operation() {
 }
 
 #[test]
+fn partial_trash_undo_reselects_only_restored_siblings_without_following_navigation() {
+    let folder = Location::local("/fixture");
+    let here = Location::local("/fixture/a.txt");
+    let failed = Location::local("/fixture/b.txt");
+    let elsewhere = Location::local("/other/c.txt");
+    for leave_and_return in [false, true] {
+        let browser = operating_browser();
+        browser.navigate(folder.clone());
+        let events = record_events(&browser);
+        let (request_id, emit) = start_replay(
+            &browser,
+            trash_undo(vec![here.clone(), failed.clone(), elsewhere.clone()]),
+            OperationSetup::Restoration,
+        );
+        if leave_and_return {
+            browser.navigate(Location::local("/other"));
+            browser.navigate(folder.clone());
+        }
+        emit(OperationEvent::RestoreCompletedWithErrors {
+            request_id,
+            restored_locations: Vec::new(),
+            restored: vec![here.clone(), elsewhere.clone()],
+            message: "one restore failed".into(),
+        });
+        let events = events.borrow();
+        let selection = events.iter().find_map(|event| match event {
+            BrowserEvent::RestorationFinished { reselect, .. } => Some(reselect.as_slice()),
+            _ => None,
+        });
+        let expected = if leave_and_return {
+            &[][..]
+        } else {
+            std::slice::from_ref(&here)
+        };
+        assert_eq!(selection, Some(expected));
+    }
+}
+
+#[test]
 fn the_undo_history_drops_its_oldest_entry_once_full() {
     let numbered = |index| trash_undo(vec![Location::local(format!("/fixture/{index}.txt"))]);
     for index in 0..MAX_UNDO_HISTORY + 1 {

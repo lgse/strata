@@ -194,7 +194,11 @@ impl ViewState {
             BrowserEvent::RestorationProgress { completed, total } => {
                 self.update_item_progress(*completed, *total);
             }
-            BrowserEvent::RestorationFinished { succeeded } => {
+            BrowserEvent::RestorationFinished {
+                succeeded,
+                reselect,
+            } => {
+                self.reselect_restored_entries(reselect);
                 self.on_restoration_finished(*succeeded);
             }
             BrowserEvent::OperationFailed {
