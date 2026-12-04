@@ -54,7 +54,7 @@ fn wait_run_focused(host: &mut Offscreen) {
                     .is_some_and(|k| k.starts_with("run-confirm-") && k.ends_with("-primary"))
         })
         .unwrap();
-    assert!(btn.focused && btn.focus_visible);
+    assert!(btn.focused && !btn.focus_visible);
 }
 
 #[test]

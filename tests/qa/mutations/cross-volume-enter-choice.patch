@@ -8,5 +8,5 @@ diff --git a/crates/strata-app/src/drop_dialog.rs b/crates/strata-app/src/drop_d
 -        .primary(tr("Copy"), |app| choose(app, false))
 +        .primary(tr("Copy"), dismiss)
          .initial_focus(Focus::Primary)
-         .initial_focus_ring(true)
          .default_button(false)
+         .close_label(tr("Close dialog"))
