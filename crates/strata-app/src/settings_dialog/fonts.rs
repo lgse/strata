@@ -3,11 +3,15 @@
 //! The Settings dialog's text styles, as its GTK stylesheet set them.
 
 use rune::{El, TextStyle, icon};
-use strata_kit::{icons::IconName, look::Look, typography::hinted};
+use strata_kit::{
+    icons::IconName,
+    look::Look,
+    typography::{gtk_line, hinted},
+};
 
 /// A line as tall as GTK laid it out: the font's own height, not the ramp's looser one.
 fn natural(style: TextStyle) -> TextStyle {
-    hinted(style).lh((style.size * 1.4).ceil())
+    hinted(style).lh(gtk_line(style.size))
 }
 
 /// Body text, control labels and values: the interface size at the regular weight.

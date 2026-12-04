@@ -510,11 +510,13 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
     memo(row_key(id), version, || item(cfg, frame, s, &rcx))
 }
 
+/// A row being renamed holds the focus, so its view counts as focused.
 fn is_unfocused_selected_open_path(frame: &Frame, state: RowState) -> bool {
     state.marks.active_path
         && !state.marks.active_parent
         && state.selected
         && !frame.focused
+        && !state.renaming
         && !frame.context_selection
 }
 

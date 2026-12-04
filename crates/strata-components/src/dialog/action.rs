@@ -11,6 +11,7 @@ use rune_kit::{ButtonVariant, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
+use super::chrome::Chrome;
 use super::footer_button::{self, FooterButton};
 use super::shell::DialogShell;
 use super::text::{attach_leading_bullets, keep_words_whole};
@@ -58,15 +59,12 @@ pub const RESERVED: &[&str] = &[
 ];
 
 /// GTK's `.action-dialog-header`, `-body` and `-actions` spacing.
-const HEADER_PAD_Y: f32 = 14.0;
 const PAD_X: f32 = 20.0;
 const HEADER_GAP: f32 = 12.0;
 const HEADING_GAP: f32 = 1.0;
 const BODY_PAD_Y: f32 = 14.0;
 const BODY_GAP: f32 = 12.0;
-const FOOTER_PAD_TOP: f32 = 10.0;
 const TOOL_FOOTER_PAD_TOP: f32 = 12.0;
-const FOOTER_PAD_BOTTOM: f32 = 12.0;
 const FOOTER_GAP: f32 = 8.0;
 /// GTK's `.action-dialog-close`: a 28 px square around a 16 px glyph.
 const CLOSE_SIZE: f32 = 28.0;
@@ -151,12 +149,8 @@ fn record_header_height(id: &(u64, String), height: f32, prev_top: f32, close_si
     (close_button_top(height, close_size) - prev_top).abs() > 0.25
 }
 
-fn estimated_header_height(
-    look: &Look,
-    has_icon: bool,
-    has_subtitle: bool,
-    has_loading: bool,
-) -> f32 {
+fn estimated_header_height(look: &Look, chrome: Chrome, has: [bool; 3]) -> f32 {
+    let [has_icon, has_subtitle, has_loading] = has;
     let mut content_h = title_font(look).line_px();
     if has_subtitle {
         content_h += HEADING_GAP + subtitle_font(look).line_px();
@@ -167,7 +161,8 @@ fn estimated_header_height(
     if has_loading {
         content_h = content_h.max(look.icon_size.md);
     }
-    2.0 * HEADER_PAD_Y + content_h.max(CLOSE_SIZE) + 1.0
+    let rule = if chrome.header_rule { 1.0 } else { 0.0 };
+    chrome.header_top + chrome.header_bottom + content_h.max(CLOSE_SIZE) + rule
 }
 
 fn body_bar(key: &str) -> Bar {
@@ -210,6 +205,7 @@ fn body_bar_look(look: &Look) -> BarLook {
 enum Body {
     El(Box<El>),
     Message(String),
+    Selectable(String, String),
 }
 
 /// A button's or a dismissal's handler, with the change's `Tx`.
@@ -292,8 +288,8 @@ fn rule_color(look: &Look) -> Color {
 fn footer_fit<S>(
     footer: &[(&Action<S>, ButtonVariant)],
     look: &Look,
-    tool_width: Option<f32>,
-    start_w: Option<f32>,
+    (tool_width, start_w): (Option<f32>, Option<f32>),
+    pad_x: f32,
 ) -> FooterFit {
     let buttons_w: f32 = match tool_width {
         Some(w) => w * footer.len() as f32,
@@ -305,7 +301,7 @@ fn footer_fit<S>(
     let gaps_w = FOOTER_GAP * footer.len().saturating_sub(1) as f32;
     let start_w = start_w.map_or(0.0, |w| w + FOOTER_GAP);
     FooterFit {
-        pad_x: 2.0 * PAD_X,
+        pad_x: 2.0 * pad_x,
         needed: buttons_w + gaps_w + start_w,
         multi: footer.len() + usize::from(start_w > 0.0) > 1,
     }
@@ -401,6 +397,7 @@ pub struct StrataDialog<S> {
     footer_start: Option<(El, f32)>,
     tool_actions: bool,
     fill_actions: bool,
+    chrome: Chrome,
     shell: DialogShell<S>,
     dismiss: Handler<S>,
 }
@@ -444,6 +441,7 @@ impl<S: 'static> StrataDialog<S> {
             footer_start: None,
             tool_actions: false,
             fill_actions: false,
+            chrome: Chrome::ACTION,
             dismiss,
         }
     }
@@ -513,6 +511,16 @@ impl<S: 'static> StrataDialog<S> {
 
     pub fn message(mut self, message: impl Into<String>) -> Self {
         self.body.push(Body::Message(message.into()));
+        self
+    }
+
+    /// A [`StrataDialog::message`] the user can select, keyed `key`.
+    pub fn selectable_message(
+        mut self,
+        key: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        self.body.push(Body::Selectable(key.into(), message.into()));
         self
     }
 
@@ -652,6 +660,13 @@ impl<S: 'static> StrataDialog<S> {
     }
 
     /// Leaves the body without padding or gaps, for children that bring their own.
+    /// The header's and footer's padding and rule: `Chrome::ACTION` unless a dialog class
+    /// gave GTK's panel its own.
+    pub fn chrome(mut self, chrome: Chrome) -> Self {
+        self.chrome = chrome;
+        self
+    }
+
     pub fn flush_body(mut self, on: bool) -> Self {
         self.flush_body = on;
         self
@@ -828,7 +843,7 @@ impl<S: 'static> StrataDialog<S> {
             .key(close_key.clone())
             .focus_ring(2.0, 1.0, look.kit.c.text_accent.alpha(0.52))
             .frame_motion(Anim::INSTANT)
-            .pin(None, Some(close_top), Some(PAD_X), None);
+            .pin(None, Some(close_top), Some(self.chrome.pad_x), None);
         if self.initial == Focus::Close {
             close = autofocus_button::<S>(close, &close_key, show_initial_ring);
         }
@@ -886,12 +901,12 @@ impl<S: 'static> StrataDialog<S> {
                 .fold(0.0, f32::max)
         });
         let start_w = start.as_ref().map(|(_, w)| *w);
-        let fit = footer_fit(footer, look, tool_width, start_w);
+        let fit = footer_fit(footer, look, (tool_width, start_w), self.chrome.pad_x);
         let width_id = dialog_layout_id(&self.key);
         let stacked =
             fit.stacks(stored_footer_width(&width_id).unwrap_or(self.shell.panel_width()));
         let defaults = self.default_button && self.primary.is_some();
-        let mut buttons = footer_frame(look, stacked, self.tool_actions, start);
+        let mut buttons = footer_frame(look, (stacked, self.tool_actions), self.chrome, start);
         for (i, (action, variant)) in footer.iter().enumerate() {
             let mut b = match tool_width {
                 Some(w) => action.tool_button(look, w, (stacked, self.fill_actions)),
@@ -917,23 +932,12 @@ impl<S: 'static> StrataDialog<S> {
         })
     }
 
-    fn build_header(&self, look: &Look, danger: bool) -> (El, f32) {
-        let kit = &look.kit;
-        let header_id = dialog_layout_id(&self.key);
-        let header_h = stored_header_height(&header_id).unwrap_or_else(|| {
-            estimated_header_height(
-                look,
-                self.icon.is_some(),
-                self.subtitle.is_some(),
-                self.loading.is_some(),
-            )
-        });
-        let close_top = close_button_top(header_h, CLOSE_SIZE);
-
+    /// The title over its optional subtitle.
+    fn heading(&self, look: &Look) -> El {
         let mut title = text(keep_words_whole(&self.title))
             .key(format!("{}-title", self.key))
             .font(title_font(look))
-            .color(kit.c.text_base)
+            .color(look.kit.c.text_base)
             .wrap_anywhere()
             .max_lines(TITLE_MAX_LINES)
             // The dialog carries the title as its name.
@@ -945,24 +949,54 @@ impl<S: 'static> StrataDialog<S> {
         if let Some(sub) = &self.subtitle {
             heading = heading.child(subtitle_el(&self.key, sub, look, self.expose_subtitle));
         }
-        let mut header = row()
+        heading
+    }
+
+    /// The header row's padding and rule, leaving room for the close button.
+    fn header_frame(&self, look: &Look) -> El {
+        let chrome = self.chrome;
+        let close_room = if self.closable {
+            CLOSE_SIZE + HEADER_GAP
+        } else {
+            0.0
+        };
+        let header = row()
             .w_full()
             .gap(HEADER_GAP)
             .center_y()
-            .py(HEADER_PAD_Y)
-            .pl(PAD_X)
-            // Room for the close button pinned vertically centered at the header's right edge.
-            .pr(if self.closable {
-                PAD_X + CLOSE_SIZE + HEADER_GAP
-            } else {
-                PAD_X
-            })
-            .border_sides([0.0, 0.0, 1.0, 0.0], rule_color(look))
+            .pt(chrome.header_top)
+            .pb(chrome.header_bottom)
+            .pl(chrome.pad_x)
+            .pr(chrome.pad_x + close_room)
             .border_layout();
+        if chrome.header_rule {
+            header.border_sides([0.0, 0.0, 1.0, 0.0], rule_color(look))
+        } else {
+            header
+        }
+    }
+
+    fn build_header(&self, look: &Look, danger: bool) -> (El, f32) {
+        let kit = &look.kit;
+        let header_id = dialog_layout_id(&self.key);
+        let header_h = stored_header_height(&header_id).unwrap_or_else(|| {
+            estimated_header_height(
+                look,
+                self.chrome,
+                [
+                    self.icon.is_some(),
+                    self.subtitle.is_some(),
+                    self.loading.is_some(),
+                ],
+            )
+        });
+        let close_top = close_button_top(header_h, CLOSE_SIZE);
+
+        let mut header = self.header_frame(look);
         if let Some(header_icon) = &self.icon {
             header = header.child(icon_box(look, header_icon, danger));
         }
-        header = header.child(heading);
+        header = header.child(self.heading(look));
         if let Some(desc) = &self.loading {
             header = header.child(
                 el().key(format!("{}-loading", self.key))
@@ -1000,11 +1034,16 @@ struct FooterSetup<'a> {
 }
 
 /// The footer's ruled frame, with the start control and its spacer when given.
-fn footer_frame(look: &Look, stacked: bool, tool: bool, start: Option<(El, f32)>) -> El {
+fn footer_frame(
+    look: &Look,
+    (stacked, tool): (bool, bool),
+    chrome: Chrome,
+    start: Option<(El, f32)>,
+) -> El {
     let pt = if tool {
         TOOL_FOOTER_PAD_TOP
     } else {
-        FOOTER_PAD_TOP
+        chrome.footer_top
     };
     let mut frame = if stacked {
         col()
@@ -1013,9 +1052,9 @@ fn footer_frame(look: &Look, stacked: bool, tool: bool, start: Option<(El, f32)>
     }
     .w_full()
     .gap(FOOTER_GAP)
-    .px(PAD_X)
+    .px(chrome.pad_x)
     .pt(pt)
-    .pb(FOOTER_PAD_BOTTOM)
+    .pb(chrome.footer_bottom)
     .border_sides([1.0, 0.0, 0.0, 0.0], rule_color(look))
     .border_layout();
     if let Some((control, _)) = start {
@@ -1044,6 +1083,7 @@ fn build_body<S: 'static>(key: &str, mode: BodyMode, items: Vec<Body>, look: &Lo
     .children(items.into_iter().map(|b| match b {
         Body::El(e) => *e,
         Body::Message(m) => paragraph(look, &m),
+        Body::Selectable(k, m) => paragraph(look, &m).key(k).selectable(true),
     }));
     let scroll_key = format!("{key}-body");
     let bar_key = format!("{key}-body-scrollbar");

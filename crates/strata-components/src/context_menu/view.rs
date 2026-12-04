@@ -36,9 +36,8 @@ const ROW_PR: f32 = 8.0;
 const ROW_GAP: f32 = 8.0;
 /// Space above and below a separator, in points.
 const SEPARATOR_GAP: f32 = 5.0;
-/// List padding inside the menu frame: the separator gap, so a highlighted row has the same
-/// space on every side.
-const LIST_PAD: f32 = SEPARATOR_GAP;
+/// List padding inside the menu frame (`.item-context-menu`, `.folder-context-menu`).
+const LIST_PAD: f32 = 8.0;
 /// The menu frame's border width.
 const BORDER: f32 = 1.0;
 /// The item header's padding and line gap (`.item-context-header`).
@@ -846,7 +845,11 @@ fn item_a11y(mut e: El, item: &Item, is_open: bool) -> El {
     if let Some(s) = &item.shortcut {
         e = e.shortcut_hint(s.clone());
     }
-    if let Some(d) = &item.description {
+    if let Some(d) = item
+        .description
+        .as_ref()
+        .or(item.accessible_description.as_ref())
+    {
         e = e.description(d.clone());
     }
     if item.submenu.is_some() {

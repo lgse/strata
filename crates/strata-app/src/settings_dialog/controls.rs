@@ -902,7 +902,7 @@ pub(super) fn finish_search_input(
     input: TextInput,
 ) -> El {
     let kit = &look.kit;
-    let mut field = input.build(kit).key(key);
+    let mut field = input.build(&entry_kit(kit)).key(key);
     if !edit.focused && kit.forced.is_none() {
         let metrics = kit.metrics.field.unwrap_or_else(|| FieldMetrics::kit(kit));
         field = field

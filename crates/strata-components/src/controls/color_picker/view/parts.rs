@@ -61,10 +61,14 @@ fn paint(look: &Look, m: Metrics, w: f32, h: f32, radius: f32, color: Srgba) -> 
     )
 }
 
-pub(super) fn swatch_paint(look: &Look, m: Metrics, color: Srgba) -> El {
-    paint(look, m, m.dot * 1.5, m.knob, look.kit.radius.sm, color)
-        .border(1.0, look.kit.c.border_base)
-        .a11y_hidden()
+pub(super) fn swatch_paint(
+    look: &Look,
+    m: Metrics,
+    color: Srgba,
+    [w, h]: [f32; 2],
+    radius: f32,
+) -> El {
+    paint(look, m, w, h, radius, color).a11y_hidden()
 }
 
 impl<S: 'static> ColorPicker<S> {

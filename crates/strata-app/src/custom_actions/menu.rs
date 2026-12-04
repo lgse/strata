@@ -152,7 +152,7 @@ fn action_item(index: usize, matched: &MatchedAction) -> Item {
         .unavailable_reason()
         .or(handle.definition.description.as_deref())
     {
-        item = item.description(hint.to_owned());
+        item = item.accessible_description(hint.to_owned());
     }
     item
 }

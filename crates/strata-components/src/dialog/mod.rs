@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 mod action;
+mod chrome;
 pub mod dropdown;
 mod footer_button;
 pub mod form;
@@ -14,6 +15,7 @@ mod tool;
 mod tests;
 
 pub use action::{EntryIcon, Focus, RESERVED, StrataDialog, Tone};
+pub use chrome::Chrome;
 pub use footer_button::{ICON_BUTTON_WIDTH, icon_button, outline_button};
 pub use keys::{newline_on_enter, text_area};
 pub use limit::{Measure, fit, limit_on_change, remaining, trim_insertion, trim_to_fit};

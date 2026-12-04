@@ -138,6 +138,8 @@ pub struct Item {
     pub icon: Option<MenuIcon>,
     pub shortcut: Option<String>,
     pub description: Option<String>,
+    /// A description assistive technology reads that the row does not show.
+    pub accessible_description: Option<String>,
     /// A destructive action: the label and icon take the danger ink.
     pub danger: bool,
     /// False draws the row insensitive: it takes no focus and no press.
@@ -156,6 +158,7 @@ impl Item {
             icon: None,
             shortcut: None,
             description: None,
+            accessible_description: None,
             danger: false,
             enabled: true,
             checked: None,
@@ -190,6 +193,12 @@ impl Item {
     /// With description `text`.
     pub fn description(mut self, text: impl Into<String>) -> Self {
         self.description = Some(text.into());
+        self
+    }
+
+    /// With `text` read to assistive technology only.
+    pub fn accessible_description(mut self, text: impl Into<String>) -> Self {
+        self.accessible_description = Some(text.into());
         self
     }
 

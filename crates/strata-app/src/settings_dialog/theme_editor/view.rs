@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::settings_dialog::fonts;
-use rune::{Color, Cursor, El, KeyEvent, LiveRegion, Tx, col, icon, row, text};
+use rune::{Color, Cursor, El, KeyEvent, LiveRegion, Tx, col, el, icon, row, text};
 use rune_kit::TextInput;
 use strata_components::{
     controls::color_picker::{PickerWords, Swatch, SwatchRow},
@@ -19,7 +19,8 @@ use crate::{
     App, buttons,
     commands::{self, Situation},
     settings_dialog::controls::{
-        DialogButton, PRESS_SCALE, PageCtx, card_surface, dialog_button, panel_border, row_pad,
+        DialogButton, PRESS_SCALE, PageCtx, dialog_button, entry_kit, entry_surface, panel_border,
+        row_pad,
     },
     slots::Frame,
 };
@@ -34,6 +35,17 @@ pub(in crate::settings_dialog) const EDITOR_PANEL_KEY: &str = "settings-theme-ed
 pub(in crate::settings_dialog) const EDITOR_HEADING_KEY: &str = "settings-theme-editor-heading";
 
 const ERROR_KEY: &str = "settings-theme-editor-error";
+
+const PANEL_MARGIN_TOP: f32 = 4.0;
+const PANEL_PAD: f32 = 16.0;
+const PANEL_GAP: f32 = 12.0;
+const PANEL_RADIUS: f32 = 7.0;
+const PANEL_FILL_ALPHA: f32 = 0.5;
+const PANEL_BORDER_ALPHA: f32 = 0.45;
+const FIELD_GAP: f32 = 7.0;
+const FIELD_ROW_GAP: f32 = 10.0;
+const FIELD_COLUMN_GAP: f32 = 18.0;
+const ACTIONS_GAP: f32 = 8.0;
 
 pub(in crate::settings_dialog) fn editor(
     ctx: PageCtx<'_>,
@@ -59,16 +71,13 @@ pub(in crate::settings_dialog) fn library_footer(ctx: PageCtx<'_>, disabled: boo
     } else {
         row().items_center().child(location.grow(1.0).min_w(0.0))
     };
-    // Hide the footer trigger while Create mode is open so its "Add theme" submit button is unique.
-    let add = (!ctx.app.settings_dialog.theme_editor.is_creating())
-        .then(|| add_theme_button(look, disabled));
     footer
         .w_full()
         .min_w(0.0)
         .padding(row_pad(ctx.app))
         .gap(12.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], panel_border(look))
-        .children(add)
+        .child(add_theme_button(look, disabled))
 }
 
 fn add_theme_button(look: &Look, disabled: bool) -> El {
@@ -111,9 +120,12 @@ fn add_theme_button(look: &Look, disabled: bool) -> El {
     buttons::on_return(ADD_THEME_KEY, button)
 }
 
+/// GTK's `.theme-editor`, revealed in the catalog card under its footer.
 fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> El {
     let app = ctx.app;
     let look = &app.look;
+    let kit = &look.kit;
+    let c = &kit.c;
     let state = &app.settings_dialog.theme_editor;
     let heading = match &state.mode {
         EditorMode::Create => tr("Add a theme"),
@@ -123,18 +135,22 @@ fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> E
         .key(EDITOR_PANEL_KEY)
         .w_full()
         .min_w(0.0)
-        .px(18.0)
-        .pb(18.0)
-        .gap(12.0)
-        .radius(look.round(10.0))
-        .fill(card_surface(look))
-        .border(1.0, panel_border(look))
+        .mt(PANEL_MARGIN_TOP)
+        .padding(PANEL_PAD)
+        .gap(PANEL_GAP)
+        .radius(look.round(PANEL_RADIUS))
+        .fill(kit.alpha(c.bg_base, c.bg_base.a * PANEL_FILL_ALPHA))
+        .border(
+            1.0,
+            kit.alpha(c.std_border, c.std_border.a * PANEL_BORDER_ALPHA),
+        )
+        .border_layout()
         .child(
             text(heading)
                 .key(EDITOR_HEADING_KEY)
-                .pt(18.0)
                 .font(fonts::title(look))
-                .color(look.kit.c.text_base),
+                .color(c.text_base)
+                .wrap(),
         )
         .child(name_input(app, disabled))
         .child(color_fields_grid(ctx, disabled, menu_layer));
@@ -145,35 +161,31 @@ fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> E
                 .key(ERROR_KEY)
                 .role("alert")
                 .live_region(LiveRegion::Assertive)
-                .font(fonts::description(look))
-                .color(look.kit.c.danger.fg)
+                .font(fonts::text(look))
+                .color(c.text_accent)
                 .wrap(),
         );
     }
     panel.child(editor_actions(app, disabled))
 }
 
+/// GTK's `form_entry`, in the Settings form-control look.
 fn name_input(app: &App, disabled: bool) -> El {
+    let look = &app.look;
     let state = &app.settings_dialog.theme_editor;
-    let name_error = match state.error.as_ref() {
-        Some(EditorError::Name(message)) => Some(message.as_str()),
-        _ => None,
-    };
-    let mut input = TextInput::new(&state.name)
+    let input = TextInput::new(&state.name)
         .label(tr("Theme name"))
         .placeholder(tr("Theme name"))
         .width(None)
         .disabled(disabled || state.saving)
-        .invalid(name_error.is_some())
         .on_edit(|app: &mut App| &mut app.settings_dialog.theme_editor.name)
         .on_change(|app: &mut App, _| {
             app.settings_dialog.theme_editor.error = None;
         })
-        .on_key(handle_name_key);
-    if let Some(error) = name_error {
-        input = input.description(error.to_owned());
-    }
-    input.build(&app.look.kit).key(NAME_KEY).w_full().min_w(0.0)
+        .on_key(handle_name_key)
+        .build(&entry_kit(&look.kit))
+        .key(NAME_KEY);
+    entry_surface(look, input).w_full().min_w(0.0)
 }
 
 fn handle_name_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -193,12 +205,17 @@ fn handle_name_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+/// GTK's homogeneous `.theme-color-fields` flow box: one column when compact, else four.
 fn color_fields_grid(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> El {
     let swatches = palette_swatches(ctx.app);
-    let columns = if ctx.layout.compact_content { 1 } else { 2 };
-    let mut grid = col().w_full().min_w(0.0).gap(10.0);
+    let columns = if ctx.layout.compact_content { 1 } else { 4 };
+    let mut grid = col().w_full().min_w(0.0).gap(FIELD_ROW_GAP);
     for chunk in ColorField::ALL.chunks(columns) {
-        let mut line = row().w_full().min_w(0.0).gap(16.0).items_center();
+        let mut line = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(FIELD_COLUMN_GAP)
+            .items_center();
         for &field in chunk {
             line = line.child(color_field_cell(
                 ctx.app,
@@ -206,6 +223,9 @@ fn color_fields_grid(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>)
                 &swatches,
                 menu_layer,
             ));
+        }
+        for _ in chunk.len()..columns {
+            line = line.child(el().grow(1.0).min_w(0.0));
         }
         grid = grid.child(line);
     }
@@ -225,15 +245,17 @@ fn color_field_cell(
         .disabled(disabled || saving)
         .button(app, look, menu_layer);
     let label = text(tr(field.label_key()))
-        .font(look.kit.ty.ui)
+        .font(fonts::text(look))
         .color(look.kit.c.text_base)
-        .truncate()
+        .wrap()
+        .grow(1.0)
+        .min_w(0.0)
         .a11y_hidden();
     row()
         .key(format!("{}-cell", field.element_key()))
         .grow(1.0)
         .min_w(0.0)
-        .gap(look.space.sm)
+        .gap(FIELD_GAP)
         .items_center()
         .child(button)
         .child(label)
@@ -292,7 +314,7 @@ fn editor_actions(app: &App, disabled: bool) -> El {
     row()
         .w_full()
         .justify_end()
-        .gap(look.space.sm)
+        .gap(ACTIONS_GAP)
         .child(buttons::on_return(CANCEL_KEY, cancel_btn))
         .child(buttons::on_return(SAVE_KEY, save_btn))
 }

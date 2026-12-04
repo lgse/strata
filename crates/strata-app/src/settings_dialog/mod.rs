@@ -868,7 +868,10 @@ fn build_rail(
         .w(layout.rail_width())
         .h_full()
         .min_h(0.0)
-        .border_sides([0.0, 1.0, 0.0, 0.0], controls::panel_border(look));
+        // The dialog's own border is drawn over the rail's first column.
+        .pl(1.0)
+        .border_sides([0.0, 1.0, 0.0, 0.0], controls::panel_border(look))
+        .border_layout();
     if compact {
         rail.pt(12.0)
             .gap(10.0)
@@ -876,8 +879,9 @@ fn build_rail(
             .child(compact_search_button(app))
             .child(nav_list)
     } else {
+        // GTK's heading sits 2 px down and its search 1 px closer than its 12 px margin implies.
         rail.pt(18.0)
-            .gap(14.0)
+            .gap(13.0)
             .child(
                 text(tr("SETTINGS"))
                     .font(TextStyle {
@@ -885,13 +889,14 @@ fn build_rail(
                         ..fonts::heading(look)
                     })
                     .color(look.kit.c.text_muted)
+                    .mt(2.0)
                     .px(22.0),
             )
             .child(
                 col()
                     .w_full()
                     .px(12.0)
-                    .pb(2.0)
+                    .pb(3.0)
                     .child(search.field(app, look)),
             )
             .child(nav_list)

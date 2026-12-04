@@ -172,7 +172,7 @@ pub(super) fn indicator(look: &Look, state: &ReadinessState) -> Option<El> {
     Some(
         row()
             .key("settings-action-readiness")
-            .gap(6.0)
+            .gap(8.0)
             .items_center()
             .child(
                 icon(look.icon(glyph), fonts::icon_size(look, 15.0))
@@ -183,7 +183,7 @@ pub(super) fn indicator(look: &Look, state: &ReadinessState) -> Option<El> {
                 text(label.clone())
                     .label(label)
                     .description(detail)
-                    .font(fonts::description(look))
+                    .font(strata_components::dialog::form::entry_font(look))
                     .color(text_color),
             ),
     )

@@ -294,11 +294,9 @@ impl EditorSession {
     }
 
     pub(super) fn id_placeholder(&self) -> String {
-        if self.mode == EditorMode::Create {
-            let suggestion = suggest_id(self.name.text.trim());
-            if !suggestion.is_empty() {
-                return suggestion;
-            }
+        let name = self.name.text.trim();
+        if self.mode == EditorMode::Create && !name.is_empty() {
+            return suggest_id(name);
         }
         "batch-rename".to_owned()
     }

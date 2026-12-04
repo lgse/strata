@@ -460,8 +460,8 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
     commands::run(app, &action, on, tx);
 }
 
-/// GTK's 310 px floor on its native file menus, less the menu's 5 px padding on each side.
-const MENU_ROWS_MIN_WIDTH: f32 = 300.0;
+/// GTK's 310 px floor on its native file menus, less the menu's 8 px padding on each side.
+const MENU_ROWS_MIN_WIDTH: f32 = 294.0;
 
 fn min_width(look: &strata_kit::look::Look) -> f32 {
     let scale = strata_kit::typography::factor(look.kit.ty.ui_compact.size);

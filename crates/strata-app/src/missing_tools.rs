@@ -4,9 +4,9 @@
 
 use std::time::Duration;
 
-use rune::{El, Tx, row, text};
+use rune::{Color, El, TextStyle, Tx, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
-use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone, keep_words_whole};
+use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone, form};
 use strata_core::i18n::{self, tr};
 use strata_desktop::services::package_manager::PackageManager;
 use strata_kit::{icons::IconName, look::Look};
@@ -14,6 +14,14 @@ use strata_kit::{icons::IconName, look::Look};
 use crate::{App, buttons};
 
 const COPY_FEEDBACK_SECS: f64 = 2.0;
+const MIN_WIDTH: f32 = 250.0;
+const MARGIN_TOP: f32 = 8.0;
+const RADIUS: f32 = 5.0;
+/// `.preview-command-copy`: 28 px square, 4 px in from the entry's end, which keeps 38 px clear.
+const COPY_SIZE: f32 = 28.0;
+const COPY_RADIUS: f32 = 4.0;
+const COPY_MARGIN: f32 = 4.0;
+const COPY_GAP: f32 = 6.0;
 
 pub(crate) struct MissingTool<'a> {
     pub(crate) name: &'a str,
@@ -121,11 +129,7 @@ impl MissingToolsDialog {
             .initial_focus(Focus::Primary)
             .primary(tr("Close"), on_dismiss)
             .message(self.explanation.clone())
-            .child(selectable_paragraph(
-                look,
-                format!("{key}-missing"),
-                &missing_line,
-            ));
+            .selectable_message(format!("{key}-missing"), missing_line);
 
         if let Some(command) = &self.command {
             dialog = dialog
@@ -153,17 +157,7 @@ impl MissingToolsDialog {
     }
 }
 
-fn selectable_paragraph(look: &Look, key: String, message: &str) -> El {
-    text(keep_words_whole(message))
-        .key(key)
-        .label(message.to_owned())
-        .font(look.kit.ty.ui)
-        .color(look.kit.c.text_base)
-        .selectable(true)
-        .wrap()
-        .w_full()
-}
-
+/// GTK's `.preview-command`: a read-only monospace entry with a copy button at its end.
 fn copyable_command(
     look: &Look,
     key: String,
@@ -174,45 +168,63 @@ fn copyable_command(
 ) -> El {
     let kit = &look.kit;
     let c = &kit.c;
-    let accent_kit = look.accent_icon_kit();
-    let copy_icon = if copied {
-        IconName::Check
-    } else {
-        IconName::Copy
+    let font = TextStyle {
+        family: kit.ty.mono.family,
+        ..form::entry_font(look)
     };
-    let copy_label = tr(if copied {
-        "Install command copied"
-    } else {
-        "Copy install command"
-    });
-    let copy_btn = IconButton::new(look.icon(copy_icon))
-        .variant(IconButtonVariant::Ghost)
-        .label(copy_label.clone())
-        .on_press_tx(on_copy)
-        .build(&accent_kit)
-        .help(copy_label);
     row()
         .key(key)
         .w_full()
-        .min_w(0.0)
-        .px(look.space.md)
-        .py(look.space.xs)
-        .gap(look.space.xs)
+        .min_w(MIN_WIDTH)
+        .mt(MARGIN_TOP)
+        .h(form::ENTRY_HEIGHT)
+        .pl(form::ENTRY_PAD_X)
+        .pr(COPY_MARGIN)
+        .gap(COPY_GAP)
         .items_center()
-        .radius(look.round(6.0))
-        .fill(look.fill.muted)
-        .border(1.0, c.border_base)
+        .radius(look.round(RADIUS))
+        .fill(kit.alpha(c.bg_base, c.bg_base.a * 0.72))
+        .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.54))
+        .border_layout()
+        .hover_border(kit.alpha(c.bg_accent, 0.68))
         .child(
             text(command.to_owned())
                 .label(command.to_owned())
-                .font(kit.ty.mono)
+                .font(font)
                 .color(c.text_base)
                 .selectable(true)
+                .truncate()
                 .grow(1.0)
-                .min_w(0.0)
-                .wrap(),
+                .min_w(0.0),
         )
-        .child(buttons::on_return(copy_key, copy_btn))
+        .child(buttons::on_return(
+            copy_key,
+            copy_button(look, copied, on_copy),
+        ))
+}
+
+fn copy_button(look: &Look, copied: bool, on_copy: fn(&mut App, &mut Tx)) -> El {
+    let kit = &look.kit;
+    let (glyph, label) = if copied {
+        (IconName::Check, tr("Install command copied"))
+    } else {
+        (IconName::Copy, tr("Copy install command"))
+    };
+    IconButton::new(look.icon(glyph))
+        .variant(IconButtonVariant::Ghost)
+        .label(label.clone())
+        .on_press_tx(on_copy)
+        .build(&look.accent_icon_kit())
+        .help(label)
+        .w(COPY_SIZE)
+        .h(COPY_SIZE)
+        .radius(look.round(COPY_RADIUS))
+        .hover(Color::TRANSPARENT)
+        .press(Color::TRANSPARENT)
+        .hover_fill(kit.alpha(kit.c.bg_accent, 0.15))
+        .press_fill(kit.alpha(kit.c.bg_accent, 0.22))
+        .press_scale(0.96)
+        .focus_ring(2.0, -2.0, kit.c.bg_accent)
 }
 
 #[cfg(test)]

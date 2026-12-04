@@ -11,6 +11,7 @@ use rune::{
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
+use strata_kit::typography::gtk_line;
 
 use super::index::SearchIndex;
 use super::matching::title_ranges;
@@ -359,13 +360,14 @@ impl<S: 'static> SettingsSearch<S> {
             font: k.ty.ui,
         };
         let input = field::input(look, &st.field, &spec, &handlers).role("searchbox");
-        let height = (look.frame.control + 10.0).max(34.0);
+        // GTK's Settings entry: a 6 px pad around one line, inside a 1 px border.
+        let height = gtk_line(k.ty.ui.size) + 14.0;
         let mut inner = row()
             .key(format!("{}-frame", self.key))
             .w_full()
             .h(height)
-            .px(10.0)
-            .gap(look.space.md)
+            .px(ICON_INSET)
+            .gap(ICON_TEXT_GAP)
             .items_center()
             .min_w(0.0)
             .child(
@@ -412,6 +414,10 @@ impl<S: 'static> SettingsSearch<S> {
         }
     }
 }
+
+/// GTK's search icon 12 px in, and its entry text `1em + 24px` in.
+const ICON_INSET: f32 = 12.0;
+const ICON_TEXT_GAP: f32 = 7.0;
 
 fn search_frame(look: &Look, inner: El, focused: bool) -> El {
     let k = &look.kit;

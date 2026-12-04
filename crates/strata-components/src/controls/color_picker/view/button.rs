@@ -1,30 +1,36 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Key, KeyEvent, Mods, Tx, row};
+use rune::{Color, El, Key, KeyEvent, Mods, Tx, row};
 use rune_kit::{Button, ButtonVariant, Popover};
 use strata_kit::look::Look;
 
+use super::super::value::Srgba;
 use super::parts::swatch_paint;
 use super::{ColorPicker, Metrics};
 
 const POPOVER_MAX_W: f32 = 320.0;
+/// GTK's `.theme-color-picker`: a bare swatch in a soft 1 px border.
+const TRIGGER_W: f32 = 42.0;
+const TRIGGER_H: f32 = 30.0;
+const TRIGGER_RADIUS: f32 = 6.0;
+const TRIGGER_BORDER_ALPHA: f32 = 0.7;
+const TRIGGER_PRESS_SCALE: f32 = 0.97;
 
 impl<S: 'static> ColorPicker<S> {
-    pub fn button(self, s: &S, look: &Look, layer: &mut Vec<El>) -> El {
-        let st = (self.get)(s);
-        let k = &look.kit;
-        let m = Metrics::of(look);
-        let value = st.value();
-        let open = st.is_open() && !self.disabled;
-        let label = self.label.clone().unwrap_or_else(|| value.hex());
-        let swatch = swatch_paint(look, m, value);
+    /// The swatch that opens the popover, on a press or Down.
+    fn trigger(&self, look: &Look, m: Metrics, value: Srgba, label: String) -> El {
+        let swatch = swatch_paint(
+            look,
+            m,
+            value,
+            [TRIGGER_W - 2.0, TRIGGER_H - 2.0],
+            look.round(TRIGGER_RADIUS - 1.0),
+        );
         let get = self.get;
         let get_mut = self.get_mut;
         let w = self.wire();
-        let dismiss = w.clone();
-        let confirm = w.clone();
-        let mut button = Button::new(label.clone())
-            .variant(ButtonVariant::Neutral)
+        let button = Button::new(label)
+            .variant(ButtonVariant::Ghost)
             .label_with(move |_, _| swatch)
             .disabled(self.disabled)
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
@@ -34,21 +40,38 @@ impl<S: 'static> ColorPicker<S> {
                     get_mut(s).open();
                 }
             })
-            .build(k)
+            .build(&look.kit)
             .key(format!("{}-button", self.key))
             .description(value.hex())
             .press_on_return();
-        if !self.disabled {
-            button = button.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-                if ev.key != Key::Down || ev.mods != Mods::default() || get(s).is_open() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    get_mut(s).open();
-                }
-                true
-            });
+        let button = swatch_frame(look, button);
+        if self.disabled {
+            return button;
         }
+        button.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            let opens = ev.key == Key::Down && ev.mods == Mods::default();
+            if !opens || get(s).is_open() {
+                return false;
+            }
+            if !tx.key_repeat() {
+                get_mut(s).open();
+            }
+            true
+        })
+    }
+
+    pub fn button(self, s: &S, look: &Look, layer: &mut Vec<El>) -> El {
+        let st = (self.get)(s);
+        let k = &look.kit;
+        let m = Metrics::of(look);
+        let value = st.value();
+        let open = st.is_open() && !self.disabled;
+        let label = self.label.clone().unwrap_or_else(|| value.hex());
+        let get_mut = self.get_mut;
+        let w = self.wire();
+        let dismiss = w.clone();
+        let confirm = w;
+        let button = self.trigger(look, m, value, label.clone());
         let pad = look.space.lg;
         let mut popover = Popover::new(format!("{}-popover", self.key))
             .trigger(button)
@@ -83,4 +106,25 @@ impl<S: 'static> ColorPicker<S> {
         }
         row().child(popover.build(k, layer))
     }
+}
+
+fn swatch_frame(look: &Look, button: El) -> El {
+    let k = &look.kit;
+    let accent = k.c.bg_accent;
+    button
+        .size(TRIGGER_W, TRIGGER_H)
+        .padding(0.0)
+        .radius(look.round(TRIGGER_RADIUS))
+        .border_layout()
+        .fill(Color::TRANSPARENT)
+        .hover(Color::TRANSPARENT)
+        .press(Color::TRANSPARENT)
+        .border(
+            1.0,
+            k.alpha(k.c.std_border, k.c.std_border.a * TRIGGER_BORDER_ALPHA),
+        )
+        .hover_border(accent)
+        .press_border(accent)
+        .focus_border(accent)
+        .press_scale(TRIGGER_PRESS_SCALE)
 }

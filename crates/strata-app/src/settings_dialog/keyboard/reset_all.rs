@@ -51,7 +51,7 @@ pub(in crate::settings_dialog) fn build_dialog(app: &App, frame: &mut Frame<'_, 
     .open(true)
     .stacked(true)
     .reduced_motion(frame.cx.is_reduced_motion())
-    .icon(IconName::Refresh)
+    .icon(IconName::Undo)
     .tone(Tone::Danger)
     .subtitle(mode_name(map))
     .expose_subtitle(true)

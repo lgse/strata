@@ -314,7 +314,8 @@ fn theme_library_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<E
         .border(1.0, panel_border(look))
         .border_layout()
         .child(theme_catalog_scroller(app, cards))
-        .child(theme_editor::library_footer(ctx, follows_omarchy));
+        .child(theme_editor::library_footer(ctx, follows_omarchy))
+        .children(theme_editor::editor(ctx, follows_omarchy, menu_layer));
     let top = if ctx.layout.compact_content {
         24.0
     } else {
@@ -325,8 +326,7 @@ fn theme_library_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<E
         .pt(top)
         .gap(10.0)
         .child(library_toolbar(ctx))
-        .child(catalog)
-        .children(theme_editor::editor(ctx, follows_omarchy, menu_layer));
+        .child(catalog);
     if follows_omarchy {
         section = section.inert().layer_opacity(0.45);
     }

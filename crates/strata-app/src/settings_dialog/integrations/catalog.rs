@@ -344,6 +344,8 @@ fn requirements_section(
     section
 }
 
+const TOGGLE_CONTENT_MIN: f32 = 24.0;
+
 fn requirements_toggle(
     look: &Look,
     (id, name): (&str, &str),
@@ -369,12 +371,14 @@ fn requirements_toggle(
     } else {
         IconName::ChevronDown
     };
+    let pad_y = if compact { 10.0 } else { 12.0 };
     let mut heading = row()
         .w_full()
         .min_w(0.0)
-        .min_h(fonts::icon_size(look, 18.0) + if compact { 24.0 } else { 28.0 })
+        // GTK's button keeps a 24 px content box; the top rule is laid out with it.
+        .min_h(TOGGLE_CONTENT_MIN + 2.0 * pad_y + 1.0)
         .px(if compact { 10.0 } else { 18.0 })
-        .py(if compact { 10.0 } else { 12.0 })
+        .py(pad_y)
         .gap(6.0)
         .items_center()
         .child(

@@ -107,7 +107,7 @@ impl SinglePane for Icons {
         let metrics = TileMetrics::new(&app.look, app.icons.size, 2, true);
         let cell_w = metrics.cell_width(viewport_w, metrics.per_line(viewport_w));
         let inner = metrics.card_inner_width(cell_w);
-        let content_w = field_content_width(&app.look, inner);
+        let content_w = field_content_width(inner);
         let text = displayed_rename_text(&app.rename.state.edit);
         let width = rune::text::advance(&text, app.look.kit.ty.ui_compact);
         if width + RENAME_CARET_SLACK <= content_w {

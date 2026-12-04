@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::{
-    Align, El, Key, KeyEvent, Mods, PointerPress, ScrollSpec, TextEdit, Tx, col, row, text,
-    text_input,
+    Align, El, Key, KeyEvent, Mods, PointerPress, ScrollSpec, TextEdit, TextStyle, Tx, col, row,
+    text, text_input,
 };
 use strata_kit::look::Look;
 
@@ -18,13 +18,22 @@ use crate::scroll::{Bar, BarLook, BarMode, overlay};
 
 const BAR_INSET: f32 = 2.0;
 
+/// GTK's `.settings-action-script`: a 0.3 tint of the background inside a faint border.
+const TINT: f32 = 0.3;
+const BORDER_ALPHA: f32 = 0.4;
+const RULE_ALPHA: f32 = 0.3;
+const RADIUS: f32 = 6.0;
+/// The view's `left_margin`/`right_margin` and `top_margin`/`bottom_margin`.
+const MARGIN_X: f32 = 12.0;
+const MARGIN_Y: f32 = 10.0;
+/// The line-number renderer's padding either side of the digits.
+const GUTTER_PAD: f32 = 6.0;
+
 /// The field draws the spans of lines in windows this many lines long.
 const SPAN_PAGE: usize = 128;
 
 fn editor_bar() -> Bar {
-    let bar = Bar::new();
-    bar.set_mode(BarMode::Always);
-    bar
+    Bar::new()
 }
 
 pub struct EditorState {
@@ -315,7 +324,11 @@ impl<S: 'static> CodeEditor<S> {
             menu,
         } = self;
         let st = get(s);
-        let paint = Paint::from_look(look);
+        let mut paint = Paint::from_look(look);
+        paint.mono = TextStyle {
+            family: paint.mono.family,
+            ..crate::dialog::form::font(look, 1.0)
+        };
         let line = paint.line();
         st.line.set(line);
         let text_ref = &st.edit.text;
@@ -324,11 +337,6 @@ impl<S: 'static> CodeEditor<S> {
         let adv = rune::text::advance("0000000000", paint.mono) / 10.0;
         // A column of room past the widest line, for the caret at its end.
         let width = ((columns + 1) as f32 * adv).ceil();
-        let gutter_w = gutter_width(lines, paint.mono, paint.pad);
-        let numbers: String = (1..=lines)
-            .map(|n| n.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
         let mut field = text_input(&st.edit, paint.mono)
             .key("field")
             .label(label)
@@ -344,43 +352,68 @@ impl<S: 'static> CodeEditor<S> {
         if let Some(menu) = menu {
             field = field.on_secondary_press(move |s: &mut S, p, tx: &mut Tx| menu(s, p, tx));
         }
-        let gutter = text(numbers)
-            .font(paint.mono)
-            .color(paint.number)
-            .align(Align::End)
-            .key(format!("{}-numbers", st.key))
-            .w(gutter_w)
-            .pr(paint.pad)
-            .pt(paint.pad / 2.0)
-            .pb(paint.pad)
-            .fill(paint.surface)
-            .sticky_left(0.0)
-            .a11y_hidden();
-        let content = row().items_start().child(gutter).child(
-            col()
-                .grow(1.0)
-                .pl(paint.pad)
-                .pr(paint.pad + 6.0)
-                .pt(paint.pad / 2.0)
-                .pb(paint.pad)
-                .child(field),
-        );
-        let body = build_editor_body::<S>(st, content, look);
         let k = &look.kit;
-        let mut frame = col()
+        let c = &k.c;
+        let gutter = line_gutter(look, paint.mono, lines, format!("{}-numbers", st.key));
+        let content = row()
+            .items_start()
+            .child(gutter)
+            .child(col().grow(1.0).px(MARGIN_X).py(MARGIN_Y).child(field));
+        let body = build_editor_body::<S>(st, content, look);
+        let ring = if st.edit.focused {
+            c.bg_accent
+        } else {
+            k.alpha(c.std_border, c.std_border.a * BORDER_ALPHA)
+        };
+        col()
             .key(st.key.clone())
             .w_full()
             .h_full()
-            .min_h(rows as f32 * line + paint.pad)
-            .fill(look.transparency.overlay_color(k.c.bg_base))
-            .radius(look.round(k.radius.sm))
-            .clip_soft(look.round(k.radius.sm))
-            .child(body);
-        for s in k.shadow_layers(k.elevation.input()) {
-            frame = frame.box_shadow(s);
-        }
-        frame
+            .min_h(rows as f32 * line + 2.0 * MARGIN_Y)
+            .fill(k.alpha(c.bg_base, c.bg_base.a * TINT))
+            .border(1.0, ring)
+            .border_layout()
+            .radius(look.round(RADIUS))
+            .clip_soft(look.round(RADIUS))
+            .child(body)
     }
+}
+
+/// The line numbers, right-aligned in an opaque column ruled off from the code.
+fn line_gutter(look: &Look, font: TextStyle, lines: usize, key: String) -> El {
+    let k = &look.kit;
+    let c = &k.c;
+    let digits = lines.to_string().len();
+    let numbers: String = (1..=lines)
+        .map(|n| format!("{n:>digits$}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    text(numbers)
+        .font(font)
+        .color(c.text_muted)
+        .align(Align::End)
+        .key(key)
+        .w(gutter_width(lines, font, GUTTER_PAD) + 1.0)
+        .px(GUTTER_PAD)
+        .py(MARGIN_Y)
+        .fill(gutter_fill(look))
+        .border_sides(
+            [0.0, 1.0, 0.0, 0.0],
+            k.alpha(c.std_border, c.std_border.a * RULE_ALPHA),
+        )
+        .border_layout()
+        .sticky_left(0.0)
+        .a11y_hidden()
+}
+
+/// The gutter stays opaque so code scrolled under it stays hidden: the dialog's surface under
+/// the editor's tint.
+fn gutter_fill(look: &Look) -> rune::Color {
+    let c = &look.kit.c;
+    if look.transparency.enabled {
+        return look.kit.alpha(c.bg_base, c.bg_base.a * TINT);
+    }
+    c.layer_01.mix(c.bg_base, TINT)
 }
 
 fn build_editor_body<S: 'static>(st: &EditorState, content: El, look: &Look) -> El {

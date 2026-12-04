@@ -13,6 +13,8 @@ pub const TAB_HEIGHT: f32 = 36.0;
 pub const TAB_PAD_X: f32 = 6.0;
 pub const TAB_GAP: f32 = 8.0;
 pub const STRIP_PAD_X: f32 = 16.0;
+/// Where GTK's tabs box starts inside the header's padding.
+pub const TABS_INSET: f32 = 3.0;
 pub const LABEL_REST_OPACITY: f32 = 0.55;
 pub const UNDERLINE: f32 = 2.0;
 pub const RING_ALPHA: f32 = 0.5;
@@ -150,7 +152,8 @@ impl<S: 'static> TabbedForm<S> {
             .label(self.labels.tabs.clone())
             .focus_group()
             .w_full()
-            .px(STRIP_PAD_X)
+            .pl(STRIP_PAD_X + TABS_INSET)
+            .pr(STRIP_PAD_X)
             .items_center()
             .border_sides([0.0, 0.0, 1.0, 0.0], k.alpha(k.c.border_base, RULE_ALPHA))
             .children(tabs);

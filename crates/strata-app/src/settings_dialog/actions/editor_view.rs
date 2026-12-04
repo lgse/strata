@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, KeyEvent, LiveRegion, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::TextInput;
+use rune::{
+    Color, Cursor, El, KeyEvent, LiveRegion, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text,
+    text_input,
+};
 use strata_components::{
     code_view::editor::CodeEditor,
     controls::{
@@ -12,7 +13,11 @@ use strata_components::{
         switch::Switch,
         tabbed_form::{FormLabels, FormPage, Mounting, TabbedForm},
     },
-    dialog::{StrataDialog, keep_words_whole, text_area},
+    dialog::{
+        Chrome, StrataDialog,
+        form::{self, EntryState},
+        newline_on_enter,
+    },
 };
 use strata_core::{
     i18n::tr,
@@ -34,13 +39,47 @@ use crate::{
     App, buttons,
     custom_actions::action_icon,
     settings_dialog::controls::{
-        SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, segment_states,
-        settings_bar_look,
+        SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, settings_bar_look,
     },
 };
 
-const EDITOR_DIALOG_WIDTH: f32 = 760.0;
-const EDITOR_BODY_HEIGHT: f32 = 480.0;
+/// `min-width: 760px` inside the dialog's 1 px border.
+const EDITOR_DIALOG_WIDTH: f32 = 762.0;
+/// The notebook's `height_request`, its tab strip included.
+const EDITOR_BODY_HEIGHT: f32 = 520.0;
+/// A tab's 36 px and the strip's rule.
+const TAB_STRIP_HEIGHT: f32 = 37.0;
+/// `.settings-action-page`'s padding and spacing.
+const PAGE_PAD: f32 = 22.0;
+const PAGE_GAP: f32 = 22.0;
+const FIELD_GAP: f32 = 8.0;
+const ROW_GAP: f32 = 18.0;
+/// The Id entry's `width_chars(28)`.
+const ID_WIDTH: f32 = 244.0;
+const HINT_EM: f32 = 0.88;
+/// The Extensions and Maximum items entries' `width_chars(18)`.
+const CONDITION_ENTRY_WIDTH: f32 = 170.0;
+/// The script and arguments views' `min_content_height`.
+const SCRIPT_MIN_H: f32 = 240.0;
+const ARGUMENTS_MIN_H: f32 = 160.0;
+/// `.settings-action-script`, and its text view's margins.
+const SCRIPT_TINT: f32 = 0.3;
+const SCRIPT_BORDER_ALPHA: f32 = 0.4;
+const SCRIPT_RADIUS: f32 = 6.0;
+const SCRIPT_MARGIN_X: f32 = 12.0;
+const SCRIPT_MARGIN_Y: f32 = 10.0;
+const ERROR_EM: f32 = 0.82;
+/// `.segmented-control` and its options: 26 px tall inside 2 px of padding.
+const TROUGH_PAD: f32 = 2.0;
+const TROUGH_RADIUS: f32 = 6.0;
+const SEGMENT_HEIGHT: f32 = 30.0;
+const SEGMENT_PAD_X: f32 = 10.0;
+const SEGMENT_RADIUS: f32 = 4.0;
+const ERROR_MAX_CHARS: usize = 44;
+/// `.settings-action-option`'s content height and vertical padding.
+const OPTION_MIN_H: f32 = 36.0;
+const OPTION_PAD_Y: f32 = 8.0;
+const OPTION_DISABLED_OPACITY: f32 = 0.4;
 
 type PickHandler = Rc<dyn Fn(&mut App, &mut Tx)>;
 type SegmentOption = (String, bool, PickHandler);
@@ -93,17 +132,14 @@ pub(super) fn build_dialog(app: &App, layer: &mut Vec<El>) {
         tabs: title.clone(),
         has_errors: session.error.clone().unwrap_or_default(),
     });
-    let mut body = col()
+    let body = col()
         .w_full()
         .min_h(EDITOR_BODY_HEIGHT)
         .on_key(|app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             tabbed_form().window_key(app, 3, ev, tx)
         })
         .child(form.build(app, look, &pages, build_tab));
-    if let Some(error) = &session.error {
-        body = body.child(error_banner(look, error));
-    }
-    StrataDialog::new(
+    let mut dialog = StrataDialog::new(
         format!("settings-action-editor-{}", session.generation),
         title,
         close_editor,
@@ -111,6 +147,8 @@ pub(super) fn build_dialog(app: &App, layer: &mut Vec<El>) {
     .open(true)
     .stacked(true)
     .blocking(session.blocks_backdrop())
+    .chrome(Chrome::ACTION_EDITOR)
+    .flush_body(true)
     .width(EDITOR_DIALOG_WIDTH)
     .icon(action_icon(session.selected_icon.as_deref()))
     .subtitle(tr(
@@ -120,8 +158,12 @@ pub(super) fn build_dialog(app: &App, layer: &mut Vec<El>) {
     .secondary(tr("Cancel"), close_editor)
     .primary_enabled(!session.saving)
     .primary_tx(tr(confirm_key), confirm_editor)
-    .close_label(tr("Close dialog"))
-    .build(look, layer);
+    .close_label(tr("Close dialog"));
+    if let Some(error) = &session.error {
+        let (banner, width) = error_banner(look, error);
+        dialog = dialog.footer_start(banner, width);
+    }
+    dialog.build(look, layer);
 
     icon_chooser::build_popover(look, session, layer);
     examples::build_popover(look, session, layer);
@@ -146,14 +188,13 @@ fn build_tab(app: &App, index: usize) -> El {
     let inner = col()
         .w_full()
         .min_w(0.0)
-        .pt(16.0)
-        .pb(16.0)
-        .pr(12.0)
-        .child(content);
+        .min_h(EDITOR_BODY_HEIGHT - TAB_STRIP_HEIGHT)
+        .padding(PAGE_PAD)
+        .child(content.grow(1.0));
     let viewport = col()
         .key(scroll_key.clone())
         .w_full()
-        .max_h(EDITOR_BODY_HEIGHT - 44.0)
+        .max_h(EDITOR_BODY_HEIGHT - TAB_STRIP_HEIGHT)
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec {
@@ -201,6 +242,7 @@ fn general_tab(look: &Look, session: &EditorSession) -> El {
     let enabled_row = col()
         .w_full()
         .border_sides([1.0, 0.0, 0.0, 0.0], option_divider(look))
+        .border_layout()
         .child(option_row(
             look,
             OptionRow {
@@ -212,7 +254,7 @@ fn general_tab(look: &Look, session: &EditorSession) -> El {
         ));
     col()
         .w_full()
-        .gap(18.0)
+        .gap(PAGE_GAP)
         .child(identity_row(look, session))
         .child(field_block(
             look,
@@ -258,9 +300,9 @@ fn identity_row(look: &Look, session: &EditorSession) -> El {
     );
     row()
         .w_full()
-        .gap(18.0)
+        .gap(ROW_GAP)
         .child(field_block(look, "Name", "Shown in the context menu", name_input).grow(1.0))
-        .child(field_block(look, "Id", "Folder name", id_input).w(240.0))
+        .child(field_block(look, "Id", "Folder name", id_input).w(ID_WIDTH))
 }
 
 fn script_tab(app: &App, look: &Look, session: &EditorSession) -> El {
@@ -270,6 +312,8 @@ fn script_tab(app: &App, look: &Look, session: &EditorSession) -> El {
             key_prefix: "settings-action-editor-runtime",
             group_label: Some(tr("Runtime")),
             disabled: false,
+            tall: true,
+            width: None,
             choices: vec![
                 (
                     tr("Python"),
@@ -297,7 +341,7 @@ fn script_tab(app: &App, look: &Look, session: &EditorSession) -> El {
     let top_row = row()
         .w_full()
         .flex_wrap()
-        .gap(18.0)
+        .gap(ROW_GAP)
         .child(runtime_field)
         .child(secondary_field);
     let body_section = if is_script {
@@ -305,7 +349,11 @@ fn script_tab(app: &App, look: &Look, session: &EditorSession) -> El {
     } else {
         arguments_section(look, session)
     };
-    col().w_full().gap(18.0).child(top_row).child(body_section)
+    col()
+        .w_full()
+        .gap(PAGE_GAP)
+        .child(top_row)
+        .child(body_section.grow(1.0))
 }
 
 fn launch_target_field(look: &Look, session: &EditorSession, is_script: bool) -> El {
@@ -345,7 +393,7 @@ fn launch_target_field(look: &Look, session: &EditorSession, is_script: bool) ->
 fn script_editor_section(app: &App, look: &Look, session: &EditorSession) -> El {
     let mut heading = row().w_full().gap(12.0).items_center().child(
         text(tr("Script"))
-            .font(look.kit.ty.ui_medium)
+            .font(form::entry_font(look))
             .color(look.kit.c.text_base)
             .grow(1.0),
     );
@@ -374,9 +422,10 @@ fn script_editor_section(app: &App, look: &Look, session: &EditorSession) -> El 
     .build(app, look);
     col()
         .w_full()
-        .gap(8.0)
+        .grow(1.0)
+        .gap(FIELD_GAP)
         .child(heading)
-        .child(col().w_full().h(260.0).child(code))
+        .child(col().w_full().h(SCRIPT_MIN_H).grow(1.0).child(code))
 }
 
 fn arguments_section(look: &Look, session: &EditorSession) -> El {
@@ -387,26 +436,72 @@ fn arguments_section(look: &Look, session: &EditorSession) -> El {
         .items_center()
         .child(
             text(tr("Arguments"))
-                .font(kit.ty.ui_medium)
+                .font(form::entry_font(look))
                 .color(kit.c.text_base)
                 .grow(1.0),
         )
         .child(
             text(tr("One per line · {path}, {paths}, or {parent}"))
-                .font(fonts::description(look))
+                .font(form::font(look, HINT_EM))
                 .color(kit.c.text_muted),
         )
         .child(examples::library_button(look, session.examples_open));
-    let area = text_area(&session.arguments, |app: &mut App| {
-        &mut editor_mut(app).arguments
-    })
-    .label(tr("Arguments"))
-    .description(tr("One argument per line; {path}, {paths}, or {parent}"))
-    .width(None)
-    .rows(8)
-    .build(kit)
-    .key(EDITOR_ARGUMENTS_KEY);
-    col().w_full().gap(8.0).child(heading).child(area)
+    col()
+        .w_full()
+        .grow(1.0)
+        .gap(FIELD_GAP)
+        .child(heading)
+        .child(arguments_box(look, &session.arguments))
+}
+
+/// GTK's monospace arguments view in a `.settings-action-script` box.
+fn arguments_box(look: &Look, edit: &TextEdit) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let font = TextStyle {
+        family: kit.ty.mono.family,
+        ..form::font(look, 1.0)
+    };
+    let newline = newline_on_enter::<App>();
+    let field = text_input(edit, font)
+        .key(EDITOR_ARGUMENTS_KEY)
+        .label(tr("Arguments"))
+        .description(tr("One argument per line; {path}, {paths}, or {parent}"))
+        .color(c.text_base)
+        .caret(c.text_base, c.bg_accent)
+        .selection_color(kit.selection())
+        .no_focus_ring()
+        .spellcheck(false)
+        .w_full()
+        .on_edit(|app: &mut App| &mut editor_mut(app).arguments)
+        .on_input_key(move |app: &mut App, ev: &KeyEvent, tx: &mut Tx| newline(app, ev, tx));
+    let viewport = col()
+        .key(format!("{EDITOR_ARGUMENTS_KEY}-scroll"))
+        .w_full()
+        .h_full()
+        .px(SCRIPT_MARGIN_X)
+        .py(SCRIPT_MARGIN_Y)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .cursor(Cursor::Text)
+        .on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus(EDITOR_ARGUMENTS_KEY, false))
+        .child(field);
+    let ring = if edit.focused {
+        c.bg_accent
+    } else {
+        kit.alpha(c.std_border, c.std_border.a * SCRIPT_BORDER_ALPHA)
+    };
+    col()
+        .w_full()
+        .h(ARGUMENTS_MIN_H)
+        .grow(1.0)
+        .fill(kit.alpha(c.bg_base, c.bg_base.a * SCRIPT_TINT))
+        .border(1.0, ring)
+        .border_layout()
+        .radius(look.round(SCRIPT_RADIUS))
+        .clip_soft(look.round(SCRIPT_RADIUS))
+        .child(viewport)
 }
 
 fn behavior_tab(look: &Look, session: &EditorSession) -> El {
@@ -427,21 +522,55 @@ fn behavior_tab(look: &Look, session: &EditorSession) -> El {
             col()
                 .w_full()
                 .border_sides([1.0, 0.0, 0.0, 0.0], divider)
+                .border_layout()
                 .child(item)
         } else {
-            item
+            item.pt(0.0).min_h(OPTION_MIN_H + OPTION_PAD_Y)
         };
         stack = stack.child(wrapped);
     }
     stack
 }
 
-fn run_mode_row(look: &Look, session: &EditorSession) -> El {
+struct BehaviorChoice {
+    key_prefix: &'static str,
+    title: &'static str,
+    description: &'static str,
+    disabled: bool,
+    choices: Vec<SegmentOption>,
+}
+
+/// A Behavior row whose control is a segmented choice named after the row.
+fn behavior_choice_row(look: &Look, spec: BehaviorChoice) -> El {
     let control = segmented_choice(
         look,
         SegmentSpec {
+            key_prefix: spec.key_prefix,
+            group_label: Some(tr(spec.title)),
+            disabled: spec.disabled,
+            tall: false,
+            width: Some(behavior_control_width(look)),
+            choices: spec.choices,
+        },
+    );
+    option_row(
+        look,
+        OptionRow {
+            title: spec.title,
+            description: spec.description,
+            control,
+            disabled: spec.disabled,
+        },
+    )
+}
+
+fn run_mode_row(look: &Look, session: &EditorSession) -> El {
+    behavior_choice_row(
+        look,
+        BehaviorChoice {
             key_prefix: "settings-action-editor-mode",
-            group_label: Some(tr("Run")),
+            title: "Run",
+            description: "Once, or once per selected item",
             disabled: false,
             choices: vec![
                 (
@@ -456,26 +585,17 @@ fn run_mode_row(look: &Look, session: &EditorSession) -> El {
                 ),
             ],
         },
-    );
-    option_row(
-        look,
-        OptionRow {
-            title: "Run",
-            description: "Once, or once per selected item",
-            control,
-            disabled: false,
-        },
     )
 }
 
 fn failure_policy_row(look: &Look, session: &EditorSession) -> El {
-    let disabled = session.mode_choice != ExecutionMode::PerItem;
-    let control = segmented_choice(
+    behavior_choice_row(
         look,
-        SegmentSpec {
+        BehaviorChoice {
             key_prefix: "settings-action-editor-policy",
-            group_label: Some(tr("On failure")),
-            disabled,
+            title: "On failure",
+            description: "Only used when running per item",
+            disabled: session.mode_choice != ExecutionMode::PerItem,
             choices: vec![
                 (
                     tr("Continue"),
@@ -489,24 +609,16 @@ fn failure_policy_row(look: &Look, session: &EditorSession) -> El {
                 ),
             ],
         },
-    );
-    option_row(
-        look,
-        OptionRow {
-            title: "On failure",
-            description: "Only used when running per item",
-            control,
-            disabled,
-        },
     )
 }
 
 fn working_dir_row(look: &Look, session: &EditorSession) -> El {
-    let control = segmented_choice(
+    behavior_choice_row(
         look,
-        SegmentSpec {
+        BehaviorChoice {
             key_prefix: "settings-action-editor-directory",
-            group_label: Some(tr("Working folder")),
+            title: "Working folder",
+            description: "Where the process starts",
             disabled: false,
             choices: vec![
                 (
@@ -526,24 +638,16 @@ fn working_dir_row(look: &Look, session: &EditorSession) -> El {
                 ),
             ],
         },
-    );
-    option_row(
-        look,
-        OptionRow {
-            title: "Working folder",
-            description: "Where the process starts",
-            control,
-            disabled: false,
-        },
     )
 }
 
 fn placement_row(look: &Look, session: &EditorSession) -> El {
-    let control = segmented_choice(
+    behavior_choice_row(
         look,
-        SegmentSpec {
+        BehaviorChoice {
             key_prefix: "settings-action-editor-placement",
-            group_label: Some(tr("Placement")),
+            title: "Placement",
+            description: "Where the action appears",
             disabled: false,
             choices: vec![
                 (
@@ -557,15 +661,6 @@ fn placement_row(look: &Look, session: &EditorSession) -> El {
                     Rc::new(|app, _| editor_mut(app).placement = MenuPlacement::Submenu),
                 ),
             ],
-        },
-    );
-    option_row(
-        look,
-        OptionRow {
-            title: "Placement",
-            description: "Where the action appears",
-            control,
-            disabled: false,
         },
     )
 }
@@ -603,52 +698,65 @@ fn applies_to_row(look: &Look, session: &EditorSession) -> El {
     )
 }
 
-fn extensions_row(look: &Look, session: &EditorSession) -> El {
+struct ConditionInput<'a> {
+    key: &'static str,
+    title: &'static str,
+    placeholder: &'static str,
+    description: &'static str,
+    edit: &'a TextEdit,
+    on_edit: fn(&mut App) -> &mut TextEdit,
+}
+
+/// A Conditions row whose control is a short single-line entry named after the row.
+fn condition_input_row(look: &Look, spec: ConditionInput<'_>) -> El {
     let control = single_line_input(
         look,
         InputSpec {
-            key: EDITOR_EXTENSIONS_KEY,
-            label: tr("Extensions"),
-            placeholder: tr("Any"),
-            description: tr("Comma separated, without dots"),
+            key: spec.key,
+            label: tr(spec.title),
+            placeholder: tr(spec.placeholder),
+            description: tr(spec.description),
             disabled: false,
-            width: Some(180.0),
-            edit: &session.extensions,
-            on_edit: |app| &mut editor_mut(app).extensions,
+            width: Some(CONDITION_ENTRY_WIDTH),
+            edit: spec.edit,
+            on_edit: spec.on_edit,
         },
     );
     option_row(
         look,
         OptionRow {
-            title: "Extensions",
-            description: "Comma separated, without dots",
+            title: spec.title,
+            description: spec.description,
             control,
             disabled: false,
         },
     )
 }
 
-fn max_items_row(look: &Look, session: &EditorSession) -> El {
-    let control = single_line_input(
+fn extensions_row(look: &Look, session: &EditorSession) -> El {
+    condition_input_row(
         look,
-        InputSpec {
+        ConditionInput {
+            key: EDITOR_EXTENSIONS_KEY,
+            title: "Extensions",
+            placeholder: "Any",
+            description: "Comma separated, without dots",
+            edit: &session.extensions,
+            on_edit: |app| &mut editor_mut(app).extensions,
+        },
+    )
+}
+
+fn max_items_row(look: &Look, session: &EditorSession) -> El {
+    condition_input_row(
+        look,
+        ConditionInput {
             key: EDITOR_MAX_ITEMS_KEY,
-            label: tr("Maximum items"),
-            placeholder: tr("No limit"),
-            description: tr("Optional selection limit"),
-            disabled: false,
-            width: Some(180.0),
+            title: "Maximum items",
+            placeholder: "No limit",
+            description: "Optional selection limit",
             edit: &session.max_items,
             on_edit: |app| &mut editor_mut(app).max_items,
-        },
-    );
-    option_row(
-        look,
-        OptionRow {
-            title: "Maximum items",
-            description: "Optional selection limit",
-            control,
-            disabled: false,
         },
     )
 }
@@ -685,23 +793,47 @@ struct InputSpec<'a> {
     on_edit: fn(&mut App) -> &mut TextEdit,
 }
 
+/// GTK's `form_entry`.
 fn single_line_input(look: &Look, spec: InputSpec<'_>) -> El {
-    let mut input = TextInput::new(spec.edit)
+    let c = &look.kit.c;
+    let ink = if spec.disabled {
+        c.text_muted
+    } else {
+        c.text_base
+    };
+    let mut input = text_input(spec.edit, form::entry_font(look))
+        .single_line()
+        .key(spec.key)
         .label(spec.label)
-        .placeholder(spec.placeholder)
         .description(spec.description)
-        .width(spec.width)
-        .disabled(spec.disabled)
-        .on_edit(spec.on_edit)
-        .build(&look.kit)
-        .key(spec.key);
-    if spec.disabled {
-        input = input.disabled(true);
+        .placeholder(spec.placeholder, c.text_faint)
+        .color(ink)
+        .caret(ink, c.bg_accent)
+        .selection_style(form::entry_selection(look))
+        .spellcheck(false)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0);
+    input = if spec.disabled {
+        input.disabled(true)
+    } else {
+        input.on_edit(spec.on_edit)
+    };
+    let state = EntryState {
+        focused: spec.edit.focused && !spec.disabled,
+        invalid: false,
+        disabled: spec.disabled,
+    };
+    let frame = row()
+        .key(format!("{}-frame", spec.key))
+        .items_center()
+        .min_w(0.0)
+        .child(input);
+    let framed = form::entry_frame(look, frame, state);
+    match spec.width {
+        Some(width) => framed.w(width),
+        None => framed,
     }
-    if spec.width.is_none() {
-        input = input.w_full();
-    }
-    input
 }
 
 fn field_block(look: &Look, title: &str, hint: &str, control: El) -> El {
@@ -709,18 +841,18 @@ fn field_block(look: &Look, title: &str, hint: &str, control: El) -> El {
     let c = &kit.c;
     let mut heading = row().w_full().gap(12.0).items_center().child(
         text(tr(title))
-            .font(kit.ty.ui_medium)
+            .font(form::entry_font(look))
             .color(c.text_base)
             .grow(1.0),
     );
     if !hint.is_empty() {
         heading = heading.child(
             text(tr(hint))
-                .font(fonts::description(look))
+                .font(form::font(look, HINT_EM))
                 .color(c.text_muted),
         );
     }
-    col().w_full().gap(8.0).child(heading).child(control)
+    col().w_full().gap(FIELD_GAP).child(heading).child(control)
 }
 
 struct OptionRow<'a> {
@@ -739,25 +871,26 @@ fn option_row(look: &Look, spec: OptionRow<'_>) -> El {
         .gap(2.0)
         .child(
             text(tr(spec.title))
-                .font(kit.ty.ui_medium)
-                .color(c.text_base),
+                .font(form::entry_font(look))
+                .color(c.text_base)
+                .wrap(),
         )
         .child(
             text(tr(spec.description))
-                .font(fonts::description(look))
+                .font(form::font(look, HINT_EM))
                 .color(c.text_muted)
                 .wrap(),
         );
     let mut line = row()
         .w_full()
-        .min_h(44.0)
-        .py(8.0)
+        .min_h(OPTION_MIN_H + 2.0 * OPTION_PAD_Y)
+        .py(OPTION_PAD_Y)
         .gap(16.0)
         .items_center()
         .child(copy)
         .child(spec.control);
     if spec.disabled {
-        line = line.layer_opacity(0.45);
+        line = line.layer_opacity(OPTION_DISABLED_OPACITY);
     }
     line
 }
@@ -766,6 +899,9 @@ struct SegmentSpec<'a> {
     key_prefix: &'a str,
     group_label: Option<String>,
     disabled: bool,
+    tall: bool,
+    /// A width the options share out beyond their own, as GTK's size group gave them.
+    width: Option<f32>,
     choices: Vec<SegmentOption>,
 }
 
@@ -773,16 +909,45 @@ struct SegmentItemSpec<'a> {
     key_prefix: &'a str,
     idx: usize,
     disabled: bool,
+    height: f32,
+    grow: bool,
     option: SegmentOption,
 }
 
+/// The Behavior tab's segmented controls share the widest one's width.
+fn behavior_control_width(look: &Look) -> f32 {
+    const CHOICES: [&[&str]; 4] = [
+        &["Whole selection", "Per item"],
+        &["Continue", "Stop"],
+        &["Invoking", "Home", "Action"],
+        &["Menu item", "Actions submenu"],
+    ];
+    let font = form::entry_font(look);
+    let natural = |labels: &[&str]| {
+        labels
+            .iter()
+            .map(|l| rune::text::measure(&tr(l), &[], font, None).0.ceil() + 2.0 * SEGMENT_PAD_X)
+            .sum::<f32>()
+            + 2.0 * (TROUGH_PAD + 1.0)
+    };
+    CHOICES
+        .iter()
+        .map(|labels| natural(labels))
+        .fold(0.0, f32::max)
+}
+
+/// GTK's `.segmented-control`, its options at their natural widths.
 fn segmented_choice(look: &Look, spec: SegmentSpec<'_>) -> El {
     let kit = &look.kit;
     let c = &kit.c;
-    let count = spec.choices.len().max(1);
     let keys: Vec<String> = (0..spec.choices.len())
         .map(|idx| format!("{}-{idx}", spec.key_prefix))
         .collect();
+    let height = if spec.tall {
+        form::ENTRY_HEIGHT - 2.0 * (TROUGH_PAD + 1.0)
+    } else {
+        SEGMENT_HEIGHT
+    };
     let items: Vec<El> = spec
         .choices
         .into_iter()
@@ -794,20 +959,24 @@ fn segmented_choice(look: &Look, spec: SegmentSpec<'_>) -> El {
                     key_prefix: spec.key_prefix,
                     idx,
                     disabled: spec.disabled,
+                    height,
+                    grow: spec.width.is_some(),
                     option,
                 },
             )
         })
         .collect();
-    let border = kit.alpha(c.std_border, c.std_border.a * 0.45);
     let mut bar = row()
         .key(spec.key_prefix.to_owned())
-        .equal_columns(count)
-        .padding(2.0)
-        .radius(kit.radius.md)
-        .fill(kit.alpha(c.bg_base, 0.25))
-        .border(1.0, border)
+        .padding(TROUGH_PAD)
+        .radius(look.round(TROUGH_RADIUS))
+        .fill(kit.alpha(c.bg_base, c.bg_base.a * 0.25))
+        .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.4))
+        .border_layout()
         .children(items);
+    if let Some(width) = spec.width {
+        bar = bar.w(width);
+    }
     if let Some(label) = spec.group_label {
         bar = bar.role("group").label(label);
     }
@@ -823,53 +992,68 @@ fn segment_item(look: &Look, spec: SegmentItemSpec<'_>) -> El {
         key_prefix,
         idx,
         disabled,
+        height,
+        grow,
         option: (label, active, on_pick),
     } = spec;
     let kit = &look.kit;
     let c = &kit.c;
-    let (fill, ink) = if active {
-        (kit.alpha(c.bg_accent, 0.22), c.text_accent)
-    } else {
-        (Color::TRANSPARENT, c.text_muted)
+    let (fill, ink) = match (active, disabled) {
+        (true, false) => (kit.alpha(c.bg_accent, 0.22), c.text_accent),
+        (true, true) => (Color::TRANSPARENT, c.text_accent),
+        _ => (Color::TRANSPARENT, c.text_muted),
     };
-    let mut text_el = text(label.clone()).font(kit.ty.ui).color(ink).a11y_hidden();
+    let mut text_el = text(label.clone())
+        .font(form::entry_font(look))
+        .color(ink)
+        .a11y_hidden();
     if !active && !disabled {
         text_el = text_el.group_color(c.text_base);
     }
     let mut btn = row()
-        .grid_cell(idx)
         .role("button")
         .label(label)
         .checked(active)
-        .min_h(28.0)
-        .px(12.0)
-        .py(3.0)
+        .h(height)
+        .px(SEGMENT_PAD_X)
         .center()
-        .radius(look.round(4.0))
+        .radius(look.round(SEGMENT_RADIUS))
         .fill(fill)
         .focusable(!disabled)
         .disabled(disabled)
         .child(text_el);
-    if disabled {
-        btn.key(format!("{key_prefix}-{idx}"))
-    } else {
-        btn = segment_states(look, btn)
-            .focus_ring(2.0, -2.0, c.border_focus)
-            .cursor(Cursor::Pointer)
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
-        buttons::on_return(format!("{key_prefix}-{idx}"), btn)
+    if grow {
+        btn = btn.grow(1.0);
     }
+    if disabled {
+        return btn
+            .key(format!("{key_prefix}-{idx}"))
+            .opacity(OPTION_DISABLED_OPACITY);
+    }
+    let btn = btn
+        .hover_group()
+        .press_fill(kit.alpha(c.bg_accent, 0.28))
+        .focus_ring(2.0, -2.0, c.bg_accent)
+        .cursor(Cursor::Pointer)
+        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
+    buttons::on_return(format!("{key_prefix}-{idx}"), btn)
 }
 
-fn error_banner(look: &Look, message: &str) -> El {
-    text(keep_words_whole(message))
+/// GTK's footer error: `.form-field-error`, at most 44 characters wide.
+fn error_banner(look: &Look, message: &str) -> (El, f32) {
+    let font = form::font(look, ERROR_EM);
+    let widest = rune::text::measure(&"0".repeat(ERROR_MAX_CHARS), &[], font, None).0;
+    let width = rune::text::measure(message, &[], font, None)
+        .0
+        .min(widest)
+        .ceil();
+    let banner = form::field_error(look, message)
         .key("settings-action-editor-error")
-        .label(message.to_owned())
-        .font(fonts::description(look))
-        .color(look.kit.c.danger.fg)
-        .pt(8.0)
-        .wrap()
-        .live_region(LiveRegion::Polite)
+        .max_w(widest)
+        .min_w(0.0)
+        .shrink()
+        .live_region(LiveRegion::Polite);
+    (banner, width)
 }
 
 fn option_divider(look: &Look) -> Color {

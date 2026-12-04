@@ -15,6 +15,13 @@ use crate::{
 
 pub(super) const MORE_ICONS_BTN_KEY: &str = "settings-action-editor-more-icons";
 
+/// GTK's 34 px minimum inside its 1 px border.
+const CHOICE: f32 = 36.0;
+const CHOICE_GAP: f32 = 6.0;
+/// `.settings-action-icon-popover > contents`: 8 px inside the popover's 1 px border.
+const POPOVER_PAD: f32 = 9.0;
+const POPOVER_RADIUS: f32 = 9.0;
+
 const QUICK_ICONS: [&str; 8] = [
     "play",
     "terminal",
@@ -59,14 +66,14 @@ pub(super) fn build_popover(look: &Look, session: &EditorSession, layer: &mut Ve
             .iter()
             .map(|&slug| icon_choice_button(look, slug, current == slug))
             .collect();
-        rows.push(row().gap(6.0).children(cells));
+        rows.push(row().gap(CHOICE_GAP).children(cells));
     }
     let body = col()
         .key("settings-action-editor-more-icons-popover")
         .role("dialog")
         .label(tr("More icons"))
-        .padding(8.0)
-        .gap(6.0)
+        .padding(POPOVER_PAD)
+        .gap(CHOICE_GAP)
         .focus_return(MORE_ICONS_BTN_KEY)
         .on_key_preview(commands::key_preview)
         .on_key(|app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
@@ -81,13 +88,13 @@ pub(super) fn build_popover(look: &Look, session: &EditorSession, layer: &mut Ve
         .modal_tx(true, close_popover)
         .modal_wheel_outside(true)
         .children(rows);
-    let surface = strata_kit::transparency::raised_popover(look, body, look.round(8.0));
+    let surface = strata_kit::transparency::raised_popover(look, body, look.round(POPOVER_RADIUS));
     layer.push(popover::anchored(
         &look.kit,
         surface,
         MORE_ICONS_BTN_KEY,
         Placement::Bottom,
-        look.space.xs,
+        0.0,
     ));
 }
 
@@ -105,7 +112,7 @@ fn icon_choice_button(look: &Look, slug: &'static str, selected: bool) -> El {
         .role("button")
         .label(accessible)
         .checked(selected)
-        .size(34.0, 34.0)
+        .size(CHOICE, CHOICE)
         .center()
         .radius(look.round(6.0))
         .fill(fill)
@@ -138,7 +145,7 @@ fn more_icons_button(look: &Look, current: &str, open: bool) -> El {
     let kit = &look.kit;
     let c = &kit.c;
     let from_more = !QUICK_ICONS.contains(&current);
-    let (fill, border, ink) = choice_palette(look, from_more || open);
+    let (fill, border, ink) = choice_palette(look, from_more);
     let glyph = if from_more {
         action_icon_glyph(look, Some(current))
     } else {
@@ -154,12 +161,12 @@ fn more_icons_button(look: &Look, current: &str, open: bool) -> El {
         .label(tr("More icons"))
         .description(tr("Choose another bundled Lucide icon"))
         .checked(open)
-        .size(34.0, 34.0)
+        .size(CHOICE, CHOICE)
         .center()
         .radius(look.round(6.0))
         .fill(fill)
         .border(1.0, border);
-    let btn = choice_states(look, btn, from_more || open)
+    let btn = choice_states(look, btn, from_more)
         .focusable(true)
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, LiveRegion, Tx, col, row, text, text_input};
+use rune::{El, LiveRegion, Tx, row, text_input};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
-use strata_components::dialog::{Focus, StrataDialog, keep_words_whole};
+use strata_components::dialog::{
+    Focus, StrataDialog,
+    form::{self, EntryState},
+};
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look};
 
@@ -26,7 +29,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .subtitle(form.entry.display_name.clone())
         .icon(IconName::Archive)
         .blocking(!form.password.text.is_empty())
-        .child(password_section(&app.look, form))
+        .children(password_section(&app.look, form))
         .secondary_tx(tr("Cancel"), super::cancel)
         .primary_tx(tr("Extract"), super::submit)
         .initial_focus(Focus::First)
@@ -38,52 +41,37 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     None
 }
 
-fn password_section(look: &Look, form: &PasswordForm) -> El {
-    let kit = &look.kit;
+fn password_section(look: &Look, form: &PasswordForm) -> Vec<El> {
     let label = tr("Password");
-    let mut group = col()
-        .w_full()
-        .gap(look.space.xs)
-        .child(
-            text(label.clone())
-                .font(kit.ty.ui_medium)
-                .color(kit.c.text_base),
-        )
-        .child(password_field(look, form, label));
+    let mut items = vec![
+        form::field_label(look, label.clone()),
+        password_field(look, form, label),
+    ];
     if let Some(err) = form.error {
-        let message = tr(err);
-        group = group.child(
-            text(keep_words_whole(&message))
-                .label(message)
+        items.push(
+            form::field_error(look, tr(err))
                 .key(format!(
                     "{}-error-{}",
                     dialog_key(form.generation),
                     form.attempt
                 ))
-                .font(kit.ty.small)
-                .color(kit.c.danger.fg)
-                .wrap()
                 .live_region(LiveRegion::Polite),
         );
     }
-    group
+    items
 }
 
 fn password_field(look: &Look, form: &PasswordForm, label: String) -> El {
-    let kit = &look.kit;
+    let c = &look.kit.c;
     let key = password_key(form.generation);
     let invalid = form.error.is_some();
-    let ink = if invalid && kit.invalid_text {
-        kit.c.danger.fg
-    } else {
-        kit.c.text_base
-    };
-    let mut input = text_input(&form.password, kit.ty.ui)
+    let mut input = text_input(&form.password, form::entry_font(look))
         .single_line()
         .key(key.clone())
         .label(label)
-        .color(ink)
-        .caret(ink, kit.selection())
+        .color(c.text_base)
+        .caret(c.text_base, c.bg_accent)
+        .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)
         .shrink()
@@ -104,15 +92,17 @@ fn password_field(look: &Look, form: &PasswordForm, label: String) -> El {
     }
     let inner = row()
         .key(format!("{key}-frame"))
-        .w_full()
-        .h(look.frame.control)
-        .px(look.space.sm)
-        .gap(look.space.xs)
+        .gap(4.0)
         .items_center()
         .min_w(0.0)
         .child(input)
         .child(peek_button(look, &key, form.revealed));
-    field_frame(look, inner, form.password.focused, invalid)
+    let state = EntryState {
+        focused: form.password.focused,
+        invalid,
+        disabled: false,
+    };
+    form::entry_frame(look, inner, state)
 }
 
 fn peek_button(look: &Look, key: &str, revealed: bool) -> El {
@@ -126,23 +116,7 @@ fn peek_button(look: &Look, key: &str, revealed: bool) -> El {
         .control_size(ControlSize::Small)
         .label(label)
         .on_press(super::toggle_reveal)
-        .build(&look.accent_icon_kit())
+        .build(&look.kit)
         .focus_ring(2.0, 0.0, look.kit.c.border_focus);
     crate::buttons::on_return(format!("{key}-reveal"), button)
-}
-
-fn field_frame(look: &Look, inner: El, focused: bool, invalid: bool) -> El {
-    let kit = &look.kit;
-    let framed = inner
-        .role("textbox")
-        .radius(kit.radius.md)
-        .fill(kit.c.bg_base)
-        .token_motion(kit.motion.control);
-    if invalid {
-        framed.outline(1.0, -1.0, kit.c.danger.fg)
-    } else if focused {
-        framed.outline(1.0, -1.0, kit.c.border_focus)
-    } else {
-        kit.elevate(framed, kit.elevation.input())
-    }
 }

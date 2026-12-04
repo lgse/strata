@@ -5,7 +5,8 @@
 use std::rc::Rc;
 
 use rune::{
-    Align, El, KeyEvent, LiveRegion, PointerPress, Side, TextStyle, Tx, col, row, text, text_input,
+    Align, Color, El, KeyEvent, LiveRegion, PointerPress, Shadow, Side, TextStyle, Tx, col, row,
+    text, text_input,
 };
 use strata_kit::look::Look;
 
@@ -138,13 +139,14 @@ impl<S: 'static> RenameEditor<S> {
     }
 }
 
-fn horizontal_pad(look: &Look) -> f32 {
-    look.space.xs
-}
+/// `.inline-rename`'s radius and side padding, inside its 1 px border.
+const RADIUS: f32 = 4.0;
+const PAD_X: f32 = 4.0;
+const BORDER: f32 = 1.0;
 
 /// The inner width available for text inside a [`RenameEditor`] box `outer_width` points wide.
-pub fn field_content_width(look: &Look, outer_width: f32) -> f32 {
-    (outer_width - 2.0 * horizontal_pad(look)).max(0.0)
+pub fn field_content_width(outer_width: f32) -> f32 {
+    (outer_width - 2.0 * (PAD_X + BORDER)).max(0.0)
 }
 
 /// Sends what a handler's call did to the host.
@@ -162,6 +164,11 @@ fn build<S: 'static>(cfg: &Rc<RenameEditor<S>>, s: &S, rcx: &RowCx<'_>) -> El {
     let kit = &look.kit;
     let error = st.error();
     let ink = kit.c.text_base;
+    let ring = if error.is_some() {
+        kit.c.danger.fg
+    } else {
+        kit.c.bg_accent
+    };
     let label = match &cfg.label {
         Some(f) => f(s, rcx),
         None => "Rename".to_owned(),
@@ -173,7 +180,8 @@ fn build<S: 'static>(cfg: &Rc<RenameEditor<S>>, s: &S, rcx: &RowCx<'_>) -> El {
         .key(FIELD)
         .label(label)
         .color(ink)
-        .caret(ink, kit.selection())
+        .caret(ring, kit.selection())
+        .selection_style(crate::dialog::form::entry_selection(look))
         .spellcheck(false)
         .align(cfg.align)
         .grow(1.0)
@@ -207,29 +215,32 @@ fn build<S: 'static>(cfg: &Rc<RenameEditor<S>>, s: &S, rcx: &RowCx<'_>) -> El {
         field = field.invalid(true).description(message.to_owned());
     }
 
-    // `role("textbox")` routes margin primary, secondary, and middle-button presses into the
-    // inner `text_input` rather than dismissing the edit or leaking to the collection.
+    editor_frame(look, ring)
+        .focus_return(returns_to(cfg, rcx))
+        .child(field)
+}
+
+/// `role("textbox")` routes margin primary, secondary, and middle-button presses into the
+/// inner `text_input` rather than dismissing the edit or leaking to the collection.
+fn editor_frame(look: &Look, ring: Color) -> El {
+    let kit = &look.kit;
     row()
         .key(EDITOR)
         .role("textbox")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .px(horizontal_pad(look))
+        .px(PAD_X)
         .center_y()
-        .radius(kit.radius.sm)
-        .fill(kit.c.bg_base)
-        .outline(
-            1.0,
-            -1.0,
-            if error.is_some() {
-                kit.c.danger.fg
-            } else {
-                kit.c.border_focus
-            },
-        )
-        .focus_return(returns_to(cfg, rcx))
-        .child(field)
+        .radius(look.round(RADIUS))
+        .fill(kit.c.bg_deep)
+        .border(BORDER, ring)
+        .border_layout()
+        .box_shadow(Shadow {
+            spread: 1.0,
+            color: kit.alpha(ring, 0.45),
+            ..Shadow::default()
+        })
 }
 
 fn returns_to<S>(cfg: &RenameEditor<S>, rcx: &RowCx<'_>) -> String {
