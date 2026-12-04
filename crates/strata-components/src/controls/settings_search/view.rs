@@ -5,7 +5,9 @@
 use std::fmt;
 use std::rc::Rc;
 
-use rune::{Beat, El, Key, KeyEvent, LiveRegion, Sequence, TextStyle, Tx, el, icon, row, text};
+use rune::{
+    Beat, Color, El, Key, KeyEvent, LiveRegion, Sequence, TextStyle, Tx, el, icon, row, text,
+};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -315,6 +317,24 @@ impl<S: 'static> SettingsSearch<S> {
         &self.labels.results_title
     }
 
+    /// The field's clear button. The field stays the one Tab stop; a press keeps the keyboard in it.
+    fn clear_button(&self, look: &Look) -> El {
+        let k = &look.kit;
+        let clear = self.clone();
+        IconButton::new(look.icon(IconName::Close))
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label(self.labels.clear.clone())
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| clear.clear(s, tx))
+            .build(k)
+            .hover(Color::TRANSPARENT)
+            .press(Color::TRANSPARENT)
+            .hover_fill(k.alpha(k.c.bg_accent, 0.15))
+            .press_scale(0.97)
+            .focusable(false)
+            .key(self.clear_key())
+    }
+
     pub fn field(&self, s: &S, look: &Look) -> El {
         let k = &look.kit;
         let st = (self.get)(s);
@@ -355,18 +375,7 @@ impl<S: 'static> SettingsSearch<S> {
             )
             .child(input);
         if !st.field.text.is_empty() {
-            let clear = self.clone();
-            inner = inner.child(
-                IconButton::new(look.icon(IconName::Close))
-                    .variant(IconButtonVariant::GhostMuted)
-                    .control_size(ControlSize::Small)
-                    .label(self.labels.clear.clone())
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| clear.clear(s, tx))
-                    .build(k)
-                    // The field stays the one Tab stop; a press keeps the keyboard in it.
-                    .focusable(false)
-                    .key(self.clear_key()),
-            );
+            inner = inner.child(self.clear_button(look));
         }
         let heard = match st.count() {
             None => String::new(),

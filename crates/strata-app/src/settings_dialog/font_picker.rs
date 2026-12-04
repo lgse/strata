@@ -21,7 +21,8 @@ use strata_kit::{
 
 use super::controls::{
     ChoiceWidth, PageCtx, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar,
-    choice_face, finish_search_input, search_clear_button, settings_bar, settings_bar_look,
+    choice_face, finish_search_input, menu_row_states, search_clear_button, settings_bar,
+    settings_bar_look,
 };
 use crate::{
     App, buttons,
@@ -578,15 +579,15 @@ fn build_option_row(data: &FontListData, idx: usize) -> El {
         Color::TRANSPARENT
     };
     let family_for_pick = family;
-    let mut item = row()
+    let item = row()
         .w_full()
         .h(data.row_height)
         .px(look.space.sm)
         .gap(10.0)
         .items_center()
         .radius(kit.radius.sm)
-        .fill(fill)
-        .hover(c.hover)
+        .fill(fill);
+    let mut item = menu_row_states(look, item)
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
         .role("option")

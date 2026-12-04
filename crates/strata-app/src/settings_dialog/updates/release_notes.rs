@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     App, buttons,
-    settings_dialog::controls::{PageCtx, control_border, panel_border, row_pad},
+    settings_dialog::controls::{PRESS_SCALE, PageCtx, control_border, panel_border, row_pad},
 };
 
 #[cfg(test)]
@@ -124,7 +124,7 @@ pub(super) fn link_button(look: &Look, key: &'static str, label: String, url: St
         .href(url.clone())
         .px(2.0)
         .radius(look.round(4.0))
-        .hover(kit.c.hover)
+        .press_scale(PRESS_SCALE)
         .focusable(true)
         .focus_ring(2.0, 0.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)
@@ -249,8 +249,8 @@ fn current_notes_toggle(ctx: PageCtx<'_>, (title, summary): (&str, &str), expand
         .padding(row_pad(ctx.app))
         .gap(16.0)
         .items_center()
-        .hover(kit.alpha(kit.c.bg_accent, 0.08))
-        .press(kit.c.pressed)
+        .hover_fill(kit.alpha(kit.c.bg_accent, 0.08))
+        .press_fill(ctx.app.look.fill.highlight)
         .focusable(true)
         .focus_ring(2.0, -2.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)

@@ -4,7 +4,6 @@ use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Cursor, El, TextStyle, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant};
 use strata_components::controls::number_field::{NumberField, NumberFieldState};
 use strata_core::{
     i18n::{Language, tr},
@@ -18,7 +17,7 @@ use strata_kit::{icons::IconName, look::Look};
 
 use super::{
     controls::{
-        ChoiceOption, ChoiceSpec, NamedSegment, PageCtx, RowSpec, choice_menu,
+        ChoiceOption, ChoiceSpec, NamedSegment, PageCtx, RowSpec, action_surface, choice_menu,
         choice_menu_in_group, first_section_heading, form_button, form_surface, group_card,
         mix_srgb, number_field, option_row, option_row_narrow, panel_border, pref_switch, row_pad,
         section_description, section_heading, segmented_toggles, segmented_toggles_named,
@@ -127,11 +126,13 @@ fn language_controls(ctx: PageCtx<'_>, current: Language, menu_layer: &mut Vec<E
         col().gap(app.look.space.xs).items_end().child(menu)
     };
     if shell::language_restart_required(app) {
-        let restart = Button::new(tr("Restart now"))
-            .variant(ButtonVariant::Submit)
+        let restart = form_button(tr("Restart now"))
             .on_press_tx(super::restart_process)
             .build(&app.look.kit);
-        lang_col = lang_col.child(buttons::on_return("settings-language-restart", restart));
+        lang_col = lang_col.child(buttons::on_return(
+            "settings-language-restart",
+            action_surface(&app.look, restart),
+        ));
     }
     lang_col
 }
@@ -732,7 +733,7 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
         )
     };
     let pill_radius = look.round(999.0).min(14.0);
-    let chip = row()
+    let mut chip = row()
         .role("button")
         .label(tr(full))
         .description(tr(desc))
@@ -744,8 +745,8 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
         .radius(pill_radius)
         .fill(fill)
         .border(1.0, border)
-        .hover(look.fill.highlight)
-        .press(mix_srgb(c.bg_base, c.text_base, 0.20))
+        .hover_group()
+        .press_fill(mix_srgb(c.bg_base, c.text_base, 0.20))
         .focusable(true)
         .focus_ring(2.0, 2.0, c.border_focus)
         .cursor(Cursor::Pointer)
@@ -758,12 +759,17 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
             text(tr(short))
                 .font(fonts::text(look))
                 .color(ink)
+                .group_color(c.text_base)
                 .a11y_hidden(),
         )
         .on_press_tx(move |app: &mut App, _: &mut Tx| {
             shell::saved(app).change(|s| write(s, !on));
             sidebar::relist_if_started(app);
         });
+    // GTK lights only a chip that is off; one that is on keeps its look.
+    if !on {
+        chip = chip.hover_fill(look.fill.highlight);
+    }
     buttons::on_return(format!("settings-sidebar-chip-{idx}"), chip)
 }
 

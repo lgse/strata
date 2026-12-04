@@ -109,9 +109,8 @@ fn icon_choice_button(look: &Look, slug: &'static str, selected: bool) -> El {
         .center()
         .radius(look.round(6.0))
         .fill(fill)
-        .border(1.0, border)
-        .hover(look.fill.highlight)
-        .press(kit.alpha(c.bg_accent, 0.28))
+        .border(1.0, border);
+    let btn = choice_states(look, btn, selected)
         .focusable(true)
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)
@@ -159,9 +158,8 @@ fn more_icons_button(look: &Look, current: &str, open: bool) -> El {
         .center()
         .radius(look.round(6.0))
         .fill(fill)
-        .border(1.0, border)
-        .hover(look.fill.highlight)
-        .press(kit.alpha(c.bg_accent, 0.28))
+        .border(1.0, border);
+    let btn = choice_states(look, btn, from_more || open)
         .focusable(true)
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)
@@ -209,6 +207,21 @@ fn toggle_popover(app: &mut App, tx: &mut Tx) {
         }
     } else {
         open_popover(app, tx.focus_visible() || tx.by_keys(), tx);
+    }
+}
+
+/// GTK's icon choice states: one not chosen takes the highlight and a soft accent border on
+/// hover; a press deepens either.
+fn choice_states(look: &Look, button: El, selected: bool) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let button = button.press_fill(kit.alpha(c.bg_accent, 0.30));
+    if selected {
+        button
+    } else {
+        button
+            .hover_fill(look.fill.highlight)
+            .hover_border(kit.alpha(c.bg_accent, 0.60))
     }
 }
 

@@ -2,7 +2,7 @@
 
 use crate::settings_dialog::fonts;
 use rune::{Color, Cursor, El, KeyEvent, LiveRegion, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, TextInput};
+use rune_kit::TextInput;
 use strata_components::{
     controls::color_picker::{PickerWords, Swatch, SwatchRow},
     dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone},
@@ -18,7 +18,9 @@ use super::{
 use crate::{
     App, buttons,
     commands::{self, Situation},
-    settings_dialog::controls::{PageCtx, card_surface, panel_border, row_pad},
+    settings_dialog::controls::{
+        DialogButton, PRESS_SCALE, PageCtx, card_surface, dialog_button, panel_border, row_pad,
+    },
     slots::Frame,
 };
 
@@ -91,12 +93,18 @@ fn add_theme_button(look: &Look, disabled: bool) -> El {
                 .color(c.icon_accent)
                 .a11y_hidden(),
         )
-        .child(text(label).font(font).color(c.text_muted).a11y_hidden());
+        .child(
+            text(label)
+                .font(font)
+                .color(c.text_muted)
+                .group_color(c.text_base)
+                .a11y_hidden(),
+        );
     if !disabled {
         button = button
             .cursor(Cursor::Pointer)
-            .hover(kit.alpha(c.bg_accent, 0.15))
-            .press(kit.alpha(c.bg_accent, 0.22))
+            .hover_group()
+            .press_scale(PRESS_SCALE)
             .focus_ring(2.0, -2.0, c.border_focus)
             .on_press_tx(open_create);
     }
@@ -258,22 +266,29 @@ fn palette_swatches(app: &App) -> Vec<SwatchRow> {
 
 fn editor_actions(app: &App, disabled: bool) -> El {
     let look = &app.look;
-    let kit = &look.kit;
     let state = &app.settings_dialog.theme_editor;
     let save_label = match &state.mode {
         EditorMode::Create => tr("Add theme"),
         EditorMode::Edit { .. } => tr("Save changes"),
     };
-    let cancel_btn = Button::new(tr("Cancel"))
-        .variant(ButtonVariant::Neutral)
-        .disabled(disabled)
-        .on_press_tx(dismiss)
-        .build(kit);
-    let save_btn = Button::new(save_label)
-        .variant(ButtonVariant::Submit)
-        .disabled(disabled || state.saving)
-        .on_press_tx(save)
-        .build(kit);
+    let cancel_btn = dialog_button(
+        look,
+        DialogButton {
+            label: tr("Cancel"),
+            primary: false,
+            disabled,
+            on_press: dismiss,
+        },
+    );
+    let save_btn = dialog_button(
+        look,
+        DialogButton {
+            label: save_label,
+            primary: true,
+            disabled: disabled || state.saving,
+            on_press: save,
+        },
+    );
     row()
         .w_full()
         .justify_end()

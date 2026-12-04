@@ -2,7 +2,7 @@
 
 use std::sync::mpsc;
 
-use rune::{El, Tx, row, text};
+use rune::{Color, El, Tx, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look};
@@ -26,6 +26,17 @@ pub(super) struct CommandBoxSpec {
     pub(super) on_copy: PickHandler,
 }
 
+/// GTK's command buttons: an accent wash on hover, deeper while pressed, with a firmer shrink.
+fn command_button_states(look: &Look, button: El) -> El {
+    let kit = &look.kit;
+    button
+        .hover(Color::TRANSPARENT)
+        .press(Color::TRANSPARENT)
+        .hover_fill(kit.alpha(kit.c.bg_accent, 0.15))
+        .press_fill(kit.alpha(kit.c.bg_accent, 0.22))
+        .press_scale(0.96)
+}
+
 pub(super) fn command_box(look: &Look, spec: CommandBoxSpec) -> El {
     let kit = &look.kit;
     let c = &kit.c;
@@ -38,6 +49,7 @@ pub(super) fn command_box(look: &Look, spec: CommandBoxSpec) -> El {
         .on_press_tx(move |app: &mut App, tx: &mut Tx| on_run(app, tx))
         .build(&accent_kit)
         .help(run_label);
+    let run_btn = command_button_states(look, run_btn);
     let copy_icon = if spec.copied {
         IconName::Check
     } else {
@@ -55,6 +67,7 @@ pub(super) fn command_box(look: &Look, spec: CommandBoxSpec) -> El {
         .on_press_tx(move |app: &mut App, tx: &mut Tx| on_copy(app, tx))
         .build(&accent_kit)
         .help(copy_label);
+    let copy_btn = command_button_states(look, copy_btn);
     row()
         .key(spec.key)
         .w_full()

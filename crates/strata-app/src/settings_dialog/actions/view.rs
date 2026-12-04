@@ -23,7 +23,10 @@ use crate::{
     App, buttons,
     custom_actions::action_icon_glyph,
     settings_dialog::{
-        controls::{PageCtx, first_section_heading, group_card, row_pad, section_description},
+        controls::{
+            PageCtx, action_states, danger_states, first_section_heading, group_card, row_pad,
+            section_description,
+        },
         search_index::CUSTOM_ACTIONS,
     },
 };
@@ -115,9 +118,9 @@ fn toolbar_button(
         .center()
         .radius(look.round(5.0))
         .fill(Color::TRANSPARENT)
-        .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.54))
-        .hover(kit.alpha(c.bg_accent, 0.15))
-        .press(kit.alpha(c.bg_accent, 0.22))
+        .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.54));
+    let btn = action_states(look, btn)
+        .press_color(c.text_accent)
         .focusable(true)
         .focus_ring(2.0, 1.0, kit.alpha(c.border_focus, 0.50))
         .cursor(Cursor::Pointer)
@@ -328,21 +331,19 @@ struct RowButtonSpec {
 fn row_icon_button(look: &Look, spec: RowButtonSpec) -> El {
     let kit = &look.kit;
     let c = &kit.c;
-    let (border, ink, hover, press, ring) = if spec.danger {
+    let (border, ink, ring, states): (_, _, _, fn(&Look, El) -> El) = if spec.danger {
         (
             kit.alpha(c.danger.fg, 0.40),
             c.danger.icon,
-            kit.alpha(c.danger.fg, 0.14),
-            kit.alpha(c.danger.fg, 0.22),
             c.danger.fg,
+            danger_states,
         )
     } else {
         (
             kit.alpha(c.std_border, c.std_border.a * 0.54),
             c.text_base,
-            kit.alpha(c.bg_accent, 0.15),
-            kit.alpha(c.bg_accent, 0.22),
             kit.alpha(c.border_focus, 0.50),
+            action_states,
         )
     };
     let id = spec.action_id;
@@ -356,9 +357,8 @@ fn row_icon_button(look: &Look, spec: RowButtonSpec) -> El {
         .center()
         .radius(look.round(5.0))
         .fill(Color::TRANSPARENT)
-        .border(1.0, border)
-        .hover(hover)
-        .press(press)
+        .border(1.0, border);
+    let btn = states(look, btn)
         .focusable(true)
         .focus_ring(2.0, 1.0, ring)
         .cursor(Cursor::Pointer)

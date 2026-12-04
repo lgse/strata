@@ -3,7 +3,7 @@
 use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, Tx, col, el, icon, row, text};
+use rune::{El, Tx, col, el, icon, row, text};
 use rune_kit::Spinner;
 use strata_components::dialog::keep_words_whole;
 use strata_core::i18n::tr;
@@ -18,7 +18,9 @@ use super::{
 use crate::{
     App, buttons,
     settings_dialog::{
-        controls::{PageCtx, card_surface, group_card, panel_border, row_pad},
+        controls::{
+            DialogButton, PageCtx, card_surface, dialog_button, group_card, panel_border, row_pad,
+        },
         install_command::{CommandBoxSpec, command_box},
     },
 };
@@ -141,80 +143,17 @@ struct ActionButtonSpec {
 }
 
 fn action_button(look: &Look, spec: ActionButtonSpec) -> El {
-    let (fill, border, ink, hover, press, ring) = button_palette(look, spec.primary, spec.disabled);
-    let mut btn = row()
-        .role("button")
-        .label(spec.label.clone())
-        .min_h(32.0)
-        .px(11.0)
-        .py(3.0)
-        .center()
-        .radius(look.round(5.0))
-        .fill(fill)
-        .border(1.0, border)
-        .focusable(!spec.disabled)
-        .disabled(spec.disabled)
-        .child(
-            text(spec.label)
-                .font(fonts::text(look))
-                .color(ink)
-                .a11y_hidden(),
-        );
-    if spec.stretched {
-        btn = btn.w_full();
-    }
-    if spec.disabled {
-        btn = btn.key(spec.key).layer_opacity(0.7);
-        return btn;
-    }
-    let on_press = spec.on_press;
-    let ring_width = if spec.primary { 3.0 } else { 2.0 };
-    let ring_offset = if spec.primary { 0.0 } else { 1.0 };
-    btn = btn
-        .cursor(Cursor::Pointer)
-        .hover(hover)
-        .press(press)
-        .focus_ring(ring_width, ring_offset, ring)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
+    let btn = dialog_button(
+        look,
+        DialogButton {
+            label: spec.label,
+            primary: spec.primary,
+            disabled: spec.disabled,
+            on_press: spec.on_press,
+        },
+    );
+    let btn = if spec.stretched { btn.w_full() } else { btn };
     buttons::on_return(spec.key, btn)
-}
-
-fn button_palette(
-    look: &Look,
-    primary: bool,
-    disabled: bool,
-) -> (Color, Color, Color, Color, Color, Color) {
-    let kit = &look.kit;
-    let c = &kit.c;
-    if disabled {
-        return (
-            c.surface_disabled,
-            c.border_disabled,
-            c.text_muted,
-            c.surface_disabled,
-            c.surface_disabled,
-            c.border_focus,
-        );
-    }
-    if primary {
-        (
-            c.info.bg,
-            c.border_active,
-            c.text_accent,
-            kit.alpha(c.bg_accent, 0.18),
-            kit.alpha(c.bg_accent, 0.28),
-            kit.alpha(c.text_accent, 0.28),
-        )
-    } else {
-        (
-            Color::TRANSPARENT,
-            c.border_weak,
-            c.text_base,
-            c.hover,
-            c.pressed,
-            kit.alpha(c.border_focus, 0.50),
-        )
-    }
 }
 
 fn summary_banner(look: &Look, state: &DiagnosticsState) -> El {

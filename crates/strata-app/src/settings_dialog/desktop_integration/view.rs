@@ -13,10 +13,7 @@ use super::{
 };
 use crate::{
     App, buttons,
-    settings_dialog::controls::{
-        PageCtx, accent_button, cancel_surface, confirm_surface, disabled_surface, form_button,
-        group_card, row_pad,
-    },
+    settings_dialog::controls::{DialogButton, PageCtx, dialog_button, group_card, row_pad},
 };
 
 const PORTAL_DESCRIPTION: &str = "Use Strata for Open and Save dialogs, opening folders, and Reveal in File Manager. On Omarchy, this also sets file-manager keyboard shortcuts. Close open file dialogs before changing setup.";
@@ -364,20 +361,15 @@ fn actions_bar(stacked: bool) -> El {
 }
 
 fn action_button(look: &Look, spec: ActionButton) -> El {
-    let button = if spec.primary && !spec.disabled {
-        accent_button(look, spec.label)
-    } else {
-        form_button(spec.label)
-    };
-    let built = button
-        .disabled(spec.disabled)
-        .on_press_tx(spec.on_press)
-        .build(&look.kit);
-    let surface = match (spec.disabled, spec.primary) {
-        (true, _) => disabled_surface(look, built),
-        (false, true) => confirm_surface(look, built),
-        (false, false) => cancel_surface(look, built),
-    };
+    let surface = dialog_button(
+        look,
+        DialogButton {
+            label: spec.label,
+            primary: spec.primary,
+            disabled: spec.disabled,
+            on_press: spec.on_press,
+        },
+    );
     let surface = if spec.stretched {
         surface.w_full()
     } else {

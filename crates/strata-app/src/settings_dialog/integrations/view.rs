@@ -12,7 +12,9 @@ use strata_kit::{icons::IconName, look::Look};
 use super::{REFRESH_KEY, catalog, installed, open_folder, refresh};
 use crate::{
     App, buttons,
-    settings_dialog::controls::{PageCtx, PickHandler, group_card, panel_border, row_pad},
+    settings_dialog::controls::{
+        PageCtx, PickHandler, action_states, group_card, panel_border, row_pad,
+    },
 };
 
 const HEADER_DESCRIPTION: &str = "Optional integrations bundled with Strata connect the context menu to other apps and services, such as sending files to a phone. They run with your permissions, like any program you install.";
@@ -198,10 +200,8 @@ pub(super) fn icon_label_button(look: &Look, spec: IconLabelButton) -> El {
         return btn.key(spec.key).layer_opacity(0.6);
     }
     let on_press = spec.on_press;
-    btn = btn
+    btn = action_states(look, btn)
         .cursor(Cursor::Pointer)
-        .hover(kit.alpha(c.bg_accent, 0.15))
-        .press(kit.alpha(c.bg_accent, 0.22))
         .focus_ring(2.0, 1.0, kit.alpha(c.border_focus, 0.50))
         .on_press_tx(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
     buttons::on_return(spec.key, btn)

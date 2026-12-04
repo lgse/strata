@@ -4,7 +4,6 @@
 
 use crate::settings_dialog::fonts;
 use rune::{Color, El, col, el, icon, row, text};
-use rune_kit::ButtonVariant;
 use strata_core::i18n::tr;
 use strata_desktop::{
     build_info::{build_kind, installed_version},
@@ -29,8 +28,8 @@ use super::{
 use crate::{
     buttons,
     settings_dialog::controls::{
-        ChoiceOption, ChoiceSpec, DISABLED_OPACITY, PageCtx, RowSpec, choice_menu, control_border,
-        first_section_heading, form_button, form_surface, group_card, option_row, row_pad,
+        ChoiceOption, ChoiceSpec, DISABLED_OPACITY, PageCtx, RowSpec, check_surface, choice_menu,
+        control_border, first_section_heading, form_button, group_card, option_row, row_pad,
         section_heading, switch_row,
     },
     shell,
@@ -228,17 +227,11 @@ fn check_status_row(
         copy = copy.child(progress);
     }
 
-    let plain = presentation.button_variant == ButtonVariant::Neutral;
     let action = form_button(presentation.button_label)
-        .variant(presentation.button_variant)
         .disabled(presentation.button_disabled)
         .on_press_tx(on_action_press)
         .build(&look.kit);
-    let action = if plain {
-        form_surface(look, action)
-    } else {
-        action
-    };
+    let action = check_surface(look, action);
     let summary = status_summary_row(ctx, copy, buttons::on_return(ACTION_BUTTON_KEY, action));
 
     let mut content = col()
@@ -278,7 +271,6 @@ struct StatusPresentation {
     danger_icon: bool,
     title: String,
     button_label: String,
-    button_variant: ButtonVariant,
     button_disabled: bool,
 }
 
@@ -289,18 +281,12 @@ impl StatusPresentation {
             danger_icon: false,
             title: tr(title),
             button_label: tr(button_label),
-            button_variant: ButtonVariant::Neutral,
             button_disabled: false,
         }
     }
 
     fn danger(mut self) -> Self {
         self.danger_icon = true;
-        self
-    }
-
-    fn submit(mut self) -> Self {
-        self.button_variant = ButtonVariant::Submit;
         self
     }
 
@@ -347,7 +333,6 @@ fn status_presentation(
             .disabled(*cancelling || *finalizing),
         UpdatePhase::Installed { .. } => {
             StatusPresentation::new(IconName::Success, "An update is available", "Restart now")
-                .submit()
         }
         UpdatePhase::InstallCancelled => {
             StatusPresentation::new(IconName::Info, "An update is available", "Check now")
@@ -376,14 +361,8 @@ fn available_presentation(
         UpdateMethod::Aur => aur_update_action_label(managed),
         UpdateMethod::Omarchy => "Open Omarchy Update",
     };
-    let presentation =
-        StatusPresentation::new(IconName::Downloads, "An update is available", label)
-            .disabled(managed_launching);
-    if method == UpdateMethod::InPlace {
-        presentation.submit()
-    } else {
-        presentation
-    }
+    StatusPresentation::new(IconName::Downloads, "An update is available", label)
+        .disabled(managed_launching)
 }
 
 fn status_detail(

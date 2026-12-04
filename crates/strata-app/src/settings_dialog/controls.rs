@@ -30,8 +30,11 @@ use crate::{
 };
 
 pub(super) use super::surfaces::{
-    accent_button, action_surface, cancel_surface, confirm_surface, disabled_surface, form_button,
-    form_surface, prerelease_badge, row_pad, section_description,
+    DialogButton, PRESS_SCALE, accent_button, action_states, action_surface, cancel_surface,
+    category_chip_colors, category_chip_states, check_surface, clear_states, confirm_surface,
+    danger_states, dialog_button, entry_kit, entry_surface, form_button, form_surface,
+    lit_form_states, menu_row_states, prerelease_badge, row_pad, section_description,
+    segment_states,
 };
 
 #[cfg(test)]
@@ -484,12 +487,11 @@ struct PopupSpec<'a> {
     options: Vec<ChoiceOption>,
 }
 
-pub(super) fn choice_colors(look: &Look, disabled: bool, is_open: bool) -> (Color, Color, Color) {
+/// A dropdown face's fill, border and ink. GTK draws an open one as it rests.
+fn choice_colors(look: &Look, disabled: bool) -> (Color, Color, Color) {
     let c = &look.kit.c;
     if disabled {
         (c.surface_disabled, c.border_disabled, c.text_muted)
-    } else if is_open {
-        (look.fill.highlight, c.border_active, c.text_accent)
     } else {
         (look.fill.muted, control_border(look), c.text_base)
     }
@@ -576,7 +578,7 @@ pub(super) fn choice_face(
     (width, disabled, is_open): (ChoiceWidth, bool, bool),
 ) -> El {
     let c = &look.kit.c;
-    let (fill, border, ink) = choice_colors(look, disabled, is_open);
+    let (fill, border, ink) = choice_colors(look, disabled);
     let mut label = text(current.to_owned())
         .font(fonts::text(look))
         .color(ink)
@@ -617,9 +619,7 @@ pub(super) fn choice_face(
     if disabled {
         return face.layer_opacity(DISABLED_OPACITY);
     }
-    face.cursor(Cursor::Pointer)
-        .hover(look.kit.alpha(c.bg_accent, 0.14))
-        .press(look.fill.highlight)
+    lit_form_states(look, face.cursor(Cursor::Pointer))
 }
 
 fn choice_toggle_button(
@@ -784,15 +784,15 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
                 .a11y_hidden(),
         );
     }
-    let mut item = row()
+    let item = row()
         .w_full()
         .min_h(look.frame.control)
         .px(look.space.sm)
         .py(look.space.xs)
         .gap(10.0)
         .items_center()
-        .radius(kit.radius.sm)
-        .hover(c.hover)
+        .radius(kit.radius.sm);
+    let mut item = menu_row_states(look, item)
         .focus_ring(2.0, -2.0, c.border_focus)
         .focusable(true)
         .role("menuitemradio")
@@ -890,8 +890,8 @@ pub(super) fn search_clear_button(
         .control_size(ControlSize::Small)
         .label(tr("Clear search"))
         .on_press_tx(on_press)
-        .build(kit)
-        .focus_ring(2.0, -2.0, kit.c.border_focus);
+        .build(kit);
+    let clear = clear_states(look, clear).focus_ring(2.0, -2.0, kit.c.border_focus);
     buttons::on_return(key, clear)
 }
 
@@ -988,14 +988,10 @@ pub(super) fn segmented_toggles_named(
         .into_iter()
         .enumerate()
         .map(|(idx, seg)| {
-            let (fill, hover_fill, ink) = if seg.active {
-                (
-                    kit.alpha(c.bg_accent, 0.22),
-                    kit.alpha(c.bg_accent, 0.26),
-                    c.text_accent,
-                )
+            let (fill, ink) = if seg.active {
+                (kit.alpha(c.bg_accent, 0.22), c.text_accent)
             } else {
-                (Color::TRANSPARENT, c.hover, c.text_muted)
+                (Color::TRANSPARENT, c.text_muted)
             };
             let mut label = text(seg.visible)
                 .font(fonts::text(look))
@@ -1017,10 +1013,8 @@ pub(super) fn segmented_toggles_named(
                 .py(3.0)
                 .center()
                 .radius(look.round(4.0))
-                .fill(fill)
-                .hover_group()
-                .hover(hover_fill)
-                .press(kit.alpha(c.bg_accent, 0.28))
+                .fill(fill);
+            let btn = segment_states(look, btn)
                 .focusable(true)
                 .focus_ring(2.0, -2.0, c.border_focus)
                 .cursor(Cursor::Pointer)

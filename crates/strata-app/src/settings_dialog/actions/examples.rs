@@ -16,8 +16,9 @@ use crate::{
     App, buttons,
     commands::{self, Situation},
     settings_dialog::controls::{
-        SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, finish_search_input,
-        search_clear_button, settings_bar_look,
+        PRESS_SCALE, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, action_states,
+        bounded_scroll_with_bar, category_chip_colors, category_chip_states, finish_search_input,
+        menu_row_states, search_clear_button, settings_bar_look,
     },
 };
 
@@ -52,9 +53,14 @@ pub(super) fn library_button(look: &Look, open: bool) -> El {
         .items_center()
         .radius(look.round(5.0))
         .fill(fill)
-        .border(1.0, border)
-        .hover(kit.alpha(c.bg_accent, 0.15))
-        .press(kit.alpha(c.bg_accent, 0.22))
+        .border(1.0, border);
+    // Open, GTK keeps the pressed look and lights nothing more on hover.
+    let btn = if open {
+        btn.press_scale(PRESS_SCALE)
+    } else {
+        action_states(look, btn).press_color(c.text_accent)
+    };
+    let btn = btn
         .focusable(true)
         .focus_ring(2.0, 1.0, kit.alpha(c.border_focus, 0.50))
         .cursor(Cursor::Pointer)
@@ -268,15 +274,7 @@ fn category_bar(look: &Look, active: &'static str, divider: Color) -> El {
 fn category_chip(look: &Look, name: &'static str, active: bool) -> El {
     let kit = &look.kit;
     let c = &kit.c;
-    let (fill, border, ink) = if active {
-        (kit.alpha(c.bg_accent, 0.20), c.border_active, c.text_base)
-    } else {
-        (
-            Color::TRANSPARENT,
-            kit.alpha(c.std_border, c.std_border.a * 0.40),
-            c.text_muted,
-        )
-    };
+    let (fill, border, ink) = category_chip_colors(look, active);
     let label = tr(name);
     let radius = look.round(14.0).min(11.0);
     let chip = row()
@@ -288,8 +286,8 @@ fn category_chip(look: &Look, name: &'static str, active: bool) -> El {
         .center()
         .radius(radius)
         .fill(fill)
-        .border(1.0, border)
-        .hover(look.fill.highlight)
+        .border(1.0, border);
+    let chip = category_chip_states(look, chip, active)
         .focusable(true)
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)
@@ -297,6 +295,7 @@ fn category_chip(look: &Look, name: &'static str, active: bool) -> El {
             text(label)
                 .font(fonts::description(look))
                 .color(ink)
+                .group_color(c.text_base)
                 .a11y_hidden(),
         )
         .on_press(move |app: &mut App| {
@@ -380,9 +379,10 @@ fn template_row(look: &Look, example: &'static ActionExample) -> El {
         .w_full()
         .px(8.0)
         .py(10.0)
-        .radius(look.round(6.0))
-        .hover(c.hover)
-        .press(c.pressed)
+        .radius(look.round(6.0));
+    // GTK's template rows are menu rows that do not shrink when pressed.
+    let btn = menu_row_states(look, btn)
+        .press_scale(1.0)
         .focusable(true)
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)
@@ -428,22 +428,17 @@ fn replace_confirmation(look: &Look, pending: &'static ActionExample, divider: C
         value2 = tr(pending.name)
     )
     .into_owned();
-    let keep = small_button(
-        look,
-        "settings-action-library-keep",
-        tr("Keep draft"),
-        false,
-    )
-    .on_press(|app: &mut App| {
-        if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
-            editor.pending_example = None;
-        }
-    });
+    let keep = small_button(look, "settings-action-library-keep", tr("Keep draft")).on_press(
+        |app: &mut App| {
+            if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
+                editor.pending_example = None;
+            }
+        },
+    );
     let replace = small_button(
         look,
         "settings-action-library-replace",
         tr("Replace script"),
-        true,
     )
     .on_press_tx(move |app: &mut App, tx: &mut Tx| apply_confirmed(app, pending, tx));
     col()
@@ -469,14 +464,10 @@ fn replace_confirmation(look: &Look, pending: &'static ActionExample, divider: C
         )
 }
 
-fn small_button(look: &Look, key: &'static str, label: String, accent: bool) -> El {
+/// GTK's outlined action button, which both of the draft prompt's answers are.
+fn small_button(look: &Look, key: &'static str, label: String) -> El {
     let kit = &look.kit;
     let c = &kit.c;
-    let (fill, border, ink) = if accent {
-        (c.info.bg, c.border_active, c.text_accent)
-    } else {
-        (Color::TRANSPARENT, c.border_weak, c.text_base)
-    };
     let btn = row()
         .role("button")
         .label(label.clone())
@@ -485,18 +476,14 @@ fn small_button(look: &Look, key: &'static str, label: String, accent: bool) -> 
         .py(4.0)
         .center()
         .radius(look.round(5.0))
-        .fill(fill)
-        .border(1.0, border)
-        .hover(if accent {
-            kit.alpha(c.bg_accent, 0.18)
-        } else {
-            c.hover
-        })
-        .press(c.pressed)
+        .fill(Color::TRANSPARENT)
+        .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.54));
+    let btn = action_states(look, btn)
+        .press_color(c.text_accent)
         .focusable(true)
         .focus_ring(2.0, 1.0, kit.alpha(c.border_focus, 0.50))
         .cursor(Cursor::Pointer)
-        .child(text(label).font(kit.ty.ui).color(ink).a11y_hidden());
+        .child(text(label).font(kit.ty.ui).color(c.text_base).a11y_hidden());
     buttons::on_return(key, btn)
 }
 

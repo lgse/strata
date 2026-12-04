@@ -9,7 +9,8 @@ use strata_desktop::build_info::{AUTHOR, COMMIT, REPOSITORY, build_kind, display
 use strata_kit::{icons::IconName, look::Look};
 
 use super::controls::{
-    PageCtx, form_button, form_surface, group_card, prerelease_badge, row_pad, section_heading,
+    PRESS_SCALE, PageCtx, check_surface, form_button, group_card, prerelease_badge, row_pad,
+    section_heading,
 };
 use crate::{App, buttons};
 
@@ -79,7 +80,7 @@ fn about_identity(ctx: PageCtx<'_>) -> Option<El> {
             app.clipboard.write_text(&version_info_string());
         })
         .build(kit);
-    let copy_action = buttons::on_return("settings-about-copy", form_surface(look, copy_btn));
+    let copy_action = buttons::on_return("settings-about-copy", check_surface(look, copy_btn));
     let logo = about_logo_tile(look);
     let identity_copy = col().min_w(0.0).gap(6.0).child(heading).child(
         text(tr("Navigate every layer."))
@@ -212,8 +213,9 @@ fn about_link_row(ctx: PageCtx<'_>, spec: AboutLink) -> Option<El> {
         .padding(row_pad(ctx.app))
         .gap(16.0)
         .items_center()
-        .hover(kit.c.hover)
-        .press(kit.c.pressed)
+        .hover_fill(kit.alpha(kit.c.bg_accent, 0.15))
+        .press_fill(kit.alpha(look.fill.highlight, look.fill.highlight.a * 0.72))
+        .press_scale(PRESS_SCALE)
         .focusable(true)
         .focus_ring(2.0, -2.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)

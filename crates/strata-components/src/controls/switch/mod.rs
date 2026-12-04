@@ -20,7 +20,6 @@ pub const TRACK_BASE_RADIUS: f32 = 24.0;
 pub const KNOB_BASE_RADIUS: f32 = 20.0;
 
 const CHECKED_TRACK_ALPHA: f32 = 0.25;
-const CHECKED_TRACK_HOVER_ALPHA: f32 = 0.32;
 const CHECKED_BORDER_ALPHA: f32 = 0.65;
 const DISABLED_OPACITY: f32 = 0.45;
 
@@ -87,15 +86,14 @@ impl<S: 'static> Switch<S> {
         let kit = &look.kit;
         let c = &kit.c;
         let (track_radius, knob_radius) = radii(look);
-        let (track_fill, track_border, track_hover, knob_fill) = if self.checked {
+        let (track_fill, track_border, knob_fill) = if self.checked {
             (
                 kit.alpha(c.bg_accent, CHECKED_TRACK_ALPHA),
                 kit.alpha(c.bg_accent, CHECKED_BORDER_ALPHA),
-                kit.alpha(c.bg_accent, CHECKED_TRACK_HOVER_ALPHA),
                 c.bg_accent,
             )
         } else {
-            (look.fill.muted, c.border_strong, c.hover, c.text_muted)
+            (look.fill.muted, c.border_strong, c.text_muted)
         };
         let knob_x = if self.checked {
             TRACK_WIDTH - KNOB_INSET - KNOB_SIZE
@@ -139,7 +137,7 @@ impl<S: 'static> Switch<S> {
         if self.disabled {
             track = track.layer_opacity(DISABLED_OPACITY);
         } else {
-            track = track.cursor(Cursor::Pointer).hover(track_hover);
+            track = track.cursor(Cursor::Pointer);
             if let Some(on_toggle) = self.on_toggle {
                 track = track.on_press_tx(move |s: &mut S, tx: &mut Tx| on_toggle(s, tx));
             }

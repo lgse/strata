@@ -16,8 +16,8 @@ use strata_kit::{icons::IconName, look::Look};
 use super::{
     controls::{
         PageCtx, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, action_surface,
-        bounded_scroll_with_bar, control_border, form_button, panel_border, row_pad, settings_bar,
-        settings_bar_look,
+        bounded_scroll_with_bar, danger_states, entry_kit, entry_surface, form_button,
+        panel_border, row_pad, settings_bar, settings_bar_look,
     },
     folder_picker, general_more,
 };
@@ -146,13 +146,8 @@ fn input_row(ctx: PageCtx<'_>, state: &ExclusionsState) -> El {
     if let Some(error) = &state.error {
         field = field.description(error.clone());
     }
-    let input = field
-        .build(kit)
-        .key(INPUT_KEY)
-        .h(fonts::text(look).line_height + 14.0)
-        .radius(look.round(8.0))
-        .fill(look.fill.muted)
-        .border(1.0, control_border(look));
+    let input = field.build(&entry_kit(kit)).key(INPUT_KEY);
+    let input = entry_surface(look, input);
 
     let browse = form_button(tr("Browse…"))
         .on_press_tx(browse_folder)
@@ -291,9 +286,8 @@ fn remove_button(look: &Look, idx: usize, item: &str) -> El {
         .center()
         .radius(look.round(5.0))
         .fill(Color::TRANSPARENT)
-        .border(1.0, kit.alpha(c.danger.fg, 0.40))
-        .hover(kit.alpha(c.danger.fg, 0.14))
-        .press(kit.alpha(c.danger.fg, 0.22))
+        .border(1.0, kit.alpha(c.danger.fg, 0.40));
+    let btn = danger_states(look, btn)
         .focusable(true)
         .focus_ring(2.0, 1.0, c.danger.fg)
         .cursor(Cursor::Pointer)

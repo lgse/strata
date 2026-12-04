@@ -6,7 +6,7 @@ use crate::settings_dialog::fonts;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use rune::{Cursor, El, KeyEvent, ScrollSpec, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Placement, popover};
+use rune_kit::{Placement, popover};
 use strata_components::scroll::Bar;
 use strata_core::i18n::tr;
 use strata_desktop::{
@@ -21,9 +21,9 @@ use crate::{
     App, buttons,
     commands::{self, Situation},
     settings_dialog::controls::{
-        ChoiceWidth, PageCtx, RowSpec, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET,
-        bounded_scroll_with_bar, choice_face, next_choice_stop, option_row, settings_bar,
-        settings_bar_look,
+        ChoiceWidth, PageCtx, RowSpec, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, action_surface,
+        bounded_scroll_with_bar, choice_face, form_button, menu_row_states, next_choice_stop,
+        option_row, settings_bar, settings_bar_look,
     },
     shell,
 };
@@ -487,10 +487,12 @@ fn status_message(look: &Look, message: String) -> El {
 }
 
 fn error_state(look: &Look, message: &str) -> El {
-    let retry = Button::new(tr("Retry"))
-        .variant(ButtonVariant::Neutral)
-        .on_press_tx(retry_load)
-        .build(&look.kit);
+    let retry = action_surface(
+        look,
+        form_button(tr("Retry"))
+            .on_press_tx(retry_load)
+            .build(&look.kit),
+    );
     col()
         .w_full()
         .max_w(320.0)
@@ -573,8 +575,8 @@ fn release_option(look: &Look, key: &str, choice: &ReleaseChoice, is_installed: 
         .py(look.space.xs)
         .gap(10.0)
         .items_center()
-        .radius(kit.radius.sm)
-        .hover(c.hover)
+        .radius(kit.radius.sm);
+    let item = menu_row_states(look, item)
         .cursor(Cursor::Pointer)
         .focus_ring(2.0, -2.0, c.border_focus)
         .focusable(true)

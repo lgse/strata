@@ -33,7 +33,8 @@ use crate::{
     App, buttons,
     custom_actions::action_icon,
     settings_dialog::controls::{
-        SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, settings_bar_look,
+        SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar, segment_states,
+        settings_bar_look,
     },
 };
 
@@ -827,14 +828,10 @@ fn segment_item(look: &Look, spec: SegmentItemSpec<'_>) -> El {
     } = spec;
     let kit = &look.kit;
     let c = &kit.c;
-    let (fill, hover_fill, ink) = if active {
-        (
-            kit.alpha(c.bg_accent, 0.22),
-            kit.alpha(c.bg_accent, 0.26),
-            c.text_accent,
-        )
+    let (fill, ink) = if active {
+        (kit.alpha(c.bg_accent, 0.22), c.text_accent)
     } else {
-        (Color::TRANSPARENT, c.hover, c.text_muted)
+        (Color::TRANSPARENT, c.text_muted)
     };
     let mut text_el = text(label.clone()).font(kit.ty.ui).color(ink).a11y_hidden();
     if !active && !disabled {
@@ -857,10 +854,7 @@ fn segment_item(look: &Look, spec: SegmentItemSpec<'_>) -> El {
     if disabled {
         btn.key(format!("{key_prefix}-{idx}"))
     } else {
-        btn = btn
-            .hover_group()
-            .hover(hover_fill)
-            .press(kit.alpha(c.bg_accent, 0.28))
+        btn = segment_states(look, btn)
             .focus_ring(2.0, -2.0, c.border_focus)
             .cursor(Cursor::Pointer)
             .on_press_tx(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));

@@ -945,17 +945,6 @@ fn compact_search_button(app: &App) -> El {
     let kit = &look.kit;
     let c = &kit.c;
     let open = app.settings_dialog.search_popover_open;
-    let active = open || app.settings_dialog.search.searching();
-    let hover = kit.alpha(c.bg_accent, 0.14);
-    let (fill, border, icon_color) = if active {
-        (hover, c.border_active, c.icon_accent)
-    } else {
-        (
-            look.fill.muted,
-            controls::control_border(look),
-            kit.alpha(c.icon_accent, 0.65),
-        )
-    };
     let label = tr("Search settings");
     let btn = el()
         .role("button")
@@ -966,16 +955,18 @@ fn compact_search_button(app: &App) -> El {
         .size(42.0, 42.0)
         .center()
         .radius(look.round(8.0))
-        .fill(fill)
-        .border(1.0, border)
-        .hover(hover)
-        .press(c.pressed)
+        .fill(look.fill.muted)
+        .border(1.0, controls::control_border(look))
+        .hover_fill(kit.alpha(c.bg_accent, 0.14))
+        .hover_border(c.border_active)
+        .press_fill(look.fill.highlight)
+        .press_scale(controls::PRESS_SCALE)
         .focusable(true)
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)
         .child(
             icon(look.icon(IconName::Search), fonts::icon_size(look, 18.0))
-                .color(icon_color)
+                .color(kit.alpha(c.icon_accent, 0.65))
                 .a11y_hidden(),
         )
         .on_press_tx(|app: &mut App, tx: &mut Tx| {
@@ -1047,7 +1038,6 @@ struct NavColors {
     hover: Color,
     icon: Color,
     title: Color,
-    subtitle: Color,
 }
 
 fn nav_colors(look: &strata_kit::look::Look, active: bool) -> NavColors {
@@ -1056,18 +1046,16 @@ fn nav_colors(look: &strata_kit::look::Look, active: bool) -> NavColors {
     if active {
         NavColors {
             fill: kit.alpha(c.bg_accent, 0.10),
-            hover: kit.alpha(c.bg_accent, 0.14),
+            hover: kit.alpha(c.bg_accent, 0.18),
             icon: c.icon_accent,
             title: c.text_base,
-            subtitle: c.text_base,
         }
     } else {
         NavColors {
             fill: Color::TRANSPARENT,
-            hover: c.hover,
+            hover: kit.alpha(c.bg_accent, 0.15),
             icon: kit.alpha(c.icon_accent, 0.65),
             title: c.text_muted,
-            subtitle: c.text_muted,
         }
     }
 }
@@ -1081,8 +1069,9 @@ fn nav_button(app: &App, entry: &NavEntry, compact: bool) -> El {
     let mut btn = nav_button_body(look, entry, &colors, (compact, show_badge))
         .radius(look.round(8.0))
         .fill(colors.fill)
-        .hover(colors.hover)
-        .press(kit.c.pressed)
+        .hover_group()
+        .hover_fill(colors.hover)
+        .press_scale(controls::PRESS_SCALE)
         .focusable(true)
         .focus_ring(2.0, -2.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)
@@ -1135,13 +1124,15 @@ fn nav_button_body(
                     text(tr(entry.label))
                         .font(fonts::title(look))
                         .color(colors.title)
+                        .group_color(kit.c.text_base)
                         .truncate()
                         .a11y_hidden(),
                 )
                 .child(
                     text(tr(entry.subtitle))
                         .font(fonts::nav_subtitle(look))
-                        .color(colors.subtitle)
+                        .color(colors.title)
+                        .group_color(kit.c.text_base)
                         .truncate()
                         .a11y_hidden(),
                 ),
@@ -1192,8 +1183,9 @@ fn close_button(look: &strata_kit::look::Look) -> El {
             .center()
             .radius(kit.radius.sm)
             .fill(Color::TRANSPARENT)
-            .hover(c.hover)
-            .press(c.pressed)
+            .hover_fill(kit.alpha(c.bg_accent, 0.15))
+            .press_fill(kit.alpha(c.bg_accent, 0.22))
+            .press_scale(controls::PRESS_SCALE)
             .focusable(true)
             .focus_ring(2.0, -2.0, c.border_focus)
             .cursor(Cursor::Pointer)

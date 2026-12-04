@@ -79,9 +79,13 @@ pub(super) fn controls(
         ))
         .description(description)
         .on_key(on_key);
+    let wash = kit.alpha(kit.c.bg_accent, 0.10);
     let capture = action_surface(look, capture)
-        .fill(kit.alpha(kit.c.bg_accent, 0.10))
-        .border(1.0, kit.c.bg_accent);
+        .fill(wash)
+        .border(1.0, kit.c.bg_accent)
+        .hover_fill(wash)
+        .hover_border(kit.c.bg_accent)
+        .press_fill(wash);
     let add = keys.add.clone();
     let cancel = form_button(tr("Cancel"))
         .on_press_tx(move |app: &mut App, tx: &mut Tx| {

@@ -207,7 +207,8 @@ impl<S: 'static> NumberField<S> {
         } else if focused {
             frame.outline(2.0, -2.0, c.border_focus)
         } else {
-            frame
+            // GTK lights the whole spin button's border, steppers included.
+            frame.hover_border(c.border_active)
         };
 
         let mut spin = el()
@@ -281,8 +282,7 @@ impl<S: 'static> NumberField<S> {
         b = b
             .cursor(Cursor::Pointer)
             .hit()
-            .hover(k.c.hover)
-            .press(k.c.pressed)
+            .hover_passes_below()
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 let moved = get_mut(s).step(if up { 1 } else { -1 });
                 tell(s, moved, tx);

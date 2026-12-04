@@ -16,7 +16,7 @@ use super::{
 use crate::{
     App, buttons,
     settings_dialog::{
-        controls::{card_surface, panel_border},
+        controls::{card_surface, category_chip_colors, category_chip_states, panel_border},
         install_command::{CommandBoxSpec, command_box},
         responsive::ResponsiveLayout,
     },
@@ -153,16 +153,7 @@ fn filter_chip(look: &Look, category: Option<Category>, count: usize, active: bo
     let count_text = integer(count as u64);
     let accessible =
         rust_i18n::t!("%{label}: %{value}", label = label, value = count_text).into_owned();
-    let (fill, border, ink, hover) = if active {
-        (
-            kit.alpha(c.bg_accent, 0.18),
-            c.border_active,
-            c.text_accent,
-            kit.alpha(c.bg_accent, 0.24),
-        )
-    } else {
-        (Color::TRANSPARENT, panel_border(look), c.text_base, c.hover)
-    };
+    let (fill, border, ink) = category_chip_colors(look, active);
     let chip = row()
         .role("button")
         .label(accessible)
@@ -174,13 +165,18 @@ fn filter_chip(look: &Look, category: Option<Category>, count: usize, active: bo
         .items_center()
         .radius(look.round(8.0))
         .fill(fill)
-        .border(1.0, border)
-        .hover(hover)
-        .press(c.pressed)
+        .border(1.0, border);
+    let chip = category_chip_states(look, chip, active)
         .focusable(true)
         .focus_ring(2.0, 1.0, kit.alpha(c.border_focus, 0.50))
         .cursor(Cursor::Pointer)
-        .child(text(label).font(kit.ty.ui).color(ink).a11y_hidden())
+        .child(
+            text(label)
+                .font(kit.ty.ui)
+                .color(ink)
+                .group_color(c.text_base)
+                .a11y_hidden(),
+        )
         .child(
             text(count_text)
                 .font(fonts::description(look))
@@ -398,8 +394,7 @@ fn requirements_toggle(
         .border_sides([1.0, 0.0, 0.0, 0.0], panel_border(look))
         .border_layout()
         .fill(Color::TRANSPARENT)
-        .hover(kit.alpha(c.bg_accent, 0.08))
-        .press(kit.alpha(c.bg_accent, 0.14))
+        .hover_fill(kit.alpha(c.bg_accent, 0.08))
         .focusable(true)
         .focus_ring(2.0, -2.0, kit.alpha(c.border_focus, 0.50))
         .cursor(Cursor::Pointer)

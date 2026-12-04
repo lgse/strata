@@ -17,7 +17,10 @@ use super::{
 };
 use crate::{
     App, buttons,
-    settings_dialog::controls::{PickHandler, group_card, panel_border, row_pad},
+    settings_dialog::controls::{
+        PickHandler, accent_button, action_states, cancel_surface, confirm_surface, danger_states,
+        form_button, group_card, panel_border, row_pad,
+    },
 };
 
 struct InstalledRowData<'a> {
@@ -285,20 +288,10 @@ struct IconActionSpec {
 fn borderless_icon_button(look: &Look, spec: IconActionSpec) -> El {
     let kit = &look.kit;
     let c = &kit.c;
-    let (ink, hover, press, ring) = if spec.danger {
-        (
-            c.danger.icon,
-            kit.alpha(c.danger.fg, 0.14),
-            kit.alpha(c.danger.fg, 0.22),
-            c.danger.fg,
-        )
+    let (ink, ring) = if spec.danger {
+        (c.danger.icon, c.danger.fg)
     } else {
-        (
-            c.icon_base,
-            kit.alpha(c.bg_accent, 0.15),
-            kit.alpha(c.bg_accent, 0.22),
-            kit.alpha(c.border_focus, 0.50),
-        )
+        (c.icon_base, kit.alpha(c.border_focus, 0.50))
     };
     let mut btn = row()
         .role("button")
@@ -319,10 +312,16 @@ fn borderless_icon_button(look: &Look, spec: IconActionSpec) -> El {
         return btn.key(spec.key).layer_opacity(0.45);
     }
     let on_press = spec.on_press;
-    btn = btn
+    let states = if spec.danger {
+        danger_states
+    } else {
+        action_states
+    };
+    // GTK keeps these buttons' border clear in every state.
+    btn = states(look, btn)
+        .hover_border(Color::TRANSPARENT)
+        .press_border(Color::TRANSPARENT)
         .cursor(Cursor::Pointer)
-        .hover(hover)
-        .press(press)
         .focus_ring(2.0, 1.0, ring)
         .on_press_tx(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
     buttons::on_return(spec.key, btn)
@@ -377,44 +376,20 @@ struct ConfirmButtonSpec {
 }
 
 fn confirm_button(look: &Look, spec: ConfirmButtonSpec) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
-    let (fill, border, ink, hover, press, ring) = if spec.primary {
-        (
-            c.danger.bg,
-            kit.alpha(c.danger.fg, 0.55),
-            c.danger.fg,
-            kit.alpha(c.danger.fg, 0.18),
-            kit.alpha(c.danger.fg, 0.28),
-            c.danger.fg,
-        )
-    } else {
-        (
-            Color::TRANSPARENT,
-            kit.alpha(c.std_border, c.std_border.a * 0.54),
-            c.text_base,
-            c.hover,
-            c.pressed,
-            kit.alpha(c.border_focus, 0.50),
-        )
-    };
     let on_press = spec.on_press;
-    let btn = row()
-        .role("button")
-        .label(spec.accessible)
-        .min_h(28.0)
-        .px(12.0)
-        .py(4.0)
-        .center()
-        .radius(look.round(5.0))
-        .fill(fill)
-        .border(1.0, border)
-        .hover(hover)
-        .press(press)
-        .focusable(true)
-        .focus_ring(2.0, 1.0, ring)
-        .cursor(Cursor::Pointer)
-        .child(text(spec.label).font(kit.ty.ui).color(ink).a11y_hidden())
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
-    buttons::on_return(spec.key, btn)
+    let button = if spec.primary {
+        accent_button(look, spec.label)
+    } else {
+        form_button(spec.label)
+    };
+    let built = button
+        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_press(app, tx))
+        .build(&look.kit)
+        .label(spec.accessible);
+    let surface = if spec.primary {
+        confirm_surface(look, built)
+    } else {
+        cancel_surface(look, built)
+    };
+    buttons::on_return(spec.key, surface)
 }

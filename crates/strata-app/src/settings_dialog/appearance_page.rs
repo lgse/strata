@@ -632,11 +632,12 @@ fn theme_card(app: &App, theme: &Theme, state: ThemeCardState) -> El {
         )
         .child(right);
     if !state.disabled {
-        card = card
-            .cursor(Cursor::Pointer)
-            .hover(kit.alpha(c.bg_accent, 0.10))
-            .press(c.pressed)
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| select_theme_id(app, &id, tx));
+        card = card.cursor(Cursor::Pointer);
+        // GTK lights a card as it lights a selected one, and adds nothing to a selected one.
+        if !state.selected {
+            card = card.hover_fill(kit.alpha(c.bg_accent, 0.10));
+        }
+        card = card.on_press_tx(move |app: &mut App, tx: &mut Tx| select_theme_id(app, &id, tx));
     }
     buttons::on_return(format!("settings-theme-card-{}", theme.id), card)
 }
