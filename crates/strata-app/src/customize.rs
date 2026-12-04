@@ -54,9 +54,7 @@ impl Part for Customize {
     }
 
     fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
-        let custom = custom::poll(app, tx);
-        let emoji = emoji::poll(app, tx);
-        custom || emoji
+        emoji::poll(app, tx)
     }
 
     fn keyboard(app: &App) -> Option<Holds> {

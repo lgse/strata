@@ -13,6 +13,7 @@ mod tool;
 mod tests;
 
 pub use action::{EntryIcon, Focus, RESERVED, StrataDialog, Tone};
+pub use footer_button::{ICON_BUTTON_WIDTH, icon_button};
 pub use keys::{newline_on_enter, text_area};
 pub use limit::{Measure, fit, limit_on_change, remaining, trim_insertion, trim_to_fit};
 pub use shell::{ClosingShield, DialogShell, poll_standalone_closing_shields};
@@ -28,7 +29,8 @@ pub const ENTRANCE_SCALE: f32 = 0.96;
 
 pub const MOTION_SECONDS: f32 = 0.2;
 
-pub const WIDTH: f32 = 480.0;
+/// GTK's `.action-dialog` `min-width: 480px` inside its 1 px border.
+pub const WIDTH: f32 = 482.0;
 
 pub const MESSAGE_WIDTH: f32 = 560.0;
 

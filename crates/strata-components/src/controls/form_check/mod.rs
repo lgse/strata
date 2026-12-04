@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! GTK's `.form-check`: a 16 px box and its label, 4 px apart, one text line tall.
+//! GTK's `.form-check`: a 16 px box and its label, 4 px apart, one text line tall, inside a
+//! labelled `checkbutton`'s padding (4 px, 2 px on top).
 
 use std::rc::Rc;
 
@@ -15,6 +16,8 @@ const MARK: f32 = 12.0;
 const GAP: f32 = 4.0;
 const RADIUS: f32 = 4.0;
 const DISABLED_OPACITY: f32 = 0.7;
+const PAD: f32 = 4.0;
+const PAD_TOP: f32 = 2.0;
 
 type ToggleFn<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
@@ -45,7 +48,7 @@ impl<S: 'static> FormCheck<S> {
         self
     }
 
-    /// The opaque box with a full border that Properties' executable check drew.
+    /// The opaque box with a full border and no padding that Properties' executable check drew.
     pub fn solid(mut self, solid: bool) -> Self {
         self.solid = solid;
         self
@@ -56,37 +59,24 @@ impl<S: 'static> FormCheck<S> {
         self
     }
 
+    pub fn on_toggle(self, f: impl Fn(&mut S) + 'static) -> Self {
+        self.on_toggle_tx(move |s, _| f(s))
+    }
+
     pub fn on_toggle_tx(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(f));
         self
     }
 
+    /// A padded check's width: the box, the gap and the label, unwrapped.
+    pub fn natural_width(look: &Look, label: &str) -> f32 {
+        let text_w = rune::text::measure(label, &[], label_font(look), None).0;
+        2.0 * PAD + BOX + GAP + text_w.ceil()
+    }
+
     pub fn build(self, look: &Look) -> El {
-        let kit = &look.kit;
-        let c = &kit.c;
-        let (fill, border, mark) = if self.checked {
-            (c.bg_accent, c.bg_accent, c.layer_01)
-        } else if self.solid {
-            (c.layer_01, c.std_border, Color::TRANSPARENT)
-        } else {
-            (
-                kit.alpha(c.layer_01, c.layer_01.a * 0.72),
-                kit.alpha(c.std_border, c.std_border.a * 0.72),
-                Color::TRANSPARENT,
-            )
-        };
-        let mut indicator = el()
-            .key("control")
-            .size(BOX, BOX)
-            .center()
-            .radius(look.round(RADIUS))
-            .fill(fill)
-            .border(1.0, border)
-            .a11y_hidden()
-            .child(icon(look.icon(IconName::Check), MARK).color(mark));
-        if !self.disabled && !self.checked {
-            indicator = indicator.hover_border(c.border_active);
-        }
+        let c = &look.kit.c;
+        let indicator = self.indicator(look);
         let font = label_font(look);
         let ink = if self.disabled {
             c.text_muted
@@ -97,7 +87,6 @@ impl<S: 'static> FormCheck<S> {
             .role("checkbox")
             .checked(self.checked)
             .label(self.accessible_label.unwrap_or_else(|| self.label.clone()))
-            .h(font.line_height)
             .gap(GAP)
             .center_y()
             .focus_ring(2.0, 2.0, c.border_focus)
@@ -113,6 +102,15 @@ impl<S: 'static> FormCheck<S> {
                     .truncate()
                     .a11y_hidden(),
             );
+        check = if self.solid {
+            check.h(font.line_height)
+        } else {
+            check
+                .h(font.line_height + PAD_TOP + PAD)
+                .px(PAD)
+                .pt(PAD_TOP)
+                .pb(PAD)
+        };
         if self.disabled {
             return check.layer_opacity(DISABLED_OPACITY);
         }
@@ -121,6 +119,47 @@ impl<S: 'static> FormCheck<S> {
             check = check.on_press_tx(move |s: &mut S, tx: &mut Tx| on_toggle(s, tx));
         }
         check
+    }
+    /// The box's fill, border and mark colours.
+    fn paint(&self, look: &Look) -> (Color, Color, Color) {
+        let kit = &look.kit;
+        let c = &kit.c;
+        if self.checked {
+            let mark = if self.solid { c.layer_01 } else { c.bg_base };
+            return (c.bg_accent, c.bg_accent, mark);
+        }
+        if self.solid {
+            return (c.layer_01, c.std_border, Color::TRANSPARENT);
+        }
+        (
+            kit.alpha(c.bg_base, c.bg_base.a * 0.72),
+            kit.alpha(c.std_border, c.std_border.a * 0.72),
+            Color::TRANSPARENT,
+        )
+    }
+
+    fn indicator(&self, look: &Look) -> El {
+        let (fill, border, mark) = self.paint(look);
+        let indicator = el()
+            .key("control")
+            .size(BOX, BOX)
+            .center()
+            .radius(look.round(RADIUS))
+            .fill(fill)
+            .border(1.0, border)
+            .a11y_hidden()
+            .child(icon(look.icon(IconName::Check), MARK).color(mark));
+        if self.disabled || self.checked {
+            return indicator;
+        }
+        // GTK lit the box's border while the pointer was anywhere over the check.
+        indicator.child(
+            el().absolute(0.0, 0.0)
+                .size(BOX, BOX)
+                .radius(look.round(RADIUS))
+                .border(1.0, look.kit.c.bg_accent)
+                .group_opacity(0.0, 1.0),
+        )
     }
 }
 

@@ -543,13 +543,13 @@ fn chooser_lifecycle_icons_typing_defaults_guards_and_footer_refusals() {
                     .as_ref()?;
                 h.app().open_with.icons.cached_image(
                     spec,
-                    h.app().look.icon_size.lg,
+                    super::view::APP_ICON,
                     h.runtime_ref().window_scale(),
                 )
             };
             assert!(
                 host.run_until(PATIENCE, |h| img(h, "z-fp.desktop").is_some()
-                    && img(h, "z-ts.desktop").is_some_and(|im| im.size() == Some([20, 20])
+                    && img(h, "z-ts.desktop").is_some_and(|im| im.size() == Some([22, 22])
                         && h.runtime_ref().images.has_slot(im.pixels(), 0)))
             );
             let fp_id = img(&host, "z-fp.desktop").unwrap().id();
@@ -561,7 +561,7 @@ fn chooser_lifecycle_icons_typing_defaults_guards_and_footer_refusals() {
             host.runtime().set_viewport(vp, 2.0);
             assert!(host.run_until(PATIENCE, |h| {
                 img(h, "z-ts.desktop").is_some_and(|im| {
-                    im.size() == Some([40, 40]) && h.runtime_ref().images.has_slot(im.pixels(), 0)
+                    im.size() == Some([44, 44]) && h.runtime_ref().images.has_slot(im.pixels(), 0)
                 })
             }));
         },

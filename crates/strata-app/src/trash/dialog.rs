@@ -6,7 +6,7 @@ use strata_core::{
     i18n::{count, tr},
     model::{FileEntry, Location},
 };
-use strata_kit::icons::IconName;
+use strata_kit::{icons::IconName, typography::gtk_ui};
 
 use super::sizes::{
     Reach, entry_kind_summary, item_count_label, metadata_text, reach_description,
@@ -23,6 +23,14 @@ pub(super) const MAX_ROWS: usize = 50;
 const LIST_MAX_HEIGHT: f32 = 256.0;
 const LIST_RADIUS: f32 = 3.0;
 const LIST_FILL_ALPHA: f32 = 0.42;
+/// GTK's `.delete-confirmation-files` and `-file`.
+const LIST_PAD_Y: f32 = 8.0;
+const LIST_PAD_X: f32 = 10.0;
+const LIST_GAP: f32 = 3.0;
+const ROW_HEIGHT: f32 = 24.0;
+const ROW_GAP: f32 = 8.0;
+const ROW_ICON: f32 = 16.0;
+const METADATA_EM: f32 = 0.82;
 
 /// Why the confirmation asks (`DeleteDialog`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -152,13 +160,14 @@ pub(super) fn entry_art(look: &strata_kit::look::Look, entry: &FileEntry) -> &'s
 fn item_row(app: &App, index: usize, entry: &FileEntry, metadata: &str) -> El {
     let look = &app.look;
     let kit = &look.kit;
-    let icon = rune::icon(entry_art(look, entry), look.icon_size.md)
+    let ui = kit.ty.ui;
+    let icon = rune::icon(entry_art(look, entry), ROW_ICON)
         .key("icon")
         .color(kit.c.icon_accent)
         .a11y_hidden();
     let name = rune::text(entry.display_name.clone())
         .key("name")
-        .font(kit.ty.ui)
+        .font(gtk_ui(ui, 1.0, ui.weight))
         .color(kit.c.text_base)
         .truncate_middle()
         .grow(1.0)
@@ -166,14 +175,14 @@ fn item_row(app: &App, index: usize, entry: &FileEntry, metadata: &str) -> El {
         .description(entry.location.display_path());
     let size = rune::text(metadata.to_owned())
         .key("size")
-        .font(kit.ty.small)
+        .font(gtk_ui(ui, METADATA_EM, ui.weight))
         .color(kit.c.text_muted);
     rune::row()
         .key(format!("item-{index}"))
         .w_full()
-        .min_h(look.frame.control)
+        .min_h(ROW_HEIGHT)
         .center_y()
-        .gap(look.space.md)
+        .gap(ROW_GAP)
         .child(icon)
         .child(name)
         .child(size)
@@ -184,12 +193,9 @@ pub(super) fn list_min_height(look: &strata_kit::look::Look, has_items: bool) ->
     if !has_items {
         return 0.0;
     }
-    let row_height = look
-        .frame
-        .control
-        .max(look.icon_size.md)
-        .max(strata_kit::typography::line_of(look.kit.ty.ui));
-    (row_height + 2.0 * look.space.md).min(LIST_MAX_HEIGHT)
+    let ui = look.kit.ty.ui;
+    let row_height = ROW_HEIGHT.max(gtk_ui(ui, 1.0, ui.weight).line_height);
+    (row_height + 2.0 * LIST_PAD_Y).min(LIST_MAX_HEIGHT)
 }
 
 /// The listed items in a bounded scrollable container, and a line for those past the first 50.
@@ -198,9 +204,9 @@ fn item_list(app: &App, confirm: &Confirm, key: String) -> El {
     let kit = &look.kit;
     let mut rows = rune::col()
         .w_full()
-        .py(look.space.md)
-        .px(look.space.lg)
-        .gap(look.space.xxs);
+        .py(LIST_PAD_Y)
+        .px(LIST_PAD_X)
+        .gap(LIST_GAP);
     for (index, (entry, metadata)) in confirm.entries.iter().zip(&confirm.metadata).enumerate() {
         rows = rows.child(item_row(app, index, entry, metadata));
     }
@@ -208,7 +214,7 @@ fn item_list(app: &App, confirm: &Confirm, key: String) -> El {
     if hidden > 0 {
         rows = rows.child(
             rune::text(count("more_items", hidden))
-                .font(kit.ty.small)
+                .font(gtk_ui(kit.ty.ui, METADATA_EM, kit.ty.ui.weight))
                 .color(kit.c.text_muted),
         );
     }
@@ -262,7 +268,6 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .secondary(tr("Cancel"), super::cancelled)
         .primary(confirm_label, super::confirmed)
         .initial_focus(focus)
-        .initial_focus_ring(true)
         .default_button(false)
         .close_label(tr("Close dialog"))
         .width(MESSAGE_WIDTH);

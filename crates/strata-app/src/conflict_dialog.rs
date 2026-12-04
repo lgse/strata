@@ -2,9 +2,11 @@
 
 use std::{collections::VecDeque, ffi::OsStr, path::Path, rc::Rc};
 
-use rune::El;
-use rune_kit::Checkbox;
-use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
+use rune::{El, Tx};
+use strata_components::{
+    controls::form_check::FormCheck,
+    dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone},
+};
 use strata_core::{i18n::tr, model::Location};
 use strata_fs::{adapters::TransferTargetCollision, services::TransferConflict};
 use strata_kit::icons::IconName;
@@ -420,15 +422,12 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .stacked(stacked)
         .subtitle(prompt.name.clone())
         .icon(shown.icon)
-        .tone(Tone::Danger);
-    for paragraph in prompt.explanation.split("\n\n") {
-        dialog = dialog.message(paragraph);
-    }
+        .tone(Tone::Danger)
+        .message(prompt.explanation.clone());
     if prompt.apply_to_all_visible {
-        let checkbox = Checkbox::new(shown.apply_to_all)
-            .label(tr("Apply to All"))
-            .on_toggle(toggle_apply_all)
-            .build(&app.look.kit)
+        let checkbox = FormCheck::new(shown.apply_to_all, tr("Apply to All"))
+            .on_toggle_tx(|app: &mut App, _: &mut Tx| toggle_apply_all(app))
+            .build(&app.look)
             .key(format!("{key}-apply-all"));
         dialog = dialog.child(checkbox);
     }

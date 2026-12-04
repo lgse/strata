@@ -4,10 +4,11 @@ use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, KeyEvent, LiveRegion, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Checkbox, TextInput};
+use rune_kit::TextInput;
 use strata_components::{
     code_view::editor::CodeEditor,
     controls::{
+        form_check::FormCheck,
         switch::Switch,
         tabbed_form::{FormLabels, FormPage, Mounting, TabbedForm},
     },
@@ -574,23 +575,21 @@ fn applies_to_row(look: &Look, session: &EditorSession) -> El {
         .gap(12.0)
         .items_center()
         .child(
-            Checkbox::new(session.files)
-                .label(tr("Files"))
+            FormCheck::new(session.files, tr("Files"))
                 .on_toggle(|app: &mut App| {
                     let editor = editor_mut(app);
                     editor.files = !editor.files;
                 })
-                .build(&look.kit)
+                .build(look)
                 .key(EDITOR_FILES_KEY),
         )
         .child(
-            Checkbox::new(session.folders)
-                .label(tr("Folders"))
+            FormCheck::new(session.folders, tr("Folders"))
                 .on_toggle(|app: &mut App| {
                     let editor = editor_mut(app);
                     editor.folders = !editor.folders;
                 })
-                .build(&look.kit)
+                .build(look)
                 .key("settings-action-editor-folders"),
         );
     option_row(

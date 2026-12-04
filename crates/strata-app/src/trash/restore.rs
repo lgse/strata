@@ -398,7 +398,6 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
                 .secondary(tr("Cancel"), cancelled)
                 .primary(confirmation_confirm_label(count), confirmed)
                 .initial_focus(Focus::Primary)
-                .initial_focus_ring(true)
         }
     };
     let mut built = built

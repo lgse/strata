@@ -3,8 +3,9 @@
 //! GTK's `.action-dialog-cancel` and `.action-dialog-confirm` footer buttons: outlined, 32 px
 //! tall, the confirm washed and inked in the accent (or the danger colour).
 
-use rune::{Align, Color, El, Tx, text};
+use rune::{Align, Color, El, Tx, icon, text};
 use rune_kit::{Button, ButtonVariant};
+use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::typography::hinted;
 
@@ -17,6 +18,9 @@ const BORDER: f32 = 1.0;
 const RADIUS: f32 = 5.0;
 const PRESS_SCALE: f32 = 0.97;
 const MAX_LINES: usize = 2;
+/// An icon-only footer button's width, as GTK's back button drew it.
+pub const ICON_BUTTON_WIDTH: f32 = 48.0;
+const ICON_GLYPH: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -47,6 +51,41 @@ pub(super) struct FooterButton<S> {
     pub label: String,
     pub accessible_label: String,
     pub on_press: Option<Handler<S>>,
+}
+
+/// GTK's icon-only `.action-dialog-cancel`, such as Custom Color's Back, with `label` as its
+/// accessible name and tooltip.
+pub fn icon_button<S: 'static>(
+    look: &Look,
+    glyph: IconName,
+    label: impl Into<String>,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let label = label.into();
+    let art = look.icon(glyph);
+    let ink = c.icon_accent;
+    Button::new(label.clone())
+        .variant(ButtonVariant::Ghost)
+        .label_with(move |_, _| icon(art, ICON_GLYPH).key("icon").color(ink))
+        .on_press_tx(on_press)
+        .build(kit)
+        .help(label)
+        .hover(Color::TRANSPARENT)
+        .press(Color::TRANSPARENT)
+        .w(ICON_BUTTON_WIDTH)
+        .h(HEIGHT)
+        .radius(look.round(RADIUS))
+        .border_layout()
+        .fill(Color::TRANSPARENT)
+        .border(BORDER, kit.alpha(c.std_border, c.std_border.a * 0.54))
+        .hover_fill(kit.alpha(c.bg_accent, 0.15))
+        .hover_border(c.text_base)
+        .press_fill(kit.alpha(c.bg_accent, 0.22))
+        .press_border(c.bg_accent)
+        .press_scale(PRESS_SCALE)
+        .focus_ring(2.0, 1.0, c.bg_accent.alpha(0.5))
 }
 
 pub(super) fn build<S: 'static>(look: &Look, spec: FooterButton<S>) -> El {

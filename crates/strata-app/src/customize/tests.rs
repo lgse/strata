@@ -82,7 +82,8 @@ fn press(h: &mut Offscreen, key: Key, mods: Mods) {
 }
 
 fn type_hex(h: &mut Offscreen, value: &str) {
-    click(h, "customize-picker-hex");
+    click(h, "customize-chooser-add");
+    click(h, "customize-chooser-hex");
     press(h, Key::Command('a'), ctrl());
     press(h, Key::Text(value.to_owned()), Mods::default());
 }

@@ -3,22 +3,28 @@
 use rune::Tx;
 use strata_components::{
     contract::EntryKind,
-    controls::color_picker::{ColorPicker, ColorPickerState, PickerWords, Srgba},
-    dialog::{EntryIcon, Focus, StrataDialog},
+    controls::{
+        color_chooser::{ChooserWords, ColorChooser, ColorChooserState},
+        color_picker::Srgba,
+    },
+    dialog::{
+        EntryIcon, Focus, ICON_BUTTON_WIDTH, MESSAGE_WIDTH, StrataDialog, WIDTH, icon_button,
+    },
 };
 use strata_core::{i18n::tr, model::FolderColorValue};
+use strata_kit::icons::IconName;
 
 use super::{Item, body::CUSTOM, choose_color};
 use crate::{App, slots::Frame};
 
 const START: Srgba = Srgba::rgb(0x34, 0xd3, 0x99);
 
-const PICKER: &str = "customize-picker";
+const CHOOSER: &str = "customize-chooser";
 
 pub(super) struct Custom {
     open: bool,
     opened: u64,
-    picker: ColorPickerState,
+    chooser: ColorChooserState,
 }
 
 impl Custom {
@@ -26,7 +32,7 @@ impl Custom {
         Self {
             open: false,
             opened: 0,
-            picker: ColorPickerState::new(START),
+            chooser: ColorChooserState::new(START),
         }
     }
 
@@ -35,7 +41,7 @@ impl Custom {
     }
 
     pub(super) fn field_focused(&self) -> bool {
-        self.open && self.picker.edit().focused
+        self.open && self.chooser.editing() && self.chooser.edit().focused
     }
 
     pub(super) fn close(&mut self) {
@@ -43,20 +49,21 @@ impl Custom {
     }
 }
 
-fn state(app: &App) -> &ColorPickerState {
-    &app.customize.custom.picker
+fn state(app: &App) -> &ColorChooserState {
+    &app.customize.custom.chooser
 }
 
-fn state_mut(app: &mut App) -> &mut ColorPickerState {
-    &mut app.customize.custom.picker
+fn state_mut(app: &mut App) -> &mut ColorChooserState {
+    &mut app.customize.custom.chooser
 }
 
-/// "Custom color…": the dialog opens on `initial`, the item's colour.
+/// "Custom color…": the palette opens with `initial`, the item's colour, selected.
 pub(super) fn open(app: &mut App, initial: Option<&str>) {
     app.customize.emoji.close();
     let value = initial.and_then(Srgba::parse_hex).unwrap_or(START);
     let custom = &mut app.customize.custom;
-    custom.picker.set_value(value);
+    custom.chooser.close_editor();
+    custom.chooser.select(value);
     custom.opened += 1;
     custom.open = true;
 }
@@ -65,24 +72,33 @@ fn cancel(app: &mut App) {
     app.customize.custom.open = false;
 }
 
+/// Escape leaves the editor before it closes the dialog, as GTK's did.
+fn dismiss(app: &mut App, tx: &mut Tx) {
+    let chooser = &mut app.customize.custom.chooser;
+    if tx.by_keys() && chooser.editing() {
+        chooser.close_editor();
+        return;
+    }
+    cancel(app);
+}
+
+fn back(app: &mut App, _: &mut Tx) {
+    app.customize.custom.chooser.close_editor();
+}
+
 fn apply(app: &mut App) {
     let custom = &mut app.customize.custom;
     if !custom.open {
         return;
     }
     custom.open = false;
-    let color = live_color(&custom.picker);
-    custom.picker.set_value(color);
+    let color = custom.chooser.value();
+    custom.chooser.close_editor();
+    custom.chooser.select(color);
     choose_color(app, Some(FolderColorValue::Custom(color.hex_rgb())));
 }
 
-fn live_color(picker: &ColorPickerState) -> Srgba {
-    Srgba::parse_hex(&picker.edit().text)
-        .map(Srgba::opaque)
-        .unwrap_or_else(|| picker.value())
-}
-
-fn header_icon(item: &Item, picker: &ColorPickerState) -> EntryIcon {
+fn header_icon(item: &Item, chooser: &ColorChooserState) -> EntryIcon {
     let (kind, icon) = if item.folder {
         (EntryKind::Folder, crate::entry_icon::FOLDER)
     } else {
@@ -91,23 +107,11 @@ fn header_icon(item: &Item, picker: &ColorPickerState) -> EntryIcon {
             crate::entry_icon::icon_for_name(&item.name),
         )
     };
-    EntryIcon::new(kind, icon).color(live_color(picker).to_color())
+    EntryIcon::new(kind, icon).color(chooser.value().to_color())
 }
 
-fn picker() -> ColorPicker<App> {
-    ColorPicker::new(PICKER, state, state_mut).words(words())
-}
-
-/// The picker's own timers, while its dialog is open.
-pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    if !app.customize.custom.open {
-        return false;
-    }
-    app.customize
-        .custom
-        .picker
-        .hold(crate::menus::field_menu_open(app, tx));
-    picker().poll(app, tx)
+fn chooser() -> ColorChooser<App> {
+    ColorChooser::new(CHOOSER, state, state_mut).words(words())
 }
 
 pub(super) fn build(app: &App, item: &Item, frame: &mut Frame<'_, App>) {
@@ -115,36 +119,45 @@ pub(super) fn build(app: &App, item: &Item, frame: &mut Frame<'_, App>) {
     if custom.opened == 0 {
         return;
     }
-    let (title, subtitle) = if item.folder {
-        ("Custom Folder Color", "Choose a color for this folder")
-    } else {
-        ("Custom File Color", "Choose a color for this file")
+    let editing = custom.chooser.editing();
+    let (title, subtitle) = match (item.folder, editing) {
+        (true, false) => ("Custom Folder Color", "Choose a color for this folder"),
+        (true, true) => ("Custom Folder Color", "Customize folder color"),
+        (false, false) => ("Custom File Color", "Choose a color for this file"),
+        (false, true) => ("Custom File Color", "Customize file color"),
     };
-    StrataDialog::new(
+    let mut dialog = StrataDialog::new(
         format!("customize-custom-{}", custom.opened),
         tr(title),
         cancel,
     )
+    .on_dismiss_tx(dismiss)
     .open(custom.open)
-    .stacked(true)
     .subtitle(tr(subtitle))
-    .entry_icon(header_icon(item, &custom.picker))
-    .child(picker().build(app, &app.look))
+    .entry_icon(header_icon(item, &custom.chooser))
+    .child(chooser().build(app, &app.look))
     .secondary(tr("Cancel"), cancel)
     .primary(tr("Apply"), apply)
     .initial_focus(Focus::First)
     .close_label(tr("Close dialog"))
     .closable(false)
     .return_focus(CUSTOM)
-    .build(&app.look, frame.layer);
+    .width(if editing { WIDTH } else { MESSAGE_WIDTH });
+    if editing {
+        let back = icon_button(&app.look, IconName::Back, tr("Back to palette"), back)
+            .key(format!("{CHOOSER}-back"));
+        dialog = dialog.footer_start(back, ICON_BUTTON_WIDTH);
+    }
+    dialog.build(&app.look, frame.layer);
 }
 
-/// The picker's words in the language now.
-fn words() -> PickerWords {
-    PickerWords {
+/// The chooser's words in the language now.
+fn words() -> ChooserWords {
+    ChooserWords {
+        custom: tr("Custom").into(),
+        add: tr("Custom color…").into(),
         plane: tr("Saturation and value").into(),
         hue: tr("Hue").into(),
-        alpha: tr("Alpha").into(),
         hex: tr("Hex color").into(),
         plane_value: |saturation, value| {
             rust_i18n::t!(
@@ -154,6 +167,6 @@ fn words() -> PickerWords {
             )
             .into_owned()
         },
-        ..PickerWords::default()
+        ..ChooserWords::default()
     }
 }

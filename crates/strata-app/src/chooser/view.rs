@@ -7,8 +7,11 @@ use rune::{
     Color, El, KeyEvent, LineCap, LiveRegion, Shape, Tx, canvas, col, el, icon, row, text,
     text_input,
 };
-use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Spinner};
-use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Spinner};
+use strata_components::{
+    controls::form_check::FormCheck,
+    dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone},
+};
 use strata_core::i18n::{list, tr};
 use strata_desktop::keys::{
     self, Keys as KeyLabels, Map,
@@ -227,8 +230,7 @@ fn build_options(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>) -> Ve
     }
     if let Some(read_only) = active.read_only {
         let label = tr("Open files read-only");
-        let check = Checkbox::new(read_only)
-            .label(label)
+        let check = FormCheck::new(read_only, label)
             .on_toggle(|app: &mut App| {
                 if let Some(active) = app.chooser.active.as_mut()
                     && let Some(flag) = active.read_only.as_mut()
@@ -236,7 +238,7 @@ fn build_options(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>) -> Ve
                     *flag = !*flag;
                 }
             })
-            .build(&look.kit)
+            .build(look)
             .key(READ_ONLY_KEY);
         items.push(check);
     }
@@ -340,14 +342,13 @@ fn choice_at(app: &mut App, idx: usize) -> Option<&mut ChoiceControl> {
 }
 
 fn build_choice_check(idx: usize, (id, label, checked): (&str, &str, bool), look: &Look) -> El {
-    Checkbox::new(checked)
-        .label(label.to_owned())
+    FormCheck::new(checked, label.to_owned())
         .on_toggle(move |app: &mut App| {
             if let Some(choice) = choice_at(app, idx) {
                 choice.toggle_checked();
             }
         })
-        .build(&look.kit)
+        .build(look)
         .key(choice_key(idx, id))
 }
 

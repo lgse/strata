@@ -210,7 +210,6 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .action("move", tr("Move"), |app| choose(app, true))
         .primary(tr("Copy"), |app| choose(app, false))
         .initial_focus(Focus::Primary)
-        .initial_focus_ring(true)
         .default_button(false)
         .close_label(tr("Close dialog"))
         .width(MESSAGE_WIDTH);

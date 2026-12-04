@@ -287,6 +287,7 @@ fn footer_fit<S>(
     footer: &[(&Action<S>, ButtonVariant)],
     look: &Look,
     tool_width: Option<f32>,
+    start_w: Option<f32>,
 ) -> FooterFit {
     let buttons_w: f32 = match tool_width {
         Some(w) => w * footer.len() as f32,
@@ -296,10 +297,11 @@ fn footer_fit<S>(
             .sum(),
     };
     let gaps_w = FOOTER_GAP * footer.len().saturating_sub(1) as f32;
+    let start_w = start_w.map_or(0.0, |w| w + FOOTER_GAP);
     FooterFit {
         pad_x: 2.0 * PAD_X,
-        needed: buttons_w + gaps_w,
-        multi: footer.len() > 1,
+        needed: buttons_w + gaps_w + start_w,
+        multi: footer.len() + usize::from(start_w > 0.0) > 1,
     }
 }
 
@@ -379,7 +381,7 @@ pub struct StrataDialog<S> {
     secondary: Option<Action<S>>,
     primary: Option<Action<S>>,
     initial: Focus,
-    initial_focus_ring: Option<bool>,
+    initial_focus_ring: bool,
     primary_enabled: bool,
     secondary_enabled: bool,
     default_button: bool,
@@ -389,6 +391,8 @@ pub struct StrataDialog<S> {
     closable: bool,
     flex_body: bool,
     flush_body: bool,
+    fill_height: bool,
+    footer_start: Option<(El, f32)>,
     tool_actions: bool,
     shell: DialogShell<S>,
     dismiss: Handler<S>,
@@ -419,7 +423,7 @@ impl<S: 'static> StrataDialog<S> {
             secondary: None,
             primary: None,
             initial: Focus::First,
-            initial_focus_ring: None,
+            initial_focus_ring: false,
             primary_enabled: true,
             secondary_enabled: true,
             default_button: true,
@@ -429,6 +433,8 @@ impl<S: 'static> StrataDialog<S> {
             closable: true,
             flex_body: false,
             flush_body: false,
+            fill_height: false,
+            footer_start: None,
             tool_actions: false,
             dismiss,
         }
@@ -664,12 +670,10 @@ impl<S: 'static> StrataDialog<S> {
         self
     }
 
-    /// Shows or suppresses the keyboard focus ring on the initially focused button
-    /// when the dialog opens without prior keyboard modality.
-    ///
-    /// Defaults to `true` for [`Tone::Danger`] dialogs and `false` otherwise.
+    /// Shows the keyboard focus ring on the initially focused button even when the dialog
+    /// opens without keyboard modality. Off by default: GTK's `focus_button` hid it.
     pub fn initial_focus_ring(mut self, show: bool) -> Self {
-        self.initial_focus_ring = Some(show);
+        self.initial_focus_ring = show;
         self
     }
 
@@ -688,6 +692,21 @@ impl<S: 'static> StrataDialog<S> {
     /// See [`DialogShell::width`].
     pub fn width(mut self, width: f32) -> Self {
         self.shell = self.shell.width(width);
+        self
+    }
+
+    /// A fixed panel height, capped by the window; the body fills what the header and footer
+    /// leave, so a growing child takes the rest.
+    pub fn height(mut self, height: f32) -> Self {
+        self.shell = self.shell.height(height);
+        self.fill_height = true;
+        self
+    }
+
+    /// A control at the footer's start, before the buttons, as GTK prepended to its actions;
+    /// `natural_width` decides when the footer stacks.
+    pub fn footer_start(mut self, control: El, natural_width: f32) -> Self {
+        self.footer_start = Some((control, natural_width));
         self
     }
 
@@ -748,26 +767,10 @@ impl<S: 'static> StrataDialog<S> {
             s.on_press = None;
         }
         let danger = self.tone == Tone::Danger;
-        let show_initial_ring = self.initial_focus_ring.unwrap_or(danger);
+        let start = self.footer_start.take();
+        let show_initial_ring = self.initial_focus_ring;
 
-        // The footer in document order: extra actions, the secondary, the primary.
-        let mut footer: Vec<(&Action<S>, ButtonVariant)> = Vec::new();
-        for a in self.actions.iter().chain(&self.secondary) {
-            let variant = if a.danger {
-                ButtonVariant::Danger
-            } else {
-                ButtonVariant::Neutral
-            };
-            footer.push((a, variant));
-        }
-        if let Some(a) = &self.primary {
-            let variant = if danger {
-                ButtonVariant::Danger
-            } else {
-                ButtonVariant::Submit
-            };
-            footer.push((a, variant));
-        }
+        let footer = self.footer_actions(danger);
         // Only buttons that can take focus count for Tab and the footer's arrows.
         let focusable: Vec<usize> = (0..footer.len())
             .filter(|&i| footer[i].0.on_press.is_some())
@@ -789,16 +792,21 @@ impl<S: 'static> StrataDialog<S> {
         let initial = initial_key.filter(|k| focusable.iter().any(|&i| footer[i].0.key == *k));
         let footer_keys: Vec<String> = focusable.iter().map(|&i| footer[i].0.key.clone()).collect();
 
-        let buttons = self.build_footer(look, &footer, (initial.as_deref(), show_initial_ring));
+        let setup = FooterSetup {
+            initial: initial.as_deref(),
+            ring: show_initial_ring,
+            start,
+        };
+        let buttons = self.build_footer(look, &footer, setup);
 
         let (header, close_top) = self.build_header(look, danger);
 
-        let body = build_body::<S>(
-            &self.key,
-            (self.flex_body, self.flush_body),
-            self.body,
-            look,
-        );
+        let mode = BodyMode {
+            flex: self.flex_body,
+            flush: self.flush_body,
+            fill: self.fill_height,
+        };
+        let body = build_body::<S>(&self.key, mode, self.body, look);
 
         let dismiss = self.dismiss.clone();
         let close_key = format!("{}-close", self.key);
@@ -826,37 +834,50 @@ impl<S: 'static> StrataDialog<S> {
         shell.build(look, layer);
     }
 
+    /// The footer in document order: extra actions, the secondary, the primary.
+    fn footer_actions(&self, danger: bool) -> Vec<(&Action<S>, ButtonVariant)> {
+        let extra = self.actions.iter().chain(&self.secondary).map(|a| {
+            let variant = if a.danger {
+                ButtonVariant::Danger
+            } else {
+                ButtonVariant::Neutral
+            };
+            (a, variant)
+        });
+        let primary_variant = if danger {
+            ButtonVariant::Danger
+        } else {
+            ButtonVariant::Submit
+        };
+        let primary = self.primary.iter().map(|a| (a, primary_variant));
+        extra.chain(primary).collect()
+    }
+
     /// The footer row: a rule, then the buttons at the end, or stacked once they no longer fit.
     fn build_footer(
         &self,
         look: &Look,
         footer: &[(&Action<S>, ButtonVariant)],
-        (initial, show_initial_ring): (Option<&str>, bool),
+        setup: FooterSetup<'_>,
     ) -> El {
+        let FooterSetup {
+            initial,
+            ring: show_initial_ring,
+            start,
+        } = setup;
         let tool_width = self.tool_actions.then(|| {
             footer
                 .iter()
                 .map(|(action, _)| tool::natural_width(look, &action.label))
                 .fold(0.0, f32::max)
         });
-        let fit = footer_fit(footer, look, tool_width);
+        let start_w = start.as_ref().map(|(_, w)| *w);
+        let fit = footer_fit(footer, look, tool_width, start_w);
         let width_id = dialog_layout_id(&self.key);
         let stacked =
             fit.stacks(stored_footer_width(&width_id).unwrap_or(self.shell.panel_width()));
-        let footer_pt = if self.tool_actions {
-            TOOL_FOOTER_PAD_TOP
-        } else {
-            FOOTER_PAD_TOP
-        };
         let defaults = self.default_button && self.primary.is_some();
-        let mut buttons = if stacked { col() } else { row().justify_end() }
-            .w_full()
-            .gap(FOOTER_GAP)
-            .px(PAD_X)
-            .pt(footer_pt)
-            .pb(FOOTER_PAD_BOTTOM)
-            .border_sides([1.0, 0.0, 0.0, 0.0], rule_color(look))
-            .border_layout();
+        let mut buttons = footer_frame(look, stacked, self.tool_actions, start);
         for (i, (action, variant)) in footer.iter().enumerate() {
             let mut b = match tool_width {
                 Some(w) => action.tool_button(look, w, stacked),
@@ -875,7 +896,8 @@ impl<S: 'static> StrataDialog<S> {
             return buttons;
         }
         buttons.on_layout_any(move |[_, _, w, _], tx: &mut Tx| {
-            if !w.is_finite() || w <= 0.0 || !record_footer_width(&width_id, w, fit, stacked) {
+            let measured = w.is_finite() && w > 0.0;
+            if !measured || !record_footer_width(&width_id, w, fit, stacked) {
                 tx.live_only();
             }
         })
@@ -956,14 +978,51 @@ impl<S: 'static> StrataDialog<S> {
     }
 }
 
-fn build_body<S: 'static>(
-    key: &str,
-    (flex_body, flush): (bool, bool),
-    items: Vec<Body>,
-    look: &Look,
-) -> El {
+/// The footer's initial focus and the control GTK placed at its start.
+struct FooterSetup<'a> {
+    initial: Option<&'a str>,
+    ring: bool,
+    start: Option<(El, f32)>,
+}
+
+/// The footer's ruled frame, with the start control and its spacer when given.
+fn footer_frame(look: &Look, stacked: bool, tool: bool, start: Option<(El, f32)>) -> El {
+    let pt = if tool {
+        TOOL_FOOTER_PAD_TOP
+    } else {
+        FOOTER_PAD_TOP
+    };
+    let mut frame = if stacked {
+        col()
+    } else {
+        row().justify_end().items_center()
+    }
+    .w_full()
+    .gap(FOOTER_GAP)
+    .px(PAD_X)
+    .pt(pt)
+    .pb(FOOTER_PAD_BOTTOM)
+    .border_sides([1.0, 0.0, 0.0, 0.0], rule_color(look))
+    .border_layout();
+    if let Some((control, _)) = start {
+        frame = frame.child(control);
+        if !stacked {
+            frame = frame.child(el().grow(1.0));
+        }
+    }
+    frame
+}
+
+#[derive(Clone, Copy)]
+struct BodyMode {
+    flex: bool,
+    flush: bool,
+    fill: bool,
+}
+
+fn build_body<S: 'static>(key: &str, mode: BodyMode, items: Vec<Body>, look: &Look) -> El {
     let space = look.space;
-    let body_content = if flush {
+    let body_content = if mode.flush {
         col().w_full()
     } else {
         col().w_full().gap(BODY_GAP).px(PAD_X).py(BODY_PAD_Y)
@@ -975,7 +1034,7 @@ fn build_body<S: 'static>(
     let scroll_key = format!("{key}-body");
     let bar_key = format!("{key}-body-scrollbar");
     let bar = body_bar(key);
-    let viewport = if flex_body {
+    let viewport = if mode.flex {
         body_content
     } else {
         col().w_full().child(body_content)
@@ -991,12 +1050,14 @@ fn build_body<S: 'static>(
     let bar_el = bar
         .build::<S>(&bar_key, &scroll_key, body_bar_look(look))
         .wheel_scrolls(scroll_key);
-    col()
-        .w_full()
-        .shrink()
-        .min_h(0.0)
-        .child(viewport)
-        .child(anchor(0.0, 0.0, bar_el))
+    let body = col().w_full().shrink().min_h(0.0);
+    if mode.fill {
+        return body
+            .grow(1.0)
+            .child(viewport.grow(1.0))
+            .child(anchor(0.0, 0.0, bar_el));
+    }
+    body.child(viewport).child(anchor(0.0, 0.0, bar_el))
 }
 
 pub(super) fn icon_box_side(look: &Look) -> f32 {
@@ -1035,12 +1096,13 @@ fn icon_box(look: &Look, header_icon: &HeaderIcon, danger: bool) -> El {
         .child(glyph)
 }
 
-/// A wrapping paragraph of message text, named with the text as written.
+/// GTK's `.action-dialog-description`: a wrapping paragraph in the dim ink, named with the text
+/// as written.
 fn paragraph(look: &Look, message: &str) -> El {
     text(attach_leading_bullets(keep_words_whole(message)))
         .label(message.to_owned())
-        .font(look.kit.ty.ui)
-        .color(look.kit.c.text_base)
+        .font(header_font(look, 1.0, look.kit.ty.ui.weight))
+        .color(look.kit.c.text_muted)
         .wrap_anywhere()
         .w_full()
 }

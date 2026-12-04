@@ -5,7 +5,8 @@
 use std::{future::Future, pin::Pin};
 
 use rune::{El, LiveRegion, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize};
+use rune_kit::{Button, ButtonVariant, ControlSize};
+use strata_components::controls::form_check::FormCheck;
 use strata_components::dialog::{
     Focus, MESSAGE_WIDTH, StrataDialog, Tone, keep_words_whole, trim_insertion,
 };
@@ -187,10 +188,9 @@ fn configure_body(look: &Look, state: &FormatState, error: Option<&str>) -> Vec<
     let mut children = vec![
         labeled_group(look, &tr("Filesystem"), fs_selector(look, state)),
         label_section(look, state, error),
-        Checkbox::new(state.quick)
-            .label(tr("Quick format"))
+        FormCheck::new(state.quick, tr("Quick format"))
             .on_toggle(toggle_quick)
-            .build(&look.kit)
+            .build(look)
             .key(state.quick_key()),
     ];
     if state.target.mount_root.is_some() {

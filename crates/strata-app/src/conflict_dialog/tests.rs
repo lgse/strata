@@ -119,7 +119,7 @@ fn test_flow(mut host: Offscreen) {
         .into_iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some("conflict-1-primary"))
         .unwrap();
-    assert!(is_open(host.app()) && primary.focused && primary.focus_visible);
+    assert!(is_open(host.app()) && primary.focused && !primary.focus_visible);
     press(&mut host, Key::Tab, shift());
     press(&mut host, Key::Enter, plain);
     wait_open(&mut host, "op1-b.txt");

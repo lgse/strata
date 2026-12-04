@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{El, LiveRegion, Tx, col, row, text, text_input};
-use rune_kit::Checkbox;
-use strata_components::dialog::{StrataDialog, keep_words_whole};
+use strata_components::{
+    controls::form_check::FormCheck,
+    dialog::{StrataDialog, keep_words_whole},
+};
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look};
 
@@ -153,10 +155,9 @@ fn address_frame(look: &Look, form: &Form, key: &str, input: El) -> El {
 }
 
 fn pin_checkbox(look: &Look, form: &Form) -> El {
-    Checkbox::new(form.pin)
-        .label(tr("Pin to sidebar"))
+    FormCheck::new(form.pin, tr("Pin to sidebar"))
         .disabled(form.connecting)
         .on_toggle(toggle_pin)
-        .build(&look.kit)
+        .build(look)
         .key(pin_key(form.generation))
 }

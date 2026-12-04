@@ -164,6 +164,7 @@ fn route_limits_focus_directional_nav_and_responsive_body() {
         .open(s.open)
         .reduced_motion(true)
         .tone(s.tone)
+        .initial_focus_ring(s.tone == Tone::Danger)
         .default_button(s.default_btn)
         .return_focus("opener")
         .secondary("Cancel", |s: &mut Case| {

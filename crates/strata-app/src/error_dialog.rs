@@ -368,7 +368,6 @@ fn dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<rune::El> {
         .subtitle(subtitle)
         .message(error.message.clone())
         .initial_focus(Focus::Primary)
-        .initial_focus_ring(true)
         .close_label(labels.close_dialog.clone())
         .width(MESSAGE_WIDTH);
     let built = match error.returns_to {

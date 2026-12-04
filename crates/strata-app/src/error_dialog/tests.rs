@@ -90,7 +90,7 @@ fn test_dialogs(mut host: Offscreen) {
     );
     idle(&mut host);
     let primary = el(&host, "error-primary");
-    assert!(primary.focused && primary.focus_visible);
+    assert!(primary.focused && !primary.focus_visible);
 
     click(&mut host, "error-secondary");
     assert!(
