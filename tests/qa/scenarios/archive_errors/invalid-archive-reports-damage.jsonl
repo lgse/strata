@@ -1,4 +1,4 @@
-{"scenario":"invalid-archive-reports-damage","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"variants":[{"id":"fake.zip","vars":{"name":"fake.zip"}},{"id":"fake.7z","vars":{"name":"fake.7z"}},{"id":"fake.tar","vars":{"name":"fake.tar"}},{"id":"fake.tar.gz","vars":{"name":"fake.tar.gz"}},{"id":"fake.rar","vars":{"name":"fake.rar"}},{"id":"scatter.zip","vars":{"name":"scatter.zip"}},{"id":"trailer.tar.gz","vars":{"name":"trailer.tar.gz"}}],"cost":{"columns-fake.zip":1.4,"columns-fake.7z":1.4,"columns-fake.tar":1.3,"columns-fake.tar.gz":1.4,"columns-fake.rar":1.4,"columns-scatter.zip":1.4,"columns-trailer.tar.gz":1.4},"quality":{"impact":4,"coverage":4,"criticality":4,"diagnostic":3,"score":52,"note":"Extract on invalid or damaged archives shows the error, keeps the original and leaves no staging debris; only QA check of the damage dialog, core logic unit-tested"}}
+{"scenario":"invalid-archive-reports-damage","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"variants":[{"id":"fake.zip","vars":{"name":"fake.zip"}},{"id":"fake.7z","vars":{"name":"fake.7z"}},{"id":"fake.tar","vars":{"name":"fake.tar"}},{"id":"fake.tar.gz","vars":{"name":"fake.tar.gz"}},{"id":"fake.rar","vars":{"name":"fake.rar"}},{"id":"truncated.rar","vars":{"name":"truncated.rar"}},{"id":"scatter.zip","vars":{"name":"scatter.zip"}},{"id":"trailer.tar.gz","vars":{"name":"trailer.tar.gz"}}],"cost":{"columns-fake.zip":1.4,"columns-fake.7z":1.4,"columns-fake.tar":1.3,"columns-fake.tar.gz":1.4,"columns-fake.rar":1.4,"columns-truncated.rar":1.4,"columns-scatter.zip":1.4,"columns-trailer.tar.gz":1.4},"quality":{"impact":4,"coverage":3,"criticality":3,"diagnostic":3,"score":30,"note":"Damaged or unsafe archive Extract here shows its error dialog and leaves original and no staging debris; unit tests pin messages and cleanup, not dialog"}}
 {"fs":{"path":"fake.zip","write":"This is harmless text, not an archive.\n"},"variants":["fake.zip"]}
 {"fs":{"path":"fake.zip","keep_bytes":"original"},"variants":["fake.zip"]}
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["fake.zip"]}
@@ -124,6 +124,31 @@
 {"fs":{"path":"extracted.txt","exists":true},"message":"valid archive extraction","variants":["fake.rar"]}
 {"fs":{"path":"extracted.txt","text":"harmless contents"},"timeout_ms":0,"variants":["fake.rar"]}
 {"wait":{"dialog":null},"message":"extraction progress dismissal","variants":["fake.rar"]}
+{"fs":{"path":"truncated.rar","hex":"526172211a0701003392b5e50a01050600050101808000838dc68f2b02030b9100049100a4830228"},"variants":["truncated.rar"]}
+{"fs":{"path":"truncated.rar","keep_bytes":"original"},"variants":["truncated.rar"]}
+{"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["truncated.rar"]}
+{"key":"ctrl+r","variants":["truncated.rar"]}
+{"click":{"entry":"truncated.rar"},"button":3,"variants":["truncated.rar"]}
+{"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["truncated.rar"]}
+{"settle":{"menu_item":"Extract here"},"variants":["truncated.rar"]}
+{"click":{"menu_item":"Extract here"},"variants":["truncated.rar"]}
+{"wait":{"menu_items":null},"message":"the menu to close","variants":["truncated.rar"]}
+{"wait":{"dialog":"Unable to complete operation"},"message":"the archive error dialog to replace the progress dialog","variants":["truncated.rar"]}
+{"wait":{"present":{"role":"label","within":{"dialog":true},"name_matches":"^This\\s+file\\s+is\\s+not\\s+a\\s+valid\\s+archive\\s+or\\s+is\\s+damaged\\.$"}},"message":"QA-only: the error detail beside the dialog's title","variants":["truncated.rar"]}
+{"expect":{"present":{"role":"label","within":{"dialog":true},"name_matches":"^This\\s+file\\s+is\\s+not\\s+a\\s+valid\\s+archive\\s+or\\s+is\\s+damaged\\.$"}},"variants":["truncated.rar"]}
+{"expect":{"absent":{"role":"progress bar"}},"variants":["truncated.rar"]}
+{"fs":{"path":"truncated.rar","bytes_of":"original"},"timeout_ms":0,"variants":["truncated.rar"]}
+{"fs":{"path":".","glob_none":".strata-extraction-*"},"timeout_ms":0,"variants":["truncated.rar"]}
+{"click":{"dialog_button":"Close"},"variants":["truncated.rar"]}
+{"wait":{"dialog":null},"message":"error dismissal","variants":["truncated.rar"]}
+{"click":{"entry":"valid.zip"},"button":3,"variants":["truncated.rar"]}
+{"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["truncated.rar"]}
+{"settle":{"menu_item":"Extract here"},"variants":["truncated.rar"]}
+{"click":{"menu_item":"Extract here"},"variants":["truncated.rar"]}
+{"wait":{"menu_items":null},"message":"the menu to close","variants":["truncated.rar"]}
+{"fs":{"path":"extracted.txt","exists":true},"message":"valid archive extraction","variants":["truncated.rar"]}
+{"fs":{"path":"extracted.txt","text":"harmless contents"},"timeout_ms":0,"variants":["truncated.rar"]}
+{"wait":{"dialog":null},"message":"extraction progress dismissal","variants":["truncated.rar"]}
 {"fs":{"path":"scatter.zip","zip":[["ok.txt","ok"],["second.txt","2"],["/etc/evil.txt",{"text":"evil","date_time":[1980,1,1,0,0,0],"mode":"0"}]]},"variants":["scatter.zip"]}
 {"fs":{"path":"scatter.zip","keep_bytes":"original"},"variants":["scatter.zip"]}
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["scatter.zip"]}

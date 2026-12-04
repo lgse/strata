@@ -1,14 +1,9 @@
 *
 !Cargo.toml
 !Cargo.lock
-!build.rs
 !crates/
 crates/*/*
-!crates/*/Cargo.toml
-!src/
-!src/**
-!data/
-!data/**
+!crates/**/Cargo.toml
 !tests/
 !tests/container/
 !tests/container/**

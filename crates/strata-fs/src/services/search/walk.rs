@@ -3,18 +3,28 @@
 
 use std::{
     collections::{BinaryHeap, HashMap, HashSet, VecDeque},
-    fs::FileType,
     iter::Peekable,
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
 use super::{
     GENERATED_TREE_GLOBS, PUBLISH_INTERVAL, SearchCoverage, SearchExclusions, SearchItem,
-    SharedIndex, TraversalBudget, file_activity, native_kind, unique_roots,
+    SharedIndex, TraversalBudget, file_activity,
+    mount_lane::{
+        self, RemoteBudget, RemoteEntry, RemoteSliceInput, RemoteSliceOutcome, RemoteSliceOutput,
+        RemoteSliceWorker,
+    },
+    unique_roots,
 };
-use crate::model::{EntryKind, MetadataValue};
+use crate::{
+    adapters::{mount_lanes, mount_watch},
+    model::{EntryKind, MetadataValue},
+};
 
 struct DirectoryTask {
     path: PathBuf,
@@ -41,13 +51,13 @@ pub(super) fn build_root_overrides(root: &Path) -> ignore::overrides::Override {
     overrides.build().expect("valid generated-tree prune globs")
 }
 
-fn directory_walker(
-    task: &DirectoryTask,
+pub(super) fn directory_walker(
+    path: &Path,
     overrides: &ignore::overrides::Override,
     boundaries: Arc<HashSet<PathBuf>>,
     show_hidden: bool,
 ) -> ignore::Walk {
-    let mut builder = ignore::WalkBuilder::new(&task.path);
+    let mut builder = ignore::WalkBuilder::new(path);
     builder
         .follow_links(false)
         .standard_filters(true)
@@ -118,25 +128,23 @@ struct Slice {
     children: Vec<PathBuf>,
 }
 
-fn entry_mode(
-    entry: &ignore::DirEntry,
-    file_type: Option<FileType>,
-    is_directory: bool,
-) -> MetadataValue<u32> {
-    use std::os::unix::fs::MetadataExt;
+struct ActiveLane {
+    mount_id: Option<u64>,
+    prefix: PathBuf,
+    is_remote: bool,
+    admitted: mount_lanes::Admitted,
+}
 
-    if is_directory {
-        return MetadataValue::Unknown;
-    }
-    // Executability follows the target, not the walker's symlink mode.
-    let metadata = if file_type.is_some_and(|kind| kind.is_symlink()) {
-        std::fs::metadata(entry.path()).ok()
-    } else {
-        entry.metadata().ok()
-    };
-    metadata
-        .map(|metadata| MetadataValue::Known(metadata.mode()))
-        .unwrap_or(MetadataValue::Unknown)
+struct RemoteLaneKey {
+    mount_id: Option<u64>,
+    prefix: PathBuf,
+}
+
+struct IndexedEntry {
+    path: PathBuf,
+    is_directory: bool,
+    kind: EntryKind,
+    mode: MetadataValue<u32>,
 }
 
 struct Walk<'a> {
@@ -157,6 +165,9 @@ struct Walk<'a> {
     pending_branches: VecDeque<Branch>,
     pending_directory_count: usize,
     next_sequence: u64,
+    active_lane: Option<ActiveLane>,
+    refused_mounts: HashSet<u64>,
+    remote_worker: Option<RemoteSliceWorker>,
 }
 
 impl<'a> Walk<'a> {
@@ -188,6 +199,9 @@ impl<'a> Walk<'a> {
             pending_branches: VecDeque::new(),
             pending_directory_count: 0,
             next_sequence: 0,
+            active_lane: None,
+            refused_mounts: HashSet::new(),
+            remote_worker: None,
         }
     }
 
@@ -247,7 +261,16 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    fn real_path(&mut self, directory: &DirectoryTask) -> PathBuf {
+    fn real_path(&mut self, directory: &DirectoryTask, is_remote: bool) -> PathBuf {
+        if is_remote {
+            let Some(real_root) = self.real_roots.get(&directory.root) else {
+                return directory.path.clone();
+            };
+            return match directory.path.strip_prefix(&directory.root) {
+                Ok(relative) if !relative.as_os_str().is_empty() => real_root.join(relative),
+                _ => real_root.clone(),
+            };
+        }
         let real_root = self
             .real_roots
             .entry(directory.root.clone())
@@ -263,6 +286,41 @@ impl<'a> Walk<'a> {
         }
     }
 
+    fn ensure_lane(&mut self, path: &Path) -> Option<bool> {
+        let mounts = mount_watch::latest();
+        let mount_id = mounts.mount_for(path).map(|mount| mount.mount_id);
+        let is_remote = mounts.is_remote_share(path);
+        if mount_id.is_some_and(|id| self.refused_mounts.contains(&id)) {
+            return None;
+        }
+        if let Some(lane) = &self.active_lane
+            && lane.mount_id == mount_id
+            && path.starts_with(&lane.prefix)
+        {
+            return Some(lane.is_remote);
+        }
+        // Release the previous mount's ticket before admitting another so a hang on
+        // a nested or sibling mount cannot falsely stall the parent mount's lane.
+        self.active_lane = None;
+        match mount_lanes::admit(path, mount_lanes::Class::Interactive) {
+            Ok(admitted) => {
+                self.active_lane = Some(ActiveLane {
+                    mount_id,
+                    prefix: path.to_path_buf(),
+                    is_remote,
+                    admitted,
+                });
+                Some(is_remote)
+            }
+            Err(_) => {
+                if let Some(id) = mount_id {
+                    self.refused_mounts.insert(id);
+                }
+                None
+            }
+        }
+    }
+
     fn requeue(&mut self, branch: Branch) {
         if !branch.is_empty() {
             self.pending_branches.push_back(branch);
@@ -273,27 +331,41 @@ impl<'a> Walk<'a> {
         if self.index.indexing_cancelled() {
             return Err(Halt::Cancelled);
         }
-        let real = self.real_path(&directory);
-        let Ok(hold) = file_activity::hold([&directory.path, &real], || {}) else {
+        let Some(is_remote) = self.ensure_lane(&directory.path) else {
             self.coverage.unreadable = true;
             self.requeue(branch);
             return Ok(());
         };
-        let overrides = self
-            .root_overrides
-            .get(&directory.root)
-            .expect("root overrides");
-        let walker = directory_walker(
-            &directory,
-            overrides,
-            self.boundaries.clone(),
-            self.show_hidden,
-        )
-        .peekable();
-        let mut listing = Listing { walker, hold };
+        let real = self.real_path(&directory, is_remote);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop_flag = stopped.clone();
+        let Ok(hold) = file_activity::hold([&directory.path, &real], move || {
+            stop_flag.store(true, Ordering::Release);
+        }) else {
+            self.coverage.unreadable = true;
+            self.requeue(branch);
+            return Ok(());
+        };
         let mut slice = Slice::default();
-        let exhausted = self.walk_slice(&directory, &mut listing, &mut slice)?;
-        drop(listing);
+        let exhausted = if is_remote {
+            let outcome = self.visit_remote_slice(&directory, stopped, &mut slice);
+            drop(hold);
+            outcome?
+        } else {
+            let overrides = self
+                .root_overrides
+                .get(&directory.root)
+                .expect("root overrides");
+            let walker = directory_walker(
+                &directory.path,
+                overrides,
+                self.boundaries.clone(),
+                self.show_hidden,
+            )
+            .peekable();
+            let mut listing = Listing { walker, hold };
+            self.walk_slice(&directory, &mut listing, &mut slice)?
+        };
         // Within a branch, depth puts the continuation ahead of this slice's
         // children, but earlier slices' children retain their lower work keys.
         let resume_work = directory.virtual_work.saturating_add(slice.work);
@@ -319,6 +391,123 @@ impl<'a> Walk<'a> {
         self.requeue(branch);
         self.pending_branches.extend(new_branches);
         Ok(())
+    }
+
+    fn visit_remote_slice(
+        &mut self,
+        directory: &DirectoryTask,
+        stopped: Arc<AtomicBool>,
+        slice: &mut Slice,
+    ) -> Result<bool, Halt> {
+        let lane = self.active_lane.take().expect("active remote lane");
+        if self.remote_worker.is_none() {
+            self.remote_worker = RemoteSliceWorker::spawn();
+        }
+        let Some(worker) = self.remote_worker.as_ref() else {
+            self.active_lane = Some(lane);
+            self.coverage.unreadable = true;
+            return Ok(true);
+        };
+        let input = RemoteSliceInput {
+            path: directory.path.clone(),
+            overrides: self
+                .root_overrides
+                .get(&directory.root)
+                .expect("root overrides")
+                .clone(),
+            boundaries: self.boundaries.clone(),
+            exclusions: self.exclusions.clone(),
+            show_hidden: self.show_hidden,
+            skipped_entries: directory.skipped_entries,
+            batch_limit: directory.batch_size.max(self.directory_batch_limit),
+            stopped,
+        };
+        let budget = RemoteBudget {
+            walk_start: self.walk_start,
+            time_budget: self.budget.time_budget,
+        };
+        let outcome = worker.run_slice(input, lane.admitted, budget, || {
+            self.index.indexing_cancelled()
+        });
+        let key = RemoteLaneKey {
+            mount_id: lane.mount_id,
+            prefix: lane.prefix,
+        };
+        self.apply_remote_outcome(key, directory, slice, outcome)
+    }
+
+    fn apply_remote_outcome(
+        &mut self,
+        key: RemoteLaneKey,
+        directory: &DirectoryTask,
+        slice: &mut Slice,
+        outcome: RemoteSliceOutcome,
+    ) -> Result<bool, Halt> {
+        match outcome {
+            RemoteSliceOutcome::Completed(output) => {
+                self.finish_remote_slice(key, directory, slice, output)
+            }
+            RemoteSliceOutcome::Stalled => {
+                // Drop the worker channel so the stuck thread exits once the mount answers,
+                // keeping its lane ticket live until then to block follow-up worker pile-up.
+                self.remote_worker = None;
+                if let Some(id) = key.mount_id {
+                    self.refused_mounts.insert(id);
+                }
+                self.coverage.unreadable = true;
+                Ok(true)
+            }
+            RemoteSliceOutcome::Cancelled => Err(Halt::Cancelled),
+            RemoteSliceOutcome::TimeLimit => {
+                self.coverage.time_limit = true;
+                Err(Halt::Limit)
+            }
+            RemoteSliceOutcome::Failed => {
+                self.remote_worker = None;
+                self.coverage.unreadable = true;
+                Ok(true)
+            }
+        }
+    }
+
+    fn finish_remote_slice(
+        &mut self,
+        key: RemoteLaneKey,
+        directory: &DirectoryTask,
+        slice: &mut Slice,
+        output: RemoteSliceOutput,
+    ) -> Result<bool, Halt> {
+        self.active_lane = Some(ActiveLane {
+            mount_id: key.mount_id,
+            prefix: key.prefix,
+            is_remote: true,
+            admitted: output.admitted,
+        });
+        slice.processed_entries = output.processed_entries;
+        self.coverage.unreadable |= output.unreadable;
+        for entry in output.entries {
+            self.record_remote_entry(directory, entry, slice)?;
+        }
+        Ok(output.exhausted)
+    }
+
+    fn record_remote_entry(
+        &mut self,
+        directory: &DirectoryTask,
+        entry: RemoteEntry,
+        slice: &mut Slice,
+    ) -> Result<(), Halt> {
+        self.coverage.unreadable |= entry.has_error;
+        self.record_entry(
+            directory,
+            IndexedEntry {
+                path: entry.path,
+                is_directory: entry.is_directory,
+                kind: entry.kind,
+                mode: entry.mode,
+            },
+            slice,
+        )
     }
 
     /// Schedules the children a slice found after that slice's work.
@@ -368,14 +557,33 @@ impl<'a> Walk<'a> {
             }
             if slice.processed_entries >= directory.batch_size.max(self.directory_batch_limit) {
                 // An empty continuation would outrank children and waste their next turn.
-                return Ok(walker.peek().is_none());
+                let next = walker.peek();
+                self.record_local_progress(next);
+                return Ok(next.is_none());
             }
             let Some(result) = walker.next() else {
+                self.record_local_progress(None);
                 return Ok(true);
             };
+            self.record_local_progress(Some(&result));
             if let Some(entry) = self.countable_entry(directory, result, slice) {
                 self.index_entry(directory, entry, slice)?;
             }
+        }
+    }
+
+    fn record_local_progress(&self, result: Option<&Result<ignore::DirEntry, ignore::Error>>) {
+        let Some(lane) = &self.active_lane else {
+            return;
+        };
+        let progress = lane.admitted.progress();
+        match result {
+            None => progress.beat(),
+            Some(Ok(entry)) => match entry.error() {
+                Some(error) => mount_lane::record_ignore_error(error, progress),
+                None => progress.beat(),
+            },
+            Some(Err(error)) => mount_lane::record_ignore_error(error, progress),
         }
     }
 
@@ -418,17 +626,50 @@ impl<'a> Walk<'a> {
         {
             return Ok(());
         }
+        let lane = self.active_lane.as_ref().expect("active local lane");
+        let (kind, raw_mode) = mount_lane::entry_kind_and_mode(
+            entry.path(),
+            file_type,
+            || entry.metadata().ok(),
+            lane.admitted.progress(),
+        );
+        let mode = if is_directory {
+            MetadataValue::Unknown
+        } else {
+            raw_mode
+        };
+        self.record_entry(
+            directory,
+            IndexedEntry {
+                path: entry.into_path(),
+                is_directory,
+                kind,
+                mode,
+            },
+            slice,
+        )
+    }
+
+    fn record_entry(
+        &mut self,
+        directory: &DirectoryTask,
+        entry: IndexedEntry,
+        slice: &mut Slice,
+    ) -> Result<(), Halt> {
         // Structural entries are cheap within a branch so nested documents progress
         // before dense runs of regular files consume the shared entry budget.
-        slice.work = slice.work.saturating_add(if is_directory { 1 } else { 8 });
+        slice.work = slice
+            .work
+            .saturating_add(if entry.is_directory { 1 } else { 8 });
         if directory.probe_only {
             self.coverage.depth_limit = true;
             return Ok(());
         }
-        let mode = entry_mode(&entry, file_type, is_directory);
-        let path = entry.into_path();
-        let kind = file_type.map_or(EntryKind::Other, |kind| native_kind(kind, &path));
-        match admit_path(&mut self.indexed_paths, &path, self.budget.max_entries) {
+        match admit_path(
+            &mut self.indexed_paths,
+            &entry.path,
+            self.budget.max_entries,
+        ) {
             PathAdmission::Duplicate => return Ok(()),
             PathAdmission::EntryLimit => {
                 self.coverage.entry_limit = true;
@@ -437,15 +678,15 @@ impl<'a> Walk<'a> {
             PathAdmission::Unique => {}
         }
         self.pending_items.push(SearchItem::with_metadata(
-            path.clone(),
+            entry.path.clone(),
             &directory.root,
-            is_directory,
-            kind,
-            mode,
+            entry.is_directory,
+            entry.kind,
+            entry.mode,
         ));
         self.indexed_entries += 1;
-        if is_directory {
-            self.discover_child(path, slice);
+        if entry.is_directory {
+            self.discover_child(entry.path, slice);
         }
         self.publish_pending();
         Ok(())
@@ -474,6 +715,8 @@ impl<'a> Walk<'a> {
     }
 
     fn finish(mut self) {
+        self.active_lane = None;
+        self.remote_worker = None;
         append_index_items(self.index, &mut self.pending_items, false, self.coverage);
         let elapsed_ms = self.walk_start.elapsed().as_millis() as u64;
         if self.coverage.is_partial() {

@@ -8,38 +8,22 @@ use crate::{
     services::DirectoryChange,
 };
 
-mod columns;
-mod fill_commands;
-mod fill_tracking;
-mod history;
-mod loading;
-mod metadata;
-mod monitor;
-mod paging;
-mod ranges;
-mod reload;
-mod selection;
+mod columns_and_loading;
+mod metadata_and_monitor;
+mod selection_and_visual;
 mod sorting;
-mod visual;
 
 const ABC: [&str; 3] = ["alpha", "bravo", "charlie"];
-
-/// The active column and its keyboard cursor, as `active_focus` reports them.
 type Focus = Option<(usize, Option<usize>)>;
 
-fn location(path: &str) -> Location {
-    Location::local(path)
+fn loc(p: &str) -> Location {
+    Location::local(p)
 }
 
-fn entry(path: &str) -> FileEntry {
-    named_entry(path, "child")
-}
-
-/// A visible folder with no loaded details.
-fn named_entry(path: &str, name: &str) -> FileEntry {
+fn named(path: &str, name: &str) -> FileEntry {
     FileEntry {
         thumbnail_path: None,
-        location: location(path),
+        location: loc(path),
         native_name: OsString::from(name),
         display_name: name.into(),
         kind: EntryKind::Directory,
@@ -57,140 +41,111 @@ fn named_entry(path: &str, name: &str) -> FileEntry {
     }
 }
 
-fn hidden_entry(path: &str, name: &str) -> FileEntry {
+fn entry(path: &str) -> FileEntry {
+    named(path, "child")
+}
+fn hidden(path: &str, name: &str) -> FileEntry {
     FileEntry {
         is_hidden: true,
-        ..named_entry(path, name)
+        ..named(path, name)
     }
 }
-
-fn file_entry(path: &str, name: &str) -> FileEntry {
+fn file(path: &str, name: &str) -> FileEntry {
     FileEntry {
         kind: EntryKind::File,
-        ..named_entry(path, name)
+        ..named(path, name)
     }
 }
-
 fn child(parent: &str, name: &str) -> FileEntry {
-    named_entry(&format!("{parent}/{name}"), name)
+    named(&format!("{parent}/{name}"), name)
+}
+fn children(parent: &str, ns: &[&str]) -> Vec<FileEntry> {
+    ns.iter().map(|n| child(parent, n)).collect()
 }
 
-fn children(parent: &str, names: &[&str]) -> Vec<FileEntry> {
-    names.iter().map(|name| child(parent, name)).collect()
-}
-
-/// `/home` with alpha, a hidden bravo and charlie.
-fn home_with_a_hidden_bravo() -> Vec<FileEntry> {
+fn hidden_bravo() -> Vec<FileEntry> {
     vec![
-        named_entry("/home/alpha", "alpha"),
-        hidden_entry("/home/bravo", "bravo"),
-        named_entry("/home/charlie", "charlie"),
+        named("/home/alpha", "alpha"),
+        hidden("/home/bravo", "bravo"),
+        named("/home/charlie", "charlie"),
     ]
 }
 
-fn list(state: &mut NavigationState, root: &str, entries: Vec<FileEntry>) {
-    state.navigate(location(root), RequestId(1));
-    state.apply_batch(RequestId(1), entries);
+fn list(s: &mut NavigationState, root: &str, entries: Vec<FileEntry>) {
+    s.navigate(loc(root), RequestId(1));
+    s.apply_batch(RequestId(1), entries);
 }
 
 fn loaded(root: &str, entries: Vec<FileEntry>) -> NavigationState {
-    let mut state = NavigationState::default();
-    list(&mut state, root, entries);
-    state
+    let mut s = NavigationState::default();
+    list(&mut s, root, entries);
+    s
 }
 
-fn loaded_with_a_load_cursor(root: &str, entries: Vec<FileEntry>) -> NavigationState {
-    let mut state = NavigationState::default();
-    state.navigate(location(root), RequestId(1));
-    state.select_first_on_load(0);
-    state.apply_batch(RequestId(1), entries);
-    state
+fn loaded_lc(root: &str, entries: Vec<FileEntry>) -> NavigationState {
+    let mut s = NavigationState::default();
+    s.navigate(loc(root), RequestId(1));
+    s.select_first_on_load(0);
+    s.apply_batch(RequestId(1), entries);
+    s
 }
 
-fn listing_without_a_load_cursor() -> NavigationState {
-    loaded("/fixture", children("/fixture", &ABC))
-}
-
-fn listing_with_the_first_entry_selected() -> NavigationState {
-    loaded_with_a_load_cursor("/fixture", children("/fixture", &ABC))
-}
-
-/// Selects the first entry at `depth` and opens it, at `path`, as the next column.
-fn open_first(state: &mut NavigationState, depth: usize, path: &str, request: u64) {
-    assert!(state.select(depth, 0));
-    assert!(state.descend(depth, location(path), RequestId(request)));
-}
-
-fn descending() -> ViewPreferences {
-    ViewPreferences {
-        sort_direction: SortDirection::Descending,
-        ..ViewPreferences::default()
+fn abc(lc: bool) -> NavigationState {
+    if lc {
+        loaded_lc("/fixture", children("/fixture", &ABC))
+    } else {
+        loaded("/fixture", children("/fixture", &ABC))
     }
 }
 
-fn names<'a>(entries: impl IntoIterator<Item = &'a FileEntry>) -> Vec<String> {
-    entries
-        .into_iter()
-        .map(|entry| entry.display_name.clone())
-        .collect()
+fn open_first(s: &mut NavigationState, depth: usize, path: &str, req: u64) {
+    assert!(s.select(depth, 0) && s.descend(depth, loc(path), RequestId(req)));
 }
 
-fn owned(names: &[&str]) -> Vec<String> {
-    names.iter().map(|name| (*name).to_owned()).collect()
+fn desc() -> ViewPreferences {
+    ViewPreferences {
+        sort_direction: SortDirection::Descending,
+        ..Default::default()
+    }
 }
 
-fn column_names(state: &NavigationState, depth: usize) -> Vec<String> {
-    names(&state.columns[depth].entries)
+fn names<'a>(es: impl IntoIterator<Item = &'a FileEntry>) -> Vec<String> {
+    es.into_iter().map(|e| e.display_name.clone()).collect()
+}
+fn owned(ns: &[&str]) -> Vec<String> {
+    ns.iter().map(|s| (*s).into()).collect()
+}
+fn col_names(s: &NavigationState, d: usize) -> Vec<String> {
+    names(&s.columns[d].entries)
+}
+fn sel_names(s: &NavigationState) -> Vec<String> {
+    names(&s.selected_entries())
+}
+fn cmd_names(s: &NavigationState, d: usize) -> Vec<String> {
+    names(&s.command_entries(d))
+}
+fn scanned(s: &NavigationState, d: usize) -> Vec<usize> {
+    s.columns[d].selected_locations.scan(&s.columns[d].entries)
+}
+fn foc_pos(s: &NavigationState) -> Option<usize> {
+    s.focused_entry().map(|(_, p, _)| p)
+}
+fn foc_name(s: &NavigationState) -> Option<String> {
+    s.focused_entry().map(|(_, _, e)| e.display_name)
+}
+fn fill_focus(s: &NavigationState, d: usize) -> (Vec<usize>, Focus) {
+    (s.selected_positions(d), s.active_focus())
+}
+fn extend(s: &mut NavigationState, dir: i32) -> Option<Vec<usize>> {
+    s.extend_selection(dir).map(|(_, _, r)| r)
 }
 
-fn selected_names(state: &NavigationState) -> Vec<String> {
-    names(&state.selected_entries())
-}
-
-fn command_names(state: &NavigationState, depth: usize) -> Vec<String> {
-    names(&state.command_entries(depth))
-}
-
-/// The rows a full scan of the listing selects, bypassing the cached positions.
-fn scanned_positions(state: &NavigationState, depth: usize) -> Vec<usize> {
-    let column = &state.columns[depth];
-    column.selected_locations.scan(&column.entries)
-}
-
-fn focused_position(state: &NavigationState) -> Option<usize> {
-    state.focused_entry().map(|(_, position, _)| position)
-}
-
-fn focused_name(state: &NavigationState) -> Option<String> {
-    state
-        .focused_entry()
-        .map(|(_, _, entry)| entry.display_name)
-}
-
-fn fill_and_focus(state: &NavigationState, depth: usize) -> (Vec<usize>, Focus) {
-    (state.selected_positions(depth), state.active_focus())
-}
-
-fn fill_focus_and_anchor(state: &NavigationState) -> (Vec<usize>, Focus, Option<usize>) {
-    (
-        state.selected_positions(0),
-        state.active_focus(),
-        state.selection_anchor_position(0),
-    )
-}
-
-/// The range a keyboard extension selects.
-fn extend(state: &mut NavigationState, direction: i32) -> Option<Vec<usize>> {
-    state.extend_selection(direction).map(|(_, _, range)| range)
-}
-
-/// Applies each input in turn and asserts the result of every step.
-fn assert_steps<I: Copy + Debug, O: PartialEq + Debug>(
-    state: &mut NavigationState,
-    step: impl Fn(&mut NavigationState, I) -> O,
+fn steps<I: Copy + Debug, O: PartialEq + Debug>(
+    s: &mut NavigationState,
+    f: impl Fn(&mut NavigationState, I) -> O,
     cases: &[(I, O)],
 ) {
-    for (index, (input, expected)) in cases.iter().enumerate() {
-        assert_eq!(&step(state, *input), expected, "step {index}: {input:?}");
+    for (i, (inp, exp)) in cases.iter().enumerate() {
+        assert_eq!(&f(s, *inp), exp, "step {i}: {inp:?}");
     }
 }

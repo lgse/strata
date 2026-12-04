@@ -13,7 +13,7 @@ body:
     attributes:
       label: Strata version
       description: Find this under Settings → Updates, or provide the commit SHA for a source build.
-      placeholder: e.g. 0.5.0 or commit abc1234
+      placeholder: e.g. 1.2.2 or commit abc1234
     validations:
       required: true
 
@@ -22,8 +22,11 @@ body:
     attributes:
       label: Installation method
       options:
+        - Installer script (install.sh)
         - GitHub release archive
         - AUR package
+        - COPR / RPM package
+        - Nix flake
         - Built from source
         - Other
     validations:

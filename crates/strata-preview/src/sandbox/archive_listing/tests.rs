@@ -1,148 +1,92 @@
 // SPDX-License-Identifier: MIT
 
+use crate::services::ArchiveFileEntry;
+
 use super::{
-    ARCHIVE_TOO_LARGE_MESSAGE, ArchiveListingStatus, MAX_ARCHIVE_ENTRIES, WireStatus,
-    archive_payload_valid, decode_archive_listing, decode_archive_payload, encode_archive_result,
+    ARCHIVE_TOO_LARGE_MESSAGE, ArchiveListing, ArchiveListingStatus, INVALID_ARCHIVE,
+    MAX_ARCHIVE_ENTRIES, WireStatus, archive_payload_valid, decode_archive_listing,
+    decode_archive_payload, encode_archive_result,
 };
 
-#[test]
-fn archive_wire_contract_round_trips_all_statuses() {
-    use crate::services::ArchiveFileEntry;
-
-    let entries = vec![ArchiveFileEntry {
-        name: "folder/item.txt".to_owned(),
+fn entry(name: String) -> ArchiveFileEntry {
+    ArchiveFileEntry {
+        name,
         directory: false,
-        size: 8,
-    }];
+        size: 1,
+    }
+}
+
+#[test]
+fn archive_wire_contract_round_trips_and_rejects_malformed_or_oversized_payloads() {
+    let entries = vec![entry("folder/item.txt".into())];
     for status in [
         ArchiveListingStatus::Open,
         ArchiveListingStatus::NeedsPassword,
         ArchiveListingStatus::WrongPassword,
         ArchiveListingStatus::Unsupported,
     ] {
-        let listing = super::ArchiveListing {
+        let b = encode_archive_result(&Ok(ArchiveListing {
             status,
             entries: entries.clone(),
-        };
-        let decoded =
-            decode_archive_listing(&encode_archive_result(&Ok(listing))).expect("round trip");
-        assert_eq!(decoded.status, status);
-        assert_eq!(decoded.entries, entries);
+        }));
+        let d = decode_archive_listing(&b).expect("rt");
+        assert!(d.status == status && d.entries == entries);
     }
-}
 
-#[test]
-fn archive_payload_validation_accepts_every_known_status() {
-    for payload in [
-        encode_archive_result(&Err(ARCHIVE_TOO_LARGE_MESSAGE.to_owned())),
-        encode_archive_result(&Err(super::INVALID_ARCHIVE.to_owned())),
-    ] {
-        assert!(archive_payload_valid(&payload));
-        let decoded = decode_archive_payload(&payload).expect("valid payload");
-        assert!(decoded.entries.is_empty());
+    let big = encode_archive_result(&Err(ARCHIVE_TOO_LARGE_MESSAGE.to_owned()));
+    let inv = encode_archive_result(&Err(INVALID_ARCHIVE.to_owned()));
+    for p in [&big, &inv] {
+        assert!(
+            archive_payload_valid(p) && decode_archive_payload(p).expect("v").entries.is_empty()
+        );
     }
-    let too_large = decode_archive_payload(&encode_archive_result(&Err(
-        ARCHIVE_TOO_LARGE_MESSAGE.to_owned()
-    )))
-    .expect("valid payload");
-    assert_eq!(too_large.status, WireStatus::TooLarge);
-    assert!(too_large.message.is_none());
+    let tl = decode_archive_payload(&big).expect("tl");
+    assert!(tl.status == WireStatus::TooLarge && tl.message.is_none());
+    assert_eq!(
+        decode_archive_listing(&big).err().as_deref(),
+        Some(ARCHIVE_TOO_LARGE_MESSAGE)
+    );
     assert!(!archive_payload_valid(b"not json"));
     assert!(!archive_payload_valid(
-        b"{\"status\":\"bogus\",\"entries\":[]}"
+        br#"{"status":"bogus","entries":[]}"#
     ));
-}
 
-#[test]
-fn archive_wire_contract_carries_limit_errors_without_entries() {
-    match decode_archive_listing(&encode_archive_result(&Err(
-        ARCHIVE_TOO_LARGE_MESSAGE.to_owned()
-    ))) {
-        Err(message) => assert_eq!(message, ARCHIVE_TOO_LARGE_MESSAGE),
-        Ok(_) => panic!("limit errors decode to errors"),
+    for bad in [
+        b"not json".as_slice(),
+        br#"{"status":"open"}"#,
+        br#"{"status":"nope","entries":[]}"#,
+        br#"{"status":"error","entries":[],"message":""}"#,
+        br#"{"status":"open","entries":[{"name":1,"directory":false,"size":1}]}"#,
+        br#"{"status":"open","entries":[{"name":"a","directory":false,"size":-1}]}"#,
+    ] {
+        assert!(decode_archive_listing(bad).is_err());
     }
-}
 
-#[test]
-fn archive_wire_contract_rejects_malformed_payloads() {
-    assert!(decode_archive_listing(b"not json").is_err());
-    assert!(decode_archive_listing(b"{\"status\":\"open\"}").is_err());
-    assert!(decode_archive_listing(b"{\"status\":\"nope\",\"entries\":[]}").is_err());
-    assert!(
-        decode_archive_listing(b"{\"status\":\"error\",\"entries\":[],\"message\":\"\"}").is_err()
-    );
-    assert!(
-        decode_archive_listing(
-            b"{\"status\":\"open\",\"entries\":[{\"name\":1,\"directory\":false,\"size\":1}]}"
-        )
-        .is_err()
-    );
-    assert!(
-        decode_archive_listing(
-            b"{\"status\":\"open\",\"entries\":[{\"name\":\"a\",\"directory\":false,\"size\":-1}]}"
-        )
-        .is_err()
-    );
-}
+    let over = serde_json::json!({
+        "status": "open",
+        "entries": vec![serde_json::json!({"name": "f.txt", "directory": false, "size": 1}); MAX_ARCHIVE_ENTRIES + 1],
+        "message": null,
+    });
+    assert!(decode_archive_listing(over.to_string().as_bytes()).is_err());
 
-#[test]
-fn archive_wire_contract_rejects_over_cap_payloads() {
-    let entries = vec![
-        serde_json::json!({"name": "f.txt", "directory": false, "size": 1 });
-        MAX_ARCHIVE_ENTRIES + 1
-    ];
-    let payload = serde_json::json!({"status": "open", "entries": entries, "message": null})
-        .to_string()
-        .into_bytes();
-    assert!(decode_archive_listing(&payload).is_err());
-}
-
-#[test]
-fn archive_wire_contract_rejects_pathological_names_as_too_large() {
-    let pathological = [
-        "a/".repeat(10_000) + "file.txt",
-        "ab/".repeat(5000) + "opaque.txt",
-        "x".repeat(20_000) + "blob.txt",
-    ];
-    for name in pathological {
-        let listing = super::ArchiveListing {
-            status: ArchiveListingStatus::Open,
-            entries: vec![crate::services::ArchiveFileEntry {
-                name,
-                directory: false,
-                size: 1,
-            }],
-        };
-        let payload = encode_archive_result(&Ok(listing));
-        assert!(super::archive_payload_valid(&payload));
-        match decode_archive_listing(&payload) {
-            Err(message) => assert_eq!(message, ARCHIVE_TOO_LARGE_MESSAGE),
-            Ok(listing) => panic!("pathological name must not list: {:?}", listing.entries),
-        }
-    }
-}
-
-#[test]
-fn archive_wire_contract_rejects_excessive_cumulative_names_as_too_large() {
-    let prefix = "a/".repeat(400);
-    let entries = (0..MAX_ARCHIVE_ENTRIES)
-        .map(|index| crate::services::ArchiveFileEntry {
-            name: format!("{prefix}f{index:05}.txt"),
-            directory: false,
-            size: 1,
-        })
+    let pfx = "a/".repeat(400);
+    let cum = (0..MAX_ARCHIVE_ENTRIES)
+        .map(|i| entry(format!("{pfx}f{i:05}.txt")))
         .collect();
-    let listing = super::ArchiveListing {
-        status: ArchiveListingStatus::Open,
-        entries,
-    };
-    let payload = encode_archive_result(&Ok(listing));
-    assert!(super::archive_payload_valid(&payload));
-    match decode_archive_listing(&payload) {
-        Err(message) => assert_eq!(message, ARCHIVE_TOO_LARGE_MESSAGE),
-        Ok(listing) => panic!(
-            "over-budget names must not list: {} entries decoded",
-            listing.entries.len()
-        ),
+    for es in [
+        vec![entry("a/".repeat(10_000) + "f.txt")],
+        vec![entry("ab/".repeat(5000) + "o.txt")],
+        vec![entry("x".repeat(20_000) + "b.txt")],
+        cum,
+    ] {
+        let p = encode_archive_result(&Ok(ArchiveListing {
+            status: ArchiveListingStatus::Open,
+            entries: es,
+        }));
+        assert!(archive_payload_valid(&p));
+        assert_eq!(
+            decode_archive_listing(&p).err().as_deref(),
+            Some(ARCHIVE_TOO_LARGE_MESSAGE)
+        );
     }
 }

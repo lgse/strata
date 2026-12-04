@@ -2,26 +2,29 @@
 # SPDX-License-Identifier: MIT
 # Score Rust files with the CodeScene CLI and list their function-level smells.
 #
-#   scripts/code-health.sh src/ui/window.rs src/ui/window/*.rs
-#   scripts/code-health.sh --changed            # files changed against origin/main
-#   scripts/code-health.sh --min 8 --changed    # fail when any file scores below 8
-#   scripts/code-health.sh --json <files>       # raw cs output, one JSON object per line
+#   scripts/code-health.sh crates/strata-app/src/shell.rs
+#   scripts/code-health.sh --changed                  # files changed against base branch
+#   scripts/code-health.sh --base strata-next --changed
+#   scripts/code-health.sh --min 8 --changed          # fail when any file scores below 8
+#   scripts/code-health.sh --json <files>             # raw cs output, one JSON object per line
 #
 # Needs a CodeScene personal access token in CS_ACCESS_TOKEN (CODE_SCENE_TOKEN is
 # accepted as a fallback). Uses `cs` from PATH or STRATA_CS_CLI, otherwise
-# downloads the pinned CLI into target/cs-cli once.
+# downloads the latest CodeScene CLI into target/cs-cli once.
 set -euo pipefail
 
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repository"
 
 min=""
+base_ref=""
 changed=0
 json=0
 files=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --min) min="$2"; shift 2 ;;
+    --base) base_ref="$2"; shift 2 ;;
     --changed) changed=1; shift ;;
     --json) json=1; shift ;;
     -h|--help) sed -n '3,13p' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -30,7 +33,26 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$changed" == 1 ]]; then
-  base="$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main)"
+  if [[ -n "$base_ref" ]]; then
+    base="$(git merge-base HEAD "$base_ref")"
+  else
+    # Pick the closest available integration branch so strata-next branches do not diff against main.
+    best_ref=""
+    best_count=""
+    for candidate in upstream/strata-next origin/strata-next strata-next upstream/main origin/main main; do
+      if git rev-parse --verify --quiet "$candidate" >/dev/null 2>&1; then
+        mb="$(git merge-base HEAD "$candidate" 2>/dev/null || true)"
+        if [[ -n "$mb" ]]; then
+          count="$(git rev-list --count "$mb..HEAD")"
+          if [[ -z "$best_count" || "$count" -lt "$best_count" ]]; then
+            best_count="$count"
+            best_ref="$mb"
+          fi
+        fi
+      fi
+    done
+    base="${best_ref:?code-health: could not determine merge-base; pass --base <ref>}"
+  fi
   while IFS= read -r path; do
     [[ -f "$path" ]] && files+=("$path")
   done < <(git diff --name-only --diff-filter=ACMR "$base" HEAD -- '*.rs'; git diff --name-only --diff-filter=ACMR -- '*.rs')

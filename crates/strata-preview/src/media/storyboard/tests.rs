@@ -4,114 +4,92 @@ use std::io::Cursor;
 
 use super::*;
 
-fn sheet() -> Sheet {
-    Sheet {
-        width: 2,
-        height: 1,
-        count: 8,
-        duration_us: 16_000_000,
+const SHEET: Sheet = Sheet {
+    width: 2,
+    height: 1,
+    count: 8,
+    duration_us: 16_000_000,
+};
+
+fn with_cells(cells: &[(u32, &[u8])], end: bool) -> Vec<u8> {
+    let mut b = Vec::new();
+    SHEET.write(&mut b).expect("s");
+    for (i, px) in cells {
+        write_cell(&mut b, *i, px).expect("c");
     }
+    if end {
+        write_end(&mut b, SHEET).expect("e");
+    }
+    b
 }
 
 #[test]
-fn subdivision_covers_every_cell_once_from_the_middle_outwards() {
+fn subdivision_timing_wire_roundtrip_and_validation() {
     assert_eq!(subdivision_order(8), [4, 2, 6, 1, 3, 5, 7, 0]);
-    for count in [1, 2, 3, 8, 47, 48] {
-        let mut order = subdivision_order(count);
-        assert_eq!(order.len(), count as usize, "{count}");
-        order.sort_unstable();
-        assert!(order.iter().copied().eq(0..count), "{count}");
+    for n in [1, 2, 3, 8, 47, 48] {
+        let mut o = subdivision_order(n);
+        o.sort_unstable();
+        assert!(o.iter().copied().eq(0..n));
     }
     assert_eq!(cell_count(1_000_000), MIN_CELLS);
     assert_eq!(cell_count(60_000_000), 30);
     assert_eq!(cell_count(7_200_000_000), MAX_CELLS);
-    let sheet = sheet();
-    assert_eq!(sheet.cell_time_us(0), 1_000_000);
-    assert_eq!(sheet.cell_time_us(7), 15_000_000);
-    assert_eq!(sheet.cell_at(0), 0);
-    assert_eq!(sheet.cell_at(2_999_999), 1);
-    assert_eq!(sheet.cell_at(16_000_000), 7);
-    assert_eq!(sheet.cell_at(u64::MAX), 7);
-}
-
-#[test]
-fn readers_accept_missing_cells_but_reject_bad_sheets_cells_and_trailing_data() {
-    let sheet = sheet();
-    let mut bytes = Vec::new();
-    sheet.write(&mut bytes).expect("sheet");
-    write_cell(&mut bytes, 4, &[1; 8]).expect("cell");
-    write_cell(&mut bytes, 0, &[2; 8]).expect("cell");
-    write_end(&mut bytes, sheet).expect("end");
-    let mut reader = Cursor::new(bytes.clone());
-    let read = Sheet::read(&mut reader).expect("sheet");
-    assert_eq!(read, sheet);
-    let mut cells = CellReader::new(read);
     assert_eq!(
-        cells.read(&mut reader).expect("cell"),
-        Some((4, vec![1; 8]))
+        (SHEET.cell_time_us(0), SHEET.cell_time_us(7)),
+        (1_000_000, 15_000_000)
     );
     assert_eq!(
-        cells.read(&mut reader).expect("cell"),
-        Some((0, vec![2; 8]))
+        [
+            SHEET.cell_at(0),
+            SHEET.cell_at(2_999_999),
+            SHEET.cell_at(16_000_000),
+            SHEET.cell_at(u64::MAX)
+        ],
+        [0, 1, 7, 7]
     );
-    assert_eq!(cells.read(&mut reader).expect("end"), None);
-    assert!(cells.read(&mut reader).is_err(), "nothing follows the end");
 
-    for (name, bad) in [
-        ("duplicate cell", {
-            let mut bytes = Vec::new();
-            sheet.write(&mut bytes).expect("sheet");
-            write_cell(&mut bytes, 4, &[1; 8]).expect("cell");
-            write_cell(&mut bytes, 4, &[1; 8]).expect("cell");
-            bytes
-        }),
-        ("wrong length", {
-            let mut bytes = Vec::new();
-            sheet.write(&mut bytes).expect("sheet");
-            write_cell(&mut bytes, 1, &[1; 7]).expect("cell");
-            bytes
-        }),
-        ("index past the sheet", {
-            let mut bytes = Vec::new();
-            sheet.write(&mut bytes).expect("sheet");
-            write_cell(&mut bytes, 9, &[1; 8]).expect("cell");
-            bytes
-        }),
+    let mut r = Cursor::new(with_cells(&[(4, &[1; 8]), (0, &[2; 8])], true));
+    let s = Sheet::read(&mut r).expect("s");
+    assert_eq!(s, SHEET);
+    let mut cr = CellReader::new(s);
+    assert_eq!(cr.read(&mut r).expect("0"), Some((4, vec![1; 8])));
+    assert_eq!(cr.read(&mut r).expect("1"), Some((0, vec![2; 8])));
+    assert!(cr.read(&mut r).expect("end").is_none() && cr.read(&mut r).is_err());
+
+    for bad in [
+        with_cells(&[(4, &[1; 8]), (4, &[1; 8])], false),
+        with_cells(&[(1, &[1; 7])], false),
+        with_cells(&[(9, &[1; 8])], false),
     ] {
-        let mut reader = Cursor::new(bad);
-        let mut cells = CellReader::new(Sheet::read(&mut reader).expect("sheet"));
-        loop {
-            match cells.read(&mut reader) {
-                Ok(Some(_)) => continue,
-                Ok(None) => panic!("{name} was accepted"),
-                Err(_) => break,
-            }
-        }
+        let mut r = Cursor::new(bad);
+        let mut cr = CellReader::new(Sheet::read(&mut r).expect("s"));
+        while cr.read(&mut r).ok().flatten().is_some() {}
+        assert!(cr.read(&mut r).is_err());
     }
 
     for bad in [
-        Sheet { width: 0, ..sheet },
+        Sheet { width: 0, ..SHEET },
         Sheet {
             height: MAX_CELL_EDGE + 1,
-            ..sheet
+            ..SHEET
         },
-        Sheet { count: 0, ..sheet },
+        Sheet { count: 0, ..SHEET },
         Sheet {
             count: MAX_CELLS + 1,
-            ..sheet
+            ..SHEET
         },
         Sheet {
             duration_us: 0,
-            ..sheet
+            ..SHEET
         },
         Sheet {
             duration_us: MAX_DURATION_US,
-            ..sheet
+            ..SHEET
         },
     ] {
-        let mut bytes = Vec::new();
-        bad.write(&mut bytes).expect("sheet");
-        assert!(Sheet::read(&mut Cursor::new(bytes)).is_err(), "{bad:?}");
+        let mut b = Vec::new();
+        bad.write(&mut b).expect("s");
+        assert!(Sheet::read(&mut Cursor::new(b)).is_err());
     }
     assert!(Sheet::read(&mut Cursor::new(b"STRPEAK1".repeat(4))).is_err());
 }

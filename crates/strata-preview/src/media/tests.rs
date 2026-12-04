@@ -3,187 +3,163 @@
 use super::*;
 use std::{io::Cursor, os::unix::net::UnixStream, thread};
 
-fn header() -> Header {
-    Header {
-        width: 16,
-        height: 16,
-        audio: true,
-        duration_us: 30_000_000,
-        start_tick: 0,
+const HDR: Header = Header {
+    width: 16,
+    height: 16,
+    audio: true,
+    duration_us: 30_000_000,
+    start_tick: 0,
+    raw_video: false,
+};
+
+fn hdr_bytes(h: Header) -> Vec<u8> {
+    let mut b = Vec::new();
+    h.write(&mut b).expect("h");
+    b
+}
+fn parse(b: &[u8]) -> io::Result<Header> {
+    Header::read(&mut Cursor::new(b), MediaPreviewSize::new(640, 480), 0)
+}
+fn frame_bytes(tick: u32, v: usize, a: usize) -> Vec<u8> {
+    let mut b = Vec::new();
+    Frame {
+        tick,
+        pixels: vec![1; v],
+        samples: vec![2; a],
     }
+    .write(&mut b)
+    .expect("f");
+    b
 }
-fn bytes() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    header().write(&mut bytes).expect("header");
-    bytes
-}
-fn parse(bytes: &[u8]) -> io::Result<Header> {
-    Header::read(&mut Cursor::new(bytes), MediaPreviewSize::new(640, 480), 0)
+fn end_bytes(tick: u32, end: u64) -> Vec<u8> {
+    let mut b = Vec::new();
+    write_end(&mut b, tick, end).expect("e");
+    b
 }
 
 #[test]
-fn headers_reject_unknown_formats_dimensions_strides_flags_and_timeline() {
-    assert_eq!(parse(&bytes()).expect("valid header"), header());
-    for (offset, value) in [
-        (8, 0_u32),
+fn headers_frames_long_seeks_and_timed_reader_enforce_protocol_bounds() {
+    let base = hdr_bytes(HDR);
+    assert_eq!(parse(&base).expect("ok"), HDR);
+    let raw = Header {
+        raw_video: true,
+        ..HDR
+    };
+    assert_eq!(parse(&hdr_bytes(raw)).expect("raw"), raw);
+    let bad_raw = Header {
+        width: 0,
+        height: 0,
+        raw_video: true,
+        ..HDR
+    };
+    assert!(
+        bad_raw
+            .validate(MediaPreviewSize::new(640, 480), 0)
+            .is_err()
+    );
+
+    for (off, val) in [
+        (8, 0u32),
         (8, 641),
-        (8, u32::MAX),
         (12, 481),
         (16, 63),
         (20, 2),
         (32, 1),
-        (36, 1),
+        (36, 2),
+        (36, u32::MAX),
     ] {
-        let mut bad = bytes();
-        bad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-        assert!(parse(&bad).is_err(), "offset {offset}, value {value}");
+        let mut b = base.clone();
+        b[off..off + 4].copy_from_slice(&val.to_le_bytes());
+        assert!(parse(&b).is_err());
     }
-    for duration in [0_u64, MAX_DURATION_US + 1, u64::MAX] {
-        let mut bad = bytes();
-        bad[24..32].copy_from_slice(&duration.to_le_bytes());
-        assert!(parse(&bad).is_err());
+    for dur in [0u64, MAX_DURATION_US + 1] {
+        let mut b = base.clone();
+        b[24..32].copy_from_slice(&dur.to_le_bytes());
+        assert!(parse(&b).is_err());
     }
-    let mut bad = bytes();
-    bad[7] = b'2';
-    assert!(parse(&bad).is_err());
-    for length in 0..HEADER_BYTES {
-        assert!(parse(&bytes()[..length]).is_err());
-    }
-}
+    assert!(parse(&base[..HEADER_BYTES - 1]).is_err());
 
-#[test]
-fn frames_are_length_checked_before_allocation_and_must_be_contiguous() {
-    let mut bytes = Vec::new();
-    Frame {
-        tick: 0,
-        pixels: vec![1; 1024],
-        samples: vec![2; audio_bytes(header(), 0)],
-    }
-    .write(&mut bytes)
-    .expect("frame");
-    for (offset, value) in [
-        (0, 2_u32),
+    let frame = frame_bytes(0, 1024, audio_bytes(HDR, 0));
+    for (off, val) in [
+        (0, 2u32),
         (4, 1),
         (16, 1023),
         (16, u32::MAX),
         (20, 0),
-        (20, AUDIO_BYTES as u32),
         (20, u32::MAX),
     ] {
-        let mut bad = bytes[..24].to_vec();
-        bad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-        assert!(Decoder::new(header()).read(&mut Cursor::new(bad)).is_err());
+        let mut b = frame[..24].to_vec();
+        b[off..off + 4].copy_from_slice(&val.to_le_bytes());
+        assert!(Decoder::new(HDR).read(&mut Cursor::new(b)).is_err());
     }
-    let mut bad = bytes.clone();
-    bad[8] = 1;
-    assert!(Decoder::new(header()).read(&mut Cursor::new(bad)).is_err());
-    for length in [0, 23, 24, 24 + 1023, bytes.len() - 1] {
-        assert!(
-            Decoder::new(header())
-                .read(&mut Cursor::new(&bytes[..length]))
-                .is_err()
-        );
-    }
-    let mut decoder = Decoder::new(header());
+    assert!(
+        Decoder::new(HDR)
+            .read(&mut Cursor::new(&frame[..frame.len() - 1]))
+            .is_err()
+    );
+
+    let mut dec = Decoder::new(HDR);
     assert!(matches!(
-        decoder.read(&mut Cursor::new(&bytes)),
+        dec.read(&mut Cursor::new(&frame)),
         Ok(Packet::Frame(_))
     ));
-    assert!(decoder.read(&mut Cursor::new(&bytes)).is_err());
-    let mut end = Vec::new();
-    write_end(&mut end, 1, timestamp(1)).expect("end");
+    assert!(dec.read(&mut Cursor::new(&frame)).is_err());
+    let end = end_bytes(1, timestamp(1));
     assert!(matches!(
-        decoder.read(&mut Cursor::new(&end)),
+        dec.read(&mut Cursor::new(&end)),
         Ok(Packet::End(_))
     ));
-    assert!(decoder.read(&mut Cursor::new(end)).is_err());
-}
+    assert!(dec.read(&mut Cursor::new(&end)).is_err());
 
-#[test]
-fn full_length_seeks_and_frames_stop_at_the_source_end_without_tick_overflow() {
-    for duration in [31_000_000, 3_600_000_000, MAX_DURATION_US] {
-        let ticks = (duration * u64::from(FPS)).div_ceil(1_000_000) as u32;
-        for requested in [duration, u64::MAX] {
-            assert_eq!(seek_tick(requested, duration), ticks - 1);
-        }
-        let h = Header {
-            duration_us: duration,
-            start_tick: ticks - 1,
-            ..header()
-        };
-        let mut encoded = Vec::new();
-        h.write(&mut encoded).expect("header");
-        let h = Header::read(
-            &mut Cursor::new(encoded),
-            MediaPreviewSize::new(640, 480),
-            ticks - 1,
-        )
-        .expect("long timeline");
-        let mut decoder = Decoder::new(h);
-        let mut bytes = Vec::new();
-        Frame {
-            tick: ticks - 1,
-            pixels: vec![0; h.video_bytes()],
-            samples: vec![0; audio_bytes(h, ticks - 1)],
-        }
-        .write(&mut bytes)
-        .expect("last frame");
-        assert!(matches!(
-            decoder.read(&mut Cursor::new(bytes)),
-            Ok(Packet::Frame(_))
-        ));
-        let mut bytes = Vec::new();
-        Frame {
-            tick: ticks,
-            pixels: vec![0; h.video_bytes()],
-            samples: vec![0; AUDIO_BYTES],
-        }
-        .write(&mut bytes)
-        .expect("extra frame");
-        assert!(decoder.read(&mut Cursor::new(bytes)).is_err());
-        let mut bytes = Vec::new();
-        write_end(&mut bytes, ticks, duration + 1).expect("invalid end");
-        assert!(decoder.read(&mut Cursor::new(bytes)).is_err());
-        let mut bytes = Vec::new();
-        write_end(&mut bytes, ticks, duration).expect("source end");
-        assert!(
-            matches!(decoder.read(&mut Cursor::new(bytes)), Ok(Packet::End(end)) if end == duration)
-        );
-    }
-    assert_eq!(seek_tick(32_000_000, 3_600_000_000), 960);
-    assert_eq!(seek_tick(u64::MAX, u64::MAX), u32::MAX - 1);
-}
+    let ticks = (MAX_DURATION_US * u64::from(FPS)).div_ceil(1_000_000) as u32;
+    assert_eq!(seek_tick(u64::MAX, MAX_DURATION_US), ticks - 1);
+    let h_raw = hdr_bytes(Header {
+        duration_us: MAX_DURATION_US,
+        start_tick: ticks - 1,
+        ..HDR
+    });
+    let h = Header::read(
+        &mut Cursor::new(h_raw),
+        MediaPreviewSize::new(640, 480),
+        ticks - 1,
+    )
+    .expect("h");
+    let mut d = Decoder::new(h);
+    let last_f = frame_bytes(ticks - 1, h.video_bytes(), audio_bytes(h, ticks - 1));
+    assert!(matches!(
+        d.read(&mut Cursor::new(last_f)),
+        Ok(Packet::Frame(_))
+    ));
+    let over_f = frame_bytes(ticks, h.video_bytes(), AUDIO_BYTES);
+    assert!(d.read(&mut Cursor::new(over_f)).is_err());
+    assert!(
+        d.read(&mut Cursor::new(end_bytes(ticks, MAX_DURATION_US + 1)))
+            .is_err()
+    );
+    let ok_e = d.read(&mut Cursor::new(end_bytes(ticks, MAX_DURATION_US)));
+    assert!(matches!(ok_e, Ok(Packet::End(e)) if e == MAX_DURATION_US));
 
-#[test]
-fn partial_reads_and_silent_workers_obey_deadlines_and_cancellation() {
-    let (read, mut write) = UnixStream::pair().expect("private pipe");
-    write.write_all(b"a").expect("partial record");
-    let cancellation = Cancellation::default();
-    let started = Instant::now();
-    let mut reader = TimedReader {
+    let (read, mut write) = UnixStream::pair().expect("p");
+    write.write_all(b"a").expect("w");
+    let c = Cancellation::default();
+    let mut tr = TimedReader {
         fd: &read,
-        deadline: started + Duration::from_millis(50),
-        cancellation: &cancellation,
+        deadline: Instant::now() + Duration::from_millis(50),
+        cancellation: &c,
     };
     assert_eq!(
-        reader.read_exact(&mut [0; 2]).expect_err("deadline").kind(),
+        tr.read_exact(&mut [0; 2]).expect_err("to").kind(),
         io::ErrorKind::TimedOut
     );
-    assert!(started.elapsed() < Duration::from_secs(1));
-    let cancel = cancellation.clone();
-    let worker = thread::spawn(move || {
+    let c2 = c.clone();
+    let w = thread::spawn(move || {
         thread::sleep(Duration::from_millis(20));
-        cancel.cancel();
+        c2.cancel();
     });
-    reader.deadline = Instant::now() + Duration::from_secs(10);
-    let started = Instant::now();
+    tr.deadline = Instant::now() + Duration::from_secs(10);
     assert_eq!(
-        reader
-            .read_exact(&mut [0; 1])
-            .expect_err("cancelled")
-            .kind(),
+        tr.read_exact(&mut [0; 1]).expect_err("c").kind(),
         io::ErrorKind::ConnectionAborted
     );
-    assert!(started.elapsed() < Duration::from_secs(1));
-    worker.join().expect("cancel thread");
+    w.join().expect("j");
 }

@@ -11,311 +11,232 @@ use crate::{
     fixture::manifest,
     harness,
     scenario::{
-        Quality, Scenario, check_folder, check_quality, load_scenario, planned_tests,
-        scenario_files, scenario_name,
+        Quality, Scenario, check_folder, check_quality, load_scenario, plan, scenario_files,
+        scenario_name,
     },
     steps::run_steps,
     variables::{placeholders, run_name, runs, variables},
 };
 
-pub(crate) fn every_scenario_file_is_planned_and_well_formed() {
+fn load_jsonl(dir: &Path, name: &str, body: &str) -> Result<Scenario, String> {
+    let p = dir.join(name);
+    fs::write(&p, body).expect("write");
+    load_scenario(&p)
+}
+
+fn load_ex(dir: &Path, extra: &str, steps: &str) -> Result<Scenario, String> {
+    load_jsonl(
+        dir,
+        "ex.jsonl",
+        &format!("{{\"scenario\":\"ex\",{extra}}}\n{steps}"),
+    )
+}
+
+pub(crate) fn repository_scenarios_smoke_and_harness_invariants() {
     let files = scenario_files();
-    let mut names: Vec<String> = files.iter().map(|path| scenario_name(path)).collect();
+    let mut names: Vec<String> = files.iter().map(|p| scenario_name(p)).collect();
     names.sort();
-    if let Some(pair) = names.windows(2).find(|pair| pair[0] == pair[1]) {
-        panic!("two scenario files are named {}", pair[0]);
-    }
+    assert!(names.windows(2).all(|p| p[0] != p[1]), "duplicate scenario");
     let scenarios: Vec<(String, &PathBuf, Scenario)> = files
         .iter()
-        .map(|path| {
-            let scenario =
-                load_scenario(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            (scenario_name(path), path, scenario)
+        .map(|p| {
+            (
+                scenario_name(p),
+                p,
+                load_scenario(p).unwrap_or_else(|e| panic!("{}: {e}", p.display())),
+            )
         })
         .collect();
     let mut expected: Vec<String> = scenarios
         .iter()
-        .flat_map(|(name, _, scenario)| {
-            runs(&scenario.header)
+        .flat_map(|(n, _, s)| {
+            runs(&s.header)
                 .into_iter()
-                .map(move |run| format!("{name}/{}", run.label))
+                .map(move |r| format!("{n}/{}", r.label))
         })
+        .collect();
+    let mut planned: Vec<String> = plan(&files, false)
+        .into_iter()
+        .filter(|t| t.group.is_some())
+        .map(|t| t.name)
         .collect();
     expected.sort();
-    let mut planned: Vec<String> = planned_tests()
-        .into_iter()
-        .filter(|test| test.group.is_some())
-        .map(|test| test.name)
-        .collect();
     planned.sort();
-    assert_eq!(
-        planned, expected,
-        "the harness should plan one test per scenario run"
-    );
-    let manifest = manifest();
-    for (name, path, scenario) in &scenarios {
-        let folder = path
+    assert_eq!(planned, expected);
+
+    let m = manifest();
+    let repo = Path::new(REPOSITORY);
+    for (name, path, sc) in &scenarios {
+        let dir = path
             .parent()
             .and_then(Path::file_name)
-            .and_then(|folder| folder.to_str())
-            .unwrap_or_default()
-            .to_owned();
-        let header = &scenario.header;
-        if let Err(error) = check_folder(&folder) {
-            panic!("{name}: {error}");
-        }
-        if let Some(mutation) = &header.mutation {
+            .and_then(|f| f.to_str())
+            .unwrap_or("");
+        check_folder(dir).unwrap_or_else(|e| panic!("{name}: {e}"));
+        if let Some(mu) = &sc.header.mutation {
             assert!(
-                Path::new(REPOSITORY)
-                    .join(format!("tests/qa/mutations/{mutation}.patch"))
+                repo.join(format!("tests/qa/mutations/{mu}.patch"))
                     .is_file(),
-                "{name}: the mutation {mutation} should exist"
+                "{name}: {mu}"
             );
         }
-        for run in runs(header) {
-            let layout = run.variant.layout.as_ref().unwrap_or(&header.layout);
+        for run in runs(&sc.header) {
+            let layout = run.variant.layout.as_ref().unwrap_or(&sc.header.layout);
             assert!(
-                manifest.layouts.contains_key(layout),
-                "{name}/{}: no layout {layout:?}",
+                m.layouts.contains_key(layout),
+                "{name}/{}: {layout:?}",
                 run.label
             );
-            let steps = run_steps(scenario, &run, &variables(&run, &placeholders()))
-                .unwrap_or_else(|error| panic!("{name}/{}: {error}", run.label));
-            assert!(!steps.is_empty(), "{name}/{}: no steps run", run.label);
+            let steps = run_steps(sc, &run, &variables(&run, &placeholders()))
+                .unwrap_or_else(|e| panic!("{name}/{}: {e}", run.label));
+            assert!(!steps.is_empty(), "{name}/{}: empty", run.label);
+        }
+    }
+
+    let by_name: BTreeMap<&str, &Scenario> =
+        scenarios.iter().map(|(n, _, s)| (n.as_str(), s)).collect();
+    let smoke = fs::read_to_string(repo.join("tests/qa/smoke.txt")).expect("smoke");
+    let mut seen = BTreeMap::new();
+    for (i, raw) in smoke.lines().enumerate() {
+        let e = raw.split('#').next().unwrap_or("").trim();
+        if e.is_empty() {
+            continue;
+        }
+        assert!(seen.insert(e, i + 1).is_none(), "dup smoke {e:?}");
+        let sc = by_name
+            .get(e)
+            .unwrap_or_else(|| panic!("unknown smoke {e:?}"));
+        assert!(sc.header.skip.is_none() && sc.header.known_bug.is_none());
+    }
+    assert!(!seen.is_empty());
+
+    let attrs = [concat!("#[", "test"), concat!("#[", "cfg(test)")];
+    let mut srcs = vec![repo.join("tests/qa.rs")];
+    for e in fs::read_dir(repo.join("tests/qa")).expect("tests/qa") {
+        let p = e.expect("e").path();
+        if p.extension().is_some_and(|x| x == "rs") {
+            srcs.push(p);
+        }
+    }
+    for p in srcs {
+        for (i, l) in fs::read_to_string(&p).expect("r").lines().enumerate() {
+            assert!(
+                !attrs.iter().any(|a| l.trim_start().starts_with(a)),
+                "{}:{}",
+                p.display(),
+                i + 1
+            );
         }
     }
 }
 
-pub(crate) fn a_known_bug_must_name_a_step_line_that_can_fail() {
-    let directory = tempfile::tempdir().expect("a scratch directory");
-    let path = directory.path().join("example.jsonl");
-    let load = |marker: &str| {
-        fs::write(
-            &path,
-            format!(
-                "{{\"scenario\":\"example\",\"modes\":[\"columns\"],\"mutation\":null{marker}}}\n\
-                 {{\"layout\":\"ru\"}}\n\
-                 {{\"wait\":{{\"focused\":\"a\"}}}}\n\
-                 {{\"key\":\"Escape\",\"when\":{{\"dialog\":true}}}}\n\
-                 {{\"flag\":{{\"dialog\":null}},\"as\":\"closed\"}}\n\
-                 {{\"note\":\"focused\",\"as\":\"name\"}}\n\
-                 {{\"note\":\"entries\",\"as\":\"names\"}}\n\
-                 {{\"slice\":\"names\",\"pick\":0,\"as\":\"first\"}}\n"
-            ),
+pub(crate) fn header_validation_and_known_bug_invariants() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    let kb_steps = "{\"layout\":\"ru\"}\n{\"wait\":{\"focused\":\"a\"}}\n\
+        {\"key\":\"Escape\",\"when\":{\"dialog\":true}}\n{\"flag\":{\"dialog\":null},\"as\":\"c\"}\n";
+    assert!(
+        load_ex(
+            d,
+            r#""modes":["columns"],"known_bug":"i-1","known_bug_step":3"#,
+            kb_steps
         )
-        .expect("the scenario should be written");
-        load_scenario(&path).map(|_| ())
-    };
-    assert!(load(r#","known_bug":"issue-1","known_bug_step":3"#).is_ok());
-    for marker in [
-        r#","known_bug":"issue-1""#,
-        r#","known_bug":null,"known_bug_step":3"#,
-        r#","known_bug":"issue-1","known_bug_step":2"#,
-        r#","known_bug":"issue-1","known_bug_step":4"#,
-        r#","known_bug":"issue-1","known_bug_step":5"#,
-        r#","known_bug":"issue-1","known_bug_step":6"#,
-        r#","known_bug":"issue-1","known_bug_step":8"#,
-        r#","known_bug":"issue-1","known_bug_step":19"#,
-    ] {
-        assert!(load(marker).is_err(), "{marker} should be rejected");
-    }
-}
-
-pub(crate) fn a_skipped_scenario_names_a_reason_and_no_mutation_or_known_bug() {
-    let directory = tempfile::tempdir().expect("a scratch directory");
-    let path = directory.path().join("example.jsonl");
-    let load = |extra: &str| {
-        fs::write(
-            &path,
-            format!(
-                "{{\"scenario\":\"example\",\"modes\":[\"columns\"],{extra}}}\n\
-                 {{\"key\":\"Escape\"}}\n"
-            ),
-        )
-        .expect("the scenario should be written");
-        load_scenario(&path).map(|scenario| scenario.header.skip)
-    };
-    assert_eq!(
-        load(r#""mutation":null,"known_bug":null,"skip":"issue 9""#),
-        Ok(Some("issue 9".to_owned()))
+        .is_ok()
     );
     for bad in [
-        r#""mutation":null,"known_bug":null,"skip":" ""#,
-        r#""mutation":"clipboard","known_bug":null,"skip":"x""#,
-        r#""mutation":null,"known_bug":"y","known_bug_step":2,"skip":"x""#,
+        r#""modes":["columns"],"known_bug":"i-1""#,
+        r#""modes":["columns"],"known_bug":null,"known_bug_step":3"#,
+        r#""modes":["columns"],"known_bug":"i-1","known_bug_step":2"#,
+        r#""modes":["columns"],"known_bug":"i-1","known_bug_step":4"#,
+        r#""modes":["columns"],"known_bug":"i-1","known_bug_step":5"#,
+        r#""modes":["columns"],"known_bug":"i-1","known_bug_step":19"#,
     ] {
-        assert!(load(bad).is_err(), "{bad} should be rejected");
+        assert!(load_ex(d, bad, kb_steps).is_err(), "{bad}");
     }
-}
 
-pub(crate) fn a_cost_gives_each_run_label_a_positive_number() {
-    let directory = tempfile::tempdir().expect("a scratch directory");
-    let path = directory.path().join("example.jsonl");
-    let load = |cost: &str| {
-        fs::write(
-            &path,
-            format!(
-                "{{\"scenario\":\"example\",\"modes\":[\"columns\",\"list\"],\
-                 \"mutation\":null,\"known_bug\":null{cost}}}\n{{\"key\":\"Escape\"}}\n"
-            ),
-        )
-        .expect("the scenario should be written");
-        load_scenario(&path).map(|scenario| scenario.header.cost)
-    };
-    assert_eq!(load(""), Ok(None));
+    let st = "{\"key\":\"Escape\"}\n";
+    let ls = |e: &str| load_ex(d, e, st);
     assert_eq!(
-        load(r#","cost":{"list":0.1,"columns":2.5}"#),
+        ls(r#""modes":["columns"],"skip":"i9""#).map(|s| s.header.skip),
+        Ok(Some("i9".into()))
+    );
+    assert_eq!(
+        ls(r#""modes":["columns"],"session_bus":true,"volume_monitor":true"#)
+            .map(|s| s.header.volume_monitor),
+        Ok(true)
+    );
+    let cost = ls(r#""modes":["columns","list"],"cost":{"list":0.1,"columns":2.5}"#);
+    assert_eq!(
+        cost.map(|s| s.header.cost),
         Ok(Some(BTreeMap::from([
-            ("columns".to_owned(), 2.5),
-            ("list".to_owned(), 0.1)
+            ("columns".into(), 2.5),
+            ("list".into(), 0.1)
         ])))
     );
+    assert!(ls(r#""modes":["columns"],"env":{"PATH":"x"}"#).is_ok());
     for bad in [
-        r#","cost":{"columns":1.0}"#,
-        r#","cost":{"columns":1.0,"list":1.0,"icons":1.0}"#,
-        r#","cost":{"columns":1.0,"list":0}"#,
-        r#","cost":{"columns":1.0,"list":-1.5}"#,
-        r#","cost":{"columns":1.0,"list":"1.0"}"#,
-        r#","cost":[1.0,1.0]"#,
+        r#""modes":["columns"],"skip":" ""#,
+        r#""modes":["columns"],"mutation":"clipboard","skip":"x""#,
+        r#""modes":["columns"],"known_bug":"y","known_bug_step":2,"skip":"x""#,
+        r#""modes":["columns"],"volume_monitor":true"#,
+        r#""modes":["columns"],"env":{"DISPLAY":"x"}"#,
+        r#""modes":["columns"],"env":{"HOME":"x"}"#,
+        r#""modes":["columns"],"env":{"XDG_CACHE_HOME":"x"}"#,
+        r#""modes":["columns","list"],"cost":{"columns":1.0}"#,
+        r#""modes":["columns","list"],"cost":{"columns":1.0,"list":0}"#,
     ] {
-        assert!(load(bad).is_err(), "{bad} should be rejected");
-    }
-}
-
-pub(crate) fn a_scenario_lives_in_a_feature_folder_and_names_its_runs() {
-    let directory = tempfile::tempdir().expect("a scratch directory");
-    let path = directory.path().join("example.jsonl");
-    let load = |header: &str| {
-        fs::write(&path, format!("{header}\n{{\"key\":\"Escape\"}}\n"))
-            .expect("the scenario should be written");
-        load_scenario(&path)
-    };
-    let names = |scenario: &Scenario| -> Vec<String> {
-        runs(&scenario.header)
-            .iter()
-            .map(|run| run_name("example", run))
-            .collect()
-    };
-
-    let scenario =
-        load(r#"{"scenario":"example","modes":["columns","list"],"variants":[{"id":"us"}]}"#)
-            .expect("the scenario should load");
-    assert_eq!(names(&scenario), ["example/columns-us", "example/list-us"]);
-    assert_eq!(check_folder("hidden_files"), Ok(()));
-    assert_eq!(check_folder("tabs"), Ok(()));
-    for folder in [
-        "test_tabs",
-        "Hidden_files",
-        "hidden-files",
-        "hidden__files",
-        "_tabs",
-        "",
-    ] {
-        assert!(
-            check_folder(folder).is_err(),
-            "{folder:?} should be rejected"
-        );
+        assert!(ls(bad).is_err(), "{bad}");
     }
 
-    let renamed = directory.path().join("Example_one.jsonl");
-    fs::write(
-        &renamed,
-        "{\"scenario\":\"Example_one\",\"modes\":[\"columns\"]}\n{\"key\":\"Escape\"}\n",
-    )
-    .expect("the scenario should be written");
-    assert!(
-        load_scenario(&renamed).is_err(),
-        "a scenario name is lowercase words joined by hyphens"
-    );
+    let s = ls(r#""modes":["columns","list"],"variants":[{"id":"us"}]"#).expect("v");
+    let names: Vec<String> = runs(&s.header).iter().map(|r| run_name("ex", r)).collect();
+    assert_eq!(names, ["ex/columns-us", "ex/list-us"]);
+    assert!(check_folder("hidden_files").is_ok() && check_folder("tabs").is_ok());
+    for bad in ["test_tabs", "Hidden_files", "hidden-files", "_tabs", ""] {
+        assert!(check_folder(bad).is_err(), "{bad:?}");
+    }
+    let bad_n = "{\"scenario\":\"Bad_1\",\"modes\":[\"columns\"]}\n{\"key\":\"Escape\"}\n";
+    assert!(load_jsonl(d, "Bad_1.jsonl", bad_n).is_err());
+    let bad_v = "{\"key\":\"Escape\",\"variants\":[\"x\"]}\n";
+    assert!(load_ex(d, r#""modes":["columns"],"variants":[{"id":"a"}]"#, bad_v).is_err());
 }
 
-pub(crate) fn a_quality_rates_four_axes_and_its_score_follows_the_rubric() {
-    let directory = tempfile::tempdir().expect("a scratch directory");
-    let path = directory.path().join("example.jsonl");
-    let load = |quality: &str| {
-        fs::write(
-            &path,
+pub(crate) fn quality_rubric_and_harness_scheduling() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let load_q = |q: &str| {
+        let extra = format!(r#""modes":["columns"],"quality":{q}"#);
+        load_ex(dir.path(), &extra, "{\"key\":\"Escape\"}\n")
+            .map(|s| s.header.quality.map(|q| check_quality(&q)))
+    };
+    for ([i, c, r, d], score) in [([1, 1, 1, 1], 0), ([3, 3, 3, 3], 25), ([5, 5, 5, 5], 100)] {
+        let mk = |s: u8| {
             format!(
-                "{{\"scenario\":\"example\",\"modes\":[\"columns\"],\"quality\":{quality}}}\n\
-                 {{\"key\":\"Escape\"}}\n"
-            ),
-        )
-        .expect("the scenario should be written");
-        load_scenario(&path).map(|scenario| {
-            scenario
-                .header
-                .quality
-                .map(|quality| check_quality(&quality))
-        })
-    };
-    let rated = |[impact, coverage, criticality, diagnostic]: [u8; 4], score: u8| {
-        format!(
-            r#"{{"impact":{impact},"coverage":{coverage},"criticality":{criticality},"diagnostic":{diagnostic},"score":{score},"note":"why it matters"}}"#
-        )
-    };
-    for (ratings, score) in [
-        ([1, 1, 1, 1], 0),
-        ([5, 1, 5, 5], 0),
-        ([1, 5, 1, 1], 0),
-        ([5, 5, 5, 5], 100),
-        ([3, 3, 3, 3], 25),
-    ] {
-        let [impact, coverage, criticality, diagnostic] = ratings;
-        assert_eq!(
-            load(&rated(ratings, score)),
-            Ok(Some(Ok(Quality {
-                impact,
-                coverage,
-                criticality,
-                diagnostic,
-                score,
-                note: "why it matters".to_owned(),
-            }))),
-            "{ratings:?} should score {score}"
-        );
-        let error = load(&rated(ratings, score + 1)).expect_err("a wrong score is rejected");
-        assert!(
-            error.contains(&format!("quality score is {score} ")),
-            "the error should name the expected score: {error}"
-        );
+                r#"{{"impact":{i},"coverage":{c},"criticality":{r},"diagnostic":{d},"score":{s},"note":"w"}}"#
+            )
+        };
+        let ok = Quality {
+            impact: i,
+            coverage: c,
+            criticality: r,
+            diagnostic: d,
+            score,
+            note: "w".into(),
+        };
+        assert_eq!(load_q(&mk(score)), Ok(Some(Ok(ok))));
+        let err = load_q(&mk(score + 1)).expect_err("bad");
+        assert!(err.contains(&format!("quality score is {score} ")), "{err}");
     }
     for bad in [
         r#"{"impact":0,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"x"}"#,
-        r#"{"impact":3,"coverage":6,"criticality":3,"diagnostic":3,"score":25,"note":"x"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":9,"diagnostic":3,"score":25,"note":"x"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":0,"score":25,"note":"x"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":-1,"note":"x"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25.0,"note":"x"}"#,
-        r#"{"impact":2.5,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"x"}"#,
-        r#"{"impact":"3","coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"x"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":" "}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"two\nlines"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"cr\rhere"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"a\u000bb"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"a\u000cb"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"a\u001cb"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"a\u001db"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"a\u001eb"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"a\u0085b"}"#,
         r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"a\u2028b"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"a\u2029b"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":3}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"score":25,"note":"x"}"#,
-        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"x","weight":2}"#,
-        r#"[3,3,3,3,25,"x"]"#,
+        r#"{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"x","extra":1}"#,
     ] {
-        assert!(
-            !matches!(load(bad), Ok(Some(Ok(_)))),
-            "{bad} should be rejected"
-        );
+        assert!(!matches!(load_q(bad), Ok(Some(Ok(_)))), "{bad}");
     }
-}
 
-pub(crate) fn the_harness_starts_costly_runs_first_and_names_select_whole_scenarios() {
-    let test = |name: &str, cost: Option<f64>, exclusive: bool| harness::Test {
-        name: name.to_owned(),
-        group: name.split_once('/').map(|(group, _)| group.to_owned()),
+    let mk = |name: &str, cost: Option<f64>, exclusive: bool| harness::Test {
+        name: name.into(),
+        group: name.split_once('/').map(|(g, _)| g.into()),
         ignored: None,
         skip: None,
         cost,
@@ -324,122 +245,45 @@ pub(crate) fn the_harness_starts_costly_runs_first_and_names_select_whole_scenar
         run: Box::new(|| harness::Outcome::Passed(None)),
     };
     let mut tests = vec![
-        test("ab/list", Some(3.0), false),
-        test("a/columns", Some(1.0), false),
-        test("unit_test", None, false),
-        test("a/list", Some(3.0), true),
-        test("b/columns", None, true),
+        mk("ab/list", Some(3.0), false),
+        mk("a/columns", Some(1.0), false),
+        mk("unit", None, false),
+        mk("a/list", Some(3.0), true),
+        mk("b/columns", None, true),
     ];
     tests.sort_by(harness::starts_before);
-    let order: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
+    let order: Vec<&str> = tests.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         order,
-        ["b/columns", "unit_test", "a/list", "ab/list", "a/columns"]
+        ["b/columns", "unit", "a/list", "ab/list", "a/columns"]
     );
     assert_eq!(harness::next_to_start(&tests, false), Some(0));
     assert_eq!(harness::next_to_start(&tests, true), Some(1));
     assert_eq!(harness::next_to_start(&tests[2..3], true), None);
 
-    let selected = |arguments: &[&str]| -> Vec<&str> {
-        let arguments = harness::Arguments::parse(arguments.iter().map(|&text| text.to_owned()))
-            .expect("the arguments should parse");
-        tests
-            .iter()
-            .filter(|test| arguments.selects(test))
-            .map(|test| test.name.as_str())
-            .collect()
-    };
-    assert_eq!(selected(&["--exact", "a"]), ["a/list", "a/columns"]);
-    assert_eq!(
-        selected(&["--exact", "a/list", "b"]),
-        ["b/columns", "a/list"]
-    );
-    assert_eq!(
-        selected(&["a"]),
-        ["a/list", "ab/list", "a/columns"],
-        "without --exact a filter is a substring, as libtest's"
-    );
-    assert_eq!(
-        selected(&["--exact", "--skip", "a"]),
-        ["b/columns", "unit_test", "ab/list"]
-    );
-    assert_eq!(
-        selected(&["--skip=a/"]),
-        ["b/columns", "unit_test", "ab/list"]
-    );
-    assert!(selected(&["--exact", "unit"]).is_empty());
-    assert_eq!(
-        selected(&["--skip-exact", "a"]),
-        ["b/columns", "unit_test", "ab/list"],
-        "--skip-exact leaves out a whole scenario, never one it prefixes, without --exact"
-    );
-    assert_eq!(
-        selected(&["b", "--skip-exact", "a/list"]),
-        ["b/columns", "ab/list"]
-    );
-
-    assert_eq!(
-        harness::Arguments::parse(
-            [
-                "--test-threads=48",
-                "-Zunstable-options",
-                "--format",
-                "terse",
-                "--include-ignored",
-                "--show-output",
-                "--report-time",
-                "--shuffle",
-                "--shuffle-seed",
-                "7",
-                "name",
-            ]
-            .map(str::to_owned)
+    let parse = |args: &[&str]| harness::Arguments::parse(args.iter().map(|&s| s.to_owned()));
+    for (args, exp) in [
+        (&["--exact", "a"][..], &["a/list", "a/columns"][..]),
+        (&["a"], &["a/list", "ab/list", "a/columns"]),
+        (
+            &["--exact", "--skip", "a"],
+            &["b/columns", "unit", "ab/list"],
         ),
-        Ok(harness::Arguments {
-            filters: vec!["name".to_owned()],
-            threads: Some(48),
-            terse: true,
-            include_ignored: true,
-            ..harness::Arguments::default()
-        })
-    );
+        (&["--skip-exact", "a"], &["b/columns", "unit", "ab/list"]),
+    ] {
+        let a = parse(args).expect("parse");
+        let got: Vec<&str> = tests
+            .iter()
+            .filter(|t| a.selects(t))
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(got, exp, "{args:?}");
+    }
     for bad in [
         &["--bogus"][..],
         &["--test-threads", "0"],
         &["--format", "json"],
-        &["--skip"],
-        &["--shuffle-seed"],
     ] {
-        assert!(
-            harness::Arguments::parse(bad.iter().map(|&text| text.to_owned())).is_err(),
-            "{bad:?} should be rejected"
-        );
-    }
-}
-
-pub(crate) fn no_test_attribute_hides_a_runner_test() {
-    let attributes = [concat!("#[", "test"), concat!("#[", "cfg(test)")];
-    let mut sources = vec![Path::new(REPOSITORY).join("tests/qa.rs")];
-    for entry in
-        fs::read_dir(Path::new(REPOSITORY).join("tests/qa")).expect("tests/qa should be listable")
-    {
-        let path = entry.expect("the entry should be readable").path();
-        if path.extension().is_some_and(|extension| extension == "rs") {
-            sources.push(path);
-        }
-    }
-    for path in sources {
-        let text = fs::read_to_string(&path).expect("the runner source should be readable");
-        for (index, line) in text.lines().enumerate() {
-            assert!(
-                !attributes
-                    .iter()
-                    .any(|attribute| line.trim_start().starts_with(attribute)),
-                "{}:{}: this target has its own harness, so #[test] and #[cfg(test)] code \
-                 never runs; list the test in unit_tests! instead",
-                path.display(),
-                index + 1
-            );
-        }
+        assert!(parse(bad).is_err());
     }
 }

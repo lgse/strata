@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+
+use strata_core::model::Location;
+
+use super::{
+    mount_error_is_authentication_failure, mount_error_is_cancelled, mount_failure_message,
+    mount_result_is_ok, trust_question_result,
+};
+
+#[test]
+fn mount_errors_classify_auth_cancel_host_key_and_localized_guidance() {
+    use gio::IOErrorEnum as E;
+    let smb = Location::uri("smb://server/share");
+    let sftp = Location::uri("sftp://server/home");
+    let admin = Location::uri("admin:///root");
+    let local = Location::local("/tmp");
+
+    let denied = glib::Error::new(E::PermissionDenied, "Permission denied");
+    let auth_text = glib::Error::new(E::Failed, "Authentication failed");
+    assert!(mount_error_is_authentication_failure(&smb, &denied));
+    assert!(mount_error_is_authentication_failure(&sftp, &auth_text));
+    assert!(!mount_error_is_authentication_failure(&local, &denied));
+    assert!(!mount_error_is_authentication_failure(&admin, &denied));
+    assert_eq!(mount_failure_message(&admin, &denied), None);
+
+    for code in [E::Cancelled, E::FailedHandled] {
+        let err = glib::Error::new(code, "Cancelled");
+        assert!(mount_error_is_cancelled(&err) && mount_failure_message(&smb, &err).is_none());
+    }
+    let declined = trust_question_result(Err(glib::Error::new(E::Failed, "Login cancelled")), true)
+        .expect_err("err");
+    assert!(
+        mount_error_is_cancelled(&declined) && mount_failure_message(&sftp, &declined).is_none()
+    );
+    assert!(mount_result_is_ok(&Ok(())));
+    assert!(mount_result_is_ok(&Err(glib::Error::new(
+        E::AlreadyMounted,
+        "Already mounted"
+    ))));
+
+    let host_key = glib::Error::new(E::PermissionDenied, "Host key verification failed.");
+    assert!(!mount_error_is_authentication_failure(&sftp, &host_key));
+    assert!(
+        mount_failure_message(&sftp, &host_key)
+            .expect("ok")
+            .contains("host key")
+    );
+
+    for (code, raw, expected) in [
+        (E::NotSupported, "Operation not supported", "gvfs-smb"),
+        (
+            E::HostNotFound,
+            "Name or service not known",
+            "couldn’t be found",
+        ),
+        (
+            E::ConnectionRefused,
+            "Connection refused",
+            "refused the connection",
+        ),
+        (E::TimedOut, "Timed out", "timed out"),
+        (E::HostUnreachable, "No route to host", "unreachable"),
+        (E::Failed, "Connection failed", "server is running"),
+        (
+            E::Failed,
+            "Failed to mount Windows share: Connection refused",
+            "refused the connection",
+        ),
+        (
+            E::Failed,
+            "Failed to retrieve share list from server: No route to host",
+            "unreachable",
+        ),
+    ] {
+        let msg = mount_failure_message(&smb, &glib::Error::new(code, raw)).expect("ok");
+        assert!(msg.contains(expected), "{expected:?} not in {msg:?}");
+    }
+}

@@ -45,8 +45,8 @@ icon = "logo"                     # optional; drawn beside the menu heading
 logo = "logo.png"                 # PNG, at most 256×256 and 64 KiB
 
 [[requirements]]
-command = "kdeconnectd"           # looked up in trusted system directories
-packages = { pacman = "kdeconnect", apt = "kdeconnect", dnf = "kdeconnect", zypper = "kdeconnect" }
+command = "kdeconnect-cli"        # looked up in trusted system directories
+packages = { pacman = "kdeconnect", apt = "kdeconnect", dnf = "kde-connect", zypper = "kdeconnect-kde" }
 
 [[requirements]]
 module = "gi"                     # top-level; asked of the interpreter, never imported

@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: MIT
+
+use rune::{Key, KeyEvent, Mods};
+use strata_components::sidebar::Step;
+use strata_core::model::{Location, MetadataValue};
+use strata_desktop::settings::{
+    CornerRoundness, Preferences, ScrollbarHoverWidth, default_corner_roundness, folder_views_path,
+    save_notice::NoticeProblem, settings_path,
+};
+use strata_kit::{shape, slots::scroll as scroll_tokens};
+
+use crate::{
+    App,
+    chooser::source::ChooserFileSource,
+    commands::{self, On},
+    host::offscreen::Offscreen,
+    portal::{ChooserKind, ChooserRequest},
+    shell,
+    startup::{self, UiThread},
+    test_support::{PATIENCE, fixture, in_own_process, send_key},
+};
+
+const MODULE: &str = "settings::tests";
+
+fn in_proc(name: &str, f: impl FnOnce()) {
+    in_own_process(&format!("{MODULE}::{name}"), &[], f);
+}
+
+fn wait(h: &mut Offscreen, f: impl Fn(&Offscreen) -> bool) {
+    assert!(h.run_until(PATIENCE, f));
+}
+
+fn change(h: &mut Offscreen, f: impl FnOnce(&mut Preferences) + 'static) {
+    h.runtime().update(move |a, _| shell::saved(a).change(f));
+}
+
+fn reads(h: &mut Offscreen, wanted: impl Fn(&Preferences) -> bool) -> bool {
+    h.run_until(PATIENCE, |h| wanted(shell::preferences(h.app())))
+}
+
+fn write_settings(content: &str) {
+    let p = settings_path();
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, content).unwrap();
+}
+
+fn open_chooser(
+    ui: UiThread,
+    shared: crate::settings::Saved,
+    folder: &std::path::Path,
+) -> Offscreen {
+    let req = ChooserRequest {
+        token: "settings-chooser".into(),
+        kind: ChooserKind::Open {
+            directory: false,
+            multiple: false,
+        },
+        title: "Open".into(),
+        accept_label: "Open".into(),
+        modal: false,
+        parent: None,
+        initial_directory: folder.to_path_buf(),
+        filters: Vec::new(),
+        current_filter: None,
+        choices: Vec::new(),
+        parent_size_hint: None,
+    };
+    Offscreen::from_app(
+        ui,
+        App::new_chooser(
+            &ui,
+            shared,
+            (req, ChooserFileSource::new(None), None, Box::new(|_| {})),
+        ),
+        (1200.0, 800.0),
+    )
+}
+
+fn has_dialog(h: &Offscreen, name: &str) -> bool {
+    let tree = h.tree();
+    !crate::test_support::view::all(&tree, &|n| n["role"] == "dialog" && n["name"] == name)
+        .is_empty()
+}
+
+fn settle_hosts(hosts: &mut [&mut Offscreen]) {
+    strata_core::storage::writer::settle();
+    for _ in 0..4 {
+        let mut any = false;
+        for h in hosts.iter_mut() {
+            while h.turn() {
+                any = true;
+            }
+        }
+        if !any {
+            break;
+        }
+    }
+}
+
+fn dismiss_dialog(h: &mut Offscreen) {
+    send_key(
+        h,
+        KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        },
+    );
+    while h.turn() {}
+}
+
+#[test]
+fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() {
+    in_proc(
+        "shared_settings_look_propagation_drop_unregistration_and_startup_overrides",
+        || {
+            write_settings("mode = \"theme\"\ntheme = \"tokyo-night\"\n");
+            let target = if default_corner_roundness() == CornerRoundness::SQUARE {
+                CornerRoundness::DEFAULT
+            } else {
+                CornerRoundness::new(100)
+            };
+            let target_factor = shape::factor(target.percent() as u16);
+
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let mut told = 0;
+            first
+                .runtime()
+                .update(|a, _| told = shell::saved(a).windows_told());
+            assert_eq!(told, 2);
+
+            // Preferences & look (scrollbar hover width, corner roundness) propagate live across windows.
+            let peeking = !shell::preferences(first.app()).folder_peeking;
+            first.runtime().update(move |a, tx| {
+                shell::saved(a).change(move |s| {
+                    s.folder_peeking = peeking;
+                    s.scrollbar_hover_width = ScrollbarHoverWidth::new(22);
+                    s.corner_roundness = target;
+                });
+                shell::follow_look_tx(a, tx);
+            });
+            wait(&mut second, |h| {
+                shell::preferences(h.app()).folder_peeking == peeking
+                    && scroll_tokens::hover_width(&h.app().look) == Some(22.0)
+                    && (h.app().look.roundness - target_factor).abs() < f32::EPSILON
+            });
+
+            second.runtime().update(|a, tx| {
+                shell::saved(a).change(|s| s.scrollbar_expand_on_hover = false);
+                shell::follow_look_tx(a, tx);
+            });
+            wait(&mut first, |h| {
+                scroll_tokens::hover_width(&h.app().look).is_none()
+            });
+
+            // Dropping second unregisters it; saves persist cleanly.
+            drop(second);
+            change(&mut first, move |s| s.folder_peeking = !peeking);
+            assert!(reads(&mut first, |s| s.folder_peeking == !peeking));
+            first
+                .runtime()
+                .update(|a, _| told = shell::saved(a).windows_told());
+            assert_eq!(told, 1);
+
+            strata_core::storage::writer::flush_at_exit();
+            let saved: Preferences =
+                toml::from_str(&std::fs::read_to_string(settings_path()).unwrap()).unwrap();
+            assert_eq!(
+                (
+                    saved.folder_peeking,
+                    saved.scrollbar_expand_on_hover,
+                    saved.corner_roundness
+                ),
+                (!peeking, false, target)
+            );
+
+            // Explicit startup overrides apply on first frame.
+            write_settings(
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\nscrollbar_expand_on_hover = true\nscrollbar_hover_width = 18\ncorner_roundness = 60\n",
+            );
+            let fresh = Offscreen::new(ui, startup::load_settings());
+            assert_eq!(
+                (
+                    scroll_tokens::hover_width(&fresh.app().look),
+                    fresh.app().look.roundness
+                ),
+                (Some(18.0), shape::factor(60))
+            );
+        },
+    );
+}
+
+#[test]
+fn arrow_navigation_scoped_applies_at_startup_and_toggles_live_across_windows() {
+    in_proc(
+        "arrow_navigation_scoped_applies_at_startup_and_toggles_live_across_windows",
+        || {
+            write_settings(
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\narrow_navigation_scoped = true\n",
+            );
+            let folder = fixture();
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            for h in [&mut first, &mut second] {
+                h.app().open(Location::local(folder.path()));
+                wait(h, |h| {
+                    h.app().browser().column_entry_counts(0).is_some()
+                        && h.app().sidebar.is_started()
+                });
+                h.runtime()
+                    .update(|_, tx| tx.focus(crate::columns::VIEW, true));
+                while h.turn() {}
+            }
+
+            let left = KeyEvent {
+                key: Key::Left,
+                mods: Mods::default(),
+            };
+            let focused = |h: &mut Offscreen| {
+                let mut k = None;
+                h.runtime()
+                    .update(|_, tx| k = tx.focused().map(str::to_owned));
+                k
+            };
+            for h in [&mut first, &mut second] {
+                send_key(h, left.clone());
+                while h.turn() {}
+                assert_eq!(focused(h).as_deref(), Some(crate::columns::VIEW));
+            }
+
+            let toggle = KeyEvent {
+                key: Key::Text("\\".into()),
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            };
+            send_key(&mut first, toggle.clone());
+            while first.turn() {}
+            assert!(reads(&mut second, |s| !s.arrow_navigation_scoped));
+            send_key(&mut second, left.clone());
+            while second.turn() {}
+            assert!(
+                focused(&mut second)
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("sidebar-"))
+            );
+
+            send_key(&mut second, toggle);
+            while second.turn() {}
+            assert!(reads(&mut first, |s| s.arrow_navigation_scoped));
+            send_key(&mut first, left);
+            while first.turn() {}
+            assert_eq!(focused(&mut first).as_deref(), Some(crate::columns::VIEW));
+        },
+    );
+}
+
+#[test]
+fn view_grouping_column_sizes_and_sidebar_propagate_across_windows() {
+    in_proc(
+        "view_grouping_column_sizes_and_sidebar_propagate_across_windows",
+        || {
+            write_settings(
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\ncolumns_show_sizes = false\n",
+            );
+            let folder = fixture();
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let mut chooser = open_chooser(ui, shell::share_settings(first.app()), folder.path());
+            chooser.app().open(Location::local(folder.path()));
+
+            let entry = |h: &Offscreen, name: &str| {
+                h.app()
+                    .browser()
+                    .with_column_entries(0, |es| {
+                        es.iter().find(|e| e.display_name == name).cloned()
+                    })
+                    .flatten()
+            };
+            for h in [&mut first, &mut second] {
+                h.app().open(Location::local(folder.path()));
+                wait(h, |h| {
+                    h.app().sidebar.is_started()
+                        && entry(h, "documents")
+                            .is_some_and(|e| e.modified_unix_seconds != MetadataValue::Unknown)
+                });
+            }
+            wait(&mut chooser, |h| h.app().sidebar.is_started());
+            assert_eq!(
+                entry(&second, "documents").unwrap().child_count,
+                MetadataValue::Unknown
+            );
+
+            first.runtime().update(|a, _| {
+                shell::saved(a).change(|s| s.columns_show_sizes = true);
+                a.columns.show_sizes(true);
+            });
+            wait(&mut second, |h| {
+                shell::preferences(h.app()).columns_show_sizes
+                    && entry(h, "documents")
+                        .is_some_and(|e| e.child_count != MetadataValue::Unknown)
+            });
+
+            first
+                .runtime()
+                .update(|a, tx| _ = commands::run(a, "view-list", On::Focus, tx));
+            wait(&mut second, |h| {
+                shell::shown_view(h.app()).is_some_and(|v| (v.shows)("list"))
+            });
+            for grouped in [true, false] {
+                first.runtime().update(move |a, tx| {
+                    shell::saved(a).change(move |s| s.group_by_type = grouped);
+                    crate::filter::close_for_regroup(a, tx);
+                    shell::regroup(a, tx);
+                });
+                wait(&mut second, |h| {
+                    h.app().browser().shows_type_groups(0) == grouped
+                });
+            }
+            first
+                .runtime()
+                .update(|a, tx| _ = commands::run(a, "view-icons", On::Focus, tx));
+            wait(&mut second, |h| {
+                shell::shown_view(h.app()).is_some_and(|v| (v.shows)("icons"))
+            });
+
+            // Sidebar steps propagate across browsers while chooser keeps its own width; sections propagate to all.
+            for step in [Step::Rail, Step::Hidden] {
+                first
+                    .runtime()
+                    .update(|a, tx| _ = commands::run(a, "toggle-sidebar", On::Focus, tx));
+                wait(&mut second, |h| h.app().sidebar.step() == step);
+                assert_eq!(chooser.app().sidebar.step(), Step::Full);
+            }
+            change(&mut first, |s| {
+                s.sidebar_pinned_collapsed = true;
+                s.sidebar_devices_collapsed = true;
+                s.sidebar_show_home = false;
+            });
+            wait(&mut second, |h| {
+                h.app().sidebar.collapsed_sections() == (true, true)
+                    && !h.app().sidebar.places().iter().any(|p| p.id == "home")
+            });
+            wait(&mut chooser, |h| {
+                h.app().sidebar.collapsed_sections() == (true, true)
+            });
+        },
+    );
+}
+
+#[test]
+fn unreadable_settings_notice_deduplicates_skips_inactive_chooser_and_hidden_window() {
+    const TITLE: &str = "Settings file can't be read";
+    in_proc(
+        "unreadable_settings_notice_deduplicates_skips_inactive_chooser_and_hidden_window",
+        || {
+            write_settings("show_hidden = [unclosed\n");
+            let folder = fixture();
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let mut chooser = open_chooser(ui, shell::share_settings(first.app()), folder.path());
+
+            // Hidden window cancels queued notice; chooser & inactive browser stay silent.
+            second.runtime().window_focus(false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            first.runtime().update(|a, tx| {
+                shell::saved(a).change(|s| s.folder_peeking = true);
+                shell::window_shown(a, false, tx);
+            });
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(!has_dialog(&first, TITLE));
+            first
+                .runtime()
+                .update(|a, tx| shell::window_shown(a, true, tx));
+            first.runtime().window_focus(false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            change(&mut chooser, |s| s.folder_peeking = false);
+            change(&mut first, |s| s.type_to_search = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            first.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(
+                !has_dialog(&first, TITLE)
+                    && !has_dialog(&second, TITLE)
+                    && !has_dialog(&chooser, TITLE)
+            );
+
+            // Active browser warns once; sibling does not duplicate.
+            change(&mut first, |s| s.show_hidden = true);
+            wait(&mut first, |h| has_dialog(h, TITLE));
+            assert!(!has_dialog(&second, TITLE) && !has_dialog(&chooser, TITLE));
+            dismiss_dialog(&mut first);
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            change(&mut second, |s| s.show_hidden = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(!has_dialog(&second, TITLE));
+        },
+    );
+}
+
+#[test]
+fn write_failure_and_folder_views_notices_route_deduplicate_and_rearm_across_windows() {
+    const SETTINGS_TITLE: &str = "Settings can't be saved";
+    const FOLDER_TITLE: &str = "Folder settings can't be saved";
+    in_proc(
+        "write_failure_and_folder_views_notices_route_deduplicate_and_rearm_across_windows",
+        || {
+            let folder = fixture();
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let mut chooser = open_chooser(ui, shell::share_settings(first.app()), folder.path());
+
+            let path = settings_path();
+            std::fs::create_dir_all(&path).unwrap();
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+
+            // Chooser & inactive browser stay silent; background failure routes to active window; recovery re-arms.
+            change(&mut chooser, |s| s.folder_peeking = true);
+            change(&mut first, |s| s.type_to_search = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            first.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(!has_dialog(&first, SETTINGS_TITLE));
+
+            change(&mut second, |s| s.folder_peeking = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(
+                has_dialog(&first, SETTINGS_TITLE)
+                    && !has_dialog(&second, SETTINGS_TITLE)
+                    && !has_dialog(&chooser, SETTINGS_TITLE)
+            );
+
+            dismiss_dialog(&mut first);
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            change(&mut second, |s| s.folder_peeking = true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(!has_dialog(&second, SETTINGS_TITLE));
+
+            std::fs::remove_dir(&path).unwrap();
+            change(&mut first, |s| s.folder_peeking = false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            change(&mut second, |s| s.folder_peeking = true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(has_dialog(&second, SETTINGS_TITLE) && !has_dialog(&first, SETTINGS_TITLE));
+            dismiss_dialog(&mut second);
+
+            // Folder-views notices follow the same routing, dedup, and re-arm rules.
+            let report = |h: &mut Offscreen| {
+                h.runtime().update(|a, _| {
+                    let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+                    shell::saved(a).report_folder_views_problem(
+                        NoticeProblem::WriteFailed,
+                        &folder_views_path(),
+                        &err,
+                    );
+                });
+            };
+            second.runtime().window_focus(false);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            report(&mut chooser);
+            report(&mut first);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(!has_dialog(&first, FOLDER_TITLE) && !has_dialog(&chooser, FOLDER_TITLE));
+            first.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            report(&mut first);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(has_dialog(&first, FOLDER_TITLE) && !has_dialog(&second, FOLDER_TITLE));
+
+            dismiss_dialog(&mut first);
+            first.runtime().window_focus(false);
+            second.runtime().window_focus(true);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            report(&mut second);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(!has_dialog(&second, FOLDER_TITLE));
+            first
+                .runtime()
+                .update(|a, _| shell::saved(a).folder_views_saved());
+            report(&mut second);
+            settle_hosts(&mut [&mut first, &mut second, &mut chooser]);
+            assert!(has_dialog(&second, FOLDER_TITLE));
+        },
+    );
+}

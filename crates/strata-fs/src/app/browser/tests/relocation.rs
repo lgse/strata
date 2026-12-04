@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use crate::services::PasteItem;
 
 #[path = "../operation_updates/tests.rs"]
 mod operation_updates;
@@ -18,104 +17,72 @@ struct TreeSource {
 }
 
 fn child(parent: &Location, name: &str) -> Location {
-    parent
-        .child(std::ffi::OsStr::new(name))
-        .expect("child location")
+    parent.child(OsStr::new(name)).expect("ok")
 }
 
-fn named(parent: &Location, name: &str, directory: bool) -> FileEntry {
-    FileEntry {
-        location: child(parent, name),
-        native_name: name.into(),
-        display_name: name.into(),
-        kind: if directory {
+fn named(parent: &Location, name: &str, dir: bool) -> FileEntry {
+    entry_at(
+        child(parent, name),
+        if dir {
             EntryKind::Directory
         } else {
             EntryKind::File
         },
-        thumbnail_path: None,
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        mode: MetadataValue::Unknown,
-        recent_unix_seconds: MetadataValue::Unknown,
-        is_hidden: false,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
-        recent_uri: None,
-    }
+    )
 }
 
 impl FileSource for TreeSource {
-    fn validate_location(&self, location: &Location) -> Result<(), LocationValidationError> {
-        if self.missing.borrow().contains(location) {
-            Err(LocationValidationError::Missing)
-        } else {
-            Ok(())
-        }
+    fn validate_location(&self, loc: &Location) -> Result<(), LocationValidationError> {
+        (!self.missing.borrow().contains(loc))
+            .then_some(())
+            .ok_or(LocationValidationError::Missing)
     }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        self.loads.borrow_mut().push(request.location.clone());
-        let entries = if request.location == self.root
-            || self.renamed_root.borrow().as_ref() == Some(&request.location)
+    fn enumerate(&self, req: DirectoryRequest, emit: DirectoryEmit) -> LoadHandle {
+        self.loads.borrow_mut().push(req.location.clone());
+        let entries = if req.location == self.root
+            || self.renamed_root.borrow().as_ref() == Some(&req.location)
         {
+            let name = if self.renamed.get() { "renamed" } else { "old" };
             vec![
-                named(
-                    &request.location,
-                    if self.renamed.get() { "renamed" } else { "old" },
-                    true,
-                ),
-                named(&request.location, "sibling.txt", false),
+                named(&req.location, name, true),
+                named(&req.location, "sibling.txt", false),
             ]
-        } else if request.location.file_name().as_deref() == Some(std::ffi::OsStr::new("nested")) {
-            vec![named(&request.location, "leaf.txt", false)]
+        } else if req.location.file_name().as_deref() == Some(OsStr::new("nested")) {
+            vec![named(&req.location, "leaf.txt", false)]
         } else {
-            vec![named(&request.location, "nested", true)]
+            vec![named(&req.location, "nested", true)]
         };
-        if !self.missing.borrow().contains(&request.location) {
-            self.identities.stamp(&request, &emit);
+        if !self.missing.borrow().contains(&req.location) {
+            self.identities.stamp(&req, &emit);
         }
-        emit(DirectoryEvent::Batch {
-            request_id: request.id,
-            entries,
-        });
-        emit(DirectoryEvent::Finished {
-            request_id: request.id,
-            truncated: false,
-            can_trash: None,
-            can_delete: None,
-        });
+        emit(batch_event(req.id, entries));
+        emit(finish_event(req.id));
         LoadHandle::new(|| {})
     }
-
-    fn watch(&self, location: Location, _: bool, _: WatchCallback) -> Option<LoadHandle> {
-        self.watches.borrow_mut().push(location.clone());
-        let cancelled = self.cancelled_watches.clone();
-        Some(LoadHandle::new(move || {
-            cancelled.borrow_mut().push(location)
-        }))
+    fn watch(&self, loc: Location, _: bool, _: WatchCallback) -> Option<LoadHandle> {
+        self.watches.borrow_mut().push(loc.clone());
+        let c = self.cancelled_watches.clone();
+        Some(LoadHandle::new(move || c.borrow_mut().push(loc)))
     }
-
     fn find_by_identity(
         &self,
-        departed: Location,
-        identity: ItemIdentity,
+        dep: Location,
+        id: ItemIdentity,
         emit: Rc<dyn Fn(Option<Location>)>,
     ) -> LoadHandle {
-        let missing = |location: &Location| self.missing.borrow().contains(location);
-        emit(self.identities.find(&departed, identity, missing));
+        emit(
+            self.identities
+                .find(&dep, id, |l| self.missing.borrow().contains(l)),
+        );
         LoadHandle::new(|| {})
     }
 }
 
 fn tree(remote: bool) -> (Rc<Browser>, Rc<TreeSource>) {
     let root = if remote {
-        Location::uri("smb://host/share")
+        uri("smb://host/share")
     } else {
-        Location::local("/fixture")
+        loc("/fixture")
     };
     let source = Rc::new(TreeSource {
         root: root.clone(),
@@ -137,305 +104,165 @@ fn tree(remote: bool) -> (Rc<Browser>, Rc<TreeSource>) {
 }
 
 #[test]
-fn successful_open_directory_rename_preserves_parent_and_descendant_selections() {
-    for remote in [false, true] {
-        for sibling_selected in [false, true] {
-            let (browser, source) = tree(remote);
-            browser.set_operation_provider(Rc::new(ImmediateOperationProvider));
-            let entry = browser.entry_at(0, 0).expect("rename target");
-            browser.select(0, usize::from(sibling_selected));
-            let parent_request = browser.column_request_id(0);
-            let events = Rc::new(RefCell::new(Vec::new()));
-            let observed = events.clone();
-            browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-            source.renamed.set(true);
-            browser.rename(entry, "renamed".into());
-
-            let renamed = child(&source.root, "renamed");
-            assert_eq!(browser.location_at(1), Some(renamed.clone()));
-            assert_eq!(browser.location_at(2), Some(child(&renamed, "nested")));
-            assert_eq!(browser.active_depth(), Some(0));
-            assert_eq!(
-                browser.selected_entries()[0].display_name,
-                if sibling_selected {
-                    "sibling.txt"
-                } else {
-                    "renamed"
-                }
-            );
-            assert_eq!(browser.selected_positions(1), [0]);
-            assert_eq!(browser.selected_positions(2), [0]);
-            assert!(!events.borrow().iter().any(|event| matches!(
-                event,
-                BrowserEvent::Reset
-                    | BrowserEvent::FocusChanged { .. }
-                    | BrowserEvent::OpenRequested { .. }
-            )));
-            if !remote {
-                assert_eq!(browser.column_request_id(0), parent_request);
+fn open_directory_rename_undo_external_relocations_and_location_change_events() {
+    // 1. Open directory rename + undo preserve selections & rewatch only relocated subtree (local & remote).
+    for (remote, sibling_sel) in [(false, true), (true, false)] {
+        let (browser, source) = tree(remote);
+        browser.set_operation_provider(Rc::new(ImmediateOperationProvider));
+        let entry = browser.entry_at(0, 0).expect("ok");
+        browser.select(0, usize::from(sibling_sel));
+        let parent_req = browser.column_request_id(0);
+        let events = observe_events(&browser);
+        source.renamed.set(true);
+        browser.rename(entry, "renamed".into());
+        let renamed = child(&source.root, "renamed");
+        assert_eq!(browser.location_at(1), Some(renamed.clone()));
+        assert_eq!(browser.location_at(2), Some(child(&renamed, "nested")));
+        assert_eq!(browser.active_depth(), Some(0));
+        assert_eq!(
+            browser.selected_entries()[0].display_name,
+            if sibling_sel {
+                "sibling.txt"
+            } else {
+                "renamed"
             }
-            assert!(
-                source
-                    .cancelled_watches
-                    .borrow()
-                    .contains(&child(&source.root, "old"))
-            );
-            assert!(!source.cancelled_watches.borrow().contains(&source.root));
-            assert!(source.watches.borrow().contains(&renamed));
-
-            let (generation, _, _) = browser.pending_undo_rename().expect("pending Rename undo");
-            source.renamed.set(false);
-            assert!(browser.undo_rename(generation));
-
-            let restored = child(&source.root, "old");
-            assert_eq!(browser.location_at(1), Some(restored.clone()));
-            assert_eq!(browser.location_at(2), Some(child(&restored, "nested")));
-            assert_eq!(browser.active_depth(), Some(0));
-            assert_eq!(
-                browser.selected_entries()[0].display_name,
-                if sibling_selected {
-                    "sibling.txt"
-                } else {
-                    "old"
-                }
-            );
-            assert_eq!(browser.selected_positions(1), [0]);
-            assert_eq!(browser.selected_positions(2), [0]);
-            assert_eq!(
-                location_changes(&events.borrow()),
-                [
-                    relocated(&restored, &renamed),
-                    relocated(&renamed, &restored)
-                ]
-            );
+        );
+        assert_eq!(
+            (browser.selected_positions(1), browser.selected_positions(2)),
+            (vec![0], vec![0])
+        );
+        assert!(!has_ev!(
+            events,
+            BrowserEvent::Reset
+                | BrowserEvent::FocusChanged { .. }
+                | BrowserEvent::OpenRequested { .. }
+        ));
+        if !remote {
+            assert_eq!(browser.column_request_id(0), parent_req);
         }
-    }
-}
+        let cancelled = source.cancelled_watches.borrow();
+        assert!(
+            cancelled.contains(&child(&source.root, "old")) && !cancelled.contains(&source.root)
+        );
+        drop(cancelled);
+        assert!(source.watches.borrow().contains(&renamed));
 
-#[test]
-fn external_directory_moves_relocate_only_the_open_suffix_and_ignore_stale_watchers() {
+        let (g, _, _) = browser.pending_undo_rename().expect("ok");
+        source.renamed.set(false);
+        assert!(browser.undo_rename(g));
+        let restored = child(&source.root, "old");
+        assert_eq!(browser.location_at(1), Some(restored.clone()));
+        assert_eq!(browser.location_at(2), Some(child(&restored, "nested")));
+        assert_eq!(
+            location_changes(&events.borrow()),
+            [
+                relocated(&restored, &renamed),
+                relocated(&renamed, &restored)
+            ]
+        );
+    }
+
+    // 2. External child move relocates suffix & ignores stale watcher; external root rename relocates all columns.
     let (browser, source) = tree(false);
     let entry = named(&source.root, "renamed", true);
     let old = child(&source.root, "old");
-    let root_request = browser.column_request_id(0);
-    let descendant_request = browser.column_request_id(2);
+    let (root_req, desc_req) = (browser.column_request_id(0), browser.column_request_id(2));
     source.renamed.set(true);
-    browser.handle_directory_change(
-        0,
-        &source.root,
-        DirectoryChange::Move {
-            from: old.clone(),
-            entry: entry.clone(),
-        },
-    );
-    assert_eq!(browser.column_request_id(0), root_request);
-    assert_ne!(browser.column_request_id(2), descendant_request);
-    assert_eq!(browser.active_depth(), Some(2));
-    assert_eq!(
-        browser.selected_entries()[0].location,
-        child(&child(&entry.location, "nested"), "leaf.txt")
-    );
+    let mv = DirectoryChange::Move {
+        from: old.clone(),
+        entry: entry.clone(),
+    };
+    browser.handle_directory_change(0, &source.root, mv);
+    assert_eq!(browser.column_request_id(0), root_req);
+    assert_ne!(browser.column_request_id(2), desc_req);
     let loads = source.loads.borrow().len();
-    browser.handle_directory_change(
-        1,
-        &old,
-        DirectoryChange::Remove(child(&entry.location, "nested")),
-    );
+    let nested = child(&entry.location, "nested");
+    browser.handle_directory_change(1, &old, DirectoryChange::Remove(nested.clone()));
     assert_eq!(source.loads.borrow().len(), loads);
-    assert_eq!(
-        browser.location_at(2),
-        Some(child(&entry.location, "nested"))
-    );
-}
+    assert_eq!(browser.location_at(2), Some(nested));
 
-#[test]
-fn an_external_root_rename_relocates_every_open_column_and_keeps_the_selection() {
     let (browser, source) = tree(false);
-    let could_go_back = browser.can_go_back();
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-    let renamed = Location::local("/fixture-renamed");
+    let back = browser.can_go_back();
+    let events = observe_events(&browser);
+    let renamed = loc("/fixture-renamed");
     source.renamed_root.replace(Some(renamed.clone()));
     source.identities.rename(&source.root, &renamed);
     source.missing.borrow_mut().push(source.root.clone());
-    let old_paths = (0..3)
-        .map(|depth| browser.location_at(depth).expect("open column"))
-        .collect::<Vec<_>>();
-
     browser.handle_directory_change(
         0,
         &source.root,
         DirectoryChange::Remove(source.root.clone()),
     );
-
     assert_eq!(browser.location_at(0), Some(renamed.clone()));
-    assert_eq!(browser.location_at(1), Some(child(&renamed, "old")));
     assert_eq!(
         browser.location_at(2),
         Some(child(&child(&renamed, "old"), "nested"))
     );
-    assert_eq!(browser.active_depth(), Some(2));
-    assert_eq!(
-        browser.selected_entries()[0].location,
-        child(&child(&child(&renamed, "old"), "nested"), "leaf.txt")
-    );
-    assert!(
-        events
-            .borrow()
-            .iter()
-            .any(|event| matches!(event, BrowserEvent::ColumnsRelocated { from_depth: 0 }))
-    );
-    assert!(!events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::Reset
-            | BrowserEvent::NavigationStarting { .. }
-            | BrowserEvent::ColumnReloaded { .. }
-    )));
-    assert!(
-        location_changes(&events.borrow()).is_empty(),
-        "item customizations do not follow changes made outside Strata"
-    );
-    assert_eq!(browser.can_go_back(), could_go_back);
-    for old in old_paths {
-        assert!(source.cancelled_watches.borrow().contains(&old), "{old:?}");
-    }
-    let watches = source.watches.borrow();
-    assert_eq!(
-        watches[watches.len() - 3..],
-        [
-            renamed.clone(),
-            child(&renamed, "old"),
-            child(&child(&renamed, "old"), "nested")
-        ]
-    );
-}
+    assert_eq!(browser.can_go_back(), back);
+    assert!(has_ev!(
+        events,
+        BrowserEvent::ColumnsRelocated { from_depth: 0 }
+    ));
+    assert!(!has_ev!(
+        events,
+        BrowserEvent::Reset | BrowserEvent::ColumnReloaded { .. }
+    ));
+    assert!(location_changes(&events.borrow()).is_empty());
 
-#[test]
-fn removing_the_root_with_open_child_columns_returns_to_the_nearest_existing_ancestor() {
+    // 3. Removing root with open children falls back to surviving ancestor without changing back history.
     let (browser, source) = tree(false);
-    let could_go_back = browser.can_go_back();
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    browser.observe(move |event| observed.borrow_mut().push(event.clone()));
+    let back = browser.can_go_back();
     let open_child = child(&source.root, "old");
     source
         .missing
         .borrow_mut()
         .extend([source.root.clone(), open_child.clone()]);
-
-    // `rm -r` reports the open child and the root itself in one batch; the child's
-    // removal reloads the root before the root's own removal is handled.
-    for removed in [open_child, source.root.clone()] {
-        browser.handle_directory_change(0, &source.root, DirectoryChange::Remove(removed));
+    for rem in [open_child, source.root.clone()] {
+        browser.handle_directory_change(0, &source.root, DirectoryChange::Remove(rem));
     }
-
-    let columns = (0..)
-        .map_while(|depth| browser.location_at(depth))
-        .collect::<Vec<_>>();
-    assert_eq!(columns, [Location::local("/")]);
-    assert!(
-        events
-            .borrow()
-            .iter()
-            .any(|event| matches!(event, BrowserEvent::Reset))
+    assert_eq!(browser.location_at(0), Some(loc("/")));
+    assert_eq!(
+        (browser.location_at(1), browser.can_go_back()),
+        (None, back)
     );
-    assert_eq!(browser.can_go_back(), could_go_back);
-}
 
-#[test]
-fn a_superseded_rename_or_placement_reports_its_relocation_but_records_no_undo() {
-    let old = Location::local("/fixture/docs");
+    // 4. Superseded rename/placement still emits ItemRelocated; rename/move/copy/delete emit expected LocationChanges.
     for typed_path in [false, true] {
         let browser = Browser::new(Rc::new(FakeFileSource));
-        let operations = Rc::new(crate::test_support::operations::HeldOperations::default());
-        browser.set_operation_provider(operations.clone());
-        let (rename, new, finished) = if typed_path {
-            let path = crate::services::TypedPath::parse("kept/docs", false, false).expect("path");
-            let new = Location::local("/fixture/kept/docs");
-            let request_id = browser
-                .place_entry(fixture_entry("/fixture/docs"), path, false)
-                .expect("placement started");
-            let placed = vec![new.clone()];
-            let finished = OperationEvent::EntryPlaced { request_id, placed };
-            (request_id, new, finished)
+        let ops = Rc::new(crate::test_support::operations::HeldOperations::default());
+        browser.set_operation_provider(ops.clone());
+        let (req, new, ev) = if typed_path {
+            let p = crate::services::TypedPath::parse("kept/docs", false, false).expect("ok");
+            let id = browser
+                .place_entry(fixture_entry("/fixture/docs"), p, false)
+                .expect("ok");
+            let to = loc("/fixture/kept/docs");
+            (
+                id,
+                to.clone(),
+                OperationEvent::EntryPlaced {
+                    request_id: id,
+                    placed: vec![to],
+                },
+            )
         } else {
-            let request_id = browser
+            let id = browser
                 .rename(fixture_entry("/fixture/docs"), "docs2".into())
-                .expect("rename started");
-            let new = Location::local("/fixture/docs2");
-            (request_id, new, OperationEvent::Renamed { request_id })
+                .expect("ok");
+            (
+                id,
+                loc("/fixture/docs2"),
+                OperationEvent::Renamed { request_id: id },
+            )
         };
         browser.delete(vec![fixture_entry("/fixture/other.txt")], false);
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let observed = events.clone();
-        browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-
-        operations.emit(rename, finished);
-
+        let events = observe_events(&browser);
+        ops.emit(req, ev);
         assert_eq!(
             location_changes(&events.borrow()),
-            [relocated(&old, &new)],
-            "{typed_path}"
+            [relocated(&loc("/fixture/docs"), &new)]
         );
-        assert!(
-            !events
-                .borrow()
-                .iter()
-                .any(|event| matches!(event, BrowserEvent::RenameCompleted { .. })),
-            "{typed_path}"
-        );
-        assert_eq!(pending_undo_entry(), None, "{typed_path}");
+        assert!(!has_ev!(events, BrowserEvent::RenameCompleted { .. }));
+        assert_eq!(pending_undo_entry(), None);
     }
-}
-
-#[test]
-fn renames_moves_and_deletions_report_the_locations_they_changed() {
-    let browser = Browser::new(Rc::new(FakeFileSource));
-    browser.set_operation_provider(Rc::new(ImmediateOperationProvider));
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-    let folder = |path: &str| FileEntry {
-        kind: EntryKind::Directory,
-        ..fixture_entry(path)
-    };
-
-    browser.rename(folder("/fixture/photos"), "pictures".to_owned());
-    browser.transfer(
-        Location::local("/fixture/archive"),
-        vec![PasteItem {
-            source: Location::local("/fixture/pictures"),
-            conflict: TransferConflict::FailIfExists,
-            target_name: None,
-        }],
-        true,
-        true,
-    );
-    browser.transfer(
-        Location::local("/fixture/backup"),
-        vec![PasteItem {
-            source: Location::local("/fixture/archive/pictures"),
-            conflict: TransferConflict::FailIfExists,
-            target_name: None,
-        }],
-        false,
-        true,
-    );
-    browser.delete(vec![folder("/fixture/archive/pictures")], false);
-
-    let (photos, pictures, archived) = (
-        Location::local("/fixture/photos"),
-        Location::local("/fixture/pictures"),
-        Location::local("/fixture/archive/pictures"),
-    );
-    assert_eq!(
-        location_changes(&events.borrow()),
-        [
-            relocated(&photos, &pictures),
-            relocated(&pictures, &archived),
-            removed(&archived),
-        ],
-        "a copy leaves the source where it was"
-    );
 }

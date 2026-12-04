@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gio::prelude::*;
 
-use super::{ActiveOperation, MountTable, mount_watch};
+use super::{ActiveOperation, MountTable, gio_close, mount_watch};
 
 pub struct EmptyTrashOutcome {
     pub(crate) deleted: usize,
@@ -21,12 +21,13 @@ impl EmptyTrashOutcome {
         file: &gio::File,
         info: &gio::FileInfo,
         result: Result<(), glib::Error>,
+        cancellable: &gio::Cancellable,
     ) {
         let Err(error) = result else {
             self.deleted += 1;
             return;
         };
-        if already_removed(file, &error).await {
+        if already_removed(file, &error, cancellable).await {
             self.deleted += 1;
             return;
         }
@@ -39,18 +40,27 @@ impl EmptyTrashOutcome {
 }
 
 /// gvfs reports a generic failure when its expunge rename fails after the item is already gone (#1854).
-async fn already_removed(file: &gio::File, error: &glib::Error) -> bool {
+pub(super) async fn already_removed(
+    file: &gio::File,
+    error: &glib::Error,
+    cancellable: &gio::Cancellable,
+) -> bool {
     if error.matches(gio::IOErrorEnum::NotFound) {
         return true;
     }
-    if error.matches(gio::IOErrorEnum::Cancelled) {
+    if error.matches(gio::IOErrorEnum::Cancelled) || cancellable.is_cancelled() {
         return false;
     }
-    file.query_info_future(
-        "standard::type",
-        gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-        glib::Priority::DEFAULT,
-    )
+    let cancellable = cancellable.clone();
+    gio::GioFuture::new(file, move |file, _, result| {
+        file.query_info_async(
+            "standard::type",
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            glib::Priority::DEFAULT,
+            Some(&cancellable),
+            move |output| result.resolve(output),
+        );
+    })
     .await
     .is_err_and(|probe| probe.matches(gio::IOErrorEnum::NotFound))
 }
@@ -58,6 +68,7 @@ async fn already_removed(file: &gio::File, error: &glib::Error) -> bool {
 /// Deletes one batch at a time, independently of any prior measurement's budget or truncation.
 pub async fn empty_trash(
     root: &gio::File,
+    cancellable: &gio::Cancellable,
     on_progress: impl FnMut(usize),
 ) -> Result<EmptyTrashOutcome, glib::Error> {
     let roots = trash_file_roots(
@@ -65,7 +76,7 @@ pub async fn empty_trash(
         &mount_watch::latest(),
         rustix::process::getuid().as_raw(),
     );
-    empty_releasing(root, roots, on_progress).await
+    empty_releasing(root, roots, cancellable, on_progress).await
 }
 
 fn trash_file_roots(home_trash: &Path, mounts: &MountTable, uid: u32) -> Vec<PathBuf> {
@@ -77,38 +88,87 @@ fn trash_file_roots(home_trash: &Path, mounts: &MountTable, uid: u32) -> Vec<Pat
     roots
 }
 
+fn normalize_cancelled<T>(
+    cancellable: &gio::Cancellable,
+    result: Result<T, glib::Error>,
+) -> Result<T, glib::Error> {
+    cancellable.set_error_if_cancelled()?;
+    result
+}
+
+async fn next_children(
+    enumerator: &gio::FileEnumerator,
+    cancellable: &gio::Cancellable,
+) -> Result<Vec<gio::FileInfo>, glib::Error> {
+    cancellable.set_error_if_cancelled()?;
+    let cancellable = cancellable.clone();
+    gio::GioFuture::new(enumerator, move |enumerator, _, result| {
+        enumerator.next_files_async(
+            64,
+            glib::Priority::DEFAULT,
+            Some(&cancellable),
+            move |output| result.resolve(output),
+        );
+    })
+    .await
+}
+
+async fn delete_file(file: &gio::File, cancellable: &gio::Cancellable) -> Result<(), glib::Error> {
+    cancellable.set_error_if_cancelled()?;
+    let cancellable = cancellable.clone();
+    gio::GioFuture::new(file, move |file, _, result| {
+        file.delete_async(glib::Priority::DEFAULT, Some(&cancellable), move |output| {
+            result.resolve(output)
+        });
+    })
+    .await
+}
+
 async fn empty_releasing(
     root: &gio::File,
     roots: Vec<PathBuf>,
+    cancellable: &gio::Cancellable,
     mut on_progress: impl FnMut(usize),
 ) -> Result<EmptyTrashOutcome, glib::Error> {
+    cancellable.set_error_if_cancelled()?;
     let operation = ActiveOperation::begin([]);
-    operation
-        .release_lexically(roots, &gio::Cancellable::new())
-        .await;
-    let enumerator = root
-        .enumerate_children_future(
+    operation.release_lexically(roots, cancellable).await;
+    cancellable.set_error_if_cancelled()?;
+    let enumerator = normalize_cancelled(
+        cancellable,
+        gio_close::enumerate_children(
+            root,
             "standard::name,standard::display-name",
             gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-            glib::Priority::DEFAULT,
+            Some(cancellable),
         )
-        .await?;
+        .await,
+    )?;
     let mut outcome = EmptyTrashOutcome {
         deleted: 0,
         failed: 0,
         errors: Vec::new(),
     };
     loop {
-        let children = enumerator
-            .next_files_future(64, glib::Priority::DEFAULT)
-            .await?;
+        let children =
+            normalize_cancelled(cancellable, next_children(&enumerator, cancellable).await)?;
         if children.is_empty() {
             break;
         }
         for info in children {
+            cancellable.set_error_if_cancelled()?;
             let file = root.child(info.name());
-            let result = file.delete_future(glib::Priority::DEFAULT).await;
-            outcome.record_deletion(&file, &info, result).await;
+            let result = delete_file(&file, cancellable).await;
+            cancellable.set_error_if_cancelled()?;
+            if let Err(error) = &result
+                && error.matches(gio::IOErrorEnum::Cancelled)
+            {
+                return Err(error.clone());
+            }
+            outcome
+                .record_deletion(&file, &info, result, cancellable)
+                .await;
+            cancellable.set_error_if_cancelled()?;
         }
         on_progress(outcome.deleted + outcome.failed);
     }

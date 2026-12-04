@@ -3,7 +3,7 @@
 use std::rc::{Rc, Weak};
 
 use crate::{
-    app::navigation::{LoadState, NavigationPath},
+    app::navigation::{LoadState, NavigationPath, NavigationState},
     model::Location,
     services::{DirectoryRequest, LocationValidationError},
 };
@@ -25,16 +25,25 @@ impl Browser {
 
     pub(super) fn descend_with_selection(self: &Rc<Self>, descent: Descent) {
         let _update = self.navigation_update();
+        if descent.keep_parent_active {
+            // Child-column mirroring keeps the parent active and only cancels a pending
+            // validation, matching `truncate_columns` and `escape`.
+            if self.pending_navigation_generation().is_some() {
+                self.bump_navigation_generation();
+            }
+            if self.is_open_child(descent.parent_depth, &descent.location) {
+                return;
+            }
+            self.close_peek();
+            self.descend_validated(descent);
+            return;
+        }
         self.cancel_deferred_reveal();
         self.bump_navigation_generation();
         if self.is_open_child(descent.parent_depth, &descent.location) {
             return;
         }
         self.close_peek();
-        if descent.keep_parent_active {
-            self.descend_validated(descent);
-            return;
-        }
         self.validate_descent(descent);
     }
 
@@ -219,28 +228,44 @@ impl Browser {
         self.truncate_columns(depth, true);
     }
 
-    /// Columns shown again after another view: the active column's child column
-    /// follows its selection. Closes a child the selection no longer holds and
-    /// returns the lone selected folder that should open in its place.
-    pub fn follow_selection_on_return(self: &Rc<Self>) -> Option<(usize, Location)> {
+    pub fn leave_columns(&self) {
+        let state = self.state.borrow();
+        let departure = state.active_depth().and_then(|depth| {
+            Some(ColumnsDeparture {
+                depth,
+                parent_location: state.location_at(depth)?,
+                open_child: state.location_at(depth + 1)?,
+                selection_revision: state.selection_revision(),
+                navigation_generation: self.navigation_generation(),
+            })
+        });
+        self.columns_departure.replace(departure);
+    }
+
+    pub fn follow_selection_on_return(self: &Rc<Self>, mirrors: bool) -> Option<(usize, Location)> {
         // Closing or opening a column would drop a navigation still validating.
         if self.pending_navigation_generation().is_some() {
             return None;
         }
         let depth = self.active_depth()?;
-        let (open_child, selected, load_cursor) = {
+        let (open_child, keep_open_child, selected, load_cursor) = {
             let state = self.state.borrow();
             // A loading column has not restored its selection yet.
             if state.columns.get(depth)?.load_state == LoadState::Loading {
                 return None;
             }
+            let open_child = state.location_at(depth + 1);
             let selected: Vec<_> = state
                 .selected_positions(depth)
                 .into_iter()
                 .filter_map(|position| state.entry_at(depth, position))
                 .collect();
+            let departure = self.columns_departure.borrow_mut().take();
+            let keep_open_child = !mirrors
+                && departure.is_some_and(|left| left.matches(&state, self.navigation_generation()));
             (
-                state.location_at(depth + 1),
+                open_child,
+                keep_open_child,
                 selected,
                 state.selection_is_load_cursor(),
             )
@@ -248,11 +273,15 @@ impl Browser {
         if open_child
             .as_ref()
             .is_some_and(|child| selected.iter().any(|entry| &entry.location == child))
+            || keep_open_child
         {
             return None;
         }
         if open_child.is_some() {
             self.truncate_columns(depth + 1, false);
+        }
+        if !mirrors {
+            return None;
         }
         // A cursor a load placed on its own is not a choice to open that folder.
         match selected.as_slice() {
@@ -308,10 +337,16 @@ impl Browser {
         self.external_change_focus.get()
     }
 
-    /// Whether the `FocusChanged` being observed only moves a finished load's cursor,
-    /// so it must not pull focus from elsewhere in the window.
+    /// Whether the focus or selection event being observed comes from a folder load or rescan.
     pub fn focus_follows_background_load(&self) -> bool {
         self.background_load_focus.get()
+    }
+
+    /// Marks focus and selection events emitted by `publish` as following a folder load or rescan.
+    pub(super) fn publish_background_load(&self, publish: impl FnOnce()) {
+        let was = self.background_load_focus.replace(true);
+        publish();
+        self.background_load_focus.set(was);
     }
 
     pub fn commit_peek(self: &Rc<Self>) {
@@ -370,9 +405,6 @@ impl Browser {
         }
     }
 
-    /// Drops the columns before `depth`, keeping the ones after it, and leaves
-    /// focus, the cursor and a multi-selection in what becomes the first column.
-    /// False when nothing was re-rooted.
     pub fn make_first_column(self: &Rc<Self>, depth: usize) -> bool {
         if (depth..)
             .map_while(|depth| self.location_at(depth))
@@ -396,7 +428,12 @@ impl Browser {
             }
             LoadSelection::Target(filled)
         } else {
-            cursor.map_or(LoadSelection::FirstEntry, LoadSelection::Prefer)
+            cursor.map_or(LoadSelection::FirstEntry, |location| {
+                LoadSelection::Prefer {
+                    location,
+                    fallback_position: None,
+                }
+            })
         };
         let target = self.state.borrow_mut().go_to_column(depth);
         let Some(target) = target else {
@@ -407,19 +444,45 @@ impl Browser {
     }
 
     pub(super) fn restore_path(self: &Rc<Self>, path: NavigationPath) {
-        let preferred = path
-            .locations()
-            .last()
-            .and_then(|destination| self.came_from_child(destination));
         let Some(depth) = path.locations().len().checked_sub(1) else {
             return;
         };
-        let selection = preferred.map_or(LoadSelection::FirstEntry, LoadSelection::Prefer);
+        let destination = &path.locations()[depth];
+        let (preferred, fallback_position) = self.preferred_child_on_restore(depth, destination);
+        let selection = match preferred {
+            Some(location) => LoadSelection::Prefer {
+                location,
+                fallback_position,
+            },
+            None => LoadSelection::FirstEntry,
+        };
         self.restore_path_focused(path, depth, selection);
     }
 
-    /// Restores `path` with focus in the column at `focus`, which selects
-    /// `selection` once it loads.
+    fn preferred_child_on_restore(
+        &self,
+        depth: usize,
+        destination: &Location,
+    ) -> (Option<Location>, Option<usize>) {
+        let open_child = {
+            let state = self.state.borrow();
+            state
+                .columns
+                .get(depth)
+                .filter(|column| column.location == *destination)
+                .and_then(|_| state.columns.get(depth + 1))
+                .map(|child| child.location.clone())
+        };
+        let preferred = open_child.or_else(|| self.came_from_child(destination));
+        let fallback_position = preferred.as_ref().and_then(|child| {
+            let state = self.state.borrow();
+            (state.location_at(depth).as_ref() == Some(destination))
+                .then(|| state.location_position(depth, child))
+                .flatten()
+        });
+        (preferred, fallback_position)
+    }
+
     fn restore_path_focused(
         self: &Rc<Self>,
         path: NavigationPath,
@@ -506,10 +569,47 @@ impl Descent {
     }
 }
 
-/// A descent waiting for its folder to validate, dropped when the
-/// navigation moved on or the parent column changed.
 struct PendingDescent {
     generation: u64,
     parent_location: Option<Location>,
     descent: Descent,
+}
+
+/// Open child snapshot captured when leaving Columns view.
+#[derive(Clone, Debug)]
+pub(super) struct ColumnsDeparture {
+    depth: usize,
+    parent_location: Location,
+    open_child: Location,
+    selection_revision: u64,
+    navigation_generation: u64,
+}
+
+impl ColumnsDeparture {
+    fn matches(&self, state: &NavigationState, navigation_generation: u64) -> bool {
+        let Some(depth) = state.active_depth() else {
+            return false;
+        };
+        if self.depth != depth
+            || self.selection_revision != state.selection_revision()
+            || self.navigation_generation != navigation_generation
+        {
+            return false;
+        }
+        let Some(column) = state.columns.get(depth) else {
+            return false;
+        };
+        column.location == self.parent_location
+            && state.location_at(depth + 1).as_ref() == Some(&self.open_child)
+            && column.lists_directory(&self.open_child)
+    }
+
+    pub(super) fn rebase(&mut self, from: &Location, to: &Location) {
+        if let Some(relocated) = self.parent_location.rebase(from, to) {
+            self.parent_location = relocated;
+        }
+        if let Some(relocated) = self.open_child.rebase(from, to) {
+            self.open_child = relocated;
+        }
+    }
 }

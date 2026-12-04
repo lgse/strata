@@ -5,10 +5,16 @@ set -Eeuo pipefail
 REPOSITORY="lgse/strata"
 APP_ID="io.github.lgse.Strata"
 MIN_GLIBC="2.39"
+# Linked libraries, then what the interface loads at run time: Wayland and X11 clients, the
+# Vulkan loader, and PulseAudio's client library for sound in previews.
 REQUIRED_PACKAGES=(
-  bubblewrap desktop-file-utils ffmpeg ffmpegthumbnailer fontconfig gst-libav gstreamer
-  gst-plugins-base gst-plugins-good gtk4 gtksourceview5 gvfs poppler-glib xdg-utils
+  bubblewrap cairo desktop-file-utils ffmpeg ffmpegthumbnailer fontconfig gdk-pixbuf2 glib2
+  gvfs libpulse libx11 libxcursor libxi libxkbcommon libxkbcommon-x11 libxrandr pango poppler-glib
+  vulkan-icd-loader wayland xdg-utils
 )
+# This script is served from `main` and installs the latest release, which is a 1.x GTK
+# build until the first Rune release is out. Remove these once it is.
+REQUIRED_PACKAGES+=(gst-libav gstreamer gst-plugins-base gst-plugins-good gtk4 gtksourceview5)
 RAW_PREVIEW_PACKAGES=(imagemagick libraw dcraw)
 # Raw Ed25519 public keys; keep in sync with data/update-keys.json, the updater's trust store.
 RELEASE_PUBLIC_KEYS=(
@@ -610,7 +616,7 @@ case "$(installer_locale)" in
     [reveal_ready]='Strata giờ xử lý các yêu cầu “Mở vị trí tệp”.'
     [reveal_relogin]='Đã cài dịch vụ FileManager1 nhưng không thể tải lại bus phiên. Hãy đăng xuất rồi đăng nhập lại để dùng Strata cho các yêu cầu “Mở vị trí tệp”.'
     [chooser_hint]='Dùng Strata cho hộp thoại portal. Sẽ khởi động lại dịch vụ; hãy đóng các hộp thoại tệp trước.'
-    [smb]='Chia sẻ mạng Windows'
+    [smb]='Thư mục chia sẻ trên mạng Windows'
     [smb_hint]='Cài hỗ trợ SMB tùy chọn để duyệt các thư mục chia sẻ mạng.'
     [raw]='Hỗ trợ ảnh RAW'
     [raw_hint]='Cài thêm bộ giải mã hình ảnh để xem trước nhiều định dạng hơn.'
@@ -1543,7 +1549,6 @@ install_arch_dependencies() {
   [[ $WITH_RAW != yes ]] || requested+=("${RAW_PREVIEW_PACKAGES[@]}")
   [[ $WITH_FILE_CHOOSER != yes ]] || requested+=(xdg-desktop-portal)
   for package in "${requested[@]}"; do
-    [[ $package == github-cli ]] && command -v gh >/dev/null 2>&1 && continue
     pacman -Q "$package" >/dev/null 2>&1 || missing+=("$package")
   done
 
@@ -1760,8 +1765,10 @@ main() {
   choose_installation "$arch_based" "$omarchy_major"
   show_installation_plan
   if [[ $arch_based != yes ]]; then
-    printf '\nStrata needs GTK 4.12+, GtkSourceView 5, Poppler GLib, Fontconfig, Bubblewrap,\n'
-    printf 'FFmpeg, ffmpegthumbnailer, GStreamer plugins, and the GVfs UDisks2 volume monitor.\n'
+    printf '\nStrata needs Poppler GLib, Pango, Cairo, GDK Pixbuf, Fontconfig, libxkbcommon,\n'
+    printf 'the Wayland or X11 client libraries, Bubblewrap, FFmpeg, ffmpegthumbnailer, and the\n'
+    printf 'GVfs UDisks2 volume monitor. A Vulkan driver and PulseAudio or ALSA are optional.\n'
+    printf 'A 1.x release also needs GTK 4.12+, GtkSourceView 5, and GStreamer plugins.\n'
     printf 'For the volume monitor, install gvfs-daemons on Debian/Ubuntu or gvfs on Fedora.\n'
     prompt "Have you installed the equivalent packages for this distribution?" \
       || die "Install the runtime dependencies, then run this installer again."

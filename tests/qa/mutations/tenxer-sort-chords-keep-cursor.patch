@@ -1,0 +1,11 @@
+diff --git a/crates/strata-app/src/tenxer/chords.rs b/crates/strata-app/src/tenxer/chords.rs
+--- a/crates/strata-app/src/tenxer/chords.rs
++++ b/crates/strata-app/src/tenxer/chords.rs
+@@ -82,6 +82,6 @@ fn sort_choice(press: &KeyPress) -> Option<(SortKey, SortDirection)> {
+                 .into_iter()
+                 .filter(|(_, sort_key)| *sort_key != SortKey::Unsorted)
+                 .find(|(step, _)| reversed(*step))
+-                .map(|(_, sort_key)| (sort_key, SortDirection::Descending))
++                .map(|(_, sort_key)| (sort_key, SortDirection::Ascending))
+         })
+ }

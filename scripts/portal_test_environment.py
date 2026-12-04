@@ -12,6 +12,5 @@ def isolated_process_environment(root):
     ):
         environment[key] = str(root / directory)
     environment["GIO_USE_VFS"] = "local"
-    environment["GDK_DEBUG"] = "no-portals"
-    environment["GTK_A11Y"] = "none"
+    environment["NO_AT_BRIDGE"] = "1"
     return environment

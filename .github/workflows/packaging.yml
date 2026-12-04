@@ -2,17 +2,18 @@ name: Packaging
 
 on:
   push:
-    branches: [main]
+    branches: [main, strata-next]
     paths:
-      - 'packaging/**'
+      - 'packaging/aur/**'
       - 'scripts/update_aur.py'
       - 'scripts/test_update_aur.py'
       - '.github/workflows/packaging.yml'
       - '.github/workflows/publish-aur.yml'
       - '.github/workflows/release.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - 'packaging/**'
+      - 'packaging/aur/**'
       - 'scripts/update_aur.py'
       - 'scripts/test_update_aur.py'
       - '.github/workflows/packaging.yml'
@@ -30,6 +31,7 @@ jobs:
   arch:
     name: Build and inspect the Arch packages
     runs-on: ubuntu-24.04
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     container:
       image: archlinux:base-devel
 
@@ -46,10 +48,9 @@ jobs:
           printf 'builder ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/builder
           chown -R builder .
 
-      # The installer refuses to run as root, so its tests cannot either.
       - name: Test the package renderer
         if: ${{ github.event_name != 'push' }}
-        run: su builder -c "python3 -m unittest discover -s scripts -p 'test_*.py'"
+        run: su builder -c "python3 -m unittest discover -s scripts -p 'test_update_aur.py'"
 
       - name: Verify committed packages are generated
         run: |

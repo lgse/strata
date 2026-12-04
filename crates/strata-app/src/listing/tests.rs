@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: MIT
+
+use std::path::Path;
+
+use strata_components::contract::{EntryKind, EntrySource, LinkTarget};
+use strata_core::model::{
+    EntryKind as Kind, FileEntry, Location, MetadataValue as MV, ViewPreferences,
+};
+use strata_fs::{app::compare_type_groups, services::entry_type};
+
+use super::{Column, Described, Edit, Load, Row, TypeGroup};
+use crate::slots::Ids;
+
+const FOLDER: &str = "/listing";
+
+fn entry(name: &str) -> FileEntry {
+    let kind = if name.ends_with('/') {
+        Kind::Directory
+    } else {
+        Kind::File
+    };
+    let name = name.trim_end_matches('/');
+    FileEntry {
+        location: Location::local(Path::new(FOLDER).join(name)),
+        thumbnail_path: None,
+        native_name: name.into(),
+        display_name: name.to_owned(),
+        kind,
+        size: MV::Unknown,
+        modified_unix_seconds: MV::Unknown,
+        created_unix_seconds: MV::Unknown,
+        recent_unix_seconds: MV::Unknown,
+        recent_uri: None,
+        mode: MV::Unknown,
+        image_dimensions: MV::Unknown,
+        child_count: MV::Unknown,
+        duration_seconds: MV::Unknown,
+        listable: MV::Unknown,
+        is_hidden: name.starts_with('.'),
+    }
+}
+
+fn rows(ids: &Ids, names: &[&str]) -> Vec<Row> {
+    names.iter().map(|n| Row::of(&entry(n), ids)).collect()
+}
+
+fn col(ids: &Ids, names: &[&str]) -> Column {
+    let mut c = Column::new(Location::local(FOLDER), false, None);
+    c.apply(Edit::Replace(rows(ids, names)));
+    c
+}
+
+fn shown(c: &Column) -> Vec<String> {
+    (0..c.len()).map(|i| c.entry(i).name.to_owned()).collect()
+}
+
+fn photo(m: Option<i64>, s: Option<u64>) -> FileEntry {
+    FileEntry {
+        modified_unix_seconds: m.map_or(MV::Unknown, MV::Known),
+        size: s.map_or(MV::Unknown, MV::Known),
+        ..entry("photo.png")
+    }
+}
+
+#[test]
+fn edits_hidden_refill_and_grouping() {
+    const LISTED: &[&str] = &[".git/", "docs/", ".env", "a.txt", "b.txt"];
+    type EditCase = (&'static str, fn(&Ids) -> Edit, &'static [&'static str]);
+    let cases: [EditCase; 3] = [
+        (
+            "insert",
+            |ids| {
+                Edit::Insert(vec![
+                    (0, rows(ids, &["0.txt"])),
+                    (4, rows(ids, &[".mid", "9.txt"])),
+                ])
+            },
+            &["0.txt", "docs", "9.txt", "a.txt", "b.txt"],
+        ),
+        (
+            "splice",
+            |ids| Edit::Splice(vec![(1, 1, Vec::new()), (2, 2, rows(ids, &["z.txt"]))]),
+            &["z.txt"],
+        ),
+        (
+            "replace",
+            |ids| Edit::Replace(rows(ids, &["only.txt", ".only"])),
+            &["only.txt"],
+        ),
+    ];
+    for (case, edit, expected) in cases {
+        let ids = Ids::default();
+        let mut c = col(&ids, LISTED);
+        let ver = c.version;
+        c.apply(edit(&ids));
+        assert_eq!(shown(&c), expected, "{case}");
+        for i in 0..c.len() {
+            assert!(c.row_at(i) == c.row_of(c.id_at(i)) && c.index_of(c.id_at(i)) == Some(i));
+        }
+        assert!(c.row_at(c.len()).is_none() && c.version != ver);
+    }
+
+    let ids = Ids::default();
+    let mut c = col(&ids, &[".git/", "docs/", ".env", "a.txt"]);
+    let hidden = ids.of(&entry(".env").location);
+    assert_eq!((c.index_of(hidden), c.position_of(hidden)), (None, Some(2)));
+    c.set_show_hidden(true);
+    assert!(shown(&c) == [".git", "docs", ".env", "a.txt"] && c.index_of(hidden) == Some(2));
+    c.set_show_hidden(false);
+
+    let locked = FileEntry {
+        listable: MV::Known(false),
+        ..entry("docs/")
+    };
+    let link = FileEntry {
+        kind: Kind::FileSymbolicLink,
+        ..entry("a.txt")
+    };
+    c.apply(Edit::Refill(vec![
+        (1, Row::of(&locked, &ids)),
+        (3, Row::of(&link, &ids)),
+        (9, Row::of(&entry("x"), &ids)),
+    ]));
+    assert!(
+        c.entry(1).kind == EntryKind::Symlink(LinkTarget::File)
+            && c.rows[1].described == Described::LockedFolder
+            && c.rows[3].described == Described::FileLink
+    );
+
+    let prefs = ViewPreferences {
+        folders_first: true,
+        ..ViewPreferences::default()
+    };
+    let mut c = col(&ids, &["b.txt", "a.png", "docs/", "c.txt"]);
+    let orig = shown(&c);
+    assert_eq!(TypeGroup::interned(), 0);
+    assert!(c.set_grouping(Some(prefs)));
+    let d = |n: &str| entry_type(&entry(n)).description().to_owned();
+    let mut files = [
+        (d("b.txt"), vec!["b.txt", "c.txt"]),
+        (d("a.png"), vec!["a.png"]),
+    ];
+    files.sort_by(|(l, _), (r, _)| compare_type_groups(l, r, prefs));
+    let mut exp = vec!["docs".to_owned()];
+    exp.extend(
+        files
+            .into_iter()
+            .flat_map(|(_, v)| v.into_iter().map(str::to_owned)),
+    );
+    assert_eq!(shown(&c), exp);
+
+    let groups = |c: &Column| (0..c.len()).map(|i| c.group_at(i)).collect::<Vec<_>>();
+    let before = groups(&c);
+    c.apply(Edit::Refill(vec![(
+        0,
+        Row::of(
+            &FileEntry {
+                kind: Kind::Directory,
+                ..entry("b.txt")
+            },
+            &ids,
+        ),
+    )]));
+    assert!(groups(&c) != before && c.set_grouping(None) && shown(&c) == orig);
+
+    let all = [
+        "folder_a/",
+        "a.jpg",
+        ".hidden.png",
+        "b.png",
+        "c.jpg",
+        "d.webp",
+    ];
+    let (mut replaced, mut staged) = (
+        Column::new(Location::local(FOLDER), false, None),
+        Column::new(Location::local(FOLDER), false, None),
+    );
+    replaced.set_grouping(Some(ViewPreferences::default()));
+    replaced.apply(Edit::Replace(rows(&ids, &all)));
+    staged.set_grouping(Some(ViewPreferences::default()));
+    staged.apply(Edit::Replace(rows(&ids, &all[..2])));
+    staged.apply(Edit::Insert(vec![(2, rows(&ids, &all[2..4]))]));
+    staged.apply(Edit::Insert(vec![(4, rows(&ids, &all[4..]))]));
+    assert!(shown(&staged) == shown(&replaced) && staged.group_runs() == replaced.group_runs());
+}
+
+#[test]
+fn thumbnail_keys_versions_and_not_responding() {
+    let ids = Ids::default();
+    for (seq, kept) in [
+        (vec![photo(None, None), photo(Some(1), Some(10))], true),
+        (
+            vec![photo(Some(1), Some(10)), photo(Some(2), Some(10))],
+            false,
+        ),
+        (
+            vec![
+                photo(Some(1), Some(10)),
+                photo(None, None),
+                photo(Some(2), Some(10)),
+            ],
+            false,
+        ),
+    ] {
+        let mut c = Column::new(Location::local(FOLDER), false, None);
+        c.apply(Edit::Replace(vec![Row::of(&seq[0], &ids)]));
+        let k = c.entry(0).thumbnail.unwrap();
+        for row in &seq[1..] {
+            c.apply(Edit::Refill(vec![(0, Row::of(row, &ids))]));
+        }
+        assert_eq!(c.entry(0).thumbnail.unwrap() == k, kept);
+    }
+
+    let mut c = Column::new(Location::local(FOLDER), false, None);
+    c.apply(Edit::Replace(vec![Row::of(&photo(None, None), &ids)]));
+    let (v, kv, tv) = (c.version(), c.key_version(), c.thumb_version());
+    c.apply(Edit::Refill(vec![(
+        0,
+        Row::of(&photo(Some(10), Some(100)), &ids),
+    )]));
+    assert!(c.version() != v && c.key_version() == kv && c.thumb_version() == tv);
+    c.apply(Edit::Refill(vec![(
+        0,
+        Row::of(&photo(Some(10), Some(200)), &ids),
+    )]));
+    assert!(c.key_version() == kv && c.thumb_version() != tv);
+    c.apply(Edit::Refill(vec![(
+        0,
+        Row::of(
+            &FileEntry {
+                is_hidden: true,
+                ..photo(Some(10), Some(200))
+            },
+            &ids,
+        ),
+    )]));
+    assert_ne!(c.key_version(), kv);
+    c.set_show_hidden(true);
+    c.apply(Edit::Refill(vec![(
+        0,
+        Row::of(
+            &FileEntry {
+                kind: Kind::Directory,
+                ..photo(None, None)
+            },
+            &ids,
+        ),
+    )]));
+    assert_eq!(c.entry(0).thumbnail, None);
+
+    c.set_not_responding(true);
+    c.set_load(Load::Listed);
+    assert!(c.not_responding());
+    c.set_load(Load::Failed("err".into()));
+    c.set_not_responding(true);
+    assert!(!c.not_responding());
+    c.set_load(Load::Loading);
+    c.set_not_responding(true);
+    assert!(c.not_responding());
+}

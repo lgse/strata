@@ -1,517 +1,297 @@
 // SPDX-License-Identifier: MIT
 
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
 use super::*;
 
+fn u(s: &str) -> Location {
+    Location::uri(s)
+}
+fn l(s: &str) -> Location {
+    Location::local(s)
+}
+
 #[test]
-fn only_camera_mount_roots_present_as_flat_photo_libraries() {
-    for uri in ["gphoto2://camera/", "gphoto2://Apple_Inc._iPhone_fixture/"] {
-        let root = Location::uri(uri);
-        assert!(root.is_camera_photo_root());
-        assert_eq!(root.display_name(), "Photos");
+fn camera_usb_virtual_recent_and_admin_locations() {
+    for uri in ["gphoto2://[usb:001,004]/", "gphoto2://%5Busb:001,004%5D/"] {
+        let root = u(uri);
+        assert!(root.is_camera_photo_root() && root.display_name() == "Photos");
         assert_eq!(root.uri_value(), Some(uri));
-        let child = root
-            .child(std::ffi::OsStr::new("202409_a"))
-            .expect("child folder");
-        assert!(!child.is_camera_photo_root());
-        assert_eq!(child.display_name(), "202409_a");
-        assert!(root.contains_camera_photo_location(&child));
-        assert!(root.contains_camera_photo_location(
-            &child.child(std::ffi::OsStr::new("IMG.JPG")).expect("photo")
-        ));
+        assert_eq!(root.display_path(), uri);
+        let child = root.child(OsStr::new("202409_a")).expect("ok");
+        assert!(!child.is_camera_photo_root() && child.display_name() == "202409_a");
         assert!(
-            !root.contains_camera_photo_location(&Location::uri(
-                "gphoto2://different-device/IMG.JPG"
-            ))
+            root.contains_camera_photo_location(&child.child(OsStr::new("IMG.JPG")).expect("ok"))
         );
+        assert!(!root.contains_camera_photo_location(&u("gphoto2://[usb:001,005]/IMG.JPG")));
     }
-    for uri in [
-        "mtp://phone/",
-        "afc://phone/",
-        "sftp://server/",
-        "file:///",
-        "trash:///",
-    ] {
-        assert!(!Location::uri(uri).is_camera_photo_root());
-    }
-    assert!(!Location::local("/camera").is_camera_photo_root());
-}
-
-#[test]
-fn breadcrumbs_preserve_each_native_ancestor() {
-    let location = Location::local("/home/user/project");
-
+    assert!(!u("mtp://[usb:002,005]/").is_camera_photo_root());
+    assert!(!l("/camera").is_camera_photo_root());
+    let gph = u("gphoto2://[usb:001,004]/DCIM/IMG.JPG?tok=x#frag");
     assert_eq!(
-        location.breadcrumbs(),
-        vec![
-            Location::local("/"),
-            Location::local("/home"),
-            Location::local("/home/user"),
-            Location::local("/home/user/project"),
-        ]
+        gph.diagnostic_path(),
+        "gphoto2://[usb:001,004]/DCIM/IMG.JPG"
     );
-}
-
-#[test]
-fn lexical_normalization_resolves_dot_segments_without_touching_the_filesystem() {
-    for (input, expected) in [
-        (
-            &b"/fixture/documents/../pictures"[..],
-            &b"/fixture/pictures"[..],
-        ),
-        (b"/tmp/./../tmp", b"/tmp"),
-        (b"/..", b"/"),
-        (b"/../..", b"/"),
-        (b"/a/b/../../..", b"/"),
-        (b"/fixture/\xff\xfe/../\xfd", b"/fixture/\xfd"),
-    ] {
-        let input = Path::new(OsStr::from_bytes(input));
-        assert_eq!(
-            lexically_normalized(input).as_os_str(),
-            OsStr::from_bytes(expected),
-            "{input:?}"
-        );
-    }
-}
-
-#[test]
-fn uri_locations_remain_explicit_and_have_one_breadcrumb() {
-    for (uri, name) in [("trash:///", "Trash"), ("network:///", "Network")] {
-        let location = Location::uri(uri);
-
-        assert_eq!(location.native_path(), None, "{uri}");
-        assert_eq!(location.uri_value(), Some(uri));
-        assert_eq!(location.display_name(), name, "{uri}");
-        assert_eq!(location.display_path(), uri);
-        assert_eq!(location.breadcrumbs(), vec![location.clone()], "{uri}");
-        assert_eq!(location.parent(), None, "{uri}");
-    }
-}
-
-#[test]
-fn recent_root_is_named_and_has_no_product_parent() {
-    let recent = Location::uri("recent:///");
-
-    assert!(recent.is_recent_root());
-    assert_eq!(recent.display_name(), "Recent");
-    assert_eq!(recent.parent(), None);
-    assert_eq!(recent.breadcrumbs(), vec![recent.clone()]);
-}
-
-#[test]
-fn every_recent_root_spelling_is_treated_as_the_collection_root() {
-    for uri in ["recent:///", "recent://", "RECENT:///"] {
-        let location = Location::uri(uri);
-        assert!(location.is_recent_root(), "{uri} should be the Recent root");
-        assert!(
-            location.is_recent_location(),
-            "{uri} should be a Recent URI"
-        );
-        assert_eq!(location.display_name(), "Recent");
-        assert_eq!(location.parent(), None);
-    }
-}
-
-#[test]
-fn a_recent_child_is_a_recent_location_but_never_the_root() {
-    let child = Location::uri("recent:///entry-id");
-
-    assert!(child.is_recent_location());
-    assert!(!child.is_recent_root());
-}
-
-#[test]
-fn non_recent_locations_are_not_mistaken_for_the_collection() {
-    for location in [
-        Location::uri("trash:///"),
-        Location::uri("sftp://host/recent"),
-        Location::local("/home/user/recent"),
-    ] {
-        assert!(!location.is_recent_location());
-        assert!(!location.is_recent_root());
-    }
-}
-
-#[test]
-fn native_folders_reopen_through_admin_with_their_path_escaped() {
-    use std::os::unix::ffi::OsStrExt;
-
-    for (path, uri) in [
-        (
-            std::ffi::OsStr::new("/run/media/user/drive/backups"),
-            "admin:///run/media/user/drive/backups",
-        ),
-        (
-            std::ffi::OsStr::new("/run/media/user/Photos RAW/100%"),
-            "admin:///run/media/user/Photos%20RAW/100%25",
-        ),
-        (
-            std::ffi::OsStr::from_bytes(b"/srv/caf\xe9"),
-            "admin:///srv/caf%E9",
-        ),
-    ] {
-        let administrator = Location::local(path).as_administrator().expect(uri);
-        assert_eq!(administrator.uri_value(), Some(uri));
-        assert!(administrator.is_administrator());
-        assert!(!Location::local(path).is_administrator());
-    }
-    for location in [
-        Location::local("relative/backups"),
-        Location::uri("sftp://host/backups"),
-        Location::uri("admin:///backups"),
-    ] {
-        assert_eq!(location.as_administrator(), None, "{location:?}");
-    }
-}
-
-#[test]
-fn admin_locations_walk_up_to_a_named_administrator_root() {
-    let backups = Location::uri("admin:///run/media/user/backups");
-
+    let mtp = u("mtp://[usb:002,005]/Internal%20storage/DCIM");
+    assert_eq!(mtp.breadcrumbs().len(), 3);
     assert_eq!(
-        backups.breadcrumbs(),
-        [
-            "admin:///",
-            "admin:///run",
-            "admin:///run/media",
-            "admin:///run/media/user",
-            "admin:///run/media/user/backups",
-        ]
-        .map(Location::uri)
-    );
-    assert_eq!(Location::uri("admin:///").display_name(), "Administrator");
-    assert_eq!(backups.display_name(), "backups");
-}
-
-#[test]
-fn uri_display_names_are_percent_decoded() {
-    assert_eq!(
-        Location::uri("smb://server/share/My%20Share").display_name(),
-        "My Share"
+        mtp.display_path(),
+        "mtp://[usb:002,005]/Internal%20storage/DCIM"
     );
     assert_eq!(
-        Location::uri("sftp://host/caf%C3%A9/").display_name(),
-        "café"
+        u("mtp://[usb:002,005]/caf%C3%A9/DCIM").display_path(),
+        "mtp://[usb:002,005]/café/DCIM"
     );
-    assert_eq!(Location::uri("sftp://host/").display_name(), "host");
-}
+    assert_eq!(
+        uri_display_name("mtp://[usb:002,005]/", None),
+        "[usb:002,005]"
+    );
+    assert_eq!(
+        uri_display_name("mtp://[usb:002,005]/Internal%20storage/", None),
+        "Internal storage"
+    );
 
-/// GVfs reports "/" as the leaf name of a mount root such as an SMB share, so these names
-/// must come from the URI without GIO's help.
-#[test]
-fn mount_roots_without_a_gio_leaf_name_are_named_by_their_decoded_uri() {
     for (uri, name) in [
-        ("smb://host/My%20Share", "My Share"),
-        ("smb://host/My%20Share/", "My Share"),
-        ("smb://host/%C3%9Cn%C3%AFc%C3%B8d%C3%A9/", "Ünïcødé"),
-        ("smb://user@host:445/share", "share"),
-        ("dav://host/remote.php/dav%20files/", "dav files"),
-        ("sftp://host/served?tok=SECRET#frag", "served"),
-        ("smb://host/", "host"),
-        ("sftp://host/?tok=SECRET", "host"),
+        ("trash:///", "Trash"),
+        ("network:///", "Network"),
+        ("recent:///", "Recent"),
+    ] {
+        let loc = u(uri);
+        assert!(loc.native_path().is_none() && loc.parent().is_none());
+        assert_eq!(loc.display_name(), name);
+        assert_eq!(loc.breadcrumbs(), vec![loc]);
+    }
+    assert!(u("RECENT:///").is_recent_root());
+    assert!(u("recent:///entry").is_recent_location() && !u("recent:///entry").is_recent_root());
+    assert!(
+        !u("sftp://host/recent").is_recent_location() && !l("/home/recent").is_recent_location()
+    );
+
+    for (raw, exp) in [
+        (
+            &b"/run/Photos RAW/100%"[..],
+            "admin:///run/Photos%20RAW/100%25",
+        ),
+        (b"/srv/caf\xe9", "admin:///srv/caf%E9"),
+    ] {
+        let admin = Location::local(OsStr::from_bytes(raw))
+            .as_administrator()
+            .expect("ok");
+        assert!(admin.is_administrator() && admin.uri_value() == Some(exp));
+    }
+    for loc in [l("relative"), u("sftp://host/b"), u("admin:///b")] {
+        assert_eq!(loc.as_administrator(), None);
+    }
+    assert_eq!(u("admin:///").display_name(), "Administrator");
+    assert_eq!(
+        u("admin:///run/backups").breadcrumbs(),
+        ["admin:///", "admin:///run", "admin:///run/backups"].map(u)
+    );
+}
+
+#[test]
+fn native_normalization_within_and_rebasing() {
+    assert_eq!(
+        l("/home/user/p").breadcrumbs(),
+        ["/", "/home", "/home/user", "/home/user/p"].map(l)
+    );
+    for (inp, exp) in [
+        (&b"/a/b/../c"[..], &b"/a/c"[..]),
+        (b"/a/b/../../..", b"/"),
+        (b"/f/\xff\xfe/../\xfd", b"/f/\xfd"),
+    ] {
+        assert_eq!(
+            lexically_normalized(Path::new(OsStr::from_bytes(inp))).as_os_str(),
+            OsStr::from_bytes(exp)
+        );
+    }
+
+    assert!(l("/a/b/c").is_within(&l("/a/b")) && !l("/a/b").is_within(&l("/a/b/c")));
+    let (rc, rp) = (u("sftp://u@h/m/s/f"), u("sftp://u@h/m/s"));
+    assert!(rc.is_within(&rp) && rp.is_within(&rp) && !rp.is_within(&rc));
+    assert!(!l("/m/s/f").is_within(&rp));
+
+    let (from, to, loc) = (u("sftp://h/s/old"), u("sftp://h/s/new%20f"), l("/f/new"));
+    let reb = u("sftp://h/s/old/n/r%20%231.txt")
+        .rebase(&from, &to)
+        .expect("ok");
+    let exp_f = gio::File::for_uri("sftp://h/s/new%20f/n/r%20%231.txt");
+    assert!(gio::File::for_uri(reb.uri_value().expect("ok")).equal(&exp_f));
+    assert!(u("sftp://h/s/older/x").rebase(&from, &to).is_none());
+    let colon = u("sftp://h/s/old/n/a:b");
+    assert_eq!(colon.rebase(&from, &loc), Some(l("/f/new/n/a:b")));
+    let back = l("/f/new/n/a:b").rebase(&loc, &from).expect("ok");
+    assert!(
+        gio::File::for_uri(back.uri_value().expect("ok"))
+            .equal(&gio::File::for_uri(colon.uri_value().expect("ok")))
+    );
+    assert_eq!(
+        l("/f/old/n").rebase(&l("/f/old"), &l("/f/new")),
+        Some(l("/f/new/n"))
+    );
+    assert!(l("/f/older").rebase(&l("/f/old"), &l("/f/new")).is_none());
+
+    let (uf, ut) = (
+        u("mtp://[usb:002,005]/S/old"),
+        u("mtp://[usb:002,005]/S/new%20f"),
+    );
+    let exp_m = Some(u("mtp://[usb:002,005]/S/new%20f/n/a%20b.jpg"));
+    for src in [
+        "mtp://[usb:002,005]/S/old/n/a%20b.jpg",
+        "mtp://%5Busb:002,005%5D/S/old/n/a%20b.jpg",
+    ] {
+        assert_eq!(u(src).rebase(&uf, &ut), exp_m);
+    }
+    assert_eq!(
+        l("/f/DCIM/1.JPG").rebase(&l("/f"), &u("mtp://[usb:002,005]")),
+        Some(u("mtp://[usb:002,005]/DCIM/1.JPG"))
+    );
+    assert_eq!(
+        u("mtp://[usb:002,005]/DCIM/1.JPG").rebase(&u("mtp://[usb:002,005]/"), &l("/f")),
+        Some(l("/f/DCIM/1.JPG"))
+    );
+    assert_eq!(u("mtp://[usb:002,006]/S/old/a.jpg").rebase(&uf, &ut), None);
+}
+
+#[test]
+fn uri_parents_display_diagnostic_and_credential_redaction() {
+    let long_dev = format!("mtp://Xiaomi_{}_1/DCIM", "X".repeat(70));
+    for (uri, exp) in [
+        ("sftp://h/s/a%2Fb/c", "sftp://h/s/a%2Fb"),
+        ("trash:///caf%E9.txt", "trash:///"),
+        ("sftp://u:s@büro.local:2222/d/f", "sftp://büro.local:2222/d"),
+        ("smb://a%3As@büro.local/s/f", "smb://büro.local/s"),
+        ("smb://DOM;a@büro.local/s/sub", "smb://DOM;a@büro.local/s"),
+        ("smb://DOM;a:s@corp.local/s/sub", "smb://corp.local/s"),
+        ("sftp://a;auth=s@h/d/f", "sftp://h/d"),
+        ("sftp://u:s@[::1]:2222/d/f", "sftp://[::1]:2222/d"),
+        (
+            "sftp://xn--bro-hoa.local@büro.local/d/f",
+            "sftp://xn--bro-hoa.local@büro.local/d",
+        ),
+        (
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0/DCIM/a.jpg",
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0/DCIM",
+        ),
+    ] {
+        assert_eq!(u(uri).parent(), Some(u(exp)), "{uri}");
+    }
+    assert_eq!(u(&format!("{long_dev}/a.jpg")).parent(), Some(u(&long_dev)));
+    assert_eq!(u("mtp://München_Phone/").parent(), None);
+    let crumbs = [
+        "sftp://büro.local",
+        "sftp://büro.local/d",
+        "sftp://u:s@büro.local/d/f",
+    ]
+    .map(u);
+    assert_eq!(u("sftp://u:s@büro.local/d/f").breadcrumbs(), crumbs);
+    assert_eq!(l("/a").backend_name(), "native");
+    assert_eq!(u("sftp://h/a").backend_name(), "sftp");
+    assert_eq!(u("bad").backend_name(), "uri");
+
+    for (uri, name) in [
+        ("smb://h/%C3%9Cn%C3%AFc%C3%B8d%C3%A9/", "Ünïcødé"),
+        ("sftp://h/served?tok=S#f", "served"),
         ("sftp://[::1]:2222/", "::1"),
-        ("mtp://caf%C3%A9_phone/", "café_phone"),
-        ("smb://user@h%C3%B6st:445/", "höst"),
-        ("smb://host/caf%FF", "caf\u{fffd}"),
-        ("smb://host/bad%zz", "bad%zz"),
+        ("smb://u@h%C3%B6st:445/", "höst"),
+        ("smb://h/caf%FF", "caf\u{fffd}"),
+        ("smb://h/bad%zz", "bad%zz"),
     ] {
         assert_eq!(uri_display_name(uri, None), name, "{uri}");
     }
-}
 
-#[test]
-fn remote_locations_keep_uri_parents_and_breadcrumbs() {
-    let location = Location::uri("smb://server/share/folder");
-
-    assert_eq!(location.parent(), Some(Location::uri("smb://server/share")));
-    for (uri, parent) in [
-        ("sftp://host/share/a%2Fb", "sftp://host/share"),
-        ("sftp://host/share/a%2Fb/child", "sftp://host/share/a%2Fb"),
-        ("sftp://host/share/100%25/child", "sftp://host/share/100%25"),
-        ("trash:///caf%E9.txt", "trash:///"),
-    ] {
-        assert_eq!(Location::uri(uri).parent(), Some(Location::uri(parent)));
-    }
-    let breadcrumbs = location.breadcrumbs();
-    assert_eq!(breadcrumbs.last(), Some(&location));
-    assert!(breadcrumbs.contains(&Location::uri("smb://server/share")));
-    assert!(
-        breadcrumbs
-            .iter()
-            .all(|crumb| crumb.native_path().is_none())
-    );
-}
-
-#[test]
-fn rebasing_preserves_descendants_across_location_kinds_and_rejects_unrelated_ones() {
-    for scheme in ["smb", "sftp"] {
-        let from = Location::uri(format!("{scheme}://host/share/old"));
-        let to = Location::uri(format!("{scheme}://host/share/new%20folder"));
-        for suffix in ["", "/nested/report%20%231.txt"] {
-            let original = Location::uri(format!("{scheme}://host/share/old{suffix}"));
-            let rebased = original.rebase(&from, &to).expect("rebased URI");
-            let expected =
-                gio::File::for_uri(&format!("{scheme}://host/share/new%20folder{suffix}"));
-            assert!(gio::File::for_uri(rebased.uri_value().expect("rebased URI")).equal(&expected));
-            assert!(rebased.native_path().is_none());
-        }
-        for unrelated in [
-            format!("{scheme}://host/share/older/nested"),
-            format!("{scheme}://other/share/old/nested"),
-            format!("{scheme}://host/elsewhere/old"),
-        ] {
-            assert!(Location::uri(unrelated).rebase(&from, &to).is_none());
-        }
-        let local = Location::local("/fixture/new");
-        let nested = Location::uri(format!("{scheme}://host/share/old/nested/a:b"));
-        assert_eq!(from.rebase(&from, &local), Some(local.clone()));
-        assert_eq!(
-            nested.rebase(&from, &local),
-            Some(Location::local("/fixture/new/nested/a:b"))
-        );
-        let back = Location::local("/fixture/new/nested/a:b")
-            .rebase(&local, &from)
-            .expect("rebased onto the share");
-        assert!(
-            gio::File::for_uri(back.uri_value().expect("a URI"))
-                .equal(&gio::File::for_uri(nested.uri_value().expect("a URI")))
-        );
-        assert!(
-            Location::local("/fixture/newer/a:b")
-                .rebase(&local, &from)
-                .is_none()
-        );
-    }
-    let from = Location::local("/fixture/old");
-    let to = Location::local("/fixture/new");
-    assert_eq!(from.rebase(&from, &to), Some(to.clone()));
-    assert_eq!(
-        Location::local("/fixture/old/nested").rebase(&from, &to),
-        Some(Location::local("/fixture/new/nested"))
-    );
-    assert!(
-        Location::local("/fixture/older")
-            .rebase(&from, &to)
-            .is_none()
-    );
-}
-
-#[test]
-fn is_within_matches_native_descendants() {
-    let child = Location::local("/home/user/project/src");
-    let parent = Location::local("/home/user/project");
-    let unrelated = Location::local("/home/other");
-
-    assert!(child.is_within(&parent));
-    assert!(!parent.is_within(&child));
-    assert!(!child.is_within(&unrelated));
-}
-
-#[test]
-fn is_within_matches_remote_descendants() {
-    let child = Location::uri("sftp://user@host/mnt/share/folder");
-    let parent = Location::uri("sftp://user@host/mnt/share");
-    let unrelated = Location::uri("sftp://user@host/other");
-
-    assert!(child.is_within(&parent));
-    assert!(parent.is_within(&parent));
-    assert!(!parent.is_within(&child));
-    assert!(!child.is_within(&unrelated));
-}
-
-#[test]
-fn is_within_never_crosses_native_and_remote_locations() {
-    let native = Location::local("/mnt/share/folder");
-    let remote = Location::uri("sftp://user@host/mnt/share");
-
-    assert!(!native.is_within(&remote));
-    assert!(!remote.is_within(&native));
-}
-
-#[test]
-fn backend_names_distinguish_native_remote_and_malformed_locations() {
-    assert_eq!(
-        Location::local("/home/alice/private").backend_name(),
-        "native"
-    );
-    assert_eq!(
-        Location::uri("sftp://example.com/private").backend_name(),
-        "sftp"
-    );
-    assert_eq!(Location::uri("not a uri").backend_name(), "uri");
-}
-
-#[test]
-fn diagnostic_paths_preserve_native_paths_and_redact_remote_secrets() {
-    assert_eq!(
-        Location::local("/home/alice/private").diagnostic_path(),
-        "/home/alice/private"
-    );
-    assert_eq!(
-        Location::uri(
-            "sftp://alice:password;key=secret@example.com/home/alice?token=secret#private-fragment"
-        )
-        .diagnostic_path(),
-        "sftp://example.com/home/alice"
-    );
-    assert_eq!(
-        Location::uri("sftp://alice:pw@example.com/caf%E9?token=x#frag").diagnostic_path(),
-        "sftp://example.com/caf%E9"
-    );
-    assert_eq!(
-        Location::uri("smb://CORP;alice@fileserver.example/share?token=abc#frag").diagnostic_path(),
-        "smb://fileserver.example/share"
-    );
-    assert_eq!(
-        Location::uri("not a uri with alice:password@example.com").diagnostic_path(),
-        "<invalid-uri>"
-    );
-}
-
-#[test]
-fn display_paths_hide_remote_credentials_but_preserve_usernames() {
-    for uri in [
-        "smb://alice:secret@host/share",
-        "smb://alice%3Asecret@host/share",
-        "smb://alice:sec%72et@host/share",
-        "smb://alice;password=secret@host/share",
-        "smb://alice%3Bpassword=secret@host/share",
-        "smb://alice;password=sec%72et@host/share",
-    ] {
-        assert_eq!(Location::uri(uri).display_path(), "smb://host/share");
-    }
-    assert_eq!(
-        Location::uri("smb://alice@host/share").display_path(),
-        "smb://alice@host/share"
-    );
-    for (uri, displayed) in [
+    for (uri, exp) in [
+        ("smb://a:s@h/s", "smb://h/s"),
+        ("smb://a;password=s@h/s", "smb://h/s"),
+        ("smb://DOM;a@c.local/s", "smb://DOM;a@c.local/s"),
+        ("smb://DOM;a:s@c.local/s", "smb://c.local/s"),
+        ("sftp://a;auth=s@h/p", "sftp://h/p"),
         ("trash:///caf%E9.txt", "trash:///caf%E9.txt"),
-        ("smb://host/caf%C3%A9", "smb://host/café"),
-        ("smb://alice:secret@host/caf%E9", "smb://host/caf%E9"),
-        ("sftp://host/share/a%2Fb", "sftp://host/share/a%2Fb"),
-        ("sftp://host/share/a%2fb", "sftp://host/share/a%2Fb"),
+        ("sftp://a:s@büro.local/caf%C3%A9", "sftp://büro.local/café"),
+        ("sftp://h/s/a%2fb", "sftp://h/s/a%2Fb"),
+        (
+            "mtp://OnePlus_%E4%B8%80%E5%8A%A0/DCIM",
+            "mtp://OnePlus_一加/DCIM",
+        ),
+        ("smb://a%ZZ@h/s", "<invalid-uri>"),
     ] {
-        assert_eq!(Location::uri(uri).display_path(), displayed, "{uri}");
+        let shown = u(uri).display_path();
+        assert!(shown == exp && !shown.contains("xn--"), "{uri} => {shown}");
     }
-    assert_eq!(
-        Location::uri("smb://alice%ZZ@host/share").display_path(),
-        "<invalid-uri>"
-    );
-}
+    assert_eq!(u(&long_dev).display_path(), long_dev);
 
-#[test]
-fn root_has_one_breadcrumb() {
-    assert_eq!(
-        Location::local("/").breadcrumbs(),
-        vec![Location::local("/")]
-    );
-}
-
-#[test]
-fn folder_colors_parse_names_and_resolve_hex() {
-    assert_eq!(FolderColor::from_name("red"), Some(FolderColor::Red));
-    assert_eq!(FolderColor::from_name("Blue"), Some(FolderColor::Blue));
-    assert_eq!(FolderColor::from_name("green"), Some(FolderColor::Green));
-    assert_eq!(FolderColor::from_name("grey"), Some(FolderColor::Gray));
-    assert_eq!(FolderColor::from_name("unknown"), None);
-}
-
-#[test]
-fn folder_color_values_parse_and_resolve_hex() {
-    assert_eq!(
-        FolderColorValue::parse("red"),
-        Some(FolderColorValue::Preset(FolderColor::Red))
-    );
-    assert_eq!(
-        FolderColorValue::parse("#34d399"),
-        Some(FolderColorValue::Custom("#34d399".to_owned()))
-    );
-    assert_eq!(
-        FolderColorValue::parse("#FFF"),
-        Some(FolderColorValue::Custom("#fff".to_owned()))
-    );
-    assert_eq!(FolderColorValue::parse("not-a-color"), None);
-    assert_eq!(FolderColorValue::parse("#invalid"), None);
-}
-
-#[test]
-fn transfer_targets_keep_the_item_name_under_the_destination() {
-    assert_eq!(
-        Location::local("/home/user/report.txt")
-            .transfer_target(&Location::local("/home/user/archive")),
-        Some(Location::local("/home/user/archive/report.txt"))
-    );
-    assert_eq!(
-        Location::uri("smb://host/share/notes/report.txt")
-            .transfer_target(&Location::uri("smb://host/share/archive")),
-        Some(Location::uri("smb://host/share/archive/report.txt"))
-    );
-    assert_eq!(
-        Location::local("/home/user/a b.txt").transfer_target(&Location::uri("smb://host/share")),
-        Some(Location::uri("smb://host/share/a%20b.txt"))
-    );
-}
-
-#[test]
-fn trash_transfer_targets_decode_only_virtual_root_names() {
-    use std::os::unix::ffi::OsStrExt;
-
-    let destination = Location::local("/home/user/Documents");
-    for (uri, expected) in [
-        ("trash:///report.txt", b"report.txt".as_slice()),
-        (
-            "trash:///%5Cmnt%5CData%5C.Trash-1000%5Cfiles%5CSAMPLED.2",
-            b"SAMPLED.2",
-        ),
-        (
-            "trash:///%5Cmnt%5CData%5C.Trash-1000%5Cfiles%5Ca%2520b.txt",
-            b"a b.txt",
-        ),
-        (
-            "trash:///%5Cmnt%5CData%5C.Trash-1000%5Cfiles%5Ca%255Cb.txt",
-            b"a\\b.txt",
-        ),
-        (
-            "trash:///%5Cmnt%5CData%5C.Trash-1000%5Cfiles%5Ca%2560b%2525.txt",
-            b"a`b%.txt",
-        ),
-        (
-            "trash:///%5Cmnt%5CData%5C.Trash-1000%5Cfiles%5Ca%25FF.txt",
-            b"a\xff.txt",
-        ),
-        ("trash:///foo%5Cbar.txt", b"foo\\bar.txt"),
-        (
-            "trash:///foo%5C.Trash-1000%5Cbar.txt",
-            b"foo\\.Trash-1000\\bar.txt",
-        ),
-        ("trash:///%60%5Cbar.txt", b"\\bar.txt"),
-        ("trash:///%60%60bar.txt", b"`bar.txt"),
-        ("trash:///folder/%60%60bar.txt", b"``bar.txt"),
-        ("trash:///folder/%5Cbar.txt", b"\\bar.txt"),
+    let flags = GIO_URI_PARSE_FLAGS | gio::glib::UriFlags::NON_DNS;
+    for (uri, creds) in [
+        ("SMB://DOM;a@c.local/s", false),
+        ("smb://DOM;a:@c.local/s", true),
+        ("smb://;a@c.local/s", true),
+        ("smb://DOM:pw;a@c.local/s", true),
+        ("sftp://a;b@h/d", true),
     ] {
-        let source = Location::uri(uri);
-        let expected = std::ffi::OsStr::from_bytes(expected);
+        let p = gio::glib::Uri::parse(uri, flags).expect("ok");
+        assert_eq!(uri_contains_credentials(&p), creds, "{uri}");
+    }
+
+    assert_eq!(
+        u("sftp://a:pw;k=s@büro.local/caf%E9?t=x#f").diagnostic_path(),
+        "sftp://büro.local/caf%E9"
+    );
+    assert_eq!(
+        u("smb://CORP;a@fs.example/s?t=1").diagnostic_path(),
+        "smb://fs.example/s"
+    );
+    assert_eq!(u("not a uri a:pw@h").diagnostic_path(), "<invalid-uri>");
+}
+
+#[test]
+fn transfer_targets_trash_decoding_colors_and_archive_stems() {
+    let dest = l("/home/user/Docs");
+    assert_eq!(
+        l("/home/a b.txt").transfer_target(&u("smb://h/s")),
+        Some(u("smb://h/s/a%20b.txt"))
+    );
+    assert_eq!(l("/").transfer_target(&dest), None);
+    for bad in ["", ".", "..", "nested/child"] {
+        assert_eq!(dest.child(OsStr::new(bad)), None);
+    }
+
+    let pfx = "trash:///%5Cmnt%5C.Trash-1000%5Cfiles%5C";
+    for (uri, exp) in [
+        ("trash:///report.txt".into(), b"report.txt".as_slice()),
+        (format!("{pfx}a%2520b.txt"), b"a b.txt"),
+        (format!("{pfx}a%255Cb.txt"), b"a\\b.txt"),
+        (format!("{pfx}a%2560b%2525.txt"), b"a`b%.txt"),
+        (format!("{pfx}a%25FF.txt"), b"a\xff.txt"),
+        ("trash:///%60%5Cbar.txt".into(), b"\\bar.txt"),
+        ("trash:///folder/%60%60bar.txt".into(), b"``bar.txt"),
+    ] {
         assert_eq!(
-            source.transfer_target(&destination),
-            destination.child(expected),
+            u(&uri).transfer_target(&dest),
+            dest.child(OsStr::from_bytes(exp)),
             "{uri}"
         );
     }
-    for leaf in ["", ".", "..", "%252Fescape", "%2500", "%25invalid"] {
-        let source = Location::uri(format!("trash:///%5Cmnt%5Cfiles%5C{leaf}"));
-        assert_eq!(source.transfer_target(&destination), None, "{leaf}");
+    for bad in ["", "..", "%252Fescape", "%2500", "%25invalid"] {
+        assert_eq!(u(&format!("{pfx}{bad}")).transfer_target(&dest), None);
     }
-}
 
-#[test]
-fn children_reject_names_that_would_escape_the_parent() {
-    let parent = Location::local("/home/user");
-
-    for name in ["", ".", "..", "nested/child"] {
-        assert_eq!(parent.child(std::ffi::OsStr::new(name)), None);
-    }
+    assert_eq!(FolderColor::from_name("Blue"), Some(FolderColor::Blue));
+    assert_eq!(FolderColor::from_name("grey"), Some(FolderColor::Gray));
     assert_eq!(
-        Location::local("/").transfer_target(&parent),
-        None,
-        "a root has no name to carry into a destination"
+        FolderColorValue::parse("#FFF"),
+        Some(FolderColorValue::Custom("#fff".into()))
     );
+    assert_eq!(FolderColorValue::parse("#zzz"), None);
+
+    for &(suffix, fmt) in ArchiveFormat::SUFFIXES {
+        let lo = format!("bundle{suffix}");
+        let up = format!("bundle{}", suffix.to_ascii_uppercase());
+        let exp = (cfg!(feature = "rar") || fmt != ArchiveFormat::Rar).then_some(fmt);
+        assert_eq!(ArchiveFormat::from_extension(&lo), exp);
+        assert_eq!(ArchiveFormat::from_extension(&up), exp);
+        assert_eq!(ArchiveFormat::stem(&lo), "bundle");
+        assert_eq!(ArchiveFormat::stem(suffix), suffix);
+    }
+    assert_eq!(ArchiveFormat::stem("café.skill"), "café");
+    assert_eq!(ArchiveFormat::stem(".hidden.skill"), ".hidden");
 }

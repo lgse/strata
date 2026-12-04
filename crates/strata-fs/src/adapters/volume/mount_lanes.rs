@@ -551,6 +551,14 @@ impl Admitted {
         self.calling.set(false);
         answer
     }
+
+    pub(crate) fn withdraw(&self) {
+        if !self.calling.replace(true)
+            && let Some(ticket) = self.progress.ticket
+        {
+            lanes().withdraw(ticket);
+        }
+    }
 }
 
 impl Drop for Admitted {
@@ -595,18 +603,32 @@ pub fn run<T: Send + 'static>(
 }
 
 pub(crate) fn authority(uri: &str) -> String {
-    match glib::Uri::parse(uri, glib::UriFlags::NONE) {
+    if let Some(device) = crate::model::BracketedDeviceUri::parse(uri) {
+        return format!(
+            "{}://@{}:-1",
+            device.scheme.to_ascii_lowercase(),
+            device.decoded_host().to_lowercase()
+        );
+    }
+    let flags = crate::model::GIO_URI_BUILD_FLAGS | glib::UriFlags::NON_DNS;
+    match glib::Uri::parse(uri, flags) {
         Ok(parsed) => format!(
             "{}://{}@{}:{}",
-            parsed.scheme(),
+            parsed.scheme().to_ascii_lowercase(),
             parsed.userinfo().unwrap_or_default(),
-            parsed.host().unwrap_or_default(),
+            parsed.host().unwrap_or_default().to_lowercase(),
             parsed.port()
         ),
-        Err(_) => uri
-            .split_once(':')
-            .map_or(uri, |(scheme, _)| scheme)
-            .to_owned(),
+        Err(_) => {
+            let scheme = uri
+                .split_once(':')
+                .map_or(uri, |(scheme, _)| scheme)
+                .to_ascii_lowercase();
+            match crate::model::authority_host_span(uri) {
+                Some(span) => format!("{scheme}://@{}:-1", uri[span].to_lowercase()),
+                None => scheme,
+            }
+        }
     }
 }
 

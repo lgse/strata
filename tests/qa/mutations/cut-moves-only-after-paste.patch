@@ -1,0 +1,13 @@
+diff --git a/crates/strata-app/src/transfer.rs b/crates/strata-app/src/transfer.rs
+--- a/crates/strata-app/src/transfer.rs
++++ b/crates/strata-app/src/transfer.rs
+@@ -473,7 +473,8 @@ fn paste_into(app: &mut App, into: PasteInto, tx: &mut Tx) {
+         app,
+         move |app, decoded, tx| {
+             if let Some((sources, foreign_cut)) = decoded {
+-                let move_sources = foreign_cut || clipboard::is_cut_match(app, &sources);
++                let _ = foreign_cut || clipboard::is_cut_match(app, &sources);
++                let move_sources = false;
+                 let request =
+                     TransferRequest::new(destination, sources, move_sources).focusing(focus);
+                 begin_transfer_request_for(app, origin_tab, request);

@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-//! Opt-in integrations bundled with Strata: the catalog under `integrations/`,
-//! their installation as external file providers and update detection.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -32,8 +30,6 @@ mod tests;
 pub const CATALOG_FILE: &str = "catalog.toml";
 /// Written beside an installed copy; its absence marks a manual installation.
 pub const RECORD_FILE: &str = "catalog-install.json";
-/// An `integrations/`-layout directory that replaces the bundled catalog while
-/// developing an integration.
 pub const CATALOG_OVERRIDE: &str = "STRATA_INTEGRATION_CATALOG";
 const MANIFEST_FILE: &str = "provider.json";
 const FILE_LIMIT: usize = 32;
@@ -80,8 +76,6 @@ pub struct Requirement {
     /// Executable expected in a trusted system directory.
     #[serde(default)]
     pub command: Option<String>,
-    /// Other executable names that satisfy a command requirement, for packages
-    /// that install the same program under different names.
     #[serde(default)]
     pub alternatives: Vec<String>,
     /// Module importable with the provider's interpreter.
@@ -417,8 +411,6 @@ pub fn catalog() -> Vec<Entry> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
     NotInstalled,
-    /// Installed from the catalog. `update` when the catalog copy changed since
-    /// installation, `modified` when the installed files were edited.
     Installed {
         update: bool,
         modified: bool,
@@ -448,11 +440,8 @@ fn is_directory(path: &Path) -> bool {
 
 pub fn status(entry: &Entry, root: &Path) -> Status {
     let directory = root.join(&entry.id);
-    if fs::symlink_metadata(&directory).is_err() {
-        return Status::NotInstalled;
-    }
     if !is_directory(&directory) {
-        return Status::Manual;
+        return Status::NotInstalled;
     }
     match read_record(&directory) {
         Some(record) if record.version == 1 => Status::Installed {
@@ -489,9 +478,7 @@ pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
         return Err(format!("{id}: not a provider id"));
     }
     let directory = root.join(id);
-    if fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
-        || !directory.is_dir()
-    {
+    if !is_directory(&directory) {
         return Err(format!("{id}: not installed"));
     }
     let marker = directory.join(file_providers::DISABLED_FILE);
@@ -520,7 +507,10 @@ pub fn manual_installations(root: &Path, catalog: &[Entry]) -> Vec<Installation>
         .map(|entry| entry.path())
         .filter_map(|path| {
             let id = path.file_name()?.to_str()?.to_owned();
-            if !file_providers::slug(&id) || catalog.iter().any(|entry| entry.id == id) {
+            if !is_directory(&path)
+                || !file_providers::slug(&id)
+                || catalog.iter().any(|entry| entry.id == id)
+            {
                 return None;
             }
             let name = fs::read(path.join(MANIFEST_FILE))
@@ -592,9 +582,6 @@ fn private_directory(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Copies the entry into `root/<id>`, registers it with the interpreter and
-/// script paths resolved now, and records what was written. Re-installing
-/// replaces the files and removes ones the previous installation recorded.
 pub fn install(entry: &Entry, root: &Path) -> Result<PathBuf, String> {
     let interpreter = crate::trusted_command::resolve(&entry.runtime)
         .map_err(|_| format!("{} is not installed in a system directory", entry.runtime))?;
@@ -668,8 +655,6 @@ pub struct RequirementResult {
     pub satisfied: bool,
 }
 
-/// Looks up each requirement without running provider code. Module checks
-/// ask the interpreter whether the module can be found, not to import it.
 pub fn check_requirements(entry: &Entry) -> Vec<RequirementResult> {
     let interpreter = crate::trusted_command::resolve(&entry.runtime).ok();
     entry

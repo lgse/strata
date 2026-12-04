@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-use super::*;
-use rustls::{
-    ServerConfig, ServerConnection,
-    pki_types::{CertificateDer, PrivatePkcs8KeyDer},
-};
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -12,8 +7,14 @@ use std::{
     thread,
 };
 
+use rustls::{
+    ServerConfig, ServerConnection,
+    pki_types::{CertificateDer, PrivatePkcs8KeyDer},
+};
+
+use super::*;
+
 const CERTIFICATE: &[u8] = include_bytes!("tests/localhost.cert.der");
-// Test-only key for the self-signed localhost certificate; never used by production.
 const PRIVATE_KEY: &[u8] = include_bytes!("tests/localhost.key.der");
 
 struct Server {
@@ -26,8 +27,8 @@ struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.stop.send(());
-        if let Some(thread) = self.thread.take() {
-            thread.join().expect("TLS fixture thread");
+        if let Some(t) = self.thread.take() {
+            t.join().expect("ok");
         }
     }
 }
@@ -35,11 +36,9 @@ impl Drop for Server {
 fn serve(
     handler: impl FnOnce(TcpStream, mpsc::Sender<()>, mpsc::Receiver<()>) + Send + 'static,
 ) -> Server {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("TLS listener");
-    listener
-        .set_nonblocking(true)
-        .expect("nonblocking listener");
-    let port = listener.local_addr().expect("listener address").port();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("ok");
+    listener.set_nonblocking(true).expect("ok");
+    let port = listener.local_addr().expect("ok").port();
     let (started, ready) = mpsc::channel();
     let (stop, stopped) = mpsc::channel();
     let thread = thread::spawn(move || {
@@ -47,23 +46,19 @@ fn serve(
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(4)))
-                        .expect("read timeout");
-                    stream
-                        .set_write_timeout(Some(Duration::from_secs(4)))
-                        .expect("write timeout");
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
                     handler(stream, started, stopped);
                     return;
                 }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     if Instant::now() >= deadline
                         || stopped.recv_timeout(Duration::from_millis(10)).is_ok()
                     {
                         return;
                     }
                 }
-                Err(error) => panic!("accept: {error}"),
+                Err(e) => panic!("{e}"),
             }
         }
     });
@@ -85,17 +80,13 @@ fn trickle(
         return;
     }
     let _ = started.send(());
-    for byte in bytes[1..].iter().take(120) {
+    for &b in bytes[1..].iter().take(120) {
         if stopped.recv_timeout(Duration::from_millis(50)).is_ok()
-            || stream.write_all(&[*byte]).is_err()
+            || stream.write_all(&[b]).is_err()
         {
             return;
         }
     }
-}
-
-fn tls_body_server() -> Server {
-    serve(|stream, started, stopped| tls_response(stream, started, stopped, true))
 }
 
 fn tls_response(
@@ -104,224 +95,165 @@ fn tls_response(
     stopped: mpsc::Receiver<()>,
     fragmented: bool,
 ) {
-    let config =
+    let cfg =
         ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions()
-            .expect("TLS versions")
+            .expect("ok")
             .with_no_client_auth()
             .with_single_cert(
                 vec![CertificateDer::from(CERTIFICATE)],
                 PrivatePkcs8KeyDer::from(PRIVATE_KEY).into(),
             )
-            .expect("test certificate");
-    let mut connection = ServerConnection::new(Arc::new(config)).expect("server connection");
-    let mut request = Vec::new();
-    let mut byte = [0];
+            .expect("ok");
+    let mut conn = ServerConnection::new(Arc::new(cfg)).expect("ok");
+    let (mut req, mut b) = (Vec::new(), [0]);
     {
-        let mut tls = rustls::Stream::new(&mut connection, &mut stream);
-        while !request.ends_with(b"\r\n\r\n") {
-            if tls.read_exact(&mut byte).is_err() {
+        let mut tls = rustls::Stream::new(&mut conn, &mut stream);
+        while !req.ends_with(b"\r\n\r\n") {
+            if tls.read_exact(&mut b).is_err() {
                 return;
             }
-            request.push(byte[0]);
+            req.push(b[0]);
         }
         tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n")
-            .expect("response headers");
-        tls.flush().expect("flush headers");
+            .expect("ok");
+        tls.flush().expect("ok");
     }
-    connection
-        .writer()
-        .write_all(&[b'x'; 4096])
-        .expect("response body");
-    let mut encrypted = Vec::new();
-    while connection.wants_write() {
-        connection
-            .write_tls(&mut encrypted)
-            .expect("encrypted record");
+    conn.writer().write_all(&[b'x'; 4096]).expect("ok");
+    let mut enc = Vec::new();
+    while conn.wants_write() {
+        conn.write_tls(&mut enc).expect("ok");
     }
     if fragmented {
-        trickle(stream, &encrypted, started, stopped);
+        trickle(stream, &enc, started, stopped);
     } else {
-        stream.write_all(&encrypted).expect("complete TLS response");
+        stream.write_all(&enc).expect("ok");
     }
 }
 
-fn client_config(
-    connect: Duration,
-    trust_fixture: bool,
+fn client(
+    cancel: &InstallCancel,
+    idle_ms: u64,
+    conn_ms: u64,
+    trust: bool,
     proxy: Option<ureq::Proxy>,
-) -> ureq::config::Config {
-    let mut config = ureq::Agent::config_builder()
+) -> ureq::Agent {
+    let mut cfg = ureq::Agent::config_builder()
         .proxy(proxy)
-        .timeout_connect(Some(connect))
+        .timeout_connect(Some(Duration::from_millis(conn_ms)))
         .timeout_recv_response(Some(Duration::from_secs(4)));
-    if trust_fixture {
-        config = config.tls_config(
+    if trust {
+        cfg = cfg.tls_config(
             ureq::tls::TlsConfig::builder()
                 .root_certs([ureq::tls::Certificate::from_der(CERTIFICATE)].into())
                 .build(),
         );
     }
-    config.build()
-}
-
-fn client(
-    cancel: &InstallCancel,
-    idle: Duration,
-    connect: Duration,
-    trust_fixture: bool,
-) -> ureq::Agent {
-    agent_with_config(client_config(connect, trust_fixture, None), idle, cancel)
+    agent_with_config(cfg.build(), Duration::from_millis(idle_ms), cancel)
 }
 
 #[test]
-fn trusted_https_downloads_work_directly_and_through_a_connect_proxy() {
+fn https_direct_proxy_untrusted_cancel_and_timeouts() {
     for proxied in [false, true] {
-        let server = serve(move |mut stream, started, stopped| {
+        let srv = serve(move |mut stream, started, stopped| {
             if proxied {
-                let mut request = Vec::new();
-                let mut byte = [0];
-                while !request.ends_with(b"\r\n\r\n") {
-                    stream.read_exact(&mut byte).expect("CONNECT request");
-                    request.push(byte[0]);
+                let (mut req, mut b) = (Vec::new(), [0]);
+                while !req.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut b).expect("ok");
+                    req.push(b[0]);
                 }
-                assert!(request.starts_with(b"CONNECT localhost:443 HTTP/1.1\r\n"));
+                assert!(req.starts_with(b"CONNECT localhost:443 HTTP/1.1\r\n"));
                 stream
                     .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                    .expect("proxy tunnel");
+                    .expect("ok");
             }
             tls_response(stream, started, stopped, false);
         });
-        let cancel = InstallCancel::new();
         let proxy = proxied.then(|| {
             ureq::Proxy::new(
-                server
-                    .url
+                srv.url
                     .replace("https://localhost", "http://127.0.0.1")
                     .trim_end_matches("/update"),
             )
-            .expect("proxy URL")
+            .expect("ok")
         });
-        let config = client_config(Duration::from_secs(4), true, proxy);
-        let agent = agent_with_config(config, Duration::from_secs(4), &cancel);
         let url = if proxied {
             "https://localhost:443/update"
         } else {
-            &server.url
+            &srv.url
         };
-        let mut response = agent.get(url).call().expect("trusted HTTPS response");
         let mut body = Vec::new();
-        response
+        client(&InstallCancel::new(), 4000, 4000, true, proxy)
+            .get(url)
+            .call()
+            .expect("ok")
             .body_mut()
             .as_reader()
             .read_to_end(&mut body)
-            .expect("complete body");
+            .expect("ok");
         assert_eq!(body, vec![b'x'; 4096]);
     }
-}
 
-#[test]
-fn cancellation_interrupts_a_trickled_tls_body_record() {
-    let server = tls_body_server();
-    let cancel = InstallCancel::new();
-    let agent = client(
-        &cancel,
-        Duration::from_secs(10),
-        Duration::from_secs(4),
-        true,
-    );
-    let mut response = agent
-        .get(&server.url)
+    let srv = serve(|s, st, sp| tls_response(s, st, sp, true));
+    let err = client(&InstallCancel::new(), 2000, 2000, false, None)
+        .get(&srv.url)
         .call()
-        .expect("trusted HTTPS response");
-    let canceller = cancel.clone();
-    server
-        .started
+        .expect_err("err");
+    assert!(err.to_string().contains("invalid peer certificate"));
+
+    let srv = serve(|s, st, sp| tls_response(s, st, sp, true));
+    let cancel = InstallCancel::new();
+    let mut resp = client(&cancel, 10_000, 4000, true, None)
+        .get(&srv.url)
+        .call()
+        .expect("ok");
+    srv.started
         .recv_timeout(Duration::from_secs(4))
-        .expect("partial TLS record");
+        .expect("ok");
+    let c2 = cancel.clone();
     thread::scope(|scope| {
-        let cancelled = scope.spawn(|| {
-            thread::sleep(Duration::from_millis(200));
-            canceller.cancel();
+        let tc = scope.spawn(|| {
+            thread::sleep(Duration::from_millis(150));
+            c2.cancel();
             Instant::now()
         });
-        let result = response.body_mut().as_reader().read_to_end(&mut Vec::new());
-        let finished = Instant::now();
-        let cancelled = cancelled.join().expect("canceller");
-        assert!(result.is_err(), "cancelled TLS read succeeded");
-        assert!(finished.saturating_duration_since(cancelled) < Duration::from_secs(3));
+        assert!(
+            resp.body_mut()
+                .as_reader()
+                .read_to_end(&mut Vec::new())
+                .is_err()
+        );
+        assert!(
+            Instant::now().saturating_duration_since(tc.join().expect("ok"))
+                < Duration::from_secs(3)
+        );
     });
-}
 
-#[test]
-fn a_partial_tls_record_cannot_extend_the_idle_deadline() {
-    let server = tls_body_server();
-    let cancel = InstallCancel::new();
-    let agent = client(
-        &cancel,
-        Duration::from_millis(500),
-        Duration::from_secs(4),
-        true,
-    );
-    let mut response = agent
-        .get(&server.url)
+    let srv = serve(|s, st, sp| tls_response(s, st, sp, true));
+    let mut resp = client(&InstallCancel::new(), 400, 4000, true, None)
+        .get(&srv.url)
         .call()
-        .expect("trusted HTTPS response");
-    let started = Instant::now();
-    let error = response
+        .expect("ok");
+    let t0 = Instant::now();
+    let err = resp
         .body_mut()
         .as_reader()
         .read_to_end(&mut Vec::new())
-        .expect_err("incomplete record must time out");
-    assert_eq!(
-        describe_read_error(&error),
-        "The download stalled — check your connection and try again"
-    );
-    assert!(started.elapsed() < Duration::from_secs(3));
-}
+        .expect_err("err");
+    assert!(describe_read_error(&err).contains("stalled") && t0.elapsed() < Duration::from_secs(3));
 
-#[test]
-fn a_partial_tls_handshake_cannot_extend_the_connect_deadline() {
-    let server = serve(|stream, started, stopped| {
-        let mut record = vec![0x16, 0x03, 0x03, 0x10, 0x00];
-        record.extend([0; 4096]);
-        trickle(stream, &record, started, stopped);
+    let srv = serve(|s, st, sp| {
+        let mut r = vec![0x16, 0x03, 0x03, 0x10, 0x00];
+        r.extend([0; 4096]);
+        trickle(s, &r, st, sp);
     });
-    let cancel = InstallCancel::new();
-    let agent = client(
-        &cancel,
-        Duration::from_secs(10),
-        Duration::from_millis(500),
-        true,
-    );
-    let started = Instant::now();
-    let error = agent
-        .get(&server.url)
+    let t0 = Instant::now();
+    let err = client(&InstallCancel::new(), 10_000, 400, true, None)
+        .get(&srv.url)
         .call()
-        .expect_err("incomplete handshake must time out");
+        .expect_err("err");
     assert!(
-        matches!(error, ureq::Error::Timeout(ureq::Timeout::Connect)),
-        "{error:?}"
-    );
-    assert!(started.elapsed() < Duration::from_secs(3));
-}
-
-#[test]
-fn custom_transport_still_rejects_untrusted_tls_certificates() {
-    let server = tls_body_server();
-    let cancel = InstallCancel::new();
-    let agent = client(
-        &cancel,
-        Duration::from_secs(2),
-        Duration::from_secs(2),
-        false,
-    );
-    let error = agent
-        .get(&server.url)
-        .call()
-        .expect_err("untrusted certificate must be rejected");
-    assert!(
-        error.to_string().contains("invalid peer certificate"),
-        "{error:?}"
+        matches!(err, ureq::Error::Timeout(ureq::Timeout::Connect))
+            && t0.elapsed() < Duration::from_secs(3)
     );
 }

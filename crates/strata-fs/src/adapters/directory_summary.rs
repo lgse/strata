@@ -3,8 +3,10 @@
 //! Bounded GIO directory measurement, independent of browser widgets.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::HashSet,
     future::Future,
+    path::PathBuf,
     pin::Pin,
     rc::Rc,
     sync::{
@@ -14,10 +16,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_channel::oneshot;
 use gio::prelude::*;
 
-use super::gio_close::{self, Closing};
+use super::gio_close::Closing;
 use super::local_files::{info_is_hidden, info_is_symlink};
+use super::volume::{mount_lanes, mount_watch};
 use crate::services::file_activity::{self, Hold};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,17 +66,162 @@ const ENUMERATION_BATCH_SIZE: i32 = 512;
 const PROGRESS_BATCH_SIZE: usize = 64;
 const MAX_DEPTH: usize = 64;
 const TIME_BUDGET: Duration = Duration::from_secs(300);
+const IO_TIMEOUT: Duration = mount_lanes::NOT_RESPONDING_AFTER;
+
+#[derive(Clone, Copy)]
+struct MeasurementLimits {
+    max_depth: usize,
+    time_budget: Duration,
+    io_timeout: Duration,
+}
+
+#[derive(Clone)]
+enum LaneTarget {
+    Native(PathBuf),
+    Remote(String),
+}
+
+impl LaneTarget {
+    fn of(file: &gio::File) -> Self {
+        if file.is_native()
+            && let Some(path) = file.path()
+        {
+            return Self::Native(path);
+        }
+        Self::Remote(mount_lanes::authority(&file.uri()))
+    }
+
+    fn admit(&self) -> Result<Rc<mount_lanes::Admitted>, mount_lanes::Unanswered> {
+        match self {
+            Self::Native(path) => mount_lanes::admit(path, mount_lanes::Class::Interactive),
+            Self::Remote(authority) => {
+                mount_lanes::admit_remote(authority.clone(), mount_lanes::Class::Interactive)
+            }
+        }
+        .map(Rc::new)
+    }
+}
+
+struct MountLane {
+    target: LaneTarget,
+    admitted: Rc<mount_lanes::Admitted>,
+    stalled: Cell<bool>,
+    withdraw_on_cancel: bool,
+}
+
+impl MountLane {
+    fn admit(file: &gio::File) -> Result<Rc<Self>, mount_lanes::Unanswered> {
+        Self::admit_target(LaneTarget::of(file), !file.is_native())
+    }
+
+    fn admit_target(
+        target: LaneTarget,
+        withdraw_on_cancel: bool,
+    ) -> Result<Rc<Self>, mount_lanes::Unanswered> {
+        let admitted = target.admit()?;
+        Ok(Rc::new(Self {
+            target,
+            admitted,
+            stalled: Cell::new(false),
+            withdraw_on_cancel,
+        }))
+    }
+
+    fn is_stalled(&self) -> bool {
+        self.stalled.get()
+    }
+
+    fn mark_stalled(&self) {
+        self.stalled.set(true);
+    }
+}
+
+enum LaneState {
+    Unlaned,
+    Active(Rc<MountLane>),
+    Refused,
+}
+
+enum IoError {
+    Glib(glib::Error),
+    BudgetExhausted,
+    MountStalled,
+}
+
+struct CancelGuard {
+    cancellable: gio::Cancellable,
+    withdraw: Option<Rc<mount_lanes::Admitted>>,
+    armed: bool,
+}
+
+impl CancelGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cancellable.cancel();
+            if let Some(admitted) = &self.withdraw {
+                admitted.withdraw();
+            }
+        }
+    }
+}
+
+struct WalkScope {
+    directory: gio::File,
+    depth: usize,
+    hidden_ancestor: bool,
+    budget: Rc<MeasurementBudget>,
+}
 
 struct MeasurementBudget {
     deadline: Instant,
     max_depth: usize,
+    io_timeout: Duration,
     total: Cell<DirectorySummary>,
     reported: Cell<DirectorySummary>,
     on_progress: Box<dyn Fn(DirectorySummary)>,
     stopped: Arc<AtomicBool>,
+    nested_mounts: HashSet<PathBuf>,
+    lane: RefCell<LaneState>,
 }
 
 impl MeasurementBudget {
+    fn new(
+        limits: MeasurementLimits,
+        nested_mounts: HashSet<PathBuf>,
+        on_progress: impl Fn(DirectorySummary) + 'static,
+    ) -> Self {
+        Self {
+            deadline: Instant::now() + limits.time_budget,
+            max_depth: limits.max_depth,
+            io_timeout: limits.io_timeout,
+            total: Cell::default(),
+            reported: Cell::default(),
+            on_progress: Box::new(on_progress),
+            stopped: Arc::default(),
+            nested_mounts,
+            lane: RefCell::new(LaneState::Unlaned),
+        }
+    }
+
+    #[cfg(test)]
+    fn for_test(on_progress: impl Fn(DirectorySummary) + 'static) -> Rc<Self> {
+        Rc::new(Self::new(
+            MeasurementLimits {
+                max_depth: MAX_DEPTH,
+                time_budget: TIME_BUDGET,
+                io_timeout: IO_TIMEOUT,
+            },
+            HashSet::new(),
+            on_progress,
+        ))
+    }
+
     fn hold(&self, directory: &gio::File) -> Result<Option<Hold>, ()> {
         let Some(path) = directory.path() else {
             return Ok(None);
@@ -94,13 +243,179 @@ impl MeasurementBudget {
         }
     }
 
+    fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
     fn exhausted(&self) -> bool {
         Instant::now() >= self.deadline
     }
+
+    fn current_lane(&self) -> Option<Rc<MountLane>> {
+        match &*self.lane.borrow() {
+            LaneState::Active(lane) => Some(lane.clone()),
+            LaneState::Unlaned | LaneState::Refused => None,
+        }
+    }
+
+    fn set_lane(&self, state: LaneState) {
+        self.lane.replace(state);
+    }
+
+    fn take_lane_target(&self) -> Option<(LaneTarget, bool)> {
+        match self.lane.replace(LaneState::Unlaned) {
+            LaneState::Active(lane) => Some((lane.target.clone(), lane.withdraw_on_cancel)),
+            LaneState::Unlaned | LaneState::Refused => None,
+        }
+    }
+
+    fn lane_stalled(&self) -> bool {
+        match &*self.lane.borrow() {
+            LaneState::Unlaned => false,
+            LaneState::Active(lane) => lane.is_stalled(),
+            LaneState::Refused => true,
+        }
+    }
+
+    fn is_nested_mount(&self, file: &gio::File) -> bool {
+        !self.nested_mounts.is_empty()
+            && file.is_native()
+            && file
+                .path()
+                .is_some_and(|path| self.nested_mounts.contains(&path))
+    }
 }
 
+fn nested_mounts_under(root: &gio::File) -> HashSet<PathBuf> {
+    if !root.is_native() {
+        return HashSet::new();
+    }
+    let Some(root_path) = root.path() else {
+        return HashSet::new();
+    };
+    mount_watch::latest()
+        .points()
+        .filter(|(_, point)| *point != root_path && point.starts_with(&root_path))
+        .map(|(_, point)| point.to_path_buf())
+        .collect()
+}
+
+fn mount_stalled_error() -> glib::Error {
+    glib::Error::new(gio::IOErrorEnum::TimedOut, "The mount is not responding")
+}
+
+fn timed_out_summary() -> DirectorySummary {
+    DirectorySummary {
+        issues: MeasurementIssues {
+            timed_out: true,
+            ..MeasurementIssues::default()
+        },
+        ..DirectorySummary::default()
+    }
+}
+
+async fn run_laned_io<T: 'static>(
+    budget: &MeasurementBudget,
+    start: impl FnOnce(Option<&gio::Cancellable>, Box<dyn FnOnce(Result<T, glib::Error>)>),
+) -> Result<T, IoError> {
+    if budget.exhausted() {
+        return Err(IoError::BudgetExhausted);
+    }
+    if budget.lane_stalled() {
+        return Err(IoError::MountStalled);
+    }
+    let lane = budget.current_lane();
+    let remaining = budget.remaining();
+    let (limit, is_budget_limit) = if remaining < budget.io_timeout {
+        (remaining, true)
+    } else {
+        (budget.io_timeout, false)
+    };
+
+    let cancellable = gio::Cancellable::new();
+    let (sender, receiver) = oneshot::channel();
+    let callback_admitted = lane.as_ref().map(|lane| lane.admitted.clone());
+    let withdraw = lane
+        .as_ref()
+        .filter(|lane| lane.withdraw_on_cancel)
+        .map(|lane| lane.admitted.clone());
+    let mut guard = CancelGuard {
+        cancellable: cancellable.clone(),
+        withdraw: withdraw.clone(),
+        armed: true,
+    };
+
+    start(
+        Some(&cancellable),
+        Box::new(move |result| {
+            if let Some(admitted) = &callback_admitted {
+                admitted.progress().answered(&result);
+            }
+            let _ = sender.send(result);
+        }),
+    );
+
+    let timed = glib::future_with_timeout(limit, receiver).await;
+    guard.disarm();
+    match timed {
+        Ok(Ok(Ok(value))) => Ok(value),
+        Ok(Ok(Err(error))) => Err(IoError::Glib(error)),
+        Ok(Err(_)) => Err(IoError::Glib(glib::Error::new(
+            gio::IOErrorEnum::Cancelled,
+            "Directory measurement was cancelled",
+        ))),
+        Err(_) => {
+            cancellable.cancel();
+            if is_budget_limit {
+                if let Some(admitted) = withdraw {
+                    admitted.withdraw();
+                }
+                return Err(IoError::BudgetExhausted);
+            }
+            if let Some(lane) = &lane {
+                lane.mark_stalled();
+            }
+            Err(IoError::MountStalled)
+        }
+    }
+}
+
+async fn enumerate_children_in_lane(
+    file: &gio::File,
+    budget: &MeasurementBudget,
+) -> Result<Closing<gio::FileEnumerator>, IoError> {
+    let native = file.is_native();
+    run_laned_io(budget, |cancellable, done| {
+        let interrupt = (!native).then_some(cancellable).flatten();
+        file.enumerate_children_async(
+            DIRECTORY_ATTRIBUTES,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            glib::Priority::DEFAULT,
+            interrupt,
+            move |output| done(output.map(Closing::new)),
+        );
+    })
+    .await
+}
+
+async fn next_files_in_lane(
+    enumerator: &Closing<gio::FileEnumerator>,
+    budget: &MeasurementBudget,
+) -> Result<Vec<gio::FileInfo>, IoError> {
+    run_laned_io(budget, |cancellable, done| {
+        enumerator.next_files_async(
+            ENUMERATION_BATCH_SIZE,
+            glib::Priority::DEFAULT,
+            cancellable,
+            done,
+        );
+    })
+    .await
+}
+
+#[cfg(test)]
 async fn enumerate_children(file: &gio::File) -> Result<Closing<gio::FileEnumerator>, glib::Error> {
-    gio_close::enumerate_children(
+    super::gio_close::enumerate_children(
         file,
         DIRECTORY_ATTRIBUTES,
         gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
@@ -126,15 +441,32 @@ async fn summarize_directory_with_budget(
     time_budget: Duration,
     on_progress: impl Fn(DirectorySummary) + 'static,
 ) -> Result<DirectorySummary, glib::Error> {
+    summarize_directory_with_limits(
+        root,
+        MeasurementLimits {
+            max_depth,
+            time_budget,
+            io_timeout: IO_TIMEOUT,
+        },
+        on_progress,
+    )
+    .await
+}
+
+async fn summarize_directory_with_limits(
+    root: &gio::File,
+    limits: MeasurementLimits,
+    on_progress: impl Fn(DirectorySummary) + 'static,
+) -> Result<DirectorySummary, glib::Error> {
     on_progress(DirectorySummary::default());
-    let budget = Rc::new(MeasurementBudget {
-        deadline: Instant::now() + time_budget,
-        max_depth,
-        total: Cell::default(),
-        reported: Cell::default(),
-        on_progress: Box::new(on_progress),
-        stopped: Arc::default(),
-    });
+    let budget = Rc::new(MeasurementBudget::new(
+        limits,
+        nested_mounts_under(root),
+        on_progress,
+    ));
+    if budget.exhausted() {
+        return Ok(timed_out_summary());
+    }
     let Ok(_hold) = budget.hold(root) else {
         return Ok(DirectorySummary {
             issues: MeasurementIssues {
@@ -144,8 +476,76 @@ async fn summarize_directory_with_budget(
             ..DirectorySummary::default()
         });
     };
-    let enumerator = enumerate_children(root).await?;
+    let lane = MountLane::admit(root).map_err(|_| mount_stalled_error())?;
+    budget.set_lane(LaneState::Active(lane));
+    let enumerator = match enumerate_children_in_lane(root, &budget).await {
+        Ok(enumerator) => enumerator,
+        Err(IoError::BudgetExhausted) => return Ok(timed_out_summary()),
+        Err(IoError::MountStalled) => return Err(mount_stalled_error()),
+        Err(IoError::Glib(error)) => return Err(error),
+    };
     measure_children(root, enumerator, 0, false, budget).await
+}
+
+fn apply_batch_error(
+    summary: &mut DirectorySummary,
+    child_depth: usize,
+    error: IoError,
+) -> Result<(), glib::Error> {
+    match error {
+        IoError::BudgetExhausted => summary.issues.timed_out = true,
+        IoError::MountStalled if child_depth == 0 && summary.item_count == 0 => {
+            return Err(mount_stalled_error());
+        }
+        IoError::MountStalled => summary.issues.unreadable = true,
+        IoError::Glib(error) if summary.item_count == 0 => return Err(error),
+        // Keep bytes already reported to the UI if a later batch becomes unreadable.
+        IoError::Glib(_) => summary.issues.unreadable = true,
+    }
+    Ok(())
+}
+
+async fn measure_batch(
+    scope: &WalkScope,
+    enumerator: &Closing<gio::FileEnumerator>,
+    children: Vec<gio::FileInfo>,
+    summary: &mut DirectorySummary,
+) -> Result<bool, glib::Error> {
+    for (index, info) in children.into_iter().enumerate() {
+        if scope.budget.stopped() || scope.budget.lane_stalled() {
+            summary.issues.unreadable = true;
+            return Ok(false);
+        }
+        if scope.budget.exhausted() {
+            summary.issues.timed_out = true;
+            return Ok(false);
+        }
+        summary.include(
+            measure_entry(
+                scope.directory.child(info.name()),
+                info,
+                scope.depth,
+                scope.hidden_ancestor,
+                scope.budget.clone(),
+            )
+            .await?,
+        );
+        if scope.budget.lane_stalled() {
+            summary.issues.unreadable = true;
+            return Ok(false);
+        }
+        if (index + 1) % PROGRESS_BATCH_SIZE == 0 {
+            scope.budget.report_progress();
+            if enumerator.is_closed() {
+                summary.issues.unreadable = true;
+                return Ok(false);
+            }
+        }
+        if (index + 1) % ENUMERATION_BATCH_SIZE as usize == 0 {
+            glib::timeout_future(Duration::ZERO).await;
+        }
+    }
+    Ok(true)
 }
 
 async fn measure_children(
@@ -155,65 +555,98 @@ async fn measure_children(
     hidden_ancestor: bool,
     budget: Rc<MeasurementBudget>,
 ) -> Result<DirectorySummary, glib::Error> {
+    let scope = WalkScope {
+        directory: directory.clone(),
+        depth: child_depth,
+        hidden_ancestor,
+        budget,
+    };
     let mut summary = DirectorySummary::default();
-    'directory: loop {
-        let children = match enumerator
-            .next_files_future(ENUMERATION_BATCH_SIZE, glib::Priority::DEFAULT)
-            .await
-        {
+    loop {
+        let children = match next_files_in_lane(&enumerator, &scope.budget).await {
+            Ok(children) if children.is_empty() => break,
             Ok(children) => children,
-            Err(error) if summary.item_count == 0 => return Err(error),
-            Err(_) => {
-                // Keep bytes already reported to the UI if a later batch becomes unreadable.
-                summary.issues.unreadable = true;
+            Err(error) => {
+                apply_batch_error(&mut summary, child_depth, error)?;
                 break;
             }
         };
-        if children.is_empty() {
+        if !measure_batch(&scope, &enumerator, children, &mut summary).await? {
             break;
         }
-        for (index, info) in children.into_iter().enumerate() {
-            if budget.stopped() {
-                summary.issues.unreadable = true;
-                break 'directory;
-            }
-            if budget.exhausted() {
-                summary.issues.timed_out = true;
-                break 'directory;
-            }
-            summary.include(
-                measure_entry(
-                    directory.child(info.name()),
-                    info,
-                    child_depth,
-                    hidden_ancestor,
-                    budget.clone(),
-                )
-                .await?,
-            );
-            if (index + 1) % PROGRESS_BATCH_SIZE == 0 {
-                budget.report_progress();
-                if enumerator.is_closed() {
-                    summary.issues.unreadable = true;
-                    break 'directory;
-                }
-            }
-            if (index + 1) % ENUMERATION_BATCH_SIZE as usize == 0 {
-                glib::timeout_future(Duration::ZERO).await;
-            }
-        }
-        budget.report_progress();
+        scope.budget.report_progress();
         // Branch-local truncation (depth or an unreadable child) must not skip siblings.
-        if budget.exhausted() {
+        if scope.budget.exhausted() {
             summary.issues.timed_out = true;
             break;
         }
     }
-    budget.report_progress();
-    if budget.stopped() {
+    scope.budget.report_progress();
+    if scope.budget.stopped() && !scope.budget.lane_stalled() {
         let _ = enumerator.close_future(glib::Priority::DEFAULT).await;
     }
     Ok(summary)
+}
+
+async fn measure_directory_children(
+    file: &gio::File,
+    child_depth: usize,
+    is_hidden: bool,
+    budget: Rc<MeasurementBudget>,
+) -> DirectorySummary {
+    let mut summary = DirectorySummary::default();
+    let enumerator = match enumerate_children_in_lane(file, &budget).await {
+        Ok(enumerator) => enumerator,
+        Err(IoError::BudgetExhausted) => {
+            summary.issues.timed_out = true;
+            return summary;
+        }
+        Err(IoError::MountStalled | IoError::Glib(_)) => {
+            summary.issues.unreadable = true;
+            return summary;
+        }
+    };
+    match measure_children(file, enumerator, child_depth, is_hidden, budget).await {
+        Ok(children) => summary.include(children),
+        // Disappearing or unreadable children do not invalidate unrelated branches.
+        Err(_) => summary.issues.unreadable = true,
+    }
+    summary
+}
+
+async fn measure_nested_mount(
+    file: &gio::File,
+    child_depth: usize,
+    is_hidden: bool,
+    budget: Rc<MeasurementBudget>,
+) -> DirectorySummary {
+    let parent_lane = budget.take_lane_target();
+    let mut summary = match MountLane::admit(file) {
+        Ok(child_lane) => {
+            budget.set_lane(LaneState::Active(child_lane));
+            let measured =
+                measure_directory_children(file, child_depth, is_hidden, budget.clone()).await;
+            budget.set_lane(LaneState::Unlaned);
+            measured
+        }
+        Err(_) => DirectorySummary {
+            issues: MeasurementIssues {
+                unreadable: true,
+                ..MeasurementIssues::default()
+            },
+            ..DirectorySummary::default()
+        },
+    };
+    if let Some((target, withdraw_on_cancel)) = parent_lane {
+        match MountLane::admit_target(target, withdraw_on_cancel) {
+            Ok(lane) => budget.set_lane(LaneState::Active(lane)),
+            Err(_) => {
+                summary.issues.unreadable = true;
+                budget.set_lane(LaneState::Refused);
+            }
+        }
+    }
+    summary
 }
 
 type MeasurementFuture = Pin<Box<dyn Future<Output = Result<DirectorySummary, glib::Error>>>>;
@@ -250,16 +683,12 @@ fn measure_entry(
             } else if budget.exhausted() {
                 summary.issues.timed_out = true;
             } else if let Ok(_hold) = budget.hold(&file) {
-                let children = async {
-                    let enumerator = enumerate_children(&file).await?;
-                    measure_children(&file, enumerator, depth + 1, is_hidden, budget).await
-                }
-                .await;
-                match children {
-                    Ok(children) => summary.include(children),
-                    // Disappearing or unreadable children do not invalidate unrelated branches.
-                    Err(_) => summary.issues.unreadable = true,
-                }
+                let children = if budget.is_nested_mount(&file) {
+                    measure_nested_mount(&file, depth + 1, is_hidden, budget).await
+                } else {
+                    measure_directory_children(&file, depth + 1, is_hidden, budget).await
+                };
+                summary.include(children);
             } else {
                 summary.issues.unreadable = true;
             }
