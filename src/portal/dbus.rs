@@ -55,10 +55,11 @@ impl FileChooserInterface {
         connection: &zbus::Connection,
         handle: &OwnedObjectPath,
         tracked: TrackedRequest,
+        app_id: Option<String>,
         request: ashpd::backend::Result<ChooserRequest>,
     ) -> ashpd::backend::Result<Response<SelectedFiles>> {
         let result = match request {
-            Ok(request) => self.backend.choose(&tracked, request).await,
+            Ok(request) => self.backend.choose(&tracked, app_id, request).await,
             Err(error) => Err(error),
         };
         // Only the method completing the request removes its interface. Close merely
@@ -98,12 +99,27 @@ impl FileChooserInterface {
         let tracked = self.begin(connection, &handle).await?;
         let size_hint =
             super::window_geometry::parent_size_hint(app_id.as_ref(), parent.as_ref()).await;
-        let request = super::open_request(handle.to_string(), parent.into(), &title, options).await;
+        let normalized_app_id = super::last_folder::normalize_app_id(
+            app_id.as_ref().map(ToString::to_string).as_deref(),
+        );
+        let fallbacks = self
+            .backend
+            .last_folders
+            .fallback_candidates(normalized_app_id.as_deref());
+        let request = super::open_request(
+            handle.to_string(),
+            parent.into(),
+            &title,
+            options,
+            fallbacks,
+        )
+        .await;
         let request = request.map(|mut request| {
             request.parent_size_hint = size_hint;
             request
         });
-        self.finish(connection, &handle, tracked, request).await
+        self.finish(connection, &handle, tracked, normalized_app_id, request)
+            .await
     }
 
     #[zbus(out_args("response", "results"))]
@@ -119,13 +135,27 @@ impl FileChooserInterface {
         let tracked = self.begin(connection, &handle).await?;
         let size_hint =
             super::window_geometry::parent_size_hint(app_id.as_ref(), parent.as_ref()).await;
-        let request =
-            super::save_file_request(handle.to_string(), parent.into(), &title, options).await;
+        let normalized_app_id = super::last_folder::normalize_app_id(
+            app_id.as_ref().map(ToString::to_string).as_deref(),
+        );
+        let fallbacks = self
+            .backend
+            .last_folders
+            .fallback_candidates(normalized_app_id.as_deref());
+        let request = super::save_file_request(
+            handle.to_string(),
+            parent.into(),
+            &title,
+            options,
+            fallbacks,
+        )
+        .await;
         let request = request.map(|mut request| {
             request.parent_size_hint = size_hint;
             request
         });
-        self.finish(connection, &handle, tracked, request).await
+        self.finish(connection, &handle, tracked, normalized_app_id, request)
+            .await
     }
 
     #[zbus(out_args("response", "results"))]
@@ -141,13 +171,27 @@ impl FileChooserInterface {
         let tracked = self.begin(connection, &handle).await?;
         let size_hint =
             super::window_geometry::parent_size_hint(app_id.as_ref(), parent.as_ref()).await;
-        let request =
-            super::save_files_request(handle.to_string(), parent.into(), &title, options).await;
+        let normalized_app_id = super::last_folder::normalize_app_id(
+            app_id.as_ref().map(ToString::to_string).as_deref(),
+        );
+        let fallbacks = self
+            .backend
+            .last_folders
+            .fallback_candidates(normalized_app_id.as_deref());
+        let request = super::save_files_request(
+            handle.to_string(),
+            parent.into(),
+            &title,
+            options,
+            fallbacks,
+        )
+        .await;
         let request = request.map(|mut request| {
             request.parent_size_hint = size_hint;
             request
         });
-        self.finish(connection, &handle, tracked, request).await
+        self.finish(connection, &handle, tracked, normalized_app_id, request)
+            .await
     }
 }
 

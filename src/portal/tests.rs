@@ -52,6 +52,7 @@ fn open_defaults_match_the_portal_contract() {
         None,
         "",
         OpenFileOptions::default(),
+        Vec::new(),
     ))
     .expect("open request");
     assert!(request.modal);
@@ -81,7 +82,7 @@ fn folder_hints_override_defaults_and_invalid_hints_preserve_save_names() {
             crate::ui::default_save_folder()
         };
         assert_eq!(
-            run_async(accessible_folder(hint.clone())).expect("open/save-files folder"),
+            run_async(accessible_folder(hint.clone(), Vec::new())).expect("open/save-files folder"),
             expected
         );
         assert_eq!(
@@ -89,6 +90,7 @@ fn folder_hints_override_defaults_and_invalid_hints_preserve_save_names() {
                 None,
                 hint,
                 Some("report.txt".to_owned()),
+                Vec::new(),
             ))
             .expect("save suggestion"),
             (expected, Some(OsString::from("report.txt")))
@@ -107,6 +109,7 @@ fn current_file_takes_precedence_over_folder_and_name() {
         Some(file),
         Some(ignored.path().to_path_buf()),
         Some("ignored.txt".to_owned()),
+        Vec::new(),
     ))
     .expect("save suggestion");
     assert_eq!(suggestion.0, current.path());
@@ -120,8 +123,8 @@ fn current_file_preserves_a_non_utf8_filename() {
     let file = current.path().join(&name);
     std::fs::write(&file, b"data").expect("fixture file");
 
-    let suggestion =
-        run_async(save_file_suggestion(Some(file), None, None)).expect("save suggestion");
+    let suggestion = run_async(save_file_suggestion(Some(file), None, None, Vec::new()))
+        .expect("save suggestion");
     assert_eq!(suggestion, (current.path().to_path_buf(), Some(name)));
 }
 
@@ -137,6 +140,7 @@ fn new_current_file_preserves_filename_and_directory() {
             Some(file.clone()),
             Some(current.path().to_path_buf()),
             None,
+            Vec::new(),
         ))
         .expect("save suggestion");
         assert_eq!(suggestion, (current.path().to_path_buf(), Some(name)));
@@ -151,8 +155,8 @@ fn current_file_rejects_directories_and_missing_parents() {
         current.path().to_path_buf(),
         current.path().join("missing/new.txt"),
     ] {
-        let suggestion =
-            run_async(save_file_suggestion(Some(file), None, None)).expect("save suggestion");
+        let suggestion = run_async(save_file_suggestion(Some(file), None, None, Vec::new()))
+            .expect("save suggestion");
         assert_eq!(suggestion, (crate::ui::default_save_folder(), None));
     }
 }
@@ -164,6 +168,7 @@ fn invalid_current_file_falls_back_without_using_lower_priority_suggestions() {
         Some(PathBuf::from("relative/missing.txt")),
         Some(ignored.path().to_path_buf()),
         Some("ignored.txt".to_owned()),
+        Vec::new(),
     ))
     .expect("save suggestion");
     assert_eq!(suggestion, (crate::ui::default_save_folder(), None));
@@ -237,6 +242,7 @@ fn filters_and_choices_keep_input_order_and_current_filter() {
             .set_filters([images.clone(), text.clone()])
             .set_current_filter(Some(text.clone()))
             .set_choices([Choice::boolean("readonly", "Read only", true), encoding]),
+        Vec::new(),
     ))
     .expect("open request");
     assert_eq!(request.filters, [images, text.clone()]);
@@ -411,5 +417,58 @@ fn long_filter_lists_are_accepted() {
     assert!(
         validate_filters(&filters, Some(&current)).is_ok(),
         "a current filter outside a large list must be accepted"
+    );
+}
+
+#[test]
+fn remembered_folders_apply_in_priority_order_when_current_folder_is_absent_or_invalid() {
+    let explicit = tempfile::tempdir().expect("explicit");
+    let app_dir = tempfile::tempdir().expect("app dir");
+    let global_dir = tempfile::tempdir().expect("global dir");
+    let missing = explicit.path().join("missing");
+    let fallbacks = vec![
+        app_dir.path().to_path_buf(),
+        global_dir.path().to_path_buf(),
+    ];
+
+    assert_eq!(
+        run_async(accessible_folder(
+            Some(explicit.path().to_path_buf()),
+            fallbacks.clone(),
+        ))
+        .expect("explicit wins"),
+        explicit.path()
+    );
+    assert_eq!(
+        run_async(accessible_folder(None, fallbacks.clone())).expect("app fallback"),
+        app_dir.path()
+    );
+    assert_eq!(
+        run_async(accessible_folder(Some(missing.clone()), fallbacks.clone()))
+            .expect("app fallback on invalid hint"),
+        app_dir.path()
+    );
+    assert_eq!(
+        run_async(save_file_suggestion(
+            None,
+            None,
+            Some("notes.txt".to_owned()),
+            fallbacks,
+        ))
+        .expect("save fallback"),
+        (
+            app_dir.path().to_path_buf(),
+            Some(OsString::from("notes.txt"))
+        )
+    );
+
+    let skipped_app = vec![missing.clone(), global_dir.path().to_path_buf()];
+    assert_eq!(
+        run_async(accessible_folder(None, skipped_app)).expect("global fallback"),
+        global_dir.path()
+    );
+    assert_eq!(
+        run_async(accessible_folder(None, vec![missing])).expect("default fallback"),
+        crate::ui::default_save_folder()
     );
 }

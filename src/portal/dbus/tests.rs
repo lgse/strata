@@ -70,6 +70,7 @@ fn close_is_idempotent_and_completion_removes_each_request_once()
                 &connection,
                 &first,
                 tracked,
+                None,
                 Err(PortalError::Cancelled("test".into())),
             )
             .await?;
@@ -81,6 +82,7 @@ fn close_is_idempotent_and_completion_removes_each_request_once()
                 &connection,
                 &first,
                 replacement,
+                None,
                 Err(PortalError::Cancelled("test".into())),
             )
             .await?;
@@ -89,6 +91,7 @@ fn close_is_idempotent_and_completion_removes_each_request_once()
                 &connection,
                 &second,
                 other,
+                None,
                 Err(PortalError::Cancelled("test".into())),
             )
             .await?;

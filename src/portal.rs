@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 mod dbus;
+mod last_folder;
 mod window_geometry;
 
 pub(crate) use window_geometry::prepare_chooser_placement;
@@ -180,18 +181,34 @@ impl Drop for TrackedRequest {
 #[derive(Clone, Default)]
 struct FileChooserBackend {
     requests: Arc<RequestTracker>,
+    last_folders: Arc<last_folder::LastFolderStore>,
 }
 
 impl FileChooserBackend {
+    fn open_default() -> Self {
+        Self {
+            requests: Arc::default(),
+            last_folders: Arc::new(last_folder::LastFolderStore::open_default()),
+        }
+    }
+
     async fn choose(
         &self,
         tracked: &TrackedRequest,
+        app_id: Option<String>,
         request: ChooserRequest,
     ) -> ashpd::backend::Result<SelectedFiles> {
         if !tracked.cancelled.load(Ordering::SeqCst) {
             window_geometry::prepare_chooser_placement().await;
         }
         let token = request.token.clone();
+        let directory_open = matches!(
+            request.kind,
+            ChooserKind::Open {
+                directory: true,
+                ..
+            }
+        );
         let cancelled = tracked.cancelled.clone();
         let (send, receive) = oneshot::channel();
         glib::MainContext::default().invoke(move || {
@@ -199,11 +216,18 @@ impl FileChooserBackend {
                 let _result = send.send(result);
             });
         });
-        receive.await.unwrap_or_else(|_| {
+        let result = receive.await.unwrap_or_else(|_| {
             Err(PortalError::Cancelled(format!(
                 "file chooser request {token} ended without a response"
             )))
-        })
+        });
+        if let Ok(selected) = &result
+            && !tracked.cancelled.load(Ordering::SeqCst)
+            && let Some(folder) = last_folder::folder_from_selection(selected, directory_open)
+        {
+            self.last_folders.record(app_id.as_deref(), &folder);
+        }
+        result
     }
 }
 
@@ -216,7 +240,7 @@ pub(crate) fn run(#[cfg(feature = "qa")] qa: Option<crate::qa::Session>) -> glib
     let _owner = context.acquire().expect("portal main context is available");
     let main_loop = glib::MainLoop::new(None, false);
     let service_loop = main_loop.clone();
-    let backend = FileChooserBackend::default();
+    let backend = FileChooserBackend::open_default();
     let requests = backend.requests.clone();
     let idle_loop = main_loop.clone();
     glib::timeout_add_local(Duration::from_secs(10), move || {
@@ -294,6 +318,7 @@ async fn open_request(
     parent: Option<WindowIdentifierType>,
     title: &str,
     options: OpenFileOptions,
+    fallbacks: Vec<PathBuf>,
 ) -> ashpd::backend::Result<ChooserRequest> {
     validate_common_request(
         title,
@@ -310,6 +335,7 @@ async fn open_request(
         options
             .current_folder()
             .map(|path| path.as_ref().to_path_buf()),
+        fallbacks,
     )
     .await?;
     Ok(ChooserRequest {
@@ -335,6 +361,7 @@ async fn save_file_request(
     parent: Option<WindowIdentifierType>,
     title: &str,
     options: SaveFileOptions,
+    fallbacks: Vec<PathBuf>,
 ) -> ashpd::backend::Result<ChooserRequest> {
     validate_common_request(
         title,
@@ -359,6 +386,7 @@ async fn save_file_request(
             .current_folder()
             .map(|path| path.as_ref().to_path_buf()),
         options.current_name().map(str::to_owned),
+        fallbacks,
     )
     .await?;
     Ok(ChooserRequest {
@@ -381,6 +409,7 @@ async fn save_files_request(
     parent: Option<WindowIdentifierType>,
     title: &str,
     options: SaveFilesOptions,
+    fallbacks: Vec<PathBuf>,
 ) -> ashpd::backend::Result<ChooserRequest> {
     validate_common_request(
         title,
@@ -402,6 +431,7 @@ async fn save_files_request(
         options
             .current_folder()
             .map(|path| path.as_ref().to_path_buf()),
+        fallbacks,
     )
     .await?;
     Ok(ChooserRequest {
@@ -571,18 +601,27 @@ where
         .map_err(|_| PortalError::Failed("portal UI context stopped responding".into()))
 }
 
-async fn accessible_folder(suggestion: Option<PathBuf>) -> ashpd::backend::Result<PathBuf> {
+async fn accessible_folder(
+    suggestion: Option<PathBuf>,
+    fallbacks: Vec<PathBuf>,
+) -> ashpd::backend::Result<PathBuf> {
     run_on_main(move || async move {
         let default = crate::ui::default_save_folder();
-        let Some(path) = suggestion.filter(|path| path.is_absolute()) else {
-            return default;
-        };
-        match glib::future_with_timeout(PATH_IO_TIMEOUT, directory_is_accessible(&path)).await {
-            Ok(true) => path,
-            Ok(false) | Err(_) => default,
-        }
+        let candidates = suggestion.into_iter().chain(fallbacks).collect();
+        glib::future_with_timeout(PATH_IO_TIMEOUT, first_accessible_folder(candidates))
+            .await
+            .unwrap_or(default)
     })
     .await
+}
+
+async fn first_accessible_folder(candidates: Vec<PathBuf>) -> PathBuf {
+    for path in candidates {
+        if path.is_absolute() && directory_is_accessible(&path).await {
+            return path;
+        }
+    }
+    crate::ui::default_save_folder()
 }
 
 async fn directory_is_accessible(path: &Path) -> bool {
@@ -600,13 +639,14 @@ async fn save_file_suggestion(
     current_file: Option<PathBuf>,
     current_folder: Option<PathBuf>,
     current_name: Option<String>,
+    fallbacks: Vec<PathBuf>,
 ) -> ashpd::backend::Result<(PathBuf, Option<OsString>)> {
     run_on_main(move || async move {
         let default = crate::ui::default_save_folder();
         let fallback = (default.clone(), None);
         glib::future_with_timeout(
             PATH_IO_TIMEOUT,
-            resolve_save_file_suggestion(current_file, current_folder, current_name),
+            resolve_save_file_suggestion(current_file, current_folder, current_name, fallbacks),
         )
         .await
         .unwrap_or(fallback)
@@ -618,6 +658,7 @@ async fn resolve_save_file_suggestion(
     current_file: Option<PathBuf>,
     current_folder: Option<PathBuf>,
     current_name: Option<String>,
+    fallbacks: Vec<PathBuf>,
 ) -> (PathBuf, Option<OsString>) {
     if let Some(file) = current_file {
         let valid_save_target = if file.is_absolute() {
@@ -643,21 +684,15 @@ async fn resolve_save_file_suggestion(
         {
             return (parent.to_path_buf(), Some(name.to_owned()));
         }
-        return (crate::ui::default_save_folder(), None);
+        return (first_accessible_folder(fallbacks).await, None);
     }
 
     let name = current_name
         .as_deref()
         .filter(|name| crate::services::validate_basename(name).is_ok())
         .map(OsString::from);
-    let folder = if let Some(folder) = current_folder.filter(|folder| folder.is_absolute())
-        && directory_is_accessible(&folder).await
-    {
-        folder
-    } else {
-        crate::ui::default_save_folder()
-    };
-    (folder, name)
+    let candidates = current_folder.into_iter().chain(fallbacks).collect();
+    (first_accessible_folder(candidates).await, name)
 }
 
 pub(crate) fn safe_filename(name: &OsStr) -> bool {
