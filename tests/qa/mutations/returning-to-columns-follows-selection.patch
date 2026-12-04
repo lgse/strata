@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/shell.rs b/crates/strata-app/src/shell.rs
+--- a/crates/strata-app/src/shell.rs
++++ b/crates/strata-app/src/shell.rs
+@@ -994,7 +994,7 @@ pub(crate) fn show_view(app: &mut App, mode: &str, tx: &mut Tx) -> bool {
+     tabs::release_any_pressed_location_hold(app, tx);
+     publish(app);
+     app.browser.leave_visual();
+-    let returning_mirrors = view.returns.map(|mirrors| mirrors(app));
++    let returning_mirrors = view.returns.map(|mirrors| !mirrors(app));
+     if leaving_columns && returning_mirrors.is_none() {
+         app.browser.leave_columns();
+     }

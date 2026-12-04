@@ -28,7 +28,6 @@ fn sfm_smb() -> NameProfile {
     }
 }
 
-/// What fixing `name` for `profile` gives, and why it changed.
 fn fixed(name: &OsStr, profile: &NameProfile, folder: bool) -> (OsString, Option<RenameCause>) {
     let fixed = fix_name(name, profile, folder);
     (fixed.name.into_owned(), fixed.cause)

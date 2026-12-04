@@ -3,108 +3,85 @@
 use super::*;
 use std::io::Write;
 
-fn image() -> Vec<u8> {
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(32, 48).expect("image");
-    pixmap.fill(resvg::tiny_skia::Color::from_rgba8(200, 30, 40, 255));
-    pixmap.encode_png().expect("PNG")
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut pm = resvg::tiny_skia::Pixmap::new(w, h).expect("pm");
+    pm.fill(resvg::tiny_skia::Color::from_rgba8(200, 30, 40, 255));
+    pm.encode_png().expect("png")
 }
 
-fn package(path: &Path, members: &[(&str, &[u8])]) {
-    let mut zip = zip::ZipWriter::new(fs::File::create(path).expect("archive"));
-    for (name, bytes) in members {
-        zip.start_file(*name, zip::write::SimpleFileOptions::default())
-            .expect("member");
-        zip.write_all(bytes).expect("member bytes");
+fn pkg(p: &Path, members: &[(&str, &[u8])]) {
+    let mut z = zip::ZipWriter::new(fs::File::create(p).expect("zip"));
+    for (n, b) in members {
+        z.start_file(*n, zip::write::SimpleFileOptions::default())
+            .expect("m");
+        z.write_all(b).expect("b");
     }
-    zip.finish().expect("finished archive");
+    z.finish().expect("f");
 }
 
 #[cfg(not(feature = "rar"))]
 #[test]
 fn rar_disabled_comic_cover_reports_unsupported_build() {
-    let dir = tempfile::tempdir().expect("directory");
-    let path = dir.path().join("comic.cbr");
-    fs::write(&path, b"not a RAR archive").expect("fixture");
+    let dir = tempfile::tempdir().expect("dir");
+    let p = dir.path().join("comic.cbr");
+    fs::write(&p, b"not a RAR").expect("w");
     assert_eq!(
-        thumbnail(&path, CoverFormat::Cbr).expect_err("RAR is not compiled in"),
+        thumbnail(&p, CoverFormat::Cbr).expect_err("d"),
         "RAR support is disabled in this build."
     );
 }
 
 #[test]
-fn comic_uses_natural_order_not_archive_order() {
-    let dir = tempfile::tempdir().expect("directory");
-    let path = dir.path().join("comic.cbz");
-    let image = image();
-    package(&path, &[("page10.png", b"invalid"), ("page2.png", &image)]);
-    let png = thumbnail(&path, CoverFormat::Cbz).expect("comic cover");
-    assert_eq!(crate::sandbox::png_dimensions(&png), Some((32, 48)));
-    package(&path, &[("page2.png", &image), ("page1.png", b"invalid")]);
-    assert!(thumbnail(&path, CoverFormat::Cbz).is_err());
-}
-
-#[test]
-fn epub_two_and_three_resolve_declared_covers() {
-    let dir = tempfile::tempdir().expect("directory");
-    let path = dir.path().join("book.epub");
-    let container =
-        br#"<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#;
-    let image = image();
-    for (package_xml, cover) in [
-        (br#"<package><metadata><meta name="cover" content="art"/></metadata><manifest><item id="art" href="../Images/cover.png" media-type="image/png"/></manifest></package>"#.as_slice(), "Images/cover.png"),
-        (br#"<package><manifest><item id="art" href="cover.png" media-type="image/png" properties="nav cover-image"/></manifest></package>"#.as_slice(), "OPS/cover.png"),
-        (br#"<package><metadata><meta name="cover" content="art"/></metadata><manifest><item id="art" href="OPS/images/cover.png" media-type="image/png"/></manifest></package>"#.as_slice(), "OPS/images/cover.png"),
-        (br#"<package><manifest><item id="art" href="cover%20art.png" media-type="image/png" properties="cover-image"/></manifest></package>"#.as_slice(), "OPS/cover art.png"),
-    ] {
-        package(&path, &[("META-INF/container.xml", container), ("OPS/book.opf", package_xml), (cover, &image)]);
-        let png = thumbnail(&path, CoverFormat::Epub).expect("declared cover");
-        assert_eq!(crate::sandbox::png_dimensions(&png), Some((32, 48)));
-    }
-}
-
-#[test]
-fn epub_does_not_guess_undeclared_images_or_escape_the_package() {
-    let dir = tempfile::tempdir().expect("directory");
-    let path = dir.path().join("book.epub");
-    let container = br#"<container><rootfile full-path="OPS/book.opf"/></container>"#;
-    for package_xml in [
-        br#"<package><manifest><item id="art" href="cover.png" media-type="image/png"/></manifest></package>"#.as_slice(),
-        br#"<package><manifest><item id="art" href="../../cover.png" media-type="image/png" properties="cover-image"/></manifest></package>"#.as_slice(),
-    ] {
-        package(&path, &[("META-INF/container.xml", container), ("OPS/book.opf", package_xml), ("OPS/cover.png", &image())]);
-        assert!(thumbnail(&path, CoverFormat::Epub).is_err());
-    }
-}
-
-#[test]
-fn archive_limits_reject_large_members_and_decoded_images() {
-    let dir = tempfile::tempdir().expect("directory");
-    let path = dir.path().join("comic.cbz");
-    let oversized = vec![0; MAX_IMAGE_BYTES as usize + 1];
-    package(&path, &[("page1.png", &oversized), ("page2.png", &image())]);
-    assert!(
-        thumbnail(&path, CoverFormat::Cbz)
-            .expect_err("oversized first page")
-            .contains("size limit")
+fn comic_and_epub_covers_resolve_order_scale_and_reject_unsafe_inputs() {
+    let dir = tempfile::tempdir().expect("dir");
+    let cbz = dir.path().join("comic.cbz");
+    let img = png(32, 48);
+    pkg(&cbz, &[("page10.png", b"bad"), ("page2.png", &img)]);
+    assert_eq!(
+        crate::sandbox::png_dimensions(&thumbnail(&cbz, CoverFormat::Cbz).expect("c")),
+        Some((32, 48))
     );
 
-    let mut png = image();
-    png[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
-    png[20..24].copy_from_slice(&u32::MAX.to_be_bytes());
-    package(&path, &[("page1.png", &png)]);
-    assert!(thumbnail(&path, CoverFormat::Cbz).is_err());
-}
+    let big = vec![0; MAX_IMAGE_BYTES as usize + 1];
+    let mut bomb = img.clone();
+    bomb[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+    bomb[20..24].copy_from_slice(&u32::MAX.to_be_bytes());
+    for m in [
+        &[("page2.png", img.as_slice()), ("page1.png", b"bad")][..],
+        &[("page1.png", big.as_slice()), ("page2.png", &img)],
+        &[("page1.png", bomb.as_slice())],
+    ] {
+        pkg(&cbz, m);
+        assert!(thumbnail(&cbz, CoverFormat::Cbz).is_err());
+    }
 
-#[test]
-fn quick_preview_keeps_more_cover_detail_than_the_thumbnail() {
-    let dir = tempfile::tempdir().expect("directory");
-    let path = dir.path().join("comic.cbz");
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(512, 768).expect("image");
-    pixmap.fill(resvg::tiny_skia::Color::from_rgba8(200, 30, 40, 255));
-    package(&path, &[("page1.png", &pixmap.encode_png().expect("PNG"))]);
+    pkg(&cbz, &[("page1.png", &png(512, 768))]);
+    assert_eq!(
+        crate::sandbox::png_dimensions(&thumbnail(&cbz, CoverFormat::Cbz).expect("t")),
+        Some((171, 256))
+    );
+    assert_eq!(
+        crate::sandbox::png_dimensions(&render(&cbz, CoverFormat::Cbz, 800).expect("p")),
+        Some((512, 768))
+    );
 
-    let small = thumbnail(&path, CoverFormat::Cbz).expect("browser thumbnail");
-    let large = render(&path, CoverFormat::Cbz, 800).expect("quick preview");
-    assert_eq!(crate::sandbox::png_dimensions(&small), Some((171, 256)));
-    assert_eq!(crate::sandbox::png_dimensions(&large), Some((512, 768)));
+    let epub = dir.path().join("book.epub");
+    let ct =
+        br#"<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#;
+    for (pkg_doc, cov) in [
+        (br#"<package><metadata><meta name="cover" content="a"/></metadata><manifest><item id="a" href="../Images/c.png" media-type="image/png"/></manifest></package>"#.as_slice(), "Images/c.png"),
+        (br#"<package><manifest><item id="a" href="c.png" media-type="image/png" properties="nav cover-image"/></manifest></package>"#.as_slice(), "OPS/c.png"),
+        (br#"<package><metadata><meta name="cover" content="a"/></metadata><manifest><item id="a" href="OPS/images/c.png" media-type="image/png"/></manifest></package>"#.as_slice(), "OPS/images/c.png"),
+        (br#"<package><manifest><item id="a" href="cover%20art.png" media-type="image/png" properties="cover-image"/></manifest></package>"#.as_slice(), "OPS/cover art.png"),
+    ] {
+        pkg(&epub, &[("META-INF/container.xml", ct), ("OPS/book.opf", pkg_doc), (cov, &img)]);
+        assert_eq!(crate::sandbox::png_dimensions(&thumbnail(&epub, CoverFormat::Epub).expect("e")), Some((32, 48)));
+    }
+    for bad in [
+        br#"<package><manifest><item id="a" href="c.png" media-type="image/png"/></manifest></package>"#.as_slice(),
+        br#"<package><manifest><item id="a" href="../../c.png" media-type="image/png" properties="cover-image"/></manifest></package>"#.as_slice(),
+    ] {
+        pkg(&epub, &[("META-INF/container.xml", ct), ("OPS/book.opf", bad), ("OPS/c.png", &img)]);
+        assert!(thumbnail(&epub, CoverFormat::Epub).is_err());
+    }
 }

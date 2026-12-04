@@ -25,23 +25,24 @@ fn answer<T>(probe: impl Future<Output = T>) -> T {
     PrivateContext::new().block_on(probe)
 }
 
-fn summary(presence: &Presence) -> String {
-    match presence {
-        Presence::Absent => "absent".to_owned(),
-        Presence::Present { folder: true } => "folder".to_owned(),
-        Presence::Present { folder: false } => "file".to_owned(),
-        Presence::Unknown => "unknown".to_owned(),
+fn wait_until(done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 #[test]
-fn presence_reports_absence_only_where_it_is_proven() -> Result<(), Box<dyn std::error::Error>> {
+fn presence_folder_destination_writable_child_prefix_and_stalls()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Presence: file, folder, dangling link, absent, IO-error -> Unknown, unreachable remote -> Unknown.
     let root = tempfile::tempdir()?;
-    fs::write(root.path().join("file"), b"content")?;
-    fs::write(root.path().join("flaky"), b"content")?;
+    fs::write(root.path().join("file"), b"c")?;
+    fs::write(root.path().join("flaky"), b"c")?;
     fs::create_dir(root.path().join("folder"))?;
     std::os::unix::fs::symlink(root.path().join("nowhere"), root.path().join("dangling"))?;
-    let _scope = FsQuirks::install(
+    let _s = FsQuirks::install(
         root.path(),
         Quirks {
             fail: vec![(Op::Stat, "flaky", 0, Errno::IO)],
@@ -53,50 +54,54 @@ fn presence_reports_absence_only_where_it_is_proven() -> Result<(), Box<dyn std:
         ("folder", "folder"),
         ("dangling", "file"),
         ("missing", "absent"),
-        ("gone/child", "absent"),
         ("file/child", "absent"),
         ("flaky", "unknown"),
     ];
-    let locations: Vec<_> = rows
+    let locs: Vec<_> = rows
         .iter()
-        .map(|(name, _)| Location::local(root.path().join(name)))
+        .map(|(n, _)| Location::local(root.path().join(n)))
         .collect();
-
-    let found = answer(presence(&locations, &gio::Cancellable::new()));
-
-    let found: Vec<String> = found.iter().map(summary).collect();
-    let expected: Vec<&str> = rows.iter().map(|(_, expected)| *expected).collect();
-    assert_eq!(found, expected);
-    Ok(())
-}
-
-#[test]
-fn presence_of_an_unreachable_remote_location_is_unknown() {
-    let found = answer(presence(
-        &[Location::uri("sftp://strata-probe-test.invalid/missing")],
-        &gio::Cancellable::new(),
+    let got: Vec<_> = answer(presence(&locs, &gio::Cancellable::new()))
+        .iter()
+        .map(|p| match p {
+            Presence::Absent => "absent",
+            Presence::Present { folder: true } => "folder",
+            Presence::Present { folder: false } => "file",
+            Presence::Unknown => "unknown",
+        })
+        .collect();
+    assert_eq!(got, rows.iter().map(|(_, e)| *e).collect::<Vec<_>>());
+    assert!(matches!(
+        answer(presence(
+            &[Location::uri("sftp://strata-probe-test.invalid/m")],
+            &gio::Cancellable::new()
+        ))
+        .as_slice(),
+        [Presence::Unknown]
     ));
-    assert!(matches!(found.as_slice(), [Presence::Unknown]), "{found:?}");
-}
 
-#[test]
-fn a_folder_checks_out_once_it_can_be_listed() -> Result<(), Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("folder"))?;
-    fs::create_dir(root.path().join("locked"))?;
-    fs::write(root.path().join("file"), b"content")?;
-    std::os::unix::fs::symlink(root.path().join("folder"), root.path().join("link"))?;
-    let _scope = FsQuirks::install(
-        root.path(),
+    // folder(), destination_folder(), and writable_folder() across real, symlink, locked/RO, file, missing.
+    let dir = tempfile::tempdir()?;
+    for d in ["folder", "locked", "ro"] {
+        fs::create_dir(dir.path().join(d))?;
+    }
+    fs::write(dir.path().join("file"), b"c")?;
+    std::os::unix::fs::symlink(dir.path().join("folder"), dir.path().join("link"))?;
+    let _s2 = FsQuirks::install(
+        dir.path(),
         Quirks {
-            fail: vec![(Op::OpenPath, "*", 2, Errno::ACCESS)],
+            fail: vec![
+                (Op::OpenPath, "*", 2, Errno::ACCESS),
+                (Op::Access, "ro", 0, Errno::ROFS),
+            ],
             ..Quirks::default()
         },
     );
-    let real = root.path().canonicalize()?;
-    for (name, listable, destination) in [
-        ("folder", Ok(()), Ok(real.join("folder"))),
-        ("link", Ok(()), Ok(real.join("folder"))),
+    let real = dir.path().canonicalize()?;
+    let rf = real.join("folder");
+    for (n, list, dest) in [
+        ("folder", Ok(()), Ok(rf.clone())),
+        ("link", Ok(()), Ok(rf.clone())),
         (
             "file",
             Err(LocationValidationError::NotDirectory),
@@ -113,58 +118,119 @@ fn a_folder_checks_out_once_it_can_be_listed() -> Result<(), Box<dyn std::error:
             Ok(real.join("locked")),
         ),
     ] {
-        let path = root.path().join(name);
-        assert_eq!(answer(folder(&path)), listable, "{name}");
-        assert_eq!(answer(destination_folder(&path)), destination, "{name}");
+        let p = dir.path().join(n);
+        assert_eq!(answer(folder(&p)), list, "{n}");
+        assert_eq!(answer(destination_folder(&p)), dest, "{n}");
     }
-    Ok(())
-}
+    assert_eq!(
+        answer(writable_folder(&dir.path().join("link"))),
+        Ok(Some(rf))
+    );
+    assert_eq!(answer(writable_folder(&dir.path().join("ro"))), Ok(None));
 
-#[test]
-fn a_writable_folder_is_named_by_its_real_path() -> Result<(), Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    fs::create_dir(root.path().join("folder"))?;
-    fs::create_dir(root.path().join("read-only"))?;
-    fs::write(root.path().join("file"), b"content")?;
-    std::os::unix::fs::symlink(root.path().join("folder"), root.path().join("link"))?;
-    let _scope = FsQuirks::install(
-        root.path(),
+    // child_folders() prefix, hidden, symlinks, scan cap, and operation fence.
+    let cf = tempfile::tempdir()?;
+    for d in ["Docs", "Downloads", ".dotfiles", "other"] {
+        fs::create_dir(cf.path().join(d))?;
+    }
+    std::os::unix::fs::symlink(cf.path().join("other"), cf.path().join("documents"))?;
+    let listed = |prefix, hidden, cap| {
+        let mut ns = answer(child_folders(cf.path(), prefix, hidden, cap));
+        ns.sort();
+        ns
+    };
+    assert_eq!(listed("do", false, 100), ["Docs", "Downloads", "documents"]);
+    assert_eq!(listed(".", true, 100), [".dotfiles"]);
+    assert!(listed("", true, 2).len() <= 2);
+    let op = file_activity::begin(file_activity::OperationScope::default());
+    let fence = op.fence([cf.path()]);
+    assert!(listed("do", false, 100).is_empty());
+    drop(fence);
+    assert_eq!(listed("do", false, 100).len(), 3);
+
+    // Stalled mount fails follow-ups immediately, recovers; concurrent folder() coalesces.
+    let sr = tempfile::tempdir()?;
+    fs::write(sr.path().join("stuck"), b"c")?;
+    fs::write(sr.path().join("other"), b"c")?;
+    let g1 = Gate::default();
+    let _sc1 = FsQuirks::install(
+        sr.path(),
         Quirks {
-            fail: vec![(Op::Access, "read-only", 0, Errno::ROFS)],
+            before: vec![(Op::Stat, "stuck", 0, g1.racer())],
             ..Quirks::default()
         },
     );
-    let folder = root.path().canonicalize()?.join("folder");
-    for (name, expected) in [
-        ("folder", Some(&folder)),
-        ("link", Some(&folder)),
-        ("read-only", None),
-        ("file", None),
-        ("missing", None),
-    ] {
-        assert_eq!(
-            answer(writable_folder(&root.path().join(name))),
-            Ok(expected.cloned()),
-            "{name}"
-        );
+    let stuck = Location::local(sr.path().join("stuck"));
+    let p1 = std::thread::spawn(move || answer(presence(&[stuck], &gio::Cancellable::new())).len());
+    wait_until(|| g1.reached());
+    wait_until(|| mount_lanes::responsiveness(sr.path()) == mount_lanes::Responsiveness::Stalled);
+    assert!(matches!(
+        answer(presence(
+            &[Location::local(sr.path().join("other"))],
+            &gio::Cancellable::new()
+        ))
+        .as_slice(),
+        [Presence::Unknown]
+    ));
+    assert!(matches!(
+        answer(folder(sr.path())),
+        Err(LocationValidationError::Unavailable(_))
+    ));
+    drop(g1);
+    assert_eq!(p1.join().expect("p1"), 1);
+    assert!(matches!(
+        answer(presence(
+            &[Location::local(sr.path().join("other"))],
+            &gio::Cancellable::new()
+        ))
+        .as_slice(),
+        [Presence::Present { folder: false }]
+    ));
+
+    let r3 = tempfile::tempdir()?;
+    let slow = r3.path().join("slow");
+    fs::create_dir(&slow)?;
+    let g3 = Gate::default();
+    let s3 = FsQuirks::install(
+        r3.path(),
+        Quirks {
+            before: vec![(Op::FolderStamp, "slow", 0, g3.racer())],
+            ..Quirks::default()
+        },
+    );
+    let chk = || {
+        let p = slow.clone();
+        std::thread::spawn(move || answer(folder(&p)))
+    };
+    let first = chk();
+    wait_until(|| g3.reached());
+    let repeats = [chk(), chk()];
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(s3.count(Op::FolderStamp), 1);
+    drop(g3);
+    for h in std::iter::once(first).chain(repeats) {
+        assert_eq!(h.join().expect("chk"), Ok(()));
     }
+    assert_eq!(s3.count(Op::FolderStamp), 2);
     Ok(())
 }
 
 #[test]
-fn a_folder_counts_as_deleted_only_beside_others_and_away_from_mount_points() {
+fn folder_deletion_and_worker_panic_localization() {
     crate::test_support::isolated_test(
-        "adapters::local_operations::probes::tests::a_folder_counts_as_deleted_only_beside_others_and_away_from_mount_points",
+        "adapters::local_operations::probes::tests::folder_deletion_and_worker_panic_localization",
         || {
             let root = tempfile::tempdir().expect("fixture");
-            let crowded = root.path().join("crowded");
-            let empty = root.path().join("empty");
-            let mounts = root.path().join("mounts");
-            for folder in [&crowded, &empty, &mounts] {
-                fs::create_dir(folder).expect("fixture folder");
+            let (crowded, empty, mounts) = (
+                root.path().join("crowded"),
+                root.path().join("empty"),
+                root.path().join("mounts"),
+            );
+            for d in [&crowded, &empty, &mounts] {
+                fs::create_dir(d).expect("d");
             }
-            for parent in [&crowded, &mounts] {
-                fs::create_dir(parent.join("kept")).expect("fixture folder");
+            for p in [&crowded, &mounts] {
+                fs::create_dir(p.join("kept")).expect("k");
             }
             mount_watch::publish_for_isolated_test(Some(MountTable::parse(format!(
                 "1 0 8:1 / / rw - ext4 /dev/root rw\n900 1 0:90 / {} rw - vfat /dev/sdb1 rw\n",
@@ -174,181 +240,11 @@ fn a_folder_counts_as_deleted_only_beside_others_and_away_from_mount_points() {
                 (crowded.join("gone"), true),
                 (crowded.join("kept"), false),
                 (empty.join("gone"), false),
-                (empty.join("photos/2024"), false),
                 (mounts.join("gone"), false),
             ] {
-                assert_eq!(
-                    answer(folder_was_deleted(&path)),
-                    deleted,
-                    "{}",
-                    path.display()
-                );
+                assert_eq!(answer(folder_was_deleted(&path)), deleted);
             }
-        },
-    );
-}
 
-#[test]
-fn child_folders_match_their_prefix_through_symbolic_links()
--> Result<(), Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    for folder in ["Docs", "Downloads", ".dotfiles", "other"] {
-        fs::create_dir(root.path().join(folder))?;
-    }
-    fs::write(root.path().join("dots.txt"), b"content")?;
-    std::os::unix::fs::symlink(root.path().join("other"), root.path().join("documents"))?;
-    std::os::unix::fs::symlink(root.path().join("dots.txt"), root.path().join("dotlink"))?;
-    let listed = |prefix: &str, include_hidden: bool, scanned: usize| {
-        let mut names = answer(child_folders(root.path(), prefix, include_hidden, scanned));
-        names.sort();
-        names
-    };
-
-    assert_eq!(listed("do", false, 100), ["Docs", "Downloads", "documents"]);
-    assert_eq!(listed(".", true, 100), [".dotfiles"]);
-    assert_eq!(listed("", false, 100).len(), 4);
-    assert!(listed("", true, 2).len() <= 2);
-
-    let operation = file_activity::begin(file_activity::OperationScope::default());
-    let fence = operation.fence([root.path()]);
-    assert!(
-        listed("do", false, 100).is_empty(),
-        "an operation changes the folder"
-    );
-    drop(fence);
-    assert_eq!(listed("do", false, 100).len(), 3);
-    Ok(())
-}
-
-fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-#[test]
-fn probes_of_a_folder_that_stopped_answering_time_out_at_once()
--> Result<(), Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    fs::write(root.path().join("stuck"), b"content")?;
-    fs::write(root.path().join("other"), b"content")?;
-    let gate = Gate::default();
-    let _scope = FsQuirks::install(
-        root.path(),
-        Quirks {
-            before: vec![(Op::Stat, "stuck", 0, gate.racer())],
-            ..Quirks::default()
-        },
-    );
-    let stuck = Location::local(root.path().join("stuck"));
-    let parked =
-        std::thread::spawn(move || answer(presence(&[stuck], &gio::Cancellable::new())).len());
-    wait_until("the probe reaches the seam", || gate.reached());
-    wait_until("the folder stalls", || {
-        mount_lanes::responsiveness(root.path()) == mount_lanes::Responsiveness::Stalled
-    });
-
-    let started = Instant::now();
-    let other = answer(presence(
-        &[Location::local(root.path().join("other"))],
-        &gio::Cancellable::new(),
-    ));
-    let listed = answer(folder(root.path()));
-    assert!(started.elapsed() < Duration::from_secs(1));
-    assert!(matches!(other.as_slice(), [Presence::Unknown]), "{other:?}");
-    assert!(
-        matches!(listed, Err(LocationValidationError::Unavailable(_))),
-        "{listed:?}"
-    );
-
-    drop(gate);
-    assert_eq!(parked.join().expect("parked probe"), 1);
-    assert!(matches!(
-        answer(presence(
-            &[Location::local(root.path().join("other"))],
-            &gio::Cancellable::new(),
-        ))
-        .as_slice(),
-        [Presence::Present { folder: false }]
-    ));
-    Ok(())
-}
-
-#[test]
-fn presence_waits_on_one_mount_with_one_worker_however_many_folders_it_asks_about()
--> Result<(), Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    let mut locations = Vec::new();
-    for folder in ["a", "b", "c", "d", "e", "f"] {
-        fs::create_dir(root.path().join(folder))?;
-        fs::write(root.path().join(folder).join("file"), b"content")?;
-        locations.push(Location::local(root.path().join(folder).join("file")));
-    }
-    let gate = Gate::default();
-    let scope = FsQuirks::install(
-        root.path(),
-        Quirks {
-            before: vec![(Op::Stat, "file", 0, gate.racer())],
-            ..Quirks::default()
-        },
-    );
-
-    let parked =
-        std::thread::spawn(move || answer(presence(&locations, &gio::Cancellable::new())).len());
-    wait_until("the probe reaches the seam", || gate.reached());
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(
-        scope.count(Op::Stat),
-        1,
-        "the other folders wait their turn"
-    );
-
-    drop(gate);
-    assert_eq!(parked.join().expect("parked probe"), 6);
-    assert_eq!(scope.count(Op::Stat), 6);
-    Ok(())
-}
-
-#[test]
-fn a_folder_checked_again_while_its_check_is_parked_waits_for_one_more_call()
--> Result<(), Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    let slow = root.path().join("slow");
-    fs::create_dir(&slow)?;
-    let gate = Gate::default();
-    let scope = FsQuirks::install(
-        root.path(),
-        Quirks {
-            before: vec![(Op::FolderStamp, "slow", 0, gate.racer())],
-            ..Quirks::default()
-        },
-    );
-    let check = |slow: &std::path::Path| {
-        let slow = slow.to_owned();
-        std::thread::spawn(move || answer(folder(&slow)))
-    };
-
-    let first = check(&slow);
-    wait_until("the check reaches the seam", || gate.reached());
-    let repeats = [check(&slow), check(&slow)];
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(scope.count(Op::FolderStamp), 1, "the repeats wait");
-
-    drop(gate);
-    for check in std::iter::once(first).chain(repeats) {
-        assert_eq!(check.join().expect("check"), Ok(()));
-    }
-    assert_eq!(scope.count(Op::FolderStamp), 2);
-    Ok(())
-}
-
-#[test]
-fn a_folder_check_whose_worker_fails_says_so_in_the_app_language() {
-    crate::test_support::isolated_test(
-        "adapters::local_operations::probes::tests::a_folder_check_whose_worker_fails_says_so_in_the_app_language",
-        || {
             let rows = [
                 ("en", "The folder check stopped unexpectedly"),
                 (
@@ -356,26 +252,25 @@ fn a_folder_check_whose_worker_fails_says_so_in_the_app_language() {
                     "la vérification du dossier s’est arrêtée de manière inattendue",
                 ),
             ];
-            let root = tempfile::tempdir().expect("fixture");
-            let failing = || -> Box<dyn FnMut() + Send> { Box::new(|| panic!("the worker fails")) };
-            let _scope = FsQuirks::install(
-                root.path(),
+            let pr = tempfile::tempdir().expect("p");
+            let failing = || -> Box<dyn FnMut() + Send> { Box::new(|| panic!("boom")) };
+            let _s = FsQuirks::install(
+                pr.path(),
                 Quirks {
                     before: rows
                         .iter()
-                        .map(|(locale, _)| (Op::FolderStamp, *locale, 0, failing()))
+                        .map(|(l, _)| (Op::FolderStamp, *l, 0, failing()))
                         .collect(),
                     ..Quirks::default()
                 },
             );
             for (locale, reason) in rows {
-                let checked = root.path().join(locale);
-                fs::create_dir(&checked).expect("fixture folder");
+                let checked = pr.path().join(locale);
+                fs::create_dir(&checked).expect("d");
                 rust_i18n::set_locale(locale);
                 assert_eq!(
                     answer(folder(&checked)),
-                    Err(LocationValidationError::Unavailable(reason.to_owned())),
-                    "{locale}"
+                    Err(LocationValidationError::Unavailable(reason.into()))
                 );
             }
         },

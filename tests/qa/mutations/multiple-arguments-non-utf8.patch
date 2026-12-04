@@ -1,0 +1,14 @@
+diff --git a/crates/strata-app/src/application/argument.rs b/crates/strata-app/src/application/argument.rs
+--- a/crates/strata-app/src/application/argument.rs
++++ b/crates/strata-app/src/application/argument.rs
+@@ -437,8 +437,8 @@ fn finish_open(
+             }
+             match reveal_target_for_file(&finished.file) {
+-                Some((parent, item)) => {
+-                    browser.reveal_locations(parent.clone(), vec![item]);
++                Some((parent, _item)) => {
++                    browser.navigate_location(parent.clone(), true);
+                     if browser.active_location().is_none() {
+                         shell::tabs::set_awaited(app, key, Some(parent));
+                     }
+                 }

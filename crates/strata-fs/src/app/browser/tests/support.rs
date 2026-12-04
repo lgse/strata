@@ -2,26 +2,208 @@
 
 use super::*;
 
-pub(super) fn assert_invalid_creation_is_rejected(name: &str, create: impl FnOnce(&Rc<Browser>)) {
-    let expected = validate_basename(name).expect_err("invalid fixture name");
-    let browser = Browser::new(Rc::new(FakeFileSource));
+type OpId = OperationRequestId;
+type OpEv = OperationEvent;
+
+macro_rules! has_ev {
+    ($events:expr, $pat:pat $(if $guard:expr)? $(,)?) => {
+        $events.borrow().iter().any(|e| matches!(e, $pat $(if $guard)?))
+    };
+}
+pub(in crate::app::browser) use has_ev;
+
+macro_rules! count_ev {
+    ($events:expr, $pat:pat $(if $guard:expr)? $(,)?) => {
+        $events.borrow().iter().filter(|e| matches!(e, $pat $(if $guard)?)).count()
+    };
+}
+pub(in crate::app::browser) use count_ev;
+
+pub(in crate::app::browser) fn loc(path: &str) -> Location {
+    Location::local(path)
+}
+
+pub(in crate::app::browser) fn uri(s: &str) -> Location {
+    Location::uri(s)
+}
+
+pub(in crate::app::browser) fn any_loc(path: &str) -> Location {
+    if path.contains("://") {
+        uri(path)
+    } else {
+        loc(path)
+    }
+}
+
+pub(in crate::app::browser) struct PendingSource;
+impl FileSource for PendingSource {
+    fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
+        Ok(())
+    }
+    fn enumerate(&self, _: DirectoryRequest, _: DirectoryEmit) -> LoadHandle {
+        LoadHandle::new(|| {})
+    }
+}
+
+pub(in crate::app::browser) fn batch_event(
+    request_id: RequestId,
+    entries: Vec<FileEntry>,
+) -> DirectoryEvent {
+    DirectoryEvent::Batch {
+        request_id,
+        entries,
+    }
+}
+
+pub(super) fn paste_item(source: Location) -> PasteItem {
+    PasteItem {
+        source,
+        conflict: TransferConflict::FailIfExists,
+        target_name: None,
+    }
+}
+
+pub(super) fn op_failed(request_id: OpId, msg: &str) -> OpEv {
+    OpEv::Failed {
+        request_id,
+        message: msg.into(),
+        password_failure: None,
+    }
+}
+
+pub(super) fn op_tfail(request_id: OpId, completed_locations: Vec<Location>, msg: &str) -> OpEv {
+    OpEv::TransferFailed {
+        request_id,
+        completed_locations,
+        message: msg.into(),
+    }
+}
+
+pub(super) fn op_moved(request_id: OpId, from: Location, to: Location, merged: bool) -> OpEv {
+    OpEv::ItemMoved {
+        request_id,
+        from,
+        to,
+        merged,
+    }
+}
+
+pub(super) fn op_trashed(request_id: OpId, location: Location, identity: ItemIdentity) -> OpEv {
+    OpEv::ItemTrashed {
+        request_id,
+        location,
+        identity,
+    }
+}
+
+pub(super) fn op_cancelled(request_id: OpId) -> OpEv {
+    OpEv::Cancelled {
+        request_id,
+        result: Default::default(),
+    }
+}
+
+pub(super) fn op_deleted(request_id: OpId, locations: Vec<Location>) -> OpEv {
+    OpEv::Deleted {
+        request_id,
+        locations,
+    }
+}
+
+pub(super) fn op_pasted(request_id: OpId, locations: Vec<Location>) -> OpEv {
+    OpEv::Pasted {
+        request_id,
+        locations,
+    }
+}
+
+pub(super) fn op_restored(
+    request_id: OpId,
+    locations: Vec<Location>,
+    restored: Vec<Location>,
+) -> OpEv {
+    OpEv::Restored {
+        request_id,
+        locations,
+        restored,
+    }
+}
+
+pub(super) fn op_progress(request_id: OpId, count: usize, created: Option<Location>) -> OpEv {
+    OpEv::TransferProgress {
+        request_id,
+        completed_items: count,
+        completed_files: count,
+        total_files: Some(count),
+        current_file: created.as_ref().map(Location::display_name),
+        transferred_bytes: 0,
+        total_bytes: Some(0),
+        created_location: created,
+    }
+}
+
+pub(super) fn reset_undo() {
+    PENDING_UNDO.with(|p| *p.borrow_mut() = UndoState::default());
+}
+
+pub(super) fn move_rec(from: &str, to: &str) -> MoveRecord {
+    MoveRecord {
+        original: loc(from),
+        current: loc(to),
+        renamed: Vec::new(),
+        replaced: None,
+    }
+}
+
+pub(in crate::app::browser) fn observe_events(browser: &Browser) -> Rc<RefCell<Vec<BrowserEvent>>> {
     let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    browser.observe(move |event| observed.borrow_mut().push(event.clone()));
+    let obs = events.clone();
+    browser.observe(move |e| obs.borrow_mut().push(e.clone()));
+    events
+}
 
+pub(in crate::app::browser) fn lock_async() -> impl Drop {
+    crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("async lock")
+}
+
+pub(in crate::app::browser) fn meta_update(location: Location) -> MetadataUpdate {
+    MetadataUpdate {
+        location,
+        size: MetadataValue::Unknown,
+        modified_unix_seconds: MetadataValue::Unknown,
+        created_unix_seconds: MetadataValue::Unknown,
+        mode: MetadataValue::Unknown,
+        image_dimensions: MetadataValue::Unknown,
+        child_count: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Unknown,
+        listable: MetadataValue::Unknown,
+    }
+}
+
+pub(in crate::app::browser) fn finish_event(request_id: RequestId) -> DirectoryEvent {
+    DirectoryEvent::Finished {
+        request_id,
+        truncated: false,
+        can_trash: None,
+        can_delete: None,
+    }
+}
+
+pub(super) fn assert_invalid_creation_is_rejected(name: &str, create: impl FnOnce(&Rc<Browser>)) {
+    let expected = validate_basename(name).expect_err("err");
+    let browser = Browser::new(Rc::new(FakeFileSource));
+    let events = observe_events(&browser);
     create(&browser);
-
-    assert_eq!(browser.current_operation.get(), None);
-    assert!(browser.operation_load.borrow().is_none());
-    assert!(matches!(
-        events.borrow().as_slice(),
-        [BrowserEvent::OperationFailed { message, .. }] if message == expected
-    ));
+    assert!(browser.current_operation.get().is_none() && browser.operation_load.borrow().is_none());
+    assert!(
+        matches!(events.borrow().as_slice(), [BrowserEvent::OperationFailed { message, .. }] if message == expected)
+    );
 }
 
 pub(super) type WatchCallback = Rc<dyn Fn(DirectoryChange)>;
 
-/// Identities of fake folders, so a source can find a folder after a rename.
 #[derive(Default)]
 pub(super) struct FolderIdentities(RefCell<HashMap<Location, ItemIdentity>>);
 
@@ -65,100 +247,85 @@ pub(super) fn identified_stamp(identity: ItemIdentity) -> DirectoryStamp {
 
 impl FolderIdentities {
     pub(super) fn identify(&self, location: &Location) {
-        let mut identities = self.0.borrow_mut();
-        let born = identities.len() as u64 + 1;
-        identities.insert(location.clone(), folder_identity(born, born as i64));
+        let mut ids = self.0.borrow_mut();
+        let n = ids.len() as u64 + 1;
+        ids.insert(location.clone(), folder_identity(n, n as i64));
     }
 
-    /// A new folder at `to` that the filesystem gave the deleted `from` folder's inode.
     pub(super) fn reuse_inode(&self, from: &Location, to: &Location) {
-        let mut identities = self.0.borrow_mut();
-        let deleted = identities.remove(from).expect("an identified folder");
-        identities.insert(to.clone(), folder_identity(deleted.evidence.inode, 1_000));
+        let mut ids = self.0.borrow_mut();
+        let del = ids.remove(from).expect("ok");
+        ids.insert(to.clone(), folder_identity(del.evidence.inode, 1_000));
     }
 
     pub(super) fn rename(&self, from: &Location, to: &Location) {
-        let mut identities = self.0.borrow_mut();
-        let identity = identities.remove(from).expect("an identified folder");
-        identities.insert(to.clone(), identity);
+        let mut ids = self.0.borrow_mut();
+        let id = ids.remove(from).expect("ok");
+        ids.insert(to.clone(), id);
     }
 
-    pub(super) fn stamp(&self, request: &DirectoryRequest, emit: &Rc<dyn Fn(DirectoryEvent)>) {
-        if let Some(identity) = self.0.borrow().get(&request.location).copied() {
+    pub(super) fn stamp(&self, req: &DirectoryRequest, emit: &DirectoryEmit) {
+        if let Some(id) = self.0.borrow().get(&req.location).copied() {
             emit(DirectoryEvent::Stamp {
-                request_id: request.id,
-                stamp: Box::new(identified_stamp(identity)),
+                request_id: req.id,
+                stamp: Box::new(identified_stamp(id)),
             });
         }
     }
 
-    /// Like the local adapter, searches the nearest ancestor of `departed` that is not
-    /// `missing` for the folder, renamed itself or moved with an ancestor renamed there.
     pub(super) fn find(
         &self,
         departed: &Location,
         identity: ItemIdentity,
         missing: impl Fn(&Location) -> bool,
     ) -> Option<Location> {
-        let mut renamed = departed.clone();
-        let mut below = Vec::new();
+        let (mut cur, mut below) = (departed.clone(), Vec::new());
         let searched = loop {
-            let parent = renamed.parent()?;
-            if !missing(&parent) {
-                break parent;
+            let p = cur.parent()?;
+            if !missing(&p) {
+                break p;
             }
-            below.push(renamed.file_name()?);
-            renamed = parent;
+            below.push(cur.file_name()?);
+            cur = p;
         };
-        let moved_with_a_renamed_entry = |location: &Location| {
+        let under = |l: &Location| {
             below
                 .iter()
-                .try_fold(location.clone(), |folder, name| {
-                    (folder.file_name().as_ref() == Some(name))
-                        .then(|| folder.parent())
+                .try_fold(l.clone(), |f, n| {
+                    (f.file_name().as_ref() == Some(n))
+                        .then(|| f.parent())
                         .flatten()
                 })
-                .and_then(|renamed| renamed.parent())
-                .is_some_and(|parent| parent == searched)
+                .and_then(|r| r.parent())
+                == Some(searched.clone())
         };
         self.0
             .borrow()
             .iter()
-            .find(|(location, candidate)| {
-                identity.same(candidate) && moved_with_a_renamed_entry(location)
-            })
-            .map(|(location, _)| location.clone())
+            .find(|(l, c)| identity.same(c) && under(l))
+            .map(|(l, _)| l.clone())
     }
 
-    /// Renames the folder at `from`, carrying along every identified folder inside it, and
-    /// returns the old locations of those folders.
     pub(super) fn rename_tree(&self, from: &Location, to: &Location) -> Vec<Location> {
-        let mut identities = self.0.borrow_mut();
-        let moved = identities
-            .keys()
-            .filter(|location| location.is_within(from))
-            .cloned()
-            .collect::<Vec<_>>();
-        for location in &moved {
-            let identity = identities.remove(location).expect("an identified folder");
-            let relocated = location
-                .rebase(from, to)
-                .expect("a folder inside the renamed one");
-            identities.insert(relocated, identity);
+        let mut ids = self.0.borrow_mut();
+        let moved: Vec<_> = ids.keys().filter(|l| l.is_within(from)).cloned().collect();
+        for l in &moved {
+            let id = ids.remove(l).expect("ok");
+            ids.insert(l.rebase(from, to).expect("ok"), id);
         }
         moved
     }
 }
+
 pub(super) fn fixture_entry(path: &str) -> FileEntry {
-    entry_at(Location::local(path), EntryKind::File)
+    entry_at(loc(path), EntryKind::File)
 }
 
 pub(super) fn directory_entry(path: &str) -> FileEntry {
-    entry_at(Location::local(path), EntryKind::Directory)
+    entry_at(loc(path), EntryKind::Directory)
 }
 
-/// An entry named after its location with every detail still unknown.
-pub(super) fn entry_at(location: Location, kind: EntryKind) -> FileEntry {
+pub(in crate::app::browser) fn entry_at(location: Location, kind: EntryKind) -> FileEntry {
     let name = location.display_name();
     FileEntry {
         location,
@@ -179,67 +346,29 @@ pub(super) fn entry_at(location: Location, kind: EntryKind) -> FileEntry {
         recent_uri: None,
     }
 }
+
 pub(super) fn batch_entry(name: &str) -> FileEntry {
-    FileEntry {
-        location: Location::local(format!("/fixture/{name}")),
-        native_name: OsString::from(name),
-        thumbnail_path: None,
-        display_name: name.into(),
-        kind: EntryKind::File,
-        size: MetadataValue::Unknown,
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        mode: MetadataValue::Unknown,
-        recent_unix_seconds: MetadataValue::Unknown,
-        is_hidden: false,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
-        recent_uri: None,
-    }
+    entry_at(loc(&format!("/fixture/{name}")), EntryKind::File)
 }
 
-pub(super) fn trash_entry(name: &str) -> FileEntry {
-    FileEntry {
-        location: Location::uri(format!("trash:///{name}")),
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
-        ..batch_entry(name)
-    }
-}
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum LocationChange {
-    Relocated {
-        from: Location,
-        to: Location,
-        merged: bool,
-    },
-    Removed {
-        location: Location,
-        trash_identity: Option<ItemIdentity>,
-    },
+    Relocated(Location, Location, bool),
+    Removed(Location, Option<ItemIdentity>),
     Restored(Location, Option<ItemIdentity>),
 }
 
 pub(super) fn location_changes(events: &[BrowserEvent]) -> Vec<LocationChange> {
     events
         .iter()
-        .filter_map(|event| match event {
-            BrowserEvent::ItemRelocated { from, to, merged } => Some(LocationChange::Relocated {
-                from: from.clone(),
-                to: to.clone(),
-                merged: *merged,
-            }),
+        .filter_map(|e| match e {
+            BrowserEvent::ItemRelocated { from, to, merged } => {
+                Some(LocationChange::Relocated(from.clone(), to.clone(), *merged))
+            }
             BrowserEvent::ItemRemoved {
                 location,
                 trash_identity,
-            } => Some(LocationChange::Removed {
-                location: location.clone(),
-                trash_identity: *trash_identity,
-            }),
+            } => Some(LocationChange::Removed(location.clone(), *trash_identity)),
             BrowserEvent::ItemRestored { location, identity } => {
                 Some(LocationChange::Restored(location.clone(), *identity))
             }
@@ -249,63 +378,38 @@ pub(super) fn location_changes(events: &[BrowserEvent]) -> Vec<LocationChange> {
 }
 
 pub(super) fn relocated(from: &Location, to: &Location) -> LocationChange {
-    LocationChange::Relocated {
-        from: from.clone(),
-        to: to.clone(),
-        merged: false,
-    }
+    LocationChange::Relocated(from.clone(), to.clone(), false)
 }
 
 pub(super) fn removed(location: &Location) -> LocationChange {
-    LocationChange::Removed {
-        location: location.clone(),
-        trash_identity: None,
-    }
+    LocationChange::Removed(location.clone(), None)
 }
 
-/// The deadline only turns a hang into a deterministic failure.
-pub(super) fn pump_until(condition: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !condition() && std::time::Instant::now() < deadline {
+pub(in crate::app::browser) fn pump_until(cond: impl Fn() -> bool) {
+    let dl = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !cond() && std::time::Instant::now() < dl {
         glib::MainContext::default().iteration(true);
     }
 }
 
-/// Runs what a test left queued; another test thread would abort dispatching it.
-pub(super) fn drain_main_context() {
-    let context = glib::MainContext::default();
-    while context.iteration(false) {}
+pub(in crate::app::browser) fn drain_main_context() {
+    let ctx = glib::MainContext::default();
+    while ctx.iteration(false) {}
 }
 
 pub(super) fn finish_count(events: &RefCell<Vec<BrowserEvent>>) -> usize {
-    events
-        .borrow()
-        .iter()
-        .filter(|event| matches!(event, BrowserEvent::SortingFinished { .. }))
-        .count()
-}
-
-pub(super) fn start_count(events: &RefCell<Vec<BrowserEvent>>) -> usize {
-    events
-        .borrow()
-        .iter()
-        .filter(|event| matches!(event, BrowserEvent::SortingStarted { .. }))
-        .count()
+    count_ev!(events, BrowserEvent::SortingFinished { .. })
 }
 
 pub(super) fn replaced_count(events: &RefCell<Vec<BrowserEvent>>) -> usize {
-    events
-        .borrow()
-        .iter()
-        .filter(|event| matches!(event, BrowserEvent::EntriesReplaced { .. }))
-        .count()
+    count_ev!(events, BrowserEvent::EntriesReplaced { .. })
 }
 
-pub(super) fn column_names(browser: &Browser, depth: usize) -> Vec<String> {
+pub(in crate::app::browser) fn column_names(browser: &Browser, depth: usize) -> Vec<String> {
     browser.state.borrow().columns[depth]
         .entries
         .iter()
-        .map(|entry| entry.display_name.clone())
+        .map(|e| e.display_name.clone())
         .collect()
 }
 
@@ -319,7 +423,6 @@ pub(super) fn staged_entry(
         kind,
         size,
         modified_unix_seconds: MetadataValue::Known(modified),
-        created_unix_seconds: MetadataValue::Unknown,
         ..batch_entry(name)
     }
 }

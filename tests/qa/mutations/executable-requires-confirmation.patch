@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/shell.rs b/crates/strata-app/src/shell.rs
+--- a/crates/strata-app/src/shell.rs
++++ b/crates/strata-app/src/shell.rs
+@@ -1131,7 +1131,7 @@ pub(crate) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
+     }
+     ran |= app.window.dialog_shield.poll::<App>(clock, tx);
+     ran |= sync_listing_focus(app, tx);
+-    ran |= grab::follow(app, tx);
++    // ran |= grab::follow(app, tx);
+     sync_freshness_hold(app);
+     ran
+ }

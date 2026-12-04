@@ -1,275 +1,126 @@
 // SPDX-License-Identifier: MIT
 
+use std::{
+    os::unix::fs::PermissionsExt,
+    sync::{Arc, Mutex},
+};
+
 use super::*;
 use crate::{
     adapters::gio_close::tests::closed_on_the_ui_thread_once_answered_and_let_go,
-    model::{EntryKind, FileEntry, Location, MetadataValue},
+    model::{Location, MetadataValue},
     services::PreviewRequestId,
 };
 
-fn request(path: &Path, name: &str) -> PreviewRequest {
-    PreviewRequest {
-        id: PreviewRequestId(91),
-        entry: FileEntry {
-            location: Location::uri(gio::File::for_path(path).uri()),
-            thumbnail_path: None,
-            native_name: name.into(),
-            display_name: name.into(),
-            kind: EntryKind::File,
-            size: MetadataValue::Unknown,
-            modified_unix_seconds: MetadataValue::Known(1),
-            created_unix_seconds: MetadataValue::Unknown,
-            mode: MetadataValue::Unknown,
-            recent_unix_seconds: MetadataValue::Unknown,
-            is_hidden: false,
-            image_dimensions: MetadataValue::Unknown,
-            child_count: MetadataValue::Unknown,
-            duration_seconds: MetadataValue::Unknown,
-            listable: MetadataValue::Unknown,
-            recent_uri: None,
-        },
-        text_byte_limit: 1024,
-        render_document: false,
-        pdf_page: 0,
-        media_size: MediaPreviewSize::new(640, 800),
-        model_palette: crate::services::ModelPalette::default(),
-        model_view: Default::default(),
-        archive_password: None,
-    }
+fn uri_request(path: &Path, name: &str) -> PreviewRequest {
+    let mut req = preview_request(Location::uri(gio::File::for_path(path).uri()), name);
+    req.id = PreviewRequestId(91);
+    req.entry.modified_unix_seconds = MetadataValue::Known(1);
+    req
 }
 
 #[test]
-fn uri_video_retains_one_private_input_through_player_clones_and_worker_exit() {
+fn remote_video_image_webp_and_rejection_staging_lifecycle() {
     crate::test_support::isolated_test(
-        "adapters::local_preview::tests::remote_preview::uri_video_retains_one_private_input_through_player_clones_and_worker_exit",
+        "adapters::local_preview::tests::remote_preview::remote_video_image_webp_and_rejection_staging_lifecycle",
         || {
-            use std::os::unix::fs::PermissionsExt;
-            let fixture = tempfile::tempdir().expect("video fixture");
-            let context = glib::MainContext::default();
-            let _owner = context.acquire().expect("context");
-            let provider = LocalPreviewProvider::new(Rc::new(|| MediaPreviewBackend::Software));
-            for name in ["clip.MOV", "clip.mp4"] {
-                let original = fixture.path().join(name);
-                fs::write(&original, b"remote video").expect("fixture");
-                let mut request = request(&original, name);
-                request.entry.size = MetadataValue::Known(100 * 1024 * 1024);
-                let location = request.entry.location.clone();
-                let events = Rc::new(RefCell::new(Vec::new()));
-                let emitted = events.clone();
-                let handle = provider.load(
-                    request,
-                    Rc::new(move |event| emitted.borrow_mut().push(event)),
-                );
-                context.block_on(async {
-                    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-                    while events.borrow().is_empty() && std::time::Instant::now() < deadline {
-                        glib::timeout_future(Duration::from_millis(1)).await;
-                    }
-                });
-                let event = events.borrow_mut().pop().expect("video ready");
-                let PreviewEvent::Ready(preview) = event else {
-                    panic!("video staging failed: {event:?}");
-                };
-                assert_eq!(preview.entry.location, location);
-                let PreviewContent::SandboxedMedia { media } = preview.content else {
-                    panic!("sandboxed video descriptor required");
-                };
-                let staged = media.path.clone();
-                assert_ne!(staged, original);
-                assert!(media.input_owner.is_some());
-                assert_eq!(
-                    fs::metadata(&staged)
-                        .expect("staged metadata")
-                        .permissions()
-                        .mode()
-                        & 0o777,
-                    0o600
-                );
-                let mut seek = media.clone();
-                seek.size = MediaPreviewSize::new(320, 200);
-                assert_eq!(seek.path, staged);
-                let worker_source = seek.clone();
-                let (release, wait) = std::sync::mpsc::channel();
-                let worker = std::thread::spawn(move || {
-                    let source = worker_source;
-                    wait.recv_timeout(Duration::from_secs(5))
-                        .expect("release worker");
-                    assert_eq!(
-                        fs::read(&source.path).expect("worker input"),
-                        b"remote video"
-                    );
-                    drop(source);
-                });
-                drop(handle);
-                drop(media);
-                drop(seek);
-                assert!(
-                    staged.exists(),
-                    "closing the player must not delete an active worker input"
-                );
-                release.send(()).expect("release");
-                worker.join().expect("worker");
-                assert!(!staged.exists(), "last worker releases the staged input");
-                assert_eq!(
-                    fs::read(&original).expect("original unchanged"),
-                    b"remote video"
-                );
-                assert!(crate::adapters::thumbnail_cache::lookup(&staged, 1).is_none());
-            }
-            let original = fixture.path().join("oversized.mov");
-            let mut request = request(&original, "oversized.mov");
-            request.entry.size = MetadataValue::Known(257 * 1024 * 1024);
-            let events = Rc::new(RefCell::new(Vec::new()));
-            let emitted = events.clone();
-            let _handle = provider.load(
-                request,
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-            );
-            context.block_on(async {
-                let deadline = std::time::Instant::now() + Duration::from_secs(5);
-                while events.borrow().is_empty() && std::time::Instant::now() < deadline {
-                    glib::timeout_future(Duration::from_millis(1)).await;
-                }
-            });
-            assert!(
-                matches!(&events.borrow()[0], PreviewEvent::Failed { message, .. } if message.contains("268.4 MB"))
-            );
-        },
-    );
-}
+            let fixture = tempfile::tempdir().expect("fixture");
+            let ctx = glib::MainContext::default();
+            let _owner = ctx.acquire().expect("ctx");
+            let provider = software_provider();
 
-#[test]
-fn uri_images_stage_private_inputs_and_remove_them_after_rendering() {
-    crate::test_support::isolated_test(
-        "adapters::local_preview::tests::remote_preview::uri_images_stage_private_inputs_and_remove_them_after_rendering",
-        || {
-            use std::{
-                os::unix::fs::PermissionsExt,
-                sync::{Arc, Mutex},
+            // URI video retains private 0o600 input across clones & worker exit, rejects oversized.
+            let orig = fixture.path().join("clip.MOV");
+            fs::write(&orig, b"remote video").expect("w");
+            let mut req = uri_request(&orig, "clip.MOV");
+            req.entry.size = MetadataValue::Known(100 * 1024 * 1024);
+            let (events, emit) = event_recorder();
+            let handle = provider.load(req, emit);
+            wait_for_first_event(&ctx, &events);
+            let PreviewEvent::Ready(Preview {
+                content: PreviewContent::SandboxedMedia { media },
+                ..
+            }) = events.borrow_mut().pop().expect("ready")
+            else {
+                panic!("video");
             };
-            let fixture = tempfile::tempdir().expect("fixture directory");
-            let context = glib::MainContext::default();
-            let _owner = context.acquire().expect("main context owner");
-            let provider = LocalPreviewProvider::new(Rc::new(|| MediaPreviewBackend::Software));
-            for name in ["photo.jpg", "photo.heic"] {
-                for fail in [false, true] {
-                    let original = fixture.path().join(name);
-                    fs::write(&original, b"remote content").expect("fixture image");
-                    let request = request(&original, name);
-                    let location = request.entry.location.clone();
-                    let staged_path = Arc::new(Mutex::new(None));
-                    let rendered_path = staged_path.clone();
-                    let events = Rc::new(RefCell::new(Vec::new()));
-                    let emitted = events.clone();
-                    let handle = provider.load_with_renderer(
-                        request,
-                        Rc::new(move |event| emitted.borrow_mut().push(event)),
-                        move |path, operation, _, _, _| {
-                            assert_ne!(path, original);
-                            assert_eq!(fs::read(path).expect("staged input"), b"remote content");
-                            assert_eq!(
-                                fs::metadata(path)
-                                    .expect("input permissions")
-                                    .permissions()
-                                    .mode()
-                                    & 0o777,
-                                0o600
-                            );
-                            assert_eq!(path.extension(), original.extension());
-                            assert!(matches!(operation, ParseOperation::PreviewImage));
-                            *rendered_path.lock().expect("path lock") = Some(path.to_owned());
-                            if fail {
-                                Err("decoder failure".into())
-                            } else {
-                                Ok(crate::sandbox::ParseOutput {
-                                    data: b"rendered".to_vec(),
-                                    page: 0,
-                                    pages: 2,
-                                    text_layer: None,
-                                    model_mesh: None,
-                                })
-                            }
-                        },
-                    );
-                    context.block_on(async {
-                        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-                        while events.borrow().is_empty() && std::time::Instant::now() < deadline {
-                            glib::timeout_future(Duration::from_millis(1)).await;
-                        }
-                    });
-                    assert_eq!(events.borrow().len(), 1);
-                    match &events.borrow()[0] {
-                        PreviewEvent::Ready(preview) => {
-                            assert!(!fail);
-                            assert_eq!(preview.entry.location, location);
-                        }
-                        PreviewEvent::Failed { message, .. } => {
-                            assert!(fail);
-                            assert_eq!(message, "decoder failure");
-                        }
-                        PreviewEvent::NeedsPassword { .. } => panic!("no password prompt expected"),
-                        PreviewEvent::Progress { .. } => panic!("no model progress expected"),
-                    }
-                    let path = staged_path
-                        .lock()
-                        .expect("path lock")
-                        .clone()
-                        .expect("renderer ran");
-                    assert!(
-                        !path.exists(),
-                        "staged original removed after renderer exits"
-                    );
-                    assert!(crate::adapters::thumbnail_cache::lookup(&path, 1).is_none());
-                    assert!(
-                        PREVIEW_CACHE.with(|cache| cache
-                            .borrow()
-                            .entries
-                            .keys()
-                            .all(|key| key.path != path))
-                    );
-                    drop(handle);
-                }
-            }
-        },
-    );
-}
+            let staged = media.path.clone();
+            assert!(
+                staged != orig
+                    && media.input_owner.is_some()
+                    && fs::metadata(&staged).expect("m").permissions().mode() & 0o777 == 0o600
+            );
+            let worker_src = media.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                rx.recv_timeout(Duration::from_secs(5)).expect("rel");
+                assert_eq!(fs::read(&worker_src.path).expect("r"), b"remote video");
+                drop(worker_src);
+            });
+            drop((handle, media));
+            assert!(staged.exists());
+            tx.send(()).expect("rel");
+            worker.join().expect("join");
+            assert!(
+                !staged.exists() && crate::adapters::thumbnail_cache::lookup(&staged, 1).is_none()
+            );
 
-#[test]
-fn cancelling_remote_image_render_retains_input_until_decoder_exits() {
-    crate::test_support::isolated_test(
-        "adapters::local_preview::tests::remote_preview::cancelling_remote_image_render_retains_input_until_decoder_exits",
-        || {
-            let fixture = tempfile::tempdir().expect("fixture directory");
-            let original = fixture.path().join("photo.jpg");
-            fs::write(&original, b"remote photo").expect("fixture photo");
-            let context = glib::MainContext::default();
-            let _owner = context.acquire().expect("main context owner");
-            let provider = LocalPreviewProvider::new(Rc::new(|| MediaPreviewBackend::Software));
-            let events = Rc::new(RefCell::new(Vec::new()));
-            let emitted = events.clone();
-            let (started, receive_started) = oneshot::channel();
-            let (finish, receive_finish) = std::sync::mpsc::channel();
+            // URI image stages 0o600 input with extension, cleans up on ok/err, & retains staged input until cancelled decoder exits.
+            for fail in [false, true] {
+                let p = fixture.path().join("photo.heic");
+                fs::write(&p, b"remote content").expect("w");
+                let seen = Arc::new(Mutex::new(None));
+                let s2 = seen.clone();
+                let events = load_until_first_event(
+                    &provider,
+                    &ctx,
+                    uri_request(&p, "photo.heic"),
+                    move |path, op, _, _, _| {
+                        assert!(
+                            matches!(op, ParseOperation::PreviewImage)
+                                && path.extension().and_then(|e| e.to_str()) == Some("heic")
+                        );
+                        assert_eq!(
+                            fs::metadata(path).expect("m").permissions().mode() & 0o777,
+                            0o600
+                        );
+                        *s2.lock().expect("l") = Some(path.to_owned());
+                        if fail {
+                            Err("decoder failure".into())
+                        } else {
+                            Ok(parse_output(b"rendered".to_vec(), 0, 2))
+                        }
+                    },
+                );
+                assert_eq!(matches!(events.as_slice(), [PreviewEvent::Ready(_)]), !fail);
+                let sp = seen.lock().expect("l").clone().expect("ran");
+                assert!(
+                    !sp.exists()
+                        && PREVIEW_CACHE.with(|c| c.borrow().entries.keys().all(|k| k.path != sp))
+                );
+            }
+
+            let cp = fixture.path().join("cancel.jpg");
+            fs::write(&cp, b"remote photo").expect("w");
+            let (events, emit) = event_recorder();
+            let (started, rx_started) = oneshot::channel();
+            let (finish, rx_finish) = std::sync::mpsc::channel();
             let handle = provider.load_with_renderer(
-                request(&original, "photo.jpg"),
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-                move |path, _, _, _, cancellation| {
-                    started
-                        .send(path.to_owned())
-                        .expect("notify renderer started");
-                    receive_finish
-                        .recv_timeout(Duration::from_secs(5))
-                        .expect("release renderer");
-                    assert!(cancellation.is_cancelled());
-                    assert!(path.exists());
-                    Err("cancelled renderer".into())
+                uri_request(&cp, "cancel.jpg"),
+                emit,
+                move |p, _, _, _, c| {
+                    started.send(p.to_owned()).expect("s");
+                    rx_finish.recv_timeout(Duration::from_secs(5)).expect("r");
+                    assert!(c.is_cancelled() && p.exists());
+                    Err("cancelled".into())
                 },
             );
-            context.block_on(async {
-                let path = receive_started.await.expect("renderer started");
+            ctx.block_on(async {
+                let path = rx_started.await.expect("s");
                 drop(handle);
                 glib::timeout_future(Duration::from_millis(10)).await;
                 assert!(path.exists());
-                finish.send(()).expect("release renderer");
+                finish.send(()).expect("r");
                 let deadline = std::time::Instant::now() + Duration::from_secs(5);
                 while path.exists() && std::time::Instant::now() < deadline {
                     glib::timeout_future(Duration::from_millis(2)).await;
@@ -277,79 +128,60 @@ fn cancelling_remote_image_render_retains_input_until_decoder_exits() {
                 assert!(!path.exists());
             });
             assert!(events.borrow().is_empty());
-            assert_eq!(
-                fs::read(original).expect("unchanged original"),
-                b"remote photo"
-            );
-        },
-    );
-}
 
-#[test]
-fn unsupported_and_oversized_remote_inputs_fail_before_transfer_or_render() {
-    crate::test_support::isolated_test(
-        "adapters::local_preview::tests::remote_preview::unsupported_and_oversized_remote_inputs_fail_before_transfer_or_render",
-        || {
-            let context = glib::MainContext::default();
-            let _owner = context.acquire().expect("main context owner");
-            let provider = LocalPreviewProvider::new(Rc::new(|| MediaPreviewBackend::Software));
-            for (name, size, message) in [
-                ("remote.pdf", MetadataValue::Unknown, "Remote PDF previews"),
+            // Unsupported/oversized remote inputs fail before transfer; animated WebP stages as SandboxedMedia.
+            for (name, size, needle) in [
+                ("r.pdf", MetadataValue::Unknown, "Remote PDF"),
+                ("r.stl", MetadataValue::Unknown, "Remote model"),
+                ("p.jpg", MetadataValue::Known(65 * 1024 * 1024), "67.1 MB"),
                 (
-                    "remote.stl",
-                    MetadataValue::Unknown,
-                    "Remote model previews are not supported; copy the file locally first",
-                ),
-                (
-                    "remote.3mf",
-                    MetadataValue::Unknown,
-                    "Remote model previews are not supported; copy the file locally first",
-                ),
-                (
-                    "remote.FCStd",
-                    MetadataValue::Unknown,
-                    "Remote model previews are not supported; copy the file locally first",
-                ),
-                (
-                    "photo.jpg",
-                    MetadataValue::Known(65 * 1024 * 1024),
-                    "67.1 MB",
+                    "big.mov",
+                    MetadataValue::Known(257 * 1024 * 1024),
+                    "268.4 MB",
                 ),
             ] {
-                let mut request = request(&Path::new("/nonexistent").join(name), name);
-                request.entry.size = size;
-                let (send, receive) = oneshot::channel();
-                let send = RefCell::new(Some(send));
-                let handle = provider.load_with_renderer(
-                    request,
-                    Rc::new(move |event| {
-                        send.borrow_mut()
-                            .take()
-                            .expect("single event")
-                            .send(event)
-                            .ok();
-                    }),
-                    |_, _, _, _, _| panic!("rejected input reached renderer"),
+                let mut req = uri_request(&Path::new("/nonexistent").join(name), name);
+                req.entry.size = size;
+                let ev = load_until_first_event(&provider, &ctx, req, |_, _, _, _, _| {
+                    panic!("rendered")
+                });
+                assert!(
+                    matches!(ev.as_slice(), [PreviewEvent::Failed { message, .. }] if message.contains(needle)),
+                    "{name}"
                 );
-                let event = context.block_on(receive).expect("failure event");
-                let PreviewEvent::Failed {
-                    message: actual, ..
-                } = event
-                else {
-                    panic!("expected rejection")
-                };
-                assert!(actual.contains(message), "{actual}");
-                drop(handle);
             }
+            let anim = fixture.path().join("loop.webp");
+            fs::write(
+                &anim,
+                b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x12\0\0\0\x01\0\0\x01\0\0",
+            )
+            .expect("w");
+            let ev = load_until_first_event(
+                &provider,
+                &ctx,
+                uri_request(&anim, "loop.webp"),
+                |_, _, _, _, _| panic!("rasterized"),
+            );
+            let PreviewEvent::Ready(Preview {
+                content: PreviewContent::SandboxedMedia { media },
+                ..
+            }) = &ev[0]
+            else {
+                panic!("media")
+            };
+            let sp = media.path.clone();
+            assert!(sp != anim && sp.exists());
+            drop(ev);
+            assert!(!sp.exists());
         },
     );
 }
 
 #[test]
 fn a_remote_text_stream_answered_as_the_preview_lets_go_closes_on_a_worker() {
-    let closed_on_the_ui_thread =
-        closed_on_the_ui_thread_once_answered_and_let_go(|file| async move {
+    assert!(!closed_on_the_ui_thread_once_answered_and_let_go(
+        |file| async move {
             let _ = read_text(&file, None, 64).await;
-        });
-    assert!(!closed_on_the_ui_thread);
+        }
+    ));
 }

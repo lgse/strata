@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use super::*;
+use super::{mount_lane, *};
+use crate::adapters::mount_lanes;
 
 #[cfg(test)]
 mod tests;
@@ -21,12 +22,15 @@ pub(super) fn build_index(
     // Depth-limited recursive walkers can still open child directories. A plain
     // directory iterator also keeps immediate ignored/generated entries eligible.
     'roots: for root in roots {
-        let entries = match file_activity::list(&root) {
-            Ok(entries) => entries,
-            Err(_) => {
-                coverage.unreadable = true;
-                continue;
-            }
+        let Ok(admitted) = mount_lanes::admit(&root, mount_lanes::Class::Interactive) else {
+            coverage.unreadable = true;
+            continue;
+        };
+        let listed = file_activity::list(&root);
+        admitted.progress().answered(&listed);
+        let Ok(entries) = listed else {
+            coverage.unreadable = true;
+            continue;
         };
         let hidden_names = native_hidden_names(&root);
         for entry in entries {
@@ -37,12 +41,10 @@ pub(super) fn build_index(
                 coverage.time_limit = true;
                 break 'roots;
             }
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => {
-                    coverage.unreadable = true;
-                    continue;
-                }
+            admitted.progress().answered(&entry);
+            let Ok(entry) = entry else {
+                coverage.unreadable = true;
+                continue;
             };
             if !show_hidden && is_hidden_name(&entry.file_name(), &hidden_names) {
                 continue;
@@ -59,7 +61,12 @@ pub(super) fn build_index(
                 }
             };
             let path = entry.path();
-            let kind = native_kind(file_type, &path);
+            let (kind, raw_mode) = mount_lane::entry_kind_and_mode(
+                &path,
+                Some(file_type),
+                || entry.metadata().ok(),
+                admitted.progress(),
+            );
             let is_directory = matches!(
                 kind,
                 EntryKind::Directory | EntryKind::DirectorySymbolicLink
@@ -72,16 +79,7 @@ pub(super) fn build_index(
             let mode = if is_directory {
                 MetadataValue::Unknown
             } else {
-                use std::os::unix::fs::MetadataExt;
-                // Executability follows the target, not DirEntry's symlink mode.
-                let metadata = if file_type.is_symlink() {
-                    std::fs::metadata(&path).ok()
-                } else {
-                    entry.metadata().ok()
-                };
-                metadata
-                    .map(|metadata| MetadataValue::Known(metadata.mode()))
-                    .unwrap_or(MetadataValue::Unknown)
+                raw_mode
             };
             pending.push(SearchItem::with_metadata(
                 path,

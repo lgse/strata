@@ -74,14 +74,64 @@ fn unique_source(label: &str) -> PathBuf {
     dir
 }
 
-fn solid_png(width: i32, height: i32) -> Vec<u8> {
-    let pixbuf = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, width, height)
-        .expect("a solid test pixbuf should allocate");
-    pixbuf.fill(0x80402000);
-    pixbuf
-        .save_to_bufferv("png", &[])
-        .expect("a solid test pixbuf should encode")
-        .to_vec()
+fn solid_png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::RgbImage::from_pixel(width, height, image::Rgb([0x80, 0x40, 0x20]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("a solid test PNG should encode");
+    bytes
+}
+
+fn solid_rgba_png(width: u32, height: u32, pixel: [u8; 4]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::RgbaImage::from_pixel(width, height, image::Rgba(pixel))
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("a solid RGBA test PNG should encode");
+    bytes
+}
+
+fn png_ihdr_stub(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend_from_slice(&13u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&[8, 2, 0, 0, 0]);
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    bytes
+}
+
+fn png_contains_chunk(png: &[u8], target: &[u8; 4]) -> bool {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    let Some(mut position) =
+        (png.get(..SIGNATURE.len()) == Some(SIGNATURE)).then_some(SIGNATURE.len())
+    else {
+        return false;
+    };
+    while let Some(header) = png.get(position..position + 8) {
+        let length = u32::from_be_bytes(header[..4].try_into().expect("4-byte length")) as usize;
+        if &header[4..8] == target {
+            return true;
+        }
+        let Some(next) = position
+            .checked_add(8)
+            .and_then(|end| end.checked_add(length))
+            .and_then(|end| end.checked_add(4))
+        else {
+            return false;
+        };
+        if next > png.len() || &header[4..8] == b"IEND" {
+            break;
+        }
+        position = next;
+    }
+    false
 }
 
 fn stored_dimensions(bucket: &Path, path: &Path) -> Option<(u32, u32)> {
@@ -379,7 +429,108 @@ fn files_inside_the_thumbnail_tree_are_never_cached() {
 
 #[test]
 fn normalizer_rejects_degenerate_renders() {
-    assert!(normalize_to_canonical(b"", "file:///x.jpg", 1, false).is_err());
-    assert!(normalize_to_canonical(b"not a png", "file:///x.jpg", 1, false).is_err());
+    let (_guard, bucket) = BucketGuard::unique("reject");
+    let source = unique_source("reject");
+    let path = source.join("photo.jpg");
+    std::fs::write(&path, b"source").expect("the fixture should be written");
+
+    let mut jpeg = Vec::new();
+    image::RgbImage::from_pixel(64, 64, image::Rgb([10, 20, 30]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut jpeg),
+            image::ImageFormat::Jpeg,
+        )
+        .expect("a test JPEG should encode");
+
+    let mut truncated_idat = png_ihdr_stub(64, 64);
+    truncated_idat.extend_from_slice(&16u32.to_be_bytes());
+    truncated_idat.extend_from_slice(b"IDAT");
+    truncated_idat.extend_from_slice(&[0x78, 0x9c, 0x01, 0x02]);
+
+    let invalid_inputs: &[(&str, Vec<u8>)] = &[
+        ("empty", Vec::new()),
+        ("garbage", b"not a png".to_vec()),
+        ("valid jpeg (no sniffing)", jpeg),
+        (
+            "svg",
+            b"<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'/>".to_vec(),
+        ),
+        ("zero width", png_ihdr_stub(0, 64)),
+        ("oversized edge", png_ihdr_stub(4097, 16)),
+        ("oversized pixel count", png_ihdr_stub(4096, 4096)),
+        ("decompression bomb header", png_ihdr_stub(100_000, 100_000)),
+        ("truncated IDAT", truncated_idat),
+    ];
+    for (label, bytes) in invalid_inputs {
+        assert!(
+            normalize_to_canonical(bytes, "file:///x.jpg", 1, false).is_err(),
+            "normalizer must reject {label}"
+        );
+        store(&path, 1, bytes);
+    }
+    assert_eq!(lookup(&path, 1), None);
+    assert!(
+        !bucket.exists() || bucket_entry_count(&bucket) == 0,
+        "rejected renders must not leave cache files"
+    );
     assert!(ensure_cache_dir(&PathBuf::from("/proc/strata-nope/thumbnails")).is_err());
+}
+
+#[test]
+fn canonical_encoding_preserves_alpha_and_strips_foreign_chunks() {
+    let (_guard, _bucket) = BucketGuard::unique("alpha");
+    let source = unique_source("alpha");
+    let rgba_path = source.join("transparent.png");
+    let rgb_path = source.join("opaque.png");
+    std::fs::write(&rgba_path, b"source").expect("the rgba fixture should be written");
+    std::fs::write(&rgb_path, b"source").expect("the rgb fixture should be written");
+
+    store(
+        &rgba_path,
+        42,
+        &solid_rgba_png(320, 160, [40, 120, 200, 96]),
+    );
+    let cached_rgba = lookup(&rgba_path, 42).expect("transparent thumbnail should hit");
+    let decoded_rgba = image::load_from_memory_with_format(&cached_rgba, image::ImageFormat::Png)
+        .expect("cached RGBA PNG should decode");
+    assert_eq!((decoded_rgba.width(), decoded_rgba.height()), (256, 128));
+    assert!(decoded_rgba.color().has_alpha());
+    let sample = decoded_rgba.to_rgba8().get_pixel(128, 64).0;
+    assert_eq!(sample[3], 96);
+
+    store(&rgb_path, 42, &solid_png(320, 160));
+    let cached_rgb = lookup(&rgb_path, 42).expect("opaque thumbnail should hit");
+    let decoded_rgb = image::load_from_memory_with_format(&cached_rgb, image::ImageFormat::Png)
+        .expect("cached RGB PNG should decode");
+    assert_eq!((decoded_rgb.width(), decoded_rgb.height()), (256, 128));
+    assert!(!decoded_rgb.color().has_alpha());
+
+    // Already-canonical 256 px image skips scaling while keeping alpha and rewriting tags cleanly.
+    let mut with_exif = solid_rgba_png(256, 192, [10, 20, 30, 128]);
+    let iend_offset = with_exif.len() - 12;
+    let exif_payload = b"Exif\0\0MM\x00\x2a";
+    let mut exif_chunk = Vec::new();
+    exif_chunk.extend_from_slice(&(exif_payload.len() as u32).to_be_bytes());
+    exif_chunk.extend_from_slice(b"eXIf");
+    exif_chunk.extend_from_slice(exif_payload);
+    let mut crc = flate2::Crc::new();
+    crc.update(b"eXIf");
+    crc.update(exif_payload);
+    exif_chunk.extend_from_slice(&crc.sum().to_be_bytes());
+    with_exif.splice(iend_offset..iend_offset, exif_chunk);
+    assert!(png_contains_chunk(&with_exif, b"eXIf"));
+
+    let normalized_raw = normalize_to_canonical(&with_exif, "file:///photo.dng", 77, true)
+        .expect("canonical RGBA with eXIf should normalize");
+    assert_eq!(png_dimensions(&normalized_raw), Some((256, 192)));
+    assert!(!png_contains_chunk(&normalized_raw, b"eXIf"));
+    let tags = read_thumb_tags(&normalized_raw).expect("normalized PNG must carry Thumb tags");
+    assert_eq!(tags.uri, "file:///photo.dng");
+    assert_eq!(tags.mtime, "77");
+    assert_eq!(tags.raw_render.as_deref(), Some("1"));
+
+    let normalized_plain = normalize_to_canonical(&with_exif, "file:///photo.png", 77, false)
+        .expect("non-raw PNG should normalize");
+    let plain_tags = read_thumb_tags(&normalized_plain).expect("non-raw PNG must carry Thumb tags");
+    assert_eq!(plain_tags.raw_render, None);
 }

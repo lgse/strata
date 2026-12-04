@@ -9,6 +9,42 @@ pub(in crate::adapters::local_operations) struct Restoring<'a> {
     pub(in crate::adapters::local_operations) context: &'a RestoreContext,
     pub(in crate::adapters::local_operations) unlinks: &'a Arc<copy_engine::Unlinks>,
     pub(in crate::adapters::local_operations) cancellable: &'a gio::Cancellable,
+    pub(in crate::adapters::local_operations) progress: Option<Rc<TransferProgressTracker>>,
+    /// Allows a fast atomic rename even if cancellation arrived during an
+    /// earlier move phase, while still aborting before any copy fallback.
+    pub(in crate::adapters::local_operations) allow_rename_when_cancelled: bool,
+}
+
+impl<'a> Restoring<'a> {
+    pub(in crate::adapters::local_operations) fn new(
+        context: &'a RestoreContext,
+        unlinks: &'a Arc<copy_engine::Unlinks>,
+        cancellable: &'a gio::Cancellable,
+    ) -> Self {
+        Self {
+            context,
+            unlinks,
+            cancellable,
+            progress: None,
+            allow_rename_when_cancelled: false,
+        }
+    }
+
+    pub(in crate::adapters::local_operations) fn with_progress(
+        mut self,
+        progress: Rc<TransferProgressTracker>,
+    ) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    pub(in crate::adapters::local_operations) fn allow_rename_when_cancelled(
+        mut self,
+        allow: bool,
+    ) -> Self {
+        self.allow_rename_when_cancelled = allow;
+        self
+    }
 }
 
 pub(in crate::adapters::local_operations) fn could_not_restore(name: &str, error: &str) -> String {
@@ -20,6 +56,14 @@ pub(in crate::adapters::local_operations) fn could_not_restore(name: &str, error
     .into_owned()
 }
 
+struct RestoreMoveOptions {
+    unlinks: Arc<copy_engine::Unlinks>,
+    cancellable: gio::Cancellable,
+    progress: Option<Rc<TransferProgressTracker>>,
+    allow_rename_when_cancelled: bool,
+}
+
+#[cfg(test)]
 pub(in crate::adapters::local_operations) async fn move_restore_path(
     source_path: PathBuf,
     target_path: PathBuf,
@@ -27,7 +71,27 @@ pub(in crate::adapters::local_operations) async fn move_restore_path(
     unlinks: Arc<copy_engine::Unlinks>,
     cancellable: gio::Cancellable,
 ) -> Result<(TransferReport, ItemIdentity), glib::Error> {
-    if cancellable.is_cancelled() {
+    move_restore_path_with(
+        source_path,
+        target_path,
+        allowed_root,
+        RestoreMoveOptions {
+            unlinks,
+            cancellable,
+            progress: None,
+            allow_rename_when_cancelled: false,
+        },
+    )
+    .await
+}
+
+async fn move_restore_path_with(
+    source_path: PathBuf,
+    target_path: PathBuf,
+    allowed_root: PathBuf,
+    options: RestoreMoveOptions,
+) -> Result<(TransferReport, ItemIdentity), glib::Error> {
+    if !options.allow_rename_when_cancelled && options.cancellable.is_cancelled() {
         return Err(cancelled_local_operation());
     }
     let paths = RestorePaths::of(&source_path, &target_path)?;
@@ -35,8 +99,10 @@ pub(in crate::adapters::local_operations) async fn move_restore_path(
         display_name: paths.source_name.to_string_lossy().into_owned(),
         paths,
         target_path,
-        unlinks,
-        cancellable,
+        unlinks: options.unlinks,
+        cancellable: options.cancellable,
+        progress: options.progress,
+        allow_rename_when_cancelled: options.allow_rename_when_cancelled,
     };
     let Some(pinned) = restore.pin(allowed_root).await? else {
         return Err(cancelled_local_operation());
@@ -96,6 +162,8 @@ struct RestoreMove {
     display_name: String,
     unlinks: Arc<copy_engine::Unlinks>,
     cancellable: gio::Cancellable,
+    progress: Option<Rc<TransferProgressTracker>>,
+    allow_rename_when_cancelled: bool,
 }
 
 impl RestoreMove {
@@ -110,6 +178,7 @@ impl RestoreMove {
             self.paths.target_name.clone(),
         );
         let (cancellable, display_name) = (self.cancellable.clone(), self.display_name.clone());
+        let allow_rename_when_cancelled = self.allow_rename_when_cancelled;
         run_local_fs_step(move || {
             let source_parent = Arc::new(open_local_parent_directory(&source_parent_path)?);
             let target_parent = Arc::new(open_local_parent_beneath(
@@ -122,7 +191,7 @@ impl RestoreMove {
                 .stat(from, false)
                 .map_err(|error| could_not_restore(&display_name, &os_error_detail(error)))?;
             let trashed = trashed_identity(&stat, identity_at(fs(), source_parent.as_fd()));
-            if cancellable.is_cancelled() {
+            if !allow_rename_when_cancelled && cancellable.is_cancelled() {
                 return Ok(None);
             }
             let placed = placement::place(fs(), from, to, Some(stat.identity));
@@ -156,6 +225,9 @@ impl RestoreMove {
     }
 
     async fn copy_across(self, pinned: Pinned) -> Result<TransferReport, glib::Error> {
+        if self.cancellable.is_cancelled() {
+            return Err(cancelled_local_operation());
+        }
         let barrier = copy_engine::barrier(self.paths.target_parent.clone()).await?;
         let options = copy_engine::Options {
             durable: true,
@@ -170,6 +242,7 @@ impl RestoreMove {
             ),
             (pinned.target_parent.into_inner(), self.target_path),
             options,
+            self.progress,
             &self.cancellable,
         )
         .await
@@ -217,7 +290,7 @@ async fn move_restore(
     allowed_root: PathBuf,
     restoring: &Restoring<'_>,
 ) -> Result<(TransferReport, ItemIdentity), glib::Error> {
-    if restoring.cancellable.is_cancelled() {
+    if !restoring.allow_rename_when_cancelled && restoring.cancellable.is_cancelled() {
         return Err(cancelled_local_operation());
     }
     if !source.is_native() || !target.is_native() {
@@ -226,12 +299,16 @@ async fn move_restore(
     let (Some(source_path), Some(target_path)) = (source.path(), target.path()) else {
         return Err(local_restore_required());
     };
-    move_restore_path(
+    move_restore_path_with(
         source_path,
         target_path,
         allowed_root,
-        restoring.unlinks.clone(),
-        restoring.cancellable.clone(),
+        RestoreMoveOptions {
+            unlinks: restoring.unlinks.clone(),
+            cancellable: restoring.cancellable.clone(),
+            progress: restoring.progress.clone(),
+            allow_rename_when_cancelled: restoring.allow_rename_when_cancelled,
+        },
     )
     .await
 }

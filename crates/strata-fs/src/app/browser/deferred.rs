@@ -57,18 +57,21 @@ impl Browser {
     }
 
     fn retain_sort_work(&self, len: usize) {
-        let awaiting = *self.sort_awaiting_fill.borrow();
-        if let Some(awaiting) = awaiting
-            && awaiting.depth >= len
-        {
-            self.abandon_awaited_sort(
-                awaiting.depth,
-                awaiting.generation,
-                MetadataOutcome::Cancelled,
-            );
-        } else {
-            self.sort_loads.borrow_mut().retain(|depth, _| *depth < len);
+        self.sort_resync.retain_depths(len);
+        let mut removed: Vec<usize> = self
+            .sort_awaiting_fill
+            .borrow()
+            .keys()
+            .chain(self.pending_sorts.borrow().keys())
+            .copied()
+            .filter(|depth| *depth >= len)
+            .collect();
+        removed.sort_unstable();
+        removed.dedup();
+        for depth in removed {
+            self.cancel_pending_sort_for(depth);
         }
+        self.sort_loads.borrow_mut().retain(|depth, _| *depth < len);
     }
 
     fn retain_load_buffers(&self, len: usize) {
@@ -107,7 +110,12 @@ impl Browser {
         self.last_batch_selection.borrow_mut().clear();
         self.staging.borrow_mut().clear();
         self.sorting.borrow_mut().clear();
-        self.staged_publishes.borrow_mut().clear();
+        let mut staged_depths: Vec<usize> =
+            self.staged_publishes.borrow().keys().copied().collect();
+        staged_depths.sort_unstable();
+        for depth in staged_depths {
+            self.drop_staged_publish(depth);
+        }
         if let Some(source) = self.publish_timer.borrow_mut().take() {
             source.remove();
         }
@@ -115,19 +123,20 @@ impl Browser {
     }
 
     fn cancel_sort_work(&self) {
-        let awaiting = self.sort_awaiting_fill.borrow_mut().take();
-        if let Some(awaiting) = awaiting {
-            self.abandon_awaited_sort(
-                awaiting.depth,
-                awaiting.generation,
-                MetadataOutcome::Cancelled,
-            );
-        } else {
-            self.sort_loads.borrow_mut().clear();
-            // An applied sort whose rows are all published has already finished.
-            if let Some((_, depth)) = self.pending_sort.take()
-                && (!self.pending_sort_applied.get() || self.publishing_sort(depth))
-            {
+        self.sort_resync.retain_depths(0);
+        let mut awaiting: Vec<_> = self.sort_awaiting_fill.borrow().values().copied().collect();
+        awaiting.sort_by_key(|fill| fill.depth);
+        for fill in awaiting {
+            self.abandon_awaited_sort(fill.depth, fill.generation, MetadataOutcome::Cancelled);
+        }
+        self.sort_loads.borrow_mut().clear();
+        let mut pending: Vec<_> = self.pending_sorts.borrow_mut().drain().collect();
+        pending.sort_by_key(|(depth, _)| *depth);
+        // Applied sorts still publishing are finished by `drop_staged_publish`.
+        for (depth, sort) in pending {
+            let unapplied = !sort.applied;
+            drop(sort);
+            if unapplied {
                 self.finish_sorting(depth);
             }
         }

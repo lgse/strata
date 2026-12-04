@@ -1,5 +1,5 @@
 {
-  description = "Strata, a keyboard-first GTK4 file manager for Linux";
+  description = "Strata, a keyboard-first file manager for Linux";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

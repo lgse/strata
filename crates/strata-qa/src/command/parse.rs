@@ -1,25 +1,136 @@
 // SPDX-License-Identifier: MIT
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use serde_json::Value;
 
 use super::super::{Chord, DEFAULT_WAIT, Modifier, Predicate, StateName, Target};
 use super::{
-    Accessor, ActivateFields, AdoptFields, ButtonDownFields, ButtonUpFields, COMMANDS,
-    CaptureFields, ClickFields, ClickResultRowsFields, ClipboardFields, ClipboardSetFields,
-    Command, DragFields, DropSamplesFields, DuringCheck, DuringFields, ExpectFields, HoldsFields,
-    KeepFields, KeyDownFields, KeyFields, KeyUpFields, KeysUntilFields, MeasureTextFields,
-    MoveByFields, MoveFields, NoteFields, OpenMenuFields, PressCheck, PressStepFields, QueryFields,
-    RememberFields, Repeat, ResizeFields, RevealControlFields, RevealFields, RowStates,
-    SelectFields, SelectWithKeyboardFields, SetScrollbarFields, SettleFields, SleepFields,
-    TypeFields, WaitFields, WheelDirection, WheelFields,
+    Accessor, ActivateFields, ActivateWindowFields, AdoptFields, ButtonDownFields, ButtonUpFields,
+    COMMANDS, ClickFields, ClickResultRowsFields, ClipboardFields, ClipboardSetFields, Command,
+    DragFields, DuringCheck, DuringFields, EnvFields, ExpectFields, HoldsFields, KeepFields,
+    KeyDownFields, KeyFields, KeyUpFields, KeymapFields, KeysUntilFields, MoveByFields, MoveFields,
+    NoteFields, OpenMenuFields, PressCheck, PressStepFields, QueryFields, RememberFields, Repeat,
+    ResizeFields, RevealControlFields, RevealFields, RowStates, SelectFields,
+    SelectWithKeyboardFields, SetScrollbarFields, SettleFields, SleepFields, SnapFields, SnapSpec,
+    StepMsFields, StepMsSpec, TypeFields, WaitFields, WheelDirection, WheelFields,
 };
 
 fn modifiers(names: &[String]) -> Result<Vec<Modifier>, String> {
     names.iter().map(|name| Modifier::parse(name)).collect()
 }
 
+/// The steps the runner or interactive drive sends, which no scenario may write.
+const KEYMAP: &str = "keymap";
+const INVARIANTS: &str = "invariants";
+const SNAP: &str = "snap";
+const ENV: &str = "env";
+const STEP_MS: &str = "step_ms";
+const MAX_SCALE: f32 = 8.0;
+const MAX_STEP_MS: u64 = 600_000;
+const MAX_STEP_FRAMES: u32 = 10_000;
+
+pub fn parse_request(line: &str) -> Result<Command, String> {
+    let Some(sent) = serde_json::from_str::<Value>(line).ok() else {
+        return parse_command(line);
+    };
+    if sent.get(INVARIANTS).is_some() {
+        return parse_invariants(&sent);
+    }
+    if sent.get(KEYMAP).is_some() {
+        return parse_keymap(sent);
+    }
+    if sent.get(SNAP).is_some() {
+        return parse_snap(sent);
+    }
+    if sent.get(ENV).is_some() {
+        return parse_env(sent);
+    }
+    if sent.get(STEP_MS).is_some() {
+        return parse_step_ms(sent);
+    }
+    parse_command(line)
+}
+
+fn parse_invariants(sent: &Value) -> Result<Command, String> {
+    let alone = sent.as_object().is_some_and(|fields| fields.len() == 1);
+    match sent.get(INVARIANTS) {
+        Some(Value::Object(fields)) if alone && fields.is_empty() => Ok(Command::Invariants),
+        _ => Err(format!(
+            "{INVARIANTS} is written {{\"{INVARIANTS}\":{{}}}}, alone"
+        )),
+    }
+}
+
+fn parse_keymap(sent: Value) -> Result<Command, String> {
+    let fields: KeymapFields = serde_json::from_value(sent)
+        .map_err(|error| format!("invalid {KEYMAP} command: {error}"))?;
+    if fields.keymap.layouts.is_empty() {
+        return Err(format!("{KEYMAP} names at least one layout"));
+    }
+    Ok(Command::Keymap(fields.keymap))
+}
+
+fn validate_scale(command: &str, scale: f32) -> Result<f32, String> {
+    if scale.is_finite() && scale > 0.0 && scale <= MAX_SCALE {
+        Ok(scale)
+    } else {
+        Err(format!(
+            "{command} scale must be finite and in (0, {MAX_SCALE}], got {scale}"
+        ))
+    }
+}
+
+fn parse_snap(sent: Value) -> Result<Command, String> {
+    let fields: SnapFields =
+        serde_json::from_value(sent).map_err(|error| format!("invalid {SNAP} command: {error}"))?;
+    let (path, scale) = match fields.snap {
+        SnapSpec::Path(path) => (path, None),
+        SnapSpec::Options(options) => (options.path, options.scale),
+    };
+    if path.is_empty() {
+        return Err(format!("{SNAP} needs a non-empty output path"));
+    }
+    let scale = scale.map(|s| validate_scale(SNAP, s)).transpose()?;
+    Ok(Command::Snap {
+        path: PathBuf::from(path),
+        scale,
+    })
+}
+
+fn parse_env(sent: Value) -> Result<Command, String> {
+    let fields: EnvFields =
+        serde_json::from_value(sent).map_err(|error| format!("invalid {ENV} command: {error}"))?;
+    if fields.env.is_empty() {
+        return Err(format!(
+            "{ENV} needs at least one of theme, scale, reduced_motion, animations"
+        ));
+    }
+    if let Some(scale) = fields.env.scale {
+        validate_scale(ENV, scale)?;
+    }
+    Ok(Command::Env(fields.env))
+}
+
+fn parse_step_ms(sent: Value) -> Result<Command, String> {
+    let fields: StepMsFields = serde_json::from_value(sent)
+        .map_err(|error| format!("invalid {STEP_MS} command: {error}"))?;
+    let (ms, frames) = match fields.step_ms {
+        StepMsSpec::Ms(ms) => (ms, 1),
+        StepMsSpec::Options(options) => (options.ms, options.frames),
+    };
+    if ms > MAX_STEP_MS {
+        return Err(format!("{STEP_MS} ms must be <= {MAX_STEP_MS}, got {ms}"));
+    }
+    if frames == 0 || frames > MAX_STEP_FRAMES {
+        return Err(format!(
+            "{STEP_MS} frames must be in 1..={MAX_STEP_FRAMES}, got {frames}"
+        ));
+    }
+    Ok(Command::StepMs { ms, frames })
+}
+
+/// A step as a scenario writes it.
 pub fn parse_command(line: &str) -> Result<Command, String> {
     let value: Value =
         serde_json::from_str(line).map_err(|error| format!("invalid JSON: {error}"))?;
@@ -94,19 +205,7 @@ pub fn parse_command(line: &str) -> Result<Command, String> {
                 exhausted: fields.exhausted,
             })
         }
-        "adopt" => {
-            let fields: AdoptFields = serde_json::from_value(fields).map_err(invalid)?;
-            if fields.adopt.is_empty() {
-                return Err("adopt needs a window title".to_owned());
-            }
-            Ok(Command::Adopt {
-                title: fields.adopt,
-                timeout: fields
-                    .timeout_ms
-                    .map_or(DEFAULT_WAIT, Duration::from_millis),
-                message: fields.message,
-            })
-        }
+        "adopt" | "activate_window" => adoption(name, fields),
         "keep" => {
             let fields: KeepFields = serde_json::from_value(fields).map_err(invalid)?;
             if fields.name.is_empty() {
@@ -171,40 +270,6 @@ pub fn parse_command(line: &str) -> Result<Command, String> {
                 checks,
                 duration: Duration::from_millis(fields.ms),
                 every: Duration::from_millis(fields.every_ms),
-            })
-        }
-        "capture" => {
-            let fields: CaptureFields = serde_json::from_value(fields).map_err(invalid)?;
-            if fields.name.is_empty() {
-                return Err("capture needs a name in as".to_owned());
-            }
-            Ok(Command::Capture {
-                target: fields.capture,
-                inset: fields.inset,
-                name: fields.name,
-            })
-        }
-        "measure_text" => {
-            let fields: MeasureTextFields = serde_json::from_value(fields).map_err(invalid)?;
-            if fields.name.is_empty() {
-                return Err("measure_text needs a name in as".to_owned());
-            }
-            Ok(Command::MeasureText {
-                kept: fields.measure_text,
-                name: fields.name,
-            })
-        }
-        "drop_samples" => {
-            let fields: DropSamplesFields = serde_json::from_value(fields).map_err(invalid)?;
-            if fields.name.is_empty() {
-                return Err("drop_samples needs a name in as".to_owned());
-            }
-            Ok(Command::DropSamples {
-                kept: fields.drop_samples,
-                resting: fields.resting,
-                dragging: fields.dragging,
-                escape: fields.escape,
-                name: fields.name,
             })
         }
         "key" => {
@@ -586,4 +651,30 @@ fn press_checks(
             message,
         }]),
     }
+}
+
+/// `adopt` and `activate_window` name a window by title alike; the second activates it too.
+fn adoption(name: &str, fields: Value) -> Result<Command, String> {
+    let invalid = |error: serde_json::Error| format!("invalid {name} command: {error}");
+    let (title, activate, timeout_ms, message) = if name == "adopt" {
+        let fields: AdoptFields = serde_json::from_value(fields).map_err(invalid)?;
+        (fields.adopt, false, fields.timeout_ms, fields.message)
+    } else {
+        let fields: ActivateWindowFields = serde_json::from_value(fields).map_err(invalid)?;
+        (
+            fields.activate_window.title,
+            true,
+            fields.timeout_ms,
+            fields.message,
+        )
+    };
+    if title.is_empty() {
+        return Err(format!("{name} needs a window title"));
+    }
+    Ok(Command::Adopt {
+        title,
+        activate,
+        timeout: timeout_ms.map_or(DEFAULT_WAIT, Duration::from_millis),
+        message,
+    })
 }

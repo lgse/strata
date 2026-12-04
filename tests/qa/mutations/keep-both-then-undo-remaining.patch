@@ -1,0 +1,13 @@
+diff --git a/crates/strata-app/src/transfer/collisions.rs b/crates/strata-app/src/transfer/collisions.rs
+--- a/crates/strata-app/src/transfer/collisions.rs
++++ b/crates/strata-app/src/transfer/collisions.rs
+@@ -184,8 +184,8 @@ fn apply_transfer_choice(
+         }
+         ConflictChoice::Replace => TransferConflict::ReplaceExisting,
+         ConflictChoice::Merge => TransferConflict::Merge,
+-        ConflictChoice::KeepBoth => TransferConflict::KeepBoth,
++        ConflictChoice::KeepBoth => TransferConflict::ReplaceExisting,
+         ConflictChoice::Discard => unreachable!("discard is not offered for transfer conflicts"),
+     };
+     accepted.push(current.clone().paste_item(conflict));
+     if !apply_to_all {

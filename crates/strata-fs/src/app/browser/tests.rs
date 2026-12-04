@@ -34,6 +34,8 @@ mod recent;
 mod relocation;
 mod reveal;
 mod selection;
+#[path = "sort_settings/tests.rs"]
+mod sort_settings;
 #[path = "sorting/tests.rs"]
 mod staged_sort;
 mod staging;
@@ -51,7 +53,8 @@ use crate::{
 mod providers;
 mod scripted;
 mod sources;
-mod support;
+#[macro_use]
+pub(in crate::app::browser) mod support;
 
 use providers::*;
 use scripted::*;

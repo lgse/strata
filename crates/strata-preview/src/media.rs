@@ -20,6 +20,7 @@ pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(22);
 pub const FRAME_TIMEOUT: Duration = Duration::from_secs(8);
 pub const HEADER_BYTES: usize = 40;
 const MAGIC: &[u8; 8] = b"STRRAW01";
+const FLAG_RAW_VIDEO: u32 = 1;
 
 pub mod peaks;
 pub mod storyboard;
@@ -54,6 +55,7 @@ pub struct Header {
     pub audio: bool,
     pub duration_us: u64,
     pub start_tick: u32,
+    pub raw_video: bool,
 }
 
 impl Header {
@@ -72,6 +74,7 @@ impl Header {
             || self.height > MediaPreviewSize::MAX_EDGE as u32
             || (self.width == 0) != (self.height == 0)
             || (self.width == 0 && !self.audio)
+            || (self.raw_video && self.width == 0)
             || self.duration_us == 0
             || self.duration_us > MAX_DURATION_US
             || self.start_tick != start_tick
@@ -89,7 +92,8 @@ impl Header {
     ) -> io::Result<Self> {
         let mut bytes = [0; HEADER_BYTES];
         reader.read_exact(&mut bytes)?;
-        if &bytes[..8] != MAGIC || u32_at(&bytes, 20) > 1 || u32_at(&bytes, 36) != 0 {
+        let flags = u32_at(&bytes, 36);
+        if &bytes[..8] != MAGIC || u32_at(&bytes, 20) > 1 || flags & !FLAG_RAW_VIDEO != 0 {
             return Err(invalid("Unknown decoded-media format"));
         }
         let header = Self {
@@ -98,6 +102,7 @@ impl Header {
             audio: u32_at(&bytes, 20) == 1,
             duration_us: u64_at(&bytes, 24),
             start_tick: u32_at(&bytes, 32),
+            raw_video: flags & FLAG_RAW_VIDEO != 0,
         }
         .validate(size, start_tick)?;
         if header.width.checked_mul(4) != Some(u32_at(&bytes, 16)) {
@@ -118,7 +123,8 @@ impl Header {
         }
         writer.write_all(&self.duration_us.to_le_bytes())?;
         writer.write_all(&self.start_tick.to_le_bytes())?;
-        writer.write_all(&0_u32.to_le_bytes())
+        let flags = if self.raw_video { FLAG_RAW_VIDEO } else { 0 };
+        writer.write_all(&flags.to_le_bytes())
     }
 }
 

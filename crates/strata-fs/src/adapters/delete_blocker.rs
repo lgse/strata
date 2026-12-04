@@ -4,7 +4,7 @@ use std::{
     ffi::{CStr, OsStr},
     os::unix::ffi::OsStrExt,
     path::{Component, Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use glib::translate::ToGlibPtr;
@@ -13,18 +13,19 @@ use rustix::{
     io::Errno,
 };
 
-use super::trash_support::sticky_allows;
+use super::{mount_lanes, trash_support::sticky_allows};
 use crate::{model::Location, services::DeleteBlocker};
 
-const VERIFY_BUDGET: Duration = Duration::from_secs(2);
+const VERIFY_BUDGET: Duration = mount_lanes::STALLED_AFTER;
 
 impl DeleteBlocker {
     /// Resolves the blocker without following symlinks from the deleted folder down.
     /// The final entry can itself be a symlink: revealing it does not open it.
     pub async fn reveal_target(&self) -> Option<(Location, Location)> {
         let blocker = self.clone();
-        let path = verify(VERIFY_BUDGET, move || {
-            Some(blocker.root.join(blocker.resolve()?))
+        let lane = blocker.root.clone();
+        let path = verify(&lane, VERIFY_BUDGET, move |progress| {
+            Some(blocker.root.join(blocker.resolve(progress)?))
         })
         .await?;
         Some((Location::local(path.parent()?), Location::local(path)))
@@ -32,20 +33,27 @@ impl DeleteBlocker {
 
     /// The first blocker that can be revealed, as what would be shown for it.
     pub(super) async fn first_revealable(blockers: Vec<Self>) -> Option<Self> {
-        if blockers.is_empty() {
-            return None;
-        }
-        verify(VERIFY_BUDGET, move || {
-            blockers.into_iter().find_map(|blocker| {
-                let child = blocker.resolve()?;
+        let deadline = Instant::now() + VERIFY_BUDGET;
+        for blocker in blockers {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            let lane = blocker.root.clone();
+            if let Some(resolved) = verify(&lane, remaining, move |progress| {
+                let child = blocker.resolve(progress)?;
                 Some(Self { child, ..blocker })
             })
-        })
-        .await
+            .await
+            {
+                return Some(resolved);
+            }
+        }
+        None
     }
 
     /// The blocker, or the folder it is in where that folder cannot be entered.
-    fn resolve(&self) -> Option<PathBuf> {
+    fn resolve(&self, progress: &mount_lanes::Progress) -> Option<PathBuf> {
         // The delete follows links above its target too.
         let parent = fs::openat2(
             fs::CWD,
@@ -53,20 +61,23 @@ impl DeleteBlocker {
             OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
             ResolveFlags::NO_MAGICLINKS,
-        )
-        .ok()?;
+        );
+        progress.answered(&parent);
+        let parent = parent.ok()?;
         let root = Path::new(self.root.file_name()?);
         for child in self.child.ancestors() {
             if child.as_os_str().is_empty() {
                 break;
             }
-            match fs::openat2(
+            let opened = fs::openat2(
                 &parent,
                 root.join(child),
                 OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
                 ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-            ) {
+            );
+            progress.answered(&opened);
+            match opened {
                 Ok(_) => return Some(child.to_owned()),
                 Err(Errno::ACCESS) => {}
                 Err(_) => return None,
@@ -77,11 +88,15 @@ impl DeleteBlocker {
 }
 
 /// Gives up on a mount that stops answering, so the failure is still reported.
+/// Routed through `mount_lanes` so an already-stalled mount returns immediately
+/// without spawning another blocked worker thread.
 async fn verify<T: Send + 'static>(
+    lane: &Path,
     budget: Duration,
-    work: impl FnOnce() -> Option<T> + Send + 'static,
+    work: impl FnOnce(&mount_lanes::Progress) -> Option<T> + Send + 'static,
 ) -> Option<T> {
-    glib::future_with_timeout(budget, gio::spawn_blocking(work))
+    let job = mount_lanes::run(lane, mount_lanes::Class::Interactive, work);
+    glib::future_with_timeout(budget, job)
         .await
         .ok()?
         .ok()

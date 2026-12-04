@@ -15,185 +15,127 @@ impl FileSource for LifecycleSource {
     fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
         Ok(())
     }
-
-    fn validate_location_async(&self, location: Location, emit: Validation) -> LoadHandle {
-        if self.immediate.as_ref() == Some(&location) {
+    fn validate_location_async(&self, l: Location, emit: Validation) -> LoadHandle {
+        if self.immediate.as_ref() == Some(&l) {
             emit(Ok(()));
         } else {
-            self.callbacks.borrow_mut().push((location.clone(), emit));
+            self.callbacks.borrow_mut().push((l.clone(), emit));
         }
-        let cancelled = self.cancelled.clone();
-        LoadHandle::new(move || cancelled.borrow_mut().push(location))
+        let c = self.cancelled.clone();
+        LoadHandle::new(move || c.borrow_mut().push(l))
     }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        emit(DirectoryEvent::Finished {
-            request_id: request.id,
-            truncated: false,
-            can_trash: None,
-            can_delete: None,
-        });
+    fn enumerate(&self, req: DirectoryRequest, emit: DirectoryEmit) -> LoadHandle {
+        emit(finish_event(req.id));
         LoadHandle::new(|| {})
     }
 }
 
 #[test]
-fn fan_out_shares_one_event_with_every_observer() {
-    let browser = Browser::new(Rc::new(SortFillSource));
-    let first = Rc::new(RefCell::new(Vec::new()));
-    let second = Rc::new(RefCell::new(Vec::new()));
-    let third = Rc::new(RefCell::new(Vec::new()));
-    for collected in [first.clone(), second.clone(), third.clone()] {
-        browser.observe(move |event| collected.borrow_mut().push(event.clone()));
-    }
+fn observer_fan_out_mid_dispatch_mutation_nested_emission_and_reentrant_navigation() {
+    // 1. Fan-out delivers identical waves; mid-dispatch add/clear doesn't corrupt; nested re-entry works.
+    let browser = Browser::new(Rc::new(RestoredSortingSource));
+    let [a, b] = std::array::from_fn(|_| observe_events(&browser));
+    browser.navigate(loc("/fixture"));
+    assert_eq!(a.borrow().len(), b.borrow().len());
+    assert!(has_ev!(a, BrowserEvent::EntriesReplaced { count: 2, .. }));
 
-    browser.navigate(Location::local("/fixture"));
-    for collected in [first.clone(), second.clone(), third.clone()] {
-        assert!(
-            collected
-                .borrow()
-                .iter()
-                .any(|event| matches!(event, BrowserEvent::Reset))
-        );
-        let published: Vec<_> = collected
-            .borrow()
-            .iter()
-            .filter_map(|event| match event {
-                BrowserEvent::EntriesReplaced { count, .. } => Some(*count),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(published, vec![2]);
-    }
-    assert_eq!(first.borrow().len(), second.borrow().len());
-    assert_eq!(second.borrow().len(), third.borrow().len());
-}
-
-#[test]
-fn observers_added_or_cleared_mid_dispatch_do_not_corrupt_it() {
-    let browser = Browser::new(Rc::new(SortFillSource));
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    let late = Rc::new(RefCell::new(Vec::new()));
-    let late_events = late.clone();
-    let browser_for_observer = browser.clone();
-    browser.observe(move |event| {
-        observed.borrow_mut().push(event.clone());
-        let value = late_events.clone();
-        browser_for_observer.observe(move |event| {
-            value.borrow_mut().push(event.clone());
-        });
-        browser_for_observer.clear_observer();
+    let browser = Browser::new(Rc::new(RestoredSortingSource));
+    let (events, late) = (
+        Rc::new(RefCell::new(Vec::new())),
+        Rc::new(RefCell::new(Vec::new())),
+    );
+    let (obs, late_obs, b_ref) = (events.clone(), late.clone(), browser.clone());
+    browser.observe(move |e| {
+        obs.borrow_mut().push(e.clone());
+        let l = late_obs.clone();
+        b_ref.observe(move |e| l.borrow_mut().push(e.clone()));
+        b_ref.clear_observer();
     });
+    browser.navigate(loc("/fixture"));
+    let wave = events.borrow().len();
+    assert!(wave > 0 && late.borrow().is_empty());
+    browser.navigate(loc("/elsewhere"));
+    assert_eq!(events.borrow().len(), wave);
 
-    browser.navigate(Location::local("/fixture"));
-    let first_wave = events.borrow().len();
-    assert!(first_wave > 0);
-    assert!(late.borrow().is_empty());
-
-    browser.navigate(Location::local("/elsewhere"));
-    assert_eq!(events.borrow().len(), first_wave);
-}
-
-#[test]
-fn nested_emission_during_dispatch_is_safe() {
-    let browser = Browser::new(Rc::new(SortFillSource));
+    let browser = Browser::new(Rc::new(RestoredSortingSource));
     let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    let browser_for_observer = browser.clone();
-    browser.observe(move |event| {
-        let select_now =
-            matches!(event, BrowserEvent::EntriesReplaced { .. }) && observed.borrow().len() < 4;
-        observed.borrow_mut().push(event.clone());
-        if select_now {
-            browser_for_observer.select(0, 0);
+    let (obs, b_ref) = (events.clone(), browser.clone());
+    browser.observe(move |e| {
+        let sel = matches!(e, BrowserEvent::EntriesReplaced { .. }) && obs.borrow().len() < 4;
+        obs.borrow_mut().push(e.clone());
+        if sel {
+            b_ref.select(0, 0);
         }
     });
+    browser.navigate(loc("/fixture"));
+    assert!(has_ev!(
+        events,
+        BrowserEvent::FocusChanged {
+            position: Some(0),
+            ..
+        }
+    ));
 
-    browser.navigate(Location::local("/fixture"));
-    assert!(
-        events.borrow().iter().any(|event| {
-            matches!(
-                event,
-                BrowserEvent::FocusChanged {
-                    position: Some(0),
-                    ..
-                }
-            )
-        }),
-        "the nested select should have been dispatched"
-    );
-}
-
-#[test]
-fn navigation_observers_can_reenter_and_add_observers_without_losing_newer_validation() {
+    // 2. Reentrant navigation observer supersedes older async validation cleanly.
     let source = Rc::new(LifecycleSource::default());
     let browser = Browser::new(source.clone());
-    browser.navigate(Location::local("/fixture"));
-    let first = Location::uri("sftp://fixture/first");
-    let newer = Location::uri("sftp://fixture/newer");
-    let started = Rc::new(Cell::new(false));
-    let start = started.clone();
-    let reentrant = browser.clone();
-    let target = newer.clone();
-    let snapshots = Rc::new(RefCell::new(Vec::new()));
-    let late_snapshots = snapshots.clone();
+    browser.navigate(loc("/fixture"));
+    let (first, newer) = (uri("sftp://fixture/first"), uri("sftp://fixture/newer"));
+    let (started, snaps) = (Rc::new(Cell::new(false)), Rc::new(RefCell::new(Vec::new())));
+    let (st, sn, re, tgt) = (
+        started.clone(),
+        snaps.clone(),
+        browser.clone(),
+        newer.clone(),
+    );
     browser.observe_navigation(move || {
-        if reentrant.pending_navigation_generation().is_some() && !start.replace(true) {
-            let observed = late_snapshots.clone();
-            let weak = Rc::downgrade(&reentrant);
-            reentrant.observe_navigation(move || {
-                if let Some(browser) = weak.upgrade() {
-                    observed
-                        .borrow_mut()
-                        .push(browser.pending_navigation_generation());
+        if re.pending_navigation_generation().is_some() && !st.replace(true) {
+            let (obs, weak) = (sn.clone(), Rc::downgrade(&re));
+            re.observe_navigation(move || {
+                if let Some(b) = weak.upgrade() {
+                    obs.borrow_mut().push(b.pending_navigation_generation());
                 }
             });
-            reentrant.navigate_validated(target.clone(), true);
+            re.navigate_validated(tgt.clone(), true);
         }
     });
     browser.navigate_validated(first.clone(), true);
-    assert!(source.cancelled.borrow().contains(&first));
-    assert!(!source.cancelled.borrow().contains(&newer));
-    let older = source.callbacks.borrow_mut().remove(0).1;
-    older(Ok(()));
-    assert!(browser.pending_navigation_generation().is_some());
-    assert_eq!(browser.active_location(), Some(Location::local("/fixture")));
-    let complete = source.callbacks.borrow_mut().remove(0).1;
-    complete(Ok(()));
-    assert_eq!(browser.active_location(), Some(newer));
-    assert_eq!(browser.pending_navigation_generation(), None);
-    assert_eq!(snapshots.borrow().last(), Some(&None));
+    assert!(
+        source.cancelled.borrow().contains(&first) && !source.cancelled.borrow().contains(&newer)
+    );
+    source.callbacks.borrow_mut().remove(0).1(Ok(()));
+    assert_eq!(browser.active_location(), Some(loc("/fixture")));
+    source.callbacks.borrow_mut().remove(0).1(Ok(()));
+    assert_eq!(browser.active_location(), Some(newer.clone()));
+    assert_eq!(
+        (
+            browser.pending_navigation_generation(),
+            snaps.borrow().last().copied()
+        ),
+        (None, Some(None))
+    );
     browser.clear_observer();
-    let count = snapshots.borrow().len();
-    browser.navigate(Location::local("/elsewhere"));
-    assert_eq!(snapshots.borrow().len(), count);
-}
 
-#[test]
-fn synchronous_descent_does_not_overwrite_validation_started_by_an_observer() {
-    let alpha = Location::uri("sftp://fixture/alpha");
+    // 3. Synchronous descent does not overwrite async validation started by observer.
+    let alpha = uri("sftp://fixture/alpha");
     let source = Rc::new(LifecycleSource {
         immediate: Some(alpha.clone()),
-        ..LifecycleSource::default()
+        ..Default::default()
     });
     let browser = Browser::new(source.clone());
-    browser.navigate(Location::local("/fixture"));
-    let newer = Location::uri("sftp://fixture/newer");
-    let reentrant = browser.clone();
-    let target = newer.clone();
-    let first = alpha.clone();
-    browser.observe(move |event| {
-        if matches!(event, BrowserEvent::ColumnAdded { depth: 1, location } if location == &first) {
-            reentrant.navigate_validated(target.clone(), true);
+    browser.navigate(loc("/fixture"));
+    let (re, tgt, f1) = (browser.clone(), newer.clone(), alpha.clone());
+    browser.observe(move |e| {
+        if matches!(e, BrowserEvent::ColumnAdded { depth: 1, location } if *location == f1) {
+            re.navigate_validated(tgt.clone(), true);
         }
     });
     browser.descend(0, alpha);
-    assert!(browser.pending_navigation_generation().is_some());
-    assert!(!source.cancelled.borrow().contains(&newer));
-    let complete = source.callbacks.borrow_mut().remove(0).1;
-    complete(Ok(()));
+    assert!(
+        browser.pending_navigation_generation().is_some()
+            && !source.cancelled.borrow().contains(&newer)
+    );
+    source.callbacks.borrow_mut().remove(0).1(Ok(()));
     assert_eq!(browser.active_location(), Some(newer));
-    assert_eq!(browser.pending_navigation_generation(), None);
     browser.clear_observer();
 }

@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/undo.rs b/crates/strata-app/src/undo.rs
+--- a/crates/strata-app/src/undo.rs
++++ b/crates/strata-app/src/undo.rs
+@@ -155,7 +155,7 @@ fn redone(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
+ fn undo_last(app: &mut App, tx: &mut Tx) -> bool {
+     let browser = app.browser.clone();
+     if let Some((generation, _, _)) = browser.pending_undo_rename() {
+-        return browser.undo_rename(generation);
++        return generation == u64::MAX;
+     }
+     if let Some((generation, records)) = browser.pending_undo_move() {
+         return replay_move(app, Replay::undo(generation), records, false);

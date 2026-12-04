@@ -3,15 +3,26 @@
   rustPlatform,
   runCommand,
   pkg-config,
-  wrapGAppsHook4,
+  wrapGAppsNoGuiHook,
   glib,
-  gtk4,
-  gtksourceview5,
+  cairo,
+  pango,
   poppler,
   fontconfig,
-  gst_all_1,
   gdk-pixbuf,
+  gsettings-desktop-schemas,
   librsvg,
+  libxkbcommon,
+  oniguruma,
+  wayland,
+  vulkan-loader,
+  libpulseaudio,
+  alsa-lib,
+  libx11,
+  libxcursor,
+  libxi,
+  libxrandr,
+  libxcb,
   bubblewrap,
   ffmpeg,
   ffmpegthumbnailer,
@@ -21,12 +32,12 @@
   util-linux,
   coreutils,
   xdg-utils,
-  adwaita-icon-theme,
   rarSupport ? false,
   buildCommit ? null,
 }:
 let
   manifest = builtins.fromTOML (builtins.readFile ./Cargo.toml);
+  runeVersion = manifest.workspace.dependencies.rune.version;
   helpers = [
     ffmpeg
     ffmpegthumbnailer
@@ -36,6 +47,21 @@ let
     util-linux
     coreutils
     fontconfig
+  ];
+  # Loaded at run time, by name: the window system's client libraries, the GPU loader,
+  # Fontconfig, and the sound servers' client libraries.
+  loadedLibraries = [
+    wayland
+    libxkbcommon
+    vulkan-loader
+    fontconfig
+    libpulseaudio
+    alsa-lib
+    libx11
+    libxcursor
+    libxi
+    libxrandr
+    libxcb
   ];
   # A derivation holding only service files that point at the finished package, so
   # a configuration enables each integration deliberately instead of every install
@@ -62,7 +88,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     fileset = lib.fileset.unions [
       ./Cargo.toml
       ./Cargo.lock
-      ./build.rs
       ./src
       ./crates
       ./data
@@ -71,27 +96,40 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ./THIRD_PARTY_LICENSES.md
     ];
   };
-  cargoLock.lockFile = ./Cargo.lock;
+  cargoLock = {
+    lockFile = ./Cargo.lock;
+    # Rune and the forks it patches in are git dependencies, each pinned by rev in the lock.
+    allowBuiltinFetchGit = true;
+  };
   buildNoDefaultFeatures = !rarSupport;
 
   nativeBuildInputs = [
     pkg-config
-    wrapGAppsHook4
-    glib
+    wrapGAppsNoGuiHook
   ];
   buildInputs = [
-    gtk4
-    gtksourceview5
+    glib
+    cairo
+    pango
     poppler
     fontconfig
     gdk-pixbuf
+    gsettings-desktop-schemas
     librsvg
-    adwaita-icon-theme
-    gst_all_1.gstreamer
-    gst_all_1.gst-plugins-base
-    gst_all_1.gst-plugins-good
-    gst_all_1.gst-libav
+    libxkbcommon
+    wayland
+    # The syntax highlighter's regex engine; build onig_sys against the system one.
+    oniguruma
   ];
+
+  RUSTONIG_SYSTEM_LIBONIG = true;
+
+  # rune-fx includes a shader from its sibling crate by relative path, which holds in Rune's
+  # workspace and under `cargo vendor`, where the folder is named `rune`. Here each crate is
+  # vendored as `name-version`.
+  preBuild = ''
+    ln -s rune-${runeVersion} "$NIX_BUILD_TOP/cargo-vendor-dir/rune"
+  '';
 
   STRATA_BUILD_COMMIT = buildCommit;
   STRATA_SANDBOX_ROOT = "/nix/store";
@@ -124,7 +162,12 @@ rustPlatform.buildRustPackage (finalAttrs: {
     install -Dm644 THIRD_PARTY_LICENSES.md "$out/share/licenses/strata/THIRD_PARTY_LICENSES.md"
   '';
 
-  # GTK tests require an isolated display and D-Bus; run separately from packaging.
+  # After the fixup phase has shrunk the run path to what the binary links.
+  postFixup = ''
+    patchelf --add-rpath "${lib.makeLibraryPath loadedLibraries}" "$out/bin/.strata-wrapped"
+  '';
+
+  # Workspace tests run separately via `mise run test` / `mise run test-platform` / `./scripts/qa.sh`.
   doCheck = false;
 
   passthru = {

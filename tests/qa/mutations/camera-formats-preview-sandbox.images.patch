@@ -1,0 +1,11 @@
+diff --git a/crates/strata-app/src/preview/pictures.rs b/crates/strata-app/src/preview/pictures.rs
+--- a/crates/strata-app/src/preview/pictures.rs
++++ b/crates/strata-app/src/preview/pictures.rs
+@@ -66,6 +66,6 @@ fn unavailable(reason: Option<&str>) -> Viewer {
+ fn rasterized(app: &App, entry: &FileEntry, png: &[u8], source_size: Option<(u32, u32)>) -> Viewer {
+     let cache = app.window.image_cache().map(std::sync::Arc::as_ref);
+-    match ImageViewer::from_png(entry, png, source_size, cache) {
++    match ImageViewer::from_png(entry, &png[..png.len() / 2], source_size, cache) {
+         Ok(img) => Viewer::Image(Box::new(img)),
+         Err(detail) => Viewer::unavailable(Some(detail), false),
+     }

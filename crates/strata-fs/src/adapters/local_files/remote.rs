@@ -95,7 +95,7 @@ impl RemoteLoad<'_> {
 
     /// Opens the enumeration; `None` once the load has ended.
     async fn open(&self) -> Option<gio::FileEnumerator> {
-        let attributes = if self.request.include_metadata {
+        let attributes = if self.request.include_metadata || self.location.is_administrator() {
             FULL_ATTRIBUTES
         } else {
             LIST_ATTRIBUTES
