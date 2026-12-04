@@ -113,6 +113,7 @@ pub(crate) struct Config<S> {
     vertical_bar: Option<BarLook>,
     overlay: Option<PartFn<S>>,
     empty: Option<PartFn<S>>,
+    empty_covers_header: bool,
     /// Every part [`Collection::edge`] added, in order.
     edge: Vec<PartFn<S>>,
     on_intent: Option<IntentFn<S>>,
@@ -189,6 +190,7 @@ impl<S: 'static> Collection<S> {
                 vertical_bar: None,
                 overlay: None,
                 empty: None,
+                empty_covers_header: false,
                 edge: Vec::new(),
                 on_intent: None,
                 on_press: None,
@@ -395,6 +397,12 @@ impl<S: 'static> Collection<S> {
     /// What an empty collection shows, pinned over the viewport below any header.
     pub fn empty(mut self, f: impl Fn(&S) -> Option<El> + 'static) -> Self {
         self.cfg.empty = Some(Rc::new(f));
+        self
+    }
+
+    /// The `Collection::empty` part, when shown, replaces the header too.
+    pub fn empty_covers_header(mut self, on: bool) -> Self {
+        self.cfg.empty_covers_header = on;
         self
     }
 
@@ -700,7 +708,7 @@ impl<S: 'static> Collection<S> {
             })
             .child(rows);
 
-        let header = cfg.header.as_ref().and_then(|f| f(s));
+        let (header, empty) = header_and_empty(&cfg, s, len);
         let mut list = build_list_container(&cfg, s, per, header.is_some()).child(viewport);
         if let Some(fill) = cfg.viewport_fill {
             list = list.fill(fill);
@@ -708,9 +716,7 @@ impl<S: 'static> Collection<S> {
         if cfg.viewport_bottom_pad > 0.0 {
             list = list.pb(cfg.viewport_bottom_pad);
         }
-        if len == 0
-            && let Some(empty) = cfg.empty.as_ref().and_then(|f| f(s))
-        {
+        if let Some(empty) = empty {
             list = list.child(pinned(empty));
         }
         if let Some(part) = stuck_part {
@@ -769,6 +775,15 @@ impl<S: 'static> Collection<S> {
             }
         }
     }
+}
+
+fn header_and_empty<S>(cfg: &Config<S>, s: &S, len: usize) -> (Option<El>, Option<El>) {
+    let empty = cfg.empty.as_ref().filter(|_| len == 0).and_then(|f| f(s));
+    if empty.is_some() && cfg.empty_covers_header {
+        // An empty header keeps the list's place in the tree, and with it the focus.
+        return (Some(col()), empty);
+    }
+    (cfg.header.as_ref().and_then(|f| f(s)), empty)
 }
 
 fn attach_pointer_handlers<S: 'static>(el: El, cfg: &Rc<Config<S>>) -> El {

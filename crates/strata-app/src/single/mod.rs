@@ -111,7 +111,7 @@ impl Single {
             words: Words::translated(),
             described,
             entries: tr("Files"),
-            surface: Surface::translated(),
+            surface: Surface::translated(surface::Page::Pane),
             first_visit: FirstVisit::default(),
             navigation_focus: NavigationFocus::default(),
             scale: Cell::new(1.0),
@@ -233,6 +233,16 @@ fn shown_status<V: SinglePane>(app: &App) -> Option<El> {
     }
 }
 
+/// GTK's status page replaced the whole table, its headings included.
+fn status_page_shown<V: SinglePane>(app: &App) -> bool {
+    let filtered = in_place_filtered::<V>(app) && filter::pane::status(app).is_some();
+    !filtered
+        && matches!(
+            surface_status::<V>(app),
+            Some(surface::Status::Empty(_) | surface::Status::Failed(_))
+        )
+}
+
 fn source<V: SinglePane>(app: &App) -> (&dyn EntrySource, &CollectionState) {
     let pane = pane::<V>(app);
     (pane.source(), pane.collection())
@@ -310,6 +320,7 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
     .drop_action(drop_action::<V>)
     .marks(listing_marks::<V>)
     .empty(shown_status::<V>)
+    .empty_covers_header(status_page_shown::<V>(app))
     .on_press(|app: &mut App, _, _| {
         interrupted::<V>(app);
         crate::chooser::clicked_entry_in_chooser(app);

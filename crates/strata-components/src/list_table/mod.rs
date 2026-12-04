@@ -409,6 +409,7 @@ impl<S: 'static> ListTable<S> {
         let strip = header::strip(&shared, &resolved, s);
         let strip = menu::headings(&shared, s, strip, layer);
         let header = Rc::new(RefCell::new(Some(strip)));
+        let unused = header.clone();
         let parts = (shared.parts)(s);
         let width = parts.table.viewport.w;
         let (bar, sideways_bar) = (parts.table.bar.clone(), parts.table.sideways_bar.clone());
@@ -437,7 +438,7 @@ impl<S: 'static> ListTable<S> {
             .min_h(0.0)
             .min_w(0.0)
             .clip_soft(0.0)
-            .child(self.backdrop(parts.look))
+            .child(self.backdrop(parts.look, unused.borrow().is_none()))
             .child(scroll)
             .child(anchor(0.0, 0.0, sideways));
         bar.area(sideways_bar.area(content))
@@ -480,23 +481,25 @@ impl<S: 'static> ListTable<S> {
             .child(inner.child(list))
     }
 
-    fn backdrop(&self, look: &Look) -> El {
+    /// The heading strip's band shows only while the collection drew the strip.
+    fn backdrop(&self, look: &Look, headed: bool) -> El {
         let kit = &look.kit;
         let heading_h = strata_kit::slots::list::heading_height(look);
+        let band = headed.then(|| {
+            el().key(format!("{}-header-backdrop", self.shared.key))
+                .w_full()
+                .h(heading_h)
+                .fill(kit.c.bg_deep)
+                .border_sides([0.0, 0.0, 1.0, 0.0], kit.c.border_base)
+                .a11y_hidden()
+                .inert()
+        });
         col()
             .key(format!("{}-backdrop", self.shared.key))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .a11y_hidden()
             .inert()
-            .child(
-                el().key(format!("{}-header-backdrop", self.shared.key))
-                    .w_full()
-                    .h(heading_h)
-                    .fill(kit.c.bg_deep)
-                    .border_sides([0.0, 0.0, 1.0, 0.0], kit.c.border_base)
-                    .a11y_hidden()
-                    .inert(),
-            )
+            .children(band)
             .child(
                 el().key(format!("{}-body-backdrop", self.shared.key))
                     .w_full()

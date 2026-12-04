@@ -88,6 +88,26 @@ pub fn icon_button<S: 'static>(
         .focus_ring(2.0, 1.0, c.bg_accent.alpha(0.5))
 }
 
+/// GTK's `.retry-button`: the outlined cancel look outside a dialog, at its natural width.
+pub fn outline_button<S: 'static>(
+    look: &Look,
+    label: impl Into<String>,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let label = label.into();
+    let (width, offset, ring) = focus_ring(Kind::Cancel, look);
+    build(
+        look,
+        FooterButton {
+            kind: Kind::Cancel,
+            accessible_label: label.clone(),
+            label,
+            on_press: Some(std::rc::Rc::new(on_press)),
+        },
+    )
+    .focus_ring(width, offset, ring)
+}
+
 pub(super) fn build<S: 'static>(look: &Look, spec: FooterButton<S>) -> El {
     let kit = &look.kit;
     let c = &kit.c;

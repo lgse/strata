@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 use rune::{El, Tx};
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
@@ -256,23 +253,18 @@ fn error_summary(errors: &[String]) -> String {
     summary
 }
 
-fn explanation_lead(count: usize) -> String {
-    tr(if count == 1 {
+/// GTK's single dim paragraph: what restoring does, then what could not be found.
+fn explanation(count: usize, skipped: &[String]) -> String {
+    let mut text = tr(if count == 1 {
         "This item will be moved back to the original location shown above."
     } else {
         "These items will be moved back to the original locations shown above."
-    })
-}
-
-fn skipped_summary(app: &App, skipped: &[String]) -> El {
-    let kit = &app.look.kit;
-    let text = error_summary(skipped);
-    rune::text(text.clone())
-        .label(text)
-        .font(kit.ty.ui)
-        .color(kit.c.text_base)
-        .wrap_anywhere()
-        .w_full()
+    });
+    if !skipped.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(&error_summary(skipped));
+    }
+    text
 }
 
 fn cancelled(app: &mut App) {
@@ -329,34 +321,14 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
-fn restore_row(app: &App, entry: &FileEntry, destination: &Path) -> El {
-    let look = &app.look;
-    let kit = &look.kit;
-    let destination_text = destination.to_string_lossy().into_owned();
-    let name = rune::text(entry.display_name.clone())
-        .font(kit.ty.ui)
-        .color(kit.c.text_base)
-        .truncate_middle()
-        .w_full();
-    let path = rune::text(destination_text.clone())
-        .font(kit.ty.small)
-        .color(kit.c.text_muted)
-        .wrap_anywhere()
-        .w_full()
-        .description(destination_text);
-    rune::col()
-        .w_full()
-        .gap(look.space.xxs)
-        .child(name)
-        .child(path)
-}
-
-fn restore_list(app: &App, resolved: &[(FileEntry, PathBuf)]) -> El {
-    let mut list = rune::col().w_full().gap(app.look.space.sm);
-    for (entry, destination) in resolved {
-        list = list.child(restore_row(app, entry, destination));
-    }
-    list
+fn restore_list(app: &App, resolved: &[(FileEntry, PathBuf)], key: String) -> El {
+    let rows = resolved
+        .iter()
+        .map(|(entry, destination)| {
+            super::dialog::restore_row(app, entry, &destination.to_string_lossy())
+        })
+        .collect();
+    super::dialog::list_frame(app, key, rows)
 }
 
 fn dialog_key(generation: u64) -> String {
@@ -385,16 +357,12 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         Phase::Confirm { resolved, skipped } => {
             let entries: Vec<FileEntry> = resolved.iter().map(|(entry, _)| entry.clone()).collect();
             let count = resolved.len();
-            let mut dialog = StrataDialog::new(key.clone(), confirmation_title(count), cancelled)
+            StrataDialog::new(key.clone(), confirmation_title(count), cancelled)
                 .subtitle(entry_kind_summary(&entries))
                 .icon(IconName::Undo)
                 .tone(Tone::Accent)
-                .child(restore_list(app, resolved).key(format!("{key}-items")))
-                .message(explanation_lead(count));
-            if !skipped.is_empty() {
-                dialog = dialog.child(skipped_summary(app, skipped));
-            }
-            dialog
+                .child(restore_list(app, resolved, format!("{key}-items")))
+                .message(explanation(count, skipped))
                 .secondary(tr("Cancel"), cancelled)
                 .primary(confirmation_confirm_label(count), confirmed)
                 .initial_focus(Focus::Primary)

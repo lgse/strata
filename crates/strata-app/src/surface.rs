@@ -2,9 +2,11 @@
 
 use std::{borrow::Cow, time::Duration};
 
-use rune::{El, LiveRegion, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant};
-use strata_components::contract::EntrySource;
+use rune::{Align, El, LiveRegion, Tx, col, icon, row, text};
+use strata_components::{
+    contract::EntrySource,
+    dialog::{form, outline_button},
+};
 use strata_core::{i18n::tr, model::Location};
 use strata_kit::{icons::IconName, look::Look};
 
@@ -46,8 +48,25 @@ impl<'a> Status<'a> {
     }
 }
 
+/// GTK drew a column's status page (`.directory-feedback`) apart from a pane's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Page {
+    /// Padded, dim and centre-justified.
+    Column,
+    /// Unpadded, in the text colour, its lines left-justified.
+    Pane,
+}
+
+const MESSAGE_EM: f32 = 0.95;
+const PAGE_GAP: f32 = 8.0;
+/// `.retry-button`'s top margin.
+const ACTION_MARGIN: f32 = 4.0;
+/// `.directory-feedback`'s padding.
+const COLUMN_PAD: f32 = 24.0;
+
 /// What a view's listings say while they show no entry, and the reads they are waiting out.
 pub(crate) struct Surface {
+    page: Page,
     empty: String,
     loading: String,
     retry: String,
@@ -92,8 +111,9 @@ impl Reading {
 }
 
 impl Surface {
-    pub(crate) fn translated() -> Self {
+    pub(crate) fn translated(page: Page) -> Self {
         Self {
+            page,
             empty: tr("This directory is empty"),
             loading: tr("Loading"),
             retry: tr("Retry"),
@@ -144,26 +164,35 @@ fn unreadable(message: &str) -> String {
 
 pub(crate) fn drawn(app: &App, surface: &Surface, said: &str, failed: Option<usize>) -> El {
     let look = &app.look;
-    let colour = match failed {
-        Some(_) => look.kit.c.text_accent,
-        None => look.kit.c.text_muted,
+    let c = &look.kit.c;
+    let column = surface.page == Page::Column;
+    let colour = match (failed, column) {
+        (Some(_), _) => c.text_accent,
+        (None, true) => c.text_muted,
+        (None, false) => c.text_base,
     };
-    let message = text(said.to_owned()).font(look.kit.ty.ui).color(colour);
+    let justify = if column { Align::Center } else { Align::Start };
+    let message = text(said.to_owned())
+        .font(form::font(look, MESSAGE_EM))
+        .color(colour)
+        .align(justify)
+        .wrap();
     let page = col()
         .w_full()
-        .px(look.space.lg)
-        .py(look.space.lg)
-        .gap(look.space.sm)
+        .h_full()
+        .padding(if column { COLUMN_PAD } else { 0.0 })
+        .gap(PAGE_GAP)
+        .items_center()
+        .justify_center()
         .child(message);
     let Some(depth) = failed else {
         return page;
     };
     let button = |label: &str, key: String, act: fn(&mut App, usize, &mut Tx)| {
-        let button = Button::new(label.to_owned())
-            .variant(ButtonVariant::Neutral)
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| act(app, depth, tx))
-            .build(&look.kit);
-        buttons::on_return(key, button)
+        let button = outline_button(look, label.to_owned(), move |app: &mut App, tx| {
+            act(app, depth, tx)
+        });
+        buttons::on_return(key, button).mt(ACTION_MARGIN)
     };
     let page = match administrator(app, depth) {
         Some(_) => page.child(button(

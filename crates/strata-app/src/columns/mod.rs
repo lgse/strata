@@ -26,7 +26,7 @@ use crate::{
     list::dates::Dates,
     listing::{Column, Edit, Load, PendingName, Row},
     slots::{Ids, Setup, Worn},
-    surface::Surface,
+    surface::{Page, Surface},
 };
 
 mod editing;
@@ -168,7 +168,7 @@ impl Columns {
             ),
             tenxer: Cell::new(settings.tenxer_mode),
             labels: view::Labels::translated(),
-            surface: Surface::translated(),
+            surface: Surface::translated(Page::Column),
             thumbs: Thumbs::new(setup.later.clone()),
             fills: ColumnFills::new(settings.columns_show_sizes),
             rebuilding: Cell::new(true),

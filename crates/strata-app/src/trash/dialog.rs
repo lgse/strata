@@ -159,33 +159,58 @@ pub(super) fn entry_art(look: &strata_kit::look::Look, entry: &FileEntry) -> &'s
 /// One listed item: its icon, middle-truncated name described by its path, and its size or kind.
 fn item_row(app: &App, index: usize, entry: &FileEntry, metadata: &str) -> El {
     let look = &app.look;
-    let kit = &look.kit;
-    let ui = kit.ty.ui;
-    let icon = rune::icon(entry_art(look, entry), ROW_ICON)
-        .key("icon")
-        .color(kit.c.icon_accent)
-        .a11y_hidden();
-    let name = rune::text(entry.display_name.clone())
-        .key("name")
-        .font(gtk_ui(ui, 1.0, ui.weight))
-        .color(kit.c.text_base)
-        .truncate_middle()
-        .grow(1.0)
-        .min_w(0.0)
-        .description(entry.location.display_path());
+    let ui = look.kit.ty.ui;
     let size = rune::text(metadata.to_owned())
         .key("size")
         .font(gtk_ui(ui, METADATA_EM, ui.weight))
-        .color(kit.c.text_muted);
+        .color(look.kit.c.text_muted);
+    let name = row_name(app, entry)
+        .grow(1.0)
+        .description(entry.location.display_path());
+    row_frame(app, entry, name, size).key(format!("item-{index}"))
+}
+
+/// A row's middle-truncated name.
+fn row_name(app: &App, entry: &FileEntry) -> El {
+    let ui = app.look.kit.ty.ui;
+    rune::text(entry.display_name.clone())
+        .key("name")
+        .font(gtk_ui(ui, 1.0, ui.weight))
+        .color(app.look.kit.c.text_base)
+        .truncate_middle()
+        .min_w(0.0)
+}
+
+/// `.delete-confirmation-file`: the item's icon, its name, and what follows the name.
+fn row_frame(app: &App, entry: &FileEntry, name: El, rest: El) -> El {
+    let look = &app.look;
+    let icon = rune::icon(entry_art(look, entry), ROW_ICON)
+        .key("icon")
+        .color(look.kit.c.icon_accent)
+        .a11y_hidden();
     rune::row()
-        .key(format!("item-{index}"))
         .w_full()
         .min_h(ROW_HEIGHT)
         .center_y()
         .gap(ROW_GAP)
         .child(icon)
         .child(name)
-        .child(size)
+        .child(rest)
+}
+
+/// A restore row: the item's name and, beside it, the wrapped destination it returns to.
+pub(super) fn restore_row(app: &App, entry: &FileEntry, destination: &str) -> El {
+    let ui = app.look.kit.ty.ui;
+    let path = rune::text(destination.to_owned())
+        .key("destination")
+        .font(gtk_ui(ui, METADATA_EM, ui.weight))
+        .color(app.look.kit.c.text_muted)
+        .selectable(true)
+        .wrap_anywhere()
+        .grow(1.0)
+        .min_w(0.0)
+        .description(destination.to_owned());
+    row_frame(app, entry, row_name(app, entry).shrink(), path)
 }
 
 /// Keep at least one item row visible when the dialog shrinks under tight height or large text.
@@ -200,27 +225,38 @@ pub(super) fn list_min_height(look: &strata_kit::look::Look, has_items: bool) ->
 
 /// The listed items in a bounded scrollable container, and a line for those past the first 50.
 fn item_list(app: &App, confirm: &Confirm, key: String) -> El {
-    let look = &app.look;
-    let kit = &look.kit;
-    let mut rows = rune::col()
-        .w_full()
-        .py(LIST_PAD_Y)
-        .px(LIST_PAD_X)
-        .gap(LIST_GAP);
-    for (index, (entry, metadata)) in confirm.entries.iter().zip(&confirm.metadata).enumerate() {
-        rows = rows.child(item_row(app, index, entry, metadata));
-    }
+    let kit = &app.look.kit;
+    let mut rows: Vec<El> = confirm
+        .entries
+        .iter()
+        .zip(&confirm.metadata)
+        .enumerate()
+        .map(|(index, (entry, metadata))| item_row(app, index, entry, metadata))
+        .collect();
     let hidden = confirm.entries.len().saturating_sub(MAX_ROWS);
     if hidden > 0 {
-        rows = rows.child(
+        rows.push(
             rune::text(count("more_items", hidden))
                 .font(gtk_ui(kit.ty.ui, METADATA_EM, kit.ty.ui.weight))
                 .color(kit.c.text_muted),
         );
     }
+    list_frame(app, key, rows)
+}
+
+/// `.delete-confirmation-list`: the rows in a tinted, bounded scroller.
+pub(super) fn list_frame(app: &App, key: String, rows: Vec<El>) -> El {
+    let look = &app.look;
+    let kit = &look.kit;
+    let min_height = list_min_height(look, !rows.is_empty());
+    let rows = rune::col()
+        .w_full()
+        .py(LIST_PAD_Y)
+        .px(LIST_PAD_X)
+        .gap(LIST_GAP)
+        .children(rows);
     let radius = look.round(LIST_RADIUS);
     let fill = kit.alpha(look.fill.highlight, look.fill.highlight.a * LIST_FILL_ALPHA);
-    let min_height = list_min_height(look, !confirm.entries.is_empty());
     let viewport = rune::col()
         .key(key)
         .w_full()

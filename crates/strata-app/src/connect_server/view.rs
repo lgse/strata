@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, LiveRegion, Tx, col, row, text, text_input};
+use rune::{El, LiveRegion, Tx, col, row, text_input};
 use strata_components::{
     controls::form_check::FormCheck,
-    dialog::{StrataDialog, keep_words_whole},
+    dialog::{
+        StrataDialog,
+        form::{self, EntryState},
+    },
 };
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look};
@@ -11,8 +14,10 @@ use strata_kit::{icons::IconName, look::Look};
 use super::{Form, cancel, clear_error, submit, toggle_pin};
 use crate::App;
 
-/// Strata's `.action-dialog.wide` width (`strata_components::dialog` docs: 520 pt).
-const WIDE_WIDTH: f32 = 520.0;
+/// `.action-dialog.wide`'s 520 px and the panel's border.
+const WIDE_WIDTH: f32 = 522.0;
+/// `.authentication-fields`' spacing.
+const FIELDS_GAP: f32 = 5.0;
 
 /// URI example placeholder, never translated (`network_location.rs`).
 const ADDRESS_EXAMPLE: &str = "smb://server/share";
@@ -54,26 +59,20 @@ pub(super) fn build_dialog(app: &App, form: &Form, open: bool, layer: &mut Vec<E
 }
 
 fn address_section(look: &Look, form: &Form) -> El {
-    let kit = &look.kit;
     let label = tr("Server address");
-    let field = address_input(look, form, &label);
-
     let mut group = col()
         .w_full()
-        .gap(look.space.xs)
-        .child(text(label).font(kit.ty.ui_medium).color(kit.c.text_base))
-        .child(field);
+        .gap(FIELDS_GAP)
+        .child(form::field_label(look, label.clone()))
+        .child(address_input(look, form, &label));
     if let Some(message) = &form.error {
         group = group.child(
-            text(keep_words_whole(message))
+            form::field_error(look, message.clone())
                 .key(format!(
                     "{}-error-{}",
                     dialog_key(form.generation),
                     form.attempt
                 ))
-                .font(kit.ty.small)
-                .color(kit.c.danger.fg)
-                .wrap()
                 .live_region(LiveRegion::Polite),
         );
     }
@@ -81,29 +80,19 @@ fn address_section(look: &Look, form: &Form) -> El {
 }
 
 fn address_input(look: &Look, form: &Form, label: &str) -> El {
-    let kit = &look.kit;
+    let c = &look.kit.c;
     let key = address_key(form.generation);
     let disabled = form.connecting;
     let invalid = form.error.is_some() && !disabled;
-    let ink = if disabled {
-        kit.c.text_muted
-    } else if invalid && kit.invalid_text {
-        kit.c.danger.fg
-    } else {
-        kit.c.text_base
-    };
-    let hint = if invalid {
-        kit.c.danger.fg
-    } else {
-        kit.c.text_faint
-    };
-    let mut input = text_input(&form.address, kit.ty.ui)
+    let ink = if disabled { c.text_muted } else { c.text_base };
+    let mut input = text_input(&form.address, form::entry_font(look))
         .single_line()
         .key(key.clone())
         .label(label.to_owned())
-        .placeholder(ADDRESS_EXAMPLE, hint)
+        .placeholder(ADDRESS_EXAMPLE, c.text_faint)
         .color(ink)
-        .caret(ink, kit.selection())
+        .caret(ink, c.bg_accent)
+        .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)
         .shrink()
@@ -126,32 +115,17 @@ fn address_input(look: &Look, form: &Form, label: &str) -> El {
     if let Some(message) = &form.error {
         input = input.description(message.clone());
     }
-    address_frame(look, form, &key, input)
-}
-
-fn address_frame(look: &Look, form: &Form, key: &str, input: El) -> El {
-    let kit = &look.kit;
-    let invalid = form.error.is_some() && !form.connecting;
-    let inner = row()
+    let state = EntryState {
+        focused: form.address.focused && !disabled,
+        invalid,
+        disabled,
+    };
+    let frame = row()
         .key(format!("{key}-frame"))
-        .w_full()
-        .h(look.frame.control)
-        .px(look.space.sm)
-        .gap(look.space.xs)
         .items_center()
         .min_w(0.0)
-        .child(input)
-        .role("textbox")
-        .radius(kit.radius.md)
-        .fill(kit.c.bg_base)
-        .token_motion(kit.motion.control);
-    if invalid {
-        inner.outline(1.0, -1.0, kit.c.danger.fg)
-    } else if form.address.focused && !form.connecting {
-        inner.outline(1.0, -1.0, kit.c.border_focus)
-    } else {
-        kit.elevate(inner, kit.elevation.input())
-    }
+        .child(input);
+    form::entry_frame(look, frame, state)
 }
 
 fn pin_checkbox(look: &Look, form: &Form) -> El {

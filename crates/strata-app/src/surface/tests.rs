@@ -17,7 +17,7 @@ use strata_fs::{
     },
 };
 
-use super::{GRACE, Status, Surface, reading};
+use super::{GRACE, Page, Status, Surface, reading};
 use crate::{
     host::offscreen::Offscreen,
     listing::{Column, Edit, Load},
@@ -38,7 +38,7 @@ fn folder(path: &str) -> Column {
 
 #[test]
 fn surface_grace_period_per_column_identity_and_error() {
-    let mut s = Surface::translated();
+    let mut s = Surface::translated(Page::Column);
     let mut tx = rune::Tx::default();
     let g = GRACE.as_secs_f64();
 
