@@ -833,8 +833,10 @@ fn build_list_container<S: 'static>(
     if !cfg.keys_by_host {
         let focus_cfg = cfg.clone();
         let key_cfg = cfg.clone();
+        // The cursor row shows focus; a ring on the clipped list showed only its top edge.
         list = list
             .focusable(true)
+            .no_focus_ring()
             .on_focus_change(move |s: &mut S, focused, tx| {
                 route::on_focus_change(&focus_cfg, s, focused, tx);
             })
