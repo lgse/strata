@@ -3,30 +3,11 @@
 //! The Settings dialog's text styles, as its GTK stylesheet set them.
 
 use rune::{El, TextStyle, icon};
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{icons::IconName, look::Look, typography::hinted};
 
 /// A line as tall as GTK laid it out: the font's own height, not the ramp's looser one.
 fn natural(style: TextStyle) -> TextStyle {
     hinted(style).lh((style.size * 1.4).ceil())
-}
-
-/// GTK hinted its text to a whole-pixel size and whole-pixel advances, which on a fixed-pitch
-/// face is a uniform tracking. Without it a line holds fewer characters and wraps before GTK's.
-fn hinted(style: TextStyle) -> TextStyle {
-    let plain = TextStyle {
-        tracking: 0.0,
-        ..style
-    };
-    let advance = |glyph: &str| rune::text::measure(glyph, &[], plain, None).0;
-    let (narrow, wide) = (advance("i"), advance("M"));
-    if wide <= 0.0 || (wide - narrow).abs() > 0.05 {
-        return style;
-    }
-    let hinted = (wide * style.size.round() / style.size).round();
-    TextStyle {
-        tracking: style.tracking + hinted - wide,
-        ..style
-    }
 }
 
 /// Body text, control labels and values: the interface size at the regular weight.

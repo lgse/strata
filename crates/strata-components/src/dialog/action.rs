@@ -6,16 +6,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Align, Anim, Color, El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{
-    Button, ButtonMetrics, ButtonVariant, IconButton, IconButtonMetrics, IconButtonVariant, Spinner,
-};
+use rune::{Align, Anim, Color, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonMetrics, ButtonVariant, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::typography;
 
 use super::shell::DialogShell;
 use super::text::{attach_leading_bullets, keep_words_whole};
+use super::tool::{self, ToolButton};
 use super::{FOCUS_RING_ALPHA, FOCUS_RING_WIDTH, ICON_BOX, ICON_BOX_RADIUS};
 use crate::contract::{Entry, EntryId, EntryKind, OwnedGlyph};
 use crate::scroll::{Bar, BarLook, BarMode, anchor};
@@ -57,6 +56,27 @@ pub const RESERVED: &[&str] = &[
     "close",
     "closing-shield",
 ];
+
+/// GTK's `.action-dialog-header`, `-body` and `-actions` spacing.
+const HEADER_PAD_Y: f32 = 14.0;
+const PAD_X: f32 = 20.0;
+const HEADER_GAP: f32 = 12.0;
+const HEADING_GAP: f32 = 1.0;
+const BODY_PAD_Y: f32 = 14.0;
+const BODY_GAP: f32 = 12.0;
+const FOOTER_PAD_TOP: f32 = 10.0;
+const TOOL_FOOTER_PAD_TOP: f32 = 12.0;
+const FOOTER_PAD_BOTTOM: f32 = 12.0;
+const FOOTER_GAP: f32 = 8.0;
+/// GTK's `.action-dialog-close`: a 28 px square around a 16 px glyph.
+const CLOSE_SIZE: f32 = 28.0;
+const CLOSE_ICON: f32 = 16.0;
+const CLOSE_RADIUS: f32 = 5.0;
+/// The header and footer rules: GTK's `alpha(@strata_border, 0.22)`.
+const RULE_ALPHA: f32 = 0.22;
+
+/// A label line's height against its size, as GTK laid out the interface font.
+const LINE_EM: f32 = 1.4;
 
 const BODY_BAR_EDGE_INSET: f32 = 2.0;
 const BODY_BAR_END_INSET: f32 = 4.0;
@@ -140,17 +160,17 @@ fn estimated_header_height(
     has_subtitle: bool,
     has_loading: bool,
 ) -> f32 {
-    let mut content_h = typography::line_of(look.ty.title);
+    let mut content_h = title_font(look).line_px();
     if has_subtitle {
-        content_h += look.space.xxs + typography::line_of(look.kit.ty.small);
+        content_h += HEADING_GAP + subtitle_font(look).line_px();
     }
     if has_icon {
-        content_h = content_h.max(icon_box_side(look));
+        content_h = content_h.max(icon_box_side(look) + 2.0);
     }
     if has_loading {
         content_h = content_h.max(look.icon_size.md);
     }
-    2.0 * look.space.lg + content_h
+    2.0 * HEADER_PAD_Y + content_h.max(CLOSE_SIZE) + 1.0
 }
 
 fn body_bar(key: &str) -> Bar {
@@ -196,13 +216,14 @@ enum Body {
 }
 
 /// A button's or a dismissal's handler, with the change's `Tx`.
-type Handler<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+pub(super) type Handler<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
 struct Action<S> {
     key: String,
     label: String,
     accessible_label: Option<String>,
     danger: bool,
+    icon: Option<IconName>,
     on_press: Option<Handler<S>>,
 }
 
@@ -213,6 +234,17 @@ const BUTTON_MAX_LINES: usize = 2;
 const TITLE_MAX_LINES: usize = 2;
 
 impl<S: 'static> Action<S> {
+    fn new(key: String, label: String, danger: bool, on_press: Handler<S>) -> Self {
+        Action {
+            key,
+            label,
+            accessible_label: None,
+            danger,
+            icon: None,
+            on_press: Some(on_press),
+        }
+    }
+
     fn button(&self, look: &Look, variant: ButtonVariant, ring: rune::Color, stacked: bool) -> El {
         let visible_label = self.label.clone();
         let accessible_label = self
@@ -251,6 +283,29 @@ impl<S: 'static> Action<S> {
     }
 }
 
+impl<S: 'static> Action<S> {
+    fn tool_button(&self, look: &Look, width: f32, stacked: bool) -> El {
+        let b = tool::build(
+            look,
+            ToolButton {
+                label: self.label.clone(),
+                accessible_label: self.accessible_label.clone().unwrap_or(self.label.clone()),
+                glyph: self.icon.unwrap_or(IconName::Info),
+                on_press: self.on_press.clone(),
+            },
+        )
+        .key(self.key.clone())
+        .focus_ring(2.0, 1.0, look.kit.c.text_accent.alpha(0.48));
+        if stacked { b.w_full() } else { b.w(width) }
+    }
+}
+
+/// The header and footer rules.
+fn rule_color(look: &Look) -> Color {
+    let border = look.kit.c.std_border;
+    look.kit.alpha(border, border.a * RULE_ALPHA)
+}
+
 fn button_natural_width(label: &str, look: &Look) -> f32 {
     let text_w = rune::text::measure(&keep_words_whole(label), &[], look.kit.ty.ui_medium, None)
         .0
@@ -265,15 +320,21 @@ fn button_natural_width(label: &str, look: &Look) -> f32 {
     text_w + 2.0 * pad_x
 }
 
-fn footer_fit<S>(footer: &[(&Action<S>, ButtonVariant, rune::Color)], look: &Look) -> FooterFit {
-    let space = look.space;
-    let buttons_w: f32 = footer
-        .iter()
-        .map(|(action, _, _)| button_natural_width(&action.label, look))
-        .sum();
-    let gaps_w = space.md * footer.len().saturating_sub(1) as f32;
+fn footer_fit<S>(
+    footer: &[(&Action<S>, ButtonVariant, rune::Color)],
+    look: &Look,
+    tool_width: Option<f32>,
+) -> FooterFit {
+    let buttons_w: f32 = match tool_width {
+        Some(w) => w * footer.len() as f32,
+        None => footer
+            .iter()
+            .map(|(action, _, _)| button_natural_width(&action.label, look))
+            .sum(),
+    };
+    let gaps_w = FOOTER_GAP * footer.len().saturating_sub(1) as f32;
     FooterFit {
-        pad_x: 2.0 * space.xl,
+        pad_x: 2.0 * PAD_X,
         needed: buttons_w + gaps_w,
         multi: footer.len() > 1,
     }
@@ -377,6 +438,8 @@ pub struct StrataDialog<S> {
     close_label: String,
     closable: bool,
     flex_body: bool,
+    flush_body: bool,
+    tool_actions: bool,
     shell: DialogShell<S>,
     dismiss: Handler<S>,
 }
@@ -393,6 +456,7 @@ impl<S: 'static> StrataDialog<S> {
         let shell_dismiss = dismiss.clone();
         StrataDialog {
             shell: DialogShell::new(key.clone(), title.clone(), |_| {})
+                .border_layout(true)
                 .on_dismiss_tx(move |s: &mut S, tx: &mut Tx| shell_dismiss(s, tx)),
             key,
             title,
@@ -414,6 +478,8 @@ impl<S: 'static> StrataDialog<S> {
             close_label: String::new(),
             closable: true,
             flex_body: false,
+            flush_body: false,
+            tool_actions: false,
             dismiss,
         }
     }
@@ -496,13 +562,8 @@ impl<S: 'static> StrataDialog<S> {
         label: impl Into<String>,
         on_press: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> Self {
-        self.primary = Some(Action {
-            key: format!("{}-primary", self.key),
-            label: label.into(),
-            accessible_label: None,
-            danger: false,
-            on_press: Some(Rc::new(on_press)),
-        });
+        let key = format!("{}-primary", self.key);
+        self.primary = Some(Action::new(key, label.into(), false, Rc::new(on_press)));
         self
     }
 
@@ -527,13 +588,8 @@ impl<S: 'static> StrataDialog<S> {
         label: impl Into<String>,
         on_press: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> Self {
-        self.secondary = Some(Action {
-            key: format!("{}-secondary", self.key),
-            label: label.into(),
-            accessible_label: None,
-            danger: false,
-            on_press: Some(Rc::new(on_press)),
-        });
+        let key = format!("{}-secondary", self.key);
+        self.secondary = Some(Action::new(key, label.into(), false, Rc::new(on_press)));
         self
     }
 
@@ -602,39 +658,53 @@ impl<S: 'static> StrataDialog<S> {
                 .any(|a| a.key == format!("{}-{id}", self.key)),
             "two actions share the id {id:?}"
         );
-        self.actions.push(Action {
-            key: format!("{}-{id}", self.key),
-            label: label.into(),
-            accessible_label: None,
-            danger,
-            on_press: Some(Rc::new(on_press)),
-        });
+        let key = format!("{}-{id}", self.key);
+        self.actions
+            .push(Action::new(key, label.into(), danger, Rc::new(on_press)));
         self
     }
 
     /// Sets the accessible name of an extra action when its drawn label is shortened.
-    pub fn action_accessible_label(mut self, id: &str, label: impl Into<String>) -> Self {
-        let key = format!("{}-{id}", self.key);
-        debug_assert!(
-            self.actions.iter().any(|a| a.key == key),
-            "action_accessible_label({id:?}) names no action of dialog {:?}",
-            self.key
-        );
-        if let Some(action) = self.actions.iter_mut().find(|a| a.key == key) {
-            action.accessible_label = Some(label.into());
-        }
+    pub fn action_accessible_label(self, id: &str, label: impl Into<String>) -> Self {
+        let label = label.into();
+        self.edit_action(id, move |action| action.accessible_label = Some(label))
+    }
+
+    /// The glyph a [`Self::tool_actions`] footer draws before an extra action's label.
+    pub fn action_icon(self, id: &str, glyph: IconName) -> Self {
+        self.edit_action(id, move |action| action.icon = Some(glyph))
+    }
+
+    /// Draws the extra actions as GTK's properties actions: outlined, iconed and equally wide.
+    pub fn tool_actions(mut self, on: bool) -> Self {
+        self.tool_actions = on;
         self
     }
 
-    pub fn action_enabled(mut self, id: &str, enabled: bool) -> Self {
+    /// Leaves the body without padding or gaps, for children that bring their own.
+    pub fn flush_body(mut self, on: bool) -> Self {
+        self.flush_body = on;
+        self
+    }
+
+    pub fn action_enabled(self, id: &str, enabled: bool) -> Self {
+        self.edit_action(id, move |action| {
+            if !enabled {
+                action.on_press = None;
+            }
+        })
+    }
+
+    fn edit_action(mut self, id: &str, edit: impl FnOnce(&mut Action<S>)) -> Self {
         let key = format!("{}-{id}", self.key);
+        let found = self.actions.iter_mut().find(|a| a.key == key);
         debug_assert!(
-            self.actions.iter().any(|a| a.key == key),
-            "action_enabled({id:?}) names no action of dialog {:?}",
+            found.is_some(),
+            "action {id:?} names no action of dialog {:?}",
             self.key
         );
-        if !enabled && let Some(action) = self.actions.iter_mut().find(|a| a.key == key) {
-            action.on_press = None;
+        if let Some(action) = found {
+            edit(action);
         }
         self
     }
@@ -728,7 +798,6 @@ impl<S: 'static> StrataDialog<S> {
             s.on_press = None;
         }
         let kit = &look.kit;
-        let space = look.space;
         let danger = self.tone == Tone::Danger;
         let show_initial_ring = self.initial_focus_ring.unwrap_or(danger);
         let accent_ring = kit.c.text_accent;
@@ -743,7 +812,6 @@ impl<S: 'static> StrataDialog<S> {
             };
             footer.push((a, variant, ring));
         }
-        let has_primary = self.primary.is_some();
         if let Some(a) = &self.primary {
             let (variant, ring) = if danger {
                 (ButtonVariant::Danger, kit.c.danger.fg)
@@ -773,55 +841,24 @@ impl<S: 'static> StrataDialog<S> {
         let initial = initial_key.filter(|k| focusable.iter().any(|&i| footer[i].0.key == *k));
         let footer_keys: Vec<String> = focusable.iter().map(|&i| footer[i].0.key.clone()).collect();
 
-        let footer_pt = (space.lg - space.sm).max(0.0);
-        let fit = footer_fit(&footer, look);
-        let width_id = dialog_layout_id(&self.key);
-        let stacked =
-            fit.stacks(stored_footer_width(&width_id).unwrap_or(self.shell.panel_width()));
-        let mut buttons = if stacked { col() } else { row().justify_end() }
-            .w_full()
-            .gap(space.md)
-            .px(space.xl)
-            .pt(footer_pt)
-            .pb(space.lg);
-        for (i, (action, variant, ring)) in footer.iter().enumerate() {
-            let mut b = action.button(look, *variant, *ring, stacked);
-            if initial.as_deref() == Some(action.key.as_str()) {
-                b = autofocus_button::<S>(b, &action.key, show_initial_ring);
-            }
-            if self.default_button && has_primary && i + 1 == footer.len() {
-                // Return presses it from a single-line field or with nothing focused.
-                b = b.default_button();
-            }
-            buttons = buttons.child(b);
-        }
-        if !footer.is_empty() {
-            buttons = buttons.on_layout_any(move |[_, _, w, _], tx: &mut Tx| {
-                if !w.is_finite() || w <= 0.0 {
-                    tx.live_only();
-                    return;
-                }
-                if !record_footer_width(&width_id, w, fit, stacked) {
-                    tx.live_only();
-                }
-            });
-        }
+        let buttons = self.build_footer(look, &footer, (initial.as_deref(), show_initial_ring));
 
         let (header, close_top) = self.build_header(look, danger);
 
-        let body = build_body::<S>(&self.key, self.flex_body, self.body, look);
+        let body = build_body::<S>(
+            &self.key,
+            (self.flex_body, self.flush_body),
+            self.body,
+            look,
+        );
 
         let dismiss = self.dismiss.clone();
         let close_key = format!("{}-close", self.key);
-        let mut close = IconButton::new(look.icon(IconName::Close))
-            .variant(IconButtonVariant::Ghost)
-            .label(self.close_label.clone())
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
-            .build(kit)
+        let mut close = close_button(look, self.close_label.clone(), dismiss)
             .key(close_key.clone())
-            .focus_ring(FOCUS_RING_WIDTH, 0.0, accent_ring.alpha(FOCUS_RING_ALPHA))
+            .focus_ring(2.0, 1.0, accent_ring.alpha(0.52))
             .frame_motion(Anim::INSTANT)
-            .pin(None, Some(close_top), Some(space.lg), None);
+            .pin(None, Some(close_top), Some(PAD_X), None);
         if self.initial == Focus::Close {
             close = autofocus_button::<S>(close, &close_key, show_initial_ring);
         }
@@ -841,16 +878,63 @@ impl<S: 'static> StrataDialog<S> {
         shell.build(look, layer);
     }
 
+    /// The footer row: a rule, then the buttons at the end, or stacked once they no longer fit.
+    fn build_footer(
+        &self,
+        look: &Look,
+        footer: &[(&Action<S>, ButtonVariant, rune::Color)],
+        (initial, show_initial_ring): (Option<&str>, bool),
+    ) -> El {
+        let tool_width = self.tool_actions.then(|| {
+            footer
+                .iter()
+                .map(|(action, _, _)| tool::natural_width(look, &action.label))
+                .fold(0.0, f32::max)
+        });
+        let fit = footer_fit(footer, look, tool_width);
+        let width_id = dialog_layout_id(&self.key);
+        let stacked =
+            fit.stacks(stored_footer_width(&width_id).unwrap_or(self.shell.panel_width()));
+        let footer_pt = if self.tool_actions {
+            TOOL_FOOTER_PAD_TOP
+        } else {
+            FOOTER_PAD_TOP
+        };
+        let defaults = self.default_button && self.primary.is_some();
+        let mut buttons = if stacked { col() } else { row().justify_end() }
+            .w_full()
+            .gap(FOOTER_GAP)
+            .px(PAD_X)
+            .pt(footer_pt)
+            .pb(FOOTER_PAD_BOTTOM)
+            .border_sides([1.0, 0.0, 0.0, 0.0], rule_color(look))
+            .border_layout();
+        for (i, (action, variant, ring)) in footer.iter().enumerate() {
+            let mut b = match tool_width {
+                Some(w) => action.tool_button(look, w, stacked),
+                None => action.button(look, *variant, *ring, stacked),
+            };
+            if initial == Some(action.key.as_str()) {
+                b = autofocus_button::<S>(b, &action.key, show_initial_ring);
+            }
+            if defaults && i + 1 == footer.len() {
+                // Return presses it from a single-line field or with nothing focused.
+                b = b.default_button();
+            }
+            buttons = buttons.child(b);
+        }
+        if footer.is_empty() {
+            return buttons;
+        }
+        buttons.on_layout_any(move |[_, _, w, _], tx: &mut Tx| {
+            if !w.is_finite() || w <= 0.0 || !record_footer_width(&width_id, w, fit, stacked) {
+                tx.live_only();
+            }
+        })
+    }
+
     fn build_header(&self, look: &Look, danger: bool) -> (El, f32) {
         let kit = &look.kit;
-        let space = look.space;
-        let close_size = kit
-            .metrics
-            .icon_button
-            .unwrap_or_else(|| IconButtonMetrics::kit(kit))
-            .regular
-            .size;
-        let close_right = space.lg;
         let header_id = dialog_layout_id(&self.key);
         let header_h = stored_header_height(&header_id).unwrap_or_else(|| {
             estimated_header_height(
@@ -860,11 +944,11 @@ impl<S: 'static> StrataDialog<S> {
                 self.loading.is_some(),
             )
         });
-        let close_top = close_button_top(header_h, close_size);
+        let close_top = close_button_top(header_h, CLOSE_SIZE);
 
         let mut title = text(keep_words_whole(&self.title))
             .key(format!("{}-title", self.key))
-            .font(look.ty.title)
+            .font(title_font(look))
             .color(kit.c.text_base)
             .wrap_anywhere()
             .max_lines(TITLE_MAX_LINES)
@@ -873,23 +957,24 @@ impl<S: 'static> StrataDialog<S> {
         if self.title_elide_middle {
             title = title.elide_middle();
         }
-        let mut heading = col().grow(1.0).min_w(0.0).gap(space.xxs).child(title);
+        let mut heading = col().grow(1.0).min_w(0.0).gap(HEADING_GAP).child(title);
         if let Some(sub) = &self.subtitle {
             heading = heading.child(subtitle_el(&self.key, sub, look, self.expose_subtitle));
         }
         let mut header = row()
             .w_full()
-            .gap(space.lg)
+            .gap(HEADER_GAP)
             .center_y()
-            .padding(space.lg)
-            .px(space.xl)
+            .py(HEADER_PAD_Y)
+            .pl(PAD_X)
             // Room for the close button pinned vertically centered at the header's right edge.
             .pr(if self.closable {
-                close_right + close_size + space.lg
+                PAD_X + CLOSE_SIZE + HEADER_GAP
             } else {
-                space.xl
+                PAD_X
             })
-            .border_sides([0.0, 0.0, 1.0, 0.0], kit.c.border_muted);
+            .border_sides([0.0, 0.0, 1.0, 0.0], rule_color(look))
+            .border_layout();
         if let Some(header_icon) = &self.icon {
             header = header.child(icon_box(look, header_icon, danger));
         }
@@ -914,7 +999,7 @@ impl<S: 'static> StrataDialog<S> {
                     tx.live_only();
                     return;
                 }
-                if !record_header_height(&header_id, h, close_top, close_size) {
+                if !record_header_height(&header_id, h, close_top, CLOSE_SIZE) {
                     tx.live_only();
                 }
             });
@@ -923,18 +1008,22 @@ impl<S: 'static> StrataDialog<S> {
     }
 }
 
-fn build_body<S: 'static>(key: &str, flex_body: bool, items: Vec<Body>, look: &Look) -> El {
+fn build_body<S: 'static>(
+    key: &str,
+    (flex_body, flush): (bool, bool),
+    items: Vec<Body>,
+    look: &Look,
+) -> El {
     let space = look.space;
-    let body_content = col()
-        .w_full()
-        .gap(space.lg)
-        .px(space.xl)
-        .pt(space.lg)
-        .pb(space.sm)
-        .children(items.into_iter().map(|b| match b {
-            Body::El(e) => *e,
-            Body::Message(m) => paragraph(look, &m),
-        }));
+    let body_content = if flush {
+        col().w_full()
+    } else {
+        col().w_full().gap(BODY_GAP).px(PAD_X).py(BODY_PAD_Y)
+    }
+    .children(items.into_iter().map(|b| match b {
+        Body::El(e) => *e,
+        Body::Message(m) => paragraph(look, &m),
+    }));
     let scroll_key = format!("{key}-body");
     let bar_key = format!("{key}-body-scrollbar");
     let bar = body_bar(key);
@@ -987,11 +1076,12 @@ fn icon_box(look: &Look, header_icon: &HeaderIcon, danger: bool) -> El {
             entry_glyph(look, entry, look.icon_size.lg, ink)
         }
     };
-    let side = icon_box_side(look);
+    let side = icon_box_side(look) + 2.0;
     el().size(side, side)
         .radius(look.round(ICON_BOX_RADIUS))
         .fill(fill)
         .border(1.0, border)
+        .border_layout()
         .center()
         .a11y_hidden()
         .child(glyph)
@@ -1007,10 +1097,54 @@ fn paragraph(look: &Look, message: &str) -> El {
         .w_full()
 }
 
+/// GTK's header text: the interface font at `em` (`.action-dialog-title` 1.08em bold,
+/// `.action-dialog-subtitle` 0.82em).
+fn header_font(look: &Look, em: f32, weight: f32) -> TextStyle {
+    let ui = look.kit.ty.ui;
+    let size = ui.size * em;
+    strata_kit::typography::hinted(TextStyle {
+        size,
+        weight,
+        line_height: (size * LINE_EM).round(),
+        ..ui
+    })
+}
+
+fn title_font(look: &Look) -> TextStyle {
+    header_font(look, 1.08, 700.0)
+}
+
+fn subtitle_font(look: &Look) -> TextStyle {
+    header_font(look, 0.82, 400.0)
+}
+
+/// GTK's close button: a clear 28 px square with the accent cross, washed on hover.
+fn close_button<S: 'static>(look: &Look, label: String, dismiss: Handler<S>) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    el().role("button")
+        .label(label)
+        .size(CLOSE_SIZE, CLOSE_SIZE)
+        .center()
+        .radius(look.round(CLOSE_RADIUS))
+        .fill(Color::TRANSPARENT)
+        .hover_fill(kit.alpha(c.bg_accent, 0.15))
+        .press_fill(kit.alpha(c.bg_accent, 0.22))
+        .press_scale(0.97)
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            icon(look.icon(IconName::Close), CLOSE_ICON)
+                .color(c.icon_accent)
+                .a11y_hidden(),
+        )
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
+}
+
 fn subtitle_el(key: &str, sub: &str, look: &Look, expose: bool) -> El {
     let el = text(keep_words_whole(sub))
         .key(format!("{key}-subtitle"))
-        .font(look.kit.ty.small)
+        .font(subtitle_font(look))
         .color(look.kit.c.text_muted)
         .wrap();
     if expose {

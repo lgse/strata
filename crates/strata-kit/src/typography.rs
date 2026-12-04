@@ -62,6 +62,25 @@ pub fn scale_style(style: TextStyle, factor: f32) -> TextStyle {
     }
 }
 
+/// GTK hinted its glyph advances to whole pixels, which on a fixed-pitch face is a uniform
+/// tracking. Without it a line holds a different number of characters than GTK's.
+pub fn hinted(style: TextStyle) -> TextStyle {
+    let plain = TextStyle {
+        tracking: 0.0,
+        ..style
+    };
+    let advance = |glyph: &str| rune::text::measure(glyph, &[], plain, None).0;
+    let (narrow, wide) = (advance("i"), advance("M"));
+    if wide <= 0.0 || (wide - narrow).abs() > 0.05 {
+        return style;
+    }
+    let hinted = wide.round();
+    TextStyle {
+        tracking: style.tracking + hinted - wide,
+        ..style
+    }
+}
+
 /// The line a style takes: its line height, or Rune's 1.25 × size when it sets none.
 pub fn line_of(style: TextStyle) -> f32 {
     if style.line_height > 0.0 {

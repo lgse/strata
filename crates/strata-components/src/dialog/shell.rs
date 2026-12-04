@@ -379,6 +379,7 @@ pub struct DialogShell<S> {
     margin: Option<f32>,
     fill: Option<Color>,
     panel_radius: Option<f32>,
+    border_layout: bool,
     motion: ShellMotion,
     reduced_motion: bool,
     return_focus: Option<String>,
@@ -408,6 +409,7 @@ impl<S: 'static> DialogShell<S> {
             margin: None,
             fill: None,
             panel_radius: None,
+            border_layout: false,
             motion: ShellMotion::Scale,
             reduced_motion: false,
             return_focus: None,
@@ -480,6 +482,12 @@ impl<S: 'static> DialogShell<S> {
 
     pub fn panel_radius(mut self, radius: f32) -> Self {
         self.panel_radius = Some(radius);
+        self
+    }
+
+    /// Lays the panel's border out inside its width, as GTK's bordered dialogs did.
+    pub fn border_layout(mut self, on: bool) -> Self {
+        self.border_layout = on;
         self
     }
 
@@ -583,6 +591,9 @@ impl<S: 'static> DialogShell<S> {
             .fill(self.fill.unwrap_or(kit.c.layer_01))
             .border(1.0, look.transparency.frosted_border(kit.c.border_base))
             .children(self.children);
+        if self.border_layout {
+            panel = panel.border_layout();
+        }
         if look.transparency.frosted_glass {
             panel = panel.backdrop_blur(look.transparency.backdrop_blur);
         }

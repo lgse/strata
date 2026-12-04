@@ -5,6 +5,7 @@ mod keys;
 mod limit;
 mod shell;
 mod text;
+mod tool;
 
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,7 @@ pub use keys::{newline_on_enter, text_area};
 pub use limit::{Measure, fit, limit_on_change, remaining, trim_insertion, trim_to_fit};
 pub use shell::{ClosingShield, DialogShell, poll_standalone_closing_shields};
 pub use text::keep_words_whole;
+pub use tool::natural_width as tool_action_width;
 
 pub const BACKDROP_KEY: &str = "strata-dialog-backdrop";
 pub const CLOSING_SHIELD_KEY: &str = "strata-dialog-closing-shield";
