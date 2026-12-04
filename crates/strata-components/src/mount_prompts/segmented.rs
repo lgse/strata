@@ -5,9 +5,14 @@ use std::rc::Rc;
 use rune::{Color, Cursor, El, Tx, row, text};
 use strata_kit::look::Look;
 
+use crate::dialog::form;
+
+/// GTK's `.segmented-control` trough and its `.segmented-control-option`s.
+const TROUGH_RADIUS: f32 = 6.0;
+const TROUGH_PAD: f32 = 2.0;
 const SEGMENT_RADIUS: f32 = 4.0;
-/// Minimum height of each segment option.
-const SEGMENT_HEIGHT: f32 = 28.0;
+const SEGMENT_HEIGHT: f32 = 30.0;
+const SEGMENT_PAD_X: f32 = 10.0;
 
 /// Configuration for [`build`].
 pub(crate) struct SegmentedSpec<'a> {
@@ -30,7 +35,7 @@ type OnPick<S> = Rc<dyn Fn(&mut S, usize, &mut Tx)>;
 
 /// Outer track and inner option radii at `look`'s corner roundness.
 pub(crate) fn radii(look: &Look) -> (f32, f32) {
-    (look.kit.radius.md, look.round(SEGMENT_RADIUS))
+    (look.round(TROUGH_RADIUS), look.round(SEGMENT_RADIUS))
 }
 
 pub(crate) fn build<S: 'static>(
@@ -60,10 +65,11 @@ pub(crate) fn build<S: 'static>(
         .focus_group()
         .w_full()
         .equal_columns(count)
-        .padding(2.0)
+        .padding(TROUGH_PAD)
         .radius(track_radius)
         .fill(alpha(look, c.bg_base, 0.25))
-        .border(1.0, alpha(look, c.std_border, 0.45))
+        .border(1.0, alpha(look, c.std_border, 0.4))
+        .border_layout()
         .children(items)
 }
 
@@ -78,7 +84,7 @@ fn segment<S: 'static>(look: &Look, item: SegmentItem<'_>, on_pick: &OnPick<S>) 
         (Color::TRANSPARENT, c.text_muted)
     };
     let mut label = text(item.label.to_owned())
-        .font(kit.ty.ui)
+        .font(form::font(look, 1.0))
         .color(ink)
         .truncate()
         .a11y_hidden();
@@ -96,8 +102,7 @@ fn segment<S: 'static>(look: &Look, item: SegmentItem<'_>, on_pick: &OnPick<S>) 
         .disabled(item.disabled)
         .focusable(!item.disabled)
         .min_h(SEGMENT_HEIGHT)
-        .px(look.space.lg)
-        .py(3.0)
+        .px(SEGMENT_PAD_X)
         .center()
         .radius(segment_radius)
         .fill(fill)
@@ -106,17 +111,12 @@ fn segment<S: 'static>(look: &Look, item: SegmentItem<'_>, on_pick: &OnPick<S>) 
     if item.disabled {
         return seg.layer_opacity(0.4);
     }
-    let hover_fill = if item.active {
-        alpha(look, c.bg_accent, 0.26)
-    } else {
-        c.hover
-    };
     let on_pick = on_pick.clone();
     let index = item.index;
     seg.hover_group()
-        .hover(hover_fill)
+        .hover(fill)
         .press(alpha(look, c.bg_accent, 0.28))
-        .focus_ring(2.0, -2.0, c.border_focus)
+        .focus_ring(2.0, -2.0, c.bg_accent)
         .cursor(Cursor::Pointer)
         .on_press_tx(move |s: &mut S, tx: &mut Tx| on_pick(s, index, tx))
 }

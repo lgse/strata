@@ -129,7 +129,7 @@ fn field_input(look: &Look, edit: &TextEdit, key: String, label: String) -> El {
         .key(key)
         .label(label)
         .color(ink)
-        .caret(ink, look.kit.c.bg_accent)
+        .caret(look.kit.c.bg_accent, look.kit.c.bg_accent)
         .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)

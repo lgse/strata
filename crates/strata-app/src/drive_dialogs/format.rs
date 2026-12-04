@@ -308,7 +308,7 @@ fn label_field(look: &Look, state: &FormatState, error: Option<&str>) -> El {
         .label(field_label)
         .placeholder(tr("Volume label (optional)"), look.kit.c.text_faint)
         .color(ink)
-        .caret(ink, look.kit.c.bg_accent)
+        .caret(look.kit.c.bg_accent, look.kit.c.bg_accent)
         .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)

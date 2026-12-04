@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{El, KeyEvent, LiveRegion, TextEdit, Tx, col, row, text, text_input};
+use rune::{El, KeyEvent, LiveRegion, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -14,11 +14,19 @@ use super::request::{
 use super::segmented::{self, SegmentedSpec};
 use super::state::{MountPromptState, PasswordPrompt, Prompt};
 use crate::contract::Point;
+use crate::dialog::form::{self, EntryState};
 use crate::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use crate::filter_bar::field::{self, Handlers, Spec};
 
-/// The password prompt's width (Strata's `.action-dialog.wide`).
-pub const PASSWORD_WIDTH: f32 = 520.0;
+/// The password prompt's width: `.action-dialog.wide`'s 520 px inside its 1 px border.
+pub const PASSWORD_WIDTH: f32 = 522.0;
+/// GTK's `.authentication-fields` box and the label-over-control groups inside and around it.
+const FIELDS_GAP: f32 = 10.0;
+const FIELD_GROUP_GAP: f32 = 5.0;
+const CONNECT_AS_GAP: f32 = 7.0;
+const STORAGE_GAP: f32 = 5.0;
+const FIELD_INNER_GAP: f32 = 4.0;
+const ERROR_RADIUS: f32 = 5.0;
 
 type Get<S, T> = Rc<dyn for<'a> Fn(&'a S) -> &'a MountPromptState<T>>;
 type GetMut<S, T> = Rc<dyn for<'a> Fn(&'a mut S) -> &'a mut MountPromptState<T>>;
@@ -139,7 +147,7 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
         let mut d = StrataDialog::new(dk.clone(), title.clone(), self.abort())
             .open(true)
             .subtitle(l.sign_in_subtitle.clone())
-            .icon(IconName::Lock)
+            .icon(IconName::Key)
             .width(PASSWORD_WIDTH)
             .blocking(f.typed())
             .stacked(self.stacked)
@@ -169,9 +177,9 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
                     }
                 },
             );
-            d = d.child(group(look, &l.connect_as, pick));
+            d = d.child(group(look, &l.connect_as, CONNECT_AS_GAP, pick));
         }
-        let mut fields = col().w_full().gap(look.space.md);
+        let mut fields = col().w_full().gap(FIELDS_GAP);
         if r.needs_user {
             fields = fields.child(self.field(
                 look,
@@ -232,7 +240,7 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
                     }
                 },
             );
-            d = d.child(group(look, &l.storage, pick));
+            d = d.child(group(look, &l.storage, STORAGE_GAP, pick));
         }
         // Strata's `focus_first`: a field the form focused, else Connect.
         let on_field = (r.needs_user && r.default_user.is_empty()) || r.needs_password;
@@ -292,54 +300,66 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
             placeholder: None,
             description: None,
             invalid: false,
-            font: kit.ty.ui,
+            font: form::entry_font(look),
         };
-        let mut input = if disabled {
-            text_input(edit, kit.ty.ui)
-                .single_line()
-                .key(key.clone())
-                .label(label.to_owned())
-                .color(kit.c.text_muted)
-                .spellcheck(false)
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .disabled(true)
-        } else {
-            field::input(look, edit, &spec, &handlers)
-        };
+        let mut input = field::input(look, edit, &spec, &handlers)
+            .caret(kit.c.bg_accent, kit.c.bg_accent)
+            .selection_style(form::entry_selection(look));
+        if disabled {
+            input = input.color(kit.c.text_muted).disabled(true);
+        }
         if let Some((revealed, _)) = reveal {
             input = input.revealed(revealed);
         }
-        let mut inner = field::frame_row(look, format!("{key}-frame")).child(input);
+        let mut inner = row()
+            .key(format!("{key}-frame"))
+            .gap(FIELD_INNER_GAP)
+            .items_center()
+            .min_w(0.0)
+            .child(input);
         if let Some((revealed, name)) = reveal {
-            let get_mut = self.get_mut.clone();
-            inner = inner.child(
-                IconButton::new(look.icon(if revealed {
-                    IconName::EyeOff
-                } else {
-                    IconName::Eye
-                }))
-                .variant(IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .label(name.to_owned())
-                .disabled(disabled)
-                .on_press(move |s: &mut S| {
-                    if let Some(form) = get_mut(s).password_form_mut() {
-                        form.revealed = !form.revealed;
-                    }
-                })
-                .build(&look.accent_icon_kit())
-                .focus_ring(2.0, 0.0, kit.c.border_focus)
-                .press_on_return()
-                .key(format!("{dk}-reveal")),
-            );
+            inner = inner.child(self.reveal_button(look, dk, revealed, name, disabled));
         }
-        let mut frame = field::frame(look, inner, edit.focused && !disabled, false);
-        if disabled {
-            frame = frame.layer_opacity(0.5);
-        }
-        group(look, label, frame)
+        let state = EntryState {
+            focused: edit.focused && !disabled,
+            invalid: false,
+            disabled,
+        };
+        group(
+            look,
+            label,
+            FIELD_GROUP_GAP,
+            form::entry_frame(look, inner, state),
+        )
+    }
+
+    fn reveal_button(
+        &self,
+        look: &Look,
+        dk: &str,
+        revealed: bool,
+        name: &str,
+        disabled: bool,
+    ) -> El {
+        let get_mut = self.get_mut.clone();
+        IconButton::new(look.icon(if revealed {
+            IconName::EyeOff
+        } else {
+            IconName::Eye
+        }))
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(name.to_owned())
+        .disabled(disabled)
+        .on_press(move |s: &mut S| {
+            if let Some(form) = get_mut(s).password_form_mut() {
+                form.revealed = !form.revealed;
+            }
+        })
+        .build(&look.kit)
+        .focus_ring(2.0, 0.0, look.kit.c.border_focus)
+        .press_on_return()
+        .key(format!("{dk}-reveal"))
     }
 
     fn question(&self, look: &Look, q: &QuestionRequest, layer: &mut Vec<El>) {
@@ -505,17 +525,13 @@ pub(crate) fn split(message: &str) -> (String, Option<String>) {
     }
 }
 
-/// A control under its visible label. The control carries the name, so the label is hidden.
-fn group(look: &Look, label: &str, control: El) -> El {
+/// A control under its visible label, `gap` apart. The control carries the name, so the
+/// label is hidden.
+fn group(look: &Look, label: &str, gap: f32, control: El) -> El {
     col()
         .w_full()
-        .gap(look.space.xs)
-        .child(
-            text(label.to_owned())
-                .font(look.kit.ty.small)
-                .color(look.kit.c.text_muted)
-                .a11y_hidden(),
-        )
+        .gap(gap)
+        .child(form::field_label(look, label.to_owned()).a11y_hidden())
         .child(control)
 }
 
@@ -528,10 +544,11 @@ fn error_banner(look: &Look, key: String, error: &str) -> El {
         .w_full()
         .px(9.0)
         .py(7.0)
-        .radius(kit.radius.sm)
+        .radius(look.round(ERROR_RADIUS))
         .fill(kit.alpha(danger, danger.a * 0.10))
         .border(1.0, kit.alpha(danger, danger.a * 0.50))
-        .font(kit.ty.small)
+        .border_layout()
+        .font(form::font(look, 0.82))
         .color(danger)
         .wrap()
         .live_region(LiveRegion::Polite)

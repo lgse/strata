@@ -91,7 +91,7 @@ fn address_input(look: &Look, form: &Form, label: &str) -> El {
         .label(label.to_owned())
         .placeholder(ADDRESS_EXAMPLE, c.text_faint)
         .color(ink)
-        .caret(ink, c.bg_accent)
+        .caret(c.bg_accent, c.bg_accent)
         .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)

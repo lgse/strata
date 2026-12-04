@@ -112,7 +112,7 @@ fn label_section(look: &Look, state: &LabelState, error: Option<&str>) -> El {
         .label(field_label.clone())
         .placeholder(state.system_name.clone(), look.kit.c.text_faint)
         .color(ink)
-        .caret(ink, look.kit.c.bg_accent)
+        .caret(look.kit.c.bg_accent, look.kit.c.bg_accent)
         .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)

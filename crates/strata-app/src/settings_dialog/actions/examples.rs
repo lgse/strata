@@ -231,7 +231,7 @@ fn search_input(look: &Look, edit: &TextEdit, first_match: Option<&'static Actio
         .label(label.clone())
         .placeholder(label, c.text_faint)
         .color(c.text_base)
-        .caret(c.text_base, c.bg_accent)
+        .caret(c.bg_accent, c.bg_accent)
         .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)

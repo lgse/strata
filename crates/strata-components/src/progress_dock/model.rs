@@ -975,14 +975,14 @@ impl Op {
 
     fn publish_fill(&self) {
         if let (Some([w, h]), Some(f)) = (self.track, self.fraction) {
-            self.live.fill.set([0.0, 0.0, w * f, h]);
+            // GTK's progress bar fills whole pixels, rounding down.
+            self.live.fill.set([0.0, 0.0, (w * f).floor(), h]);
         }
     }
 
     fn labels(&self, words: &Words) -> Labels {
         let mut out = Labels::default();
         let percent_of = |f: f64, started: bool| (words.percent)(format::whole_percent(f, started));
-        let ended = matches!(self.phase, Phase::Ended { .. });
         let sample = self.sample.as_ref();
         match sample.map(|s| s.progress) {
             Some(Progress::Transfer(t)) => {
@@ -1029,16 +1029,33 @@ impl Op {
                 out.status = words.preparing.clone();
             }
         }
+        self.override_labels(&mut out, words);
+        out
+    }
+
+    /// Busy, cancelling and ended states take over the live labels.
+    fn override_labels(&self, out: &mut Labels, words: &Words) {
+        let sample = self.sample.as_ref();
+        let ended = matches!(self.phase, Phase::Ended { .. });
+        // A transfer dialog shows these in its speed line, and "…" or the last percentage in
+        // its big status, as GTK did.
+        let transfer = matches!(sample.map(|s| s.progress), Some(Progress::Transfer(_)));
         if let Some(busy) = sample.and_then(|s| s.busy.clone()) {
             out.right = words.busy_mark.clone();
             out.meta = busy.clone();
-            out.status = busy;
+            out.status = if transfer {
+                words.busy_mark.clone()
+            } else {
+                busy
+            };
         }
         if self.cancelling() {
             out.right = words.busy_mark.clone();
             if self.spec.transfer {
                 out.meta = words.waiting_for_device.clone();
-                out.status = words.waiting_for_device.clone();
+                if !transfer {
+                    out.status = words.waiting_for_device.clone();
+                }
             }
         }
         if ended {
@@ -1048,7 +1065,6 @@ impl Op {
             };
             out.meta.clear();
         }
-        out
     }
 
     /// What the views read: Strata's `sync_compact` and the dialog's labels.

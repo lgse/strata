@@ -3,15 +3,20 @@
 use std::rc::Rc;
 
 use rune::{Align, El, LoopSpec, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonMetrics, IconButtonVariant, Kit,
+};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
-use super::model::{Dock, DockIntent, DockNotice, EndKind, Op, Placement};
+use crate::dialog::form;
+
+use super::model::{Dock, DockIntent, DockNotice, EndKind, Op, OpId, Placement};
 
 pub const CARD_RADIUS: f32 = 12.0;
 
-pub const CARD_MIN_WIDTH: f32 = 280.0;
+/// `.file-operation-card`'s 280 px content inside its 16 px padding and 1 px border.
+pub const CARD_MIN_WIDTH: f32 = 314.0;
 
 pub const CARD_MAX_WIDTH: f32 = 340.0;
 
@@ -19,8 +24,17 @@ pub const DOCK_MAX_HEIGHT: f32 = 320.0;
 
 pub const DOCK_BOTTOM: f32 = 48.0;
 
-pub const CARD_BAR: f32 = 4.0;
-pub const DIALOG_BAR: f32 = 8.0;
+/// `.file-operation-card .modal-progress trough`: 4 px inside a 1 px border.
+pub const CARD_BAR: f32 = 6.0;
+/// `.modal-progress trough`: 8 px inside a 1 px border.
+pub const DIALOG_BAR: f32 = 10.0;
+
+/// `.file-operation-card button.column-header-action`: a 14 px icon in a 1 px pad.
+const CARD_ACTION: f32 = 16.0;
+const CARD_ICON: f32 = 14.0;
+const CARD_ACTION_RADIUS: f32 = 8.0;
+/// `.job-meta` and `.job-status`.
+const META_EM: f32 = 0.85;
 
 /// The trough's radius before roundness (`.modal-progress trough`: 5 px).
 pub const BAR_RADIUS: f32 = 5.0;
@@ -139,31 +153,29 @@ impl<S: 'static> DockView<S> {
         let get_mut = self.get_mut;
         let intent = self.on_intent.clone();
         let ended = shown.ended.as_ref();
-        let small = k.ty.small;
+        let small = form::font(look, META_EM);
+        let title_font = TextStyle {
+            weight: 700.0,
+            ..form::font(look, 1.0)
+        };
 
         let mut header = row()
             .w_full()
             .gap(space.sm)
-            .items_start()
+            .items_center()
             .child(
-                el().size(look.icon_size.sm, small.line_height_or_default())
+                el().size(CARD_ICON, title_font.line_height_or_default())
                     .center()
                     .a11y_hidden()
                     .child(
-                        icon(
-                            look.icon(shown.icon.unwrap_or(IconName::Info)),
-                            look.icon_size.sm,
-                        )
-                        .color(c.icon_accent),
+                        icon(look.icon(shown.icon.unwrap_or(IconName::Info)), CARD_ICON)
+                            .color(c.icon_accent),
                     ),
             )
             .child(
                 text(shown.title.clone())
                     .key(format!("{key}-title"))
-                    .font(TextStyle {
-                        weight: 700.0,
-                        ..k.ty.ui
-                    })
+                    .font(title_font)
                     .color(c.text_base)
                     .wrap_anywhere()
                     .grow(1.0)
@@ -171,7 +183,7 @@ impl<S: 'static> DockView<S> {
                     // The card carries the title as its name.
                     .a11y_hidden(),
             );
-        let accent_kit = look.accent_icon_kit();
+        let action_kit = card_action_kit(look);
         if let Some(end) = ended {
             // Help alone names the icon button and provides its tooltip without duplicating description.
             let pin = IconButton::new(look.icon(IconName::Pin))
@@ -179,7 +191,7 @@ impl<S: 'static> DockView<S> {
                 .control_size(ControlSize::Mini)
                 .help(words.keep.clone())
                 .on_press_tx(move |s: &mut S, tx: &mut Tx| get_mut(s).toggle_pin(id, tx))
-                .build(&accent_kit)
+                .build(&action_kit)
                 .key(format!("{key}-pin"))
                 .press_on_return()
                 .checked(end.pinned);
@@ -188,7 +200,7 @@ impl<S: 'static> DockView<S> {
         if ended.is_some() || op.spec.cancellable {
             header = header.child(
                 self.card_close_button(op, dock, look)
-                    .build(&accent_kit)
+                    .build(&action_kit)
                     .key(format!("{key}-cancel"))
                     .press_on_return(),
             );
@@ -233,6 +245,7 @@ impl<S: 'static> DockView<S> {
             .padding(space.xl)
             .gap(space.xs)
             .radius(look.round(CARD_RADIUS))
+            .border_layout()
             .clip_soft(0.0)
             .fill(c.layer_01)
             .border(1.0, look.transparency.frosted_border(c.border_base))
@@ -401,6 +414,22 @@ impl<S: 'static> DockView<S> {
     }
 }
 
+/// GTK's card actions: a 14 px glyph in a 16 px square.
+fn card_action_kit(look: &Look) -> Kit {
+    let mut kit = look.accent_icon_kit();
+    let mut metrics = kit
+        .metrics
+        .icon_button
+        .unwrap_or_else(|| IconButtonMetrics::kit(&kit));
+    metrics.mini = IconButtonMetrics {
+        size: CARD_ACTION,
+        radius: look.round(CARD_ACTION_RADIUS),
+        icon: CARD_ICON,
+    };
+    kit.metrics.icon_button = Some(metrics);
+    kit
+}
+
 pub(crate) struct Bar {
     pub key: String,
     pub height: f32,
@@ -417,8 +446,31 @@ impl Bar {
             .radius(look.round(BAR_RADIUS))
             .fill(k.alpha(k.c.bg_base, TROUGH_FILL))
             .border(1.0, k.alpha(k.c.std_border, TROUGH_BORDER))
+            .border_layout()
             .clip_soft(0.0)
             .a11y_hidden()
+    }
+
+    /// The track around `fill`. The fill's live rect is in the box inside the border, which
+    /// reports its size.
+    fn trough<S: 'static>(
+        &self,
+        look: &Look,
+        fill: El,
+        id: OpId,
+        get_mut: fn(&mut S) -> &mut Dock,
+    ) -> El {
+        let inner =
+            row()
+                .w_full()
+                .h_full()
+                .child(fill)
+                .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
+                    if !get_mut(s).set_track(id, r[2], r[3]) {
+                        tx.live_only();
+                    }
+                });
+        self.track(look).child(inner)
     }
 
     fn fill(&self, look: &Look) -> El {
@@ -475,15 +527,7 @@ impl Bar {
             }
             (None, _) => fill.w_frac(0.25),
         };
-        let id = op.id;
-        let track = self
-            .track(look)
-            .child(fill)
-            .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
-                if !get_mut(s).set_track(id, r[2], r[3]) {
-                    tx.live_only();
-                }
-            });
+        let track = self.trough(look, fill, op.id, get_mut);
         let value = shown.fraction.zip(shown.value.clone());
         self.wrapper(value, description).child(track)
     }
@@ -502,15 +546,7 @@ impl Bar {
             (Some(bar), false) => fill.w_full().live_rect(bar),
             _ => fill.w_frac(left),
         };
-        let id = op.id;
-        let track = self
-            .track(look)
-            .child(fill)
-            .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
-                if !get_mut(s).set_track(id, r[2], r[3]) {
-                    tx.live_only();
-                }
-            });
+        let track = self.trough(look, fill, op.id, get_mut);
         let percent = (left * 100.0).round() as u32;
         self.wrapper(Some((left, format!("{percent}%"))), description)
             .child(track)

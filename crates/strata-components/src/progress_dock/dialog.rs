@@ -2,12 +2,13 @@
 
 use std::rc::Rc;
 
-use rune::{Align, El, row, text};
+use rune::{Align, El, TextStyle, col, row, text};
 use strata_kit::look::Look;
 
-use super::model::{Dock, DockIntent, OpId, Placement};
+use super::model::{Dock, DockIntent, Op, OpId, Placement};
 use super::view::{Bar, DIALOG_BAR};
-use crate::dialog::{Focus, StrataDialog};
+use super::words::Words;
+use crate::dialog::{Focus, StrataDialog, form};
 
 /// What Escape does in the progress dialog.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,7 +19,22 @@ pub enum EscapeDoes {
     Nothing,
 }
 
-pub const RATE_WIDTH: f32 = 190.0;
+/// `.transfer-progress-dialog .action-dialog`'s 600 px and `.action-dialog.compact`'s 440 px,
+/// each inside a 1 px border.
+const TRANSFER_WIDTH: f32 = 602.0;
+const COMPACT_WIDTH: f32 = 442.0;
+/// `.transfer-progress-dialog .action-dialog-body`.
+const TRANSFER_PAD_X: f32 = 28.0;
+const TRANSFER_PAD_Y: f32 = 24.0;
+const BODY_GAP: f32 = 12.0;
+const AMOUNT_GAP: f32 = 4.0;
+/// The speed line keeps 26 characters, so live updates never resize the dialog.
+const RATE_CHARS: usize = 26;
+const CAPTION_EM: f32 = 0.76;
+const CAPTION_TRACKING_EM: f32 = 0.12;
+const BYTES_EM: f32 = 1.12;
+const PERCENT_EM: f32 = 1.85;
+const FOOTER_EM: f32 = 0.82;
 
 type Intent<S> = Rc<dyn Fn(&mut S, DockIntent)>;
 
@@ -84,14 +100,9 @@ impl<S: 'static> ProgressDialog<S> {
         if !open {
             return;
         }
-        let k = &look.kit;
-        let c = &k.c;
-        let space = look.space;
         let words = dock.words();
         let shown = &op.shown;
         let key = &self.key;
-        let small = k.ty.small;
-
         let bar = Bar {
             key: key.clone(),
             height: DIALOG_BAR,
@@ -104,71 +115,11 @@ impl<S: 'static> ProgressDialog<S> {
                 None => shown.description.clone(),
             }
         });
-
-        let mut header = row().w_full().gap(space.md).items_center();
-        if shown.transfer {
-            header = header
-                .child(
-                    text(words.transferred.clone())
-                        .font(small)
-                        .color(c.text_muted)
-                        .a11y_hidden(),
-                )
-                .child(rune::el().grow(1.0))
-                .child(
-                    text((words.bytes_of)(
-                        &(words.size)(999_900_000),
-                        &(words.size)(999_900_000),
-                    ))
-                    .key(format!("{key}-bytes"))
-                    .live_text(&op.live.bytes)
-                    .align(Align::End)
-                    .font(small)
-                    .color(c.text_base)
-                    .a11y_hidden(),
-                );
-        }
-        if !shown.transfer {
-            header = header.child(rune::el().grow(1.0));
-        }
-        header = header.child(
-            text(words.calculating_speed.clone())
-                .key(format!("{key}-status"))
-                .live_text(&op.live.status)
-                .align(Align::End)
-                .font(small)
-                .color(c.text_muted)
-                .a11y_hidden(),
-        );
-        let mut body = rune::col().w_full().gap(space.sm).child(header).child(bar);
-        if let Some(items) = &shown.items_line {
-            body = body.child(
-                row()
-                    .w_full()
-                    .gap(space.md)
-                    .child(
-                        text(items.clone())
-                            .key(format!("{key}-items"))
-                            .font(small)
-                            .color(c.text_base)
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .truncate_middle(),
-                    )
-                    .child(
-                        text(" ")
-                            .key(format!("{key}-meta"))
-                            .live_text(&op.live.meta)
-                            .align(Align::End)
-                            .font(small)
-                            .color(c.text_muted)
-                            .w(RATE_WIDTH)
-                            .truncate()
-                            .a11y_hidden(),
-                    ),
-            );
-        }
-
+        let mut body = if shown.transfer {
+            transfer_body(look, key, op, words, bar)
+        } else {
+            status_body(look, key, op, bar)
+        };
         if let Some(generation) = dock.wants_wake() {
             body = body.child(super::view::wake_beacon::<S>(key, generation));
         }
@@ -192,6 +143,12 @@ impl<S: 'static> ProgressDialog<S> {
         };
         let mut d = StrataDialog::new(key.clone(), shown.title.clone(), on_escape)
             .open(true)
+            .width(if shown.transfer {
+                TRANSFER_WIDTH
+            } else {
+                COMPACT_WIDTH
+            })
+            .flush_body(shown.transfer)
             .closable(false)
             .blocking(true)
             .icon(op.spec.icon)
@@ -208,4 +165,121 @@ impl<S: 'static> ProgressDialog<S> {
         }
         d.build(look, layer);
     }
+}
+
+fn transfer_body(look: &Look, key: &str, op: &Op, words: &Words, bar: El) -> El {
+    let c = &look.kit.c;
+    let caption = form::font(look, CAPTION_EM);
+    let caption = TextStyle {
+        weight: 700.0,
+        tracking: caption.tracking + caption.size * CAPTION_TRACKING_EM,
+        ..caption
+    };
+    let amount = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(AMOUNT_GAP)
+        .child(
+            text(words.transferred.to_uppercase())
+                .font(caption)
+                .color(c.text_muted)
+                .a11y_hidden(),
+        )
+        .child(
+            text(" ")
+                .key(format!("{key}-bytes"))
+                .live_text(&op.live.bytes)
+                .font(TextStyle {
+                    weight: 600.0,
+                    ..form::font(look, BYTES_EM)
+                })
+                .color(c.text_base)
+                .a11y_hidden(),
+        );
+    let percent_font = TextStyle {
+        weight: 700.0,
+        ..form::font(look, PERCENT_EM)
+    };
+    let percent = text(" ")
+        .key(format!("{key}-status"))
+        .live_text(&op.live.status)
+        .align(Align::End)
+        .font(percent_font)
+        .color(c.text_accent)
+        .w(widest_status(words, percent_font))
+        .a11y_hidden();
+    let header = row()
+        .w_full()
+        .gap(BODY_GAP)
+        .items_center()
+        .child(amount)
+        .child(percent);
+    let mut body = col()
+        .w_full()
+        .gap(BODY_GAP)
+        .px(TRANSFER_PAD_X)
+        .py(TRANSFER_PAD_Y)
+        .child(header)
+        .child(bar);
+    if let Some(items) = &op.shown.items_line {
+        body = body.child(transfer_footer(look, key, op, items));
+    }
+    body
+}
+
+/// The percentage's box fits every status it can show, so it never clips one.
+fn widest_status(words: &Words, font: TextStyle) -> f32 {
+    [
+        (words.percent)(100),
+        words.preparing.clone(),
+        words.transferring.clone(),
+    ]
+    .iter()
+    .map(|status| rune::text::measure(status, &[], font, None).0.ceil())
+    .fold(0.0, f32::max)
+}
+
+fn transfer_footer(look: &Look, key: &str, op: &Op, items: &str) -> El {
+    let c = &look.kit.c;
+    let font = form::font(look, FOOTER_EM);
+    let rate_width = rune::text::measure(&"0".repeat(RATE_CHARS), &[], font, None).0;
+    row()
+        .w_full()
+        .gap(BODY_GAP)
+        .child(
+            text(items.to_owned())
+                .key(format!("{key}-items"))
+                .font(font)
+                .color(c.text_muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate_middle(),
+        )
+        .child(
+            text(" ")
+                .key(format!("{key}-meta"))
+                .live_text(&op.live.meta)
+                .align(Align::End)
+                .font(font)
+                .color(c.text_muted)
+                .w(rate_width)
+                .truncate()
+                .a11y_hidden(),
+        )
+}
+
+/// GTK's status row over the bar, for operations that count items rather than bytes.
+fn status_body(look: &Look, key: &str, op: &Op, bar: El) -> El {
+    col()
+        .w_full()
+        .gap(BODY_GAP)
+        .child(
+            text(" ")
+                .key(format!("{key}-status"))
+                .live_text(&op.live.status)
+                .font(form::font(look, 1.0))
+                .color(look.kit.c.text_muted)
+                .a11y_hidden(),
+        )
+        .child(bar)
 }

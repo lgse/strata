@@ -70,7 +70,7 @@ fn password_field(look: &Look, form: &PasswordForm, label: String) -> El {
         .key(key.clone())
         .label(label)
         .color(c.text_base)
-        .caret(c.text_base, c.bg_accent)
+        .caret(c.bg_accent, c.bg_accent)
         .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)

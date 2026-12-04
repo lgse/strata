@@ -560,6 +560,9 @@ impl<S: 'static> DialogShell<S> {
             .h_full()
             // A narrow window: the panel fills its width less this margin.
             .padding(padding)
+            // GTK centred on whole pixels, rounding down; one more point below rounds Rune's
+            // half-pixel centre the same way for a panel of odd height.
+            .pb(padding + 1.0)
             .center()
             .transition(panel_motion)
             .child(panel);
@@ -627,12 +630,15 @@ impl<S: 'static> DialogShell<S> {
     }
 }
 
+/// GTK's `.modal-backdrop`: the window background at 55 %.
+const BACKDROP_ALPHA: f32 = 0.55;
+
 fn backdrop(kit: &rune_kit::Kit, motion: Transition) -> El {
     el().key(BACKDROP_KEY)
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .fill(kit.c.scrim)
+        .fill(kit.alpha(kit.c.bg_base, kit.c.bg_base.a * BACKDROP_ALPHA))
         .backdrop_blur(BACKDROP_BLUR)
         .transition(motion)
         .a11y_hidden()

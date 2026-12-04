@@ -15,8 +15,8 @@ use super::{
 };
 use crate::{App, slots::Frame};
 
-/// Strata's `.action-dialog.compact` width (`strata_components::dialog` docs: 440 pt).
-const COMPACT_WIDTH: f32 = 440.0;
+/// `.action-dialog.compact`'s 440 px inside its 1 px border.
+const COMPACT_WIDTH: f32 = 442.0;
 
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let state = &app.mount_prompts;
@@ -125,7 +125,7 @@ fn build_forget_password(app: &App, dialog: &ForgetPasswordDialog, layer: &mut V
     )
     .open(true)
     .subtitle(dialog.volume_name.clone())
-    .icon(IconName::Lock)
+    .icon(IconName::Key)
     .tone(Tone::Danger)
     .width(MESSAGE_WIDTH)
     .blocking(true)
