@@ -14,7 +14,11 @@ use strata_core::{
     util::localized_date,
 };
 use strata_desktop::{build_info::installed_version, services::ReleaseMetadata};
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{
+    icons::IconName,
+    look::Look,
+    typography::{gtk_line, hinted},
+};
 use strata_preview::services::{
     DocumentBlock, DocumentListChildKind, has_web_scheme, parse_markdown,
 };
@@ -37,9 +41,14 @@ pub(super) const CURRENT_NOTES_TOGGLE_KEY: &str = "settings-update-current-notes
 pub(super) const CURRENT_NOTES_BODY_KEY: &str = "settings-update-current-notes-body";
 pub(super) const CURRENT_NOTES_GITHUB_KEY: &str = "settings-update-current-notes-github";
 
-const HEADING_SCALE: [f32; 6] = [1.22, 1.12, 1.04, 1.0, 1.0, 1.0];
+/// GTK's `.release-notes-content` `line-height: 1.3`, over Pango's own line.
+const NOTES_LINE_HEIGHT: f32 = 1.3;
+const HEADING_EM: f32 = 1.08;
+const TOP_HEADING_EM: f32 = 1.18;
+const HEADING_TOP: f32 = 2.0;
+const BULLET_TOP: f32 = 3.0;
 const MAX_INDENT_DEPTH: usize = 8;
-const INDENT_STEP: f32 = 16.0;
+const INDENT_STEP: f32 = 18.0;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum InlineStyle {
@@ -122,16 +131,21 @@ pub(super) fn link_button(look: &Look, key: &'static str, label: String, url: St
         .role("link")
         .label(label.clone())
         .href(url.clone())
-        .px(2.0)
+        // GTK's link button keeps its 24 px content box inside a 2 px pad.
+        .pt(6.0)
+        .pb(5.0)
         .radius(look.round(4.0))
         .press_scale(PRESS_SCALE)
         .focusable(true)
         .focus_ring(2.0, 0.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)
         .child(
-            text(label)
-                .font(kit.ty.small)
+            text(label.clone())
+                .font(fonts::text(look))
                 .color(kit.c.text_accent)
+                .spans(vec![
+                    RSpan::new(0, label.len()).underline(kit.c.text_accent),
+                ])
                 .a11y_hidden(),
         )
         .on_press_tx(move |app: &mut App, _: &mut Tx| {
@@ -345,7 +359,7 @@ fn current_notes_details(look: &Look, updates: &UpdatesState, pad: f32) -> El {
 
 fn muted_notice(look: &Look, message: String) -> El {
     text(message)
-        .font(look.kit.ty.small)
+        .font(content_font(look))
         .color(look.kit.c.text_muted)
         .selectable(true)
         .selection_color(look.kit.selection())
@@ -360,7 +374,7 @@ pub(super) fn release_body(look: &Look, key_prefix: &str, release: &ReleaseMetad
     let mut rendered = Vec::new();
     for (idx, block) in release.note_blocks.iter().enumerate() {
         let block_key = format!("{key_prefix}-{idx}");
-        if let Some(el) = render_block(look, &block_key, block, rendered.is_empty()) {
+        if let Some(el) = render_block(look, &block_key, block) {
             rendered.push(el);
         }
     }
@@ -370,15 +384,14 @@ pub(super) fn release_body(look: &Look, key_prefix: &str, release: &ReleaseMetad
     col().w_full().min_w(0.0).gap(6.0).children(rendered)
 }
 
-fn render_block(look: &Look, block_key: &str, block: &DocumentBlock, first: bool) -> Option<El> {
-    let kit = &look.kit;
+fn render_block(look: &Look, block_key: &str, block: &DocumentBlock) -> Option<El> {
     let body = TextSpec {
-        font: kit.ty.small,
-        color: kit.c.text_base,
+        font: content_font(look),
+        color: look.kit.c.text_muted,
     };
     match block {
         DocumentBlock::Heading { level, markup } => {
-            Some(heading_block(look, block_key, *level, markup, first))
+            Some(heading_block(look, block_key, *level, markup))
         }
         DocumentBlock::Paragraph(markup) => Some(rich_text_el(look, block_key, markup, body)),
         DocumentBlock::ListItem {
@@ -402,17 +415,17 @@ fn render_block(look: &Look, block_key: &str, block: &DocumentBlock, first: bool
     }
 }
 
-fn heading_block(look: &Look, block_key: &str, level: u8, markup: &str, first: bool) -> El {
+fn heading_block(look: &Look, block_key: &str, level: u8, markup: &str) -> El {
     let spec = TextSpec {
-        font: heading_style(&look.kit, level),
-        color: look.kit.c.text_base,
+        font: heading_style(look, level),
+        color: look.kit.c.text_muted,
     };
     col()
         .role("heading")
         .level(u32::from(level))
         .w_full()
         .min_w(0.0)
-        .pt(if first { 0.0 } else { 6.0 })
+        .pt(HEADING_TOP)
         .child(rich_text_el(look, block_key, markup, spec))
 }
 
@@ -422,10 +435,9 @@ fn list_item_block(
     (marker, depth): (&str, usize),
     markup: &str,
 ) -> El {
-    let kit = &look.kit;
     let spec = TextSpec {
-        font: kit.ty.small,
-        color: kit.c.text_base,
+        font: content_font(look),
+        color: look.kit.c.text_muted,
     };
     row()
         .role("listitem")
@@ -436,8 +448,12 @@ fn list_item_block(
         .items_start()
         .child(
             text(marker.to_owned())
-                .font(kit.ty.small_medium)
-                .color(kit.c.text_accent),
+                .font(TextStyle {
+                    weight: 700.0,
+                    ..fonts::text(look)
+                })
+                .color(look.kit.c.text_accent)
+                .mt(BULLET_TOP),
         )
         .child(
             col()
@@ -455,17 +471,15 @@ fn list_child_block(
     markup: &str,
 ) -> El {
     let child = match kind {
-        DocumentListChildKind::Heading(level) => {
-            heading_block(look, block_key, level, markup, true)
-        }
+        DocumentListChildKind::Heading(level) => heading_block(look, block_key, level, markup),
         DocumentListChildKind::Code(_) => code_block(look, markup),
         DocumentListChildKind::Paragraph | DocumentListChildKind::Quote => rich_text_el(
             look,
             block_key,
             markup,
             TextSpec {
-                font: look.kit.ty.small,
-                color: look.kit.c.text_base,
+                font: content_font(look),
+                color: look.kit.c.text_muted,
             },
         ),
     };
@@ -483,15 +497,17 @@ fn code_block(look: &Look, markup: &str) -> El {
         .role("code")
         .w_full()
         .min_w(0.0)
-        .px(10.0)
-        .py(8.0)
-        .radius(look.round(6.0))
-        .fill(kit.alpha(kit.c.bg_base, 0.45))
-        .border(1.0, control_border(look))
+        .padding(8.0)
+        .radius(look.round(4.0))
+        .fill(kit.alpha(kit.c.bg_base, kit.c.bg_base.a * 0.58))
+        .border(1.0, kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.24))
         .child(
             text(decoded.plain)
-                .font(kit.ty.mono)
-                .color(kit.c.text_base)
+                .font(notes_line(TextStyle {
+                    family: kit.ty.mono.family,
+                    ..fonts::text(look)
+                }))
+                .color(kit.c.text_muted)
                 .selectable(true)
                 .selection_color(kit.selection())
                 .wrap()
@@ -502,22 +518,34 @@ fn code_block(look: &Look, markup: &str) -> El {
 
 fn rule_separator(look: &Look, indent: f32) -> El {
     col().w_full().min_w(0.0).pl(indent).my(4.0).child(
-        el().role("separator")
-            .w_full()
-            .h(1.0)
-            .fill(panel_border(look)),
+        el().role("separator").w_full().h(1.0).fill(
+            look.kit
+                .alpha(look.kit.c.std_border, look.kit.c.std_border.a * 0.4),
+        ),
     )
 }
 
-fn heading_style(kit: &Kit, level: u8) -> TextStyle {
-    let scale = HEADING_SCALE[usize::from(level.clamp(1, 6)) - 1];
-    let size = (kit.ty.ui.size * scale).round();
-    TextStyle {
-        size,
-        weight: 650.0,
-        ..kit.ty.ui
-    }
-    .lh((size * 1.35).round())
+/// GTK's `.release-notes-content` text: the interface font, its lines spaced out by 1.3.
+fn content_font(look: &Look) -> TextStyle {
+    notes_line(fonts::text(look))
+}
+
+fn notes_line(style: TextStyle) -> TextStyle {
+    style.lh((gtk_line(style.size) * NOTES_LINE_HEIGHT).round())
+}
+
+fn heading_style(look: &Look, level: u8) -> TextStyle {
+    let ui = look.kit.ty.ui;
+    let em = if level <= 1 {
+        TOP_HEADING_EM
+    } else {
+        HEADING_EM
+    };
+    notes_line(hinted(TextStyle {
+        size: ui.size * em,
+        weight: 700.0,
+        ..ui
+    }))
 }
 
 fn list_indent(depth: usize) -> f32 {

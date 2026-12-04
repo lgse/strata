@@ -3,8 +3,8 @@
 //! `StrataDialog` view builder for the standalone Update Dialog.
 
 use crate::settings_dialog::fonts;
-use rune::{El, ScrollSpec, col, el, row, text};
-use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
+use rune::{El, ScrollSpec, TextStyle, col, el, row, text};
+use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone, form};
 use strata_core::i18n::{join_sentences, tr};
 use strata_desktop::{
     build_info::installed_version,
@@ -17,13 +17,10 @@ use super::{
 };
 use crate::{
     App,
-    settings_dialog::{
-        controls::control_border,
-        updates::{
-            available_update,
-            install::{aur_update_action_label, install_failure_message},
-            release_notes,
-        },
+    settings_dialog::updates::{
+        available_update,
+        install::{aur_update_action_label, install_failure_message},
+        release_notes,
     },
     shell,
     sidebar::update_notice,
@@ -47,6 +44,11 @@ pub(in crate::settings_dialog::updates) const PROGRESS_KEY: &str = "update-dialo
 
 const NOTES_MIN_HEIGHT: f32 = 120.0;
 const NOTES_MAX_HEIGHT: f32 = 300.0;
+const NOTES_PAD: f32 = 10.0;
+const DETAIL_ROW_PAD_Y: f32 = 3.0;
+const DETAIL_GAP: f32 = 8.0;
+const DETAIL_LABEL_EM: f32 = 0.88;
+const PROGRESS_HEIGHT: f32 = 9.0;
 
 pub(in crate::settings_dialog) fn build(app: &App, frame: &mut Frame<'_, App>) {
     let Some(active) = app.settings_dialog.updates.dialog.active.as_ref() else {
@@ -163,25 +165,21 @@ fn body_children(look: &Look, active: &ActiveDialog, managed: Option<&ManagedIns
         children.push(release_details_card(look, release));
     }
 
-    let notes_section = col()
-        .w_full()
-        .min_w(0.0)
-        .shrink()
-        .min_h(0.0)
-        .gap(look.space.xs)
-        .child(
-            text(tr("What's new"))
-                .font(fonts::title(look))
-                .color(kit.c.text_base),
-        )
-        .child(notes_scroller(look, release))
-        .child(row().w_full().child(release_notes::link_button(
-            look,
-            GITHUB_LINK_KEY,
-            tr("View release on GitHub"),
-            release.url.clone(),
-        )));
-    children.push(notes_section);
+    children.push(
+        text(tr("What's new"))
+            .font(TextStyle {
+                weight: 700.0,
+                ..fonts::text(look)
+            })
+            .color(kit.c.text_base),
+    );
+    children.push(notes_scroller(look, release));
+    children.push(row().w_full().child(release_notes::link_button(
+        look,
+        GITHUB_LINK_KEY,
+        tr("View release on GitHub"),
+        release.url.clone(),
+    )));
 
     children.push(status_el(look, active, managed));
     if let Some(progress) = progress_bar(look, active) {
@@ -215,20 +213,20 @@ fn release_details_card(look: &Look, release: &ReleaseMetadata) -> El {
     let kit = &look.kit;
     let mut rows = Vec::with_capacity(4);
     for (label, value) in release_detail_rows(release) {
-        let value_font = if label == "Commit" {
-            kit.ty.mono
-        } else {
-            fonts::description(look)
+        let value_font = TextStyle {
+            weight: 700.0,
+            ..fonts::text(look)
         };
         rows.push(
             row()
                 .w_full()
                 .min_w(0.0)
-                .gap(look.space.md)
+                .py(DETAIL_ROW_PAD_Y)
+                .gap(DETAIL_GAP)
                 .items_center()
                 .child(
                     text(tr(label))
-                        .font(fonts::description(look))
+                        .font(form::font(look, DETAIL_LABEL_EM))
                         .color(kit.c.text_muted)
                         .grow(1.0)
                         .min_w(0.0),
@@ -249,25 +247,17 @@ fn release_details_card(look: &Look, release: &ReleaseMetadata) -> El {
         .min_w(0.0)
         .px(12.0)
         .py(10.0)
-        .gap(4.0)
-        .radius(look.round(8.0))
-        .fill(look.fill.muted)
-        .border(1.0, control_border(look))
+        .gap(2.0)
+        .radius(look.round(6.0))
+        .fill(kit.alpha(kit.c.bg_base, kit.c.bg_base.a * 0.3))
+        .border(1.0, kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.24))
+        .border_layout()
         .children(rows)
 }
 
+/// GTK's `.update-dialog-notes`: a padded frame around a 120 to 300 px scrolled body.
 fn notes_scroller(look: &Look, release: &ReleaseMetadata) -> El {
-    let radius = look.round(8.0);
-    let inner = col()
-        .w_full()
-        .min_w(0.0)
-        .px(14.0)
-        .py(12.0)
-        .child(release_notes::release_body(
-            look,
-            "update-dialog-note",
-            release,
-        ));
+    let kit = &look.kit;
     let viewport = col()
         .key(NOTES_SCROLL_KEY)
         .w_full()
@@ -275,15 +265,25 @@ fn notes_scroller(look: &Look, release: &ReleaseMetadata) -> El {
         .shrink()
         .min_h(NOTES_MIN_HEIGHT)
         .max_h(NOTES_MAX_HEIGHT)
-        .radius(radius)
-        .clip_rounded(radius)
-        .fill(look.fill.muted)
-        .border(1.0, control_border(look))
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(inner);
-    look.kit.scroll_bar(viewport)
+        .child(release_notes::release_body(
+            look,
+            "update-dialog-note",
+            release,
+        ));
+    col()
+        .w_full()
+        .min_w(0.0)
+        .shrink()
+        .min_h(0.0)
+        .padding(NOTES_PAD)
+        .radius(look.round(5.0))
+        .fill(kit.alpha(kit.c.bg_base, kit.c.bg_base.a * 0.55))
+        .border(1.0, kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.3))
+        .border_layout()
+        .child(kit.scroll_bar(viewport))
 }
 
 fn initial_status_message(
@@ -352,7 +352,7 @@ fn status_el(look: &Look, active: &ActiveDialog, managed: Option<&ManagedInstall
     };
     text(message)
         .key(STATUS_KEY)
-        .font(fonts::description(look))
+        .font(fonts::text(look))
         .color(color)
         .wrap()
         .w_full()
@@ -375,19 +375,20 @@ fn progress_bar(look: &Look, active: &ActiveDialog) -> Option<El> {
     let fill_color = if is_error {
         kit.c.danger.fg
     } else {
-        kit.c.border_active
+        kit.c.bg_accent
     };
     let fill = el()
         .h_full()
         .w_frac(fill_frac)
-        .radius(look.round(3.0))
+        .radius(look.round(4.0))
         .fill(fill_color);
     let track = el()
         .w_full()
-        .h(6.0)
-        .radius(look.round(3.0))
-        .fill(kit.alpha(kit.c.bg_base, 0.45))
-        .border(1.0, control_border(look))
+        .h(PROGRESS_HEIGHT + 2.0)
+        .radius(look.round(5.0))
+        .fill(kit.alpha(kit.c.bg_base, kit.c.bg_base.a * 0.72))
+        .border(1.0, kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.42))
+        .border_layout()
         .clip_soft(0.0)
         .child(fill)
         .a11y_hidden();
