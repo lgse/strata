@@ -20,7 +20,7 @@ repository = "https://github.com/LGSE/strata"
 # Versions shared by the root package and the crates under crates/.
 [workspace.dependencies]
 cairo-rs = { version = "0.22.9", features = ["pdf", "png"] }
-calamine = "0.38.0"
+calamine = "0.39.0"
 csv = "1.4.0"
 docx-rs = { version = "0.4.22", default-features = false }
 fitparser = "0.12.0"
