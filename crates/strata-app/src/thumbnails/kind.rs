@@ -55,7 +55,7 @@ pub(crate) fn of(path: &Path) -> Option<Kind> {
     }
     match extension {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "svg" | "heic"
-        | "heif" | "avif" | "jxl" => Some(Kind::Image),
+        | "heif" | "avif" | "jxl" | "psd" | "psb" => Some(Kind::Image),
         "pdf" => Some(Kind::Pdf),
         "stl" => Some(Kind::RenderedModel),
         "3mf" => Some(Kind::EmbeddedModel(ModelFormat::ThreeMf)),

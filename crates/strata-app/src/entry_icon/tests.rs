@@ -46,6 +46,7 @@ fn icon_resolution_catalog_completeness_and_coloring() {
         ("Dockerfile.dev", catppuccin::DOCKER),
         (".env.local", catppuccin::ENV),
         ("photo.png", PICTURES),
+        ("layered.psd", PICTURES),
         ("archive.tar.gz", FILE_ARCHIVE),
         ("id_ed25519", KEY_ROUND),
         ("markdown", DOCUMENTS),

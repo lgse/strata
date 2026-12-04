@@ -75,9 +75,9 @@ static EXTENSION_GROUPS: &[(&[&str], &str)] = &[
     (
         &[
             "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "heic", "heif", "jxl",
-            "tif", "tiff", "3fr", "arw", "cr2", "cr3", "dcr", "dng", "erf", "kdc", "mef", "mos",
-            "mrw", "nef", "nrw", "orf", "pef", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw",
-            "x3f",
+            "psd", "psb", "tif", "tiff", "3fr", "arw", "cr2", "cr3", "dcr", "dng", "erf", "kdc",
+            "mef", "mos", "mrw", "nef", "nrw", "orf", "pef", "raf", "raw", "rw2", "rwl", "sr2",
+            "srf", "srw", "x3f",
         ],
         PICTURES,
     ),
