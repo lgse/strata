@@ -1,0 +1,11 @@
+diff --git a/crates/strata-app/src/thumbnails/mod.rs b/crates/strata-app/src/thumbnails/mod.rs
+--- a/crates/strata-app/src/thumbnails/mod.rs
++++ b/crates/strata-app/src/thumbnails/mod.rs
+@@ -450,7 +450,6 @@ fn finish_file_render(
+             if matches!(outcome, Outcome::Ready { .. })
+                 && let Some(mtime) = modified
+             {
+-                persist::enqueue(path, mtime, rendered.png);
+             }
+             Made {
+                 outcome,

@@ -1,0 +1,13 @@
+diff --git a/crates/strata-app/src/shell/chrome.rs b/crates/strata-app/src/shell/chrome.rs
+--- a/crates/strata-app/src/shell/chrome.rs
++++ b/crates/strata-app/src/shell/chrome.rs
+@@ -479,6 +479,8 @@
+             if !focused && app.window.held != rune::Mods::default() {
+                 modifiers(app, rune::Mods::default(), tx);
+             }
+-            location::window_focused(app, focused, tx);
++            if focused {
++                location::window_focused(app, focused, tx);
++            }
+         })
+ }

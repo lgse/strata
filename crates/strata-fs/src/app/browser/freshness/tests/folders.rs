@@ -19,6 +19,28 @@ type Validation = (
     Rc<Cell<bool>>,
 );
 
+fn fail_ev(request_id: RequestId, msg: &str, refused: bool) -> DirectoryEvent {
+    DirectoryEvent::Failed {
+        request_id,
+        message: msg.into(),
+        refused,
+        denied: false,
+    }
+}
+
+fn fin_ev(request_id: RequestId, truncated: bool) -> DirectoryEvent {
+    DirectoryEvent::Finished {
+        request_id,
+        truncated,
+        can_trash: None,
+        can_delete: None,
+    }
+}
+
+fn ok() -> LoadHandle {
+    LoadHandle::new(|| {})
+}
+
 #[derive(Default)]
 pub(super) struct Folders {
     folders: RefCell<HashMap<Location, Folder>>,
@@ -37,7 +59,6 @@ pub(super) struct Folders {
     held_checks: RefCell<Vec<Check>>,
     monitors: RefCell<HashMap<Location, Notify>>,
     watch_requests: RefCell<Vec<Location>>,
-    pub(super) validations: RefCell<Vec<Location>>,
     pub(super) hold_validations: Cell<bool>,
     held_validations: RefCell<Vec<Validation>>,
 }
@@ -49,245 +70,197 @@ impl Folders {
         stamp: DirectoryStamp,
         watching: Option<Watching>,
     ) -> Location {
-        let location = Location::local(path);
-        self.folders.borrow_mut().insert(
-            location.clone(),
-            Folder {
-                answer: StampAnswer::Stamp(Box::new(stamp)),
-                names: vec!["listed".to_owned()],
-                watching,
-            },
-        );
-        location
+        let l = loc(path);
+        let f = Folder {
+            answer: StampAnswer::Stamp(Box::new(stamp)),
+            names: vec!["listed".into()],
+            watching,
+        };
+        self.folders.borrow_mut().insert(l.clone(), f);
+        l
     }
 
-    pub(super) fn change(&self, location: &Location, names: &[&str]) {
+    pub(super) fn change(&self, l: &Location, names: &[&str]) {
         let mut folders = self.folders.borrow_mut();
-        let folder = folders.get_mut(location).expect("a known folder");
-        if let StampAnswer::Stamp(stamp) = &mut folder.answer {
-            stamp.modified.0 += 1;
-            stamp.changed = stamp.changed.map(|(seconds, nanos)| (seconds + 1, nanos));
+        let f = folders.get_mut(l).expect("ok");
+        if let StampAnswer::Stamp(s) = &mut f.answer {
+            s.modified.0 += 1;
+            s.changed = s.changed.map(|(sec, ns)| (sec + 1, ns));
         }
-        folder.names = names.iter().map(|name| (*name).to_owned()).collect();
+        f.names = owned(names);
     }
 
-    pub(super) fn change_names_only(&self, location: &Location, names: &[&str]) {
-        let mut folders = self.folders.borrow_mut();
-        let folder = folders.get_mut(location).expect("a known folder");
-        folder.names = names.iter().map(|name| (*name).to_owned()).collect();
+    pub(super) fn change_names_only(&self, l: &Location, names: &[&str]) {
+        self.folders.borrow_mut().get_mut(l).expect("ok").names = owned(names);
     }
 
-    pub(super) fn loads_of(&self, location: &Location) -> usize {
-        self.loads
-            .borrow()
-            .iter()
-            .filter(|loaded| *loaded == location)
-            .count()
+    pub(super) fn loads_of(&self, l: &Location) -> usize {
+        self.loads.borrow().iter().filter(|x| *x == l).count()
     }
 
-    pub(super) fn checks_of(&self, location: &Location) -> usize {
-        self.checks
-            .borrow()
-            .iter()
-            .filter(|checked| *checked == location)
-            .count()
+    pub(super) fn checks_of(&self, l: &Location) -> usize {
+        self.checks.borrow().iter().filter(|x| *x == l).count()
     }
 
-    pub(super) fn answer_of(&self, location: &Location) -> StampAnswer {
+    pub(super) fn answer_of(&self, l: &Location) -> StampAnswer {
         self.folders
             .borrow()
-            .get(location)
-            .map_or(StampAnswer::Missing, |folder| folder.answer.clone())
+            .get(l)
+            .map_or(StampAnswer::Missing, |f| f.answer.clone())
     }
 
-    fn begin_load(&self, request: &DirectoryRequest, emit: &Emit) -> bool {
-        let folder = self.folders.borrow().get(&request.location).cloned();
-        let request_id = request.id;
+    fn begin_load(&self, req: &DirectoryRequest, emit: &Emit) -> bool {
+        let folder = self.folders.borrow().get(&req.location).cloned();
         let Some(Folder {
             answer: StampAnswer::Stamp(stamp),
             names,
             ..
         }) = folder.filter(|_| self.answering())
         else {
-            emit(DirectoryEvent::Failed {
-                request_id,
-                message: "The operation timed out".to_owned(),
-                refused: !self.answering(),
-                denied: false,
-            });
+            emit(fail_ev(req.id, "timeout", !self.answering()));
             return false;
         };
-        emit(DirectoryEvent::Stamp { request_id, stamp });
-        emit(DirectoryEvent::Batch {
-            request_id,
-            entries: names
-                .iter()
-                .map(|name| entry(&request.location, name))
-                .collect(),
+        emit(DirectoryEvent::Stamp {
+            request_id: req.id,
+            stamp,
         });
+        let rows = names.iter().map(|n| entry(&req.location, n)).collect();
+        emit(batch_event(req.id, rows));
         if !self.truncate_loads.get() {
+            let names_digest = names.iter().fold(0u64, |d, n| d.wrapping_add(name_hash(n)));
             emit(DirectoryEvent::ListingDigest {
-                request_id,
-                names_digest: names
-                    .iter()
-                    .fold(0, |digest: u64, name| digest.wrapping_add(name_hash(name))),
+                request_id: req.id,
+                names_digest,
             });
         }
         true
     }
 
-    fn finish_load(&self, request: &DirectoryRequest, emit: &Emit) {
-        let request_id = request.id;
-        emit(match self.fail_loads.get() {
-            true => DirectoryEvent::Failed {
-                request_id,
-                message: "A device input/output error occurred".to_owned(),
-                refused: false,
-                denied: false,
-            },
-            false => DirectoryEvent::Finished {
-                request_id,
-                truncated: self.truncate_loads.get(),
-                can_trash: None,
-                can_delete: None,
-            },
+    fn finish_load(&self, req: &DirectoryRequest, emit: &Emit) {
+        emit(if self.fail_loads.get() {
+            fail_ev(req.id, "io", false)
+        } else {
+            fin_ev(req.id, self.truncate_loads.get())
         });
     }
 
     pub(super) fn refuse_queued_loads(&self) {
-        let queued = self.queued_loads.take();
-        for (request, emit) in queued {
-            emit(DirectoryEvent::Failed {
-                request_id: request.id,
-                message: "The operation timed out".to_owned(),
-                refused: true,
-                denied: false,
-            });
+        for (req, emit) in self.queued_loads.take() {
+            emit(fail_ev(req.id, "timeout", true));
         }
     }
 
     pub(super) fn run_queued_loads(&self) {
-        let queued = self.queued_loads.take();
-        for (request, emit) in queued {
-            if self.begin_load(&request, &emit) {
-                self.finish_load(&request, &emit);
+        for (req, emit) in self.queued_loads.take() {
+            if self.begin_load(&req, &emit) {
+                self.finish_load(&req, &emit);
             }
         }
     }
 
     pub(super) fn finish_held_loads(&self) {
-        let held = self.held_loads.take();
-        for (request, emit) in held {
-            self.finish_load(&request, &emit);
+        for (req, emit) in self.held_loads.take() {
+            self.finish_load(&req, &emit);
         }
     }
 
-    pub(super) fn answer(&self, location: &Location, answer: StampAnswer) {
-        let mut folders = self.folders.borrow_mut();
-        folders.get_mut(location).expect("a known folder").answer = answer;
+    pub(super) fn answer(&self, l: &Location, answer: StampAnswer) {
+        self.folders.borrow_mut().get_mut(l).expect("ok").answer = answer;
     }
 
-    pub(super) fn remove(&self, location: &Location) {
-        self.folders.borrow_mut().remove(location);
+    pub(super) fn remove(&self, l: &Location) {
+        self.folders.borrow_mut().remove(l);
     }
 
-    pub(super) fn replace(&self, location: &Location, inode: u64, names: &[&str]) {
+    pub(super) fn replace(&self, l: &Location, inode: u64, names: &[&str]) {
         let mut folders = self.folders.borrow_mut();
-        let folder = folders.get_mut(location).expect("a known folder");
-        if let StampAnswer::Stamp(stamp) = &mut folder.answer
-            && let Some(identity) = &mut stamp.identity
+        let f = folders.get_mut(l).expect("ok");
+        if let StampAnswer::Stamp(s) = &mut f.answer
+            && let Some(id) = &mut s.identity
         {
-            identity.evidence.inode = inode;
+            id.evidence.inode = inode;
         }
-        folder.names = names.iter().map(|name| (*name).to_owned()).collect();
+        f.names = owned(names);
     }
 
     pub(super) fn answer_held_checks_for(&self, folder: &Location, answer: &StampAnswer) {
-        let held = self.held_checks.take();
-        for (location, emit) in held {
-            let answer = match location == *folder {
-                true => answer.clone(),
-                false => self.answer_of(&location),
+        for (l, emit) in self.held_checks.take() {
+            let a = if l == *folder {
+                answer.clone()
+            } else {
+                self.answer_of(&l)
             };
-            emit(location, answer);
+            emit(l, a);
         }
     }
 
-    pub(super) fn monitors_requested(&self, location: &Location) -> usize {
-        self.watch_requests
-            .borrow()
-            .iter()
-            .filter(|watched| *watched == location)
-            .count()
-    }
-
-    pub(super) fn notify(&self, location: &Location, change: DirectoryChange) {
-        let notify = self.monitors.borrow().get(location).cloned();
-        notify.expect("a requested monitor")(change);
-    }
-
     pub(super) fn answer_held_checks(&self) {
-        let held = self.held_checks.take();
-        for (location, emit) in held {
-            emit(location.clone(), self.answer_of(&location));
+        for (l, emit) in self.held_checks.take() {
+            emit(l.clone(), self.answer_of(&l));
         }
     }
 
     pub(super) fn answer_held_check(&self, folder: &Location) {
-        let held = std::mem::take(&mut *self.held_checks.borrow_mut());
-        let (answered, waiting): (Vec<_>, Vec<_>) = held
+        let (ans, wait): (Vec<_>, Vec<_>) = self
+            .held_checks
+            .take()
             .into_iter()
-            .partition(|(location, _)| location == folder);
-        self.held_checks.replace(waiting);
-        for (location, emit) in answered {
-            emit(location.clone(), self.answer_of(&location));
+            .partition(|(l, _)| l == folder);
+        self.held_checks.replace(wait);
+        for (l, emit) in ans {
+            emit(l.clone(), self.answer_of(&l));
         }
     }
 
     pub(super) fn answer_held_validations(&self) {
-        let held = self.held_validations.take();
-        for (location, emit, cancelled) in held {
+        for (l, emit, cancelled) in self.held_validations.take() {
             if !cancelled.get() {
-                emit(self.validate_location(&location));
+                emit(self.validate_location(&l));
             }
         }
+    }
+
+    pub(super) fn monitors_requested(&self, l: &Location) -> usize {
+        self.watch_requests
+            .borrow()
+            .iter()
+            .filter(|w| *w == l)
+            .count()
+    }
+
+    pub(super) fn notify(&self, l: &Location, change: DirectoryChange) {
+        self.monitors.borrow().get(l).cloned().expect("ok")(change);
     }
 
     fn answering(&self) -> bool {
         self.responsiveness.get() == Responsiveness::Answering
     }
 
-    fn mount_of(&self, location: &Location) -> Option<MountToken> {
-        match self.answer_of(location) {
-            StampAnswer::Stamp(stamp) => stamp.mount,
+    fn mount_of(&self, l: &Location) -> Option<MountToken> {
+        match self.answer_of(l) {
+            StampAnswer::Stamp(s) => s.mount,
             _ => None,
         }
     }
 
-    fn lane_busy(&self, location: &Location) -> bool {
-        let Some(mount) = self.mount_of(location) else {
-            return false;
-        };
-        self.background_load_on(&mount) || self.check_on(&mount)
-    }
-
-    fn background_load_on(&self, mount: &MountToken) -> bool {
-        self.held_loads.borrow().iter().any(|(request, _)| {
-            request.background && self.mount_of(&request.location).as_ref() == Some(mount)
+    fn lane_busy(&self, l: &Location) -> bool {
+        self.mount_of(l).is_some_and(|m| {
+            self.held_loads
+                .borrow()
+                .iter()
+                .any(|(r, _)| r.background && self.mount_of(&r.location).as_ref() == Some(&m))
+                || self
+                    .held_checks
+                    .borrow()
+                    .iter()
+                    .any(|(c, _)| self.mount_of(c).as_ref() == Some(&m))
         })
-    }
-
-    fn check_on(&self, mount: &MountToken) -> bool {
-        self.held_checks
-            .borrow()
-            .iter()
-            .any(|(checked, _)| self.mount_of(checked).as_ref() == Some(mount))
     }
 }
 
 impl FileSource for Folders {
-    fn validate_location(&self, location: &Location) -> Result<(), LocationValidationError> {
-        match self.answer_of(location) {
+    fn validate_location(&self, l: &Location) -> Result<(), LocationValidationError> {
+        match self.answer_of(l) {
             StampAnswer::Stamp(_) => Ok(()),
             _ => Err(LocationValidationError::Missing),
         }
@@ -295,83 +268,60 @@ impl FileSource for Folders {
 
     fn validate_location_async(
         &self,
-        location: Location,
+        l: Location,
         emit: Rc<dyn Fn(Result<(), LocationValidationError>)>,
     ) -> LoadHandle {
-        self.validations.borrow_mut().push(location.clone());
         if !self.hold_validations.get() {
-            emit(self.validate_location(&location));
-            return LoadHandle::new(|| {});
+            emit(self.validate_location(&l));
+            return ok();
         }
         let cancelled = Rc::new(Cell::new(false));
         self.held_validations
             .borrow_mut()
-            .push((location, emit, cancelled.clone()));
+            .push((l, emit, cancelled.clone()));
         LoadHandle::new(move || cancelled.set(true))
     }
 
-    fn enumerate(&self, request: DirectoryRequest, emit: Emit) -> LoadHandle {
-        self.loads.borrow_mut().push(request.location.clone());
+    fn enumerate(&self, req: DirectoryRequest, emit: Emit) -> LoadHandle {
+        self.loads.borrow_mut().push(req.location.clone());
         if self.queue_loads.get() {
-            self.queued_loads.borrow_mut().push((request, emit));
-            return LoadHandle::new(|| {});
+            self.queued_loads.borrow_mut().push((req, emit));
+        } else if req.background && self.lane_busy(&req.location) {
+            emit(fail_ev(req.id, "timeout", true));
+        } else if !self.answering() && self.probes_run_out_of_time.get() {
+            emit(fin_ev(req.id, true));
+        } else if self.begin_load(&req, &emit) {
+            if self.hold_loads.get() {
+                self.held_loads.borrow_mut().push((req, emit));
+            } else {
+                self.finish_load(&req, &emit);
+            }
         }
-        if request.background && self.lane_busy(&request.location) {
-            emit(DirectoryEvent::Failed {
-                request_id: request.id,
-                message: "The operation timed out".to_owned(),
-                refused: true,
-                denied: false,
-            });
-            return LoadHandle::new(|| {});
-        }
-        if !self.answering() && self.probes_run_out_of_time.get() {
-            emit(DirectoryEvent::Finished {
-                request_id: request.id,
-                truncated: true,
-                can_trash: None,
-                can_delete: None,
-            });
-            return LoadHandle::new(|| {});
-        }
-        if !self.begin_load(&request, &emit) {
-            return LoadHandle::new(|| {});
-        }
-        if self.hold_loads.get() {
-            self.held_loads.borrow_mut().push((request, emit));
-        } else {
-            self.finish_load(&request, &emit);
-        }
-        LoadHandle::new(|| {})
+        ok()
     }
 
     fn start_watch(
         &self,
-        request: WatchRequest,
+        req: WatchRequest,
         notify: Notify,
         report: Rc<dyn Fn(Watching)>,
     ) -> LoadHandle {
-        let location = request.location;
-        self.monitors.borrow_mut().insert(location.clone(), notify);
-        self.watch_requests.borrow_mut().push(location.clone());
-        let watching = self
-            .folders
-            .borrow()
-            .get(&location)
-            .and_then(|folder| folder.watching);
-        if let Some(watching) = watching {
-            report(watching);
+        let l = req.location;
+        self.monitors.borrow_mut().insert(l.clone(), notify);
+        self.watch_requests.borrow_mut().push(l.clone());
+        if let Some(w) = self.folders.borrow().get(&l).and_then(|f| f.watching) {
+            report(w);
         }
-        LoadHandle::new(|| {})
+        ok()
     }
 
-    fn responsiveness(&self, _location: &Location) -> Responsiveness {
+    fn responsiveness(&self, _: &Location) -> Responsiveness {
         self.responsiveness.get()
     }
 
     fn follow_responsiveness(&self, notify: Rc<dyn Fn()>) -> LoadHandle {
         self.followers.borrow_mut().push(notify);
-        LoadHandle::new(|| {})
+        ok()
     }
 
     fn check_stamps(
@@ -379,20 +329,17 @@ impl FileSource for Folders {
         locations: Vec<Location>,
         emit: Rc<dyn Fn(Location, StampAnswer)>,
     ) -> LoadHandle {
-        let busy: Vec<bool> = locations
-            .iter()
-            .map(|location| self.lane_busy(location))
-            .collect();
-        for (location, busy) in locations.into_iter().zip(busy) {
-            self.checks.borrow_mut().push(location.clone());
-            if busy || !self.answering() {
-                emit(location, StampAnswer::Unresponsive);
+        let busy: Vec<bool> = locations.iter().map(|l| self.lane_busy(l)).collect();
+        for (l, is_busy) in locations.into_iter().zip(busy) {
+            self.checks.borrow_mut().push(l.clone());
+            if is_busy || !self.answering() {
+                emit(l, StampAnswer::Unresponsive);
             } else if self.hold_checks.get() {
-                self.held_checks.borrow_mut().push((location, emit.clone()));
+                self.held_checks.borrow_mut().push((l, emit.clone()));
             } else {
-                emit(location.clone(), self.answer_of(&location));
+                emit(l.clone(), self.answer_of(&l));
             }
         }
-        LoadHandle::new(|| {})
+        ok()
     }
 }

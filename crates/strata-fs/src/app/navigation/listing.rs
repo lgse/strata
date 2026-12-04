@@ -22,6 +22,21 @@ impl NavigationState {
     pub fn prefer_location_on_load(&mut self, depth: usize, location: Location) {
         if let Some(column) = self.columns.get_mut(depth) {
             column.preferred_on_load = Some(location);
+            column.preferred_fallback_position = None;
+            column.select_first_on_load = false;
+        }
+    }
+
+    /// Like `prefer_location_on_load`, landing near `fallback_position` when `location` is gone.
+    pub fn prefer_location_or_position_on_load(
+        &mut self,
+        depth: usize,
+        location: Location,
+        fallback_position: usize,
+    ) {
+        if let Some(column) = self.columns.get_mut(depth) {
+            column.preferred_on_load = Some(location);
+            column.preferred_fallback_position = Some(fallback_position);
             column.select_first_on_load = false;
         }
     }
@@ -29,6 +44,7 @@ impl NavigationState {
     pub fn select_locations_on_load(&mut self, depth: usize, targets: Vec<Location>) {
         if let Some(column) = self.columns.get_mut(depth) {
             column.preferred_on_load = None;
+            column.preferred_fallback_position = None;
             column.selected = None;
             column.selected_locations.clear();
             column.selection_anchor = None;
@@ -146,14 +162,27 @@ impl NavigationState {
     }
 
     /// Entries must arrive pre-sorted; the caller marks the load finished and publishes.
+    #[cfg(test)]
     pub fn install_snapshot(
         &mut self,
         request_id: RequestId,
         entries: Vec<FileEntry>,
     ) -> Option<usize> {
+        self.install_snapshot_with_uniqueness(request_id, entries, None)
+    }
+
+    pub(crate) fn install_snapshot_with_uniqueness(
+        &mut self,
+        request_id: RequestId,
+        entries: Vec<FileEntry>,
+        unique_locations: Option<bool>,
+    ) -> Option<usize> {
         let (depth, column) = self.column_for_request_mut(request_id)?;
         column.entries = entries;
         column.invalidate_entry_indexes();
+        if let Some(unique) = unique_locations {
+            let _ = column.each_location_once.set(unique);
+        }
         if let Some(selected_location) = column.selection_target.clone() {
             column.select_target(&selected_location);
         }
@@ -170,8 +199,6 @@ impl NavigationState {
         })
     }
 
-    /// Returns the finished depth and whether completing the listing moved the cursor,
-    /// which batch loads have not published yet.
     pub fn finish(
         &mut self,
         request_id: RequestId,
@@ -270,12 +297,11 @@ impl ColumnState {
         self.pending_reveal.clear();
         self.selection_from_reveal = false;
         self.preferred_on_load = None;
+        self.preferred_fallback_position = None;
         self.open_child_on_load = None;
         self.reload_cursor = None;
     }
 
-    /// Selects `position` as a load's automatic choice: cursor, single selection and
-    /// anchor, marked so a later cursor move does not carry it along.
     pub(super) fn select_loaded_entry(&mut self, position: usize) {
         let location = self.entries[position].location.clone();
         self.selected = Some(position);
@@ -293,8 +319,6 @@ impl ColumnState {
         }
     }
 
-    /// An explicit target, or a selection the load already restored, wins over the
-    /// preferred entry.
     pub(super) fn resolve_preferred_on_load(&mut self) {
         if !self.pending_reveal.is_empty() || self.selected.is_some() {
             return;
@@ -311,12 +335,11 @@ impl ColumnState {
             return;
         };
         self.preferred_on_load = None;
+        self.preferred_fallback_position = None;
         self.pending_selection.clear();
         self.select_loaded_entry(position);
     }
 
-    /// Unlike the preferred entry, the open folder has no fallback: a cursor on
-    /// another entry would make file commands act on it.
     fn resolve_open_child_on_load(&mut self) {
         if !self.pending_reveal.is_empty() || self.selected.is_some() {
             return;
@@ -336,15 +359,13 @@ impl ColumnState {
         place_committed_cursor(self, position);
     }
 
-    /// Picks that need the complete listing: the first row shown for a grouped first
-    /// visit or a preferred entry that never arrived, and a cursor-only neighbour for a
-    /// reloaded cursor whose entry is gone. Returns whether the cursor moved.
     pub(super) fn complete_load_selection(&mut self) -> bool {
         let before = self.selected;
         self.open_child_on_load = None;
-        let wants_first_row = self.preferred_on_load.take().is_some() || self.select_first_on_load;
-        if wants_first_row && self.awaits_fallback_cursor() {
-            self.select_first_displayed_entry();
+        let preferred_fallback = self.preferred_fallback_position.take();
+        let wants_fallback = self.preferred_on_load.take().is_some() || self.select_first_on_load;
+        if wants_fallback && self.awaits_fallback_cursor() {
+            self.select_fallback_entry(preferred_fallback);
         }
         if let Some(previous) = self.reload_cursor.take()
             && self.awaits_fallback_cursor()
@@ -355,6 +376,19 @@ impl ColumnState {
             }
         }
         self.selected != before
+    }
+
+    fn select_fallback_entry(&mut self, fallback_position: Option<usize>) {
+        match fallback_position {
+            Some(previous) => {
+                self.pending_selection.clear();
+                if let Some(position) = self.visible_neighbor(previous.min(self.entries.len() - 1))
+                {
+                    self.select_loaded_entry(position);
+                }
+            }
+            None => self.select_first_displayed_entry(),
+        }
     }
 
     pub(super) fn resolve_pending_reveal(&mut self) {
@@ -384,6 +418,7 @@ impl ColumnState {
         self.load_cursor = None;
         self.selection_from_reveal = true;
         self.preferred_on_load = None;
+        self.preferred_fallback_position = None;
         self.open_child_on_load = None;
         self.reload_cursor = None;
     }

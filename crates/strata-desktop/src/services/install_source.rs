@@ -48,6 +48,11 @@ impl InstallSource {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn is_detected_for_test() -> bool {
+        DETECTED.get().is_some()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn seed_for_test(marker: &str) {
         let managed = toml::from_str::<ManagedInstall>(marker).expect("install marker");
         assert!(

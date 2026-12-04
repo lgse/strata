@@ -3,42 +3,26 @@
 use super::*;
 
 #[test]
-fn hung_verifier_is_terminated() {
-    let result = run(
-        Command::new("sh").args(["-c", "exec sleep 60"]),
-        &InstallCancel::new(),
-        Duration::from_millis(50),
-    );
-    assert!(matches!(result, Err(InstallStop::Failed(message)) if message.contains("timed out")));
-}
-
-#[test]
-fn verifier_output_is_bounded() {
-    let result = run(
-        Command::new("sh").args(["-c", "exec yes"]),
-        &InstallCancel::new(),
-        Duration::from_secs(2),
+fn verifier_command_enforces_timeout_output_cap_and_cancellation() {
+    assert!(
+        matches!(run(Command::new("sh").args(["-c", "exec sleep 60"]), &InstallCancel::new(), Duration::from_millis(50)), Err(InstallStop::Failed(m)) if m.contains("timed out"))
     );
     assert!(
-        matches!(result, Err(InstallStop::Failed(message)) if message.contains("too much output"))
+        matches!(run(Command::new("sh").args(["-c", "exec yes"]), &InstallCancel::new(), Duration::from_secs(2)), Err(InstallStop::Failed(m)) if m.contains("too much output"))
     );
-}
-
-#[test]
-fn running_verifier_can_be_cancelled() {
     let cancel = InstallCancel::new();
-    let worker_cancel = cancel.clone();
+    let c2 = cancel.clone();
     let worker = std::thread::spawn(move || {
         run(
             Command::new("sh").args(["-c", "exec sleep 60"]),
-            &worker_cancel,
+            &c2,
             Duration::from_secs(2),
         )
     });
     std::thread::sleep(Duration::from_millis(50));
     cancel.cancel();
     assert!(matches!(
-        worker.join().expect("join verifier"),
+        worker.join().expect("ok"),
         Err(InstallStop::Cancelled)
     ));
 }

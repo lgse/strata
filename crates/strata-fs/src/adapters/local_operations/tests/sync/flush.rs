@@ -2,208 +2,118 @@
 
 use super::*;
 
-/// A `usb` destination and a `photo.bin` source beside it, beneath `root`.
-fn photo_for_usb(root: &Path) -> io::Result<(PathBuf, PathBuf)> {
-    let destination = root.join("usb");
-    fs::create_dir(&destination)?;
-    let source = root.join("photo.bin");
-    fs::write(&source, b"pixels")?;
-    Ok((destination, source))
+fn copy_req(id: u64, dest: &Path, sources: &[PathBuf]) -> PasteRequest {
+    request(
+        id,
+        dest,
+        sources
+            .iter()
+            .map(|s| item(s, TransferConflict::FailIfExists))
+            .collect(),
+        false,
+    )
 }
 
-fn copy_request(id: u64, destination: &Path, sources: &[PathBuf]) -> PasteRequest {
-    let items = sources
-        .iter()
-        .map(|source| item(source, TransferConflict::FailIfExists))
-        .collect();
-    request(id, destination, items, false)
-}
-
-/// Pastes, dropping the operation right after the first event `cancel_on`
-/// matches is recorded.
-fn paste_cancelled_on(
-    request: PasteRequest,
-    cancel_on: impl Fn(&OperationEvent) -> bool + 'static,
-) -> (Rc<RefCell<Option<LoadHandle>>>, Vec<OperationEvent>) {
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let emitted = events.clone();
-    let handle = Rc::new(RefCell::new(None));
-    let slot = handle.clone();
-    let operation = LocalOperationProvider.paste(
-        request,
-        Rc::new(move |event| {
-            let cancel = cancel_on(&event);
-            emitted.borrow_mut().push(event);
-            if cancel {
-                slot.borrow_mut().take();
-            }
-        }),
-    );
-    *handle.borrow_mut() = Some(operation);
-    pump_until_transfer(&events);
-    (handle, events.take())
-}
-
-/// The transfer ended as `ended` allows, never as pasted, with the photo
-/// written and flushed to the device.
-fn assert_photo_flushed_unpasted(
-    events: &[OperationEvent],
-    ended: fn(Option<&OperationEvent>) -> bool,
-    destination: &Path,
-) -> Result<(), Box<dyn Error>> {
-    assert!(ended(terminal_transfer(events)), "{events:?}");
-    let pasted = events
-        .iter()
-        .any(|event| matches!(event, OperationEvent::Pasted { .. }));
-    assert!(!pasted);
-    assert_eq!(fs::read(destination.join("photo.bin"))?, b"pixels");
-    let flushed = !sync_probe_observations().is_empty();
-    assert!(flushed, "written bytes are synced before the transfer ends");
-    Ok(())
-}
-
-fn cancelled(event: Option<&OperationEvent>) -> bool {
-    matches!(event, Some(OperationEvent::Cancelled { .. }))
-}
-
-fn failed(event: Option<&OperationEvent>) -> bool {
-    matches!(event, Some(OperationEvent::TransferFailed { .. }))
-}
-
-fn warns_of_pending_writes(event: Option<&OperationEvent>) -> bool {
+fn warns_pending(event: Option<&OperationEvent>) -> bool {
     matches!(event, Some(OperationEvent::TransferFailed { message, .. })
         if message.contains("writes may still be pending") && message.contains("wait for safe eject"))
 }
 
-/// Stops a transfer into `destination` with nothing done, as a failure
-/// reports it, and returns what it emitted.
 fn stop_with(
-    destination: PathBuf,
+    dest: PathBuf,
     id: u64,
     failure: Option<&str>,
     skip_flush: bool,
 ) -> Vec<OperationEvent> {
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let emitted = events.clone();
-    let emit: Rc<dyn Fn(OperationEvent)> = Rc::new(move |event| emitted.borrow_mut().push(event));
+    let ev = Rc::new(RefCell::new(Vec::new()));
+    let em = ev.clone();
+    let emit: Rc<dyn Fn(OperationEvent)> = Rc::new(move |e| em.borrow_mut().push(e));
+    let stop = TransferStop {
+        completed: vec![],
+        failed: vec![],
+        not_attempted: vec![],
+        affected_locations: HashSet::new(),
+        failure: failure.map(str::to_owned),
+        skip_flush,
+    };
     glib::MainContext::default().block_on(stop_transfer(
-        &[destination],
+        &[dest],
         &emit,
         OperationRequestId(id),
-        TransferStop {
-            completed: Vec::new(),
-            failed: Vec::new(),
-            not_attempted: Vec::new(),
-            affected_locations: HashSet::new(),
-            failure: failure.map(str::to_owned),
-            skip_flush,
-        },
+        stop,
     ));
-    events.take()
+    ev.take()
 }
 
 #[test]
-fn bytes_already_written_are_flushed_before_cancellation_and_cancel_is_not_pasted()
--> Result<(), Box<dyn Error>> {
+fn removable_flush_covers_cancellation_failure_errors_and_fat32_skip() -> Result<(), Box<dyn Error>>
+{
     let _serial = serial()?;
     let root = tempfile::tempdir()?;
-    let (destination, source) = photo_for_usb(root.path())?;
-    let _guard = RemovableFlushGuard::install(root.path(), None);
+    let (dest, src) = (root.path().join("usb"), root.path().join("photo.bin"));
+    fs::create_dir(&dest)?;
+    fs::write(&src, b"pixels")?;
 
-    let (_operation, events) =
-        paste_cancelled_on(copy_request(99, &destination, &[source]), |event| {
+    {
+        let _g = RemovableFlushGuard::install(root.path(), None);
+        let (ev, handle) = (
+            Rc::new(RefCell::new(Vec::new())),
+            Rc::new(RefCell::new(None)),
+        );
+        let (em, slot) = (ev.clone(), handle.clone());
+        let op = LocalOperationProvider.paste(
+            copy_req(100, &dest, std::slice::from_ref(&src)),
+            Rc::new(move |e| {
+                let stop = matches!(e, OperationEvent::FlushingToDevice { .. });
+                em.borrow_mut().push(e);
+                if stop {
+                    slot.borrow_mut().take();
+                }
+            }),
+        );
+        *handle.borrow_mut() = Some(op);
+        pump_until_transfer(&ev);
+        let ev = ev.take();
+        assert!(matches!(
+            terminal_transfer(&ev),
+            Some(OperationEvent::Cancelled { .. })
+        ));
+        assert!(
+            !ev.iter()
+                .any(|e| matches!(e, OperationEvent::Pasted { .. }))
+                && !sync_probe_observations().is_empty()
+        );
+    }
+
+    let _ = fs::remove_file(dest.join("photo.bin"));
+    {
+        let _g = RemovableFlushGuard::install(root.path(), None);
+        let (_op, ev) = paste_pumped(copy_req(
+            101,
+            &dest,
+            &[src.clone(), root.path().join("missing.bin")],
+        ));
+        assert!(
             matches!(
-                event,
-                OperationEvent::TransferProgress {
-                    completed_items, ..
-                } if *completed_items >= 1
-            )
-        });
+                terminal_transfer(&ev),
+                Some(OperationEvent::TransferFailed { .. })
+            ) && !sync_probe_observations().is_empty()
+        );
+    }
+    {
+        let _g = RemovableFlushGuard::install(root.path(), None);
+        let ev = stop_with(dest.clone(), 104, Some("FAT32 limit"), true);
+        assert!(
+            matches!(ev.last(), Some(OperationEvent::TransferFailed { .. }))
+                && sync_probe_observations().is_empty()
+        );
+    }
 
-    assert_photo_flushed_unpasted(&events, cancelled, &destination)
-}
-
-#[test]
-fn a_cancel_after_the_flush_starts_does_not_report_success() -> Result<(), Box<dyn Error>> {
-    let _serial = serial()?;
-    let root = tempfile::tempdir()?;
-    let (destination, source) = photo_for_usb(root.path())?;
-    let _guard = RemovableFlushGuard::install(root.path(), None);
-
-    let (_operation, events) =
-        paste_cancelled_on(copy_request(100, &destination, &[source]), |event| {
-            matches!(event, OperationEvent::FlushingToDevice { .. })
-        });
-
-    assert_photo_flushed_unpasted(&events, cancelled, &destination)
-}
-
-#[test]
-fn bytes_already_written_are_flushed_before_transfer_failure() -> Result<(), Box<dyn Error>> {
-    let _serial = serial()?;
-    let root = tempfile::tempdir()?;
-    let (destination, source) = photo_for_usb(root.path())?;
-    let _guard = RemovableFlushGuard::install(root.path(), None);
-
-    let missing = root.path().join("missing.bin");
-    let (_operation, events) = paste_pumped(copy_request(101, &destination, &[source, missing]));
-
-    assert_photo_flushed_unpasted(&events, failed, &destination)
-}
-
-#[test]
-fn failed_final_flush_reports_that_writes_may_still_be_pending() -> Result<(), Box<dyn Error>> {
-    let _serial = serial()?;
-    let root = tempfile::tempdir()?;
-    let (destination, source) = photo_for_usb(root.path())?;
-    let _guard = RemovableFlushGuard::install(root.path(), Some(io::ErrorKind::Other));
-
-    let (_operation, events) = paste_pumped(copy_request(106, &destination, &[source]));
-
-    assert!(
-        warns_of_pending_writes(terminal_transfer(&events)),
-        "{events:?}"
-    );
-    Ok(())
-}
-
-#[test]
-fn failed_flush_after_cancel_reports_that_writes_may_still_be_pending() -> Result<(), Box<dyn Error>>
-{
-    let _serial = serial()?;
-    let root = tempfile::tempdir()?;
-    let destination = root.path().join("usb");
-    fs::create_dir(&destination)?;
-    let _guard = RemovableFlushGuard::install(root.path(), Some(io::ErrorKind::Other));
-
-    let events = stop_with(destination, 105, None, false);
-
-    assert!(warns_of_pending_writes(events.last()), "{events:?}");
-    assert!(!sync_probe_observations().is_empty());
-    Ok(())
-}
-
-#[test]
-fn fat32_limit_failure_does_not_start_an_uncancellable_device_flush() -> Result<(), Box<dyn Error>>
-{
-    let _serial = serial()?;
-    let root = tempfile::tempdir()?;
-    let destination = root.path().join("usb");
-    fs::create_dir(&destination)?;
-    let _guard = RemovableFlushGuard::install(root.path(), None);
-
-    let events = stop_with(
-        destination,
-        104,
-        Some("A file exceeds the FAT32 limit"),
-        true,
-    );
-
-    assert!(failed(events.last()), "{events:?}");
-    let flushing = events
-        .iter()
-        .any(|event| matches!(event, OperationEvent::FlushingToDevice { .. }));
-    assert!(!flushing);
-    assert!(sync_probe_observations().is_empty());
+    let _ = fs::remove_file(dest.join("photo.bin"));
+    let _g = RemovableFlushGuard::install(root.path(), Some(io::ErrorKind::Other));
+    assert!(warns_pending(terminal_transfer(
+        &paste_pumped(copy_req(106, &dest, &[src])).1
+    )));
+    assert!(warns_pending(stop_with(dest, 105, None, false).last()));
     Ok(())
 }

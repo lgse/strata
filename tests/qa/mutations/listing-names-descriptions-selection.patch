@@ -1,0 +1,11 @@
+diff --git a/crates/strata-app/src/single/mod.rs b/crates/strata-app/src/single/mod.rs
+--- a/crates/strata-app/src/single/mod.rs
++++ b/crates/strata-app/src/single/mod.rs
+@@ -234,6 +234,7 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
+         interrupted::<V>,
+     )
+     .name(title::<V>(app))
++    .keys_by_host()
+     .description(described::<V>(app))
+     .announce(|_: &App, a| crate::footer::selection_announcement(a))
+     .settings(live_keys(app, single))

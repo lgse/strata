@@ -8,67 +8,55 @@ use std::{
 use super::{Contents, Policy, Writer};
 
 #[test]
-fn jobs_run_one_at_a_time_in_order_and_survive_a_panicking_job() {
+fn writer_serializes_jobs_survives_panics_coalesces_saves_and_tracks_rereads() {
     let writer = Writer::start("strata-settings-test");
     let ran = Arc::new(Mutex::new(Vec::new()));
     let held = writer.hold();
     let answers: Vec<_> = (0..3)
-        .map(|index| {
+        .map(|i| {
             let ran = ran.clone();
             writer.run(move || {
-                assert_ne!(index, 1, "an injected failure");
+                assert_ne!(i, 1, "injected failure");
                 ran.lock()
-                    .expect("ran")
-                    .push((index, std::thread::current().id()));
-                index
+                    .expect("ok")
+                    .push((i, std::thread::current().id()));
+                i
             })
         })
         .collect();
-    assert!(!writer.flush(Duration::from_millis(50)));
-    assert!(ran.lock().expect("ran").is_empty());
+    assert!(!writer.flush(Duration::from_millis(50)) && ran.lock().expect("ok").is_empty());
     drop(held);
     assert!(writer.flush(Duration::from_secs(10)));
-    let ran = ran.lock().expect("ran").clone();
-    assert_eq!(
-        ran.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
-        [0, 2]
-    );
+    let ran = ran.lock().expect("ok").clone();
+    assert_eq!(ran.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 2]);
     assert!(
         ran.iter()
-            .all(|(_, thread)| *thread != std::thread::current().id())
+            .all(|(_, tid)| *tid != std::thread::current().id())
     );
-    let answers: Vec<_> = answers
+    let got: Vec<_> = answers
         .into_iter()
-        .map(|mut answer| answer.try_recv().ok().flatten())
+        .map(|mut a| a.try_recv().ok().flatten())
         .collect();
-    assert_eq!(answers, [Some(0), None, Some(2)]);
-}
+    assert_eq!(got, [Some(0), None, Some(2)]);
 
-#[test]
-fn a_waiting_save_takes_the_newest_contents_for_its_path() {
-    let writer = Writer::start("strata-settings-test");
-    let directory = tempfile::tempdir().expect("fixture");
+    let dir = tempfile::tempdir().expect("ok");
     let (settings, state, gone) = (
-        directory.path().join("config/settings.toml"),
-        directory.path().join("state.json"),
-        directory.path().join("tabs.toml"),
+        dir.path().join("config/settings.toml"),
+        dir.path().join("state.json"),
+        dir.path().join("tabs.toml"),
     );
-    std::fs::write(&gone, b"old tabs").expect("saved tabs");
+    std::fs::write(&gone, b"old tabs").expect("ok");
     let produced = Arc::new(Mutex::new(Vec::new()));
     let held = writer.hold();
-    let answers: Vec<_> = ["first", "second"]
+    let save_answers: Vec<_> = ["first", "second"]
         .into_iter()
         .map(|contents| {
             let produced = produced.clone();
-            writer.save(
-                settings.clone(),
-                Contents::Produced(Box::new(move || {
-                    produced.lock().expect("produced").push(contents);
-                    Ok(contents.as_bytes().to_vec())
-                })),
-                Policy::Config,
-                None,
-            )
+            let prod = Contents::Produced(Box::new(move || {
+                produced.lock().expect("ok").push(contents);
+                Ok(contents.as_bytes().to_vec())
+            }));
+            writer.save(settings.clone(), prod, Policy::Config, None)
         })
         .collect();
     drop(writer.save(
@@ -80,34 +68,19 @@ fn a_waiting_save_takes_the_newest_contents_for_its_path() {
     drop(writer.save(gone.clone(), Contents::Removed, Policy::State, None));
     drop(held);
     assert!(writer.flush(Duration::from_secs(10)));
-    assert_eq!(*produced.lock().expect("produced"), ["second"]);
-    assert_eq!(std::fs::read(&settings).expect("settings"), b"second");
-    assert_eq!(std::fs::read(&state).expect("state"), b"{}");
+    assert_eq!(*produced.lock().expect("ok"), ["second"]);
+    assert_eq!(std::fs::read(&settings).expect("ok"), b"second");
+    assert_eq!(std::fs::read(&state).expect("ok"), b"{}");
     assert!(!gone.exists());
-    for mut answer in answers {
-        assert!(matches!(answer.try_recv(), Ok(Some(Ok(())))));
-    }
-}
+    assert!(
+        save_answers
+            .into_iter()
+            .all(|mut a| matches!(a.try_recv(), Ok(Some(Ok(Some(_))))))
+    );
 
-#[test]
-fn only_files_another_process_wrote_are_read_again() {
-    let writer = Writer::start("strata-settings-test");
-    let directory = tempfile::tempdir().expect("fixture");
-    let path = directory.path().join("folder-views.toml");
-    let read = |writer: &Writer| {
-        writer
-            .reread(&path, |contents| Ok(contents.to_owned()))
-            .expect("re-read")
-    };
-    drop(writer.save(
-        path.clone(),
-        Contents::Bytes(b"ours".to_vec()),
-        Policy::State,
-        None,
-    ));
-    assert!(writer.flush(Duration::from_secs(10)));
-    assert_eq!(read(writer), None);
-    std::fs::write(&path, b"theirs, longer").expect("another process saves");
-    assert_eq!(read(writer).as_deref(), Some("theirs, longer"));
-    assert_eq!(read(writer), None);
+    let reread = || writer.reread(&state, |c| Ok(c.to_owned())).expect("ok");
+    assert_eq!(reread(), None);
+    std::fs::write(&state, b"{\"external\":true}").expect("ok");
+    assert_eq!(reread().as_deref(), Some("{\"external\":true}"));
+    assert_eq!(reread(), None);
 }

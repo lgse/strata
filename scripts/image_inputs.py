@@ -18,8 +18,7 @@ def digest(path):
 IMAGE_INPUTS = (
     "tests/container/Dockerfile",
     "tests/container/install-packages.sh",
-    "tests/container/gtk/coordinate-probe.py",
-    "tests/container/gtk/gtk-4.22-accessible-bounds.patch",
+    "tests/container/stub-workspace.py",
 )
 
 
@@ -30,7 +29,8 @@ def image_key(repository=REPOSITORY):
 
 
 def crate_manifests(repository=REPOSITORY):
-    return sorted((repository / "crates").glob("*/Cargo.toml"))
+    """Every manifest under crates/, as .dockerignore lets them into the image's build."""
+    return sorted((repository / "crates").rglob("Cargo.toml"))
 
 
 def dependency_key(repository=REPOSITORY):
@@ -42,7 +42,7 @@ def dependency_key(repository=REPOSITORY):
 
 
 def source_key(repository=REPOSITORY):
-    files = [repository / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")]
+    files = [repository / name for name in ("Cargo.toml", "Cargo.lock")]
     for directory in ("src", "data", "crates"):
         files.extend(path for path in (repository / directory).rglob("*") if path.is_file())
     inputs = [(str(path.relative_to(repository)), digest(path)) for path in sorted(files)]

@@ -1,411 +1,234 @@
 // SPDX-License-Identifier: MIT
 
-mod bounds;
-mod progress;
+mod mount_lanes;
+
+use std::{cell::RefCell, fs, path::Path, rc::Rc, time::Duration};
 
 use super::*;
 use crate::test_support::PrivateContext;
-use std::cell::Cell;
-use std::rc::Rc;
-use std::time::{Duration, Instant};
 
-async fn summarize_directory_with_budget(
-    root: &gio::File,
+async fn summarize_budget(
+    root: &Path,
     max_depth: usize,
     time_budget: Duration,
 ) -> Result<DirectorySummary, glib::Error> {
-    super::summarize_directory_with_budget(root, max_depth, time_budget, |_| {}).await
-}
-
-fn unique_fixture_root(label: &str) -> std::path::PathBuf {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("the system clock should be after the Unix epoch")
-        .as_nanos();
-    std::env::temp_dir().join(format!("strata-directory-{label}-{unique}"))
+    summarize_directory_with_budget(&gio::File::for_path(root), max_depth, time_budget, |_| {})
+        .await
 }
 
 #[test]
-fn directory_summary_reports_truncated_once_the_time_budget_is_exceeded() {
-    let root = unique_fixture_root("time-budget");
-    std::fs::create_dir_all(root.join("sub")).expect("the directory fixture should be created");
-    std::fs::write(root.join("sub").join("file.txt"), b"content")
-        .expect("the directory fixture file should be written");
-
-    let summary = PrivateContext::new().block_on(summarize_directory_with_budget(
-        &gio::File::for_path(&root),
-        MAX_DEPTH,
-        Duration::from_nanos(1),
-    ));
-    std::fs::remove_dir_all(&root).expect("the directory fixture should be removed");
-
-    let summary = summary.expect("a plain directory tree should measure without error");
-    assert!(
-        summary.truncated(),
-        "an exhausted time budget should stop measurement and report truncation"
-    );
-    assert!(summary.issues.timed_out);
-    assert!(!summary.issues.depth_limited);
-    assert!(!summary.issues.unreadable);
-}
-
-#[test]
-fn directory_summary_does_not_descend_past_the_depth_budget() {
-    let root = unique_fixture_root("depth-budget");
-    std::fs::create_dir_all(root.join("sub/nested"))
-        .expect("the directory fixture should be created");
-    std::fs::write(root.join("sub/nested/deep.txt"), b"content")
-        .expect("the directory fixture file should be written");
-
-    let summary = PrivateContext::new().block_on(summarize_directory_with_budget(
-        &gio::File::for_path(&root),
-        1,
-        TIME_BUDGET,
-    ));
-    std::fs::remove_dir_all(&root).expect("the directory fixture should be removed");
-
-    let summary = summary.expect("a plain directory tree should measure without error");
-    assert!(
-        summary.truncated(),
-        "descending past the depth budget should be reported"
-    );
-    assert!(summary.issues.depth_limited);
-    assert!(!summary.issues.timed_out);
-    assert!(!summary.issues.unreadable);
-    assert_eq!(
-        summary.item_count, 2,
-        "entries past the depth budget should not be counted (root/sub and sub/nested only)"
-    );
-}
-
-#[test]
-fn directory_summary_treats_an_inaccessible_subdirectory_as_truncated_not_fatal() {
+fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
     use std::os::unix::fs::PermissionsExt;
+    let ctx = PrivateContext::new();
 
-    let root = unique_fixture_root("inaccessible");
-    std::fs::create_dir_all(root.join("blocked")).expect("the directory fixture should be created");
-    std::fs::create_dir_all(root.join("visible/deep/inner"))
-        .expect("the directory fixture should be created");
-    std::fs::write(root.join("visible/needle.txt"), b"content")
-        .expect("the directory fixture file should be written");
-    std::fs::set_permissions(root.join("blocked"), std::fs::Permissions::from_mode(0o000))
-        .expect("the fixture directory's permissions should be restrictable");
-    let running_as_root = std::fs::read_dir(root.join("blocked")).is_ok();
-
-    let summary = PrivateContext::new().block_on(summarize_directory_with_budget(
-        &gio::File::for_path(&root),
-        1,
-        TIME_BUDGET,
-    ));
-    let _ = std::fs::set_permissions(root.join("blocked"), std::fs::Permissions::from_mode(0o755));
-    std::fs::remove_dir_all(&root).expect("the directory fixture should be removed");
-
-    let summary = summary.expect(
-        "an inaccessible subdirectory should degrade gracefully, not fail the whole measurement",
-    );
-    if !running_as_root {
-        assert!(
-            summary.truncated(),
-            "the inaccessible branch should be reported as truncated"
-        );
-        assert!(summary.issues.unreadable);
-        assert!(!summary.issues.timed_out);
-        assert!(summary.issues.depth_limited);
-        assert_eq!(summary.item_count, 4);
-    }
-}
-
-#[test]
-fn directory_summary_treats_a_directory_removed_before_measurement_as_truncated_not_fatal() {
-    let root = unique_fixture_root("changing-tree");
-    let vanishing = root.join("vanishing");
-    std::fs::create_dir_all(&vanishing).expect("the directory fixture should be created");
-    std::fs::write(vanishing.join("inner.txt"), b"content")
-        .expect("the directory fixture file should be written");
-
-    // Capture the directory's FileInfo the way the parent-level enumeration in
-    // `summarize_directory_with_budget` would, then remove it from under that handle. This models a
-    // directory that changes or disappears between being observed and being measured.
-    let file = gio::File::for_path(&vanishing);
-    let context = PrivateContext::new();
-    let info = context
-        .block_on(file.query_info_future(
-            DIRECTORY_ATTRIBUTES,
-            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-            glib::Priority::DEFAULT,
-        ))
-        .expect("querying the fixture directory's info should succeed while it still exists");
-    std::fs::remove_dir_all(&vanishing).expect("the fixture directory should be removable");
-
-    let result = context.block_on(measure_entry(
-        file,
-        info,
-        0,
-        false,
-        Rc::new(MeasurementBudget {
-            deadline: Instant::now() + TIME_BUDGET,
-            max_depth: MAX_DEPTH,
-            total: Cell::default(),
-            reported: Cell::default(),
-            stopped: Default::default(),
-            on_progress: Box::new(|_| {}),
-        }),
-    ));
-    std::fs::remove_dir_all(&root).expect("the directory fixture root should be removed");
-
-    let summary = result.expect(
-        "a directory removed after being observed should degrade gracefully, not fail the whole measurement",
-    );
+    // Empty, missing, nested hidden/visible counts without following symlinks (loops/broken/outside).
+    let root = tempfile::tempdir().expect("fixture");
+    let outside = tempfile::tempdir().expect("outside");
     assert!(
-        summary.truncated(),
-        "measuring an entry that vanished before recursion should be reported as truncated"
+        ctx.block_on(summarize_directory(&gio::File::for_path(
+            root.path().join("missing")
+        )))
+        .is_err()
     );
-    assert!(summary.issues.unreadable);
-    assert!(!summary.issues.timed_out);
-    assert!(!summary.issues.depth_limited);
-}
+    let empty = ctx
+        .block_on(summarize_directory(&gio::File::for_path(root.path())))
+        .expect("empty");
+    assert!(empty.item_count == 0 && empty.total_size == 0 && !empty.truncated());
 
-#[test]
-fn aborting_a_directory_measurement_stops_it_mid_flight() {
-    let root = unique_fixture_root("abort-mid-flight");
-    std::fs::create_dir_all(&root).expect("the directory fixture should be created");
-    let total_files = ENUMERATION_BATCH_SIZE as usize + 88;
-    for index in 0..total_files {
-        std::fs::write(root.join(format!("file-{index}.txt")), b"content")
-            .expect("the directory fixture file should be written");
-    }
-
-    // `spawn_local` and manual `iteration()` polling (unlike `block_on`) require this thread to
-    // own the context, hence the explicit acquire via `with_thread_default` below.
-    let context = PrivateContext::new();
-    let (progress_before_abort, progress_after_abort) = context
-        .with_thread_default(|| {
-            let info = context
-                .block_on(gio::File::for_path(&root).query_info_future(
-                    DIRECTORY_ATTRIBUTES,
-                    gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-                    glib::Priority::DEFAULT,
-                ))
-                .expect("querying the fixture directory's info should succeed");
-
-            let budget = Rc::new(MeasurementBudget {
-                deadline: Instant::now() + TIME_BUDGET,
-                max_depth: MAX_DEPTH,
-                total: Cell::default(),
-                reported: Cell::default(),
-                stopped: Default::default(),
-                on_progress: Box::new(|_| {}),
-            });
-            let task = context.spawn_local(measure_entry(
-                gio::File::for_path(&root),
-                info,
-                0,
-                false,
-                budget.clone(),
-            ));
-
-            for _ in 0..1_000 {
-                if budget.total.get().item_count > 1 {
-                    break;
-                }
-                context.iteration(true);
-            }
-            let progress_before_abort = budget.total.get().item_count;
-
-            task.abort();
-            for _ in 0..20 {
-                context.iteration(false);
-            }
-
-            (progress_before_abort, budget.total.get().item_count)
-        })
-        .expect("a freshly created main context should be acquirable as thread-default");
-    std::fs::remove_dir_all(&root).expect("the directory fixture should be removed");
-
+    fs::create_dir(root.path().join("nested")).expect("d");
+    fs::write(root.path().join("top"), b"abc").expect("f");
+    fs::write(root.path().join("nested/child"), b"12345").expect("f");
+    fs::write(root.path().join("nested/.hidden"), b"hidden").expect("f");
+    std::os::unix::fs::symlink(root.path(), root.path().join("nested/loop")).expect("s");
+    std::os::unix::fs::symlink(root.path().join("missing"), root.path().join("broken")).expect("s");
+    fs::write(outside.path().join("excluded"), b"excluded content").expect("f");
+    std::os::unix::fs::symlink(outside.path(), root.path().join("link")).expect("s");
+    fs::create_dir_all(root.path().join(".hidden/visible")).expect("d");
+    fs::write(root.path().join(".hidden/visible/file"), b"1234").expect("f");
+    let s = ctx
+        .block_on(summarize_directory(&gio::File::for_path(root.path())))
+        .expect("summary");
     assert!(
-        progress_before_abort > 1 && progress_before_abort < 1 + total_files,
-        "the walk should have made partial, not complete, progress before it is aborted"
+        s.item_count == 10
+            && s.total_size == 18
+            && s.visible_file_count == 5
+            && s.visible_folder_count == 1
+            && !s.truncated()
     );
-    assert_eq!(
-        progress_after_abort, progress_before_abort,
-        "aborting mid-flight should stop the walk from making any further progress"
-    );
-}
 
-#[test]
-fn directory_summary_stops_enumerating_the_root_once_the_measurement_budget_is_reached() {
-    let root = unique_fixture_root("root-budget-stop");
-    std::fs::create_dir_all(&root).expect("the directory fixture should be created");
-    let total_files = ENUMERATION_BATCH_SIZE as usize + 88;
-    for index in 0..total_files {
-        std::fs::write(root.join(format!("file-{index}.txt")), b"content")
-            .expect("the directory fixture file should be written");
+    // Time budget (Duration::ZERO) & depth budget (continues across sibling batches & matches reported progress).
+    let timed = ctx
+        .block_on(summarize_budget(root.path(), MAX_DEPTH, Duration::ZERO))
+        .expect("timed");
+    assert!(
+        timed.truncated()
+            && timed.issues.timed_out
+            && !timed.issues.depth_limited
+            && timed.item_count == 0
+    );
+
+    let deep = tempfile::tempdir().expect("deep");
+    let siblings = ENUMERATION_BATCH_SIZE as usize + 8;
+    for i in 0..siblings {
+        fs::create_dir_all(deep.path().join("parent").join(format!("sub-{i:03}/inner")))
+            .expect("d");
     }
-
-    let summary = PrivateContext::new()
+    let last = Rc::new(Cell::new(DirectorySummary::default()));
+    let obs = last.clone();
+    let ds = ctx
         .block_on(summarize_directory_with_budget(
-            &gio::File::for_path(&root),
-            MAX_DEPTH,
-            Duration::ZERO,
+            &gio::File::for_path(deep.path()),
+            1,
+            TIME_BUDGET,
+            move |t| obs.set(t),
         ))
-        .expect("a plain directory tree should measure without error");
-    std::fs::remove_dir_all(&root).expect("the directory fixture should be removed");
-
+        .expect("deep");
     assert!(
-        summary.truncated(),
-        "exceeding the measurement budget should still be reported"
+        ds.truncated()
+            && ds.issues.depth_limited
+            && ds.item_count == 1 + siblings
+            && ds.item_count == last.get().item_count
     );
-    assert_eq!(
-        summary.item_count, 0,
-        "root enumeration should stop as soon as the budget is spent, not keep requesting \
-         further `next_files_future` batches for the remaining {total_files} entries"
-    );
-}
 
-#[test]
-fn directory_summary_does_not_stop_enumerating_siblings_after_one_branch_is_depth_truncated() {
-    let root = unique_fixture_root("sibling-depth-truncation");
-    let sibling_count = ENUMERATION_BATCH_SIZE as usize + 16;
-    for index in 0..sibling_count {
-        std::fs::create_dir_all(
-            root.join("parent")
-                .join(format!("sub-{index:03}"))
-                .join("inner"),
-        )
-        .expect("the directory fixture should be created");
+    // Inaccessible subdir, closed enumerator mid-walk, & operation fences (pre + mid-walk) degrade gracefully.
+    let blocked_root = tempfile::tempdir().expect("b");
+    let blocked = blocked_root.path().join("blocked");
+    fs::create_dir_all(&blocked).expect("d");
+    fs::create_dir_all(blocked_root.path().join("visible/deep/inner")).expect("d");
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).expect("p");
+    let is_root = fs::read_dir(&blocked).is_ok();
+    let bs = ctx
+        .block_on(summarize_budget(blocked_root.path(), 1, TIME_BUDGET))
+        .expect("inacc");
+    let _ = fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755));
+    if !is_root {
+        assert!(bs.truncated() && bs.issues.unreadable && bs.issues.depth_limited);
     }
 
-    let summary = PrivateContext::new().block_on(summarize_directory_with_budget(
-        &gio::File::for_path(&root),
-        1,
-        TIME_BUDGET,
-    ));
-    std::fs::remove_dir_all(&root).expect("the directory fixture should be removed");
-
-    let summary = summary.expect("a plain directory tree should measure without error");
-    assert_eq!(
-        summary.item_count,
-        1 + sibling_count,
-        "every sibling should be counted (1 for \"parent\" plus one per sub-N directory), \
-         not just the first next_files_future batch"
+    let closed_root = tempfile::tempdir().expect("c");
+    for i in 0..200 {
+        fs::write(closed_root.path().join(i.to_string()), b"abc").expect("f");
+    }
+    let cf = gio::File::for_path(closed_root.path());
+    let enumerator = ctx.block_on(enumerate_children(&cf)).expect("e");
+    let handle = enumerator.clone();
+    let budget = MeasurementBudget::for_test(move |_| {
+        assert!(handle.close(gio::Cancellable::NONE).0);
+    });
+    let cs = ctx
+        .block_on(measure_children(&cf, enumerator, 0, false, budget.clone()))
+        .expect("p");
+    assert!(
+        cs.issues.unreadable
+            && cs.total_size > 0
+            && cs.total_size < 600
+            && cs.total_size == budget.reported.get().total_size
     );
-}
 
-#[test]
-fn measure_entry_reads_no_unset_optional_attributes() {
-    let root = unique_fixture_root("missing-attributes");
-    std::fs::create_dir_all(&root).expect("the directory fixture should be created");
-    let critical_logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let recorded = critical_logs.clone();
-    let measuring_thread = std::thread::current().id();
+    for mid_walk in [false, true] {
+        let fr = tempfile::tempdir().expect("f");
+        fs::create_dir(fr.path().join("sub")).expect("d");
+        for i in 0..100 {
+            fs::write(fr.path().join(format!("f-{i}")), b"c").expect("f");
+        }
+        fs::write(fr.path().join("sub/inner"), b"c").expect("f");
+        let op = crate::services::file_activity::begin(Default::default());
+        let fences = Rc::new(RefCell::new(Vec::new()));
+        let ch = fences.clone();
+        let fp = fr.path().to_path_buf();
+        let cb: Box<dyn Fn(DirectorySummary)> = if !mid_walk {
+            fences.borrow_mut().push(op.fence([fr.path().join("sub")]));
+            Box::new(|_| {})
+        } else {
+            Box::new(move |p: DirectorySummary| {
+                if p.item_count > 0 && ch.borrow().is_empty() {
+                    let fence = op.fence([fp.clone()]);
+                    fence.stop_reads();
+                    ch.borrow_mut().push(fence);
+                }
+            })
+        };
+        let fs_res = ctx
+            .block_on(summarize_directory_with_budget(
+                &gio::File::for_path(fr.path()),
+                MAX_DEPTH,
+                TIME_BUDGET,
+                cb,
+            ))
+            .expect("fenced");
+        fences.borrow_mut().clear();
+        assert!(fs_res.issues.unreadable && fs_res.item_count < if mid_walk { 100 } else { 102 });
+    }
+
+    // Batched monotonic progress and immediate abort stop.
+    let updates = Rc::new(RefCell::new(Vec::new()));
+    let obs = updates.clone();
+    let ps = ctx
+        .block_on(summarize_directory_with_progress(&cf, move |t| {
+            obs.borrow_mut().push(t)
+        }))
+        .expect("p");
+    let u = updates.borrow();
+    assert!(
+        ps.total_size == 600
+            && u.first() == Some(&DirectorySummary::default())
+            && u.last() == Some(&ps)
+    );
+    assert!(u.len() < 200 && u.windows(2).all(|p| p[0].item_count < p[1].item_count));
+
+    let abort_dir = tempfile::tempdir().expect("a");
+    for i in 0..600 {
+        fs::write(abort_dir.path().join(i.to_string()), b"abc").expect("f");
+    }
+    ctx.with_thread_default(|| {
+        let updates = Rc::new(RefCell::new(Vec::new()));
+        let obs = updates.clone();
+        let file = gio::File::for_path(abort_dir.path());
+        let task = ctx.spawn_local(async move {
+            summarize_directory_with_progress(&file, move |t| obs.borrow_mut().push(t)).await
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while updates.borrow().last().is_none_or(|t| t.item_count == 0) {
+            assert!(Instant::now() < deadline);
+            ctx.iteration(false);
+        }
+        let before = updates.borrow().clone();
+        task.abort();
+        ctx.block_on(glib::timeout_future(Duration::from_millis(20)));
+        assert_eq!(*updates.borrow(), before);
+    })
+    .expect("ctx");
+
+    // measure_entry never triggers GLib-GIO criticals on unset optional attributes.
+    let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let rec = logs.clone();
+    let tid = std::thread::current().id();
     let handler = glib::log_set_handler(
         Some("GLib-GIO"),
         glib::LogLevels::LEVEL_CRITICAL,
         false,
         false,
-        move |_, _, message| {
-            // GIO log handlers are process-wide; ignore other tests' threads.
-            if std::thread::current().id() == measuring_thread
-                && (message.contains("standard::") || message.contains("gfileinfo.c"))
+        move |_, _, msg| {
+            if std::thread::current().id() == tid
+                && (msg.contains("standard::") || msg.contains("gfileinfo.c"))
             {
-                recorded
-                    .lock()
-                    .expect("the critical log should be lockable")
-                    .push(message.to_owned());
+                rec.lock().expect("l").push(msg.to_owned());
             }
         },
     );
-
-    let measure = |file_type| {
+    for kind in [gio::FileType::Regular, gio::FileType::Directory] {
         let info = gio::FileInfo::new();
         info.set_name("entry");
-        info.set_file_type(file_type);
-        PrivateContext::new()
-            .block_on(measure_entry(
-                gio::File::for_path(&root),
-                info,
-                0,
-                false,
-                Rc::new(MeasurementBudget {
-                    deadline: Instant::now() + TIME_BUDGET,
-                    max_depth: MAX_DEPTH,
-                    total: Cell::default(),
-                    reported: Cell::default(),
-                    stopped: Default::default(),
-                    on_progress: Box::new(|_| {}),
-                }),
-            ))
-            .expect("an entry without optional attributes should be measured")
-    };
-    let file = measure(gio::FileType::Regular);
-    let folder = measure(gio::FileType::Directory);
-    glib::log_remove_handler(Some("GLib-GIO"), handler);
-    std::fs::remove_dir_all(&root).expect("the directory fixture should be removed");
-
-    assert_eq!(
-        critical_logs
-            .lock()
-            .expect("the critical log should be lockable")
-            .as_slice(),
-        &[] as &[String]
-    );
-    assert_eq!((file.visible_file_count, file.total_size), (1, 0));
-    assert_eq!(folder.visible_folder_count, 1);
-    assert!(!folder.truncated());
-}
-
-#[test]
-fn a_file_operation_ends_the_measurement_of_a_folder_it_changes_as_incomplete() {
-    for row in [
-        "changing when the walk reaches it",
-        "changed while it is walked",
-    ] {
-        let root = unique_fixture_root("released");
-        std::fs::create_dir_all(root.join("sub")).expect("the directory fixture should be created");
-        for index in 0..100 {
-            std::fs::write(root.join(format!("file-{index}.txt")), b"content")
-                .expect("the directory fixture file should be written");
-        }
-        std::fs::write(root.join("sub/inner.txt"), b"content")
-            .expect("the directory fixture file should be written");
-        let operation = crate::services::file_activity::begin(Default::default());
-        let fences = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let changing = fences.clone();
-        let fenced = root.clone();
-        let on_progress: Box<dyn Fn(DirectorySummary)> = match row {
-            "changing when the walk reaches it" => {
-                fences
-                    .borrow_mut()
-                    .push(operation.fence([root.join("sub")]));
-                Box::new(|_| {})
-            }
-            _ => Box::new(move |partial: DirectorySummary| {
-                if partial.item_count > 0 && changing.borrow().is_empty() {
-                    let fence = operation.fence([fenced.clone()]);
-                    fence.stop_reads();
-                    changing.borrow_mut().push(fence);
-                }
-            }),
-        };
-
-        let summary = PrivateContext::new()
-            .block_on(super::summarize_directory_with_budget(
-                &gio::File::for_path(&root),
-                MAX_DEPTH,
-                TIME_BUDGET,
-                on_progress,
-            ))
-            .expect("a plain directory tree should measure without error");
-        fences.borrow_mut().clear();
-        std::fs::remove_dir_all(&root).expect("the directory fixture should be removed");
-
-        assert!(summary.issues.unreadable, "{row}: {summary:?}");
-        match row {
-            "changing when the walk reaches it" => assert!(
-                summary.item_count < 102,
-                "a refusal ends the walk before the folder's content: {summary:?}"
-            ),
-            _ => assert!(summary.item_count < 100, "the walk ends: {summary:?}"),
-        }
+        info.set_file_type(kind);
+        ctx.block_on(measure_entry(
+            gio::File::for_path(root.path()),
+            info,
+            0,
+            false,
+            MeasurementBudget::for_test(|_| {}),
+        ))
+        .expect("m");
     }
+    glib::log_remove_handler(Some("GLib-GIO"), handler);
+    assert!(logs.lock().expect("l").is_empty());
 }

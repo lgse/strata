@@ -1,0 +1,11 @@
+diff --git a/crates/strata-app/src/tenxer/keys.rs b/crates/strata-app/src/tenxer/keys.rs
+--- a/crates/strata-app/src/tenxer/keys.rs
++++ b/crates/strata-app/src/tenxer/keys.rs
+@@ -412,6 +412,6 @@ fn end_results_range(app: &App) -> bool {
+ pub(super) fn listing_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+-    if press.is(PREVIEW) {
++    if false && press.is(PREVIEW) {
+         preview_at_cursor(app, tx);
+         return Some(Outcome::Ran);
+     }
+     let outcome = preview_keys::scroll(app, press, tx)

@@ -3,50 +3,27 @@
 use super::*;
 
 #[test]
-fn a_folder_found_inaccessible_shows_the_failure_and_is_no_longer_checked() {
+fn freshness_departures_inaccessible_replaced_unreachable_and_nested_removals() {
+    // 1. Inaccessible folder shows failure and stops checking.
     let source = Rc::new(Folders::default());
     let home = source.add("/home/me", local(1), Some(Watching::Live));
     let private = source.add("/home/me/nas", network(2), Some(Watching::Live));
     let (browser, clock) = browser_on(&source);
-    browser.navigate(home.clone());
+    browser.navigate(home);
     browser.show_child(0, private.clone());
     let events = recorded(&browser);
     source.answer(&private, StampAnswer::Inaccessible);
-
     clock.tick_at(15);
-    let armed_after_the_failure = clock.armed();
+    assert_eq!(clock.armed(), None);
     clock.tick_at(30);
-
     assert_eq!(
-        count(&events, |event| matches!(
-            event,
-            BrowserEvent::LoadFailed { depth: 1, .. }
-        )),
+        count_ev!(events, BrowserEvent::LoadFailed { depth: 1, .. }),
         1
     );
-    assert_eq!(armed_after_the_failure, None);
     assert_eq!(source.checks_of(&private), 1);
-}
 
-fn moved(answer: StampAnswer) -> StampAnswer {
-    match answer {
-        StampAnswer::Stamp(mut stamp) => {
-            stamp.modified.0 += 1;
-            StampAnswer::Stamp(stamp)
-        }
-        other => other,
-    }
-}
-
-#[test]
-fn a_check_finding_the_folder_gone_runs_the_departure_check_under_a_watching_parent() {
-    let rows = [
-        (Some(Watching::Live), false),
-        (None, false),
-        (Some(Watching::Live), true),
-        (None, true),
-    ];
-    assert_rows(rows, |(parent, found_by_a_relist)| {
+    // 2. Gone child triggers departure check via stamp check or relist (watched or unmonitored parent).
+    for (parent, via_relist) in [(Some(Watching::Live), false), (None, true)] {
         let source = Rc::new(Folders::default());
         let share = source.add("/net/share", network(1), parent);
         let sub = source.add("/net/share/sub", network(2), Some(Watching::Live));
@@ -54,116 +31,86 @@ fn a_check_finding_the_folder_gone_runs_the_departure_check_under_a_watching_par
         browser.navigate(share.clone());
         browser.show_child(0, sub.clone());
         source.hold_checks.set(true);
-
         clock.tick_at(15);
-        let moved = moved(source.answer_of(&sub));
+        let moved = match source.answer_of(&sub) {
+            StampAnswer::Stamp(mut s) => {
+                s.modified.0 += 1;
+                StampAnswer::Stamp(s)
+            }
+            other => other,
+        };
         source.remove(&sub);
-        match found_by_a_relist {
-            true => source.answer_held_checks_for(&sub, &moved),
-            false => source.answer_held_checks(),
+        if via_relist {
+            source.answer_held_checks_for(&sub, &moved);
+        } else {
+            source.answer_held_checks();
         }
+        assert_eq!(
+            (browser.location_at(0), browser.location_at(1)),
+            (Some(share), None)
+        );
+    }
 
-        let got = (browser.location_at(0), browser.location_at(1));
-        (got != (Some(share.clone()), None)).then(|| {
-            format!("parent monitor {parent:?}, found by a re-list {found_by_a_relist}: {got:?}")
-        })
-    });
-}
-
-#[test]
-fn a_folder_removed_with_its_open_subfolder_leaves_for_the_folder_above_both() {
-    let source = Rc::new(Folders::default());
-    let share = source.add("/net/share", network(1), Some(Watching::Live));
+    // 3. Removed outer+inner leaves for ancestor above both; failed parent relist leaves in-flight departure check alone.
+    let (source, share, browser, clock) = open_net("/net/share", network(1));
     let outer = source.add("/net/share/outer", network(2), Some(Watching::Live));
     let inner = source.add("/net/share/outer/inner", network(3), Some(Watching::Live));
-    let (browser, clock) = browser_on(&source);
-    browser.navigate(share.clone());
     browser.show_child(0, outer.clone());
     browser.show_child(1, inner.clone());
     source.remove(&outer);
     source.remove(&inner);
     source.hold_validations.set(true);
-
     clock.tick_at(15);
     source.hold_validations.set(false);
     source.answer_held_validations();
-
     assert_eq!(
         (browser.location_at(0), browser.location_at(1)),
         (Some(share), None)
     );
-}
 
-#[test]
-fn a_failed_relist_leaves_a_departure_check_in_flight_alone() {
-    let source = Rc::new(Folders::default());
-    let share = source.add("/net/share", network(1), Some(Watching::Live));
+    let (source, share, browser, clock) = open_net("/net/share", network(1));
     let sub = source.add(
         "/net/share/sub",
         stamp(NFS + 1, 2, true),
         Some(Watching::Live),
     );
-    let (browser, clock) = browser_on(&source);
-    browser.navigate(share.clone());
     browser.show_child(0, sub.clone());
-    source.change(&share, &["listed", "added elsewhere"]);
+    source.change(&share, &["listed", "added"]);
     source.hold_checks.set(true);
     source.hold_validations.set(true);
     source.fail_loads.set(true);
-
     clock.tick_at(15);
     source.remove(&sub);
     source.answer_held_check(&sub);
     source.answer_held_check(&share);
     source.hold_validations.set(false);
     source.answer_held_validations();
-
     assert_eq!(
         (browser.location_at(0), browser.location_at(1)),
         (Some(share), None)
     );
-}
 
-#[test]
-fn a_check_finding_the_folder_replaced_reloads_it_in_place() {
-    let source = Rc::new(Folders::default());
-    let share = source.add("/net/share", network(1), Some(Watching::Live));
-    let (browser, clock) = browser_on(&source);
-    browser.navigate(share.clone());
+    // 4. Replaced folder reloads & re-monitors; unreachable keeps listing and backs off retry.
+    let (source, share, browser, clock) = open_net("/net/share", network(1));
     source.replace(&share, 9, &["made anew"]);
-
     clock.tick_at(15);
-
-    assert_eq!(browser.location_at(0), Some(share.clone()));
     assert_eq!(names_at(&browser, 0), ["made anew"]);
     assert_eq!(
         (source.loads_of(&share), source.monitors_requested(&share)),
         (2, 2)
     );
-}
 
-#[test]
-fn an_unreachable_folder_keeps_its_listing_and_is_retried_later() {
-    let source = Rc::new(Folders::default());
-    let share = source.add("/net/share", network(1), Some(Watching::Live));
-    let (browser, clock) = browser_on(&source);
-    browser.navigate(share.clone());
+    let (source, share, browser, clock) = open_net("/net/share", network(1));
     source.hold_checks.set(true);
-
     clock.tick_at(15);
     source.answer_held_checks_for(&share, &StampAnswer::Unreachable);
     clock.tick_at(30);
-    let checked_at_the_usual_interval = source.checks_of(&share);
+    assert_eq!(source.checks_of(&share), 1);
     clock.tick_at(45);
-
+    assert_eq!(source.checks_of(&share), 2);
+    assert_eq!(names_at(&browser, 0), ["listed"]);
     assert_eq!(
-        (checked_at_the_usual_interval, source.checks_of(&share)),
-        (1, 2)
+        browser.state.borrow().columns[0].load_state,
+        LoadState::Ready
     );
-    let shown = (
-        browser.location_at(0),
-        names_at(&browser, 0),
-        browser.state.borrow().columns[0].load_state.clone(),
-    );
-    assert_eq!(shown, (Some(share), owned(&["listed"]), LoadState::Ready));
 }

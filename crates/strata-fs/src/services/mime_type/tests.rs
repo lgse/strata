@@ -27,79 +27,70 @@ fn test_entry(name: &str, kind: EntryKind) -> FileEntry {
 }
 
 #[test]
-fn entry_type_identifies_directories_and_broken_links() {
-    let dir = test_entry("documents", EntryKind::Directory);
-    assert_eq!(entry_type(&dir), EntryType::Folder);
-    assert_eq!(entry_type(&dir).description(), "Folder");
+fn entry_types_mime_descriptions_compound_globs_and_interned_cache() {
+    for (name, kind, expected, desc) in [
+        ("docs", EntryKind::Directory, EntryType::Folder, "Folder"),
+        (
+            "docs_l",
+            EntryKind::DirectorySymbolicLink,
+            EntryType::Folder,
+            "Folder",
+        ),
+        (
+            "broken",
+            EntryKind::SymbolicLink,
+            EntryType::BrokenLink,
+            "Broken link",
+        ),
+        ("socket", EntryKind::Other, EntryType::Other, "Other"),
+        ("blob.qqq", EntryKind::File, EntryType::Other, "Other"),
+    ] {
+        let et = entry_type(&test_entry(name, kind));
+        assert_eq!((&et, et.description()), (&expected, desc));
+    }
 
-    let dir_link = test_entry("docs_link", EntryKind::DirectorySymbolicLink);
-    assert_eq!(entry_type(&dir_link), EntryType::Folder);
-    assert_eq!(entry_type(&dir_link).description(), "Folder");
-
-    let broken = test_entry("broken", EntryKind::SymbolicLink);
-    assert_eq!(entry_type(&broken), EntryType::BrokenLink);
-    assert_eq!(entry_type(&broken).description(), "Broken link");
-
-    let other = test_entry("socket", EntryKind::Other);
-    assert_eq!(entry_type(&other), EntryType::Other);
-    assert_eq!(entry_type(&other).description(), "Other");
-}
-
-#[test]
-fn entry_type_identifies_known_and_unknown_files() {
-    let json_file = test_entry("package.json", EntryKind::File);
-    let expected_json = gio::content_type_get_description(
-        &gio::content_type_guess(Some(Path::new("package.json")), None::<&[u8]>).0,
-    );
+    let json_ty = gio::content_type_guess(Some(Path::new("package.json")), None::<&[u8]>).0;
+    let json_desc = gio::content_type_get_description(&json_ty);
     assert_eq!(
-        entry_type(&json_file),
-        EntryType::Known(expected_json.clone().into())
+        entry_type(&test_entry("package.json", EntryKind::File)),
+        EntryType::Known(json_desc.into())
     );
-    assert_eq!(entry_type(&json_file).description(), expected_json);
-
-    let unknown_file = test_entry("blob.qqqqq", EntryKind::File);
-    assert_eq!(entry_type(&unknown_file), EntryType::Other);
-    assert_eq!(entry_type(&unknown_file).description(), "Other");
-}
-
-#[test]
-fn mime_description_for_name_uses_shared_database() {
-    let json_desc = mime_description_for_name("data.json");
-    assert_ne!(json_desc, "Other");
-    assert_ne!(json_desc, "File");
-
-    let unknown_desc = mime_description_for_name("archive.xyzunknown");
-    assert_eq!(unknown_desc, "Other");
-
+    assert_eq!(mime_description_for_name("archive.xyzunknown"), "Other");
     assert_eq!(
         mime_description_for_name("GOPR0001.GPR"),
         gio::content_type_get_description("image/x-dcraw").as_str()
     );
-}
 
-#[test]
-fn filenames_with_the_same_simple_suffix_agree() {
-    let first = mime_description_for_name("alpha.py");
-    let second = mime_description_for_name("beta.py");
-    assert_eq!(first, second);
-    assert_ne!(first, "Other");
-}
-
-#[test]
-fn cached_guesses_preserve_compound_suffixes_and_filename_globs() {
-    let names = ["file.gz", "file.tar.gz", "file.am", "Makefile.am"];
+    let names = [
+        "file.gz",
+        "file.tar.gz",
+        "Makefile.am",
+        "README.txt",
+        "CMakeLists.txt",
+        "Thumbs.db",
+        "alpha.c",
+        "beta.C",
+        "backup.jpg~",
+        "IMG.2026.01.JPG",
+    ];
     for reverse in [false, true] {
-        TYPE_CACHE.with_borrow_mut(HashMap::clear);
-        let mut names = names;
+        TYPE_CACHE.with_borrow_mut(TypeCache::clear);
+        let mut list = names;
         if reverse {
-            names.reverse();
+            list.reverse();
         }
-        for name in names {
+        for n in list {
             assert_eq!(
-                mime_description_for_name(name),
-                guess_mime_description(name),
-                "{name}"
+                mime_description_for_name(n),
+                guess_mime_description(n),
+                "{n}"
             );
         }
     }
+
+    TYPE_CACHE.with_borrow_mut(TypeCache::clear);
+    let first = mime_description_rc("IMG_00001.jpg");
+    let second = mime_description_rc("IMG_99999.JPG");
+    assert!(Rc::ptr_eq(&first, &second));
+    TYPE_CACHE.with_borrow(|c| assert!(c.ext_lower.len() == 1 && c.by_name.is_empty()));
 }

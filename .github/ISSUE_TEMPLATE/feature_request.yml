@@ -41,7 +41,7 @@ body:
     attributes:
       label: Strata version
       description: Optional. Find this under Settings → Updates, or provide the commit SHA for a source build.
-      placeholder: e.g. 0.5.0 or commit abc1234
+      placeholder: e.g. 1.2.2 or commit abc1234
 
   - type: textarea
     id: additional-context
