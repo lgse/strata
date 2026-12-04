@@ -20,6 +20,13 @@ pub(super) const CONNECTING_DELAY: Duration = Duration::from_secs(1);
 
 pub fn present_open(application: &gtk::Application, file: gio::File) {
     let Some(location) = location_for_file(&file) else {
+        let location_text = sanitize_failure_message(&file.uri());
+        tracing::warn!(
+            location = %location_text,
+            "target location could not be resolved"
+        );
+        let browser = present_target(application, None, Vec::new(), false, false, false);
+        show_error_overlay(&browser, &location_text, None);
         return;
     };
     present_window(application, location, file);
@@ -285,6 +292,14 @@ fn show_connecting(weak: WeakBrowserView, generation: u64, request: Rc<OpenReque
 }
 
 fn show_error(browser: &BrowserView, file: gio::File, location: Location) {
+    show_error_overlay(browser, &location.display_path(), Some((file, location)));
+}
+
+fn show_error_overlay(
+    browser: &BrowserView,
+    display_location: &str,
+    retry_target: Option<(gio::File, Location)>,
+) {
     let overlay = browser.overlay();
     let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
     content.add_css_class("open-argument-status");
@@ -294,7 +309,7 @@ fn show_error(browser: &BrowserView, file: gio::File, location: Location) {
 
     let label = gtk::Label::new(Some(&rust_i18n::t!(
         "The requested location is unavailable\n%{value1}",
-        value1 = location.display_path()
+        value1 = display_location
     )));
     label.add_css_class("status-message");
     label.add_css_class("error");
@@ -306,17 +321,19 @@ fn show_error(browser: &BrowserView, file: gio::File, location: Location) {
     label.set_max_width_chars(60);
     content.append(&label);
 
-    let retry = gtk::Button::with_label(&crate::i18n::tr("Retry"));
-    retry.add_css_class("retry-button");
-    retry.set_halign(gtk::Align::Center);
-    content.append(&retry);
-    let retry_browser = browser.downgrade();
-    retry.connect_clicked(move |_| {
-        if let Some(browser) = retry_browser.upgrade() {
-            clear_status(&browser);
-            classify(browser, file.clone(), location.clone());
-        }
-    });
+    if let Some((file, location)) = retry_target {
+        let retry = gtk::Button::with_label(&crate::i18n::tr("Retry"));
+        retry.add_css_class("retry-button");
+        retry.set_halign(gtk::Align::Center);
+        content.append(&retry);
+        let retry_browser = browser.downgrade();
+        retry.connect_clicked(move |_| {
+            if let Some(browser) = retry_browser.upgrade() {
+                clear_status(&browser);
+                classify(browser, file.clone(), location.clone());
+            }
+        });
+    }
 
     overlay.add_overlay(&content);
 }

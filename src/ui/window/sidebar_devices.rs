@@ -263,7 +263,6 @@ impl SidebarState {
     }
 
     fn connect_volume_click(&self, row: &gtk::Button, volume: &gio::Volume) {
-        let weak_browser = Rc::downgrade(&self.browser);
         let sidebar = self.widget.downgrade();
         let clicked_volume = volume.clone();
         let mount_view = self.view.downgrade();
@@ -272,16 +271,14 @@ impl SidebarState {
             if let Some(sidebar) = sidebar.upgrade() {
                 select_sidebar_row(&sidebar, row);
             }
-            let Some(browser) = weak_browser.upgrade() else {
+            let Some(view) = mount_view.upgrade() else {
                 return;
             };
             if let Some(mount) = volume.get_mount() {
-                navigate_to_gio_file(&browser, &mount.root());
+                navigate_to_gio_file(&view, &mount.root());
                 return;
             }
-            if let Some(view) = mount_view.upgrade() {
-                view.mount_volume(volume);
-            }
+            view.mount_volume(volume);
         });
     }
 

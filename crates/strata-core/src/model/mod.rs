@@ -12,6 +12,7 @@ use gio::prelude::*;
 
 pub mod action;
 mod archive;
+mod gvfs_uri;
 pub mod hidden_names;
 mod load_handle;
 
@@ -22,6 +23,9 @@ pub use action::{
     WorkingDirectory, expand_arguments, interpreter_family, suggest_id, valid_action_id,
 };
 pub use archive::ArchiveFormat;
+pub use gvfs_uri::{
+    format_gio_uri_preserving_host, parse_gio_uri, restore_authority_host, uri_host,
+};
 pub use load_handle::LoadHandle;
 
 /// A browsable destination. Native paths remain byte-safe and URI locations remain explicit.
@@ -99,13 +103,14 @@ pub const GIO_URI_BUILD_FLAGS: gio::glib::UriFlags = gio::glib::UriFlags::ENCODE
 /// Removes user-info (including an SMB domain), query, and fragment from a URI for logs.
 pub fn diagnostic_uri(uri: &str) -> String {
     parse_display_uri(uri)
-        .map(|uri| {
-            uri.to_string_partial(
+        .map(|parsed| {
+            format_gio_uri_preserving_host(
+                uri,
+                &parsed,
                 gio::glib::UriHideFlags::USERINFO
                     | gio::glib::UriHideFlags::QUERY
                     | gio::glib::UriHideFlags::FRAGMENT,
             )
-            .to_string()
         })
         .unwrap_or_else(|_| "<invalid-uri>".into())
 }
@@ -114,14 +119,14 @@ pub fn diagnostic_uri(uri: &str) -> String {
 /// A path with an encoded slash also stays encoded, because decoding it would turn a name
 /// into a path separator when the displayed text is edited and submitted.
 fn parse_display_uri(uri: &str) -> Result<gio::glib::Uri, gio::glib::Error> {
-    let encoded = gio::glib::Uri::parse(uri, GIO_URI_PARSE_FLAGS);
+    let encoded = parse_gio_uri(uri, GIO_URI_PARSE_FLAGS);
     if encoded
         .as_ref()
         .is_ok_and(|parsed| path_has_encoded_slash(&parsed.path()))
     {
         return encoded;
     }
-    gio::glib::Uri::parse(
+    parse_gio_uri(
         uri,
         gio::glib::UriFlags::HAS_PASSWORD | gio::glib::UriFlags::HAS_AUTH_PARAMS,
     )
@@ -141,7 +146,7 @@ fn uri_display_name(uri: &str, file_name: Option<OsString>) -> String {
 /// host as typed instead of converting it to punycode.
 fn uri_leaf_name(uri: &str) -> String {
     let flags = GIO_URI_PARSE_FLAGS.union(gio::glib::UriFlags::NON_DNS);
-    let Ok(parsed) = gio::glib::Uri::parse(uri, flags) else {
+    let Ok(parsed) = parse_gio_uri(uri, flags) else {
         return uri
             .trim_end_matches('/')
             .rsplit('/')
@@ -156,10 +161,7 @@ fn uri_leaf_name(uri: &str) -> String {
         .next()
         .unwrap_or_default();
     if segment.is_empty() {
-        return parsed
-            .host()
-            .filter(|host| !host.is_empty())
-            .map_or_else(|| "/".to_owned(), String::from);
+        return uri_host(uri, &parsed).unwrap_or_else(|| "/".to_owned());
     }
     gio::glib::Uri::unescape_bytes(segment, None).map_or_else(
         |_| segment.to_owned(),
@@ -296,7 +298,7 @@ impl Location {
             LocationKind::Uri(uri) => {
                 // Walk the URI path. GVfs File::parent() can SIGSEGV on gphoto2
                 // and similar backends when many tests call it concurrently.
-                let parsed = gio::glib::Uri::parse(
+                let parsed = parse_gio_uri(
                     uri,
                     gio::glib::UriFlags::HAS_PASSWORD
                         | gio::glib::UriFlags::HAS_AUTH_PARAMS
@@ -313,20 +315,23 @@ impl Location {
                     Some((parent, _)) => parent,
                     None => return None,
                 };
-                let parent_uri = gio::glib::Uri::build_with_user(
-                    gio::glib::UriFlags::ENCODED,
-                    &parsed.scheme(),
-                    parsed.user().as_deref(),
-                    parsed.password().as_deref(),
-                    parsed.auth_params().as_deref(),
-                    parsed.host().as_deref(),
-                    parsed.port(),
-                    parent_path,
-                    parsed.query().as_deref(),
-                    parsed.fragment().as_deref(),
-                )
-                .to_str()
-                .to_string();
+                let parent_uri = restore_authority_host(
+                    uri,
+                    gio::glib::Uri::build_with_user(
+                        gio::glib::UriFlags::ENCODED,
+                        &parsed.scheme(),
+                        parsed.user().as_deref(),
+                        parsed.password().as_deref(),
+                        parsed.auth_params().as_deref(),
+                        parsed.host().as_deref(),
+                        parsed.port(),
+                        parent_path,
+                        parsed.query().as_deref(),
+                        parsed.fragment().as_deref(),
+                    )
+                    .to_str()
+                    .to_string(),
+                );
                 let canonical = if parent_uri.ends_with("///") {
                     parent_uri
                 } else {
@@ -442,13 +447,13 @@ impl Location {
         match &self.kind {
             LocationKind::Native(path) => path.to_string_lossy().into_owned(),
             LocationKind::Uri(uri) => parse_display_uri(uri)
-                .map(|uri| {
-                    let hidden = if uri_contains_credentials(&uri) {
+                .map(|parsed| {
+                    let hidden = if uri_contains_credentials(&parsed) {
                         gio::glib::UriHideFlags::USERINFO
                     } else {
                         gio::glib::UriHideFlags::empty()
                     };
-                    uri.to_string_partial(hidden).to_string()
+                    format_gio_uri_preserving_host(uri, &parsed, hidden)
                 })
                 .unwrap_or_else(|_| "<invalid-uri>".into()),
         }

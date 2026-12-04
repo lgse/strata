@@ -595,12 +595,12 @@ pub fn run<T: Send + 'static>(
 }
 
 pub(crate) fn authority(uri: &str) -> String {
-    match glib::Uri::parse(uri, glib::UriFlags::NONE) {
+    match crate::model::parse_gio_uri(uri, glib::UriFlags::NONE) {
         Ok(parsed) => format!(
             "{}://{}@{}:{}",
             parsed.scheme(),
             parsed.userinfo().unwrap_or_default(),
-            parsed.host().unwrap_or_default(),
+            crate::model::uri_host(uri, &parsed).unwrap_or_default(),
             parsed.port()
         ),
         Err(_) => uri

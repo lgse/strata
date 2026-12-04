@@ -254,3 +254,36 @@ fn busy_device_failures_read_as_in_use() {
         labelled
     );
 }
+
+#[test]
+fn gvfs_bracketed_device_uris_survive_credential_sanitization() {
+    for uri in [
+        "mtp://[usb:001,002]/",
+        "mtp://[usb:001,002]/Internal%20Storage/caf%C3%A9",
+        "gphoto2://[usb:001,002]/",
+    ] {
+        assert_eq!(
+            sanitize_uri_credentials(uri),
+            Ok((uri.to_owned(), None)),
+            "{uri}"
+        );
+    }
+    assert_eq!(
+        sanitize_uri_credentials("mtp://user:secret@[usb:001,002]/Internal%20Storage"),
+        Ok((
+            "mtp://user@[usb:001,002]/Internal%20Storage".to_owned(),
+            Some(UriCredentials {
+                username: "user".to_owned(),
+                password: "secret".to_owned(),
+            }),
+        ))
+    );
+    assert_eq!(
+        sanitize_uri_credentials("smb://[not-ipv6]/share"),
+        Err(LocationValidationError::InvalidUri)
+    );
+    assert_eq!(
+        sanitize_uri_credentials("mtp://[usb:001,002]/bad%ZZ"),
+        Err(LocationValidationError::InvalidUri)
+    );
+}

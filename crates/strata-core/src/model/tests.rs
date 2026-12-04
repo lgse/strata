@@ -515,3 +515,44 @@ fn children_reject_names_that_would_escape_the_parent() {
         "a root has no name to carry into a destination"
     );
 }
+
+#[test]
+fn gvfs_bracketed_device_uris_keep_display_diagnostics_and_parents() {
+    let root = Location::uri("mtp://[usb:001,002]/");
+    assert_eq!(root.display_path(), "mtp://[usb:001,002]/");
+    assert_eq!(root.diagnostic_path(), "mtp://[usb:001,002]/");
+    assert_eq!(root.display_name(), "[usb:001,002]");
+    assert_eq!(root.parent(), None);
+    assert_eq!(root.breadcrumbs(), vec![root.clone()]);
+
+    let dcim = Location::uri("mtp://[usb:001,002]/Internal%20Storage/DCIM");
+    assert_eq!(
+        dcim.display_path(),
+        "mtp://[usb:001,002]/Internal%20Storage/DCIM"
+    );
+    assert_eq!(
+        dcim.diagnostic_path(),
+        "mtp://[usb:001,002]/Internal%20Storage/DCIM"
+    );
+    assert_eq!(
+        Location::uri("mtp://[usb:001,002]/caf%C3%A9").display_path(),
+        "mtp://[usb:001,002]/café"
+    );
+    assert_eq!(
+        dcim.breadcrumbs(),
+        vec![
+            Location::uri("mtp://[usb:001,002]"),
+            Location::uri("mtp://[usb:001,002]/Internal%20Storage"),
+            dcim.clone(),
+        ]
+    );
+
+    let camera = Location::uri("gphoto2://[usb:001,002]/");
+    assert!(camera.is_camera_photo_root());
+    assert_eq!(camera.display_path(), "gphoto2://[usb:001,002]/");
+    assert_eq!(camera.display_name(), "Photos");
+    assert_eq!(camera.parent(), None);
+
+    assert!(parse_gio_uri("smb://[not-ipv6]/share", GIO_URI_PARSE_FLAGS).is_err());
+    assert!(parse_gio_uri("mtp://[usb:001,002]/bad%ZZ", GIO_URI_PARSE_FLAGS).is_err());
+}

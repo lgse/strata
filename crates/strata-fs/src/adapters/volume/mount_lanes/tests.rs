@@ -529,3 +529,12 @@ fn a_request_after_a_publish_removed_its_mount_runs_its_own_work() {
         },
     );
 }
+
+#[test]
+fn remote_authority_keeps_distinct_gvfs_bracketed_device_hosts() {
+    let first = super::authority("mtp://[usb:001,002]/Internal%20Storage");
+    let second = super::authority("mtp://[usb:001,003]/Internal%20Storage");
+    assert_ne!(first, second);
+    assert!(first.contains("[usb:001,002]"), "{first}");
+    assert!(second.contains("[usb:001,003]"), "{second}");
+}

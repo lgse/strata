@@ -18,7 +18,7 @@ pub use crate::error_text::{
 pub use crate::model::LoadHandle;
 use crate::model::{
     FileEntry, GIO_URI_BUILD_FLAGS, GIO_URI_PARSE_FLAGS, Location, MetadataValue,
-    uri_contains_credentials,
+    format_gio_uri_preserving_host, parse_gio_uri, uri_contains_credentials,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -264,37 +264,6 @@ pub struct UriCredentials {
     pub password: String,
 }
 
-/// Host text (authority minus user-info and port) of a `scheme://` URI, verbatim.
-fn host_text(uri: &str) -> Option<&str> {
-    let rest = &uri[uri.find("://")? + 3..];
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let hostport = authority.rsplit('@').next().unwrap_or(authority);
-    if hostport.is_empty() {
-        return None;
-    }
-    if let Some(bracketed) = hostport.strip_prefix('[') {
-        let end = bracketed.find(']')?;
-        Some(&hostport[..end + 2])
-    } else {
-        Some(hostport.split(':').next().filter(|host| !host.is_empty())?)
-    }
-}
-
-/// Like `Uri::to_str`, but the host keeps the input's original spelling.
-/// GUri IDNA-encodes non-ASCII hosts on re-serialization, which turns gvfs
-/// device URIs (mtp device names may contain CJK) into `xn--` names that the
-/// gvfs backend cannot resolve.
-fn to_str_preserving_host(input: &str, uri: &glib::Uri) -> String {
-    let normalized = uri.to_str().to_string();
-    match (host_text(input), host_text(&normalized)) {
-        (Some(raw_host), Some(norm_host)) if !raw_host.is_empty() && !norm_host.is_empty() => {
-            normalized.replacen(norm_host, raw_host, 1)
-        }
-        _ => normalized,
-    }
-}
-
 /// Removes URI user-info secrets while preserving the username separately.
 /// Path, query and fragment keep GIO's percent-encoding so non-UTF-8 names survive.
 /// The host is preserved verbatim from `input`: GUri re-serialization IDNA-encodes
@@ -303,10 +272,13 @@ fn to_str_preserving_host(input: &str, uri: &glib::Uri) -> String {
 pub fn sanitize_uri_credentials(
     input: &str,
 ) -> Result<(String, Option<UriCredentials>), LocationValidationError> {
-    let uri = glib::Uri::parse(input, GIO_URI_PARSE_FLAGS)
+    let uri = parse_gio_uri(input, GIO_URI_PARSE_FLAGS)
         .map_err(|_| LocationValidationError::InvalidUri)?;
     if !uri_contains_credentials(&uri) {
-        return Ok((to_str_preserving_host(input, &uri), None));
+        return Ok((
+            format_gio_uri_preserving_host(input, &uri, glib::UriHideFlags::empty()),
+            None,
+        ));
     }
 
     let mut username = uri.user().map(|user| user.to_string()).unwrap_or_default();
@@ -344,7 +316,7 @@ pub fn sanitize_uri_credentials(
         uri.query().as_deref(),
         uri.fragment().as_deref(),
     );
-    let sanitized = to_str_preserving_host(input, &rebuilt);
+    let sanitized = format_gio_uri_preserving_host(input, &rebuilt, glib::UriHideFlags::empty());
     let credentials = UriCredentials {
         username,
         password: password.unwrap_or_default(),

@@ -536,3 +536,24 @@ fn new_navigation_wins_over_a_pending_open_argument_classify() {
         },
     );
 }
+
+#[test]
+fn unresolvable_error_overlay_reports_location_without_retry_button() {
+    crate::test_support::gtk_test(
+        "ui::window::open_argument::tests::unresolvable_error_overlay_reports_location_without_retry_button",
+        || {
+            PreferenceManager::seed_saved_preferences_for_test();
+            let browser = view();
+            show_error_overlay(&browser, "mtp:///udi=/org/kde/solid/udev", None);
+
+            let status = status_widget(&browser.overlay()).expect("error status widget");
+            let label = first_label(&status).expect("error label");
+            assert!(
+                label.text().contains("mtp:///udi=/org/kde/solid/udev"),
+                "{}",
+                label.text()
+            );
+            assert!(button_with_label(&status, &crate::i18n::tr("Retry")).is_none());
+        },
+    );
+}

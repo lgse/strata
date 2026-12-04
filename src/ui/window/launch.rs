@@ -193,10 +193,24 @@ pub(super) fn schedule_after_first_paint(
     });
 }
 
-pub(super) fn navigate_to_gio_file(browser: &Rc<Browser>, file: &gio::File) {
+pub(super) fn navigate_to_gio_file(view: &BrowserView, file: &gio::File) {
     if let Some(location) = location_for_file(file) {
-        browser.navigate(location);
+        view.browser().navigate(location);
+        return;
     }
+    let location_text = crate::services::sanitize_failure_message(&file.uri());
+    tracing::warn!(
+        location = %location_text,
+        "mount location could not be resolved"
+    );
+    crate::ui::modal::show_error_dialog(
+        &view.overlay(),
+        &crate::i18n::tr("Unable to open location"),
+        &rust_i18n::t!(
+            "The requested location is unavailable\n%{value1}",
+            value1 = location_text
+        ),
+    );
 }
 
 pub(crate) fn home_directory() -> PathBuf {

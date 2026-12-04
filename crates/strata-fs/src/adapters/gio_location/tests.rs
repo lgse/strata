@@ -119,3 +119,17 @@ fn content_type_falls_back_to_the_fast_type_gvfs_smb_reports_for_uncertain_names
         assert_eq!(content_type_of(&info).as_deref(), expected);
     }
 }
+
+#[test]
+fn gvfs_bracketed_mtp_and_gphoto2_uris_round_trip_through_gio_location() {
+    for uri in [
+        "mtp://[usb:001,002]/",
+        "mtp://[usb:001,002]/Internal%20Storage",
+        "gphoto2://[usb:001,002]/",
+    ] {
+        let file = gio::File::for_uri(uri);
+        let location = location_for_file(&file).unwrap_or_else(|| panic!("{uri} has a location"));
+        assert_eq!(location, Location::uri(uri));
+        assert!(gio_file_for_location(&location).equal(&file), "{uri}");
+    }
+}
