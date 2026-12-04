@@ -306,6 +306,26 @@ pub(super) fn read_exif_thumbnail(path: &Path, size: i32) -> Option<Vec<u8>> {
     scale_embedded_thumbnail(data, size).ok()
 }
 
+/// Layered formats whose every-layer decode costs far more than the merged composite a
+/// thumbnail shows, so ImageMagick is asked for the first frame only.
+const FIRST_FRAME_EXTENSIONS: [&str; 2] = ["psd", "psb"];
+
+pub(super) fn imagemagick_input(path: &Path) -> std::ffi::OsString {
+    let mut input = path.as_os_str().to_os_string();
+    let first_frame = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            FIRST_FRAME_EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        });
+    if first_frame {
+        input.push("[0]");
+    }
+    input
+}
+
 pub(super) fn render_imagemagick(path: &Path, size: i32) -> Result<Vec<u8>, String> {
     for executable in ["magick", "convert"] {
         let output = bounded_output(
@@ -314,7 +334,7 @@ pub(super) fn render_imagemagick(path: &Path, size: i32) -> Result<Vec<u8>, Stri
                 .arg(MAX_DECODED_PIXELS.to_string())
                 .args(["-limit", "disk", "0", "-define"])
                 .arg(format!("jpeg:size={size}x{size}"))
-                .arg(path)
+                .arg(imagemagick_input(path))
                 .args(["-auto-orient", "-thumbnail"])
                 .arg(format!("{size}x{size}>"))
                 .arg("png:-"),

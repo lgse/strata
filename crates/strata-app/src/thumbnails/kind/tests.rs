@@ -11,6 +11,8 @@ fn extensions_map_to_kinds_and_heaviness() {
     for (name, kind) in [
         ("photo.PNG", Some(Kind::Image)),
         ("scan.jxl", Some(Kind::Image)),
+        ("layered.PSD", Some(Kind::Image)),
+        ("large.psb", Some(Kind::Image)),
         ("paper.pdf", Some(Kind::Pdf)),
         ("part.stl", Some(Kind::RenderedModel)),
         ("print.3mf", Some(Kind::EmbeddedModel(ModelFormat::ThreeMf))),

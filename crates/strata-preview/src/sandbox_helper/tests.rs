@@ -3,6 +3,7 @@
 mod isobmff;
 
 use std::{
+    ffi::OsStr,
     io::Write,
     path::Path,
     process::Command,
@@ -11,9 +12,10 @@ use std::{
 
 use super::{
     bounded_output, bounded_output_with_timeout, exceeds_decoded_frame_budget,
-    extract_text_with_duration_limit, extract_text_with_limit, read_exif_thumbnail, read_limited,
-    read_png_dimensions, render_camera_raw, render_camera_raw_preview, render_raw, run,
-    scale_embedded_thumbnail, svg_source,
+    extract_text_with_duration_limit, extract_text_with_limit, imagemagick_input,
+    read_exif_thumbnail, read_limited, read_png_dimensions, render_camera_raw,
+    render_camera_raw_preview, render_imagemagick, render_raw, run, scale_embedded_thumbnail,
+    svg_source,
 };
 use crate::sandbox::browser::wire::Operation;
 
@@ -52,13 +54,64 @@ fn pix(w: i32, h: i32, fmt: &str) -> Vec<u8> {
         .expect(fmt)
 }
 
-fn has_im() -> bool {
-    ["magick", "convert"].into_iter().any(|t| {
+fn imagemagick() -> Option<&'static str> {
+    ["magick", "convert"].into_iter().find(|t| {
         Command::new(t)
             .arg("-version")
             .output()
             .is_ok_and(|o| o.status.success())
     })
+}
+
+fn has_im() -> bool {
+    imagemagick().is_some()
+}
+
+#[test]
+fn layered_photoshop_files_read_only_their_first_frame() {
+    for name in ["/art/layered.psd", "/art/LAYERED.PSB"] {
+        assert_eq!(
+            imagemagick_input(Path::new(name)),
+            OsStr::new(&format!("{name}[0]")),
+            "{name} selects the merged composite"
+        );
+    }
+    for name in ["/art/photo.png", "/art/no-ext"] {
+        assert_eq!(
+            imagemagick_input(Path::new(name)),
+            OsStr::new(name),
+            "{name} keeps its whole-file read"
+        );
+    }
+}
+
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+#[test]
+fn photoshop_files_thumbnail_their_merged_composite() {
+    let Some(executable) = imagemagick() else {
+        return;
+    };
+    let directory = tempfile::tempdir().expect("photoshop fixture");
+    let path = directory.path().join("layered.psd");
+    let status = Command::new(executable)
+        .args(["-size", "60x40", "xc:red", "-size", "60x40", "xc:blue"])
+        .arg(&path)
+        .status()
+        .expect("run ImageMagick");
+    assert!(
+        status.success(),
+        "ImageMagick writes the layered PSD fixture"
+    );
+
+    let thumbnail = render_imagemagick(&path, 256).expect("PSD thumbnail");
+    assert_eq!(png_size(&thumbnail), Some((60, 40)));
+    // Without the first-frame selector ImageMagick also emits one PNG per layer.
+    let png_count = thumbnail
+        .windows(PNG_SIGNATURE.len())
+        .filter(|window| *window == PNG_SIGNATURE)
+        .count();
+    assert_eq!(png_count, 1, "only the merged composite is rendered");
 }
 
 fn flat_gray_jpeg(w: u16, h: u16) -> Vec<u8> {
