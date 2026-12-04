@@ -442,7 +442,7 @@ fn run_details_and_glow(mut h: Offscreen) {
     assert!(ms(&h).ambient_shown() && has_element_key(&h, "preview-media-chapters"));
     let tl = el_rect(&mut h, "preview-media-timeline");
     h.runtime()
-        .pointer_move(tl[0] + tl[2] * 0.2, tl[1] + tl[3] / 2.0);
+        .pointer_move(tl[0] + tl[2] * 0.25, tl[1] + tl[3] / 2.0);
     while h.turn() {}
     assert_eq!(
         find_el(&mut h, "preview-media-bubble-time").text.as_deref(),
