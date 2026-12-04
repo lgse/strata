@@ -34,10 +34,11 @@ const ROW_PL: f32 = 8.0;
 const ROW_PR: f32 = 8.0;
 /// Gap between a row's leading icon, label, shortcut, indicator, and chevron.
 const ROW_GAP: f32 = 8.0;
-/// List padding inside the menu frame, in points (`.item-context-menu`, 8 px).
-const LIST_PAD: f32 = 8.0;
 /// Space above and below a separator, in points.
 const SEPARATOR_GAP: f32 = 5.0;
+/// List padding inside the menu frame: the separator gap, so a highlighted row has the same
+/// space on every side.
+const LIST_PAD: f32 = SEPARATOR_GAP;
 /// The menu frame's border width.
 const BORDER: f32 = 1.0;
 /// The item header's padding and line gap (`.item-context-header`).
