@@ -13,7 +13,7 @@ mod tests;
 
 const BOX: f32 = 16.0;
 const MARK: f32 = 12.0;
-const GAP: f32 = 4.0;
+const GAP: f32 = 8.0;
 const RADIUS: f32 = 4.0;
 const DISABLED_OPACITY: f32 = 0.7;
 const PAD: f32 = 4.0;
@@ -68,10 +68,15 @@ impl<S: 'static> FormCheck<S> {
         self
     }
 
+    /// The box and the gap before the label.
+    pub fn label_offset() -> f32 {
+        BOX + GAP
+    }
+
     /// A padded check's width: the box, the gap and the label, unwrapped.
     pub fn natural_width(look: &Look, label: &str) -> f32 {
         let text_w = rune::text::measure(label, &[], label_font(look), None).0;
-        2.0 * PAD + BOX + GAP + text_w.ceil()
+        2.0 * PAD + Self::label_offset() + text_w.ceil()
     }
 
     pub fn build(self, look: &Look) -> El {

@@ -29,8 +29,6 @@ const PERMISSION_TITLE_W: f32 = 48.0;
 const PERMISSION_IDENTITY_W: f32 = 72.0;
 /// GTK's `.properties-content` floor on the dialog's width, inside its border.
 const MIN_INNER_WIDTH: f32 = 382.0;
-/// The form check's 16 px box and its 4 px gap before the label.
-const CHECKBOX_PREFIX_WIDTH: f32 = 20.0;
 
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let state = &app.properties;
@@ -130,7 +128,7 @@ fn natural_width(look: &Look, single: &Single, labels: &[String]) -> f32 {
     let executable = if single.is_directory {
         0.0
     } else {
-        CHECKBOX_PREFIX_WIDTH
+        FormCheck::<App>::label_offset()
             + rune::text::measure(
                 &tr("Allow executing file as a program (+x)"),
                 &[],
