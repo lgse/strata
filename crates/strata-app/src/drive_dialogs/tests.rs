@@ -72,6 +72,41 @@ fn click_key(host: &mut Offscreen, key: &str) {
     idle(host);
 }
 
+fn format_state(host: &Offscreen) -> &format::FormatState {
+    match &host.app().drive_dialogs.dialog {
+        Some(ActiveDialog::Format(s)) => s,
+        _ => panic!("Format"),
+    }
+}
+
+/// Waits for the filesystem dropdown to show `fs` as the drive's current one.
+fn wait_current_fs(host: &mut Offscreen, fs: FilesystemType) {
+    let face = format_state(host).fs_key();
+    let shown = format!("{} (current)", fs.label());
+    assert!(
+        host.run_until(PATIENCE, |h| keyed(&h.tree(), &face).is_some_and(|n| text(
+            n,
+            "description"
+        )
+            == shown)),
+        "{face} never showed {shown}"
+    );
+}
+
+/// Opens the filesystem dropdown and picks `fs`.
+fn choose_fs(host: &mut Offscreen, fs: FilesystemType) {
+    let (face, option) = {
+        let s = format_state(host);
+        (s.fs_key(), s.fs_option_key(fs))
+    };
+    click_key(host, &face);
+    click_key(host, &option);
+}
+
+fn format_label(host: &Offscreen) -> String {
+    format_state(host).label.text.clone()
+}
+
 fn sample_target(eligible_format: bool, label_id: Option<&str>, mounted: bool) -> DriveTarget {
     DriveTarget {
         name: "Kingston DataTraveler".into(),
@@ -278,16 +313,12 @@ fn run_drive_dialogs(mut host: Offscreen) {
             tx,
         );
     });
-    wait_text(&mut host, "exFAT (current)");
-    let (pri, fat32, ntfs, quick) = match &host.app().drive_dialogs.dialog {
-        Some(ActiveDialog::Format(s)) => (
-            format!("{}-primary", s.dialog_key()),
-            s.fs_button_key(FilesystemType::Fat32),
-            s.fs_button_key(FilesystemType::Ntfs),
-            s.quick_key(),
-        ),
-        _ => panic!("Format"),
+    idle(&mut host);
+    let (pri, quick) = {
+        let s = format_state(&host);
+        (format!("{}-primary", s.dialog_key()), s.quick_key())
     };
+    wait_current_fs(&mut host, FilesystemType::Exfat);
     let set_lbl = |h: &mut Offscreen, val: &str| {
         let v = val.to_owned();
         h.runtime().update(move |app, _| {
@@ -297,11 +328,13 @@ fn run_drive_dialogs(mut host: Offscreen) {
         });
         idle(h);
     };
-    click_key(&mut host, &ntfs);
+    choose_fs(&mut host, FilesystemType::Ntfs);
     set_lbl(&mut host, "SIXTEEN_CHAR_LBL");
     assert!(!is_disabled(&host.tree(), &pri));
-    click_key(&mut host, &fat32);
-    assert!(is_disabled(&host.tree(), &pri));
+    // Choosing FAT32 trims the label to its 11 characters, as GTK's limit did.
+    choose_fs(&mut host, FilesystemType::Fat32);
+    assert_eq!(format_label(&host), "SIXTEEN_CHA");
+    assert!(!is_disabled(&host.tree(), &pri));
     set_lbl(&mut host, "BACKUP");
     click_key(&mut host, &quick);
     click_key(&mut host, &pri);

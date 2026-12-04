@@ -217,8 +217,7 @@ fn open_format_with(
                 FormatFacts::Ready(facts) => {
                     if let Some(ActiveDialog::Format(state)) = &mut app.drive_dialogs.dialog {
                         state.apply_facts(facts);
-                        let focus_key = state.fs_button_key(state.fs_type);
-                        tx.focus_when_shown(focus_key, true);
+                        tx.focus_when_shown(state.fs_key(), false);
                     }
                 }
                 FormatFacts::MissingTools { tools, manager } => {

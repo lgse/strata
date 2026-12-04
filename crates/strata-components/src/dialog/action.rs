@@ -261,7 +261,7 @@ impl<S: 'static> Action<S> {
 }
 
 impl<S: 'static> Action<S> {
-    fn tool_button(&self, look: &Look, width: f32, stacked: bool) -> El {
+    fn tool_button(&self, look: &Look, width: f32, (stacked, fill): (bool, bool)) -> El {
         let b = tool::build(
             look,
             ToolButton {
@@ -273,7 +273,13 @@ impl<S: 'static> Action<S> {
         )
         .key(self.key.clone())
         .focus_ring(2.0, 1.0, look.kit.c.text_accent.alpha(0.48));
-        if stacked { b.w_full() } else { b.w(width) }
+        if stacked {
+            b.w_full()
+        } else if fill {
+            b.w(width).grow(1.0)
+        } else {
+            b.w(width)
+        }
     }
 }
 
@@ -394,6 +400,7 @@ pub struct StrataDialog<S> {
     fill_height: bool,
     footer_start: Option<(El, f32)>,
     tool_actions: bool,
+    fill_actions: bool,
     shell: DialogShell<S>,
     dismiss: Handler<S>,
 }
@@ -436,6 +443,7 @@ impl<S: 'static> StrataDialog<S> {
             fill_height: false,
             footer_start: None,
             tool_actions: false,
+            fill_actions: false,
             dismiss,
         }
     }
@@ -634,6 +642,12 @@ impl<S: 'static> StrataDialog<S> {
     /// Draws the extra actions as GTK's properties actions: outlined, iconed and equally wide.
     pub fn tool_actions(mut self, on: bool) -> Self {
         self.tool_actions = on;
+        self
+    }
+
+    /// Stretches the [`Self::tool_actions`] buttons across the footer, as GTK's homogeneous box did.
+    pub fn fill_actions(mut self, on: bool) -> Self {
+        self.fill_actions = on;
         self
     }
 
@@ -880,7 +894,7 @@ impl<S: 'static> StrataDialog<S> {
         let mut buttons = footer_frame(look, stacked, self.tool_actions, start);
         for (i, (action, variant)) in footer.iter().enumerate() {
             let mut b = match tool_width {
-                Some(w) => action.tool_button(look, w, stacked),
+                Some(w) => action.tool_button(look, w, (stacked, self.fill_actions)),
                 None => action.button(look, *variant, stacked),
             };
             if initial == Some(action.key.as_str()) {

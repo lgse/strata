@@ -2,9 +2,13 @@
 
 //! Set label… dialog: edit or clear a Strata-only display label stored in preferences.
 
-use rune::{El, LiveRegion, TextEdit, col, row, text, text_input};
-use strata_components::dialog::{Focus, StrataDialog, Tone, keep_words_whole};
-use strata_core::i18n::tr;
+use rune::{El, LiveRegion, TextEdit, Tx, col, row, text, text_input};
+use strata_components::dialog::{
+    Focus, Measure, StrataDialog, Tone,
+    form::{self, EntryState},
+    keep_words_whole, remaining, trim_insertion,
+};
+use strata_core::i18n::{count, tr};
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{ActiveDialog, dismiss};
@@ -94,28 +98,22 @@ fn submit(app: &mut App) {
     device_labels::set_device_label(app, &id, &text);
 }
 
+/// GTK's `FormTextField` limit on a label.
+const LABEL_LIMIT: usize = 255;
+
 fn label_section(look: &Look, state: &LabelState, error: Option<&str>) -> El {
-    let kit = &look.kit;
     let field_label = tr("Label shown in Strata");
     let invalid = error.is_some();
-    let ink = if invalid && kit.invalid_text {
-        kit.c.danger.fg
-    } else {
-        kit.c.text_base
-    };
-    let placeholder_ink = if invalid {
-        kit.c.danger.fg
-    } else {
-        kit.c.text_faint
-    };
+    let ink = look.kit.c.text_base;
     let input_key = state.input_key();
-    let mut input = text_input(&state.edit, kit.ty.ui)
+    let mut input = text_input(&state.edit, form::entry_font(look))
         .single_line()
         .key(input_key.clone())
         .label(field_label.clone())
-        .placeholder(state.system_name.clone(), placeholder_ink)
+        .placeholder(state.system_name.clone(), look.kit.c.text_faint)
         .color(ink)
-        .caret(ink, kit.selection())
+        .caret(ink, look.kit.c.bg_accent)
+        .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)
         .shrink()
@@ -124,58 +122,50 @@ fn label_section(look: &Look, state: &LabelState, error: Option<&str>) -> El {
         .on_edit(|app: &mut App| match &mut app.drive_dialogs.dialog {
             Some(ActiveDialog::Label(state)) => &mut state.edit,
             _ => unreachable!("label input edit while label dialog is closed"),
+        })
+        .on_input_change(|app: &mut App, _: &mut Tx| {
+            if let Some(ActiveDialog::Label(state)) = &mut app.drive_dialogs.dialog {
+                trim_insertion(&mut state.edit, LABEL_LIMIT, Measure::Chars);
+            }
         });
     if let Some(message) = error {
         input = input.description(message.to_owned());
     }
-    let inner = row()
+    let entry_state = EntryState {
+        focused: state.edit.focused,
+        invalid,
+        disabled: false,
+    };
+    let frame = row()
         .key(format!("{input_key}-frame"))
-        .w_full()
-        .h(look.frame.control)
-        .px(look.space.sm)
-        .gap(look.space.xs)
         .items_center()
         .min_w(0.0)
-        .child(input)
-        .role("textbox")
-        .radius(kit.radius.md)
-        .fill(kit.c.bg_base)
-        .token_motion(kit.motion.control);
-    let framed = if invalid {
-        inner.outline(1.0, -1.0, kit.c.danger.fg)
-    } else if state.edit.focused {
-        inner.outline(1.0, -1.0, kit.c.border_focus)
-    } else {
-        kit.elevate(inner, kit.elevation.input())
-    };
-    let mut group = col()
+        .child(input);
+    let left = remaining(&state.edit.text, LABEL_LIMIT, Measure::Chars);
+    let mut field = col()
         .w_full()
-        .gap(look.space.xs)
-        .child(
-            text(field_label)
-                .font(kit.ty.ui_medium)
-                .color(kit.c.text_base),
-        )
-        .child(framed);
+        .gap(form::FIELD_GAP)
+        .child(form::entry_frame(look, frame, entry_state))
+        .child(form::field_counter(
+            look,
+            count("chars_remaining", left),
+            tr("Characters remaining"),
+        ));
     if let Some(message) = error {
-        group = group.child(
-            text(keep_words_whole(message))
+        field = field.child(
+            form::field_error(look, message.to_owned())
                 .key(format!("{}-error", state.dialog_key()))
-                .label(message.to_owned())
-                .font(kit.ty.small)
-                .color(kit.c.danger.fg)
-                .wrap()
                 .live_region(LiveRegion::Polite),
         );
     }
-    group
+    form::field_block(look, field_label, field)
 }
 
 fn hint_text(look: &Look) -> El {
     let hint = tr("Strata-only display label; filesystem unchanged. Leave blank to reset.");
     text(keep_words_whole(&hint))
         .label(hint)
-        .font(look.kit.ty.small)
+        .font(form::font(look, 1.0))
         .color(look.kit.c.text_muted)
         .wrap()
         .w_full()

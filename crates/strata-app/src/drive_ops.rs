@@ -41,14 +41,6 @@ impl FilesystemType {
         }
     }
 
-    pub(crate) fn slug(self) -> &'static str {
-        match self {
-            Self::Fat32 => "fat32",
-            Self::Ntfs => "ntfs",
-            Self::Exfat => "exfat",
-        }
-    }
-
     pub(crate) fn max_label_len(self) -> usize {
         match self {
             Self::Fat32 => 11,

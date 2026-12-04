@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, El, SelectionStyle, Shadow, TextStyle, Tx, row, text};
+use rune::{Color, El, SelectionStyle, Shadow, TextStyle, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_kit::look::Look;
 use strata_kit::typography::gtk_ui;
@@ -21,6 +21,8 @@ pub const ENTRY_HEIGHT: f32 = 42.0;
 /// An entry's side padding inside its border.
 pub const ENTRY_PAD_X: f32 = 9.0;
 const ENTRY_RADIUS: f32 = 5.0;
+const MESSAGE_PAD_X: f32 = 9.0;
+const MESSAGE_PAD_Y: f32 = 7.0;
 const SEGMENT_HEIGHT: f32 = 30.0;
 const SEGMENT_PAD_X: f32 = 10.0;
 const SEGMENT_RADIUS: f32 = 4.0;
@@ -42,6 +44,29 @@ pub fn field_label(look: &Look, label: impl Into<String>) -> El {
         .wrap()
 }
 
+/// The gap GTK's `field_block` and `FormTextField` left between a label, its entry and its count.
+pub const FIELD_GAP: f32 = 4.0;
+
+/// A label over its control, as GTK's `field_block` stacked them.
+pub fn field_block(look: &Look, label: impl Into<String>, field: El) -> El {
+    col()
+        .w_full()
+        .gap(FIELD_GAP)
+        .child(field_label(look, label))
+        .child(field)
+}
+
+/// The count under a limited entry, at its end: `FormTextField`'s "N chars remaining".
+pub fn field_counter(look: &Look, count: impl Into<String>, name: impl Into<String>) -> El {
+    let count = count.into();
+    text(count.clone())
+        .label(name.into())
+        .a11y_value(count)
+        .font(font(look, 0.82))
+        .color(look.kit.c.text_muted)
+        .self_end()
+}
+
 /// The error line under a field (`.form-field-error`).
 pub fn field_error(look: &Look, message: impl Into<String>) -> El {
     let message = message.into();
@@ -50,6 +75,30 @@ pub fn field_error(look: &Look, message: impl Into<String>) -> El {
         .font(font(look, 0.82))
         .color(look.kit.c.danger.fg)
         .wrap()
+}
+
+/// GTK's `.form-message.error`: a small danger-tinted box around a wrapped message.
+pub fn error_message(look: &Look, message: impl Into<String>) -> El {
+    let kit = &look.kit;
+    let danger = kit.c.danger.fg;
+    let message = message.into();
+    row()
+        .w_full()
+        .px(MESSAGE_PAD_X)
+        .py(MESSAGE_PAD_Y)
+        .radius(look.round(ENTRY_RADIUS))
+        .fill(kit.alpha(danger, 0.1))
+        .border(1.0, kit.alpha(danger, 0.5))
+        .border_layout()
+        .child(
+            text(keep_words_whole(&message))
+                .label(message)
+                .font(font(look, 0.82))
+                .color(danger)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
 }
 
 /// The accent selection GTK drew in entries, the text turned to the background colour.

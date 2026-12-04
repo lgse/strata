@@ -5,12 +5,14 @@
 use std::{future::Future, pin::Pin};
 
 use rune::{El, LiveRegion, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize};
 use strata_components::controls::form_check::FormCheck;
 use strata_components::dialog::{
-    Focus, MESSAGE_WIDTH, StrataDialog, Tone, keep_words_whole, trim_insertion,
+    Focus, StrataDialog, Tone,
+    dropdown::Dropdown,
+    form::{self, EntryState},
+    keep_words_whole, remaining, trim_insertion, trim_to_fit,
 };
-use strata_core::i18n::{file_size, tr};
+use strata_core::i18n::{count, file_size, tr};
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{
@@ -19,7 +21,7 @@ use super::{
     format_progress,
 };
 use crate::{
-    App, buttons,
+    App,
     drive_ops::{DriveOpError, FilesystemType},
 };
 
@@ -46,6 +48,7 @@ pub(super) struct FormatState {
     pub(super) stage: FormatStage,
     pub(super) facts: Option<DriveFacts>,
     pub(super) fs_type: FilesystemType,
+    pub(super) fs_open: bool,
     pub(super) label: TextEdit,
     pub(super) quick: bool,
     pub(super) starter: Option<FormatStarter>,
@@ -71,6 +74,7 @@ impl FormatState {
             stage: FormatStage::Loading,
             facts: None,
             fs_type: FilesystemType::Fat32,
+            fs_open: false,
             label: TextEdit::new(""),
             quick: true,
             starter: Some(starter),
@@ -95,8 +99,17 @@ impl FormatState {
         format!("{}-label", self.dialog_key())
     }
 
-    pub(super) fn fs_button_key(&self, fs: FilesystemType) -> String {
-        format!("{}-fs-{}", self.dialog_key(), fs.slug())
+    pub(super) fn fs_key(&self) -> String {
+        format!("{}-fs", self.dialog_key())
+    }
+
+    #[cfg(test)]
+    pub(super) fn fs_option_key(&self, fs: FilesystemType) -> String {
+        let index = FilesystemType::ALL
+            .iter()
+            .position(|&f| f == fs)
+            .unwrap_or(0);
+        format!("{}-option-{index}", self.fs_key())
     }
 
     pub(super) fn quick_key(&self) -> String {
@@ -141,23 +154,29 @@ impl FormatState {
     }
 }
 
+/// GTK's 560 px content and the panel's border.
+const WIDTH: f32 = 562.0;
+/// The body's width inside the panel's border and side padding.
+const BODY_WIDTH: f32 = WIDTH - 2.0 - 2.0 * 20.0;
+const CHECK_ROW_GAP: f32 = 12.0;
+
 pub(super) fn build(app: &App, state: &FormatState, open: bool, layer: &mut Vec<El>) {
     let look = &app.look;
     let key = state.dialog_key();
+    let mut popups = Vec::new();
     let mut dialog = StrataDialog::new(&key, tr("Format Drive"), dismiss)
         .open(open)
         .subtitle(state.display_name())
         .expose_subtitle(true)
         .icon(IconName::Warning)
         .tone(Tone::Danger)
-        .width(MESSAGE_WIDTH)
+        .width(WIDTH)
         .close_label(tr("Close dialog"))
         .secondary(tr("Cancel"), dismiss);
 
     match state.stage {
         FormatStage::Loading => {
             dialog = dialog
-                .loading(Some(tr("Loading…")))
                 .primary_tx(tr("Continue"), primary_pressed)
                 .primary_enabled(false)
                 .initial_focus(Focus::Secondary);
@@ -165,7 +184,7 @@ pub(super) fn build(app: &App, state: &FormatState, open: bool, layer: &mut Vec<
         FormatStage::Configure => {
             let error = state.label_error();
             dialog = dialog
-                .children(configure_body(look, state, error.as_deref()))
+                .children(configure_body(look, state, error.as_deref(), &mut popups))
                 .primary_tx(tr("Continue"), primary_pressed)
                 .primary_enabled(error.is_none())
                 .initial_focus(Focus::First);
@@ -182,16 +201,27 @@ pub(super) fn build(app: &App, state: &FormatState, open: bool, layer: &mut Vec<
         dialog = dialog.return_focus(focus.clone());
     }
     dialog.build(look, layer);
+    layer.extend(popups);
 }
 
-fn configure_body(look: &Look, state: &FormatState, error: Option<&str>) -> Vec<El> {
+fn configure_body(
+    look: &Look,
+    state: &FormatState,
+    error: Option<&str>,
+    popups: &mut Vec<El>,
+) -> Vec<El> {
+    let quick = FormCheck::new(state.quick, tr("Quick format"))
+        .on_toggle(toggle_quick)
+        .build(look)
+        .key(state.quick_key());
     let mut children = vec![
-        labeled_group(look, &tr("Filesystem"), fs_selector(look, state)),
-        label_section(look, state, error),
-        FormCheck::new(state.quick, tr("Quick format"))
-            .on_toggle(toggle_quick)
-            .build(look)
-            .key(state.quick_key()),
+        form::field_block(look, tr("Filesystem"), fs_selector(look, state, popups)),
+        form::field_block(
+            look,
+            tr("Filesystem label"),
+            label_field(look, state, error),
+        ),
+        row().gap(CHECK_ROW_GAP).child(quick),
     ];
     if state.target.mount_root.is_some() {
         let note = tr(
@@ -200,7 +230,7 @@ fn configure_body(look: &Look, state: &FormatState, error: Option<&str>) -> Vec<
         children.push(
             text(keep_words_whole(&note))
                 .label(note)
-                .font(look.kit.ty.small)
+                .font(form::font(look, 1.0))
                 .color(look.kit.c.text_muted)
                 .wrap()
                 .w_full(),
@@ -216,122 +246,70 @@ fn confirm_body(look: &Look, state: &FormatState) -> Vec<El> {
         text(keep_words_whole(&summary))
             .key(format!("{}-summary", state.dialog_key()))
             .label(summary)
-            .font(look.kit.ty.ui)
+            .font(form::font(look, 1.0))
             .color(look.kit.c.text_base)
             .wrap()
             .w_full(),
-        text(keep_words_whole(&warning))
-            .key(format!("{}-warning", state.dialog_key()))
-            .label(warning)
-            .font(look.kit.ty.ui_medium)
-            .color(look.kit.c.danger.fg)
-            .wrap()
-            .w_full(),
+        form::error_message(look, warning).key(format!("{}-warning", state.dialog_key())),
     ]
 }
 
-fn labeled_group(look: &Look, label: &str, control: El) -> El {
-    col()
-        .w_full()
-        .gap(look.space.xs)
-        .child(
-            text(label.to_owned())
-                .font(look.kit.ty.ui_medium)
-                .color(look.kit.c.text_base),
-        )
-        .child(control)
-}
-
-fn fs_selector(look: &Look, state: &FormatState) -> El {
+fn fs_selector(look: &Look, state: &FormatState, popups: &mut Vec<El>) -> El {
     let current = state
         .facts
         .as_ref()
         .and_then(|facts| facts.filesystem.as_deref());
-    let kit = &look.kit;
-    let keys: Vec<String> = FilesystemType::ALL
+    let options = FilesystemType::ALL
         .iter()
-        .map(|&fs| state.fs_button_key(fs))
+        .map(|fs| {
+            if current == Some(fs.label()) {
+                rust_i18n::t!("%{filesystem} (current)", filesystem = fs.label()).into_owned()
+            } else {
+                fs.label().to_owned()
+            }
+        })
         .collect();
-    let fs_buttons = FilesystemType::ALL.map(|fs| {
-        let active = state.fs_type == fs;
-        let label = if current == Some(fs.label()) {
-            rust_i18n::t!("%{filesystem} (current)", filesystem = fs.label()).into_owned()
-        } else {
-            fs.label().to_owned()
-        };
-        let variant = if active {
-            ButtonVariant::Neutral
-        } else {
-            ButtonVariant::Ghost
-        };
-        Button::new(label)
-            .variant(variant)
-            .control_size(ControlSize::Small)
-            .on_press(move |app: &mut App| choose_filesystem(app, fs))
-            .build(kit)
-            .key(state.fs_button_key(fs))
-            .grow(1.0)
-            .checked(active)
-    });
-    let bar = row()
-        .key(format!("{}-fs", state.dialog_key()))
-        .w_full()
-        .gap(look.space.xxs)
-        .px(look.space.xxs)
-        .py(look.space.xxs)
-        .radius(kit.radius.md)
-        .fill(kit.c.layer_01)
-        .children(fs_buttons);
-    buttons::horizontal_arrows::<App>(bar, keys)
+    let selected = FilesystemType::ALL
+        .iter()
+        .position(|&fs| fs == state.fs_type)
+        .unwrap_or(0);
+    Dropdown::new(state.fs_key(), tr("Filesystem"), options, selected)
+        .open(state.fs_open)
+        .popup_width(BODY_WIDTH)
+        .on_toggle(|app: &mut App, _: &mut Tx| {
+            if let Some(ActiveDialog::Format(state)) = &mut app.drive_dialogs.dialog {
+                state.fs_open = !state.fs_open;
+            }
+        })
+        .on_close(close_filesystems)
+        .on_choose(|app: &mut App, index, _: &mut Tx| {
+            if let Some(&fs) = FilesystemType::ALL.get(index) {
+                choose_filesystem(app, fs);
+            }
+        })
+        .build(look, popups)
 }
 
-fn label_section(look: &Look, state: &FormatState, error: Option<&str>) -> El {
-    let kit = &look.kit;
+fn close_filesystems(app: &mut App) {
+    if let Some(ActiveDialog::Format(state)) = &mut app.drive_dialogs.dialog {
+        state.fs_open = false;
+    }
+}
+
+/// GTK's `FormTextField`: the entry over its "N chars remaining" count.
+fn label_field(look: &Look, state: &FormatState, error: Option<&str>) -> El {
     let field_label = tr("Filesystem label");
     let invalid = error.is_some();
-    let max_len = state.fs_type.max_label_len();
-    let used = state.fs_type.label_measure().of(&state.label.text);
-    let counter_text = format!("{used}/{max_len}");
-    let counter_color = if used > max_len {
-        kit.c.danger.fg
-    } else {
-        kit.c.text_muted
-    };
-    let header = row()
-        .w_full()
-        .gap(look.space.sm)
-        .center_y()
-        .child(
-            text(field_label.clone())
-                .font(kit.ty.ui_medium)
-                .color(kit.c.text_base)
-                .grow(1.0),
-        )
-        .child(
-            text(counter_text.clone())
-                .key(format!("{}-limit", state.dialog_key()))
-                .label(counter_text)
-                .font(kit.ty.small)
-                .color(counter_color),
-        );
-    let ink = if invalid && kit.invalid_text {
-        kit.c.danger.fg
-    } else {
-        kit.c.text_base
-    };
-    let placeholder_ink = if invalid {
-        kit.c.danger.fg
-    } else {
-        kit.c.text_faint
-    };
+    let ink = look.kit.c.text_base;
     let input_key = state.label_input_key();
-    let mut input = text_input(&state.label, kit.ty.ui)
+    let mut input = text_input(&state.label, form::entry_font(look))
         .single_line()
         .key(input_key.clone())
         .label(field_label)
-        .placeholder(tr("Volume label (optional)"), placeholder_ink)
+        .placeholder(tr("Volume label (optional)"), look.kit.c.text_faint)
         .color(ink)
-        .caret(ink, kit.selection())
+        .caret(ink, look.kit.c.bg_accent)
+        .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)
         .shrink()
@@ -345,43 +323,41 @@ fn label_section(look: &Look, state: &FormatState, error: Option<&str>) -> El {
     if let Some(message) = error {
         input = input.description(message.to_owned());
     }
-    let inner = row()
+    let entry_state = EntryState {
+        focused: state.label.focused,
+        invalid,
+        disabled: false,
+    };
+    let frame = row()
         .key(format!("{input_key}-frame"))
-        .w_full()
-        .h(look.frame.control)
-        .px(look.space.sm)
-        .gap(look.space.xs)
         .items_center()
         .min_w(0.0)
-        .child(input)
-        .role("textbox")
-        .radius(kit.radius.md)
-        .fill(kit.c.bg_base)
-        .token_motion(kit.motion.control);
-    let framed = if invalid {
-        inner.outline(1.0, -1.0, kit.c.danger.fg)
-    } else if state.label.focused {
-        inner.outline(1.0, -1.0, kit.c.border_focus)
-    } else {
-        kit.elevate(inner, kit.elevation.input())
-    };
-    let mut group = col()
+        .child(input);
+    let left = remaining(
+        &state.label.text,
+        state.fs_type.max_label_len(),
+        state.fs_type.label_measure(),
+    );
+    let mut field = col()
         .w_full()
-        .gap(look.space.xs)
-        .child(header)
-        .child(framed);
+        .gap(form::FIELD_GAP)
+        .child(form::entry_frame(look, frame, entry_state))
+        .child(
+            form::field_counter(
+                look,
+                count("chars_remaining", left),
+                tr("Characters remaining"),
+            )
+            .key(format!("{}-limit", state.dialog_key())),
+        );
     if let Some(message) = error {
-        group = group.child(
-            text(keep_words_whole(message))
+        field = field.child(
+            form::field_error(look, message.to_owned())
                 .key(format!("{}-error", state.dialog_key()))
-                .label(message.to_owned())
-                .font(kit.ty.small)
-                .color(kit.c.danger.fg)
-                .wrap()
                 .live_region(LiveRegion::Polite),
         );
     }
-    group
+    field
 }
 
 fn choose_filesystem(app: &mut App, fs: FilesystemType) {
@@ -389,6 +365,7 @@ fn choose_filesystem(app: &mut App, fs: FilesystemType) {
         && state.stage == FormatStage::Configure
     {
         state.fs_type = fs;
+        trim_to_fit(&mut state.label, fs.max_label_len(), fs.label_measure());
     }
 }
 

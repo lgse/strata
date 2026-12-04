@@ -4,9 +4,9 @@
 
 use gio::prelude::FileExt;
 use rune::{El, Tx, col, el, row, text};
-use strata_components::dialog::{Focus, StrataDialog, Tone, keep_words_whole};
+use strata_components::dialog::{Focus, StrataDialog, Tone, form};
 use strata_core::i18n::{file_size, tr};
-use strata_kit::{icons::IconName, look::Look, typography};
+use strata_kit::{icons::IconName, look::Look};
 
 use super::{
     ActiveDialog, dismiss,
@@ -15,7 +15,10 @@ use super::{
 };
 use crate::{App, device_labels, shell};
 
-const LABEL_WIDTH: f32 = 128.0;
+/// `.drive-properties-content`'s 382 px minimum and the panel's border.
+const WIDTH: f32 = 384.0;
+const COLUMN_GAP: f32 = 12.0;
+const ROW_GAP: f32 = 8.0;
 const BAR_HEIGHT: f32 = 8.0;
 const BAR_RADIUS: f32 = 5.0;
 
@@ -59,10 +62,15 @@ pub(super) fn build(app: &App, state: &PropertiesState, open: bool, layer: &mut 
         .default_button(false)
         .initial_focus(initial_focus)
         .close_label(tr("Close dialog"))
+        .width(WIDTH)
+        .tool_actions(true)
+        .fill_actions(true)
         .child(details_grid(look, &key, state, prefs));
 
     if can_label {
-        dialog = dialog.action_tx("set-label", tr("Set label"), set_label_clicked);
+        dialog = dialog
+            .action_tx("set-label", tr("Set label"), set_label_clicked)
+            .action_icon("set-label", IconName::Rename);
     }
     if editable || has_release {
         let release_label = state
@@ -71,10 +79,13 @@ pub(super) fn build(app: &App, state: &PropertiesState, open: bool, layer: &mut 
             .map_or("Eject", |release| release.label);
         dialog = dialog
             .action_tx("release", tr(release_label), release_clicked)
+            .action_icon("release", IconName::Eject)
             .action_enabled("release", has_release);
     }
     if editable {
-        dialog = dialog.danger_action_tx("format", tr("Format"), format_clicked);
+        dialog = dialog
+            .danger_action_tx("format", tr("Format"), format_clicked)
+            .action_icon("format", IconName::Shredder);
     }
     if let Some(focus) = &state.return_focus {
         dialog = dialog.return_focus(focus.clone());
@@ -109,100 +120,99 @@ fn format_clicked(app: &mut App, tx: &mut Tx) {
     open_format_for_target(app, target, tx);
 }
 
+type Rows = Vec<(String, String)>;
+
 fn details_grid(
     look: &Look,
     key: &str,
     state: &PropertiesState,
     prefs: &strata_desktop::settings::Preferences,
 ) -> El {
-    let mut list = col()
-        .key(format!("{key}-details"))
-        .w_full()
-        .gap(look.space.xs)
-        .child(detail_row(look, &tr("System name"), &state.target.name));
-
+    let mut rows: Rows = vec![(tr("System name"), state.target.name.clone())];
     if let Some(id) = &state.target.label_id {
         let value = device_labels::device_label(prefs, id).unwrap_or_else(|| tr("Not set"));
-        list = list.child(detail_row(look, &tr("Strata label"), &value));
+        rows.push((tr("Strata label"), value));
     }
-
     let device = state
         .target
         .block_device
         .as_ref()
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "—".to_owned());
-    list = list.child(detail_row(look, &tr("Device"), &device));
+    rows.push((tr("Device"), device));
 
-    match &state.facts {
-        Some(facts) => append_facts(list, look, key, facts),
-        None => append_pending_facts(list, look, state.target.mount_root.as_ref()),
+    let summary = match &state.facts {
+        Some(facts) => push_facts(&mut rows, facts),
+        None => {
+            push_pending_facts(&mut rows, state.target.mount_root.as_ref());
+            None
+        }
+    };
+    let label_w = rows
+        .iter()
+        .map(|(heading, _)| rune::text::measure(heading, &[], form::font(look, 0.82), None).0)
+        .fold(0.0, f32::max)
+        .ceil();
+    let mut grid = col()
+        .key(format!("{key}-details"))
+        .w_full()
+        .gap(ROW_GAP)
+        .children(rows.iter().map(|(h, v)| detail_row(look, label_w, h, v)));
+    if let Some((total, available)) = summary {
+        grid = grid.child(capacity_summary(look, key, total, available));
     }
+    grid
 }
 
-fn append_pending_facts(mut list: El, look: &Look, mount_root: Option<&gio::File>) -> El {
-    list = list.child(detail_row(look, &tr("Filesystem"), "—"));
+fn push_pending_facts(rows: &mut Rows, mount_root: Option<&gio::File>) {
+    rows.push((tr("Filesystem"), "—".to_owned()));
     match mount_root {
         Some(root) => {
-            list = list
-                .child(detail_row(
-                    look,
-                    &tr("Mount point"),
-                    &mount_point_text(root.path().as_deref()),
-                ))
-                .child(detail_row(look, &tr("Status"), &tr("Mounted")));
+            rows.push((tr("Mount point"), mount_point_text(root.path().as_deref())));
+            rows.push((tr("Status"), tr("Mounted")));
         }
-        None => {
-            list = list.child(detail_row(look, &tr("Status"), "—"));
-        }
+        None => rows.push((tr("Status"), "—".to_owned())),
     }
-    list.child(detail_row(look, &tr("Capacity"), "—"))
-        .child(detail_row(look, &tr("Used"), "—"))
+    rows.push((tr("Capacity"), "—".to_owned()));
+    rows.push((tr("Used"), "—".to_owned()));
 }
 
-fn append_facts(mut list: El, look: &Look, key: &str, facts: &DriveFacts) -> El {
+/// Adds the probed facts, returning the total and free bytes when the capacity bar shows.
+fn push_facts(rows: &mut Rows, facts: &DriveFacts) -> Option<(u64, u64)> {
     let filesystem = facts.filesystem.clone().unwrap_or_else(|| tr("Unknown"));
-    list = list.child(detail_row(look, &tr("Filesystem"), &filesystem));
-
+    rows.push((tr("Filesystem"), filesystem));
     if !facts.mounted {
-        list = list.child(detail_row(look, &tr("Status"), &tr("Not mounted")));
+        rows.push((tr("Status"), tr("Not mounted")));
         if let Some(total) = facts.total_bytes {
-            list = list.child(detail_row(look, &tr("Capacity"), &file_size(total)));
+            rows.push((tr("Capacity"), file_size(total)));
         }
-        return list.child(detail_row(
-            look,
-            &tr("Used"),
-            &tr("Unavailable (not mounted)"),
-        ));
+        rows.push((tr("Used"), tr("Unavailable (not mounted)")));
+        return None;
     }
-
-    list = list
-        .child(detail_row(
-            look,
-            &tr("Mount point"),
-            &mount_point_text(facts.mount_point.as_deref()),
-        ))
-        .child(detail_row(look, &tr("Status"), &tr("Mounted")));
-
+    rows.push((
+        tr("Mount point"),
+        mount_point_text(facts.mount_point.as_deref()),
+    ));
+    rows.push((tr("Status"), tr("Mounted")));
     let total = facts
         .usage
         .map(|(total, _)| total)
         .filter(|total| *total > 0)
         .or(facts.total_bytes);
-
     match (total, facts.usage) {
         (Some(total), Some((_, available))) => {
-            let used = total.saturating_sub(available);
-            list.child(detail_row(look, &tr("Capacity"), &file_size(total)))
-                .child(detail_row(look, &tr("Used"), &file_size(used)))
-                .child(detail_row(look, &tr("Free"), &file_size(available)))
-                .child(capacity_summary(look, key, total, available))
+            rows.push((tr("Capacity"), file_size(total)));
+            rows.push((tr("Used"), file_size(total.saturating_sub(available))));
+            rows.push((tr("Free"), file_size(available)));
+            return Some((total, available));
         }
-        (Some(total), None) => list
-            .child(detail_row(look, &tr("Capacity"), &file_size(total)))
-            .child(detail_row(look, &tr("Used"), &tr("Unavailable"))),
-        (None, _) => list.child(detail_row(look, &tr("Capacity"), &tr("Unavailable"))),
+        (Some(total), None) => {
+            rows.push((tr("Capacity"), file_size(total)));
+            rows.push((tr("Used"), tr("Unavailable")));
+        }
+        (None, _) => rows.push((tr("Capacity"), tr("Unavailable"))),
     }
+    None
 }
 
 fn mount_point_text(path: Option<&std::path::Path>) -> String {
@@ -210,31 +220,22 @@ fn mount_point_text(path: Option<&std::path::Path>) -> String {
         .unwrap_or_else(|| "—".to_owned())
 }
 
-fn detail_row(look: &Look, heading: &str, value: &str) -> El {
-    let kit = &look.kit;
-    let heading_offset =
-        ((typography::line_of(kit.ty.ui) - typography::line_of(look.ty.heading)) * 0.5).max(0.0);
+/// A `form_label` heading and its selectable value, one line each as GTK's grid set them.
+fn detail_row(look: &Look, label_w: f32, heading: &str, value: &str) -> El {
     row()
         .w_full()
-        .gap(look.space.md)
-        .items_start()
+        .gap(COLUMN_GAP)
+        .items_center()
+        .child(form::field_label(look, heading.to_owned()).w(label_w))
         .child(
-            text(keep_words_whole(heading))
-                .label(heading.to_owned())
-                .font(look.ty.heading)
-                .color(kit.c.text_muted)
-                .w(LABEL_WIDTH)
-                .mt(heading_offset),
-        )
-        .child(
-            text(keep_words_whole(value))
+            text(value.to_owned())
                 .label(value.to_owned())
-                .font(kit.ty.ui)
-                .color(kit.c.text_base)
+                .font(form::font(look, 1.0))
+                .color(look.kit.c.text_base)
                 .selectable(true)
+                .truncate()
                 .grow(1.0)
-                .min_w(0.0)
-                .wrap(),
+                .min_w(0.0),
         )
 }
 
