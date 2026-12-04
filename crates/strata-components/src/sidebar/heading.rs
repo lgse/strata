@@ -7,6 +7,9 @@ use strata_kit::slots::sidebar as slot;
 use super::intent::{Section, SidebarIntent};
 use super::rows::{Ctx, action_icon_size_for, action_slot_for, tenxer_key};
 
+/// GTK's `0.78em`, less the height its hinting trims at fractional scales.
+const HEADING_EM: f32 = 0.74;
+
 /// Whether a heading draws its count: collapsed, with at least one row.
 pub(crate) fn shows_count(collapsed: bool, rows: usize) -> bool {
     collapsed && rows > 0
@@ -88,7 +91,7 @@ fn heading_body<S>(
     }
     // GTK set the title over the row icons and ended the chevron 2 px inside the row.
     let font = TextStyle {
-        size: look.kit.ty.ui.size * 0.78,
+        size: look.kit.ty.ui.size * HEADING_EM,
         weight: 700.0,
         ..look.ty.heading
     };
