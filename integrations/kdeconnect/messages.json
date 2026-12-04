@@ -148,7 +148,7 @@
     "One or more selected files cannot be read.": "Không thể đọc một hoặc nhiều tệp đã chọn.",
     "The selected device disconnected or file sharing was disabled.": "Thiết bị đã chọn đã ngắt kết nối hoặc tính năng chia sẻ tệp đã bị tắt.",
     "The selected files are no longer available.": "Các tệp đã chọn không còn khả dụng.",
-    "Files submitted to {device}: {count}. KDE Connect handles transfer progress and results.": "Số tệp đã gửi yêu cầu chuyển đến {device}: {count}. KDE Connect quản lý tiến trình và kết quả truyền.",
+    "Files submitted to {device}: {count}. KDE Connect handles transfer progress and results.": "Đã yêu cầu KDE Connect gửi {count} tệp đến {device}. KDE Connect sẽ báo tiến độ và kết quả.",
     "Invalid provider request.": "Yêu cầu nhà cung cấp không hợp lệ.",
     "Unsupported provider method.": "Phương thức nhà cung cấp không được hỗ trợ."
   },

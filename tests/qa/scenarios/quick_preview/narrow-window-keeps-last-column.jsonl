@@ -1,4 +1,4 @@
-{"scenario":"narrow-window-keeps-last-column","modes":["columns"],"prefs":{"single_click_previews":false},"layout":"us","mutation":null,"known_bug":null,"tree":{"notes.txt":"the quick brown fox\n","page.md":"# Heading\n\nBody text.\n","third.txt":"third preview fixture\n","data.csv":"name,value\nalpha,1\n","folder":{"inner.txt":"inner\n","nested-notes.txt":"nested preview fixture\n"}},"cost":{"columns":0.8},"quality":{"impact":3,"coverage":3,"criticality":4,"diagnostic":4,"score":33,"note":"Narrow window yields the column preview and keeps the last column visible; restores the same selection on widen; unique vs column-preview-fills-free-space and filled-preview-outlines-minimum (drag-based) which do not resize the window"}}
+{"scenario":"narrow-window-keeps-last-column","modes":["columns"],"prefs":{"single_click_previews":false},"layout":"us","mutation":null,"known_bug":null,"tree":{"notes.txt":"the quick brown fox\n","page.md":"# Heading\n\nBody text.\n","third.txt":"third preview fixture\n","data.csv":"name,value\nalpha,1\n","folder":{"inner.txt":"inner\n","nested-notes.txt":"nested preview fixture\n"}},"cost":{"columns":0.8},"quality":{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"Window narrowing yields preview and keeps last column visible; unique vs column-preview-fills-free-space (drag, no resize); arrangement unit-tested"}}
 {"note":"number","expr":{"of":{"pane":null},"get":"x"},"as":"browser_left"}
 {"select":{"entry":"folder"}}
 {"wait":{"directory":"folder"},"message":"the browser to be working in 'folder'"}
@@ -15,13 +15,17 @@
 {"expect":{"compare":{"left":{"of":{"pane":"folder"},"get":"right"},"op":"<=","right":{"of":{"preview":true},"get":"x"}}}}
 {"resize":{"width":480}}
 {"wait":{"window_width":480},"message":"the resized window"}
-{"wait":{"preview":null},"message":"the preview to yield to browsing"}
+{"wait":{"all":[{"preview":null},{"present":{"role":"label","name":"Widen the window to see the preview."}}]},"message":"the suspended preview to explain why it yielded to browsing"}
+{"key":"space"}
+{"wait":{"absent":{"role":"label","name":"Widen the window to see the preview."}},"message":"dismissing the preview also dismisses the width hint"}
+{"key":"space"}
+{"wait":{"present":{"role":"label","name":"Widen the window to see the preview."}},"message":"requesting the preview while narrow shows the hint again"}
 {"wait":{"focused":"inner.txt"},"message":"focus to return to the listing"}
 {"key":"Down"}
 {"wait":{"selected":["nested-notes.txt"]},"message":"the selection to become ['nested-notes.txt']"}
 {"resize":{"width":900}}
 {"wait":{"window_width":900},"message":"the resized window"}
-{"wait":{"preview":"nested preview fixture"},"message":"the same selection after expansion"}
+{"wait":{"all":[{"preview":"nested preview fixture"},{"absent":{"role":"label","name":"Widen the window to see the preview."}}]},"message":"the selected file replaces the width hint after expansion"}
 {"wait":{"all":[{"compare":{"left":{"of":{"pane":"folder"},"get":"x"},"op":">=","right":"$browser_left"}},{"compare":{"left":{"of":{"pane":"folder"},"get":"right"},"op":"<=","right":{"of":{"window":true},"get":"right"}}}]},"message":"the last column beside the resumed preview"}
 {"resize":{"width":1200}}
 {"wait":{"window_width":1200},"message":"the resized window"}

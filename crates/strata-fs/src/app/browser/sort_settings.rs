@@ -5,21 +5,20 @@ use std::{rc::Rc, time::Duration};
 use crate::model::{Location, SortDirection, SortKey, ViewPreferences};
 
 use super::metadata_fills::{SortFillBatch, SortPass};
-use super::{Browser, BrowserEvent, PublicationPlan, PublishTerminal, SortOrigin};
+use super::{Browser, BrowserEvent, PendingSort, PublicationPlan, PublishTerminal, SortOrigin};
 
 impl Browser {
     pub fn requested_column_preferences(&self, depth: usize) -> Option<ViewPreferences> {
         let mut preferences = self.column_preferences(depth)?;
         // Only a sort still waiting to apply differs from the column; an applied one stays
-        // pending after its column shows another folder.
+        // pending while its rows publish.
         let location = self.location_at(depth);
-        if let Some((requested, requested_location)) = self.requested_sort.borrow().as_ref()
-            && requested.depth == depth
-            && self.pending_sort.get() == Some((requested.generation, depth))
-            && !self.pending_sort_applied.get()
+        if let Some(pending) = self.pending_sorts.borrow().get(&depth)
+            && !pending.applied
+            && let Some((requested, requested_location)) = pending.requested.as_ref()
             && location.as_ref() == Some(requested_location)
         {
-            preferences.set_sort_options(requested.preferences.sort_options());
+            preferences.set_sort_options(requested.sort_options());
         }
         if !self
             .location_at(depth)
@@ -100,9 +99,9 @@ impl Browser {
         if pass.origin == SortOrigin::Chosen {
             self.record_sort(pass.depth);
         }
-        self.pending_sort.set(None);
-        self.pending_sort_applied.set(false);
-        self.finish_sorting(pass.depth);
+        if self.clear_pending_sort(pass.depth, pass.generation) {
+            self.finish_sorting(pass.depth);
+        }
         self.refresh_column(pass.depth);
     }
 
@@ -213,19 +212,11 @@ impl Browser {
             return;
         };
         update(&mut requested);
-        let generation = self.begin_sort(depth);
-        self.requested_sort.replace(Some((
-            SortPass {
-                depth,
-                generation,
-                origin,
-                preferences: requested,
-            },
-            location.clone(),
-        )));
+        let generation = self.begin_sort_with_request(depth, Some((requested, location.clone())));
         let weak = Rc::downgrade(self);
-        gio::glib::timeout_add_local_once(Duration::from_millis(16), move || {
+        let source = gio::glib::timeout_add_local_once(Duration::from_millis(16), move || {
             if let Some(browser) = weak.upgrade() {
+                browser.take_sort_debounce(depth, generation);
                 browser.apply_debounced_sort(
                     depth,
                     &location,
@@ -238,28 +229,88 @@ impl Browser {
                 );
             }
         });
+        self.attach_sort_debounce(depth, generation, source);
     }
 
-    /// A fresh generation per sort, so a stale timer or fill cannot pass for a newer sort.
-    /// An applied sort has already finished, or finishes when its rows publish.
-    pub(super) fn begin_sort(&self, depth: usize) -> u64 {
-        let interrupted_media = self
-            .sort_awaiting_fill
-            .borrow()
-            .and_then(|fill| fill.media.map(|_| fill.depth));
-        if let Some(interrupted) = interrupted_media {
-            self.cancel_pending_sort_for(interrupted);
+    fn attach_sort_debounce(&self, depth: usize, generation: u64, source: gio::glib::SourceId) {
+        let mut pending = self.pending_sorts.borrow_mut();
+        if let Some(sort) = pending.get_mut(&depth)
+            && sort.generation == generation
+        {
+            let previous = sort.debounce.replace(source);
+            drop(pending);
+            if let Some(previous) = previous {
+                previous.remove();
+            }
+            return;
         }
+        drop(pending);
+        source.remove();
+    }
+
+    fn take_sort_debounce(&self, depth: usize, generation: u64) {
+        if let Some(sort) = self.pending_sorts.borrow_mut().get_mut(&depth)
+            && sort.generation == generation
+        {
+            sort.debounce.take();
+        }
+    }
+
+    pub(super) fn begin_sort(&self, depth: usize) -> u64 {
+        self.begin_sort_with_request(depth, None)
+    }
+
+    fn begin_sort_with_request(
+        &self,
+        depth: usize,
+        requested: Option<(ViewPreferences, Location)>,
+    ) -> u64 {
+        self.cancel_pending_sort_for(depth);
         let generation = self.sort_generation.get().wrapping_add(1);
         self.sort_generation.set(generation);
-        let previous_applied = self.pending_sort_applied.replace(false);
-        if let Some((_, previous_depth)) = self.pending_sort.replace(Some((generation, depth)))
-            && !previous_applied
-        {
-            self.finish_sorting(previous_depth);
-        }
+        let previous = self.pending_sorts.borrow_mut().insert(
+            depth,
+            PendingSort {
+                generation,
+                applied: false,
+                requested,
+                debounce: None,
+            },
+        );
+        drop(previous);
         self.emit(BrowserEvent::SortingStarted { depth });
         generation
+    }
+
+    pub(super) fn is_pending_sort(&self, depth: usize, generation: u64) -> bool {
+        self.pending_sorts
+            .borrow()
+            .get(&depth)
+            .is_some_and(|pending| pending.generation == generation)
+    }
+
+    pub(super) fn mark_pending_sort_applied(&self, depth: usize, generation: u64) {
+        if let Some(pending) = self.pending_sorts.borrow_mut().get_mut(&depth)
+            && pending.generation == generation
+        {
+            pending.applied = true;
+            pending.requested = None;
+        }
+    }
+
+    pub(super) fn clear_pending_sort(&self, depth: usize, generation: u64) -> bool {
+        let removed = {
+            let mut pending = self.pending_sorts.borrow_mut();
+            if pending
+                .get(&depth)
+                .is_some_and(|sort| sort.generation == generation)
+            {
+                pending.remove(&depth)
+            } else {
+                None
+            }
+        };
+        removed.is_some()
     }
 
     /// Pairs each `SortingStarted`, and lets a queued re-sync sort its next column.
@@ -276,7 +327,7 @@ impl Browser {
         origin: SortOrigin,
         update: impl FnOnce(&mut ViewPreferences),
     ) {
-        if self.pending_sort.get() != Some((generation, depth)) {
+        if !self.is_pending_sort(depth, generation) {
             return;
         }
         let result = {
@@ -287,8 +338,9 @@ impl Browser {
                 .filter(|_| state.location_at(depth).as_ref() == Some(location))
             else {
                 drop(state);
-                self.pending_sort.set(None);
-                self.finish_sorting(depth);
+                if self.clear_pending_sort(depth, generation) {
+                    self.finish_sorting(depth);
+                }
                 return;
             };
             let previous = preferences;
@@ -308,7 +360,11 @@ impl Browser {
             }
             // Size/date sorts need the metadata streaming enumeration skipped:
             // fill the whole column first instead of sorting placeholders.
-            let batch = SortFillBatch::new(&state, depth, preferences.sort_key);
+            let request_id = state.request_id_for_depth(depth);
+            let batch = SortFillBatch::new(&state, depth, preferences.sort_key, |location| {
+                self.sort_resync
+                    .is_media_probed(depth, request_id, preferences.sort_key, location)
+            });
             if !batch.is_empty() {
                 drop(state);
                 let pass = SortPass {
@@ -321,7 +377,6 @@ impl Browser {
                 return;
             }
             self.sort_resync.note_attempt(origin, depth, preferences);
-            let request_id = state.request_id_for_depth(depth);
             if preferences.sort_key.uses_media_metadata()
                 && let Some(request) = request_id
             {
@@ -329,7 +384,7 @@ impl Browser {
                 self.sort_resync.finish_media_revision(depth, revision);
             }
             let result = state.apply_sort_preferences(depth, preferences);
-            self.pending_sort_applied.set(true);
+            self.mark_pending_sort_applied(depth, generation);
             let total = state.columns.get(depth).map(|column| column.entries.len());
             let take_focus = state.take_selection_from_reveal(depth);
             result.and_then(|(focused, positions)| {
@@ -339,7 +394,10 @@ impl Browser {
                     focused,
                     positions,
                     take_focus,
-                    terminal: PublishTerminal::SortingFinished,
+                    terminal: PublishTerminal::SortingFinished {
+                        generation: Some(generation),
+                        background: origin != SortOrigin::Chosen,
+                    },
                 })
             })
         };
@@ -348,8 +406,7 @@ impl Browser {
         }
         if let Some(plan) = result {
             self.publish_staged(depth, plan);
-        } else {
-            self.pending_sort.set(None);
+        } else if self.clear_pending_sort(depth, generation) {
             self.finish_sorting(depth);
         }
     }

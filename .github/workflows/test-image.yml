@@ -7,7 +7,7 @@ on:
     paths:
       - Cargo.toml
       - Cargo.lock
-      - crates/*/Cargo.toml
+      - crates/**/Cargo.toml
       - tests/container/**
       - scripts/image_inputs.py
       - scripts/image_registry.py
@@ -32,7 +32,7 @@ jobs:
     env:
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
     steps:
-      - name: Check out trusted main
+      - name: Check out trusted branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Identify the pinned environment inputs
@@ -45,7 +45,7 @@ jobs:
           echo "gid=$(id -g)" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate only the trusted publisher
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -54,34 +54,32 @@ jobs:
       - name: Set up the publisher's container builder
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Check which input-addressed images already exist
+      - name: Check whether the published base already matches these dependency inputs
         id: existing
         env:
-          BUILD_REF: ${{ steps.identity.outputs.build }}
-          CACHE_REF: ${{ steps.identity.outputs.cache }}
           ENVIRONMENT_CACHE_REF: ${{ steps.identity.outputs.environment_cache }}
           ENVIRONMENT_IMAGE_REF: ${{ steps.identity.outputs.environment_image }}
+          DEPENDENCY_KEY: ${{ steps.identity.outputs.dependency_key }}
         shell: bash
         run: |
-          for kind in build cache environment_cache environment_image; do
-            variable="${kind^^}_REF"
-            if docker buildx imagetools inspect "${!variable}" >/dev/null 2>&1; then
-              echo "$kind=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "$kind=false" >> "$GITHUB_OUTPUT"
-            fi
-          done
+          if docker buildx imagetools inspect "$ENVIRONMENT_CACHE_REF" >/dev/null 2>&1; then
+            echo "environment_cache=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "environment_cache=false" >> "$GITHUB_OUTPUT"
+          fi
+          published_deps="$(
+            docker buildx imagetools inspect "$ENVIRONMENT_IMAGE_REF" --format '{{json .Image}}' 2>/dev/null \
+              | python3 -c 'import json, sys; raw = sys.stdin.read().strip(); doc = json.loads(raw) if raw else {}; img = doc.get("linux/amd64", doc) if isinstance(doc, dict) else {}; print(img.get("config", {}).get("Labels", {}).get("org.strata.test.dependencies", ""))' 2>/dev/null \
+              || true
+          )"
+          if [[ "$published_deps" == "$DEPENDENCY_KEY" ]]; then
+            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "up_to_date=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Restore trusted default-branch dependency layers
-        if: steps.existing.outputs.build != 'true' || steps.existing.outputs.cache != 'true' || steps.existing.outputs.environment_cache != 'true' || steps.existing.outputs.environment_image != 'true'
-        id: dependency-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/test-image-cache
-          key: strata-test-dependencies-local-v1-${{ steps.identity.outputs.image_key }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml', '.dockerignore') }}-${{ steps.identity.outputs.uid }}-${{ steps.identity.outputs.gid }}
-
-      - name: Publish the build environment and its complete dependency cache
-        if: steps.existing.outputs.build != 'true' || steps.existing.outputs.cache != 'true' || steps.existing.outputs.environment_cache != 'true' || steps.existing.outputs.environment_image != 'true'
+      - name: Publish the shared test environment with precompiled dependencies
+        if: steps.existing.outputs.up_to_date != 'true' || steps.existing.outputs.environment_cache != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -97,42 +95,35 @@ jobs:
             org.strata.test.inputs=${{ steps.identity.outputs.image_key }}
             org.strata.test.dependencies=${{ steps.identity.outputs.dependency_key }}
           tags: |
-            ${{ steps.identity.outputs.build }}
-            ${{ steps.existing.outputs.environment_image != 'true' && steps.identity.outputs.environment_image || '' }}
+            ${{ steps.identity.outputs.environment_image }}
           push: true
           cache-from: |
-            ${{ steps.dependency-cache.outputs.cache-hit == 'true' && 'type=local,src=target/test-image-cache' || 'type=gha,scope=strata-test-dependencies-v1' }}
-            type=gha,scope=strata-test-indexes-v1
             type=registry,ref=${{ steps.identity.outputs.environment_cache }}
           cache-to: |
-            type=registry,ref=${{ steps.identity.outputs.cache }},mode=max
-            ${{ steps.existing.outputs.environment_cache != 'true' && format('type=registry,ref={0},mode=max', steps.identity.outputs.environment_cache) || '' }}
+            type=registry,ref=${{ steps.identity.outputs.environment_cache }},mode=max
 
       - name: Report published references and anonymous-access setup
         env:
-          BUILD_REF: ${{ steps.identity.outputs.build }}
-          CACHE_REF: ${{ steps.identity.outputs.cache }}
           ENVIRONMENT_IMAGE_REF: ${{ steps.identity.outputs.environment_image }}
+          ENVIRONMENT_CACHE_REF: ${{ steps.identity.outputs.environment_cache }}
         run: |
           {
             echo '## Pinned test image'
             echo
             echo "Base: \`$ENVIRONMENT_IMAGE_REF\`"
-            echo "Build environment: \`$BUILD_REF\`"
-            echo "BuildKit cache: \`$CACHE_REF\`"
+            echo "BuildKit cache: \`$ENVIRONMENT_CACHE_REF\`"
             echo
             echo 'Make the GHCR package public in package settings for anonymous CI/fork pulls.'
-            echo 'CI resolves matching base/cache tags to OCI digests before use; it never consumes latest.'
+            echo 'CI resolves matching base tags to OCI digests before use; it never consumes latest.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require anonymous access and matching provenance for ordinary CI and fork PRs
         run: |
           docker logout ghcr.io
-          if ! python3 scripts/image_registry.py build > "$RUNNER_TEMP/public-test-image.txt"; then
+          if ! python3 scripts/image_registry.py environment > "$RUNNER_TEMP/public-test-image.txt"; then
             echo '::error title=Published test image failed anonymous verification::Make the GHCR package public after its first publication, then rerun this publisher. If it is already public, inspect the logged registry/provenance error. Do not give fork PRs package-write credentials.'
             exit 1
           fi
-          python3 scripts/image_registry.py environment >> "$RUNNER_TEMP/public-test-image.txt"
           while IFS= read -r reference; do
             printf '\nVerified: `%s`\n' "$reference" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/public-test-image.txt"

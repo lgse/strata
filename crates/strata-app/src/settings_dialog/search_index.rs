@@ -1,0 +1,801 @@
+// SPDX-License-Identifier: MIT
+
+use std::rc::Rc;
+
+use strata_components::controls::settings_search::{IndexPage, IndexRow, SearchIndex};
+use strata_desktop::{
+    build_info::updater_enabled,
+    keys::{
+        Keymap,
+        Keys::One,
+        bindings::{REFERENCE, SIDEBAR_FOCUS, TENXER_MODE},
+        label_in,
+    },
+};
+use strata_fs::services::ActionCatalog;
+
+#[cfg(test)]
+mod tests;
+
+pub(super) const CUSTOM_ACTIONS: &str = "custom-actions";
+pub(super) const KEYBOARD_SHORTCUTS: &str = "keyboard-shortcuts";
+
+struct TargetDef {
+    id: &'static str,
+    page: &'static str,
+    section: Option<&'static str>,
+    title: &'static str,
+    aliases: &'static str,
+}
+
+macro_rules! row {
+    ($id:expr, $page:expr, $section:expr, $title:expr, $aliases:expr $(,)?) => {
+        TargetDef {
+            id: $id,
+            page: $page,
+            section: if $section.is_empty() {
+                None
+            } else {
+                Some($section)
+            },
+            title: $title,
+            aliases: $aliases,
+        }
+    };
+}
+
+const TARGETS: &[TargetDef] = &[
+    row!(
+        "language",
+        "general",
+        "language-units",
+        "Language",
+        "locale translation auto detect restart English Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Русский 简体中文 正體中文",
+    ),
+    row!(
+        "units",
+        "general",
+        "language-units",
+        "Units",
+        "metric imperial kilometres miles metres feet distance elevation route gpx fit kml",
+    ),
+    row!(
+        "peeking",
+        "general",
+        "browsing",
+        "Folder peeking",
+        "browsing preview folders pane"
+    ),
+    row!(
+        "previews",
+        "general",
+        "browsing",
+        "Single-click file previews",
+        "browsing quick preview selecting supported files",
+    ),
+    row!(
+        "preview-autoplay",
+        "general",
+        "browsing",
+        "Autoplay media previews",
+        "browsing video audio gif playback paused sound",
+    ),
+    row!(
+        "preview-video-start",
+        "general",
+        "browsing",
+        "Video preview start",
+        "browsing video playback position seek skip intro offset percent",
+    ),
+    row!(
+        "render-documents",
+        "general",
+        "browsing",
+        "Render documents by default",
+        "browsing preview markdown md html rendered source view",
+    ),
+    row!(
+        "arrow-scope",
+        "general",
+        "browsing",
+        "Keep arrows in file list",
+        "browsing keyboard navigation focus sidebar toolbar",
+    ),
+    row!(
+        "columns-sizes",
+        "general",
+        "browsing",
+        "Show sizes in Columns view",
+        "columns miller size sizes folders count counts items metadata filenames",
+    ),
+    row!(
+        "columns-mirror",
+        "general",
+        "browsing",
+        "Mirror columns selection",
+        "browsing columns keyboard selection next pane folders",
+    ),
+    row!(
+        "tenxer",
+        "general",
+        "browsing",
+        "10xer mode",
+        "browsing keyboard modal prompts footer commands experimental",
+    ),
+    row!(
+        "hints",
+        "general",
+        "browsing",
+        "Show %{reference_keys} Shortcuts button",
+        "browsing keyboard keybindings hints shortcuts reference help footer",
+    ),
+    row!(
+        "folder-views",
+        "general",
+        "browsing",
+        "Remember sort and icon size per folder",
+        "browsing per folder sort order thumbnail size view state",
+    ),
+    row!(
+        "default-sort",
+        "general",
+        "browsing",
+        "Default sort",
+        "browsing sort order name size modified type ascending descending",
+    ),
+    row!(
+        "forget-folder-views",
+        "general",
+        "browsing",
+        "Forget all folder settings",
+        "browsing reset clear per folder sort thumbnail size",
+    ),
+    row!(
+        "type-search",
+        "general",
+        "search",
+        "Type to search",
+        "filter keyboard typing pane"
+    ),
+    row!(
+        "subfolders",
+        "general",
+        "search",
+        "Include subfolders",
+        "filter search recursive nested directories",
+    ),
+    row!(
+        "search-results",
+        "general",
+        "search",
+        "Open search results directly",
+        "launch files quick preview",
+    ),
+    row!(
+        "search-time-limit",
+        "general",
+        "search",
+        "Search time limit",
+        "search filter indexing walk timeout seconds minutes slow network mount partial results",
+    ),
+    row!(
+        "search-entry-limit",
+        "general",
+        "search",
+        "Search entry limit",
+        "search filter indexing walk maximum files folders entries memory partial results",
+    ),
+    row!(
+        "search-exclusions",
+        "general",
+        "search",
+        "Global search exclusions",
+        "search filter exclusions exclude folders directories ignore venv prune",
+    ),
+    row!(
+        "sidebar-places",
+        "general",
+        "sidebar",
+        "Items shown in sidebar",
+        "sidebar places hide show home trash network recent shares desktop documents downloads music pictures videos folder",
+    ),
+    row!(
+        "opening",
+        "general",
+        "opening",
+        "Opening items",
+        "single double click activation columns icons list files folders",
+    ),
+    row!(
+        "transfers",
+        "general",
+        "transfers",
+        "Drag & drop to another device",
+        "file transfers copy move ask drive share cross volume",
+    ),
+    row!(
+        "open-after-drop",
+        "general",
+        "transfers",
+        "Open folder after dropping files",
+        "file transfers drag drop destination navigate reveal copy move",
+    ),
+    row!(
+        "date-format",
+        "general",
+        "date-time",
+        "Modified date format",
+        "date time format relative iso 8601 long absolute modified timestamp clock appearance",
+    ),
+    row!(
+        "watch-network-folders",
+        "general",
+        "performance",
+        "Watch network folders",
+        "performance network share nfs smb sftp remote changes check refresh reload monitor",
+    ),
+    row!(
+        "thumbnail-workers",
+        "general",
+        "performance",
+        "Thumbnail workers",
+        "performance parallel concurrency cpu memory sandbox decoder pool",
+    ),
+    row!(
+        "video",
+        "general",
+        "performance",
+        "Hardware-accelerated video previews",
+        "performance gpu thumbnails decoding backend automatic va api vulkan software",
+    ),
+    row!(
+        "window-minimize",
+        "general",
+        "window-buttons",
+        "Show minimize button",
+        "window buttons header top bar titlebar controls hide",
+    ),
+    row!(
+        "window-maximize",
+        "general",
+        "window-buttons",
+        "Show maximize button",
+        "window buttons header top bar titlebar controls restore hide",
+    ),
+    row!(
+        "window-close",
+        "general",
+        "window-buttons",
+        "Show close button",
+        "window buttons header top bar titlebar controls hide",
+    ),
+    row!(
+        "desktop",
+        "general",
+        "desktop-integration",
+        "System file manager",
+        "desktop integration configure portal file chooser open save dialog default file manager",
+    ),
+    row!(
+        "udiskie-unlock",
+        "general",
+        "desktop-integration",
+        "Unlock encrypted volumes",
+        "encrypted luks password udiskie automount usb volume desktop integration omarchy",
+    ),
+    row!(
+        "default-directory",
+        "general",
+        "startup",
+        "Default directory",
+        "startup launch home folder reset",
+    ),
+    row!(
+        "restore-tabs",
+        "general",
+        "startup",
+        "Restore open tabs",
+        "startup launch session reopen tabs",
+    ),
+    row!(
+        "system-light-dark-mode",
+        "theme",
+        "theme-source",
+        "Follow system light/dark mode",
+        "light dark mode day night appearance color scheme",
+    ),
+    row!(
+        "omarchy",
+        "theme",
+        "theme-source",
+        "Follow Omarchy",
+        "appearance system theme quattro",
+    ),
+    row!(
+        "omarchy-variant",
+        "theme",
+        "theme-source",
+        "Omarchy variant",
+        "appearance system theme quattro palette original normal darker dark high contrast brightness",
+    ),
+    row!(
+        "current-theme",
+        "theme",
+        "theme-source",
+        "Current theme",
+        "appearance palette colors selected theme",
+    ),
+    row!(
+        "themes",
+        "theme",
+        "theme-library",
+        "Theme library",
+        "appearance colors custom themes add edit light dark",
+    ),
+    row!(
+        "interface-font",
+        "theme",
+        "text-group",
+        "Interface font",
+        "appearance font typeface family typography",
+    ),
+    row!(
+        "text",
+        "theme",
+        "text-group",
+        "Text size",
+        "appearance font typography pixels zoom scaling"
+    ),
+    row!(
+        "roundness",
+        "theme",
+        "shape",
+        "Corner roundness",
+        "appearance corners radius rounded square shape borders",
+    ),
+    row!(
+        "scrollbar-expand-on-hover",
+        "theme",
+        "scrollbars",
+        "Expand scrollbars on hover",
+        "appearance scrollbars scroll bar widen expand hover thick grab accessibility",
+    ),
+    row!(
+        "scrollbar-hover-width",
+        "theme",
+        "scrollbars",
+        "Expanded scrollbar width",
+        "appearance scrollbars scroll bar width thickness size pixels hover",
+    ),
+    row!(
+        "file-icon-colors",
+        "theme",
+        "file-icons",
+        "File icon colors",
+        "appearance file type icons brand palette accent theme monochrome catppuccin",
+    ),
+    row!(
+        "show-thumbnails",
+        "theme",
+        "file-icons",
+        "Show thumbnails",
+        "appearance images pictures photos videos documents thumbnails icons previews disable",
+    ),
+    row!(
+        "stl-thumbnails",
+        "theme",
+        "file-icons",
+        "STL model thumbnails",
+        "appearance 3d stl models printing mesh rendered thumbnails icons",
+    ),
+    row!(
+        "glow",
+        "theme",
+        "effects",
+        "Element glow",
+        "appearance effects dialogs menus shadows accent",
+    ),
+    row!(
+        "transparency",
+        "theme",
+        "transparency",
+        "Transparency effects",
+        "appearance transparency opacity translucent alpha glass blur window see through",
+    ),
+    row!(
+        "background-transparency",
+        "theme",
+        "transparency",
+        "Background transparency",
+        "appearance transparency opacity background pane preview translucent alpha",
+    ),
+    row!(
+        "raised-transparency",
+        "theme",
+        "transparency",
+        "Raised surface transparency",
+        "appearance transparency opacity raised sidebar header tabs footer chrome translucent",
+    ),
+    row!(
+        "frosted-glass",
+        "theme",
+        "transparency",
+        "Frosted glass",
+        "appearance frosted glass blur backdrop sheen translucent menus dialogs popovers compositor",
+    ),
+    row!(
+        "unfocused-transparency",
+        "theme",
+        "transparency",
+        "Unfocused window multiplier",
+        "appearance transparency unfocused inactive focus window multiplier opacity",
+    ),
+    row!(
+        "motion",
+        "theme",
+        "motion-group",
+        "Reduce motion",
+        "appearance disable animations"
+    ),
+    row!(
+        CUSTOM_ACTIONS,
+        "actions",
+        "actions-group",
+        "Custom actions",
+        "scripts context menu commands automation python bash plugin extension",
+    ),
+    row!(
+        "new-action",
+        "actions",
+        "actions-group",
+        "New custom action",
+        "create script context menu command",
+    ),
+    row!(
+        "import-action",
+        "actions",
+        "actions-group",
+        "Import custom action",
+        "share copy actions folder",
+    ),
+    row!(
+        KEYBOARD_SHORTCUTS,
+        "keyboard",
+        "keyboard-group",
+        "Keyboard shortcuts",
+        "keymap keybindings hotkeys accelerators rebind remap keys 10xer default reset",
+    ),
+    row!(
+        "integrations",
+        "integrations",
+        "integrations-group",
+        "Integrations",
+        "add-ons addons plugins extensions providers catalog install kde connect localsend nextcloud dropbox cloud devices phone",
+    ),
+    row!(
+        "check",
+        "updates",
+        "updates-status",
+        "Check for updates",
+        "version status install download upgrade"
+    ),
+    row!(
+        "auto-updates",
+        "updates",
+        "updates-preferences",
+        "Check for updates automatically",
+        "startup github release",
+    ),
+    row!(
+        "channel",
+        "updates",
+        "updates-preferences",
+        "Release channel",
+        "stable preview nightly builds"
+    ),
+    row!(
+        "release",
+        "updates",
+        "updates-preferences",
+        "Install a specific release",
+        "rollback roll back downgrade older previous version choose pick",
+    ),
+    row!(
+        "notes",
+        "updates",
+        "updates-notes",
+        "Release notes",
+        "what new changes changelog",
+    ),
+    row!(
+        "diagnostics",
+        "diagnostics",
+        "diagnostics-group",
+        "Run diagnostics",
+        "troubleshoot troubleshooting problems health check dependencies missing packages report bug sandbox bubblewrap ffmpeg gstreamer gvfs sftp smb udisks portal",
+    ),
+    row!(
+        "version",
+        "about",
+        "about-build",
+        "Version information",
+        "strata build commit toolkit rune copy author",
+    ),
+    row!(
+        "website",
+        "about",
+        "about-links",
+        "Website",
+        "links stratafiles home"
+    ),
+    row!(
+        "source",
+        "about",
+        "about-links",
+        "Source code",
+        "links github repository"
+    ),
+    row!(
+        "issue",
+        "about",
+        "about-links",
+        "Report an issue",
+        "links bug feedback"
+    ),
+    row!(
+        "license",
+        "about",
+        "about-links",
+        "License",
+        "links mit copyright"
+    ),
+];
+
+pub(super) fn section_heading(section: &str) -> Option<&'static str> {
+    match section {
+        "language-units" => Some("LANGUAGE & UNITS"),
+        "browsing" => Some("BROWSING"),
+        "search" => Some("SEARCH & FILTERING"),
+        "sidebar" => Some("SIDEBAR"),
+        "opening" => Some("OPENING ITEMS"),
+        "transfers" => Some("FILE TRANSFERS"),
+        "date-time" => Some("DATE & TIME"),
+        "performance" => Some("PERFORMANCE"),
+        "window-buttons" => Some("WINDOW BUTTONS"),
+        "desktop-integration" => Some("DESKTOP INTEGRATION"),
+        "startup" => Some("STARTUP"),
+        "theme-source" => Some("THEME"),
+        "text-group" => Some("TEXT"),
+        "shape" => Some("SHAPE"),
+        "scrollbars" => Some("SCROLLBARS"),
+        "file-icons" => Some("FILE ICONS"),
+        "effects" => Some("EFFECTS"),
+        "transparency" => Some("TRANSPARENCY"),
+        "motion-group" => Some("MOTION"),
+        "actions-group" => Some("CUSTOM ACTIONS"),
+        "updates-status" => Some("STATUS"),
+        "updates-preferences" => Some("PREFERENCES"),
+        "updates-notes" => Some("RELEASE NOTES"),
+        "about-build" => Some("BUILD"),
+        "about-links" => Some("LINKS"),
+        _ => None,
+    }
+}
+
+pub(super) fn translated(message: &str) -> String {
+    let locale = rust_i18n::locale();
+    translated_in(&locale, message)
+}
+
+fn translated_in(locale: &str, message: &str) -> String {
+    rust_i18n::t!(
+        message,
+        locale = locale,
+        reference_keys = label_in(locale, &One(REFERENCE.alternate(0).shown())),
+        sidebar_focus_keys = label_in(locale, &One(SIDEBAR_FOCUS.shown())),
+        tenxer_mode_keys = label_in(locale, &One(TENXER_MODE.shown()))
+    )
+    .into_owned()
+}
+
+fn translate_plain(locale: &str, message: &str) -> String {
+    rust_i18n::t!(message, locale = locale).into_owned()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Availability {
+    pub(super) system: bool,
+    pub(super) omarchy: bool,
+    pub(super) udiskie: bool,
+    pub(super) update_channel: bool,
+    pub(super) update_release: bool,
+    pub(super) update_notes: bool,
+}
+
+pub(super) struct IndexInputs<'a> {
+    pub(super) avail: Availability,
+    pub(super) keymap: &'a Rc<Keymap>,
+    pub(super) catalog: Option<&'a Rc<ActionCatalog>>,
+}
+
+pub(super) struct IndexStamp {
+    locale: String,
+    updater: bool,
+    avail: Availability,
+    keymap: Option<Rc<Keymap>>,
+    catalog: Option<Rc<ActionCatalog>>,
+}
+
+impl IndexStamp {
+    pub(super) fn new(
+        locale: String,
+        avail: Availability,
+        keymap: Option<Rc<Keymap>>,
+        catalog: Option<Rc<ActionCatalog>>,
+    ) -> Self {
+        Self {
+            locale,
+            updater: updater_enabled(),
+            avail,
+            keymap,
+            catalog,
+        }
+    }
+
+    pub(super) fn locale(&self) -> &str {
+        &self.locale
+    }
+
+    pub(super) fn matches(&self, locale: &str, inputs: &IndexInputs<'_>) -> bool {
+        self.locale == locale
+            && self.updater == updater_enabled()
+            && self.avail == inputs.avail
+            && self
+                .keymap
+                .as_ref()
+                .is_some_and(|cached| Rc::ptr_eq(cached, inputs.keymap))
+            && match (&self.catalog, inputs.catalog) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+pub(super) fn build_index(
+    revision: u64,
+    avail: Availability,
+    keymap: &Keymap,
+    catalog: Option<&ActionCatalog>,
+) -> SearchIndex {
+    let locale = rust_i18n::locale();
+    build_index_in(&locale, revision, avail, keymap, catalog)
+}
+
+fn build_index_in(
+    locale: &str,
+    revision: u64,
+    avail: Availability,
+    keymap: &Keymap,
+    catalog: Option<&ActionCatalog>,
+) -> SearchIndex {
+    let settings_words = format!("settings {}", translate_plain(locale, "Settings"));
+    let mut pages = vec![
+        IndexPage::new("general", translate_plain(locale, "General")).keywords(&settings_words),
+        IndexPage::new("theme", translate_plain(locale, "Appearance")).keywords(&settings_words),
+        IndexPage::new("actions", translate_plain(locale, "Actions")).keywords(&settings_words),
+        IndexPage::new("keyboard", translate_plain(locale, "Keyboard")).keywords(&settings_words),
+        IndexPage::new("integrations", translate_plain(locale, "Integrations"))
+            .keywords(&settings_words),
+    ];
+    if updater_enabled() {
+        pages.push(
+            IndexPage::new("updates", translate_plain(locale, "Updates")).keywords(&settings_words),
+        );
+    }
+    pages.push(
+        IndexPage::new("diagnostics", translate_plain(locale, "Diagnostics"))
+            .keywords(&settings_words),
+    );
+    pages.push(IndexPage::new("about", translate_plain(locale, "About")).keywords(&settings_words));
+
+    let mut rows = Vec::new();
+    for target in TARGETS {
+        if !target_available(target, &avail) {
+            continue;
+        }
+        let shown = translated_in(locale, target.title);
+        let english = translated_in("en", target.title);
+        let mut entry =
+            IndexRow::new(target.id, target.page, shown.clone()).keywords(target.aliases);
+        let keyword_key = format!("settings_keywords.{}", target.id);
+        let localized_keywords = translate_plain(locale, &keyword_key);
+        if localized_keywords != keyword_key && localized_keywords != target.aliases {
+            entry = entry.keywords(localized_keywords);
+        }
+        if shown != english {
+            entry = entry.source_title(english);
+        }
+        if let Some(sec) = target.section {
+            entry = entry.section(sec);
+            if let Some(heading) = section_heading(sec) {
+                entry = entry.keywords(heading);
+                let localized_heading = translate_plain(locale, heading);
+                if localized_heading != heading {
+                    entry = entry.keywords(localized_heading);
+                }
+            }
+        }
+        rows.push(entry);
+    }
+    if let Some(catalog) = catalog {
+        append_custom_actions(&mut rows, locale, catalog);
+    }
+    for target in super::keyboard::search_targets(keymap, catalog) {
+        rows.push(
+            IndexRow::member(target.id, "keyboard", KEYBOARD_SHORTCUTS, target.names)
+                .keywords(target.aliases),
+        );
+    }
+    SearchIndex {
+        revision,
+        pages,
+        rows,
+    }
+}
+
+fn append_custom_actions(rows: &mut Vec<IndexRow>, locale: &str, catalog: &ActionCatalog) {
+    for action in catalog.actions() {
+        let mut entry = IndexRow::member(
+            super::actions::action_target_id(action.id()),
+            "actions",
+            CUSTOM_ACTIONS,
+            action.id(),
+        )
+        .section("actions-group");
+        entry.title = Some(action.name().to_owned());
+        if let Some(description) = action
+            .definition
+            .description
+            .as_deref()
+            .filter(|text| !text.is_empty())
+        {
+            entry = entry.keywords(description);
+        }
+        rows.push(entry);
+    }
+    let localized_problems = translate_plain(locale, "PROBLEMS");
+    for failure in catalog.failures() {
+        let mut entry = IndexRow::member(
+            super::actions::problem_target_id(&failure.directory),
+            "actions",
+            CUSTOM_ACTIONS,
+            "problems",
+        )
+        .section("actions-group");
+        entry.title = Some(failure.directory.clone());
+        if !localized_problems.eq_ignore_ascii_case("problems") {
+            entry = entry.keywords(&localized_problems);
+        }
+        let user_error = failure.error.user_message();
+        let english_error = failure.error.to_string();
+        entry = entry.keywords(&user_error);
+        if english_error != user_error {
+            entry = entry.keywords(english_error);
+        }
+        rows.push(entry);
+    }
+}
+
+fn target_available(target: &TargetDef, avail: &Availability) -> bool {
+    match target.id {
+        "system-light-dark-mode" => avail.system,
+        "omarchy" | "omarchy-variant" => avail.omarchy,
+        "udiskie-unlock" => avail.udiskie,
+        "channel" => updater_enabled() && avail.update_channel,
+        "release" => updater_enabled() && avail.update_release,
+        "notes" => updater_enabled() && avail.update_notes,
+        _ if target.page == "updates" => updater_enabled(),
+        _ => true,
+    }
+}

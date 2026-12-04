@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! PDF page rendering and its glyph text layer.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use gio::prelude::*;
 
@@ -191,4 +195,141 @@ pub(super) fn preview(input: &Path, output: &Path, value: &str) -> Result<PdfPre
     let document = open_preview_document(input, output)?;
     let (png, page, pages, text_layer) = render_pdf_page(&document, page, size)?;
     Ok((png, format!("{page} {pages}"), text_layer))
+}
+
+/// Upper bound matching `PdfDocument`'s page cap (`MAX_PAGES`).
+const MAX_INDEX_PAGES: usize = 10_000;
+
+/// Reserves headroom for the JSON envelope (`{"pages":[...],"truncated":true}`).
+const JSON_ENVELOPE_RESERVE: usize = 1024;
+
+/// Elapsed-time budget for single-pass PDF text extraction, leaving headroom before the sandbox's
+/// 10 s CPU (`prlimit --cpu=10`) and 12 s wall caps so partial results serialize and flush cleanly
+/// instead of terminating with a failed index.
+const MAX_INDEX_DURATION: Duration = Duration::from_secs(7);
+
+struct TextIndexBudget {
+    max_raw_bytes: usize,
+    max_json_bytes: usize,
+    started: Instant,
+    max_duration: Duration,
+}
+
+/// Exact UTF-8 byte length of `text` once serialized as a JSON string (quotes included).
+fn json_string_bytes(text: &str) -> usize {
+    let mut len = 2;
+    for byte in text.bytes() {
+        len += match byte {
+            b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 2,
+            0x00..=0x1f => 6,
+            _ => 1,
+        };
+    }
+    len
+}
+
+fn extract_text_from_document(
+    document: &poppler::Document,
+    budget: TextIndexBudget,
+) -> Result<crate::services::PdfTextIndex, String> {
+    let total = document.n_pages();
+    if total <= 0 {
+        return Err("This PDF has no pages".to_owned());
+    }
+    let total_usize = usize::try_from(total).unwrap_or(0);
+    let page_limit = total_usize.min(MAX_INDEX_PAGES);
+    let mut pages = Vec::with_capacity(page_limit.min(1024));
+    let mut raw_used = 0usize;
+    let mut json_used = JSON_ENVELOPE_RESERVE;
+    let mut truncated = total_usize > MAX_INDEX_PAGES;
+
+    for index in 0..page_limit {
+        if index > 0 && budget.started.elapsed() >= budget.max_duration {
+            truncated = true;
+            break;
+        }
+        let text = document
+            .page(index as i32)
+            .and_then(|page| page.text())
+            .map(|text| text.to_string())
+            .filter(|text| !text.is_empty());
+        let Some(text) = text else {
+            let entry_bytes = 5; // `null,`
+            if json_used.saturating_add(entry_bytes) > budget.max_json_bytes {
+                truncated = true;
+                break;
+            }
+            json_used += entry_bytes;
+            pages.push(None);
+            continue;
+        };
+        let next_raw = raw_used.saturating_add(text.len());
+        let entry_json = json_string_bytes(&text).saturating_add(1);
+        let next_json = json_used.saturating_add(entry_json);
+        if next_raw > budget.max_raw_bytes || next_json > budget.max_json_bytes {
+            truncated = true;
+            break;
+        }
+        raw_used = next_raw;
+        json_used = next_json;
+        pages.push(Some(text));
+    }
+
+    Ok(crate::services::PdfTextIndex { pages, truncated })
+}
+
+/// Opens the PDF once and extracts plain text from every page without rendering PNG images or glyph boxes.
+pub(super) fn extract_text(
+    input: &Path,
+    output: &Path,
+) -> Result<crate::services::PdfTextIndex, String> {
+    let started = Instant::now();
+    let document = open_preview_document(input, output)?;
+    extract_text_from_document(
+        &document,
+        TextIndexBudget {
+            max_raw_bytes: crate::services::MAX_PDF_INDEX_BYTES,
+            max_json_bytes: crate::sandbox::MAX_OUTPUT_BYTES as usize,
+            started,
+            max_duration: MAX_INDEX_DURATION,
+        },
+    )
+}
+
+#[cfg(test)]
+pub(super) fn extract_text_with_limit(
+    input: &Path,
+    output: &Path,
+    max_raw_bytes: usize,
+) -> Result<crate::services::PdfTextIndex, String> {
+    let started = Instant::now();
+    let document = open_preview_document(input, output)?;
+    extract_text_from_document(
+        &document,
+        TextIndexBudget {
+            max_raw_bytes,
+            max_json_bytes: crate::sandbox::MAX_OUTPUT_BYTES as usize,
+            started,
+            max_duration: MAX_INDEX_DURATION,
+        },
+    )
+}
+
+#[cfg(test)]
+pub(super) fn extract_text_with_duration_limit(
+    input: &Path,
+    output: &Path,
+    max_duration: Duration,
+) -> Result<crate::services::PdfTextIndex, String> {
+    let started = Instant::now();
+    let document = open_preview_document(input, output)?;
+    extract_text_from_document(
+        &document,
+        TextIndexBudget {
+            max_raw_bytes: crate::services::MAX_PDF_INDEX_BYTES,
+            max_json_bytes: crate::sandbox::MAX_OUTPUT_BYTES as usize,
+            started,
+            max_duration,
+        },
+    )
 }

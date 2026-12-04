@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-mod browse;
+mod entries_and_validation;
 mod enumeration;
-mod fences;
-mod icon_details;
-mod live_monitor;
-mod logging;
-mod metadata_fill;
-mod monitor_queue;
-mod recent_listing;
-mod recent_removal;
+mod metadata_and_details;
+mod monitor;
+mod recent;
 mod stalled_mounts;
 mod stamps;
 mod support;
-mod trash;
-mod validation;
 
 use std::{
     error::Error,

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-//! Peers a scenario runs beside the application: the file-chooser portal client, an
-//! image server, `tests/qa/fixtures/file_drag_source.py`, and a ZipCrypto writer.
-
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -16,8 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gtk::{gio, gio::prelude::*, glib};
+use gio::prelude::*;
 use serde::Deserialize;
+use strata_test_peer::protocol::{Action, Command as PeerCommand, Event, Message, Offer, Request};
 
 const BACKEND: &str = "org.freedesktop.impl.portal.desktop.strata";
 const DESKTOP: &str = "/org/freedesktop/portal/desktop";
@@ -110,7 +108,7 @@ impl PortalRequest {
             }
             std::thread::sleep(POLL_INTERVAL);
         }
-        let token: String = (0..16).map(|_| format!("{:02x}", rand_byte())).collect();
+        let token = hex::encode(random_token());
         let handle = format!("{DESKTOP}/request/strata_test/request_{token}");
         let parameters = glib::Variant::tuple_from_iter([
             glib::variant::ObjectPath::try_from(handle.clone())
@@ -201,10 +199,10 @@ fn answer(reply: &glib::Variant) -> Result<Answer, String> {
     Ok(Answer { status, paths })
 }
 
-fn rand_byte() -> u8 {
-    let mut byte = [0];
-    let _ = std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut byte));
-    byte[0]
+fn random_token() -> [u8; 16] {
+    let mut bytes = [0; 16];
+    let _ = std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes));
+    bytes
 }
 
 pub(crate) struct ImageServer {
@@ -290,68 +288,157 @@ fn serve(stream: std::net::TcpStream, body: &[u8], requests: &AtomicUsize) {
 
 #[derive(Default)]
 struct Reported {
+    mapped: bool,
+    armed: bool,
     bounds: Option<[i64; 4]>,
     label: Option<String>,
+    error: Option<String>,
 }
 
 pub(crate) struct ForeignSource {
     child: Child,
+    _stdin: ChildStdin,
+    swaysock: PathBuf,
+    path_env: String,
     reported: Arc<Mutex<Reported>>,
 }
 
 impl ForeignSource {
     pub(crate) fn start(
-        python: &str,
-        repository: &Path,
-        arguments: &[String],
+        offers: Vec<Offer>,
+        actions: Vec<Action>,
         environment: &[(String, String)],
         log: &Path,
     ) -> Result<Self, String> {
+        let peer_binary = Path::new(crate::BINARY).with_file_name("strata-test-peer");
+        let swaysock = environment
+            .iter()
+            .find_map(|(key, value)| {
+                (key == crate::wayland::SWAY_SOCKET_VARIABLE).then(|| PathBuf::from(value))
+            })
+            .ok_or("foreign drag source needs SWAYSOCK (a session host run)")?;
+        let path_env = environment
+            .iter()
+            .find_map(|(key, value)| (key == "PATH").then(|| value.clone()))
+            .unwrap_or_default();
         let errors = std::fs::File::create(log).map_err(|error| error.to_string())?;
-        let mut command = Command::new(python);
+        let mut command = Command::new(&peer_binary);
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         command
-            .arg(repository.join("tests/qa/foreign_drag_source.py"))
-            .arg(repository.join("tests/qa/fixtures/file_drag_source.py"))
-            .args(arguments)
             .env_clear()
             .envs(environment.iter().map(|(key, value)| (key, value)))
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(errors);
+        if let Some(dir) = log.parent() {
+            command.env("STRATA_PEER_DIR", dir);
+        }
         let mut child = super::spawn(&mut command)
-            .map_err(|error| format!("cannot start the foreign drag source: {error}"))?;
+            .map_err(|error| format!("cannot start {}: {error}", peer_binary.display()))?;
+        let stdin = child.stdin.take().ok_or("no stdin")?;
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let reported = Arc::new(Mutex::new(Reported::default()));
-        let shared = reported.clone();
+        // Construct Self before writing to stdin so any early error drops Self and kills the group.
+        let mut source = Self {
+            child,
+            _stdin: stdin,
+            swaysock,
+            path_env,
+            reported: reported.clone(),
+        };
+        let send = |stdin: &mut ChildStdin, id: u64, command: PeerCommand| -> Result<(), String> {
+            let line = serde_json::to_string(&Request { id, command })
+                .map_err(|error| error.to_string())?;
+            writeln!(stdin, "{line}")
+                .and_then(|()| stdin.flush())
+                .map_err(|error| format!("cannot write to strata-test-peer: {error}"))
+        };
+        send(
+            &mut source._stdin,
+            1,
+            PeerCommand::Map {
+                title: "Foreign file selection".to_owned(),
+                width: 240,
+                height: 80,
+            },
+        )?;
+        send(
+            &mut source._stdin,
+            2,
+            PeerCommand::DragOnPress { offers, actions },
+        )?;
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                let mut reported = shared
+                let Ok(message) = serde_json::from_str::<Message>(&line) else {
+                    continue;
+                };
+                let mut reported = reported
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(rest) = line.strip_prefix("bounds ") {
-                    let numbers: Vec<i64> = rest
-                        .split(' ')
-                        .filter_map(|part| part.parse().ok())
-                        .collect();
-                    if let [x, y, width, height] = numbers[..] {
-                        reported.bounds = Some([x, y, width, height]);
+                match message {
+                    Message::Reply(reply) if reply.ok && reply.id == 1 => reported.mapped = true,
+                    Message::Reply(reply) if reply.ok && reply.id == 2 => reported.armed = true,
+                    Message::Reply(reply) if !reply.ok => {
+                        reported.error = Some(
+                            reply
+                                .error
+                                .unwrap_or_else(|| format!("peer command {} failed", reply.id)),
+                        );
                     }
-                } else if let Some(label) = line.strip_prefix("label ") {
-                    reported.label = Some(label.to_owned());
+                    Message::Event(Event::Error { message }) => {
+                        reported.error = Some(message);
+                    }
+                    Message::Event(Event::PointerButton { pressed: true }) => {
+                        reported.label = None;
+                    }
+                    Message::Event(Event::DragFinished {
+                        action: Some(Action::Move),
+                    }) => {
+                        reported.label = Some("Foreign drag requested deletion".to_owned());
+                    }
+                    Message::Event(Event::DragFinished { .. } | Event::DragCancelled) => {
+                        reported.label = Some("Foreign drag finished".to_owned());
+                    }
+                    _ => {}
                 }
             }
+            let mut reported = reported
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if reported.error.is_none() && (!reported.mapped || !reported.armed) {
+                reported.error = Some("strata-test-peer exited before becoming ready".to_owned());
+            }
         });
-        Ok(Self { child, reported })
+        Ok(source)
     }
 
-    pub(crate) fn bounds(&self) -> Option<[i64; 4]> {
-        self.lock().bounds
+    pub(crate) fn bounds(&self) -> Result<Option<[i64; 4]>, String> {
+        {
+            let reported = self.lock();
+            if let Some(error) = &reported.error {
+                return Err(error.clone());
+            }
+            if let Some(bounds) = reported.bounds {
+                return Ok(Some(bounds));
+            }
+            if !reported.mapped || !reported.armed {
+                return Ok(None);
+            }
+        }
+        let Some(bounds) = sway_peer_bounds(&self.swaysock, &self.path_env) else {
+            return Ok(None);
+        };
+        self.lock().bounds = Some(bounds);
+        Ok(Some(bounds))
     }
 
-    pub(crate) fn label(&self) -> Option<String> {
-        self.lock().label.clone()
+    pub(crate) fn label(&self) -> Result<Option<String>, String> {
+        let reported = self.lock();
+        if let Some(error) = &reported.error {
+            return Err(error.clone());
+        }
+        Ok(reported.label.clone())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Reported> {
@@ -380,6 +467,64 @@ impl Drop for ForeignSource {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+fn sway_peer_bounds(swaysock: &Path, path_env: &str) -> Option<[i64; 4]> {
+    let output = super::spawn(
+        Command::new("swaymsg")
+            .arg("--socket")
+            .arg(swaysock)
+            .args(["--type", "get_tree", "--raw"])
+            .env_clear()
+            .env("PATH", path_env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .ok()?
+    .wait_with_output()
+    .ok()?;
+    let tree: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let window = find_sway_node(&tree, crate::wayland::PEER_APP_ID)?;
+    let rect = window.get("rect")?;
+    let inner = window.get("window_rect")?;
+    let x = rect.get("x")?.as_i64()?
+        + inner
+            .get("x")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+    let y = rect.get("y")?.as_i64()?
+        + inner
+            .get("y")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+    let width = inner
+        .get("width")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|&w| w > 0)
+        .or_else(|| rect.get("width").and_then(serde_json::Value::as_i64))?;
+    let height = inner
+        .get("height")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|&h| h > 0)
+        .or_else(|| rect.get("height").and_then(serde_json::Value::as_i64))?;
+    (width > 0 && height > 0).then_some([x, y, width, height])
+}
+
+fn find_sway_node<'a>(node: &'a serde_json::Value, app_id: &str) -> Option<&'a serde_json::Value> {
+    if node.get("app_id").and_then(serde_json::Value::as_str) == Some(app_id) {
+        return Some(node);
+    }
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(children) = node.get(key).and_then(serde_json::Value::as_array) {
+            for child in children {
+                if let Some(found) = find_sway_node(child, app_id) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn crc32_byte(byte: u8, crc: u32) -> u32 {
@@ -519,8 +664,6 @@ pub(crate) fn write_zipcrypto(
     std::fs::write(path, archive).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// The first numeric password whose decrypted check byte matches the CRC's top byte,
-/// which Python's `zipfile` accepts as right before the member fails its CRC.
 pub(crate) fn zipcrypto_collision(path: &Path) -> Result<String, String> {
     let archive = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let field = |at: usize| -> Result<u16, String> {

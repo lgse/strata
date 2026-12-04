@@ -2,7 +2,7 @@
 name: pr-review
 description: >
   Take a Strata pull request from "open" to "green and reviewed": check it out
-  in the current checkout or a fresh worktree, merge main and resolve
+  in the current checkout or a fresh worktree, merge its base branch and resolve
   conflicts, delete tautological tests the PR added, review the diff against
   the PR description, its linked issue and every existing comment, fix what is
   wrong, push, watch CI until it passes, and comment on the PR with what was
@@ -26,10 +26,8 @@ Stop and tell the user if either argument is missing or the first is not one
 of the two words. Everything else runs without asking: the user is not
 watching. Ask only when a decision is genuinely theirs (see **Stop points**).
 
-All repository rules in `AGENTS.md` apply throughout: Conventional Commits,
-thirteen-language i18n, `ui::keys` bindings, tooltips only on icon-only
-buttons, semantic `@strata_*` colors, the test-value rules, and the risk-based
-validation policy. Read it before starting if it is not already in context.
+All repository rules in `AGENTS.md` apply throughout. Read `AGENTS.md` before
+starting if it is not already in context.
 
 ## 1. Load the PR
 
@@ -63,6 +61,13 @@ Pushing to a fork needs `maintainerCanModify: true`; if it is false, you can
 still do everything below locally but cannot push. Note it now and see
 **Stop points**.
 
+Record the base branch and remote up front (PRs may target `strata-next` or `main`—never hardcode `main`):
+
+```bash
+BASE_REF=$(gh pr view "$PR" --json baseRefName --jq .baseRefName)
+BASE_REMOTE=$(git remote | grep -Fx upstream || echo origin)
+```
+
 **current**
 
 ```bash
@@ -78,8 +83,8 @@ stash or discard the user's work.
 ```bash
 REPO_ROOT=$(git rev-parse --show-toplevel)
 WT="$(dirname "$REPO_ROOT")/$(basename "$REPO_ROOT")-pr-$PR"
-git fetch origin main
-git worktree add --detach "$WT" origin/main
+git fetch "$BASE_REMOTE" "$BASE_REF"
+git worktree add --detach "$WT" "$BASE_REMOTE/$BASE_REF"
 cd "$WT"
 gh pr checkout "$PR"
 ```
@@ -99,45 +104,46 @@ REMOTE=$(git config "branch.$BRANCH.pushRemote" || git config "branch.$BRANCH.re
 HEAD_REF=$(gh pr view "$PR" --json headRefName --jq .headRefName)
 ```
 
-## 3. Merge main
+## 3. Merge the base branch
 
 Merge, do not rebase: the branch belongs to someone else and may have been
 pulled by them.
 
 ```bash
-git fetch origin main
-git merge --no-edit origin/main
+git fetch "$BASE_REMOTE" "$BASE_REF"
+git merge --no-edit "$BASE_REMOTE/$BASE_REF"
 ```
 
 On conflicts, resolve each file by understanding both sides, not by picking
 one:
 
-- Read the conflicting hunks together with `git log -p origin/main -- FILE`
-  for the main side and `git log -p HEAD -- FILE` for the PR side, so you
+- Read the conflicting hunks together with `git log -p "$BASE_REMOTE/$BASE_REF" -- FILE`
+  for the base side and `git log -p HEAD -- FILE` for the PR side, so you
   know what each change intended. Keep both behaviors unless they are
-  genuinely exclusive; then keep main's and re-apply the PR's intent on top.
-- `Cargo.lock`: take main's version (`git checkout origin/main -- Cargo.lock`)
-  and run `cargo check --all-targets --all-features` so Cargo re-resolves
-  anything the PR added. Never hand-edit it.
-- `data/locales/*.yml`: a key must end up present in all thirteen catalogs with
-  the same placeholders. After resolving, run `./scripts/test-headless.py i18n::`.
-- Generated files (`src/ui/browser/entry/catppuccin.rs`, and anything whose
-  header says it is generated): take main's and rerun the generator.
+  genuinely exclusive; then keep the base branch's and re-apply the PR's intent on top.
+- `Cargo.lock`: take the base branch's version (`git checkout "$BASE_REMOTE/$BASE_REF" -- Cargo.lock`)
+  and run `cargo check --workspace --all-targets --all-features` so Cargo
+  re-resolves anything the PR added. Never hand-edit it.
+- `data/locales/` (`*.json` and `messages/*.json`): a key must end up present in
+  all thirteen catalogs with the same placeholders. After resolving, run
+  `mise run test i18n::`.
+- Generated files (anything whose header says it is generated): take the base
+  branch's version and rerun the generator.
 - Tests that conflict: resolve so that the resulting test still fails when
   the behavior it guards is broken. If both sides added a test for the same
   behavior, keep one (step 5 decides which).
 
-After resolving: `cargo check --all-targets --all-features`, then
+After resolving: `cargo check --workspace --all-targets --all-features`, then
 `git add` the files and `git commit --no-edit` to finish the merge. Do not
 squash the merge into other changes.
 
 ## 4. Review
 
-Read the whole diff against `origin/main`, not just the PR's own commits
-(the merge may have changed what the branch means):
+Read the whole diff against `"$BASE_REMOTE/$BASE_REF"`, not just the PR's own
+commits (the merge may have changed what the branch means):
 
 ```bash
-git diff origin/main...HEAD
+git diff "$BASE_REMOTE/$BASE_REF...HEAD"
 ```
 
 Review in this order, because each layer changes what the next means.
@@ -158,26 +164,25 @@ reviewer may be mistaken, and the user is the owner.
 
 **Correctness.** Read the production code for logic errors, unhandled error
 paths, filesystem safety (operations on the wrong path, missing trash vs.
-delete distinction, races with file monitors), GTK lifecycle (signal handlers
-on destroyed widgets, main-context assumptions, reference cycles), and
-preference handling (`ThemeManager::bind_preference`, shared control
-bindings, settings pages that only edit preferences). If the `code-review`
-skill is available, run it at high effort on the branch as a second reader;
-verify each of its findings before acting on it.
+delete distinction, races with file monitors), Rune/GLib lifecycle (`Browser`
+observers only queuing, `AppHandle::update_if` from background threads,
+main-context assumptions, crate layering in `deny.toml`), and preference
+handling (live application before Settings opens, settings pages that only edit
+preferences).
 
 **Repository rules.** Check the diff against `AGENTS.md`: every new
 user-facing string in all thirteen `data/locales/` catalogs; shortcuts only
-through `ui::keys::bindings`; tooltips only on icon-only buttons; no static
+through `strata_desktop::keys`; tooltips only on icon-only buttons; no static
 colors; no inline test modules; no narrating comments; Conventional Commit PR
-title that `.github/workflows/pr-policy.yml` accepts; PR body keeps the
-template sections. Fix what you can in code; fix the title with
-`gh pr edit "$PR" --title`. Leave the author's description alone unless the
-metadata policy check fails on it.
+title and no AI-agent commit attribution (checked by
+`.github/workflows/pr-policy.yml`); PR body keeps the template sections. Fix
+what you can in code; fix the title with `gh pr edit "$PR" --title`. Leave the
+author's description alone unless template sections are missing or wrong.
 
 ## 5. Remove tautological tests
 
 The repository has test bloat; the PR must not add to it. Review every test
-the PR adds or changes (Rust `#[test]`s in `src/**/tests*.rs` and `tests/`,
+the PR adds or changes (Rust `#[test]`s in `crates/**/tests*.rs` and `tests/`,
 QA scenarios in `tests/qa/scenarios/`, and script tests under
 `scripts/test_*.py`).
 
@@ -187,9 +192,9 @@ Specifically delete tests that:
 
 - repeat a constant, default, or setter assignment (`assert_eq!(x.foo(), 3)`
   right after `x.set_foo(3)`, or asserting a `Default` matches its literal);
-- match CSS text, count widget children, or assert geometry, spacing,
-  alignment, wrapping, or pixel placement in any form, including ones named
-  as clipping or layout regressions;
+- match style text, count incidental widget children, or assert geometry,
+  spacing, alignment, wrapping, or pixel placement in any form, including ones
+  named as clipping or layout regressions;
 - serialize and deserialize a preference without exercising the behavior it
   drives (the fixture and the behavioral startup/two-window/rebuild tests are
   the required coverage, per `docs/preferences.md`);
@@ -205,7 +210,7 @@ sharpen one of the PR's own tests, not to add another.
 
 When you delete a test, name its coverage owner (the existing test or
 scenario that still guards the behavior) in your notes; that goes in the PR
-comment. A scenario with a `mutation` patch is checked with
+comment. A scenario with a patch in `tests/qa/mutations/` is checked with
 `./scripts/qa-mutation.sh <scenario>`. For QA scenarios, the `qa-quality`
 skill's rubric decides between overlapping scenarios.
 
@@ -222,7 +227,9 @@ Fix everything from steps 4 and 5 in focused commits on the PR branch:
   `refactor(i18n): add missing catalog entries for filter hint`.
 - Do not widen the PR. Problems you notice outside its scope go in the
   comment as follow-ups, not in commits, unless they block CI.
-- Do not rewrite or squash the author's commits. Do not force-push, ever.
+- Do not rewrite or squash the author's commits, and do not force-push (if
+  `Metadata policy` fails on AI-agent commit attribution, stop and ask the owner
+  before rewriting history).
 
 ## 7. Validate
 
@@ -231,18 +238,21 @@ change touches, pick the regression tests that cover them, confirm the
 selection is nonzero, and run them.
 
 ```bash
-./scripts/test-headless.py <filter>                 # targeted Rust tests
+mise run test <filter>                              # targeted headless Rust tests
+mise run test-platform <filter>                     # compositor / window tests (when host/shell/platform changed)
 ./scripts/qa.sh <scenario filter>                   # affected QA scenarios
+./scripts/qa.sh --smoke                             # critical-path smoke set
 ./scripts/quality.sh fmt && ./scripts/quality.sh clippy   # once, on the final code
 ```
 
-Escalate to full `./scripts/quality.sh` and
-`STRATA_CONTAINER_ENGINE=podman ./scripts/qa.sh` only for shared
+Escalate to full `./scripts/quality.sh` and `./scripts/qa.sh` only for shared
 infrastructure, dependencies, build or CI changes, or when the merge touched
-something whose coverage you cannot map. Container scripts share a build
-cache: run them one after another, never concurrently, and never on the
-desktop display or session bus. A `worktree` checkout has a cold cache; expect
-the first container build to take a long time, and keep going.
+something whose coverage you cannot map. When `CS_ACCESS_TOKEN` is set, run
+`scripts/code-health.sh --base "$BASE_REMOTE/$BASE_REF" --changed`. Container
+scripts share a build cache: run them one after another, never concurrently,
+and never on the desktop display or session bus. A `worktree` checkout has a
+cold cache; expect the first container build to take a long time, and keep
+going.
 
 Rerun the affected tests after every fix. Keep the exact commands and their
 results; the comment and the handoff report them verbatim. Never report a
@@ -269,7 +279,7 @@ gh pr checks "$PR" --json name,state,bucket,link
 Run the watch in the background with a long timeout and wait on it; do not
 poll on a short interval. The checks that matter are the CI workflow
 (`Format, lint, and test`, `Quality build and lint`, the Rust test shards,
-`Release workflow scripts`, `Dependency and spelling policy`) and
+`QA smoke`, `Release workflow scripts`, `Dependency and spelling policy`) and
 `Metadata policy` from the pull request policy workflow. A fork PR's workflow
 runs may need a maintainer's approval to start; if a check sits pending with
 no run, say so in the handoff.
@@ -284,8 +294,9 @@ When a check fails:
    lost, cache fetch failed, image pull timeout), rerun once with
    `gh run rerun "$RUN_ID" --failed`. If it fails the same way twice, treat
    it as real.
-4. `Metadata policy` failures are about the title or the body's template
-   sections; fix with `gh pr edit`.
+4. `Metadata policy` checks two things: the Conventional Commit PR title (fix
+   with `gh pr edit "$PR" --title`) and AI-agent attribution in commits (a
+   stop point—ask the owner before rewriting and force-pushing commits).
 
 Repeat until every check is green. Do not stop at "pushed, waiting for CI".
 
@@ -298,7 +309,7 @@ shape; omit a section with nothing in it.
 ```markdown
 ## Review and cleanup
 
-**Merged `main`** at `<short sha>`. Conflicts resolved in: `path/a.rs` (kept
+**Merged `$BASE_REF`** at `<short sha>`. Conflicts resolved in: `path/a.rs` (kept
 both: ...), `Cargo.lock` (regenerated).
 
 **Review against the description and #NNN.** <Each claim: confirmed, or what
@@ -312,7 +323,7 @@ was missing and what fixed it.> <Each open reviewer comment: addressed in
 - `path::test_name`: <why it was tautological>; coverage owner: `path::other_test`.
 
 **Validation**
-- `./scripts/test-headless.py browser::filter` — 14 tests passed
+- `mise run test services::operations::tests` — N tests passed
 - `./scripts/quality.sh fmt`, `./scripts/quality.sh clippy` — clean
 - Not run: `qa.sh` (change does not touch GUI flows)
 

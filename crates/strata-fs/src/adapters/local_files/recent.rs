@@ -238,14 +238,37 @@ pub(super) trait RecentRemovalBackend {
 // GVfs recent deletion removes the registry entry without touching its target.
 pub(super) struct GioRecentRemovalBackend;
 
+#[cfg(any(test, feature = "test-support"))]
+type TestRemovalHandler = Rc<dyn Fn(&str) -> Result<(), String>>;
+
+#[cfg(any(test, feature = "test-support"))]
+struct CallbackRemovalBackend {
+    handler: TestRemovalHandler,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl RecentRemovalBackend for CallbackRemovalBackend {
+    fn delete(&self, uri: &str) -> RecentEnumerationFuture<Result<(), String>> {
+        let outcome = (self.handler)(uri);
+        Box::pin(async move { outcome })
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct RecentRemovalState {
     pub(super) in_flight: Rc<RefCell<HashSet<String>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    test_backend: Rc<RefCell<Option<TestRemovalHandler>>>,
 }
 
 impl RecentRemovalState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_handler(&self, handler: impl Fn(&str) -> Result<(), String> + 'static) {
+        self.test_backend.replace(Some(Rc::new(handler)));
     }
 }
 
@@ -283,6 +306,12 @@ pub(super) fn recent_remove_entries_with_backend(
 }
 
 pub fn recent_remove_entries(state: &RecentRemovalState, uris: impl IntoIterator<Item = String>) {
+    #[cfg(any(test, feature = "test-support"))]
+    let backend: Rc<dyn RecentRemovalBackend> = match state.test_backend.borrow().clone() {
+        Some(handler) => Rc::new(CallbackRemovalBackend { handler }),
+        None => Rc::new(GioRecentRemovalBackend),
+    };
+    #[cfg(not(any(test, feature = "test-support")))]
     let backend: Rc<dyn RecentRemovalBackend> = Rc::new(GioRecentRemovalBackend);
     recent_remove_entries_with_backend(state, &backend, uris);
 }

@@ -13,6 +13,13 @@ impl ColumnState {
         self.preferences.show_hidden || !entry.is_hidden
     }
 
+    pub(crate) fn lists_directory(&self, location: &crate::model::Location) -> bool {
+        self.truncated
+            || self.entries.iter().any(|entry| {
+                entry.location == *location && entry.is_directory() && self.shows(entry)
+            })
+    }
+
     pub(super) fn first_visible(&self) -> Option<usize> {
         self.entries.iter().position(|entry| self.shows(entry))
     }
@@ -28,8 +35,6 @@ impl ColumnState {
         self.load_cursor = None;
     }
 
-    /// The next visible entry in `direction`, or the cursor itself when no
-    /// visible entry lies that way.
     fn stepped_cursor(&self, direction: i32) -> Option<usize> {
         match (self.selected, direction.cmp(&0)) {
             (None, Ordering::Less) => self.last_displayed_entry(),
@@ -136,6 +141,7 @@ impl NavigationState {
         adopt_selected_positions(column, selected_positions.clone(), true);
         column.selected = Some(focused);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some((depth, focused, selected_positions))
     }
 
@@ -171,6 +177,7 @@ impl NavigationState {
         adopt_selected_positions(column, positions.clone(), true);
         column.selected = Some(focused);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some(positions)
     }
 
@@ -190,12 +197,10 @@ impl NavigationState {
         let position = column.stepped_cursor(direction)?;
         place_committed_cursor(column, position);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some((depth, position))
     }
 
-    /// Moves the focus `page` visible entries at a time, clamped to the first and
-    /// last visible entry, for page-sized keyboard navigation. `order` is the
-    /// displayed source indices when the view is not in source order.
     pub fn page_along(
         &mut self,
         direction: i32,
@@ -207,6 +212,7 @@ impl NavigationState {
         self.visual = None;
         place_committed_cursor(column, position);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some((depth, position))
     }
 
@@ -218,8 +224,12 @@ impl NavigationState {
     ) -> Option<(usize, usize, bool)> {
         let (depth, _, position) = self.page_target(direction, page, order)?;
         let column = self.columns.get_mut(depth)?;
+        let moved = column.selected != Some(position) || self.active_column != Some(depth);
         let cleared = place_cursor(column, position);
         self.active_column = Some(depth);
+        if moved || cleared {
+            self.bump_selection_revision();
+        }
         Some((depth, position, cleared))
     }
 
@@ -304,12 +314,12 @@ impl NavigationState {
         {
             self.visual = None;
         }
-        self.active_column = Some(depth);
+        if self.active_column != Some(depth) {
+            self.active_column = Some(depth);
+            self.bump_selection_revision();
+        }
     }
 
-    /// A parent restored by Back has no cursor yet; it takes the folder it has
-    /// open, as descending into that folder would have left it. A parent still
-    /// loading takes it once listed, unless a cursor was placed meanwhile.
     pub fn focus_parent(&mut self) -> Option<(usize, Option<usize>)> {
         let depth = self.active_column?;
         let parent_depth = depth.checked_sub(1)?;
@@ -376,6 +386,7 @@ impl NavigationState {
         self.columns.truncate(depth);
         let parent_depth = depth - 1;
         self.active_column = Some(parent_depth);
+        self.bump_selection_revision();
         Some((parent_depth, self.columns[parent_depth].selected))
     }
 }

@@ -38,7 +38,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-env RUST_LOG=strata=debug "$binary" "$fixture" >"$log" 2>&1 &
+env RUST_LOG=strata=debug,strata_app=debug,strata_fs=debug,strata_core=debug "$binary" "$fixture" >"$log" 2>&1 &
 pid=$!
 started=$SECONDS
 

@@ -16,6 +16,7 @@ use crate::{
     sandbox::archive_listing::{MAYBE_BAD_PASSWORD, PASSWORD_REQUIRED},
 };
 
+mod framing;
 #[cfg(test)]
 mod tests;
 
@@ -212,6 +213,7 @@ fn extract(
     if password.is_some_and(|value| value.contains('\0')) {
         return Err("RAR password contains a NUL character".into());
     }
+    let mut framing = framing::FramingCursor::open(archive_path)?;
     let mut handle = ptr::null();
     let mut headers_encrypted = false;
     let opened = call(password, None, |user| {
@@ -240,6 +242,7 @@ fn extract(
     decode_result(opened, decrypting_headers)?;
     let archive = archive.ok_or_else(|| "Unable to open RAR archive".to_owned())?;
     loop {
+        framing.advance_before_header()?;
         let mut header = native::HeaderDataEx::default();
         let code = call(password, None, |user| {
             // SAFETY: The handle and exclusive callback state remain live throughout this call.
@@ -255,6 +258,7 @@ fn extract(
             result
         })?;
         if code == native::ERAR_END_ARCHIVE {
+            framing.finish()?;
             wire::write_end(writer).map_err(|error| error.to_string())?;
             return Ok(());
         }
@@ -331,9 +335,6 @@ fn extract(
     }
 }
 
-/// Unknown hosts are also reported as Unix, so a mode without file-type bits
-/// is not trusted. Older formats store DOS local time, which UnRAR would
-/// convert with this sandbox's zone (UTC), so it is passed on unconverted.
 fn member_metadata(header: &native::HeaderDataEx) -> wire::WireMetadata {
     let modified = if header.unp_ver >= RAR5_UNPACK_VERSION {
         let filetime = (u64::from(header.mtime_low) << 32) | u64::from(header.dir_target);
