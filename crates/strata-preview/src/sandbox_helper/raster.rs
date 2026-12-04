@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-//! Image, camera RAW and embedded thumbnail rendering through the built-in WebP decoder,
-//! pixbuf, ImageMagick and dcraw.
 
 use std::{
     fs,
@@ -127,8 +125,25 @@ fn decoder_dimensions(decoder: &impl ImageDecoder) -> Option<(i32, i32)> {
     positive_dimensions(i32::try_from(width).ok()?, i32::try_from(height).ok()?)
 }
 
+fn orientation_swaps_axes(orientation: Orientation) -> bool {
+    matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
+}
+
 fn read_webp_dimensions<R: io::BufRead + io::Seek>(reader: R) -> Option<(i32, i32)> {
-    decoder_dimensions(&WebPDecoder::new(reader).ok()?)
+    let mut decoder = WebPDecoder::new(reader).ok()?;
+    let (width, height) = decoder_dimensions(&decoder)?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    Some(if orientation_swaps_axes(orientation) {
+        (height, width)
+    } else {
+        (width, height)
+    })
 }
 
 pub(super) fn image_dimensions(path: &Path) -> Option<(i32, i32)> {
@@ -433,3 +448,6 @@ fn render_imagemagick_bytes(data: &[u8], size: i32) -> Result<Vec<u8>, String> {
     input.write_all(data).map_err(|error| error.to_string())?;
     render_imagemagick(input.path(), size)
 }
+
+#[cfg(test)]
+mod tests;

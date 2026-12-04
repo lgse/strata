@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/settings_dialog/notice.rs b/crates/strata-app/src/settings_dialog/notice.rs
+--- a/crates/strata-app/src/settings_dialog/notice.rs
++++ b/crates/strata-app/src/settings_dialog/notice.rs
+@@ -57,7 +57,7 @@ pub(super) fn build_dialog(app: &App, frame: &mut Frame<'_, App>) {
+         .icon(IconName::Close)
+         .tone(Tone::Danger)
+         .subtitle(notice.summary.clone())
+-        .expose_subtitle(true)
++        .expose_subtitle(false)
+         .message(notice.message.clone())
+         .primary(tr("Close"), dismiss)
+         .initial_focus(Focus::Primary)

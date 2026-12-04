@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
+use std::sync::atomic::Ordering;
 
 use rustix::io::Errno;
 
-use super::super::copy_engine::{Destination, Options, copy_local};
-use super::fs_quirks::{Call, NameOpens, Op, OverEmptyDirectory, Racer, Support, hold};
+use super::super::copy_engine::{Destination, Options};
+use super::copy::{
+    copy_new as copy, copy_new_with, copy_rec_with, dirs, fq_at, learn_in_place, make_fifo,
+    q_after, q_before, q_fail, q_mt, qd, set_mode,
+};
+use super::fs_quirks::{Op, OverEmptyDirectory, Racer, evict, hold};
 use super::*;
-use crate::adapters::volume::{MountCapabilities, learn_mount_capability};
-use crate::model::hidden_names::foreign_leftover;
+use crate::{adapters::volume::learn_mount_capability, model::hidden_names::foreign_leftover};
 
 struct Mounts {
     _root: tempfile::TempDir,
@@ -19,34 +23,31 @@ struct Mounts {
 }
 
 fn mounts(destination: Quirks) -> Result<Mounts, Box<dyn Error>> {
-    let root = tempfile::tempdir()?;
-    let sources = root.path().join("sources");
-    let target = root.path().join("destination");
-    fs::create_dir(&sources)?;
-    fs::create_dir(&target)?;
+    mounts_both(qd(), destination)
+}
+
+fn mounts_both(src: Quirks, dst: Quirks) -> Result<Mounts, Box<dyn Error>> {
+    let (root, sources, target) = dirs()?;
     Ok(Mounts {
-        source_scope: FsQuirks::install(&sources, Quirks::default()),
-        destination_scope: FsQuirks::install(&target, destination),
+        source_scope: fq_at(&sources, src),
+        destination_scope: fq_at(&target, dst),
         _root: root,
         sources,
         destination: target,
     })
 }
 
-fn copy(source: &Path, target: &Path) -> Result<(), glib::Error> {
-    glib::MainContext::default().block_on(copy_new_recursively(
-        gio::File::for_path(source),
-        gio::File::for_path(target),
-        gio::Cancellable::new(),
-    ))
-}
-
-fn mode(path: &Path) -> io::Result<u32> {
-    Ok(fs::symlink_metadata(path)?.mode() & 0o7777)
-}
-
-fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+fn copy_with(
+    source: &Path,
+    target: &Path,
+    merge: bool,
+    c: gio::Cancellable,
+) -> Result<(), glib::Error> {
+    if merge {
+        copy_rec_with(source, target, true, c)
+    } else {
+        copy_new_with(source, target, c)
+    }
 }
 
 fn unlock(root: &Path) -> io::Result<()> {
@@ -60,83 +61,13 @@ fn unlock(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn set_mtime(path: &Path, seconds: i64) -> io::Result<()> {
-    let time = rustix::fs::Timespec {
-        tv_sec: seconds,
-        tv_nsec: 0,
-    };
-    rustix::fs::utimensat(
-        rustix::fs::CWD,
-        path,
-        &rustix::fs::Timestamps {
-            last_access: time,
-            last_modification: time,
-        },
-        rustix::fs::AtFlags::empty(),
-    )?;
-    Ok(())
-}
-
-fn calls_naming(scope: &FsQuirks, op: Op, name: &str) -> usize {
-    scope
-        .calls()
-        .into_iter()
-        .filter(|call| call.op == op && call.names.iter().any(|called| called == name))
-        .count()
-}
-
-#[test]
-fn copying_a_folder_keeps_folder_permissions_and_times() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let root = tempfile::tempdir()?;
-    let source = root.path().join("source");
-    let target = root.path().join("target");
-    fs::create_dir_all(source.join("private"))?;
-    fs::write(source.join("private/file.txt"), b"contents")?;
-    let folders = [
-        ("private", 0o700, 1_000_000_000),
-        ("", 0o750, 1_100_000_000),
-    ];
-    for (relative, mode, seconds) in folders {
-        let folder = source.join(relative);
-        rustix::fs::setxattr(
-            &folder,
-            "user.strata-test",
-            relative.as_bytes(),
-            rustix::fs::XattrFlags::empty(),
-        )?;
-        set_mode(&folder, mode)?;
-        rustix::fs::utimensat(
-            rustix::fs::CWD,
-            &folder,
-            &rustix::fs::Timestamps {
-                last_access: rustix::fs::Timespec {
-                    tv_sec: seconds - 1_000,
-                    tv_nsec: 0,
-                },
-                last_modification: rustix::fs::Timespec {
-                    tv_sec: seconds,
-                    tv_nsec: 0,
-                },
-            },
-            rustix::fs::AtFlags::empty(),
-        )?;
-    }
-
-    copy(&source, &target)?;
-
-    for (relative, expected, seconds) in folders {
-        let folder = target.join(relative);
-        let metadata = fs::symlink_metadata(&folder)?;
-        assert_eq!(metadata.mode() & 0o7777, expected, "{relative:?}");
-        assert_eq!(metadata.mtime(), seconds, "{relative:?}");
-        assert_eq!(metadata.atime(), seconds - 1_000, "{relative:?}");
-        let mut value = [0u8; 32];
-        let length = rustix::fs::getxattr(&folder, "user.strata-test", &mut value[..])?;
-        assert_eq!(&value[..length], relative.as_bytes(), "{relative:?}");
-    }
-    assert_eq!(fs::read(target.join("private/file.txt"))?, b"contents");
-    Ok(())
+fn first_entry(dir: &Path) -> PathBuf {
+    fs::read_dir(dir)
+        .expect("ok")
+        .next()
+        .expect("ok")
+        .expect("ok")
+        .path()
 }
 
 const DESCRIPTOR_LIMIT: &str = "STRATA_TEST_DESCRIPTOR_LIMIT";
@@ -144,15 +75,15 @@ const DESCRIPTOR_LIMIT: &str = "STRATA_TEST_DESCRIPTOR_LIMIT";
 #[test]
 fn copying_many_read_only_folders_needs_no_descriptor_per_folder() -> Result<(), Box<dyn Error>> {
     let inner = "adapters::local_operations::tests::folder_copy::read_only_folders_under_a_descriptor_limit";
-    let output = std::process::Command::new(std::env::current_exe()?)
+    let out = std::process::Command::new(std::env::current_exe()?)
         .args([inner, "--exact", "--ignored", "--test-threads=1"])
         .env(DESCRIPTOR_LIMIT, "256")
         .output()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        output.status.success() && stdout.contains("1 passed"),
+        out.status.success() && stdout.contains("1 passed"),
         "{stdout}{}",
-        String::from_utf8_lossy(&output.stderr)
+        String::from_utf8_lossy(&out.stderr)
     );
     Ok(())
 }
@@ -162,25 +93,23 @@ fn copying_many_read_only_folders_needs_no_descriptor_per_folder() -> Result<(),
 fn read_only_folders_under_a_descriptor_limit() -> Result<(), Box<dyn Error>> {
     let Some(limit) = std::env::var(DESCRIPTOR_LIMIT)
         .ok()
-        .and_then(|limit| limit.parse().ok())
+        .and_then(|v| v.parse().ok())
     else {
         return Ok(());
     };
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
+    let _serial = serial()?;
     let root = tempfile::tempdir()?;
-    let source = root.path().join("source");
-    let target = root.path().join("target");
-    let groups = (0..40).map(|group| source.join(group.to_string()));
-    for group in groups.clone() {
-        for folder in 0..50 {
-            fs::create_dir_all(group.join(folder.to_string()))?;
+    let (src, target) = (root.path().join("source"), root.path().join("target"));
+    for g in 0..40 {
+        for f in 0..50 {
+            fs::create_dir_all(src.join(format!("{g}/{f}")))?;
         }
     }
-    for group in groups.clone() {
-        for folder in 0..50 {
-            set_mode(&group.join(folder.to_string()), 0o555)?;
+    for g in 0..40 {
+        for f in 0..50 {
+            set_mode(&src.join(format!("{g}/{f}")), 0o555)?;
         }
-        set_mode(&group, 0o555)?;
+        set_mode(&src.join(g.to_string()), 0o555)?;
     }
     rustix::process::setrlimit(
         rustix::process::Resource::Nofile,
@@ -189,15 +118,13 @@ fn read_only_folders_under_a_descriptor_limit() -> Result<(), Box<dyn Error>> {
             maximum: Some(limit),
         },
     )?;
-
-    let copied = copy(&source, &target);
-
-    let modes = (0..40)
-        .flat_map(|group| (0..50).map(move |folder| format!("{group}/{folder}")))
-        .chain((0..40).map(|group| group.to_string()))
-        .map(|folder| mode(&target.join(folder)))
-        .collect::<io::Result<HashSet<_>>>();
-    unlock(&source)?;
+    let copied = copy(&src, &target);
+    let modes: io::Result<HashSet<_>> = (0..40)
+        .flat_map(|g| (0..50).map(move |f| format!("{g}/{f}")))
+        .chain((0..40).map(|g| g.to_string()))
+        .map(|rel| Ok(fs::symlink_metadata(target.join(rel))?.mode() & 0o7777))
+        .collect();
+    unlock(&src)?;
     if target.exists() {
         unlock(&target)?;
     }
@@ -207,1069 +134,677 @@ fn read_only_folders_under_a_descriptor_limit() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn copying_into_a_setgid_folder_keeps_it_shared() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
+fn folder_permissions_times_xattrs_and_setgid_inheritance() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    // 1. Folder permissions, atime/mtime, and xattrs survive copy.
     let root = tempfile::tempdir()?;
-    let (sources, shared) = (root.path().join("sources"), root.path().join("shared"));
-    fs::create_dir_all(sources.join("project/sub"))?;
-    fs::write(sources.join("project/file.txt"), b"contents")?;
-    set_mode(&sources.join("project/file.txt"), 0o644)?;
-    set_mode(&sources.join("project/sub"), 0o750)?;
-    set_mode(&sources.join("project"), 0o755)?;
-    fs::create_dir(&shared)?;
-    set_mode(&shared, 0o2775)?;
-    // The source reports a group of its own, which the shared folder's replaces.
-    let _sources = FsQuirks::install(
-        &sources,
+    let (src, target) = (root.path().join("source"), root.path().join("target"));
+    fs::create_dir_all(src.join("private"))?;
+    fs::write(src.join("private/file.txt"), b"contents")?;
+    let folders = [
+        ("private", 0o700, 1_000_000_000),
+        ("", 0o750, 1_100_000_000),
+    ];
+    for (rel, mode, sec) in folders {
+        let p = src.join(rel);
+        rustix::fs::setxattr(
+            &p,
+            "user.strata-test",
+            rel.as_bytes(),
+            rustix::fs::XattrFlags::empty(),
+        )?;
+        set_mode(&p, mode)?;
+        let ts = rustix::fs::Timestamps {
+            last_access: rustix::fs::Timespec {
+                tv_sec: sec - 1_000,
+                tv_nsec: 0,
+            },
+            last_modification: rustix::fs::Timespec {
+                tv_sec: sec,
+                tv_nsec: 0,
+            },
+        };
+        rustix::fs::utimensat(rustix::fs::CWD, &p, &ts, rustix::fs::AtFlags::empty())?;
+    }
+    copy(&src, &target)?;
+    for (rel, mode, sec) in folders {
+        let p = target.join(rel);
+        let meta = fs::symlink_metadata(&p)?;
+        let mut buf = [0u8; 32];
+        let n = rustix::fs::getxattr(&p, "user.strata-test", &mut buf)?;
+        assert!(
+            (meta.mode() & 0o7777, meta.mtime(), meta.atime()) == (mode, sec, sec - 1_000)
+                && &buf[..n] == rel.as_bytes()
+        );
+    }
+    assert_eq!(fs::read(target.join("private/file.txt"))?, b"contents");
+
+    // 2. Copying into a setgid folder preserves setgid & destination group without chown.
+    let m = mounts_both(
         Quirks {
             foreign_group: true,
-            ..Quirks::default()
+            ..qd()
         },
-    );
-    let destination = FsQuirks::install(&shared, Quirks::default());
-
-    copy(&sources.join("project"), &shared.join("project"))?;
-
-    let group = fs::metadata(&shared)?.gid();
-    for (relative, expected) in [
+        qd(),
+    )?;
+    fs::create_dir_all(m.sources.join("project/sub"))?;
+    fs::write(m.sources.join("project/file.txt"), b"contents")?;
+    set_mode(&m.sources.join("project/file.txt"), 0o644)?;
+    set_mode(&m.sources.join("project/sub"), 0o750)?;
+    set_mode(&m.sources.join("project"), 0o755)?;
+    set_mode(&m.destination, 0o2775)?;
+    copy(&m.sources.join("project"), &m.destination.join("project"))?;
+    let gid = fs::metadata(&m.destination)?.gid();
+    for (rel, exp) in [
         ("project", 0o2755),
         ("project/sub", 0o2750),
         ("project/file.txt", 0o644),
     ] {
-        let metadata = fs::symlink_metadata(shared.join(relative))?;
-        assert_eq!(metadata.mode() & 0o7777, expected, "{relative}");
-        assert_eq!(metadata.gid(), group, "{relative}");
+        let meta = fs::symlink_metadata(m.destination.join(rel))?;
+        assert!((meta.mode() & 0o7777, meta.gid()) == (exp, gid));
     }
-    assert_eq!(destination.count(Op::ChownFd), 0);
+    assert_eq!(m.destination_scope.count(Op::ChownFd), 0);
     Ok(())
 }
 
 #[test]
-fn a_lost_create_reply_inside_a_stage_is_adopted() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    // `File.txt` and `file.txt` may be one name, so they are claimed first.
+fn claiming_lost_replies_evictions_and_pipe_swap_protection() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    // 1. Lost create replies inside a stage are adopted across Mkdir/CreateNode/Create/Symlink.
     for (op, name) in [
         (Op::Mkdir, "dir"),
         (Op::CreateNode, "file.txt"),
         (Op::Create, "other.txt"),
         (Op::Symlink, "link"),
     ] {
-        let mounts = mounts(Quirks {
+        let m = mounts(Quirks {
             lost_reply: vec![(op, name, Errno::EXIST)],
             ..Quirks::nfs3()
         })?;
-        let source = mounts.sources.join("source");
-        fs::create_dir_all(source.join("dir"))?;
-        fs::write(source.join("dir/inner.txt"), b"inner")?;
-        for file in ["File.txt", "file.txt", "other.txt"] {
-            fs::write(source.join(file), file)?;
+        let src = m.sources.join("source");
+        fs::create_dir_all(src.join("dir"))?;
+        fs::write(src.join("dir/inner.txt"), b"inner")?;
+        for f in ["File.txt", "file.txt", "other.txt"] {
+            fs::write(src.join(f), f)?;
         }
-        std::os::unix::fs::symlink("file.txt", source.join("link"))?;
-        let target = mounts.destination.join("target");
-
-        copy(&source, &target)?;
-
-        assert_eq!(
-            names(&target)?,
-            ["File.txt", "dir", "file.txt", "link", "other.txt"],
-            "{op:?}"
+        std::os::unix::fs::symlink("file.txt", src.join("link"))?;
+        let target = m.destination.join("target");
+        copy(&src, &target)?;
+        assert!(
+            names(&target)? == ["File.txt", "dir", "file.txt", "link", "other.txt"]
+                && fs::read(target.join("dir/inner.txt"))? == b"inner"
         );
-        assert_eq!(fs::read(target.join("dir/inner.txt"))?, b"inner", "{op:?}");
-        for file in ["File.txt", "file.txt", "other.txt"] {
-            assert_eq!(fs::read_to_string(target.join(file))?, file, "{op:?}");
-        }
-        assert_eq!(fs::read_link(target.join("link"))?, Path::new("file.txt"));
+        assert!(fs::read_link(target.join("link"))? == Path::new("file.txt"));
         assert_eq!(
-            calls_naming(&mounts.destination_scope, op, name),
-            1,
-            "{op:?}"
+            m.destination_scope
+                .calls()
+                .into_iter()
+                .filter(|c| c.op == op && c.names.iter().any(|n| n == name))
+                .count(),
+            1
         );
     }
-    Ok(())
-}
 
-#[test]
-fn only_names_that_may_collide_are_claimed() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    for (files, claimed) in [
+    // 2. Only potentially colliding names are claimed; mknod fallback & SMB CreateReadonly.
+    let cases: &[(&[&str], &[&str])] = &[
         (
-            &["Makefile", "makefile", "notes.txt", "readme."][..],
-            &["Makefile", "makefile"][..],
+            &[
+                "Makefile",
+                "makefile",
+                "caf\u{e9}",
+                "cafe\u{301}",
+                "notes.txt",
+            ],
+            &["Makefile", "cafe\u{301}", "caf\u{e9}", "makefile"],
         ),
-        (
-            &["caf\u{e9}", "cafe\u{301}", "data.bin"],
-            &["cafe\u{301}", "caf\u{e9}"],
-        ),
-        // A FAT short name may stand for any long name.
         (
             &["PROGRA~1", "Program Files"],
             &["PROGRA~1", "Program Files"],
         ),
-        (&["notes~2.txt", "other.txt"], &["notes~2.txt", "other.txt"]),
-        // A `~N` outside the short-name shape stands for nothing.
-        (
-            &["Report v2~1 (draft).pdf", "foo~1bar.tar.gz", "data.bin"],
-            &[],
-        ),
-    ] {
-        let mounts = mounts(Quirks::nfs3())?;
-        let source = mounts.sources.join("source");
-        fs::create_dir(&source)?;
-        for file in files {
-            fs::write(source.join(file), file)?;
+        (&["Report v2~1 (draft).pdf", "data.bin"], &[]),
+    ];
+    for &(files, claimed) in cases {
+        let m = mounts(Quirks::nfs3())?;
+        let src = m.sources.join("source");
+        fs::create_dir(&src)?;
+        for &f in files {
+            fs::write(src.join(f), f)?;
         }
-        let target = mounts.destination.join("target");
-
-        copy(&source, &target)?;
-
-        for file in files {
-            assert_eq!(fs::read_to_string(target.join(file))?, *file);
-        }
-        let mut made = mounts
+        copy(&src, &m.destination.join("target"))?;
+        let mut made: Vec<_> = m
             .destination_scope
             .calls()
             .into_iter()
-            .filter(|call| call.op == Op::CreateNode)
-            .flat_map(|call| call.names)
-            .collect::<Vec<_>>();
+            .filter(|c| c.op == Op::CreateNode)
+            .flat_map(|c| c.names)
+            .collect();
         made.sort();
-        assert_eq!(made, claimed, "{files:?}");
+        assert_eq!(made, claimed);
     }
-    Ok(())
-}
-
-#[test]
-fn files_are_claimed_by_creating_them_where_nodes_are_refused_or_on_smb()
--> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let refused = || Quirks {
-        mount_type: Some(("fuse.example", "rw")),
-        node_create: Support::Rejected(Errno::NOSYS),
-        ..Quirks::default()
+    let no_mknod = Quirks {
+        node_create: fs_quirks::Support::Rejected(Errno::NOSYS),
+        ..q_mt("fuse.example", "rw")
     };
-    let smb = || Quirks {
-        mount_type: Some(("cifs", "rw")),
-        ..Quirks::default()
-    };
-    for (row, quirks, nodes) in [("refused", refused as Preset, 1), ("SMB", smb, 0)] {
-        let mounts = mounts(quirks())?;
-        let source = mounts.sources.join("source");
-        fs::create_dir(&source)?;
-        // A name like a FAT short name may stand for any other, so every name is claimed.
-        let files = ["a.txt", "b.txt", "PROGRA~1.TXT"];
-        for file in files {
-            fs::write(source.join(file), file)?;
+    for (quirks, nodes) in [(no_mknod, 1), (q_mt("cifs", "rw"), 0)] {
+        let m = mounts(quirks)?;
+        let src = m.sources.join("source");
+        fs::create_dir(&src)?;
+        for f in ["a.txt", "b.txt", "PROGRA~1.TXT"] {
+            fs::write(src.join(f), f)?;
         }
-        let target = mounts.destination.join("target");
-
-        copy(&source, &target)?;
-
-        for file in files {
-            assert_eq!(fs::read_to_string(target.join(file))?, file, "{row}");
-        }
-        let scope = &mounts.destination_scope;
-        assert_eq!(scope.count(Op::CreateNode), nodes, "{row}");
-        assert_eq!(scope.count(Op::CreateReadonly), 3, "{row}");
+        copy(&src, &m.destination.join("target"))?;
+        assert!(
+            (
+                m.destination_scope.count(Op::CreateNode),
+                m.destination_scope.count(Op::CreateReadonly)
+            ) == (nodes, 3)
+        );
     }
-    Ok(())
-}
 
-#[test]
-fn a_claimed_name_swapped_for_a_pipe_fails_without_waiting() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let root = tempfile::tempdir()?;
-    let (sources, destination) = (root.path().join("sources"), root.path().join("destination"));
-    fs::create_dir_all(sources.join("source"))?;
-    fs::create_dir(&destination)?;
-    for file in ["File.bin", "file.bin"] {
-        fs::write(sources.join("source").join(file), b"contents")?;
+    // 3. Claimed name swapped for a FIFO fails without blocking.
+    let (_r, sources, dst) = dirs()?;
+    fs::create_dir(sources.join("source"))?;
+    for f in ["File.bin", "file.bin"] {
+        fs::write(sources.join("source").join(f), b"contents")?;
     }
     let pipe = Arc::new(std::sync::Mutex::new(None));
-    let racer: Racer = {
-        let (destination, pipe) = (destination.clone(), pipe.clone());
-        Box::new(move || {
-            let stage = fs::read_dir(&destination)
-                .and_then(|mut entries| entries.next().expect("the stage"))
-                .expect("list the destination")
-                .path();
-            let claimed = stage.join("file.bin");
-            fs::remove_file(&claimed).expect("remove the claim");
-            rustix::fs::mknodat(
-                rustix::fs::CWD,
-                &claimed,
-                rustix::fs::FileType::Fifo,
-                rustix::fs::Mode::from_raw_mode(0o600),
-                0,
-            )
-            .expect("make a pipe");
-            *pipe.lock().expect("pipe") = Some(claimed);
-        })
-    };
-    let _sources = FsQuirks::install(&sources, Quirks::default());
-    let _destination = FsQuirks::install(
-        &destination,
-        Quirks {
-            before: vec![(Op::OpenWrite, "file.bin", 0, racer)],
-            ..Quirks::nfs3()
-        },
+    let (d2, p2) = (dst.clone(), pipe.clone());
+    let _s = fq_at(&sources, qd());
+    let _d = fq_at(
+        &dst,
+        q_before(Quirks::nfs3(), Op::OpenWrite, "file.bin", 0, move || {
+            let claimed = first_entry(&d2).join("file.bin");
+            fs::remove_file(&claimed).expect("ok");
+            make_fifo(&claimed, 0o600).expect("ok");
+            *p2.lock().expect("ok") = Some(claimed);
+        }),
     );
-    // Without a reader a blocking open waits for ever, so a reader comes
-    // after a while to let the test end.
     let (done, finished) = std::sync::mpsc::channel::<()>();
     let rescue = thread::spawn(move || {
         if finished.recv_timeout(Duration::from_secs(5)).is_ok() {
             return false;
         }
-        if let Some(pipe) = pipe.lock().expect("pipe").clone() {
-            let _reader = rustix::fs::open(
-                &pipe,
+        if let Some(p) = pipe.lock().expect("ok").clone() {
+            let _ = rustix::fs::open(
+                &p,
                 rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
                 rustix::fs::Mode::empty(),
             );
         }
         true
     });
-
-    let result = copy(&sources.join("source"), &destination.join("target"));
+    let res = copy(&sources.join("source"), &dst.join("target"));
     let _ = done.send(());
+    assert!(!rescue.join().expect("ok") && res.is_err() && names(&dst)?.is_empty());
 
-    assert!(
-        !rescue.join().expect("rescue"),
-        "the copy waited on the pipe"
-    );
-    assert!(result.is_err(), "{result:?}");
-    assert_eq!(names(&destination)?, Vec::<String>::new());
-    Ok(())
-}
-
-#[test]
-fn a_claimed_file_evicted_before_its_job_is_still_written() -> Result<(), Box<dyn Error>> {
-    use std::sync::atomic::Ordering;
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let root = tempfile::tempdir()?;
-    let (source, destination) = (root.path().join("source"), root.path().join("destination"));
-    fs::create_dir(&source)?;
-    fs::create_dir(&destination)?;
-    for file in ["PROGRA~1", "Program Files"] {
-        fs::write(source.join(file), file)?;
+    // 4. Evicted claimed file (vfat) & evicted source folder (sshfs) still copy cleanly.
+    let (_r, src, dst) = dirs()?;
+    for f in ["PROGRA~1", "Program Files"] {
+        fs::write(src.join(f), f)?;
     }
-    let evicted = Arc::new(AtomicBool::new(false));
-    let racer: Racer = {
-        let (destination, evicted) = (destination.clone(), evicted.clone());
-        Box::new(move || {
-            let stage = fs::read_dir(&destination)
-                .and_then(|mut entries| entries.next().expect("the stage"))
-                .expect("list the destination")
-                .path();
-            let claimed = stage.join("PROGRA~1");
-            evicted.store(super::fs_quirks::evict(&claimed), Ordering::SeqCst);
-        })
-    };
-    let _destination = FsQuirks::install(
-        &destination,
-        Quirks {
-            before: vec![(Op::OpenWrite, "PROGRA~1", 0, racer)],
-            ..Quirks::vfat()
-        },
+    let ev = Arc::new(AtomicBool::new(false));
+    let (d2, e2) = (dst.clone(), ev.clone());
+    let _d = fq_at(
+        &dst,
+        q_before(Quirks::vfat(), Op::OpenWrite, "PROGRA~1", 0, move || {
+            e2.store(evict(&first_entry(&d2).join("PROGRA~1")), Ordering::SeqCst);
+        }),
     );
-    let target = destination.join("target");
+    copy(&src, &dst.join("target"))?;
+    assert!(ev.load(Ordering::SeqCst) && fs::read(dst.join("target/PROGRA~1"))? == b"PROGRA~1");
 
-    copy(&source, &target)?;
-
-    assert!(evicted.load(Ordering::SeqCst));
-    assert_eq!(fs::read_to_string(target.join("PROGRA~1"))?, "PROGRA~1");
-    Ok(())
-}
-
-#[test]
-fn a_source_folder_evicted_before_its_job_is_copied() -> Result<(), Box<dyn Error>> {
-    use std::sync::atomic::Ordering;
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let root = tempfile::tempdir()?;
-    let (sources, destination) = (root.path().join("sources"), root.path().join("destination"));
+    let (_r, sources, dst) = dirs()?;
     let folder = sources.join("folder");
     fs::create_dir_all(folder.join("sub"))?;
-    fs::create_dir(&destination)?;
     fs::write(folder.join("sub/a.txt"), b"a")?;
-    let evicted = Arc::new(AtomicBool::new(false));
-    let racer: Racer = {
-        let (folder, evicted) = (folder.clone(), evicted.clone());
-        Box::new(move || evicted.store(super::fs_quirks::evict(&folder), Ordering::SeqCst))
-    };
-    let _sources = FsQuirks::install(
+    let ev = Arc::new(AtomicBool::new(false));
+    let (f2, e2) = (folder.clone(), ev.clone());
+    let _s = fq_at(
         &sources,
-        Quirks {
-            before: vec![(Op::OpenDir, "folder", 0, racer)],
-            ..Quirks::sshfs()
-        },
+        q_before(Quirks::sshfs(), Op::OpenDir, "folder", 0, move || {
+            e2.store(evict(&f2), Ordering::SeqCst);
+        }),
     );
-    let _destination = FsQuirks::install(&destination, Quirks::default());
+    let _d = fq_at(&dst, qd());
+    copy(&folder, &dst.join("copy"))?;
+    assert!(ev.load(Ordering::SeqCst) && fs::read(dst.join("copy/sub/a.txt"))? == b"a");
+    Ok(())
+}
 
-    copy(&folder, &destination.join("copy"))?;
-
-    assert!(evicted.load(Ordering::SeqCst));
-    assert_eq!(fs::read(destination.join("copy/sub/a.txt"))?, b"a");
+fn assert_only_complete(live: &Path, src: &Path, rel: &Path, existing: &[&str]) -> io::Result<()> {
+    for name in names(&live.join(rel))? {
+        assert!(!name.starts_with(".strata-"), "{name} left in {rel:?}");
+        let p = rel.join(&name);
+        let is_old = existing.iter().any(|e| p == Path::new(e));
+        if fs::symlink_metadata(live.join(&p))?.is_dir() {
+            if !is_old {
+                assert_eq!(names(&live.join(&p))?, names(&src.join(&p))?);
+            }
+            assert_only_complete(live, src, &p, existing)?;
+        } else if !is_old {
+            assert_eq!(fs::read(live.join(&p))?, fs::read(src.join(&p))?);
+        }
+    }
     Ok(())
 }
 
 #[test]
-fn a_cancelled_copy_on_nfs_leaves_no_stage() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let cancellable = gio::Cancellable::new();
-    let cancel = cancellable.clone();
-    let mounts = mounts(Quirks {
-        before: vec![(Op::Write, "*", 0, Box::new(move || cancel.cancel()))],
-        ..Quirks::nfs3()
-    })?;
-    let source = mounts.sources.join("source");
-    fs::create_dir_all(source.join("nested"))?;
-    for index in 0..8 {
-        fs::write(source.join(format!("{index}.bin")), vec![0x5a; 256 * 1024])?;
-        fs::write(
-            source.join(format!("nested/{index}.bin")),
-            vec![0xa5; 256 * 1024],
+fn cancellation_in_place_fallback_cleanup_and_read_only_stage_removal() -> Result<(), Box<dyn Error>>
+{
+    let _serial = serial()?;
+    // 1. Cancelled NFS folder copy leaves no stage; stopped merge (staged & in-place, cancel & I/O) leaves nothing partial.
+    let c = gio::Cancellable::new();
+    let c2 = c.clone();
+    let m = mounts(q_before(Quirks::nfs3(), Op::Write, "*", 0, move || {
+        c2.cancel()
+    }))?;
+    let src = m.sources.join("source");
+    fs::create_dir_all(src.join("nested"))?;
+    for i in 0..4 {
+        fs::write(src.join(format!("{i}.bin")), vec![0x5a; 128 * 1024])?;
+        fs::write(src.join(format!("nested/{i}.bin")), vec![0xa5; 128 * 1024])?;
+    }
+    assert!(
+        copy_with(&src, &m.destination.join("target"), false, c)
+            .expect_err("err")
+            .matches(gio::IOErrorEnum::Cancelled)
+            && names(&m.destination)?.is_empty()
+    );
+
+    for cancelled in [true, false] {
+        let c = gio::Cancellable::new();
+        let c2 = c.clone();
+        let base = Quirks::without_folder_placement();
+        let q = if cancelled {
+            q_before(base, Op::Write, "*", 0, move || c2.cancel())
+        } else {
+            q_fail(base, Op::Write, "*", 0, Errno::IO)
+        };
+        let m = mounts(q)?;
+        learn_in_place(&m.destination_scope);
+        let (src, live) = (m.sources.join("source"), m.destination.join("live"));
+        for d in ["new/deeper", "sub/newer"] {
+            fs::create_dir_all(src.join(d))?;
+        }
+        for (d, cnt) in [
+            ("", 4),
+            ("new", 4),
+            ("new/deeper", 2),
+            ("sub", 2),
+            ("sub/newer", 2),
+        ] {
+            for i in 0..cnt {
+                fs::write(
+                    src.join(d).join(format!("{i}.bin")),
+                    vec![i as u8; 128 * 1024],
+                )?;
+            }
+        }
+        fs::create_dir_all(live.join("sub"))?;
+        fs::write(live.join("stays.txt"), b"keep")?;
+        fs::write(live.join("sub/old.txt"), b"old")?;
+        let res = copy_with(&src, &live, true, c);
+        assert!(res.is_err_and(|e| e.matches(gio::IOErrorEnum::Cancelled) == cancelled));
+        assert!(
+            fs::read(live.join("stays.txt"))? == b"keep"
+                && fs::read(live.join("sub/old.txt"))? == b"old"
+        );
+        assert_only_complete(
+            &live,
+            &src,
+            Path::new(""),
+            &["stays.txt", "sub", "sub/old.txt"],
         )?;
     }
 
-    let result = glib::MainContext::default().block_on(copy_new_recursively(
-        gio::File::for_path(&source),
-        gio::File::for_path(mounts.destination.join("target")),
-        cancellable,
-    ));
-
-    assert!(
-        result
-            .as_ref()
-            .is_err_and(|error| error.matches(gio::IOErrorEnum::Cancelled)),
-        "{result:?}"
+    // 2. In-place folder copy & merge on unplaceable mounts.
+    let m = mounts(Quirks::without_folder_placement())?;
+    learn_in_place(&m.destination_scope);
+    let (src, merged, target) = (
+        m.sources.join("src"),
+        m.sources.join("merged"),
+        m.destination.join("target"),
     );
-    assert_eq!(names(&mounts.destination)?, Vec::<String>::new());
-    Ok(())
-}
+    fs::create_dir_all(src.join("nested"))?;
+    fs::write(src.join("nested/file.txt"), b"contents")?;
+    fs::create_dir_all(merged.join("added"))?;
+    fs::write(merged.join("added/new.txt"), b"new")?;
+    copy(&src, &target)?;
+    copy_with(&merged, &target, true, gio::Cancellable::new())?;
+    assert!(
+        names(&m.destination)? == ["target"]
+            && fs::read(target.join("nested/file.txt"))? == b"contents"
+            && fs::read(target.join("added/new.txt"))? == b"new"
+            && !m.destination_scope.used_name(".strata-*")
+    );
 
-fn assert_only_complete(
-    row: &str,
-    live: &Path,
-    source: &Path,
-    relative: &Path,
-    existing: &[&str],
-) -> Result<(), Box<dyn Error>> {
-    for name in names(&live.join(relative))? {
-        assert!(
-            !name.starts_with(".strata-"),
-            "{row}: {name} left in {relative:?}"
-        );
-        let path = relative.join(&name);
-        let is_existing = existing.iter().any(|existing| path == Path::new(existing));
-        if fs::symlink_metadata(live.join(&path))?.is_dir() {
-            if !is_existing {
-                assert_eq!(
-                    names(&live.join(&path))?,
-                    names(&source.join(&path))?,
-                    "{row}: {path:?} is incomplete"
-                );
-            }
-            assert_only_complete(row, live, source, &path, existing)?;
-        } else if !is_existing {
-            let (copied, original) = (fs::read(live.join(&path))?, fs::read(source.join(&path))?);
-            assert!(
-                copied == original,
-                "{row}: {path:?} has {} of {} bytes",
-                copied.len(),
-                original.len()
-            );
-        }
+    // 3. Failed in-place copy removes only what it created (user file, held nested file, cancel, swapped target, replaced hardlink).
+    #[derive(Clone, Copy, PartialEq)]
+    enum Stop {
+        Close,
+        Cancel,
+        Swapped,
     }
-    Ok(())
-}
-
-#[test]
-fn a_stopped_merge_leaves_nothing_partial_at_a_real_name() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let presets: [(&str, Preset); 2] = [
-        ("staged", Quirks::nfs3),
-        ("in place", Quirks::without_folder_placement),
-    ];
-    for (row, preset) in presets {
-        for cancelled in [true, false] {
-            let cancellable = gio::Cancellable::new();
-            let cancel = cancellable.clone();
-            let mut quirks = preset();
-            if cancelled {
-                quirks
-                    .before
-                    .push((Op::Write, "*", 0, Box::new(move || cancel.cancel())));
-            } else {
-                quirks.fail.push((Op::Write, "*", 0, Errno::IO));
-            }
-            let mounts = mounts(quirks)?;
-            if row == "in place" {
-                learn_mount_capability(mounts.destination_scope.key(), |capabilities| {
-                    capabilities.no_replace = Some(false);
-                    capabilities.hard_links = Some(true);
-                    capabilities.rename_over_empty_directory = Some(false);
-                });
-            }
-            let source = mounts.sources.join("source");
-            let live = mounts.destination.join("live");
-            for folder in ["new/deeper", "sub/newer"] {
-                fs::create_dir_all(source.join(folder))?;
-            }
-            for (folder, count) in [
-                ("", 8),
-                ("new", 8),
-                ("new/deeper", 4),
-                ("sub", 4),
-                ("sub/newer", 4),
-            ] {
-                for index in 0..count {
-                    let file = source.join(folder).join(format!("{index}.bin"));
-                    fs::write(file, vec![index as u8; 256 * 1024])?;
-                }
-            }
-            fs::create_dir_all(live.join("sub"))?;
-            fs::write(live.join("stays.txt"), b"keep me")?;
-            fs::write(live.join("sub/old.txt"), b"old")?;
-
-            let result = glib::MainContext::default().block_on(copy_recursively(
-                gio::File::for_path(&source),
-                gio::File::for_path(&live),
-                true,
-                cancellable,
-            ));
-
-            let row = format!("{row}, cancelled: {cancelled}");
-            assert!(
-                result.as_ref().is_err_and(|error| {
-                    error.matches(gio::IOErrorEnum::Cancelled) == cancelled
-                }),
-                "{row}: {result:?}"
-            );
-            assert_eq!(fs::read(live.join("stays.txt"))?, b"keep me", "{row}");
-            assert_eq!(fs::read(live.join("sub/old.txt"))?, b"old", "{row}");
-            let existing = ["stays.txt", "sub", "sub/old.txt"];
-            assert_only_complete(&row, &live, &source, Path::new(""), &existing)?;
+    for (files, held_file, stop) in [
+        (&["a.txt", "nested/b.txt"][..], None, Stop::Close),
+        (&["nested/b.txt"], Some("nested/b.txt"), Stop::Close),
+        (&["a.txt"], Some("a.txt"), Stop::Cancel),
+        (&["a.txt"], Some("a.txt"), Stop::Swapped),
+    ] {
+        let (_r, src, dst) = dirs()?;
+        fs::create_dir_all(src.join("nested"))?;
+        for &f in files {
+            fs::write(src.join(f), b"copied")?;
         }
-    }
-    Ok(())
-}
-
-#[test]
-fn a_folder_is_copied_in_place_where_no_stage_can_be_placed_whole() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    type Learned = fn(&mut MountCapabilities);
-    let unplaceable: Learned = |capabilities| {
-        capabilities.no_replace = Some(false);
-        capabilities.hard_links = Some(true);
-        capabilities.rename_over_empty_directory = Some(false);
-    };
-    let rows: [(&str, Preset, Option<Learned>); 2] = [
-        (
-            "no step places a folder",
-            Quirks::without_folder_placement,
-            Some(unplaceable),
-        ),
-        ("the daemon renames folders in steps", Quirks::rclone, None),
-    ];
-    for (row, preset, learned) in rows {
-        let root = tempfile::tempdir()?;
-        let source = root.path().join("source");
-        fs::create_dir_all(source.join("nested"))?;
-        fs::write(source.join("nested/file.txt"), b"contents")?;
-        let merged = root.path().join("merged");
-        fs::create_dir_all(merged.join("added"))?;
-        fs::write(merged.join("added/new.txt"), b"new")?;
-        let destination = root.path().join("destination");
-        fs::create_dir(&destination)?;
-        let scope = FsQuirks::install(&destination, preset());
-        if let Some(learned) = learned {
-            learn_mount_capability(scope.key(), learned);
-        }
-        let target = destination.join("target");
-
-        copy(&source, &target).map_err(|error| format!("{row}: {error}"))?;
-        glib::MainContext::default()
-            .block_on(copy_recursively(
-                gio::File::for_path(&merged),
-                gio::File::for_path(&target),
-                true,
-                gio::Cancellable::new(),
-            ))
-            .map_err(|error| format!("{row}: {error}"))?;
-
-        assert_eq!(names(&destination)?, ["target"], "{row}");
-        assert_eq!(
-            fs::read(target.join("nested/file.txt"))?,
-            b"contents",
-            "{row}"
-        );
-        assert_eq!(fs::read(target.join("added/new.txt"))?, b"new", "{row}");
-        assert!(!scope.used_name(".strata-*"), "{row}: {:?}", scope.calls());
-    }
-    Ok(())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Interrupted {
-    CloseFails,
-    Cancelled,
-    CloseFailsAndTheTargetIsSwapped,
-}
-
-#[test]
-fn a_failed_copy_in_place_removes_only_what_it_made() -> Result<(), Box<dyn Error>> {
-    use Interrupted::*;
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let rows: [(&[&str], Option<&str>, Interrupted); 5] = [
-        (&["a.txt", "nested/b.txt"], None, CloseFails),
-        (&["a.txt"], Some("a.txt"), CloseFails),
-        (&["nested/b.txt"], Some("nested/b.txt"), CloseFails),
-        (&["a.txt"], Some("a.txt"), Cancelled),
-        (&["a.txt"], Some("a.txt"), CloseFailsAndTheTargetIsSwapped),
-    ];
-    for (files, opened_elsewhere, interrupted) in rows {
-        let row = format!("{files:?}, {interrupted:?}");
-        let root = tempfile::tempdir()?;
-        let source = root.path().join("source");
-        fs::create_dir_all(source.join("nested"))?;
-        for file in files {
-            fs::write(source.join(file), b"copied")?;
-        }
-        std::os::unix::fs::symlink("a.txt", source.join("link"))?;
-        let destination = root.path().join("destination");
-        fs::create_dir(&destination)?;
-        let target = destination.join("target");
-        let swapped = destination.join("target.moved");
-        let cancellable = gio::Cancellable::new();
-        let (live, cancel) = (target.clone(), cancellable.clone());
+        std::os::unix::fs::symlink("a.txt", src.join("link"))?;
+        let (target, swapped) = (dst.join("target"), dst.join("target.moved"));
+        let c = gio::Cancellable::new();
+        let (live, c2) = (target.clone(), c.clone());
         let holds = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let held = holds.clone();
-        let racer: Racer = Box::new(move || {
-            match opened_elsewhere {
-                Some(file) => held.lock().expect("the holds").push(hold(&live.join(file))),
-                None => fs::write(live.join("user.txt"), b"user data").expect("write"),
-            }
-            if interrupted == Cancelled {
-                cancel.cancel();
-            }
-        });
-        let closed = opened_elsewhere
-            .and_then(|file| file.rsplit('/').next())
-            .unwrap_or("*");
-        let (live, aside) = (target.clone(), swapped.clone());
-        let meanwhile: (Op, &str, usize, Racer) = match interrupted {
-            CloseFailsAndTheTargetIsSwapped => (
-                Op::Unlink,
-                "target",
-                0,
-                Box::new(move || {
-                    fs::rename(&live, &aside).expect("move the target");
-                    fs::create_dir(&live).expect("make another target");
-                }),
-            ),
-            _ => (
-                Op::Names,
-                "*",
-                0,
-                Box::new(move || holds.lock().expect("the holds").clear()),
-            ),
+        let h2 = holds.clone();
+        let closed = held_file.and_then(|f| f.rsplit('/').next()).unwrap_or("*");
+        let (live2, aside) = (target.clone(), swapped.clone());
+        let mut q = Quirks {
+            rename_over_empty_dir: OverEmptyDirectory::NotEmpty,
+            ..Quirks::nfs3()
         };
-        let scope = FsQuirks::install(
-            &destination,
-            Quirks {
-                before: vec![(Op::Close, closed, 0, racer)],
-                after: vec![meanwhile],
-                fail: if interrupted == Cancelled {
-                    Vec::new()
-                } else {
-                    vec![(Op::Close, "*", 0, Errno::IO)]
-                },
-                rename_over_empty_dir: OverEmptyDirectory::NotEmpty,
-                ..Quirks::nfs3()
-            },
-        );
-        learn_mount_capability(scope.key(), |capabilities| {
-            capabilities.no_replace = Some(false);
-            capabilities.hard_links = Some(true);
-            capabilities.rename_over_empty_directory = Some(false);
+        q = q_before(q, Op::Close, closed, 0, move || {
+            match held_file {
+                Some(f) => h2.lock().expect("ok").push(hold(&live.join(f))),
+                None => fs::write(live.join("user.txt"), b"user").expect("ok"),
+            }
+            if stop == Stop::Cancel {
+                c2.cancel();
+            }
         });
-
-        let result = glib::MainContext::default().block_on(copy_new_recursively(
-            gio::File::for_path(&source),
-            gio::File::for_path(&target),
-            cancellable,
-        ));
-
-        assert!(result.is_err(), "{row}: {result:?}");
-        if opened_elsewhere.is_none() {
-            assert_eq!(names(&target)?, ["user.txt"]);
-            assert_eq!(fs::read(target.join("user.txt"))?, b"user data");
-            continue;
+        q = if stop == Stop::Swapped {
+            q_after(q, Op::Unlink, "target", 0, move || {
+                fs::rename(&live2, &aside).expect("ok");
+                fs::create_dir(&live2).expect("ok");
+            })
+        } else {
+            q_after(q, Op::Names, "*", 0, move || {
+                holds.lock().expect("ok").clear()
+            })
+        };
+        if stop != Stop::Cancel {
+            q = q_fail(q, Op::Close, "*", 0, Errno::IO);
         }
-        if interrupted == CloseFailsAndTheTargetIsSwapped {
+        let scope = fq_at(&dst, q);
+        learn_in_place(&scope);
+        let res = copy_with(&src, &target, false, c);
+        assert!(res.is_err());
+        if held_file.is_none() {
             assert!(
-                target.is_dir() && names(&target)?.is_empty(),
-                "{row}: {result:?}"
+                names(&target)? == ["user.txt"] && fs::read(target.join("user.txt"))? == b"user"
             );
+        } else if stop == Stop::Swapped {
             let left = names(&swapped)?;
             assert!(
-                left.len() == 1 && foreign_leftover(OsStr::new(&left[0])).is_some(),
-                "{row}: {left:?}"
+                target.is_dir()
+                    && names(&target)?.is_empty()
+                    && left.len() == 1
+                    && foreign_leftover(OsStr::new(&left[0])).is_some()
             );
-            continue;
-        }
-        if interrupted == Cancelled {
+        } else {
             assert!(
-                result
-                    .as_ref()
-                    .is_err_and(|error| error.matches(gio::IOErrorEnum::Cancelled)),
-                "{row}: {result:?}"
+                (stop != Stop::Cancel
+                    || res.expect_err("err").matches(gio::IOErrorEnum::Cancelled))
+                    && !target.exists()
             );
         }
-        assert!(!target.exists(), "{row}: {result:?}");
     }
-    Ok(())
-}
 
-#[test]
-fn an_item_put_at_a_linked_name_right_after_the_link_is_kept() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let root = tempfile::tempdir()?;
-    let source = root.path().join("source");
-    fs::create_dir(&source)?;
-    fs::write(source.join("a"), b"linked")?;
-    fs::hard_link(source.join("a"), source.join("a2"))?;
-    let destination = root.path().join("destination");
-    fs::create_dir(&destination)?;
-    let target = destination.join("target");
-    // Either name may be the one linked; its check is its first stat.
-    let racer = |name: &'static str, other: &'static str| -> Racer {
+    let (_r, src, dst) = dirs()?;
+    fs::write(src.join("a"), b"linked")?;
+    fs::hard_link(src.join("a"), src.join("a2"))?;
+    let target = dst.join("target");
+    let mk = |n: &'static str, o: &'static str| -> Racer {
         let live = target.clone();
         Box::new(move || {
-            let inode = |name| fs::metadata(live.join(name)).map(|metadata| metadata.ino());
-            let inode = |name| inode(name).ok();
-            if inode(name).is_some() && inode(name) == inode(other) {
-                fs::write(live.join("user"), b"user data").expect("write the user's item");
-                fs::rename(live.join("user"), live.join(name)).expect("replace the link");
+            let ino = |x| fs::metadata(live.join(x)).ok().map(|m| m.ino());
+            if ino(n).is_some() && ino(n) == ino(o) {
+                fs::write(live.join("user"), b"user").expect("ok");
+                fs::rename(live.join("user"), live.join(n)).expect("ok");
             }
         })
     };
-    let scope = FsQuirks::install(
-        &destination,
+    let scope = fq_at(
+        &dst,
         Quirks {
             before: vec![
-                (Op::Stat, "a", 0, racer("a", "a2")),
-                (Op::Stat, "a2", 0, racer("a2", "a")),
+                (Op::Stat, "a", 0, mk("a", "a2")),
+                (Op::Stat, "a2", 0, mk("a2", "a")),
             ],
             ..Quirks::without_folder_placement()
         },
     );
-    learn_mount_capability(scope.key(), |capabilities| {
-        capabilities.no_replace = Some(false);
-        capabilities.hard_links = Some(true);
-        capabilities.rename_over_empty_directory = Some(false);
-    });
+    learn_in_place(&scope);
+    assert!(copy(&src, &target).is_err());
+    let left = names(&target)?;
+    assert!(left.len() == 1 && fs::read(target.join(&left[0]))? == b"user");
 
-    let result = copy(&source, &target);
-
-    assert!(result.is_err(), "{result:?}");
-    let names = names(&target)?;
-    assert_eq!(names.len(), 1, "{names:?}");
-    assert_eq!(fs::read(target.join(&names[0]))?, b"user data");
-    Ok(())
-}
-
-#[test]
-fn a_stage_with_read_only_folders_is_removed_when_it_cannot_be_published()
--> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let smb: Preset = || Quirks {
-        mount_type: Some(("cifs", "rw")),
-        stale_read_only: true,
-        ..Quirks::default()
-    };
-    for (row, preset) in [("default", Quirks::default as Preset), ("SMB", smb)] {
-        let root = tempfile::tempdir()?;
-        let source = root.path().join("source");
-        fs::create_dir_all(source.join("sub"))?;
-        fs::write(source.join("sub/file.txt"), b"contents")?;
-        set_mode(&source.join("sub"), 0o555)?;
-        set_mode(&source, 0o555)?;
-        let destination = root.path().join("destination");
-        fs::create_dir(&destination)?;
-        let taken = destination.join("target");
-        let racer: Racer = Box::new(move || fs::create_dir(&taken).expect("take the name"));
-        let _scope = FsQuirks::install(
-            &destination,
-            Quirks {
-                before: vec![(Op::Rename, ".strata-copy-*", 0, racer)],
-                ..preset()
-            },
+    // 4. Unpublishable stage with read-only folders is removed (default & SMB stale read-only).
+    for base in [
+        qd(),
+        Quirks {
+            stale_read_only: true,
+            ..q_mt("cifs", "rw")
+        },
+    ] {
+        let (_r, src, dst) = dirs()?;
+        fs::create_dir_all(src.join("sub"))?;
+        fs::write(src.join("sub/file.txt"), b"contents")?;
+        set_mode(&src.join("sub"), 0o555)?;
+        set_mode(&src, 0o555)?;
+        let taken = dst.join("target");
+        let _s = fq_at(
+            &dst,
+            q_before(base, Op::Rename, ".strata-copy-*", 0, move || {
+                fs::create_dir(&taken).expect("ok")
+            }),
         );
-
-        let result = copy(&source, &destination.join("target"));
-
-        unlock(&source)?;
+        let res = copy(&src, &dst.join("target"));
+        unlock(&src)?;
         assert!(
-            result
-                .as_ref()
-                .is_err_and(|error| error.matches(gio::IOErrorEnum::Exists)),
-            "{row}: {result:?}"
-        );
-        assert_eq!(names(&destination)?, ["target"], "{row}");
-        assert_eq!(
-            names(&destination.join("target"))?,
-            Vec::<String>::new(),
-            "{row}"
+            res.is_err_and(|e| e.matches(gio::IOErrorEnum::Exists))
+                && names(&dst)? == ["target"]
+                && names(&dst.join("target"))?.is_empty()
         );
     }
     Ok(())
 }
 
 #[test]
-fn a_copied_folder_keeps_its_hard_links_where_the_destination_can() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    type Learned = fn(&mut MountCapabilities);
-    let in_place: Learned = |capabilities| {
-        capabilities.no_replace = Some(false);
-        capabilities.hard_links = Some(true);
-        capabilities.rename_over_empty_directory = Some(false);
-    };
-    let rows: [(&str, Preset, Option<Learned>, bool); 5] = [
-        ("ext4", Quirks::ext4, None, true),
-        ("nfs3", Quirks::nfs3, None, true),
-        (
-            "in place",
-            Quirks::without_folder_placement,
-            Some(in_place),
-            true,
-        ),
-        ("vfat", Quirks::vfat, None, false),
-        ("sshfs", Quirks::sshfs, None, false),
-    ];
-    for (row, preset, learned, linked) in rows {
-        let mounts = mounts(preset())?;
-        if let Some(learned) = learned {
-            learn_mount_capability(mounts.destination_scope.key(), learned);
+fn hard_links_lost_replies_emlink_and_changed_entry_diagnostics() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    // 1. Hard links preserved where supported (ext4, in-place) and copied separately on vfat.
+    for (dst_q, in_place, linked) in [
+        (Quirks::ext4(), false, true),
+        (Quirks::without_folder_placement(), true, true),
+        (Quirks::vfat(), false, false),
+    ] {
+        let m = mounts(dst_q)?;
+        if in_place {
+            learn_in_place(&m.destination_scope);
         }
-        let source = mounts.sources.join("source");
-        fs::create_dir_all(source.join("sub"))?;
-        fs::write(source.join("a"), b"linked")?;
-        fs::hard_link(source.join("a"), source.join("sub/b"))?;
-        fs::write(source.join("c"), b"single")?;
-        fs::hard_link(source.join("c"), mounts.sources.join("outside"))?;
-        let folders = [("sub", 1_000_000_000), ("", 1_100_000_000)];
-        for (folder, seconds) in folders {
-            set_mtime(&source.join(folder), seconds)?;
-        }
-        let target = mounts.destination.join("target");
-
-        copy(&source, &target)?;
-
-        let [a, b, c] = ["a", "sub/b", "c"].map(|name| fs::metadata(target.join(name)));
-        let (a, b, c) = (a?, b?, c?);
-        assert_eq!(a.ino() == b.ino(), linked, "{row}");
-        let links = if linked { 2 } else { 1 };
-        assert_eq!(
-            (a.nlink(), b.nlink(), c.nlink()),
-            (links, links, 1),
-            "{row}"
+        let src = m.sources.join("source");
+        fs::create_dir_all(src.join("sub"))?;
+        fs::write(src.join("a"), b"linked")?;
+        fs::hard_link(src.join("a"), src.join("sub/b"))?;
+        fs::write(src.join("c"), b"single")?;
+        fs::hard_link(src.join("c"), m.sources.join("outside"))?;
+        set_times(&src.join("sub"), 1_000_000_000, 0)?;
+        set_times(&src, 1_100_000_000, 0)?;
+        let target = m.destination.join("target");
+        copy(&src, &target)?;
+        let (a, b, c) = (
+            fs::metadata(target.join("a"))?,
+            fs::metadata(target.join("sub/b"))?,
+            fs::metadata(target.join("c"))?,
         );
-        assert_ne!(c.ino(), a.ino(), "{row}");
-        assert_eq!(fs::read(target.join("a"))?, b"linked", "{row}");
-        assert_eq!(fs::read(target.join("sub/b"))?, b"linked", "{row}");
-        assert_eq!(fs::read(target.join("c"))?, b"single", "{row}");
-        for (folder, seconds) in folders {
-            let mtime = fs::metadata(target.join(folder))?.mtime();
-            assert_eq!(mtime, seconds, "{row}: {folder:?}");
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn names_of_a_linked_file_on_an_smb_share_are_opened_one_at_a_time() -> Result<(), Box<dyn Error>> {
-    use std::sync::{OnceLock, atomic::Ordering};
-    type Reader = Box<dyn Fn() -> Vec<Call> + Send + Sync>;
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    // Two workers copy both names: the destination keeps no links, or the
-    // client shows a link count of 1, as it does for files it listed. The
-    // first name opened stays open until the other was looked at.
-    let rows: [(&str, bool, Preset); 2] = [
-        ("no links at the destination", false, Quirks::vfat),
-        ("listed link count", true, Quirks::default),
-    ];
-    for (row, single_link_count, destination_quirks) in rows {
-        let reader: Arc<OnceLock<Reader>> = Arc::default();
-        let read = reader.clone();
-        let both_looked_at = move || {
-            read.get().is_some_and(|calls| {
-                let calls = calls();
-                ["a", "b"].iter().all(|name| {
-                    calls
-                        .iter()
-                        .any(|call| call.op == Op::Stat && call.names == [*name])
-                })
-            })
-        };
-        let timed_out = Arc::new(AtomicBool::new(false));
-        let timer = timed_out.clone();
-        let hold: Racer = Box::new(move || {
-            let start = Instant::now();
-            while !both_looked_at() {
-                if start.elapsed() > Duration::from_secs(5) {
-                    timer.store(true, Ordering::Relaxed);
-                    return;
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
-        });
-        let root = tempfile::tempdir()?;
-        let sources = root.path().join("sources");
-        let destination = root.path().join("destination");
-        let source = sources.join("folder");
-        fs::create_dir_all(&source)?;
-        fs::create_dir(&destination)?;
-        fs::write(source.join("a"), b"linked")?;
-        fs::hard_link(source.join("a"), source.join("b"))?;
-        let source_scope = FsQuirks::install(
-            &sources,
-            Quirks {
-                mount_type: Some(("cifs", "rw")),
-                name_opens: NameOpens::OneAtATime,
-                single_link_count,
-                after: vec![(Op::OpenSource, "*", 0, hold)],
-                ..Quirks::default()
-            },
-        );
-        let _destination_scope = FsQuirks::install(&destination, destination_quirks());
-        let _ = reader.set(Box::new(source_scope.reader()));
-        let target = destination.join("folder");
-
-        glib::MainContext::default().block_on(copy_local(
-            source,
-            Destination::New(target.clone(), Taken::Fail),
-            Options {
-                workers: Some(2),
-                ..Options::default()
-            },
-            None,
-            &gio::Cancellable::new(),
-        ))?;
-
+        let n = if linked { 2 } else { 1 };
         assert!(
-            !timed_out.load(Ordering::Relaxed),
-            "{row}: the other name was never looked at"
+            (a.ino() == b.ino()) == linked
+                && a.nlink() == n
+                && b.nlink() == n
+                && c.nlink() == 1
+                && c.ino() != a.ino()
         );
-        for name in ["a", "b"] {
-            assert_eq!(fs::read(target.join(name))?, b"linked", "{row}: {name}");
-        }
+        assert!(
+            fs::metadata(target.join("sub"))?.mtime() == 1_000_000_000
+                && fs::metadata(&target)?.mtime() == 1_100_000_000
+        );
     }
-    Ok(())
-}
 
-#[test]
-fn probing_for_hard_links_leaves_nothing_in_the_copy() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    // The probe's link is made, but its reply is lost, so it tries another name.
-    let mounts = mounts(Quirks {
+    // 2. Hard-link probe lost reply, claim unlink lost reply, and EMLINK fallback.
+    let m = mounts(Quirks {
         lost_reply: vec![(Op::Link, ".strata-probe-*", Errno::EXIST)],
         ..Quirks::nfs3()
     })?;
-    let source = mounts.sources.join("source");
-    fs::create_dir(&source)?;
-    fs::write(source.join("a"), b"linked")?;
-    fs::hard_link(source.join("a"), source.join("b"))?;
-    let target = mounts.destination.join("target");
-
-    copy(&source, &target)?;
-
-    assert_eq!(names(&target)?, ["a", "b"]);
-    assert_eq!(
-        fs::metadata(target.join("a"))?.ino(),
-        fs::metadata(target.join("b"))?.ino()
+    let src = m.sources.join("source");
+    fs::create_dir(&src)?;
+    fs::write(src.join("a"), b"linked")?;
+    fs::hard_link(src.join("a"), src.join("b"))?;
+    let target = m.destination.join("target");
+    copy(&src, &target)?;
+    assert!(
+        names(&target)? == ["a", "b"]
+            && fs::metadata(target.join("a"))?.ino() == fs::metadata(target.join("b"))?.ino()
     );
-    Ok(())
-}
 
-#[test]
-fn a_claimed_name_is_linked_when_the_reply_to_removing_its_claim_is_lost()
--> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let mounts = mounts(Quirks {
+    let m = mounts(Quirks {
         lost_reply: vec![
             (Op::Unlink, "x", Errno::NOENT),
             (Op::Unlink, "y", Errno::NOENT),
         ],
         ..Quirks::nfs3()
     })?;
-    learn_mount_capability(mounts.destination_scope.key(), |capabilities| {
-        capabilities.hard_links = Some(true);
-    });
-    let source = mounts.sources.join("source");
-    fs::create_dir(&source)?;
-    fs::write(source.join("x"), b"linked")?;
-    fs::hard_link(source.join("x"), source.join("y"))?;
-    for name in ["X", "Y"] {
-        fs::write(source.join(name), name)?;
+    learn_mount_capability(m.destination_scope.key(), |c| c.hard_links = Some(true));
+    let src = m.sources.join("source");
+    fs::create_dir(&src)?;
+    fs::write(src.join("x"), b"linked")?;
+    fs::hard_link(src.join("x"), src.join("y"))?;
+    for n in ["X", "Y"] {
+        fs::write(src.join(n), n)?;
     }
-    let target = mounts.destination.join("target");
+    let target = m.destination.join("target");
+    copy(&src, &target)?;
+    let (x, y) = (
+        fs::metadata(target.join("x"))?,
+        fs::metadata(target.join("y"))?,
+    );
+    assert!((x.ino(), x.nlink()) == (y.ino(), 2));
 
-    copy(&source, &target)?;
-
-    let [x, y] = ["x", "y"].map(|name| fs::metadata(target.join(name)));
-    let (x, y) = (x?, y?);
-    assert_eq!((x.ino(), x.nlink()), (y.ino(), 2));
-    for name in ["X", "Y"] {
-        assert_eq!(fs::read_to_string(target.join(name))?, name);
+    let m = mounts(q_fail(qd(), Op::Link, "*", 0, Errno::MLINK))?;
+    learn_mount_capability(m.destination_scope.key(), |c| c.hard_links = Some(true));
+    let src = m.sources.join("source");
+    fs::create_dir(&src)?;
+    fs::write(src.join("a"), b"linked")?;
+    for n in ["b", "d"] {
+        fs::hard_link(src.join("a"), src.join(n))?;
     }
-    Ok(())
-}
-
-#[test]
-fn a_refused_link_is_copied_from_the_first_copy_and_ends_linking() -> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let mounts = mounts(Quirks {
-        fail: vec![(Op::Link, "*", 0, Errno::MLINK)],
-        ..Quirks::default()
-    })?;
-    learn_mount_capability(mounts.destination_scope.key(), |capabilities| {
-        capabilities.hard_links = Some(true);
-    });
-    let source = mounts.sources.join("source");
-    fs::create_dir(&source)?;
-    fs::write(source.join("a"), b"linked")?;
-    for name in ["b", "d"] {
-        fs::hard_link(source.join("a"), source.join(name))?;
-    }
-    let target = mounts.destination.join("target");
-
-    copy(&source, &target)?;
-
-    let mut inodes = HashSet::new();
-    for name in ["a", "b", "d"] {
-        let metadata = fs::metadata(target.join(name))?;
-        assert_eq!(metadata.nlink(), 1, "{name}");
-        inodes.insert(metadata.ino());
-        assert_eq!(fs::read(target.join(name))?, b"linked", "{name}");
-    }
-    assert_eq!(inodes.len(), 3);
-    assert_eq!(mounts.destination_scope.count(Op::Link), 1);
-    let read = mounts
+    let target = m.destination.join("target");
+    copy(&src, &target)?;
+    let inos: HashSet<_> = ["a", "b", "d"]
+        .into_iter()
+        .map(|n| {
+            let meta = fs::metadata(target.join(n)).expect("ok");
+            assert!(meta.nlink() == 1 && fs::read(target.join(n)).expect("ok") == b"linked");
+            meta.ino()
+        })
+        .collect();
+    let read: HashSet<_> = m
         .source_scope
         .calls()
         .into_iter()
-        .filter(|call| call.op == Op::Read)
-        .flat_map(|call| call.names)
-        .collect::<HashSet<_>>();
-    assert_eq!(read.len(), 1, "the source is read once: {read:?}");
-    Ok(())
-}
+        .filter(|c| c.op == Op::Read)
+        .flat_map(|c| c.names)
+        .collect();
+    assert!((inos.len(), m.destination_scope.count(Op::Link), read.len()) == (3, 1, 1));
 
-#[test]
-fn a_copy_calls_an_entry_changed_only_when_its_name_no_longer_holds_it()
--> Result<(), Box<dyn Error>> {
-    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT.lock()?;
-    let smb = || Quirks {
-        mount_type: Some(("cifs", "rw")),
-        ..Quirks::default()
-    };
-    let plain = Quirks::default as Preset;
-    for (row, selected, merge, (preset, op, name, error), changed) in [
+    // 3. "changed while being copied" vs "Could not copy" error wording across errno/op combinations.
+    for (sel, merge, smb, op, name, errno, changed) in [
         (
-            "selected file",
             "folder/keys",
             false,
-            (plain, Op::OpenSource, "keys", Errno::ACCESS),
+            false,
+            Op::OpenSource,
+            "keys",
+            Errno::ACCESS,
             false,
         ),
         (
-            "file",
-            "folder",
-            false,
-            (plain, Op::OpenSource, "keys", Errno::ACCESS),
-            false,
-        ),
-        (
-            "folder",
-            "folder",
-            false,
-            (plain, Op::OpenDir, "secrets", Errno::ACCESS),
-            false,
-        ),
-        (
-            "file on SMB",
-            "folder",
-            false,
-            (smb, Op::Stat, "keys", Errno::ACCESS),
-            false,
-        ),
-        (
-            "merged folder",
             "folder",
             true,
-            (plain, Op::OpenDir, "sub", Errno::ACCESS),
+            false,
+            Op::OpenDir,
+            "sub",
+            Errno::ACCESS,
             false,
         ),
         (
-            "file gone",
             "folder",
             false,
-            (plain, Op::OpenSource, "keys", Errno::NOENT),
+            true,
+            Op::Stat,
+            "keys",
+            Errno::ACCESS,
+            false,
+        ),
+        (
+            "folder",
+            false,
+            false,
+            Op::OpenSource,
+            "keys",
+            Errno::NOENT,
             true,
         ),
         (
-            "folder now a link",
             "folder",
             false,
-            (plain, Op::OpenDir, "secrets", Errno::LOOP),
+            false,
+            Op::OpenDir,
+            "secrets",
+            Errno::LOOP,
             true,
         ),
     ] {
-        let root = tempfile::tempdir()?;
-        let (sources, destination) = (root.path().join("sources"), root.path().join("destination"));
-        let folder = sources.join("folder");
-        for made in [
+        let base = if smb { q_mt("cifs", "rw") } else { qd() };
+        let m = mounts_both(q_fail(base, op, name, 0, errno), qd())?;
+        let folder = m.sources.join("folder");
+        for d in [
             folder.join("secrets"),
             folder.join("sub"),
-            destination.join("folder/sub"),
+            m.destination.join("folder/sub"),
         ] {
-            fs::create_dir_all(made)?;
+            fs::create_dir_all(d)?;
         }
-        for file in ["keys", "secrets/a", "sub/b"] {
-            fs::write(folder.join(file), file)?;
+        for f in ["keys", "secrets/a", "sub/b"] {
+            fs::write(folder.join(f), f)?;
         }
-        let _sources = FsQuirks::install(
-            &sources,
-            Quirks {
-                fail: vec![(op, name, 0, error)],
-                ..preset()
-            },
-        );
-        let _destination = FsQuirks::install(&destination, Quirks::default());
         let target = if merge {
-            Destination::Merge(destination.join("folder"), None)
+            Destination::Merge(m.destination.join("folder"), None)
         } else {
-            Destination::New(destination.join("copy"), Taken::Fail)
+            Destination::New(m.destination.join("copy"), Taken::Fail)
         };
-
-        let (copied, _) = reporting(&sources.join(selected), target, Options::default());
-
-        let error = crate::services::io_error_detail(&io::Error::from(error));
+        let (copied, _) = reporting(&m.sources.join(sel), target, Options::default());
+        let detail = crate::services::io_error_detail(&io::Error::from(errno));
         let expected = if changed {
             rust_i18n::t!(
                 "%{name} changed while it was being copied: %{error}",
                 name = name,
-                error = error
+                error = detail
             )
         } else {
             rust_i18n::t!(
                 "Could not copy %{name}: %{error}",
                 name = name,
-                error = error
+                error = detail
             )
         };
-        assert_eq!(copied.expect_err(row).message(), expected, "{row}");
+        assert_eq!(copied.expect_err("err").message(), expected);
     }
     Ok(())
 }

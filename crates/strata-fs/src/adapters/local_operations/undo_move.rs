@@ -24,8 +24,6 @@ async fn run(
     }
 }
 
-/// Moves items back where they came from. `operation` ends after everything that reports
-/// progress has gone.
 struct UndoMove {
     settling: Settling,
     restored_paths: Vec<PathBuf>,
@@ -168,8 +166,13 @@ impl UndoMove {
         };
         release_undone(&operation, &request, moved, &cancellable).await;
         let names = NamePolicy::new(request.names);
+        let (total_bytes, total_files) = replaced
+            .as_ref()
+            .map_or((sizes.total, sizes.total_files), |replaced| {
+                replaced.add_totals(sizes.total, sizes.total_files)
+            });
         let progress =
-            TransferProgressTracker::new(request.id, sizes.total, sizes.total_files, emit.clone());
+            TransferProgressTracker::new(request.id, total_bytes, total_files, emit.clone());
         progress.emit();
         let undone = request
             .items
@@ -287,45 +290,50 @@ impl UndoMove {
     }
 
     async fn stop_before(mut self, index: usize) {
-        let failure = self.settle().await;
+        let settled = self.settle().await;
+        let mut not_attempted = self.currents(index);
+        not_attempted.extend(settled.not_attempted);
         let stop = TransferStop {
             completed: self.settling.completed(),
             failed: self.settling.failed(),
-            not_attempted: self.currents(index),
+            not_attempted,
             affected_locations: std::mem::take(&mut self.affected_locations),
-            failure,
+            failure: settled.failure,
             skip_flush: false,
         };
         self.stop(stop).await;
     }
 
     async fn stop_failed(&mut self, index: usize, undone: bool, error: &glib::Error) {
-        let settled_failure = self.settle().await;
+        let settled = self.settle().await;
         let failure = (!was_cancelled(error)).then(|| crate::services::gio_error_message(error));
         let untouched = undone && was_cancelled(error);
         let mut failed = self.settling.failed();
         if !untouched {
             failed.push(self.request.items[index].record.current.clone());
         }
+        let mut not_attempted = self.currents(index + usize::from(!untouched));
+        not_attempted.extend(settled.not_attempted);
         let stop = TransferStop {
             completed: self.settling.completed(),
             failed,
-            not_attempted: self.currents(index + usize::from(!untouched)),
+            not_attempted,
             affected_locations: std::mem::take(&mut self.affected_locations),
-            failure: joined_failures(failure, settled_failure),
+            failure: joined_failures(failure, settled.failure),
             skip_flush: false,
         };
         self.stop(stop).await;
     }
 
     async fn finish(mut self) {
-        if let Some(failure) = self.settle().await {
+        let settled = self.settle().await;
+        if settled.failure.is_some() || settled.cancelled {
             let stop = TransferStop {
                 completed: self.settling.completed(),
                 failed: self.settling.failed(),
-                not_attempted: Vec::new(),
+                not_attempted: settled.not_attempted,
                 affected_locations: std::mem::take(&mut self.affected_locations),
-                failure: Some(failure),
+                failure: settled.failure,
                 skip_flush: false,
             };
             self.stop(stop).await;

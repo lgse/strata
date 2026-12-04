@@ -238,11 +238,7 @@ impl MergeUndo {
         let result = match (self.staged_original)(location.clone(), self.cancellable.clone()).await
         {
             Ok(staged) => {
-                let restoring = Restoring {
-                    context: &self.context,
-                    unlinks: &self.unlinks,
-                    cancellable: &self.cancellable,
-                };
+                let restoring = Restoring::new(&self.context, &self.unlinks, &self.cancellable);
                 let overwrite = Overwrite {
                     location,
                     placed: self.placed.get(location),
@@ -384,11 +380,7 @@ impl MergeUndo {
         location: &Location,
         removal: &mut Removal,
     ) -> Result<(), glib::Error> {
-        let restoring = Restoring {
-            context: &self.context,
-            unlinks: &self.unlinks,
-            cancellable: &self.cancellable,
-        };
+        let restoring = Restoring::new(&self.context, &self.unlinks, &self.cancellable);
         let removed = match (self.placed.get(location), location.native_path()) {
             (Some(placed), Some(path)) => {
                 remove_unchanged((path, placed), &restoring, &mut removal.deleting).await?

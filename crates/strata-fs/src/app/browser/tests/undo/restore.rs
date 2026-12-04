@@ -2,72 +2,53 @@
 
 use super::*;
 
-/// A restoration reporting `outcome` for `/fixture/report.txt` records it, and only it, for undo.
-fn assert_a_restore_records_what_it_restored(
-    outcome: impl FnOnce(OperationRequestId, Location) -> OperationEvent,
-) {
+#[test]
+fn restores_record_only_restored_locations_unless_performed_by_trash_undo() {
     let browser = operating_browser();
-    let restored = Location::local("/fixture/report.txt");
-    let (request_id, emit) = start_operation(&browser, OperationSetup::Restoration);
-
-    emit(outcome(request_id, restored.clone()));
-
-    assert_eq!(pending_undo_entry(), Some(UndoEntry::Copy(vec![restored])));
-}
-
-#[test]
-fn a_completed_restore_records_the_restored_locations_for_undo() {
-    assert_a_restore_records_what_it_restored(|request_id, restored| OperationEvent::Restored {
-        request_id,
-        locations: vec![Location::uri("trash:///report.txt")],
-        restored: vec![restored],
-    });
-}
-
-#[test]
-fn a_partially_completed_restore_records_only_the_restored_locations() {
-    assert_a_restore_records_what_it_restored(|request_id, restored| {
-        OperationEvent::RestoreCompletedWithErrors {
-            request_id,
-            restored_locations: vec![Location::uri("trash:///report.txt")],
-            restored: vec![restored],
-            message: "one item failed".to_owned(),
-        }
-    });
-}
-
-#[test]
-fn a_cancelled_restore_records_only_the_completed_restores() {
-    assert_a_restore_records_what_it_restored(|request_id, restored| OperationEvent::Cancelled {
-        request_id,
-        result: CancelledOperation {
-            completed: vec![restored],
-            failed: Vec::new(),
-            not_attempted: vec![Location::local("/fixture/second.txt")],
-            affected_locations: HashSet::new(),
-        },
-    });
-}
-
-#[test]
-fn undoing_a_trash_delete_does_not_record_the_restore_it_performed() {
-    let browser = operating_browser();
-    let trashed = Location::local("/fixture/report.txt");
-    let (request_id, emit) = start_replay(
-        &browser,
-        trash_undo(vec![trashed.clone()]),
-        OperationSetup::Restoration,
-    );
-
-    emit(OperationEvent::Restored {
-        request_id,
-        locations: Vec::new(),
-        restored: vec![trashed],
-    });
-
+    let restored = loc("/fixture/report.txt");
+    let mut te = fixture_entry("/fixture/report.txt");
+    te.location = uri("trash:///report.txt");
+    browser.restore(vec![RestoreTrashItem {
+        entry: te,
+        destination: PathBuf::from("/fixture/report.txt"),
+    }]);
     assert_eq!(
         pending_undo_entry(),
-        None,
-        "the restore performed by a trash undo must not record a new entry"
+        Some(UndoEntry::Copy(vec![restored.clone()]))
     );
+
+    let cases: [fn(OperationRequestId, Location) -> OperationEvent; 3] = [
+        |id, r| op_restored(id, vec![uri("trash:///report.txt")], vec![r]),
+        |id, r| OperationEvent::RestoreCompletedWithErrors {
+            request_id: id,
+            restored_locations: vec![uri("trash:///report.txt")],
+            restored: vec![r],
+            message: "e".into(),
+        },
+        |id, r| OperationEvent::Cancelled {
+            request_id: id,
+            result: CancelledOperation {
+                completed: vec![r],
+                not_attempted: vec![loc("/fixture/b.txt")],
+                ..Default::default()
+            },
+        },
+    ];
+    for make in cases {
+        let (id, emit) = start_operation(&browser, OperationSetup::Restoration);
+        emit(make(id, restored.clone()));
+        assert_eq!(
+            pending_undo_entry(),
+            Some(UndoEntry::Copy(vec![restored.clone()]))
+        );
+    }
+
+    reset_undo();
+    let (id, emit) = start_replay(
+        &browser,
+        trash_undo(vec![restored.clone()]),
+        OperationSetup::Restoration,
+    );
+    emit(op_restored(id, Vec::new(), vec![restored]));
+    assert_eq!(pending_undo_entry(), None);
 }

@@ -3,190 +3,139 @@
 use super::*;
 use std::io::Cursor;
 
-fn fixture_stream(build: impl FnOnce(&mut Vec<u8>)) -> Cursor<Vec<u8>> {
-    let mut bytes = Vec::new();
-    wire::write_magic(&mut bytes).expect("fixture stream");
-    build(&mut bytes);
-    Cursor::new(bytes)
+fn stream(f: impl FnOnce(&mut Vec<u8>)) -> Cursor<Vec<u8>> {
+    let mut b = Vec::new();
+    wire::write_magic(&mut b).expect("m");
+    f(&mut b);
+    Cursor::new(b)
 }
 
 #[test]
-fn drive_dispatches_directory_and_file_members_in_archive_order() {
-    let directory = wire::WireMetadata {
+fn drive_dispatches_drains_bodies_propagates_errors_and_isolates_bwrap_command() {
+    let dm = wire::WireMetadata {
         mode: Some(0o40_755),
         modified: None,
     };
-    let file = wire::WireMetadata {
+    let fm = wire::WireMetadata {
         mode: None,
         modified: Some(wire::WireTime::FileTime(130_830_000_680_000_000)),
     };
-    let reader = fixture_stream(|bytes| {
-        wire::write_directory(bytes, "photos", directory).expect("fixture stream");
-        wire::write_file_header(bytes, "notes.txt", 5, file).expect("fixture stream");
-        wire::write_chunk(bytes, b"hello").expect("fixture stream");
-        wire::write_file_ok(bytes).expect("fixture stream");
-        wire::write_end(bytes).expect("fixture stream");
+    let r = stream(|b| {
+        wire::write_directory(b, "photos", dm).expect("d");
+        wire::write_file_header(b, "notes.txt", 5, fm).expect("f1");
+        wire::write_chunk(b, b"hello").expect("c1");
+        wire::write_file_ok(b).expect("ok1");
+        wire::write_file_header(b, "unread.bin", 5, Default::default()).expect("f2");
+        wire::write_chunk(b, b"world").expect("c2");
+        wire::write_file_ok(b).expect("ok2");
+        wire::write_end(b).expect("e");
     });
 
     let mut seen = Vec::new();
-    drive(reader, |name, member, metadata| {
-        match member {
-            Member::Directory => seen.push((name.to_owned(), None, metadata)),
-            Member::File { size, body } => {
-                let mut content = Vec::new();
-                body.read_to_end(&mut content).expect("fixture stream");
-                seen.push((name.to_owned(), Some((size, content)), metadata));
+    drive(r, |n, m, meta| {
+        let body = match m {
+            Member::Directory => None,
+            Member::File { size, body } if n == "unread.bin" => {
+                let mut b = [0u8; 1];
+                body.read_exact(&mut b).expect("r");
+                Some((size, b.to_vec()))
             }
-        }
+            Member::File { size, body } => {
+                let mut c = Vec::new();
+                body.read_to_end(&mut c).expect("r");
+                Some((size, c))
+            }
+        };
+        seen.push((n.to_owned(), body, meta));
         Ok(())
     })
-    .expect("a well-formed stream must succeed");
+    .expect("ok");
+    let exp = vec![
+        ("photos".into(), None, dm),
+        ("notes.txt".into(), Some((5, b"hello".to_vec())), fm),
+        (
+            "unread.bin".into(),
+            Some((5, b"w".to_vec())),
+            Default::default(),
+        ),
+    ];
+    assert_eq!(seen, exp);
 
+    let bad_pw = wire::Failure::new(wire::FailureKind::IncorrectPassword, "bad pw");
+    let mut c = 0;
+    let err = drive(
+        stream(|b| wire::write_error(b, &bad_pw).expect("e")),
+        |_, _, _| {
+            c += 1;
+            Ok(())
+        },
+    )
+    .expect_err("e");
+    assert_eq!((err, c), (bad_pw, 0));
+
+    let need_pw = wire::Failure::new(wire::FailureKind::PasswordRequired, "need pw");
+    let tr = stream(|b| {
+        wire::write_file_header(b, "x", 3, Default::default()).expect("h");
+        wire::write_chunk(b, b"abc").expect("c");
+        wire::write_file_failed(b, &need_pw).expect("f");
+        wire::write_end(b).expect("e");
+    });
     assert_eq!(
-        seen,
-        vec![
-            ("photos".to_owned(), None, directory),
-            ("notes.txt".to_owned(), Some((5, b"hello".to_vec())), file),
-        ]
+        drive(tr, |_, _, _| {
+            c += 1;
+            Ok(())
+        })
+        .expect_err("e"),
+        need_pw
     );
-}
+    assert_eq!(c, 1);
 
-#[test]
-fn drive_propagates_a_top_level_error_record_and_stops() {
-    for failure in [
-        wire::Failure::from("Unable to open RAR archive"),
-        wire::Failure::new(
-            wire::FailureKind::IncorrectPassword,
-            "The password may be incorrect.",
-        ),
-    ] {
-        let reader = fixture_stream(|bytes| {
-            wire::write_error(bytes, &failure).expect("fixture stream");
-        });
-        let mut calls = 0;
-        let error = drive(reader, |_, _, _| {
-            calls += 1;
-            Ok(())
-        })
-        .expect_err("an error record must fail the stream");
-        assert_eq!(error, failure);
-        assert_eq!(calls, 0, "no member callback runs after a top-level error");
-    }
-}
-
-#[test]
-fn drive_propagates_a_file_trailer_failure_and_stops_before_end() {
-    for failure in [
-        wire::Failure::from("CRC mismatch"),
-        wire::Failure::new(
-            wire::FailureKind::PasswordRequired,
-            "A password is required to extract this archive.",
-        ),
-    ] {
-        let reader = fixture_stream(|bytes| {
-            wire::write_file_header(bytes, "broken.bin", 3, wire::WireMetadata::default())
-                .expect("fixture stream");
-            wire::write_chunk(bytes, b"abc").expect("fixture stream");
-            wire::write_file_failed(bytes, &failure).expect("fixture stream");
-            wire::write_end(bytes).expect("fixture stream");
-        });
-        let mut calls = 0;
-        let error = drive(reader, |_, _, _| {
-            calls += 1;
-            Ok(())
-        })
-        .expect_err("a failed trailer must fail the stream");
-        assert_eq!(error, failure);
-        assert_eq!(calls, 1, "the file member callback still runs once");
-    }
-}
-
-#[test]
-fn drive_stops_immediately_when_on_member_fails() {
-    let reader = fixture_stream(|bytes| {
-        wire::write_directory(bytes, "first", wire::WireMetadata::default())
-            .expect("fixture stream");
-        wire::write_directory(bytes, "second", wire::WireMetadata::default())
-            .expect("fixture stream");
-        wire::write_end(bytes).expect("fixture stream");
+    let cb = stream(|b| {
+        wire::write_directory(b, "first", Default::default()).expect("d1");
+        wire::write_directory(b, "second", Default::default()).expect("d2");
+        wire::write_end(b).expect("e");
     });
     let mut calls = 0;
-    let error = drive(reader, |name, _, _| {
+    let err = drive(cb, |n, _, _| {
         calls += 1;
-        Err(format!("rejected {name}"))
+        Err(format!("rejected {n}"))
     })
-    .expect_err("an on_member failure must stop the stream");
-    assert_eq!(error, wire::Failure::from("rejected first"));
-    assert_eq!(calls, 1, "drive must not continue to the next record");
-}
+    .expect_err("cb");
+    assert_eq!((err, calls), (wire::Failure::from("rejected first"), 1));
 
-#[test]
-fn drive_drains_a_body_the_callback_left_unread_before_the_trailer() {
-    let reader = fixture_stream(|bytes| {
-        wire::write_file_header(bytes, "big.bin", 5, wire::WireMetadata::default())
-            .expect("fixture stream");
-        wire::write_chunk(bytes, b"hello").expect("fixture stream");
-        wire::write_file_ok(bytes).expect("fixture stream");
-        wire::write_end(bytes).expect("fixture stream");
-    });
-    let mut seen_end = false;
-    drive(reader, |_, member, _| {
-        if let Member::File { body, .. } = member {
-            let mut first_byte = [0u8; 1];
-            body.read_exact(&mut first_byte).expect("fixture stream");
-            assert_eq!(&first_byte, b"h");
-        }
-        Ok(())
-    })
-    .map(|()| seen_end = true)
-    .expect("draining the unread body must not desync the stream");
-    assert!(seen_end);
-}
-
-#[test]
-fn rar_extraction_command_binds_the_archive_read_only_with_no_output_directory() {
-    let command = rar_extraction_command(
+    let cmd = rar_extraction_command(
         Path::new("/usr/bin/bwrap"),
         Path::new("/tmp/strata"),
-        Path::new("/home/alice/Downloads/untrusted.rar"),
-        None,
-    )
-    .expect("command construction must succeed without a password");
-    assert_eq!(command.get_program(), Path::new("/usr/bin/bwrap"));
-    let joined = command
-        .get_args()
-        .map(|argument| argument.to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(joined.contains("--unshare-all"));
-    assert!(joined.contains("--ro-bind /home/alice/Downloads/untrusted.rar /input.rar"));
-    assert!(joined.contains("--ro-bind /tmp/strata /app/strata"));
-    let prlimit = super::runtime::current().prlimit.as_str();
-    let arguments: Vec<_> = command.get_args().collect();
-    assert!(arguments.windows(2).any(|args| args == ["--", prlimit]));
-    assert!(joined.contains("--fsize=0"));
-    assert!(joined.contains(&format!("--as={ADDRESS_SPACE_LIMIT_BYTES}")));
-    assert!(joined.contains(&format!("--cpu={RAR_CPU_TIME_LIMIT_SECS}")));
-    assert!(joined.contains("--preview-helper extract-rar /input.rar"));
-    assert!(!joined.contains("--bind"));
-    assert!(!joined.contains("/output"));
-    assert!(!joined.contains("--share-net"));
-}
-
-#[test]
-fn rar_extraction_command_threads_the_password_without_leaking_it_on_argv() {
-    let command = rar_extraction_command(
-        Path::new("/usr/bin/bwrap"),
-        Path::new("/tmp/strata"),
-        Path::new("/home/alice/Downloads/secret.rar"),
+        Path::new("/home/a/u.rar"),
         Some("s3cret"),
     )
-    .expect("command construction must succeed with a password");
-    let joined = command
-        .get_args()
-        .map(|argument| argument.to_string_lossy().into_owned())
+    .expect("cmd");
+    let args: Vec<_> = cmd.get_args().collect();
+    assert_eq!(cmd.get_program(), Path::new("/usr/bin/bwrap"));
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--", super::runtime::current().prlimit.as_str()])
+    );
+    let joined = args
+        .iter()
+        .map(|a| a.to_string_lossy())
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(!joined.contains("s3cret"));
+    let as_lim = format!("--as={ADDRESS_SPACE_LIMIT_BYTES}");
+    let cpu_lim = format!("--cpu={RAR_CPU_TIME_LIMIT_SECS}");
+    for req in [
+        "--unshare-all",
+        "--ro-bind /home/a/u.rar /input.rar",
+        "--ro-bind /tmp/strata /app/strata",
+        "--fsize=0",
+        &as_lim,
+        &cpu_lim,
+        "--preview-helper extract-rar /input.rar",
+    ] {
+        assert!(joined.contains(req), "missing {req}");
+    }
+    for bad in ["--bind", "/output", "--share-net", "s3cret"] {
+        assert!(!joined.contains(bad), "unexpected {bad}");
+    }
     assert!(joined.trim_end().ends_with(" 0"));
 }

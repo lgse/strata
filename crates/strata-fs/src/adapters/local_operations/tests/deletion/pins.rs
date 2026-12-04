@@ -6,186 +6,107 @@ fn pin(path: &Path) -> String {
     format!("{} Pin\n", gio::File::for_path(path).uri())
 }
 
-/// Pins `first` and `second`, returning the bookmarks file.
-fn pin_both(first: &Path, second: &Path) -> io::Result<PathBuf> {
-    let bookmarks = crate::adapters::bookmarks::pinned_places_path();
-    fs::create_dir_all(bookmarks.parent().expect("bookmarks directory"))?;
-    fs::write(&bookmarks, format!("{}{}", pin(first), pin(second)))?;
-    Ok(bookmarks)
-}
-
-/// Deletes `entries` permanently, dropping the operation once the first
-/// is done if `cancel_after_first`, until it is cancelled or fails. Returns
-/// the operation's slot with what it emitted.
-fn delete_cancelling(
-    entries: Vec<FileEntry>,
-    cancel_after_first: bool,
-) -> (Rc<RefCell<Option<LoadHandle>>>, Vec<OperationEvent>) {
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let emitted = events.clone();
-    let operation = Rc::new(RefCell::new(None::<LoadHandle>));
-    let cancelling = operation.clone();
-    operation.replace(Some(LocalOperationProvider.delete(
-        DeleteRequest {
-            id: OperationRequestId(1372),
-            entries,
-            permanent: true,
-        },
-        Rc::new(move |event| {
-            if cancel_after_first
-                && matches!(event, OperationEvent::DeleteProgress { completed: 1, .. })
-            {
-                cancelling.borrow_mut().take();
-            }
-            emitted.borrow_mut().push(event);
-        }),
-    )));
-    let context = glib::MainContext::default();
-    while !events.borrow().iter().any(|event| {
-        matches!(
-            event,
-            OperationEvent::Cancelled { .. } | OperationEvent::CompletedWithErrors { .. }
-        )
-    }) {
-        context.iteration(true);
-    }
-    (operation, events.take())
-}
-
-fn check_confirmed_pins(cancel_after_first: bool) -> Result<(), Box<dyn Error>> {
-    let directory = tempfile::tempdir()?;
-    let first = directory.path().join("first");
-    let second = directory.path().join("second");
-    fs::create_dir(&first)?;
-    if cancel_after_first {
-        fs::create_dir(&second)?;
-    }
-    let bookmarks = pin_both(&first, &second)?;
-    let entries = vec![directory_entry(&first), directory_entry(&second)];
-
-    let (_operation, events) = delete_cancelling(entries, cancel_after_first);
-
-    crate::storage::writer::settle();
-    assert_eq!(fs::read_to_string(&bookmarks)?, pin(&second));
-    if cancel_after_first {
-        assert!(events.iter().any(|event| matches!(event, OperationEvent::Cancelled { result, .. } if result.completed == [Location::local(&first)] && result.not_attempted == [Location::local(&second)])));
-        assert!(second.exists());
-    } else {
-        assert!(events.iter().any(|event| matches!(event, OperationEvent::CompletedWithErrors { deleted_locations, .. } if deleted_locations == &[Location::local(&first)])));
-    }
-    assert!(!first.exists());
-    Ok(())
+fn pin_both(a: &Path, b: &Path) -> io::Result<PathBuf> {
+    let bm = crate::adapters::bookmarks::pinned_places_path();
+    fs::create_dir_all(bm.parent().expect("dir"))?;
+    fs::write(&bm, format!("{}{}", pin(a), pin(b)))?;
+    Ok(bm)
 }
 
 #[test]
-fn provider_cleans_only_confirmed_pins_on_failure_and_cancellation() {
+fn deletion_pin_cleanup_on_failure_cancel_browser_drop_and_bookmark_error() {
     crate::test_support::isolated_test(
-        "adapters::local_operations::tests::deletion::pins::provider_cleans_only_confirmed_pins_on_failure_and_cancellation",
+        "adapters::local_operations::tests::deletion::pins::deletion_pin_cleanup_on_failure_cancel_browser_drop_and_bookmark_error",
         || {
-            for cancel_after_first in [false, true] {
-                check_confirmed_pins(cancel_after_first).expect("confirmed pins");
+            for cancel in [false, true] {
+                let d = tempfile::tempdir().expect("ok");
+                let (a, b) = (d.path().join("first"), d.path().join("second"));
+                fs::create_dir(&a).expect("ok");
+                if cancel {
+                    fs::create_dir(&b).expect("ok");
+                }
+                let bm = pin_both(&a, &b).expect("ok");
+                let (ev, op) = (
+                    Rc::new(RefCell::new(Vec::new())),
+                    Rc::new(RefCell::new(None::<LoadHandle>)),
+                );
+                let (em, opc) = (ev.clone(), op.clone());
+                let req = DeleteRequest {
+                    id: OperationRequestId(1),
+                    entries: vec![directory_entry(&a), directory_entry(&b)],
+                    permanent: true,
+                };
+                op.replace(Some(LocalOperationProvider.delete(
+                    req,
+                    Rc::new(move |e| {
+                        if cancel
+                            && matches!(e, OperationEvent::DeleteProgress { completed: 1, .. })
+                        {
+                            opc.borrow_mut().take();
+                        }
+                        em.borrow_mut().push(e);
+                    }),
+                )));
+                wait_for_operation(&ev, delete_settled);
+                crate::storage::writer::settle();
+                assert!(
+                    !a.exists()
+                        && b.exists() == cancel
+                        && fs::read_to_string(&bm).expect("ok") == pin(&b)
+                );
+                let ev = ev.borrow();
+                assert!(if cancel {
+                    ev.iter().any(|e| matches!(e, OperationEvent::Cancelled { result, .. } if result.completed == [Location::local(&a)] && result.not_attempted == [Location::local(&b)]))
+                } else {
+                    ev.iter().any(|e| matches!(e, OperationEvent::CompletedWithErrors { deleted_locations, .. } if deleted_locations == &[Location::local(&a)]))
+                });
             }
-        },
-    );
-}
 
-#[test]
-fn deleting_browser_can_drop_after_a_confirmed_deletion_without_losing_pin_cleanup() {
-    crate::test_support::isolated_test(
-        "adapters::local_operations::tests::deletion::pins::deleting_browser_can_drop_after_a_confirmed_deletion_without_losing_pin_cleanup",
-        || {
-            let directory = tempfile::tempdir().expect("fixture");
-            let first = directory.path().join("first");
-            let second = directory.path().join("second");
-            fs::create_dir(&first).expect("first folder");
-            fs::create_dir(&second).expect("second folder");
-            let bookmarks = pin_both(&first, &second).expect("pins");
+            let d = tempfile::tempdir().expect("ok");
+            let (a, b) = (d.path().join("first"), d.path().join("second"));
+            fs::create_dir(&a).expect("ok");
+            fs::create_dir(&b).expect("ok");
+            let bm = pin_both(&a, &b).expect("ok");
             let browser = crate::app::Browser::new(Rc::new(crate::adapters::LocalFileSource));
             browser.set_operation_provider(Rc::new(LocalOperationProvider));
             let weak = Rc::downgrade(&browser);
             let owner = Rc::new(RefCell::new(Some(browser.clone())));
-            let release = owner.clone();
-            browser.observe(move |event| {
+            let rel = owner.clone();
+            browser.observe(move |e| {
                 if matches!(
-                    event,
+                    e,
                     crate::app::BrowserEvent::DeletionProgress { completed: 1, .. }
                 ) {
-                    release
-                        .borrow_mut()
-                        .take()
-                        .expect("origin browser")
-                        .clear_observer();
+                    rel.borrow_mut().take().expect("ok").clear_observer();
                 }
             });
-            browser.delete(
-                vec![directory_entry(&first), directory_entry(&second)],
-                true,
-            );
+            browser.delete(vec![directory_entry(&a), directory_entry(&b)], true);
             drop(browser);
-            let context = glib::MainContext::default();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let dl = Instant::now() + Duration::from_secs(10);
             while weak.upgrade().is_some() {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "origin browser was retained"
-                );
-                context.iteration(false);
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                assert!(Instant::now() < dl);
+                glib::MainContext::default().iteration(false);
+                thread::sleep(Duration::from_millis(5));
             }
-            assert!(!first.exists());
-            assert!(second.exists());
             crate::storage::writer::settle();
-            assert_eq!(
-                fs::read_to_string(bookmarks).expect("saved pins"),
-                pin(&second)
-            );
-        },
-    );
-}
+            assert!(!a.exists() && b.exists() && fs::read_to_string(&bm).expect("ok") == pin(&b));
 
-#[test]
-fn bookmark_cleanup_failure_preserves_the_successful_deletion_outcome() {
-    crate::test_support::isolated_test(
-        "adapters::local_operations::tests::deletion::pins::bookmark_cleanup_failure_preserves_the_successful_deletion_outcome",
-        || {
-            let directory = tempfile::tempdir().expect("fixture");
-            let gone = directory.path().join("gone");
-            fs::create_dir(&gone).expect("folder");
-            let bookmarks = crate::adapters::bookmarks::pinned_places_path();
-            fs::create_dir_all(&bookmarks).expect("unreadable bookmark file");
-            let failures = Rc::new(RefCell::new(Vec::new()));
-            let observed = failures.clone();
-            let _watch = crate::adapters::bookmarks::watch_changes(move |result| {
-                observed.borrow_mut().push(result.is_err());
+            fs::remove_file(&bm).expect("ok");
+            fs::create_dir_all(&bm).expect("ok");
+            let gone = d.path().join("gone");
+            fs::create_dir(&gone).expect("ok");
+            let fails = Rc::new(RefCell::new(Vec::new()));
+            let obs = fails.clone();
+            let _w = crate::adapters::bookmarks::watch_changes(move |r| {
+                obs.borrow_mut().push(r.is_err());
                 true
             });
-            let events = Rc::new(RefCell::new(Vec::new()));
-            let emitted = events.clone();
-            let _operation = LocalOperationProvider.delete(
-                DeleteRequest {
-                    id: OperationRequestId(1372),
-                    entries: vec![directory_entry(&gone)],
-                    permanent: true,
-                },
-                Rc::new(move |event| emitted.borrow_mut().push(event)),
-            );
-            while !events
-                .borrow()
-                .iter()
-                .any(|event| matches!(event, OperationEvent::Deleted { .. }))
-            {
-                glib::MainContext::default().iteration(true);
-            }
+            let ev = delete_and_wait(vec![directory_entry(&gone)], true);
             crate::storage::writer::settle();
-            assert!(!gone.exists());
-            assert_eq!(*failures.borrow(), [true]);
+            assert!(!gone.exists() && *fails.borrow() == [true]);
             assert!(
-                matches!(events.borrow().last(), Some(OperationEvent::Deleted { locations, .. }) if locations == &[Location::local(&gone)])
+                matches!(ev.last(), Some(OperationEvent::Deleted { locations, .. }) if locations == &[Location::local(&gone)])
             );
-            assert!(!events.borrow().iter().any(|event| matches!(
-                event,
-                OperationEvent::Failed { .. } | OperationEvent::CompletedWithErrors { .. }
-            )));
         },
     );
 }

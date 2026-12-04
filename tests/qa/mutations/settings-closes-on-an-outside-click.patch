@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/settings_dialog/mod.rs b/crates/strata-app/src/settings_dialog/mod.rs
+--- a/crates/strata-app/src/settings_dialog/mod.rs
++++ b/crates/strata-app/src/settings_dialog/mod.rs
+@@ -804,7 +804,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
+     let mut shell = DialogShell::new("settings", tr("Settings"), close_settings)
+         .on_dismiss_tx(dismiss_settings_or_notice)
+         .open(true)
+-        .blocking(app.settings_dialog.stacked_shield.is_closing())
++        .blocking(true)
+         .stacked(stacked)
+         .instant()
+         .reduced_motion(frame.cx.is_reduced_motion())

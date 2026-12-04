@@ -126,6 +126,7 @@ pub enum PreviewContent {
     Media,
     Rasterized {
         png: Vec<u8>,
+        source_size: Option<(u32, u32)>,
     },
     Route {
         preview: super::route_preview::RoutePreview,
@@ -149,14 +150,32 @@ pub enum PreviewContent {
     Unsupported,
 }
 
-/// Extracted text and per-character bounds for one rendered PDF page.
-/// `glyphs[i]` locates the i-th char of `text` in rendered PNG pixels.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PdfTextLayer {
     pub width: f32,
     pub height: f32,
     pub text: String,
     pub glyphs: Vec<[f32; 4]>,
+}
+
+/// Maximum raw UTF-8 text bytes extracted across all pages of a PDF for search indexing.
+pub const MAX_PDF_INDEX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Plain text extracted across all pages of a PDF in one pass for document-wide search.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PdfTextIndex {
+    /// One entry per extracted page (`None` for empty or scanned pages).
+    pub pages: Vec<Option<String>>,
+    /// True when extraction stopped early at the byte or page budget.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+impl PdfTextIndex {
+    pub fn from_json(data: &[u8]) -> Result<Self, String> {
+        serde_json::from_slice(data)
+            .map_err(|_| "The preview renderer produced invalid PDF text data".to_owned())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -209,6 +228,18 @@ impl ModelPreviewStage {
 
 pub trait PreviewProvider {
     fn load(&self, request: PreviewRequest, emit: Rc<dyn Fn(PreviewEvent)>) -> LoadHandle;
+
+    fn extract_pdf_text(
+        &self,
+        _entry: &FileEntry,
+        _emit: Rc<dyn Fn(Result<PdfTextIndex, String>)>,
+    ) -> Option<LoadHandle> {
+        None
+    }
+
+    fn evict(&self, _path: &Path) {}
+
+    fn clear_cache(&self) {}
 }
 
 /// Leading bytes read to decide a local file's preview family.
@@ -249,8 +280,6 @@ pub fn guess_content_type(path: &Path) -> (String, bool) {
     (guessed.to_string(), uncertain)
 }
 
-/// A sniffed type that only says "binary" defers to the name, so Properties agrees with
-/// the preview about formats the MIME database lacks; any byte-backed type wins.
 pub fn refine_reported_content_type(reported: &str, name: &Path) -> String {
     if reported == "application/octet-stream" {
         guess_content_type(name).0
@@ -281,8 +310,6 @@ pub fn read_head_sample(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(sample)
 }
 
-/// Whether a local file's leading bytes still back the visual family its name claims,
-/// so metadata probes skip source files that merely share a media extension.
 pub fn bytes_support_named_family(path: &Path) -> bool {
     read_supports_named_family(path).unwrap_or(true)
 }
@@ -296,9 +323,6 @@ pub fn read_supports_named_family(path: &Path) -> std::io::Result<bool> {
     Ok(!matches!(content, PreviewContent::Text { .. }))
 }
 
-/// Text is NUL-free and either valid UTF-8 (allowing a sequence cut by the sample
-/// boundary) or a legacy single-byte encoding with few control bytes; UTF-16 announces
-/// itself with a byte-order mark.
 pub fn looks_like_text(sample: &[u8]) -> bool {
     if sample.starts_with(&[0xFF, 0xFE]) || sample.starts_with(&[0xFE, 0xFF]) {
         return true;
@@ -320,6 +344,196 @@ pub fn looks_like_text(sample: &[u8]) -> bool {
     control * 32 < sample.len()
 }
 
+pub fn is_animated_webp_sample(sample: &[u8]) -> bool {
+    const VP8X_ANIMATION_FLAG: u8 = 0x02;
+    const MIN_VP8X_CHUNK_SIZE: u32 = 10;
+    const MIN_VP8X_HEADER_BYTES: usize = 30;
+    sample.len() >= MIN_VP8X_HEADER_BYTES
+        && &sample[0..4] == b"RIFF"
+        && &sample[8..12] == b"WEBP"
+        && &sample[12..16] == b"VP8X"
+        && u32::from_le_bytes([sample[16], sample[17], sample[18], sample[19]])
+            >= MIN_VP8X_CHUNK_SIZE
+        && (sample[20] & VP8X_ANIMATION_FLAG) != 0
+}
+
+const MAX_ANNEX_B_NALS: usize = 32;
+
+struct AnnexBNals<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+    seen: usize,
+}
+
+impl<'a> AnnexBNals<'a> {
+    fn new(sample: &'a [u8]) -> Option<Self> {
+        let offset = if sample.starts_with(&[0, 0, 0, 1]) {
+            4
+        } else if sample.starts_with(&[0, 0, 1]) {
+            3
+        } else {
+            return None;
+        };
+        Some(Self {
+            bytes: sample,
+            offset,
+            seen: 0,
+        })
+    }
+
+    fn next_nal(&mut self) -> Option<(&'a [u8], bool)> {
+        if self.offset >= self.bytes.len() || self.seen >= MAX_ANNEX_B_NALS {
+            return None;
+        }
+        self.seen += 1;
+        let rest = &self.bytes[self.offset..];
+        let Some(next_start) = rest.windows(3).position(|window| window == [0, 0, 1]) else {
+            self.offset = self.bytes.len();
+            return Some((rest, true));
+        };
+        let mut nal_end = next_start;
+        while nal_end > 0 && rest[nal_end - 1] == 0 {
+            nal_end -= 1;
+        }
+        self.offset += next_start + 3;
+        Some((&rest[..nal_end], false))
+    }
+}
+
+fn is_h264_profile_idc(profile_idc: u8) -> bool {
+    matches!(
+        profile_idc,
+        44 | 66
+            | 77
+            | 83
+            | 86
+            | 88
+            | 100
+            | 110
+            | 118
+            | 122
+            | 128
+            | 134
+            | 135
+            | 138
+            | 139
+            | 144
+            | 244
+    )
+}
+
+fn check_h264_nal(nal: &[u8], truncated: bool, saw_sps: &mut bool, saw_pps: &mut bool) -> bool {
+    let Some(&header) = nal.first() else {
+        return false;
+    };
+    let ref_idc = (header >> 5) & 0x03;
+    let nal_type = header & 0x1F;
+    if header & 0x80 != 0 || !matches!(nal_type, 1..=15 | 19..=20) {
+        return false;
+    }
+    match nal_type {
+        5 => ref_idc != 0,
+        7 => {
+            if ref_idc == 0 {
+                return false;
+            }
+            if nal.len() < 4 {
+                return truncated;
+            }
+            if !is_h264_profile_idc(nal[1]) || nal[2] & 0x03 != 0 {
+                return false;
+            }
+            *saw_sps = true;
+            true
+        }
+        8 => {
+            if ref_idc == 0 {
+                return false;
+            }
+            if nal.len() < 2 {
+                return truncated;
+            }
+            *saw_pps = true;
+            true
+        }
+        _ => true,
+    }
+}
+
+fn is_annex_b_h264(sample: &[u8]) -> bool {
+    let Some(mut nals) = AnnexBNals::new(sample) else {
+        return false;
+    };
+    let (mut saw_sps, mut saw_pps) = (false, false);
+    while let Some((nal, truncated)) = nals.next_nal() {
+        if !check_h264_nal(nal, truncated, &mut saw_sps, &mut saw_pps) {
+            return false;
+        }
+    }
+    saw_sps && saw_pps
+}
+
+fn check_hevc_nal(nal: &[u8], truncated: bool, saw_sps: &mut bool, saw_pps: &mut bool) -> bool {
+    if nal.len() < 2 {
+        return truncated;
+    }
+    let nal_type = (nal[0] >> 1) & 0x3F;
+    let temporal_id_plus1 = nal[1] & 0x07;
+    if nal[0] & 0x80 != 0
+        || temporal_id_plus1 == 0
+        || !matches!(nal_type, 0..=9 | 16..=21 | 32..=40)
+    {
+        return false;
+    }
+    match nal_type {
+        32 => temporal_id_plus1 == 1 && (nal.len() >= 6 || truncated),
+        33 => {
+            if temporal_id_plus1 != 1 {
+                return false;
+            }
+            if nal.len() >= 6 {
+                *saw_sps = true;
+                true
+            } else {
+                truncated
+            }
+        }
+        34 => {
+            if nal.len() >= 3 {
+                *saw_pps = true;
+                true
+            } else {
+                truncated
+            }
+        }
+        _ => true,
+    }
+}
+
+fn is_annex_b_hevc(sample: &[u8]) -> bool {
+    let Some(mut nals) = AnnexBNals::new(sample) else {
+        return false;
+    };
+    let (mut saw_sps, mut saw_pps) = (false, false);
+    while let Some((nal, truncated)) = nals.next_nal() {
+        if !check_hevc_nal(nal, truncated, &mut saw_sps, &mut saw_pps) {
+            return false;
+        }
+    }
+    saw_sps && saw_pps
+}
+
+/// Sniffs raw Annex-B H.264 or HEVC elementary streams from leading file bytes.
+pub fn raw_video_stream_sample(sample: &[u8]) -> Option<&'static str> {
+    if is_annex_b_h264(sample) {
+        Some("video/h264")
+    } else if is_annex_b_hevc(sample) {
+        Some("video/h265")
+    } else {
+        None
+    }
+}
+
 fn content_type_from_bytes(sample: &[u8]) -> (String, bool) {
     let (content_type, uncertain) = gio::content_type_guess(None::<&Path>, Some(sample));
     (content_type.to_string(), uncertain)
@@ -329,10 +543,6 @@ fn same_family(left: &PreviewContent, right: &PreviewContent) -> bool {
     std::mem::discriminant(left) == std::mem::discriminant(right)
 }
 
-/// Lets the file's leading bytes override a name-derived preview family: text is never
-/// handed to a media or image decoder and binary data is never shown as text. Visual
-/// families survive only when the bytes carry their signature, or for XML-based images
-/// such as SVG whose source is legitimately text.
 pub fn reconcile_with_sample(
     content_type: &mut String,
     content: &mut PreviewContent,
@@ -378,6 +588,13 @@ pub fn reconcile_with_sample(
             PreviewContent::Text { .. } => PreviewContent::Unsupported,
             family => family,
         };
+    }
+    if matches!(content, PreviewContent::Image) && is_animated_webp_sample(sample) {
+        *content_type = "image/webp".to_owned();
+        *content = PreviewContent::Media;
+    } else if let Some(raw_type) = raw_video_stream_sample(sample) {
+        *content_type = raw_type.to_owned();
+        *content = PreviewContent::Media;
     }
 }
 
@@ -507,8 +724,6 @@ pub struct ArchivePreviewTree {
     pub file_count: usize,
 }
 
-/// Keep dots and backslashes literal; collapse empty slash components for virtual navigation.
-/// The listing budget must use the same split to bound synthesized directory nodes.
 pub fn split_archive_name(name: &str) -> Vec<&str> {
     name.split('/')
         .filter(|segment| !segment.is_empty())

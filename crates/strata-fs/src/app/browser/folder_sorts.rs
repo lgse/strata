@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
 };
 
@@ -10,33 +10,69 @@ use gio::glib;
 
 use crate::{
     app::navigation::{EntrySplice, FolderSortResolver, sort_metadata_missing},
-    model::{FolderSort, SortKey, ViewPreferences},
-    services::RequestId,
+    model::{FolderSort, Location, MetadataValue, SortKey, ViewPreferences},
+    services::{MetadataUpdate, RequestId},
 };
 
 use super::{Browser, BrowserEvent};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SortOrigin {
-    /// Chosen in this column: saved for its folder, or as the default when
-    /// sorts are not remembered per folder.
     Chosen,
     /// Follows a saved sort, the default, or a column load; saves nothing.
     Followed,
 }
 
-/// Columns re-sort one at a time through the debounced sort path, which keeps
-/// a single pending sort; each finished sort wakes the next.
+struct MediaProbed {
+    directory: RequestId,
+    key: SortKey,
+    locations: HashSet<Location>,
+}
+
+pub(super) struct MediaSortBatch {
+    fill_request: RequestId,
+    locations: Vec<Location>,
+    seen_updates: HashSet<Location>,
+    resolved_any: bool,
+}
+
+impl MediaSortBatch {
+    pub(super) fn resolved_any(&self) -> bool {
+        self.resolved_any
+    }
+}
+
+fn update_resolves_media_sort_key(key: SortKey, update: &MetadataUpdate) -> bool {
+    match key {
+        SortKey::Duration => matches!(update.duration_seconds, MetadataValue::Known(_)),
+        SortKey::Dimensions => matches!(update.image_dimensions, MetadataValue::Known(_)),
+        _ => false,
+    }
+}
+
+/// Phase-1 stat-only updates leave media fields `Unknown`; only settled media
+/// probes or failed stat queries (`unknown_update`) count as probed on truncation.
+fn update_probed_media_sort_key(key: SortKey, update: &MetadataUpdate) -> bool {
+    let media_settled = match key {
+        SortKey::Duration => update.duration_seconds != MetadataValue::Unknown,
+        SortKey::Dimensions => update.image_dimensions != MetadataValue::Unknown,
+        _ => false,
+    };
+    let stat_failed = update.size == MetadataValue::Unknown
+        && update.modified_unix_seconds == MetadataValue::Unknown
+        && update.mode == MetadataValue::Unknown;
+    media_settled || stat_failed
+}
+
 #[derive(Default)]
 pub(super) struct SortResync {
     pending: Cell<bool>,
     first: Cell<Option<usize>>,
     scheduled: Cell<bool>,
-    /// Followed sorts that ran during this pass, so one that cannot reach its
-    /// target, such as one abandoned for missing metadata, is not retried. A
-    /// sort superseded before it ran is not recorded and is retried.
     attempted: RefCell<Vec<(usize, ViewPreferences)>>,
     media_changes: RefCell<HashMap<usize, (RequestId, RequestId)>>,
+    media_probed: RefCell<HashMap<usize, MediaProbed>>,
+    media_batches: RefCell<HashMap<usize, MediaSortBatch>>,
 }
 
 impl SortResync {
@@ -59,6 +95,134 @@ impl SortResync {
         }
     }
 
+    pub(super) fn is_media_probed(
+        &self,
+        depth: usize,
+        directory: Option<RequestId>,
+        key: SortKey,
+        location: &Location,
+    ) -> bool {
+        if !key.uses_media_metadata() {
+            return false;
+        }
+        let Some(directory) = directory else {
+            return false;
+        };
+        self.media_probed
+            .borrow()
+            .get(&depth)
+            .is_some_and(|probed| {
+                probed.directory == directory
+                    && probed.key == key
+                    && probed.locations.contains(location)
+            })
+    }
+
+    pub(super) fn clear_probed_media<'a>(
+        &self,
+        depth: usize,
+        locations: impl IntoIterator<Item = &'a Location>,
+    ) {
+        if let Some(probed) = self.media_probed.borrow_mut().get_mut(&depth) {
+            for location in locations {
+                probed.locations.remove(location);
+            }
+        }
+    }
+
+    pub(super) fn begin_media_batch(
+        &self,
+        depth: usize,
+        fill_request: RequestId,
+        locations: Vec<Location>,
+    ) {
+        self.media_batches.borrow_mut().insert(
+            depth,
+            MediaSortBatch {
+                fill_request,
+                locations,
+                seen_updates: HashSet::new(),
+                resolved_any: false,
+            },
+        );
+    }
+
+    pub(super) fn note_media_batch_updates(
+        &self,
+        depth: usize,
+        fill_request: RequestId,
+        key: SortKey,
+        updates: &[MetadataUpdate],
+    ) {
+        let mut batches = self.media_batches.borrow_mut();
+        let Some(batch) = batches
+            .get_mut(&depth)
+            .filter(|batch| batch.fill_request == fill_request)
+        else {
+            return;
+        };
+        for update in updates {
+            if update_probed_media_sort_key(key, update) {
+                batch.seen_updates.insert(update.location.clone());
+            }
+            if update_resolves_media_sort_key(key, update) {
+                batch.resolved_any = true;
+            }
+        }
+    }
+
+    pub(super) fn take_media_batch(
+        &self,
+        depth: usize,
+        fill_request: RequestId,
+    ) -> Option<MediaSortBatch> {
+        let mut batches = self.media_batches.borrow_mut();
+        if batches
+            .get(&depth)
+            .is_some_and(|batch| batch.fill_request == fill_request)
+        {
+            batches.remove(&depth)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn drop_media_batch(&self, depth: usize) {
+        self.media_batches.borrow_mut().remove(&depth);
+    }
+
+    pub(super) fn record_probed_media(
+        &self,
+        depth: usize,
+        directory: RequestId,
+        key: SortKey,
+        batch: MediaSortBatch,
+        truncated: bool,
+    ) -> usize {
+        let mut map = self.media_probed.borrow_mut();
+        let entry = map.entry(depth).or_insert_with(|| MediaProbed {
+            directory,
+            key,
+            locations: HashSet::new(),
+        });
+        if entry.directory != directory || entry.key != key {
+            entry.directory = directory;
+            entry.key = key;
+            entry.locations.clear();
+        }
+        let mut newly_probed = 0;
+        if truncated {
+            for location in batch.seen_updates {
+                newly_probed += usize::from(entry.locations.insert(location));
+            }
+        } else {
+            for location in batch.locations {
+                newly_probed += usize::from(entry.locations.insert(location));
+            }
+        }
+        newly_probed
+    }
+
     pub(super) fn note_attempt(
         &self,
         origin: SortOrigin,
@@ -69,11 +233,33 @@ impl SortResync {
             self.attempted.borrow_mut().push((depth, preferences));
         }
     }
+
+    pub(super) fn retain_depths(&self, len: usize) {
+        self.media_changes
+            .borrow_mut()
+            .retain(|depth, _| *depth < len);
+        self.media_probed
+            .borrow_mut()
+            .retain(|depth, _| *depth < len);
+        self.media_batches
+            .borrow_mut()
+            .retain(|depth, _| *depth < len);
+        self.attempted
+            .borrow_mut()
+            .retain(|(depth, _)| *depth < len);
+        if self.first.get().is_some_and(|depth| depth >= len) {
+            self.first.set(None);
+        }
+    }
+}
+
+enum ResyncStep {
+    Ready(usize, ViewPreferences),
+    Waiting,
+    Done,
 }
 
 impl Browser {
-    /// `Some` remembers sorts per folder: sorting a column then changes only its
-    /// folder, and columns follow their folder's saved sort or the default.
     pub fn set_folder_sorts(self: &Rc<Self>, resolver: Option<FolderSortResolver>) {
         self.state.borrow_mut().set_folder_sorts(resolver);
         self.resync_column_sorts();
@@ -94,6 +280,13 @@ impl Browser {
     }
 
     pub(super) fn note_media_sort_changes(self: &Rc<Self>, depth: usize, splices: &[EntrySplice]) {
+        self.sort_resync.clear_probed_media(
+            depth,
+            splices
+                .iter()
+                .flat_map(|splice| &splice.entries)
+                .map(|entry| &entry.location),
+        );
         let Some(key) = self
             .requested_column_preferences(depth)
             .map(|prefs| prefs.sort_key)
@@ -119,25 +312,24 @@ impl Browser {
                 .borrow_mut()
                 .insert(depth, (request, self.new_request_id()));
             self.sort_resync.pending.set(true);
-            if !self.sort_in_flight() {
+            if !self.column_sort_in_flight(depth) {
                 self.schedule_sort_resync();
             }
         }
     }
 
-    /// Re-sorts from an idle callback, never inside the sort or preference
-    /// callback that requested it.
     pub(super) fn resync_column_sorts_from(self: &Rc<Self>, first: Option<usize>) {
         if first.is_some() {
             self.sort_resync.first.set(first);
         }
         self.sort_resync.attempted.borrow_mut().clear();
-        if self.next_resync_column().is_none() {
-            return;
-        }
-        self.sort_resync.pending.set(true);
-        if !self.sort_in_flight() {
-            self.schedule_sort_resync();
+        match self.next_resync_column() {
+            ResyncStep::Done => {}
+            ResyncStep::Waiting => self.sort_resync.pending.set(true),
+            ResyncStep::Ready(_, _) => {
+                self.sort_resync.pending.set(true);
+                self.schedule_sort_resync();
+            }
         }
     }
 
@@ -167,25 +359,29 @@ impl Browser {
         });
     }
 
-    /// A sort that has not applied, or is still publishing its rows, would be
-    /// superseded by the next one.
-    fn sort_in_flight(&self) -> bool {
-        self.pending_sort.get().is_some_and(|(_, depth)| {
-            !self.pending_sort_applied.get() || self.publishing_sort(depth)
-        })
+    pub(super) fn column_sort_in_flight(&self, depth: usize) -> bool {
+        self.pending_sorts
+            .borrow()
+            .get(&depth)
+            .is_some_and(|pending| !pending.applied)
+            || self.publishing_sort(depth)
     }
 
     /// A sort still in flight wakes this again when it finishes.
     fn drain_sort_resync(self: &Rc<Self>) {
-        if !self.sort_resync.pending.get() || self.sort_in_flight() {
+        if !self.sort_resync.pending.get() {
             return;
         }
-        let Some((depth, target)) = self.next_resync_column() else {
-            self.sort_resync.pending.set(false);
-            self.sort_resync.first.set(None);
-            self.sort_resync.attempted.borrow_mut().clear();
-            self.sort_resync.media_changes.borrow_mut().clear();
-            return;
+        let (depth, target) = match self.next_resync_column() {
+            ResyncStep::Ready(depth, target) => (depth, target),
+            ResyncStep::Waiting => return,
+            ResyncStep::Done => {
+                self.sort_resync.pending.set(false);
+                self.sort_resync.first.set(None);
+                self.sort_resync.attempted.borrow_mut().clear();
+                self.sort_resync.media_changes.borrow_mut().clear();
+                return;
+            }
         };
         self.apply_column_preferences(depth, SortOrigin::Followed, move |preferences| {
             preferences.folders_first = target.folders_first;
@@ -193,9 +389,7 @@ impl Browser {
         });
     }
 
-    /// Also hands loading columns with nothing listed their new preferences,
-    /// applied when the load finishes.
-    fn next_resync_column(&self) -> Option<(usize, ViewPreferences)> {
+    fn next_resync_column(&self) -> ResyncStep {
         let mut state = self.state.borrow_mut();
         let first = self
             .sort_resync
@@ -205,6 +399,7 @@ impl Browser {
         let depths = first
             .into_iter()
             .chain((0..state.columns.len()).filter(|depth| Some(*depth) != first));
+        let mut waiting = false;
         for depth in depths.collect::<Vec<_>>() {
             let Some(target) = state.synchronized_preferences(depth) else {
                 continue;
@@ -228,13 +423,19 @@ impl Browser {
             {
                 continue;
             }
-            return Some((depth, target));
+            if self.column_sort_in_flight(depth) {
+                waiting = true;
+                continue;
+            }
+            return ResyncStep::Ready(depth, target);
         }
-        None
+        if waiting {
+            ResyncStep::Waiting
+        } else {
+            ResyncStep::Done
+        }
     }
 
-    /// Without per-folder sorts a chosen sort becomes the default; with them,
-    /// only the column's folder is reported.
     pub(super) fn record_sort(&self, depth: usize) {
         let (location, sorted, remembered) = {
             let state = self.state.borrow();

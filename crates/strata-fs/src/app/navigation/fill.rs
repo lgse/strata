@@ -20,6 +20,7 @@ impl NavigationState {
         place_committed_cursor(column, position);
         self.active_column = Some(depth);
         self.visual = None;
+        self.bump_selection_revision();
         true
     }
 
@@ -48,13 +49,15 @@ impl NavigationState {
             column.selected_locations.clear();
             column.load_cursor = None;
         }
-        if filled {
+        let outcome = if filled {
             column.selected_locations.remove(&location);
             CursorToggle::Removed
         } else {
             column.selected_locations.insert(location);
             CursorToggle::Added
-        }
+        };
+        self.bump_selection_revision();
+        outcome
     }
 
     pub fn select_visible(&mut self, depth: usize) -> Option<(usize, Vec<usize>)> {
@@ -76,6 +79,7 @@ impl NavigationState {
         column.load_cursor = None;
         column.drop_load_intents();
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         Some(focused)
     }
 
@@ -113,6 +117,7 @@ impl NavigationState {
         column.selected = Some(focused);
         self.active_column = Some(depth);
         let positions = column.selected_positions().to_vec();
+        self.bump_selection_revision();
         Some((focused, positions))
     }
 
@@ -130,6 +135,7 @@ impl NavigationState {
         adopt_selected_positions(column, positions.to_vec(), true);
         column.selected = Some(cursor);
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         true
     }
 
@@ -139,8 +145,12 @@ impl NavigationState {
         if position >= column.entries.len() {
             return None;
         }
+        let moved = column.selected != Some(position) || self.active_column != Some(depth);
         let cleared = place_cursor(column, position);
         self.active_column = Some(depth);
+        if moved || cleared {
+            self.bump_selection_revision();
+        }
         Some(cleared)
     }
 
@@ -183,6 +193,7 @@ impl NavigationState {
             column.selection_anchor = column.cursor_location();
         }
         self.active_column = Some(depth);
+        self.bump_selection_revision();
         true
     }
 
@@ -195,16 +206,14 @@ impl NavigationState {
         let focused = column.selected.unwrap_or(0);
         adopt_selected_locations(column, HashSet::new(), true);
         self.visual = None;
+        self.bump_selection_revision();
         Some((depth, focused))
     }
 
     pub fn selection_anchor_position(&self, depth: usize) -> Option<usize> {
         let column = self.columns.get(depth)?;
         let anchor = column.selection_anchor.as_ref()?;
-        column
-            .entries
-            .iter()
-            .position(|entry| &entry.location == anchor)
+        column.location_position(anchor)
     }
 
     pub fn set_selection_anchor(&mut self, depth: usize, position: usize) -> bool {
@@ -216,6 +225,12 @@ impl NavigationState {
         };
         column.selection_anchor = Some(entry.location.clone());
         true
+    }
+
+    pub fn clear_selection_anchor(&mut self, depth: usize) {
+        if let Some(column) = self.columns.get_mut(depth) {
+            column.selection_anchor = None;
+        }
     }
 
     pub fn selected_positions(&self, depth: usize) -> Vec<usize> {
@@ -259,8 +274,6 @@ impl NavigationState {
             .collect()
     }
 
-    /// The pane's committed fill in listing order. A load cursor is not a fill,
-    /// and another pane's open-path marker is never a target.
     pub fn filled_entries(&self, depth: usize) -> Vec<FileEntry> {
         let Some(column) = self.columns.get(depth) else {
             return Vec::new();
@@ -343,9 +356,6 @@ enum ReportedFill {
 }
 
 impl ColumnState {
-    /// Repeating the fill is a widget echo, as is a report of only the cursor
-    /// while a different fill remains. After a clear, that cursor report is the
-    /// click on the still-focused file, so it becomes the selection.
     fn classify_reported_fill(&mut self, positions: &[usize]) -> ReportedFill {
         let Some(cursor) = self.selected.and_then(|cursor| self.entries.get(cursor)) else {
             return ReportedFill::Changed(None);
@@ -360,8 +370,6 @@ impl ColumnState {
         ReportedFill::Echo
     }
 
-    /// Whether `positions` match the fill, with the locations they name when
-    /// the fill keeps no positions to compare against.
     fn compare_reported_fill(&self, positions: &[usize]) -> (bool, Option<HashSet<Location>>) {
         if let Some(previous) = self
             .selected_locations

@@ -21,8 +21,15 @@ use crate::{
 use super::*;
 
 pub const MAX_WORKERS: usize = 4;
+pub const BUSY_ERROR: &str =
+    "Media previews are busy (four active players). Pause or close another preview and retry.";
 const QUEUED_PACKETS: usize = 3;
 static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a media session error is a transient busy-slots refusal rather than a decode failure.
+pub fn is_busy_error(error: &str) -> bool {
+    error.starts_with("Media previews are busy")
+}
 
 struct WorkerSlot;
 
@@ -62,7 +69,7 @@ pub struct Session {
 
 impl Session {
     pub fn start(source: SandboxedMedia, start_tick: u32) -> Result<Self, String> {
-        let slot = WorkerSlot::acquire().ok_or_else(|| "Media previews are busy (four active players). Pause or close another preview and retry.".to_owned())?;
+        let slot = WorkerSlot::acquire().ok_or_else(|| BUSY_ERROR.to_owned())?;
         let slot = Arc::new(slot);
         let worker_slot = slot.clone();
         tracing::debug!(
@@ -132,8 +139,6 @@ fn send(
     }
 }
 
-/// The returned output directory may hold the executable snapshot bwrap binds,
-/// so it must outlive the helper.
 fn spawn_helper(
     source: &SandboxedMedia,
     operation: ParseOperation,

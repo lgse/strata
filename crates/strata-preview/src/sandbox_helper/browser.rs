@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::{
-    document_media, model,
+    appimage, document_media, model,
     pdf::render_pdf_thumbnail,
     raster::{image_dimensions, render_camera_raw, render_camera_raw_preview, render_raster},
     raw_metadata, read_media_metadata, render_media, svg_source, video_stream_metadata,
@@ -71,6 +71,7 @@ fn thumbnail(input: &Path, operation: Operation) -> Option<Result<Vec<u8>, Strin
         Operation::Raw => render_camera_raw(input, 256),
         Operation::Pdf => render_pdf_thumbnail(input, 256),
         Operation::Video => render_media(input, 256),
+        Operation::AppImage => appimage::render(input, 256),
         _ => {
             let format = model_format(operation)?;
             model::thumbnail(input, format, (256, 256), &|_| {})
@@ -78,10 +79,26 @@ fn thumbnail(input: &Path, operation: Operation) -> Option<Result<Vec<u8>, Strin
     })
 }
 
+fn preview_image(input: &Path, response: &mut Response) {
+    if let Ok(rendered) = document_media::image_with_size(input, 800) {
+        if let Some(size) = rendered.source_size {
+            response.metadata = encode_dimensions(size);
+        }
+        response.png = rendered.png;
+    }
+}
+
+fn preview_raw(input: &Path, response: &mut Response) {
+    if let Ok(png) = render_camera_raw_preview(input, 800) {
+        if let Some(size) = raw_metadata::source_dimensions(input) {
+            response.metadata = encode_dimensions(size);
+        }
+        response.png = png;
+    }
+}
+
 fn preview(input: &Path, operation: Operation) -> Option<Result<Vec<u8>, String>> {
     Some(match operation {
-        Operation::PreviewImage => document_media::image(input, 800),
-        Operation::PreviewRaw => render_camera_raw_preview(input, 800),
         Operation::DocumentMermaid => document_media::mermaid(input),
         Operation::DocumentMath => document_media::math(input, true),
         Operation::DocumentMathInline => document_media::math(input, false),
@@ -93,6 +110,10 @@ pub fn browser_render(input: &Path, operation: Operation) -> Response {
     let mut response = Response::default();
     if operation == Operation::Image {
         image(input, &mut response);
+    } else if operation == Operation::PreviewImage {
+        preview_image(input, &mut response);
+    } else if operation == Operation::PreviewRaw {
+        preview_raw(input, &mut response);
     } else if let Some(metadata) = metadata(input, operation) {
         response.metadata = metadata;
     } else if let Some(png) = thumbnail(input, operation).or_else(|| preview(input, operation)) {

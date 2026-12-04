@@ -5,46 +5,57 @@ description: >
   (tests/qa/scenarios/*.jsonl, run by tests/qa.rs through ./scripts/qa.sh),
   and work with the `strata --qa` JSON-lines protocol behind them. Use for any
   task that writes or changes a scenario file or its header (modes, variants,
-  cost, quality, skip, known_bug), reads a QA failure or its artifacts in
-  target/qa-artifacts, or changes the QA runner.
+  host, cost, quality, skip, known_bug, mutation), reads a QA failure or its
+  artifacts in target/qa-artifacts, or changes the QA runner.
 ---
 
 # QA scenarios
 
-QA scenarios are Strata's GUI test suite. Each scenario is one `.jsonl` file
-that drives the real app with real X input and checks what a user would see.
-This file covers the common 80%; [reference.md](reference.md) has every
-header key, step, target, predicate, and `fs` kind, and is the only catalogue
-of them. The "QA scenarios (`--qa` mode)" section of `docs/testing.md` covers
-the run environment, keyboard layouts, scheduling, visual baselines, and
-mutations; its "Skipped scenarios" and "Waits for the app's own timers" lists
-are part of the suite.
+QA scenarios are Strata's end-to-end GUI test suite. Each scenario is one
+`.jsonl` file that drives `strata --qa` and checks both what a user sees and
+what happened on disk. This file covers the common 80%;
+[reference.md](reference.md) has every header key, step, target, predicate, and
+`fs` kind, and is the only catalogue of them. The "QA scenarios (`--qa` mode)" section of `docs/testing.md` covers the run
+environment, offscreen vs. session hosts, keyboard layouts, scheduling, and
+mutations.
 
 ## How it fits together
 
 - **The app side.** A build with the `qa` cargo feature (never released)
-  accepts `strata --qa <directory>`: the normal window opens on the directory,
-  then `src/qa.rs` reads one JSON command per line on stdin, runs it on the GTK
-  main loop (`src/qa/dispatch.rs`), and writes one reply per line on stdout once the main context
-  drains. Input is XTEST sent from inside the process; state is read from the
-  widget tree by the accessible names `src/ui/accessibility.rs` sets.
-  `strata --qa --portal` runs the FileChooser portal backend instead.
-  `crates/strata-qa/` parses commands; `src/qa/targets.rs` and its
-  `targets/` submodules resolve targets; `state.rs` builds the snapshot.
+  accepts `strata --qa <directory>`: it opens on the directory, reads one JSON
+  command per line on stdin, runs it through `strata-qa`'s engine and
+  `strata-app`'s QA backend (`crates/strata-app/src/qa/`), and writes one JSON
+  reply per line on stdout. By default it drives Rune's offscreen QA host; for
+  `"host": "session"` runs (`STRATA_QA_WINDOW=1`) it opens a real window on a
+  private headless `sway` compositor (`crates/strata-app/src/qa/session.rs`).
+  `strata --qa --portal` runs the FileChooser portal backend instead. State is
+  read directly from Strata's accessibility tree (roles mapped to standard
+  AT-SPI names).
 - **The reply.** `{"ok","app","changed","criticals","result","failures","error"}`.
   `app` is the state snapshot (view mode, directory, panes with selection and
   focus, focused entry, dialog, menu, preview, field, matches). Any GLib
   warning or critical in `criticals` fails the run.
-- **The runner.** `tests/qa.rs` and its modules in `tests/qa/` (custom harness `tests/qa/harness.rs`,
-  `harness = false`) loads every file, checks every step with the process's
-  own parser before launching anything, and makes each run a test named
-  `<scenario>/<run>`. Each run gets its own Xvfb, HOME, XDG directories, and
-  fixture tree from `tests/fixtures/harness.json`. Runner-side steps (`fs`,
-  `restart`, `layout`, peers in `tests/qa/peers.rs`) execute in the runner;
-  the rest go to the process. Costliest runs start first.
+- **The runner.** `tests/qa.rs` and its modules in `tests/qa/` (custom harness
+  `tests/qa/harness.rs`, `harness = false`) loads every file, validates every
+  step with `strata-qa`'s parser before launching anything, and makes each run
+  a test named `<scenario>/<run>`. Each run gets its own HOME, XDG directories,
+  and fixture tree from `tests/fixtures/harness.json` (plus a private headless
+  `sway` session when `"host": "session"`). Runner-side steps (`fs`, `restart`,
+  `layout`, peers in `tests/qa/peers.rs`) execute in the runner; the rest go to
+  the process. Costliest runs start first.
 - **The container.** `./scripts/qa.sh` runs
-  `cargo test --features qa,invariant-checks --test qa` inside the pinned image.
-  `tests/qa.rs` refuses to start without the `STRATA_QA_CONTAINER=1` it sets.
+  `cargo test --locked --features qa,invariant-checks --test qa` inside the
+  pinned image. `tests/qa.rs` refuses to start without the
+  `STRATA_QA_CONTAINER=1` it sets.
+- **The DSL is frozen at 35 commands.** Scenario-writable `strata_qa::COMMANDS`
+  (`crates/strata-qa/src/command.rs`) stays frozen at 35. `snap`, `env`, and
+  `step_ms` (alongside `keymap` and `invariants`) are interactive
+  `parse_request`-only commands for `./scripts/qa-drive.sh` and the runner,
+  not scenario steps. Write new Rune-native tests for animations,
+  `rune::motion_gate`, custom rendering, IME, or gestures in headless Rust
+  tests (`mise run test`) and verify visuals or motion with
+  `./scripts/rune-tool.sh` (see "Choosing a testing layer" in
+  `docs/testing.md`).
 - **The files.** `tests/qa/scenarios/<folder>/<scenario>.jsonl`, one scenario
   per file. Line 1 is the header; every later line is one step.
 
@@ -52,6 +63,7 @@ are part of the suite.
 
 ```bash
 ./scripts/qa.sh                                     # every scenario, every run
+./scripts/qa.sh --smoke                             # critical-path smoke set (tests/qa/smoke.txt)
 ./scripts/qa.sh hidden-files-persist-across-restart # all runs of one scenario
 ./scripts/qa.sh hidden-files-persist-across-restart/list   # one run
 ./scripts/qa.sh a b --test-threads 4                # several scenarios, 4 at once
@@ -62,22 +74,14 @@ STRATA_QA_KEEP_ARTIFACTS=1 ./scripts/qa.sh <name>   # artifacts for passing runs
 - A name selects exactly that scenario (never another it prefixes);
   `<scenario>/<run>` selects one run. `_` in a name reads as `-`.
 - `--skip <scenario>` or `--skip <scenario>/<run>` leaves exactly that out.
-- `--list` prints the selected tests in start (cost) order. `qa.sh` then
-  exits 1 with "The selection ran no QA scenario", because nothing ran.
+- `--list` prints the selected tests in start (cost) order and exits 0.
 - A run prints `RUN <scenario>/<run>` up front, then `test <name> ... ok
   <secs>` and `PASS <scenario>/<run>` (or `KNOWN BUG ...`) as each finishes,
   failure details at the end, and libtest's `test result:` line.
 
-Container rules:
-
-- Use Docker or Podman, whichever the scripts select (Podman whenever it is
-  installed); `STRATA_CONTAINER_ENGINE` overrides it. Run container scripts (`scripts/qa.sh`, `scripts/qa-mutation.sh`, `scripts/quality.sh`,
-  and the like) one after another, never concurrently: some share a build
-  cache, and all of them load the whole machine.
-- Never run scenarios on the host. `STRATA_QA_HOST=1` needs the owner's
-  explicit consent for that task, is labelled unsupported, is never
-  validation evidence, and goes in the handoff with the container run it
-  replaced.
+Container rules: see `AGENTS.md` (auto-selected Docker/Podman, never concurrent
+across `qa.sh`/`qa-drive.sh`/`qa-mutation.sh`/`rune-tool.sh`/`quality.sh`, never
+host runs without explicit owner consent).
 
 ## Write a scenario
 
@@ -116,19 +120,21 @@ Container rules:
    menus, files, preferences, and text. Do not assert widget geometry,
    alignment, spacing, sizes, wrapping, or pixel placement; geometry
    predicates are for behaviour that is positional (a scroll reached its
-   target, a drag landed, a repaint happened, a committed visual baseline).
+   target or a drag landed).
 8. **Target by accessibility.** Copy roles and names from a `tree` query.
    Entry rows are labelled with their name and described `Folder` or `File`;
    panes are labelled with their directory; menu items carry the accelerator
    in their description; dialogs carry the dialog role and a name; a button
    with a text label is named by it. Tooltips never name a target. If a
-   control has no usable name, name it in the app (`accessibility::set_label`
-   for an icon-only button); never reach around the accessibility layer.
+   control has no usable name, name it in the component/app; never reach around
+   the accessibility layer.
 9. **Run it** by name until it passes, then run each of its runs a few times
-   and once inside a full `./scripts/qa.sh`, which runs it under load.
-10. **Prove it can fail.** Break the behaviour temporarily (change a step's
-    expected value, or revert the app change) and confirm the failure names
-    the right step; restore it.
+   plus `./scripts/qa.sh --smoke` (escalate to a full `./scripts/qa.sh` only
+   when required by `AGENTS.md`'s escalation rules).
+10. **Verify failure detection.** If a mutation patch exists under
+    `tests/qa/mutations/<scenario>[.<label>].patch`, run
+    `./scripts/qa-mutation.sh <scenario>`; otherwise confirm the key assertion
+    fails when the behaviour is broken.
 11. **Set `cost` and `quality`** (see below).
 
 `wait` stops the run on timeout; `expect` records a mismatch and continues
@@ -143,10 +149,10 @@ All three pass in the pinned container.
 
 ### A QA-only scenario: a preference survives a restart
 
-`tests/qa/scenarios/hidden_files/hidden-files-persist-across-restart.jsonl`:
+Example (simplified from `tests/qa/scenarios/hidden_files/hidden-files-persist-across-restart.jsonl`):
 
 ```json
-{"scenario":"hidden-files-persist-across-restart","modes":["columns","list"],"cost":{"columns":0.5,"list":0.6}}
+{"scenario":"hidden-files-persist-across-restart","modes":["columns","icons","list"],"prefs":{"group_by_type":true}}
 {"wait":{"entries":{"contains":["todo.txt"],"excludes":[".hidden.txt"]},"dir":"$root"},"message":"the fixture listed without its hidden file"}
 {"key":"ctrl+period"}
 {"wait":{"entries":{"contains":[".hidden.txt"]},"dir":"$root"},"message":"Ctrl+. to show hidden files"}
@@ -197,9 +203,9 @@ and `$previous`):
 {"wait":{"focused":"readme.md"},"message":"keyboard focus to reach 'readme.md'"}
 {"click":{"entry":"$target","dir":"$root"},"button":3}
 {"wait":{"menu_items":{}},"message":"the context menu for '$target'"}
-{"wait":{"selected":["$target"],"dir":"$root"},"message":"the selection to become ['$target']"}
 {"key":"Escape"}
 {"wait":{"menu_items":null},"message":"the menu to close"}
+{"wait":{"selected":["$target"],"dir":"$root"},"message":"the selection to become ['$target']"}
 {"wait":{"focused":"$target"},"message":"keyboard focus to reach '$target'"}
 {"expect":{"panes":["$root"]},"message":"a folder context menu must not navigate"}
 {"key":"Left","modes":["icons"]}
@@ -217,13 +223,13 @@ send the key that moves back one entry in each view.
 | Key | Use |
 | --- | --- |
 | `modes` | `columns`, `icons`, `list`; one run each. The run's mode is written as `browser_mode` over every `prefs`. |
+| `host` | `"offscreen"` (default) or `"session"` (real window on private headless `sway`, for clipboard, compositor DnD, window focus, or portal scenarios). Variants may override `host`. |
 | `prefs` | `settings.toml` overrides, for example `{"type_to_search":false}`. |
-| `variants` | `[{"id":"ru","layout":"ru","vars":{"key":"value"},"prefs":{...},"modes":[...]}]`: reruns, labelled `<mode>-<id>`; steps opt in with `"variants":["ru"]`. |
+| `variants` | `[{"id":"ru","layout":"ru","host":"session","vars":{"key":"value"},"prefs":{...},"modes":[...]}]`: reruns, labelled `<mode>-<id>`; steps opt in with `"variants":["ru"]`. |
 | `tree`, `images`, `setup`, `teardown` | Fixture contents, written before launch; `teardown` runs however the run ends. |
 | `session_bus`, `env`, `portal`, `fixture_root` | A private D-Bus; extra app variables; the portal backend; a fixed `/tmp/<name>` fixture path. |
-| `input_method` | A private fcitx5 with that input method (host runs only; see `docs/testing.md`). |
 | `known_bug`, `known_bug_step` | An issue and the line expected to fail. |
-| `mutation` | A patch in `tests/qa/mutations/` the scenario must catch; check it with `./scripts/qa-mutation.sh <scenario>`. |
+| `mutation` | Optional legacy header key (`null` in current scenarios); mutation patches are discovered by filename under `tests/qa/mutations/<scenario>[.<label>].patch` and checked with `./scripts/qa-mutation.sh <scenario>`. |
 | `skip` | A reason; keeps the scenario out of the default run. |
 | `cost` | Measured start-order weights per run label. |
 | `quality` | The scenario's value rating. |
@@ -244,16 +250,16 @@ Step modifiers: `"modes":[...]`, `"variants":[...]`, `"when":PREDICATE`,
 - **`quality`** is
   `{"impact","coverage","criticality","diagnostic","score","note"}`; the
   runner checks the shape and recomputes `score`. Use the `qa-quality` skill
-  to rate a scenario and compute the score, including its independent
-  cheap-model grading; re-rate when the scenario's behaviour or coverage
+  to rate a scenario and compute the score, including its independent blind
+  subagent grading; re-rate when the scenario's behaviour or coverage
   changes.
 
 ## Manage scenarios
 
 - **Rename:** `git mv` the file, change its `scenario` key to the new stem,
-  and replace the old name everywhere it appears (`grep -rn <old> docs tests
-  .agents`), including the "Skipped scenarios" and "Waits for the app's own timers" lists.
-  Cost labels are run labels, so they stay.
+  rename any matching `tests/qa/mutations/<old>[.<label>].patch` files, and
+  replace the old name everywhere it appears (`grep -rn <old> docs tests
+  .agents`). Cost labels are run labels, so they stay.
 - **Split:** give each new file its own header and only the steps its
   behaviour needs; keep every meaningful assertion; refresh `cost`; rate each
   file's `quality`.
@@ -261,9 +267,8 @@ Step modifiers: `"modes":[...]`, `"variants":[...]`, `"when":PREDICATE`,
   in the commit message) or the behaviour is gone. Delete the file and every
   mention of its name.
 - **`skip`** is only for a scenario whose pass or fail the app leaves to
-  chance, until the app is fixed: file the issue, put it in the reason, and
-  add the scenario with its evidence to "Skipped scenarios". It still runs
-  when named.
+  chance, until the app is fixed: file an issue and cite it in the `skip`
+  reason. It still runs when named.
 - **`known_bug`** is for a reproducible app bug that the scenario documents:
   set the issue and the exact failing line. The run then passes only while
   that step fails; once the bug is fixed the run fails with "remove the
@@ -273,16 +278,15 @@ Step modifiers: `"modes":[...]`, `"variants":[...]`, `"when":PREDICATE`,
 
 - Never add `sleep` or a longer timeout to hide a race. Reproduce first:
   run the one run repeatedly (`for i in $(seq 20); do ./scripts/qa.sh
-  <scenario>/<run> || break; done`) and inside full runs, which add load.
+  <scenario>/<run> || break; done`) and under load.
 - If the scenario raced the app (input before the state it depends on), add
   a wait on that observable state.
 - If the app itself drops or misroutes input for a short window (a race in
   the app), file an issue; do not work around it silently.
 - A wait that exists only because QA input is faster than a person can be
   (for example waiting for the column the cursor mirrors before a shortcut)
-  is allowed only with evidence: add the scenario, run, what it waits for,
-  the app race, and failure counts with and without the wait to "Waits for the
-  app's own timers", and file an issue for the race.
+  requires a linked issue and evidence (failure counts with and without the
+  wait) recorded in that issue or PR.
 
 ## Debug a failure
 
@@ -295,20 +299,27 @@ A failed run prints `<scenario>/<run> failed:` with each failure as
 
 The artifact directory holds `failures.txt`, `transcript.jsonl` (every
 command with its reply and `app` snapshot), `tree.txt`, `state.json`,
-`screenshot.png`, `strata.log`, `input.log`, `fixture.txt`, `xvfb.log`, and
-`result.json`. Pass `STRATA_QA_KEEP_ARTIFACTS=1` to keep them for a passing
-run.
+`screenshot.png` (captured via lazy GPU on offscreen hosts and
+`wlr-screencopy-unstable-v1` on `session` hosts, falling back to
+`screenshot.txt` on error or when unresponsive), `strata.log`, `input.log`,
+`fixture.txt`, `sway.log` (for session runs), and `result.json` (plus
+`<name>.png`, or `<name>.txt` fallback, for explicit `screenshot` steps). Pass
+`STRATA_QA_KEEP_ARTIFACTS=1` to keep them for a passing run.
 
 - **A wait timed out.** The line reads `timed out after 15000 ms: <message>
   expected <predicate>, actual <value>`. Compare `actual` with what you
   expected; then read the `app` snapshot in `transcript.jsonl` for the steps
-  before it to find where the state diverged. Check `screenshot.png` for an
-  unexpected dialog or menu, and `strata.log` for errors. If the state is
-  right but named differently, fix the predicate from `tree.txt`.
+  before it to find where the state diverged. Check `screenshot.png` (or its
+  `screenshot.txt` fallback) and `tree.txt` for an unexpected dialog or menu,
+  and `strata.log` for errors. If the state is right but named differently, fix
+  the predicate from `tree.txt`.
 - **A target was not found.** Search `tree.txt` for the role and name. Names
-  come from labels and `accessibility::set_label`, never tooltips; a widget
-  scrolled away is not `present` (use `reveal`, or `"rendered":false` where
-  presence is enough).
+  come from Rune's real AccessKit tree (`strata-components` and `strata-app`),
+  never tooltips; single-leaf controls (options, tabs, menu items, checkboxes,
+  radios, switches) carry their text on the control itself rather than in child
+  `label` nodes, and modal menus or dialogs hide background surfaces while open.
+  A widget scrolled away is not `present` (use `reveal`, or `"rendered":false`
+  where presence is enough).
 - **Focus is not where expected.** `tree.txt` starts with `focus: ...`,
   marked when focus sits on an unmapped widget; such focus shows as `null`
   in the snapshot. Wait for `{"focused":...}` or `{"focused_widget":...}`
@@ -334,7 +345,7 @@ Runner unit tests live in `tests/qa/scenario_tests.rs` and
 `tests/qa/unit_tests.rs`: the custom harness ignores `#[test]` and
 `#[cfg(test)]`, and `no_test_attribute_hides_a_runner_test` rejects them.
 Unit tests run in every `./scripts/qa.sh` run that names no scenario. Script
-tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+tests: `mise run scripts` (`python3 -m unittest discover -s scripts -p 'test_*.py'`).
 
 The main-thread I/O audit also runs through the runner: with
 `STRATA_QA_MAIN_IO` set, `tests/qa/main_io.rs` starts every Strata launch
@@ -352,15 +363,15 @@ traces still appear. See "Main-thread I/O audit" in `docs/testing.md`.
       polling check has a `message`; no `sleep` was added.
 - [ ] Assertions test behaviour, not layout or geometry.
 - [ ] Targets use accessible names; any missing name was added in the app.
-- [ ] Each run passes by name, repeatedly, and in a full `./scripts/qa.sh`;
-      the scenario was shown to fail when the behaviour breaks.
+- [ ] Each run passes by name, repeatedly, and with `./scripts/qa.sh --smoke`
+      (or full `./scripts/qa.sh` when escalation applies); failure detection was
+      verified.
 - [ ] `cost` covers exactly the run labels; `quality`, if present, was
-      re-rated with the `qa-quality` skill and checked by its independent
-      cheap-model grader.
-- [ ] `skip`, `known_bug`, and any wait for the app's own timers carry an
-      issue and are listed in the guide.
-- [ ] A scenario with a `mutation` still catches it:
-      `./scripts/qa-mutation.sh <scenario>`.
+      re-rated with the `qa-quality` skill and checked by an independent blind
+      subagent grader.
+- [ ] Any `skip`, `known_bug`, or timer wait carries a linked issue.
+- [ ] Any matching patches in `tests/qa/mutations/<scenario>[.<label>].patch`
+      still apply and are caught: `./scripts/qa-mutation.sh <scenario>`.
 - [ ] Renamed or removed names are gone from `docs/`, `tests/`, and the
       skills.
 - [ ] `git diff --check` is clean.

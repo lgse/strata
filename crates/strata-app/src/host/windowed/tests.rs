@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use rune::Env;
+
+use super::{
+    LastWindowCloseHooks, SIZE, WindowLaunch, drain_glib, finish_last_window_close_with, window,
+};
+use crate::{
+    application, launch, shell,
+    startup::{self, UiThread},
+    test_support::{in_own_process, view},
+};
+
+#[test]
+fn fresh_normal_launch_does_not_open_portal_offer_popup() {
+    in_own_process(
+        "host::windowed::tests::fresh_normal_launch_does_not_open_portal_offer_popup",
+        &[],
+        || {
+            let dir = PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("strata");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("settings.toml"), "check_for_updates = false\n").unwrap();
+            let marker = dir.join("portal-opt-in-v1");
+            assert!(!marker.exists());
+
+            let ui = UiThread::claim().unwrap();
+            let mut rt = window(WindowLaunch::browser(
+                ui,
+                startup::load_settings(),
+                launch::Initial::Plain(None),
+                None,
+            ))
+            .headless_runtime(SIZE, Env::new(true, 1.0));
+            assert!(shell::window_active(&rt.state) && !rt.state.browser().is_chooser_mode());
+
+            let _ = rt.frame(0.1);
+            let _ = rt.frame(2.5);
+            let (ctx, until) = (
+                glib::MainContext::default(),
+                Instant::now() + Duration::from_millis(200),
+            );
+            while Instant::now() < until {
+                while ctx.iteration(false) {}
+                let _ = rt.frame(0.05);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                !shell::modal_open(&rt.state)
+                    && view::all(&rt.accessibility_json(), &|n| n["role"] == "dialog").is_empty()
+                    && !marker.exists()
+            );
+        },
+    );
+}
+
+#[test]
+fn last_window_close_drains_glib_and_opens_queued_launches_before_shutdown() {
+    in_own_process(
+        "host::windowed::tests::last_window_close_drains_glib_and_opens_queued_launches_before_shutdown",
+        &[],
+        || {
+            let _ui = UiThread::claim().unwrap();
+            let _ = application::take_asked();
+
+            // 1. No pending launch: releases bus name and shuts down subsystems.
+            let released = Rc::new(Cell::new(false));
+            let reclaimed = Rc::new(Cell::new(false));
+            let shut = Rc::new(Cell::new(false));
+            let rearmed = Rc::new(Cell::new(false));
+            let (r, c, s, a) = (
+                Rc::clone(&released),
+                Rc::clone(&reclaimed),
+                Rc::clone(&shut),
+                Rc::clone(&rearmed),
+            );
+            let ended = finish_last_window_close_with(LastWindowCloseHooks {
+                drain: drain_glib,
+                open: || panic!("unexpected open"),
+                release: move || {
+                    r.set(true);
+                    true
+                },
+                reclaim: move || c.set(true),
+                shut_down_subsystems: move || s.set(true),
+                rearm: move || a.set(true),
+            });
+            assert!(ended && released.get() && !reclaimed.get() && shut.get() && !rearmed.get());
+
+            // 2. Forwarded launch queued via GLib invoke before close opens without releasing or shutting down.
+            glib::MainContext::default().invoke(|| {
+                application::queue_event(strata_platform::single_instance::Event::Activate(
+                    strata_platform::single_instance::Activation::default(),
+                ));
+            });
+            let opened = Rc::new(RefCell::new(Vec::new()));
+            let released = Rc::new(Cell::new(false));
+            let reclaimed = Rc::new(Cell::new(false));
+            let shut = Rc::new(Cell::new(false));
+            let rearmed = Rc::new(Cell::new(false));
+            let (o, r, c, s, a) = (
+                Rc::clone(&opened),
+                Rc::clone(&released),
+                Rc::clone(&reclaimed),
+                Rc::clone(&shut),
+                Rc::clone(&rearmed),
+            );
+            let ended = finish_last_window_close_with(LastWindowCloseHooks {
+                drain: drain_glib,
+                open: move || {
+                    let asked = application::take_asked();
+                    let any = !asked.is_empty();
+                    o.borrow_mut().extend(asked);
+                    any
+                },
+                release: move || {
+                    r.set(true);
+                    true
+                },
+                reclaim: move || c.set(true),
+                shut_down_subsystems: move || s.set(true),
+                rearm: move || a.set(true),
+            });
+            assert!(
+                !ended
+                    && !released.get()
+                    && !reclaimed.get()
+                    && !shut.get()
+                    && rearmed.get()
+                    && opened.borrow().len() == 1
+                    && opened.borrow()[0].opening == application::Opening::Present
+            );
+
+            // 3. Activation arriving on GLib while `release()` runs re-claims when primary was claimed,
+            // and skips re-claim when standalone/unclaimed.
+            for was_claimed in [true, false] {
+                let opened = Rc::new(RefCell::new(Vec::new()));
+                let reclaimed = Rc::new(Cell::new(false));
+                let shut = Rc::new(Cell::new(false));
+                let rearmed = Rc::new(Cell::new(false));
+                let (o, c, s, a) = (
+                    Rc::clone(&opened),
+                    Rc::clone(&reclaimed),
+                    Rc::clone(&shut),
+                    Rc::clone(&rearmed),
+                );
+                let ended = finish_last_window_close_with(LastWindowCloseHooks {
+                    drain: drain_glib,
+                    open: move || {
+                        let asked = application::take_asked();
+                        let any = !asked.is_empty();
+                        o.borrow_mut().extend(asked);
+                        any
+                    },
+                    release: move || {
+                        glib::MainContext::default().invoke(|| {
+                            application::queue_event(
+                                strata_platform::single_instance::Event::Activate(
+                                    strata_platform::single_instance::Activation::default(),
+                                ),
+                            );
+                        });
+                        was_claimed
+                    },
+                    reclaim: move || c.set(true),
+                    shut_down_subsystems: move || s.set(true),
+                    rearm: move || a.set(true),
+                });
+                assert!(
+                    !ended
+                        && reclaimed.get() == was_claimed
+                        && !shut.get()
+                        && rearmed.get()
+                        && opened.borrow().len() == 1
+                        && opened.borrow()[0].opening == application::Opening::Present
+                );
+            }
+        },
+    );
+}

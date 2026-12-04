@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/tenxer/go.rs b/crates/strata-app/src/tenxer/go.rs
+--- a/crates/strata-app/src/tenxer/go.rs
++++ b/crates/strata-app/src/tenxer/go.rs
+@@ -291,7 +291,7 @@ fn pinned_feedback(app: &App, location: &Location, name: &str) -> String {
+         .iter()
+         .position(|pinned| pinned == location)
+         .filter(|index| *index < 9)
+-        .map(|index| key_catalog::digit_label(PIN_NUMBERS, (index + 1) as u8))
++        .map(|index| key_catalog::digit_label(PIN_NUMBERS, (index + 2) as u8))
+         .filter(|keys| !keys.is_empty());
+     match keys {
+         Some(keys) => {
