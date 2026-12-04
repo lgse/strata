@@ -1135,6 +1135,7 @@
   "Where the process starts": "プロセスを開始する場所",
   "Which selected entries offer this action": "このアクションを表示する選択項目",
   "Whole selection": "選択全体",
+  "Widen the window to see the preview.": "プレビューを表示するには、ウィンドウの幅を広げてください。",
   "Working folder": "作業フォルダー",
   "Write a .sha256 checksum beside each selected file. Existing checksum files are never replaced.": "選択した各ファイルの横に .sha256 チェックサムを書き込みます。既存のチェックサムファイルが置き換えられることはありません。",
   "Writing data to the drive. Do not unplug it.": "ドライブにデータを書き込んでいます。取り外さないでください。",

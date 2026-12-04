@@ -40,6 +40,7 @@ pub(super) fn drawer() -> DrawerLabels {
     labels.partial_results = tr("Partial results");
     labels.match_of = match_of;
     labels.divider = tr("Preview panel minimum width");
+    labels.narrow = tr("Widen the window to see the preview.");
     labels.detail_descriptions = [tr("Size"), tr("Modified"), tr("Type")];
     labels
 }

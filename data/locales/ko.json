@@ -1135,6 +1135,7 @@
   "Where the process starts": "프로세스가 시작되는 위치",
   "Which selected entries offer this action": "이 동작을 제공할 선택 항목",
   "Whole selection": "선택 전체",
+  "Widen the window to see the preview.": "미리보기를 보려면 창 너비를 늘리세요.",
   "Working folder": "작업 폴더",
   "Write a .sha256 checksum beside each selected file. Existing checksum files are never replaced.": "선택한 각 파일 옆에 .sha256 체크섬을 기록합니다. 기존 체크섬 파일은 절대 바꾸지 않습니다.",
   "Writing data to the drive. Do not unplug it.": "드라이브에 데이터를 쓰는 중입니다. 분리하지 마세요.",

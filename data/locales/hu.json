@@ -1135,6 +1135,7 @@
   "Where the process starts": "Hol indul a folyamat",
   "Which selected entries offer this action": "Mely kijelölt bejegyzések kínálják ezt a műveletet",
   "Whole selection": "Teljes kijelölés",
+  "Widen the window to see the preview.": "Az előnézet megjelenítéséhez szélesítse ki az ablakot.",
   "Working folder": "Munkamappa",
   "Write a .sha256 checksum beside each selected file. Existing checksum files are never replaced.": "Írjon .sha256-ellenőrzőösszeget minden kijelölt fájl mellé. A meglévő ellenőrzőösszeg-fájlok soha nem íródnak felül.",
   "Writing data to the drive. Do not unplug it.": "Adatok írása a meghajtóra. Ne távolítsa el.",

@@ -1135,6 +1135,7 @@
   "Where the process starts": "Где запускается процесс",
   "Which selected entries offer this action": "Для каких выбранных элементов доступно это действие",
   "Whole selection": "Всё выделение",
+  "Widen the window to see the preview.": "Расширьте окно, чтобы увидеть предпросмотр.",
   "Working folder": "Рабочая папка",
   "Write a .sha256 checksum beside each selected file. Existing checksum files are never replaced.": "Записывает контрольную сумму .sha256 рядом с каждым выбранным файлом. Существующие файлы контрольных сумм никогда не заменяются.",
   "Writing data to the drive. Do not unplug it.": "Запись данных на диск. Не отключайте его.",

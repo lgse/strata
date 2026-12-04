@@ -1135,6 +1135,7 @@
   "Where the process starts": "Dove si avvia il processo",
   "Which selected entries offer this action": "Quali elementi selezionati offrono questa azione",
   "Whole selection": "Intera selezione",
+  "Widen the window to see the preview.": "Allarga la finestra per vedere l’anteprima.",
   "Working folder": "Cartella di lavoro",
   "Write a .sha256 checksum beside each selected file. Existing checksum files are never replaced.": "Scrive un checksum .sha256 accanto a ogni file selezionato. I file di checksum esistenti non vengono mai sostituiti.",
   "Writing data to the drive. Do not unplug it.": "Scrittura dei dati sull’unità in corso. Non scollegarla.",

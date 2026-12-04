@@ -106,7 +106,9 @@ Layout constants live in `crates/strata-components/src/preview_drawer/` and
   minimum, then its content hides when less than 240 px would remain beside
   the focused column. In Columns the reserved slot itself never disappears: it
   keeps whatever remains beside the focused column, down to zero, so the
-  columns keep their offset at every width. A hidden preview pauses media and
+  columns keep their offset at every width. When width is what hides a selected
+  file’s preview, the reserved slot asks the user to widen the window. Dismissing
+  the preview clears the hint. A hidden preview pauses media and
   defers loading; widening the window restores it with the same selection and
   manual width. The sidebar
   collapses to a rail while a preview is present and space is short, with 24 px
@@ -237,7 +239,7 @@ instead.
 | Drags, autofit, and restored widths stay within the visible browser area | `tests/qa/scenarios/view_switching/column-autofit-stays-inside.jsonl` |
 | Columns open, swap, and close as described in Column motion | `crates/strata-components/src/columns/` unit tests |
 | Reservation survives closing; Appearance releases it | `tests/qa/scenarios/quick_preview/columns-preview-reopens-after-closing.jsonl` |
-| Narrow windows shrink then hide the preview | `tests/qa/scenarios/quick_preview/narrow-window-keeps-last-column.jsonl` |
+| Narrow windows shrink then hide the preview; the reserved slot asks for a wider window | `tests/qa/scenarios/quick_preview/narrow-window-keeps-last-column.jsonl`, `crates/strata-components/src/preview_drawer/` unit tests |
 | Peek strips reveal clipped columns | `tests/qa/scenarios/preview_session/peek-click-reveals-column.jsonl` |
 | Blank clicks and disabled controls in a showing preview keep the selection; the empty reserved slot clears; preview drags still marquee | `tests/qa/scenarios/background_selection/preview-blank-click-keeps-selection.jsonl`, `disabled-transport-click.jsonl`, `beside-last-column-clears.jsonl` |
 

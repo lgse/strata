@@ -1135,6 +1135,7 @@
   "Where the process starts": "Nơi tiến trình bắt đầu",
   "Which selected entries offer this action": "Những mục được chọn sẽ có hành động này",
   "Whole selection": "Toàn bộ lựa chọn",
+  "Widen the window to see the preview.": "Tăng chiều rộng cửa sổ để xem bản xem trước.",
   "Working folder": "Thư mục làm việc",
   "Write a .sha256 checksum beside each selected file. Existing checksum files are never replaced.": "Ghi tổng kiểm .sha256 cạnh mỗi tệp đã chọn. Các tệp tổng kiểm hiện có không bao giờ bị thay thế.",
   "Writing data to the drive. Do not unplug it.": "Đang ghi dữ liệu vào ổ đĩa. Đừng rút ổ ra.",
