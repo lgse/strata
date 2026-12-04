@@ -48,7 +48,7 @@ quick-xml = "0.41.0"
 regex = "1.13.1"
 resvg = { version = "0.48.1", default-features = false, features = ["text", "system-fonts"] }
 ring = "0.17.14"
-rquickjs = "0.13.0"
+rquickjs = "0.15.0"
 rust-i18n = "4.2.4"
 rust-i18n-support = { version = "4.2.4", features = ["codegen"] }
 rustix = { version = "1.1.4", features = ["fs", "process", "event", "net", "mount", "thread", "stdio", "pipe", "time"] }
