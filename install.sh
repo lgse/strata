@@ -616,7 +616,7 @@ case "$(installer_locale)" in
     [reveal_ready]='Strata giờ xử lý các yêu cầu “Mở vị trí tệp”.'
     [reveal_relogin]='Đã cài dịch vụ FileManager1 nhưng không thể tải lại bus phiên. Hãy đăng xuất rồi đăng nhập lại để dùng Strata cho các yêu cầu “Mở vị trí tệp”.'
     [chooser_hint]='Dùng Strata cho hộp thoại portal. Sẽ khởi động lại dịch vụ; hãy đóng các hộp thoại tệp trước.'
-    [smb]='Chia sẻ mạng Windows'
+    [smb]='Thư mục chia sẻ trên mạng Windows'
     [smb_hint]='Cài hỗ trợ SMB tùy chọn để duyệt các thư mục chia sẻ mạng.'
     [raw]='Hỗ trợ ảnh RAW'
     [raw_hint]='Cài thêm bộ giải mã hình ảnh để xem trước nhiều định dạng hơn.'
