@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use rune::{El, Tx, el, row, text};
 use strata_kit::look::Look;
+use strata_kit::typography::gtk_ui;
 
 use super::count::Count;
 use super::marks::{self, FilterMark};
@@ -17,6 +18,11 @@ pub const BUTTON_HOVER_ALPHA: f32 = 0.15;
 pub const BUTTON_CHECKED_ALPHA: f32 = 0.22;
 pub const BUTTON_RING: f32 = 2.0;
 pub const BUTTON_RADIUS: f32 = 4.0;
+/// GTK's `.shortcut-footer` `min-height`: the footer keeps it at every text size.
+pub(super) const CONTENT_HEIGHT: f32 = 24.0;
+/// The F1 button's 20 px `min-height` inside its 1 px border.
+const BUTTON_HEIGHT: f32 = 22.0;
+const FONT_EM: f32 = 0.85;
 
 /// The footer's words. [`FooterLabels::default`] is Strata's English.
 #[derive(Clone)]
@@ -178,7 +184,7 @@ impl<S: 'static> Footer<S> {
         let base = row()
             .key(self.key.clone())
             .w_full()
-            .h(look.frame.control + 2.0 * look.space.xs)
+            .min_h(CONTENT_HEIGHT + 2.0 * look.space.xs)
             .py(look.space.xs)
             .pl(look.space.xs)
             .pr(look.space.lg)
@@ -282,7 +288,7 @@ fn count_el(look: &Look, key: String, count: &Count) -> El {
             .role("status")
             .label(count.text.clone())
             .description(count.description.clone())
-            .font(k.ty.small)
+            .font(font(look))
             .color(k.c.text_base)
             .truncate_middle()
             .shrink()
@@ -300,7 +306,7 @@ fn count_el(look: &Look, key: String, count: &Count) -> El {
         .child(
             text(name.to_owned())
                 .key(format!("{key}-name"))
-                .font(k.ty.small)
+                .font(font(look))
                 .color(k.c.text_base)
                 .truncate_middle()
                 .shrink()
@@ -310,7 +316,7 @@ fn count_el(look: &Look, key: String, count: &Count) -> El {
         .child(
             text(suffix.to_owned())
                 .key(format!("{key}-suffix"))
-                .font(k.ty.small)
+                .font(font(look))
                 .color(k.c.text_base)
                 .a11y_hidden(),
         )
@@ -343,7 +349,7 @@ fn button<S: 'static>(
         .description(labels.shortcuts_description.clone())
         .checked(open)
         .focusable(true)
-        .h(look.frame.control)
+        .h(BUTTON_HEIGHT)
         .px(look.space.sm)
         .items_center()
         .shrink()
@@ -364,7 +370,7 @@ fn button<S: 'static>(
         .on_press_tx(move |s: &mut S, _tx: &mut Tx| get_mut(s).toggle())
         .child(
             text(labels.shortcuts.clone())
-                .font(k.ty.small)
+                .font(font(look))
                 .color(k.c.text_base)
                 .truncate()
                 .a11y_hidden(),
@@ -374,4 +380,10 @@ fn button<S: 'static>(
     } else {
         b
     }
+}
+
+/// GTK's `.shortcut-footer` `font-size: 0.85em`.
+fn font(look: &Look) -> rune::TextStyle {
+    let ui = look.kit.ty.ui;
+    gtk_ui(ui, FONT_EM, ui.weight)
 }

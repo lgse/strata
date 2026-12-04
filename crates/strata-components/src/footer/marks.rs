@@ -18,7 +18,7 @@ pub fn pill(look: &Look, words: &str) -> El {
 fn pill_el(look: &Look, words: &str, shrink: bool) -> El {
     let k = &look.kit;
     let accent = k.c.text_accent;
-    let height = look.frame.control;
+    let height = look.frame.control.min(super::bar::CONTENT_HEIGHT);
     let radius = look.round(PILL_BASE_RADIUS).min(height / 2.0);
     let font = TextStyle {
         weight: PILL_WEIGHT,
