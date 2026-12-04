@@ -52,6 +52,11 @@ allow = ["BSD-2-Clause"]
 name = "mutate_once"
 allow = ["BSD-2-Clause"]
 
+# Bundled zstd legacy-format decoders; their notice is in THIRD_PARTY_LICENSES.md.
+[[licenses.exceptions]]
+name = "zstd-sys"
+allow = ["BSD-2-Clause"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
