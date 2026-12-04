@@ -1305,7 +1305,7 @@
   "Run diagnostics": "Chạy chẩn đoán",
   "Copy report": "Sao chép báo cáo",
   "Checks the tools and services that previews, locations, devices and desktop integration rely on. Sample files are rendered in the preview sandbox and GitHub is contacted to test the connection. Nothing is changed or installed.": "Kiểm tra các công cụ và dịch vụ dùng cho tính năng xem trước, vị trí, thiết bị và tích hợp hệ thống. Strata kết xuất tệp mẫu trong sandbox và kết nối với GitHub để kiểm tra mạng. Các bước kiểm tra không thay đổi hay cài đặt gì.",
-  "Checks the tools and services that previews, locations, devices and desktop integration rely on. Sample files are rendered in the preview sandbox. Nothing is changed or installed.": "Kiểm tra các công cụ và dịch vụ mà bản xem trước, vị trí, thiết bị và tích hợp máy tính để bàn cần đến. Các tệp mẫu được kết xuất trong hộp cát xem trước. Không có gì bị thay đổi hay cài đặt.",
+  "Checks the tools and services that previews, locations, devices and desktop integration rely on. Sample files are rendered in the preview sandbox. Nothing is changed or installed.": "Kiểm tra các công cụ và dịch vụ dùng cho tính năng xem trước, vị trí, thiết bị và tích hợp hệ thống. Strata kết xuất tệp mẫu trong sandbox. Các bước kiểm tra không thay đổi hay cài đặt gì.",
   "Running checks…": "Đang chạy kiểm tra…",
   "Checking…": "Đang kiểm tra…",
   "Install with:": "Cài đặt bằng:",
