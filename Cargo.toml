@@ -46,7 +46,7 @@ poppler = { package = "poppler-rs", version = "0.26.0" }
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41.0"
 regex = "1.13.1"
-resvg = { version = "0.48.1", default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts"] }
 ring = "0.17.14"
 rquickjs = "0.13.0"
 rust-i18n = "4.2.4"
