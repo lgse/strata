@@ -37,6 +37,7 @@ pub enum Operation {
     PreviewRaw = 13,
     RawMetadata = 14,
     GcodeThumbnail = 15,
+    AppImage = 16,
 }
 
 impl Operation {
@@ -57,6 +58,7 @@ impl Operation {
             13 => Ok(Self::PreviewRaw),
             14 => Ok(Self::RawMetadata),
             15 => Ok(Self::GcodeThumbnail),
+            16 => Ok(Self::AppImage),
             _ => Err(io::Error::other("Unknown browser operation")),
         }
     }

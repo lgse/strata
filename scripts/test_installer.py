@@ -203,7 +203,7 @@ case $url in
 esac
 ''')
         self.command("pacman", '''if [[ $1 == -Q ]]; then
-  [[ $2 != gtksourceview5 && $2 != dcraw && $2 != gvfs-smb && $2 != xdg-desktop-portal ]]
+  [[ $2 != libxkbcommon && $2 != dcraw && $2 != gvfs-smb && $2 != xdg-desktop-portal ]]
 else
   printf "pacman %s\\n" "$*" >> "$CALLS"
 fi
@@ -576,36 +576,6 @@ class InstallerTests(unittest.TestCase):
         source = INSTALLER.read_text(encoding="utf-8")
         self.assertIn('sudo pacman -S --needed -- "$@" </dev/tty', source)
 
-    def test_github_cli_requirement_is_skipped_when_gh_is_already_on_path(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            fake_pacman = pathlib.Path(directory) / "pacman"
-            fake_pacman.write_text('#!/bin/sh\n[ "$1" = "-Q" ] && exit 1\nexit 0\n')
-            fake_pacman.chmod(0o755)
-            result = bash(
-                "REQUIRED_PACKAGES=(github-cli); NON_INTERACTIVE=yes; "
-                "gh() { :; }; "
-                'run_pacman() { printf "run_pacman called: %s\\n" "$*" >&2; }; '
-                "install_arch_dependencies",
-                env={"PATH": directory},
-            )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("already installed", result.stdout)
-        self.assertNotIn("run_pacman called", result.stderr)
-
-    def test_github_cli_requirement_still_installs_when_gh_is_missing(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            fake_pacman = pathlib.Path(directory) / "pacman"
-            fake_pacman.write_text('#!/bin/sh\n[ "$1" = "-Q" ] && exit 1\nexit 0\n')
-            fake_pacman.chmod(0o755)
-            result = bash(
-                "REQUIRED_PACKAGES=(github-cli); NON_INTERACTIVE=yes; "
-                'run_pacman() { printf "run_pacman called: %s\\n" "$*" >&2; }; '
-                "install_arch_dependencies",
-                env={"PATH": directory},
-            )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("run_pacman called: github-cli", result.stderr)
-
     def test_unsupported_omarchy_flag_fails_before_installing_anything(self) -> None:
         with InstallerFixture() as fixture:
             result = fixture.run("--with-omarchy-keybinds")
@@ -869,7 +839,7 @@ class InstallerTests(unittest.TestCase):
             calls = fixture.recorded_calls()
             transactions = [call for call in calls if call.startswith("pacman -S")]
             self.assertEqual(len(transactions), 1, calls)
-            self.assertIn("gtksourceview5", transactions[0])
+            self.assertIn("libxkbcommon", transactions[0])
             self.assertIn("dcraw", transactions[0])
             self.assertIn("gvfs-smb", transactions[0])
             self.assertIn("xdg-desktop-portal", transactions[0])

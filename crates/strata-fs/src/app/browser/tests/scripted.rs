@@ -2,11 +2,10 @@
 
 use super::*;
 
+#[derive(Clone)]
 pub(super) enum FillAnswer {
     Complete(Vec<(&'static str, u64)>),
     Chunks(Vec<Vec<(&'static str, u64)>>, MetadataOutcome),
-    EmptyComplete,
-    TerminalOnly(MetadataOutcome),
     Never,
 }
 
@@ -20,6 +19,7 @@ pub(super) struct FillCall {
 
 pub(super) type DirectoryEmit = Rc<dyn Fn(DirectoryEvent)>;
 
+#[derive(Default)]
 pub(super) struct ScriptedSource {
     pub(super) files: Vec<&'static str>,
     pub(super) dirs: Vec<&'static str>,
@@ -38,16 +38,8 @@ impl ScriptedSource {
     pub(super) fn scripted(files: Vec<&'static str>, script: Vec<FillAnswer>) -> Self {
         Self {
             files,
-            dirs: Vec::new(),
-            uri_base: None,
             script: RefCell::new(script),
-            fill_calls: RefCell::new(Vec::new()),
-            enumerate_calls: RefCell::new(Vec::new()),
-            manual_enumerate: false,
-            missing: RefCell::new(HashSet::new()),
-            unreachable: RefCell::new(HashSet::new()),
-            identities: FolderIdentities::default(),
-            watched: false,
+            ..Self::default()
         }
     }
 
@@ -60,87 +52,63 @@ impl ScriptedSource {
 
     pub(super) fn entry_location(&self, name: &str) -> Location {
         match self.uri_base {
-            Some(base) => Location::uri(format!("{base}/{name}")),
-            None => Location::local(format!("/fixture/{name}")),
+            Some(base) => uri(&format!("{base}/{name}")),
+            None => loc(&format!("/fixture/{name}")),
         }
     }
 
     pub(super) fn listed_entry(&self, name: &'static str, is_dir: bool) -> FileEntry {
+        let kind = if is_dir {
+            EntryKind::Directory
+        } else {
+            EntryKind::File
+        };
         FileEntry {
-            location: self.entry_location(name),
-            native_name: std::ffi::OsString::from(name),
-            thumbnail_path: None,
-            display_name: name.into(),
-            kind: if is_dir {
-                EntryKind::Directory
-            } else {
-                EntryKind::File
-            },
-            size: MetadataValue::Unknown,
-            modified_unix_seconds: MetadataValue::Unknown,
-            created_unix_seconds: MetadataValue::Unknown,
-            mode: MetadataValue::Unknown,
-            recent_unix_seconds: MetadataValue::Unknown,
             is_hidden: name.starts_with('.'),
-            image_dimensions: MetadataValue::Unknown,
-            child_count: MetadataValue::Unknown,
-            duration_seconds: MetadataValue::Unknown,
-            listable: MetadataValue::Unknown,
-            recent_uri: None,
+            ..entry_at(self.entry_location(name), kind)
         }
     }
+
     pub(super) fn answer(
         id: RequestId,
         uri_base: Option<&str>,
         answer: FillAnswer,
-        emit: &Rc<dyn Fn(DirectoryEvent)>,
+        emit: &DirectoryEmit,
     ) {
-        let locate = |name: &str| match uri_base {
-            Some(base) => Location::uri(format!("{base}/{name}")),
-            None => Location::local(format!("/fixture/{name}")),
+        let locate = |n: &str| {
+            uri_base.map_or_else(
+                || loc(&format!("/fixture/{n}")),
+                |b| uri(&format!("{b}/{n}")),
+            )
         };
         let chunk = |rows: &[(&'static str, u64)]| DirectoryEvent::MetadataFilled {
             request_id: id,
             updates: rows
                 .iter()
-                .map(|(name, size)| MetadataUpdate {
-                    location: locate(name),
-                    size: MetadataValue::Known(*size),
+                .map(|(n, sz)| MetadataUpdate {
+                    size: MetadataValue::Known(*sz),
                     modified_unix_seconds: MetadataValue::Known(7),
-                    created_unix_seconds: MetadataValue::Unknown,
-                    mode: MetadataValue::Unknown,
-                    image_dimensions: MetadataValue::Unknown,
-                    child_count: MetadataValue::Unknown,
-                    duration_seconds: MetadataValue::Unknown,
-                    listable: MetadataValue::Unknown,
+                    ..meta_update(locate(n))
                 })
                 .collect(),
+        };
+        let finish = |outcome| {
+            emit(DirectoryEvent::MetadataFinished {
+                request_id: id,
+                outcome,
+            })
         };
         match answer {
             FillAnswer::Complete(rows) => {
                 emit(chunk(&rows));
-                emit(DirectoryEvent::MetadataFinished {
-                    request_id: id,
-                    outcome: MetadataOutcome::Complete,
-                });
+                finish(MetadataOutcome::Complete);
             }
             FillAnswer::Chunks(chunks, outcome) => {
                 for rows in &chunks {
                     emit(chunk(rows));
                 }
-                emit(DirectoryEvent::MetadataFinished {
-                    request_id: id,
-                    outcome,
-                });
+                finish(outcome);
             }
-            FillAnswer::EmptyComplete => emit(DirectoryEvent::MetadataFinished {
-                request_id: id,
-                outcome: MetadataOutcome::Complete,
-            }),
-            FillAnswer::TerminalOnly(outcome) => emit(DirectoryEvent::MetadataFinished {
-                request_id: id,
-                outcome,
-            }),
             FillAnswer::Never => {}
         }
     }
@@ -153,87 +121,63 @@ impl FileSource for ScriptedSource {
         identity: ItemIdentity,
         emit: Rc<dyn Fn(Option<Location>)>,
     ) -> LoadHandle {
-        let missing = |location: &Location| self.missing.borrow().contains(location);
-        emit(self.identities.find(&departed, identity, missing));
+        emit(
+            self.identities
+                .find(&departed, identity, |l| self.missing.borrow().contains(l)),
+        );
         LoadHandle::new(|| {})
     }
 
-    fn validate_location(&self, location: &Location) -> Result<(), LocationValidationError> {
-        if self.missing.borrow().contains(location) {
+    fn validate_location(&self, l: &Location) -> Result<(), LocationValidationError> {
+        if self.missing.borrow().contains(l) {
             Err(LocationValidationError::Missing)
-        } else if self.unreachable.borrow().contains(location) {
+        } else if self.unreachable.borrow().contains(l) {
             Err(LocationValidationError::Unavailable("offline".into()))
         } else {
             Ok(())
         }
     }
 
-    fn supports_metadata_fill(&self, _location: &Location) -> bool {
+    fn supports_metadata_fill(&self, _: &Location) -> bool {
         true
     }
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
+
+    fn enumerate(&self, req: DirectoryRequest, emit: DirectoryEmit) -> LoadHandle {
         if self.manual_enumerate {
-            self.enumerate_calls.borrow_mut().push((request.id, emit));
+            self.enumerate_calls.borrow_mut().push((req.id, emit));
             return LoadHandle::new(|| {});
         }
-        self.identities.stamp(&request, &emit);
-        emit(DirectoryEvent::Batch {
-            request_id: request.id,
-            entries: self
-                .files
-                .iter()
-                .map(|name| self.listed_entry(name, false))
-                .chain(self.dirs.iter().map(|name| self.listed_entry(name, true)))
-                .collect(),
-        });
-        emit(DirectoryEvent::Finished {
-            request_id: request.id,
-            truncated: false,
-            can_trash: None,
-            can_delete: None,
-        });
+        self.identities.stamp(&req, &emit);
+        let entries = self
+            .files
+            .iter()
+            .map(|n| self.listed_entry(n, false))
+            .chain(self.dirs.iter().map(|n| self.listed_entry(n, true)))
+            .collect();
+        emit(batch_event(req.id, entries));
+        emit(finish_event(req.id));
         LoadHandle::new(|| {})
     }
 
-    fn fill_metadata(
-        &self,
-        request: MetadataRequest,
-        emit: Rc<dyn Fn(DirectoryEvent)>,
-    ) -> LoadHandle {
-        let id = request.id;
-        let full = request.full;
-        let entries = request.entries.clone();
+    fn fill_metadata(&self, req: MetadataRequest, emit: DirectoryEmit) -> LoadHandle {
         let answer = self.script.borrow_mut().pop();
-        match answer {
-            Some(FillAnswer::Never) | None => {
-                self.fill_calls.borrow_mut().push(FillCall {
-                    id,
-                    full,
-                    include_icon_details: request.include_icon_details,
-                    entries,
-                    emit,
-                });
-            }
-            Some(answer) => {
-                self.fill_calls.borrow_mut().push(FillCall {
-                    id,
-                    full,
-                    include_icon_details: request.include_icon_details,
-                    entries,
-                    emit: emit.clone(),
-                });
-                Self::answer(id, self.uri_base, answer, &emit);
-            }
+        let id = req.id;
+        self.fill_calls.borrow_mut().push(FillCall {
+            id,
+            full: req.full,
+            include_icon_details: req.include_icon_details,
+            entries: req.entries,
+            emit: emit.clone(),
+        });
+        if let Some(answer) = answer
+            && !matches!(answer, FillAnswer::Never)
+        {
+            Self::answer(id, self.uri_base, answer, &emit);
         }
         LoadHandle::new(|| {})
     }
 
-    fn watch(
-        &self,
-        _location: Location,
-        _include_hidden: bool,
-        _notify: Rc<dyn Fn(DirectoryChange)>,
-    ) -> Option<LoadHandle> {
+    fn watch(&self, _: Location, _: bool, _: WatchCallback) -> Option<LoadHandle> {
         self.watched.then(|| LoadHandle::new(|| {}))
     }
 }
@@ -247,8 +191,6 @@ pub(super) fn scripted_browser(
 ) {
     let source = Rc::new(source);
     let browser = Browser::new(source.clone());
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    browser.observe(move |event| observed.borrow_mut().push(event.clone()));
+    let events = observe_events(&browser);
     (browser, events, source)
 }

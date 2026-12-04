@@ -8,27 +8,31 @@ mod trash_entries;
 use super::super::move_restore_path;
 use super::fs_quirks::{Op, OverEmptyDirectory, Racer, Support};
 use super::*;
-use crate::services::{CancelledOperation, KeptCause, KeptItem, SpecialKind, TransferReport};
+use crate::services::{KeptCause, KeptItem, SpecialKind, TransferReport};
 use rustix::io::Errno;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink};
 
-fn restore_path(
-    source: &Path,
-    destination: &Path,
-    allowed: &Path,
-) -> Result<TransferReport, glib::Error> {
-    glib::MainContext::default()
-        .block_on(move_restore_path(
-            source.to_path_buf(),
-            destination.to_path_buf(),
-            allowed.to_path_buf(),
-            Arc::default(),
-            gio::Cancellable::new(),
-        ))
-        .map(|(report, _)| report)
+fn restore_path(src: &Path, dst: &Path, allowed: &Path) -> Result<TransferReport, glib::Error> {
+    let f = move_restore_path(
+        src.to_path_buf(),
+        dst.to_path_buf(),
+        allowed.to_path_buf(),
+        Arc::default(),
+        gio::Cancellable::new(),
+    );
+    glib::MainContext::default().block_on(f).map(|(r, _)| r)
 }
 
-/// A fixture with `source` and `destination` paths under a temporary root.
+fn with_before(mut q: Quirks, op: Op, name: &'static str, r: Racer) -> Quirks {
+    q.before.push((op, name, 0, r));
+    q
+}
+
+fn with_fail(mut q: Quirks, op: Op, name: &'static str, err: Errno) -> Quirks {
+    q.fail.push((op, name, 0, err));
+    q
+}
+
 struct RestoreFixture {
     root: tempfile::TempDir,
     source: PathBuf,
@@ -36,254 +40,111 @@ struct RestoreFixture {
 }
 
 impl RestoreFixture {
-    fn new() -> io::Result<Self> {
+    fn new(dir: bool) -> io::Result<Self> {
         let root = tempfile::tempdir()?;
-        let source = root.path().join("source");
-        let destination = root.path().join("destination");
+        let (source, destination) = (root.path().join("source"), root.path().join("destination"));
+        if dir {
+            fs::create_dir(&source)?;
+            fs::write(source.join("contents"), b"original")?;
+        } else {
+            fs::write(&source, b"original")?;
+        }
         Ok(Self {
             root,
             source,
             destination,
         })
     }
-
-    /// Writes `original` to the source file, or to `contents` in the source folder.
-    fn seed(&self, directory: bool) -> io::Result<()> {
-        if directory {
-            fs::create_dir(&self.source)?;
-            fs::write(self.source.join("contents"), b"original")
-        } else {
-            fs::write(&self.source, b"original")
-        }
-    }
-
-    fn path(&self) -> &Path {
-        self.root.path()
-    }
-
-    fn install(&self, quirks: Quirks) -> FsQuirks {
-        FsQuirks::install(self.root.path(), quirks)
-    }
-
     fn restore(&self) -> Result<TransferReport, glib::Error> {
         restore_path(&self.source, &self.destination, self.root.path())
     }
-
-    fn restore_cancellable(&self, cancellable: gio::Cancellable) -> Result<(), glib::Error> {
-        glib::MainContext::default()
-            .block_on(move_restore_path(
-                self.source.clone(),
-                self.destination.clone(),
-                self.root.path().to_path_buf(),
-                Arc::default(),
-                cancellable,
-            ))
-            .map(drop)
-    }
-
-    /// The path `seed` wrote `original` to.
-    fn seeded(&self, directory: bool) -> PathBuf {
-        if directory {
-            self.source.join("contents")
-        } else {
-            self.source.clone()
-        }
-    }
-
-    /// Where the seeded contents land once the source is restored.
-    fn restored(&self, directory: bool) -> PathBuf {
-        if directory {
-            self.destination.join("contents")
-        } else {
-            self.destination.clone()
-        }
+    fn restore_cancel(&self, cancel: gio::Cancellable) -> Result<(), glib::Error> {
+        let f = move_restore_path(
+            self.source.clone(),
+            self.destination.clone(),
+            self.root.path().to_path_buf(),
+            Arc::default(),
+            cancel,
+        );
+        glib::MainContext::default().block_on(f).map(drop)
     }
 }
 
-fn writes(path: &Path, contents: &'static [u8]) -> Racer {
-    let path = path.to_path_buf();
-    Box::new(move || {
-        fs::write(&path, contents).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-    })
+fn writes(path: &Path, data: &'static [u8]) -> Racer {
+    let p = path.to_path_buf();
+    Box::new(move || fs::write(&p, data).expect("write"))
 }
 
-/// Moves the source aside to `retained` and puts a replacement at its name.
 fn replaces_source(source: &Path, retained: &Path) -> Racer {
-    let (raced, retained) = (source.to_path_buf(), retained.to_path_buf());
+    let (s, r) = (source.to_path_buf(), retained.to_path_buf());
     Box::new(move || {
-        fs::rename(&raced, &retained).expect("retain original source");
-        fs::write(&raced, b"replacement").expect("replace source");
+        fs::rename(&s, &r).expect("retain");
+        fs::write(&s, b"replacement").expect("replace");
     })
 }
 
-fn set_user_xattr(file: &fs::File) -> io::Result<()> {
-    rustix::fs::fsetxattr(
-        file,
-        "user.strata-test",
-        b"metadata",
-        rustix::fs::XattrFlags::empty(),
-    )
-    .map_err(io::Error::from)
-}
-
-fn user_xattr(path: &Path) -> io::Result<Vec<u8>> {
-    let mut value = [0u8; 32];
-    let count = rustix::fs::getxattr(path, "user.strata-test", &mut value[..])?;
-    Ok(value[..count].to_vec())
-}
-
-/// A volume's `.Trash-<uid>` with its `files` and `info` folders.
-struct VolumeTrash {
-    trash: PathBuf,
-}
+struct VolumeTrash(PathBuf);
 
 impl VolumeTrash {
     fn create(root: &Path) -> io::Result<Self> {
-        let uid = rustix::process::getuid().as_raw();
-        Self::create_at(root.join(format!(".Trash-{uid}")))
+        Self::at(root.join(format!(".Trash-{}", rustix::process::getuid().as_raw())))
     }
-
-    fn create_at(trash: PathBuf) -> io::Result<Self> {
+    fn at(trash: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(trash.join("files"))?;
         fs::create_dir_all(trash.join("info"))?;
-        Ok(Self { trash })
+        Ok(Self(trash))
     }
-
-    fn files(&self) -> PathBuf {
-        self.trash.join("files")
+    fn file(&self, n: &str) -> PathBuf {
+        self.0.join("files").join(n)
     }
-
-    fn file(&self, name: &str) -> PathBuf {
-        self.files().join(name)
+    fn info(&self, n: &str) -> PathBuf {
+        self.0.join("info").join(format!("{n}.trashinfo"))
     }
-
-    fn info(&self, name: &str) -> PathBuf {
-        self.trash.join("info").join(format!("{name}.trashinfo"))
-    }
-
-    fn add_info(&self, name: &str, orig_path: &str) -> io::Result<()> {
-        fs::write(self.info(name), format!("[Trash Info]\nPath={orig_path}\n"))
-    }
-
-    fn add_dated_info(&self, name: &str, orig_path: &str) -> io::Result<()> {
+    fn add_info(&self, n: &str, orig: &str) -> io::Result<()> {
         fs::write(
-            self.info(name),
-            format!("[Trash Info]\nPath={orig_path}\nDeletionDate=2026-01-01T00:00:00\n"),
+            self.info(n),
+            format!("[Trash Info]\nPath={orig}\nDeletionDate=2026-01-01T00:00:00\n"),
         )
     }
 }
 
-fn trashed_file(source: &Path, destination: &Path) -> RestoreTrashItem {
+fn trashed(s: &Path, d: &Path, dir: bool) -> RestoreTrashItem {
     RestoreTrashItem {
-        entry: file_entry(source),
-        destination: destination.to_path_buf(),
-    }
-}
-
-fn trashed_directory(source: &Path, destination: &Path) -> RestoreTrashItem {
-    RestoreTrashItem {
-        entry: directory_entry(source),
-        destination: destination.to_path_buf(),
+        entry: if dir {
+            directory_entry(s)
+        } else {
+            file_entry(s)
+        },
+        destination: d.to_path_buf(),
     }
 }
 
 type Recorded = Rc<RefCell<Vec<OperationEvent>>>;
 
 fn recording() -> (Recorded, Rc<dyn Fn(OperationEvent)>) {
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let emitted = events.clone();
-    (
-        events,
-        Rc::new(move |event| emitted.borrow_mut().push(event)),
-    )
+    let ev = Rc::new(RefCell::new(Vec::new()));
+    let em = ev.clone();
+    (ev, Rc::new(move |e| em.borrow_mut().push(e)))
 }
 
-fn start_restore(id: u64, items: Vec<RestoreTrashItem>) -> (LoadHandle, Recorded) {
-    let (events, emit) = recording();
-    let operation = LocalOperationProvider.restore(
-        RestoreRequest {
-            id: OperationRequestId(id),
-            source: RestoreSource::TrashEntries(items),
-        },
-        emit,
-    );
-    (operation, events)
-}
-
-/// Restores the Trash entries and returns every event up to the restore's end.
 fn restore_entries(id: u64, items: Vec<RestoreTrashItem>) -> Vec<OperationEvent> {
-    let (_operation, events) = start_restore(id, items);
-    wait_for_restore(&events);
-    events.take()
-}
-
-fn kept_in_trash(events: &[OperationEvent]) -> Vec<KeptItem> {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            OperationEvent::ItemsReported { report, .. } => Some(report.kept_in_trash.clone()),
-            _ => None,
-        })
-        .flatten()
-        .collect()
-}
-
-fn assert_restored(events: &[OperationEvent], row: &str) {
-    assert!(
-        matches!(events.last(), Some(OperationEvent::Restored { .. })),
-        "{row}: {events:?}"
-    );
-}
-
-fn assert_restore_failed(events: &[OperationEvent], needle: &str) {
-    assert!(
-        matches!(
-            events.last(),
-            Some(OperationEvent::RestoreCompletedWithErrors { message, .. })
-                if message.contains(needle)
-        ),
-        "{events:?}"
-    );
-}
-
-fn cancelled_result<'a>(events: &'a [OperationEvent], row: &str) -> &'a CancelledOperation {
-    let Some(OperationEvent::Cancelled { result, .. }) = events.last() else {
-        panic!("{row}: expected a cancel, got {events:?}");
+    let (ev, emit) = recording();
+    let req = RestoreRequest {
+        id: OperationRequestId(id),
+        source: RestoreSource::TrashEntries(items),
     };
-    result
+    let _op = LocalOperationProvider.restore(req, emit);
+    wait_for_restore(&ev);
+    ev.take()
 }
 
-/// The items a cancel completed, failed and did not attempt.
-fn outcome(result: &CancelledOperation) -> (Vec<Location>, Vec<Location>, Vec<Location>) {
+fn cancelled_outcome(events: &[OperationEvent]) -> (Vec<Location>, Vec<Location>, Vec<Location>) {
+    let Some(OperationEvent::Cancelled { result, .. }) = events.last() else {
+        panic!("{events:?}");
+    };
     (
         result.completed.clone(),
         result.failed.clone(),
         result.not_attempted.clone(),
     )
-}
-
-fn expect_contents(expected: &[(PathBuf, &[u8])]) {
-    for (path, contents) in expected {
-        let read = fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        assert_eq!(read, *contents, "{}", path.display());
-    }
-}
-
-/// Asserts that nothing is at the paths, following symlinks as `exists` does.
-fn expect_gone(paths: &[&Path]) {
-    for path in paths {
-        assert!(!path.exists(), "{}", path.display());
-    }
-}
-
-fn expect_no_entry(paths: &[&Path]) {
-    for path in paths {
-        assert!(fs::symlink_metadata(path).is_err(), "{}", path.display());
-    }
-}
-
-fn expect_entries(paths: &[&Path]) {
-    for path in paths {
-        assert!(fs::symlink_metadata(path).is_ok(), "{}", path.display());
-    }
 }

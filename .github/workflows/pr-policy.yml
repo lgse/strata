@@ -8,10 +8,14 @@ permissions:
   contents: read
   pull-requests: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   policy:
     name: Metadata policy
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Validate pull request metadata
@@ -92,7 +96,7 @@ jobs:
 
   type-label:
     name: Type label
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       pull-requests: write
 
@@ -118,7 +122,7 @@ jobs:
             const pr = context.payload.pull_request;
             const match = pr.title.match(/^([a-z]+)(?:\(([^)]*)\))?(!)?:/);
             const wanted = new Set();
-            if (match?.[2] === "deps" && ["fix", "chore"].includes(match[1])) {
+            if (match?.[2] === "deps" && ["fix", "chore", "build"].includes(match[1])) {
               wanted.add("deps");
             } else if (match && typeLabels[match[1]]) {
               wanted.add(typeLabels[match[1]]);

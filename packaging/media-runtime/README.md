@@ -1,5 +1,7 @@
 # Private media runtime patch kit (#779)
 
+> **Archived (1.x GTK/GStreamer series):** This opt-in patch kit is preserved for historical reference from the 1.x release series. Strata's Rune build does not link GTK 4 or GStreamer and does not use these patches or probes.
+
 This directory preserves an experimental GStreamer fix, pinned source archives,
 and standalone reproducers for [#779](https://github.com/lgse/strata/issues/779).
 It is independent of the [diagnostics PR #782](https://github.com/lgse/strata/pull/782).
@@ -189,8 +191,8 @@ version accepting a patch cleanly does not prove that its ownership rules or ABI
 remain compatible. Review the changed implementation, rerun baseline/candidate
 regressions, and update source hashes and evidence as one change. Retire a patch
 only when the upstream equivalent is verified by the regression, not merely
-because the version number increased. See the maintenance rule in
-[AGENTS.md](../../AGENTS.md#private-media-runtime-patches).
+because the version number increased. See the note in
+[AGENTS.md](../../AGENTS.md#archived-media-runtime-patch-kit).
 
 Upstream check on 2026-09-10 (source inspection, **not** a runtime retest):
 

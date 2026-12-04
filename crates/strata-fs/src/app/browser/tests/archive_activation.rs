@@ -3,103 +3,45 @@
 use super::*;
 
 #[test]
-fn activating_recognized_local_archive_requests_extraction() {
+fn archive_activation_routes_extract_vs_open_by_mode_and_entry_kind() {
     let browser = Browser::new(Rc::new(ArchiveFileSource));
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-    browser.navigate(Location::local("/fixture"));
+    let events = observe_events(&browser);
+    browser.navigate(loc("/fixture"));
+    let zip = loc("/fixture/archive.zip");
 
-    events.borrow_mut().clear();
-    browser.activate(0, 0);
-    assert!(events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::ExtractRequested { entry }
-            if entry.location == Location::local("/fixture/archive.zip")
-    )));
+    let routes: [fn(&Rc<Browser>); 4] = [
+        |b| b.activate(0, 0),
+        |b| b.activate_in_place(0, 0),
+        |b| {
+            b.select(0, 0);
+            b.activate_focused();
+        },
+        |b| {
+            b.select(0, 0);
+            b.activate_focused_in_place();
+        },
+    ];
+    for route in routes {
+        events.borrow_mut().clear();
+        route(&browser);
+        assert!(has_ev!(events, BrowserEvent::ExtractRequested { entry } if entry.location == zip));
+    }
 
-    events.borrow_mut().clear();
-    browser.activate_in_place(0, 0);
-    assert!(events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::ExtractRequested { entry }
-            if entry.location == Location::local("/fixture/archive.zip")
-    )));
+    // Non-archive, remote archive, and non-file socket.zip open externally instead of extracting.
+    for (pos, expected) in [
+        (1, loc("/fixture/notes.txt")),
+        (2, uri("sftp://example.com/remote-archive.zip")),
+        (3, loc("/fixture/socket.zip")),
+    ] {
+        events.borrow_mut().clear();
+        browser.activate(0, pos);
+        assert!(!has_ev!(events, BrowserEvent::ExtractRequested { .. }));
+        assert!(has_ev!(events, BrowserEvent::OpenRequested { location } if *location == expected));
+    }
 
-    events.borrow_mut().clear();
-    browser.select(0, 0);
-    browser.activate_focused();
-    assert!(events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::ExtractRequested { entry }
-            if entry.location == Location::local("/fixture/archive.zip")
-    )));
-
-    events.borrow_mut().clear();
-    browser.select(0, 0);
-    browser.activate_focused_in_place();
-    assert!(events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::ExtractRequested { entry }
-            if entry.location == Location::local("/fixture/archive.zip")
-    )));
-}
-
-#[test]
-fn activating_archive_in_chooser_mode_opens_for_selection() {
-    let browser = Browser::new(Rc::new(ArchiveFileSource));
+    // Chooser mode opens recognized local archive for selection instead of extracting.
     browser.set_chooser_mode(true);
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-    browser.navigate(Location::local("/fixture"));
-
     events.borrow_mut().clear();
     browser.activate(0, 0);
-    assert!(events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::OpenRequested { location }
-            if location == &Location::local("/fixture/archive.zip")
-    )));
-}
-
-#[test]
-fn activating_non_archive_file_or_remote_archive_opens_externally() {
-    let browser = Browser::new(Rc::new(ArchiveFileSource));
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let observed = events.clone();
-    browser.observe(move |event| observed.borrow_mut().push(event.clone()));
-    browser.navigate(Location::local("/fixture"));
-
-    events.borrow_mut().clear();
-    browser.activate(0, 1);
-    assert!(events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::OpenRequested { location }
-            if location == &Location::local("/fixture/notes.txt")
-    )));
-
-    events.borrow_mut().clear();
-    browser.activate(0, 2);
-    assert!(events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::OpenRequested { location }
-            if location == &Location::uri("sftp://example.com/remote-archive.zip")
-    )));
-
-    events.borrow_mut().clear();
-    browser.activate(0, 3);
-    assert!(
-        !events
-            .borrow()
-            .iter()
-            .any(|event| matches!(event, BrowserEvent::ExtractRequested { .. })),
-        "{:?}",
-        events.borrow()
-    );
-    assert!(events.borrow().iter().any(|event| matches!(
-        event,
-        BrowserEvent::OpenRequested { location }
-            if location == &Location::local("/fixture/socket.zip")
-    )));
+    assert!(has_ev!(events, BrowserEvent::OpenRequested { location } if *location == zip));
 }

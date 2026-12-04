@@ -11,7 +11,7 @@ use super::bounded_output_with_timeout;
 const NEW_SUBFILE_TYPE: Tag = Tag(exif::Context::Tiff, 254);
 const DEFAULT_CROP_SIZE: Tag = Tag(exif::Context::Tiff, 50720);
 
-pub fn read(input: &Path) -> Result<Vec<u8>, String> {
+fn read_metadata(input: &Path) -> RawMetadata {
     let mut metadata = RawMetadata::default();
     for tool in ["raw-identify", "dcraw"] {
         let mut command = Command::new(tool);
@@ -48,6 +48,19 @@ pub fn read(input: &Path) -> Result<Vec<u8>, String> {
         metadata.iso = metadata.iso.or(exif.iso);
         metadata.gps = exif.gps;
     }
+    metadata
+}
+
+pub(super) fn source_dimensions(input: &Path) -> Option<(i32, i32)> {
+    let (width, height) = read_metadata(input).dimensions?;
+    let width = i32::try_from(width).ok()?;
+    let height = i32::try_from(height).ok()?;
+    ((1..=1_000_000).contains(&width) && (1..=1_000_000).contains(&height))
+        .then_some((width, height))
+}
+
+pub fn read(input: &Path) -> Result<Vec<u8>, String> {
+    let metadata = read_metadata(input);
     let bytes = serde_json::to_vec(&metadata).map_err(|error| error.to_string())?;
     let metadata = RawMetadata::from_json(&bytes)?;
     serde_json::to_vec(&metadata).map_err(|error| error.to_string())

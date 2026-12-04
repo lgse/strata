@@ -88,7 +88,9 @@ impl NavigationState {
         }
         adopt_selected_locations(column, fill, true);
         let focused = order[cursor];
-        Some((depth, focused, column.selected_positions().to_vec()))
+        let positions = column.selected_positions().to_vec();
+        self.bump_selection_revision();
+        Some((depth, focused, positions))
     }
 
     pub fn toggle_visual_cursor(

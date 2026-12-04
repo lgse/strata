@@ -4,9 +4,8 @@
 
 Usage: scripts/catppuccin_icons.py <path-to-catppuccin/vscode-icons-checkout>
 
-Copies the `icons/css-variables/*.svg` files Strata uses into `data/icons/catppuccin/`,
-rewrites `src/ui/browser/entry/catppuccin.rs` from `src/defaults/fileIcons.ts`, and
-refreshes the `icons/catppuccin/` entries in `data/strata.gresource.xml`.
+Copies the `icons/css-variables/*.svg` files Strata uses into `crates/strata-kit/icons/catppuccin/`
+and rewrites `crates/strata-app/src/entry_icon/catppuccin.rs` from `src/defaults/fileIcons.ts`.
 """
 
 from __future__ import annotations
@@ -18,9 +17,8 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-ICON_DIR = REPO / "data/icons/catppuccin"
-MODULE = REPO / "src/ui/browser/entry/catppuccin.rs"
-GRESOURCE = REPO / "data/strata.gresource.xml"
+ICON_DIR = REPO / "crates/strata-kit/icons/catppuccin"
+MODULE = REPO / "crates/strata-app/src/entry_icon/catppuccin.rs"
 PREFIX = "strata-ctp-"
 
 # Non-code categories keep Strata's Lucide icons, and a few upstream files render
@@ -98,15 +96,6 @@ def render_module(used: list[str], names: dict[str, str], extensions: dict[str, 
     return "\n".join(lines)
 
 
-def update_gresource(used: list[str]) -> None:
-    text = GRESOURCE.read_text()
-    text = re.sub(r"    <file>icons/catppuccin/[^<]+</file>\n", "", text)
-    entries = "".join(f"    <file>icons/catppuccin/{PREFIX}{icon}.svg</file>\n" for icon in used)
-    marker = "  </gresource>\n"
-    assert text.count(marker) == 1
-    GRESOURCE.write_text(text.replace(marker, entries + marker))
-
-
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__, file=sys.stderr)
@@ -132,7 +121,6 @@ def main() -> int:
             upstream / "icons/css-variables" / f"{icon}.svg", ICON_DIR / f"{PREFIX}{icon}.svg"
         )
     MODULE.write_text(render_module(used, names, extensions))
-    update_gresource(used)
     print(json.dumps({"icons": len(used), "names": len(names), "extensions": len(extensions)}))
     return 0
 

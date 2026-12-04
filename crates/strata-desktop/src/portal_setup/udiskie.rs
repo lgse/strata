@@ -276,12 +276,23 @@ fn install_at(context: &SetupContext, executable: &Path) -> Result<PathBuf, Stri
         file_mode(&yml)
     };
 
-    let created_directory = create_directories(&yml, &state_directory)?;
+    let backup_path = existing_state
+        .is_none()
+        .then(|| backup_path(&state_directory, source_format))
+        .flatten();
+    let original_backup = backup_path.as_deref().map(snapshot_config).transpose()?;
+
+    let created = create_directories(&yml, &state_directory)?;
     let created_config_directory = existing_state
         .as_ref()
-        .map_or(created_directory, |state| state.created_config_directory);
-    if existing_state.is_none() {
-        back_up_original(&state_directory, source_format, &original, mode)?;
+        .map_or(created.config.is_some(), |state| {
+            state.created_config_directory
+        });
+    if existing_state.is_none()
+        && let Err(error) = back_up_original(&state_directory, source_format, &original, mode)
+    {
+        created.clean_up();
+        return Err(error);
     }
 
     let written = (|| {
@@ -305,36 +316,94 @@ fn install_at(context: &SetupContext, executable: &Path) -> Result<PathBuf, Stri
     })();
 
     if let Err(error) = written {
-        for (path, snapshot) in [
-            (&yml, &original_yml),
-            (&json, &original_json),
-            (&state_path, &original_state),
-        ] {
-            if let Err(rollback) = restore_snapshot(path, snapshot) {
-                return Err(rust_i18n::t!(
-                    "%{error}; rollback failed: %{rollback}",
-                    error = error,
-                    rollback = rollback
-                )
-                .into_owned());
-            }
+        let mut snapshots = vec![
+            (yml.as_path(), &original_yml),
+            (json.as_path(), &original_json),
+            (state_path.as_path(), &original_state),
+        ];
+        if let (Some(path), Some(snapshot)) = (backup_path.as_deref(), original_backup.as_ref()) {
+            snapshots.push((path, snapshot));
         }
-        return Err(error);
+        return Err(rollback_install(error, &snapshots, created));
     }
     Ok(yml)
 }
 
-/// Creates the udiskie and state directories, reporting whether the udiskie
-/// one is new so uninstall can remove it again.
-fn create_directories(yml: &Path, state_directory: &Path) -> Result<bool, String> {
-    let mut created = false;
-    if let Some(parent) = yml.parent() {
-        created = !parent.exists();
-        fs::create_dir_all(parent).map_err(|error| path_error("create", parent, error))?;
+type FileSnapshot = Option<(Vec<u8>, u32)>;
+
+#[derive(Clone, Copy)]
+struct CreatedDirectories<'a> {
+    config: Option<&'a Path>,
+    state: Option<&'a Path>,
+}
+
+impl CreatedDirectories<'_> {
+    fn clean_up(self) {
+        if let Some(directory) = self.config {
+            remove_empty_directory(directory);
+        }
+        if let Some(directory) = self.state {
+            remove_empty_directory(directory);
+        }
     }
-    fs::create_dir_all(state_directory)
-        .map_err(|error| path_error("create", state_directory, error))?;
-    Ok(created)
+}
+
+fn rollback_install(
+    error: String,
+    snapshots: &[(&Path, &FileSnapshot)],
+    created: CreatedDirectories<'_>,
+) -> String {
+    let mut rollback_error = None;
+    for (path, snapshot) in snapshots {
+        if let Err(rollback) = restore_snapshot(path, snapshot)
+            && rollback_error.is_none()
+        {
+            rollback_error = Some(rollback);
+        }
+    }
+    created.clean_up();
+    match rollback_error {
+        Some(rollback) => rust_i18n::t!(
+            "%{error}; rollback failed: %{rollback}",
+            error = error,
+            rollback = rollback
+        )
+        .into_owned(),
+        None => error,
+    }
+}
+
+fn create_directories<'a>(
+    yml: &'a Path,
+    state_directory: &'a Path,
+) -> Result<CreatedDirectories<'a>, String> {
+    let config = match yml.parent() {
+        Some(parent) => {
+            let created = !parent.exists();
+            fs::create_dir_all(parent).map_err(|error| path_error("create", parent, error))?;
+            created.then_some(parent)
+        }
+        None => None,
+    };
+    let state_created = !state_directory.exists();
+    if let Err(error) = fs::create_dir_all(state_directory) {
+        if let Some(parent) = config {
+            remove_empty_directory(parent);
+        }
+        return Err(path_error("create", state_directory, error));
+    }
+    Ok(CreatedDirectories {
+        config,
+        state: state_created.then_some(state_directory),
+    })
+}
+
+fn backup_path(state_directory: &Path, source_format: SourceFormat) -> Option<PathBuf> {
+    match source_format {
+        SourceFormat::Yaml => Some(state_directory.join(YAML_BACKUP)),
+        SourceFormat::Json => Some(state_directory.join(JSON_BACKUP)),
+        SourceFormat::Missing => None,
+    }
 }
 
 /// Keeps the user's original bytes so uninstall can put them back verbatim.
@@ -344,10 +413,9 @@ fn back_up_original(
     original: &[u8],
     mode: u32,
 ) -> Result<(), String> {
-    match source_format {
-        SourceFormat::Yaml => write_config(&state_directory.join(YAML_BACKUP), original, mode),
-        SourceFormat::Json => write_config(&state_directory.join(JSON_BACKUP), original, mode),
-        SourceFormat::Missing => Ok(()),
+    match backup_path(state_directory, source_format) {
+        Some(path) => write_config(&path, original, mode),
+        None => Ok(()),
     }
 }
 
@@ -447,8 +515,6 @@ fn restore_yaml_source(
     }
 }
 
-/// The backed-up original bytes when the restored settings still match them,
-/// so comments and formatting survive; `None` keeps later user edits instead.
 fn unchanged_original(
     restored: &Mapping,
     backup: &Path,
@@ -832,7 +898,7 @@ fn validate_managed(path: &Path, executable: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn snapshot_config(path: &Path) -> Result<Option<(Vec<u8>, u32)>, String> {
+fn snapshot_config(path: &Path) -> Result<FileSnapshot, String> {
     ensure_udiskie_target(path)?;
     match fs::read(path) {
         Ok(bytes) => Ok(Some((bytes, file_mode(path)))),
@@ -841,7 +907,7 @@ fn snapshot_config(path: &Path) -> Result<Option<(Vec<u8>, u32)>, String> {
     }
 }
 
-fn restore_snapshot(path: &Path, snapshot: &Option<(Vec<u8>, u32)>) -> Result<(), String> {
+fn restore_snapshot(path: &Path, snapshot: &FileSnapshot) -> Result<(), String> {
     match snapshot {
         Some((bytes, mode)) => write_config(path, bytes, *mode),
         None => remove_if_exists(path),

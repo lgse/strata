@@ -186,13 +186,71 @@ fn the_first_blocker_that_still_resolves_is_offered_as_what_it_would_show() -> s
 
 #[test]
 fn a_blocker_on_a_stalled_mount_is_given_up_on() {
+    let fixture = tempfile::tempdir().expect("fixture");
     let (release, stalled) = std::sync::mpsc::channel::<()>();
     let started = std::time::Instant::now();
-    let found = PrivateContext::new().block_on(verify(Duration::from_millis(20), move || {
-        let _ = stalled.recv_timeout(Duration::from_secs(5));
-        Some(())
-    }));
+    let found = PrivateContext::new().block_on(verify(
+        fixture.path(),
+        Duration::from_millis(20),
+        move |_| {
+            let _ = stalled.recv_timeout(Duration::from_secs(5));
+            Some(())
+        },
+    ));
     assert_eq!(found, None);
     assert!(started.elapsed() < Duration::from_secs(5));
     drop(release);
+}
+
+#[test]
+fn verify_skips_spawning_on_an_already_stalled_mount() -> std::io::Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let stalled_mount = tempfile::tempdir()?;
+    let healthy_dir = tempfile::tempdir()?;
+    let stalled_blocker = blocked_tree(stalled_mount.path())?;
+    let healthy_blocker = blocked_tree(healthy_dir.path())?;
+
+    let _stuck = mount_lanes::admit(stalled_mount.path(), mount_lanes::Class::Interactive)
+        .expect("admitted");
+    std::thread::sleep(mount_lanes::STALLED_AFTER + Duration::from_millis(100));
+    assert_eq!(
+        mount_lanes::responsiveness(&stalled_blocker.root),
+        mount_lanes::Responsiveness::Stalled
+    );
+
+    let spawned = Arc::new(AtomicBool::new(false));
+    let flag = spawned.clone();
+    let started = std::time::Instant::now();
+    let probed =
+        PrivateContext::new().block_on(verify(&stalled_blocker.root, VERIFY_BUDGET, move |_| {
+            flag.store(true, Ordering::SeqCst);
+            Some(())
+        }));
+    assert_eq!(probed, None);
+    assert!(
+        !spawned.load(Ordering::SeqCst),
+        "an already-stalled lane must refuse immediately without spawning a blocking worker"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "stalled lane must not wait for VERIFY_BUDGET: {:?}",
+        started.elapsed()
+    );
+
+    let reveal_started = std::time::Instant::now();
+    assert_eq!(revealed(&stalled_blocker), None);
+    assert!(reveal_started.elapsed() < Duration::from_millis(500));
+
+    let first_started = std::time::Instant::now();
+    let offered = PrivateContext::new().block_on(DeleteBlocker::first_revealable(vec![
+        stalled_blocker,
+        healthy_blocker.clone(),
+    ]));
+    assert_eq!(offered, Some(healthy_blocker));
+    assert!(first_started.elapsed() < Duration::from_millis(500));
+    Ok(())
 }

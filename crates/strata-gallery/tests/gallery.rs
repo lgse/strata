@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT
+
+mod gallery {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    use serde_json::Value;
+    use strata_components::contract::EntrySource;
+    use strata_gallery::{Gallery, scenes};
+
+    fn press(rt: &mut Runtime<Gallery>, key: Key) {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn from_index(id: &'static str) -> Runtime<Gallery> {
+        let mut rt = strata_gallery::runtime(Gallery::default(), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.update(|g, _| g.page = Some(id));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt
+    }
+
+    fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
+        if tree["key"] == key {
+            return Some(tree);
+        }
+        tree["children"]
+            .as_array()?
+            .iter()
+            .find_map(|c| node(c, key))
+    }
+
+    #[test]
+    fn keyboard_opens_and_escapes_pages_and_listings_populate() {
+        let mut rt = strata_gallery::runtime(Gallery::default(), Env::new(false, 1.0));
+        rt.frame(0.0);
+        press(&mut rt, Key::Tab);
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.page, Some(scenes::PAGES[0].id));
+
+        for p in scenes::PAGES {
+            let mut rt = from_index(p.id);
+            for _ in 0..2 {
+                if rt.state.page.is_some() {
+                    press(&mut rt, Key::Escape);
+                }
+            }
+            assert_eq!(rt.state.page, None, "{} kept Escape", p.id);
+        }
+        assert!(node(&from_index("c2").accessibility_json(), "row-1000001").is_some());
+        assert_eq!(from_index("c3").state.c3.listing.len(), 40);
+        assert_eq!(from_index("c4").state.c4.listing.len(), 12);
+    }
+}
