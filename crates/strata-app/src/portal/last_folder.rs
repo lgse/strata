@@ -128,7 +128,7 @@ fn accepted_folder(kind: &ChooserKind, uris: &[String]) -> Option<PathBuf> {
     (folder.is_absolute() && !is_temporary_download_dir(&folder)).then_some(folder)
 }
 
-/// Remote files are opened through private copies that are deleted afterwards.
+/// URL downloads land in private temp folders that are swept after a day.
 fn is_temporary_download_dir(folder: &Path) -> bool {
     let Ok(relative) = folder.strip_prefix(std::env::temp_dir()) else {
         return false;

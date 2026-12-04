@@ -30,11 +30,11 @@ fn history_keeps_per_app_folders_with_a_global_fallback_across_restarts() {
     );
     assert_eq!(
         reloaded.candidates(Some("org.mozilla.firefox")),
-        [raw.clone()]
+        std::slice::from_ref(&raw)
     );
     assert_eq!(
         reloaded.candidates(Some("com.example.Other")),
-        [raw.clone()]
+        std::slice::from_ref(&raw)
     );
     assert_eq!(reloaded.candidates(None), [raw]);
 }
@@ -54,7 +54,10 @@ fn app_history_is_bounded_and_keeps_the_most_recent_apps() {
 
     let reloaded = saved_and_reloaded(&memory);
     let newest = root.path().join("new");
-    assert_eq!(reloaded.candidates(Some("app.1")), [newest.clone()]);
+    assert_eq!(
+        reloaded.candidates(Some("app.1")),
+        std::slice::from_ref(&newest)
+    );
     assert_eq!(
         reloaded.candidates(Some("app.0")),
         [root.path().join("again"), newest]

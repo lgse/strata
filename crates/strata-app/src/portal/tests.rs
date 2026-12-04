@@ -72,7 +72,6 @@ fn save_file_suggestion_precedence_and_fallbacks() {
         );
     }
 
-    // Remembered folders come after the caller's own hint and skip inaccessible entries.
     let remembered = vec![cp.join("gone"), ip.clone()];
     assert_eq!(
         run_async(accessible_folder(Some(cp.clone()), remembered.clone())),
