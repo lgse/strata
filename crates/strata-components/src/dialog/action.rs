@@ -6,16 +6,16 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Align, Anim, Color, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonMetrics, ButtonVariant, Spinner};
+use rune::{Anim, Color, El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{ButtonVariant, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
-use strata_kit::typography;
 
+use super::footer_button::{self, FooterButton};
 use super::shell::DialogShell;
 use super::text::{attach_leading_bullets, keep_words_whole};
 use super::tool::{self, ToolButton};
-use super::{FOCUS_RING_ALPHA, FOCUS_RING_WIDTH, ICON_BOX, ICON_BOX_RADIUS};
+use super::{ICON_BOX, ICON_BOX_RADIUS};
 use crate::contract::{Entry, EntryId, EntryKind, OwnedGlyph};
 use crate::scroll::{Bar, BarLook, BarMode, anchor};
 use crate::thumbnails::entry_glyph;
@@ -74,9 +74,6 @@ const CLOSE_ICON: f32 = 16.0;
 const CLOSE_RADIUS: f32 = 5.0;
 /// The header and footer rules: GTK's `alpha(@strata_border, 0.22)`.
 const RULE_ALPHA: f32 = 0.22;
-
-/// A label line's height against its size, as GTK laid out the interface font.
-const LINE_EM: f32 = 1.4;
 
 const BODY_BAR_EDGE_INSET: f32 = 2.0;
 const BODY_BAR_END_INSET: f32 = 4.0;
@@ -227,9 +224,6 @@ struct Action<S> {
     on_press: Option<Handler<S>>,
 }
 
-/// Cap wrapped button labels at two lines so very long names never blow up the dialog footer.
-const BUTTON_MAX_LINES: usize = 2;
-
 /// Cap wrapped header titles at two lines so very long names never crush the dialog body.
 const TITLE_MAX_LINES: usize = 2;
 
@@ -245,40 +239,23 @@ impl<S: 'static> Action<S> {
         }
     }
 
-    fn button(&self, look: &Look, variant: ButtonVariant, ring: rune::Color, stacked: bool) -> El {
-        let visible_label = self.label.clone();
-        let accessible_label = self
-            .accessible_label
-            .as_deref()
-            .unwrap_or(&self.label)
-            .to_owned();
-        let mut b = Button::new(accessible_label)
-            .variant(variant)
-            .label_with(move |font, ink| {
-                text(keep_words_whole(&visible_label))
-                    .key("label")
-                    .font(font)
-                    .color(ink)
-                    .align(Align::Center)
-                    .wrap_anywhere()
-                    .max_lines(BUTTON_MAX_LINES)
-                    .shrink()
-            });
-        b = match &self.on_press {
-            Some(f) => {
-                let f = f.clone();
-                b.on_press_tx(move |s: &mut S, tx: &mut Tx| f(s, tx))
-            }
-            None => b.disabled(true),
-        };
-        let (min_h, pad_y) = button_vertical_metrics(look);
-        let el = b
-            .build(&look.kit)
-            .h_fit()
-            .min_h(min_h)
-            .py(pad_y)
-            .key(self.key.clone())
-            .focus_ring(FOCUS_RING_WIDTH, 0.0, ring.alpha(FOCUS_RING_ALPHA));
+    fn button(&self, look: &Look, variant: ButtonVariant, stacked: bool) -> El {
+        let kind = footer_button::Kind::of(variant);
+        let (width, offset, ring) = footer_button::focus_ring(kind, look);
+        let el = footer_button::build(
+            look,
+            FooterButton {
+                kind,
+                label: self.label.clone(),
+                accessible_label: self
+                    .accessible_label
+                    .clone()
+                    .unwrap_or_else(|| self.label.clone()),
+                on_press: self.on_press.clone(),
+            },
+        )
+        .key(self.key.clone())
+        .focus_ring(width, offset, ring);
         if stacked { el.w_full() } else { el.shrink() }
     }
 }
@@ -306,22 +283,8 @@ fn rule_color(look: &Look) -> Color {
     look.kit.alpha(border, border.a * RULE_ALPHA)
 }
 
-fn button_natural_width(label: &str, look: &Look) -> f32 {
-    let text_w = rune::text::measure(&keep_words_whole(label), &[], look.kit.ty.ui_medium, None)
-        .0
-        .ceil();
-    let pad_x = look
-        .kit
-        .metrics
-        .button
-        .unwrap_or_else(|| ButtonMetrics::kit(&look.kit))
-        .regular
-        .padding_x;
-    text_w + 2.0 * pad_x
-}
-
 fn footer_fit<S>(
-    footer: &[(&Action<S>, ButtonVariant, rune::Color)],
+    footer: &[(&Action<S>, ButtonVariant)],
     look: &Look,
     tool_width: Option<f32>,
 ) -> FooterFit {
@@ -329,7 +292,7 @@ fn footer_fit<S>(
         Some(w) => w * footer.len() as f32,
         None => footer
             .iter()
-            .map(|(action, _, _)| button_natural_width(&action.label, look))
+            .map(|(action, _)| footer_button::natural_width(look, &action.label))
             .sum(),
     };
     let gaps_w = FOOTER_GAP * footer.len().saturating_sub(1) as f32;
@@ -338,19 +301,6 @@ fn footer_fit<S>(
         needed: buttons_w + gaps_w,
         multi: footer.len() > 1,
     }
-}
-
-fn button_vertical_metrics(look: &Look) -> (f32, f32) {
-    let line_h = typography::line_of(look.kit.ty.ui_medium);
-    let regular_h = look
-        .kit
-        .metrics
-        .button
-        .map_or(24.0, |m| m.regular.height)
-        .max(look.frame.control);
-    let min_h = regular_h.max(line_h + 2.0 * look.space.xxs);
-    let pad_y = ((min_h - line_h) * 0.5).floor().max(look.space.xxs);
-    (min_h, pad_y)
 }
 
 fn autofocus_button<S: 'static>(el: El, key: &str, show_ring: bool) -> El {
@@ -797,28 +747,26 @@ impl<S: 'static> StrataDialog<S> {
         {
             s.on_press = None;
         }
-        let kit = &look.kit;
         let danger = self.tone == Tone::Danger;
         let show_initial_ring = self.initial_focus_ring.unwrap_or(danger);
-        let accent_ring = kit.c.text_accent;
 
         // The footer in document order: extra actions, the secondary, the primary.
-        let mut footer: Vec<(&Action<S>, ButtonVariant, rune::Color)> = Vec::new();
+        let mut footer: Vec<(&Action<S>, ButtonVariant)> = Vec::new();
         for a in self.actions.iter().chain(&self.secondary) {
-            let (variant, ring) = if a.danger {
-                (ButtonVariant::Danger, kit.c.danger.fg)
+            let variant = if a.danger {
+                ButtonVariant::Danger
             } else {
-                (ButtonVariant::Neutral, accent_ring)
+                ButtonVariant::Neutral
             };
-            footer.push((a, variant, ring));
+            footer.push((a, variant));
         }
         if let Some(a) = &self.primary {
-            let (variant, ring) = if danger {
-                (ButtonVariant::Danger, kit.c.danger.fg)
+            let variant = if danger {
+                ButtonVariant::Danger
             } else {
-                (ButtonVariant::Submit, accent_ring)
+                ButtonVariant::Submit
             };
-            footer.push((a, variant, ring));
+            footer.push((a, variant));
         }
         // Only buttons that can take focus count for Tab and the footer's arrows.
         let focusable: Vec<usize> = (0..footer.len())
@@ -856,7 +804,7 @@ impl<S: 'static> StrataDialog<S> {
         let close_key = format!("{}-close", self.key);
         let mut close = close_button(look, self.close_label.clone(), dismiss)
             .key(close_key.clone())
-            .focus_ring(2.0, 1.0, accent_ring.alpha(0.52))
+            .focus_ring(2.0, 1.0, look.kit.c.text_accent.alpha(0.52))
             .frame_motion(Anim::INSTANT)
             .pin(None, Some(close_top), Some(PAD_X), None);
         if self.initial == Focus::Close {
@@ -882,13 +830,13 @@ impl<S: 'static> StrataDialog<S> {
     fn build_footer(
         &self,
         look: &Look,
-        footer: &[(&Action<S>, ButtonVariant, rune::Color)],
+        footer: &[(&Action<S>, ButtonVariant)],
         (initial, show_initial_ring): (Option<&str>, bool),
     ) -> El {
         let tool_width = self.tool_actions.then(|| {
             footer
                 .iter()
-                .map(|(action, _, _)| tool::natural_width(look, &action.label))
+                .map(|(action, _)| tool::natural_width(look, &action.label))
                 .fold(0.0, f32::max)
         });
         let fit = footer_fit(footer, look, tool_width);
@@ -909,10 +857,10 @@ impl<S: 'static> StrataDialog<S> {
             .pb(FOOTER_PAD_BOTTOM)
             .border_sides([1.0, 0.0, 0.0, 0.0], rule_color(look))
             .border_layout();
-        for (i, (action, variant, ring)) in footer.iter().enumerate() {
+        for (i, (action, variant)) in footer.iter().enumerate() {
             let mut b = match tool_width {
                 Some(w) => action.tool_button(look, w, stacked),
-                None => action.button(look, *variant, *ring, stacked),
+                None => action.button(look, *variant, stacked),
             };
             if initial == Some(action.key.as_str()) {
                 b = autofocus_button::<S>(b, &action.key, show_initial_ring);
@@ -1100,14 +1048,7 @@ fn paragraph(look: &Look, message: &str) -> El {
 /// GTK's header text: the interface font at `em` (`.action-dialog-title` 1.08em bold,
 /// `.action-dialog-subtitle` 0.82em).
 fn header_font(look: &Look, em: f32, weight: f32) -> TextStyle {
-    let ui = look.kit.ty.ui;
-    let size = ui.size * em;
-    strata_kit::typography::hinted(TextStyle {
-        size,
-        weight,
-        line_height: (size * LINE_EM).round(),
-        ..ui
-    })
+    strata_kit::typography::gtk_ui(look.kit.ty.ui, em, weight)
 }
 
 fn title_font(look: &Look) -> TextStyle {

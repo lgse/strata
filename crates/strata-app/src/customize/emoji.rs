@@ -130,7 +130,17 @@ pub(super) fn button(app: &App, saved_icon: Option<&str>, over: &mut Vec<El>) ->
         None => tr("Choose Emoji…"),
     };
     let description = tr("Choose any emoji for this item");
-    picker().button(app, &app.look, &label, Some(&description), over)
+    picker().wide_button(
+        app,
+        &app.look,
+        (&label, Some(&description)),
+        over,
+        |trigger| {
+            super::body::tile_surface(&app.look, trigger.w_full(), false)
+                .h(42.0)
+                .mt(2.0)
+        },
+    )
 }
 
 /// Matches a saved emoji to the source's spelling, tolerating a variation-selector difference.

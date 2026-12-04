@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, Tx, el, icon, row, text};
-use strata_kit::{icons::IconName, look::Look, typography::hinted};
+use strata_kit::{icons::IconName, look::Look, typography::gtk_ui};
 
 #[cfg(test)]
 mod tests;
@@ -15,7 +15,6 @@ const MARK: f32 = 12.0;
 const GAP: f32 = 4.0;
 const RADIUS: f32 = 4.0;
 const DISABLED_OPACITY: f32 = 0.7;
-const LINE_EM: f32 = 1.4;
 
 type ToggleFn<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
@@ -127,5 +126,5 @@ impl<S: 'static> FormCheck<S> {
 
 fn label_font(look: &Look) -> rune::TextStyle {
     let ui = look.kit.ty.ui;
-    hinted(ui.lh((ui.size * LINE_EM).round()))
+    gtk_ui(ui, 1.0, ui.weight)
 }

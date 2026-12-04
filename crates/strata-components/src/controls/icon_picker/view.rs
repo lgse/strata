@@ -240,6 +240,32 @@ impl<S: 'static> IconPicker<S> {
         description: Option<&str>,
         layer: &mut Vec<El>,
     ) -> El {
+        row().child(self.trigger(s, look, (label, description), layer, |b| b))
+    }
+
+    /// [`Self::button`] stretched across its row, its trigger restyled by `style`.
+    pub fn wide_button(
+        &self,
+        s: &S,
+        look: &Look,
+        (label, description): (&str, Option<&str>),
+        layer: &mut Vec<El>,
+        style: impl FnOnce(El) -> El,
+    ) -> El {
+        row().w_full().child(
+            self.trigger(s, look, (label, description), layer, style)
+                .w_full(),
+        )
+    }
+
+    fn trigger(
+        &self,
+        s: &S,
+        look: &Look,
+        (label, description): (&str, Option<&str>),
+        layer: &mut Vec<El>,
+        style: impl FnOnce(El) -> El,
+    ) -> El {
         let k = &look.kit;
         let m = Metrics::of(look);
         let open = (self.get)(s).is_open();
@@ -271,7 +297,7 @@ impl<S: 'static> IconPicker<S> {
         }
         let pad = look.space.lg;
         let mut popover = Popover::new(self.popover_key())
-            .trigger(button)
+            .trigger(style(button))
             .label(self.words.popover.clone())
             .padding(pad)
             .open(open);
@@ -289,7 +315,7 @@ impl<S: 'static> IconPicker<S> {
             );
             popover = popover.child(body);
         }
-        row().child(popover.build(k, layer))
+        popover.build(k, layer)
     }
 
     /// Call from the host's poll every frame: runs the grid's controllers.

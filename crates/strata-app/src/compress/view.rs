@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, LiveRegion, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
-use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone, keep_words_whole};
+use rune::{El, LiveRegion, TextEdit, Tx, col, row, text_input};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use strata_components::dialog::form::{self, EntryState, Segment};
+use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::{i18n::tr, model::ArchiveFormat};
 use strata_kit::{icons::IconName, look::Look};
 
@@ -38,7 +39,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         )
         .open(compress.open)
         .subtitle(form.subtitle.clone())
-        .icon(IconName::Archive)
+        .icon(IconName::PackagePlus)
         .blocking(form.is_dirty())
         .children(body(&app.look, form))
         .secondary(tr("Cancel"), super::cancel)
@@ -76,68 +77,34 @@ fn build_notice(look: &Look, notice: &Notice, open: bool, frame: &mut Frame<'_, 
 }
 
 fn body(look: &Look, form: &Form) -> Vec<El> {
-    let mut sections = vec![
-        name_section(look, form),
-        labeled_group(look, &tr("archive.format"), format_choices(look, form)),
+    let generation = form.generation;
+    let mut items = vec![
+        form::field_label(look, tr("Archive name")),
+        name_field(look, form),
     ];
-    if form.format.supports_password() {
-        sections.push(protection_section(look, form));
-    }
-    sections
-}
-
-fn name_section(look: &Look, form: &Form) -> El {
-    let mut group = labeled_group(look, &tr("Archive name"), name_field(look, form));
     if let Some(error) = form.name_error {
-        let message = tr(error);
-        group = group.child(
-            text(keep_words_whole(&message))
-                .label(message)
+        items.push(
+            form::field_error(look, tr(error))
                 .key(format!(
                     "{}-error-{}",
-                    name_key(form.generation),
+                    name_key(generation),
                     form.name_error_attempt
                 ))
-                .font(look.kit.ty.small)
-                .color(look.kit.c.danger.fg)
-                .wrap()
                 .live_region(LiveRegion::Polite),
         );
     }
-    group
-}
-
-fn labeled_group(look: &Look, label: &str, control: El) -> El {
-    col()
-        .w_full()
-        .gap(look.space.xs)
-        .child(
-            text(label.to_owned())
-                .font(look.kit.ty.ui_medium)
-                .color(look.kit.c.text_base),
-        )
-        .child(control)
+    items.push(form::field_label(look, tr("archive.format")));
+    items.push(format_choices(look, form));
+    if form.format.supports_password() {
+        items.push(protection_section(look, form));
+    }
+    items
 }
 
 fn name_field(look: &Look, form: &Form) -> El {
-    let kit = &look.kit;
     let key = name_key(form.generation);
     let invalid = form.name_error.is_some();
-    let ink = if invalid && kit.invalid_text {
-        kit.c.danger.fg
-    } else {
-        kit.c.text_base
-    };
-    let mut input = text_input(&form.name, kit.ty.ui)
-        .single_line()
-        .key(key.clone())
-        .label(tr("Archive name"))
-        .color(ink)
-        .caret(ink, kit.selection())
-        .spellcheck(false)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
+    let mut input = field_input(look, &form.name, key.clone(), tr("Archive name"))
         .invalid(invalid)
         .on_edit(|app: &mut App| {
             let form = app.compress.form.as_mut().expect("compress form");
@@ -147,27 +114,46 @@ fn name_field(look: &Look, form: &Form) -> El {
     if let Some(error) = form.name_error {
         input = input.description(tr(error));
     }
-    let inner = field_row(look, format!("{key}-frame")).child(input);
-    field_frame(look, inner, form.name.focused, invalid)
+    let state = EntryState {
+        focused: form.name.focused,
+        invalid,
+        disabled: false,
+    };
+    form::entry_frame(look, field_row(format!("{key}-frame")).child(input), state)
+}
+
+fn field_input(look: &Look, edit: &TextEdit, key: String, label: String) -> El {
+    let ink = look.kit.c.text_base;
+    text_input(edit, form::entry_font(look))
+        .single_line()
+        .key(key)
+        .label(label)
+        .color(ink)
+        .caret(ink, look.kit.c.bg_accent)
+        .selection_style(form::entry_selection(look))
+        .spellcheck(false)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
 }
 
 fn format_choices(look: &Look, form: &Form) -> El {
     let generation = form.generation;
     let keys = FORMATS.map(|(slug, _, _)| format!("compress-{generation}-format-{slug}"));
-    let buttons = FORMATS.map(|(slug, label, format)| {
-        let active = form.format == format;
-        segment_button(
-            look,
-            format!("compress-{generation}-format-{slug}"),
-            tr(label),
-            active,
-        )
-        .on_press(move |app: &mut App| super::choose_format(app, format))
-    });
-    segmented_bar(
-        look,
-        format!("compress-{generation}-format"),
-        buttons,
+    let segments = FORMATS
+        .iter()
+        .zip(&keys)
+        .map(|(&(_, label, format), key)| {
+            Segment::new(
+                key.clone(),
+                tr(label),
+                form.format == format,
+                move |app: &mut App, _: &mut Tx| super::choose_format(app, format),
+            )
+        })
+        .collect();
+    buttons::horizontal_arrows::<App>(
+        form::segmented(look, format!("compress-{generation}-format"), segments),
         keys.into(),
     )
 }
@@ -176,31 +162,31 @@ fn protection_section(look: &Look, form: &Form) -> El {
     let generation = form.generation;
     let none_key = format!("compress-{generation}-protection-none");
     let pass_key = format!("compress-{generation}-protection-password");
-    let choices = [
-        segment_button(
-            look,
+    let segments = vec![
+        Segment::new(
             none_key.clone(),
             tr("No password"),
             !form.password_protected,
-        )
-        .on_press_tx(|app: &mut App, tx: &mut Tx| super::set_password_protected(app, false, tx)),
-        segment_button(
-            look,
+            |app: &mut App, tx: &mut Tx| super::set_password_protected(app, false, tx),
+        ),
+        Segment::new(
             pass_key.clone(),
             tr("Password protected"),
             form.password_protected,
-        )
-        .on_press_tx(|app: &mut App, tx: &mut Tx| super::set_password_protected(app, true, tx)),
+            |app: &mut App, tx: &mut Tx| super::set_password_protected(app, true, tx),
+        ),
     ];
-    let bar = segmented_bar(
-        look,
-        format!("compress-{generation}-protection"),
-        choices,
+    let bar = buttons::horizontal_arrows::<App>(
+        form::segmented(look, format!("compress-{generation}-protection"), segments),
         vec![none_key, pass_key],
     );
-    let mut group = labeled_group(look, &tr("Protection"), bar);
+    let mut group = col()
+        .w_full()
+        .gap(form::GROUP_GAP)
+        .child(form::field_label(look, tr("Protection")))
+        .child(bar);
     if form.password_protected {
-        group = group.child(password_fields(look, form)).gap(look.space.sm);
+        group = group.child(password_fields(look, form));
     }
     group
 }
@@ -239,9 +225,11 @@ fn password_fields(look: &Look, form: &Form) -> El {
     );
     col()
         .w_full()
-        .gap(look.space.sm)
-        .child(labeled_group(look, &tr("Password"), password))
-        .child(labeled_group(look, &tr("Confirm password"), confirm))
+        .gap(form::GROUP_GAP)
+        .child(form::field_label(look, tr("Password")))
+        .child(password)
+        .child(form::field_label(look, tr("Confirm password")))
+        .child(confirm)
 }
 
 struct SecretSpec {
@@ -253,18 +241,7 @@ struct SecretSpec {
 }
 
 fn secret_field(look: &Look, edit: &TextEdit, spec: SecretSpec) -> El {
-    let kit = &look.kit;
-    let ink = kit.c.text_base;
-    let input = text_input(edit, kit.ty.ui)
-        .single_line()
-        .key(spec.key.clone())
-        .label(spec.label)
-        .color(ink)
-        .caret(ink, kit.selection())
-        .spellcheck(false)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
+    let input = field_input(look, edit, spec.key.clone(), spec.label)
         .revealed(spec.revealed)
         .on_edit(spec.on_edit);
     let peek_icon = if spec.revealed {
@@ -284,95 +261,19 @@ fn secret_field(look: &Look, edit: &TextEdit, spec: SecretSpec) -> El {
             .control_size(ControlSize::Small)
             .label(peek_label)
             .on_press(spec.on_toggle)
-            .build(&look.accent_icon_kit())
-            .focus_ring(2.0, 0.0, kit.c.border_focus),
+            .build(&look.kit)
+            .focus_ring(2.0, 0.0, look.kit.c.border_focus),
     );
-    let inner = field_row(look, format!("{}-frame", spec.key))
+    let inner = field_row(format!("{}-frame", spec.key))
         .child(input)
         .child(peek);
-    field_frame(look, inner, edit.focused, false)
+    let state = EntryState {
+        focused: edit.focused,
+        ..EntryState::default()
+    };
+    form::entry_frame(look, inner, state)
 }
 
-fn field_row(look: &Look, key: String) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .h(look.frame.control)
-        .px(look.space.sm)
-        .gap(look.space.xs)
-        .items_center()
-        .min_w(0.0)
-}
-
-fn field_frame(look: &Look, inner: El, focused: bool, invalid: bool) -> El {
-    let kit = &look.kit;
-    let framed = inner
-        .role("textbox")
-        .radius(kit.radius.md)
-        .fill(kit.c.bg_base)
-        .token_motion(kit.motion.control);
-    if invalid {
-        framed.outline(1.0, -1.0, kit.c.danger.fg)
-    } else if focused {
-        framed.outline(1.0, -1.0, kit.c.border_focus)
-    } else {
-        kit.elevate(framed, kit.elevation.input())
-    }
-}
-
-fn segment_button(look: &Look, key: String, label: String, active: bool) -> SegmentButton<'_> {
-    SegmentButton {
-        look,
-        key,
-        label,
-        active,
-    }
-}
-
-struct SegmentButton<'a> {
-    look: &'a Look,
-    key: String,
-    label: String,
-    active: bool,
-}
-
-impl SegmentButton<'_> {
-    fn on_press(self, press: impl Fn(&mut App) + 'static) -> El {
-        self.on_press_tx(move |app, _| press(app))
-    }
-
-    fn on_press_tx(self, press: impl Fn(&mut App, &mut Tx) + 'static) -> El {
-        let variant = if self.active {
-            ButtonVariant::Neutral
-        } else {
-            ButtonVariant::Ghost
-        };
-        Button::new(self.label)
-            .variant(variant)
-            .control_size(ControlSize::Small)
-            .on_press_tx(press)
-            .build(&self.look.kit)
-            .key(self.key)
-            .grow(1.0)
-            .checked(self.active)
-    }
-}
-
-fn segmented_bar<const N: usize>(
-    look: &Look,
-    key: String,
-    bar_buttons: [El; N],
-    keys: Vec<String>,
-) -> El {
-    let kit = &look.kit;
-    let bar = row()
-        .key(key)
-        .w_full()
-        .gap(look.space.xxs)
-        .px(look.space.xxs)
-        .py(look.space.xxs)
-        .radius(kit.radius.md)
-        .fill(kit.c.layer_01)
-        .children(bar_buttons);
-    buttons::horizontal_arrows::<App>(bar, keys)
+fn field_row(key: String) -> El {
+    row().key(key).gap(4.0).items_center().min_w(0.0)
 }

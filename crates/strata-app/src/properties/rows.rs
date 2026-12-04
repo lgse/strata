@@ -4,7 +4,7 @@
 
 use rune::{Color, El, TextStyle, col, row, text};
 use strata_components::dialog::keep_words_whole;
-use strata_kit::{look::Look, typography::hinted};
+use strata_kit::{look::Look, typography::gtk_ui};
 
 /// The side padding of every section.
 pub(super) const PAD_X: f32 = 20.0;
@@ -14,19 +14,10 @@ const LABEL_GAP: f32 = 12.0;
 const ROW_MIN_H: f32 = 28.0;
 /// The gap GTK's body box left between sections.
 pub(super) const SECTION_GAP: f32 = 12.0;
-/// A label line's height against its size, as GTK laid out the interface font.
-const LINE_EM: f32 = 1.4;
 
 /// The interface font at `em`, one GTK line tall.
 pub(super) fn font(look: &Look, em: f32, weight: f32) -> TextStyle {
-    let ui = look.kit.ty.ui;
-    let size = ui.size * em;
-    hinted(TextStyle {
-        size,
-        weight,
-        line_height: (size * LINE_EM).round(),
-        ..ui
-    })
+    gtk_ui(look.kit.ty.ui, em, weight)
 }
 
 /// The small bold caps of row labels and section titles (`.properties-row-label`, 0.76em).

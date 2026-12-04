@@ -8,8 +8,11 @@ use rune_kit::{Kit, Type};
 use crate::look::{Families, IconSizes, Look, Ramp};
 use crate::shape::Steps;
 
+mod gtk;
 #[cfg(test)]
 mod tests;
+
+pub use gtk::{gtk_line, gtk_ui, hinted};
 
 /// The interface text size in px.
 pub const TEXT_SIZE: Steps = Steps {
@@ -58,25 +61,6 @@ pub fn scale_style(style: TextStyle, factor: f32) -> TextStyle {
         } else {
             0.0
         },
-        ..style
-    }
-}
-
-/// GTK hinted its glyph advances to whole pixels, which on a fixed-pitch face is a uniform
-/// tracking. Without it a line holds a different number of characters than GTK's.
-pub fn hinted(style: TextStyle) -> TextStyle {
-    let plain = TextStyle {
-        tracking: 0.0,
-        ..style
-    };
-    let advance = |glyph: &str| rune::text::measure(glyph, &[], plain, None).0;
-    let (narrow, wide) = (advance("i"), advance("M"));
-    if wide <= 0.0 || (wide - narrow).abs() > 0.05 {
-        return style;
-    }
-    let hinted = wide.round();
-    TextStyle {
-        tracking: style.tracking + hinted - wide,
         ..style
     }
 }
