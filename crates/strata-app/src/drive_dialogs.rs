@@ -194,7 +194,7 @@ fn open_format_with(
     let state = format::FormatState::new(generation, target, starter, return_focus);
     app.drive_dialogs.dialog = Some(ActiveDialog::Format(state));
     app.drive_dialogs.open = true;
-    let _ = tx;
+    let ring = tx.by_keys();
 
     let weak = shell::window_later(app).downgrade();
     glib::MainContext::default().spawn_local(async move {
@@ -234,7 +234,7 @@ fn open_format_with(
                     );
                     let primary = format!("{}-primary", dialog.dialog_key());
                     app.drive_dialogs.dialog = Some(ActiveDialog::MissingTools(dialog));
-                    tx.focus_when_shown(primary, true);
+                    tx.focus_when_shown(primary, ring);
                 }
             }
             true

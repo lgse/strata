@@ -66,8 +66,8 @@ const BODY_PAD_Y: f32 = 14.0;
 const BODY_GAP: f32 = 12.0;
 const TOOL_FOOTER_PAD_TOP: f32 = 12.0;
 const FOOTER_GAP: f32 = 8.0;
-/// GTK's `.action-dialog-close`: a 28 px square around a 16 px glyph.
-const CLOSE_SIZE: f32 = 28.0;
+/// GTK's `.action-dialog-close`: 28 px of content in 4 px padding around a 16 px glyph.
+const CLOSE_SIZE: f32 = 36.0;
 const CLOSE_ICON: f32 = 16.0;
 const CLOSE_RADIUS: f32 = 5.0;
 /// The header and footer rules: GTK's `alpha(@strata_border, 0.22)`.
@@ -955,13 +955,16 @@ impl<S: 'static> StrataDialog<S> {
     /// The header row's padding and rule, leaving room for the close button.
     fn header_frame(&self, look: &Look) -> El {
         let chrome = self.chrome;
-        let close_room = if self.closable {
-            CLOSE_SIZE + HEADER_GAP
+        let (close_room, min_h) = if self.closable {
+            let rule = if chrome.header_rule { 1.0 } else { 0.0 };
+            let min_h = chrome.header_top + chrome.header_bottom + CLOSE_SIZE + rule;
+            (CLOSE_SIZE + HEADER_GAP, min_h)
         } else {
-            0.0
+            (0.0, 0.0)
         };
         let header = row()
             .w_full()
+            .min_h(min_h)
             .gap(HEADER_GAP)
             .center_y()
             .pt(chrome.header_top)
@@ -1175,7 +1178,7 @@ fn subtitle_font(look: &Look) -> TextStyle {
     header_font(look, 0.82, 400.0)
 }
 
-/// GTK's close button: a clear 28 px square with the accent cross, washed on hover.
+/// GTK's close button: a clear 36 px square with the accent cross, washed on hover.
 fn close_button<S: 'static>(look: &Look, label: String, dismiss: Handler<S>) -> El {
     let kit = &look.kit;
     let c = &kit.c;

@@ -17,11 +17,11 @@ const COPY_FEEDBACK_SECS: f64 = 2.0;
 const MIN_WIDTH: f32 = 250.0;
 const MARGIN_TOP: f32 = 8.0;
 const RADIUS: f32 = 5.0;
-/// `.preview-command-copy`: 28 px square, 4 px in from the entry's end, which keeps 38 px clear.
-const COPY_SIZE: f32 = 28.0;
+/// `.preview-command-copy`: 28 px of content in 4 px padding, 4 px in from the entry's outer edge.
+const COPY_SIZE: f32 = 36.0;
 const COPY_RADIUS: f32 = 4.0;
 const COPY_MARGIN: f32 = 4.0;
-const COPY_GAP: f32 = 6.0;
+const BORDER: f32 = 1.0;
 
 pub(crate) struct MissingTool<'a> {
     pub(crate) name: &'a str,
@@ -179,12 +179,11 @@ fn copyable_command(
         .mt(MARGIN_TOP)
         .h(form::ENTRY_HEIGHT)
         .pl(form::ENTRY_PAD_X)
-        .pr(COPY_MARGIN)
-        .gap(COPY_GAP)
+        .pr(COPY_MARGIN - BORDER)
         .items_center()
         .radius(look.round(RADIUS))
         .fill(kit.alpha(c.bg_base, c.bg_base.a * 0.72))
-        .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.54))
+        .border(BORDER, kit.alpha(c.std_border, c.std_border.a * 0.54))
         .border_layout()
         .hover_border(kit.alpha(c.bg_accent, 0.68))
         .child(
