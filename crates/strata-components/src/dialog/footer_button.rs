@@ -3,6 +3,8 @@
 //! GTK's `.action-dialog-cancel` and `.action-dialog-confirm` footer buttons: outlined, 32 px
 //! tall, the confirm washed and inked in the accent (or the danger colour).
 
+use std::rc::Rc;
+
 use rune::{Align, Color, El, Tx, icon, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_kit::icons::IconName;
@@ -94,15 +96,34 @@ pub fn outline_button<S: 'static>(
     label: impl Into<String>,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let label = label.into();
-    let (width, offset, ring) = focus_ring(Kind::Cancel, look);
+    standalone(look, Kind::Cancel, label.into(), Some(Rc::new(on_press)))
+}
+
+/// GTK's `.action-dialog-confirm` outside a dialog, at its natural width; disabled without
+/// `on_press`.
+pub fn confirm_button<S: 'static>(
+    look: &Look,
+    label: impl Into<String>,
+    on_press: Option<impl Fn(&mut S, &mut Tx) + 'static>,
+) -> El {
+    let on_press = on_press.map(|f| Rc::new(f) as Handler<S>);
+    standalone(look, Kind::Confirm, label.into(), on_press)
+}
+
+fn standalone<S: 'static>(
+    look: &Look,
+    kind: Kind,
+    label: String,
+    on_press: Option<Handler<S>>,
+) -> El {
+    let (width, offset, ring) = focus_ring(kind, look);
     build(
         look,
         FooterButton {
-            kind: Kind::Cancel,
+            kind,
             accessible_label: label.clone(),
             label,
-            on_press: Some(std::rc::Rc::new(on_press)),
+            on_press,
         },
     )
     .focus_ring(width, offset, ring)

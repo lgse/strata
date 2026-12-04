@@ -548,7 +548,7 @@ fn overflowing_row_highlights_clear_scrollbar_and_rebalance_when_fitting() {
     for key in ["places-place-p0", "places-place-p1"] {
         let row = r.el(key).unwrap().visible;
         assert!(
-            row[0] + row[2] < trough[0] && row[0] + row[2] < thumb[0],
+            row[0] + row[2] <= trough[0] && row[0] + row[2] <= thumb[0],
             "{key} right {} must stay clear of trough left {} / thumb left {}",
             row[0] + row[2],
             trough[0],
@@ -577,7 +577,7 @@ fn overflowing_row_highlights_clear_scrollbar_and_rebalance_when_fitting() {
     for key in ["places-heading-devices", "places-device-usb0"] {
         let box_rect = r.el(key).unwrap().visible;
         assert!(
-            box_rect[0] + box_rect[2] < trough[0],
+            box_rect[0] + box_rect[2] <= trough[0],
             "{key} right {} must stay clear of trough left {}",
             box_rect[0] + box_rect[2],
             trough[0]

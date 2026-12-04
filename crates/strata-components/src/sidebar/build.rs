@@ -132,6 +132,19 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
         self
     }
 
+    fn resize_grip(&self, look: &Look, width: f32) -> El {
+        grip(
+            &self.key,
+            look,
+            self.access,
+            GripSpec {
+                width,
+                resizing: self.state.resizing,
+                confined: self.confined_grip,
+            },
+        )
+    }
+
     pub fn build(self, look: &Look) -> El {
         let shown = self.state.width.shown();
         if self.state.last_shown.replace(Some(shown)) != Some(shown) || shown == Step::Hidden {
@@ -179,12 +192,13 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             tenxer: self.tenxer,
             labels: self.data.labels,
         };
-        let list = build_list(&ctx, &self.data, bar_look, self.trash);
         let width = if rail {
             slot::rail_width(look)
         } else {
             self.state.width.pane.width()
         };
+        let grip = (!rail).then(|| self.resize_grip(look, width));
+        let list = build_list(&ctx, &self.data, bar_look, self.trash);
         let scroll = scroll_area(
             list,
             ScrollAreaSpec {
@@ -192,6 +206,7 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
                 access: self.access,
                 bar: &self.state.scroll_bar,
                 bar_look,
+                grip,
                 emit: &self.emit,
                 background_drag: self.background_drag,
             },
@@ -202,18 +217,6 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             .child(scroll);
         if let Some(f) = self.footer {
             root = root.child(f(shown));
-        }
-        if !rail {
-            root = root.child(grip(
-                &self.key,
-                look,
-                self.access,
-                GripSpec {
-                    width,
-                    resizing: self.state.resizing,
-                    confined: self.confined_grip,
-                },
-            ));
         }
         self.dnd.drop_zone_keyed(
             root,
@@ -276,41 +279,23 @@ pub(crate) fn full_grip_width(look: &Look) -> f32 {
     look.space.sm + 1.0
 }
 
-pub(crate) fn full_bar_edge(look: &Look) -> f32 {
-    full_grip_width(look) + 1.0
-}
-
-/// Trailing padding on the list container: balanced `space.xs` when fitting, and enough gutter
-/// when overflowing so row highlights stay clear of the resting vertical scrollbar.
+/// Trailing padding on the list container: balanced `space.xs`, as GTK's overlay scrollbar
+/// rested in that margin at the pane's edge. The narrow rail makes room for its bar.
 fn list_trailing_pad(look: &Look, rail: bool, bar_shown: bool, bar_look: BarLook) -> f32 {
-    if !bar_shown {
+    if !(rail && bar_shown) {
         return slot::LIST_PAD;
     }
-    if rail {
-        let max_pr = (slot::rail_width(look) - slot::icon_box(look)).max(slot::LIST_PAD);
-        return (bar_look.edge + bar_look.thickness + 1.0)
-            .min(max_pr)
-            .max(slot::LIST_PAD);
-    }
-    (bar_look.edge + bar_look.thickness + slot::LIST_PAD).max(slot::LIST_PAD)
-}
-
-pub(crate) fn full_row_trailing_pad(look: &Look, bar_shown: bool) -> f32 {
-    if bar_shown {
-        slot::ROW_INSET
-    } else {
-        look.space.md
-    }
+    let max_pr = (slot::rail_width(look) - slot::icon_box(look)).max(slot::LIST_PAD);
+    (bar_look.edge + bar_look.thickness + 1.0)
+        .min(max_pr)
+        .max(slot::LIST_PAD)
 }
 
 fn sidebar_bar_look(look: &Look, rail: bool) -> BarLook {
     let mut bar_look = BarLook::app(look);
     bar_look.ends = look.space.xs;
-    bar_look.edge = if rail {
-        look.space.xxs
-    } else {
-        full_bar_edge(look)
-    };
+    // The full sidebar's bar rests against the pane's 1 px right border, as GTK's did.
+    bar_look.edge = if rail { look.space.xxs } else { 1.0 };
     bar_look
 }
 
@@ -319,6 +304,8 @@ struct ScrollAreaSpec<'a, S> {
     access: fn(&mut S) -> &mut SidebarState,
     bar: &'a Bar,
     bar_look: BarLook,
+    /// The resize grip, under the bar so the bar's thumb stays draggable at the pane's edge.
+    grip: Option<El>,
     emit: &'a super::Emit<S>,
     background_drag: Option<DragFn<S>>,
 }
@@ -369,6 +356,7 @@ fn scroll_area<S: 'static>(list: El, spec: ScrollAreaSpec<'_, S>) -> El {
         .min_w(0.0)
         .clip_soft(0.0)
         .child(viewport)
+        .children(spec.grip)
         .child(anchor(0.0, 0.0, bar_el))
 }
 

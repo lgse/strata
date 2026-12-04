@@ -37,7 +37,7 @@ impl Fonts {
             base: kit.c.text_base,
             muted: kit.c.text_muted,
             pad: tokens::cell_pad(look),
-            gap: look.space.sm,
+            gap: tokens::NAME_GAP,
         }
     }
 }
@@ -84,7 +84,7 @@ impl Fonts {
         {
             return None;
         }
-        let room = (width - rcx.look.icon_size.md - self.gap - self.pad).max(0.0);
+        let room = (width - tokens::NAME_PAD - tokens::icon_size(rcx.look) - self.gap).max(0.0);
         let truncated = || rune::text::advance(shown_name, self.text) > room + 0.5;
         provide(s, rcx, &truncated)
             .filter(|tip| !tip.is_empty())
@@ -120,7 +120,7 @@ fn cells<S: 'static>(
                     .h_full()
                     .center_y()
                     .gap(fonts.gap)
-                    .pr(pad)
+                    .pl(tokens::NAME_PAD)
                     .child(icon)
                     .child(label);
                 if let Some(tip) = fonts.primary_tooltip(shared, p.w, (s, rcx)) {
@@ -139,7 +139,7 @@ fn cells<S: 'static>(
                         text(t)
                             .key(key)
                             .w(p.w)
-                            .px(pad)
+                            .pl(pad)
                             .font(font)
                             .color(color)
                             .align(column.align)
@@ -152,7 +152,7 @@ fn cells<S: 'static>(
                             .w(p.w)
                             .h_full()
                             .center_y()
-                            .px(pad)
+                            .pl(pad)
                             .clip_soft(0.0),
                         column.align,
                     )
@@ -181,19 +181,19 @@ pub(super) fn region(resolved: &Resolved, look: &Look, name: &str, local: Point)
     if !p.primary {
         return Region::Gutter;
     }
-    let inner_h = (tokens::row_height(look) - 2.0).max(0.0);
-    let icon = look.icon_size.md + look.space.sm;
-    let at = x - p.x;
+    let inner_h = tokens::row_height(look);
+    let icon_size = tokens::icon_size(look);
+    let icon = icon_size + tokens::NAME_GAP;
+    let at = x - p.x - tokens::NAME_PAD;
     if at < icon {
-        return if in_centered_band(local.y, inner_h, look.icon_size.md) {
+        return if at >= 0.0 && in_centered_band(local.y, inner_h, icon_size) {
             Region::Content
         } else {
             Region::Gutter
         };
     }
-    let pad = tokens::cell_pad(look);
     let (drawn, text_h) = rune::text::measure(name, &[], look.kit.ty.ui_compact, None);
-    let room = (p.w - icon - pad).max(0.0);
+    let room = (p.w - tokens::NAME_PAD - icon).max(0.0);
     let label_h = text_h.max(look.kit.ty.ui_compact.line_height);
     if at < icon + drawn.min(room) && in_centered_band(local.y, inner_h, label_h) {
         Region::Name

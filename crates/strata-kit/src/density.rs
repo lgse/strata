@@ -102,7 +102,10 @@ pub fn rows(look: &Look, pad: f32) -> RowHeights {
     let label = typography::line_of(look.kit.ty.ui_compact);
     let path = typography::line_of(look.kit.ty.small);
     let content = label.max(look.icon_size.md);
-    let file_row = between(pad, 26.0, 42.0).max(content + 2.0 * pad);
+    // GTK's file rows grew with Pango's line and the list's 1.384615 rem icon.
+    let file_content =
+        typography::gtk_line(look.kit.ty.ui.size).max(crate::slots::list::icon_size(look));
+    let file_row = between(pad, 26.0, 42.0).max(file_content + 2.0 * pad);
     let sidebar = look.frame.control.max(content) + 2.0 * look.frame.inset;
     let palette =
         PALETTE_THUMB.max(label + PALETTE_LINE_GAP + path) + 2.0 * PALETTE_PAD + PALETTE_RULE;

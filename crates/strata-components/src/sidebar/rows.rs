@@ -87,7 +87,6 @@ struct FullRow<'a> {
     selected: bool,
     dimmed: bool,
     trailing: Option<El>,
-    bar_shown: bool,
 }
 
 fn full_row(look: &Look, spec: FullRow<'_>) -> El {
@@ -108,7 +107,7 @@ fn full_row(look: &Look, spec: FullRow<'_>) -> El {
         spec.selected,
         !spec.dimmed,
     )
-    .pr(super::build::full_row_trailing_pad(look, spec.bar_shown))
+    .pr(look.space.md)
     .gap(look.space.md)
     .child(label);
     if let Some(t) = spec.trailing {
@@ -492,7 +491,6 @@ pub(crate) fn folder_row<S: 'static>(
                 selected: focus_selected,
                 dimmed: false,
                 trailing,
-                bar_shown: ctx.bar_shown,
             },
         )
     };
@@ -694,7 +692,6 @@ fn pending_device_el<S>(ctx: &Ctx<'_, S>, d: &Device, selected: bool, focus_sele
             selected: focus_selected,
             dimmed: true,
             trailing,
-            bar_shown: ctx.bar_shown,
         },
     )
 }
@@ -742,7 +739,6 @@ pub(crate) fn device_row<S: 'static>(
                 selected: focus_selected,
                 dimmed: false,
                 trailing,
-                bar_shown: ctx.bar_shown,
             },
         )
     };

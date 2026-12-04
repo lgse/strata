@@ -11,6 +11,9 @@ use strata_kit::look::Look;
 
 use super::chrome::{HeaderLabels, Shown, WindowAction, WindowButtons, WindowChrome};
 
+/// GTK's `.sidebar-toggle` left margin.
+const LEAD: f32 = 5.0;
+
 pub struct Header<'a> {
     key: String,
     look: &'a Look,
@@ -109,7 +112,7 @@ impl<'a> Header<'a> {
             .key(self.key)
             .w_full()
             .h(look.frame.bar + 2.0 * look.frame.inset)
-            .pl(look.space.xs)
+            .pl(LEAD)
             .pr(trailing_inset(look))
             .gap(look.space.xs)
             .items_center()
@@ -119,8 +122,15 @@ impl<'a> Header<'a> {
                 look.transparency.frosted_border(k.c.border_base),
             )
             .window_drag()
-            .children(self.leading)
-            .child(middle)
+            // GTK's headerbar put the breadcrumbs straight after the leading buttons.
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .items_center()
+                    .children(self.leading)
+                    .child(middle),
+            )
             .child(
                 row()
                     .gap(look.frame.inset)

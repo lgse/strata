@@ -386,6 +386,9 @@ pub(super) fn config_key<S>(cfg: &Config<S>) -> u64 {
     if cfg.row_gap_y > 0.0 {
         cfg.row_gap_y.to_bits().hash(&mut h);
     }
+    if let Some((lead, pad)) = cfg.row_insets {
+        (lead.to_bits(), pad.to_bits()).hash(&mut h);
+    }
     if cfg.rest.is_some() {
         "rest".hash(&mut h);
     }
@@ -520,19 +523,40 @@ fn is_unfocused_selected_open_path(frame: &Frame, state: RowState) -> bool {
         && !frame.context_selection
 }
 
+/// GTK dimmed the selection of a list or column without the focus; icon grids kept it.
+fn is_unfocused_selection(frame: &Frame, state: RowState) -> bool {
+    state.selected
+        && !state.drop_target
+        && frame.per_line == 1
+        && !frame.focused
+        && !state.renaming
+        && !frame.context_selection
+}
+
 fn row_fill(frame: &Frame, look: &Look, state: RowState) -> Option<rune::Color> {
-    if state.marks.active_path && state.marks.active_parent {
+    open_path_fill(frame, look, state)
+        .or_else(|| selection_fill(frame, look, state))
+        .or_else(|| state.marks.peek_anchor.then(|| tokens::peek_fill(look)))
+}
+
+fn open_path_fill(frame: &Frame, look: &Look, state: RowState) -> Option<rune::Color> {
+    if !state.marks.active_path {
+        None
+    } else if state.marks.active_parent {
         Some(tokens::active_parent_fill(look))
     } else if is_unfocused_selected_open_path(frame, state) {
         Some(tokens::active_path_unfocused_fill(look))
-    } else if state.marks.active_path {
-        Some(tokens::active_path_fill(look))
-    } else if state.selected || state.drop_target {
-        Some(rune_kit::TableStyle::from_kit(&look.kit).selected)
-    } else if state.marks.peek_anchor {
-        Some(tokens::peek_fill(look))
     } else {
-        None
+        Some(tokens::active_path_fill(look))
+    }
+}
+
+fn selection_fill(frame: &Frame, look: &Look, state: RowState) -> Option<rune::Color> {
+    if is_unfocused_selection(frame, state) {
+        Some(tokens::selected_unfocused_fill(look))
+    } else {
+        (state.selected || state.drop_target)
+            .then(|| rune_kit::TableStyle::from_kit(&look.kit).selected)
     }
 }
 
@@ -547,17 +571,7 @@ fn mark_fill_key(
     look: &Look,
     state: RowState,
 ) -> (Option<[u32; 4]>, Option<[u32; 4]>) {
-    let base = if state.marks.active_path && state.marks.active_parent {
-        Some(color_key(tokens::active_parent_fill(look)))
-    } else if is_unfocused_selected_open_path(frame, state) {
-        Some(color_key(tokens::active_path_unfocused_fill(look)))
-    } else if state.marks.active_path {
-        Some(color_key(tokens::active_path_fill(look)))
-    } else if state.marks.peek_anchor {
-        Some(color_key(tokens::peek_fill(look)))
-    } else {
-        None
-    };
+    let base = row_fill(frame, look, state).map(color_key);
     let pulse = (state.marks.active_path_pulse != 0)
         .then(|| color_key(tokens::active_path_pulse_fill(look)));
     (base, pulse)
@@ -622,11 +636,12 @@ fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) 
         }
         return finish_item(cfg, frame, s, rcx, item);
     }
+    let (lead, pad) = cfg.insets(look);
     let mut inner = row()
         .w_full()
         .h_full()
         .radius(tokens::row_radius(look))
-        .px(look.space.xs)
+        .px(pad)
         .center_y()
         .clip_soft(0.0);
     if let Some(fill) = row_fill(frame, look, state) {
@@ -671,7 +686,7 @@ fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) 
         .label(entry.name)
         .focus_selected(state.selected)
         .h(frame.row_height)
-        .pl(tokens::row_inset(look))
+        .pl(lead)
         .pr(frame.row_trailing_inset)
         .py(frame.row_gap_y)
         .child(inner);

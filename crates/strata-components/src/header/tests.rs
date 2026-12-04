@@ -328,9 +328,20 @@ fn breadcrumb_alignment_matches_edit_entry_and_trailing_button_balances_edge_ins
         });
         rt.frame(0.0);
         let edit_y = glyph_y_bands(&rt, scale);
+        // The separator is drawn 1.15 em and the current crumb bold, so compare baselines
+        // and skip the separator.
+        let baselines = |bands: &[(f32, f32)]| -> Vec<f32> {
+            bands
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != 1)
+                .map(|(_, b)| b.1)
+                .collect()
+        };
         assert_eq!(
-            crumb_y, edit_y,
-            "breadcrumb and edit glyphs must share vertical alignment (density={frame_density} sz={text_size} scale={scale})"
+            baselines(&crumb_y),
+            baselines(&edit_y),
+            "breadcrumb and edit glyphs must share a baseline (density={frame_density} sz={text_size} scale={scale})"
         );
     }
 }

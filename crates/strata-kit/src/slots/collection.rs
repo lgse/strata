@@ -18,6 +18,7 @@ pub struct Collection {
     pub active_parent_fill: Option<Color>,
     pub active_path_unfocused_fill: Option<Color>,
     pub active_path_pulse_fill: Option<Color>,
+    pub selected_unfocused_fill: Option<Color>,
 }
 
 pub fn row_inset(look: &Look) -> f32 {
@@ -95,6 +96,17 @@ pub fn active_path_pulse_fill(look: &Look) -> Color {
         })
 }
 
+/// A selected row's fill while its list or column lacks the focus: GTK's 8 % accent.
+pub fn selected_unfocused_fill(look: &Look) -> Color {
+    look.slots
+        .collection
+        .selected_unfocused_fill
+        .unwrap_or_else(|| {
+            let accent = look.kit.c.bg_accent;
+            look.kit.alpha(accent, accent.a * 0.08)
+        })
+}
+
 pub const TOKENS: &[Token] = &[
     Token::length("collection.row.inset", row_inset, |l, v| {
         l.slots.collection.row_inset = Some(v)
@@ -135,5 +147,10 @@ pub const TOKENS: &[Token] = &[
         "collection.active_path_pulse.fill",
         active_path_pulse_fill,
         |l, v| l.slots.collection.active_path_pulse_fill = Some(v),
+    ),
+    Token::color(
+        "collection.selected_unfocused.fill",
+        selected_unfocused_fill,
+        |l, v| l.slots.collection.selected_unfocused_fill = Some(v),
     ),
 ];

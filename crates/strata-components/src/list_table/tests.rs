@@ -154,9 +154,11 @@ fn layout_normalization_move_width_bounds_sort_and_regions() {
     let name = r.cols.iter().find(|p| p.primary).unwrap().clone();
     let mid_y = (strata_kit::slots::list::row_height(&look) - 2.0) * 0.5;
     let at = |x: f32| rows::region(&r, &look, "a.txt", Point::new(r.lead + x, mid_y));
-    let icon = look.icon_size.md + look.space.sm;
-    assert_eq!(at(name.x + 2.0), Region::Content);
-    assert_eq!(at(name.x + icon + 2.0), Region::Name);
+    let lead = strata_kit::slots::list::NAME_PAD;
+    let icon = strata_kit::slots::list::icon_size(&look) + strata_kit::slots::list::NAME_GAP;
+    assert_eq!(at(name.x + 2.0), Region::Gutter);
+    assert_eq!(at(name.x + lead + 2.0), Region::Content);
+    assert_eq!(at(name.x + lead + icon + 2.0), Region::Name);
     assert_eq!(at(name.x + name.w - 20.0), Region::Gutter);
     assert_eq!(at(r.cols[0].x + 30.0), Region::Gutter);
     assert_eq!(

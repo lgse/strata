@@ -44,7 +44,7 @@ pub(super) fn strip<S: 'static>(shared: &Rc<Shared<S>>, resolved: &Rc<Resolved>,
         .key(strip_key(&shared.key))
         .w_full()
         .h(tokens::heading_height(look))
-        .pl(resolved.lead)
+        .pb(1.0)
         .preserve_focus_on_press(true)
         .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
             (layout_shared.table_mut)(s).strip = Rect::from(r);
@@ -66,11 +66,9 @@ pub(super) fn strip<S: 'static>(shared: &Rc<Shared<S>>, resolved: &Rc<Resolved>,
     strip
 }
 
+/// GTK's `.list-headings`: bold at 0.82 em.
 fn heading_font(kit: &rune_kit::Kit) -> rune::TextStyle {
-    rune::TextStyle {
-        weight: 700.0,
-        ..kit.ty.small_medium
-    }
+    strata_kit::typography::gtk_ui(kit.ty.ui, 0.82, 700.0)
 }
 
 fn heading_content<S>(
@@ -192,8 +190,8 @@ fn heading<S: 'static>(shared: &Rc<Shared<S>>, resolved: &Rc<Resolved>, s: &S, p
     let h = h.child(resize_handle(shared, resolved, column, p));
     row()
         .key(heading_cell_key(id.as_str()))
-        .w(p.w)
-        .min_w(p.w)
+        .w(p.head_w)
+        .min_w(p.head_w)
         .h_full()
         .child(h)
 }
@@ -217,7 +215,7 @@ fn reorder<S: 'static>(
             let strip = parts.table.strip;
             strip
                 .contains(Point::new(x, y))
-                .then(|| resolved.drop_site(&id, x - strip.x - resolved.lead))
+                .then(|| resolved.drop_site(&id, x - strip.x))
                 .flatten()
         };
         match d.phase {
@@ -286,7 +284,7 @@ fn resize_handle<S: 'static>(
     let fit_resolved = resolved.clone();
     let id = column.id.clone();
     let scale = resolved.scale;
-    let drawn = p.w;
+    let drawn = p.head_w;
     let def = p.def;
     row()
         .key("resize")
@@ -369,10 +367,10 @@ pub(super) fn fit<S: 'static>(shared: &Shared<S>, resolved: &Resolved, s: &S, de
         let entry = src.entry(index);
         let w = match &column.cell {
             None => {
-                look.icon_size.md
-                    + look.space.sm
+                tokens::NAME_PAD
+                    + tokens::icon_size(look)
+                    + tokens::NAME_GAP
                     + measure(entry.shown_name(), kit.ty.ui_compact)
-                    + pad
             }
             Some(f) => {
                 let rcx = RowCx {
@@ -385,9 +383,7 @@ pub(super) fn fit<S: 'static>(shared: &Shared<S>, resolved: &Resolved, s: &S, de
                 };
                 let cell = f(s, &rcx);
                 match cell.as_text() {
-                    Some(t) => {
-                        measure(t, if cell.mono { mono } else { kit.ty.ui_compact }) + 2.0 * pad
-                    }
+                    Some(t) => measure(t, if cell.mono { mono } else { kit.ty.ui_compact }) + pad,
                     None => drawn.unwrap_or(0.0),
                 }
             }

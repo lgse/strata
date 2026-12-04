@@ -7,10 +7,14 @@ use rune::{
     Color, El, KeyEvent, LineCap, LiveRegion, Shape, Tx, canvas, col, el, icon, row, text,
     text_input,
 };
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Spinner};
+use rune_kit::{IconButton, IconButtonVariant, Spinner};
 use strata_components::{
     controls::form_check::FormCheck,
-    dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone},
+    dialog::{
+        Focus, MESSAGE_WIDTH, StrataDialog, Tone, confirm_button,
+        form::{self, EntryState},
+        outline_button,
+    },
 };
 use strata_core::i18n::{list, tr};
 use strata_desktop::keys::{
@@ -47,6 +51,17 @@ const DOWNLOAD_RING_TRACK_OPACITY: f32 = 0.2;
 const DOWNLOAD_RING_SEGMENTS: u16 = 48;
 const FILTER_KEY: &str = "chooser-filter";
 const READ_ONLY_KEY: &str = "chooser-read-only";
+/// GTK's `.chooser-details` and `.chooser-actions` side padding.
+const PAD_X: f32 = 16.0;
+const DETAILS_PAD_Y: f32 = 12.0;
+const DETAILS_GAP: f32 = 8.0;
+const ACTIONS_PAD_Y: f32 = 10.0;
+const ACTIONS_GAP: f32 = 8.0;
+/// GTK's options flow box: 16 px between options, 6 px between their rows.
+const OPTIONS_GAP: f32 = 16.0;
+const OPTIONS_ROW_GAP: f32 = 6.0;
+/// The gap between a labelled row's label and its control.
+const LABEL_GAP: f32 = 10.0;
 
 fn choice_key(idx: usize, id: &str) -> String {
     format!("chooser-choice-{idx}-{id}")
@@ -93,15 +108,13 @@ fn build_details(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>) -> Op
     if name_or_files.is_none() && options.is_empty() {
         return None;
     }
-    let kit = &look.kit;
-    let space = look.space;
     let mut details = col()
         .key("chooser-details")
         .w_full()
-        .px(space.lg)
-        .py(space.sm)
-        .gap(space.sm)
-        .border_sides([1.0, 0.0, 0.0, 0.0], kit.c.border_base);
+        .px(PAD_X)
+        .py(DETAILS_PAD_Y)
+        .gap(DETAILS_GAP)
+        .border_sides([1.0, 0.0, 0.0, 0.0], rule(look, 0.6));
     if let Some(first) = name_or_files {
         details = details.child(first);
     }
@@ -112,11 +125,21 @@ fn build_details(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>) -> Op
                 .w_full()
                 .flex_wrap()
                 .items_center()
-                .gap(space.lg)
-                .children(options),
+                .gap(OPTIONS_ROW_GAP)
+                .children(
+                    options
+                        .into_iter()
+                        .map(|option| option.mr(OPTIONS_GAP - OPTIONS_ROW_GAP)),
+                ),
         );
     }
     Some(details)
+}
+
+/// GTK's chooser rules: the border at `alpha` over the surface.
+fn rule(look: &Look, alpha: f32) -> Color {
+    let border = look.kit.c.std_border;
+    look.kit.alpha(border, border.a * alpha)
 }
 
 fn build_name_or_files(active: &ActiveChooser, look: &Look) -> Option<El> {
@@ -151,13 +174,14 @@ fn build_name_input(active: &ActiveChooser, look: &Look) -> El {
     } else {
         kit.c.text_base
     };
-    let mut input = text_input(&active.name, kit.ty.ui)
+    let mut input = text_input(&active.name, form::entry_font(look))
         .single_line()
         .key(NAME_KEY)
         .label(tr("Name"))
         .placeholder(active.name_placeholder.clone(), kit.c.text_faint)
         .color(ink)
-        .caret(ink, kit.selection())
+        .caret(kit.c.bg_accent, kit.c.bg_accent)
+        .selection_style(form::entry_selection(look))
         .spellcheck(false)
         .grow(1.0)
         .shrink()
@@ -171,24 +195,18 @@ fn build_name_input(active: &ActiveChooser, look: &Look) -> El {
     }
     let inner = row()
         .key("chooser-name-frame")
+        .items_center()
+        .min_w(0.0)
+        .child(input);
+    let state = EntryState {
+        focused: active.name.focused,
+        invalid,
+        disabled: false,
+    };
+    form::entry_frame(look, inner, state)
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .h(look.frame.control)
-        .px(look.space.sm)
-        .items_center()
-        .child(input)
-        .role("textbox")
-        .radius(kit.radius.md)
-        .fill(kit.c.bg_base)
-        .token_motion(kit.motion.control);
-    if invalid {
-        inner.outline(1.0, -1.0, kit.c.danger.fg)
-    } else if active.name.focused {
-        inner.outline(1.0, -1.0, kit.c.border_focus)
-    } else {
-        kit.elevate(inner, kit.elevation.input())
-    }
 }
 
 fn on_name_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -355,41 +373,33 @@ fn build_choice_check(idx: usize, (id, label, checked): (&str, &str, bool), look
 fn labeled_row(look: &Look, title: &str, control: El) -> El {
     row()
         .items_center()
-        .gap(look.space.md)
+        .gap(LABEL_GAP)
         .child(
             text(title.to_owned())
                 .label(title.to_owned())
                 .description(title.to_owned())
-                .font(look.kit.ty.ui_medium)
-                .color(look.kit.c.text_base),
+                .font(form::font(look, 0.82))
+                .color(look.kit.c.text_muted)
+                .truncate()
+                .shrink(),
         )
         .child(control)
 }
 
 fn build_actions(active: &ActiveChooser, look: &Look, tenxer: bool) -> El {
-    let kit = &look.kit;
-    let space = look.space;
     let status = build_action_status(active, look, tenxer);
     let cancel = buttons::on_return(
         CANCEL_KEY.to_owned(),
-        Button::new(tr("Cancel"))
-            .variant(ButtonVariant::Neutral)
-            .on_press_tx(|app: &mut App, tx: &mut Tx| {
-                accept::cancel(app, tx);
-            })
-            .build(kit)
-            .key(CANCEL_KEY),
+        outline_button(look, tr("Cancel"), |app: &mut App, tx: &mut Tx| {
+            accept::cancel(app, tx);
+        })
+        .key(CANCEL_KEY),
     );
     let accept_label = mnemonic_stripped(&active.request.accept_label);
-    let mut accept_btn = Button::new(accept_label)
-        .variant(ButtonVariant::Submit)
-        .disabled(!active.accept_sensitive);
-    if active.accept_sensitive {
-        accept_btn = accept_btn.on_press_tx(|app: &mut App, tx: &mut Tx| {
-            accept::accept(app, tx);
-        });
-    }
-    let mut accept = accept_btn.build(kit).key(ACCEPT_KEY).default_button();
+    let on_accept = active.accept_sensitive.then_some(accept::accept);
+    let mut accept = confirm_button(look, accept_label, on_accept)
+        .key(ACCEPT_KEY)
+        .default_button();
     if matches!(
         &active.request.kind,
         ChooserKind::Open {
@@ -412,11 +422,11 @@ fn build_actions(active: &ActiveChooser, look: &Look, tenxer: bool) -> El {
     row()
         .key("chooser-actions")
         .w_full()
-        .px(space.lg)
-        .py(space.md)
-        .gap(space.md)
+        .px(PAD_X)
+        .py(ACTIONS_PAD_Y)
+        .gap(ACTIONS_GAP)
         .items_center()
-        .border_sides([1.0, 0.0, 0.0, 0.0], kit.c.border_base)
+        .border_sides([1.0, 0.0, 0.0, 0.0], rule(look, 0.35))
         .child(status)
         .child(cancel)
         .child(accept)

@@ -14,6 +14,25 @@ use super::state::COPIED_FOR;
 use crate::contract::dnd::DropHover;
 
 const RING: f32 = 1.0;
+/// GTK's `.breadcrumb` button: 5 px padding inside its 1 px border.
+const CRUMB_PAD_X: f32 = 6.0;
+/// GTK's buttons kept at least 16 px of content, centred.
+const CRUMB_MIN_CONTENT: f32 = 16.0;
+/// The current crumb is a label, without a button's border.
+const CURRENT_PAD_X: f32 = 5.0;
+/// The trail box's spacing between its children.
+const TRAIL_GAP: f32 = 2.0;
+/// `.breadcrumb-separator`'s side margins.
+const SEP_MARGIN: f32 = 2.0;
+
+/// GTK's crumbs: the interface font, hinted, in the edit entry's line box so the
+/// glyphs keep their baseline when the trail turns into the entry.
+fn crumb_font(look: &strata_kit::look::Look, em: f32, weight: f32) -> TextStyle {
+    TextStyle {
+        line_height: look.kit.ty.ui_compact.line_height,
+        ..strata_kit::typography::gtk_ui(look.kit.ty.ui, em, weight)
+    }
+}
 
 /// The Copy path button's reveal and hide fade: Strata's `transition: opacity 160ms ease-out`.
 const COPY_FADE: Anim = Anim::new(Curve::tween(0.16, Easing::EASE_OUT));
@@ -65,12 +84,13 @@ fn trail_content<S: 'static>(cx: &Ctx<'_, S>, viewport: &str) -> El {
                 row()
                     .key(format!("{}-sep-{i}", cx.key))
                     .h(cx.row())
+                    .px(SEP_MARGIN)
                     .items_center()
                     .a11y_hidden()
                     .on_press_tx(opens_the_entry(cx))
                     .child(
                         text("/")
-                            .font(look.kit.ty.ui_compact)
+                            .font(crumb_font(look, 1.15, look.kit.ty.ui.weight))
                             .color(look.kit.c.text_weak),
                     ),
             );
@@ -171,7 +191,7 @@ fn scroll_strip<S: 'static>(cx: &Ctx<'_, S>, viewport: &str, content: El) -> El 
 
 fn gap<S: 'static>(cx: &Ctx<'_, S>, name: String) -> El {
     el().key(format!("{}-{name}", cx.key))
-        .w(cx.look.space.xxs)
+        .w(TRAIL_GAP)
         .h(cx.row())
         .a11y_hidden()
         .on_press_tx(opens_the_entry(cx))
@@ -196,9 +216,11 @@ fn ancestor<S: 'static>(cx: &Ctx<'_, S>, i: usize, crumb: &Crumb) -> El {
         .description(crumb.description.clone())
         .focusable(true)
         .h(cx.row())
-        .px(look.space.xs)
+        .min_w(CRUMB_MIN_CONTENT + 2.0 * CRUMB_PAD_X)
+        .px(CRUMB_PAD_X)
         .gap(look.space.xxs)
         .items_center()
+        .justify_center()
         .radius(k.radius.sm)
         .cursor(Cursor::Pointer)
         .hover(look.fill.highlight)
@@ -215,7 +237,7 @@ fn ancestor<S: 'static>(cx: &Ctx<'_, S>, i: usize, crumb: &Crumb) -> El {
     let lit = hovered || cx.state.hovered_crumb() == Some(i);
     button = button.child(
         text(elide_middle(&crumb.label, CRUMB_CHARS).into_owned())
-            .font(k.ty.ui_compact)
+            .font(crumb_font(look, 1.0, k.ty.ui.weight))
             .color(if lit { k.c.text_base } else { k.c.text_weak })
             .a11y_hidden(),
     );
@@ -336,7 +358,7 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
         .key(format!("{}-current", cx.key))
         .role("none")
         .h(cx.row())
-        .px(look.space.xs)
+        .px(CURRENT_PAD_X)
         .gap(look.space.xxs)
         .items_center();
     let max_w = current_max_width(cx, n);
@@ -353,10 +375,7 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
     } else {
         0.0
     };
-    let current_font = TextStyle {
-        weight: k.ty.ui_medium.weight,
-        ..k.ty.ui_compact
-    };
+    let current_font = crumb_font(look, 1.0, 700.0);
     let mut label = text(elide_middle(&crumb.label, CRUMB_CHARS).into_owned())
         .font(current_font)
         .color(k.c.text_accent)
@@ -366,7 +385,7 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
         .label(crumb.label.clone())
         .description(crumb.description.clone());
     if let Some(max_w) = max_w {
-        let text_max = (max_w - 2.0 * look.space.xs - badge_w).max(0.0);
+        let text_max = (max_w - 2.0 * CURRENT_PAD_X - badge_w).max(0.0);
         label = label.max_w(text_max);
     }
     name = name.child(label);
@@ -375,6 +394,7 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
         .role("none")
         .h(cx.row())
         .items_center()
+        .gap(TRAIL_GAP)
         .hover_group()
         .hover_motion(fade, fade)
         .on_press_tx(opens_the_entry(cx))

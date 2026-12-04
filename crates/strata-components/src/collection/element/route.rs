@@ -34,6 +34,7 @@ pub(super) fn geometry<S: 'static>(cfg: &Config<S>, s: &S) -> Box<dyn Collection
     match line_map(cfg, s) {
         LineMap::Grouped(groups) => Box::new(
             GroupedRows::new(groups, row_height, st.viewport.w)
+                .top(cfg.top_pad)
                 .inset_y(cfg.row_gap_y)
                 .viewport_height(st.viewport.h),
         ),
@@ -55,12 +56,11 @@ fn in_stuck_header<S: 'static>(cfg: &Config<S>, s: &S, p: Point) -> bool {
     let offset = st.scroll.get();
     let h = cfg.row_height_of(s);
     let map = line_map(cfg, s);
-    let shown = st.stuck_shown.get();
-    if shown.is_none() || map.top_group(offset, h) != shown {
+    let Some(shown) = st.stuck_shown.get() else {
         return false;
-    }
-    let extent = map.stuck_extent(offset, h);
-    p.y >= offset && p.y < offset + extent
+    };
+    let dy = map.stuck_shift(offset, cfg.top_pad, h, shown);
+    p.y >= offset + dy.max(0.0) && p.y < offset + dy + h
 }
 
 /// Whether the window point of a drag is under the stuck group header.

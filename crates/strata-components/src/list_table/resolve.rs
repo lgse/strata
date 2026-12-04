@@ -13,6 +13,10 @@ pub(super) struct Placed {
     pub primary: bool,
     pub x: f32,
     pub w: f32,
+    /// The heading's place in the strip, which starts at the listing's edge: GTK's filling
+    /// Name heading took the rows' side margins as well.
+    pub head_x: f32,
+    pub head_w: f32,
 }
 
 /// The shown columns at one viewport width.
@@ -66,6 +70,8 @@ pub(super) fn resolve<S>(defs: &[Column<S>], i: &Inputs<'_>) -> Resolved {
             primary: c.is_primary(),
             x: 0.0,
             w,
+            head_x: 0.0,
+            head_w: 0.0,
         });
     }
     if let Some(f) = filler {
@@ -84,13 +90,7 @@ pub(super) fn resolve<S>(defs: &[Column<S>], i: &Inputs<'_>) -> Resolved {
         };
         cols[f].w = cols[f].w.max(free.min(most));
     }
-    let mut x = 0.0;
-    for p in &mut cols {
-        // Whole points, so neighbouring cells meet without a seam.
-        p.w = p.w.round();
-        p.x = x;
-        x += p.w;
-    }
+    let x = place(&mut cols, filler, i.lead);
     let mut h = std::hash::DefaultHasher::new();
     for p in &cols {
         p.id.hash(&mut h);
@@ -107,17 +107,33 @@ pub(super) fn resolve<S>(defs: &[Column<S>], i: &Inputs<'_>) -> Resolved {
     }
 }
 
+/// Lays the columns out side by side and returns their total width.
+fn place(cols: &mut [Placed], filler: Option<usize>, lead: f32) -> f32 {
+    let (mut x, mut head_x) = (0.0, 0.0);
+    for (k, p) in cols.iter_mut().enumerate() {
+        // Whole points, so neighbouring cells meet without a seam.
+        p.w = p.w.round();
+        p.x = x;
+        x += p.w;
+        p.head_w = p.w + if filler == Some(k) { 2.0 * lead } else { 0.0 };
+        p.head_x = head_x;
+        head_x += p.head_w;
+    }
+    x
+}
+
 impl Resolved {
     /// The shown column at `x`, in points from the left of the first column.
     pub fn column_at(&self, x: f32) -> Option<&Placed> {
         self.cols.iter().find(|p| x >= p.x && x < p.x + p.w)
     }
 
+    /// Where a heading dropped at `x`, from the strip's left edge, goes.
     pub fn drop_site(&self, dragged: &ColumnId, x: f32) -> Option<DropSite> {
         let original = self.cols.iter().position(|p| p.id == *dragged)?;
         let others: Vec<&Placed> = self.cols.iter().filter(|p| p.id != *dragged).collect();
         for (position, p) in others.iter().enumerate() {
-            if x < p.x + p.w / 2.0 {
+            if x < p.head_x + p.head_w / 2.0 {
                 return (position != original).then(|| DropSite {
                     target: p.id.clone(),
                     after: false,

@@ -91,6 +91,7 @@ pub(crate) struct Config<S> {
     roles: Roles,
     row_height: RowHeightFn<S>,
     row_gap_y: f32,
+    row_insets: Option<(f32, f32)>,
     lines: Rc<dyn Lines>,
     group_style: GroupStyleFn,
     dnd: Dnd<S>,
@@ -140,6 +141,18 @@ impl<S> Config<S> {
     fn row_height_of(&self, s: &S) -> f32 {
         (self.row_height)(s, (self.look)(s))
     }
+
+    /// A row's leading inset and its highlight's inner side padding.
+    fn insets(&self, look: &Look) -> (f32, f32) {
+        self.row_insets.unwrap_or((
+            strata_kit::slots::collection::row_inset(look),
+            look.space.xs,
+        ))
+    }
+
+    fn trailing_inset(&self, look: &Look, bar_shown: bool) -> f32 {
+        trailing_inset(look, self.insets(look).0, self.vertical_bar, bar_shown)
+    }
 }
 
 /// The collection element's builder.
@@ -169,6 +182,7 @@ impl<S: 'static> Collection<S> {
                 roles: Roles::LISTBOX,
                 row_height: Rc::new(|_, l| l.row.list),
                 row_gap_y: 0.0,
+                row_insets: None,
                 lines: Rc::new(OnePerLine),
                 group_style: Rc::new(GroupStyle::from_look),
                 dnd: Dnd::rune(),
@@ -289,6 +303,13 @@ impl<S: 'static> Collection<S> {
         self
     }
 
+    /// A row's leading inset and its highlight's inner side padding, in place of
+    /// `collection.row.inset` and `space.xs`.
+    pub fn row_insets(mut self, lead: f32, pad: f32) -> Self {
+        self.cfg.row_insets = Some((lead.max(0.0), pad.max(0.0)));
+        self
+    }
+
     /// Takes drops: on a folder-like row (`Some(id)`) or the background (`None`, the folder shown).
     pub fn on_drop(
         mut self,
@@ -356,8 +377,8 @@ impl<S: 'static> Collection<S> {
         self
     }
 
-    /// Blank space above the first row, inside the scrolled content, for an ungrouped list of
-    /// one entry per line, such as a Columns column.
+    /// Blank space above the first line, inside the scrolled content, for a list of one entry
+    /// per line, such as a Columns column.
     pub fn top_pad(mut self, pad: f32) -> Self {
         self.cfg.top_pad = pad.max(0.0);
         self
@@ -588,7 +609,7 @@ impl<S: 'static> Collection<S> {
             .top_line
             .get()
             .and_then(|line| map.group_at_line(line))
-            .or_else(|| map.top_group(st.scroll.get(), row_height))
+            .or_else(|| map.top_group(st.scroll.get() - cfg.top_pad, row_height))
             .filter(|_| len > 0);
         st.stuck_shown.set(shown);
         let bar_shown = cfg.vertical_bar.is_some_and(|bar| {
@@ -597,7 +618,7 @@ impl<S: 'static> Collection<S> {
             st.v_bar_shown.set(shown);
             shown
         });
-        let row_trailing_inset = row_trailing_inset(look, cfg.vertical_bar, bar_shown);
+        let row_trailing_inset = cfg.trailing_inset(look, bar_shown);
         let frame = row::Frame {
             look_key: row::look_key(look),
             config_key: row::config_key(&cfg),
@@ -651,6 +672,7 @@ impl<S: 'static> Collection<S> {
         let stuck = shown.map(|shown| Stuck {
             map: map.clone(),
             h: row_height,
+            top: cfg.top_pad,
             push: st.stuck_offset.clone(),
             shown,
         });
@@ -722,7 +744,7 @@ impl<S: 'static> Collection<S> {
         if let Some(part) = stuck_part {
             let part = col()
                 .pin(Some(0.0), Some(0.0), Some(0.0), None)
-                .h(row_height)
+                .h(row_height + cfg.top_pad)
                 .clip_soft(0.0)
                 .a11y_hidden()
                 .inert()
@@ -911,6 +933,10 @@ pub(super) fn vertical_bar_shown(content_h: f32, viewport_h: f32, bar: BarLook) 
 /// Trailing horizontal inset for a single-column row, reserving space for `bar` when shown.
 pub fn row_trailing_inset(look: &Look, bar: Option<BarLook>, shown: bool) -> f32 {
     let base = strata_kit::slots::collection::row_inset(look);
+    trailing_inset(look, base, bar, shown)
+}
+
+fn trailing_inset(look: &Look, base: f32, bar: Option<BarLook>, shown: bool) -> f32 {
     match bar.filter(|_| shown) {
         Some(bar) => (bar.edge + bar.thickness + look.space.xs).max(base),
         None => base,
@@ -920,17 +946,15 @@ pub fn row_trailing_inset(look: &Look, bar: Option<BarLook>, shown: bool) -> f32
 struct Stuck {
     map: LineMap,
     h: f32,
+    /// The blank above the first line: until it scrolls away the header sits on its line.
+    top: f32,
     push: Live<[f32; 2]>,
     shown: usize,
 }
 
 impl Stuck {
     fn follow(&self, offset: f32) {
-        let dy = if self.map.top_group(offset, self.h) == Some(self.shown) {
-            self.map.stuck_extent(offset, self.h) - self.h
-        } else {
-            -self.h
-        };
+        let dy = self.map.stuck_shift(offset, self.top, self.h, self.shown);
         self.push.set([0.0, dy]);
     }
 }

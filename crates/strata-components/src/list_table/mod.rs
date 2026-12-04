@@ -35,6 +35,11 @@ use crate::contract::{EntrySource, Rect};
 use crate::scroll::{BarLook, Target, WheelHandoff, anchor};
 use resolve::{Inputs, Resolved, resolve};
 
+/// The blank above and below each row: GTK's 1 px row margins.
+pub const ROW_GAP_Y: f32 = 1.0;
+/// The blank above the first line: GTK's list padding.
+const TOP_PAD: f32 = 7.0;
+
 /// The words of the columns menu, its button, and sort-direction descriptions, which the host translates; the defaults are English.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -324,7 +329,7 @@ impl<S: 'static> ListTable<S> {
     fn resolved(&self, s: &S) -> Rc<Resolved> {
         let parts = (self.shared.parts)(s);
         let look = parts.look;
-        let lead = strata_kit::slots::collection::row_inset(look) + look.space.xs;
+        let lead = strata_kit::slots::list::ROW_MARGIN;
         let live = parts.table.resize.as_ref().map(|r| (&r.column, r.live));
         Rc::new(resolve(
             &self.shared.columns,
@@ -381,8 +386,12 @@ impl<S: 'static> ListTable<S> {
                 let look = BarLook::list((edge_shared.parts)(s).look);
                 Some(edge_bar.build::<S>(&bar_key, &target, look))
             })
-            .row_height(|_: &S, look: &Look| strata_kit::slots::list::row_height(look))
-            .row_gap_y(1.0)
+            .row_height(|_: &S, look: &Look| {
+                strata_kit::slots::list::row_height(look) + 2.0 * ROW_GAP_Y
+            })
+            .row_gap_y(ROW_GAP_Y)
+            .row_insets(strata_kit::slots::list::ROW_MARGIN, 0.0)
+            .top_pad(TOP_PAD)
             .content(rows::content(
                 shared,
                 resolved,

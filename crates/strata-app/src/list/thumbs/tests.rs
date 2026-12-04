@@ -21,7 +21,7 @@ fn row_icon_and_thumbnail_step_scale_with_text_size() {
         .map(|&ts| {
             let look = look_at(ts);
             let pts = Thumbs::icon_points(&look);
-            assert_eq!(pts, look.icon_size.md);
+            assert_eq!(pts, strata_kit::slots::list::icon_size(&look));
             assert!(pts <= look.row.list);
             pts
         })

@@ -318,6 +318,19 @@ impl LineMap {
         self.groups().map_or(0.0, |g| g.stuck_extent(offset, h))
     }
 
+    /// Where group `shown`'s stuck header sits below the viewport's top at scroll `offset`,
+    /// `top` being the blank space above the first line: pushed up by the next header and
+    /// down while that space shows.
+    pub fn stuck_shift(&self, offset: f32, top: f32, h: f32, shown: usize) -> f32 {
+        let content = offset - top;
+        let dy = if self.top_group(content, h) == Some(shown) {
+            self.stuck_extent(content, h) - h
+        } else {
+            -h
+        };
+        dy.max(-content)
+    }
+
     /// The group line `line` is in, when grouped.
     pub fn group_at_line(&self, line: usize) -> Option<usize> {
         self.groups()
@@ -341,6 +354,7 @@ pub struct GroupedRows {
     width: f32,
     viewport_height: f32,
     inset_y: f32,
+    top: f32,
 }
 
 impl GroupedRows {
@@ -352,7 +366,14 @@ impl GroupedRows {
             width,
             viewport_height: 0.0,
             inset_y: 0.0,
+            top: 0.0,
         }
+    }
+
+    /// The same rows, starting `inset` points down.
+    pub fn top(mut self, inset: f32) -> Self {
+        self.top = inset.max(0.0);
+        self
     }
 
     /// The same rows, in a viewport `height` points tall.
@@ -376,7 +397,7 @@ impl GroupedRows {
 
     /// The line content y `y` falls on, clamped to `0..=lines`, rounded down or up.
     fn line_at(&self, y: f32, up: bool) -> usize {
-        let line = f64::from(y) / f64::from(self.row_height);
+        let line = f64::from(y - self.top) / f64::from(self.row_height);
         let line = if up { line.ceil() } else { line.floor() };
         let lines = self.groups.line_count();
         if line.is_nan() || line <= 0.0 {
@@ -389,7 +410,7 @@ impl GroupedRows {
     }
 
     fn within_line_inset(&self, y: f32, index: usize) -> bool {
-        let local_y = f64::from(y) - index as f64 * f64::from(self.row_height);
+        let local_y = f64::from(y - self.top) - index as f64 * f64::from(self.row_height);
         let inset = self.inset_y;
         (f64::from(inset)..f64::from(self.row_height - inset)).contains(&local_y)
     }
@@ -398,7 +419,9 @@ impl GroupedRows {
 impl CollectionGeometry for GroupedRows {
     fn rect_of(&self, index: usize) -> Rect {
         let inset = self.inset_y;
-        let y = self.groups.line_of(index) as f64 * f64::from(self.row_height) + f64::from(inset);
+        let y = f64::from(self.top)
+            + self.groups.line_of(index) as f64 * f64::from(self.row_height)
+            + f64::from(inset);
         Rect::new(
             0.0,
             y as f32,
@@ -408,11 +431,11 @@ impl CollectionGeometry for GroupedRows {
     }
 
     fn index_at(&self, point: Point) -> Option<usize> {
-        let inside = (0.0..self.width).contains(&point.x) && point.y >= 0.0;
+        let inside = (0.0..self.width).contains(&point.x) && point.y >= self.top;
         if !self.drawable() || !inside {
             return None;
         }
-        let line = (f64::from(point.y) / f64::from(self.row_height)).floor();
+        let line = (f64::from(point.y - self.top) / f64::from(self.row_height)).floor();
         if line >= self.groups.line_count() as f64 {
             return None;
         }
@@ -499,12 +522,12 @@ impl GroupStyle {
     pub fn from_look(look: &Look) -> Self {
         let kit = &look.kit;
         Self {
-            font: kit.ty.small_medium,
+            font: strata_kit::typography::gtk_ui(kit.ty.ui, 0.82, 700.0),
             color: kit.c.text_muted,
             divider: Some(kit.c.border_muted),
             fill: look.transparency.overlay_color(kit.c.bg_base),
-            inset: strata_kit::slots::collection::row_inset(look) + look.space.xs,
-            bottom: look.space.xs,
+            inset: 12.0,
+            bottom: 4.0,
         }
     }
 }

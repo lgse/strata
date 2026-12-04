@@ -42,8 +42,11 @@ impl Thumbs {
         }
     }
 
+    /// GTK's 1.384615 rem list file icon: 18 points at 13 point text.
     pub(super) fn icon_points(look: &Look) -> f32 {
-        row_icon_box(look, look.row.list)
+        strata_kit::slots::list::icon_size(look)
+            .max(row_icon_box(look, look.row.list))
+            .min(look.row.list)
     }
 
     pub(super) fn step(&self, look: &Look) -> Step {

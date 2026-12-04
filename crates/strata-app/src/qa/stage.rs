@@ -43,7 +43,7 @@ fn above<'a>(
         .filter_map(|index| elements.get(index))
 }
 
-fn label_bounds(elements: &[ElementInfo], element: &ElementInfo, app: &App) -> Rect {
+fn label_bounds(elements: &[ElementInfo], element: &ElementInfo) -> Rect {
     let mut bounds = rect(element);
     let chain: Vec<&ElementInfo> = above(elements, element).collect();
     let Some(row_pos) = chain.iter().position(|outer| {
@@ -62,8 +62,7 @@ fn label_bounds(elements: &[ElementInfo], element: &ElementInfo, app: &App) -> R
         .take(row_pos)
         .find(|outer| outer.key.as_deref() == Some("cell-name"))
     {
-        let pad = f64::from(strata_kit::slots::list::cell_pad(&app.look));
-        f64::from(cell.rect[0] + cell.rect[2]) - pad
+        f64::from(cell.rect[0] + cell.rect[2])
     } else if row_pos >= 2 {
         let content = chain[row_pos - 2];
         f64::from(content.rect[0] + content.rect[2])
@@ -77,7 +76,7 @@ fn label_bounds(elements: &[ElementInfo], element: &ElementInfo, app: &App) -> R
 }
 
 /// Drawn label and icon geometry per browser entry, for pointer targeting only.
-fn entry_parts(elements: &[ElementInfo], app: &App) -> HashMap<EntryId, EntryParts> {
+fn entry_parts(elements: &[ElementInfo]) -> HashMap<EntryId, EntryParts> {
     let mut parts: HashMap<EntryId, EntryParts> = HashMap::new();
     for element in elements.iter().filter(|element| !element.exiting) {
         match element.key.as_deref() {
@@ -87,7 +86,7 @@ fn entry_parts(elements: &[ElementInfo], app: &App) -> HashMap<EntryId, EntryPar
                         .entry(id)
                         .or_default()
                         .label
-                        .get_or_insert_with(|| label_bounds(elements, element, app));
+                        .get_or_insert_with(|| label_bounds(elements, element));
                 }
             }
             Some(ICON) => {
@@ -189,7 +188,7 @@ pub(super) fn drawn(elements: &[ElementInfo], app: &App) -> Drawn {
             list: probe.roles.0,
             entry: probe.roles.1,
         }),
-        parts: entry_parts(elements, app),
+        parts: entry_parts(elements),
         outlined: crate::filter::outlined(app),
         edit_range: elements
             .iter()
