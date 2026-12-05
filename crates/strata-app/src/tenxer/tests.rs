@@ -337,10 +337,10 @@ fn tenxer_toggle_chords_navigation_sidebar_and_revisit() {
 
 fn assert_mirrored_column_enter(h: &mut Offscreen) {
     let mirrored = folder_of(&["readme.txt"]);
-    let varios = mirrored.path().join("varios");
-    std::fs::create_dir(&varios).unwrap();
+    let items = mirrored.path().join("items");
+    std::fs::create_dir(&items).unwrap();
     for name in ["a.txt", "b.txt", "c.txt"] {
-        std::fs::write(varios.join(name), name).unwrap();
+        std::fs::write(items.join(name), name).unwrap();
     }
     h.app().open(Location::local(mirrored.path()));
     assert!(h.run_until(PATIENCE, |h| {
@@ -357,7 +357,7 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
             .focused_item()
             .map(|(_, _, e)| e.display_name)
     };
-    let mirror_varios = |h: &mut Offscreen| {
+    let mirror_child = |h: &mut Offscreen| {
         k(h, "j");
         k(h, "k");
         assert!(h.run_until(PATIENCE, |h| {
@@ -376,7 +376,7 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
         Key::Enter,
         Key::Text("o".into()),
     ] {
-        mirror_varios(h);
+        mirror_child(h);
         key(h, enter_key);
         assert!(h.run_until(PATIENCE, |h| {
             h.app().columns.active_depth() == 1 && focused_name(h).as_deref() == Some("a.txt")
@@ -395,7 +395,7 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
             h.app().columns.active_depth() == 0 && h.app().browser().location_at(1).is_none()
         }));
     }
-    mirror_varios(h);
+    mirror_child(h);
     k(h, "l");
     assert!(h.run_until(PATIENCE, |h| h.app().columns.active_depth() == 1));
     k(h, " ");

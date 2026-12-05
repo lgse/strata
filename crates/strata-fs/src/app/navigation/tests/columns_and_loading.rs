@@ -71,10 +71,10 @@ fn columns_focus_relocation_closing_and_history() {
     );
 
     // Entering an already-loaded cursorless child places a load cursor, not a fill.
-    let mut mir = loaded("/home", vec![entry("/home/varios")]);
-    assert!(mir.descend(0, loc("/home/varios"), RequestId(2)));
+    let mut mir = loaded("/home", vec![entry("/home/items")]);
+    assert!(mir.descend(0, loc("/home/items"), RequestId(2)));
     assert!(mir.focus_column(0));
-    mir.apply_batch(RequestId(2), children("/home/varios", &["a", "b", "c"]));
+    mir.apply_batch(RequestId(2), children("/home/items", &["a", "b", "c"]));
     mir.finish(RequestId(2), false, None, None);
     assert_eq!(mir.focus_child(), Some((1, Some(0))));
     assert!(
