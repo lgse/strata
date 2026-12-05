@@ -116,6 +116,7 @@ pub(in crate::adapters::local_operations) struct KExtraProfile {
     pub race_probe_mutation: bool,
     pub refuse_rename_over_file: bool,
     pub race_parked_swap: bool,
+    pub race_from_arrival: bool,
 }
 
 impl Default for KExtraProfile {
@@ -136,6 +137,7 @@ impl Default for KExtraProfile {
             race_probe_mutation: false,
             refuse_rename_over_file: false,
             race_parked_swap: false,
+            race_from_arrival: false,
         }
     }
 }
@@ -166,6 +168,20 @@ pub(in crate::adapters::local_operations) struct KInitial {
     pub into_itself: bool,
     pub extra_hardlink: bool,
     pub source_mode: Option<u32>,
+    pub source_dir_non_empty: bool,
+}
+
+impl Default for KInitial {
+    fn default() -> Self {
+        Self {
+            source_kind: FileType::RegularFile,
+            preexisting_target: None,
+            into_itself: false,
+            extra_hardlink: false,
+            source_mode: None,
+            source_dir_non_empty: false,
+        }
+    }
 }
 
 /// Step metadata delivered to a [`StepObserver`] after every mutating syscall.

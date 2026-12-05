@@ -417,6 +417,7 @@ fn kani_verify_can_set_aside_soundness() {
             preexisting_target: None,
             into_itself: false,
             extra_hardlink: false,
+            source_dir_non_empty: false,
             source_mode: None,
         },
         NoopObserver,

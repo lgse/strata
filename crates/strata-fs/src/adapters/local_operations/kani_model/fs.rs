@@ -53,7 +53,7 @@ impl<O: StepObserver> KaniFs<O> {
     ) -> (Self, u8, u8, LocalFileIdentity) {
         let mut state = Self::base_state(config, initial);
         let src_nlink = if initial.extra_hardlink { 2 } else { 1 };
-        let src = state.new_slot(NewSlotArgs {
+        let mut src = state.new_slot(NewSlotArgs {
             kind: initial.source_kind,
             owner: KOwner::UserSource,
             size: match initial.source_kind {
@@ -66,6 +66,8 @@ impl<O: StepObserver> KaniFs<O> {
             birth_times: config.profile.birth_times,
             mode: initial.source_mode,
         });
+        src.dir_non_empty =
+            initial.source_kind == FileType::Directory && initial.source_dir_non_empty;
         let src_id = KState::stat_slot(src).identity;
         state.from = Some(src);
 
@@ -104,14 +106,7 @@ impl<O: StepObserver> KaniFs<O> {
 
     #[allow(dead_code)]
     pub(in crate::adapters::local_operations) fn empty(config: KConfig, observer: O) -> Self {
-        let initial = KInitial {
-            source_kind: FileType::RegularFile,
-            preexisting_target: None,
-            into_itself: false,
-            extra_hardlink: false,
-            source_mode: None,
-        };
-        let state = Self::base_state(config, initial);
+        let state = Self::base_state(config, KInitial::default());
         Self {
             profile: config.profile,
             extra: config.extra,
@@ -239,6 +234,7 @@ impl<O: StepObserver> KaniFs<O> {
         if !self.adversary.race_target_arrival
             && !self.adversary.race_placeholder_mutation
             && !self.adversary.race_source_swap
+            && !self.extra.race_from_arrival
         {
             return;
         }
@@ -346,6 +342,20 @@ impl<O: StepObserver> KaniFs<O> {
 
     fn maybe_race_from(&self, state: &mut KState) {
         if self.maybe_race_ci_from(state) {
+            return;
+        }
+        if self.extra.race_from_arrival && state.from.is_none() && kani::any() {
+            state.faults_remaining -= 1;
+            let arrival = state.new_slot(NewSlotArgs {
+                kind: FileType::RegularFile,
+                owner: KOwner::AdversaryArrival,
+                size: 42,
+                nlink: 1,
+                is_source_data: false,
+                birth_times: self.profile.birth_times,
+                mode: None,
+            });
+            state.from = Some(arrival);
             return;
         }
         if self.adversary.race_source_swap

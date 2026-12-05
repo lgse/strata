@@ -6,6 +6,7 @@
 //! reusing [`crate::adapters::local_operations::kani_model`].
 
 mod aside;
+mod exchange;
 mod mount;
 mod place;
 mod rename;

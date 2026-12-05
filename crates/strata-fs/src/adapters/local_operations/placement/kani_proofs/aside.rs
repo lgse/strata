@@ -261,6 +261,7 @@ fn run_put_back_case(profile: KMountProfile, kind: FileType, race_parked_swap: b
             preexisting_target: arrival_kind,
             into_itself: false,
             extra_hardlink: false,
+            source_dir_non_empty: false,
             source_mode: None,
         },
         AsideStepObserver {
@@ -366,6 +367,7 @@ fn kani_verify_set_aside_conservation_and_stranding() {
             preexisting_target: None,
             into_itself: false,
             extra_hardlink: false,
+            source_dir_non_empty: false,
             source_mode: locked_dir.then_some(0o500),
         },
         AsideStepObserver {
@@ -452,6 +454,7 @@ fn kani_verify_with_owner_write_restores_mode() {
             preexisting_target: None,
             into_itself: false,
             extra_hardlink: false,
+            source_dir_non_empty: false,
             source_mode: Some(0o500),
         },
         AsideStepObserver {

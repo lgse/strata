@@ -243,10 +243,10 @@ pub(in crate::adapters::local_operations) fn move_aside(
 
 pub(super) type Expected = (LocalFileIdentity, Option<Attributes>);
 
-pub(super) fn move_aside_with<'a, 'b, F: AsideFs>(
+pub(super) fn move_aside_with<F: AsideFs>(
     fs: &F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'b, F::Dir<'b>>,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: Expected,
 ) -> Result<(LocalFileIdentity, Option<Attributes>), PlaceError> {
     let current = unchanged_identity_with(fs, from, expected)?;
@@ -314,7 +314,7 @@ fn confirm_pinned<F: AsideFs>(
 }
 
 fn renamed_aside<F: AsideFs>(
-    placing: Placing<'_, '_, '_, F>,
+    placing: Placing<'_, '_, '_, '_, '_, F>,
     expected: ExpectedTarget<'_>,
     pin: Option<&F::OwnedDir>,
 ) -> Result<LocalFileIdentity, PlaceError> {

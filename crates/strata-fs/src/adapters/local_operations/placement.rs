@@ -137,10 +137,10 @@ fn symlink_target_if_renewed<F: PlacementFs>(
         .flatten()
 }
 
-fn place_with<'a, 'b, F: PlacementFs>(
+fn place_with<F: PlacementFs>(
     fs: &F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'b, F::Dir<'b>>,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
     let mut attributes = None;
@@ -185,10 +185,10 @@ pub(super) fn publish_staged(
     publish_staged_with(&OpsFs(fs), from.into(), to.into(), expected)
 }
 
-fn publish_staged_with<'a, 'b, F: PlacementFs>(
+fn publish_staged_with<F: PlacementFs>(
     fs: &F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'b, F::Dir<'b>>,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: LocalFileIdentity,
 ) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, Some(expected), true)
@@ -230,10 +230,10 @@ fn verified<F: PlacementFs>(
     }
 }
 
-fn ladder<'a, 'b, F: PlacementFs>(
+fn ladder<F: PlacementFs>(
     fs: &F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'b, F::Dir<'b>>,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, expected, false)
@@ -402,22 +402,22 @@ pub(super) fn file_creation_error(error: Errno) -> PlaceError {
 }
 
 /// An entry being placed, and the name it goes to.
-struct Placing<'fs, 'from, 'to, F: PlacementFs> {
+struct Placing<'fs, 'fn_, 'fd, 'tn, 'td, F: PlacementFs> {
     fs: &'fs F,
-    from: PlaceEntry<'from, F::Dir<'from>>,
-    to: PlaceEntry<'to, F::Dir<'to>>,
+    from: PlaceEntry<'fn_, F::Dir<'fd>>,
+    to: PlaceEntry<'tn, F::Dir<'td>>,
 }
 
-impl<F: PlacementFs> Clone for Placing<'_, '_, '_, F> {
+impl<F: PlacementFs> Clone for Placing<'_, '_, '_, '_, '_, F> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<F: PlacementFs> Copy for Placing<'_, '_, '_, F> {}
+impl<F: PlacementFs> Copy for Placing<'_, '_, '_, '_, '_, F> {}
 
 fn first_placement<F: PlacementFs>(
-    placing: Placing<'_, '_, '_, F>,
+    placing: Placing<'_, '_, '_, '_, '_, F>,
     expected: Option<LocalFileIdentity>,
     require_private_stage: bool,
 ) -> Result<Placed, PlaceError> {
@@ -440,7 +440,7 @@ fn first_placement<F: PlacementFs>(
 }
 
 fn resolve<F: PlacementFs>(
-    placing: &Placing<'_, '_, '_, F>,
+    placing: &Placing<'_, '_, '_, '_, '_, F>,
     identity: Option<LocalFileIdentity>,
     error: Errno,
 ) -> Result<(), PlaceError> {
