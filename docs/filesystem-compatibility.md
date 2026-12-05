@@ -1483,6 +1483,13 @@ for its leftovers does not stop the rest of a Delete or cleanup: everything else
 folder and the folders above it stay, and the error names it. Any other error stops the removal at
 once.
 
+Strata never has a folder open when it removes it. An SMB server only marks a folder that a client
+still has open as pending deletion: `rmdir` succeeds, but the server keeps listing the folder, which
+`stat` and `open` then report missing, until that handle closes. A Delete and an extraction's stage
+therefore hold each folder they will remove with an `O_PATH` descriptor, which opens nothing on the
+server, and read its names through a descriptor of their own that is closed at once. A move's
+source deletions and an extraction's cleanup close their descriptor of a folder before removing it.
+
 ### Naming what holds it
 
 A folder still refused after the wait is reported as still open. Strata then looks for the holder,

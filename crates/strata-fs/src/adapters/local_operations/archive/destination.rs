@@ -259,10 +259,12 @@ impl ExtractionDestination {
             .map_err(creation_error)
         })
         .map_err(|error| staging_creation_failed(&error_detail(placement_reason(error))))?;
+        // `O_PATH` opens nothing on the server: an SMB server keeps a folder this client still
+        // has open pending deletion, so removing an emptied stage would leave it listed.
         let root = fs()
             .open_at(
                 Entry::new(&self.root, &name),
-                rustix::fs::OFlags::RDONLY
+                rustix::fs::OFlags::PATH
                     | rustix::fs::OFlags::DIRECTORY
                     | rustix::fs::OFlags::NOFOLLOW
                     | rustix::fs::OFlags::CLOEXEC,
@@ -783,6 +785,8 @@ fn remove_tree(parent: BorrowedFd<'_>, name: &OsStr, files: bool) -> rustix::io:
             return Ok(false);
         }
     }
+    // Closed first: an SMB server keeps a folder this client has open pending deletion.
+    drop(directory);
     fs().unlink(Entry { dir: parent, name }, rustix::fs::AtFlags::REMOVEDIR)?;
     Ok(true)
 }
