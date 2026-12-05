@@ -15,13 +15,12 @@ use rustix::{
 
 use super::{
     profile::{
-        KAdversary, KConfig, KExchange, KExtraProfile, KHardLinks, KInitial, KMountProfile,
-        KNoReplace, KOverEmptyDir, KOwner, KStepEvent, NoopObserver, StepObserver,
+        KAdversary, KConfig, KExchange, KExtraProfile, KHardLinks, KInitial, KInodeNumbers,
+        KMountProfile, KNoReplace, KOverEmptyDir, KOwner, KStepEvent, NoopObserver, StepObserver,
     },
     state::{
-        DIR_CHILD, DIR_OPENED_FROM, DIR_OPENED_PARKED, DIR_OPENED_TO, DIR_ORIGINALS_0,
-        DIR_ORIGINALS_1, DIR_ROOT, DIR_SOURCE, KSlot, KState, NewSlotArgs, SlotId, fixed_dir_stat,
-        which_slot,
+        DIR_CHILD, DIR_ORIGINALS_0, DIR_ORIGINALS_1, DIR_PINNED_BASE, DIR_ROOT, DIR_SOURCE, KSlot,
+        KState, NewSlotArgs, SlotId, fixed_dir_stat, which_slot,
     },
 };
 use crate::{
@@ -57,10 +56,10 @@ impl<O: StepObserver> KaniFs<O> {
         let src = state.new_slot(NewSlotArgs {
             kind: initial.source_kind,
             owner: KOwner::UserSource,
-            size: if initial.source_kind == FileType::RegularFile {
-                10
-            } else {
-                0
+            size: match initial.source_kind {
+                FileType::RegularFile => 10,
+                FileType::Symlink => 1,
+                _ => 0,
             },
             nlink: src_nlink,
             is_source_data: true,
@@ -122,6 +121,69 @@ impl<O: StepObserver> KaniFs<O> {
         }
     }
 
+    pub(in crate::adapters::local_operations) fn with_parked(
+        config: KConfig,
+        initial: KInitial,
+        observer: O,
+    ) -> (Self, EntryStat, u8) {
+        let mut state = Self::base_state(config, initial);
+        let orig_dir = state.new_slot(NewSlotArgs {
+            kind: FileType::Directory,
+            owner: KOwner::StrataOriginals,
+            size: 0,
+            nlink: 1,
+            is_source_data: false,
+            birth_times: config.profile.birth_times,
+            mode: Some(0o700),
+        });
+        state.originals_0 = Some(orig_dir);
+        state.originals_0_canon = Some(orig_dir.canon_id);
+        let src = state.new_slot(NewSlotArgs {
+            kind: initial.source_kind,
+            owner: KOwner::UserSource,
+            size: match initial.source_kind {
+                FileType::RegularFile => 10,
+                FileType::Symlink => 1,
+                _ => 0,
+            },
+            nlink: 1,
+            is_source_data: true,
+            birth_times: config.profile.birth_times,
+            mode: initial.source_mode,
+        });
+        let src_stat = KState::stat_slot(src);
+        let src_canon = src.canon_id;
+        state.parked = Some(src);
+        state.parked_in = DIR_ORIGINALS_0;
+        state.parked_is_t = true;
+
+        if let Some(kind) = initial.preexisting_target {
+            let target = state.new_slot(NewSlotArgs {
+                kind,
+                owner: KOwner::UserPreexistingTarget,
+                size: if kind == FileType::RegularFile { 20 } else { 0 },
+                nlink: 1,
+                is_source_data: false,
+                birth_times: config.profile.birth_times,
+                mode: None,
+            });
+            state.preexisting_target_canon = Some(target.canon_id);
+            state.to = Some(target);
+        }
+
+        (
+            Self {
+                profile: config.profile,
+                extra: config.extra,
+                adversary: config.adversary,
+                state: RefCell::new(state),
+                observer,
+            },
+            src_stat,
+            src_canon,
+        )
+    }
+
     fn base_state(config: KConfig, initial: KInitial) -> KState {
         let mut caps = MountCapabilities::default();
         caps.renames_folders_in_steps = config.profile.renames_folders_in_steps;
@@ -155,6 +217,7 @@ impl<O: StepObserver> KaniFs<O> {
                 && (config.profile.hard_links != KHardLinks::Supported
                     || initial.source_kind == FileType::Directory),
             source_moved_by_adversary: false,
+            source_readlink_captured: false,
             to_raced_since_last_stat: false,
             caps,
             faults_remaining: config.adversary.fault_budget,
@@ -246,23 +309,77 @@ impl<O: StepObserver> KaniFs<O> {
     fn maybe_race_from(&self, state: &mut KState) {
         if self.adversary.race_source_swap
             && !state.source_moved_by_adversary
-            && state.from.is_some_and(|s| s.owner == KOwner::UserSource)
+            && let Some(old) = state.from
+            && old.owner == KOwner::UserSource
             && kani::any()
         {
             state.faults_remaining -= 1;
             state.source_moved_by_adversary = true;
             let kind = state.source_kind;
-            let replacement = state.new_slot(NewSlotArgs {
+            let mut replacement = state.new_slot(NewSlotArgs {
                 kind,
                 owner: KOwner::AdversaryReplacedSource,
-                size: if kind == FileType::RegularFile { 55 } else { 0 },
+                size: match kind {
+                    FileType::RegularFile => 55,
+                    FileType::Symlink => 1,
+                    _ => 0,
+                },
                 nlink: 1,
                 is_source_data: false,
                 birth_times: self.profile.birth_times,
-                mode: None,
+                mode: Some(old.mode),
             });
+            if self.extra.made_up_births
+                && self.profile.inode_numbers == KInodeNumbers::Renewed
+                && kind == FileType::RegularFile
+                && kani::any()
+            {
+                replacement.reported_ino = old.reported_ino;
+                replacement.birth = old.birth;
+            }
             state.from = Some(replacement);
         }
+    }
+
+    fn maybe_race_parked(&self, touches_parked: bool) {
+        if !self.extra.race_parked_swap || !touches_parked {
+            return;
+        }
+        let mut state = self.state.borrow_mut();
+        if state.faults_remaining == 0 || state.source_moved_by_adversary || !kani::any::<bool>() {
+            return;
+        }
+        let Some(old) = state.parked else {
+            return;
+        };
+        if old.owner != KOwner::UserSource {
+            return;
+        }
+        state.faults_remaining -= 1;
+        state.source_moved_by_adversary = true;
+        let kind = old.kind;
+        let mut replacement = state.new_slot(NewSlotArgs {
+            kind,
+            owner: KOwner::AdversaryReplacedSource,
+            size: match kind {
+                FileType::RegularFile => 55,
+                FileType::Symlink => 1,
+                _ => 0,
+            },
+            nlink: 1,
+            is_source_data: false,
+            birth_times: self.profile.birth_times,
+            mode: Some(old.mode),
+        });
+        if self.extra.made_up_births
+            && self.profile.inode_numbers == KInodeNumbers::Renewed
+            && kind == FileType::RegularFile
+            && kani::any()
+        {
+            replacement.reported_ino = old.reported_ino;
+            replacement.birth = old.birth;
+        }
+        state.parked = Some(replacement);
     }
 
     fn choose_lost_reply(&self) -> u8 {
@@ -490,7 +607,9 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
         let to_which = which_slot(to.dir, to.name, self.extra.case_insensitive);
         let touches_from = from_which == Some(SlotId::From) || to_which == Some(SlotId::From);
         let touches_to = from_which == Some(SlotId::To) || to_which == Some(SlotId::To);
+        let touches_parked = from_which == Some(SlotId::Parked) || to_which == Some(SlotId::Parked);
         self.maybe_inject_race(touches_from, touches_to);
+        self.maybe_race_parked(touches_parked);
         let fault = self.choose_lost_reply();
         let mut state = self.state.borrow_mut();
         let raced = state.to_raced_since_last_stat;
@@ -513,6 +632,7 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
                 destroyed,
                 is_reserved_rename,
                 is_unlink_toctou: false,
+                chmod_canon: None,
             },
         );
         result
@@ -523,7 +643,9 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
         let to_which = which_slot(to.dir, to.name, self.extra.case_insensitive);
         let touches_from = from_which == Some(SlotId::From) || to_which == Some(SlotId::From);
         let touches_to = from_which == Some(SlotId::To) || to_which == Some(SlotId::To);
+        let touches_parked = from_which == Some(SlotId::Parked) || to_which == Some(SlotId::Parked);
         self.maybe_inject_race(touches_from, touches_to);
+        self.maybe_race_parked(touches_parked);
         let fault = self.choose_lost_reply();
         let mut state = self.state.borrow_mut();
         let result = if fault == 2 {
@@ -547,6 +669,7 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
         let which = which_slot(at.dir, at.name, self.extra.case_insensitive);
         let touches_to = which == Some(SlotId::To);
         self.maybe_inject_race(which == Some(SlotId::From), touches_to);
+        self.maybe_race_parked(which == Some(SlotId::Parked));
         let denied = self.adversary.unlink_io_error
             && self.state.borrow().faults_remaining > 0
             && kani::any();
@@ -577,6 +700,7 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
                 destroyed,
                 is_reserved_rename: false,
                 is_unlink_toctou,
+                chmod_canon: None,
             },
         );
         result
@@ -643,7 +767,7 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
                     let link = state.new_slot(NewSlotArgs {
                         kind: FileType::Symlink,
                         owner: KOwner::UserSource,
-                        size: 0,
+                        size: target.as_encoded_bytes().len() as u64,
                         nlink: 1,
                         is_source_data: target.as_encoded_bytes() == b"L",
                         birth_times: self.profile.birth_times,
@@ -668,12 +792,15 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
     }
 
     fn readlink(&self, at: PlaceEntry<'_, u8>) -> Result<OsString, Errno> {
-        let state = self.state.borrow();
+        let mut state = self.state.borrow_mut();
         let slot = which_slot(at.dir, at.name, self.extra.case_insensitive)
             .and_then(|w| state.slot(w))
             .ok_or(Errno::NOENT)?;
         if slot.kind != FileType::Symlink {
             return Err(Errno::INVAL);
+        }
+        if slot.is_source_data {
+            state.source_readlink_captured = true;
         }
         Ok(OsString::from(if slot.is_source_data { "L" } else { "R" }))
     }
@@ -681,9 +808,14 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
     fn stat(&self, at: PlaceEntry<'_, u8>, _force_sync: bool) -> Result<EntryStat, Errno> {
         let which = which_slot(at.dir, at.name, self.extra.case_insensitive);
         self.maybe_inject_race(which == Some(SlotId::From), which == Some(SlotId::To));
+        self.maybe_race_parked(which == Some(SlotId::Parked));
         let mut state = self.state.borrow_mut();
         if which == Some(SlotId::To) {
             state.to_raced_since_last_stat = false;
+        }
+        if self.extra.stat_io_error && state.faults_remaining > 0 && kani::any() {
+            state.faults_remaining -= 1;
+            return Err(Errno::IO);
         }
         let slot = which.and_then(|w| state.slot(w)).ok_or(Errno::NOENT)?;
         let mut stat = KState::stat_slot(slot);
@@ -862,9 +994,11 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
 
 impl<O: StepObserver> AsideFs for KaniFs<O> {
     fn open_beneath(&self, dir: u8, name: &OsStr) -> Result<u8, PlaceError> {
+        let which = which_slot(dir, name, self.extra.case_insensitive);
+        self.maybe_inject_race(which == Some(SlotId::From), which == Some(SlotId::To));
+        self.maybe_race_parked(which == Some(SlotId::Parked));
         let mut state = self.state.borrow_mut();
-        let which = which_slot(dir, name, self.extra.case_insensitive)
-            .ok_or(PlaceError::Io(Errno::NOENT))?;
+        let which = which.ok_or(PlaceError::Io(Errno::NOENT))?;
         let slot = state.slot(which).ok_or(PlaceError::Io(Errno::NOENT))?;
         if slot.kind != FileType::Directory {
             return Err(PlaceError::Io(Errno::NOTDIR));
@@ -872,9 +1006,9 @@ impl<O: StepObserver> AsideFs for KaniFs<O> {
         let handle = match which {
             SlotId::Originals0 => DIR_ORIGINALS_0,
             SlotId::Originals1 => DIR_ORIGINALS_1,
-            SlotId::From => DIR_OPENED_FROM,
-            SlotId::To => DIR_OPENED_TO,
-            SlotId::Parked => DIR_OPENED_PARKED,
+            SlotId::From | SlotId::To | SlotId::Parked => {
+                return Ok(DIR_PINNED_BASE + slot.canon_id);
+            }
             SlotId::Probe0 | SlotId::Probe1 => return Err(PlaceError::Io(Errno::NOENT)),
         };
         state.pin_dir_handle(handle, slot.canon_id);
@@ -882,30 +1016,37 @@ impl<O: StepObserver> AsideFs for KaniFs<O> {
     }
 
     fn open_dir(&self, at: PlaceEntry<'_, u8>) -> Result<u8, Errno> {
-        let mut state = self.state.borrow_mut();
-        let which = which_slot(at.dir, at.name, self.extra.case_insensitive).ok_or(Errno::NOENT)?;
+        let which = which_slot(at.dir, at.name, self.extra.case_insensitive);
+        self.maybe_inject_race(which == Some(SlotId::From), which == Some(SlotId::To));
+        self.maybe_race_parked(which == Some(SlotId::Parked));
+        let state = self.state.borrow();
+        let which = which.ok_or(Errno::NOENT)?;
         let slot = state.slot(which).ok_or(Errno::NOENT)?;
         if slot.kind != FileType::Directory {
             return Err(Errno::NOTDIR);
         }
-        let handle = match which {
-            SlotId::From => DIR_OPENED_FROM,
-            SlotId::To => DIR_OPENED_TO,
-            SlotId::Parked => DIR_OPENED_PARKED,
-            SlotId::Originals0 => DIR_ORIGINALS_0,
-            SlotId::Originals1 => DIR_ORIGINALS_1,
-            SlotId::Probe0 | SlotId::Probe1 => return Err(Errno::NOENT),
-        };
-        state.pin_dir_handle(handle, slot.canon_id);
-        Ok(handle)
+        if matches!(which, SlotId::Probe0 | SlotId::Probe1) {
+            return Err(Errno::NOENT);
+        }
+        Ok(DIR_PINNED_BASE + slot.canon_id)
     }
 
     fn chmod_dir(&self, dir: u8, mode: u32) -> Result<(), Errno> {
+        if !self.extra.readonly_dir_refuses_move && !self.adversary.unlink_io_error {
+            return Err(Errno::ACCESS);
+        }
         let mut state = self.state.borrow_mut();
         let which = state.resolve_dir_slot(dir).ok_or(Errno::BADF)?;
         let mut slot = state.slot(which).ok_or(Errno::BADF)?;
         slot.mode = mode & 0o7777;
         state.set_slot(which, Some(slot));
+        self.notify_step(
+            &state,
+            KStepEvent {
+                chmod_canon: Some(slot.canon_id),
+                ..KStepEvent::none()
+            },
+        );
         Ok(())
     }
 
@@ -935,6 +1076,7 @@ impl<O: StepObserver> AsideFs for KaniFs<O> {
                 destroyed,
                 is_reserved_rename: false,
                 is_unlink_toctou: false,
+                chmod_canon: None,
             },
         );
         Ok(())

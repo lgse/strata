@@ -110,6 +110,8 @@ pub(in crate::adapters::local_operations) struct KExtraProfile {
     pub real_probe: bool,
     pub readonly_dir_refuses_move: bool,
     pub remove_originals_fails: bool,
+    pub stat_io_error: bool,
+    pub race_parked_swap: bool,
 }
 
 impl Default for KExtraProfile {
@@ -124,6 +126,8 @@ impl Default for KExtraProfile {
             real_probe: false,
             readonly_dir_refuses_move: false,
             remove_originals_fails: false,
+            stat_io_error: false,
+            race_parked_swap: false,
         }
     }
 }
@@ -162,6 +166,7 @@ pub(in crate::adapters::local_operations) struct KStepEvent {
     pub destroyed: Option<KSlot>,
     pub is_reserved_rename: bool,
     pub is_unlink_toctou: bool,
+    pub chmod_canon: Option<u8>,
 }
 
 impl KStepEvent {
@@ -170,6 +175,7 @@ impl KStepEvent {
             destroyed: None,
             is_reserved_rename: false,
             is_unlink_toctou: false,
+            chmod_canon: None,
         }
     }
 }
