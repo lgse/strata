@@ -70,6 +70,26 @@ fn columns_focus_relocation_closing_and_history() {
         (Some((0, Some(0))), 1)
     );
 
+    // Entering an already-loaded cursorless child places a load cursor, not a fill.
+    let mut mir = loaded("/home", vec![entry("/home/varios")]);
+    assert!(mir.descend(0, loc("/home/varios"), RequestId(2)));
+    assert!(mir.focus_column(0));
+    mir.apply_batch(RequestId(2), children("/home/varios", &["a", "b", "c"]));
+    mir.finish(RequestId(2), false, None, None);
+    assert_eq!(mir.focus_child(), Some((1, Some(0))));
+    assert!(
+        mir.selection_is_load_cursor()
+            && mir.selected_positions(1) == [0]
+            && mir.filled_entries(1).is_empty()
+    );
+    assert_eq!(mir.place_cursor(1, 1), Some(true));
+    assert!(mir.selected_positions(1).is_empty() && !mir.selection_is_load_cursor());
+    assert_eq!(mir.toggle_cursor_fill(), CursorToggle::Added);
+    assert_eq!(mir.selected_positions(1), [1]);
+    assert_eq!(mir.focus_parent(), Some((0, Some(0))));
+    assert_eq!(mir.focus_child(), Some((1, Some(1))));
+    assert!(!mir.selection_is_load_cursor() && mir.selected_positions(1) == [1]);
+
     // Relocating preserves selection/prefs/active depth & rejects stale batches.
     let mut rel = loaded("/home", vec![named("/home/old", "old")]);
     open_first(&mut rel, 0, "/home/old", 2);
