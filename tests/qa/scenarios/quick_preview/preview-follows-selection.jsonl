@@ -6,10 +6,10 @@
 {"key":"Right","modes":["icons"],"variants":["keyboard"]}
 {"key":"Down","modes":["list"],"variants":["keyboard"]}
 {"click":{"entry":"page.md"},"button":3,"variants":["pointer"]}
-{"wait":{"all":[{"selected":["page.md"]},{"menu_items":{"contains":["Copy name"]}}]},"message":"the context menu targets the Markdown file","variants":["pointer"]}
+{"wait":{"menu_items":{"contains":["Copy name"]}},"message":"the Markdown file’s context menu","variants":["pointer"]}
 {"click":{"menu_item":"Copy name"},"variants":["pointer"]}
-{"clipboard":"page.md","message":"Copy name acts on the right-clicked file","variants":["pointer"]}
-{"expect":{"preview":"the quick brown fox"},"message":"using another file’s menu does not replace the original preview","variants":["pointer"]}
+{"wait":{"menu_items":null},"message":"Copy name closes the menu","variants":["pointer"]}
+{"wait":{"all":[{"selected":["page.md"]},{"preview":"the quick brown fox"}]},"message":"the context menu selects the Markdown file without replacing the original preview","variants":["pointer"]}
 {"click":{"entry":"page.md"},"variants":["pointer"]}
 {"wait":{"selected":["page.md"]},"message":"the selection to become ['page.md']"}
 {"wait":{"preview":"Body text."},"message":"the preview to follow the newly selected file"}

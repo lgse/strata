@@ -65,7 +65,7 @@ pub(super) fn hear(event: &BrowserEvent, browser: &Browser, heard: &mut Heard<'_
 fn hear_request(entry: FileEntry, automatic: bool, browser: &Browser, heard: &mut Heard<'_, App>) {
     let active_depth = browser.active_depth();
     heard.then(move |app: &mut App, tx: &mut Tx| {
-        if automatic && app.preview.dismissed {
+        if automatic && (app.preview.dismissed || crate::menus::targets_entry(app)) {
             return false;
         }
         session::show(app, entry, active_depth, tx);
@@ -94,7 +94,8 @@ pub(super) fn follow_focus(
     entry: Option<FileEntry>,
     tx: &mut Tx,
 ) -> bool {
-    if !app.preview.enabled || session::in_band(app) {
+    // The selection a context menu's secondary press made picks its target, not the preview's file.
+    if !app.preview.enabled || session::in_band(app) || crate::menus::targets_entry(app) {
         return false;
     }
     if let Some(target) = preview_target(entry.clone()) {
@@ -104,6 +105,22 @@ pub(super) fn follow_focus(
         session::clear_target(app, tx);
     }
     true
+}
+
+/// A plain click on the entry a context menu already selected changes no selection, so the preview
+/// follows it here.
+pub(crate) fn follow_reclick(app: &mut App, depth: usize, entry: Option<FileEntry>, tx: &mut Tx) {
+    let Some(entry) = entry else {
+        return;
+    };
+    let shown = app
+        .preview
+        .current
+        .as_ref()
+        .is_some_and(|current| current.location == entry.location);
+    if !shown {
+        follow_focus(app, depth, Some(entry), tx);
+    }
 }
 
 fn follow_removal(app: &mut App, depth: usize, tx: &mut Tx) -> bool {

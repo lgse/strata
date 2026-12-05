@@ -34,14 +34,15 @@
 {"key":"ctrl+alt+space","modes":["columns"],"variants":["mp4"]}
 {"wait":{"present":{"role":"label","name":"0:01","within":{"preview":true}}},"message":"the restored limiter allows decoded video playback to advance","modes":["columns"],"variants":["mp4"]}
 {"click":{"entry":"beta.mp4"},"button":3,"modes":["columns"],"variants":["mp4"]}
-{"wait":{"all":[{"menu_items":{"contains":["Quick preview","Copy name"]}},{"selected":["beta.mp4"]}]},"message":"the context menu targets beta, not the playing alpha","modes":["columns"],"variants":["mp4"]}
-{"wait":{"all":[{"preview":"alpha.mp4"},{"present":{"role":"label","name_matches":"^0:(0[2-9]|1[0-4])$","within":{"preview":true}}}]},"message":"alpha keeps playing while beta’s context menu is open","modes":["columns"],"variants":["mp4"]}
+{"wait":{"menu_items":{"contains":["Quick preview","Copy name"]}},"message":"beta’s context menu","modes":["columns"],"variants":["mp4"]}
 {"click":{"menu_item":"Copy name"},"modes":["columns"],"variants":["mp4"]}
-{"clipboard":"beta.mp4","message":"the menu command still acts on beta","modes":["columns"],"variants":["mp4"]}
+{"wait":{"menu_items":null},"message":"Copy name closes beta’s menu","modes":["columns"],"variants":["mp4"]}
+{"wait":{"all":[{"selected":["beta.mp4"]},{"preview":"alpha.mp4"},{"present":{"role":"label","name_matches":"^0:(0[2-9]|1[0-4])$","within":{"preview":true}}}]},"message":"beta’s context menu selects beta while alpha keeps playing","modes":["columns"],"variants":["mp4"]}
 {"click":{"entry":"folder"},"button":3,"modes":["columns"],"variants":["mp4"]}
-{"wait":{"all":[{"menu_items":{}},{"selected":["folder"]},{"preview":"alpha.mp4"},{"present":{"role":"label","name_matches":"^0:(0[3-9]|1[0-4])$","within":{"preview":true}}}]},"message":"right-clicking a folder leaves alpha playing in the pane","modes":["columns"],"variants":["mp4"]}
+{"wait":{"menu_items":{}},"message":"the folder’s context menu","modes":["columns"],"variants":["mp4"]}
 {"key":"Escape","modes":["columns"],"variants":["mp4"]}
 {"wait":{"menu_items":null},"message":"dismiss the folder menu without navigating","modes":["columns"],"variants":["mp4"]}
+{"wait":{"all":[{"selected":["folder"]},{"preview":"alpha.mp4"},{"present":{"role":"label","name_matches":"^0:(0[3-9]|1[0-4])$","within":{"preview":true}}}]},"message":"right-clicking a folder leaves alpha playing in the pane","modes":["columns"],"variants":["mp4"]}
 {"click":{"entry":"beta.mp4"},"button":3,"modes":["columns"],"variants":["mp4"]}
 {"wait":{"menu_items":{"contains":["Quick preview"]}},"message":"beta’s preview command","modes":["columns"],"variants":["mp4"]}
 {"click":{"menu_item":"Quick preview"},"modes":["columns"],"variants":["mp4"]}

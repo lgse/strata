@@ -6,7 +6,7 @@ use rune::{Drag, KeyEvent, KeyPlatform, Mods, Phase, PointerButton, PointerEvent
 
 use super::lines::{GroupedRows, LineMap};
 use super::seam::{
-    Ctx, Effect, Flow, Hit, KeyInput, PointerInput, PointerPhase, Region, default_pointer,
+    Ctx, Effect, Flow, Hit, Intent, KeyInput, PointerInput, PointerPhase, Region, default_pointer,
 };
 use super::state::ReloadRestStage;
 use super::{Config, keys};
@@ -198,6 +198,16 @@ fn after<S: 'static>(
         };
         if let Some(index) = index {
             reveal(s, index, tx);
+        }
+    }
+    // The menu opens before the host hears the selection its press made, so the host can tell a
+    // menu's target from a pick to follow.
+    let (menus, intents): (Vec<_>, Vec<_>) = intents
+        .into_iter()
+        .partition(|intent| matches!(intent, Intent::ContextMenu { .. }));
+    if let Some(f) = &cfg.on_intent {
+        for intent in menus {
+            f(s, intent, tx);
         }
     }
     // The status line reads a band's count once its gesture ends, not at every step.

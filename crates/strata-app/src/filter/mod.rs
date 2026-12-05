@@ -1042,6 +1042,11 @@ pub(crate) fn hit_intent(
             open_hit(app, depth, *id, tx);
             true
         }
+        Intent::Reclicked { id } => {
+            let entry = app.filter.found.get(id).cloned();
+            crate::preview::follow_reclick(app, depth, entry, tx);
+            true
+        }
         Intent::Clicked { id } => {
             if let Some(entry) = app.filter.found.get(id).cloned() {
                 if entry.is_directory() {

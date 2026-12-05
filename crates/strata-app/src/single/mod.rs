@@ -656,6 +656,12 @@ fn heard<V: SinglePane>(app: &mut App, intent: Intent, tx: &mut Tx) {
         // A slow second click on the name.
         Intent::BeginRename { id } => rename::begin_on(app, depth, id, tx),
         Intent::Clicked { id } => clicked::<V>(app, depth, id),
+        Intent::Reclicked { id } => {
+            let entry = pane::<V>(app)
+                .position(depth, id)
+                .and_then(|position| app.browser.entry_at(depth, position));
+            crate::preview::follow_reclick(app, depth, entry, tx);
+        }
         Intent::ContextMenu { target, anchor } => {
             let request = Request {
                 depth,

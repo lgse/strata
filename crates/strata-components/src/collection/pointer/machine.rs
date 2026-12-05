@@ -89,6 +89,11 @@ pub enum Outcome {
         /// The entry.
         id: EntryId,
     },
+    /// A plain single click on the entry that was already the only one selected, so the selection did not change.
+    Reclicked {
+        /// The entry.
+        id: EntryId,
+    },
     /// Open the folder in a new tab, or a new window (a middle click).
     OpenInNew {
         /// The folder.
@@ -563,6 +568,9 @@ fn primary_release(
     }
     let kind = s.source().entry(index).kind;
     let activate = activation_for_click(g.count, id, kind, settings);
+    if g.count == 1 && g.sole_before && activate.is_none() {
+        s.emit(Outcome::Reclicked { id });
+    }
     if arms_slow_rename(g, id, activate.is_some(), settings) {
         return Some(settings.double_click.as_secs_f64());
     }

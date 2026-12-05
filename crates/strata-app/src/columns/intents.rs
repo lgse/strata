@@ -167,6 +167,10 @@ impl App {
                 crate::chooser::clicked_entry_in_chooser(self);
                 self.clicked(depth, id);
             }
+            Intent::Reclicked { id } => {
+                let entry = self.entry_at((depth, id));
+                crate::preview::follow_reclick(self, depth, entry, tx);
+            }
             Intent::OpenInNew { id, window } => self.open_in_new((depth, id), window, tx),
             Intent::Reveal { id } => self.reveal((depth, id), tx),
             // A slow second click on the entry.

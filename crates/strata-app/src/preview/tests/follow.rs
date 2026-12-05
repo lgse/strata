@@ -97,8 +97,11 @@ hosted_test!(
         assert!(!h.app().preview.reserves_empty_preview(h.app()));
 
         click_row(&mut h, "notes.txt", true);
-        wait_until(&mut h, |h| previews(h, &notes));
         esc(&mut h);
+        h.wait(Duration::from_millis(300));
+        assert!(h.app().preview.current.is_none(), "a context menu's target");
+        click_row(&mut h, "notes.txt", false);
+        wait_until(&mut h, |h| previews(h, &notes));
         key(&mut h, Key::Left);
         key(&mut h, Key::Down);
         wait_until(&mut h, |h| {
@@ -109,8 +112,11 @@ hosted_test!(
                     .is_some_and(|l| l.display_name().ends_with("pictures"))
         });
         click_row(&mut h, "todo.txt", true);
-        wait_until(&mut h, |h| previews(h, &todo));
         esc(&mut h);
+        h.wait(Duration::from_millis(300));
+        assert!(!previews(&h, &todo), "a context menu's target");
+        click_row(&mut h, "todo.txt", false);
+        wait_until(&mut h, |h| previews(h, &todo));
 
         esc(&mut h);
         set_prefs(&mut h, |s| s.type_to_search = false);

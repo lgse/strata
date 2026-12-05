@@ -179,7 +179,11 @@ impl Rig {
         self.wait(1.0).click(i, Spot::Name, PLAIN);
         assert!(
             self.m.rename_pending()
-                && self.out() == [Outcome::WakeAfter(Duration::from_secs_f64(IV))]
+                && self.out()
+                    == [
+                        Outcome::Reclicked { id: id(i as u64) },
+                        Outcome::WakeAfter(Duration::from_secs_f64(IV))
+                    ]
         );
     }
     fn settle(&mut self) {

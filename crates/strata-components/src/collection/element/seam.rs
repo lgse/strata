@@ -181,6 +181,11 @@ pub enum Intent {
         /// The entry.
         id: EntryId,
     },
+    /// A plain single click on the entry that was already the only one selected: no selection change reports it.
+    Reclicked {
+        /// The entry.
+        id: EntryId,
+    },
     /// Open the entry in a new tab, or a new window (a middle click).
     OpenInNew {
         /// The entry.
