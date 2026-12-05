@@ -24,7 +24,7 @@ mod ghost;
 mod tests;
 
 use capture::CapturedSource;
-use ghost::DissolveGhost;
+use ghost::{DissolveGhost, GhostCell};
 
 type OpKey = (TabKey, OperationRequestId);
 
@@ -88,7 +88,7 @@ pub(crate) struct Motion {
     pending: HashMap<OpKey, PendingAnimation>,
     next_token: u64,
     active_dissolve: Option<ActiveDissolve>,
-    /// Restored rows kept hidden (`RowMarks::vanished`) until their outbound flight lands.
+    /// Rows kept hidden (`RowMarks::vanished`) until their outbound flight lands or dissolve ends.
     vanished: Vec<(EffectId, TabKey, Vec<EntryId>)>,
     /// Outbound restore waiting briefly for an unmonitored folder refresh to list the rows.
     awaiting_outbound: Option<AwaitingOutbound>,
@@ -405,7 +405,15 @@ fn register_captured(
             src.viewport_key.clone(),
             src.rows
                 .iter()
-                .map(|row| row.key.clone())
+                .enumerate()
+                .flat_map(|(r, row)| {
+                    std::iter::once(((r, None), row.key.clone())).chain(
+                        row.cells
+                            .iter()
+                            .enumerate()
+                            .map(move |(c, cell)| ((r, Some(c)), cell.key.clone())),
+                    )
+                })
                 .collect::<Vec<_>>(),
         ),
         PendingKind::OutboundFlight { .. } => return,
@@ -423,7 +431,7 @@ fn register_captured(
     tx.read_layout(viewport_key, move |app: &mut App, rect, tx| {
         finish_read(app, key, None, rect, tx);
     });
-    for (index, row_key) in row_keys.into_iter().enumerate() {
+    for (index, row_key) in row_keys {
         tx.read_layout(row_key, move |app: &mut App, rect, tx| {
             finish_read(app, key, Some(index), rect, tx);
         });
@@ -433,7 +441,7 @@ fn register_captured(
 fn finish_read(
     app: &mut App,
     key: OpKey,
-    row_index: Option<usize>,
+    row_index: Option<(usize, Option<usize>)>,
     rect: Option<[f32; 4]>,
     tx: &mut Tx,
 ) {
@@ -443,9 +451,16 @@ fn finish_read(
     if let Some(captured) = pending.captured_mut() {
         match row_index {
             None => captured.viewport_rect = rect,
-            Some(index) => {
+            Some((index, cell)) => {
                 if let Some(row) = captured.rows.get_mut(index) {
-                    row.rect = rect;
+                    match cell {
+                        None => row.rect = rect,
+                        Some(c) => {
+                            if let Some(cell) = row.cells.get_mut(c) {
+                                cell.rect = rect;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -485,18 +500,34 @@ fn play_pending(app: &mut App, pending: PendingAnimation, tx: &mut Tx) -> bool {
 fn start_dissolve(app: &mut App, tab: TabKey, captured: CapturedSource, tx: &mut Tx) -> bool {
     let mut rects = Vec::new();
     let mut ghosts = HashMap::new();
+    let mut hidden = Vec::new();
     for row in captured.rows {
         let Some(rect) = row.rect else {
             continue;
         };
+        hidden.push(row.id);
         let token = app.motion.next_token();
         rects.push((rect, token));
+        let cells = row
+            .cells
+            .into_iter()
+            .filter_map(|cell| {
+                let [x, _, w, _] = cell.rect?;
+                Some(GhostCell {
+                    x: x - rect[0],
+                    width: w,
+                    text: cell.text,
+                })
+            })
+            .collect();
         ghosts.insert(
             token,
             DissolveGhost {
                 name: row.name,
                 icon: row.icon,
                 tile: row.tile,
+                height: rect[3],
+                cells,
             },
         );
     }
@@ -509,6 +540,7 @@ fn start_dissolve(app: &mut App, tab: TabKey, captured: CapturedSource, tx: &mut
         None => dissolve.within(captured.viewport_key),
     };
     if let Some(effect) = app.motion.fx.dissolve(dissolve, &app.look, tx) {
+        app.motion.vanished.push((effect, tab, hidden));
         app.motion.active_dissolve = Some(ActiveDissolve {
             effect,
             tab,

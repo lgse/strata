@@ -32,3 +32,44 @@ fn trash_undo_lifecycle_cross_browser_history_cap_permanent_delete_and_retry() {
     assert_eq!(retry, trash_undo(vec![second]));
     finish_undo(generation, true);
 }
+
+#[test]
+fn partial_trash_undo_reselects_only_restored_siblings_without_following_navigation() {
+    let folder = Location::local("/fixture");
+    let here = Location::local("/fixture/a.txt");
+    let failed = Location::local("/fixture/b.txt");
+    let elsewhere = Location::local("/other/c.txt");
+    for leave_and_return in [false, true] {
+        let browser = operating_browser();
+        browser.navigate(folder.clone());
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        browser.observe(move |e| log.borrow_mut().push(e.clone()));
+        let (request_id, emit) = start_replay(
+            &browser,
+            trash_undo(vec![here.clone(), failed.clone(), elsewhere.clone()]),
+            OperationSetup::Restoration,
+        );
+        if leave_and_return {
+            browser.navigate(Location::local("/other"));
+            browser.navigate(folder.clone());
+        }
+        emit(OperationEvent::RestoreCompletedWithErrors {
+            request_id,
+            restored_locations: Vec::new(),
+            restored: vec![here.clone(), elsewhere.clone()],
+            message: "one restore failed".into(),
+        });
+        let events = events.borrow();
+        let selection = events.iter().find_map(|event| match event {
+            BrowserEvent::RestorationFinished { reselect, .. } => Some(reselect.as_slice()),
+            _ => None,
+        });
+        let expected = if leave_and_return {
+            &[][..]
+        } else {
+            std::slice::from_ref(&here)
+        };
+        assert_eq!(selection, Some(expected));
+    }
+}

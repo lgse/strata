@@ -1,0 +1,13 @@
+{"scenario":"undo-trash-reselects-restored","modes":["columns"],"prefs":{"single_click_previews":false},"layout":"us","mutation":null,"known_bug":null,"cost":{"columns":1.5},"quality":{"impact":3,"coverage":3,"criticality":3,"diagnostic":4,"score":28,"note":"Ctrl+Z after trashing selects the restored file and scrolls it into view, replacing the neighbour selection"}}
+{"fs":{"path":"documents/{000..119}.txt","write":"x\n"}}
+{"select":{"entry":"documents"}}
+{"wait":{"directory":"documents"},"message":"the browser to be working in 'documents'"}
+{"settle":{"pane":"documents"}}
+{"select":{"entry":"030.txt","dir":"documents"}}
+{"key":"Delete"}
+{"wait":{"entry_gone":"030.txt"},"message":"the trashed entry to disappear"}
+{"key":"End"}
+{"wait":{"visible":{"any_from":"119.txt"},"dir":"documents"},"message":"the listing to scroll to the bottom"}
+{"key":"ctrl+z"}
+{"wait":{"selected":["030.txt"],"dir":"documents"},"message":"the restored file to be the only selection"}
+{"wait":{"visible":{"any_from":"030.txt"},"dir":"documents"},"message":"the restored file to be scrolled into view"}

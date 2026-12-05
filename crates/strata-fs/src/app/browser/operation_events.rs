@@ -355,10 +355,11 @@ impl Browser {
         let refresh_depths = self.take_rescan_depths();
         // Flush observers run before the undo claim is consumed, as on the provider path.
         let trashed = context.location_changes.trashed.take();
+        let reselect = self.trash_undo_selection(context, &event);
         completion.undoing = self.finish_replay_claims(&event, &trashed);
         completion.record_trash_undo(&event, &trashed, push_pending_undo);
         self.finish_transfer(&mut completion, &event, &trashed);
-        self.publish_finished_removal(&completion, &event);
+        self.publish_finished_removal(&completion, &event, reselect);
         let load = self.operation_load.take();
         drop(load);
         let mut report = self.transfer_report.take();
@@ -412,7 +413,38 @@ impl Browser {
         undoing.is_some() || redoing.is_some()
     }
 
-    fn publish_finished_removal(&self, completion: &OperationCompletion, event: &OperationEvent) {
+    fn trash_undo_selection(
+        &self,
+        context: &OperationContext,
+        event: &OperationEvent,
+    ) -> Vec<Location> {
+        let restored = match event {
+            OperationEvent::Restored { restored, .. }
+            | OperationEvent::RestoreCompletedWithErrors { restored, .. } => restored,
+            OperationEvent::Cancelled { result, .. } => &result.completed,
+            _ => return Vec::new(),
+        };
+        if !matches!(
+            &*self.undo_claim.borrow(),
+            Some((_, UndoEntry::Trash { .. }))
+        ) || self.validation_generation.get() != context.navigation_generation
+            || self.active_location() != context.origin
+        {
+            return Vec::new();
+        }
+        restored
+            .iter()
+            .filter(|item| item.parent() == context.origin)
+            .cloned()
+            .collect()
+    }
+
+    fn publish_finished_removal(
+        &self,
+        completion: &OperationCompletion,
+        event: &OperationEvent,
+        reselect: Vec<Location>,
+    ) {
         if completion.deleting {
             self.emit(BrowserEvent::DeletionFinished {
                 succeeded: matches!(event, OperationEvent::Deleted { .. }),
@@ -421,6 +453,7 @@ impl Browser {
         if completion.restoring {
             self.emit(BrowserEvent::RestorationFinished {
                 succeeded: matches!(event, OperationEvent::Restored { .. }),
+                reselect,
             });
         }
     }

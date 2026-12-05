@@ -256,6 +256,9 @@ fn unwatched_rescan_queued_tree_relocations_and_reentrant_batch_selection() {
     assert_eq!(outside.get(), Some(true));
     assert!(has_ev!(
         events,
-        BrowserEvent::RestorationFinished { succeeded: true }
+        BrowserEvent::RestorationFinished {
+            succeeded: true,
+            ..
+        }
     ));
 }

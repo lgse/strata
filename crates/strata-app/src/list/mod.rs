@@ -23,6 +23,7 @@ mod part;
 mod thumbs;
 pub(crate) mod view;
 
+pub(crate) use columns::cell_texts;
 pub(crate) use part::tick_active;
 
 pub(crate) const VIEW: &str = "list";

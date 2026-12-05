@@ -1473,7 +1473,7 @@ pub(super) fn on_background_event(
             on_deletion_entries_removed(app, tab, Some(request_id), removed, tx)
         }
         BrowserEvent::DeletionFinished { succeeded }
-        | BrowserEvent::RestorationFinished { succeeded } => {
+        | BrowserEvent::RestorationFinished { succeeded, .. } => {
             on_removal_finished(app, tab, Some(request_id), succeeded, tx)
         }
         other => on_background_outcome(app, tab, request_id, other, tx),

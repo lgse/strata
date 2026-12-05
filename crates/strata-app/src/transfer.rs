@@ -399,11 +399,24 @@ fn queue_removal_event(
             });
             true
         }
-        BrowserEvent::DeletionFinished { succeeded }
-        | BrowserEvent::RestorationFinished { succeeded } => {
+        BrowserEvent::DeletionFinished { succeeded } => {
             let succeeded = *succeeded;
             queue_for_tab(later, tab, move |app, tx| {
                 dock::on_removal_finished(app, tab, None, succeeded, tx)
+            });
+            true
+        }
+        BrowserEvent::RestorationFinished {
+            succeeded,
+            reselect,
+        } => {
+            let (succeeded, reselect) = (*succeeded, reselect.clone());
+            queue_for_tab(later, tab, move |app, tx| {
+                let finished = dock::on_removal_finished(app, tab, None, succeeded, tx);
+                if shell::tabs::shown_tab(app) == tab {
+                    reveal::reselect(app, reselect);
+                }
+                finished
             });
             true
         }

@@ -18,7 +18,12 @@ use strata_desktop::settings::{
     sanitize_list_hidden_columns,
 };
 
-use crate::{App, details, fills::Details, listing::Row, shell};
+use crate::{
+    App, details,
+    fills::Details,
+    listing::{Column, Row},
+    shell,
+};
 
 /// The id a column is saved by (`ListColumnId`'s serde name).
 fn id(column: ListColumnId) -> ColumnId {
@@ -132,6 +137,38 @@ fn dimensions(app: &App, rcx: &RowCx<'_>) -> Cell {
 fn created(app: &App, rcx: &RowCx<'_>) -> Cell {
     let text = row(app, rcx).map(|row| details::created_cell(row.facts()));
     Cell::text(text.unwrap_or_default())
+}
+
+/// The text of each visible non-name column for row `index`, with the column's id (for the ghost).
+pub(crate) fn cell_texts(
+    app: &App,
+    listing: &Column,
+    index: usize,
+    name: &str,
+) -> Vec<(String, String)> {
+    let Some(row) = listing.row_at(index) else {
+        return Vec::new();
+    };
+    let facts = row.facts();
+    app.list
+        .layout
+        .visible()
+        .filter_map(|column| {
+            let text = match saved(column)? {
+                ListColumnId::Name => return None,
+                ListColumnId::Mode => details::mode_cell(facts),
+                ListColumnId::Size => details::size_cell(row.is_folder(), facts),
+                ListColumnId::Type => {
+                    details::type_cell(listing.location(), row.entry_kind(), name)
+                }
+                ListColumnId::Modified => details::modified_cell(facts),
+                ListColumnId::Duration => details::duration_cell(row.is_folder(), facts),
+                ListColumnId::Dimensions => details::dimensions_cell(row.is_folder(), facts),
+                ListColumnId::Created => details::created_cell(facts),
+            };
+            Some((column.as_str().to_owned(), text))
+        })
+        .collect()
 }
 
 pub(super) fn cells_version(app: &App, rcx: &RowCx<'_>) -> u64 {
