@@ -29,6 +29,8 @@ pub const TRUST_ROOTS: &[&str] = &[
     "/gnu/store",
 ];
 
+const PER_USER_PROFILES_ROOT: &str = "/etc/profiles/per-user";
+
 const CONFIGURED_SEARCH_PATH: &str = match option_env!("STRATA_TRUSTED_COMMAND_PATH") {
     Some(path) => path,
     None => "",
@@ -47,14 +49,14 @@ pub fn resolve_unprivileged(name: &str) -> Result<PathBuf, String> {
 
 fn resolve_system(name: &str, unprivileged: bool) -> Result<PathBuf, String> {
     let trust: Vec<&Path> = TRUST_ROOTS.iter().copied().map(Path::new).collect();
-    let search = search_roots(SEARCH_ROOTS, CONFIGURED_SEARCH_PATH, &trust);
+    let search = system_search_roots(&trust);
     let search: Vec<&Path> = search.iter().map(PathBuf::as_path).collect();
     resolve_matching(name, &search, &trust, unprivileged)
 }
 
 pub fn resolve_installed(name: &str) -> Result<PathBuf, String> {
     let trust: Vec<&Path> = TRUST_ROOTS.iter().copied().map(Path::new).collect();
-    let search = search_roots(SEARCH_ROOTS, CONFIGURED_SEARCH_PATH, &trust);
+    let search = system_search_roots(&trust);
     let search: Vec<&Path> = search.iter().map(PathBuf::as_path).collect();
     resolve_in(name, &search, &trust).or_else(|error| {
         resolve_owned_in(name, &search, Path::new("/"), |metadata| {
@@ -62,6 +64,73 @@ pub fn resolve_installed(name: &str) -> Result<PathBuf, String> {
         })
         .ok_or(error)
     })
+}
+
+fn system_search_roots(trust_roots: &[&Path]) -> Vec<PathBuf> {
+    let per_user = per_user_profile_bin(
+        Path::new(PER_USER_PROFILES_ROOT),
+        effective_username().as_deref(),
+    );
+    search_roots(
+        SEARCH_ROOTS,
+        CONFIGURED_SEARCH_PATH,
+        per_user.as_deref(),
+        trust_roots,
+    )
+}
+
+fn per_user_profile_bin(profiles_root: &Path, username: Option<&str>) -> Option<PathBuf> {
+    let username = username.filter(|name| is_single_basename(name))?;
+    Some(profiles_root.join(username).join("bin"))
+}
+
+fn effective_username() -> Option<String> {
+    username_for_uid(rustix::process::geteuid().as_raw())
+}
+
+#[expect(unsafe_code, reason = "rustix has no getpwuid_r wrapper")]
+fn username_for_uid(uid: u32) -> Option<String> {
+    use std::{ffi::CStr, mem::MaybeUninit, ptr};
+
+    const INITIAL_BUF_LEN: usize = 1024;
+    const MAX_BUF_LEN: usize = 64 * 1024;
+
+    let mut pwd = MaybeUninit::<libc::passwd>::zeroed();
+    let mut buf = vec![0u8; INITIAL_BUF_LEN];
+    let mut result = ptr::null_mut();
+
+    loop {
+        // SAFETY: `pwd` and `buf` are valid writable buffers for the duration of the call,
+        // and `result` receives either a pointer to `pwd` or null.
+        let rc = unsafe {
+            libc::getpwuid_r(
+                uid,
+                pwd.as_mut_ptr(),
+                buf.as_mut_ptr().cast::<libc::c_char>(),
+                buf.len(),
+                &mut result,
+            )
+        };
+        if rc == 0 {
+            break;
+        }
+        if rc != libc::ERANGE || buf.len() >= MAX_BUF_LEN {
+            return None;
+        }
+        buf.resize((buf.len() * 2).min(MAX_BUF_LEN), 0);
+    }
+
+    if result.is_null() {
+        return None;
+    }
+    // SAFETY: `getpwuid_r` returned 0 with non-null `result` pointing to initialized `pwd`.
+    let name_ptr = unsafe { (*result).pw_name };
+    if name_ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `pw_name` is a NUL-terminated string backed by `buf`, which is still alive.
+    let name = unsafe { CStr::from_ptr(name_ptr) };
+    name.to_str().ok().map(str::to_owned)
 }
 
 fn resolve_owned_in(
@@ -92,7 +161,12 @@ fn owned_up_to(path: &Path, top: &Path, trusted_owner: impl Fn(&Metadata) -> boo
             })
 }
 
-fn search_roots(fixed: &[&str], configured: &str, trust_roots: &[&Path]) -> Vec<PathBuf> {
+fn search_roots(
+    fixed: &[&str],
+    configured: &str,
+    per_user_bin: Option<&Path>,
+    trust_roots: &[&Path],
+) -> Vec<PathBuf> {
     fixed
         .iter()
         .map(PathBuf::from)
@@ -108,6 +182,7 @@ fn search_roots(fixed: &[&str], configured: &str, trust_roots: &[&Path]) -> Vec<
                 })
                 .map(Path::to_path_buf),
         )
+        .chain(per_user_bin.map(Path::to_path_buf))
         .collect()
 }
 
