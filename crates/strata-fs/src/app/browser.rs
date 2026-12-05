@@ -337,6 +337,8 @@ pub enum BrowserEvent {
     },
     RestorationFinished {
         succeeded: bool,
+        /// Items a trash undo put back in the still-active folder.
+        reselect: Vec<Location>,
     },
     OperationFailed {
         message: String,

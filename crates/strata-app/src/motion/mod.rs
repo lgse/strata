@@ -23,8 +23,9 @@ mod ghost;
 #[cfg(test)]
 mod tests;
 
+use crate::events::Change;
 use capture::CapturedSource;
-use ghost::DissolveGhost;
+use ghost::{DissolveGhost, GhostCell};
 
 type OpKey = (TabKey, OperationRequestId);
 
@@ -92,7 +93,16 @@ pub(crate) struct Motion {
     vanished: Vec<(EffectId, TabKey, Vec<EntryId>)>,
     /// Outbound restore waiting briefly for an unmonitored folder refresh to list the rows.
     awaiting_outbound: Option<AwaitingOutbound>,
+    /// Listing changes withheld while a dissolve is pending or playing, so other rows stay put.
+    held: Vec<Held>,
 }
+
+struct Held {
+    apply: ApplyChange,
+    change: Change,
+}
+
+type ApplyChange = fn(&mut App, Change, &mut Tx) -> bool;
 
 impl Motion {
     fn new() -> Self {
@@ -103,6 +113,7 @@ impl Motion {
             active_dissolve: None,
             vanished: Vec::new(),
             awaiting_outbound: None,
+            held: Vec::new(),
         }
     }
 
@@ -161,7 +172,8 @@ impl Part for Motion {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         if !app.look.animations {
-            return clear_when_disabled(app);
+            let cleared = clear_when_disabled(app);
+            return release_held(app, tx) | cleared;
         }
         let mut changed = false;
         let events = app.motion.fx.tick(clock, tx);
@@ -170,8 +182,56 @@ impl Part for Motion {
             changed = true;
         }
         changed |= poll_awaiting_outbound(app, clock, tx);
-        changed
+        changed | release_held(app, tx)
     }
+}
+
+/// Whether the shown tab's listing is frozen for a pending or playing dissolve.
+fn holds_listing(app: &App) -> bool {
+    let tab = shell::tabs::shown_tab(app);
+    app.motion
+        .active_dissolve
+        .as_ref()
+        .is_some_and(|active| active.tab == tab)
+        || app
+            .motion
+            .pending
+            .values()
+            .any(|pending| pending.tab == tab && matches!(pending.kind, PendingKind::Dissolve(_)))
+}
+
+/// Applies a listing change, or withholds it while a dissolve keeps the rows where they were.
+pub(crate) fn apply_or_hold(
+    app: &mut App,
+    change: Change,
+    tx: &mut Tx,
+    apply: ApplyChange,
+) -> bool {
+    let structural = matches!(
+        change,
+        Change::Reset
+            | Change::Truncated { .. }
+            | Change::Added(_)
+            | Change::Relocated { .. }
+            | Change::Moved { .. }
+    );
+    if !structural && holds_listing(app) {
+        app.motion.held.push(Held { apply, change });
+        return false;
+    }
+    let released = release_held(app, tx);
+    apply(app, change, tx) | released
+}
+
+/// Replays the withheld changes, in order, once no dissolve holds the listing.
+fn release_held(app: &mut App, tx: &mut Tx) -> bool {
+    if app.motion.held.is_empty() || holds_listing(app) {
+        return false;
+    }
+    for held in std::mem::take(&mut app.motion.held) {
+        (held.apply)(app, held.change, tx);
+    }
+    true
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
@@ -405,7 +465,15 @@ fn register_captured(
             src.viewport_key.clone(),
             src.rows
                 .iter()
-                .map(|row| row.key.clone())
+                .enumerate()
+                .flat_map(|(r, row)| {
+                    std::iter::once(((r, None), row.key.clone())).chain(
+                        row.cells
+                            .iter()
+                            .enumerate()
+                            .map(move |(c, cell)| ((r, Some(c)), cell.key.clone())),
+                    )
+                })
                 .collect::<Vec<_>>(),
         ),
         PendingKind::OutboundFlight { .. } => return,
@@ -423,7 +491,7 @@ fn register_captured(
     tx.read_layout(viewport_key, move |app: &mut App, rect, tx| {
         finish_read(app, key, None, rect, tx);
     });
-    for (index, row_key) in row_keys.into_iter().enumerate() {
+    for (index, row_key) in row_keys {
         tx.read_layout(row_key, move |app: &mut App, rect, tx| {
             finish_read(app, key, Some(index), rect, tx);
         });
@@ -433,7 +501,7 @@ fn register_captured(
 fn finish_read(
     app: &mut App,
     key: OpKey,
-    row_index: Option<usize>,
+    row_index: Option<(usize, Option<usize>)>,
     rect: Option<[f32; 4]>,
     tx: &mut Tx,
 ) {
@@ -443,9 +511,16 @@ fn finish_read(
     if let Some(captured) = pending.captured_mut() {
         match row_index {
             None => captured.viewport_rect = rect,
-            Some(index) => {
+            Some((index, cell)) => {
                 if let Some(row) = captured.rows.get_mut(index) {
-                    row.rect = rect;
+                    match cell {
+                        None => row.rect = rect,
+                        Some(c) => {
+                            if let Some(cell) = row.cells.get_mut(c) {
+                                cell.rect = rect;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -485,18 +560,34 @@ fn play_pending(app: &mut App, pending: PendingAnimation, tx: &mut Tx) -> bool {
 fn start_dissolve(app: &mut App, tab: TabKey, captured: CapturedSource, tx: &mut Tx) -> bool {
     let mut rects = Vec::new();
     let mut ghosts = HashMap::new();
+    let mut hidden = Vec::new();
     for row in captured.rows {
         let Some(rect) = row.rect else {
             continue;
         };
+        hidden.push(row.id);
         let token = app.motion.next_token();
         rects.push((rect, token));
+        let cells = row
+            .cells
+            .into_iter()
+            .filter_map(|cell| {
+                let [x, _, w, _] = cell.rect?;
+                Some(GhostCell {
+                    x: x - rect[0],
+                    width: w,
+                    text: cell.text,
+                })
+            })
+            .collect();
         ghosts.insert(
             token,
             DissolveGhost {
                 name: row.name,
                 icon: row.icon,
                 tile: row.tile,
+                height: rect[3],
+                cells,
             },
         );
     }
@@ -509,6 +600,7 @@ fn start_dissolve(app: &mut App, tab: TabKey, captured: CapturedSource, tx: &mut
         None => dissolve.within(captured.viewport_key),
     };
     if let Some(effect) = app.motion.fx.dissolve(dissolve, &app.look, tx) {
+        app.motion.vanished.push((effect, tab, hidden));
         app.motion.active_dissolve = Some(ActiveDissolve {
             effect,
             tab,

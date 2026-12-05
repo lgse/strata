@@ -58,6 +58,22 @@ pub(crate) fn apply(
     }
 }
 
+/// Selects restored siblings in the open folder, leaving any search and the location alone.
+pub(crate) fn reselect(app: &mut App, locations: Vec<Location>) {
+    let Some(destination) = locations.first().and_then(Location::parent) else {
+        return;
+    };
+    let Some(depth) = app.browser.open_depth(&destination) else {
+        return;
+    };
+    app.browser.select_entries_by_location_at(depth, &locations);
+    app.transfer.pending_reveal =
+        (!app.browser.lists_every_target(depth, &locations)).then_some(PendingReveal {
+            destination,
+            locations,
+        });
+}
+
 fn reveal_in_open_folder(
     app: &mut App,
     (depth, destination): (usize, Location),

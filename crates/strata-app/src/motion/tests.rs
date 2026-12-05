@@ -201,9 +201,16 @@ fn dissolve_trash_flight_undo_suppression_and_cancellation() {
             let held = held_ops(&mut host);
             select(&mut host, 0, &alpha);
             let req = start_perm(&mut host);
+            let aid = shell::id_of(host.app(), &alpha);
+            let shown = |h: &mut Offscreen, id| {
+                (shell::shown_view(h.app()).expect("v").rows.position)(h.app(), (0, id)).is_some()
+            };
             emit_del(&mut host, &held, req, vec![alpha]);
             assert!(host.app().motion.is_dissolving());
+            // The listing holds still under the fragments, and closes up when they are done.
+            assert!(shown(&mut host, aid));
             finish(&mut host);
+            assert!(!shown(&mut host, aid));
             let sid = shell::id_of(host.app(), &surv);
             assert!(
                 host.app().browser().column_entry_counts(0).map(|c| c.total) == Some(1)

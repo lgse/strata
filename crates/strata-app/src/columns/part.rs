@@ -133,7 +133,9 @@ impl Part for Columns {
             let read = events::read(event, browser, &ids);
             heard.copied(read.copied);
             for change in read.changes {
-                heard.then(move |app: &mut App, tx: &mut Tx| apply(app, change, tx));
+                heard.then(move |app: &mut App, tx: &mut Tx| {
+                    crate::motion::apply_or_hold(app, change, tx, apply)
+                });
             }
         }))
     }

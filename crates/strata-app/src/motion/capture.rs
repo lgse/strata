@@ -7,6 +7,7 @@ use strata_components::collection::element::{
     ICON, entry_path, part_path, row_path, viewport_path,
 };
 use strata_components::contract::{EntryId, EntrySource};
+use strata_components::list_table::cell_key;
 use strata_core::model::{FileEntry, Location};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -16,11 +17,21 @@ use crate::{App, entry_icon, icons, list, listing::Column, shell};
 /// One captured row or tile to measure via `Tx::read_layout` before it leaves the listing.
 #[derive(Clone, Debug)]
 pub(super) struct CapturedRow {
+    pub(super) id: EntryId,
     pub(super) key: String,
     pub(super) rect: Option<[f32; 4]>,
     pub(super) name: String,
     pub(super) icon: &'static str,
     pub(super) tile: bool,
+    pub(super) cells: Vec<CapturedCell>,
+}
+
+/// A List-view cell beside the name: measured for its place, drawn by the ghost.
+#[derive(Clone, Debug)]
+pub(super) struct CapturedCell {
+    pub(super) key: String,
+    pub(super) rect: Option<[f32; 4]>,
+    pub(super) text: String,
 }
 
 /// Measured source metadata for a pending delete dissolve or inbound/release Trash flight.
@@ -177,12 +188,27 @@ pub(super) fn capture_source(
         .zip(ids)
         .filter_map(|(entry, id)| {
             let index = view.listing.index_of(id)?;
+            let key = view.key_for(id, index, icons_only);
+            let cells = if view.list_table && !icons_only {
+                list::cell_texts(app, view.listing, index, &entry.display_name)
+                    .into_iter()
+                    .map(|(column, text)| CapturedCell {
+                        key: format!("{key}/{}", cell_key(&column)),
+                        rect: None,
+                        text,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             Some(CapturedRow {
-                key: view.key_for(id, index, icons_only),
+                id,
+                key,
                 rect: None,
                 name: entry.display_name.clone(),
                 icon: entry_icon::entry_icon(entry),
                 tile: view.tile,
+                cells,
             })
         })
         .collect();
