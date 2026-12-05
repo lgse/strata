@@ -84,6 +84,8 @@ fn at<'a>(dir: BorrowedFd<'a>, name: &'a OsStr) -> Entry<'a> {
 
 mod aside;
 mod exchange;
+#[cfg(kani)]
+mod kani_proofs;
 mod mount;
 mod ops;
 mod rename;
@@ -202,9 +204,7 @@ fn link_reply_was_lost<F: PlacementFs>(
 ) -> bool {
     fs.stat(to, true)
         .is_ok_and(|target| target.identity == source.identity && target.nlink == source.nlink + 1)
-        && fs
-            .names(PlaceEntry::new(to.dir, OsStr::new(".")))
-            .is_ok_and(|names| names.iter().any(|name| name == to.name))
+        && fs.dir_contains_name(to.dir, to.name).is_ok_and(|has| has)
 }
 
 pub(super) fn remove_if_unchanged(
@@ -247,7 +247,7 @@ fn placeholder_is_ours<F: PlacementFs>(
 ) -> bool {
     fs.stat(to, true)
         .is_ok_and(|current| current.identity == placeholder)
-        && fs.names(to).is_ok_and(|names| names.is_empty())
+        && fs.dir_is_empty(to).is_ok_and(|empty| empty)
 }
 
 fn remove_placeholder<F: PlacementFs>(

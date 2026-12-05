@@ -43,7 +43,7 @@ impl<'a, F: PlacementFs> Mount<'a, F> {
     pub(super) fn probe(&self, links: bool, folders: bool) -> Result<Probed, Errno> {
         let renames = self.capabilities().no_replace.is_none();
         self.probed_links.set(self.probed_links.get() || links);
-        let probed = probe_with(self.fs, self.dir, renames, links, folders)?;
+        let probed = self.fs.probe_mount(self.dir, renames, links, folders)?;
         self.learn(|capabilities| {
             if probed.links_keep_numbers {
                 capabilities.links_keep_numbers = true;
@@ -123,7 +123,7 @@ pub(in crate::adapters::local_operations) fn probe(
     probe_with(&OpsFs(fs), dir, renames, links, folders)
 }
 
-fn probe_with<F: PlacementFs>(
+pub(super) fn probe_with<F: PlacementFs>(
     fs: &F,
     dir: F::Dir<'_>,
     renames: bool,

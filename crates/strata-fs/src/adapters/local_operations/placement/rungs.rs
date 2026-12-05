@@ -505,9 +505,9 @@ fn placeholder_still_empty<F: PlacementFs>(
     if current.identity != placeholder {
         return Err(PlaceError::Exists);
     }
-    match fs.names(to) {
-        Ok(names) if names.is_empty() => Ok(()),
-        Ok(_) => Err(PlaceError::Exists),
+    match fs.dir_is_empty(to) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(PlaceError::Exists),
         Err(error) => Err(PlaceError::Io(error)),
     }
 }

@@ -10,9 +10,12 @@ use rustix::{
     io::Errno,
 };
 
-use super::super::{
-    fs_ops::{Entry, EntryStat, FsOps},
-    mount_profile,
+use super::{
+    super::{
+        fs_ops::{Entry, EntryStat, FsOps},
+        mount_profile,
+    },
+    mount::{Probed, probe_with},
 };
 use crate::{
     adapters::volume::{MountCapabilities, MountKey, learn_mount_capability, mount_capabilities},
@@ -77,7 +80,8 @@ pub(super) trait PlacementFs {
         at: PlaceEntry<'_, Self::Dir<'_>>,
         mode: Mode,
     ) -> Result<Self::CreatedFile, Errno>;
-    fn names(&self, dir: PlaceEntry<'_, Self::Dir<'_>>) -> Result<Vec<OsString>, Errno>;
+    fn dir_is_empty(&self, dir: PlaceEntry<'_, Self::Dir<'_>>) -> Result<bool, Errno>;
+    fn dir_contains_name(&self, dir: Self::Dir<'_>, name: &OsStr) -> Result<bool, Errno>;
 
     fn mount_id(&self, dir: Self::Dir<'_>) -> Self::MountId;
     fn mount_capabilities(&self, key: Self::MountId) -> MountCapabilities;
@@ -90,6 +94,18 @@ pub(super) trait PlacementFs {
     );
     fn fresh_hidden_name(&self, hidden: HiddenName) -> OsString {
         hidden.fresh()
+    }
+    fn probe_mount(
+        &self,
+        dir: Self::Dir<'_>,
+        renames: bool,
+        links: bool,
+        folders: bool,
+    ) -> Result<Probed, Errno>
+    where
+        Self: Sized,
+    {
+        probe_with(self, dir, renames, links, folders)
     }
 }
 
@@ -181,8 +197,16 @@ impl PlacementFs for OpsFs<'_> {
         self.0.create_exclusive(raw(at.dir, at.name), mode)
     }
 
-    fn names(&self, dir: PlaceEntry<'_, BorrowedFd<'_>>) -> Result<Vec<OsString>, Errno> {
-        self.0.names(raw(dir.dir, dir.name))
+    fn dir_is_empty(&self, dir: PlaceEntry<'_, BorrowedFd<'_>>) -> Result<bool, Errno> {
+        self.0
+            .names(raw(dir.dir, dir.name))
+            .map(|names| names.is_empty())
+    }
+
+    fn dir_contains_name(&self, dir: BorrowedFd<'_>, name: &OsStr) -> Result<bool, Errno> {
+        self.0
+            .names(raw(dir, OsStr::new(".")))
+            .map(|names| names.iter().any(|entry| entry == name))
     }
 
     fn mount_id(&self, dir: BorrowedFd<'_>) -> MountKey {

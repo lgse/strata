@@ -1225,7 +1225,7 @@ impl PlacementFs for ModelFs<'_> {
         result
     }
 
-    fn names(&self, dir: PlaceEntry<'_, DirId>) -> Result<Vec<OsString>, Errno> {
+    fn dir_is_empty(&self, dir: PlaceEntry<'_, DirId>) -> Result<bool, Errno> {
         let state = self.state.borrow();
         let dir_id = if dir.name == OsStr::new(".") {
             dir.dir
@@ -1233,7 +1233,12 @@ impl PlacementFs for ModelFs<'_> {
             let ino = state.lookup(dir.dir, dir.name).ok_or(Errno::NOENT)?;
             state.inodes[&ino].dir_id.ok_or(Errno::NOTDIR)?
         };
-        Ok(state.dirs[&dir_id].entries.keys().cloned().collect())
+        Ok(state.dirs[&dir_id].entries.is_empty())
+    }
+
+    fn dir_contains_name(&self, dir: DirId, name: &OsStr) -> Result<bool, Errno> {
+        let state = self.state.borrow();
+        Ok(state.dirs[&dir].entries.contains_key(name))
     }
 
     fn mount_id(&self, _dir: DirId) -> u32 {
