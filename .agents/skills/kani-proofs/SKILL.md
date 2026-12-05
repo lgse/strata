@@ -30,7 +30,7 @@ cargo kani setup
 
 ## Running proofs
 
-Run all harnesses for `strata-fs` in parallel (~3–4 min wall time):
+Run all harnesses for `strata-fs` in parallel:
 
 ```bash
 cargo kani -p strata-fs --lib -j --output-format terse
@@ -59,16 +59,51 @@ cargo kani -p strata-fs --lib --only-codegen
 
 ## Current verified modules
 
-- **`placement::place`** (`crates/strata-fs/src/adapters/local_operations/placement.rs`,
-  `placement/rungs.rs`, `placement/mount.rs`, `placement/ops.rs`):
-  - Proofs: `crates/strata-fs/src/adapters/local_operations/placement/kani_proofs/place.rs`
-    (module hub in `placement/kani_proofs.rs`)
+Module hub: `crates/strata-fs/src/adapters/local_operations/placement/kani_proofs.rs`.
+
+- **`placement::place`** (`placement.rs`, `placement/rungs.rs`, `placement/ops.rs`):
+  - Proofs: `placement/kani_proofs/place.rs`
   - Harnesses (`placement::kani_proofs::place::*`):
     `kani_verify_symlink_placement`,
     `kani_verify_hardlinked_source_placement`, `kani_verify_file_placement`,
     `kani_verify_directory_placement`,
     `kani_verify_preexisting_target_preserved`,
     `kani_verify_directory_into_itself`.
+- **`placement::mount`** (`placement/mount.rs`, `adapters/volume/mount_capabilities.rs`):
+  - Proofs: `placement/kani_proofs/mount.rs`
+  - Harnesses (`placement::kani_proofs::mount::*`):
+    `kani_verify_probe_safety_and_cleanup`,
+    `kani_verify_probe_file_race_safety`,
+    `kani_verify_probe_folder_race_safety`,
+    `kani_verify_probe_file_fault_safety`,
+    `kani_verify_probe_folder_fault_safety`,
+    `kani_verify_probe_stat_failure_cleanup`,
+    `kani_verify_can_set_aside_soundness`,
+    `kani_verify_mount_helpers_soundness`.
+- **`placement::aside`** (`placement/aside.rs`, `placement.rs`):
+  - Proofs: `placement/kani_proofs/aside.rs`
+  - Harnesses (`placement::kani_proofs::aside::*`):
+    `kani_verify_set_aside_conservation_and_stranding`,
+    `kani_verify_put_back_preserves_arrivals`,
+    `kani_verify_put_back_rejects_mutated_aside`,
+    `kani_verify_with_owner_write_restores_mode`.
+- **`placement::exchange`** (`placement/exchange.rs`):
+  - Proofs: `placement/kani_proofs/exchange.rs`
+  - Harnesses (`placement::kani_proofs::exchange::*`):
+    `kani_verify_exchange_through_conservation_and_rollback`,
+    `kani_verify_exchange_lost_reply`,
+    `kani_verify_displacement_without_trash`.
+- **`placement::rename`** (`placement/rename.rs`):
+  - Proofs: `placement/kani_proofs/rename.rs`
+  - Harnesses (`placement::kani_proofs::rename::*`):
+    `kani_verify_rename_in_place_conservation_and_stranding`,
+    `kani_verify_rename_in_place_rollback_faults`,
+    `kani_verify_rename_in_place_fallback_outcomes`,
+    `kani_verify_rename_in_place_locked_dir`,
+    `kani_verify_rename_in_place_direct_lost_reply`,
+    `kani_verify_direct_lost_reply_lookalike_and_alias_io`,
+    `kani_verify_alias_of_never_clobbers_distinct_or_hardlink`,
+    `kani_verify_rename_in_place_preserves_distinct_or_hardlink`.
 
 ## Interpreting results
 
