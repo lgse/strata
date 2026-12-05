@@ -4,8 +4,8 @@
 
 use super::*;
 
-pub(super) fn fallback(
-    placing: Placing<'_>,
+pub(super) fn fallback<F: PlacementFs>(
+    placing: Placing<'_, F>,
     expected: Option<LocalFileIdentity>,
     error: Errno,
 ) -> Result<Placed, PlaceError> {
@@ -30,9 +30,9 @@ pub(super) fn fallback(
 }
 
 /// Continues with the source where it was stated already.
-fn after_refused_rename(
-    placing: &Placing<'_>,
-    mount: &Mount<'_>,
+fn after_refused_rename<F: PlacementFs>(
+    placing: &Placing<'_, F>,
+    mount: &Mount<'_, F>,
     expected: Option<LocalFileIdentity>,
     error: Errno,
 ) -> ControlFlow<Result<Placed, PlaceError>, Option<EntryStat>> {
@@ -55,7 +55,10 @@ fn after_refused_rename(
 }
 
 /// `EINVAL` from NOREPLACE: a move into itself, a refused name, or the flag.
-fn invalid_rename(placing: &Placing<'_>, mount: &Mount<'_>) -> Result<EntryStat, PlaceError> {
+fn invalid_rename<F: PlacementFs>(
+    placing: &Placing<'_, F>,
+    mount: &Mount<'_, F>,
+) -> Result<EntryStat, PlaceError> {
     let stat = stat_source(placing.fs, placing.from)?;
     let known = mount.capabilities().no_replace;
     if moves_into_itself(placing, &stat, known) {
@@ -74,21 +77,25 @@ fn invalid_rename(placing: &Placing<'_>, mount: &Mount<'_>) -> Result<EntryStat,
     Ok(stat)
 }
 
-fn moves_into_itself(placing: &Placing<'_>, stat: &EntryStat, known: Option<bool>) -> bool {
+fn moves_into_itself<F: PlacementFs>(
+    placing: &Placing<'_, F>,
+    stat: &EntryStat,
+    known: Option<bool>,
+) -> bool {
     if !stat.is_directory() || known == Some(false) {
         return false;
     }
-    contains(placing.fs, stat.identity, placing.to.dir) != Some(false)
+    contains_with(placing.fs, stat.identity, placing.to.dir) != Some(false)
 }
 
 /// One placement past the first rung, of a source already stated.
-struct Rung<'a> {
-    placing: Placing<'a>,
-    mount: &'a Mount<'a>,
-    source: &'a EntryStat,
+struct Rung<'a, 'b, F: PlacementFs> {
+    placing: Placing<'a, F>,
+    mount: &'b Mount<'a, F>,
+    source: &'b EntryStat,
 }
 
-impl Rung<'_> {
+impl<F: PlacementFs> Rung<'_, '_, F> {
     fn place(&self) -> Result<Placed, PlaceError> {
         let directory = self.source.is_directory();
         let placed = if directory {
@@ -205,7 +212,7 @@ impl Rung<'_> {
         if !links_unusable || !alike {
             return Err(PlaceError::Unconfirmed);
         }
-        let removed = remove_if_unchanged(
+        let removed = remove_if_unchanged_with(
             fs,
             to,
             linked.identity,
@@ -220,7 +227,7 @@ impl Rung<'_> {
     }
 
     fn finish_link(&self) -> Result<Placed, PlaceError> {
-        let Placing { fs, from, to } = self.placing;
+        let Placing { fs, from, .. } = self.placing;
         let source = self.source;
         let current = match fs.stat(from, true) {
             Ok(current) => current,
@@ -235,7 +242,18 @@ impl Rung<'_> {
             Err(Errno::NOENT) => {
                 resolve(&self.placing, Some(source.identity), Errno::NOENT).map(|()| Placed::Linked)
             }
-            Err(error) => {
+            Err(error) => self.finish_link_error(error),
+        }
+    }
+
+    fn finish_link_error(&self, error: Errno) -> Result<Placed, PlaceError> {
+        let Placing { fs, from, to } = self.placing;
+        let source = self.source;
+        match fs.stat(from, true) {
+            Err(Errno::NOENT) if may_have_lost_reply(error) => {
+                resolve(&self.placing, Some(source.identity), error).map(|()| Placed::Linked)
+            }
+            Ok(current) if current.identity == source.identity => {
                 if fs
                     .stat(to, true)
                     .is_ok_and(|target| target.identity == source.identity && target.nlink >= 2)
@@ -244,6 +262,8 @@ impl Rung<'_> {
                 }
                 Err(PlaceError::Io(error))
             }
+            _ if may_have_lost_reply(error) => Err(PlaceError::Unconfirmed),
+            _ => Err(PlaceError::Io(error)),
         }
     }
 
@@ -263,7 +283,7 @@ impl Rung<'_> {
         }
         let created = fs.stat(to, false).map_err(|_| PlaceError::Unconfirmed)?;
         let remove_created = || {
-            remove_if_unchanged(
+            remove_if_unchanged_with(
                 fs,
                 to,
                 created.identity,
@@ -276,16 +296,43 @@ impl Rung<'_> {
                 match fs.unlink(from, AtFlags::empty()) {
                     Ok(()) | Err(Errno::NOENT) => Ok(Placed::RecreatedSymlink),
                     Err(error) => {
-                        remove_created();
-                        Err(PlaceError::Io(error))
+                        self.recreate_symlink_unlink_error(created.identity, error, remove_created)
                     }
                 }
             }
             Err(Errno::NOENT) => Ok(Placed::RecreatedSymlink),
-            _ => {
+            Ok(_) => {
                 remove_created();
                 Err(PlaceError::Changed)
             }
+            Err(_) => Err(PlaceError::Unconfirmed),
+        }
+    }
+
+    fn recreate_symlink_unlink_error(
+        &self,
+        created: LocalFileIdentity,
+        error: Errno,
+        remove_created: impl FnOnce() -> bool,
+    ) -> Result<Placed, PlaceError> {
+        let Placing { fs, from, to } = self.placing;
+        match fs.stat(from, true) {
+            Err(Errno::NOENT) if may_have_lost_reply(error) => {
+                if fs
+                    .stat(to, true)
+                    .is_ok_and(|target| target.identity == created)
+                {
+                    Ok(Placed::RecreatedSymlink)
+                } else {
+                    Err(PlaceError::Unconfirmed)
+                }
+            }
+            Ok(current) if current.identity == self.source.identity => {
+                remove_created();
+                Err(PlaceError::Io(error))
+            }
+            _ if may_have_lost_reply(error) => Err(PlaceError::Unconfirmed),
+            _ => Err(PlaceError::Io(error)),
         }
     }
 
@@ -377,7 +424,7 @@ impl Rung<'_> {
 
     fn invalid_or_into_itself(&self) -> PlaceError {
         let Placing { fs, to, .. } = self.placing;
-        if contains(fs, self.source.identity, to.dir) == Some(false) {
+        if contains_with(fs, self.source.identity, to.dir) == Some(false) {
             PlaceError::InvalidName
         } else {
             PlaceError::IntoItself
@@ -445,9 +492,9 @@ impl Rung<'_> {
     }
 }
 
-fn placeholder_still_empty(
-    fs: &dyn FsOps,
-    to: Entry<'_>,
+fn placeholder_still_empty<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     placeholder: LocalFileIdentity,
 ) -> Result<(), PlaceError> {
     let current = match fs.stat(to, true) {
@@ -458,24 +505,27 @@ fn placeholder_still_empty(
     if current.identity != placeholder {
         return Err(PlaceError::Exists);
     }
-    match fs.names(to) {
-        Ok(names) if names.is_empty() => Ok(()),
-        Ok(_) => Err(PlaceError::Exists),
+    match fs.dir_is_empty(to) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(PlaceError::Exists),
         Err(error) => Err(PlaceError::Io(error)),
     }
 }
 
-fn reserve_file(fs: &dyn FsOps, to: Entry<'_>) -> Result<LocalFileIdentity, PlaceError> {
+fn reserve_file<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+) -> Result<LocalFileIdentity, PlaceError> {
     match fs.create_exclusive(to, Mode::from_raw_mode(0o600)) {
-        Ok(file) => Ok(fs.stat_fd(file.as_fd()).map_err(PlaceError::Io)?.identity),
+        Ok(file) => Ok(fs.stat_file(&file).map_err(PlaceError::Io)?.identity),
         Err(Errno::PERM) if exists(fs, to)? => Err(PlaceError::Exists),
         Err(error) => Err(file_creation_error(error)),
     }
 }
 
-fn still_reserved(
-    fs: &dyn FsOps,
-    to: Entry<'_>,
+fn still_reserved<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     reserved: LocalFileIdentity,
 ) -> Result<bool, PlaceError> {
     match fs.stat(to, true) {
@@ -488,6 +538,10 @@ fn still_reserved(
     }
 }
 
-fn remove_reserved(fs: &dyn FsOps, to: Entry<'_>, reserved: LocalFileIdentity) -> bool {
+fn remove_reserved<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    reserved: LocalFileIdentity,
+) -> bool {
     still_reserved(fs, to, reserved) == Ok(true) && fs.unlink(to, AtFlags::empty()).is_ok()
 }

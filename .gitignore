@@ -28,11 +28,13 @@ packaging/aur/*/*.pkg.tar.zst
 !/.agents/skills/qa-drive/
 !/.agents/skills/qa-quality/
 !/.agents/skills/pr-review/
+!/.agents/skills/kani-proofs/
 /.claude/skills/*
 !/.claude/skills/qa-scenarios
 !/.claude/skills/qa-drive
 !/.claude/skills/qa-quality
 !/.claude/skills/pr-review
+!/.claude/skills/kani-proofs
 /.grok/
 
 # Historical PR capture locations; upload review media to GitHub instead.

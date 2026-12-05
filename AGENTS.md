@@ -16,9 +16,9 @@ external branch protections, or system/developer instructions.
 
 ## Agent skills
 
-Four project skills are committed under `.agents/skills/` (un-ignored in
+Five project skills are committed under `.agents/skills/` (un-ignored in
 `.gitignore` and symlinked from `.claude/skills/`): `qa-scenarios`, `qa-drive`,
-`qa-quality`, and `pr-review`. Third-party skills are tracked in
+`qa-quality`, `pr-review`, and `kani-proofs`. Third-party skills are tracked in
 `skills-lock.json` and restored with `npx skills experimental_install` (never
 vendor third-party skill files under `.agents/`).
 
@@ -63,6 +63,11 @@ handoff.
 - **Compositor, D-Bus, and windowed tests:** `mise run test-platform [filter]`
   (e.g. `window::` for shell/host/QA-host changes, `p2::` for a `strata-platform`
   shim). Each test runs in its own private headless sway session.
+- **Formal proofs (Kani):** Run the relevant `#[cfg(kani)]` harnesses whenever
+  altering verified code (see `.agents/skills/kani-proofs/SKILL.md`):
+  - `placement::place` (`crates/strata-fs/src/adapters/local_operations/placement.rs`,
+    `placement/rungs.rs`, `placement/mount.rs`, `placement/ops.rs`) — verified by
+    `placement/kani_proofs.rs` (`cargo kani -p strata-fs --lib -j --output-format terse`).
 - **QA scenarios (pinned container):**
   - `./scripts/qa.sh <scenario>[/<run>]` for targeted scenarios
   - `./scripts/qa.sh --smoke` for the critical-path smoke set (`tests/qa/smoke.txt`)

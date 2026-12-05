@@ -137,7 +137,16 @@ pub(in crate::adapters::local_operations) fn move_aside(
     attributes: Option<Attributes>,
 ) -> Result<(LocalFileIdentity, Option<Attributes>), PlaceError> {
     let current = unchanged_identity(fs, from, (expected, attributes))?;
-    renamed_aside(Placing { fs, from, to }, current).map(|_| (current, attributes))
+    let ops = OpsFs(fs);
+    renamed_aside(
+        Placing {
+            fs: &ops,
+            from: from.into(),
+            to: to.into(),
+        },
+        current,
+    )
+    .map(|_| (current, attributes))
 }
 
 type Expected = (LocalFileIdentity, Option<Attributes>);
@@ -163,7 +172,10 @@ fn unchanged_identity(
     }
 }
 
-fn renamed_aside(placing: Placing<'_>, current: LocalFileIdentity) -> Result<Placed, PlaceError> {
+fn renamed_aside<F: PlacementFs>(
+    placing: Placing<'_, F>,
+    current: LocalFileIdentity,
+) -> Result<Placed, PlaceError> {
     let Placing { fs, from, to } = placing;
     match fs.rename(from, to, RenameFlags::empty()) {
         Ok(()) => verified(fs, to, Some(current), Ok(Placed::Renamed)),
