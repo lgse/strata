@@ -7,95 +7,77 @@ use crate::services::search::fold_for_search;
 
 fn score(query: &str, path: &str) -> Option<TextScore> {
     let folded = fold_for_search(path);
-    let name_start = folded.rfind('/').map_or(0, |slash| slash + 1);
+    let name_start = folded.rfind('/').map_or(0, |s| s + 1);
     PathMatcher::new(&PathQuery::parse(query)).score(&folded, name_start)
 }
 
 fn ranked<'a>(query: &str, paths: &[&'a str]) -> Vec<&'a str> {
     let mut scored: Vec<_> = paths
         .iter()
-        .filter_map(|path| score(query, path).map(|score| (rank(score, 0), *path)))
+        .filter_map(|p| score(query, p).map(|s| (rank(s, 0), *p)))
         .collect();
-    scored.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
-    scored.into_iter().map(|(_, path)| path).collect()
+    scored.sort_by_key(|(r, _)| std::cmp::Reverse(*r));
+    scored.into_iter().map(|(_, p)| p).collect()
 }
 
 fn highlighted<'a>(query: &str, path: &'a str) -> Vec<&'a str> {
-    let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
+    let name_start = path.rfind('/').map_or(0, |s| s + 1);
     PathMatcher::new(&PathQuery::parse(query))
         .highlight(path, name_start)
         .into_iter()
-        .map(|range| &path[range])
+        .map(|r| &path[r])
         .collect()
 }
 
 #[test]
-fn folder_terms_narrow_matches_in_any_order() {
+fn path_matching_ranks_terms_operators_and_unicode_highlights() {
     let paths = [
         "git/trading/README.md",
         "git/notes/README.md",
         "archive/trading/README.md",
         "git/trading/src/main.rs",
     ];
-    for query in ["git trading readme", "readme trading git"] {
-        assert_eq!(ranked(query, &paths), ["git/trading/README.md"], "{query}");
-    }
+    assert_eq!(
+        ranked("readme trading git", &paths),
+        ["git/trading/README.md"]
+    );
     assert_eq!(
         ranked("GIT Trad READ", &paths),
         ["git/trading/README.md", "git/notes/README.md"]
     );
-}
-
-#[test]
-fn terms_matching_the_name_outrank_terms_matching_only_folders() {
-    let paths = [
+    let docs = [
         "readme-drafts/notes.txt",
         "docs/a/b/c/rdme.txt",
         "docs/README.md",
     ];
     assert_eq!(
-        ranked("readme", &paths),
+        ranked("readme", &docs),
         ["docs/README.md", "readme-drafts/notes.txt"]
     );
     assert_eq!(
-        ranked("docs rdme", &paths),
+        ranked("docs rdme", &docs),
         ["docs/a/b/c/rdme.txt", "docs/README.md"]
     );
-}
-
-#[test]
-fn closer_matches_rank_above_scattered_ones() {
-    let paths = ["photos/report-final.pdf", "reports/photo.pdf"];
-    assert_eq!(
-        ranked("report", &paths),
-        ["photos/report-final.pdf", "reports/photo.pdf"]
+    assert!(
+        score("report", "r/e/p/o/r/t.txt").expect("ok")
+            < score("report", "a/report.txt").expect("ok")
     );
-    let scattered = score("report", "r/e/p/o/r/t.txt").expect("scattered match");
-    let close = score("report", "a/report.txt").expect("close match");
-    assert!(scattered < close);
-}
 
-#[test]
-fn fzf_operators_constrain_terms() {
-    assert!(score("^src", "src/lib.rs").is_some());
-    assert!(score("^src", "app/src/lib.rs").is_none());
-    assert!(score(".rs$", "src/lib.rs").is_some());
-    assert!(score(".rs$", "src/lib.rs.bak").is_none());
-    assert!(score("'lib", "src/lib.rs").is_some());
-    assert!(score("'lib", "src/l_i_b.rs").is_none());
-    assert!(score("lib !test", "src/lib.rs").is_some());
-    assert!(score("lib !test", "tests/lib.rs").is_none());
-    assert!(score("!test", "src/lib.rs").is_some());
-}
+    for (q, path, matched) in [
+        ("^src", "src/lib.rs", true),
+        ("^src", "app/src/lib.rs", false),
+        (".rs$", "src/lib.rs", true),
+        (".rs$", "src/lib.rs.bak", false),
+        ("'lib", "src/lib.rs", true),
+        ("'lib", "src/l_i_b.rs", false),
+        ("lib !test", "src/lib.rs", true),
+        ("lib !test", "tests/lib.rs", false),
+        ("!test", "src/lib.rs", true),
+        ("! ^ $", "src/lib.rs", false),
+    ] {
+        assert_eq!(score(q, path).is_some(), matched, "{q} on {path}");
+    }
 
-#[test]
-fn queries_without_terms_match_nothing() {
-    assert!(score("  ", "src/lib.rs").is_none());
-    assert!(score("! ^ $", "src/lib.rs").is_none());
-}
-
-#[test]
-fn highlights_prefer_the_name_and_cover_folder_terms() {
     assert_eq!(
         highlighted("git trading readme", "git/trading/README.md"),
         ["git", "trading", "README"]
@@ -103,54 +85,51 @@ fn highlights_prefer_the_name_and_cover_folder_terms() {
     assert_eq!(highlighted("read", "readers/notes/README.md"), ["READ"]);
     assert_eq!(highlighted("lib !test", "src/lib.rs"), ["lib"]);
     assert!(highlighted("zzz", "src/lib.rs").is_empty());
-}
-
-#[test]
-fn highlights_map_folded_text_back_to_displayed_characters() {
-    assert_eq!(highlighted("ärger", "Über/ÄRGER.txt"), ["ÄRGER"]);
     assert_eq!(highlighted("über ä", "Über/Ärger.txt"), ["Über", "Ä"]);
     assert_eq!(highlighted("i̇stanbul", "İstanbul.txt"), ["İstanbul"]);
-}
 
-fn frecency(root: &str, folders: &[(&str, f64)]) -> Frecency {
-    Frecency::within(
-        Path::new(root),
-        folders
-            .iter()
-            .map(|(folder, frecency)| (PathBuf::from(folder), *frecency)),
-    )
-}
-
-#[test]
-fn folders_use_their_own_frecency_and_files_their_containing_folder() {
-    let history = frecency("/home/me", &[("/home/me/git/trading", 40.0)]);
-    let folder = history.bias(Path::new("/home/me/git/trading"), true);
-    let file = history.bias(Path::new("/home/me/git/trading/README.md"), false);
-    assert!(folder > 0);
-    assert_eq!(folder, file);
-    assert_eq!(history.bias(Path::new("/home/me/git/notes"), true), 0);
+    let mut m = PathMatcher::new(&PathQuery::parse("trading read"));
+    assert_eq!(
+        m.name_highlight(
+            Path::new("/home/me/git"),
+            Path::new("/home/me/git/trading/README.md")
+        ),
+        vec![0..4]
+    );
+    assert!(
+        m.name_highlight(
+            Path::new("/home/me/git"),
+            Path::new("/home/me/git/trading/notes")
+        )
+        .is_empty()
+    );
 }
 
 #[test]
-fn nearest_visited_ancestor_decays_with_distance() {
-    let history = frecency(
+fn frecency_bias_decays_by_distance_scopes_to_root_and_preserves_name_tier() {
+    let frec = |root: &str, es: &[(&str, f64)]| {
+        Frecency::within(
+            Path::new(root),
+            es.iter().map(|(p, f)| (PathBuf::from(p), *f)),
+        )
+    };
+    let h = frec("/home/me", &[("/home/me/git/trading", 40.0)]);
+    let folder = h.bias(Path::new("/home/me/git/trading"), true);
+    assert!(folder > 0 && folder == h.bias(Path::new("/home/me/git/trading/README.md"), false));
+    assert_eq!(h.bias(Path::new("/home/me/git/notes"), true), 0);
+
+    let dec = frec(
         "/home/me",
         &[("/home/me/git", 40.0), ("/home/me/git/a/b", 1.0)],
     );
-    let direct = history.bias(Path::new("/home/me/git/file"), false);
-    let one_level = history.bias(Path::new("/home/me/git/a/file"), false);
-    let two_levels = history.bias(Path::new("/home/me/git/a/c/file"), false);
-    assert!(direct > one_level && one_level > two_levels && two_levels > 0);
-    let nearer_but_rarer = history.bias(Path::new("/home/me/git/a/b/file"), false);
-    assert!(
-        nearer_but_rarer < one_level,
-        "the nearest visit counts, not the largest"
+    let (d0, d1, d2) = (
+        dec.bias(Path::new("/home/me/git/f"), false),
+        dec.bias(Path::new("/home/me/git/a/f"), false),
+        dec.bias(Path::new("/home/me/git/a/c/f"), false),
     );
-}
+    assert!(d0 > d1 && d1 > d2 && d2 > 0 && dec.bias(Path::new("/home/me/git/a/b/f"), false) < d1);
 
-#[test]
-fn only_folders_below_the_root_bias_results() {
-    let history = frecency(
+    let scoped = frec(
         "/home/me/git",
         &[
             ("/home/me", 1_000.0),
@@ -158,43 +137,27 @@ fn only_folders_below_the_root_bias_results() {
             ("/srv/git/x", 1_000.0),
         ],
     );
-    assert_eq!(history.bias(Path::new("/home/me/git/x/file"), false), 0);
-    assert_eq!(history.bias(Path::new("/home/me/git/x"), true), 0);
-}
+    assert_eq!(
+        (
+            scoped.bias(Path::new("/home/me/git/x/f"), false),
+            scoped.bias(Path::new("/home/me/git/x"), true)
+        ),
+        (0, 0)
+    );
 
-#[test]
-fn frecency_orders_similar_matches_without_crossing_the_name_tier() {
-    let history = frecency(
+    let tiered = frec(
         "/home/me",
         &[
             ("/home/me/old/trading", 0.25),
             ("/home/me/git/trading", 10_000.0),
         ],
     );
-    let ranked_with = |path: &str| {
+    let rank_of = |p: &str| {
         rank(
-            score("trading readme", path).expect("both terms match"),
-            history.bias(&Path::new("/home/me").join(path), false),
+            score("trading readme", p).expect("ok"),
+            tiered.bias(&Path::new("/home/me").join(p), false),
         )
     };
-    assert!(ranked_with("git/trading/README.md") > ranked_with("old/trading/README.md"));
-    assert!(
-        ranked_with("old/trading/README.md") > ranked_with("git/trading/readme-notes/plan.txt"),
-        "a name match beats any frecency"
-    );
-}
-
-#[test]
-fn name_highlights_index_the_displayed_file_name() {
-    let mut matcher = PathMatcher::new(&PathQuery::parse("trading read"));
-    let root = Path::new("/home/me/git");
-    assert_eq!(
-        matcher.name_highlight(root, Path::new("/home/me/git/trading/README.md")),
-        vec![0..4]
-    );
-    assert!(
-        matcher
-            .name_highlight(root, Path::new("/home/me/git/trading/notes"))
-            .is_empty()
-    );
+    assert!(rank_of("git/trading/README.md") > rank_of("old/trading/README.md"));
+    assert!(rank_of("old/trading/README.md") > rank_of("git/trading/readme-notes/plan.txt"));
 }

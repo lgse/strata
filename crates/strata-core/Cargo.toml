@@ -2,6 +2,7 @@
 name = "strata-core"
 version = "0.0.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -15,6 +16,8 @@ workspace = true
 default = ["rar"]
 # RAR archives count as a supported format.
 rar = []
+# What the scripted QA mode needs of this crate. Never in a release build.
+qa = []
 # Test-only items that other crates' tests use. Never in a release build.
 test-support = []
 

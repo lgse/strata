@@ -40,7 +40,7 @@ struct Save {
     contents: Contents,
     policy: Policy,
     failure: Option<&'static str>,
-    done: Vec<oneshot::Sender<io::Result<()>>>,
+    done: Vec<oneshot::Sender<io::Result<Option<FileStamp>>>>,
 }
 
 enum Task {
@@ -134,9 +134,11 @@ impl Writer {
             None if !path.is_file() => Ok(()),
             None => fs::remove_file(path),
         });
-        if result.is_ok() {
-            self.note(path, file_stamp(path));
-        }
+        let result = result.map(|()| {
+            let stamp = file_stamp(path);
+            self.note(path, stamp);
+            stamp
+        });
         if let (Err(error), Some(failure)) = (&result, save.failure) {
             tracing::warn!(%error, path = %path.display(), "{failure}");
         }
@@ -213,7 +215,7 @@ impl Writer {
         contents: Contents,
         policy: Policy,
         failure: Option<&'static str>,
-    ) -> oneshot::Receiver<io::Result<()>> {
+    ) -> oneshot::Receiver<io::Result<Option<FileStamp>>> {
         let (send, receive) = oneshot::channel();
         let mut queue = self.lock();
         if let Some(waiting) = queue.saves.get_mut(&path) {
@@ -291,7 +293,7 @@ pub fn save(
     contents: Option<Vec<u8>>,
     policy: Policy,
     failure: Option<&'static str>,
-) -> oneshot::Receiver<io::Result<()>> {
+) -> oneshot::Receiver<io::Result<Option<FileStamp>>> {
     let contents = contents.map_or(Contents::Removed, Contents::Bytes);
     shared().save(path, contents, policy, failure)
 }
@@ -306,13 +308,11 @@ pub fn save_produced(
     drop(shared().save(path, contents, policy, Some(failure)));
 }
 
-/// Like [`save`], with contents made on the writer thread together with a lock that
-/// stays held until the file is replaced.
 pub fn save_locked(
     path: PathBuf,
     policy: Policy,
     produce: impl FnOnce() -> io::Result<(Vec<u8>, Option<fs::File>)> + Send + 'static,
-) -> oneshot::Receiver<io::Result<()>> {
+) -> oneshot::Receiver<io::Result<Option<FileStamp>>> {
     shared().save(
         path,
         Contents::ProducedLocked(Box::new(produce)),

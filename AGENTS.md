@@ -3,317 +3,197 @@
 ## Explicit owner consent
 
 All rules in this file are defaults that the repository owner may override with
-explicit instructions or consent for the current task. This applies even where
-rules say "must", "never", or "only", including isolation, host builds and tests,
-validation, Git workflow, and pull request requirements. No rule in this file is
-exempt from this override.
-
-A direct request to take a normally disallowed action is sufficient consent;
-for example, "build on the host, not in a container" authorizes a native host
-build. Carry out the requested action rather than refusing because of this file
-or repeatedly asking for permission already given. Ask only if the requested
+explicit instructions or consent for the current task—even where rules say
+"must", "never", or "only" (including isolation, host runs, validation, Git
+workflow, and PR requirements). A direct request to take a normally disallowed
+action is sufficient consent; carry it out without refusing or re-asking unless
 scope is genuinely unclear. Silence, urgency, and unrelated prior consent are
-not overrides; keep the other defaults in effect.
+not overrides.
 
-Record the override and any skipped checks or unverified behavior in the handoff
-and, when relevant, the PR description. Never report skipped checks as passed.
-Consent changes repository instructions, not actual tool permissions or external
-branch protections, and does not override higher-priority system or developer
-instructions.
+Record any override and skipped checks in the handoff and PR description; never
+report skipped checks as passed. Consent does not override tool permissions,
+external branch protections, or system/developer instructions.
 
 ## Agent skills
 
-Restore project skills from the committed `skills-lock.json` after cloning:
-
-```bash
-npx skills experimental_install
-```
-
-That installs them into `.agents/skills/`, which is gitignored apart from the
-project's own skills below. Keep
-`skills-lock.json` in version control. Add or update skills with `npx skills add`
-and `npx skills update`, then commit the lockfile. Do not vendor third-party
-skill files under `.agents/`.
-
-The project's own skills are the exception: `.agents/skills/qa-*` and
-`.agents/skills/pr-review` are written here and committed, each un-ignored in
-`.gitignore` and linked from `.claude/skills/`. Use `qa-scenarios` to write
-and manage QA scenarios, `qa-drive` to verify a change by driving the
-application in QA mode, `qa-quality` to score a scenario's value, and
-`pr-review` to merge main into a pull request, prune tautological tests,
-review and fix it, and watch CI until it is green.
+Four project skills are committed under `.agents/skills/` (un-ignored in
+`.gitignore` and symlinked from `.claude/skills/`): `qa-scenarios`, `qa-drive`,
+`qa-quality`, and `pr-review`. Third-party skills are tracked in
+`skills-lock.json` and restored with `npx skills experimental_install` (never
+vendor third-party skill files under `.agents/`).
 
 ## Git workflow
 
-- **One conversation, one PR by default.** Treat follow-up requests in the same conversation as changes to the existing task and PR unless the owner explicitly requests a separate PR. Keep implementing, committing, and pushing to that PR's branch; do not create stacked PRs or split follow-ups onto separate task branches. If isolation requires a temporary worktree, integrate its changes into the existing PR rather than opening another one.
-- Never commit or push directly to `main`. Work from a GitHub issue and submit changes through a pull request.
-- Name branches `<type>/<issue-number>-<short-kebab-description>`, for example `feat/6-sandbox-previews`. Use Conventional Commit types such as `feat`, `fix`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, and `chore`.
-- Write commits and pull request titles in Conventional Commits format: `<type>(optional-scope): <imperative description>`.
-- Keep commits focused. Use `!` and a `BREAKING CHANGE:` footer for breaking changes, and reference the issue in the pull request body.
+- **One conversation, one PR by default.** Treat follow-ups in the same
+  conversation as commits on the active PR branch unless the owner asks for a
+  separate PR.
+- Never commit or push directly to `main` or `strata-next`. Work from a GitHub
+  issue and submit a PR against the target integration branch.
+- Branch names: `<type>/<issue-number>-<short-kebab-description>`
+  (Conventional Commit types: `feat`, `fix`, `docs`, `refactor`, `test`, `perf`,
+  `build`, `ci`, `chore`).
+- Commits and PR titles must use Conventional Commits:
+  `<type>(optional-scope): <imperative description>` (checked by
+  `.github/workflows/pr-policy.yml`). Keep commits focused and reference the
+  issue in the PR body.
+- **No AI attribution in commits.** `.github/workflows/pr-policy.yml` rejects
+  commits whose author/committer identity, `Co-Authored-By`/`Signed-Off-By`
+  trailer, or metadata names an AI coding agent. Use the repository owner's
+  configured Git identity with no agent trailers.
 
-## Pre-push checks
+## Pre-push validation
 
-Validation is risk-based, but CI remains unchanged and is the authoritative full
-suite. Map the behavior and callers affected by the change (including shared
-infrastructure, preferences, and views); do not infer coverage automatically
-from changed file names. For a bounded change, run the relevant regression tests
-and targeted checks, confirm the selected test count is nonzero, and record the
-scope rationale, exact commands and results, and any intentionally omitted
-checks in the handoff. Rerun affected tests after making changes; do not rerun
-unrelated suites merely to satisfy a blanket rule. Passing this justified targeted
-validation is sufficient before pushing a bounded change; full local suites are
-required only for the escalation cases below. Required GitHub checks must still
-pass before merge.
+Validation is risk-based (CI remains the authoritative full suite). Map the
+affected behavior and callers (including shared crates, preferences, and views),
+run targeted regression checks, confirm the matched test count is nonzero, and
+record the scope rationale, exact commands, results, and omitted checks in the
+handoff.
 
-- **Scoped tests are the default, including after failures.** When a run has an
-  isolated failure, reproduce that exact test first. After fixing it, rerun that
-  test and the affected callers/regressions only. Do not rerun the entire Rust or
-  QA suite to diagnose one failure, recover a green summary, or satisfy a generic
-  review/push checklist. Preserve earlier results and report the scoped rerun.
-  A full rerun requires concrete evidence of broader impact under the escalation
-  rule below or an explicit owner request; state that reason before launching it.
-  If the owner directs scoped validation, do not expand it without renewed consent.
-- Run local lint and formatting checks only at the pre-push checkpoint, not
-  after each edit or during the test/implementation loop. For Rust changes, run
-  `./scripts/quality.sh fmt` and `./scripts/quality.sh clippy` on the final code
-  before pushing. If fixes change that code, rerun the affected checks before
-  the push. CI continues to run its existing lint and formatting checks.
-- Use `scripts/test-headless.py` for native targeted Rust tests, for example
-  `./scripts/test-headless.py services::operations::tests`; its arguments are
-  forwarded after the fixed `cargo test --workspace --all-targets --all-features`
-  arguments. This filters test names across targets, not compilation to one target.
-  The selected filter must match at least one test, including relevant views,
-  callers, or preferences coverage.
-- QA selections name scenarios, or `<scenario>/<run>` for one run, for
-  example `./scripts/qa.sh copy-leaves-source` or
-  `./scripts/qa.sh arrow-keys-move-focus/columns-arrows`; `qa.sh` rejects unknown
-  names and fails a selection that runs no scenario. `scripts/qa.sh` is the
-  canonical pinned-container GUI runner. `scripts/quality.sh` accepts only
-  `all`, `fmt`, `clippy`, or `test`, plus `--jobs N` and `--refresh-timings`
-  for the test phase, and does not forward test filters.
-- Use full pinned `./scripts/quality.sh` phases and a full `./scripts/qa.sh`
-  run when impact is broad or uncertain. Escalate to both for shared infrastructure, dependencies,
-  build/CI/harness code, cross-cutting behavior, or uncertain coverage.
-  Even after escalation, isolate individual failures with scoped tests rather
-  than repeating the full run. Use `./scripts/quality.sh test` only when a full
-  Rust run is justified; defer `fmt` and `clippy` to the pre-push checkpoint.
-  Preserve pinned image provenance and the existing `target/quality-container`
-  and `target/qa-container` caches.
-- GUI and delegated checks must never use the desktop or an inherited session
-  bus. Use private Xvfb and private D-Bus, clear inherited display variables,
-  disable accessibility bridging, and require GTK tests to run (not silently
-  skip). Stop if the isolated display or bus is unavailable; never fall back to
-  the user's display. See `docs/testing.md`.
-- Documentation-only changes need no GUI/build tests: review the complete diff,
-  validate links and example filters against the scripts and existing tests, and
-  run `git diff --check`. These checks do not bypass required CI checks.
-- The explicit owner consent policy above applies to all validation requirements,
-  not just local tests. A generic request to push does not by itself authorize
-  skipping checks; a direct request to push without specified checks does.
-- Unless explicitly overridden, fix failures before pushing rather than
-  relying on CI. Keep tests portable
-  across supported environments and avoid assertions that depend on
-  platform-specific URI normalization or other incidental system behavior.
+- **Scoped tests are the default, including after failures.** Reproduce an
+  isolated failure directly, fix it, and rerun that test and affected callers
+  only—do not rerun the full Rust or QA suite to chase one failure or satisfy a
+  blanket checklist.
+- Run lint and formatting once at the pre-push checkpoint:
+  `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
+  (or `./scripts/quality.sh fmt` and `./scripts/quality.sh clippy`).
+- **Native headless Rust tests:** `mise run test [filter]` or
+  `./scripts/test-headless.py [filter]` (runs `--workspace --all-targets --all-features --locked`
+  off the desktop display/bus). Confirm the filter matched at least one test.
+- **Compositor, D-Bus, and windowed tests:** `mise run test-platform [filter]`
+  (e.g. `window::` for shell/host/QA-host changes, `p2::` for a `strata-platform`
+  shim). Each test runs in its own private headless sway session.
+- **QA scenarios (pinned container):**
+  - `./scripts/qa.sh <scenario>[/<run>]` for targeted scenarios
+  - `./scripts/qa.sh --smoke` for the critical-path smoke set (`tests/qa/smoke.txt`)
+  - `./scripts/qa.sh` for the full suite
+- **Escalation:** Run full `./scripts/quality.sh` and `./scripts/qa.sh` only for
+  shared infrastructure, dependencies, build/CI/harness changes, cross-cutting
+  behavior, or uncertain coverage.
+- **Isolation:** GUI and test runs must never touch the developer's desktop
+  display or session bus. Stop if an isolated display/bus is unavailable; never
+  fall back to the host display. See `docs/testing.md`.
+- **Docs-only changes:** Review the full diff, verify links/commands against
+  scripts and tests, and run `git diff --check` (no build/GUI runs needed).
+- **Code health:** When `CS_ACCESS_TOKEN` is available, run
+  `scripts/code-health.sh --changed` (or on touched files) before pushing and
+  fix regressions introduced by the change.
 
-## QA scenarios
+## QA scenarios and container reuse
 
-- Run the `--qa` scenarios only through `./scripts/qa.sh`, and drive the app by
-  hand only through `./scripts/qa-drive.sh`, both inside the pinned container.
-  `tests/qa.rs` refuses to start without `STRATA_QA_CONTAINER=1`.
-- A host run (`STRATA_QA_HOST=1`) needs explicit owner consent for that task.
-  Record it and the skipped container run in the handoff; it is never
-  validation evidence. Do not wire the QA runner into
-  `scripts/test-headless.py`. See `docs/testing.md`.
-- `./scripts/qa.sh`, `./scripts/qa-drive.sh`, and `./scripts/qa-mutation.sh`
-  share a build cache; run them one after another, never concurrently.
-- A behaviour change updates the QA scenarios that cover it in the same change.
-  When a scenario with a `mutation` changes, or its patch in
-  `tests/qa/mutations/` stops applying, check it with
-  `./scripts/qa-mutation.sh <scenario>`.
-- Regenerate visual baselines only deliberately, with
-  `STRATA_QA_UPDATE_BASELINES=1 ./scripts/qa.sh <baseline scenario>`, and
-  review the images before committing them.
-
-## Test image reuse
-
+- Run `--qa` scenarios only via `./scripts/qa.sh`, drive sessions by hand only
+  via `./scripts/qa-drive.sh`, and run Rune's native headless tooling
+  (`strata --rune`) via `./scripts/rune-tool.sh`, all inside the pinned
+  container (`tests/qa.rs` refuses to run without `STRATA_QA_CONTAINER=1`). A
+  host run (`STRATA_QA_HOST=1`) requires explicit owner consent and is never
+  validation evidence.
+- `./scripts/qa.sh`, `./scripts/qa-drive.sh`, `./scripts/qa-mutation.sh`, and
+  `./scripts/rune-tool.sh` share `target/qa-container`; never run them
+  concurrently.
+- Scenario-writable `strata-qa` commands stay frozen at 35 (`snap`, `env`, and
+  `step_ms` are interactive/runner-only). Write new Rune-native animation,
+  motion-gate, rendering, IME, or gesture tests in Rust via `mise run test`, or
+  verify visuals and motion with `./scripts/rune-tool.sh`.
+- Update affected QA scenarios in the same change as behavior changes. Mutation
+  patches live under `tests/qa/mutations/<scenario>[.<label>].patch` (discovered
+  by filename); check touched scenarios with `./scripts/qa-mutation.sh <scenario>`.
 - `./scripts/qa.sh` and `./scripts/quality.sh` verify and reuse the local pinned
-  base built from `tests/container/`, or pull the published base once if
-  missing. They must not rebuild images or fetch distribution packages during
-  ordinary test runs.
-- Prefer rootless Podman and keep the task's isolated configuration, storage, and
-  runtime directories across commands. Do not create a fresh container store for
-  every invocation, prune other sessions' images, or bypass image-input checks.
-- Only when intentionally changing environment inputs, or when an unpublished
-  environment must be bootstrapped, run explicitly:
-  `STRATA_CONTAINER_ENGINE=podman python3 scripts/image_base.py build`.
-  Run this once, then return to `./scripts/qa.sh`. Do not habitually rebuild bases
-  as a pre-test step. Preserve `target/qa-container` so Cargo can reuse its cache.
-- Published bases are updated by the trusted-main publisher when environment
-  inputs change. Application edits do not require rebuilding the base. Different
-  local UID/GID values are handled by generated container account files.
-- Test failures, incomplete coverage, and invalid image provenance fail CI.
-  See `docs/testing.md`.
-
-## Private media runtime patches
-
-- Before changing GTK, GStreamer, GLib, their Rust bindings, media plugins, or
-  release/build images, review `packaging/media-runtime/README.md` and the pinned
-  patches/source hashes. These are version-specific toolkit patches, not Cargo
-  patches; updating Rust crates alone does not apply or retire them.
-- For each runtime update, inspect upstream fixes and the affected ownership paths.
-  Record whether each patch is still required, needs rebasing, or is superseded.
-  Never silently drop a patch or accept a fuzzy application. Update source hashes,
-  notices, build requirements, and evidence together when changing the baseline.
-- Rebuild and rerun the standalone lifetime and GTK lifecycle regressions against
-  both the unpatched and patched candidate baseline. Confirm actual private-library
-  loading and test supported architectures, plugins, sandbox helpers, and installed
-  upgrade/rollback paths before promoting a runtime-bearing release. Preserve GUI
-  isolation; owner-operated GPU captures require the documented explicit consent.
-- The current patch kit is opt-in source material, not integrated into release
-  builds or installation. Do not claim the next release contains these fixes until
-  the build applies them, the artifact includes the runtime, and installed-artifact
-  tests verify it is loaded. Keep unresolved RAM growth separate from demonstrated
-  crash/GL-resource improvements.
+  base (or pull the published base once). Only rebuild the base when changing
+  `tests/container/` inputs: `python3 scripts/image_base.py build`. Preserve
+  `target/qa-container` and `target/quality-container` caches.
 
 ## Issues and pull requests
 
-- Automated agents must follow the same issue-first workflow and pull request template as human contributors; do not remove or bypass template sections.
-- Use the bug report form for defects, the feature request form for enhancements, and a blank issue only when neither form fits.
-- Bug reports must include the Strata version, installation method, environment, reproduction steps, expected behavior, and any available sanitized logs. Never ask reporters to upload a core dump because it may contain secrets or private document contents.
-- Keep pull request descriptions concise: explain what changed and why, provide manual steps to exercise the feature or reproduce the fixed bug, state the expected result, and link the issue. Do not list automated checks that CI already runs.
-- Agents do not produce PR visual evidence: they cannot upload attachments, so screenshots and recordings taken for a PR are wasted work. Write `N/A` in the template's Visual evidence section and describe the change in words. Never commit screenshots, recordings, one-off capture scripts, logs, review reports, or PR-specific test plans to the source tree; maintained README media and executable visual-regression baselines are the only exceptions.
-- Keep lasting behavior and test guidance in maintained documentation; put task checklists, test results, and review history in the issue or PR instead.
-- Pull request titles must pass `.github/workflows/pr-title.yml`; do not bypass or weaken the Conventional Commit title check.
+- Follow the issue templates (bug report, feature request, or blank if neither
+  fits) and keep all sections of `.github/PULL_REQUEST_TEMPLATE.md`. Never ask
+  reporters for core dumps.
+- Keep PR descriptions concise: what changed and why, manual verification steps,
+  expected result, and linked issue. Do not list checks CI already runs.
+- Agents cannot upload PR media attachments: for user-visible changes, mark the
+  Visual evidence section `pending` (owner upload) and describe the change in
+  words; for non-visual changes, write `N/A`. Never commit screenshots, logs,
+  capture scripts, or PR-specific reports to the repo.
 
-## Workspace crates
+## Architecture and Rune workspace
 
-- Code that needs no GTK lives in the crates under `crates/`; the root package is the GTK
-  application. Follow `docs/workspace.md` for the layering, which `cargo deny check`
-  enforces, and for how visibility, translations and log targets work across crates.
-- Never add `gtk4`, `gdk4`, `sourceview5` or `gstreamer` to a crate under `crates/`.
-- Test-only code that another crate's tests use is gated with
-  `#[cfg(any(test, feature = "test-support"))]`; a `tests` module is never compiled
-  outside tests. Run tests with `--all-features`.
+The unified workspace (`docs/workspace.md`, enforced by `deny.toml`) splits into
+three groups:
 
-## Test organization
+- **Shared crates** (`strata-core`, `strata-preview`, `strata-fs`,
+  `strata-desktop`, `strata-qa`, `strata-test-support`): never depend on Rune or
+  Rune-side crates.
+- **Rune UI stack** (`strata-platform`, `strata-kit`, `strata-components`,
+  `strata-gallery`, plus test-only `strata-test-peer`):
+  - `strata-platform` depends only on `rune` (no Strata names; one cargo feature
+    per shim verified by `mise run compile-features`, docs linking the upstream
+    Rune issue).
+  - `strata-components` takes state by accessor (`fn(&S) -> &X`,
+    `fn(&mut S) -> &mut X`), owns no I/O, carries no user-facing text, holds
+    interaction/placement (not file-manager policy), and reads only `Kit` /
+    `strata-kit` tokens (no hardcoded colors or theme names).
+- **Application** (`strata-app` + thin root binary `src/main.rs`): the only
+  crate joining both sides.
+  - `Browser` observers only queue (they run in GLib dispatch); mutate Rune
+    state in `poll` or an update.
+  - Wake Rune from background threads with `AppHandle::update_if`, never a bare
+    `Waker` (covered Wayland windows do not run `poll` on `Waker` alone).
+- **Banned crates:** `gtk4`, `gdk4`, `gdk4-wayland`, `gdk4-x11`, `sourceview5`,
+  `gstreamer`, and `gstreamer-app` are banned in `deny.toml`. Never reintroduce
+  them. `packaging/media-runtime/` is archived 1.x history only.
+- **Test support:** Gate cross-crate test helpers with
+  `#[cfg(any(test, feature = "test-support"))]`.
+- **Rune upstream:** Rune is pre-release and takes no PRs; never vendor or patch
+  it locally. File upstream issues or add a thin `strata-platform` shim. Pin all
+  Rune crates and `[patch.crates-io]` entries to the same `dev` rev in root
+  `Cargo.toml`, and update `rust-version` in `Cargo.toml`, `mise.toml`, and
+  `tests/container/Dockerfile` together. Read Rune's API docs in the upstream
+  `anomalyco/rune` repo (`crates/rune/README.md`, `crates/rune-kit/README.md` in
+  Cargo's git checkout), not from memory.
 
-- Do not place test implementations inline with production code.
-- Put module unit tests in an adjacent test module, such as `crates/strata-fs/src/app/navigation/tests.rs`, and declare it from the implementation with `#[cfg(test)] mod tests;`.
-- Use the top-level `tests/` directory for integration tests that exercise the crate through its public API.
+## Code quality and testing rules
 
-### Test value
+- **Test layout:** Put unit tests in adjacent `tests.rs` modules declared via
+  `#[cfg(test)] mod tests;` (never inline in production files). Put public-API
+  integration tests in `tests/`.
+- **Test value:** Test observable behavior (actions, input routing, lifecycle,
+  filesystem safety, error handling, live preferences). Never write layout/pixel
+  geometry assertions or tautological constant/setter/child-count tests. Extend
+  existing coverage owners and table-driven tests instead of duplicating setups;
+  every parameter axis must affect behavior or assertions.
+- **Code health:** Keep files under ~1,500 lines, functions under ~70 lines,
+  cyclomatic complexity under 9, nesting under 4, and >4 arguments in a struct.
+  Share implementations across list/icons modes and copy/move/restore paths.
+- **Comments:** Prefer clear names over narrating comments; comment only
+  non-obvious intent, invariants, safety, or external constraints.
 
-- Test observable behavior, not implementation echoes. Do not add tests whose
-  only purpose is to repeat constants or setter assignments, match CSS text,
-  count incidental widget children, or enforce cosmetic pixel sizes, spacing,
-  and alignment.
-- Never write layout tests. Do not add assertions for widget geometry, alignment,
-  spacing, dimensions, wrapping, responsive arrangement, or pixel placement,
-  including tests framed as clipping or layout regressions. Verify layout changes
-  manually with screenshots instead.
-- Keep behavioral tests for actions, input routing, lifecycle, filesystem safety,
-  error handling, and live preferences. Do not turn visual adjustments into
-  widget-tree or layout assertions.
-- Before adding a test, identify the existing coverage owner. Extend a matching
-  setup or use table-driven inputs instead of duplicating default/round-trip
-  assertions or adding another QA smoke launch. Preserve separate cases where
-  initial state, input route, view mode, or lifecycle exercises distinct behavior.
-- Every parameter and loop dimension must affect the exercised behavior or an
-  assertion. Do not add unused axes that merely run identical cases again.
-- Keep one-off screenshot generators outside the test suite. When consolidating
-  tests, preserve meaningful assertions and document the retained coverage owner;
-  fewer functions alone is not an improvement. Similar names, shared fixtures,
-  or expensive execution do not establish redundant coverage. Preserve separate
-  input-routing, lifecycle, filesystem-safety, and live-preference regressions.
+## UI, preferences, i18n, shortcuts, icons, and theming
 
-## Code health
-
-CodeScene scores every file; `scripts/code-health.sh <files>` prints the score
-and the function-level findings, and `scripts/code-health.sh --changed` reviews
-the files changed against `origin/main`. It needs `CS_ACCESS_TOKEN`.
-
-- A change must not lower the code health of the files it touches. Run the
-  script on them before pushing and fix new findings in the same change.
-- Put new behavior in a new submodule instead of growing a file past about
-  1,500 lines. Keep functions under about 70 lines and a cyclomatic complexity
-  under 9; extract signal handlers and builder stages into named functions.
-- Pass more than four values through a context, options, or request struct
-  instead of positional arguments.
-- Name complex conditions as predicates, and keep nesting under four levels.
-- Share one implementation between the list and icons modes and between
-  parallel copy/move/restore paths instead of duplicating a function per mode.
-- In tests, share fixtures and assertion helpers and use table-driven cases
-  instead of repeating large assertion blocks.
-
-## Saved preferences
-
-- Follow `docs/preferences.md` when adding or changing application-wide settings.
-- Use `ThemeManager::bind_preference` for immediate initialization and live updates, or read the manager at action dispatch. Settings pages must only edit preferences, never initialize browser behavior.
-- Use shared control bindings rather than window-local copies or one-off broadcasts. Preserve documented chooser and window-local exceptions.
-- Extend the exhaustive saved-preferences fixture and behavioral coverage for startup before Settings opens, changes across two windows, and relevant view rebuilds. Serialization-only tests are not sufficient.
-
-## Internationalization
-
-- Every new or changed application-owned, user-facing string must be localized
-  with `rust-i18n` and added or updated in **all thirteen supported languages in the
-  same change**: English, French, Hungarian, German, Spanish, Japanese, Brazilian
-  Portuguese, Korean, Vietnamese, Italian, Russian, Simplified Chinese, and
-  Traditional Chinese. This includes labels, buttons, menus, placeholders, tooltips,
-  accessibility names/descriptions, dialogs, help text, errors, notifications,
-  and status/progress messages.
-- Follow `docs/internationalization.md` and update the matching catalogs under
-  `data/locales/`. English fallback is a runtime safeguard, not permission to leave
-  translations missing or copy English into other languages as a placeholder.
-- Translate complete messages with named placeholders and the appropriate plural
-  forms. Preserve placeholder names, markup, paths, commands, and keybindings;
-  do not assemble sentences from English-only fragments or plural suffixes.
-- Keep translation at presentation boundaries. Never translate filesystem paths,
-  filenames, protocol/action identifiers, user-authored content, or labels and
-  values supplied by another application.
-- When changing UI text or catalogs, run the catalog coverage and interpolation
-  regressions with `./scripts/test-headless.py i18n::`, plus affected behavioral
-  tests as required by the validation policy above.
-
-## Keyboard shortcuts
-
-- Read key input only through `ui::keys` (`keys::on_press`, `keys::on_release`,
-  `keys::read_event`); `clippy.toml` rejects raw key signals elsewhere.
-- Define every shortcut as a constant in the `ui::keys::bindings` catalog and
-  match it with `press.is(…)` or `press.digit_in(…)`. Never compare raw keyvals or
-  typed text to recognize a command.
-- Never type a key label by hand. F1 rows, hints, tooltips, and menus render
-  catalog bindings with `keys::label`. Follow `docs/keyboard-shortcuts.md`.
-
-## UI controls
-
-- Reuse existing control builders, shared bindings, and CSS classes for dropdowns, buttons, toggles, and segmented controls before creating new ones. Match their hover, active, focus, disabled, and theme states; do not style a new control as a generic form field when an existing button style applies.
-
-## Tooltips
-
-- Only icon-only buttons may have tooltips. Do not add them to text buttons,
-  menu items, labels, entries, file rows, status indicators, or other widgets,
-  even when their text is truncated.
-- For controls that switch between icon-only and labelled modes, enable tooltips
-  only in icon-only mode and clear them when the label is shown.
-- Keep important help, errors, and status information visible; use explicit
-  accessible names/descriptions for assistive technology. Never use tooltip
-  text as internal data for filtering, identification, or application behavior.
-
-## Comments
-
-- Prefer self-explanatory names and structure. Do not add comments that narrate obvious code or restate a test's setup, actions, or assertions.
-- Use concise comments for non-obvious intent, invariants, safety requirements, external constraints, workarounds, or surprising behavior.
-
-## Icons
-
-- Bundled icons come from two sources, each with its own job:
-  - **Lucide** for interface icons and generic file categories (documents, pictures, archives, keys, folders). Add new interface icons only from Lucide, keep its geometry intact, and store them under `data/icons/scalable/actions/`.
-  - **Catppuccin VSCode Icons** for code, language, and config file types. Store them under `data/icons/catppuccin/`, copied unchanged from upstream's `icons/css-variables/` set, and add their filename and extension associations to the generated `src/ui/browser/entry/catppuccin.rs` by rerunning `scripts/catppuccin_icons.py <upstream checkout>` rather than editing it by hand.
-- Namespace every bundled asset with `strata-` (`strata-ctp-` for Catppuccin) and keep the Lucide ISC and Catppuccin MIT attributions in `THIRD_PARTY_LICENSES.md` current, including the upstream revision.
-- Render theme-colored bundled icons through `assets::primary_icon` / `assets::set_primary_icon`; direct icon-theme loading preserves the SVG's fallback color and will not follow live theme changes.
-- Lucide icons are tinted with the theme accent. Catppuccin icons keep their own palette by default, resolved at render time to Mocha on dark backgrounds and Latte on light ones; the **File icon colors** preference switches them to the accent. Route both behaviors through `assets`; never hardcode a flavor or bypass the preference.
-
-## Theming
-
-- Apply semantic `@strata_*` colors to every visual state of new interface elements, including icons, text, backgrounds, borders, focus rings, selections, hover/active states, menus, and dialogs.
-- Never use static hex/RGB colors for themeable interface elements. Built-in, custom, and Omarchy themes must remain visually consistent and update live.
+- **Preferences (`docs/preferences.md`):** Schema/defaults live in
+  `strata_desktop::settings`; live wiring and UI live in
+  `crates/strata-app/src/{settings,settings_dialog}/`. Apply at startup before
+  Settings opens and propagate live across windows; Settings pages only edit
+  preferences. Extend the exhaustive saved-preferences fixture and behavioral
+  tests (serialization-only tests are insufficient).
+- **i18n (`docs/internationalization.md`):** Localize every new/changed
+  application-owned user-facing string (including accessible names/descriptions)
+  with `rust-i18n` in **all 13 languages** under `data/locales/` in the same
+  change (en, fr, hu, de, es, ja, pt-BR, ko, vi, it, ru, zh-CN, zh-TW). Never
+  copy English as a placeholder or translate paths/filenames/external labels.
+  Run `mise run test i18n::` when touching text or catalogs.
+- **Shortcuts (`docs/keyboard-shortcuts.md`):** Define all shortcuts in
+  `strata_desktop::keys` (`key_constants.rs` for missing keys), match via
+  `KeyPress::is(…)` / `KeyPress::digit_in(…)`, and render labels with
+  `strata_desktop::keys::label` (never hand-typed).
+- **Controls & tooltips:** Reuse `strata-components` / `rune-kit` controls and
+  `strata-kit` tokens. Only icon-only buttons may have tooltips (clear tooltips
+  when labelled), except item detail hover tooltips on List/Columns rows and
+  Icons tiles. Never use tooltip text as internal data.
+- **Icons (`crates/strata-kit/icons/README.md`):** Interface and generic file
+  icons come from Lucide (`strata-` prefix, theme-tinted); code/config file
+  icons come from Catppuccin VSCode Icons (`strata-ctp-` prefix,
+  `crates/strata-app/src/entry_icon/catppuccin.rs`, Mocha/Latte or theme-tinted
+  via `strata-kit::icons` honoring **File icon colors**). Keep
+  `THIRD_PARTY_LICENSES.md` and upstream revisions current.
+- **Theming (`docs/themes.md`):** Style every visual state with semantic `Kit` /
+  `strata-kit::Look` tokens—never static hex/RGB colors—so built-in, custom,
+  Omarchy, and transparency changes update live.

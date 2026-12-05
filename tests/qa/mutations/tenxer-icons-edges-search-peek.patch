@@ -1,0 +1,9 @@
+diff --git a/crates/strata-app/src/shell.rs b/crates/strata-app/src/shell.rs
+--- a/crates/strata-app/src/shell.rs
++++ b/crates/strata-app/src/shell.rs
+@@ -1070,4 +1070,4 @@ pub(crate) fn known_id(app: &App, location: &Location) -> Option<EntryId> {
+ pub(crate) fn arrows_scoped(app: &App) -> bool {
+     let saved = preferences(app);
+-    saved.tenxer_mode || saved.arrow_navigation_scoped
++    saved.arrow_navigation_scoped
+ }

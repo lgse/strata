@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Freedesktop shared thumbnail cache (`$XDG_CACHE_HOME/thumbnails/large`).
-//!
-//! Keys are the MD5 of the file's URI; every hit re-validates the PNG's
-//! `Thumb::URI`/`Thumb::MTime` tags, so stale or foreign entries miss. Only
-//! known mtimes touch the disk, since there is nothing to validate against
-//! otherwise.
-//!
-//! Cache bytes are untrusted: opened without following symlinks,
-//! size- and dimension-bounded before allocation, and never decoded outside
-//! the sandbox loader path. Entries are normalized to the canonical `large`
-//! size class so small views cannot poison the shared bucket.
-
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +17,10 @@ const MAX_CACHED_DIMENSION: u32 = 512;
 const MAX_CACHED_PIXELS: u64 = 512 * 512;
 /// Only guards the normalization decode against absurd inputs.
 const MAX_RENDER_BYTES: usize = 32 * 1024 * 1024;
+/// Sandboxed thumbnail/preview renders stay well below these bounds; prevents main-process OOM on crafted headers.
+const MAX_RENDER_DIMENSION: u32 = 4096;
+const MAX_RENDER_PIXELS: u64 = 8 * 1024 * 1024;
+const MAX_RENDER_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
 const RAW_RENDER_KEYWORD: &str = "X-Strata-Raw-Render";
 const RAW_RENDER_REVISION: &str = "1";
 
@@ -188,47 +180,95 @@ fn read_bounded(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+struct CanonicalMeta<'a> {
+    uri: &'a str,
+    mtime: i64,
+    raw: bool,
+}
+
+/// Pure-Rust bounded PNG decode: never sniffs non-PNG formats or invokes `gdk-pixbuf` in the main process.
+fn decode_render_png(png: &[u8]) -> Result<image::DynamicImage, String> {
+    let (width, height) =
+        png_dimensions(png).ok_or_else(|| "thumbnail is not a valid PNG".to_owned())?;
+    if width == 0
+        || height == 0
+        || width > MAX_RENDER_DIMENSION
+        || height > MAX_RENDER_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_RENDER_PIXELS
+    {
+        return Err("thumbnail dimensions exceed normalization bounds".to_owned());
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_RENDER_DIMENSION);
+    limits.max_image_height = Some(MAX_RENDER_DIMENSION);
+    limits.max_alloc = Some(MAX_RENDER_DECODE_ALLOC);
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    reader.limits(limits);
+    reader.decode().map_err(|error| error.to_string())
+}
+
+fn encode_canonical_png(
+    image: &image::DynamicImage,
+    has_alpha: bool,
+    meta: CanonicalMeta<'_>,
+) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, image.width(), image.height());
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        encoder
+            .add_text_chunk("Thumb::URI".to_owned(), meta.uri.to_owned())
+            .map_err(|error| error.to_string())?;
+        encoder
+            .add_text_chunk("Thumb::MTime".to_owned(), meta.mtime.to_string())
+            .map_err(|error| error.to_string())?;
+        if meta.raw {
+            encoder
+                .add_text_chunk(
+                    RAW_RENDER_KEYWORD.to_owned(),
+                    RAW_RENDER_REVISION.to_owned(),
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        let (color, raw_pixels) = if has_alpha {
+            (png::ColorType::Rgba, image.to_rgba8().into_raw())
+        } else {
+            (png::ColorType::Rgb, image.to_rgb8().into_raw())
+        };
+        encoder.set_color(color);
+        let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+        writer
+            .write_image_data(&raw_pixels)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(bytes)
+}
+
 /// The output always has a maximum edge of 256 px, so a tiny view can never poison the shared bucket.
 fn normalize_to_canonical(png: &[u8], uri: &str, mtime: i64, raw: bool) -> Result<Vec<u8>, String> {
-    use gdk_pixbuf::prelude::PixbufLoaderExt;
-    let loader = gdk_pixbuf::PixbufLoader::new();
-    loader.write(png).map_err(|error| error.to_string())?;
-    loader.close().map_err(|error| error.to_string())?;
-    let pixbuf = loader
-        .pixbuf()
-        .ok_or_else(|| "thumbnail decoded to no image".to_owned())?;
-    let (width, height) = (pixbuf.width(), pixbuf.height());
-    if width <= 0 || height <= 0 {
+    let decoded = decode_render_png(png)?;
+    let (width, height) = (decoded.width(), decoded.height());
+    if width == 0 || height == 0 {
         return Err("thumbnail decoded to empty dimensions".to_owned());
     }
+    let has_alpha = decoded.color().has_alpha();
+    let canonical_edge = CANONICAL_MAX_EDGE as u32;
     let long_edge = width.max(height);
-    let pixbuf = if long_edge == CANONICAL_MAX_EDGE {
-        pixbuf
+    let image = if long_edge == canonical_edge {
+        decoded
     } else {
-        let scale = f64::from(CANONICAL_MAX_EDGE) / f64::from(long_edge);
-        let scaled_width = ((f64::from(width) * scale).round() as i32).max(1);
-        let scaled_height = ((f64::from(height) * scale).round() as i32).max(1);
-        pixbuf
-            .scale_simple(
-                scaled_width,
-                scaled_height,
-                gdk_pixbuf::InterpType::Bilinear,
-            )
-            .ok_or_else(|| "thumbnail scaling failed".to_owned())?
+        let scale = f64::from(canonical_edge) / f64::from(long_edge);
+        let scaled_width = ((f64::from(width) * scale).round() as u32).max(1);
+        let scaled_height = ((f64::from(height) * scale).round() as u32).max(1);
+        decoded.resize_exact(
+            scaled_width,
+            scaled_height,
+            image::imageops::FilterType::Triangle,
+        )
     };
-    let mtime = mtime.to_string();
-    let raw_render = format!("tEXt::{RAW_RENDER_KEYWORD}");
-    let mut options = vec![
-        ("tEXt::Thumb::URI", uri),
-        ("tEXt::Thumb::MTime", mtime.as_str()),
-    ];
-    if raw {
-        options.push((raw_render.as_str(), RAW_RENDER_REVISION));
-    }
-    pixbuf
-        .save_to_bufferv("png", &options)
-        .map_err(|error| error.to_string())
-        .map(|bytes| bytes.to_vec())
+    encode_canonical_png(&image, has_alpha, CanonicalMeta { uri, mtime, raw })
 }
 
 fn png_dimensions(png: &[u8]) -> Option<(u32, u32)> {

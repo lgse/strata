@@ -85,6 +85,12 @@ impl Browser {
         !self.background_operations.borrow().is_empty()
     }
 
+    pub fn is_background_operation(&self, request_id: OperationRequestId) -> bool {
+        self.background_operations
+            .borrow()
+            .contains_key(&request_id)
+    }
+
     pub fn cancel_background_operations(&self) {
         let ids: Vec<_> = self
             .background_operations
@@ -94,6 +100,18 @@ impl Browser {
             .collect();
         for id in ids {
             self.cancel_operation(id);
+        }
+    }
+
+    /// The finished archive's name while the view that started it still shows its folder.
+    fn revealable_archive(&self, context: &OperationContext, archive_name: String) -> String {
+        let can_reveal = self.last_started_operation() == Some(context.request_id)
+            && self.validation_generation.get() == context.navigation_generation
+            && self.active_location() == context.origin;
+        if can_reveal {
+            archive_name
+        } else {
+            String::new()
         }
     }
 
@@ -277,15 +295,10 @@ impl Browser {
                             Some(ReplacedOriginal::Deleted) => {}
                             None => push_background_undo(UndoEntry::Copy(vec![archive])),
                         }
-                        let can_reveal = self.last_started_operation() == Some(context.request_id)
-                            && self.validation_generation.get() == context.navigation_generation
-                            && self.active_location() == context.origin;
+                        let select_name = self.revealable_archive(context, archive_name);
                         emit(BrowserEvent::ArchiveCompleted {
-                            select_name: if can_reveal {
-                                archive_name
-                            } else {
-                                String::new()
-                            },
+                            select_name,
+                            cancelled: false,
                         });
                     }
                     OperationEvent::Cancelled { result, .. } => {

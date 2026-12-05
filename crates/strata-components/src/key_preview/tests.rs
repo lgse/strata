@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: MIT
+
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el};
+use strata_kit::look::Look;
+
+use super::{attach_modal_key_preview, with_modal_key_preview};
+use crate::dialog::DialogShell;
+
+struct Host {
+    open: bool,
+    preview_hits: usize,
+}
+
+fn preview(host: &mut Host, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.mods.ctrl && ev.key == Key::Command('[') {
+        host.preview_hits += 1;
+        tx.send_key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        return true;
+    }
+    false
+}
+
+fn ctrl_bracket() -> KeyEvent {
+    KeyEvent {
+        key: Key::Command('['),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    }
+}
+
+#[test]
+fn modal_key_preview_replays_escape_and_clears_after_scope_or_unwind() {
+    fn view(host: &Host, _: &mut Cx<Host>) -> El {
+        let look = Look::fallback(true);
+        let mut layer = Vec::new();
+        with_modal_key_preview(preview, || {
+            DialogShell::new("sample", "Sample", |h: &mut Host| h.open = false)
+                .open(host.open)
+                .reduced_motion(true)
+                .child(el().key("inside").size(80.0, 30.0).focusable(true))
+                .build(&look, &mut layer);
+        });
+        let base = col()
+            .size(400.0, 300.0)
+            .child(el().key("behind").size(80.0, 30.0).focusable(true));
+        rune_kit::root(base, layer).on_key_preview(preview)
+    }
+
+    let mut rt = Runtime::new(
+        Host {
+            open: true,
+            preview_hits: 0,
+        },
+        view,
+        (400.0, 300.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.key(ctrl_bracket());
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert!(!rt.state.open && rt.state.preview_hits == 1);
+
+    assert!(
+        std::panic::catch_unwind(|| with_modal_key_preview::<Host, ()>(preview, || panic!(
+            "unwind"
+        )))
+        .is_err()
+    );
+    let mut rt = Runtime::new(
+        Host {
+            open: true,
+            preview_hits: 0,
+        },
+        |_, _| {
+            let modal = attach_modal_key_preview(
+                col()
+                    .key("direct")
+                    .size(200.0, 120.0)
+                    .child(el().key("btn").size(80.0, 30.0).focusable(true))
+                    .modal(true, |h: &mut Host| h.open = false),
+            );
+            col().size(300.0, 200.0).child(modal)
+        },
+        (300.0, 200.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.key(ctrl_bracket());
+    rt.frame(0.0);
+    assert!(rt.state.open && rt.state.preview_hits == 0);
+}

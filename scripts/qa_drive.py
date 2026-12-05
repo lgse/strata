@@ -6,6 +6,7 @@ rewrites preferences in the saved settings.toml between launches.
     qa_drive.py seed SESSION FIXTURE   HOME, settings.toml, the fixture tree, app.env
     qa_drive.py check                  QA_DRIVE_PREFS can be written as TOML
     qa_drive.py prefs SETTINGS         merges QA_DRIVE_PREFS into SETTINGS
+    qa_drive.py screenshot DIR [ARGS]  validates screenshot args and prints filename + snap JSON
 """
 
 from __future__ import annotations
@@ -118,9 +119,6 @@ def merge(settings: str, changes: list[tuple[str, object]]) -> str:
 def seed(session: str, fixture: str, prefs: str) -> None:
     manifest = json.load(open(MANIFEST, encoding="utf-8"))
     home = f"{session}/home"
-    os.makedirs(f"{home}/config/gtk-4.0", exist_ok=True)
-    with open(f"{home}/config/gtk-4.0/settings.ini", "w") as file:
-        file.write(manifest["gtk_settings"])
     os.makedirs(f"{home}/config/strata", exist_ok=True)
     with open(f"{home}/config/strata/{manifest['portal_offer_marker']}", "w") as file:
         file.write("1\n")
@@ -163,6 +161,81 @@ def pin(path: str, mtime: int) -> None:
     os.utime(path, (mtime, mtime))
 
 
+SHOT_NAME = re.compile(r"^shot-(\d{3,})\.png$")
+MAX_SCALE = 8.0
+
+
+def next_screenshot_name(directory: str) -> str:
+    highest = 0
+    if os.path.isdir(directory):
+        for entry in os.listdir(directory):
+            match = SHOT_NAME.match(entry)
+            if match:
+                highest = max(highest, int(match.group(1)))
+    return f"shot-{highest + 1:03d}.png"
+
+
+def validate_screenshot_name(name: str) -> str:
+    if (
+        not name
+        or name.startswith(".")
+        or name.startswith("/")
+        or "/" in name
+        or "\\" in name
+        or ".." in name
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+    ):
+        raise PreferenceError(f"screenshot filename must be a plain basename inside screenshots/: {name!r}")
+    if not name.endswith(".png"):
+        raise PreferenceError(f"screenshot filename must end with .png: {name!r}")
+    return name
+
+
+def parse_screenshot_scale(raw: str) -> float:
+    try:
+        scale = float(raw)
+    except ValueError as error:
+        raise PreferenceError(f"--scale needs a number, not {raw!r}") from error
+    if not math.isfinite(scale) or scale <= 0.0 or scale > MAX_SCALE:
+        raise PreferenceError(f"--scale must be finite and in (0, {MAX_SCALE}], got {raw!r}")
+    return scale
+
+
+def parse_screenshot_args(directory: str, args: list[str]) -> tuple[str, dict]:
+    filename: str | None = None
+    scale: float | None = None
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--scale":
+            if scale is not None:
+                raise PreferenceError("--scale may only be passed once")
+            if index + 1 >= len(args):
+                raise PreferenceError("--scale needs a value")
+            scale = parse_screenshot_scale(args[index + 1])
+            index += 2
+        elif token.startswith("-"):
+            raise PreferenceError(f"unknown screenshot option: {token}")
+        else:
+            if filename is not None:
+                raise PreferenceError(f"screenshot takes at most one filename, got {token!r}")
+            filename = validate_screenshot_name(token)
+            index += 1
+    chosen = filename or next_screenshot_name(directory)
+    target = os.path.join(directory, chosen)
+    if os.path.islink(target):
+        raise PreferenceError(f"screenshot target must not be a symlink: {chosen!r}")
+    real_dir = os.path.realpath(directory)
+    real_target = os.path.realpath(target)
+    if os.path.commonpath([real_dir, real_target]) != real_dir:
+        raise PreferenceError(f"screenshot target escapes screenshots directory: {chosen!r}")
+    if scale is None:
+        command = {"snap": target}
+    else:
+        command = {"snap": {"path": target, "scale": scale}}
+    return chosen, command
+
+
 def main(arguments: list[str]) -> int:
     prefs = os.environ.get("QA_DRIVE_PREFS", "")
     try:
@@ -178,6 +251,10 @@ def main(arguments: list[str]) -> int:
                 with open(temporary, "w", encoding="utf-8") as file:
                     file.write(merged)
                 os.replace(temporary, path)
+            case ["screenshot", directory, *rest]:
+                filename, command = parse_screenshot_args(directory, rest)
+                print(filename)
+                print(json.dumps(command, ensure_ascii=False, separators=(",", ":")))
             case _:
                 print(__doc__, file=sys.stderr)
                 return 2

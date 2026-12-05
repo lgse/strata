@@ -10,7 +10,7 @@ use super::{
         fs_ops::{Entry, EntryStat, fs},
         leftovers,
         mount_profile::identity_at,
-        native_fs::{self, Recorded, local_directory_children, os_error_detail, retry_local_open},
+        native_fs::{self, Recorded, os_error_detail, os_error_text, retry_local_open},
     },
     error::LocalDeleteError,
 };
@@ -126,7 +126,9 @@ fn open_directory_target<Fd: AsFd>(
         .stat_fd(handle.as_fd())
         .map_err(|error| recheck_failed(name, error))?;
     ensure_expected_local_identity(parent, name, &opened, expected)?;
-    let children = local_directory_children(&handle)?;
+    let children = fs()
+        .names(Entry::new(&handle, OsStr::new(".")))
+        .map_err(os_error_text)?;
     Ok(LocalDeleteStep::Directory { handle, children })
 }
 
@@ -140,13 +142,15 @@ fn inspect_failed(name: &OsStr, error: rustix::io::Errno) -> String {
 }
 
 /// Reject symlinks swapped in after the type check, including intermediate components.
+///
+/// The pin is `O_PATH`, which opens nothing on the server: an SMB server only marks a folder
+/// that this client still has open as pending deletion, and keeps listing it until the handle
+/// closes. Its children are read through a descriptor of their own, closed at once.
 fn open_pinned_directory<Fd: AsFd>(parent: &Fd, name: &OsStr) -> Result<OwnedFd, String> {
     retry_local_open(|| {
         fs().open_at(
             Entry::new(parent, name),
-            rustix::fs::OFlags::RDONLY
-                | rustix::fs::OFlags::DIRECTORY
-                | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::OFlags::PATH | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC,
             rustix::fs::Mode::empty(),
             Some(
                 rustix::fs::ResolveFlags::BENEATH

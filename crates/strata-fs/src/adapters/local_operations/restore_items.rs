@@ -92,11 +92,8 @@ pub(super) fn restore(request: RestoreRequest, emit: Rc<dyn Fn(OperationEvent)>)
                         let mut affected = HashSet::new();
                         let result = match &entry {
                             Ok(entry) => {
-                                let restoring = restore::Restoring {
-                                    context: &context,
-                                    unlinks: &unlinks,
-                                    cancellable: &cancellable,
-                                };
+                                let restoring =
+                                    restore::Restoring::new(&context, &unlinks, &cancellable);
                                 restore_trash_entry(entry, &restoring, &mut affected)
                                     .await
                                     .map(|(report, identity)| {

@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/single/mod.rs b/crates/strata-app/src/single/mod.rs
+--- a/crates/strata-app/src/single/mod.rs
++++ b/crates/strata-app/src/single/mod.rs
+@@ -321,7 +321,7 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
+     // The editor answers in this view only while its edit names it.
+     let align = V::rename_align(app, pane::<V>(app).collection().viewport().w);
+     collection.rename(
+-        |app: &App| app.rename.state.renaming_in(V::KEY),
++        |app: &App| app.rename.state.renaming_in("columns"),
+         rename::editor(app).align(align).slot(),
+     )
+ }

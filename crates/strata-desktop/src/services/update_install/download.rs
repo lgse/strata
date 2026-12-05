@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! ureq's phase budgets do not restart on reads. Bound each input wait instead,
-//! and enforce its deadline below TLS so partial records cannot postpone cancellation.
-
 use std::{
     io,
     sync::{Arc, Mutex},
@@ -229,7 +226,7 @@ impl Transport for IdleLimited {
         self.inner.buffers()
     }
 
-    fn transmit_output(&mut self, amount: usize, _timeout: NextTimeout) -> Result<(), ureq::Error> {
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
         self.check_cancelled()?;
         let budget = *self.budget.lock().expect("download budget");
         // A timed-out write may be partial and must not be replayed.
@@ -238,11 +235,12 @@ impl Transport for IdleLimited {
             NextTimeout {
                 after: time::Duration::Exact(budget.remaining()?),
                 reason: budget.reason,
+                ..timeout
             },
         )
     }
 
-    fn await_input(&mut self, _timeout: NextTimeout) -> Result<bool, ureq::Error> {
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
         let budget = *self.budget.lock().expect("download budget");
         loop {
             self.check_cancelled()?;
@@ -251,6 +249,7 @@ impl Transport for IdleLimited {
             let outcome = self.inner.await_input(NextTimeout {
                 after: time::Duration::Exact(slice),
                 reason: budget.reason,
+                ..timeout
             });
             self.check_cancelled()?;
             budget.remaining()?;

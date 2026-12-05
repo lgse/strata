@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::os::{fd::AsFd, unix::fs::MetadataExt};
+use std::os::unix::fs::MetadataExt;
 
 use rustix::io::Errno;
 
@@ -35,64 +35,108 @@ fn without_flags(error: Errno) -> Quirks {
 }
 
 fn identity(path: &Path) -> LocalFileIdentity {
-    LocalFileIdentity::from_stat(&rustix::fs::lstat(path).expect("entry exists"))
+    LocalFileIdentity::from_stat(&rustix::fs::lstat(path).expect("exists"))
 }
 
 fn place_in(
     dir: &Path,
     from: &str,
     to: &str,
-    expected: Option<LocalFileIdentity>,
+    exp: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
-    let parent = open_local_parent_directory(dir).expect("open parent");
+    let p = open_local_parent_directory(dir).expect("parent");
     place(
         fs(),
-        Entry::new(&parent, OsStr::new(from)),
-        Entry::new(&parent, OsStr::new(to)),
-        expected,
+        Entry::new(&p, OsStr::new(from)),
+        Entry::new(&p, OsStr::new(to)),
+        exp,
     )
 }
 
 fn rename_in(dir: &Path, from: &str, to: &str) -> Result<Renamed, RenameFailure> {
-    let parent = open_local_parent_directory(dir).expect("open parent");
+    let p = open_local_parent_directory(dir).expect("parent");
     rename_in_place(
         fs(),
-        Entry::new(&parent, OsStr::new(from)),
-        Entry::new(&parent, OsStr::new(to)),
+        Entry::new(&p, OsStr::new(from)),
+        Entry::new(&p, OsStr::new(to)),
     )
 }
 
-/// Only `name` is left in `root`, and it is the item `original` was.
-fn assert_only(root: &Path, name: &str, original: LocalFileIdentity, row: &str) -> io::Result<()> {
-    assert_eq!(
-        (names(root)?, identity(&root.join(name))),
-        (vec![name.to_owned()], original),
-        "{row}"
-    );
-    Ok(())
+fn assert_only(root: &Path, name: &str, orig: LocalFileIdentity) {
+    assert_eq!(names(root).expect("ok"), [name]);
+    assert_eq!(identity(&root.join(name)), orig);
 }
 
-fn case_insensitive(quirks: Quirks) -> Quirks {
+fn ci(q: Quirks) -> Quirks {
     Quirks {
         case_insensitive: true,
-        ..quirks
+        ..q
     }
 }
 
-fn make(path: &Path, folder: bool) -> io::Result<()> {
+fn make(path: &Path, folder: bool) {
     if folder {
-        fs::create_dir(path)?;
-        fs::write(path.join("inside.txt"), b"inside")
+        fs::create_dir(path).expect("ok");
+        fs::write(path.join("inside.txt"), b"inside").expect("ok");
     } else {
-        fs::write(path, b"data")
+        fs::write(path, b"data").expect("ok");
     }
 }
 
-/// No `RENAME_NOREPLACE`, and a link to `target` refused for that item alone,
-/// as `protected_hardlinks` does for another user's file.
-fn links_refused_for_the_item() -> Quirks {
-    Quirks {
-        fail: vec![(Op::Link, "target", 0, Errno::PERM)],
-        ..Quirks::without_rename_flags()
-    }
+fn run_place(
+    q: Quirks,
+    folder: bool,
+    to: &str,
+    with_id: bool,
+) -> (
+    tempfile::TempDir,
+    FsQuirks,
+    LocalFileIdentity,
+    Result<Placed, PlaceError>,
+) {
+    let root = tempfile::tempdir().expect("ok");
+    let s = FsQuirks::install(root.path(), q);
+    let src = root.path().join("source");
+    make(&src, folder);
+    let orig = identity(&src);
+    let res = place_in(root.path(), "source", to, with_id.then_some(orig));
+    (root, s, orig, res)
+}
+
+fn links_refused() -> Quirks {
+    q_fail(
+        Quirks::without_rename_flags(),
+        Op::Link,
+        "target",
+        0,
+        Errno::PERM,
+    )
+}
+
+fn q_fail(mut q: Quirks, op: Op, n: &'static str, sk: usize, e: Errno) -> Quirks {
+    q.fail.push((op, n, sk, e));
+    q
+}
+
+fn q_lost(mut q: Quirks, op: Op, n: &'static str, e: Errno) -> Quirks {
+    q.lost_reply.push((op, n, e));
+    q
+}
+
+fn q_before(mut q: Quirks, op: Op, n: &'static str, sk: usize, r: Racer) -> Quirks {
+    q.before.push((op, n, sk, r));
+    q
+}
+
+fn q_after(mut q: Quirks, op: Op, n: &'static str, sk: usize, r: Racer) -> Quirks {
+    q.after.push((op, n, sk, r));
+    q
+}
+
+fn swap_in_theirs(dir: &Path, target: &'static str) -> Racer {
+    let dir = dir.to_path_buf();
+    Box::new(move || {
+        fs::write(dir.join("theirs"), b"theirs").expect("ok");
+        fs::rename(dir.join("theirs"), dir.join(target)).expect("ok");
+    })
 }

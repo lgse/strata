@@ -1,10 +1,17 @@
-# One workspace for the GTK app and the crates extracted from it. The root package stays
-# the GTK app; extracted crates join under crates/.
+# One workspace for Strata, its shared crates, and its Rune interface (docs/workspace.md).
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = [
+    "crates/*",
+    # The peer process of strata-platform's compositor tests: test tooling, never published.
+    "crates/strata-platform/tests/support/strata-test-peer",
+]
 
 [workspace.package]
+# The Rune-side crates inherit these two. The shared crates and the application set their own
+# version.
+version = "0.0.1"
+rust-version = "1.99.1"
 edition = "2024"
 authors = ["LGSE Ltd."]
 license = "MIT"
@@ -13,7 +20,7 @@ repository = "https://github.com/LGSE/strata"
 # Versions shared by the root package and the crates under crates/.
 [workspace.dependencies]
 cairo-rs = { version = "0.22.9", features = ["pdf", "png"] }
-calamine = { version = "0.38.0", features = ["chrono"] }
+calamine = { version = "0.39.0", features = ["chrono"] }
 cfb = "0.16.0"
 chrono = { version = "0.4", default-features = false }
 codepage = "0.1.3"
@@ -32,7 +39,7 @@ glib-build-tools = "0.22.8"
 hex = "0.4.3"
 html5gum = { version = "0.9.2", default-features = false }
 ignore = "0.4.23"
-image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 kamadak-exif = "0.6.1"
 landlock = "0.4.7"
 libc = "0.2"
@@ -42,9 +49,9 @@ poppler = { package = "poppler-rs", version = "0.26.0" }
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41.0"
 regex = "1.13.1"
-resvg = { version = "0.48.1", default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts"] }
 ring = "0.17.14"
-rquickjs = "0.13.0"
+rquickjs = "0.15.0"
 rust-i18n = "4.2.4"
 rust-i18n-support = { version = "4.2.4", features = ["codegen"] }
 rustix = { version = "1.1.4", features = ["fs", "process", "event", "net", "mount", "thread", "stdio", "pipe", "time"] }
@@ -53,7 +60,7 @@ seccompiler = "0.5.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_norway = "0.9"
-sevenz-rust2 = "0.22.2"
+sevenz-rust2 = "0.27.0"
 sha2 = "0.11.0"
 ssf-rs = "0.1.1"
 tar = "0.4.46"
@@ -66,7 +73,7 @@ unrar = "0.5.8"
 unrar_sys = "0.5.8"
 # The update downloader implements `ureq::unversioned` transport traits, which
 # may change in a minor release.
-ureq = { version = "~3.4", features = ["json"] }
+ureq = { version = "~3.5", features = ["json"] }
 zip = "9.0.4"
 zstd = "0.14.3"
 
@@ -77,15 +84,51 @@ strata-preview = { version = "0.0.0", path = "crates/strata-preview", default-fe
 strata-qa = { version = "0.0.0", path = "crates/strata-qa" }
 strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 
+# The Rune side.
+# Rune is pre-release and not on crates.io. Every Rune crate pins the same `dev` rev; move
+# them together, on purpose (AGENTS.md, "Rune").
+# Rune's defaults minus `embedded-fonts` (strata-kit supplies JetBrains Mono; tests enable it),
+# `wayland-csd-title` (Strata windows are borderless with custom chrome), the macOS-only
+# `metal-backend`, `hunspell`, and `ogg-audio` (MPL-2.0 decoders).
+rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1", default-features = false, features = ["accessibility", "dbus", "svg"] }
+rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+
+strata-app = { version = "0.0.1", path = "crates/strata-app", default-features = false }
+strata-components = { version = "0.0.1", path = "crates/strata-components" }
+strata-kit = { version = "0.0.1", path = "crates/strata-kit" }
+strata-platform = { version = "0.0.1", path = "crates/strata-platform" }
+# Test-only and never published; cargo-deny's `wildcards` ban needs its version.
+strata-test-peer = { version = "0.0.1", path = "crates/strata-platform/tests/support/strata-test-peer" }
+
+# Third-party crates the Rune interface and its platform shims use.
+png = "0.18"
+swash = "0.2.10"
+syntect = { version = "5.3.0", default-features = false }
+tokio = { version = "1", default-features = false }
+two-face = { version = "0.5.2", default-features = false, features = ["syntect-onig"] }
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
+wayland-backend = "0.3"
+wayland-client = "0.31"
+wayland-protocols = "0.32"
+wayland-protocols-misc = "0.3"
+wayland-protocols-wlr = "0.3"
+wgpu = { version = "30.0.1", default-features = false }
+x11rb = "0.13"
+xkbcommon = "0.9"
+zbus = { version = "6", default-features = false }
+
 [package]
 name = "strata"
 version = "1.2.2"
 edition.workspace = true
+rust-version.workspace = true
 description = "A fast, keyboard-first file manager for Linux"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-keywords = ["file-manager", "gtk4", "linux", "wayland"]
+keywords = ["file-manager", "linux", "wayland"]
 categories = ["filesystem", "gui"]
 
 [lints]
@@ -93,78 +136,36 @@ workspace = true
 
 [features]
 default = ["rar"]
-rar = ["strata-core/rar", "strata-fs/rar", "strata-preview/rar"]
-# The scripted `--qa` launch mode and its in-process X or Wayland input. Never in releases.
-qa = [
-    "dep:strata-qa",
-    "dep:x11rb",
-    "dep:regex",
-    "dep:wayland-client",
-    "dep:wayland-protocols-misc",
-    "dep:wayland-protocols-wlr",
-    "dep:xkbcommon",
-]
+rar = ["strata-app/rar"]
+# The scripted `--qa` launch mode. Never in releases.
+qa = ["strata-app/qa"]
+# Forward Rune's native headless CLI tooling (`strata --rune ...`). Never in releases.
+rune-tooling = ["strata-app/rune-tooling"]
 # Exact but slow consistency checks; tests and QA builds turn them on.
-invariant-checks = ["strata-fs/invariant-checks"]
-# Test hooks and test-only items of the workspace crates. The unit tests need it. It is a
-# feature rather than a dev-dependency so that the binary the QA scenarios drive, which
-# `cargo test --test qa` builds without it, carries no test hooks.
-test-support = [
-    "strata-core/test-support",
-    "strata-desktop/test-support",
-    "strata-fs/test-support",
-    "strata-preview/test-support",
-]
+invariant-checks = ["strata-app/invariant-checks"]
+# Test hooks and test-only items of the workspace crates.
+test-support = ["strata-app/test-support"]
 
 [dependencies]
-strata-core.workspace = true
-strata-desktop.workspace = true
-strata-fs.workspace = true
-strata-preview.workspace = true
-strata-qa = { workspace = true, optional = true }
-ashpd = { version = "=0.13.13", default-features = false, features = ["backend", "file_chooser", "settings", "async-io", "tracing"] }
-async-io = "2.6.0"
-cairo-rs.workspace = true
+strata-app.workspace = true
+
+[dev-dependencies]
 flate2.workspace = true
-fontconfig-sys = { package = "yeslogic-fontconfig-sys", version = "6.0.1" }
-futures-channel.workspace = true
-futures-lite.workspace = true
-gdk-pixbuf.workspace = true
-gdk4-wayland = { version = "0.11.4", features = ["v4_12"] }
-gdk4-x11 = { version = "0.11.4", features = ["v4_10"] }
 gio.workspace = true
-gio-unix.workspace = true
 glib.workspace = true
-gstreamer = { version = "0.25.3", features = ["v1_20"] }
-gstreamer-app = { version = "0.25.2", features = ["v1_20"] }
-gtk = { package = "gtk4", version = "0.11.4", features = ["v4_12"] }
 hex.workspace = true
 image.workspace = true
-libc.workspace = true
-pango.workspace = true
-pangocairo = "0.22.0"
-resvg.workspace = true
-rust-i18n.workspace = true
+png.workspace = true
+regex.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-sourceview5 = { version = "0.11.2", features = ["gtk_v4_12"] }
+strata-qa.workspace = true
+strata-test-peer.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 toml.workspace = true
-tracing.workspace = true
-zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
 zip.workspace = true
-x11rb = { version = "0.14.0", default-features = false, features = ["xkb", "xtest"], optional = true }
-regex = { workspace = true, optional = true }
-wayland-client = { version = "0.31.15", optional = true }
-wayland-protocols-misc = { version = "0.3.12", features = ["client"], optional = true }
-wayland-protocols-wlr = { version = "0.3.12", features = ["client"], optional = true }
-xkbcommon = { version = "0.9.0", default-features = false, optional = true }
-
-[dev-dependencies]
-strata-test-support.workspace = true
 
 [[test]]
 name = "qa"
@@ -172,8 +173,10 @@ path = "tests/qa.rs"
 required-features = ["qa"]
 harness = false
 
-[build-dependencies]
-glib-build-tools.workspace = true
+# Built without debug info so linking test binaries against Rune + wgpu stays well below
+# multi-gigabyte memory spikes and all dev/clippy/test commands share one cache fingerprint.
+[profile.dev]
+debug = 0
 
 [profile.release]
 # Whole-program optimization for the hot listing/sort/insert paths. Build
@@ -181,6 +184,13 @@ glib-build-tools.workspace = true
 # flow, not here, so crash reports keep symbols.)
 lto = true
 codegen-units = 1
+
+# The Rune side's perf tests (`cargo test --profile perf … -- --ignored`), as Rune's own
+# workspace sets it.
+[profile.perf]
+inherits = "release"
+codegen-units = 16
+lto = false
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -191,6 +201,8 @@ unused_unsafe = "deny"
 [workspace.lints.clippy]
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
 dbg_macro = "deny"
 missing_safety_doc = "deny"
 multiple_unsafe_ops_per_block = "deny"
@@ -198,3 +210,16 @@ todo = "warn"
 undocumented_unsafe_blocks = "deny"
 unimplemented = "warn"
 unwrap_used = "warn"
+
+# Patches Rune's root Cargo.toml carries ("Depending on Rune" in crates/rune/README.md).
+# Cargo does not inherit a dependency's [patch] table; move these revs with `rune` above.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "657ec3e90ec15812630dc2107ba9dc0866eae9e1" }

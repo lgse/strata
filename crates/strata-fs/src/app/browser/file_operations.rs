@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use crate::{
     model::{FileEntry, Location},
     services::{
         ArchiveFormat, CompressRequest, CreateDirectoryRequest, CreateFileRequest, DeleteRequest,
-        ExtractRequest, MoveRecord, OperationEvent, OperationProvider, OperationRequestId,
-        PasteItem, PasteRequest, PlaceEntryRequest, RenameRecord, RenameRequest, RestoreRequest,
-        RestoreSource, RestoreTrashItem, TransferConflict, TransferReport, TypedPath,
-        validate_basename,
+        ExtractRequest, ItemIdentity, MoveRecord, OperationEvent, OperationProvider,
+        OperationRequestId, PasteItem, PasteRequest, PlaceEntryRequest, RenameRecord,
+        RenameRequest, RestoreRequest, RestoreSource, RestoreTrashItem, TransferConflict,
+        TransferReport, TypedPath, validate_basename,
     },
 };
 
@@ -26,8 +29,6 @@ impl Browser {
         self.start_rename(entry, new_name, false)
     }
 
-    /// Names an item just created for naming, whose creation undo then
-    /// covers the name too, as [`Self::place_entry`] does for a path.
     pub fn name_new_item(
         self: &Rc<Self>,
         entry: FileEntry,
@@ -82,9 +83,6 @@ impl Browser {
         Some(request_id)
     }
 
-    /// Moves an item to a typed relative path, which a rename cannot.
-    /// `new_item` is one just created for naming, whose creation undo then
-    /// covers the placement too.
     pub fn place_entry(
         self: &Rc<Self>,
         entry: FileEntry,
@@ -450,6 +448,39 @@ impl Browser {
         self.install_operation_load(request_id, load);
     }
 
+    pub fn restore_originals(
+        self: &Rc<Self>,
+        locations: Vec<Location>,
+        originals: HashMap<Location, ItemIdentity>,
+    ) {
+        if locations.is_empty() {
+            return;
+        }
+        let Some(provider) = self.available_operation_provider() else {
+            return;
+        };
+        let total = locations.len();
+        let Some(request_id) = self.try_begin_operation() else {
+            return;
+        };
+        let mut refresh_locations: HashSet<_> =
+            locations.iter().filter_map(Location::parent).collect();
+        refresh_locations.insert(Location::uri("trash:///"));
+        self.restoration_operation.set(true);
+        self.emit(BrowserEvent::RestorationStarted { total });
+        let load = provider.restore(
+            RestoreRequest {
+                id: request_id,
+                source: RestoreSource::OriginalLocations {
+                    locations,
+                    originals,
+                },
+            },
+            self.operation_callback(request_id, false, refresh_locations),
+        );
+        self.install_operation_load(request_id, load);
+    }
+
     pub fn compress(
         self: &Rc<Self>,
         entries: Vec<FileEntry>,
@@ -576,8 +607,6 @@ impl PendingRename {
     }
 }
 
-/// Where a placed item went: the typed path's folders from outermost to the
-/// item itself.
 struct Placement<'a> {
     original: &'a Location,
     placed: &'a [Location],

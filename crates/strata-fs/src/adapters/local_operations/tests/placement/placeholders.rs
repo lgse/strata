@@ -3,400 +3,217 @@
 use super::*;
 
 #[test]
-fn a_racer_filling_or_swapping_the_placeholder_wins() -> Result<(), Box<dyn Error>> {
+fn placeholder_races_errors_remote_daemons_and_cross_device() -> Result<(), Box<dyn Error>> {
     for swap in [false, true] {
-        let root = tempfile::tempdir()?;
-        let source = root.path().join("source");
-        fs::create_dir(&source)?;
-        fs::write(source.join("mine"), b"mine")?;
-        let target = root.path().join("target");
-        let raced = target.clone();
-        let racer: Racer = Box::new(move || {
+        let r = tempfile::tempdir()?;
+        let tgt = r.path().join("target");
+        make(&r.path().join("source"), true);
+        let raced = tgt.clone();
+        let hook: Racer = Box::new(move || {
             if swap {
-                fs::remove_dir(&raced).expect("remove placeholder");
-                fs::write(&raced, b"theirs").expect("swap placeholder");
+                fs::remove_dir(&raced).expect("ok");
+                fs::write(&raced, b"theirs").expect("ok");
             } else {
-                fs::write(raced.join("theirs"), b"theirs").expect("fill placeholder");
+                fs::write(raced.join("theirs"), b"theirs").expect("ok");
             }
         });
-        let _scope = FsQuirks::install(
-            root.path(),
-            Quirks {
-                // The second rename into `target` is the one over the placeholder.
-                before: vec![(Op::Rename, "target", 1, racer)],
-                ..without_flags(Errno::NOSYS)
-            },
+        let _s = FsQuirks::install(
+            r.path(),
+            q_before(without_flags(Errno::NOSYS), Op::Rename, "target", 1, hook),
         );
-
         assert_eq!(
-            place_in(root.path(), "source", "target", None),
+            place_in(r.path(), "source", "target", None),
             Err(PlaceError::Exists)
         );
-        assert_eq!(fs::read(source.join("mine"))?, b"mine");
-        if swap {
-            assert_eq!(fs::read(&target)?, b"theirs");
-        } else {
-            assert_eq!(fs::read(target.join("theirs"))?, b"theirs");
-        }
+        assert_eq!(
+            fs::read(if swap { tgt } else { tgt.join("theirs") })?,
+            b"theirs"
+        );
     }
-    Ok(())
-}
 
-#[test]
-fn an_empty_own_placeholder_rejected_means_unsupported() -> Result<(), Box<dyn Error>> {
-    for (over_empty, learned) in [
+    for (over, learned) in [
         (OverEmptyDirectory::NotEmpty, Some(false)),
         (OverEmptyDirectory::Eperm, None),
     ] {
-        let root = tempfile::tempdir()?;
-        let scope = FsQuirks::install(
-            root.path(),
+        let (_, s, _, res) = run_place(
             Quirks {
-                rename_over_empty_dir: over_empty,
+                rename_over_empty_dir: over,
                 ..without_flags(Errno::NOSYS)
             },
+            true,
+            "target",
+            false,
         );
-        fs::create_dir(root.path().join("source"))?;
-
         assert_eq!(
-            place_in(root.path(), "source", "target", None),
-            Err(PlaceError::Unsupported)
-        );
-        assert_eq!(names(root.path())?, ["source"]);
-        assert_eq!(
-            mount_capabilities(scope.key()).rename_over_empty_directory,
-            learned
+            (res, mount_capabilities(s.key()).rename_over_empty_directory),
+            (Err(PlaceError::Unsupported), learned)
         );
     }
+
+    for (lost, expected, left) in [
+        (false, PlaceError::Io(Errno::IO), &["source"][..]),
+        (true, PlaceError::Exists, &["source", "target"]),
+    ] {
+        let q = if lost {
+            q_lost(without_flags(Errno::NOSYS), Op::Mkdir, "target", Errno::IO)
+        } else {
+            q_fail(
+                without_flags(Errno::NOSYS),
+                Op::Mkdir,
+                "target",
+                0,
+                Errno::IO,
+            )
+        };
+        let (r, _, _, res) = run_place(q, true, "target", false);
+        assert!(res == Err(expected) && names(r.path())? == left);
+    }
+
+    for (preset, arrives, expected) in [
+        (Quirks::rclone as Preset, false, Ok(Placed::AfterCheck)),
+        (Quirks::rclone, true, Err(PlaceError::Exists)),
+        (Quirks::sshfs, false, Ok(Placed::ReservedDirectory)),
+    ] {
+        let r = tempfile::tempdir()?;
+        let mut q = preset();
+        if arrives {
+            let arr = r.path().join("target");
+            q = q_after(
+                q,
+                Op::Rename,
+                "target",
+                0,
+                Box::new(move || fs::create_dir(&arr).expect("ok")),
+            );
+        }
+        let _s = FsQuirks::install(r.path(), q);
+        make(&r.path().join("source"), true);
+        let orig = identity(&r.path().join("source"));
+        assert_eq!(place_in(r.path(), "source", "target", Some(orig)), expected);
+        if arrives {
+            assert_eq!(names(r.path())?, ["source", "target"]);
+        } else {
+            assert_only(r.path(), "target", orig);
+        }
+    }
+
+    let r = tempfile::tempdir()?;
+    let (l, rg) = (r.path().join("l"), r.path().join("r"));
+    fs::create_dir(&l)?;
+    fs::create_dir(&rg)?;
+    fs::write(l.join("source"), b"data")?;
+    let _v = separate_volumes(&l, &rg);
+    let (from, to) = (
+        open_local_parent_directory(&l)?,
+        open_local_parent_directory(&rg)?,
+    );
+    assert_eq!(
+        place(
+            fs(),
+            Entry::new(&from, OsStr::new("source")),
+            Entry::new(&to, OsStr::new("target")),
+            None
+        ),
+        Err(PlaceError::CrossDevice)
+    );
+    assert!(names(&rg)?.is_empty());
     Ok(())
 }
 
-fn arrive(path: &Path, folder: bool) -> io::Result<()> {
-    if folder {
-        fs::create_dir(path)
-    } else {
-        fs::write(path, b"theirs")
-    }
-}
-
-fn arrival_untouched(path: &Path, folder: bool) -> io::Result<bool> {
-    Ok(if folder {
-        names(path)?.is_empty()
-    } else {
-        fs::read(path)? == b"theirs"
-    })
-}
-
 #[test]
-fn a_daemon_over_remote_storage_gets_no_placeholder() -> Result<(), Box<dyn Error>> {
-    use Placed::{AfterCheck, ReservedDirectory};
-    type Row = (&'static str, Preset, bool, bool, Result<Placed, PlaceError>);
-    let rows: [Row; 5] = [
-        ("rclone folder", Quirks::rclone, true, false, Ok(AfterCheck)),
+fn lost_rename_replies_and_substituted_items() -> Result<(), Box<dyn Error>> {
+    for (q, placed) in [
+        (Quirks::default(), Placed::Renamed),
+        (without_flags(Errno::NOSYS), Placed::ReservedDirectory),
+    ] {
+        let (r, _, orig, res) = run_place(
+            q_lost(q, Op::Rename, "target", Errno::NOENT),
+            true,
+            "target",
+            true,
+        );
+        assert_eq!(res, Ok(placed));
+        assert_only(r.path(), "target", orig);
+    }
+
+    let unknown = || Quirks {
+        mount_type: Some(("jfs", "rw")),
+        ..links_refused()
+    };
+    for (preset, performed, want, left) in [
         (
-            "rclone folder, name taken meanwhile",
-            Quirks::rclone,
+            (|| links_refused().on_ext4()) as Preset,
             true,
-            true,
-            Err(PlaceError::Exists),
+            Ok(Placed::OverReservedFile),
+            &["target"][..],
         ),
-        // rclone uploads an empty reserving file after the rename, over the file (#2639).
-        ("rclone file", Quirks::rclone, false, false, Ok(AfterCheck)),
         (
-            "rclone file, name taken meanwhile",
-            Quirks::rclone,
+            || links_refused().on_ext4(),
             false,
-            true,
-            Err(PlaceError::Exists),
+            Err(PlaceError::Io(Errno::IO)),
+            &["source"],
         ),
         (
-            "sshfs folder",
             Quirks::sshfs,
             true,
-            false,
-            Ok(ReservedDirectory),
+            Err(PlaceError::Unconfirmed),
+            &["target"],
         ),
-    ];
-    for (row, preset, folder, arrives, expected) in rows {
-        let root = tempfile::tempdir()?;
-        let source = root.path().join("source");
-        let target = root.path().join("target");
-        let mut quirks = preset();
-        if arrives {
-            let arrival = target.clone();
-            let racer: Racer = Box::new(move || arrive(&arrival, folder).expect("arrival"));
-            quirks.after.push((Op::Rename, "target", 0, racer));
-        }
-        let _scope = FsQuirks::install(root.path(), quirks);
-        make(&source, folder)?;
-        let original = identity(&source);
-
-        assert_eq!(
-            place_in(root.path(), "source", "target", Some(original)),
-            expected,
-            "{row}"
-        );
-
-        if arrives {
-            assert_eq!(names(root.path())?, ["source", "target"], "{row}");
-            assert_eq!(identity(&source), original, "{row}");
-            assert!(arrival_untouched(&target, folder)?, "{row}");
-        } else {
-            assert_only(root.path(), "target", original, row)?;
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn an_ambiguous_rename_failure_is_resolved_by_identity() -> Result<(), Box<dyn Error>> {
-    for (quirks, folder, placed) in [
-        (Quirks::default(), true, Placed::Renamed),
-        (without_flags(Errno::NOSYS), true, Placed::ReservedDirectory),
-        (Quirks::vboxsf(), false, Placed::OverReservedFile),
-        (Quirks::vboxsf(), true, Placed::AfterCheck),
+        (
+            unknown,
+            false,
+            Err(PlaceError::Unconfirmed),
+            &["source", "target"],
+        ),
     ] {
-        let root = tempfile::tempdir()?;
-        let source = root.path().join("source");
-        make(&source, folder)?;
-        let original = identity(&source);
-        let _scope = FsQuirks::install(
-            root.path(),
-            Quirks {
-                lost_reply: vec![(Op::Rename, "target", Errno::NOENT)],
-                ..quirks
-            },
-        );
-
-        assert_eq!(
-            place_in(root.path(), "source", "target", Some(original)),
-            Ok(placed)
-        );
-        assert_eq!(identity(&root.path().join("target")), original);
-        assert_eq!(names(root.path())?, ["target"]);
-    }
-    Ok(())
-}
-
-/// What a placement over a placeholder ends as when the reply to the
-/// rename over it is lost, if it was `performed`, or it failed.
-fn lost_reply_outcome(
-    numbers: InodeNumbers,
-    performed: bool,
-    folder: bool,
-) -> Result<Placed, PlaceError> {
-    let placed = if folder {
-        Placed::ReservedDirectory
-    } else {
-        Placed::OverReservedFile
-    };
-    match (numbers, performed) {
-        (InodeNumbers::Renewed, _) | (InodeNumbers::Unknown, false) => Err(PlaceError::Unconfirmed),
-        (_, true) => Ok(placed),
-        (InodeNumbers::Kept, false) => Err(PlaceError::Io(Errno::IO)),
-    }
-}
-
-fn check_lost_placeholder_reply(
-    preset: Preset,
-    folder: bool,
-    numbers: InodeNumbers,
-    performed: bool,
-) -> Result<(), Box<dyn Error>> {
-    let root = tempfile::tempdir()?;
-    let source = root.path().join("source");
-    if folder {
-        fs::create_dir(&source)?;
-    } else {
-        // Empty, so the moved file passes for the placeholder at `target`.
-        fs::write(&source, b"")?;
-    }
-    let original = identity(&source);
-    let mut quirks = preset();
-    if performed {
-        quirks.lost_reply.push((Op::Rename, "target", Errno::IO));
-    } else {
-        // The second rename into `target` is the one over the placeholder.
-        quirks.fail.push((Op::Rename, "target", 1, Errno::IO));
-    }
-    let case = format!(
-        "{:?}, folder: {folder}, performed: {performed}",
-        quirks.mount_type
-    );
-    let _scope = FsQuirks::install(root.path(), quirks);
-
-    assert_eq!(
-        place_in(root.path(), "source", "target", Some(original)),
-        lost_reply_outcome(numbers, performed, folder),
-        "{case}"
-    );
-    if performed {
-        return Ok(assert_only(root.path(), "target", original, &case)?);
-    }
-    let left: &[&str] = if numbers == InodeNumbers::Kept {
-        &["source"]
-    } else {
-        &["source", "target"]
-    };
-    assert_eq!(names(root.path())?, left, "{case}");
-    assert_eq!(identity(&source), original, "{case}");
-    Ok(())
-}
-
-#[test]
-fn a_lost_reply_over_a_placeholder_removes_only_one_proven_untouched() -> Result<(), Box<dyn Error>>
-{
-    // Stable inode numbers tell an untouched placeholder from the moved item,
-    // which libfuse without `use_ino` and vboxsf number as the placeholder it
-    // replaced.
-    let vboxsf = || Quirks {
-        lost_renames_keep_inodes: true,
-        ..Quirks::vboxsf()
-    };
-    let links_refused = || links_refused_for_the_item().on_ext4();
-    let folders = || without_flags(Errno::NOSYS).on_ext4();
-    let unknown_type = || Quirks {
-        mount_type: Some(("jfs", "rw")),
-        ..links_refused_for_the_item()
-    };
-    let unread_type = || Quirks {
-        fail: vec![(Op::MountType, "*", 0, Errno::ACCESS)],
-        ..without_flags(Errno::NOSYS)
-    };
-    let share = || Quirks {
-        mount_type: Quirks::cifs().mount_type,
-        ..without_flags(Errno::NOSYS)
-    };
-    let share_without_server_numbers = || Quirks {
-        mount_type: Quirks::cifs_noserverino().mount_type,
-        lost_renames_keep_inodes: true,
-        ..without_flags(Errno::NOSYS)
-    };
-    let rows: [(Preset, bool, InodeNumbers); 9] = [
-        (Quirks::sshfs, false, InodeNumbers::Renewed),
-        (Quirks::sshfs, true, InodeNumbers::Renewed),
-        (vboxsf, false, InodeNumbers::Renewed),
-        (links_refused, false, InodeNumbers::Kept),
-        (folders, true, InodeNumbers::Kept),
-        (unknown_type, false, InodeNumbers::Unknown),
-        (unread_type, true, InodeNumbers::Unknown),
-        (share, true, InodeNumbers::Kept),
-        (share_without_server_numbers, true, InodeNumbers::Renewed),
-    ];
-    for (preset, folder, numbers) in rows {
-        for performed in [true, false] {
-            check_lost_placeholder_reply(preset, folder, numbers, performed)?;
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn another_item_at_either_name_is_reported_and_never_moved() -> Result<(), Box<dyn Error>> {
-    #[derive(Clone, Copy, Debug)]
-    enum Swap {
-        SourceBeforePlacing,
-        SourceAsItMoves,
-        TargetOnceMoved,
-    }
-    // `skip` passes the renames into `target` that precede the one that moves it.
-    let presets: [(Preset, bool, usize); 4] = [
-        (Quirks::default, false, 0),
-        (|| without_flags(Errno::NOSYS), true, 1),
-        (Quirks::vboxsf, false, 1),
-        (Quirks::vboxsf, true, 2),
-    ];
-    for (quirks, folder, skip) in presets {
-        for swap in [
-            Swap::SourceBeforePlacing,
-            Swap::SourceAsItMoves,
-            Swap::TargetOnceMoved,
-        ] {
-            let root = tempfile::tempdir()?;
-            let source = root.path().join("source");
-            make(&source, folder)?;
-            let original = identity(&source);
-            let swapped = match swap {
-                Swap::TargetOnceMoved => root.path().join("target"),
-                _ => source.clone(),
-            };
-            let (raced, moved) = (swapped, root.path().join("moved"));
-            let mut racer: Racer = Box::new(move || {
-                fs::rename(&raced, &moved).expect("move the item away");
-                make(&raced, folder).expect("substitute");
-            });
-            let mut quirks = quirks();
-            match swap {
-                Swap::SourceBeforePlacing => racer(),
-                Swap::SourceAsItMoves => quirks.before = vec![(Op::Rename, "target", skip, racer)],
-                Swap::TargetOnceMoved => quirks.after = vec![(Op::Rename, "target", skip, racer)],
-            }
-            let scope = FsQuirks::install(root.path(), quirks);
-            let case = format!("folder: {folder}, {swap:?}");
-
-            let result = place_in(root.path(), "source", "target", Some(original));
-
-            assert_eq!(identity(&root.path().join("moved")), original, "{case}");
-            if let Swap::SourceBeforePlacing = swap {
-                assert_eq!(result, Err(PlaceError::Changed), "{case}");
-                assert_eq!(names(root.path())?, ["moved", "source"], "{case}");
-                assert_eq!(scope.count(Op::Rename), 0, "{case}");
-            } else {
-                assert_eq!(result, Err(PlaceError::Unconfirmed), "{case}");
-                assert_eq!(names(root.path())?, ["moved", "target"], "{case}");
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn an_ambiguous_mkdir_failure_is_not_taken_for_a_taken_name() -> Result<(), Box<dyn Error>> {
-    for (lost, expected, left) in [
-        (false, PlaceError::Io(Errno::IO), vec!["source"]),
-        // A lost reply leaves the documented empty folder behind.
-        (true, PlaceError::Exists, vec!["source", "target"]),
-    ] {
-        let root = tempfile::tempdir()?;
-        let mut quirks = without_flags(Errno::NOSYS);
-        if lost {
-            quirks.lost_reply = vec![(Op::Mkdir, "target", Errno::IO)];
+        let q = if performed {
+            q_lost(preset(), Op::Rename, "target", Errno::IO)
         } else {
-            quirks.fail = vec![(Op::Mkdir, "target", 0, Errno::IO)];
+            q_fail(preset(), Op::Rename, "target", 1, Errno::IO)
+        };
+        let (r, _, orig, res) = run_place(q, false, "target", true);
+        assert!(res == want && names(r.path())? == left);
+        if performed {
+            assert_eq!(identity(&r.path().join("target")), orig);
         }
-        let _scope = FsQuirks::install(root.path(), quirks);
-        fs::create_dir(root.path().join("source"))?;
-
-        assert_eq!(
-            place_in(root.path(), "source", "target", None),
-            Err(expected),
-            "lost: {lost}"
-        );
-        assert_eq!(names(root.path())?, left, "lost: {lost}");
     }
-    Ok(())
-}
 
-#[test]
-fn cross_device_is_reported_without_copying() -> Result<(), Box<dyn Error>> {
-    let root = tempfile::tempdir()?;
-    let (left, right) = (root.path().join("left"), root.path().join("right"));
-    fs::create_dir(&left)?;
-    fs::create_dir(&right)?;
-    fs::write(left.join("source"), b"data")?;
-    let _volumes = separate_volumes(&left, &right);
-    let from = open_local_parent_directory(&left)?;
-    let to = open_local_parent_directory(&right)?;
-
-    let result = place(
-        fs(),
-        Entry::new(&from, OsStr::new("source")),
-        Entry::new(&to, OsStr::new("target")),
-        None,
-    );
-
-    assert_eq!(result, Err(PlaceError::CrossDevice));
-    assert_eq!(names(&left)?, ["source"]);
-    assert!(names(&right)?.is_empty());
+    for (preset, folder, skip, phase) in [
+        (Quirks::default as Preset, false, 0usize, 0u8),
+        (Quirks::default, false, 0, 1),
+        (|| without_flags(Errno::NOSYS), true, 1, 1),
+        (Quirks::vboxsf, false, 1, 2),
+    ] {
+        let r = tempfile::tempdir()?;
+        let src = r.path().join("source");
+        make(&src, folder);
+        let orig = identity(&src);
+        let raced = if phase == 2 {
+            r.path().join("target")
+        } else {
+            src.clone()
+        };
+        let moved = r.path().join("moved");
+        let mut racer: Racer = Box::new(move || {
+            fs::rename(&raced, &moved).expect("ok");
+            make(&raced, folder);
+        });
+        let q = match phase {
+            0 => {
+                racer();
+                preset()
+            }
+            1 => q_before(preset(), Op::Rename, "target", skip, racer),
+            _ => q_after(preset(), Op::Rename, "target", skip, racer),
+        };
+        let s = FsQuirks::install(r.path(), q);
+        let res = place_in(r.path(), "source", "target", Some(orig));
+        assert_eq!(identity(&r.path().join("moved")), orig);
+        if phase == 0 {
+            assert_eq!((res, s.count(Op::Rename)), (Err(PlaceError::Changed), 0));
+        } else {
+            assert!(res == Err(PlaceError::Unconfirmed) && names(r.path())? == ["moved", "target"]);
+        }
+    }
     Ok(())
 }

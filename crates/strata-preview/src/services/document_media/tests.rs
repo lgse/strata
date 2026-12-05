@@ -4,92 +4,78 @@ use super::*;
 use std::{fs, os::unix::fs::symlink};
 
 #[test]
-fn image_paths_decode_spaces_and_confine_symlinks_and_traversal() {
-    let directory = tempfile::tempdir().expect("fixture");
-    let root = directory.path().join("document");
-    fs::create_dir(&root).expect("document folder");
-    fs::write(root.join("image with spaces.png"), b"image").expect("image");
-    fs::write(directory.path().join("outside.png"), b"private").expect("outside file");
-    symlink("../outside.png", root.join("escape.png")).expect("escaping link");
-    symlink("image with spaces.png", root.join("inside.png")).expect("internal link");
-    for path in [
+fn document_media_confines_local_images_rejects_special_files_and_honors_limits_and_cancel() {
+    let dir = tempfile::tempdir().expect("dir");
+    let root = dir.path().join("document");
+    fs::create_dir(&root).expect("r");
+    fs::write(root.join("image with spaces.png"), b"image").expect("i");
+    fs::write(dir.path().join("outside.png"), b"private").expect("o");
+    symlink("../outside.png", root.join("escape.png")).expect("e");
+    symlink("image with spaces.png", root.join("inside.png")).expect("in");
+    fs::create_dir(root.join("folder.png")).expect("f");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        root.join("pipe.png"),
+        rustix::fs::FileType::Fifo,
+        Mode::RUSR | Mode::WUSR,
+        0,
+    )
+    .expect("fifo");
+    File::create(root.join("large.png"))
+        .expect("l")
+        .set_len(IMAGE_INPUT_LIMIT + 1)
+        .expect("len");
+
+    for ok in [
         "image%20with%20spaces.png",
         "inside.png",
-        "image%20with%20spaces.png#fragment",
+        "image%20with%20spaces.png#frag",
     ] {
-        assert_eq!(
-            read_image(&root, path).expect("safe local image").0,
-            b"image"
-        );
+        assert_eq!(read_image(&root, ok).expect("ok").0, b"image", "{ok}");
     }
-    for path in [
+    for bad in [
         "../outside.png",
         "%2e%2e/outside.png",
         "escape.png",
         "/outside.png",
         "%2foutside.png",
-        "https://example.test/image.png",
-        "//example.test/image.png",
+        "https://example.test/i.png",
+        "//example.test/i.png",
         "file:///outside.png",
         "data:image/png;base64,AA==",
         "missing.png",
         "image%00.png",
         "image.txt",
+        "folder.png",
+        "pipe.png",
+        "large.png",
     ] {
-        assert!(read_image(&root, path).is_err(), "must reject {path}");
+        assert!(read_image(&root, bad).is_err(), "{bad}");
     }
-}
 
-#[test]
-fn image_read_rejects_special_files_and_oversized_input() {
-    let root = tempfile::tempdir().expect("fixture");
-    fs::create_dir(root.path().join("folder.png")).expect("directory");
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        root.path().join("pipe.png"),
-        rustix::fs::FileType::Fifo,
-        Mode::RUSR | Mode::WUSR,
-        0,
-    )
-    .expect("FIFO");
-    File::create(root.path().join("large.png"))
-        .expect("large image")
-        .set_len(IMAGE_INPUT_LIMIT + 1)
-        .expect("size");
-    for path in ["folder.png", "pipe.png", "large.png"] {
-        assert!(read_image(root.path(), path).is_err(), "reject {path}");
-    }
-}
-
-#[test]
-fn media_cancellation_and_remote_document_fail_before_rendering() {
-    let cancellation = Cancellation::default();
+    let c = Cancellation::default();
     assert!(
-        render(
-            &DocumentMedia::Image("image.png".into()),
-            None,
-            &cancellation
-        )
-        .expect_err("remote documents cannot load local images")
-        .contains("remote documents")
+        render(&DocumentMedia::Image("i.png".into()), None, &c)
+            .expect_err("r")
+            .contains("remote documents")
     );
     assert!(
         render(
             &DocumentMedia::Mermaid("x".repeat(DIAGRAM_INPUT_LIMIT + 1)),
             None,
-            &cancellation
+            &c
         )
-        .expect_err("oversized Mermaid source must not launch a helper")
+        .expect_err("l")
         .contains("limit")
     );
-    cancellation.cancel();
+    c.cancel();
     assert_eq!(
         render(
             &DocumentMedia::Mermaid("flowchart LR\nA-->B".into()),
             None,
-            &cancellation
+            &c
         )
-        .expect_err("cancelled media must not launch a helper"),
+        .expect_err("c"),
         "Preview cancelled"
     );
 }

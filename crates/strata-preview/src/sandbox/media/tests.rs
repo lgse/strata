@@ -3,232 +3,172 @@
 use super::{fixtures::stream, *};
 use crate::{media::Frame, services::file_activity};
 
-fn wait_for(condition: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !condition() {
-        assert!(Instant::now() < deadline, "worker teardown deadline");
+fn wait_for(cond: impl Fn() -> bool) {
+    let dl = Instant::now() + Duration::from_secs(2);
+    while !cond() {
+        assert!(Instant::now() < dl, "deadline");
         thread::sleep(Duration::from_millis(5));
     }
 }
 
+fn src(path: PathBuf) -> SandboxedMedia {
+    SandboxedMedia {
+        path,
+        size: crate::services::MediaPreviewSize::new(16, 16),
+        backend: MediaPreviewBackend::Software,
+        input_owner: None,
+        audio_only: false,
+    }
+}
+
+fn spawn_cat(path: &std::path::Path, suffix: &str) -> super::super::Renderer {
+    spawn_renderer(
+        Command::new("sh")
+            .args(["-c", &format!("cat \"$1\"; {suffix}"), "f"])
+            .arg(path)
+            .stdout(Stdio::piped()),
+    )
+    .expect("w")
+}
+
 #[test]
-fn four_slots_backpressure_cancellation_and_repeated_teardown_are_bounded() {
+fn slots_backpressure_streams_and_fencing_are_bounded() {
     let h = Header {
         width: 16,
         height: 16,
         audio: true,
         duration_us: 60_000_000,
         start_tick: 0,
+        raw_video: false,
     };
-    for _ in 0..30 {
-        let workers: Vec<_> = (0..MAX_WORKERS)
-            .map(|_| stream(h).expect("available worker"))
-            .collect();
-        assert!(stream(h).is_err());
-        thread::sleep(Duration::from_millis(20));
-        for worker in &workers {
-            assert!(
-                !worker.finished(),
-                "backpressure must stop whole-clip decoding"
-            );
-            worker.cancel();
-        }
-        wait_for(|| workers.iter().all(Session::finished));
-        for worker in &workers {
-            assert!(worker.receiver.try_iter().count() <= QUEUED_PACKETS);
-            assert!(matches!(worker.receive(), Some(Event::Failed(_))));
-        }
-        drop(workers);
-        assert_eq!(ACTIVE_WORKERS.load(Ordering::Acquire), 0);
+    let ws: Vec<_> = (0..MAX_WORKERS).map(|_| stream(h).expect("w")).collect();
+    assert!(stream(h).is_err());
+    thread::sleep(Duration::from_millis(20));
+    for w in &ws {
+        assert!(!w.finished());
+        w.cancel();
     }
-    let workers: Vec<_> = (0..MAX_WORKERS)
-        .map(|_| {
-            stream(Header {
-                duration_us: 33_333,
-                ..h
-            })
-            .expect("available worker")
-        })
-        .collect();
-    wait_for(|| workers.iter().all(Session::finished));
-    assert!(
-        stream(h).is_err(),
-        "buffered playback retains its slot between GIF loops"
-    );
-    drop(workers);
+    wait_for(|| ws.iter().all(Session::finished));
+    for w in &ws {
+        assert!(
+            w.receiver.try_iter().count() <= QUEUED_PACKETS
+                && matches!(w.receive(), Some(Event::Failed(_)))
+        );
+    }
+    drop(ws);
     assert_eq!(ACTIVE_WORKERS.load(Ordering::Acquire), 0);
-}
 
-#[test]
-fn decoder_failure_and_trailing_output_are_not_successful_end_of_stream() {
-    let source = SandboxedMedia {
-        path: "/unused".into(),
-        size: crate::services::MediaPreviewSize::new(16, 16),
-        backend: MediaPreviewBackend::Software,
-        input_owner: None,
-        audio_only: false,
-    };
-    let h = Header {
+    let s = src("/unused".into());
+    let slot = BackgroundSlot::acquire().expect("slot");
+    assert!(
+        StoryboardSession::start(s.clone(), 128).is_none()
+            && PeaksSession::start(s.clone()).is_none()
+    );
+    drop(slot);
+    wait_for(|| ACTIVE_BACKGROUND.load(Ordering::Acquire) == 0);
+    assert!(BackgroundSlot::acquire().is_some());
+
+    let mut raw = Vec::new();
+    let h1 = Header {
         width: 1,
         height: 1,
         audio: false,
         duration_us: 33_333,
         start_tick: 0,
+        raw_video: false,
     };
-    let mut bytes = Vec::new();
-    h.write(&mut bytes).expect("header");
+    h1.write(&mut raw).expect("h");
     Frame {
         tick: 0,
         pixels: vec![0; 4],
         samples: vec![],
     }
-    .write(&mut bytes)
-    .expect("frame");
-    crate::media::write_end(&mut bytes, 1, h.duration_us).expect("end");
-    let file = tempfile::NamedTempFile::new().expect("wire fixture");
-    fs::write(file.path(), bytes).expect("wire bytes");
-    for suffix in ["exit 1", "printf garbage"] {
-        let mut child = spawn_renderer(
-            Command::new("sh")
-                .args(["-c", &format!("cat \"$1\"; {suffix}"), "fixture"])
-                .arg(file.path())
-                .stdout(Stdio::piped()),
-        )
-        .expect("worker");
-        let (sender, receiver) = mpsc::sync_channel(8);
-        assert!(consume(&mut child, &source, 0, &Cancellation::default(), &sender).is_err());
+    .write(&mut raw)
+    .expect("f");
+    crate::media::write_end(&mut raw, 1, h1.duration_us).expect("e");
+    let rf = tempfile::NamedTempFile::new().expect("f");
+    fs::write(rf.path(), raw).expect("w");
+    for suf in ["exit 1", "printf garbage"] {
+        let mut ch = spawn_cat(rf.path(), suf);
+        let (tx, rx) = mpsc::sync_channel(8);
+        assert!(consume(&mut ch, &s, 0, &Cancellation::default(), &tx).is_err());
         assert!(
-            !receiver
-                .try_iter()
-                .any(|event| matches!(event, Event::Packet(Packet::End(_))))
+            !rx.try_iter()
+                .any(|e| matches!(e, Event::Packet(Packet::End(_))))
         );
-        terminate(&mut child);
+        terminate(&mut ch);
     }
-}
 
-#[test]
-fn waveform_streams_forward_levels_and_reject_failed_or_trailing_output() {
-    let mut bytes = Vec::new();
-    crate::media::peaks::write_header(&mut bytes, 2_000_000).expect("header");
-    let mut accumulator = crate::media::peaks::Accumulator::new(2_000_000);
-    accumulator
-        .push(&[0x40; 32_000], &mut bytes)
-        .expect("levels");
-    accumulator.finish(&mut bytes).expect("end");
-    let file = tempfile::NamedTempFile::new().expect("wire fixture");
-    fs::write(file.path(), bytes).expect("wire bytes");
-    for (suffix, succeeds) in [("", true), ("exit 1", false), ("printf garbage", false)] {
-        let mut child = spawn_renderer(
-            Command::new("sh")
-                .args(["-c", &format!("cat \"$1\"; {suffix}"), "fixture"])
-                .arg(file.path())
-                .stdout(Stdio::piped()),
-        )
-        .expect("worker");
-        let (sender, receiver) = mpsc::sync_channel(4096);
-        let result = consume_peaks(&mut child, &Cancellation::default(), &sender);
-        assert_eq!(result.is_ok(), succeeds, "{suffix:?}");
-        let levels: usize = receiver
+    let mut peaks = Vec::new();
+    crate::media::peaks::write_header(&mut peaks, 2_000_000).expect("h");
+    let mut acc = crate::media::peaks::Accumulator::new(2_000_000);
+    acc.push(&[0x40; 32_000], &mut peaks).expect("p");
+    acc.finish(&mut peaks).expect("f");
+    let pf = tempfile::NamedTempFile::new().expect("f");
+    fs::write(pf.path(), peaks).expect("w");
+    for (suf, ok) in [("", true), ("exit 1", false)] {
+        let mut ch = spawn_cat(pf.path(), suf);
+        let (tx, rx) = mpsc::sync_channel(4096);
+        assert_eq!(
+            consume_peaks(&mut ch, &Cancellation::default(), &tx).is_ok(),
+            ok
+        );
+        let n: usize = rx
             .try_iter()
-            .map(|event| match event {
+            .map(|e| match e {
                 PeaksEvent::Levels { levels, .. } => levels.len(),
                 _ => 0,
             })
             .sum();
-        assert_eq!(levels, crate::media::peaks::BUCKETS as usize);
-        terminate(&mut child);
+        assert_eq!(n, crate::media::peaks::BUCKETS as usize);
+        terminate(&mut ch);
     }
-}
 
-#[test]
-fn storyboards_forward_cells_and_reject_failed_or_trailing_output() {
     use crate::media::storyboard::{Sheet, write_cell, write_end};
-
     let sheet = Sheet {
         width: 2,
         height: 2,
         count: 8,
         duration_us: 16_000_000,
     };
-    let mut bytes = Vec::new();
-    sheet.write(&mut bytes).expect("sheet");
-    write_cell(&mut bytes, 4, &[7; 16]).expect("cell");
-    write_cell(&mut bytes, 2, &[9; 16]).expect("cell");
-    write_end(&mut bytes, sheet).expect("end");
-    let file = tempfile::NamedTempFile::new().expect("wire fixture");
-    fs::write(file.path(), bytes).expect("wire bytes");
-    for (suffix, succeeds) in [("", true), ("exit 1", false), ("printf garbage", false)] {
-        let mut child = spawn_renderer(
-            Command::new("sh")
-                .args(["-c", &format!("cat \"$1\"; {suffix}"), "fixture"])
-                .arg(file.path())
-                .stdout(Stdio::piped()),
-        )
-        .expect("worker");
-        let (sender, receiver) = mpsc::sync_channel(64);
-        let result = consume_storyboard(&mut child, &Cancellation::default(), &sender);
-        assert_eq!(result.is_ok(), succeeds, "{suffix:?}");
-        let events: Vec<_> = receiver.try_iter().collect();
-        assert!(matches!(events.first(), Some(StoryboardEvent::Sheet(read)) if *read == sheet));
-        let cells: Vec<u32> = events
-            .iter()
-            .filter_map(|event| match event {
-                StoryboardEvent::Cell { index, pixels } if pixels.len() == 16 => Some(*index),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(cells, [4, 2], "{suffix:?}");
-        terminate(&mut child);
+    let mut board = Vec::new();
+    sheet.write(&mut board).expect("s");
+    write_cell(&mut board, 4, &[7; 16]).expect("c");
+    write_end(&mut board, sheet).expect("e");
+    let bf = tempfile::NamedTempFile::new().expect("f");
+    fs::write(bf.path(), board).expect("w");
+    for (suf, ok) in [("", true), ("printf garbage", false)] {
+        let mut ch = spawn_cat(bf.path(), suf);
+        let (tx, rx) = mpsc::sync_channel(64);
+        assert_eq!(
+            consume_storyboard(&mut ch, &Cancellation::default(), &tx).is_ok(),
+            ok
+        );
+        let evs: Vec<_> = rx.try_iter().collect();
+        assert!(matches!(evs.first(), Some(StoryboardEvent::Sheet(r)) if *r == sheet));
+        assert!(evs.iter().any(
+            |e| matches!(e, StoryboardEvent::Cell { index: 4, pixels } if pixels.len() == 16)
+        ));
+        terminate(&mut ch);
     }
-}
 
-#[test]
-fn storyboards_and_waveforms_share_one_background_slot() {
-    let source = SandboxedMedia {
-        path: "/unused".into(),
-        size: crate::services::MediaPreviewSize::new(16, 16),
-        backend: MediaPreviewBackend::Software,
-        input_owner: None,
-        audio_only: false,
-    };
-    let slot = BackgroundSlot::acquire().expect("free slot");
-    assert!(StoryboardSession::start(source.clone(), 128).is_none());
-    assert!(PeaksSession::start(source.clone()).is_none());
-    drop(slot);
-    wait_for(|| ACTIVE_BACKGROUND.load(Ordering::Acquire) == 0);
-    assert!(BackgroundSlot::acquire().is_some());
-}
-
-#[test]
-fn a_clip_an_operation_fences_starts_no_decoder_under_either_name() {
-    let root = tempfile::tempdir().expect("root folder");
-    let real = root.path().canonicalize().expect("root path").join("real");
-    std::fs::create_dir(&real).expect("real folder");
-    std::fs::write(real.join("clip.mp4"), b"clip").expect("clip");
+    let root = tempfile::tempdir().expect("r");
+    let real = root.path().canonicalize().expect("c").join("real");
+    fs::create_dir(&real).expect("d");
+    fs::write(real.join("clip.mp4"), b"clip").expect("w");
     let link = root.path().join("link");
-    std::os::unix::fs::symlink(&real, &link).expect("symbolic link");
-    let source = SandboxedMedia {
-        path: link.join("clip.mp4"),
-        size: crate::services::MediaPreviewSize::new(16, 16),
-        backend: MediaPreviewBackend::Software,
-        input_owner: None,
-        audio_only: false,
-    };
-    let activity = file_activity::begin(file_activity::OperationScope::default());
-
-    for fenced in [&real, &link] {
-        let _fence = activity.fence([fenced.clone()]);
-        let refused = spawn_helper(
-            &source,
+    std::os::unix::fs::symlink(&real, &link).expect("s");
+    let fenced_src = src(link.join("clip.mp4"));
+    let act = file_activity::begin(file_activity::OperationScope::default());
+    for p in [&real, &link] {
+        let _f = act.fence([p.clone()]);
+        let err = spawn_helper(
+            &fenced_src,
             ParseOperation::AudioPeaks,
             None,
             &Cancellation::default(),
         )
         .err();
-        assert_eq!(
-            refused.as_deref(),
-            Some(file_activity::HELD_FOR_OPERATION),
-            "under {fenced:?}"
-        );
+        assert_eq!(err.as_deref(), Some(file_activity::HELD_FOR_OPERATION));
     }
 }

@@ -1,26 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-mod cancellation;
-mod damage;
-mod errors;
-mod layout;
-mod metadata;
+mod cancellation_and_damage;
+mod layout_and_metadata;
 mod passwords;
 
-use super::super::fixtures::{
-    FixtureMember, always_cancelled, completed_extract, corrupt_gzip_trailer, expected_mode,
-    extract_zip, never_cancelled, patch_zip_external_attributes, patch_zip_uncompressed_size,
-    split_into_gzip_members, write_7z_entries, write_7z_stored, write_compression_fixture,
-    write_members, write_tar_entries, write_zip, write_zip_stored, zip_extended_timestamp,
-};
-use super::{
-    ArchiveError, ArchiveOutcome, INVALID_ARCHIVE, extract_7z_from_reader, extract_tar,
-    extract_zip_from_archive,
-};
-use crate::{
-    model::Location,
-    services::{ArchiveFormat, TransferReport},
-};
 use std::{
     error::Error,
     ffi::OsStr,
@@ -34,24 +17,23 @@ use std::{
     },
 };
 
-const ALL_FORMATS: [ArchiveFormat; 4] = [
-    ArchiveFormat::Zip,
-    ArchiveFormat::SevenZ,
-    ArchiveFormat::Tar,
-    ArchiveFormat::TarGz,
-];
+use super::{
+    super::fixtures::{
+        FixtureMember, always_cancelled, completed_extract, corrupt_gzip_trailer, expected_mode,
+        extract_zip, never_cancelled, patch_zip_external_attributes, patch_zip_uncompressed_size,
+        split_into_gzip_members, write_7z_entries, write_7z_stored, write_compression_fixture,
+        write_members, write_tar_entries, write_zip, write_zip_stored, zip_extended_timestamp,
+    },
+    ArchiveError, ArchiveOutcome, INVALID_ARCHIVE, extract_7z_from_reader, extract_tar,
+    extract_zip_from_archive,
+};
+use crate::{
+    model::Location,
+    services::{ArchiveFormat, TransferReport},
+};
 
 const STORED_TIME: u64 = 1_000_000_000;
 
-fn tar_format(gzip: bool) -> ArchiveFormat {
-    if gzip {
-        ArchiveFormat::TarGz
-    } else {
-        ArchiveFormat::Tar
-    }
-}
-
-/// One decoder run with its own member counter and cancellation flag.
 struct Decoder<'a> {
     format: ArchiveFormat,
     name: Option<&'a str>,
@@ -70,29 +52,24 @@ impl<'a> Decoder<'a> {
             cancelled: never_cancelled(),
         }
     }
-
     fn with_password(format: ArchiveFormat, password: Option<&'a str>) -> Self {
         Self {
             password,
             ..Self::new(format)
         }
     }
-
-    /// Names the archive instead of taking the name from its file.
     fn named(self, name: &'a str) -> Self {
         Self {
             name: Some(name),
             ..self
         }
     }
-
     fn cancelled(self) -> Self {
         Self {
             cancelled: always_cancelled(),
             ..self
         }
     }
-
     fn progress(&self) -> usize {
         self.progress.load(Ordering::Relaxed)
     }
@@ -109,10 +86,11 @@ impl<'a> Decoder<'a> {
         let mut report = TransferReport::default();
         match self.format {
             ArchiveFormat::Zip => {
-                let file = fs::File::open(archive).map_err(super::archive_failed)?;
-                let mut archive = zip::ZipArchive::new(file).map_err(super::zip_error)?;
+                let mut z =
+                    zip::ZipArchive::new(fs::File::open(archive).map_err(super::archive_failed)?)
+                        .map_err(super::zip_error)?;
                 extract_zip_from_archive(
-                    &mut archive,
+                    &mut z,
                     destination,
                     name,
                     self.password,
@@ -141,7 +119,7 @@ impl<'a> Decoder<'a> {
                 &self.cancelled,
                 &mut report,
             ),
-            ArchiveFormat::Rar => unreachable!("no fixture test exercises RAR through this helper"),
+            ArchiveFormat::Rar => unreachable!(),
         }
     }
 
@@ -154,7 +132,6 @@ impl<'a> Decoder<'a> {
     }
 }
 
-/// Writes `entries` as regular files with each format's plain writer.
 fn write_files(
     archive: &Path,
     format: ArchiveFormat,
@@ -166,15 +143,14 @@ fn write_files(
         ArchiveFormat::Tar | ArchiveFormat::TarGz => {
             let entries: Vec<_> = entries
                 .iter()
-                .map(|(name, contents)| (tar::EntryType::Regular, *name, *contents))
+                .map(|(n, c)| (tar::EntryType::Regular, *n, *c))
                 .collect();
             write_tar_entries(archive, &entries, format == ArchiveFormat::TarGz)
         }
-        ArchiveFormat::Rar => unreachable!("RAR compression is not supported"),
+        ArchiveFormat::Rar => unreachable!(),
     }
 }
 
-/// Pushes `entries` as one solid block or as separate streams.
 fn push_7z_files(
     writer: &mut sevenz_rust2::ArchiveWriter<fs::File>,
     entries: &[(&str, &[u8])],
@@ -184,159 +160,95 @@ fn push_7z_files(
         writer.push_archive_entries(
             entries
                 .iter()
-                .map(|(name, _)| sevenz_rust2::ArchiveEntry::new_file(name))
+                .map(|(n, _)| sevenz_rust2::ArchiveEntry::new_file(n))
                 .collect(),
             entries
                 .iter()
-                .map(|(_, contents)| Cursor::new(*contents).into())
+                .map(|(_, c)| Cursor::new(*c).into())
                 .collect(),
         )?;
     } else {
-        for (name, contents) in entries {
+        for (n, c) in entries {
             writer.push_archive_entry(
-                sevenz_rust2::ArchiveEntry::new_file(name),
-                Some(Cursor::new(*contents)),
+                sevenz_rust2::ArchiveEntry::new_file(n),
+                Some(Cursor::new(*c)),
             )?;
         }
     }
     Ok(())
 }
 
-/// Flips one bit of a stored `payload` in the archive and returns the damaged bytes.
 fn corrupt_stored_payload(
     archive: &Path,
     payload: &[u8],
     flip: u8,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut bytes = fs::read(archive)?;
-    let offset = bytes
+    let off = bytes
         .windows(payload.len())
-        .position(|window| window == payload)
-        .ok_or("stored contents not found")?;
-    bytes[offset] ^= flip;
+        .position(|w| w == payload)
+        .ok_or("payload not found")?;
+    bytes[off] ^= flip;
     fs::write(archive, &bytes)?;
     Ok(bytes)
 }
 
-fn kept_in(name: &str) -> String {
-    format!("{INVALID_ARCHIVE} Extracted entries remain in “{name}”.")
+fn locations(dir: &Path, names: &[&str]) -> Vec<Location> {
+    names.iter().map(|n| Location::local(dir.join(n))).collect()
 }
 
-fn locations(directory: &Path, names: &[&str]) -> Vec<Location> {
-    names
-        .iter()
-        .map(|name| Location::local(directory.join(name)))
-        .collect()
-}
-
-fn names_in(directory: &Path) -> Result<Vec<String>, Box<dyn Error>> {
-    let mut names = fs::read_dir(directory)?
-        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
-        .collect::<Result<Vec<_>, io::Error>>()?;
-    names.sort();
-    Ok(names)
-}
-
-fn kind_of(path: &Path) -> String {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => "a symlink".to_owned(),
-        Ok(metadata) if metadata.is_dir() => "a directory".to_owned(),
-        Ok(metadata) => format!("a regular file of {} bytes", metadata.len()),
-        Err(error) => format!("missing ({error})"),
-    }
-}
-
-/// The locations a cancelled run left untouched, after nothing completed or failed.
-fn not_attempted_of(outcome: ArchiveOutcome<Option<String>>, context: &str) -> Vec<Location> {
+fn not_attempted_of(outcome: ArchiveOutcome<Option<String>>, ctx: &str) -> Vec<Location> {
     match outcome {
         ArchiveOutcome::Cancelled {
             completed,
             failed,
             not_attempted,
         } => {
-            assert!(completed.is_empty(), "{context}: {completed:?}");
-            assert!(failed.is_empty(), "{context}: {failed:?}");
+            assert!(completed.is_empty() && failed.is_empty(), "{ctx}");
             not_attempted
         }
-        ArchiveOutcome::Completed(name) => {
-            panic!("{context}: extraction continued after cancellation: {name:?}")
-        }
+        ArchiveOutcome::Completed(n) => panic!("{ctx}: continued after cancel: {n:?}"),
     }
 }
 
 fn assert_failed_keeping(
     result: &Result<ArchiveOutcome<Option<String>>, ArchiveError>,
     name: &str,
-    context: &str,
+    ctx: &str,
 ) {
-    let kept = kept_in(name);
+    let kept = format!("{INVALID_ARCHIVE} Extracted entries remain in “{name}”.");
     assert!(
-        matches!(result, Err(ArchiveError::Failed(message)) if *message == kept),
-        "{context}: {result:?}"
+        matches!(result, Err(ArchiveError::Failed(m)) if *m == kept),
+        "{ctx}: {result:?}"
     );
 }
 
-fn assert_empty(directory: &Path, context: &str) -> Result<(), Box<dyn Error>> {
-    let names = names_in(directory)?;
+fn assert_empty(dir: &Path) -> Result<(), Box<dyn Error>> {
     assert!(
-        names.is_empty(),
-        "{context}: `{}` holds {names:?}",
-        directory.display()
+        fs::read_dir(dir)?.next().is_none(),
+        "`{}` not empty",
+        dir.display()
     );
     Ok(())
 }
 
-fn assert_entry_count(directory: &Path, count: usize, context: &str) -> Result<(), Box<dyn Error>> {
-    assert_eq!(
-        fs::read_dir(directory)?.count(),
-        count,
-        "{context}: entries of `{}`",
-        directory.display()
-    );
-    Ok(())
-}
-
-fn assert_contents(
-    directory: &Path,
-    files: &[(&str, &[u8])],
-    context: &str,
-) -> Result<(), Box<dyn Error>> {
-    for (name, contents) in files {
-        assert_eq!(
-            fs::read(directory.join(name))?,
-            *contents,
-            "{context}: contents of `{name}`"
-        );
+fn assert_contents(dir: &Path, files: &[(&str, &[u8])]) -> Result<(), Box<dyn Error>> {
+    for (n, c) in files {
+        assert_eq!(fs::read(dir.join(n))?, *c, "`{n}`");
     }
     Ok(())
 }
 
-fn assert_symlink(
-    path: &Path,
-    target: impl AsRef<Path>,
-    context: &str,
-) -> Result<(), Box<dyn Error>> {
-    let target = target.as_ref();
+fn assert_symlink(path: &Path, target: impl AsRef<Path>) -> Result<(), Box<dyn Error>> {
     assert!(
-        fs::symlink_metadata(path)?.file_type().is_symlink(),
-        "{context}: `{}` extracted as {}, not as a symlink to `{}`",
-        path.display(),
-        kind_of(path),
-        target.display()
+        fs::symlink_metadata(path)?.file_type().is_symlink()
+            && fs::read_link(path)? == target.as_ref()
     );
-    assert_eq!(fs::read_link(path)?, target, "{context}");
     Ok(())
 }
 
-fn assert_hard_link(link: &Path, original: &Path, context: &str) -> Result<(), Box<dyn Error>> {
-    assert_eq!(
-        fs::metadata(link)?.ino(),
-        fs::metadata(original)?.ino(),
-        "{context}: `{}` extracted as {}, not as a hard link to `{}`",
-        link.display(),
-        kind_of(link),
-        original.display()
-    );
+fn assert_hard_link(link: &Path, original: &Path) -> Result<(), Box<dyn Error>> {
+    assert_eq!(fs::metadata(link)?.ino(), fs::metadata(original)?.ino());
     Ok(())
 }
 
@@ -344,20 +256,12 @@ fn assert_mode_and_time(
     path: &Path,
     stored_mode: u32,
     modified: i64,
-    context: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let metadata = fs::metadata(path)?;
+    let meta = fs::metadata(path)?;
     assert_eq!(
-        format!("{:o}", metadata.permissions().mode() & 0o7777),
-        format!("{:o}", expected_mode(stored_mode)),
-        "{context}: mode of `{}` (stored {stored_mode:o})",
-        path.display()
+        meta.permissions().mode() & 0o7777,
+        expected_mode(stored_mode)
     );
-    assert_eq!(
-        metadata.mtime(),
-        modified,
-        "{context}: mtime of `{}`",
-        path.display()
-    );
+    assert_eq!(meta.mtime(), modified);
     Ok(())
 }
