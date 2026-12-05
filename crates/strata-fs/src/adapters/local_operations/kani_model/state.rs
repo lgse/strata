@@ -77,6 +77,7 @@ pub(in crate::adapters::local_operations) struct KState {
     pub allow_reserved_window: bool,
     pub source_moved_by_adversary: bool,
     pub to_raced_since_last_stat: bool,
+    pub probe_link_stat_pending: bool,
     pub caps: MountCapabilities,
     pub faults_remaining: u8,
     pub next_canon: u8,

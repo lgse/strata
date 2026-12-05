@@ -25,6 +25,7 @@ pub(crate) struct MountCapabilities {
     pub exchange: Option<bool>,
     pub hard_links: Option<bool>,
     pub links_keep_numbers: bool,
+    pub rename_over_file: Option<bool>,
     pub rename_over_empty_directory: Option<bool>,
     pub tmpfile: Option<bool>,
     pub tmpfile_link_through_proc: Option<bool>,

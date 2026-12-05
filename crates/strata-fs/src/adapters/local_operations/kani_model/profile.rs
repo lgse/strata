@@ -110,6 +110,10 @@ pub(in crate::adapters::local_operations) struct KExtraProfile {
     pub real_probe: bool,
     pub readonly_dir_refuses_move: bool,
     pub remove_originals_fails: bool,
+    pub stat_io_error: bool,
+    pub stat_io_error_non_final_only: bool,
+    pub race_probe_mutation: bool,
+    pub refuse_rename_over_file: bool,
 }
 
 impl Default for KExtraProfile {
@@ -124,6 +128,10 @@ impl Default for KExtraProfile {
             real_probe: false,
             readonly_dir_refuses_move: false,
             remove_originals_fails: false,
+            stat_io_error: false,
+            stat_io_error_non_final_only: false,
+            race_probe_mutation: false,
+            refuse_rename_over_file: false,
         }
     }
 }
