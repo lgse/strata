@@ -6,3 +6,4 @@
 //! reusing [`crate::adapters::local_operations::kani_model`].
 
 mod place;
+mod rename;
