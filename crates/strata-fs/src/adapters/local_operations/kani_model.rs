@@ -19,6 +19,5 @@ pub(super) use profile::{
 };
 #[allow(unused_imports)]
 pub(super) use state::{
-    DIR_CHILD, DIR_OPENED_FROM, DIR_OPENED_PARKED, DIR_OPENED_TO, DIR_ORIGINALS_0, DIR_ORIGINALS_1,
-    DIR_ROOT, DIR_SOURCE, KSlot, KState, SlotId,
+    DIR_CHILD, DIR_ORIGINALS_0, DIR_ORIGINALS_1, DIR_ROOT, DIR_SOURCE, KSlot, KState, SlotId,
 };

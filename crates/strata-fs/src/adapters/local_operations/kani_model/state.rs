@@ -17,9 +17,6 @@ pub(in crate::adapters::local_operations) const DIR_SOURCE: u8 = 1;
 pub(in crate::adapters::local_operations) const DIR_CHILD: u8 = 2;
 pub(in crate::adapters::local_operations) const DIR_ORIGINALS_0: u8 = 3;
 pub(in crate::adapters::local_operations) const DIR_ORIGINALS_1: u8 = 4;
-pub(in crate::adapters::local_operations) const DIR_OPENED_FROM: u8 = 5;
-pub(in crate::adapters::local_operations) const DIR_OPENED_TO: u8 = 6;
-pub(in crate::adapters::local_operations) const DIR_OPENED_PARKED: u8 = 7;
 /// Base tag for immutable per-inode directory handles (`DIR_PINNED_BASE + canon_id`).
 pub(super) const DIR_PINNED_BASE: u8 = 16;
 
@@ -70,10 +67,7 @@ pub(in crate::adapters::local_operations) struct KState {
     pub parked_in: u8,
     /// Tracks whether `parked` was stored under `"t"` (true) rather than `"s"` (false).
     pub parked_is_t: bool,
-    /// Pinned inode `canon_id`s for open directory handles (modeling open dir fds).
-    pub opened_from_canon: Option<u8>,
-    pub opened_to_canon: Option<u8>,
-    pub opened_parked_canon: Option<u8>,
+    /// Pinned inode `canon_id`s for open originals directory handles.
     pub originals_0_canon: Option<u8>,
     pub originals_1_canon: Option<u8>,
     pub other_hardlink: bool,
@@ -294,9 +288,6 @@ impl KState {
 
     pub(super) fn pin_dir_handle(&mut self, dir: u8, canon_id: u8) {
         match dir {
-            DIR_OPENED_FROM => self.opened_from_canon = Some(canon_id),
-            DIR_OPENED_TO => self.opened_to_canon = Some(canon_id),
-            DIR_OPENED_PARKED => self.opened_parked_canon = Some(canon_id),
             DIR_ORIGINALS_0 => self.originals_0_canon = Some(canon_id),
             DIR_ORIGINALS_1 => self.originals_1_canon = Some(canon_id),
             _ => {}
@@ -336,9 +327,6 @@ impl KState {
             return Some(SlotId::From);
         }
         let canon_id = match dir {
-            DIR_OPENED_FROM => self.opened_from_canon?,
-            DIR_OPENED_TO => self.opened_to_canon?,
-            DIR_OPENED_PARKED => self.opened_parked_canon?,
             DIR_ORIGINALS_0 => self.originals_0_canon?,
             DIR_ORIGINALS_1 => self.originals_1_canon?,
             _ => return None,

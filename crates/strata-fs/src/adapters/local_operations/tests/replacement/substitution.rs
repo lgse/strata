@@ -315,6 +315,7 @@ fn exchange_unconfirmed_move_aside_does_not_strand_staged_copy_in_originals()
     let (src, tgt) = setup_pair(root.path(), false)?;
     let dir_path = root.path().to_path_buf();
     let mut quirks = without_trash(0x4d44, Quirks::vfat());
+    quirks.lost_reply.push((Op::Rename, "target", Errno::IO));
     quirks.after.push((
         Op::Rename,
         "target",
