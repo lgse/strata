@@ -10,7 +10,8 @@ pub(in crate::adapters::local_operations) fn exchange(
     match fs.rename(from, to, RenameFlags::EXCHANGE) {
         Ok(()) => Ok(true),
         Err(error) if error == Errno::INVAL || is_unsupported(error) => {
-            Mount::new(fs, to.dir).learn(|capabilities| capabilities.exchange = Some(false));
+            let ops = OpsFs(fs);
+            Mount::new(&ops, to.dir).learn(|capabilities| capabilities.exchange = Some(false));
             Ok(false)
         }
         Err(Errno::XDEV) => Err(PlaceError::CrossDevice),
@@ -73,9 +74,10 @@ pub(in crate::adapters::local_operations) fn exchange_allowed(
     fs: &dyn FsOps,
     dir: BorrowedFd<'_>,
 ) -> bool {
+    let ops = OpsFs(fs);
     fs.statfs(dir)
         .is_some_and(|stat| EXCHANGE_FILESYSTEMS.contains(&(stat.kind as u32)))
-        && Mount::new(fs, dir).capabilities().exchange != Some(false)
+        && Mount::new(&ops, dir).capabilities().exchange != Some(false)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

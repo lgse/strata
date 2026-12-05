@@ -22,10 +22,7 @@ use super::{
     native_fs::{self, LocalFileIdentity, Recorded},
 };
 use crate::{
-    adapters::volume::{
-        LONGEST_NAME_NTFS_3G_RENAMES_OVER, MountCapabilities, MountKey, learn_mount_capability,
-        mount_capabilities,
-    },
+    adapters::volume::{LONGEST_NAME_NTFS_3G_RENAMES_OVER, MountCapabilities},
     model::hidden_names::HiddenName,
     services::{Attributes, InodeNumbers},
 };
@@ -88,8 +85,11 @@ fn at<'a>(dir: BorrowedFd<'a>, name: &'a OsStr) -> Entry<'a> {
 mod aside;
 mod exchange;
 mod mount;
+mod ops;
 mod rename;
 mod rungs;
+#[cfg(test)]
+mod tests;
 
 pub(super) use aside::*;
 pub(super) use exchange::*;
@@ -97,12 +97,22 @@ use mount::Mount;
 pub(super) use mount::{Feasibility, can_set_aside, links_hold, stages_folders};
 #[cfg(test)]
 pub(super) use mount::{Probed, probe};
+use ops::{OpsFs, PlaceEntry, PlacementFs};
 pub(super) use rename::*;
 
 pub(super) fn place(
     fs: &dyn FsOps,
     from: Entry<'_>,
     to: Entry<'_>,
+    expected: Option<LocalFileIdentity>,
+) -> Result<Placed, PlaceError> {
+    place_with(&OpsFs(fs), from.into(), to.into(), expected)
+}
+
+fn place_with<'a, F: PlacementFs>(
+    fs: &'a F,
+    from: PlaceEntry<'a, F::Dir<'a>>,
+    to: PlaceEntry<'a, F::Dir<'a>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
     if let Some(expected) = expected
@@ -121,7 +131,7 @@ pub(super) fn place_staged(
     to: Entry<'_>,
     expected: LocalFileIdentity,
 ) -> Result<Placed, PlaceError> {
-    ladder(fs, from, to, Some(expected))
+    ladder(&OpsFs(fs), from.into(), to.into(), Some(expected))
 }
 
 pub(super) fn publish_staged(
@@ -130,12 +140,21 @@ pub(super) fn publish_staged(
     to: Entry<'_>,
     expected: LocalFileIdentity,
 ) -> Result<Placed, PlaceError> {
+    publish_staged_with(&OpsFs(fs), from.into(), to.into(), expected)
+}
+
+fn publish_staged_with<'a, F: PlacementFs>(
+    fs: &'a F,
+    from: PlaceEntry<'a, F::Dir<'a>>,
+    to: PlaceEntry<'a, F::Dir<'a>>,
+    expected: LocalFileIdentity,
+) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, Some(expected), true)
 }
 
-fn verified(
-    fs: &dyn FsOps,
-    to: Entry<'_>,
+fn verified<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: Option<LocalFileIdentity>,
     placed: Result<Placed, PlaceError>,
 ) -> Result<Placed, PlaceError> {
@@ -152,20 +171,23 @@ fn verified(
     }
 }
 
-fn ladder(
-    fs: &dyn FsOps,
-    from: Entry<'_>,
-    to: Entry<'_>,
+fn ladder<'a, F: PlacementFs>(
+    fs: &'a F,
+    from: PlaceEntry<'a, F::Dir<'a>>,
+    to: PlaceEntry<'a, F::Dir<'a>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, expected, false)
 }
 
-fn stat_source(fs: &dyn FsOps, from: Entry<'_>) -> Result<EntryStat, PlaceError> {
+fn stat_source<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+) -> Result<EntryStat, PlaceError> {
     fs.stat(from, true).map_err(PlaceError::Io)
 }
 
-fn exists(fs: &dyn FsOps, entry: Entry<'_>) -> Result<bool, PlaceError> {
+fn exists<F: PlacementFs>(fs: &F, entry: PlaceEntry<'_, F::Dir<'_>>) -> Result<bool, PlaceError> {
     match fs.stat(entry, false) {
         Ok(_) => Ok(true),
         Err(Errno::NOENT) => Ok(false),
@@ -173,17 +195,31 @@ fn exists(fs: &dyn FsOps, entry: Entry<'_>) -> Result<bool, PlaceError> {
     }
 }
 
-fn link_reply_was_lost(fs: &dyn FsOps, to: Entry<'_>, source: &EntryStat) -> bool {
+fn link_reply_was_lost<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    source: &EntryStat,
+) -> bool {
     fs.stat(to, true)
         .is_ok_and(|target| target.identity == source.identity && target.nlink == source.nlink + 1)
         && fs
-            .names(at(to.dir, OsStr::new(".")))
+            .names(PlaceEntry::new(to.dir, OsStr::new(".")))
             .is_ok_and(|names| names.iter().any(|name| name == to.name))
 }
 
 pub(super) fn remove_if_unchanged(
     fs: &dyn FsOps,
     entry: Entry<'_>,
+    identity: LocalFileIdentity,
+    attributes: Option<Attributes>,
+    flags: AtFlags,
+) -> bool {
+    remove_if_unchanged_with(&OpsFs(fs), entry.into(), identity, attributes, flags)
+}
+
+fn remove_if_unchanged_with<F: PlacementFs>(
+    fs: &F,
+    entry: PlaceEntry<'_, F::Dir<'_>>,
     identity: LocalFileIdentity,
     attributes: Option<Attributes>,
     flags: AtFlags,
@@ -196,7 +232,7 @@ pub(super) fn remove_if_unchanged(
         native_fs::removable(
             recorded,
             &current,
-            || mount_profile::identity_at(fs, entry.dir),
+            || fs.identity_at(entry.dir),
             flags.contains(AtFlags::REMOVEDIR),
         )
     };
@@ -204,13 +240,21 @@ pub(super) fn remove_if_unchanged(
         && matches!(fs.unlink(entry, flags), Ok(()) | Err(Errno::NOENT))
 }
 
-fn placeholder_is_ours(fs: &dyn FsOps, to: Entry<'_>, placeholder: LocalFileIdentity) -> bool {
+fn placeholder_is_ours<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    placeholder: LocalFileIdentity,
+) -> bool {
     fs.stat(to, true)
         .is_ok_and(|current| current.identity == placeholder)
         && fs.names(to).is_ok_and(|names| names.is_empty())
 }
 
-fn remove_placeholder(fs: &dyn FsOps, to: Entry<'_>, placeholder: LocalFileIdentity) -> bool {
+fn remove_placeholder<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    placeholder: LocalFileIdentity,
+) -> bool {
     placeholder_is_ours(fs, to, placeholder) && fs.unlink(to, AtFlags::REMOVEDIR).is_ok()
 }
 
@@ -219,13 +263,21 @@ pub(super) fn contains(
     ancestor: LocalFileIdentity,
     dir: BorrowedFd<'_>,
 ) -> Option<bool> {
-    let mut current = fs.stat_fd(dir).ok()?;
+    contains_with(&OpsFs(fs), ancestor, dir)
+}
+
+fn contains_with<F: PlacementFs>(
+    fs: &F,
+    ancestor: LocalFileIdentity,
+    dir: F::Dir<'_>,
+) -> Option<bool> {
+    let mut current = fs.stat_dir(dir).ok()?;
     if current.identity == ancestor {
         return Some(true);
     }
     let mut handle = fs.open_parent(dir).ok()?;
     for _ in 0..4096 {
-        let parent = fs.stat_fd(handle.as_fd()).ok()?;
+        let parent = fs.stat_dir(F::borrow_dir(&handle)).ok()?;
         if parent.identity == ancestor {
             return Some(true);
         }
@@ -233,7 +285,7 @@ pub(super) fn contains(
             return Some(false);
         }
         current = parent;
-        handle = fs.open_parent(handle.as_fd()).ok()?;
+        handle = fs.open_parent(F::borrow_dir(&handle)).ok()?;
     }
     None
 }
@@ -262,6 +314,20 @@ pub(super) fn reserve_hidden_name<T>(
     Err(PlaceError::Exists)
 }
 
+fn reserve_hidden_name_with<F: PlacementFs, T>(
+    fs: &F,
+    hidden: HiddenName,
+    mut attempt: impl FnMut(&OsStr) -> Result<T, PlaceError>,
+) -> Result<(OsString, T), PlaceError> {
+    for name in std::iter::repeat_with(|| fs.fresh_hidden_name(hidden)).take(NAME_ATTEMPTS) {
+        match attempt(&name) {
+            Err(PlaceError::Exists) => continue,
+            result => return result.map(|value| (name, value)),
+        }
+    }
+    Err(PlaceError::Exists)
+}
+
 pub(super) fn creation_error(error: Errno) -> PlaceError {
     match error {
         Errno::EXIST => PlaceError::Exists,
@@ -278,15 +344,22 @@ pub(super) fn file_creation_error(error: Errno) -> PlaceError {
 }
 
 /// An entry being placed, and the name it goes to.
-#[derive(Clone, Copy)]
-struct Placing<'a> {
-    fs: &'a dyn FsOps,
-    from: Entry<'a>,
-    to: Entry<'a>,
+struct Placing<'a, F: PlacementFs> {
+    fs: &'a F,
+    from: PlaceEntry<'a, F::Dir<'a>>,
+    to: PlaceEntry<'a, F::Dir<'a>>,
 }
 
-fn first_placement(
-    placing: Placing<'_>,
+impl<F: PlacementFs> Clone for Placing<'_, F> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<F: PlacementFs> Copy for Placing<'_, F> {}
+
+fn first_placement<F: PlacementFs>(
+    placing: Placing<'_, F>,
     expected: Option<LocalFileIdentity>,
     require_private_stage: bool,
 ) -> Result<Placed, PlaceError> {
@@ -308,8 +381,8 @@ fn first_placement(
     rungs::fallback(placing, expected, error)
 }
 
-fn resolve(
-    placing: &Placing<'_>,
+fn resolve<F: PlacementFs>(
+    placing: &Placing<'_, F>,
     identity: Option<LocalFileIdentity>,
     error: Errno,
 ) -> Result<(), PlaceError> {
