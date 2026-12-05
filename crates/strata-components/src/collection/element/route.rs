@@ -186,12 +186,14 @@ fn after<S: 'static>(
             Effect::Intent(intent) => intents.push(intent),
         }
     }
-    if from == Source::Key && moved && !mode_set {
+    let key_move = from == Source::Key && moved;
+    if key_move && !mode_set {
         let st = (cfg.get_mut)(s).1;
         st.keyboard = true;
         st.hover_live = false;
     }
-    if moved && !matches!(from, Source::Pointer(_)) && !revealed {
+    let unrevealed_move = moved && !revealed;
+    if unrevealed_move && !matches!(from, Source::Pointer(_)) {
         let index = {
             let (src, st) = (cfg.get)(s);
             st.selection.cursor_index(src)
@@ -200,16 +202,8 @@ fn after<S: 'static>(
             reveal(s, index, tx);
         }
     }
-    // The menu opens before the host hears the selection its press made, so the host can tell a
-    // menu's target from a pick to follow.
-    let (menus, intents): (Vec<_>, Vec<_>) = intents
-        .into_iter()
-        .partition(|intent| matches!(intent, Intent::ContextMenu { .. }));
-    if let Some(f) = &cfg.on_intent {
-        for intent in menus {
-            f(s, intent, tx);
-        }
-    }
+    let (menus, intents): (Vec<_>, Vec<_>) = intents.into_iter().partition(opens_menu);
+    deliver(cfg, s, tx, menus);
     // The status line reads a band's count once its gesture ends, not at every step.
     {
         let (src, st) = (cfg.get_mut)(s);
@@ -229,6 +223,16 @@ fn after<S: 'static>(
     {
         f(s, tx);
     }
+    deliver(cfg, s, tx, intents);
+}
+
+/// A context menu is handed over before the selection its press made, so the host can tell the
+/// menu's target from a pick to follow.
+fn opens_menu(intent: &Intent) -> bool {
+    matches!(intent, Intent::ContextMenu { .. })
+}
+
+fn deliver<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx, intents: Vec<Intent>) {
     if let Some(f) = &cfg.on_intent {
         for intent in intents {
             f(s, intent, tx);

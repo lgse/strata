@@ -542,6 +542,12 @@ fn activation_for_click(
     }
 }
 
+fn report_reclick(g: &Gesture, id: EntryId, activate: Option<ActivateBy>, s: &mut dyn Surface) {
+    if let (1, true, None) = (g.count, g.sole_before, activate) {
+        s.emit(Outcome::Reclicked { id });
+    }
+}
+
 fn arms_slow_rename(g: &Gesture, id: EntryId, activates: bool, settings: &PointerSettings) -> bool {
     let mods = g.press.mods;
     let plain_name = g.count == 1 && !mods.alt && !mods.logo && g.press.spot == Spot::Name;
@@ -571,9 +577,7 @@ fn primary_release(
     }
     let kind = s.source().entry(index).kind;
     let activate = activation_for_click(g.count, id, kind, settings);
-    if g.count == 1 && g.sole_before && activate.is_none() {
-        s.emit(Outcome::Reclicked { id });
-    }
+    report_reclick(g, id, activate, s);
     if arms_slow_rename(g, id, activate.is_some(), settings) {
         return Some(settings.double_click.as_secs_f64());
     }
