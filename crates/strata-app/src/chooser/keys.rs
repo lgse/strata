@@ -374,12 +374,7 @@ pub(crate) fn handoff_in_view(app: &mut App, press: &KeyPress, tx: &mut Tx) -> O
 }
 
 fn is_save_chooser(app: &App) -> bool {
-    app.chooser.active.as_ref().is_some_and(|active| {
-        matches!(
-            active.request.kind,
-            ChooserKind::SaveFile { .. } | ChooserKind::SaveFiles { .. }
-        )
-    })
+    app.chooser.is_save()
 }
 
 fn is_save_file_chooser(app: &App) -> bool {
@@ -401,14 +396,7 @@ fn can_choose_folder(app: &App, at: &Situation) -> bool {
 }
 
 fn is_tenxer_save_view(app: &App, at: &Situation) -> bool {
-    shell::preferences(app).tenxer_mode
-        && at.in_view()
-        && app.chooser.active.as_ref().is_some_and(|active| {
-            matches!(
-                active.request.kind,
-                ChooserKind::SaveFile { .. } | ChooserKind::SaveFiles { .. }
-            )
-        })
+    shell::preferences(app).tenxer_mode && at.in_view() && app.chooser.is_save()
 }
 
 fn is_tenxer_save_file_view(app: &App, at: &Situation) -> bool {
