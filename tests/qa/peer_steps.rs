@@ -3,23 +3,24 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    path::Path,
+    path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
+use gio::prelude::FileExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use strata_test_peer::protocol::{Action, Offer, Payload};
 
 use crate::{
-    Application, BINARY, COMMAND_TIMEOUT, DEFAULT_WAIT, FFMPEG_TIMEOUT, Launch, POLL_INTERVAL,
-    QA_ENVIRONMENT, REPOSITORY, RUNNER_OWNED_ENVIRONMENT, XDG_DIRECTORIES,
+    Application, COMMAND_TIMEOUT, DEFAULT_WAIT, FFMPEG_TIMEOUT, Launch, POLL_INTERVAL,
+    QA_ENVIRONMENT, RUNNER_OWNED_ENVIRONMENT, XDG_DIRECTORIES,
     drive::Context,
     fs_check::{PngCheck, TarText, contained},
     fs_helpers::{check_png, percent_decoded},
     peers,
     process::{spawn, terminate},
-    variables::PYTHON,
 };
 
 /// `services::remote_download::DOWNLOAD_PREFIX`; only such directories may be discarded.
@@ -39,6 +40,8 @@ pub(crate) struct LaunchStep {
 pub(crate) struct Relaunch {
     pub(crate) directory: Option<String>,
     #[serde(default)]
+    pub(crate) plain: bool,
+    #[serde(default)]
     pub(crate) env: BTreeMap<String, String>,
     stdout: Option<String>,
     stderr: Option<String>,
@@ -46,6 +49,9 @@ pub(crate) struct Relaunch {
 
 impl Relaunch {
     pub(crate) fn check(&self) -> Result<(), String> {
+        if self.plain && self.directory.is_some() {
+            return Err("a plain restart has no directory".to_owned());
+        }
         if self.stdout.is_some() != self.stderr.is_some() {
             return Err("a restart gives both stdout and stderr, or neither".to_owned());
         }
@@ -134,8 +140,6 @@ pub(crate) struct ForeignStep {
 pub(crate) struct ForeignPaths {
     #[serde(default)]
     pub(crate) paths: Vec<String>,
-    /// Content offered as it is, like a browser's: each MIME type with the
-    /// file holding its bytes.
     #[serde(default)]
     pub(crate) offers: Vec<ForeignOffer>,
     #[serde(default)]
@@ -253,7 +257,7 @@ pub(crate) fn peer_step(
         })
     } else if object.contains_key("http") {
         parsed::<HttpStep>(object, "http").and_then(|step| {
-            let server = peers::ImageServer::start(gtk::glib::base64_decode(&step.http))
+            let server = peers::ImageServer::start(glib::base64_decode(&step.http))
                 .map_err(PeerError::Harness)?;
             keep(notes, &step.name, json!(server.url));
             peers.server = Some(server);
@@ -283,29 +287,59 @@ pub(crate) fn peer_step(
                     "a foreign drag source already runs; stop it first".to_owned(),
                 ));
             }
-            let mut arguments = Vec::new();
-            if step.foreign.move_only {
-                arguments.push("--move-only".to_owned());
+            let mut offers = Vec::new();
+            if !step.foreign.paths.is_empty() {
+                let mut uris = String::new();
+                for path in &step.foreign.paths {
+                    uris.push_str(&gio::File::for_path(path).uri());
+                    uris.push_str("\r\n");
+                }
+                offers.push(Offer::text("text/uri-list", &uris));
             }
             for offer in &step.foreign.offers {
-                arguments.extend(["--offer".to_owned(), offer.mime.clone(), offer.path.clone()]);
+                offers.push(Offer {
+                    mime: offer.mime.clone(),
+                    data: Payload::File(PathBuf::from(&offer.path)),
+                });
             }
-            arguments.push("--".to_owned());
-            arguments.extend(step.foreign.paths.iter().cloned());
+            if offers.is_empty() {
+                return Err(PeerError::Harness(
+                    "foreign drag source must offer paths or MIME content".to_owned(),
+                ));
+            }
+            let actions = if step.foreign.move_only {
+                vec![Action::Move]
+            } else {
+                vec![Action::Copy]
+            };
             let source = peers::ForeignSource::start(
-                PYTHON,
-                Path::new(REPOSITORY),
-                &arguments,
+                offers,
+                actions,
                 &context.launch.helper_environment(),
                 &context.launch.log.with_file_name("foreign-drag-source.log"),
             )
             .map_err(PeerError::Harness)?;
+            let mut bounds = None;
+            let mut peer_error = None;
             let found = wait_until(step.timeout_ms, step.message.as_deref(), || {
-                source.bounds().is_some()
+                match source.bounds() {
+                    Ok(Some(found)) => {
+                        bounds = Some(found);
+                        true
+                    }
+                    Ok(None) => false,
+                    Err(error) => {
+                        peer_error = Some(error);
+                        true
+                    }
+                }
             });
-            let request = json!({ "keep": source.bounds(), "as": step.name });
             peers.foreign = Some(source);
             found?;
+            if let Some(error) = peer_error {
+                return Err(PeerError::Harness(error));
+            }
+            let request = json!({ "keep": bounds, "as": step.name });
             application
                 .send(&request, COMMAND_TIMEOUT)
                 .map(|reply| Some((request, reply)))
@@ -317,10 +351,20 @@ pub(crate) fn peer_step(
                 .foreign
                 .as_ref()
                 .ok_or_else(|| PeerError::Harness("no foreign drag source runs".to_owned()))?;
+            let mut peer_error = None;
             wait_until(step.timeout_ms, step.message.as_deref(), || {
-                source.label().as_deref() == Some(step.foreign_label.as_str())
-            })
-            .map(|()| None)
+                match source.label() {
+                    Ok(label) => label.as_deref() == Some(step.foreign_label.as_str()),
+                    Err(error) => {
+                        peer_error = Some(error);
+                        true
+                    }
+                }
+            })?;
+            if let Some(error) = peer_error {
+                return Err(PeerError::Harness(error));
+            }
+            Ok(None)
         })
     } else if object.contains_key("foreign_stop") {
         drop(peers.foreign.take());
@@ -372,7 +416,8 @@ fn launch_instance(launch: &Launch, step: &LaunchStep) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let errors = output.try_clone().map_err(|error| error.to_string())?;
     // A second instance hands its arguments over and exits; its trace is all startup.
-    let (mut command, _capture) = launch.command(BINARY)?;
+    let binary = launch.binary()?;
+    let (mut command, _capture) = launch.command(&binary)?;
     let mut child = spawn(
         command
             .args(&arguments)
@@ -383,7 +428,7 @@ fn launch_instance(launch: &Launch, step: &LaunchStep) -> Result<(), String> {
             .stdout(output)
             .stderr(errors),
     )
-    .map_err(|error| format!("cannot start {BINARY}: {error}"))?;
+    .map_err(|error| format!("cannot start {binary}: {error}"))?;
     let deadline = Instant::now() + LAUNCH_TIMEOUT_ARGUMENTS;
     loop {
         match child.try_wait().map_err(|error| error.to_string())? {
@@ -479,8 +524,6 @@ fn portal_response(
         .as_ref()
         .map_or(Ok(()), |png| check_png(first, png).map_err(failed));
     if check.discard {
-        // Only a `services::remote_download` directory straight in the
-        // temporary directory, named with its `DOWNLOAD_PREFIX`.
         let parent = first
             .parent()
             .filter(|parent| {

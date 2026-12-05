@@ -2,7 +2,7 @@ name: Integrations
 
 on:
   push:
-    branches: [main]
+    branches: [main, strata-next]
     paths:
       - integrations/**
       - scripts/integration_tests.py

@@ -39,9 +39,61 @@ const FILE_MANAGER_STATE_FILE: &str = "state.toml";
 const INODE_DIRECTORY: &str = "inode/directory";
 
 pub const PACKAGE_PROVIDED: &str = "The package that installed this build provides its desktop integrations. Configure them in your system configuration instead.";
+pub const PORTAL_RESTART_WARNING: &str = "Could not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing.";
 
-/// A `STRATA_INTEGRATIONS=package` build never writes, removes, or refreshes the
-/// files its package ships.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PortalInstallOutcome {
+    pub config: PathBuf,
+    pub restart_needed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PortalUninstallOutcome {
+    pub preserved_edits: bool,
+    pub restart_needed: bool,
+}
+
+impl PortalUninstallOutcome {
+    fn cli_report(self) -> String {
+        let mut report = String::from("Removed the per-user Strata file chooser integration.");
+        if self.preserved_edits {
+            report.push_str("\nKept the remaining portal configuration and removed only Strata.");
+        }
+        if self.restart_needed {
+            report.push('\n');
+            report.push_str(PORTAL_RESTART_WARNING);
+        }
+        report
+    }
+}
+
+impl PortalInstallOutcome {
+    pub fn localized_message(&self) -> String {
+        let summary = rust_i18n::t!(
+            "Installed Strata as the per-user file chooser.\nConfiguration: %{path}",
+            path = self.config.display()
+        )
+        .into_owned();
+        if self.restart_needed {
+            format!("{summary}\n{}", crate::i18n::tr(PORTAL_RESTART_WARNING))
+        } else {
+            summary
+        }
+    }
+
+    fn cli_report(&self) -> String {
+        let mut report = format!(
+            "Installed Strata as the per-user file chooser.\nConfiguration: {}",
+            self.config.display()
+        );
+        if self.restart_needed {
+            report.push('\n');
+            report.push_str(PORTAL_RESTART_WARNING);
+        }
+        report
+    }
+}
+
 fn require_runtime_integrations() -> Result<(), String> {
     if crate::build_info::runtime_integrations_enabled() {
         Ok(())
@@ -50,7 +102,7 @@ fn require_runtime_integrations() -> Result<(), String> {
     }
 }
 
-pub fn install() -> Result<String, String> {
+pub fn install_outcome() -> Result<PortalInstallOutcome, String> {
     require_runtime_integrations()?;
     let executable = crate::services::installed_executable().map_err(|error| {
         rust_i18n::t!(
@@ -62,28 +114,31 @@ pub fn install() -> Result<String, String> {
     let context = SetupContext::from_environment()?;
     let config = install_at(&context, &executable)?;
     dismiss_prompt_at(&context)?;
-    let restart_warning = refresh_portals();
-    Ok(format!(
-        "Installed Strata as the per-user file chooser.\nConfiguration: {}{}",
-        config.display(),
-        restart_warning
-    ))
+    let restart_needed = !refresh_portals().is_empty();
+    Ok(PortalInstallOutcome {
+        config,
+        restart_needed,
+    })
 }
 
-pub fn uninstall() -> Result<String, String> {
+pub fn install() -> Result<String, String> {
+    install_outcome().map(|outcome| outcome.cli_report())
+}
+
+pub fn uninstall_outcome() -> Result<PortalUninstallOutcome, String> {
     require_runtime_integrations()?;
     let context = SetupContext::from_environment()?;
     let preserved_edits = uninstall_at(&context)?;
     dismiss_prompt_at(&context)?;
-    let restart_warning = refresh_portals();
-    let edit_note = if preserved_edits {
-        "\nKept the remaining portal configuration and removed only Strata."
-    } else {
-        ""
-    };
-    Ok(format!(
-        "Removed the per-user Strata file chooser integration.{edit_note}{restart_warning}"
-    ))
+    let restart_needed = !refresh_portals().is_empty();
+    Ok(PortalUninstallOutcome {
+        preserved_edits,
+        restart_needed,
+    })
+}
+
+pub fn uninstall() -> Result<String, String> {
+    uninstall_outcome().map(PortalUninstallOutcome::cli_report)
 }
 
 pub fn install_file_manager() -> Result<String, String> {
@@ -403,8 +458,6 @@ fn reload_dbus_config() -> bool {
     )
 }
 
-/// A session bus that accepts the connection but never answers the handshake blocks
-/// gdbus, systemctl and xdg-mime's dbus-send before their own timeouts start.
 const SESSION_COMMAND_DEADLINE: Duration = Duration::from_secs(5);
 
 fn succeeds_within(command: &mut Command) -> bool {
@@ -412,8 +465,6 @@ fn succeeds_within(command: &mut Command) -> bool {
     output_within(command, SESSION_COMMAND_DEADLINE).is_some_and(|output| output.status.success())
 }
 
-/// Runs the command in its own process group so a stuck helper started by a wrapper
-/// script is killed along with it.
 fn output_within(command: &mut Command, limit: Duration) -> Option<Output> {
     use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
@@ -899,8 +950,6 @@ fn secure_executable_for_user(
     Ok(path)
 }
 
-/// Distributions that give each user a private group and a umask of 002 leave the user's own
-/// folders group-writable. A group the databases do not describe counts as shared.
 fn group_is_private(user: u32, group: u32, passwd: &str, groups: &str) -> bool {
     let mut name = None;
     for fields in passwd
@@ -1261,13 +1310,15 @@ fn path_error(action: &str, path: &Path, error: io::Error) -> String {
 }
 
 fn refresh_portals() -> &'static str {
-    let backend_stopped = run_trusted("systemctl", &["--user", "stop", PORTAL_BACKEND_UNIT]);
-    let dbus_reloaded = reload_dbus_config();
-    let portal_restarted = run_trusted(
-        "systemctl",
-        &["--user", "restart", "xdg-desktop-portal.service"],
-    );
-    if backend_stopped && dbus_reloaded && portal_restarted {
+    let steps = [
+        run_trusted("systemctl", &["--user", "stop", PORTAL_BACKEND_UNIT]),
+        reload_dbus_config(),
+        run_trusted(
+            "systemctl",
+            &["--user", "restart", "xdg-desktop-portal.service"],
+        ),
+    ];
+    if steps.into_iter().all(|ok| ok) {
         ""
     } else {
         "\nCould not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing."

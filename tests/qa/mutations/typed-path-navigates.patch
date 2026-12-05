@@ -1,0 +1,17 @@
+diff --git a/crates/strata-app/src/location/intents.rs b/crates/strata-app/src/location/intents.rs
+--- a/crates/strata-app/src/location/intents.rs
++++ b/crates/strata-app/src/location/intents.rs
+@@ -104,10 +104,9 @@ fn submit(app: &mut App, text: &str, tx: &mut Tx) {
+     shell::publish(app);
+     let previous = app.browser.active_location();
+     let browser = app.browser.clone();
+-    let opened = credentials_from_location_input(text).and_then(|(input, credentials)| {
+-        browser
+-            .navigate_input_located(&input, None)
+-            .map(|target| (input, target, credentials))
++    let opened = credentials_from_location_input(text).and_then(|(_, _)| {
++        let _ = &browser;
++        Err(strata_fs::services::LocationValidationError::Missing)
+     });
+     match opened {
+         Ok((input, target, credentials)) => {

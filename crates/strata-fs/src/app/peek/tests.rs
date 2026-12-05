@@ -5,8 +5,11 @@ use std::ffi::OsString;
 use super::*;
 use crate::model::{EntryKind, MetadataValue};
 
-fn entry() -> FileEntry {
-    FileEntry {
+#[test]
+fn peek_state_rejects_stale_requests_and_distinguishes_ready_from_empty() {
+    let mut populated = PeekState::new(0, Location::local("/home/project"), RequestId(7));
+    assert!(populated.accepts(RequestId(7)) && !populated.accepts(RequestId(6)));
+    populated.append(&[FileEntry {
         location: Location::local("/home/project/child"),
         native_name: OsString::from("child"),
         thumbnail_path: None,
@@ -23,21 +26,7 @@ fn entry() -> FileEntry {
         duration_seconds: MetadataValue::Unknown,
         listable: MetadataValue::Unknown,
         recent_uri: None,
-    }
-}
-
-#[test]
-fn stale_requests_are_not_accepted() {
-    let peek = PeekState::new(0, Location::local("/home/project"), RequestId(7));
-
-    assert!(peek.accepts(RequestId(7)));
-    assert!(!peek.accepts(RequestId(6)));
-}
-
-#[test]
-fn completion_distinguishes_visible_entries_from_empty_results() {
-    let mut populated = PeekState::new(0, Location::local("/home/project"), RequestId(1));
-    populated.append(&[entry()]);
+    }]);
     populated.finish();
     assert_eq!(populated.load_state, LoadState::Ready);
 

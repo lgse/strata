@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+
+use rune::Tx;
+use strata_components::sidebar::Step;
+use strata_desktop::{
+    keys::{Keys as Shown, Modifiers, bindings::SIDEBAR},
+    settings::Preferences,
+};
+
+use super::initial_step;
+use crate::{
+    App,
+    commands::{Action, Call, Keys, Outcome, Stage},
+    location::labels::with_keys,
+    shell::{self, Face},
+};
+
+pub(super) const TOGGLE: Action<App> = Action::new("toggle-sidebar", stepped)
+    .command(SIDEBAR)
+    .keys(&[Keys::at(
+        Stage::SidebarCommands,
+        &[SIDEBAR.ignoring(Modifiers::empty())],
+    )]);
+
+fn stepped(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if app.chooser.is_confined() {
+        return Outcome::Ran;
+    }
+    if !app.sidebar.started {
+        super::start(app, Some(tx));
+    }
+    let step = app.sidebar.state.width.advance();
+    app.sidebar.state.scroll_bar.release();
+    if !app.browser.is_chooser_mode() {
+        shell::saved(app).change(|settings| save(settings, step));
+    }
+    if step == Step::Hidden {
+        super::leave_hidden_sidebar(app, tx);
+    }
+    Outcome::Ran
+}
+
+/// Reveals a hidden sidebar to full width, persisting unless in chooser mode.
+pub(super) fn reveal_if_hidden(app: &mut App) -> bool {
+    if app.sidebar.state.width.shown() != Step::Hidden {
+        return false;
+    }
+    let step = app.sidebar.state.width.advance();
+    app.sidebar.state.scroll_bar.release();
+    if !app.browser.is_chooser_mode() {
+        shell::saved(app).change(|settings| save(settings, step));
+    }
+    true
+}
+
+fn save(settings: &mut Preferences, step: Step) {
+    match step {
+        Step::Full => {
+            settings.sidebar_compact = false;
+            settings.sidebar_expanded = true;
+        }
+        Step::Rail => settings.sidebar_compact = true,
+        Step::Hidden => settings.sidebar_expanded = false,
+    }
+}
+
+/// What shows: before the sidebar's first poll, the window's initial step.
+fn shown(app: &App) -> Step {
+    if app.sidebar.started {
+        return app.sidebar.state.width.shown();
+    }
+    initial_step(app)
+}
+
+pub(crate) fn toggle_face(app: &App) -> Face {
+    let keys = Shown::One(SIDEBAR.shown());
+    let shown = shown(app);
+    let (next, keyless) = match shown {
+        Step::Full => ("Compact sidebar (%{keys})", "Compact sidebar"),
+        Step::Rail => ("Hide sidebar (%{keys})", "Hide sidebar"),
+        Step::Hidden => ("Show sidebar (%{keys})", "Show sidebar"),
+    };
+    Face {
+        name: with_keys("Toggle sidebar (%{keys})", Some("Toggle sidebar"), keys),
+        tooltip: Some(with_keys(next, Some(keyless), keys)),
+        checked: Some(shown != Step::Hidden),
+    }
+}

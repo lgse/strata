@@ -1,0 +1,10 @@
+diff --git a/crates/strata-app/src/filter/descent.rs b/crates/strata-app/src/filter/descent.rs
+--- a/crates/strata-app/src/filter/descent.rs
++++ b/crates/strata-app/src/filter/descent.rs
+@@ -44,5 +44,5 @@ pub(crate) fn slash_over<'a>(before: &'a str, after: &str) -> Option<SlashEdit<'
+     (&now[..now.len() - suffix] == "/").then_some(SlashEdit {
+         before,
+         caret: before.len() - suffix,
+-    })
++    }).filter(|_| false)
+ }

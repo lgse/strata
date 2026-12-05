@@ -9,11 +9,17 @@ hardware acceleration. None of them are required.
 
 ## Installation
 
-- If you can, authenticate GitHub CLI before running the
-  [installer](../README.md#interactive-installation). The installer then also
-  verifies the release archive's provenance instead of relying on its checksum
-  alone. A [manual installation](../README.md#manual-installation) can run the
-  same `gh attestation verify` check before extracting the archive.
+- The [installer](../README.md#interactive-installation) (`install.sh`) requires
+  `openssl` and authenticates every release through its Ed25519-signed manifest
+  (`strata-update-manifest.json` and `strata-update-manifest.signatures.json`)
+  against the public keys pinned in `RELEASE_PUBLIC_KEYS` before downloading the
+  archive, then verifies the archive's signed size and SHA-256. It never uses
+  `.sha256` files or `gh attestation verify` and fails closed if a release lacks
+  a valid signed manifest (see [Signed in-app updates](signed-updates.md#installer)).
+- For additional provenance verification, you can run `gh attestation verify` on
+  `install.sh` before executing it, or on the release archive during a
+  [manual installation](../README.md#manual-installation) alongside verifying
+  the manifest with `openssl pkeyutl -verify -rawin`.
 - Package-managed installations are updated only by the system package manager.
 
 ## Updates

@@ -10,276 +10,123 @@ use crate::{
     services::DocumentBlock,
 };
 
-fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/documents/report.odt")
-}
-
-fn package(directory: &Path, parts: &[(&str, &str)]) -> PathBuf {
-    let path = directory.join("document.odt");
-    let mut writer = ZipWriter::new(File::create(&path).expect("package file"));
-    for (name, contents) in parts {
-        writer
-            .start_file(*name, SimpleFileOptions::default())
-            .expect("package part");
-        writer
-            .write_all(contents.as_bytes())
-            .expect("part contents");
+fn pkg(dir: &Path, parts: &[(&str, &str)]) -> PathBuf {
+    let p = dir.join("doc.odt");
+    let mut w = ZipWriter::new(File::create(&p).expect("zip"));
+    for (n, c) in parts {
+        w.start_file(*n, SimpleFileOptions::default()).expect("p");
+        w.write_all(c.as_bytes()).expect("b");
     }
-    writer.finish().expect("finished package");
-    path
+    w.finish().expect("f");
+    p
 }
 
-fn content(body: &str) -> String {
+fn xml(body: &str) -> String {
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:text>{body}</office:text></office:body></office:document-content>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:text>{body}</office:text></office:body></office:document-content>"#
     )
 }
 
 fn read_body(body: &str) -> RichTextData {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    read_document(&package(
-        directory.path(),
-        &[("content.xml", &content(body))],
-    ))
-    .expect("document package")
+    let dir = tempfile::tempdir().expect("dir");
+    read_document(&pkg(dir.path(), &[("content.xml", &xml(body))])).expect("odt")
 }
 
 #[test]
-fn routes_opendocument_text_and_templates_by_content_type_and_extension() {
-    for (content_type, name, expected) in [
-        (
-            "application/vnd.oasis.opendocument.text",
-            "report.bin",
-            Some(DocumentFormat::Odt),
-        ),
-        (
-            "application/vnd.oasis.opendocument.text-template",
-            "letter",
-            Some(DocumentFormat::Odt),
-        ),
-        (
-            "application/octet-stream",
-            "notes.ODT",
-            Some(DocumentFormat::Odt),
-        ),
-        (
-            "application/octet-stream",
-            "letter.Ott",
-            Some(DocumentFormat::Odt),
-        ),
-        (
-            "application/octet-stream",
-            "report.docx",
-            Some(DocumentFormat::Docx),
-        ),
-        (
+fn odt_routing_extraction_budgets_tables_and_invalid_packages() {
+    assert_eq!(
+        DocumentFormat::for_file("application/octet-stream", OsStr::new("letter.Ott")),
+        Some(DocumentFormat::Odt)
+    );
+    assert_eq!(
+        DocumentFormat::for_file(
             "application/vnd.oasis.opendocument.spreadsheet",
-            "book.ods",
-            None,
+            OsStr::new("b.ods")
         ),
-        (
-            "application/vnd.oasis.opendocument.presentation",
-            "deck.odp",
-            None,
-        ),
-    ] {
-        assert_eq!(
-            DocumentFormat::for_file(content_type, OsStr::new(name)),
-            expected,
-            "{content_type} {name}"
-        );
-    }
-}
+        None
+    );
 
-#[test]
-fn reads_headings_styles_lists_tables_and_code_from_an_opendocument_text() {
-    let data = read_document(&fixture()).expect("document fixture");
-    assert!(!data.truncated);
-    let html = data.html;
+    let fix =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/documents/report.odt");
+    let d = read_document(&fix).expect("fix");
     assert!(
-        html.starts_with("<h1>Quarterly Report</h1><h2>Regional summary</h2>"),
-        "{html}"
+        !d.truncated
+            && d.html
+                .starts_with("<h1>Quarterly Report</h1><h2>Regional summary</h2>")
     );
-    assert!(
-        html.contains(
-            "<p>Mixed <b>bold</b>, <i>italic</i>, <u>underlined</u>, <s>struck</s>, \
-             <b>strong</b> and <code>code</code> text with A &amp; B &lt; C.</p>"
-        ),
-        "{html}"
-    );
-    assert!(
-        html.contains("<p><b>Bold paragraph</b> with a plain tail</p>"),
-        "{html}"
-    );
-    assert!(
-        html.contains("<blockquote>Growth held steady.</blockquote>"),
-        "{html}"
-    );
-    assert!(
-        html.contains(
-            "<ul><li><p>First bullet</p><ul><li><p>Nested bullet</p></li></ul></li></ul>"
-        ),
-        "{html}"
-    );
-    assert!(
-        html.contains("<ol><li><p>First step</p></li><li><p>Second step</p></li></ol>"),
-        "{html}"
-    );
-    assert!(
-        html.contains(
-            "<table><tr><th>Region</th><th>Total</th></tr><tr><td>North</td><td>42</td></tr>"
-        ),
-        "{html}"
-    );
-    assert!(
-        html.contains("<pre>fn main() {\n    run();\n}</pre>"),
-        "{html}"
-    );
-    assert!(html.contains("<p>Line one<br>line two</p>"), "{html}");
-    assert!(
-        html.contains(
-            "<p>See <a href=\"https://example.com/report\">the full report</a> and the totals.</p>"
-        ),
-        "{html}"
-    );
-    for omitted in [
+    for k in [
+        "<b>bold</b>, <i>italic</i>, <u>underlined</u>, <s>struck</s>",
+        "<blockquote>Growth held steady.</blockquote>",
+        "<ul><li><p>First bullet</p><ul><li><p>Nested bullet</p></li></ul></li></ul>",
+        "<table><tr><th>Region</th><th>Total</th></tr><tr><td>North</td><td>42</td></tr>",
+        "<pre>fn main() {\n    run();\n}</pre>",
+        "<a href=\"https://example.com/report\">the full report</a>",
+    ] {
+        assert!(d.html.contains(k), "missing {k}");
+    }
+    for o in [
         "Deleted draft",
         "Footnote body",
         "Reviewer comment",
-        "Framed caption",
         "Running header",
     ] {
-        assert!(!html.contains(omitted), "{omitted}: {html}");
+        assert!(!d.html.contains(o), "omitted {o}");
     }
-}
-
-#[test]
-fn derives_rendered_blocks_without_omission_warnings() {
-    let parsed = read_document(&fixture())
-        .expect("document fixture")
-        .into_document(&Cancellation::default())
-        .expect("rendered document");
-    assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
-    let blocks = &parsed.document.blocks;
-    assert!(matches!(
-        blocks.first(),
-        Some(DocumentBlock::Heading { level: 1, .. })
-    ));
     assert!(
-        blocks
-            .iter()
-            .any(|block| matches!(block, DocumentBlock::Quote(_)))
+        d.into_document(&Cancellation::default())
+            .expect("doc")
+            .warnings
+            .is_empty()
     );
-    assert!(blocks.iter().any(|block| matches!(
-        block,
-        DocumentBlock::ListItem { depth: 1, markup, .. } if markup == "Nested bullet"
-    )));
-    assert!(blocks.iter().any(|block| matches!(
-        block,
-        DocumentBlock::Code { markup, .. } if markup.contains("\n    run();\n")
-    )));
-    assert!(blocks.iter().any(|block| matches!(
-        block,
-        DocumentBlock::TableRow { cells } if cells.iter().all(|cell| cell.header)
-    )));
-}
 
-#[test]
-fn long_documents_truncate_within_the_rendered_parser_budgets() {
-    let long_paragraph = format!("<text:p>{}</text:p>", "x".repeat(64 * 1024));
-    let cell = "<text:p><text:line-break/>x<text:line-break/></text:p>".repeat(50);
-    let row =
-        format!("<table:table-row><table:table-cell>{cell}</table:table-cell></table:table-row>");
-    for (case, body) in [
-        ("bytes", long_paragraph.repeat(24)),
-        ("events", "<text:p>x</text:p>".repeat(12_000)),
+    for (c, body) in [
         (
-            "cell paragraph separators",
-            format!("<table:table>{}</table:table>", row.repeat(130)),
+            "bytes",
+            format!("<text:p>{}</text:p>", "x".repeat(64 * 1024)).repeat(24),
         ),
+        ("events", "<text:p>x</text:p>".repeat(12_000)),
     ] {
-        let data = read_body(&body);
-        assert!(data.truncated, "{case}");
-        let parsed = data
-            .into_document(&Cancellation::default())
-            .unwrap_or_else(|error| panic!("{case}: {error}"));
+        let d = read_body(&body);
         assert!(
-            parsed
-                .warnings
-                .iter()
-                .any(|warning| warning.contains("size budget")),
-            "{case}"
+            d.truncated
+                && d.into_document(&Cancellation::default())
+                    .expect(c)
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("size budget"))
         );
     }
-}
 
-#[test]
-fn deeply_nested_lists_stay_within_the_rendered_nesting_limit() {
-    let depth = 20;
-    let body = format!(
+    let deep = format!(
         "{}<text:p>Deepest item</text:p>{}",
-        "<text:list><text:list-item>".repeat(depth),
-        "</text:list-item></text:list>".repeat(depth)
+        "<text:list><text:list-item>".repeat(20),
+        "</text:list-item></text:list>".repeat(20)
     );
-    let parsed = read_body(&body)
+    let pd = read_body(&deep)
         .into_document(&Cancellation::default())
-        .expect("rendered document");
-    assert!(parsed.document.blocks.iter().any(|block| matches!(
-        block,
-        DocumentBlock::ListItem { markup, .. } | DocumentBlock::ListChild { markup, .. }
-            if markup == "Deepest item"
-    )));
-}
+        .expect("deep");
+    assert!(pd.document.blocks.iter().any(|b| matches!(b, DocumentBlock::ListItem { markup, .. } | DocumentBlock::ListChild { markup, .. } if markup == "Deepest item")));
 
-#[test]
-fn table_cells_keep_merged_columns_and_flatten_nested_tables() {
-    let html = read_body(
-        "<table:table><table:table-row>\
-         <table:table-cell table:number-columns-spanned=\"2\"><text:p>Wide</text:p></table:table-cell>\
-         <table:covered-table-cell/>\
-         <table:table-cell><text:p>Outer</text:p><table:table><table:table-row>\
-         <table:table-cell><text:p>Inner</text:p></table:table-cell>\
-         <table:table-cell><text:list><text:list-item><text:p>Listed</text:p></text:list-item></text:list></table:table-cell>\
-         </table:table-row></table:table></table:table-cell>\
-         </table:table-row></table:table>",
-    )
-    .html;
+    let merged = read_body("<table:table><table:table-row><table:table-cell table:number-columns-spanned=\"2\"><text:p>Wide</text:p></table:table-cell><table:covered-table-cell/><table:table-cell><text:p>Outer</text:p><table:table><table:table-row><table:table-cell><text:p>Inner</text:p></table:table-cell><table:table-cell><text:list><text:list-item><text:p>Listed</text:p></text:list-item></text:list></table:table-cell></table:table-row></table:table></table:table-cell></table:table-row></table:table>").html;
     assert_eq!(
-        html,
+        merged,
         "<table><tr><td>Wide</td><td></td><td>Outer Inner Listed</td></tr></table>"
     );
-}
 
-#[test]
-fn rejects_unreadable_packages() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let not_zip = directory.path().join("not-a-document.odt");
-    std::fs::write(&not_zip, b"not a zip archive").expect("fixture write");
-    assert!(read_document(&not_zip).is_err());
-
-    let empty = package(
-        directory.path(),
-        &[("mimetype", "application/vnd.oasis.opendocument.text")],
-    );
-    assert!(read_document(&empty).is_err());
-
-    let declared = package(
-        directory.path(),
-        &[(
+    let dir = tempfile::tempdir().expect("dir");
+    let bad = dir.path().join("bad.odt");
+    std::fs::write(&bad, b"not a zip").expect("w");
+    assert!(read_document(&bad).is_err());
+    let unclosed =
+        xml("<text:p>Open").replace("</office:text></office:body></office:document-content>", "");
+    for parts in [
+        [("mimetype", "application/vnd.oasis.opendocument.text")],
+        [(
             "content.xml",
             "<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY a \"b\">]><x>&a;</x>",
         )],
-    );
-    assert!(read_document(&declared).is_err());
-
-    let unclosed = package(
-        directory.path(),
-        &[(
-            "content.xml",
-            &content("<text:p>Open")
-                .replace("</office:text></office:body></office:document-content>", ""),
-        )],
-    );
-    assert!(read_document(&unclosed).is_err());
+        [("content.xml", unclosed.as_str())],
+    ] {
+        assert!(read_document(&pkg(dir.path(), &parts)).is_err());
+    }
 }

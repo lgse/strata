@@ -3,391 +3,194 @@
 use super::*;
 
 pub(super) struct FakeFileSource;
-
 pub(super) struct RestoredSortingSource;
-
 pub(super) struct FilePreviewSource;
-
 pub(super) struct OpenChildBesideFileSource;
-
 pub(super) struct RejectingFileSource;
-
 pub(super) struct NotMountedFileSource;
-
 pub(super) struct ArchiveFileSource;
-
-pub(super) struct TrashFileSource;
-
-pub(super) struct SortFillSource;
-
-pub(super) struct MixedPeekFileSource;
-
 pub(super) struct RetryFileSource {
     pub(super) attempts: Rc<Cell<usize>>,
 }
-
 pub(super) struct TrackingFileSource {
     pub(super) cancellations: Rc<Cell<usize>>,
 }
-
 pub(super) struct RecordingFileSource {
     pub(super) request_count: Rc<Cell<usize>>,
 }
-
 pub(super) struct WatchingFileSource {
     pub(super) notify: Rc<RefCell<Option<WatchCallback>>>,
 }
-
-pub(super) struct CountingFileSource {
-    pub(super) enumerate_calls: Rc<Cell<usize>>,
-}
-
-pub(super) type CapturedLoad = Rc<RefCell<Option<(RequestId, Rc<dyn Fn(DirectoryEvent)>)>>>;
-
+pub(super) type CapturedLoad = Rc<RefCell<Option<(RequestId, DirectoryEmit)>>>;
 pub(super) struct BatchReplaySource {
     pub(super) captured: CapturedLoad,
 }
 
-/// Lists `entries` in one batch and finishes the load at once.
-fn list_entries(
-    request: &DirectoryRequest,
-    emit: &Rc<dyn Fn(DirectoryEvent)>,
-    entries: Vec<FileEntry>,
-) {
-    emit(DirectoryEvent::Batch {
-        request_id: request.id,
-        entries,
-    });
-    finish_listing(request, emit);
+#[derive(Default)]
+pub(super) struct MapSource {
+    pub(super) listings: RefCell<HashMap<Location, Vec<FileEntry>>>,
+    pub(super) unmounted: Option<Location>,
+    pub(super) missing_if_absent: bool,
 }
 
-fn finish_listing(request: &DirectoryRequest, emit: &Rc<dyn Fn(DirectoryEvent)>) {
-    emit(DirectoryEvent::Finished {
-        request_id: request.id,
-        truncated: false,
-        can_trash: None,
-        can_delete: None,
-    });
+fn list_entries(req: &DirectoryRequest, emit: &DirectoryEmit, entries: Vec<FileEntry>) {
+    emit(batch_event(req.id, entries));
+    emit(finish_event(req.id));
 }
 
 fn sized_file(path: &str, size: u64) -> FileEntry {
     FileEntry {
         size: MetadataValue::Known(size),
         modified_unix_seconds: MetadataValue::Known(1),
-        created_unix_seconds: MetadataValue::Unknown,
         ..fixture_entry(path)
     }
 }
 
-fn no_handle() -> LoadHandle {
+fn ok_handle() -> LoadHandle {
     LoadHandle::new(|| {})
 }
 
-impl FileSource for WatchingFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        list_entries(&request, &emit, vec![directory_entry("/fixture/child")]);
-        no_handle()
-    }
-
-    fn watch(
-        &self,
-        _location: Location,
-        _include_hidden: bool,
-        notify: Rc<dyn Fn(DirectoryChange)>,
-    ) -> Option<LoadHandle> {
-        self.notify.replace(Some(notify));
-        Some(no_handle())
-    }
-}
-
-impl FileSource for RecordingFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(
-        &self,
-        _request: DirectoryRequest,
-        _emit: Rc<dyn Fn(DirectoryEvent)>,
-    ) -> LoadHandle {
-        self.request_count.set(self.request_count.get() + 1);
-        no_handle()
-    }
-}
-
-impl FileSource for TrackingFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(
-        &self,
-        _request: DirectoryRequest,
-        _emit: Rc<dyn Fn(DirectoryEvent)>,
-    ) -> LoadHandle {
-        let cancellations = self.cancellations.clone();
-        LoadHandle::new(move || cancellations.set(cancellations.get() + 1))
-    }
-}
-
-impl FileSource for RetryFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        let attempt = self.attempts.get();
-        self.attempts.set(attempt + 1);
-        if attempt == 0 {
-            emit(DirectoryEvent::Failed {
-                request_id: request.id,
-                message: "temporarily unavailable".into(),
-                refused: false,
-                denied: false,
-            });
-        } else {
-            list_entries(&request, &emit, vec![directory_entry("/fixture/recovered")]);
+macro_rules! static_source {
+    ($ty:ty, |$req:ident| $entries:expr) => {
+        impl FileSource for $ty {
+            fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
+                Ok(())
+            }
+            fn enumerate(&self, $req: DirectoryRequest, emit: DirectoryEmit) -> LoadHandle {
+                list_entries(&$req, &emit, $entries);
+                ok_handle()
+            }
         }
-        no_handle()
-    }
-}
-
-impl FileSource for RejectingFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Err(LocationValidationError::Inaccessible)
-    }
-
-    fn enumerate(
-        &self,
-        _request: DirectoryRequest,
-        _emit: Rc<dyn Fn(DirectoryEvent)>,
-    ) -> LoadHandle {
-        no_handle()
-    }
-}
-
-impl FileSource for NotMountedFileSource {
-    fn validate_location(&self, location: &Location) -> Result<(), LocationValidationError> {
-        Err(LocationValidationError::NotMounted(location.clone()))
-    }
-
-    fn enumerate(
-        &self,
-        _request: DirectoryRequest,
-        _emit: Rc<dyn Fn(DirectoryEvent)>,
-    ) -> LoadHandle {
-        no_handle()
-    }
-}
-
-impl FileSource for FilePreviewSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        list_entries(
-            &request,
-            &emit,
-            vec![sized_file("/fixture/example.conf", 12)],
-        );
-        no_handle()
-    }
-}
-
-impl FileSource for ArchiveFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        let remote_archive = FileEntry {
-            size: MetadataValue::Known(50),
-            modified_unix_seconds: MetadataValue::Known(1),
-            created_unix_seconds: MetadataValue::Unknown,
-            ..entry_at(
-                Location::uri("sftp://example.com/remote-archive.zip"),
-                EntryKind::File,
-            )
-        };
-        let socket = FileEntry {
-            kind: EntryKind::Other,
-            ..sized_file("/fixture/socket.zip", 0)
-        };
-        let entries = vec![
-            sized_file("/fixture/archive.zip", 100),
-            sized_file("/fixture/notes.txt", 20),
-            remote_archive,
-            socket,
-        ];
-        list_entries(&request, &emit, entries);
-        no_handle()
-    }
-}
-
-impl FileSource for OpenChildBesideFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        let entries = if request.location == Location::local("/fixture") {
-            vec![
-                directory_entry("/fixture/child"),
-                sized_file("/fixture/example.conf", 12),
-            ]
-        } else {
-            Vec::new()
-        };
-        list_entries(&request, &emit, entries);
-        no_handle()
-    }
-}
-
-impl FileSource for RestoredSortingSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        let entry = |name: &str, size| FileEntry {
-            size: MetadataValue::Known(size),
-            ..batch_entry(name)
-        };
-        list_entries(&request, &emit, vec![entry("small", 5), entry("large", 20)]);
-        no_handle()
-    }
-}
-
-impl FileSource for FakeFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        list_entries(&request, &emit, vec![directory_entry("/fixture/child")]);
-        no_handle()
-    }
-}
-
-impl FileSource for TrashFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        list_entries(&request, &emit, vec![trash_entry("item")]);
-        no_handle()
-    }
-}
-
-impl FileSource for CountingFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        self.enumerate_calls.set(self.enumerate_calls.get() + 1);
-        finish_listing(&request, &emit);
-        no_handle()
-    }
-}
-
-impl FileSource for BatchReplaySource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        self.captured.replace(Some((request.id, emit)));
-        no_handle()
-    }
-
-    fn watch(
-        &self,
-        _location: Location,
-        _include_hidden: bool,
-        _notify: Rc<dyn Fn(DirectoryChange)>,
-    ) -> Option<LoadHandle> {
-        None
-    }
-}
-
-impl FileSource for SortFillSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
-        Ok(())
-    }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        list_entries(
-            &request,
-            &emit,
-            vec![batch_entry("alpha"), batch_entry("beta")],
-        );
-        no_handle()
-    }
-
-    fn fill_metadata(
-        &self,
-        request: MetadataRequest,
-        emit: Rc<dyn Fn(DirectoryEvent)>,
-    ) -> LoadHandle {
-        emit(DirectoryEvent::MetadataFilled {
-            request_id: request.id,
-            updates: request.entries.iter().map(sized_update).collect(),
-        });
-        emit(DirectoryEvent::MetadataFinished {
-            request_id: request.id,
-            outcome: MetadataOutcome::Complete,
-        });
-        no_handle()
-    }
-
-    fn watch(
-        &self,
-        _location: Location,
-        _include_hidden: bool,
-        _notify: Rc<dyn Fn(DirectoryChange)>,
-    ) -> Option<LoadHandle> {
-        None
-    }
-}
-
-/// `beta` is the small entry so a size sort reverses the listed order.
-fn sized_update(location: &Location) -> MetadataUpdate {
-    let size = if location.display_path().ends_with("beta") {
-        1
-    } else {
-        100
     };
-    MetadataUpdate {
-        location: location.clone(),
-        size: MetadataValue::Known(size),
-        modified_unix_seconds: MetadataValue::Unknown,
-        created_unix_seconds: MetadataValue::Unknown,
-        mode: MetadataValue::Unknown,
-        image_dimensions: MetadataValue::Unknown,
-        child_count: MetadataValue::Unknown,
-        duration_seconds: MetadataValue::Unknown,
-        listable: MetadataValue::Unknown,
+}
+
+macro_rules! enum_source {
+    ($ty:ty, |$self:ident, $req:ident, $emit:ident| $body:expr) => {
+        impl FileSource for $ty {
+            fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> { Ok(()) }
+            fn enumerate(&$self, $req: DirectoryRequest, $emit: DirectoryEmit) -> LoadHandle { $body }
+        }
+    };
+}
+
+macro_rules! err_source {
+    ($ty:ty, |$loc:ident| $err:expr) => {
+        impl FileSource for $ty {
+            fn validate_location(&self, $loc: &Location) -> Result<(), LocationValidationError> {
+                Err($err)
+            }
+            fn enumerate(&self, _: DirectoryRequest, _: DirectoryEmit) -> LoadHandle {
+                ok_handle()
+            }
+        }
+    };
+}
+
+static_source!(FakeFileSource, |_r| vec![directory_entry("/fixture/child")]);
+static_source!(FilePreviewSource, |_r| vec![sized_file(
+    "/fixture/example.conf",
+    12
+)]);
+static_source!(RestoredSortingSource, |_r| vec![
+    FileEntry {
+        size: MetadataValue::Known(5),
+        ..batch_entry("small")
+    },
+    FileEntry {
+        size: MetadataValue::Known(20),
+        ..batch_entry("large")
+    },
+]);
+static_source!(OpenChildBesideFileSource, |r| {
+    if r.location == loc("/fixture") {
+        vec![
+            directory_entry("/fixture/child"),
+            sized_file("/fixture/example.conf", 12),
+        ]
+    } else {
+        Vec::new()
+    }
+});
+static_source!(ArchiveFileSource, |_r| vec![
+    sized_file("/fixture/archive.zip", 100),
+    sized_file("/fixture/notes.txt", 20),
+    FileEntry {
+        size: MetadataValue::Known(50),
+        modified_unix_seconds: MetadataValue::Known(1),
+        ..entry_at(
+            uri("sftp://example.com/remote-archive.zip"),
+            EntryKind::File
+        )
+    },
+    FileEntry {
+        kind: EntryKind::Other,
+        ..sized_file("/fixture/socket.zip", 0)
+    },
+]);
+
+enum_source!(RecordingFileSource, |self, _r, _e| {
+    self.request_count.set(self.request_count.get() + 1);
+    ok_handle()
+});
+enum_source!(TrackingFileSource, |self, _r, _e| {
+    let c = self.cancellations.clone();
+    LoadHandle::new(move || c.set(c.get() + 1))
+});
+enum_source!(BatchReplaySource, |self, req, emit| {
+    self.captured.replace(Some((req.id, emit)));
+    ok_handle()
+});
+enum_source!(RetryFileSource, |self, req, emit| {
+    let n = self.attempts.get();
+    self.attempts.set(n + 1);
+    if n == 0 {
+        emit(DirectoryEvent::Failed {
+            request_id: req.id,
+            message: "temporarily unavailable".into(),
+            refused: false,
+            denied: false,
+        });
+    } else {
+        list_entries(&req, &emit, vec![directory_entry("/fixture/recovered")]);
+    }
+    ok_handle()
+});
+err_source!(RejectingFileSource, |_l| {
+    LocationValidationError::Inaccessible
+});
+err_source!(NotMountedFileSource, |l| {
+    LocationValidationError::NotMounted(l.clone())
+});
+
+impl FileSource for WatchingFileSource {
+    fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
+        Ok(())
+    }
+    fn enumerate(&self, req: DirectoryRequest, emit: DirectoryEmit) -> LoadHandle {
+        list_entries(&req, &emit, vec![directory_entry("/fixture/child")]);
+        ok_handle()
+    }
+    fn watch(&self, _: Location, _: bool, notify: WatchCallback) -> Option<LoadHandle> {
+        self.notify.replace(Some(notify));
+        Some(ok_handle())
     }
 }
 
-impl FileSource for MixedPeekFileSource {
-    fn validate_location(&self, _location: &Location) -> Result<(), LocationValidationError> {
+impl FileSource for MapSource {
+    fn validate_location(&self, l: &Location) -> Result<(), LocationValidationError> {
+        if self.unmounted.as_ref() == Some(l) {
+            return Err(LocationValidationError::NotMounted(l.clone()));
+        }
+        if self.missing_if_absent && !self.listings.borrow().contains_key(l) {
+            return Err(LocationValidationError::Missing);
+        }
         Ok(())
     }
-
-    fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        let dotfile = FileEntry {
-            is_hidden: true,
-            ..batch_entry(".dotfile")
-        };
-        list_entries(&request, &emit, vec![dotfile, batch_entry("normal.txt")]);
-        no_handle()
+    fn enumerate(&self, req: DirectoryRequest, emit: DirectoryEmit) -> LoadHandle {
+        if let Some(entries) = self.listings.borrow().get(&req.location).cloned() {
+            emit(batch_event(req.id, entries));
+        }
+        emit(finish_event(req.id));
+        ok_handle()
     }
 }

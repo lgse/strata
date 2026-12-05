@@ -97,7 +97,7 @@
   },
   "vi": {
     "LocalSend could not be started.": "Không thể khởi động LocalSend.",
-    "LocalSend closed before it opened the selection.": "LocalSend đã đóng trước khi mở vùng chọn.",
+    "LocalSend closed before it opened the selection.": "LocalSend đã đóng trước khi mở được các mục đã chọn.",
     "This LocalSend menu expired. Reopen the right-click menu.": "Trình đơn LocalSend này đã hết hạn. Hãy mở lại trình đơn ngữ cảnh.",
     "The selected items changed. Reopen the right-click menu.": "Các mục đã chọn đã thay đổi. Hãy mở lại trình đơn ngữ cảnh.",
     "One or more selected items cannot be read.": "Không thể đọc một hoặc nhiều mục đã chọn.",

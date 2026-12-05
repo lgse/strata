@@ -1,0 +1,23 @@
+{"scenario":"chooser-remembers-last-folder","modes":["columns"],"portal":true,"session_bus":true}
+{"portal_open":"Remember folder - initial","options":{"current_folder":"$fixture/documents"}}
+{"adopt":"Remember folder - initial","timeout_ms":20000,"message":"initial chooser to open in documents"}
+{"wait":{"present":{"row":"notes.txt"}},"message":"documents folder to list notes.txt"}
+{"click":{"row":"notes.txt"}}
+{"wait":{"state":{"target":{"row":"notes.txt"},"selected":true}},"message":"notes.txt to be selected"}
+{"key":"Return"}
+{"portal_response":{"done":true,"status":0,"names":["notes.txt"]},"timeout_ms":20000,"message":"accepting notes.txt to complete the first request"}
+{"portal_open":"Remember folder - reopened","options":{}}
+{"adopt":"Remember folder - reopened","timeout_ms":20000,"message":"reopened chooser without current_folder to open"}
+{"wait":{"all":[{"directory":"documents"},{"entries":{"contains":["notes.txt","report.md"]},"dir":"documents"}]},"message":"reopened chooser without current_folder to start in documents"}
+{"key":"Escape"}
+{"portal_response":{"done":true,"status":1},"timeout_ms":20000,"message":"Escape to cancel the reopened chooser"}
+{"portal_open":"Remember folder - explicit","options":{"current_folder":"$fixture/pictures"}}
+{"adopt":"Remember folder - explicit","timeout_ms":20000,"message":"explicit current_folder chooser to open"}
+{"wait":{"all":[{"directory":"pictures"},{"entries":{"contains":["diagram.txt","photo.txt"]},"dir":"pictures"}]},"message":"explicit current_folder to take priority and open in pictures"}
+{"key":"Escape"}
+{"portal_response":{"done":true,"status":1},"timeout_ms":20000,"message":"Escape to cancel the explicit chooser"}
+{"portal_open":"Remember folder - after cancel","options":{}}
+{"adopt":"Remember folder - after cancel","timeout_ms":20000,"message":"chooser after cancel to open"}
+{"wait":{"all":[{"directory":"documents"},{"entries":{"contains":["notes.txt"]},"dir":"documents"}]},"message":"cancelling in pictures must keep documents as the remembered folder"}
+{"key":"Escape"}
+{"portal_response":{"done":true,"status":1},"timeout_ms":20000,"message":"Escape to close the final chooser"}

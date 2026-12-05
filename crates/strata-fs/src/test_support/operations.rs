@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
 };
@@ -47,6 +47,8 @@ pub struct HeldOperations {
     callbacks: RefCell<HashMap<OperationRequestId, Callback>>,
     cancelled: Rc<RefCell<HashSet<OperationRequestId>>>,
     pub before_return: RefCell<Option<BeforeReturn>>,
+    /// Leaves a compression's `ArchiveStarted` to the test, as a real worker reports it later.
+    pub late_archive_start: Cell<bool>,
     /// Every held delete as `(id, permanent, entry count)`, in request order.
     pub delete_requests: RefCell<Vec<(OperationRequestId, bool, usize)>>,
 }
@@ -92,10 +94,12 @@ impl OperationProvider for HeldOperations {
     }
     fn compress(&self, request: CompressRequest, callback: Callback) -> LoadHandle {
         let load = self.hold(request.id, callback.clone());
-        callback(OperationEvent::ArchiveStarted {
-            request_id: request.id,
-            total: request.entries.len(),
-        });
+        if !self.late_archive_start.get() {
+            callback(OperationEvent::ArchiveStarted {
+                request_id: request.id,
+                total: request.entries.len(),
+            });
+        }
         load
     }
     fn extract(&self, request: ExtractRequest, callback: Callback) -> LoadHandle {

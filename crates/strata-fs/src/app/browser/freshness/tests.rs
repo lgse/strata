@@ -3,14 +3,17 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    ffi::OsString,
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use super::*;
+use crate::app::browser::tests::support::{
+    batch_event, column_names as names_at, count_ev, entry_at, loc, lock_async,
+    observe_events as recorded,
+};
 use crate::{
     app::BrowserEvent,
-    model::{EntryKind, FileEntry, MetadataValue},
+    model::{EntryKind, FileEntry},
     services::{
         DirectoryChange, DirectoryEvent, DirectoryRequest, Evidence, FileSource, IdentityTraits,
         InodeNumbers, ItemIdentity, LocationValidationError, Watching,

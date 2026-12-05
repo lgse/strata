@@ -10,9 +10,8 @@ use std::{
 use futures_channel::oneshot;
 use gio::prelude::*;
 
-use crate::model::Location;
+use crate::model::{BracketedDeviceUri, Location};
 
-// Allow GTK to bind the published rows and admit a visible preview wave first.
 const BIND_GRACE: Duration = Duration::from_millis(200);
 const PREVIEW_BUDGET: Duration = Duration::from_secs(2);
 
@@ -49,6 +48,13 @@ impl Drop for PreviewTurn {
 }
 
 fn root_uri(uri: &str) -> String {
+    if let Some(device) = BracketedDeviceUri::parse(uri) {
+        return format!(
+            "{}://{}/",
+            device.scheme.to_ascii_lowercase(),
+            device.decoded_host()
+        );
+    }
     let mut file = gio::File::for_uri(uri);
     while let Some(parent) = file.parent() {
         file = parent;

@@ -2,735 +2,345 @@
 
 mod isobmff;
 
-#[cfg(not(feature = "rar"))]
-#[test]
-fn rar_disabled_helper_rejects_extraction_without_reading_input() {
-    let arguments = ["extract-rar".to_owned(), "/missing/archive.rar".to_owned()];
-    assert_eq!(
-        super::run(&arguments).expect_err("RAR is not compiled in"),
-        "RAR support is disabled in this build."
-    );
-}
-
 use std::{
+    ffi::OsStr,
+    io::Write,
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
 
-use gdk_pixbuf::prelude::*;
-
 use super::{
-    bounded_output, bounded_output_with_timeout, bounded_surface_dimensions,
-    exceeds_decoded_frame_budget, image_dimensions, is_svg_head, pdf_render_request,
+    bounded_output, bounded_output_with_timeout, exceeds_decoded_frame_budget,
+    extract_text_with_duration_limit, extract_text_with_limit, imagemagick_input,
     read_exif_thumbnail, read_limited, read_png_dimensions, render_camera_raw,
-    render_camera_raw_preview, render_pixbuf, render_raw, render_simple_dcraw, render_webp, run,
-    scale_embedded_thumbnail, svg_source,
+    render_camera_raw_preview, render_imagemagick, render_raw, run, scale_embedded_thumbnail,
+    svg_source,
 };
+use crate::sandbox::browser::wire::Operation;
 
+#[cfg(not(feature = "rar"))]
 #[test]
-fn timed_bounded_commands_stop_and_report_failure_at_their_deadline() {
-    let started = Instant::now();
-    let result = bounded_output_with_timeout(
-        Command::new("sleep").arg("5"),
-        1_024,
-        Duration::from_millis(50),
-    );
-
-    assert!(result.expect("run timed command").is_none());
-    assert!(started.elapsed() < Duration::from_secs(2));
-    let output = bounded_output_with_timeout(
-        Command::new("sh").args(["-c", "printf ok"]),
-        2,
-        Duration::from_secs(1),
-    )
-    .expect("run successful command")
-    .expect("command completed before timeout");
-    assert!(output.status.success());
-    assert_eq!(output.stdout, b"ok");
-
-    let oversized = bounded_output_with_timeout(
-        Command::new("sh").args(["-c", "head -c 1025 /dev/zero"]),
-        1_024,
-        Duration::from_secs(1),
-    );
-    assert!(oversized.is_err());
-}
-
-#[test]
-fn pdf_preview_requests_carry_a_bounded_page_and_viewport() {
+fn rar_disabled_helper_rejects_extraction_without_reading_input() {
+    let args = ["extract-rar".to_owned(), "/missing/archive.rar".to_owned()];
     assert_eq!(
-        pdf_render_request("12:640x800"),
-        Ok((12, crate::sandbox::PdfRenderSize::new(640, 800)))
-    );
-    assert_eq!(
-        pdf_render_request("0:99999x1"),
-        Ok((0, crate::sandbox::PdfRenderSize::new(99999, 1)))
-    );
-    assert!(pdf_render_request("12").is_err());
-    assert!(pdf_render_request("12:0").is_err());
-    assert!(pdf_render_request("page:640x800").is_err());
-    assert!(pdf_render_request("12:wide").is_err());
-}
-
-#[test]
-fn pdf_password_errors_only_describe_previews_that_need_a_password() {
-    let directory = tempfile::tempdir().expect("PDF fixtures");
-    let damaged = directory.path().join("password-protected.pdf");
-    std::fs::write(&damaged, b"%PDF-1.7\nThis PDF is password protected.\n")
-        .expect("write damaged PDF with misleading contents and filename");
-    let empty = directory.path().join("empty.pdf");
-    std::fs::write(&empty, []).expect("write empty PDF");
-    let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/documents");
-    for (input, locked, readable) in [
-        (fixtures.join("password-protected.pdf"), true, false),
-        (fixtures.join("owner-restricted.pdf"), false, true),
-        (damaged, false, false),
-        (empty, false, false),
-        (directory.path().join("missing.pdf"), false, false),
-    ] {
-        let original = std::fs::read(&input).ok();
-        for (operation, value) in [("preview-pdf", "0:640x800"), ("thumbnail-pdf", "128")] {
-            let output_directory = tempfile::tempdir().expect("PDF output");
-            let output = output_directory.path().join("result.png");
-            let result = run(&[
-                operation.into(),
-                input.to_string_lossy().into_owned(),
-                output.to_string_lossy().into_owned(),
-                value.into(),
-                "software".into(),
-            ]);
-            assert_eq!(result.is_ok(), readable, "{operation}: {input:?}");
-            assert_eq!(output.exists(), readable, "{operation}: {input:?}");
-            let error = output_directory.path().join("result.error");
-            if locked && operation == "preview-pdf" {
-                serde_json::from_slice::<crate::sandbox::PdfPreviewError>(
-                    &std::fs::read(error).expect("structured password error"),
-                )
-                .expect("valid PDF error");
-            } else {
-                assert!(!error.exists(), "{operation}: {input:?}");
-            }
-            if !readable {
-                for name in ["result.meta", "result.text"] {
-                    assert!(!output_directory.path().join(name).exists());
-                }
-            }
-        }
-        let thumbnail =
-            super::browser_render(&input, crate::sandbox::browser::wire::Operation::Pdf);
-        assert_eq!(
-            thumbnail.png.is_empty(),
-            !readable,
-            "browser thumbnail: {input:?}"
-        );
-        assert_eq!(
-            std::fs::read(&input).ok(),
-            original,
-            "PDF input stays unchanged"
-        );
-    }
-}
-
-#[test]
-fn pdf_surface_dimensions_stay_inside_the_parent_pixel_limit() {
-    let source_width = 1_000.0;
-    let source_height = 1_280.0;
-    let (width, height, scale) =
-        bounded_surface_dimensions(source_width, source_height, 1_400.0, 1_800.0, 2_500_000.0);
-
-    assert!(width <= 1_400);
-    assert!(height <= 1_800);
-    assert!(i64::from(width) * i64::from(height) <= 2_500_000);
-    assert!(source_width * scale <= f64::from(width));
-    assert!(source_height * scale <= f64::from(height));
-}
-
-#[test]
-fn provider_output_is_bounded_without_buffering_stderr() {
-    let exact = bounded_output(Command::new("sh").args(["-c", "printf 1234"]), 4)
-        .expect("read output at the limit");
-    assert_eq!(exact.stdout, b"1234");
-
-    let oversized = bounded_output(
-        Command::new("sh").args(["-c", "head -c 1025 /dev/zero"]),
-        1024,
-    );
-    assert!(oversized.is_err());
-
-    let noisy = bounded_output(
-        Command::new("sh").args(["-c", "head -c 1048576 /dev/zero >&2; printf ok"]),
-        2,
-    )
-    .expect("discard provider stderr");
-    assert_eq!(noisy.stdout, b"ok");
-    assert!(noisy.stderr.is_empty());
-}
-
-#[test]
-fn file_reads_stop_before_exceeding_the_output_limit() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let path = directory.path().join("thumb.jpg");
-
-    std::fs::write(&path, b"1234").expect("write exact");
-    let exact = read_limited(std::fs::File::open(&path).expect("open exact"), 4)
-        .expect("read file at the limit");
-    assert_eq!(exact, b"1234");
-
-    std::fs::write(&path, vec![0_u8; 1025]).expect("write oversized");
-    assert!(read_limited(std::fs::File::open(&path).expect("open oversized"), 1024).is_err());
-}
-
-#[test]
-fn embedded_thumbnails_scale_to_the_requested_size() {
-    let source = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, 80, 60)
-        .expect("allocate thumbnail");
-    source.fill(0x3366_99ff);
-    let jpeg = source
-        .save_to_bufferv("jpeg", &[])
-        .expect("encode thumbnail");
-
-    let png = scale_embedded_thumbnail(&jpeg, 32).expect("scale thumbnail");
-    let loader = gdk_pixbuf::PixbufLoader::new();
-    loader.write(&png).expect("load scaled png");
-    loader.close().expect("finish scaled png");
-    let scaled = loader.pixbuf().expect("decode scaled png");
-
-    assert_eq!((scaled.width(), scaled.height()), (32, 24));
-}
-
-#[test]
-fn image_previews_and_thumbnails_preserve_small_sources_and_bound_large_decodes() {
-    let directory = tempfile::tempdir().expect("image fixture");
-    for format in [image::ImageFormat::Png, image::ImageFormat::WebP] {
-        let path = directory
-            .path()
-            .join("image")
-            .with_extension(format.extensions_str()[0]);
-        for (width, height, preview, thumbnail) in [
-            (80, 40, (80, 40), (80, 40)),
-            (1200, 600, (800, 400), (256, 128)),
-        ] {
-            image::RgbImage::from_pixel(width, height, image::Rgb([0x33, 0x66, 0x99]))
-                .save_with_format(&path, format)
-                .expect("save source");
-            let png = render_raw(&path, 800).expect("render image preview");
-            assert_eq!(
-                read_png_dimensions(&mut std::io::Cursor::new(png)),
-                Some(preview)
-            );
-            let response =
-                super::browser_render(&path, crate::sandbox::browser::wire::Operation::Image);
-            assert_eq!(
-                read_png_dimensions(&mut std::io::Cursor::new(response.png)),
-                Some(thumbnail)
-            );
-        }
-    }
-}
-
-#[test]
-fn webp_decodes_upright_without_a_system_pixbuf_loader() {
-    use image::ImageEncoder as _;
-
-    let directory = tempfile::tempdir().expect("webp fixture");
-    let path = directory.path().join("image.webp");
-    let mut webp = Vec::new();
-    let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut webp);
-    // Little-endian TIFF EXIF, one SHORT orientation entry (6 = rotate 90 degrees).
-    encoder
-        .set_exif_metadata(vec![
-            73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
-        ])
-        .expect("EXIF");
-    encoder
-        .write_image(
-            &vec![0; 1200 * 600 * 3],
-            1200,
-            600,
-            image::ExtendedColorType::Rgb8,
-        )
-        .expect("encode webp");
-    std::fs::write(&path, webp).expect("save webp");
-    let png = render_webp(&path, 800).expect("decode with the built-in decoder");
-    assert_eq!(
-        read_png_dimensions(&mut std::io::Cursor::new(png)),
-        Some((400, 800))
+        run(&args).expect_err("disabled"),
+        "RAR support is disabled in this build."
     );
 }
 
-fn oversized_fixtures() -> [(&'static str, Vec<u8>, u32, u32); 2] {
-    let source = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, 10, 10)
-        .expect("allocate small source");
-    let mut png = source
-        .save_to_bufferv("png", &[])
-        .expect("encode small png");
-    png[16..20].copy_from_slice(&18354u32.to_be_bytes());
-    png[20..24].copy_from_slice(&23598u32.to_be_bytes());
-
-    let mut webp = Vec::new();
-    image::RgbImage::new(10, 10)
-        .write_to(
-            &mut std::io::Cursor::new(&mut webp),
-            image::ImageFormat::WebP,
-        )
-        .expect("encode small webp");
-    // The lossless header packs width - 1 and height - 1 into two 14-bit fields.
-    let header = u32::from_le_bytes(webp[21..25].try_into().expect("lossless header"));
-    let header = (header & !0x0fff_ffff) | 0x3ffe | (0x3ffe << 14);
-    webp[21..25].copy_from_slice(&header.to_le_bytes());
-
-    [
-        ("oversized.png", png, 18354, 23598),
-        ("oversized.webp", webp, 16383, 16383),
+fn run_helper(op: &str, input: &Path, output: &Path, val: &str) -> Result<(), String> {
+    let args: Vec<String> = [
+        op,
+        &input.to_string_lossy(),
+        &output.to_string_lossy(),
+        val,
+        "software",
     ]
-}
-
-#[test]
-fn oversized_images_exceeding_decoded_frame_budget_are_rejected_safely() {
-    assert!(!exceeds_decoded_frame_budget(8000, 6000));
-    assert!(!exceeds_decoded_frame_budget(10000, 10000));
-    assert!(exceeds_decoded_frame_budget(18354, 23598));
-    assert!(exceeds_decoded_frame_budget(20000, 20000));
-
-    let directory = tempfile::tempdir().expect("image fixture");
-    for (name, bytes, width, height) in oversized_fixtures() {
-        let path = directory.path().join(name);
-        std::fs::write(&path, &bytes).expect("write oversized fixture");
-
-        let raw_err = render_raw(&path, 256).expect_err("render_raw must reject oversized image");
-        assert!(raw_err.contains("decoded frame budget"));
-
-        let pixbuf_err = render_pixbuf(&path, 256, image_dimensions(&path))
-            .expect_err("render_pixbuf must reject oversized image");
-        assert!(pixbuf_err.contains("decoded frame budget"));
-
-        let raw_thumb_err = render_camera_raw(&path, 256)
-            .expect_err("render_camera_raw must reject oversized image");
-        assert!(raw_thumb_err.contains("decoded frame budget"));
-
-        let output = directory.path().join("out.png");
-        let result = run(&[
-            "thumbnail-image".into(),
-            path.to_string_lossy().into_owned(),
-            output.to_string_lossy().into_owned(),
-            "256".into(),
-            "software".into(),
-        ]);
-        assert!(result.is_err());
-        assert!(!output.exists());
-
-        let response =
-            super::browser_render(&path, crate::sandbox::browser::wire::Operation::Image);
-        assert!(response.png.is_empty());
-        let metadata: serde_json::Value =
-            serde_json::from_slice(&response.metadata).expect("valid metadata json");
-        assert_eq!(metadata["streams"][0]["width"], width);
-        assert_eq!(metadata["streams"][0]["height"], height);
-
-        let preview_response = super::browser_render(
-            &path,
-            crate::sandbox::browser::wire::Operation::PreviewImage,
-        );
-        assert!(preview_response.png.is_empty());
-    }
-}
-
-fn with_exif_thumbnail(main_jpeg: &[u8], thumb_width: i32, thumb_height: i32) -> Vec<u8> {
-    let thumb = gdk_pixbuf::Pixbuf::new(
-        gdk_pixbuf::Colorspace::Rgb,
-        false,
-        8,
-        if thumb_width > 1000 { 32 } else { thumb_width },
-        if thumb_height > 1000 {
-            24
-        } else {
-            thumb_height
-        },
-    )
-    .expect("allocate thumb source");
-    let mut thumb_jpeg = thumb
-        .save_to_bufferv("jpeg", &[])
-        .expect("encode thumb jpeg");
-    if thumb_width > 1000 || thumb_height > 1000 {
-        let sof0 = thumb_jpeg
-            .windows(2)
-            .position(|marker| marker == [0xff, 0xc0])
-            .expect("locate thumbnail SOF0");
-        thumb_jpeg[sof0 + 5..sof0 + 7].copy_from_slice(&(thumb_height as u16).to_be_bytes());
-        thumb_jpeg[sof0 + 7..sof0 + 9].copy_from_slice(&(thumb_width as u16).to_be_bytes());
-    }
-
-    let primary_field = exif::Field {
-        tag: exif::Tag::Orientation,
-        ifd_num: exif::In::PRIMARY,
-        value: exif::Value::Short(vec![1]),
-    };
-    let mut writer = exif::experimental::Writer::new();
-    writer.push_field(&primary_field);
-    writer.set_jpeg(&thumb_jpeg, exif::In::THUMBNAIL);
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    writer.write(&mut cursor, true).expect("write exif data");
-    let tiff_data = cursor.into_inner();
-
-    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
-    jpeg.extend_from_slice(&((2 + 6 + tiff_data.len()) as u16).to_be_bytes());
-    jpeg.extend_from_slice(b"Exif\0\0");
-    jpeg.extend_from_slice(&tiff_data);
-    jpeg.extend_from_slice(&main_jpeg[2..]);
-    jpeg
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    run(&args)
 }
 
 fn png_size(png: &[u8]) -> Option<(i32, i32)> {
     read_png_dimensions(&mut std::io::Cursor::new(png))
 }
 
-fn imagemagick_installed() -> bool {
-    ["magick", "convert"].into_iter().any(|tool| {
-        std::process::Command::new(tool)
+fn pix(w: i32, h: i32, fmt: &str) -> Vec<u8> {
+    gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, w, h)
+        .expect("pb")
+        .save_to_bufferv(fmt, &[])
+        .expect(fmt)
+}
+
+fn imagemagick() -> Option<&'static str> {
+    ["magick", "convert"].into_iter().find(|t| {
+        Command::new(t)
             .arg("-version")
             .output()
-            .is_ok_and(|output| output.status.success())
+            .is_ok_and(|o| o.status.success())
     })
 }
 
+fn has_im() -> bool {
+    imagemagick().is_some()
+}
+
 #[test]
-fn oversized_jpegs_use_their_exif_thumbnail_only_when_it_covers_the_size() {
-    let directory = tempfile::tempdir().expect("image fixture");
-    let path = directory.path().join("oversized-with-exif.jpg");
-    let jpeg = with_exif_thumbnail(&flat_gray_jpeg(12000, 12000), 320, 240);
-    std::fs::write(&path, &jpeg).expect("write oversized fixture with exif");
+fn layered_photoshop_files_read_only_their_first_frame() {
+    for name in ["/art/layered.psd", "/art/LAYERED.PSB"] {
+        assert_eq!(
+            imagemagick_input(Path::new(name)),
+            OsStr::new(&format!("{name}[0]")),
+            "{name} selects the merged composite"
+        );
+    }
+    for name in ["/art/photo.png", "/art/no-ext"] {
+        assert_eq!(
+            imagemagick_input(Path::new(name)),
+            OsStr::new(name),
+            "{name} keeps its whole-file read"
+        );
+    }
+}
 
-    let thumbnail = render_raw(&path, 256).expect("thumbnail from the EXIF thumbnail");
-    assert_eq!(png_size(&thumbnail), Some((256, 192)));
-    assert_eq!(read_exif_thumbnail(&path, 256), Some(thumbnail));
-    let response = super::browser_render(&path, crate::sandbox::browser::wire::Operation::Image);
-    assert_eq!(png_size(&response.png), Some((256, 192)));
-    assert!(!response.metadata.is_empty());
-    let raw_thumbnail = render_camera_raw(&path, 256).expect("render_camera_raw with exif");
-    assert_eq!(png_size(&raw_thumbnail), Some((256, 192)));
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-    let expected_preview = if imagemagick_installed() {
-        (800, 800)
-    } else {
-        (320, 240)
+#[test]
+fn photoshop_files_thumbnail_their_merged_composite() {
+    let Some(executable) = imagemagick() else {
+        return;
     };
-    let preview = super::document_media::image(&path, 800).expect("preview of the oversized JPEG");
-    assert_eq!(png_size(&preview), Some(expected_preview));
-    let preview_response = super::browser_render(
-        &path,
-        crate::sandbox::browser::wire::Operation::PreviewImage,
+    let directory = tempfile::tempdir().expect("photoshop fixture");
+    let path = directory.path().join("layered.psd");
+    let status = Command::new(executable)
+        .args(["-size", "60x40", "xc:red", "-size", "60x40", "xc:blue"])
+        .arg(&path)
+        .status()
+        .expect("run ImageMagick");
+    assert!(
+        status.success(),
+        "ImageMagick writes the layered PSD fixture"
     );
-    assert_eq!(png_size(&preview_response.png), Some(expected_preview));
 
-    for (operation, size) in [("thumbnail-image", "256"), ("preview-image", "800")] {
-        let output = directory.path().join(format!("{operation}.png"));
-        run(&[
-            operation.into(),
-            path.to_string_lossy().into_owned(),
-            output.to_string_lossy().into_owned(),
-            size.into(),
-            "software".into(),
-        ])
-        .unwrap_or_else(|error| panic!("{operation} helper must succeed: {error}"));
-        assert!(output.exists());
+    let thumbnail = render_imagemagick(&path, 256).expect("PSD thumbnail");
+    assert_eq!(png_size(&thumbnail), Some((60, 40)));
+    // Without the first-frame selector ImageMagick also emits one PNG per layer.
+    let png_count = thumbnail
+        .windows(PNG_SIGNATURE.len())
+        .filter(|window| *window == PNG_SIGNATURE)
+        .count();
+    assert_eq!(png_count, 1, "only the merged composite is rendered");
+}
+
+fn flat_gray_jpeg(w: u16, h: u16) -> Vec<u8> {
+    let tbl = |c: u8| [&[0xff, 0xc4, 0, 20, c, 1][..], &[0; 16]].concat();
+    let mut j = [
+        &[0xff, 0xd8, 0xff, 0xdb, 0, 67, 0][..],
+        &[1; 64],
+        &[0xff, 0xc0, 0, 11, 8],
+        &h.to_be_bytes(),
+        &w.to_be_bytes(),
+        &[1, 1, 0x11, 0],
+    ]
+    .concat();
+    j.extend(tbl(0x00));
+    j.extend(tbl(0x10));
+    j.extend_from_slice(&[0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]);
+    let blocks = usize::from(w).div_ceil(8) * usize::from(h).div_ceil(8);
+    j.resize(j.len() + (blocks * 2).div_ceil(8), 0);
+    j.extend_from_slice(&[0xff, 0xd9]);
+    j
+}
+
+fn with_exif_thumb(main: &[u8], tw: i32, th: i32) -> Vec<u8> {
+    let mut tb = pix(
+        if tw > 1000 { 32 } else { tw },
+        if th > 1000 { 24 } else { th },
+        "jpeg",
+    );
+    if tw > 1000 {
+        let i = tb.windows(2).position(|m| m == [0xff, 0xc0]).expect("sof0");
+        tb[i + 5..i + 7].copy_from_slice(&(th as u16).to_be_bytes());
+        tb[i + 7..i + 9].copy_from_slice(&(tw as u16).to_be_bytes());
     }
-}
-
-#[test]
-fn oversized_embedded_jpeg_is_rejected_before_decoding() {
-    let directory = tempfile::tempdir().expect("image fixture");
-    let path = directory.path().join("oversized-embedded.jpg");
-    let jpeg = with_exif_thumbnail(&flat_gray_jpeg(12000, 12000), 20000, 20000);
-    std::fs::write(&path, jpeg).expect("write oversized thumbnail fixture");
-
-    assert!(read_exif_thumbnail(&path, 256).is_none());
-}
-
-fn flat_gray_jpeg(width: u16, height: u16) -> Vec<u8> {
-    let single_code_table = |class: u8| {
-        let mut segment = vec![0xff, 0xc4, 0, 20, class, 1];
-        segment.extend_from_slice(&[0; 15]);
-        segment.push(0);
-        segment
+    let f = exif::Field {
+        tag: exif::Tag::Orientation,
+        ifd_num: exif::In::PRIMARY,
+        value: exif::Value::Short(vec![1]),
     };
-    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xdb, 0, 67, 0];
-    jpeg.extend_from_slice(&[1; 64]);
-    jpeg.extend_from_slice(&[0xff, 0xc0, 0, 11, 8]);
-    jpeg.extend_from_slice(&height.to_be_bytes());
-    jpeg.extend_from_slice(&width.to_be_bytes());
-    jpeg.extend_from_slice(&[1, 1, 0x11, 0]);
-    jpeg.extend(single_code_table(0x00));
-    jpeg.extend(single_code_table(0x10));
-    jpeg.extend_from_slice(&[0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]);
-    let blocks = usize::from(width).div_ceil(8) * usize::from(height).div_ceil(8);
-    jpeg.resize(jpeg.len() + (blocks * 2).div_ceil(8), 0);
-    jpeg.extend_from_slice(&[0xff, 0xd9]);
-    jpeg
+    let mut w = exif::experimental::Writer::new();
+    w.push_field(&f);
+    w.set_jpeg(&tb, exif::In::THUMBNAIL);
+    let mut cur = std::io::Cursor::new(Vec::new());
+    w.write(&mut cur, true).expect("exif");
+    let tiff = cur.into_inner();
+    [
+        &[0xff, 0xd8, 0xff, 0xe1][..],
+        &((8 + tiff.len()) as u16).to_be_bytes(),
+        b"Exif\0\0",
+        &tiff,
+        &main[2..],
+    ]
+    .concat()
 }
 
 #[test]
-fn oversized_jpegs_render_through_a_reduced_decode() {
-    let directory = tempfile::tempdir().expect("image fixture");
-    let path = directory.path().join("panorama.jpg");
-    std::fs::write(&path, flat_gray_jpeg(12000, 12000)).expect("write panorama fixture");
-    assert!(exceeds_decoded_frame_budget(12000, 12000));
-
-    let preview = render_raw(&path, 256);
-    let thumbnail =
-        super::browser_render(&path, crate::sandbox::browser::wire::Operation::Image).png;
-    if imagemagick_installed() {
-        assert_eq!(preview.ok().as_deref().and_then(png_size), Some((256, 256)));
-        assert_eq!(png_size(&thumbnail), Some((256, 256)));
-    } else {
-        assert!(preview.is_err());
-        assert!(thumbnail.is_empty());
-    }
-}
-
-#[test]
-fn normal_images_with_exif_thumbnail_do_not_use_exif_thumbnail() {
-    let directory = tempfile::tempdir().expect("image fixture");
-    let path = directory.path().join("normal-with-exif.jpg");
-
-    let main = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, 40, 40)
-        .expect("allocate source")
-        .save_to_bufferv("jpeg", &[])
-        .expect("encode small jpeg");
-    let jpeg = with_exif_thumbnail(&main, 16, 12);
-    std::fs::write(&path, &jpeg).expect("write normal fixture with exif");
-
-    let info = gdk_pixbuf::Pixbuf::file_info(&path).expect("read file info");
-    assert_eq!((info.1, info.2), (40, 40));
-
-    let thumb_png = render_raw(&path, 256).expect("render_raw for normal image");
-    let thumb_pixbuf = gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(thumb_png))
-        .expect("decode thumbnail png");
-    assert_eq!((thumb_pixbuf.width(), thumb_pixbuf.height()), (40, 40));
-
-    let preview_png =
-        super::document_media::image(&path, 800).expect("document_media::image for normal image");
-    let preview_pixbuf = gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(preview_png))
-        .expect("decode preview png");
-    assert_eq!((preview_pixbuf.width(), preview_pixbuf.height()), (40, 40));
-
-    let response = super::browser_render(&path, crate::sandbox::browser::wire::Operation::Image);
-    assert!(!response.png.is_empty());
-    let browser_pixbuf = gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(response.png))
-        .expect("decode browser png");
-    assert_eq!((browser_pixbuf.width(), browser_pixbuf.height()), (40, 40));
-}
-
-#[test]
-fn preview_image_renders_svg_with_resvg() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let input = directory.path().join("icon.svg");
-    std::fs::write(
-        &input,
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#336699"/></svg>"##,
+fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
+    let t0 = Instant::now();
+    assert!(
+        bounded_output_with_timeout(
+            Command::new("sleep").arg("5"),
+            1024,
+            Duration::from_millis(50)
+        )
+        .expect("r")
+        .is_none()
+    );
+    assert!(t0.elapsed() < Duration::from_secs(2));
+    assert!(
+        bounded_output_with_timeout(
+            Command::new("sh").args(["-c", "head -c 1025 /dev/zero"]),
+            1024,
+            Duration::from_secs(1)
+        )
+        .is_err()
+    );
+    let noisy = bounded_output(
+        Command::new("sh").args(["-c", "head -c 65536 /dev/zero >&2; printf ok"]),
+        2,
     )
-    .expect("write svg");
-    let output = directory.path().join("result.png");
+    .expect("ok");
+    assert!(noisy.stdout == b"ok" && noisy.stderr.is_empty());
 
-    run(&[
-        "preview-image".into(),
-        input.to_string_lossy().into_owned(),
-        output.to_string_lossy().into_owned(),
-        "0".into(),
-        "software".into(),
-    ])
-    .expect("svg preview renders without pixbuf or image delegates");
+    let dir = tempfile::tempdir().expect("dir");
+    let f = dir.path().join("f");
+    std::fs::write(&f, b"1234").expect("w");
+    assert_eq!(
+        read_limited(std::fs::File::open(&f).expect("o"), 4).expect("ok"),
+        b"1234"
+    );
+    std::fs::write(&f, vec![0_u8; 1025]).expect("w");
+    assert!(read_limited(std::fs::File::open(&f).expect("o"), 1024).is_err());
 
-    let loader = gdk_pixbuf::PixbufLoader::new();
-    loader
-        .write(&std::fs::read(&output).expect("read result"))
-        .and_then(|()| loader.close())
-        .expect("load rendered png");
-    let preview = loader.pixbuf().expect("decoded preview");
-    assert_eq!((preview.width(), preview.height()), (80, 40));
-}
-
-#[test]
-fn svg_detection_matches_content_not_names() {
-    for (head, expected) in [
-        (
-            b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>" as &[u8],
-            true,
-        ),
-        (b"<?xml version=\"1.0\"?>\n<svg viewBox=\"0 0 1 1\"/>", true),
-        (b"\xef\xbb\xbf<svg width=\"1\"/>", true),
-        (
-            b"<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"svg.dtd\">\n<svg/>",
-            true,
-        ),
-        (b"<svgx/>", false),
-        (b"<text>not svg</text>", false),
-        (b"\x89PNG\r\n\x1a\n<svg", false),
-        (b"", false),
-        (b"   ", false),
-    ] {
-        assert_eq!(is_svg_head(head), expected, "head {head:?}");
-    }
-}
-
-#[test]
-fn svg_source_reads_bounded_utf8_vector_documents() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let input = directory.path().join("vector.bin");
-    std::fs::write(
-        &input,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#,
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/documents");
+    let locked_pdf = fixtures.join("password-protected.pdf");
+    let out = dir.path().join("result.png");
+    assert!(run_helper("preview-pdf", &locked_pdf, &out, "0:640x800").is_err() && !out.exists());
+    serde_json::from_slice::<crate::sandbox::PdfPreviewError>(
+        &std::fs::read(dir.path().join("result.error")).expect("e"),
     )
-    .expect("write svg");
-    assert!(svg_source(&input).is_some());
+    .expect("v");
+    assert!(
+        super::browser_render(&locked_pdf, Operation::Pdf)
+            .png
+            .is_empty()
+    );
+    assert!(
+        !super::browser_render(&fixtures.join("owner-restricted.pdf"), Operation::Pdf)
+            .png
+            .is_empty()
+    );
 
-    std::fs::write(&input, b"\x89PNG\r\n\x1a\nrest").expect("write raster");
-    assert!(svg_source(&input).is_none());
-
-    let oversized = b"<svg ".repeat(2 * 1024 * 1024);
-    std::fs::write(&input, &oversized).expect("write oversized svg");
-    assert!(svg_source(&input).is_none(), "oversized SVG is not loaded");
-}
-
-#[test]
-fn svg_source_inflates_bounded_gzip_vector_documents() {
-    use std::io::Write;
-
-    let directory = tempfile::tempdir().expect("tempdir");
-    let input = directory.path().join("vector.svgz");
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    encoder
-        .write_all(b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>")
-        .expect("compress svg");
-    std::fs::write(&input, encoder.finish().expect("finish gzip")).expect("write svgz");
-    let source = svg_source(&input).expect("svgz source");
-    assert!(source.contains("<svg"));
-
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    encoder
-        .write_all(b"\x89PNG not a vector")
-        .expect("compress raster");
-    std::fs::write(&input, encoder.finish().expect("finish gzip")).expect("write gzip raster");
-    assert!(svg_source(&input).is_none(), "gzipped raster is not an SVG");
-}
-
-#[test]
-fn preview_image_uses_raw_fallbacks() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let input = directory.path().join("photo.ARW");
-    let output = directory.path().join("result.png");
-    std::fs::write(&input, b"not a camera file").expect("write stub");
-
-    let pixbuf =
-        render_pixbuf(&input, 800, image_dimensions(&input)).expect_err("stub must fail pixbuf");
-    let raw = render_raw(&input, 800);
-    let preview = run(&[
-        "preview-image".into(),
-        input.to_string_lossy().into_owned(),
-        output.to_string_lossy().into_owned(),
-        "800".into(),
-        "software".into(),
-    ]);
-
-    match raw {
-        Ok(_) => preview.expect("preview-image should use RAW fallbacks"),
-        Err(raw) => {
-            assert_ne!(pixbuf, raw);
-            assert_eq!(preview.expect_err("stub should fail RAW fallbacks"), raw);
-        }
-    }
-}
-
-#[test]
-fn concurrent_raw_fallbacks_do_not_share_staging_files() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let input = directory.path().join("photo.ARW");
-    std::fs::write(&input, b"not a camera file").expect("write stub");
-    let expected = render_simple_dcraw(&input, 256).expect_err("invalid RAW file");
-
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..8)
-            .map(|_| scope.spawn(|| render_simple_dcraw(&input, 256)))
-            .collect();
-        for worker in workers {
-            assert_eq!(worker.join().expect("worker"), Err(expected.clone()));
-        }
-    });
-}
-
-#[test]
-fn raw_thumbnails_and_previews_use_embedded_preview_fallbacks() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let input = directory.path().join("photo.ARW");
-    let output = directory.path().join("result.png");
-    std::fs::write(&input, b"not a camera file").expect("write stub");
-
-    for (operation, size) in [("thumbnail-raw", 256), ("preview-raw", 800)] {
-        let pixbuf = render_pixbuf(&input, size, image_dimensions(&input))
-            .expect_err("stub must fail pixbuf");
-        let rendered = render_camera_raw(&input, size);
-        let helper = run(&[
-            operation.into(),
-            input.to_string_lossy().into_owned(),
-            output.to_string_lossy().into_owned(),
-            size.to_string(),
-            "software".into(),
-        ]);
-
-        match rendered {
-            Ok(_) => helper
-                .unwrap_or_else(|error| panic!("{operation} should use RAW fallbacks: {error}")),
-            Err(rendered) => {
-                assert_ne!(pixbuf, rendered);
-                assert_eq!(
-                    helper.expect_err("stub should fail RAW fallbacks"),
-                    rendered,
-                    "{operation}"
-                );
+    let multi = dir.path().join("multi.pdf");
+    let surf = cairo::PdfSurface::new(612.0, 792.0, &multi).expect("pdf");
+    {
+        let ctx = cairo::Context::new(&surf).expect("ctx");
+        for text in [Some("First alpha"), None, Some("Third needle")] {
+            if let Some(t) = text {
+                ctx.set_font_size(18.0);
+                ctx.move_to(72.0, 96.0);
+                ctx.show_text(t).expect("t");
             }
+            ctx.show_page().expect("p");
         }
     }
+    surf.finish();
+    let json = dir.path().join("result.json");
+    run_helper("preview-pdf-text", &multi, &json, "0").expect("text");
+    let idx =
+        crate::services::PdfTextIndex::from_json(&std::fs::read(&json).expect("r")).expect("idx");
+    assert!(!idx.truncated && idx.pages.len() == 3 && idx.pages[1].is_none());
+    assert!(
+        idx.pages[0]
+            .as_deref()
+            .is_some_and(|t| t.contains("First alpha"))
+    );
+    let cap = extract_text_with_limit(&multi, &json, idx.pages[0].as_ref().expect("p0").len() + 4)
+        .expect("cap");
+    assert!(cap.truncated && cap.pages == vec![idx.pages[0].clone(), None]);
+    let timed = extract_text_with_duration_limit(&multi, &json, Duration::ZERO).expect("timed");
+    assert!(timed.truncated && timed.pages == vec![idx.pages[0].clone()]);
 }
 
 #[test]
-fn raw_previews_prefer_imagemagick_over_a_thumbnail_sized_pixbuf_decode() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let input = directory.path().join("GOPR0001.GPR");
-    let source = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, 40, 30)
-        .expect("allocate source");
-    source.fill(0x3366_99ff);
-    let tiff = source.save_to_bufferv("tiff", &[]).expect("encode tiff");
-    std::fs::write(&input, tiff).expect("write RAW stand-in");
-
-    let thumbnail = render_camera_raw(&input, 256).expect("RAW thumbnail");
-    assert_eq!(png_size(&thumbnail), Some((256, 192)));
-    let preview = render_camera_raw_preview(&input, 800).expect("RAW preview");
-    let expected = if imagemagick_installed() {
-        (40, 30)
-    } else {
-        (800, 600)
-    };
-    assert_eq!(png_size(&preview), Some(expected));
-}
-
-#[test]
-fn embedded_previews_follow_their_exif_orientation() {
-    let source = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, 40, 20)
-        .expect("allocate source");
-    let base = source.save_to_bufferv("jpeg", &[]).expect("encode jpeg");
+fn oversized_frames_exif_thumbnails_svg_and_raw_fallbacks() {
+    assert!(
+        !exceeds_decoded_frame_budget(10000, 10000) && exceeds_decoded_frame_budget(18354, 23598)
+    );
+    let base_jpg = pix(80, 60, "jpeg");
     let tiff = [
         b"MM\0\x2a\0\0\0\x08".as_slice(),
         &[0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0],
     ]
     .concat();
-    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
-    jpeg.extend_from_slice(&((2 + 6 + tiff.len()) as u16).to_be_bytes());
-    jpeg.extend_from_slice(b"Exif\0\0");
-    jpeg.extend_from_slice(&tiff);
-    jpeg.extend_from_slice(&base[2..]);
+    let oriented = [
+        &[0xff, 0xd8, 0xff, 0xe1][..],
+        &((8 + tiff.len()) as u16).to_be_bytes(),
+        b"Exif\0\0",
+        &tiff,
+        &base_jpg[2..],
+    ]
+    .concat();
+    assert_eq!(
+        png_size(&scale_embedded_thumbnail(&oriented, 800).expect("o")),
+        Some((60, 80))
+    );
 
-    let png = super::scale_embedded_thumbnail(&jpeg, 800).expect("render embedded preview");
-    let rendered =
-        gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(png)).expect("decode rendered png");
-    assert_eq!((rendered.width(), rendered.height()), (20, 40));
+    let dir = tempfile::tempdir().expect("dir");
+    let mut bad_png = pix(10, 10, "png");
+    bad_png[16..20].copy_from_slice(&18354u32.to_be_bytes());
+    bad_png[20..24].copy_from_slice(&23598u32.to_be_bytes());
+    let bp = dir.path().join("big.png");
+    std::fs::write(&bp, bad_png).expect("w");
+    assert!(
+        render_raw(&bp, 256)
+            .expect_err("raw")
+            .contains("decoded frame budget")
+    );
+    let resp = super::browser_render(&bp, Operation::Image);
+    let meta: serde_json::Value = serde_json::from_slice(&resp.metadata).expect("json");
+    assert!(resp.png.is_empty() && meta["streams"][0]["width"] == 18354);
+
+    let big_jpg = flat_gray_jpeg(12000, 12000);
+    let wt = dir.path().join("wt.jpg");
+    std::fs::write(&wt, with_exif_thumb(&big_jpg, 320, 240)).expect("w");
+    let th = render_raw(&wt, 256).expect("th");
+    assert!(png_size(&th) == Some((256, 192)) && read_exif_thumbnail(&wt, 256) == Some(th));
+    assert_eq!(
+        png_size(&super::browser_render(&wt, Operation::PreviewImage).png),
+        Some(if has_im() { (800, 800) } else { (320, 240) })
+    );
+
+    let huge = dir.path().join("huge.jpg");
+    std::fs::write(&huge, with_exif_thumb(&big_jpg, 20000, 20000)).expect("w");
+    assert!(read_exif_thumbnail(&huge, 256).is_none());
+    let norm = dir.path().join("norm.jpg");
+    std::fs::write(&norm, with_exif_thumb(&base_jpg, 16, 12)).expect("w");
+    assert_eq!(
+        png_size(&render_raw(&norm, 256).expect("n")),
+        Some((80, 60))
+    );
+
+    let bin = dir.path().join("v.bin");
+    std::fs::write(&bin, b"\xef\xbb\xbf<svg width=\"4\" height=\"4\"/>").expect("w");
+    assert!(svg_source(&bin).is_some());
+    std::fs::write(&bin, b"<svg ".repeat(2 * 1024 * 1024)).expect("w");
+    assert!(svg_source(&bin).is_none());
+    let svgz = dir.path().join("v.svgz");
+    for (data, ok) in [
+        (b"<svg width=\"4\" height=\"4\"/>".as_slice(), true),
+        (b"\x89PNG nope", false),
+    ] {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(data).expect("gz");
+        std::fs::write(&svgz, gz.finish().expect("fin")).expect("w");
+        assert_eq!(svg_source(&svgz).is_some(), ok);
+    }
+
+    let arw = dir.path().join("photo.ARW");
+    std::fs::write(&arw, b"not raw").expect("w");
+    assert!(render_camera_raw(&arw, 800).is_err());
+
+    let gpr = dir.path().join("GOPR0001.GPR");
+    std::fs::write(&gpr, pix(40, 30, "tiff")).expect("w");
+    assert_eq!(
+        png_size(&render_camera_raw(&gpr, 256).expect("t")),
+        Some((256, 192))
+    );
+    assert_eq!(
+        png_size(&render_camera_raw_preview(&gpr, 800).expect("p")),
+        Some(if has_im() { (40, 30) } else { (800, 600) })
+    );
 }

@@ -1,0 +1,14 @@
+diff --git a/crates/strata-app/src/menus.rs b/crates/strata-app/src/menus.rs
+--- a/crates/strata-app/src/menus.rs
++++ b/crates/strata-app/src/menus.rs
+@@ -1106,9 +1106,9 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
+         .section(Section::default())
+         .section(section(
+             &[
+-                (CUT, removable),
+                 (COPY, true),
++                (CUT, removable),
+                 (DUPLICATE, true),
+                 (RENAME, !in_trash && !paths::is_trash(&entry.location)),
+             ],
+             typing,

@@ -1,0 +1,7 @@
+{"scenario":"terminal-ghostty-from-launcher-opens-folder","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"env":{"PATH":"$environment/launcher-path"},"setup":[{"fs":{"path":"$environment/launcher-path","mkdir":true}},{"fs":{"path":"$environment/launcher-path/xdg-terminal-exec","write":"#!/bin/sh\nif [ \"$$1\" = --print-cmd ]; then printf 'ghostty\\n--gtk-single-instance=true\\n'; exit 0; fi\nprintf '%s\\t%s\\n' \"$$(pwd)\" \"$$*\" >> '$environment/launcher-launches.log'\nexit 0\n"}},{"fs":{"path":"$environment/launcher-path/xdg-terminal-exec","chmod":"755"}},{"fs":{"path":"$environment/launcher-path/ghostty","write":"#!/bin/sh\nif [ \"$$1\" = --version ]; then echo 'Ghostty 1.3.1'; exit 0; fi\nprintf '%s\\t%s\\n' \"$$(pwd)\" \"$$*\" >> '$environment/terminal-launches.log'\nexit 0\n"}},{"fs":{"path":"$environment/launcher-path/ghostty","chmod":"755"}}]}
+{"click":{"entry":"documents","dir":"$root"}}
+{"wait":{"panes":{"contains":["documents"]}},"message":"the documents pane"}
+{"key":"ctrl+alt+t"}
+{"fs":{"path":"$environment/terminal-launches.log","lines":{"at_least":1}},"message":"Ghostty to be launched for the folder"}
+{"fs":{"path":"$environment/terminal-launches.log","lines_equal":["$fixture/documents\t+new-window --working-directory=$fixture/documents"]},"timeout_ms":0}
+{"fs":{"path":"$environment/launcher-launches.log","exists":false},"message":"xdg-terminal-exec must only be asked for its command","timeout_ms":0}

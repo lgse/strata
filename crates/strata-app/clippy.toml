@@ -1,0 +1,10 @@
+# The Rune side's lint settings, as its crates were written under them. Clippy reads the
+# nearest clippy.toml, so the root file's disallowed-methods are repeated here (docs/workspace.md).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+disallowed-methods = [
+    { path = "glib::MainContext::new", reason = "outside tests, a private context needs an `#[expect]` explaining who drops it; tests use `test_support::PrivateContext` (#1963)" },
+    { path = "glib::MainContext::with_flags", reason = "outside tests, a private context needs an `#[expect]` explaining who drops it; tests use `test_support::PrivateContext` (#1963)" },
+]

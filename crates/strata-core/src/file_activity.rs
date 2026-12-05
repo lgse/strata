@@ -12,7 +12,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -163,9 +163,15 @@ impl Registry {
 }
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry::new());
+static ACTIVE_OPERATIONS: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_FENCES: AtomicUsize = AtomicUsize::new(0);
 
 fn registry() -> MutexGuard<'static, Registry> {
     REGISTRY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn has_active_activity() -> bool {
+    ACTIVE_OPERATIONS.load(Ordering::Acquire) != 0 || ACTIVE_FENCES.load(Ordering::Acquire) != 0
 }
 
 pub struct Hold {
@@ -318,6 +324,7 @@ pub fn begin(scope: OperationScope) -> Activity {
             trees: Vec::new(),
         },
     );
+    ACTIVE_OPERATIONS.store(registry.operations.len(), Ordering::Release);
     Activity(id)
 }
 
@@ -368,6 +375,7 @@ impl Activity {
                 drained: Vec::new(),
             },
         );
+        ACTIVE_FENCES.store(registry.barriers.len(), Ordering::Release);
         Fence(id)
     }
 }
@@ -378,6 +386,7 @@ impl Activity {
         let Some(Registered { scope, trees }) = registry.operations.remove(&self.0) else {
             return;
         };
+        ACTIVE_OPERATIONS.store(registry.operations.len(), Ordering::Release);
         for root in &scope.roots {
             registry.roots.remove(root);
         }
@@ -453,21 +462,23 @@ impl Drop for Fence {
             for path in &barrier.paths {
                 registry.fenced.remove(path);
             }
+            ACTIVE_FENCES.store(registry.barriers.len(), Ordering::Release);
         }
     }
 }
 
 pub fn is_changing(path: &Path) -> bool {
+    if !has_active_activity() {
+        return false;
+    }
     let registry = registry();
     registry.roots.covers(path) || registry.fenced.covers(path)
 }
 
 pub fn is_releasing() -> bool {
-    !registry().barriers.is_empty()
+    ACTIVE_FENCES.load(Ordering::Acquire) != 0
 }
 
-/// Direct writes and recursive merges stay distinct so consumers can leave unrelated
-/// descendants alone when invalidating metadata.
 pub struct EndedOperation {
     pub roots: HashSet<PathBuf>,
     pub folders: HashSet<PathBuf>,
@@ -529,6 +540,9 @@ pub fn notify(notice: &Notice<'_>) {
 }
 
 pub fn is_active_in(folder: &Path) -> bool {
+    if ACTIVE_OPERATIONS.load(Ordering::Acquire) == 0 {
+        return false;
+    }
     let registry = registry();
     registry.folders.contains(folder) || registry.trees.covers(folder)
 }
@@ -550,3 +564,6 @@ pub fn in_use_within(folder: &Path) -> bool {
                 && !roots.iter().any(|root| folder.starts_with(root))
         })
 }
+
+#[cfg(test)]
+mod tests;

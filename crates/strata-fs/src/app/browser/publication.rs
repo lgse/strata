@@ -15,6 +15,7 @@ const STAGE_INLINE_LIMIT: usize = 512;
 const INITIAL_PUBLISH_CHUNK: usize = 512;
 const MIN_PUBLISH_CHUNK: usize = 128;
 const MAX_PUBLISH_CHUNK: usize = 2048;
+pub(super) const DEFAULT_CHUNKS: (usize, usize) = (INITIAL_PUBLISH_CHUNK, MAX_PUBLISH_CHUNK);
 const PUBLISH_CHUNK_BUDGET: Duration = Duration::from_millis(12);
 const PUBLISH_SLICE_BUDGET: Duration = Duration::from_millis(8);
 
@@ -23,7 +24,10 @@ pub(super) enum PublishTerminal {
         truncated: bool,
         retry_metadata: bool,
     },
-    SortingFinished,
+    SortingFinished {
+        generation: Option<u64>,
+        background: bool,
+    },
 }
 
 pub(super) struct PublicationPlan {
@@ -33,6 +37,16 @@ pub(super) struct PublicationPlan {
     pub(super) positions: Vec<usize>,
     pub(super) take_focus: bool,
     pub(super) terminal: PublishTerminal,
+}
+
+impl PublicationPlan {
+    fn is_background_load(&self) -> bool {
+        !self.take_focus
+            && match self.terminal {
+                PublishTerminal::LoadFinished { .. } => true,
+                PublishTerminal::SortingFinished { background, .. } => background,
+            }
+    }
 }
 
 /// Progress is separate from the captured selection and terminal payload.
@@ -45,7 +59,14 @@ pub(super) struct StagedPublish {
 
 impl StagedPublish {
     fn finishes_sorting(&self) -> bool {
-        matches!(self.plan.terminal, PublishTerminal::SortingFinished)
+        matches!(self.plan.terminal, PublishTerminal::SortingFinished { .. })
+    }
+
+    fn sorting_generation(&self) -> Option<u64> {
+        match self.plan.terminal {
+            PublishTerminal::SortingFinished { generation, .. } => generation,
+            PublishTerminal::LoadFinished { .. } => None,
+        }
     }
 
     fn next_chunk(&self, available: usize) -> (usize, usize) {
@@ -56,17 +77,27 @@ impl StagedPublish {
     }
 }
 
-fn adjusted_chunk_size(current: usize, elapsed: Duration) -> usize {
+fn adjusted_chunk_size(current: usize, elapsed: Duration, max_chunk: usize) -> usize {
     if elapsed > PUBLISH_CHUNK_BUDGET {
         (current / 2).max(MIN_PUBLISH_CHUNK)
     } else if elapsed < PUBLISH_CHUNK_BUDGET / 2 {
-        current.saturating_mul(2).min(MAX_PUBLISH_CHUNK)
+        current.saturating_mul(2).min(max_chunk)
     } else {
         current
     }
 }
 
 impl Browser {
+    /// Configures the `(initial, max)` tail chunk sizes used by staged directory publication.
+    /// First paint still publishes `FIRST_PUBLISH_COUNT` rows immediately; larger tail chunks
+    /// let interfaces whose virtual lists re-scan keys on length changes (Rune #203) converge
+    /// in fewer commits.
+    pub fn set_publication_chunks(&self, initial: usize, max: usize) {
+        let initial = initial.max(MIN_PUBLISH_CHUNK);
+        let max = max.max(initial);
+        self.publication_chunks.set((initial, max));
+    }
+
     pub(super) fn publish_staged(self: &Rc<Self>, depth: usize, plan: PublicationPlan) {
         self.drain_publish(depth);
         if self.preserving_refreshes.borrow_mut().remove(&depth) {
@@ -101,12 +132,13 @@ impl Browser {
             depth,
             count: published,
         });
+        let (initial_chunk, _) = self.publication_chunks.get();
         self.staged_publishes.borrow_mut().insert(
             depth,
             StagedPublish {
                 plan,
                 published,
-                chunk_size: INITIAL_PUBLISH_CHUNK,
+                chunk_size: initial_chunk,
                 measured_chunks: 0,
             },
         );
@@ -114,13 +146,21 @@ impl Browser {
     }
 
     fn complete_publication(self: &Rc<Self>, depth: usize, plan: PublicationPlan) {
+        let background = plan.is_background_load();
         if let Some(focused) = plan.focused {
-            self.emit(BrowserEvent::SelectionSetChanged {
-                depth,
-                selection: SelectionUpdate::Positions(plan.positions),
-                focused,
-                take_focus: plan.take_focus,
-            });
+            let emit = || {
+                self.emit(BrowserEvent::SelectionSetChanged {
+                    depth,
+                    selection: SelectionUpdate::Positions(plan.positions),
+                    focused,
+                    take_focus: plan.take_focus,
+                });
+            };
+            if background {
+                self.publish_background_load(emit);
+            } else {
+                emit();
+            }
         }
         match plan.terminal {
             PublishTerminal::LoadFinished {
@@ -133,8 +173,14 @@ impl Browser {
                 if retry_metadata {
                     self.ensure_sorted_after_load(depth);
                 }
+                self.check_unlisted_open_child(depth);
             }
-            PublishTerminal::SortingFinished => self.finish_sorting(depth),
+            PublishTerminal::SortingFinished { generation, .. } => {
+                if let Some(generation) = generation {
+                    self.clear_pending_sort(depth, generation);
+                }
+                self.finish_sorting(depth);
+            }
         }
         tracing::debug!(
             depth,
@@ -143,8 +189,6 @@ impl Browser {
         );
     }
 
-    /// Converge with the authoritative model before mutations that assume all
-    /// rows are visible; unlike an idle tail, draining is not chunk-limited.
     pub(super) fn drain_publish(self: &Rc<Self>, depth: usize) {
         let staged = self.staged_publishes.borrow_mut().remove(&depth);
         let Some(staged) = staged else {
@@ -170,18 +214,10 @@ impl Browser {
             .is_some_and(StagedPublish::finishes_sorting)
     }
 
-    /// An applied sort finishes when its rows publish, so dropping them
-    /// before the last ends the sort.
     pub(super) fn drop_staged_publish(&self, depth: usize) {
         let staged = self.staged_publishes.borrow_mut().remove(&depth);
-        if staged.as_ref().is_some_and(StagedPublish::finishes_sorting)
-            && self.pending_sort_applied.get()
-            && self
-                .pending_sort
-                .get()
-                .is_some_and(|(_, pending_depth)| pending_depth == depth)
-        {
-            self.pending_sort.set(None);
+        if let Some(generation) = staged.as_ref().and_then(StagedPublish::sorting_generation) {
+            self.clear_pending_sort(depth, generation);
             self.finish_sorting(depth);
         }
     }
@@ -275,10 +311,12 @@ impl Browser {
                     count,
                 });
                 let elapsed = started.elapsed();
+                let (_, max_chunk) = self.publication_chunks.get();
                 if let Some(staged) = self.staged_publishes.borrow_mut().get_mut(&depth) {
                     staged.published += count;
                     if staged.measured_chunks > 0 {
-                        staged.chunk_size = adjusted_chunk_size(staged.chunk_size, elapsed);
+                        staged.chunk_size =
+                            adjusted_chunk_size(staged.chunk_size, elapsed, max_chunk);
                     }
                     staged.measured_chunks += 1;
                 }

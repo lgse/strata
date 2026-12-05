@@ -6,99 +6,80 @@ use crate::adapters::{
     gio_close::tests::{Probe, probed_file, probed_folder, pump_until},
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Site {
-    TransferSize,
-    PermanentDelete,
-    PermanentDeleteKeeping,
-    Summary,
-    NewFile,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LetGo {
-    AfterTheWalk,
-    StoppedDuringTheOpen,
-}
-
-fn walk(
-    site: Site,
-    probe: &Arc<Probe>,
-    cancellable: gio::Cancellable,
-) -> Pin<Box<dyn Future<Output = ()>>> {
-    let folder = probed_folder(probe);
-    match site {
-        Site::TransferSize => Box::pin(async move {
-            let _ = super::super::transfer_size(folder, cancellable, None).await;
-        }),
-        Site::PermanentDelete => Box::pin(async move {
-            let _ = super::super::deletion::permanently_delete(folder, true, cancellable).await;
-        }),
-        Site::PermanentDeleteKeeping => Box::pin(async move {
-            let kept = Rc::new(vec![folder.child("kept")]);
-            let _ =
-                super::super::deletion::permanently_delete_keeping(folder, kept, cancellable).await;
-        }),
-        Site::Summary => Box::pin(async move {
-            let _ = summarize_directory(&folder).await;
-        }),
-        Site::NewFile => {
-            let file = probed_file(probe);
-            Box::pin(async move {
-                let _ = super::super::create_entry::create_empty_file(&file, &cancellable).await;
-            })
-        }
-    }
-}
-
 #[test]
 fn what_an_operation_lets_go_of_is_closed_on_a_worker() {
-    let _serial = serial().expect("main context lock");
-    let context = glib::MainContext::default();
-    let _owner = context.acquire().expect("the test owns the main context");
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Site {
+        TransferSize,
+        Delete,
+        DeleteKeeping,
+        Summary,
+        NewFile,
+    }
+
+    let _serial = serial().expect("lock");
+    let ctx = glib::MainContext::default();
+    let _owner = ctx.acquire().expect("main context");
     let ui = thread::current().id();
-    let mut closed_on_the_ui_thread = Vec::new();
+    let mut bad = Vec::new();
     for site in [
         Site::TransferSize,
-        Site::PermanentDelete,
-        Site::PermanentDeleteKeeping,
+        Site::Delete,
+        Site::DeleteKeeping,
         Site::Summary,
         Site::NewFile,
     ] {
-        for let_go in [LetGo::AfterTheWalk, LetGo::StoppedDuringTheOpen] {
+        for stop_open in [false, true] {
             let probe = Arc::new(Probe::default());
-            let cancellable = gio::Cancellable::new();
-            if let_go == LetGo::StoppedDuringTheOpen {
+            let cancel = gio::Cancellable::new();
+            if stop_open {
                 probe.hold();
             }
             let walked = Rc::new(Cell::new(false));
-            let task = context.spawn_local({
-                let walk = walk(site, &probe, cancellable.clone());
-                let walked = walked.clone();
-                async move {
-                    walk.await;
-                    walked.set(true);
-                }
-            });
-            if let_go == LetGo::StoppedDuringTheOpen {
-                pump_until(&context, "the open is under way", || probe.answering());
+            let folder = probed_folder(&probe);
+            let file = (site == Site::NewFile).then(|| probed_file(&probe));
+            let (c2, w2) = (cancel.clone(), walked.clone());
+            let task = ctx.spawn_local(async move {
                 match site {
-                    Site::Summary => {
-                        task.abort();
-                        walked.set(true);
+                    Site::TransferSize => {
+                        let _ = super::super::transfer_size(folder, c2, None).await;
                     }
-                    _ => cancellable.cancel(),
+                    Site::Delete => {
+                        let _ = super::super::deletion::permanently_delete(folder, true, c2).await;
+                    }
+                    Site::DeleteKeeping => {
+                        let kept = Rc::new(vec![folder.child("kept")]);
+                        let _ =
+                            super::super::deletion::permanently_delete_keeping(folder, kept, c2)
+                                .await;
+                    }
+                    Site::Summary => {
+                        let _ = summarize_directory(&folder).await;
+                    }
+                    Site::NewFile => {
+                        let _ =
+                            super::super::create_entry::create_empty_file(&file.expect("ok"), &c2)
+                                .await;
+                    }
+                }
+                w2.set(true);
+            });
+            if stop_open {
+                pump_until(&ctx, "open", || probe.answering());
+                if site == Site::Summary {
+                    task.abort();
+                    walked.set(true);
+                } else {
+                    cancel.cancel();
                 }
                 probe.release();
             }
             drop(task);
-            pump_until(&context, "the walk ended and let go", || {
-                walked.get() && probe.finalized()
-            });
+            pump_until(&ctx, "done", || walked.get() && probe.finalized());
             if probe.closed_on() == Some(ui) {
-                closed_on_the_ui_thread.push((site, let_go));
+                bad.push((site, stop_open));
             }
         }
     }
-    assert_eq!(closed_on_the_ui_thread, []);
+    assert_eq!(bad, []);
 }

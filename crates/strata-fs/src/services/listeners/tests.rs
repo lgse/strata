@@ -8,51 +8,35 @@ use super::{ListenerGuard, Listeners};
 type Callback = Rc<dyn Fn()>;
 
 #[test]
-fn notifies_every_active_listener() {
+fn listeners_notify_support_reentrant_unsubscribe_and_do_not_retain_registry() {
     let listeners: Rc<Listeners<Callback>> = Rc::new(Listeners::new());
     let calls = Rc::new(Cell::new(0));
-    let counter = |calls: &Rc<Cell<u32>>| -> Callback {
-        let calls = calls.clone();
-        Rc::new(move || calls.set(calls.get() + 1))
+    let inc = || -> Callback {
+        let c = calls.clone();
+        Rc::new(move || c.set(c.get() + 1))
     };
-    let first = listeners.add(counter(&calls));
-    let second = listeners.add(counter(&calls));
-    listeners.notify(|callback| callback());
+    let (g1, g2) = (listeners.add(inc()), listeners.add(inc()));
+    listeners.notify(|cb| cb());
     assert_eq!(calls.get(), 2);
-
-    drop(first);
-    listeners.notify(|callback| callback());
-    assert_eq!(calls.get(), 3, "a dropped guard must unsubscribe");
-    drop(second);
+    drop(g1);
+    listeners.notify(|cb| cb());
+    assert_eq!(calls.get(), 3);
+    drop(g2);
     assert!(listeners.is_empty());
-}
 
-#[test]
-fn a_listener_can_unsubscribe_while_being_notified() {
-    let listeners: Rc<Listeners<Callback>> = Rc::new(Listeners::new());
+    // Re-entrant unsubscribe during notification.
     let guard: Rc<RefCell<Option<ListenerGuard<Callback>>>> = Rc::new(RefCell::new(None));
-    let removal = guard.clone();
-    let registered = listeners.add(Rc::new(move || {
-        removal.borrow_mut().take();
-    }));
-    guard.borrow_mut().replace(registered);
-    listeners.notify(|callback| callback());
-    assert!(
-        listeners.is_empty(),
-        "notifying must not hold the entries borrow across callbacks"
-    );
-}
+    let slot = guard.clone();
+    guard.borrow_mut().replace(listeners.add(Rc::new(move || {
+        slot.borrow_mut().take();
+    })));
+    listeners.notify(|cb| cb());
+    assert!(listeners.is_empty());
 
-#[test]
-fn a_guard_does_not_keep_the_registry_alive() {
-    let listeners: Rc<Listeners<Callback>> = Rc::new(Listeners::new());
-    let guard = listeners.add(Rc::new(|| {}));
+    // Guard does not keep registry alive.
+    let kept = listeners.add(Rc::new(|| {}));
     let weak = Rc::downgrade(&listeners);
-    assert_eq!(Rc::strong_count(&listeners), 1);
     drop(listeners);
-    assert!(
-        weak.upgrade().is_none(),
-        "a guard must not keep the registry alive"
-    );
-    drop(guard);
+    assert!(weak.upgrade().is_none());
+    drop(kept);
 }

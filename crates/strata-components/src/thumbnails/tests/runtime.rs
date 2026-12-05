@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: MIT
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use rune::{Cx, El, Env, Runtime, col, text};
+use strata_kit::look::Look;
+
+use super::{image, index, source};
+use crate::collection::element::{Collection, CollectionState, RowMarks, Slot};
+use crate::contract::{EntrySource, ListSource};
+use crate::thumbnails::{GLYPH, THUMB, ThumbnailStore, ViewerId, Viewport, icon_slot};
+
+const DT: f64 = 1.0 / 120.0;
+
+struct Host {
+    src: ListSource,
+    coll: CollectionState,
+    look: Look,
+    store: ThumbnailStore,
+    viewer: ViewerId,
+    views: Rc<Cell<usize>>,
+    built: Rc<Cell<usize>>,
+    dim: bool,
+    cut: Vec<u64>,
+}
+
+impl Host {
+    fn mount(n: usize, dim: bool, cut: Vec<u64>) -> Runtime<Self> {
+        let mut store = ThumbnailStore::default();
+        let viewer = store.viewer();
+        let host = Self {
+            src: source(n, &[5, 6]),
+            coll: CollectionState::new(),
+            look: Look::fallback(false),
+            store,
+            viewer,
+            views: Rc::default(),
+            built: Rc::default(),
+            dim,
+            cut,
+        };
+        let mut rt = Runtime::new(host, view, (400.0, 600.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        for _ in 0..20 {
+            rt.frame(DT);
+        }
+        rt
+    }
+
+    fn serve(&mut self) -> usize {
+        let mut n = 0;
+        while let Some(r) = self.store.pop(0.0) {
+            self.store.complete(r.ticket, image(r.step), 0.0);
+            n += 1;
+        }
+        n
+    }
+}
+
+fn view(s: &Host, _: &mut Cx<Host>) -> El {
+    s.views.set(s.views.get() + 1);
+    let built = s.built.clone();
+    let step = super::Step::for_tile(&s.look, 32.0, 1.0);
+    let slot = icon_slot(|s: &Host| &s.store, step, 32.0);
+    let slot = if s.dim { slot.dim_files() } else { slot };
+    col().size(400.0, 600.0).child(
+        Collection::new(
+            "list",
+            |s: &Host| (&s.src, &s.coll),
+            |s: &mut Host| (&s.src, &mut s.coll),
+            |s: &Host| &s.look,
+            |_: &Host| 1,
+        )
+        .row_height(|_, _| 40.0)
+        .icon(slot)
+        .marks(|s: &Host, id| RowMarks {
+            cut: s.cut.contains(&id.get()),
+            ..RowMarks::default()
+        })
+        .label(Slot::pure(move |_: &Host, rcx| {
+            built.set(built.get() + 1);
+            text(rcx.entry.name.to_owned())
+        }))
+        .on_visible(move |s: &mut Host, r| {
+            s.store
+                .sync(s.viewer, &s.src, Viewport::new(r, step).listing(1))
+        })
+        .build(s),
+    )
+}
+
+fn by_key(rt: &Runtime<Host>, key: &str) -> Vec<(u64, f32)> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .filter_map(|e| {
+            let row = e
+                .path
+                .split('/')
+                .find_map(|p| p.strip_prefix("row-"))?
+                .parse()
+                .ok()?;
+            Some((row, e.opacity))
+        })
+        .collect()
+}
+
+#[test]
+fn thumbnails_land_without_commits_toggle_and_dim_rules() {
+    // Landing during scroll incurs zero extra commits, view runs, or row builds.
+    let scroll = |serve: bool| {
+        let mut rt = Host::mount(5000, false, Vec::new());
+        let (c, v, b) = (rt.stats.commits, rt.state.views.get(), rt.state.built.get());
+        let mut landed = 0;
+        for _ in 0..240 {
+            rt.wheel(200.0, 300.0, -30.0);
+            if serve {
+                landed += rt.state.serve();
+            }
+            rt.frame(DT);
+        }
+        (
+            rt.stats.commits - c,
+            rt.state.views.get() - v,
+            rt.state.built.get() - b,
+            landed,
+        )
+    };
+    let (c, v, b, landed) = scroll(true);
+    let (bc, bv, bb, _) = scroll(false);
+    assert!(landed > 100 && v == 0 && (c, v, b) == (bc, bv, bb));
+
+    // Still list fades icons with zero rebuilds; toggle off/on keeps cache; dimmed slot dims files only.
+    let mut rt = Host::mount(200, true, vec![3]);
+    let dimmed = strata_kit::slots::collection::file_icon_opacity(&rt.state.look);
+    let cut = strata_kit::slots::collection::cut_opacity(&rt.state.look);
+    let icons = by_key(&rt, GLYPH);
+    assert!(!icons.is_empty());
+    for (id, op) in icons {
+        let want = match id {
+            3 => cut,
+            6 | 7 => 1.0,
+            _ => dimmed,
+        };
+        assert_eq!(op, want);
+    }
+
+    let (v, b, shown) = (
+        rt.state.views.get(),
+        rt.state.built.get(),
+        rt.state.coll.visible_range(),
+    );
+    rt.state.serve();
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!((rt.state.views.get(), rt.state.built.get()), (v, b));
+    for i in shown {
+        match rt.state.src.entry(i).thumbnail {
+            Some(k) => {
+                let t = rt.state.store.thumb(k);
+                assert!(t.icon_alpha().get() == 0.0 && t.pixels().size().0 > 0 && index(k) == i);
+            }
+            None => assert!(i == 5 || i == 6),
+        }
+    }
+    let thumbs = by_key(&rt, THUMB);
+    assert!(
+        !thumbs.is_empty()
+            && thumbs
+                .iter()
+                .all(|&(id, op)| op == if id == 3 { cut } else { 1.0 })
+    );
+
+    let v = rt.state.views.get();
+    rt.update(|s, _| assert!(s.store.set_enabled(false)));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!((by_key(&rt, THUMB).len(), rt.state.views.get()), (0, v + 1));
+    rt.update(|s, _| assert!(s.store.set_enabled(true)));
+    rt.frame(DT);
+    assert_eq!(
+        (by_key(&rt, THUMB).len(), rt.state.serve()),
+        (thumbs.len(), 0)
+    );
+}

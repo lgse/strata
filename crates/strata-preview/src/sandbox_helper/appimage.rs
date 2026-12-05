@@ -10,7 +10,7 @@ use std::{
 
 use tempfile::NamedTempFile;
 
-use super::{bounded_output_with_timeout, render_raw};
+use super::{bounded_output_with_timeout, document_media};
 use crate::sandbox::MAX_OUTPUT_BYTES;
 
 const LISTING_LIMIT_BYTES: u64 = 1024 * 1024;
@@ -101,7 +101,7 @@ fn unsquashfs(
 fn render_icon(bytes: &[u8], size: i32) -> Result<Vec<u8>, String> {
     let temp = NamedTempFile::new().map_err(|error| error.to_string())?;
     fs::write(temp.path(), bytes).map_err(|error| error.to_string())?;
-    render_raw(temp.path(), size)
+    document_media::image(temp.path(), size.max(1) as u32)
 }
 
 struct RootEntry {

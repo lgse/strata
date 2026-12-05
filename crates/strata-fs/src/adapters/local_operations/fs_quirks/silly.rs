@@ -135,12 +135,16 @@ impl Scope {
         Some(unlinked)
     }
 
-    /// A folder whose removal an unlisted leftover below it refuses.
+    /// A folder whose removal an unlisted leftover below it refuses, or, on SMB, one this
+    /// process still has open: the server reports it removed but keeps listing it, pending
+    /// deletion, until the handle closes. The seam keeps it listed.
     fn unlink_held_folder(&self, at: Entry<'_>, aside: Aside) -> Option<Result<(), Errno>> {
-        let Aside::Unlisted(errno) = aside else {
-            return None;
-        };
         let target = System.stat(at, false).ok()?.identity;
+        let errno = match aside {
+            Aside::Smb => return refers_to(target.device, target.inode, false).then_some(Ok(())),
+            Aside::Unlisted(errno) => errno,
+            Aside::Nfs | Aside::Fuse => return None,
+        };
         let held_below = self
             .state()
             .leftovers
@@ -151,8 +155,6 @@ impl Scope {
 }
 
 impl State {
-    /// The next name `aside` sets a file aside under that nothing in `at`'s
-    /// folder holds, or none where it is set aside unlisted.
     fn free_silly_name(
         &mut self,
         at: Entry<'_>,
