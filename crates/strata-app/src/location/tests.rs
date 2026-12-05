@@ -3,7 +3,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gio::prelude::{FileExt, ObjectExt};
-use rune::{Cursor, Key, Mods, PointerButton, Tx};
+use rune::{Cursor, Key, Mods, PointerButton, TitlebarAction, Tx};
 use strata_core::model::Location;
 use strata_fs::services::LocationValidationError;
 
@@ -92,6 +92,30 @@ fn click(host: &mut Offscreen, key: &str) {
     idle(host);
 }
 
+fn crumb_space_drags_the_window_and_the_current_name_edits(host: &mut Offscreen) {
+    let (x, y) = hover(host, "location-crumbs-space");
+    assert_eq!(host.runtime().cursor(), Cursor::Default);
+    host.runtime().pointer_down(x, y);
+    host.turn();
+    host.runtime().pointer_move(x + 12.0, y);
+    assert_eq!(
+        host.runtime().take_titlebar_action(),
+        Some(TitlebarAction::Drag)
+    );
+    host.runtime().pointer_up(x + 12.0, y);
+    idle(host);
+    host.runtime().pointer_down(x, y);
+    host.turn();
+    host.runtime().pointer_move(x + 4.0, y + 2.0);
+    host.runtime().pointer_up(x + 4.0, y + 2.0);
+    idle(host);
+    assert!(!host.app().location.state.editing());
+    hover(host, "location-current");
+    assert_eq!(host.runtime().cursor(), Cursor::Pointer);
+    click(host, "location-current");
+    assert!(host.app().location.state.entry_focused());
+}
+
 #[test]
 fn strip_focus_hierarchy_menu_middle_click_and_local_submit_flows() {
     for (input, exp) in [
@@ -137,8 +161,7 @@ fn strip_focus_hierarchy_menu_middle_click_and_local_submit_flows() {
                 shell::view_focus(host.app()).map(str::to_owned)
             );
 
-            click(&mut host, "location-crumbs-space");
-            assert!(host.app().location.state.entry_focused());
+            crumb_space_drags_the_window_and_the_current_name_edits(&mut host);
             tap(&mut host, Key::Escape);
             click(&mut host, "location-copy");
             assert!(!host.app().location.state.entry_focused());
