@@ -2,6 +2,7 @@
 
 pub(crate) mod dbus;
 pub(crate) mod inbox;
+mod last_folder;
 pub(crate) mod window_geometry;
 
 #[cfg(test)]
@@ -369,15 +370,23 @@ pub(crate) fn invalid_argument<T>(message: impl Into<String>) -> Result<T, Porta
     Err(PortalError::InvalidArgument(message.into()))
 }
 
-pub(crate) async fn accessible_folder(suggestion: Option<PathBuf>) -> PathBuf {
-    let default = default_save_folder();
-    let Some(path) = suggestion.filter(|path| path.is_absolute()) else {
-        return default;
-    };
-    match glib::future_with_timeout(PATH_IO_TIMEOUT, directory_is_accessible(&path)).await {
-        Ok(true) => path,
-        Ok(false) | Err(_) => default,
+pub(crate) async fn accessible_folder(
+    suggestion: Option<PathBuf>,
+    remembered: Vec<PathBuf>,
+) -> PathBuf {
+    let candidates = suggestion.into_iter().chain(remembered).collect();
+    glib::future_with_timeout(PATH_IO_TIMEOUT, first_accessible_folder(candidates))
+        .await
+        .unwrap_or_else(|_| default_save_folder())
+}
+
+async fn first_accessible_folder(candidates: Vec<PathBuf>) -> PathBuf {
+    for path in candidates {
+        if path.is_absolute() && directory_is_accessible(&path).await {
+            return path;
+        }
     }
+    default_save_folder()
 }
 
 pub(crate) async fn directory_is_accessible(path: &Path) -> bool {
@@ -395,11 +404,12 @@ pub(crate) async fn save_file_suggestion(
     current_file: Option<PathBuf>,
     current_folder: Option<PathBuf>,
     current_name: Option<String>,
+    remembered: Vec<PathBuf>,
 ) -> (PathBuf, Option<OsString>) {
     let fallback = (default_save_folder(), None);
     glib::future_with_timeout(
         PATH_IO_TIMEOUT,
-        resolve_save_file_suggestion(current_file, current_folder, current_name),
+        resolve_save_file_suggestion(current_file, current_folder, current_name, remembered),
     )
     .await
     .unwrap_or(fallback)
@@ -409,21 +419,20 @@ async fn resolve_save_file_suggestion(
     current_file: Option<PathBuf>,
     current_folder: Option<PathBuf>,
     current_name: Option<String>,
+    remembered: Vec<PathBuf>,
 ) -> (PathBuf, Option<OsString>) {
     if let Some(file) = current_file {
-        return suggested_file(&file)
-            .await
-            .unwrap_or_else(|| (default_save_folder(), None));
+        return match suggested_file(&file).await {
+            Some(suggestion) => suggestion,
+            None => (first_accessible_folder(remembered).await, None),
+        };
     }
     let name = current_name
         .as_deref()
         .filter(|name| validate_basename(name).is_ok())
         .map(OsString::from);
-    let folder = match current_folder.filter(|folder| folder.is_absolute()) {
-        Some(folder) if directory_is_accessible(&folder).await => folder,
-        _ => default_save_folder(),
-    };
-    (folder, name)
+    let candidates = current_folder.into_iter().chain(remembered).collect();
+    (first_accessible_folder(candidates).await, name)
 }
 
 async fn suggested_file(file: &Path) -> Option<(PathBuf, Option<OsString>)> {

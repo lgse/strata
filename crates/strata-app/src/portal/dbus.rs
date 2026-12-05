@@ -15,7 +15,7 @@ use super::{
     BACKEND_NAME, ChooserKind, ChooserRequest, FILE_CHOOSER_VERSION, FilterRule, MAX_STRING_BYTES,
     PortalCallbacks, PortalChoice, PortalError, PortalFileFilter, PortalPresent, RequestTracker,
     SelectedResult, TrackedRequest, accessible_folder, default_accept_label, invalid_argument,
-    request_title, save_file_suggestion, validate_common_request, validate_filename,
+    last_folder, request_title, save_file_suggestion, validate_common_request, validate_filename,
     validate_filters, validate_path, validate_save_filenames, window_geometry,
 };
 
@@ -225,6 +225,7 @@ struct CallParams {
     parent: Option<String>,
     title: String,
     options: glib::Variant,
+    remembered: Vec<PathBuf>,
 }
 
 fn unpack_call(params: &glib::Variant) -> Result<CallParams, PortalError> {
@@ -255,6 +256,7 @@ fn unpack_call(params: &glib::Variant) -> Result<CallParams, PortalError> {
         parent,
         title,
         options,
+        remembered: Vec::new(),
     })
 }
 
@@ -351,12 +353,14 @@ fn register_request_object(
 
 async fn dispatch_method(
     method: &str,
-    params: CallParams,
+    mut params: CallParams,
     pending: Rc<RefCell<PendingCall>>,
     callbacks: Rc<PortalCallbacks>,
 ) {
     let geometry_hints =
         window_geometry::portal_geometry_hints(&params.app_id, params.parent.as_deref()).await;
+    params.remembered = last_folder::remembered(&params.app_id).await;
+    let app_id = params.app_id.clone();
     let built = match method {
         "OpenFile" => build_open_request(params).await,
         "SaveFile" => build_save_file_request(params).await,
@@ -378,11 +382,20 @@ async fn dispatch_method(
         window_geometry::prepare_chooser_placement().await;
     }
     let done = pending.clone();
+    let kind = request.kind.clone();
+    let accepted = cancelled.clone();
     (callbacks.present)(PortalPresent {
         request,
         monitor_size_hint: geometry_hints.monitor_size,
         cancelled,
-        completion: Box::new(move |result| done.borrow_mut().complete(result)),
+        completion: Box::new(move |result| {
+            if let Ok(selected) = &result
+                && !accepted.load(Ordering::SeqCst)
+            {
+                last_folder::remember(&app_id, &kind, selected);
+            }
+            done.borrow_mut().complete(result);
+        }),
     });
 }
 
@@ -405,7 +418,7 @@ async fn build_open_request(params: CallParams) -> Result<ChooserRequest, Portal
     )?;
     validate_filters(&filters, current_filter.as_ref())?;
     validate_path(current_folder.as_deref(), "current folder")?;
-    let initial_directory = accessible_folder(current_folder).await;
+    let initial_directory = accessible_folder(current_folder, params.remembered).await;
     Ok(ChooserRequest {
         token: params.token,
         title: request_title(&params.title, "Open Files"),
@@ -447,8 +460,13 @@ async fn build_save_file_request(params: CallParams) -> Result<ChooserRequest, P
     if let Some(name) = current_name.as_deref() {
         validate_filename(name)?;
     }
-    let (initial_directory, current_name) =
-        save_file_suggestion(current_file, current_folder, current_name).await;
+    let (initial_directory, current_name) = save_file_suggestion(
+        current_file,
+        current_folder,
+        current_name,
+        params.remembered,
+    )
+    .await;
     Ok(ChooserRequest {
         token: params.token,
         title: request_title(&params.title, "Save File"),
@@ -480,7 +498,7 @@ async fn build_save_files_request(params: CallParams) -> Result<ChooserRequest, 
     )?;
     validate_path(current_folder.as_deref(), "current folder")?;
     validate_save_filenames(&names)?;
-    let initial_directory = accessible_folder(current_folder).await;
+    let initial_directory = accessible_folder(current_folder, params.remembered).await;
     Ok(ChooserRequest {
         token: params.token,
         title: request_title(&params.title, "Save Files"),

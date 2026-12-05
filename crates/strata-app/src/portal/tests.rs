@@ -60,12 +60,48 @@ fn save_file_suggestion_precedence_and_fallbacks() {
         } else {
             default_save_folder()
         };
-        assert_eq!(run_async(accessible_folder(hint.clone())), want);
+        assert_eq!(run_async(accessible_folder(hint.clone(), Vec::new())), want);
         assert_eq!(
-            run_async(save_file_suggestion(None, hint, Some("report.txt".into()))),
+            run_async(save_file_suggestion(
+                None,
+                hint,
+                Some("report.txt".into()),
+                Vec::new()
+            )),
             (want, Some(OsString::from("report.txt")))
         );
     }
+
+    let remembered = vec![cp.join("gone"), ip.clone()];
+    assert_eq!(
+        run_async(accessible_folder(Some(cp.clone()), remembered.clone())),
+        cp
+    );
+    assert_eq!(
+        run_async(accessible_folder(
+            Some(cp.join("missing")),
+            remembered.clone()
+        )),
+        ip
+    );
+    assert_eq!(
+        run_async(save_file_suggestion(
+            Some(cp.join("missing/new.txt")),
+            None,
+            None,
+            remembered.clone()
+        )),
+        (ip.clone(), None)
+    );
+    assert_eq!(
+        run_async(save_file_suggestion(
+            None,
+            None,
+            Some("notes.txt".into()),
+            remembered
+        )),
+        (ip.clone(), Some(OsString::from("notes.txt")))
+    );
 
     let raw = OsString::from_vec(vec![b'n', 0xff]);
     std::fs::write(cp.join(&raw), b"data").unwrap();
@@ -79,7 +115,8 @@ fn save_file_suggestion_precedence_and_fallbacks() {
             run_async(save_file_suggestion(
                 Some(f.clone()),
                 Some(ip.clone()),
-                Some("ign.txt".into())
+                Some("ign.txt".into()),
+                vec![ip.clone()]
             )),
             (cp.clone(), Some(name))
         );
@@ -95,7 +132,8 @@ fn save_file_suggestion_precedence_and_fallbacks() {
             run_async(save_file_suggestion(
                 Some(bad),
                 Some(ip.clone()),
-                Some("ign.txt".into())
+                Some("ign.txt".into()),
+                Vec::new()
             )),
             (default_save_folder(), None)
         );

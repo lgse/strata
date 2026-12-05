@@ -40,6 +40,8 @@ Folder-only requests hide regular files in both directory listings and recursive
 
 In Save dialogs, selecting a file copies its name into the name input without accepting the dialog. Names that are not valid UTF-8 display with replacement characters, but Save still targets the selected file's exact name while the name input shows it unchanged. The automatic initial selection does not change the suggested name or destination. Selecting a folder changes the destination without changing the name. In Recent, select a file to save in its containing folder, or navigate to a local folder first.
 
+A request opens in the folder the application passes (`current_file` or `current_folder`). Without a usable one, it opens in the last folder that application accepted, then the last folder any application accepted, then Downloads. The folder of an accepted file or save, or the chosen folder in a folder request, is remembered per application ID in `$XDG_STATE_HOME/strata/chooser-last-folders.toml`; cancelled requests and temporary download folders are not remembered.
+
 Resizing a Miller column or a List heading in the chooser saves that width as the chooser default, so the next request opens with it. Dragging or double-clicking a Miller column edge stops at the dialog's file area beside the sidebar, and a saved width wider than that area opens narrowed to it. Regular Strata windows also remember widths, using separate browser defaults.
 
 Wayland applications can provide an exported parent handle. X11 parent handles are not attached; these requests appear as standalone windows.
