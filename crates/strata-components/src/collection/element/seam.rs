@@ -186,6 +186,8 @@ pub enum Intent {
         /// The entry.
         id: EntryId,
     },
+    /// A plain press on blank space, which clears the selection.
+    BlankPress,
     /// Open the entry in a new tab, or a new window (a middle click).
     OpenInNew {
         /// The entry.

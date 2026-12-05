@@ -39,8 +39,8 @@ pub(crate) mod viewer;
 mod tests;
 
 pub(crate) use follow::{
-    follow_active_column, follow_filter_close, follow_filter_pick, follow_reclick,
-    note_click_opening,
+    dismiss_for_blank_press, follow_active_column, follow_filter_close, follow_filter_pick,
+    follow_reclick, note_click_opening,
 };
 pub(crate) use layout::draws_divider;
 use load::Loader;

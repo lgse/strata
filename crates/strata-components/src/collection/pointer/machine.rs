@@ -94,6 +94,8 @@ pub enum Outcome {
         /// The entry.
         id: EntryId,
     },
+    /// A plain press on blank space, which clears the selection.
+    BlankPress,
     /// Open the folder in a new tab, or a new window (a middle click).
     OpenInNew {
         /// The folder.
@@ -422,6 +424,7 @@ fn primary(
     let Some((index, _)) = entry else {
         if !press.mods.ctrl && !press.mods.shift {
             apply(s, |sel, _| sel.clear());
+            s.emit(Outcome::BlankPress);
         }
         return g;
     };

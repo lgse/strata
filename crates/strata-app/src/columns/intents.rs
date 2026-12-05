@@ -167,6 +167,7 @@ impl App {
                 crate::chooser::clicked_entry_in_chooser(self);
                 self.clicked(depth, id);
             }
+            Intent::BlankPress => crate::preview::dismiss_for_blank_press(self, tx),
             Intent::Reclicked { id } => {
                 let entry = self.entry_at((depth, id));
                 crate::preview::follow_reclick(self, depth, entry, tx);

@@ -123,6 +123,14 @@ pub(crate) fn follow_reclick(app: &mut App, depth: usize, entry: Option<FileEntr
     }
 }
 
+/// A plain press on blank listing space clears the selection but leaves the cursor on the
+/// previewed file, so it dismisses that preview here.
+pub(crate) fn dismiss_for_blank_press(app: &mut App, tx: &mut Tx) {
+    if app.preview.enabled && app.preview.current.is_some() {
+        session::close(app, tx);
+    }
+}
+
 fn follow_removal(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
     if !app.preview.enabled || app.preview.current_depth != Some(depth) {
         return false;

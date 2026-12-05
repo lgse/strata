@@ -337,7 +337,9 @@ fn empty_space_middle_secondary_and_chooser_settings() {
     r.select(&[3, 4]);
     r.down_w(Button::Primary, None, Spot::Gutter, PLAIN);
     r.to(0.0, -40.0);
-    assert!(r.sel().is_empty() && r.out().iter().any(is_marquee));
+    let out = r.out();
+    assert!(r.sel().is_empty() && out.iter().any(is_marquee));
+    assert_eq!(out.first(), Some(&Outcome::BlankPress));
     r.up();
     r.select(&[3, 4]);
     r.down_w(Button::Primary, None, Spot::Gutter, ctrl);

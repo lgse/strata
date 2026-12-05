@@ -656,6 +656,7 @@ fn heard<V: SinglePane>(app: &mut App, intent: Intent, tx: &mut Tx) {
         // A slow second click on the name.
         Intent::BeginRename { id } => rename::begin_on(app, depth, id, tx),
         Intent::Clicked { id } => clicked::<V>(app, depth, id),
+        Intent::BlankPress => crate::preview::dismiss_for_blank_press(app, tx),
         Intent::Reclicked { id } => {
             let entry = pane::<V>(app)
                 .position(depth, id)
