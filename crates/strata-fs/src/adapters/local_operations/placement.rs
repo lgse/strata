@@ -119,20 +119,52 @@ pub(super) fn place(
     place_with(&OpsFs(fs), from.into(), to.into(), expected)
 }
 
+#[derive(Clone, Copy)]
+struct ExpectedTarget<'a> {
+    identity: LocalFileIdentity,
+    attributes: Option<Attributes>,
+    link_target: Option<&'a OsStr>,
+}
+
+fn symlink_target_if_renewed<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to_dir: F::Dir<'_>,
+    current: &EntryStat,
+) -> Option<OsString> {
+    (current.kind == FileType::Symlink && fs.identity_at(to_dir).numbers == InodeNumbers::Renewed)
+        .then(|| fs.readlink(from).ok())
+        .flatten()
+}
+
 fn place_with<'a, 'b, F: PlacementFs>(
     fs: &F,
     from: PlaceEntry<'a, F::Dir<'a>>,
     to: PlaceEntry<'b, F::Dir<'b>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
+    let mut attributes = None;
+    let mut link_target = None;
     if let Some(expected) = expected
-        && fs
-            .stat(from, false)
-            .is_ok_and(|current| current.identity != expected)
+        && let Ok(current) = fs.stat(from, false)
     {
-        return Err(PlaceError::Changed);
+        if current.identity != expected {
+            return Err(PlaceError::Changed);
+        }
+        attributes = current.kept_attributes();
+        link_target = symlink_target_if_renewed(fs, from, to.dir, &current);
     }
-    verified(fs, to, expected, ladder(fs, from, to, expected))
+    verified(
+        fs,
+        to,
+        expected.map(|identity| ExpectedTarget {
+            identity,
+            attributes,
+            link_target: link_target.as_deref(),
+        }),
+        ladder(fs, from, to, expected),
+    )
+    .map(|(placed, _)| placed)
 }
 
 pub(super) fn place_staged(
@@ -165,19 +197,36 @@ fn publish_staged_with<'a, 'b, F: PlacementFs>(
 fn verified<F: PlacementFs>(
     fs: &F,
     to: PlaceEntry<'_, F::Dir<'_>>,
-    expected: Option<LocalFileIdentity>,
+    expected: Option<ExpectedTarget<'_>>,
     placed: Result<Placed, PlaceError>,
-) -> Result<Placed, PlaceError> {
+) -> Result<(Placed, Option<LocalFileIdentity>), PlaceError> {
     let placed = placed?;
     let Some(expected) = expected else {
-        return Ok(placed);
+        return Ok((placed, None));
     };
     if placed == Placed::RecreatedSymlink {
-        return Ok(placed);
+        return Ok((placed, None));
     }
-    match fs.stat(to, false) {
-        Ok(current) if current.identity == expected => Ok(placed),
-        _ => Err(PlaceError::Unconfirmed),
+    let Ok(current) = fs.stat(to, false) else {
+        return Err(PlaceError::Unconfirmed);
+    };
+    let traits = fs.identity_at(to.dir);
+    let unchanged =
+        if expected.identity.kind == FileType::Symlink && traits.numbers == InodeNumbers::Renewed {
+            match expected.link_target {
+                Some(target) => {
+                    native_fs::unchanged(traits, expected.identity, expected.attributes, &current)
+                        && fs.readlink(to).ok().as_deref() == Some(target)
+                }
+                None => current.identity == expected.identity,
+            }
+        } else {
+            native_fs::unchanged(traits, expected.identity, expected.attributes, &current)
+        };
+    if unchanged {
+        Ok((placed, Some(current.identity)))
+    } else {
+        Err(PlaceError::Unconfirmed)
     }
 }
 
