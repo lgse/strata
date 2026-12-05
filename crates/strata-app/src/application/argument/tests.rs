@@ -358,6 +358,56 @@ fn slow_mount_overlay_cancel_tabs_retry_and_redacted_failures() {
 }
 
 #[test]
+fn unresolvable_initial_target_shows_cancelable_overlay_without_retry() {
+    hosted(
+        MODULE,
+        "unresolvable_initial_target_shows_cancelable_overlay_without_retry",
+        |mut host| {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("a");
+            std::fs::create_dir(&folder).unwrap();
+            let (la, home) = (
+                Location::local(&folder),
+                Location::local(crate::launch::home_directory()),
+            );
+
+            host.start(Initial::Unavailable("smb://[usb:001,002]/share".into()));
+            assert!(host.run_until(PATIENCE, |h| {
+                status(h).is_some_and(|st| {
+                    st["name"].as_str()
+                        == Some("The requested location is unavailable\nsmb://[usb:001,002]/share")
+                })
+            }));
+            let unres = status(&host).expect("unavailable overlay status");
+            assert!(
+                !unres["name"]
+                    .as_str()
+                    .expect("status name")
+                    .contains("<invalid-uri>")
+                    && find(&unres, RETRY_KEY).is_none()
+                    && find(&unres, CANCEL_KEY).is_some()
+            );
+            host.runtime().update(super::retry);
+            host.step_virtual(0.0);
+            assert_eq!(status(&host), Some(unres));
+            click_key(&mut host, CANCEL_KEY);
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().location() == Some(&home)
+                    && status(h).is_none())
+            );
+
+            host.start(Initial::Unavailable("smb://[usb:001,002]/share".into()));
+            assert!(host.run_until(PATIENCE, |h| status(h).is_some()));
+            let ta = la.clone();
+            host.runtime()
+                .update(move |app, _| app.browser.navigate_location(ta, true));
+            assert!(host.run_until(PATIENCE, |h| h.app().location() == Some(&la)
+                && status(h).is_none()));
+        },
+    );
+}
+
+#[test]
 fn unmounted_remote_mounts_and_authenticates_to_reveal_file() {
     let source = RemoteFileSource::new();
     let (pub_dir, pub_file, priv_dir, priv_file) = (

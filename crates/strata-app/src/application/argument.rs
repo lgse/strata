@@ -41,9 +41,20 @@ enum Kind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum UnavailableTarget {
+    Location(Location),
+    Unresolvable(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Status {
-    Connecting { generation: u64 },
-    Unavailable { generation: u64, location: Location },
+    Connecting {
+        generation: u64,
+    },
+    Unavailable {
+        generation: u64,
+        target: UnavailableTarget,
+    },
 }
 
 impl Status {
@@ -193,6 +204,34 @@ pub(crate) fn open(app: &mut App, location: Location) {
     open_in_tab(app, shell::tabs::shown_tab(app), location);
 }
 
+pub(crate) fn open_unavailable(app: &mut App, target: String) {
+    let key = shell::tabs::shown_tab(app);
+    let Some((browser, generation)) =
+        shell::tabs::with_tab_open_argument(app, key, |browser, open_argument| {
+            if let Some(previous) = open_argument.active.take() {
+                previous.abort();
+            }
+            open_argument.status = None;
+            let generation = browser.bump_navigation_generation();
+            (Rc::clone(browser), generation)
+        })
+    else {
+        return;
+    };
+    shell::tabs::set_awaited(app, key, None);
+    show_unavailable(
+        app,
+        key,
+        &browser,
+        generation,
+        UnavailableTarget::Unresolvable(target),
+    );
+    shell::window_later(app).then(|app, tx| {
+        let _ = app.retitle(tx);
+        true
+    });
+}
+
 pub(crate) fn open_in_tab(app: &mut App, key: TabKey, location: Location) {
     let request = OpenRequest::new();
     let Some(started) = prepare_tab_open(app, key, &request) else {
@@ -271,7 +310,7 @@ pub(crate) fn overlay(app: &App) -> Option<El> {
     }
     Some(match status {
         Status::Connecting { .. } => view::connecting(&app.look),
-        Status::Unavailable { location, .. } => view::unavailable(&app.look, location),
+        Status::Unavailable { target, .. } => view::unavailable(&app.look, target),
     })
 }
 
@@ -293,7 +332,20 @@ pub(super) fn cancel(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn retry(app: &mut App, tx: &mut Tx) {
-    let Some(Status::Unavailable { location, .. }) = app.open_argument.status.take() else {
+    if !matches!(
+        app.open_argument.status,
+        Some(Status::Unavailable {
+            target: UnavailableTarget::Location(_),
+            ..
+        })
+    ) {
+        return;
+    }
+    let Some(Status::Unavailable {
+        target: UnavailableTarget::Location(location),
+        ..
+    }) = app.open_argument.status.take()
+    else {
         return;
     };
     open(app, location);
@@ -458,7 +510,13 @@ fn finish_open(
                 error = %sanitize_failure_message(&error.to_string()),
                 "target location unavailable"
             );
-            show_unavailable(app, key, &browser, finished.generation, finished.location);
+            show_unavailable(
+                app,
+                key,
+                &browser,
+                finished.generation,
+                UnavailableTarget::Location(finished.location),
+            );
             is_shown
         }
     }
@@ -508,13 +566,10 @@ fn show_unavailable(
     key: TabKey,
     browser: &Browser,
     generation: u64,
-    location: Location,
+    target: UnavailableTarget,
 ) {
     let _ = shell::tabs::with_tab_open_argument(app, key, |_, open_argument| {
-        open_argument.status = Some(Status::Unavailable {
-            generation,
-            location,
-        });
+        open_argument.status = Some(Status::Unavailable { generation, target });
     });
     let cleanup_later = shell::window_later(app).downgrade();
     browser.set_navigation_cleanup(move || {

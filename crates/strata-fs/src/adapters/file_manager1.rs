@@ -2,7 +2,7 @@
 
 use crate::model::Location;
 
-use super::{location_for_file, reveal_target_for_file};
+use super::{gio_file_for_uri_arg, location_for_file, reveal_target_for_file};
 
 const BUS_NAME: &str = "org.freedesktop.FileManager1";
 const OBJECT_PATH: &str = "/org/freedesktop/FileManager1";
@@ -95,7 +95,9 @@ pub fn export_file_manager(
 pub fn reveal_requests(method: Method, uris: &[String]) -> Vec<RevealRequest> {
     let mut requests: Vec<RevealRequest> = Vec::new();
     for uri in uris {
-        let target = gio::File::for_uri(uri);
+        let Some(target) = gio_file_for_uri_arg(uri) else {
+            continue;
+        };
         // A filesystem root has no parent to reveal it in.
         let Some((directory, item)) = method
             .reveals_parent()

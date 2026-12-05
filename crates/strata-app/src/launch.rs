@@ -22,7 +22,7 @@ use strata_desktop::{
 };
 use strata_fs::adapters::list_archive_entries_direct;
 #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
-use strata_fs::adapters::location_for_file;
+use strata_fs::adapters::location_for_commandline_arg;
 use strata_platform::single_instance::{Activation, Claim, Launch};
 use strata_preview::sandbox_helper;
 
@@ -152,7 +152,7 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, Strin
 #[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
 pub(crate) fn location(argument: Option<&OsStr>) -> Option<Location> {
     match argument {
-        Some(argument) => location_for_file(&gio::File::for_commandline_arg(argument)),
+        Some(argument) => location_for_commandline_arg(argument, None),
         None => Some(Location::local(home_directory())),
     }
 }
@@ -183,6 +183,7 @@ pub(crate) enum Initial {
     Plain(Option<RestoredSession>),
     Present,
     Argument(Location),
+    Unavailable(String),
     Reveal(strata_fs::adapters::RevealRequest),
     Unlock(UnlockTarget),
 }
@@ -210,6 +211,7 @@ pub(crate) fn initial_for(opening: Opening, settings: &Saved) -> Initial {
         }
         Opening::Present => Initial::Present,
         Opening::Argument(location) => Initial::Argument(location),
+        Opening::Unavailable(target) => Initial::Unavailable(target),
         Opening::Reveal(request) => Initial::Reveal(request),
         Opening::Unlock(target) => Initial::Unlock(target),
     }
