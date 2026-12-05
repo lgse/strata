@@ -209,3 +209,21 @@ fn open_file_shared_budget_error_precedence_and_sparing() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+#[test]
+fn smb_folders_are_removed_without_an_open_handle_of_ours() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("folder");
+    fs::create_dir_all(folder.join("inner/deeper"))?;
+    for file in ["a.txt", "inner/b.txt", "inner/deeper/c.txt"] {
+        fs::write(folder.join(file), file)?;
+    }
+    let _scope = FsQuirks::install(root.path(), Quirks::cifs());
+    let ev = delete_folders(std::slice::from_ref(&folder), true);
+    assert!(
+        matches!(ev.last(), Some(OperationEvent::Deleted { .. })) && !folder.exists(),
+        "{ev:?}"
+    );
+    Ok(())
+}
