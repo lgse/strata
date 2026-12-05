@@ -123,6 +123,7 @@ pub(crate) struct Emulator {
     leading: Vec<OsString>,
     directory: DirectoryStyle,
     exec: ExecStyle,
+    search_path: Option<OsString>,
 }
 
 impl Emulator {
@@ -141,16 +142,18 @@ impl Emulator {
             return Some(explicit);
         }
         KNOWN_TERMINALS.iter().find_map(|known| {
-            find_on_path(path_var, known.program).map(|program| Self::known(program, known))
+            find_on_path(path_var, known.program)
+                .map(|program| Self::known(program, known, path_var))
         })
     }
 
-    fn known(program: OsString, known: &KnownTerminal) -> Self {
+    fn known(program: OsString, known: &KnownTerminal, path_var: Option<&OsStr>) -> Self {
         Self {
             program,
             leading: known.leading.iter().map(OsString::from).collect(),
             directory: known.directory,
             exec: known.exec,
+            search_path: path_var.map(OsStr::to_owned),
         }
     }
 
@@ -170,9 +173,16 @@ impl Emulator {
         command
     }
 
+    /// Ghostty itself when xdg-terminal-exec would start it from its stock
+    /// entry, which a running single-instance Ghostty takes over without the
+    /// folder.
+    pub(crate) fn for_directories(self) -> Self {
+        self.launcher_ghostty().unwrap_or(self)
+    }
+
     pub(crate) fn directory_command(&self, path: &Path) -> Command {
-        let action =
-            (self.is_ghostty() && ghostty_has_new_window(&self.program)).then_some("+new-window");
+        let action = (self.is_named(GHOSTTY) && ghostty_has_new_window(&self.program))
+            .then_some("+new-window");
         let mut command = self.base(action);
         command.current_dir(path);
         match self.directory {
@@ -204,8 +214,40 @@ impl Emulator {
         command
     }
 
-    fn is_ghostty(&self) -> bool {
-        Path::new(&self.program).file_name() == Some(OsStr::new(GHOSTTY))
+    fn is_named(&self, name: &str) -> bool {
+        Path::new(&self.program).file_name() == Some(OsStr::new(name))
+    }
+
+    fn launcher_ghostty(&self) -> Option<Self> {
+        let plain_launcher = self.is_named(PREFERRED_LAUNCHER) && self.leading.is_empty();
+        if !plain_launcher || !launcher_prints_command(&self.program) {
+            return None;
+        }
+        let launch = self.launcher_command()?;
+        if !is_stock_ghostty_launch(&launch) {
+            return None;
+        }
+        let known = KNOWN_TERMINALS
+            .iter()
+            .find(|known| known.program == GHOSTTY)?;
+        let program = find_on_path(self.search_path.as_deref(), &launch[0])?;
+        ghostty_has_new_window(&program)
+            .then(|| Self::known(program, known, self.search_path.as_deref()))
+    }
+
+    fn launcher_command(&self) -> Option<Vec<String>> {
+        let mut command = Command::new(&self.program);
+        command
+            .arg("--print-cmd")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        strata_fs::child_environment::restore_command(&mut command);
+        let output = command.output().ok()?;
+        let launch = String::from_utf8(output.stdout).ok()?;
+        output
+            .status
+            .success()
+            .then(|| launch.lines().map(str::to_owned).collect())
     }
 
     pub(crate) fn launch_failure(&self, error: &std::io::Error) -> String {
@@ -316,6 +358,7 @@ fn explicit_terminal(path_var: Option<&OsStr>, terminal_var: Option<&OsStr>) -> 
         .chain(words)
         .collect();
     Some(Emulator {
+        search_path: path_var.map(OsStr::to_owned),
         program: find_on_path(path_var, program.to_str()?).unwrap_or(program),
         leading,
         directory: known
@@ -343,6 +386,29 @@ fn ghostty_has_new_window(program: &OsStr) -> bool {
         });
     probed.push((program.to_owned(), supported));
     supported
+}
+
+/// Releases before 0.13 discard unknown options and would open a terminal
+/// instead of printing, so only a launcher that names the option is asked.
+fn launcher_prints_command(program: &OsStr) -> bool {
+    const OPTION: &[u8] = b"--print-cmd";
+    std::fs::read(program).is_ok_and(|launcher| {
+        launcher
+            .windows(OPTION.len())
+            .any(|window| window == OPTION)
+    })
+}
+
+/// Ghostty's own desktop entry passes at most the single-instance flag; custom
+/// entries and sandboxed launches keep the launcher.
+fn is_stock_ghostty_launch(launch: &[String]) -> bool {
+    let Some((program, options)) = launch.split_first() else {
+        return false;
+    };
+    Path::new(program).file_name() == Some(OsStr::new(GHOSTTY))
+        && options
+            .iter()
+            .all(|option| option == "--gtk-single-instance=true")
 }
 
 fn ghostty_version_has_new_window(version_output: &str) -> bool {

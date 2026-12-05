@@ -193,7 +193,7 @@ pub(crate) fn launch_at(app: &mut App, location: &Location) {
     spawn_reaped(
         later,
         move || {
-            let Some(terminal) = Emulator::resolve() else {
+            let Some(terminal) = Emulator::resolve().map(Emulator::for_directories) else {
                 tracing::warn!("no terminal emulator found on PATH");
                 return Err(no_terminal_message());
             };

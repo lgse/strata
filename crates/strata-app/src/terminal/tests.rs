@@ -398,3 +398,73 @@ fn missing_emulator_and_virtual_locations_report_terminal_errors() {
         },
     );
 }
+
+fn write_script(directory: &Path, name: &str, body: &str) -> PathBuf {
+    let script = directory.join(name);
+    fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+#[test]
+fn launcher_hands_directories_to_ghostty_only_for_its_stock_entry() {
+    const STOCK: &str = "ghostty --gtk-single-instance=true";
+    const NEW_WINDOW: &[&str] = &["+new-window", "--working-directory=/tmp/work"];
+    const LAUNCHER: &[&str] = &["--dir=/tmp/work"];
+    const APP_ID: &[&str] = &["--app-id=strata", "--dir=/tmp/work"];
+    let (plain, app_id) = (None, Some("xdg-terminal-exec --app-id=strata"));
+    let (v14, v13, v12) = (
+        Some("Ghostty 1.4.0"),
+        Some("Ghostty 1.3.1"),
+        Some("Ghostty 1.2.3"),
+    );
+    for (launch, ghostty, terminal, opens) in [
+        (Some(STOCK), v14, plain, NEW_WINDOW),
+        (Some("{dir}/ghostty"), v13, plain, NEW_WINDOW),
+        (Some(STOCK), v12, plain, LAUNCHER),
+        (Some(STOCK), None, plain, LAUNCHER),
+        (Some("ghostty --config-file=/tmp/x"), v14, plain, LAUNCHER),
+        (
+            Some("flatpak run com.mitchellh.ghostty"),
+            v14,
+            plain,
+            LAUNCHER,
+        ),
+        (Some("kitty"), v14, plain, LAUNCHER),
+        (None, v14, plain, LAUNCHER),
+        (Some(STOCK), v14, app_id, APP_ID),
+    ] {
+        let context = format!("{launch:?} with {ghostty:?} via {terminal:?}");
+        let directory = tempfile::tempdir().unwrap();
+        let launched = directory.path().join("launched");
+        let prints_cmd = launch
+            .map(|launch| launch.replace("{dir}", &directory.path().to_string_lossy()))
+            .map(|launch| format!("[ \"$1\" = --print-cmd ] && printf '%s\\n' {launch} && exit 0"))
+            .unwrap_or_default();
+        let launcher = write_script(
+            directory.path(),
+            PREFERRED_LAUNCHER,
+            &format!("{prints_cmd}\ntouch '{}'", launched.display()),
+        );
+        let ghostty = ghostty
+            .map(|version| write_script(directory.path(), "ghostty", &format!("echo '{version}'")));
+        let resolved =
+            Emulator::resolve_with(Some(directory.path().as_os_str()), terminal.map(OsStr::new))
+                .unwrap();
+
+        let opener = resolved.clone().for_directories();
+        let open = opener.directory_command(Path::new("/tmp/work"));
+        let program = match &ghostty {
+            Some(ghostty) if opens == NEW_WINDOW => ghostty,
+            _ => &launcher,
+        };
+        assert_eq!(open.get_program(), program.as_os_str(), "{context}");
+        assert_eq!(
+            open.get_args().collect::<Vec<_>>(),
+            opens.iter().map(OsStr::new).collect::<Vec<_>>(),
+            "{context}"
+        );
+        assert_eq!(resolved.program(), launcher.as_os_str(), "{context}");
+        assert!(!launched.exists(), "probing opened a terminal: {context}");
+    }
+}
