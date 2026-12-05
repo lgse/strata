@@ -8,3 +8,4 @@
 mod aside;
 mod mount;
 mod place;
+mod rename;

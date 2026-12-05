@@ -60,6 +60,10 @@ pub(in crate::adapters::local_operations) struct KState {
     pub probe_1: Option<KSlot>,
     /// Tracks whether `from` is listed as `"S"` (true) or `"s"` (false) on case-insensitive mounts.
     pub from_upper: bool,
+    /// When true, `visit_dir_names` lists `from` under a non-case-matching alias spelling (`"a~1"`).
+    pub from_listed_short: bool,
+    /// Models SMB's stale alias lookup cache after `from` is moved aside until `stat(to, true)`.
+    pub stale_alias_active: bool,
     /// Tracks whether `to` was written under `"S"` (true) rather than `"t"` (false).
     pub to_is_upper_s: bool,
     /// Which originals directory handle currently holds `parked` (`DIR_ORIGINALS_0` or `DIR_ORIGINALS_1`).
@@ -101,19 +105,27 @@ pub(super) struct NewSlotArgs {
 
 pub(super) fn which_slot(dir: u8, name: &OsStr, case_insensitive: bool) -> Option<SlotId> {
     if matches!(dir, DIR_ORIGINALS_0 | DIR_ORIGINALS_1) {
-        return (!name.is_empty()).then_some(SlotId::Parked);
+        return Some(SlotId::Parked);
     }
     if !matches!(dir, DIR_ROOT | DIR_CHILD) {
         return None;
     }
-    match name.as_encoded_bytes() {
-        [b's'] => Some(SlotId::From),
-        [b'S'] if case_insensitive => Some(SlotId::From),
-        [b'S'] | [b't'] => Some(SlotId::To),
-        [b'o', b'0'] => Some(SlotId::Originals0),
-        [b'o', b'1'] => Some(SlotId::Originals1),
-        [b'p', b'0'] => Some(SlotId::Probe0),
-        [b'p', b'1'] => Some(SlotId::Probe1),
+    let bytes = name.as_encoded_bytes();
+    match bytes.len() {
+        1 => match bytes[0] {
+            b's' => Some(SlotId::From),
+            b'S' if case_insensitive => Some(SlotId::From),
+            b'S' | b't' => Some(SlotId::To),
+            _ => None,
+        },
+        2 => match (bytes[0], bytes[1]) {
+            (b't', b'.') => Some(SlotId::To),
+            (b'o', b'0') => Some(SlotId::Originals0),
+            (b'o', b'1') => Some(SlotId::Originals1),
+            (b'p', b'0') => Some(SlotId::Probe0),
+            (b'p', b'1') => Some(SlotId::Probe1),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -257,12 +269,13 @@ impl KState {
         case_insensitive: bool,
     ) {
         let bytes = name.as_encoded_bytes();
+        let is_byte = |ch: u8| bytes.len() == 1 && bytes[0] == ch;
         match which {
-            SlotId::From if case_insensitive => self.from_upper = bytes == b"S",
-            SlotId::To if !case_insensitive => self.to_is_upper_s = bytes == b"S",
+            SlotId::From if case_insensitive => self.from_upper = is_byte(b'S'),
+            SlotId::To if !case_insensitive => self.to_is_upper_s = is_byte(b'S'),
             SlotId::Parked => {
                 self.parked_in = dir;
-                self.parked_is_t = bytes == b"t";
+                self.parked_is_t = is_byte(b't');
             }
             _ => {}
         }
