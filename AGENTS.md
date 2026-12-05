@@ -65,9 +65,10 @@ handoff.
   shim). Each test runs in its own private headless sway session.
 - **Formal proofs (Kani):** Run the relevant `#[cfg(kani)]` harnesses whenever
   altering verified code (see `.agents/skills/kani-proofs/SKILL.md`):
+  - Shared symbolic model: `crates/strata-fs/src/adapters/local_operations/kani_model/`
   - `placement::place` (`crates/strata-fs/src/adapters/local_operations/placement.rs`,
     `placement/rungs.rs`, `placement/mount.rs`, `placement/ops.rs`) — verified by
-    `placement/kani_proofs.rs` (`cargo kani -p strata-fs --lib -j --output-format terse`).
+    `placement/kani_proofs/place.rs` (`cargo kani -p strata-fs --lib -j --output-format terse`).
 - **QA scenarios (pinned container):**
   - `./scripts/qa.sh <scenario>[/<run>]` for targeted scenarios
   - `./scripts/qa.sh --smoke` for the critical-path smoke set (`tests/qa/smoke.txt`)

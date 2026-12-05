@@ -2,15 +2,15 @@
 
 use super::*;
 
-pub(super) struct Mount<'a, F: PlacementFs> {
-    fs: &'a F,
-    dir: F::Dir<'a>,
+pub(super) struct Mount<'fs, 'dir, F: PlacementFs> {
+    fs: &'fs F,
+    dir: F::Dir<'dir>,
     key: Cell<Option<F::MountId>>,
     probed_links: Cell<bool>,
 }
 
-impl<'a, F: PlacementFs> Mount<'a, F> {
-    pub(super) fn new(fs: &'a F, dir: F::Dir<'a>) -> Self {
+impl<'fs, 'dir, F: PlacementFs> Mount<'fs, 'dir, F> {
+    pub(super) fn new(fs: &'fs F, dir: F::Dir<'dir>) -> Self {
         Self {
             fs,
             dir,
@@ -123,7 +123,7 @@ pub(in crate::adapters::local_operations) fn probe(
     probe_with(&OpsFs(fs), dir, renames, links, folders)
 }
 
-pub(super) fn probe_with<F: PlacementFs>(
+pub(in crate::adapters::local_operations) fn probe_with<F: PlacementFs>(
     fs: &F,
     dir: F::Dir<'_>,
     renames: bool,
@@ -156,7 +156,7 @@ fn create_probe_file<F: PlacementFs>(
     fs: &F,
     dir: F::Dir<'_>,
 ) -> Result<(OsString, LocalFileIdentity), PlaceError> {
-    reserve_hidden_name(HiddenName::Probe, |name| {
+    reserve_hidden_name_with(fs, HiddenName::Probe, |name| {
         drop(
             fs.create_exclusive(PlaceEntry::new(dir, name), Mode::from_raw_mode(0o600))
                 .map_err(file_creation_error)?,
@@ -172,7 +172,7 @@ fn probe_rename<F: PlacementFs>(
     dir: F::Dir<'_>,
     current: &OsStr,
 ) -> Result<(OsString, Option<bool>), PlaceError> {
-    reserve_hidden_name(HiddenName::Probe, |name| {
+    reserve_hidden_name_with(fs, HiddenName::Probe, |name| {
         match fs.rename(
             PlaceEntry::new(dir, current),
             PlaceEntry::new(dir, name),
@@ -192,7 +192,7 @@ fn probe_links<F: PlacementFs>(
     identity: LocalFileIdentity,
     probed: &mut Probed,
 ) {
-    let linked = reserve_hidden_name(HiddenName::Probe, |name| {
+    let linked = reserve_hidden_name_with(fs, HiddenName::Probe, |name| {
         match fs.link(PlaceEntry::new(dir, current), PlaceEntry::new(dir, name)) {
             Ok(()) => Ok(Some(true)),
             Err(Errno::EXIST) => Err(PlaceError::Exists),
@@ -228,8 +228,9 @@ fn probe_folders<F: PlacementFs>(fs: &F, dir: F::Dir<'_>) -> Option<bool> {
             .map(|stat| stat.identity)
             .map_err(PlaceError::Io)
     };
-    let (moved, moved_identity) = reserve_hidden_name(HiddenName::Probe, mkdir).ok()?;
-    let Ok((target, target_identity)) = reserve_hidden_name(HiddenName::Probe, mkdir) else {
+    let (moved, moved_identity) = reserve_hidden_name_with(fs, HiddenName::Probe, mkdir).ok()?;
+    let Ok((target, target_identity)) = reserve_hidden_name_with(fs, HiddenName::Probe, mkdir)
+    else {
         remove_placeholder(fs, PlaceEntry::new(dir, &moved), moved_identity);
         return None;
     };
@@ -291,8 +292,11 @@ pub(in crate::adapters::local_operations) fn links_hold(
     fs: &dyn FsOps,
     dir: BorrowedFd<'_>,
 ) -> bool {
-    let ops = OpsFs(fs);
-    let mount = Mount::new(&ops, dir);
+    links_hold_with(&OpsFs(fs), dir)
+}
+
+pub(super) fn links_hold_with<F: PlacementFs>(fs: &F, dir: F::Dir<'_>) -> bool {
+    let mount = Mount::new(fs, dir);
     if mount.capabilities().hard_links.is_none() {
         let _ = mount.probe(true, false);
     }
@@ -303,8 +307,11 @@ pub(in crate::adapters::local_operations) fn stages_folders(
     fs: &dyn FsOps,
     dir: BorrowedFd<'_>,
 ) -> bool {
-    let ops = OpsFs(fs);
-    let known = Mount::new(&ops, dir).known();
+    stages_folders_with(&OpsFs(fs), dir)
+}
+
+pub(super) fn stages_folders_with<F: PlacementFs>(fs: &F, dir: F::Dir<'_>) -> bool {
+    let known = Mount::new(fs, dir).known();
     !known.renames_folders_in_steps && placeable(known, true) != Some(false)
 }
 
@@ -313,8 +320,15 @@ pub(in crate::adapters::local_operations) fn can_set_aside(
     dir: BorrowedFd<'_>,
     directory: bool,
 ) -> Result<Feasibility, PlaceError> {
-    let ops = OpsFs(fs);
-    let mount = Mount::new(&ops, dir);
+    can_set_aside_with(&OpsFs(fs), dir, directory)
+}
+
+pub(super) fn can_set_aside_with<F: PlacementFs>(
+    fs: &F,
+    dir: F::Dir<'_>,
+    directory: bool,
+) -> Result<Feasibility, PlaceError> {
+    let mount = Mount::new(fs, dir);
     let known = match placeable(mount.capabilities(), directory) {
         Some(known) => known,
         None => {

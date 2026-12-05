@@ -48,12 +48,23 @@ Compile-check proof harnesses without running CBMC:
 cargo kani -p strata-fs --lib --only-codegen
 ```
 
+## Shared model
+
+- **`local_operations::kani_model`**
+  (`crates/strata-fs/src/adapters/local_operations/kani_model.rs` and
+  `kani_model/{profile,state,fs}.rs`): reusable flat scalar-slot symbolic
+  filesystem model implementing `PlacementFs` and `AsideFs` with mount-quirk
+  profiles, adversary fault injection, and pluggable `StepObserver` invariant
+  hooks.
+
 ## Current verified modules
 
 - **`placement::place`** (`crates/strata-fs/src/adapters/local_operations/placement.rs`,
   `placement/rungs.rs`, `placement/mount.rs`, `placement/ops.rs`):
-  - Proofs: `crates/strata-fs/src/adapters/local_operations/placement/kani_proofs.rs`
-  - Harnesses: `kani_verify_symlink_placement`,
+  - Proofs: `crates/strata-fs/src/adapters/local_operations/placement/kani_proofs/place.rs`
+    (module hub in `placement/kani_proofs.rs`)
+  - Harnesses (`placement::kani_proofs::place::*`):
+    `kani_verify_symlink_placement`,
     `kani_verify_hardlinked_source_placement`, `kani_verify_file_placement`,
     `kani_verify_directory_placement`,
     `kani_verify_preexisting_target_preserved`,

@@ -2,7 +2,9 @@
 
 use std::{
     ffi::{OsStr, OsString},
+    ops::ControlFlow,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
+    path::Path,
 };
 
 use rustix::{
@@ -13,17 +15,20 @@ use rustix::{
 use super::{
     super::{
         fs_ops::{Entry, EntryStat, FsOps},
+        leftovers::{self, Deadline, Refused},
         mount_profile,
     },
+    PlaceError,
     mount::{Probed, probe_with},
 };
 use crate::{
     adapters::volume::{MountCapabilities, MountKey, learn_mount_capability, mount_capabilities},
+    model::hidden_names::HiddenName,
     services::IdentityTraits,
 };
 
 /// A directory handle paired with an entry name, decoupled from OS file descriptors.
-pub(super) struct PlaceEntry<'a, D: Copy> {
+pub(in crate::adapters::local_operations) struct PlaceEntry<'a, D: Copy> {
     pub dir: D,
     pub name: &'a OsStr,
 }
@@ -37,7 +42,7 @@ impl<D: Copy> Clone for PlaceEntry<'_, D> {
 impl<D: Copy> Copy for PlaceEntry<'_, D> {}
 
 impl<'a, D: Copy> PlaceEntry<'a, D> {
-    pub(super) fn new(dir: D, name: &'a OsStr) -> Self {
+    pub(in crate::adapters::local_operations) fn new(dir: D, name: &'a OsStr) -> Self {
         Self { dir, name }
     }
 }
@@ -46,7 +51,7 @@ impl<'a, D: Copy> PlaceEntry<'a, D> {
 ///
 /// Production code adapts `&dyn FsOps` via [`OpsFs`]; verification tests run the
 /// same production `placement::place` code against an in-memory adversarial model.
-pub(super) trait PlacementFs {
+pub(in crate::adapters::local_operations) trait PlacementFs {
     type Dir<'a>: Copy;
     type OwnedDir;
     type CreatedFile;
@@ -81,6 +86,7 @@ pub(super) trait PlacementFs {
     ) -> Result<Self::CreatedFile, Errno>;
     fn dir_is_empty(&self, dir: PlaceEntry<'_, Self::Dir<'_>>) -> Result<bool, Errno>;
     fn dir_contains_name(&self, dir: Self::Dir<'_>, name: &OsStr) -> Result<bool, Errno>;
+    fn fresh_hidden_name(&self, hidden: HiddenName, attempt: usize) -> OsString;
 
     fn mount_id(&self, dir: Self::Dir<'_>) -> Self::MountId;
     fn mount_capabilities(&self, key: Self::MountId) -> MountCapabilities;
@@ -103,6 +109,27 @@ pub(super) trait PlacementFs {
     {
         probe_with(self, dir, renames, links, folders)
     }
+}
+
+/// Extension of [`PlacementFs`] for set-aside, exchange, and case-only rename protocols.
+pub(in crate::adapters::local_operations) trait AsideFs:
+    PlacementFs
+{
+    fn open_beneath(&self, dir: Self::Dir<'_>, name: &OsStr) -> Result<Self::OwnedDir, PlaceError>;
+    fn open_dir(&self, at: PlaceEntry<'_, Self::Dir<'_>>) -> Result<Self::OwnedDir, Errno>;
+    fn chmod_dir(&self, dir: Self::Dir<'_>, mode: u32) -> Result<(), Errno>;
+    fn remove_originals_dir(
+        &self,
+        dir: Self::Dir<'_>,
+        name: &OsStr,
+        held: Self::Dir<'_>,
+    ) -> Result<(), Refused>;
+    fn exchange_fs_allowed(&self, dir: Self::Dir<'_>) -> bool;
+    fn visit_dir_names(
+        &self,
+        dir: Self::Dir<'_>,
+        visit: &mut dyn FnMut(&OsStr) -> ControlFlow<()>,
+    ) -> Result<(), Errno>;
 }
 
 #[derive(Clone, Copy)]
@@ -205,6 +232,10 @@ impl PlacementFs for OpsFs<'_> {
             .map(|names| names.iter().any(|entry| entry == name))
     }
 
+    fn fresh_hidden_name(&self, hidden: HiddenName, _attempt: usize) -> OsString {
+        hidden.fresh()
+    }
+
     fn mount_id(&self, dir: BorrowedFd<'_>) -> MountKey {
         self.0.mount_key(dir)
     }
@@ -223,5 +254,48 @@ impl PlacementFs for OpsFs<'_> {
 
     fn learn_mount_capability(&self, key: MountKey, learn: &mut dyn FnMut(&mut MountCapabilities)) {
         learn_mount_capability(key, |capabilities| learn(capabilities));
+    }
+}
+
+impl AsideFs for OpsFs<'_> {
+    fn open_beneath(&self, dir: BorrowedFd<'_>, name: &OsStr) -> Result<OwnedFd, PlaceError> {
+        super::aside::open_beneath(self.0, dir, Path::new(name))
+    }
+
+    fn open_dir(&self, at: PlaceEntry<'_, BorrowedFd<'_>>) -> Result<OwnedFd, Errno> {
+        self.0.open_dir(raw(at.dir, at.name))
+    }
+
+    fn chmod_dir(&self, dir: BorrowedFd<'_>, mode: u32) -> Result<(), Errno> {
+        self.0.chmod_fd(dir, mode)
+    }
+
+    fn remove_originals_dir(
+        &self,
+        dir: BorrowedFd<'_>,
+        name: &OsStr,
+        held: BorrowedFd<'_>,
+    ) -> Result<(), Refused> {
+        leftovers::remove_held_folder(self.0, raw(dir, name), held, &Deadline::default(), &|| {
+            false
+        })
+    }
+
+    fn exchange_fs_allowed(&self, dir: BorrowedFd<'_>) -> bool {
+        super::exchange::fs_supports_exchange(self.0, dir)
+    }
+
+    fn visit_dir_names(
+        &self,
+        dir: BorrowedFd<'_>,
+        visit: &mut dyn FnMut(&OsStr) -> ControlFlow<()>,
+    ) -> Result<(), Errno> {
+        let names = self.0.names(raw(dir, OsStr::new(".")))?;
+        for name in &names {
+            if visit(name).is_break() {
+                break;
+            }
+        }
+        Ok(())
     }
 }

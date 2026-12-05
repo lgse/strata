@@ -64,6 +64,10 @@ impl PlaceError {
 pub(super) const ENOTSUPP: Errno = Errno::from_raw_os_error(524);
 
 const NAME_ATTEMPTS: usize = 8;
+#[cfg(not(kani))]
+const HIDDEN_NAME_ATTEMPTS: usize = NAME_ATTEMPTS;
+#[cfg(kani)]
+const HIDDEN_NAME_ATTEMPTS: usize = 2;
 /// Bounds "name (n)" numbering, so a fault reported as `Exists` cannot loop forever.
 pub(super) const NUMBERED_NAME_ATTEMPTS: u64 = 10_000;
 
@@ -97,7 +101,13 @@ use mount::Mount;
 pub(super) use mount::{Feasibility, can_set_aside, links_hold, stages_folders};
 #[cfg(test)]
 pub(super) use mount::{Probed, probe};
-use ops::{OpsFs, PlaceEntry, PlacementFs};
+#[cfg(kani)]
+pub(super) use mount::{Probed, probe_with};
+use ops::OpsFs;
+#[cfg(kani)]
+pub(super) use ops::{AsideFs, PlaceEntry, PlacementFs};
+#[cfg(not(kani))]
+use ops::{AsideFs, PlaceEntry, PlacementFs};
 pub(super) use rename::*;
 
 pub(super) fn place(
@@ -109,10 +119,10 @@ pub(super) fn place(
     place_with(&OpsFs(fs), from.into(), to.into(), expected)
 }
 
-fn place_with<'a, F: PlacementFs>(
-    fs: &'a F,
+fn place_with<'a, 'b, F: PlacementFs>(
+    fs: &F,
     from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'a, F::Dir<'a>>,
+    to: PlaceEntry<'b, F::Dir<'b>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
     if let Some(expected) = expected
@@ -143,10 +153,10 @@ pub(super) fn publish_staged(
     publish_staged_with(&OpsFs(fs), from.into(), to.into(), expected)
 }
 
-fn publish_staged_with<'a, F: PlacementFs>(
-    fs: &'a F,
+fn publish_staged_with<'a, 'b, F: PlacementFs>(
+    fs: &F,
     from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'a, F::Dir<'a>>,
+    to: PlaceEntry<'b, F::Dir<'b>>,
     expected: LocalFileIdentity,
 ) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, Some(expected), true)
@@ -171,10 +181,10 @@ fn verified<F: PlacementFs>(
     }
 }
 
-fn ladder<'a, F: PlacementFs>(
-    fs: &'a F,
+fn ladder<'a, 'b, F: PlacementFs>(
+    fs: &F,
     from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'a, F::Dir<'a>>,
+    to: PlaceEntry<'b, F::Dir<'b>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, expected, false)
@@ -312,6 +322,21 @@ pub(super) fn reserve_hidden_name<T>(
     Err(PlaceError::Exists)
 }
 
+fn reserve_hidden_name_with<F: PlacementFs, T>(
+    fs: &F,
+    hidden: HiddenName,
+    mut attempt: impl FnMut(&OsStr) -> Result<T, PlaceError>,
+) -> Result<(OsString, T), PlaceError> {
+    for index in 0..HIDDEN_NAME_ATTEMPTS {
+        let name = fs.fresh_hidden_name(hidden, index);
+        match attempt(&name) {
+            Err(PlaceError::Exists) => continue,
+            result => return result.map(|value| (name, value)),
+        }
+    }
+    Err(PlaceError::Exists)
+}
+
 pub(super) fn creation_error(error: Errno) -> PlaceError {
     match error {
         Errno::EXIST => PlaceError::Exists,
@@ -328,22 +353,22 @@ pub(super) fn file_creation_error(error: Errno) -> PlaceError {
 }
 
 /// An entry being placed, and the name it goes to.
-struct Placing<'a, F: PlacementFs> {
-    fs: &'a F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'a, F::Dir<'a>>,
+struct Placing<'fs, 'from, 'to, F: PlacementFs> {
+    fs: &'fs F,
+    from: PlaceEntry<'from, F::Dir<'from>>,
+    to: PlaceEntry<'to, F::Dir<'to>>,
 }
 
-impl<F: PlacementFs> Clone for Placing<'_, F> {
+impl<F: PlacementFs> Clone for Placing<'_, '_, '_, F> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<F: PlacementFs> Copy for Placing<'_, F> {}
+impl<F: PlacementFs> Copy for Placing<'_, '_, '_, F> {}
 
 fn first_placement<F: PlacementFs>(
-    placing: Placing<'_, F>,
+    placing: Placing<'_, '_, '_, F>,
     expected: Option<LocalFileIdentity>,
     require_private_stage: bool,
 ) -> Result<Placed, PlaceError> {
@@ -366,7 +391,7 @@ fn first_placement<F: PlacementFs>(
 }
 
 fn resolve<F: PlacementFs>(
-    placing: &Placing<'_, F>,
+    placing: &Placing<'_, '_, '_, F>,
     identity: Option<LocalFileIdentity>,
     error: Errno,
 ) -> Result<(), PlaceError> {
