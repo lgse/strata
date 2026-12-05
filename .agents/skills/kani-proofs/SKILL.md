@@ -30,10 +30,14 @@ cargo kani setup
 
 ## Running proofs
 
-Run all harnesses for `strata-fs` in parallel:
+Run all harnesses for `strata-fs` with **bounded** parallelism (never pass bare
+`-j`: each CBMC solver can consume several GiB of RAM, so spawning a solver per
+CPU core across dozens of harnesses will exhaust system memory and thrash swap;
+use `-j 4` on 64 GiB+ hosts or `-j 2` on smaller hosts / when running alongside
+other heavy tasks):
 
 ```bash
-cargo kani -p strata-fs --lib -j --output-format terse
+cargo kani -p strata-fs --lib -j 4 --output-format terse
 ```
 
 Run a single harness while iterating:

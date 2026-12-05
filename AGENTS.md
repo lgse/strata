@@ -64,12 +64,16 @@ handoff.
   (e.g. `window::` for shell/host/QA-host changes, `p2::` for a `strata-platform`
   shim). Each test runs in its own private headless sway session.
 - **Formal proofs (Kani):** Run the relevant `#[cfg(kani)]` harnesses whenever
-  altering verified code (see `.agents/skills/kani-proofs/SKILL.md`):
+  altering verified code (see `.agents/skills/kani-proofs/SKILL.md`). Never pass
+  unbounded `-j` to `cargo kani` (each CBMC solver can use several GiB of RAM
+  and running too many harnesses in parallel exhausts system memory); cap
+  concurrency with `-j 4` (or `-j 2` on smaller hosts / alongside other heavy
+  work):
   - Shared symbolic model: `crates/strata-fs/src/adapters/local_operations/kani_model/`
   - `placement` (`crates/strata-fs/src/adapters/local_operations/placement.rs`,
     `placement/{rungs,mount,aside,exchange,rename,ops}.rs`) — verified by
     `placement/kani_proofs/{place,mount,aside,exchange,rename}.rs`
-    (`cargo kani -p strata-fs --lib -j --output-format terse`).
+    (`cargo kani -p strata-fs --lib -j 4 --output-format terse`).
 - **QA scenarios (pinned container):**
   - `./scripts/qa.sh <scenario>[/<run>]` for targeted scenarios
   - `./scripts/qa.sh --smoke` for the critical-path smoke set (`tests/qa/smoke.txt`)
