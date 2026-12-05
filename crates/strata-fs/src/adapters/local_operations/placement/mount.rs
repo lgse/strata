@@ -156,7 +156,7 @@ fn create_probe_file<F: PlacementFs>(
     fs: &F,
     dir: F::Dir<'_>,
 ) -> Result<(OsString, LocalFileIdentity), PlaceError> {
-    reserve_hidden_name_with(fs, HiddenName::Probe, |name| {
+    reserve_hidden_name(HiddenName::Probe, |name| {
         drop(
             fs.create_exclusive(PlaceEntry::new(dir, name), Mode::from_raw_mode(0o600))
                 .map_err(file_creation_error)?,
@@ -172,7 +172,7 @@ fn probe_rename<F: PlacementFs>(
     dir: F::Dir<'_>,
     current: &OsStr,
 ) -> Result<(OsString, Option<bool>), PlaceError> {
-    reserve_hidden_name_with(fs, HiddenName::Probe, |name| {
+    reserve_hidden_name(HiddenName::Probe, |name| {
         match fs.rename(
             PlaceEntry::new(dir, current),
             PlaceEntry::new(dir, name),
@@ -192,7 +192,7 @@ fn probe_links<F: PlacementFs>(
     identity: LocalFileIdentity,
     probed: &mut Probed,
 ) {
-    let linked = reserve_hidden_name_with(fs, HiddenName::Probe, |name| {
+    let linked = reserve_hidden_name(HiddenName::Probe, |name| {
         match fs.link(PlaceEntry::new(dir, current), PlaceEntry::new(dir, name)) {
             Ok(()) => Ok(Some(true)),
             Err(Errno::EXIST) => Err(PlaceError::Exists),
@@ -228,9 +228,8 @@ fn probe_folders<F: PlacementFs>(fs: &F, dir: F::Dir<'_>) -> Option<bool> {
             .map(|stat| stat.identity)
             .map_err(PlaceError::Io)
     };
-    let (moved, moved_identity) = reserve_hidden_name_with(fs, HiddenName::Probe, mkdir).ok()?;
-    let Ok((target, target_identity)) = reserve_hidden_name_with(fs, HiddenName::Probe, mkdir)
-    else {
+    let (moved, moved_identity) = reserve_hidden_name(HiddenName::Probe, mkdir).ok()?;
+    let Ok((target, target_identity)) = reserve_hidden_name(HiddenName::Probe, mkdir) else {
         remove_placeholder(fs, PlaceEntry::new(dir, &moved), moved_identity);
         return None;
     };

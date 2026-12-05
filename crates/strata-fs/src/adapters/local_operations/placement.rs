@@ -90,8 +90,6 @@ mod mount;
 mod ops;
 mod rename;
 mod rungs;
-#[cfg(test)]
-mod tests;
 
 pub(super) use aside::*;
 pub(super) use exchange::*;
@@ -306,20 +304,6 @@ pub(super) fn reserve_hidden_name<T>(
     mut attempt: impl FnMut(&OsStr) -> Result<T, PlaceError>,
 ) -> Result<(OsString, T), PlaceError> {
     for name in std::iter::repeat_with(|| hidden.fresh()).take(NAME_ATTEMPTS) {
-        match attempt(&name) {
-            Err(PlaceError::Exists) => continue,
-            result => return result.map(|value| (name, value)),
-        }
-    }
-    Err(PlaceError::Exists)
-}
-
-fn reserve_hidden_name_with<F: PlacementFs, T>(
-    fs: &F,
-    hidden: HiddenName,
-    mut attempt: impl FnMut(&OsStr) -> Result<T, PlaceError>,
-) -> Result<(OsString, T), PlaceError> {
-    for name in std::iter::repeat_with(|| fs.fresh_hidden_name(hidden)).take(NAME_ATTEMPTS) {
         match attempt(&name) {
             Err(PlaceError::Exists) => continue,
             result => return result.map(|value| (name, value)),

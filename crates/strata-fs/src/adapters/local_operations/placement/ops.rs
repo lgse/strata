@@ -19,7 +19,6 @@ use super::{
 };
 use crate::{
     adapters::volume::{MountCapabilities, MountKey, learn_mount_capability, mount_capabilities},
-    model::hidden_names::HiddenName,
     services::IdentityTraits,
 };
 
@@ -92,9 +91,6 @@ pub(super) trait PlacementFs {
         key: Self::MountId,
         learn: &mut dyn FnMut(&mut MountCapabilities),
     );
-    fn fresh_hidden_name(&self, hidden: HiddenName) -> OsString {
-        hidden.fresh()
-    }
     fn probe_mount(
         &self,
         dir: Self::Dir<'_>,
