@@ -87,7 +87,6 @@ fn trail_content<S: 'static>(cx: &Ctx<'_, S>, viewport: &str) -> El {
                     .px(SEP_MARGIN)
                     .items_center()
                     .a11y_hidden()
-                    .on_press_tx(opens_the_entry(cx))
                     .child(
                         text("/")
                             .font(crumb_font(look, 1.15, look.kit.ty.ui.weight))
@@ -99,14 +98,13 @@ fn trail_content<S: 'static>(cx: &Ctx<'_, S>, viewport: &str) -> El {
             content = content.child(gap(cx, format!("gap-{i}")));
         }
     }
-    // The empty space after the last crumb: a press there opens the entry, as on a separator.
+    // Bare so a press there drags the window from the header.
     content = content.child(
         el().key(format!("{}-crumbs-space", cx.key))
             .grow(1.0)
             .min_w(look.space.xl)
             .h(cx.row())
-            .a11y_hidden()
-            .on_press_tx(opens_the_entry(cx)),
+            .a11y_hidden(),
     );
     let access = cx.access;
     let reveal_key = viewport.to_owned();
@@ -135,7 +133,6 @@ fn scroll_strip<S: 'static>(cx: &Ctx<'_, S>, viewport: &str, content: El) -> El 
     let menu_bottom = cx.menu_bottom();
     row()
         .key(viewport.to_owned())
-        .cursor(Cursor::Text)
         .w_full()
         .h(cx.row())
         .scroll_x()
@@ -194,7 +191,6 @@ fn gap<S: 'static>(cx: &Ctx<'_, S>, name: String) -> El {
         .w(TRAIL_GAP)
         .h(cx.row())
         .a11y_hidden()
-        .on_press_tx(opens_the_entry(cx))
 }
 
 fn opens_the_entry<S: 'static>(cx: &Ctx<'_, S>) -> impl Fn(&mut S, &mut Tx) + 'static {
@@ -360,7 +356,9 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
         .h(cx.row())
         .px(CURRENT_PAD_X)
         .gap(look.space.xxs)
-        .items_center();
+        .items_center()
+        .cursor(Cursor::Pointer)
+        .on_press_tx(opens_the_entry(cx));
     let max_w = current_max_width(cx, n);
     if let Some(max_w) = max_w {
         name = name.max_w(max_w).min_w(0.0);
@@ -397,7 +395,6 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
         .gap(TRAIL_GAP)
         .hover_group()
         .hover_motion(fade, fade)
-        .on_press_tx(opens_the_entry(cx))
         .child(name)
         .child(copy)
 }
