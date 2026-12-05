@@ -227,7 +227,7 @@ impl<F: PlacementFs> Rung<'_, '_, F> {
     }
 
     fn finish_link(&self) -> Result<Placed, PlaceError> {
-        let Placing { fs, from, to } = self.placing;
+        let Placing { fs, from, .. } = self.placing;
         let source = self.source;
         let current = match fs.stat(from, true) {
             Ok(current) => current,
@@ -242,7 +242,18 @@ impl<F: PlacementFs> Rung<'_, '_, F> {
             Err(Errno::NOENT) => {
                 resolve(&self.placing, Some(source.identity), Errno::NOENT).map(|()| Placed::Linked)
             }
-            Err(error) => {
+            Err(error) => self.finish_link_error(error),
+        }
+    }
+
+    fn finish_link_error(&self, error: Errno) -> Result<Placed, PlaceError> {
+        let Placing { fs, from, to } = self.placing;
+        let source = self.source;
+        match fs.stat(from, true) {
+            Err(Errno::NOENT) if may_have_lost_reply(error) => {
+                resolve(&self.placing, Some(source.identity), error).map(|()| Placed::Linked)
+            }
+            Ok(current) if current.identity == source.identity => {
                 if fs
                     .stat(to, true)
                     .is_ok_and(|target| target.identity == source.identity && target.nlink >= 2)
@@ -251,6 +262,8 @@ impl<F: PlacementFs> Rung<'_, '_, F> {
                 }
                 Err(PlaceError::Io(error))
             }
+            _ if may_have_lost_reply(error) => Err(PlaceError::Unconfirmed),
+            _ => Err(PlaceError::Io(error)),
         }
     }
 
@@ -283,16 +296,43 @@ impl<F: PlacementFs> Rung<'_, '_, F> {
                 match fs.unlink(from, AtFlags::empty()) {
                     Ok(()) | Err(Errno::NOENT) => Ok(Placed::RecreatedSymlink),
                     Err(error) => {
-                        remove_created();
-                        Err(PlaceError::Io(error))
+                        self.recreate_symlink_unlink_error(created.identity, error, remove_created)
                     }
                 }
             }
             Err(Errno::NOENT) => Ok(Placed::RecreatedSymlink),
-            _ => {
+            Ok(_) => {
                 remove_created();
                 Err(PlaceError::Changed)
             }
+            Err(_) => Err(PlaceError::Unconfirmed),
+        }
+    }
+
+    fn recreate_symlink_unlink_error(
+        &self,
+        created: LocalFileIdentity,
+        error: Errno,
+        remove_created: impl FnOnce() -> bool,
+    ) -> Result<Placed, PlaceError> {
+        let Placing { fs, from, to } = self.placing;
+        match fs.stat(from, true) {
+            Err(Errno::NOENT) if may_have_lost_reply(error) => {
+                if fs
+                    .stat(to, true)
+                    .is_ok_and(|target| target.identity == created)
+                {
+                    Ok(Placed::RecreatedSymlink)
+                } else {
+                    Err(PlaceError::Unconfirmed)
+                }
+            }
+            Ok(current) if current.identity == self.source.identity => {
+                remove_created();
+                Err(PlaceError::Io(error))
+            }
+            _ if may_have_lost_reply(error) => Err(PlaceError::Unconfirmed),
+            _ => Err(PlaceError::Io(error)),
         }
     }
 

@@ -424,7 +424,7 @@ fn verify_compound_double_faults_on_fallback_mounts() {
         race_target_arrival: true,
         race_dir_arrival: false,
         race_placeholder_mutation: true,
-        race_source_swap: false,
+        race_source_swap: true,
         lost_reply: true,
         unlink_io_error: true,
     };
@@ -449,6 +449,18 @@ fn verify_compound_double_faults_on_fallback_mounts() {
                 hard_links: HardLinkSupport::RefusedForSourceOnly,
                 inode_numbers: InodeNumbers::Kept,
                 birth_times: true,
+                ..MountProfile::default()
+            },
+        ),
+        (
+            "sshfs-double-fault",
+            MountProfile {
+                no_replace: NoReplaceSupport::Enosys,
+                hard_links: HardLinkSupport::BrokenIdentity,
+                over_empty_dir: OverEmptyDirSupport::NotEmpty,
+                inode_numbers: InodeNumbers::Renewed,
+                birth_times: false,
+                reuse_freed_ino: true,
                 ..MountProfile::default()
             },
         ),
