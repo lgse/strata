@@ -319,6 +319,13 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
     }
 }
 
+pub(crate) fn targets_entry(app: &App) -> bool {
+    app.menu
+        .state
+        .target()
+        .is_some_and(|target| target.entry().is_some())
+}
+
 /// Puts the custom actions that match into the menu's slot for them, when it has one.
 fn fill_custom_slot(app: &mut App, opening: &mut Opening, depth: usize, entry: Option<EntryId>) {
     if let Some(slot) = opening.custom_slot {

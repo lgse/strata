@@ -179,7 +179,11 @@ impl Rig {
         self.wait(1.0).click(i, Spot::Name, PLAIN);
         assert!(
             self.m.rename_pending()
-                && self.out() == [Outcome::WakeAfter(Duration::from_secs_f64(IV))]
+                && self.out()
+                    == [
+                        Outcome::Reclicked { id: id(i as u64) },
+                        Outcome::WakeAfter(Duration::from_secs_f64(IV))
+                    ]
         );
     }
     fn settle(&mut self) {
@@ -333,7 +337,8 @@ fn empty_space_middle_secondary_and_chooser_settings() {
     r.select(&[3, 4]);
     r.down_w(Button::Primary, None, Spot::Gutter, PLAIN);
     r.to(0.0, -40.0);
-    assert!(r.sel().is_empty() && r.out().iter().any(is_marquee));
+    let out = r.out();
+    assert!(r.sel().is_empty() && out[0] == Outcome::BlankPress && out.iter().any(is_marquee));
     r.up();
     r.select(&[3, 4]);
     r.down_w(Button::Primary, None, Spot::Gutter, ctrl);

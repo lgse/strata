@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+mod excel;
+
 use std::{ffi::OsStr, path::Path};
 
 use calamine::Reader;
@@ -160,23 +162,26 @@ pub fn read_workbook(path: &Path) -> Result<TableData, String> {
         return Err("Workbook is too large to preview safely".into());
     }
     let mut workbook = calamine::open_workbook_auto(path).map_err(|e| e.to_string())?;
-    let range = workbook
-        .worksheet_range_at(0)
+    let sheet = workbook
+        .sheets_metadata()
+        .first()
         .ok_or("Workbook has no worksheets")?
+        .name
+        .clone();
+    let range = workbook
+        .worksheet_range(&sheet)
         .map_err(|e| e.to_string())?;
+    let (top, left) = range.start().unwrap_or_default();
+    let mut display = excel::cell_display(&mut workbook, &sheet, path);
     let mut table = TableData {
         rows: Vec::new(),
         truncated: false,
     };
     let mut values = 0;
     let mut text = 0;
-    for row in range.rows() {
-        if !push_row(
-            &mut table,
-            row.iter().map(ToString::to_string),
-            &mut values,
-            &mut text,
-        ) {
+    for (y, row) in (top..).zip(range.rows()) {
+        let cells = (left..).zip(row).map(|(x, cell)| display((y, x), cell));
+        if !push_row(&mut table, cells, &mut values, &mut text) {
             break;
         }
     }

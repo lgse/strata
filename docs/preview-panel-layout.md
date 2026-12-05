@@ -191,7 +191,7 @@ motion enabled, every change below is immediate.
 
 | Input | Effect on the drawer |
 | --- | --- |
-| **Space** / **i** / close button / **Esc** | Closes and marks it dismissed. Columns keeps the slot. |
+| **Space** / **i** / close button / **Esc**, or a plain press on blank file-list space while previewing a file | Closes and marks it dismissed. Columns keeps the slot. |
 | **Appearance → Preview panel** off | Closes, marks it dismissed, releases the Columns reservation. |
 | **Space** / **i** / **l** / **Right** on a previewable file, context menu Preview | Explicit open: clears dismissal, follows the selection again. |
 | Pointer single click with **Single-click file previews** on | Explicit open, same as above. |
@@ -215,7 +215,9 @@ disabled control (such as **Next audio file** on the last track) in a preview
 that is showing something, including its placeholder, never changes the
 selection, so the preview keeps showing it. The empty reserved slot in Columns
 shows nothing, so a click there clears the selection like the space beside the
-columns. A drag from blank preview chrome into the listing still starts a
+columns. Right-clicking another file or folder targets its context menu without
+replacing the preview. Selecting a file normally or choosing **Quick preview**
+switches to it. A drag from blank preview chrome into the listing still starts a
 marquee. A drag from the preview
 header's file icon and name, including the gaps around them, drags the file
 instead.

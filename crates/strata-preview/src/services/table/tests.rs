@@ -69,3 +69,31 @@ fn delimited_tables_and_workbooks_parse_scale_and_enforce_budgets() {
     assert!(TableData::from_json(&serde_json::to_vec(&over).expect("j")).is_err());
     assert!(TableData::from_json(b"not json").is_err());
 }
+
+#[test]
+fn excel_dates_follow_the_cell_format_and_workbook_epoch() {
+    for extension in ["xls", "xlsx"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../tests/fixtures/spreadsheets/date-formats.{extension}"
+        ));
+        let table = read_workbook(&path).expect("dated workbook");
+        assert_eq!(
+            table.rows[1],
+            [
+                "29/02/2024",
+                "February 29, 2024",
+                "2024-02-29 at 13:30",
+                "1:30 PM",
+                "36:00",
+                "日: 29",
+                "45351.5625",
+            ],
+            "{extension}"
+        );
+        assert_eq!(
+            &table.rows[2][..4],
+            ["29-Feb-24", "01/03/2024", "", "02/03/2024"],
+            "built-in, adjacent and isolated dates in {extension}"
+        );
+    }
+}

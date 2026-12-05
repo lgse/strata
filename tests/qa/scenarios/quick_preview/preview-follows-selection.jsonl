@@ -5,7 +5,12 @@
 {"key":"Down","modes":["columns"],"variants":["keyboard"]}
 {"key":"Right","modes":["icons"],"variants":["keyboard"]}
 {"key":"Down","modes":["list"],"variants":["keyboard"]}
-{"select":{"entry":"page.md"},"variants":["pointer"]}
+{"click":{"entry":"page.md"},"button":3,"variants":["pointer"]}
+{"wait":{"menu_items":{"contains":["Copy name"]}},"message":"the Markdown file’s context menu","variants":["pointer"]}
+{"click":{"menu_item":"Copy name"},"variants":["pointer"]}
+{"wait":{"menu_items":null},"message":"Copy name closes the menu","variants":["pointer"]}
+{"wait":{"all":[{"selected":["page.md"]},{"preview":"the quick brown fox"}]},"message":"the context menu selects the Markdown file without replacing the original preview","variants":["pointer"]}
+{"click":{"entry":"page.md"},"variants":["pointer"]}
 {"wait":{"selected":["page.md"]},"message":"the selection to become ['page.md']"}
 {"wait":{"preview":"Body text."},"message":"the preview to follow the newly selected file"}
 {"expect":{"focused":"page.md"}}

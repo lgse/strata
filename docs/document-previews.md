@@ -9,7 +9,7 @@ Remote Markdown and HTML locations remain source-only. Rendered previews are sel
 - RTF: `.rtf`, `application/rtf`, and `text/rtf`;
 - delimited tables: `.csv`, `.tsv`, `text/csv`, and `text/tab-separated-values`.
 
-Local XLS, XLSX, and ODS workbooks use the same table renderer but do not expose a raw Source view. Only the first worksheet is previewed. Formulas are not recalculated, macros are never executed, and workbook styling, charts, and merged cells are not reproduced. Values use Calamine's string conversion, not Excel's full number-format display.
+Local XLS, XLSX, and ODS workbooks use the same table renderer but do not expose a raw Source view. Only the first worksheet is previewed. Formulas are not recalculated, macros are never executed, and workbook styling, charts, and merged cells are not reproduced. Excel dates, times, and elapsed times use the cell’s number-format pattern and the workbook’s 1900 or 1904 date system. For example, the same date can appear as `29/02/2024` in one column and `February 29, 2024` in another. Locale-dependent names and system date formats can differ from Excel on another machine. If the format is unavailable or cannot be rendered, the preview retains the stored value. Other cell types keep their plain values.
 
 Local DOCX, ODT, and OTT documents render the same way and also have no Source view, since each file is a ZIP container rather than text.
 
@@ -52,7 +52,7 @@ When **Source** is the initial view, parsing is deferred until the user requests
 
 ## Text selection and find
 
-Rendered prose and code support double-click word selection, triple-click line selection, Shift-click extension, and Shift with the arrow or Home/End keys. Ctrl+Shift+Left/Right extends by words; Ctrl+Home/End moves to the start/end of the loaded document. Selection and copy use document coordinates and survive recycled rows. Source previews also support native keyboard text selection and remain read-only.
+Rendered prose and code support double-click word selection, triple-click line selection, Shift-click extension, and Shift with the arrow or Home/End keys. Ctrl+Shift+Left/Right extends by words; Ctrl+Home/End moves to the start/end of the loaded document. Selection and copy use document coordinates and survive recycled rows. Source previews also support native keyboard text selection and remain read-only. After selecting text in the document, click empty space in the **file listing** to dismiss the preview. Clicking another file still selects it normally.
 
 Use the header's **Find in preview** button, or **Ctrl+F** (**/** in 10xer mode) while the preview owns focus, to search loaded source text or rendered prose/code. Search is literal and case-insensitive. The selected match is revealed and can be copied; the find bar shows its position or **No matches**. **Enter** / **Shift+Enter** and the next/previous buttons navigate matches and wrap at either end. **Escape** dismisses find and returns focus to the document without closing its preview. The query follows Source/Rendered switching and is cleared when a different file is previewed or the drawer is closed.
 

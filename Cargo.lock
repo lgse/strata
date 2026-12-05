@@ -661,6 +661,7 @@ dependencies = [
  "atoi_simd",
  "byteorder",
  "cfb",
+ "chrono",
  "codepage",
  "encoding_rs",
  "fast-float2",
@@ -4579,6 +4580,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssf-rs"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8883087a79cf743fc57e42e84511379dfb26797710cf41bda476cca4a02bf3e3"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4816,6 +4826,9 @@ version = "0.0.0"
 dependencies = [
  "cairo-rs",
  "calamine",
+ "cfb",
+ "chrono",
+ "codepage",
  "csv",
  "docx-rs",
  "fitparser",
@@ -4841,6 +4854,7 @@ dependencies = [
  "seccompiler",
  "serde",
  "serde_json",
+ "ssf-rs",
  "strata-core",
  "strata-test-support",
  "tar",

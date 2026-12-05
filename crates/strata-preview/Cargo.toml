@@ -23,6 +23,9 @@ test-support = ["strata-core/test-support"]
 strata-core.workspace = true
 cairo-rs.workspace = true
 calamine.workspace = true
+cfb.workspace = true
+chrono.workspace = true
+codepage.workspace = true
 csv.workspace = true
 docx-rs.workspace = true
 fitparser.workspace = true
@@ -48,6 +51,7 @@ rustix.workspace = true
 seccompiler.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ssf-rs.workspace = true
 tempfile.workspace = true
 tracing.workspace = true
 unrar = { workspace = true, optional = true }

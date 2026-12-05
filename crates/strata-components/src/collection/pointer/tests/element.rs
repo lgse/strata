@@ -168,6 +168,7 @@ fn heard(rt: &mut Runtime<Host>) -> Vec<String> {
         .map(|i| match i {
             Intent::Activate { id, how } => format!("activate {} {how:?}", id.get()),
             Intent::Clicked { id } => format!("clicked {}", id.get()),
+            Intent::Reclicked { id } => format!("reclicked {}", id.get()),
             Intent::OpenInNew { id, window } => format!("new {} window={window}", id.get()),
             Intent::Reveal { id } => format!("reveal {}", id.get()),
             Intent::BeginDrag { ids, .. } => format!("drag {}", ids.len()),
@@ -259,7 +260,7 @@ fn pointer_intent_element_integration() {
     click(&mut rt, 4, "label");
     rt.frame(INTERVAL + 0.01);
     tick(&mut rt);
-    assert_eq!(heard(&mut rt), ["clicked 4", "rename 4"]);
+    assert_eq!(heard(&mut rt), ["clicked 4", "reclicked 4", "rename 4"]);
 
     rt.frame(1.0);
     click(&mut rt, 4, "label");
@@ -269,7 +270,7 @@ fn pointer_intent_element_integration() {
     });
     rt.frame(INTERVAL + 0.01);
     tick(&mut rt);
-    assert!(heard(&mut rt).is_empty());
+    assert_eq!(heard(&mut rt), ["reclicked 4"]);
 
     rt.update(|s, _| s.read_only = true);
     rt.frame(DT);
@@ -284,7 +285,7 @@ fn pointer_intent_element_integration() {
     rt.frame(DT);
     rt.pointer_up(x, y + 30.0);
     rt.frame(DT);
-    assert_eq!(heard(&mut rt), ["clicked 4"]);
+    assert_eq!(heard(&mut rt), ["reclicked 4", "clicked 4"]);
 }
 
 #[test]

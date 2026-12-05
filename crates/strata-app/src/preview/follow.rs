@@ -65,12 +65,16 @@ pub(super) fn hear(event: &BrowserEvent, browser: &Browser, heard: &mut Heard<'_
 fn hear_request(entry: FileEntry, automatic: bool, browser: &Browser, heard: &mut Heard<'_, App>) {
     let active_depth = browser.active_depth();
     heard.then(move |app: &mut App, tx: &mut Tx| {
-        if automatic && app.preview.dismissed {
+        if automatic && holds_automatic(app) {
             return false;
         }
         session::show(app, entry, active_depth, tx);
         true
     });
+}
+
+fn holds_automatic(app: &App) -> bool {
+    app.preview.dismissed || crate::menus::targets_entry(app)
 }
 
 fn hear_splices(depth: usize, splices: &[EntrySplice], heard: &mut Heard<'_, App>) {
@@ -94,7 +98,7 @@ pub(super) fn follow_focus(
     entry: Option<FileEntry>,
     tx: &mut Tx,
 ) -> bool {
-    if !app.preview.enabled || session::in_band(app) {
+    if !follows_selection(app) {
         return false;
     }
     if let Some(target) = preview_target(entry.clone()) {
@@ -104,6 +108,35 @@ pub(super) fn follow_focus(
         session::clear_target(app, tx);
     }
     true
+}
+
+/// A plain click on the entry a context menu already selected changes no selection, so the preview
+/// follows it here.
+pub(crate) fn follow_reclick(app: &mut App, depth: usize, entry: Option<FileEntry>, tx: &mut Tx) {
+    let Some(entry) = entry else {
+        return;
+    };
+    let shown = app
+        .preview
+        .current
+        .as_ref()
+        .is_some_and(|current| current.location == entry.location);
+    if !shown {
+        follow_focus(app, depth, Some(entry), tx);
+    }
+}
+
+/// A plain press on blank listing space clears the selection but leaves the cursor on the
+/// previewed file, so it dismisses that preview here.
+pub(crate) fn dismiss_for_blank_press(app: &mut App, tx: &mut Tx) {
+    if app.preview.enabled && app.preview.current.is_some() {
+        session::close(app, tx);
+    }
+}
+
+fn follows_selection(app: &App) -> bool {
+    // The selection a context menu's secondary press made picks its target, not the preview's file.
+    app.preview.enabled && !session::in_band(app) && !crate::menus::targets_entry(app)
 }
 
 fn follow_removal(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
