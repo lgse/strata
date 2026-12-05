@@ -207,3 +207,50 @@ fn uri_credentials_usb_hosts_error_messages_and_default_fill() {
         }]
     ));
 }
+
+#[test]
+fn sanitize_diagnostic_target_redacts_uri_secrets_and_preserves_native_paths() {
+    for (input, expected) in [
+        (
+            "smb://alice:s3cret@[usb:001,002]/My Share?tok=1#frag",
+            "smb://[usb:001,002]/My Share",
+        ),
+        (
+            "smb://user@corp:pw@[usb:001,002]/dir/My Folder?a=b#c",
+            "smb://[usb:001,002]/dir/My Folder",
+        ),
+        ("mtp://u:p@[usb:001,002]/", "mtp://[usb:001,002]/"),
+        (
+            "smb://alice:s3cret@[usb:001,002]?tok=1#frag",
+            "smb://[usb:001,002]",
+        ),
+        (
+            "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00?tok=1#frag",
+            "mtp:udi=/org/kde/solid/udev/sys/devices/pci0000:00",
+        ),
+        (
+            "smb://alice:s3cret@host\r\n/My\0 Share?tok=1#frag",
+            "smb://host/My Share",
+        ),
+        (
+            " smb://alice:s3cret@[usb:001,002]/My Share?tok=1#frag",
+            " smb://[usb:001,002]/My Share",
+        ),
+        (
+            "bad_scheme://alice:s3cret@host/path?tok=1#frag",
+            "bad_scheme://host/path",
+        ),
+        ("://alice:s3cret@host/path?tok=1#frag", "://host/path"),
+        ("123://alice:s3cret@host/path?tok=1#frag", "123://host/path"),
+        ("/tmp/dir@host/what?file#1", "/tmp/dir@host/what?file#1"),
+        ("/tmp/a://user:pass@host?q#f", "/tmp/a://user:pass@host?q#f"),
+        ("./a://user:pass@host?q#f", "./a://user:pass@host?q#f"),
+        (
+            "/tmp/my folder\r\n/sub\0name?q#f",
+            "/tmp/my folder/subname?q#f",
+        ),
+        ("./relative:dir/item?q#f", "./relative:dir/item?q#f"),
+    ] {
+        assert_eq!(sanitize_diagnostic_target(input), expected, "{input:?}");
+    }
+}

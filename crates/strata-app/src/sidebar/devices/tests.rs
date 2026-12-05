@@ -9,9 +9,10 @@ use std::{
 use gio::prelude::*;
 use rune::{Key, Mods, Tx};
 use serde_json::Value;
-use strata_components::sidebar::LockState;
+use strata_components::sidebar::{ItemId, LockState};
 use strata_core::model::Location;
 use strata_desktop::tabs_session::RestoredSession;
+use strata_test_support::{capture_logs, captured_event};
 
 use super::{
     DeviceMenuInfo, MediaRelease,
@@ -37,10 +38,13 @@ use super::{
         push_pending_for_test, refresh_all_sidebars,
     },
     seed_for_test, seed_for_test_tx,
-    unlock::{DeviceKeys, ForeignVolumeWaitOutcome, UnlockSlotGuard, run_foreign_mount_wait},
+    unlock::{
+        DeviceKeys, ForeignVolumeWaitOutcome, UnlockSlotGuard, resolve_mount_roots,
+        run_foreign_mount_wait, show_unresolvable_mount_root, warn_unresolvable_mount_root,
+    },
 };
 use crate::{
-    App, drive_dialogs,
+    App, drive_dialogs, error_dialog,
     host::offscreen::Offscreen,
     launch::{self, Initial},
     shell,
@@ -55,7 +59,8 @@ use crate::{
     slots::Inbox,
     startup::{self, UiThread},
     test_support::{
-        PATIENCE, fixture, hosted, in_own_process,
+        PATIENCE, fixture, hosted, hosted_with_source, in_own_process,
+        remote::{RemoteFileSource, remote_directory_entry},
         view::{all, idle, press, text},
     },
 };
@@ -821,4 +826,123 @@ fn run_header_activity(mut host: Offscreen) {
     check(&host, "Writing to device…");
     drop((host, g1));
     clear_pending_for_test();
+}
+
+#[test]
+fn unresolvable_mounted_root_logs_redacted_warn_and_shows_dialog_when_requested() {
+    hosted(
+        MODULE,
+        "unresolvable_mounted_root_logs_redacted_warn_and_shows_dialog_when_requested",
+        |mut host| {
+            let mut sanitized = String::new();
+            let logs = capture_logs(|| {
+                sanitized = warn_unresolvable_mount_root(
+                    "smb://alice:s3cret@[usb:001,002]/My Share?tok=1#frag",
+                );
+            });
+            assert_eq!(sanitized, "smb://[usb:001,002]/My Share");
+            let warn = captured_event(&logs, "mounted volume root could not be resolved");
+            assert!(
+                warn.split_whitespace().next() == Some("WARN")
+                    && warn.contains("smb://[usb:001,002]/My Share"),
+                "{logs}"
+            );
+            assert!(
+                ["alice", "s3cret", "tok", "frag"]
+                    .iter()
+                    .all(|secret| !logs.contains(secret)),
+                "{logs}"
+            );
+
+            for (user_asked, dismissed) in [(false, false), (true, true)] {
+                let target = sanitized.clone();
+                act(&mut host, move |app, _| {
+                    show_unresolvable_mount_root(app, target, user_asked, dismissed);
+                });
+                assert!(
+                    error_dialog::shown_details(host.app()).is_none(),
+                    "user_asked={user_asked}, dismissed={dismissed}"
+                );
+            }
+
+            let target = sanitized.clone();
+            act(&mut host, move |app, _| {
+                show_unresolvable_mount_root(app, target, true, false);
+            });
+            let details = error_dialog::shown_details(host.app()).expect("error dialog shown");
+            assert_eq!(details.2, "Unable to mount volume");
+            assert_eq!(
+                details.4,
+                "The requested location is unavailable\nsmb://[usb:001,002]/My Share"
+            );
+
+            let unresolvable_successor = gio::File::for_uri("smb://[usb:001,002]/share");
+            let failed = resolve_mount_roots(None, || Some(unresolvable_successor.clone()))
+                .expect_err("unresolvable successor mount root should be returned as Err");
+            assert_eq!(failed.uri(), "smb://[usb:001,002]/share");
+            let resolved_successor =
+                resolve_mount_roots(None, || Some(gio::File::for_uri("mtp://[usb:001,002]/")))
+                    .expect("valid successor mount root should resolve");
+            assert_eq!(
+                resolved_successor,
+                Some(Location::uri("mtp://[usb:001,002]/"))
+            );
+            assert!(
+                resolve_mount_roots(None, || None)
+                    .expect("no mount root returns Ok(None)")
+                    .is_none()
+            );
+        },
+    );
+}
+
+#[test]
+fn follow_highlights_mounted_bracketed_device_across_trailing_slash() {
+    let source = RemoteFileSource::new();
+    let root_uri = "mtp://[usb:001,002]/";
+    let child_uri = "mtp://[usb:001,002]/Internal%20Storage";
+    source.mark_mounted(root_uri);
+    source.set_listing(
+        root_uri,
+        vec![remote_directory_entry(child_uri, "Internal Storage")],
+    );
+    source.mark_mounted(child_uri);
+    source.set_listing(child_uri, vec![]);
+
+    hosted_with_source(
+        MODULE,
+        "follow_highlights_mounted_bracketed_device_across_trailing_slash",
+        move || Rc::new(source),
+        |mut host| {
+            seed(
+                &mut host,
+                vec![vec![dev(
+                    "phone",
+                    "Phone",
+                    Some(Location::uri(root_uri)),
+                    None,
+                    None,
+                )]],
+            );
+
+            let child = Location::uri(child_uri);
+            let parent = child.parent().expect("MTP child has bare root parent");
+            assert_eq!(parent, Location::uri("mtp://[usb:001,002]"));
+
+            host.app().open(child.clone());
+            wait(&mut host, |h| {
+                h.app().browser().active_location() == Some(child.clone())
+            });
+            assert_eq!(host.app().sidebar.current, None);
+
+            host.app().open(parent.clone());
+            wait(&mut host, |h| {
+                h.app().browser().active_location() == Some(parent.clone())
+            });
+            assert_eq!(
+                host.app().sidebar.current,
+                Some(ItemId::Device("phone".into()))
+            );
+        },
+    );
 }

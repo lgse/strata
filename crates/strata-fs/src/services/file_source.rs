@@ -374,6 +374,43 @@ pub fn sanitize_failure_message(message: &str) -> String {
         .collect()
 }
 
+fn is_rfc3986_scheme(scheme: &str) -> bool {
+    let mut bytes = scheme.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+fn is_uri_scheme_prefix(scheme: &str) -> bool {
+    !scheme.contains('/') && !scheme.starts_with('.')
+}
+
+/// Redacts credentials, query, fragment, and control characters from a single raw launch or mount
+/// target without splitting on whitespace (preserving raw spaces in URI paths and native paths).
+pub fn sanitize_diagnostic_target(target: &str) -> String {
+    let clean: String = target.chars().filter(|ch| !ch.is_control()).collect();
+    if let Some((scheme, rest)) = clean.split_once("://")
+        && is_uri_scheme_prefix(scheme)
+    {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let clean_rest = match rest[..authority_end].rfind('@') {
+            Some(userinfo_end) => &rest[userinfo_end + 1..],
+            None => rest,
+        };
+        let end = clean_rest.find(['?', '#']).unwrap_or(clean_rest.len());
+        return format!("{scheme}://{}", &clean_rest[..end]);
+    }
+    if let Some((scheme, rest)) = clean.split_once(':')
+        && is_rfc3986_scheme(scheme)
+    {
+        let end = rest.find(['?', '#']).unwrap_or(rest.len());
+        return format!("{scheme}:{}", &rest[..end]);
+    }
+    clean
+}
+
 pub fn validate_uri_credentials(uri: &str) -> Result<String, LocationValidationError> {
     match sanitize_uri_credentials(uri)? {
         (_, Some(_)) => Err(LocationValidationError::EmbeddedCredential),

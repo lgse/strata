@@ -202,3 +202,71 @@ fn content_type_falls_back_to_the_fast_type_gvfs_smb_reports_for_uncertain_names
         assert_eq!(content_type_of(&info).as_deref(), expected);
     }
 }
+
+#[test]
+fn cli_and_uri_args_canonicalize_spaces_preserve_escapes_and_reject_unresolvable_solid_mtp() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    use strata_test_support::{capture_logs, captured_event};
+
+    for raw in ["/tmp/strata test dir", "file:///tmp/strata test dir"] {
+        let loc = location_for_commandline_arg(OsStr::new(raw), None)
+            .unwrap_or_else(|| panic!("{raw} should resolve"));
+        assert_eq!(loc, Location::local("/tmp/strata test dir"), "{raw}");
+        assert!(
+            gio_file_for_location(&loc).equal(&gio::File::for_path("/tmp/strata test dir")),
+            "{raw}"
+        );
+    }
+
+    let cli_loc =
+        location_for_commandline_arg(OsStr::new("mtp://[usb:002,005]/Internal Storage"), None)
+            .expect("raw-space MTP URI should canonicalize");
+    let child_loc = Location::uri("mtp://[usb:002,005]/")
+        .child(OsStr::new("Internal Storage"))
+        .expect("child");
+    assert_eq!(cli_loc, child_loc);
+    assert!(gio_file_for_location(&cli_loc).equal(&gio_file_for_location(&child_loc)));
+
+    let literal_pct20 = "mtp://[usb:002,005]/Internal%20Storage/a%2520b.txt";
+    assert_eq!(
+        location_for_commandline_arg(OsStr::new(literal_pct20), None),
+        Some(Location::uri(literal_pct20))
+    );
+
+    let gvfs_fuse = "/run/user/1000/gvfs/mtp:host=%5Busb%3A001%2C002%5D";
+    assert_eq!(
+        location_for_commandline_arg(OsStr::new(gvfs_fuse), None),
+        Some(Location::local(gvfs_fuse))
+    );
+
+    for bad_solid in [
+        "mtp:udi=/org/kde/solid/udev/sys/devices/nonexistent",
+        "mtp:///udi=/org/kde/solid/udev/sys/devices/nonexistent",
+    ] {
+        assert_eq!(
+            location_for_commandline_arg(OsStr::new(bad_solid), None),
+            None,
+            "{bad_solid}"
+        );
+        assert_eq!(location_for_uri_arg(bad_solid), None, "{bad_solid}");
+        assert!(gio_file_for_uri_arg(bad_solid).is_none(), "{bad_solid}");
+        assert_eq!(
+            location_for_file(&gio::File::for_uri(bad_solid)),
+            None,
+            "{bad_solid}"
+        );
+    }
+
+    let non_utf8_solid =
+        OsStr::from_bytes(b"mtp:udi=/org/kde/solid/udev/sys/devices/bad-\xff?tok=1#f");
+    let logs = capture_logs(|| {
+        assert_eq!(location_for_commandline_arg(non_utf8_solid, None), None);
+    });
+    let warn = captured_event(&logs, "unresolvable KDE Solid MTP URI");
+    assert!(
+        warn.split_whitespace().next() == Some("WARN")
+            && !logs.contains("tok")
+            && !logs.contains("#f"),
+        "{logs}"
+    );
+}

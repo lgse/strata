@@ -2,9 +2,10 @@
 
 use rune::{Align, El, LiveRegion, col, row, text};
 use rune_kit::{Button, ButtonVariant, Spinner};
-use strata_core::{i18n::tr, model::Location};
+use strata_core::i18n::tr;
 use strata_kit::look::Look;
 
+use super::UnavailableTarget;
 use crate::buttons;
 
 pub(super) const OVERLAY_KEY: &str = "open-argument-overlay";
@@ -75,22 +76,37 @@ pub(super) fn connecting(look: &Look) -> El {
         .child(card)
 }
 
-pub(super) fn unavailable(look: &Look, location: &Location) -> El {
+pub(super) fn unavailable(look: &Look, target: &UnavailableTarget) -> El {
     let kit = &look.kit;
     let c = &kit.c;
     let space = look.space;
+    let (display, action) = match target {
+        UnavailableTarget::Location(location) => (
+            location.display_path(),
+            buttons::on_return(
+                RETRY_KEY,
+                Button::new(tr("Retry"))
+                    .variant(ButtonVariant::Neutral)
+                    .on_press_tx(super::retry)
+                    .build(kit),
+            ),
+        ),
+        UnavailableTarget::Unresolvable(raw) => (
+            raw.clone(),
+            buttons::on_return(
+                CANCEL_KEY,
+                Button::new(tr("Cancel"))
+                    .variant(ButtonVariant::Neutral)
+                    .on_press_tx(super::cancel)
+                    .build(kit),
+            ),
+        ),
+    };
     let message = rust_i18n::t!(
         "The requested location is unavailable\n%{value1}",
-        value1 = location.display_path()
+        value1 = display
     )
     .into_owned();
-    let retry = buttons::on_return(
-        RETRY_KEY,
-        Button::new(tr("Retry"))
-            .variant(ButtonVariant::Neutral)
-            .on_press_tx(super::retry)
-            .build(kit),
-    );
     let content = col()
         .key(STATUS_KEY)
         .role("status")
@@ -109,7 +125,7 @@ pub(super) fn unavailable(look: &Look, location: &Location) -> El {
                 .w_full()
                 .a11y_hidden(),
         )
-        .child(retry);
+        .child(action);
     col()
         .key(OVERLAY_KEY)
         .role("none")
