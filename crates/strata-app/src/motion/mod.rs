@@ -23,7 +23,6 @@ mod ghost;
 #[cfg(test)]
 mod tests;
 
-use crate::events::Change;
 use capture::CapturedSource;
 use ghost::{DissolveGhost, GhostCell};
 
@@ -89,20 +88,11 @@ pub(crate) struct Motion {
     pending: HashMap<OpKey, PendingAnimation>,
     next_token: u64,
     active_dissolve: Option<ActiveDissolve>,
-    /// Restored rows kept hidden (`RowMarks::vanished`) until their outbound flight lands.
+    /// Rows kept hidden (`RowMarks::vanished`) until their outbound flight lands or dissolve ends.
     vanished: Vec<(EffectId, TabKey, Vec<EntryId>)>,
     /// Outbound restore waiting briefly for an unmonitored folder refresh to list the rows.
     awaiting_outbound: Option<AwaitingOutbound>,
-    /// Listing changes withheld while a dissolve is pending or playing, so other rows stay put.
-    held: Vec<Held>,
 }
-
-struct Held {
-    apply: ApplyChange,
-    change: Change,
-}
-
-type ApplyChange = fn(&mut App, Change, &mut Tx) -> bool;
 
 impl Motion {
     fn new() -> Self {
@@ -113,7 +103,6 @@ impl Motion {
             active_dissolve: None,
             vanished: Vec::new(),
             awaiting_outbound: None,
-            held: Vec::new(),
         }
     }
 
@@ -172,8 +161,7 @@ impl Part for Motion {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         if !app.look.animations {
-            let cleared = clear_when_disabled(app);
-            return release_held(app, tx) | cleared;
+            return clear_when_disabled(app);
         }
         let mut changed = false;
         let events = app.motion.fx.tick(clock, tx);
@@ -182,56 +170,8 @@ impl Part for Motion {
             changed = true;
         }
         changed |= poll_awaiting_outbound(app, clock, tx);
-        changed | release_held(app, tx)
+        changed
     }
-}
-
-/// Whether the shown tab's listing is frozen for a pending or playing dissolve.
-fn holds_listing(app: &App) -> bool {
-    let tab = shell::tabs::shown_tab(app);
-    app.motion
-        .active_dissolve
-        .as_ref()
-        .is_some_and(|active| active.tab == tab)
-        || app
-            .motion
-            .pending
-            .values()
-            .any(|pending| pending.tab == tab && matches!(pending.kind, PendingKind::Dissolve(_)))
-}
-
-/// Applies a listing change, or withholds it while a dissolve keeps the rows where they were.
-pub(crate) fn apply_or_hold(
-    app: &mut App,
-    change: Change,
-    tx: &mut Tx,
-    apply: ApplyChange,
-) -> bool {
-    let structural = matches!(
-        change,
-        Change::Reset
-            | Change::Truncated { .. }
-            | Change::Added(_)
-            | Change::Relocated { .. }
-            | Change::Moved { .. }
-    );
-    if !structural && holds_listing(app) {
-        app.motion.held.push(Held { apply, change });
-        return false;
-    }
-    let released = release_held(app, tx);
-    apply(app, change, tx) | released
-}
-
-/// Replays the withheld changes, in order, once no dissolve holds the listing.
-fn release_held(app: &mut App, tx: &mut Tx) -> bool {
-    if app.motion.held.is_empty() || holds_listing(app) {
-        return false;
-    }
-    for held in std::mem::take(&mut app.motion.held) {
-        (held.apply)(app, held.change, tx);
-    }
-    true
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {

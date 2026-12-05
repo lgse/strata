@@ -193,7 +193,7 @@ fn dissolve_trash_flight_undo_suppression_and_cancellation() {
             );
 
             show_view(&mut host, "list");
-            let dir = open_folder(&mut host, &["alpha.txt", "survivor.txt"]);
+            let dir = open_folder(&mut host, &["alpha.txt", "survivor.txt", "zulu.txt"]);
             let (alpha, surv) = (
                 Location::local(dir.path().join("alpha.txt")),
                 Location::local(dir.path().join("survivor.txt")),
@@ -201,19 +201,16 @@ fn dissolve_trash_flight_undo_suppression_and_cancellation() {
             let held = held_ops(&mut host);
             select(&mut host, 0, &alpha);
             let req = start_perm(&mut host);
-            let aid = shell::id_of(host.app(), &alpha);
-            let shown = |h: &mut Offscreen, id| {
-                (shell::shown_view(h.app()).expect("v").rows.position)(h.app(), (0, id)).is_some()
-            };
             emit_del(&mut host, &held, req, vec![alpha]);
             assert!(host.app().motion.is_dissolving());
-            // The listing holds still under the fragments, and closes up when they are done.
-            assert!(shown(&mut host, aid));
+            // A row picked under the fragments is the row the browser acts on.
+            select(&mut host, 0, &surv);
+            let picked = host.app().browser().selected_entries();
+            assert!(picked.len() == 1 && picked[0].location == surv);
             finish(&mut host);
-            assert!(!shown(&mut host, aid));
             let sid = shell::id_of(host.app(), &surv);
             assert!(
-                host.app().browser().column_entry_counts(0).map(|c| c.total) == Some(1)
+                host.app().browser().column_entry_counts(0).map(|c| c.total) == Some(2)
                     && (shell::shown_view(host.app()).expect("v").rows.position)(
                         host.app(),
                         (0, sid)
