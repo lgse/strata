@@ -20,6 +20,8 @@ pub(in crate::adapters::local_operations) const DIR_ORIGINALS_1: u8 = 4;
 pub(in crate::adapters::local_operations) const DIR_OPENED_FROM: u8 = 5;
 pub(in crate::adapters::local_operations) const DIR_OPENED_TO: u8 = 6;
 pub(in crate::adapters::local_operations) const DIR_OPENED_PARKED: u8 = 7;
+/// Base tag for immutable per-inode directory handles (`DIR_PINNED_BASE + canon_id`).
+pub(super) const DIR_PINNED_BASE: u8 = 16;
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::adapters::local_operations) struct KSlot {
@@ -76,6 +78,7 @@ pub(in crate::adapters::local_operations) struct KState {
     pub preexisting_target_canon: Option<u8>,
     pub allow_reserved_window: bool,
     pub source_moved_by_adversary: bool,
+    pub source_readlink_captured: bool,
     pub to_raced_since_last_stat: bool,
     pub probe_link_stat_pending: bool,
     pub caps: MountCapabilities,
@@ -104,13 +107,13 @@ pub(super) fn which_slot(dir: u8, name: &OsStr, case_insensitive: bool) -> Optio
         return None;
     }
     match name.as_encoded_bytes() {
-        b"s" => Some(SlotId::From),
-        b"S" if case_insensitive => Some(SlotId::From),
-        b"S" | b"t" => Some(SlotId::To),
-        b"o0" => Some(SlotId::Originals0),
-        b"o1" => Some(SlotId::Originals1),
-        b"p0" => Some(SlotId::Probe0),
-        b"p1" => Some(SlotId::Probe1),
+        [b's'] => Some(SlotId::From),
+        [b'S'] if case_insensitive => Some(SlotId::From),
+        [b'S'] | [b't'] => Some(SlotId::To),
+        [b'o', b'0'] => Some(SlotId::Originals0),
+        [b'o', b'1'] => Some(SlotId::Originals1),
+        [b'p', b'0'] => Some(SlotId::Probe0),
+        [b'p', b'1'] => Some(SlotId::Probe1),
         _ => None,
     }
 }
@@ -313,6 +316,9 @@ impl KState {
     }
 
     pub(super) fn resolve_dir_slot(&self, dir: u8) -> Option<SlotId> {
+        if dir >= DIR_PINNED_BASE {
+            return self.find_slot_by_canon(dir - DIR_PINNED_BASE);
+        }
         if dir == DIR_SOURCE {
             return Some(SlotId::From);
         }

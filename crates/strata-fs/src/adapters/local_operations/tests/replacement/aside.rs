@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use super::fs_quirks::evict;
+use super::super::super::{
+    fs_ops::{Entry, fs},
+    placement::{PlaceError, RenameFailure, put_back, set_aside},
+};
+use super::fs_quirks::{autodisable_serverino, evict, renumbered};
 use super::*;
 
 fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
@@ -200,6 +204,119 @@ fn aside_rollback_and_flush_durability_barrier() -> Result<(), Box<dyn Error>> {
                     && res.expect_err("kept").message().contains(&aside)
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn set_aside_rejects_modified_file_with_cached_cifs_noserverino_identity()
+-> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let target = root.path().join("target");
+    fs::write(&target, b"old")?;
+    let _scope = FsQuirks::install(root.path(), Quirks::cifs_noserverino());
+    assert!(autodisable_serverino(root.path()));
+    let parent = open_local_parent_directory(root.path())?;
+    let recorded = fs().stat(Entry::new(&parent, OsStr::new("target")), false)?;
+    fs::write(&target, b"modified-replacement")?;
+    let res = set_aside(
+        fs(),
+        Entry::new(&parent, OsStr::new("target")),
+        recorded.identity,
+        recorded.kept_attributes(),
+    )
+    .map(drop);
+    assert_eq!(res, Err(RenameFailure::Place(PlaceError::Changed)));
+    assert_eq!(fs::read(&target)?, b"modified-replacement");
+    assert_eq!(names(root.path())?, ["target"]);
+    Ok(())
+}
+
+#[test]
+fn set_aside_and_put_back_succeed_when_rename_renews_inode_number() -> Result<(), Box<dyn Error>> {
+    for (preset, dir, renumber_put_back) in [
+        (Quirks::vfat as Preset, false, false),
+        (Quirks::vfat, true, false),
+        (Quirks::exfat, true, false),
+        (Quirks::exfat, true, true),
+        (Quirks::exfat_fuse, false, false),
+        (Quirks::exfat_fuse, true, false),
+        (Quirks::cifs_noserverino, false, false),
+        (Quirks::cifs_noserverino, true, false),
+        (Quirks::vfat, false, true),
+        (Quirks::exfat_fuse, true, true),
+    ] {
+        let root = tempfile::tempdir()?;
+        let target = root.path().join("target");
+        write_item(&target, dir, b"old")?;
+        let d = root.path().to_path_buf();
+        let mut q = preset();
+        let skip = usize::from(renumber_put_back);
+        q.after.push((
+            Op::Rename,
+            "target",
+            skip,
+            Box::new(move || {
+                if renumber_put_back {
+                    renumbered(&d.join("target"));
+                } else {
+                    let aside = originals_folder(&d).expect("ok").expect("originals");
+                    renumbered(&d.join(aside).join("target"));
+                }
+            }),
+        ));
+        let scope = FsQuirks::install(root.path(), q);
+        let parent = open_local_parent_directory(root.path())?;
+        let recorded = fs().stat(Entry::new(&parent, OsStr::new("target")), false)?;
+        let aside = set_aside(
+            fs(),
+            Entry::new(&parent, OsStr::new("target")),
+            recorded.identity,
+            recorded.kept_attributes(),
+        )
+        .expect("set_aside must accept renewed inode on Renewed mount");
+        put_back(fs(), parent.as_fd(), &aside, OsStr::new("target"))
+            .expect("put_back must accept renewed inode on Renewed mount");
+        assert_eq!(scope.count(Op::OpenDir), 0);
+        assert_eq!(read_item(&target, dir)?, b"old");
+        assert_eq!(names(root.path())?, ["target"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn set_aside_cleans_up_originals_folder_on_create_stat_or_lost_mkdir_error()
+-> Result<(), Box<dyn Error>> {
+    let cases = [
+        with_fail(
+            Quirks::default(),
+            Op::Stat,
+            ".strata-originals-*",
+            0,
+            Errno::IO,
+        ),
+        Quirks {
+            lost_reply: vec![(Op::Mkdir, ".strata-originals-*", Errno::IO)],
+            ..Quirks::default()
+        },
+    ];
+    for q in cases {
+        let root = tempfile::tempdir()?;
+        let target = root.path().join("target");
+        fs::write(&target, b"old")?;
+        let _scope = FsQuirks::install(root.path(), q);
+        let parent = open_local_parent_directory(root.path())?;
+        let recorded = fs().stat(Entry::new(&parent, OsStr::new("target")), false)?;
+        let res = set_aside(
+            fs(),
+            Entry::new(&parent, OsStr::new("target")),
+            recorded.identity,
+            recorded.kept_attributes(),
+        )
+        .map(drop);
+        assert_eq!(res, Err(RenameFailure::Place(PlaceError::Io(Errno::IO))));
+        assert_eq!(fs::read(&target)?, b"old");
+        assert_eq!(names(root.path())?, ["target"]);
     }
     Ok(())
 }
