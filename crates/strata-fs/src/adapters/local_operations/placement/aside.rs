@@ -234,10 +234,10 @@ pub(in crate::adapters::local_operations) fn move_aside(
 
 pub(super) type Expected = (LocalFileIdentity, Option<Attributes>);
 
-pub(super) fn move_aside_with<'a, 'b, F: PlacementFs>(
+pub(super) fn move_aside_with<F: PlacementFs>(
     fs: &F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'b, F::Dir<'b>>,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: Expected,
 ) -> Result<(LocalFileIdentity, Option<Attributes>), PlaceError> {
     let current = unchanged_identity_with(fs, from, expected)?;
@@ -261,7 +261,7 @@ fn unchanged_identity_with<F: PlacementFs>(
 }
 
 fn renamed_aside<F: PlacementFs>(
-    placing: Placing<'_, '_, '_, F>,
+    placing: Placing<'_, '_, '_, '_, '_, F>,
     current: LocalFileIdentity,
 ) -> Result<Placed, PlaceError> {
     let Placing { fs, from, to } = placing;

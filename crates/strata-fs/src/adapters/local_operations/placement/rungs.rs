@@ -5,7 +5,7 @@
 use super::*;
 
 pub(super) fn fallback<F: PlacementFs>(
-    placing: Placing<'_, '_, '_, F>,
+    placing: Placing<'_, '_, '_, '_, '_, F>,
     expected: Option<LocalFileIdentity>,
     error: Errno,
 ) -> Result<Placed, PlaceError> {
@@ -31,7 +31,7 @@ pub(super) fn fallback<F: PlacementFs>(
 
 /// Continues with the source where it was stated already.
 fn after_refused_rename<F: PlacementFs>(
-    placing: &Placing<'_, '_, '_, F>,
+    placing: &Placing<'_, '_, '_, '_, '_, F>,
     mount: &Mount<'_, '_, F>,
     expected: Option<LocalFileIdentity>,
     error: Errno,
@@ -56,7 +56,7 @@ fn after_refused_rename<F: PlacementFs>(
 
 /// `EINVAL` from NOREPLACE: a move into itself, a refused name, or the flag.
 fn invalid_rename<F: PlacementFs>(
-    placing: &Placing<'_, '_, '_, F>,
+    placing: &Placing<'_, '_, '_, '_, '_, F>,
     mount: &Mount<'_, '_, F>,
 ) -> Result<EntryStat, PlaceError> {
     let stat = stat_source(placing.fs, placing.from)?;
@@ -78,7 +78,7 @@ fn invalid_rename<F: PlacementFs>(
 }
 
 fn moves_into_itself<F: PlacementFs>(
-    placing: &Placing<'_, '_, '_, F>,
+    placing: &Placing<'_, '_, '_, '_, '_, F>,
     stat: &EntryStat,
     known: Option<bool>,
 ) -> bool {
@@ -89,13 +89,13 @@ fn moves_into_itself<F: PlacementFs>(
 }
 
 /// One placement past the first rung, of a source already stated.
-struct Rung<'fs, 'from, 'to, 'b, F: PlacementFs> {
-    placing: Placing<'fs, 'from, 'to, F>,
-    mount: &'b Mount<'fs, 'to, F>,
+struct Rung<'fs, 'fn_, 'fd, 'tn, 'td, 'b, F: PlacementFs> {
+    placing: Placing<'fs, 'fn_, 'fd, 'tn, 'td, F>,
+    mount: &'b Mount<'fs, 'td, F>,
     source: &'b EntryStat,
 }
 
-impl<F: PlacementFs> Rung<'_, '_, '_, '_, F> {
+impl<F: PlacementFs> Rung<'_, '_, '_, '_, '_, '_, F> {
     fn place(&self) -> Result<Placed, PlaceError> {
         let directory = self.source.is_directory();
         let placed = if directory {

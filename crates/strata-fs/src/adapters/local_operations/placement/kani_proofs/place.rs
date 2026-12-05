@@ -108,6 +108,7 @@ fn kani_verify_symlink_placement() {
             into_itself: false,
             extra_hardlink: false,
             source_mode: None,
+            source_dir_non_empty: false,
         },
         PlaceStepObserver,
     );
@@ -140,6 +141,7 @@ fn kani_verify_hardlinked_source_placement() {
             into_itself: false,
             extra_hardlink: true,
             source_mode: None,
+            source_dir_non_empty: false,
         },
         PlaceStepObserver,
     );
@@ -170,6 +172,7 @@ fn kani_verify_file_placement() {
             into_itself: false,
             extra_hardlink: false,
             source_mode: None,
+            source_dir_non_empty: false,
         },
         PlaceStepObserver,
     );
@@ -195,6 +198,7 @@ fn kani_verify_directory_placement() {
             into_itself: false,
             extra_hardlink: false,
             source_mode: None,
+            source_dir_non_empty: false,
         },
         PlaceStepObserver,
     );
@@ -234,6 +238,7 @@ fn kani_verify_preexisting_target_preserved() {
             into_itself: false,
             extra_hardlink: false,
             source_mode: None,
+            source_dir_non_empty: false,
         },
         PlaceStepObserver,
     );
@@ -266,6 +271,7 @@ fn kani_verify_directory_into_itself() {
             into_itself: true,
             extra_hardlink: false,
             source_mode: None,
+            source_dir_non_empty: false,
         },
         PlaceStepObserver,
     );

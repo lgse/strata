@@ -2,10 +2,17 @@
 
 use super::*;
 
-pub(super) fn exchange_with<F: PlacementFs>(
+#[derive(Clone, Copy)]
+struct ExchangePair {
+    copy: LocalFileIdentity,
+    target: Option<LocalFileIdentity>,
+}
+
+fn exchange_with<F: PlacementFs>(
     fs: &F,
     from: PlaceEntry<'_, F::Dir<'_>>,
     to: PlaceEntry<'_, F::Dir<'_>>,
+    pair: ExchangePair,
 ) -> Result<bool, PlaceError> {
     match fs.rename(from, to, RenameFlags::EXCHANGE) {
         Ok(()) => Ok(true),
@@ -14,8 +21,74 @@ pub(super) fn exchange_with<F: PlacementFs>(
             Ok(false)
         }
         Err(Errno::XDEV) => Err(PlaceError::CrossDevice),
+        Err(error) if may_have_lost_reply(error) => resolve_exchange(fs, (from, to), pair, error),
         Err(error) => Err(PlaceError::Io(error)),
     }
+}
+
+fn resolve_exchange<F: PlacementFs>(
+    fs: &F,
+    (parked, target): (PlaceEntry<'_, F::Dir<'_>>, PlaceEntry<'_, F::Dir<'_>>),
+    pair: ExchangePair,
+    error: Errno,
+) -> Result<bool, PlaceError> {
+    let parked_id = fs.stat(parked, true).ok().map(|stat| stat.identity);
+    let target_id = fs.stat(target, true).ok().map(|stat| stat.identity);
+    let swapped_by_copy =
+        target_id == Some(pair.copy) && parked_id.is_some_and(|id| id != pair.copy);
+    let swapped_by_original =
+        pair.target.is_some() && parked_id == pair.target && target_id != pair.target;
+    if swapped_by_copy || swapped_by_original {
+        return Ok(true);
+    }
+    let kept_by_copy = parked_id == Some(pair.copy) && target_id != Some(pair.copy);
+    let kept_by_original =
+        pair.target.is_some() && target_id == pair.target && parked_id != pair.target;
+    if kept_by_copy || kept_by_original {
+        return Err(PlaceError::Io(error));
+    }
+    Err(PlaceError::Unconfirmed)
+}
+
+#[cfg(not(kani))]
+const EVACUATE_NAME_ATTEMPTS: usize = NAME_ATTEMPTS;
+#[cfg(kani)]
+const EVACUATE_NAME_ATTEMPTS: usize = 1;
+
+/// Unlinks or evacuates a confirmed staged copy out of `.strata-originals-*` so
+/// `leftovers::recover` cannot later mistake an aborted stage for a user original.
+fn evacuate_parked_stage<F: AsideFs>(
+    fs: &F,
+    originals: &OriginalsOf<F::OwnedDir>,
+    (dir, parked): (F::Dir<'_>, PlaceEntry<'_, F::Dir<'_>>),
+    expected: Option<LocalFileIdentity>,
+) {
+    let current = match fs.stat(parked, true) {
+        Ok(stat) => stat,
+        Err(Errno::NOENT) => {
+            let _ = originals.remove_with(fs, dir);
+            return;
+        }
+        Err(_) => return,
+    };
+    if expected.is_some_and(|id| current.identity != id) {
+        return;
+    }
+    let flags = if current.is_directory() {
+        AtFlags::REMOVEDIR
+    } else {
+        AtFlags::empty()
+    };
+    if fs.unlink(parked, flags).is_err() {
+        for index in 0..EVACUATE_NAME_ATTEMPTS {
+            let name = fs.fresh_hidden_name(HiddenName::Copy, index);
+            match place_with(fs, parked, PlaceEntry::new(dir, &name), None) {
+                Err(PlaceError::Exists) => continue,
+                _ => break,
+            }
+        }
+    }
+    let _ = originals.remove_with(fs, dir);
 }
 
 pub(super) enum ExchangedOf<D> {
@@ -43,21 +116,31 @@ pub(in crate::adapters::local_operations) fn exchange_through(
     )
 }
 
-pub(super) fn exchange_through_with<'a, 'b, F: AsideFs>(
+pub(super) fn exchange_through_with<F: AsideFs>(
     fs: &F,
-    stage: PlaceEntry<'a, F::Dir<'a>>,
-    target: PlaceEntry<'b, F::Dir<'b>>,
+    stage: PlaceEntry<'_, F::Dir<'_>>,
+    target: PlaceEntry<'_, F::Dir<'_>>,
     expected: Expected,
 ) -> Result<ExchangedOf<F::OwnedDir>, PlaceError> {
     let denied = |error| matches!(error, PlaceError::Io(Errno::ACCESS | Errno::PERM));
     let originals = OriginalsOf::create_with(fs, target.dir)?;
     let parked = originals.place_entry::<F>(target.name);
-    let copy = match move_aside_with(fs, stage, parked, expected) {
-        Ok((copy, _)) => copy,
-        Err(error) => {
-            if error != PlaceError::Unconfirmed {
-                let _ = originals.remove_with(fs, target.dir);
+    let (rollback_expected, outcome) = match move_aside_with(fs, stage, parked, expected) {
+        Ok((copy, _)) => {
+            let pair = ExchangePair {
+                copy,
+                target: fs.stat(target, false).ok().map(|stat| stat.identity),
+            };
+            match exchange_with(fs, parked, target, pair) {
+                Ok(true) => return Ok(ExchangedOf::Swapped(originals)),
+                Err(error @ PlaceError::Unconfirmed) => return Err(error),
+                Err(error) if !denied(error) => (Some(copy), Err(error)),
+                Ok(false) | Err(_) => (Some(copy), Ok(ExchangedOf::Refused)),
             }
+        }
+        Err(PlaceError::Unconfirmed) => (None, Err(PlaceError::Unconfirmed)),
+        Err(error) => {
+            let _ = originals.remove_with(fs, target.dir);
             return if denied(error) {
                 Ok(ExchangedOf::Refused)
             } else {
@@ -65,16 +148,15 @@ pub(super) fn exchange_through_with<'a, 'b, F: AsideFs>(
             };
         }
     };
-    let exchanged = exchange_with(fs, parked, target);
-    if let Ok(true) = exchanged {
-        return Ok(ExchangedOf::Swapped(originals));
+    if let Err(error) = place_with(fs, parked, stage, rollback_expected) {
+        evacuate_parked_stage(fs, &originals, (target.dir, parked), rollback_expected);
+        return match outcome {
+            Err(PlaceError::Unconfirmed) => Err(PlaceError::Unconfirmed),
+            _ => Err(error),
+        };
     }
-    place_with(fs, parked, stage, Some(copy))?;
     let _ = originals.remove_with(fs, target.dir);
-    match exchanged {
-        Err(error) if !denied(error) => Err(error),
-        _ => Ok(ExchangedOf::Refused),
-    }
+    outcome
 }
 
 const EXCHANGE_FILESYSTEMS: [u32; 8] = [

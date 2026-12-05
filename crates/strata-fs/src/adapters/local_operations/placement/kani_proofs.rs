@@ -5,4 +5,5 @@
 //! Each protocol under `placement` keeps its harnesses in a dedicated submodule
 //! reusing [`crate::adapters::local_operations::kani_model`].
 
+mod exchange;
 mod place;
