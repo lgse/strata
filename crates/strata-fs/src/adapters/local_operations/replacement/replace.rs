@@ -231,6 +231,9 @@ impl LocalReplace<'_> {
         if let Some(original) = replaced.displaced {
             owed.owe(Deletion::Displaced(original, self.target_path));
         }
+        if let Some(error) = replaced.stage_error {
+            owed.owe(Deletion::StageError(error));
+        }
         if let Some(sources) = sources {
             owed.owe(Deletion::Sources(self.source, sources));
         }

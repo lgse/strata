@@ -147,6 +147,7 @@ pub(super) enum Deletion {
     Source(gio::File, Vec<gio::File>),
     Displaced(DisplacedOriginal, PathBuf),
     Aside(MergeAside),
+    StageError(glib::Error),
 }
 
 impl Deletion {
@@ -204,12 +205,13 @@ impl Deletion {
                 Ok(())
             }
             Self::Aside(aside) => aside.remove(progress, unlinks.leftovers()).await,
+            Self::StageError(error) => Err(error),
         }
     }
 
     fn kept(&self, flush: &str) -> String {
         match self {
-            Self::Sources(..) | Self::Source(..) => flush.to_owned(),
+            Self::Sources(..) | Self::Source(..) | Self::StageError(..) => flush.to_owned(),
             Self::Displaced(original, target) => original_not_removed(
                 &target.file_name().unwrap_or_default().to_string_lossy(),
                 original.kept_in(),

@@ -26,6 +26,7 @@ pub(in crate::adapters::local_operations) struct StagedReplacement {
     pub(in crate::adapters::local_operations) original: ReplacedOriginal,
     pub(in crate::adapters::local_operations) displaced: Option<DisplacedOriginal>,
     pub(in crate::adapters::local_operations) placed: Option<PlacedSnapshot>,
+    pub(in crate::adapters::local_operations) stage_error: Option<glib::Error>,
 }
 
 #[derive(Clone, Copy)]
@@ -60,7 +61,7 @@ pub(in crate::adapters::local_operations) async fn set_aside_and_publish(
     };
     let parent = staged.parent.clone();
     // Publication finishes regardless of cancellation once the original is aside.
-    let ownership = match publish_staged_without_replace(
+    let published = match publish_staged_live(
         staged,
         target_path.to_path_buf(),
         durable,
@@ -68,7 +69,7 @@ pub(in crate::adapters::local_operations) async fn set_aside_and_publish(
     )
     .await
     {
-        Ok(ownership) => ownership,
+        Ok(published) => published,
         Err(error) => {
             let detail = crate::services::gio_error_detail(&error);
             let kept = aside.kept();
@@ -89,8 +90,9 @@ pub(in crate::adapters::local_operations) async fn set_aside_and_publish(
             original: ReplacedOriginal::Deleted,
             displaced: Some(DisplacedOriginal::aside(parent, aside)),
             placed: None,
+            stage_error: published.stage_error,
         },
-        ownership,
+        published.ownership,
     ))
 }
 
@@ -192,14 +194,14 @@ impl StageReplace<'_> {
             target_path,
             cancellable,
         } = &self.target;
-        let ownership =
+        let published =
             publish_staged_replacement(staged, target_path.to_path_buf(), self.durability.durable)
                 .await?;
         if let Some(sources) = &mut copied.0 {
             sources.copied_to(copy_engine::published(
                 parent.into_inner(),
                 plan.target_name.clone(),
-                ownership.clone(),
+                published.ownership.clone(),
             ));
         }
         let placed = if self.moving {
@@ -207,7 +209,7 @@ impl StageReplace<'_> {
         } else {
             copy_engine::placed_proven(
                 target_path.to_path_buf(),
-                ownership,
+                published.ownership,
                 self.placed_entries.clone(),
                 cancellable,
             )
@@ -217,6 +219,7 @@ impl StageReplace<'_> {
             original: ReplacedOriginal::Trashed(trashed),
             displaced: None,
             placed,
+            stage_error: published.stage_error,
         };
         Ok((replaced, copied))
     }
@@ -286,6 +289,7 @@ impl StageReplace<'_> {
                 identity: original,
             }),
             placed: None,
+            stage_error: None,
         };
         (replaced, copied)
     }
