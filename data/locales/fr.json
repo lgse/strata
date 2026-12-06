@@ -923,7 +923,6 @@
   "The audio decoder failed": "Le décodeur audio a échoué",
   "The audio duration is unknown": "La durée de l’audio est inconnue",
   "The background operation returned an unexpected result.": "L’opération en arrière-plan a renvoyé un résultat inattendu.",
-  "The bubblewrap sandbox is not available": "Le bac à sable bubblewrap n’est pas disponible",
   "The change failed.": "La modification a échoué.",
   "The command opened in your terminal. Select Refresh when it finishes.": "La commande s’est ouverte dans votre terminal. Sélectionnez Actualiser une fois qu’elle est terminée.",
   "The connection timed out. Check the host and firewall.": "La connexion a expiré. Vérifiez l’hôte et le pare-feu.",

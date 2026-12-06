@@ -923,7 +923,6 @@
   "The audio decoder failed": "A hangdekódoló meghibásodott",
   "The audio duration is unknown": "A hang időtartama ismeretlen",
   "The background operation returned an unexpected result.": "A háttérművelet váratlan eredményt adott vissza.",
-  "The bubblewrap sandbox is not available": "Nem érhető el a bubblewrap homokozó",
   "The change failed.": "Nem sikerült a módosítás.",
   "The command opened in your terminal. Select Refresh when it finishes.": "A parancs megnyílt a terminálban. Válassza a frissítés lehetőséget, amikor befejeződik.",
   "The connection timed out. Check the host and firewall.": "A kapcsolat időtúllépés miatt megszakadt. Ellenőrizze a kiszolgálót és a tűzfalat.",
