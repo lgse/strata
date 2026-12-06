@@ -103,11 +103,7 @@ pub(super) use mount::{Feasibility, can_set_aside, links_hold, stages_folders};
 pub(super) use mount::{Probed, probe};
 #[cfg(kani)]
 pub(super) use mount::{Probed, probe_with};
-use ops::OpsFs;
-#[cfg(kani)]
-pub(super) use ops::{AsideFs, PlaceEntry, PlacementFs};
-#[cfg(not(kani))]
-use ops::{AsideFs, PlaceEntry, PlacementFs};
+pub(super) use ops::{AsideFs, OpsFs, PlaceEntry, PlacementFs};
 pub(super) use rename::*;
 
 pub(super) fn place(

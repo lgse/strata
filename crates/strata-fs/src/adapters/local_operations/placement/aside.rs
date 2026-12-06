@@ -370,10 +370,10 @@ pub(in crate::adapters::local_operations) fn place_back(
     place_back_with(&OpsFs(fs), from.into(), to.into(), (identity, attributes))
 }
 
-pub(super) fn place_back_with<'a, 'b, F: AsideFs>(
+pub(in crate::adapters::local_operations) fn place_back_with<F: AsideFs>(
     fs: &F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'b, F::Dir<'b>>,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     (identity, attributes): Expected,
 ) -> Result<Placed, PlaceError> {
     let current = fs.stat(from, false).ok();

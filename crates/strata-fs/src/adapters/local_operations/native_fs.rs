@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(kani)]
+mod kani_proofs;
+
 use super::fs_ops::{Entry, EntryStat, FsOps, OffMain, assert_off_main_thread, fs};
 use crate::services::{Attributes, Evidence, IdentityTraits, InodeNumbers, ItemIdentity, Proof};
 use std::{
@@ -18,14 +21,17 @@ pub(super) struct LocalFileIdentity {
     pub(super) handle: Option<u64>,
 }
 
+fn reported_birth(birth: Option<(i64, u32)>) -> Option<(i64, u32)> {
+    birth.filter(|&birth| birth != (0, 0))
+}
+
 impl PartialEq for LocalFileIdentity {
     fn eq(&self, other: &Self) -> bool {
         self.device == other.device
             && self.inode == other.inode
             && self.kind == other.kind
-            && self
-                .birth
-                .zip(other.birth)
+            && reported_birth(self.birth)
+                .zip(reported_birth(other.birth))
                 .is_none_or(|(left, right)| left == right)
             && self
                 .handle
@@ -67,6 +73,13 @@ impl Recorded {
     pub(super) fn of(stat: &EntryStat) -> Self {
         Self {
             identity: stat.identity,
+            attributes: stat.file_attributes(),
+        }
+    }
+
+    pub(super) fn across_rename(stat: &EntryStat) -> Self {
+        Self {
+            identity: stat.identity,
             attributes: stat.kept_attributes(),
         }
     }
@@ -77,7 +90,7 @@ pub(super) fn beside_birth(
     recorded: LocalFileIdentity,
     attributes: Option<Attributes>,
 ) -> Option<Attributes> {
-    attributes.filter(|_| recorded.birth.is_some_and(|birth| birth != (0, 0)))
+    attributes.filter(|_| reported_birth(recorded.birth).is_some())
 }
 
 /// Once `serverino` is gone, cifs keeps a replaced entry's cached number and birth.
@@ -89,12 +102,19 @@ pub(super) fn removable(
 ) -> bool {
     let attributes = beside_birth(recorded.identity, recorded.attributes);
     let exact = current.identity == recorded.identity;
-    if exact && attributes.is_none() {
+    if exact && recorded.attributes.is_none() {
         return true;
     }
     let traits = traits();
-    (exact && !traits.made_up_births)
-        || unchanged(traits, recorded.identity, attributes, current)
+    if exact && !traits.made_up_births {
+        return true;
+    }
+    let checked = if exact && traits.made_up_births {
+        recorded.attributes
+    } else {
+        attributes
+    };
+    unchanged(traits, recorded.identity, checked, current)
         || (folder_reset && birth_reset_folder(traits, recorded.identity, current))
 }
 
@@ -199,13 +219,17 @@ pub(super) fn birth_reset_folder(
     recorded: LocalFileIdentity,
     current: &EntryStat,
 ) -> bool {
-    let reported = |birth: Option<(i64, u32)>| birth.is_some_and(|birth| birth != (0, 0));
     !traits.folder_births
         && recorded.kind == rustix::fs::FileType::Directory
         && current.identity.kind == recorded.kind
         && current.identity.device == recorded.device
-        && reported(recorded.birth)
-        && reported(current.identity.birth)
+        && current.identity.inode == recorded.inode
+        && recorded
+            .handle
+            .zip(current.identity.handle)
+            .is_none_or(|(left, right)| left == right)
+        && reported_birth(recorded.birth).is_some()
+        && reported_birth(current.identity.birth).is_some()
 }
 
 pub(super) fn trashed_identity(stat: &EntryStat, traits: IdentityTraits) -> ItemIdentity {

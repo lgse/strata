@@ -941,6 +941,52 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
         .flatten()
         .collect();
     assert_eq!(placed_paths(&placed), [dst.join("a/first.txt")]);
+    drop(_lim);
+
+    // Merging onto a Renewed mount (vfat) where renaming staged entries renews st_ino
+    // must still record the undo PlacedSnapshot instead of failing Ownership::unchanged.
+    for is_dir in [false, true] {
+        let (_r, sources, dst) = dirs()?;
+        let name = if is_dir { "sub" } else { "notes.txt" };
+        if is_dir {
+            write_files(&sources, &[("a/sub/child.txt", "hello")])?;
+        } else {
+            write_files(&sources, &[("a/notes.txt", "hello")])?;
+        }
+        write_files(&dst, &[("a/stays.txt", "keep")])?;
+        let published = dst.join("a").join(name);
+        let published_child = published.join("child.txt");
+        let dq = without_trash(q_after(
+            Quirks {
+                tmpfile: Support::Rejected(Errno::OPNOTSUPP),
+                ..Quirks::vfat()
+            },
+            Op::Rename,
+            name,
+            0,
+            move || {
+                fq::renumbered(&published);
+                if is_dir {
+                    fq::renumbered(&published_child);
+                }
+            },
+        ));
+        let _m = fq_pair(&sources, Quirks::ext4(), &dst, dq);
+        let items = vec![paste_item(sources.join("a"), TC::Merge)];
+        let placed: HashMap<_, _> = run_paste(paste_req(1619, &dst, items, false))
+            .into_iter()
+            .filter_map(|e| match e {
+                OperationEvent::Merged { placed, .. } => Some(placed),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(
+            placed_paths(&placed),
+            [dst.join("a").join(name)],
+            "vfat renumbered merge copy must keep undo snapshot (is_dir={is_dir})"
+        );
+    }
     Ok(())
 }
 

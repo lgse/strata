@@ -345,7 +345,7 @@ fn exchange_with_stage(
     let name = plan.target_display();
     let stage = Entry::new(parent, stage_name);
     match placement::exchange_through(fs(), stage, target, copy.identity, copy.attributes) {
-        Ok(Exchanged::Swapped(originals)) => Ok(Ok((originals, Recorded::of(&current)))),
+        Ok(Exchanged::Swapped(originals)) => Ok(Ok((originals, Recorded::across_rename(&current)))),
         Ok(Exchanged::Refused) => displacement_or_refusal(
             placement::set_aside_if_safe(fs(), parent.as_fd(), plan.directory()),
             &name,

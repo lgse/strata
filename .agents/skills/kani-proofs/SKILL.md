@@ -122,6 +122,47 @@ Placement module hub (`placement::*`):
     `kani_verify_batch_nested_durability_dominance`,
     `kani_verify_batch_close_flush_before_delete_and_stop_on_error`,
     `kani_verify_batch_due_and_any_flushes`.
+- **`services::item_identity`** (`crates/strata-fs/src/services/item_identity.rs`):
+  - Proofs: `crates/strata-fs/src/services/item_identity/kani_proofs.rs`
+  - Harnesses (`services::item_identity::kani_proofs::*`):
+    `kani_verify_item_identity_symmetry_and_reflexivity`,
+    `kani_verify_item_identity_conservative_monotonicity`,
+    `kani_verify_item_identity_zero_birth_normalization`,
+    `kani_verify_item_identity_renewed_made_up_births_replacement`.
+- **`native_fs`** (`native_fs.rs`):
+  - Proofs: `native_fs/kani_proofs.rs`
+  - Harnesses (`native_fs::kani_proofs::*`):
+    `kani_verify_native_fs_monotonicity_and_zero_birth`,
+    `kani_verify_native_fs_made_up_births_replacement_rejected`,
+    `kani_verify_native_fs_birth_reset_folder_no_wildcard`.
+- **`copy_engine::manifest`** (`copy_engine/manifest.rs`):
+  - Proofs: `copy_engine/manifest/kani_proofs.rs`
+  - Harnesses (`copy_engine::manifest::kani_proofs::*`):
+    `kani_verify_manifest_ownership_unchanged_and_holds`,
+    `kani_verify_manifest_source_snapshot_holds_scalars`,
+    `kani_verify_manifest_source_snapshot_hardlink_interleavings`,
+    `kani_verify_manifest_unsettled_clock_skew_and_window`.
+- **`deferred_close`** (`deferred_close.rs`):
+  - Proofs: `deferred_close/kani_proofs.rs`
+  - Harnesses (`deferred_close::kani_proofs::*`):
+    `kani_verify_wait_pause_single_step_bounds`,
+    `kani_verify_wait_pause_loop_and_backwards_clock`,
+    `kani_verify_retry_folder_rename_gating_and_termination`.
+- **`leftovers`** (`leftovers.rs`):
+  - Proofs: `leftovers/kani_proofs.rs`
+  - Harnesses (`leftovers::kani_proofs::*`):
+    `kani_verify_held_only_classification`,
+    `kani_verify_remove_folder_safety_and_termination`,
+    `kani_verify_remove_held_folder_swap_guard`,
+    `kani_verify_put_item_file_free_target`,
+    `kani_verify_put_item_file_preexisting_target`,
+    `kani_verify_put_item_dir_and_symlink_conservation`,
+    `kani_verify_put_item_same_inode_renewed_and_made_up_births`,
+    `kani_verify_put_item_same_inode_stale_cache`,
+    `kani_verify_put_item_same_inode_genuine_hardlink`,
+    `kani_verify_recovery_cancel_accounting`,
+    `kani_verify_sweep_probes_rejects_non_probes`,
+    `kani_verify_sweep_probes_safety_and_aging`.
 
 ## Interpreting results
 

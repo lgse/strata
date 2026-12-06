@@ -78,6 +78,16 @@ handoff.
     (`crates/strata-fs/src/adapters/local_operations/copy_engine/barrier.rs`,
     `crates/strata-fs/src/adapters/local_operations/owed.rs`) — verified by
     `copy_engine/barrier/kani_proofs.rs` and `owed/kani_proofs.rs`.
+  - Identity, removability & manifest predicates
+    (`crates/strata-fs/src/services/item_identity.rs`,
+    `crates/strata-fs/src/adapters/local_operations/native_fs.rs`,
+    `crates/strata-fs/src/adapters/local_operations/copy_engine/manifest.rs`) —
+    verified by `item_identity/kani_proofs.rs`, `native_fs/kani_proofs.rs`, and
+    `copy_engine/manifest/kani_proofs.rs`.
+  - `deferred_close` & `leftovers`
+    (`crates/strata-fs/src/adapters/local_operations/deferred_close.rs`,
+    `crates/strata-fs/src/adapters/local_operations/leftovers.rs`) — verified by
+    `deferred_close/kani_proofs.rs` and `leftovers/kani_proofs.rs`.
 - **QA scenarios (pinned container):**
   - `./scripts/qa.sh <scenario>[/<run>]` for targeted scenarios
   - `./scripts/qa.sh --smoke` for the critical-path smoke set (`tests/qa/smoke.txt`)
