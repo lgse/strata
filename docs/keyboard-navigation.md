@@ -356,9 +356,10 @@ as URIs. If a local filename is not valid UTF-8, Strata copies a `file://` URI
 instead so the clipboard text still identifies the exact file. When pasting a
 path into a shell command, quote it for that shell yourself.
 
-Click the current folder name or press **Ctrl+L** to edit the location. Drag
-from the empty space beside the breadcrumbs to move the window without opening
-the editor.
+Click the current folder name or the empty space beside the breadcrumbs, or
+press **Ctrl+L**, to edit the location. Click anywhere outside the editor or
+press **Esc** to close it without navigating. Dragging from the empty space
+moves the window instead of editing.
 
 The location bar also accepts a path as a terminal writes it.
 Backslash escapes and `'…'`, `"…"` or `$'…'` quoting are read as a shell would,
