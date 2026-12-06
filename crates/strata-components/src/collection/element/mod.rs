@@ -36,7 +36,9 @@ use lines::LineMap;
 pub use lines::{Group, GroupStyle, GroupedRows, Groups, Lines, OnePerLine};
 pub use matches::NameMatches;
 pub(crate) use route::KeyTaken;
-pub use row::{ContentSlot, Describe, Rest, RestReport, RestView, RowCx, RowMarks, RowState, Slot};
+pub use row::{
+    ContentSlot, Describe, Rest, RestReport, RestView, RowCx, RowMarks, RowState, Slot, dim_hidden,
+};
 pub use seam::{
     Activation, Controllers, Ctx, Effect, Flow, Hit, Intent, KeyController, KeyInput,
     MarqueeController, PointerController, PointerInput, PointerPhase, Region, Settings,

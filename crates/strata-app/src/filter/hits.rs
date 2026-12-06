@@ -47,7 +47,7 @@ pub(crate) fn entry_of(item: &SearchItem) -> FileEntry {
         modified_unix_seconds: MetadataValue::Unknown,
         created_unix_seconds: MetadataValue::Unknown,
         recent_unix_seconds: MetadataValue::Unknown,
-        is_hidden: false,
+        is_hidden: item.name.starts_with('.'),
         mode: item.mode.clone(),
         image_dimensions: MetadataValue::Unknown,
         child_count: MetadataValue::Unknown,

@@ -364,6 +364,7 @@ pub(super) fn look_key(look: &Look) -> u64 {
         tokens::row_radius(look),
         tokens::cut_opacity(look),
         tokens::drag_opacity(look),
+        tokens::hidden_opacity(look),
     ] {
         v.to_bits().hash(&mut h);
     }
@@ -499,6 +500,7 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
             entry.thumbnail,
             entry.glyph,
             entry.color.map(color_key),
+            entry.hidden,
         ),
         state,
         frame.look_key,
@@ -799,9 +801,22 @@ pub(super) fn header_body(style: &GroupStyle, h: f32, label: El) -> El {
     el
 }
 
+/// Applies `collection.hidden.opacity` to a content element of a hidden entry.
+pub fn dim_hidden(el: El, rcx: &RowCx<'_>) -> El {
+    if !rcx.entry.hidden {
+        return el;
+    }
+    let opacity = tokens::hidden_opacity(rcx.look);
+    if opacity < 1.0 {
+        el.opacity(opacity)
+    } else {
+        el
+    }
+}
+
 fn default_icon(rcx: &RowCx<'_>) -> El {
     let look = rcx.look;
-    match crate::thumbnails::mark_icon(rcx.state.marks) {
+    let icon = match crate::thumbnails::mark_icon(rcx.state.marks) {
         Some(mark) => rune::icon(look.icon(mark), look.icon_size.md)
             .key(ICON)
             .color(look.kit.c.icon_accent)
@@ -813,14 +828,15 @@ fn default_icon(rcx: &RowCx<'_>) -> El {
             look.kit.c.icon_accent,
         )
         .key(ICON),
-    }
+    };
+    dim_hidden(icon, rcx)
 }
 
 /// The entry's name, middle-ellipsized so the extension stays visible.
 fn default_label(rcx: &RowCx<'_>) -> El {
     let kit = &rcx.look.kit;
     let spans = rcx.state.marks.name_matches.spans(rcx.look);
-    text(rcx.entry.shown_name().to_owned())
+    let label = text(rcx.entry.shown_name().to_owned())
         .spans(spans)
         .key(LABEL)
         .a11y_hidden()
@@ -828,7 +844,8 @@ fn default_label(rcx: &RowCx<'_>) -> El {
         .color(kit.c.text_base)
         .truncate_middle()
         .shrink()
-        .min_w(0.0)
+        .min_w(0.0);
+    dim_hidden(label, rcx)
 }
 
 pub(super) type DropFn<S> = Rc<dyn Fn(&mut S, Option<EntryId>, crate::contract::Dropped, &mut Tx)>;
