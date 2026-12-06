@@ -1036,7 +1036,6 @@ impl MediaState {
         }
     }
 
-    /// The timeline's laid-out width.
     pub(crate) fn set_timeline_width(&self, w: f32) {
         self.timeline_w.set(w);
         let pitch = self.bar_pitch.get().max(1.0);

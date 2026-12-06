@@ -249,6 +249,16 @@ impl Rig {
         self.0.invalidate();
         self.0.frame(DT);
     }
+    /// A new state under the same key, as the host builds for each previewed file.
+    fn replace(&mut self, kind: MediaKind, name: &str) {
+        *self.m() = MediaState::new(Clip {
+            kind,
+            name: name.into(),
+            ..Clip::default()
+        });
+        self.redraw();
+        self.f(10);
+    }
     fn clip(&mut self, kind: MediaKind, name: &str) {
         self.m().set_clip(Clip {
             kind,
@@ -553,73 +563,44 @@ fn stand_in_poster_and_album_art_crossfade_lifecycle() {
 }
 
 #[test]
-fn a_replaced_audio_state_still_gets_its_record_and_spectrum() {
-    let mut p = Rig::new();
-    p.clip(MediaKind::Audio, "a.wav");
-    p.f(10);
-    assert!(p.has("media-record") && p.has("media-spectrum"));
+fn a_replaced_audio_state_lays_out_at_the_size_its_elements_kept() {
+    // Controls only, then room for the record and spectrum. With controls only nothing
+    // moves when the state is replaced, so only the build can size the timeline.
+    for (viewport, roomy) in [((240.0, 220.0), false), ((480.0, 640.0), true)] {
+        let mut p = Rig::new();
+        p.0.set_viewport(viewport, 1.0);
+        p.clip(MediaKind::Audio, "a.wav");
+        p.f(10);
+        let shown = |p: &Rig| {
+            (
+                p.has("media-record"),
+                p.has("media-spectrum"),
+                p.has("media-played"),
+            )
+        };
+        assert_eq!(shown(&p), (roomy, roomy, true), "{viewport:?}");
 
-    *p.m() = MediaState::new(Clip {
-        kind: MediaKind::Audio,
-        name: "b.wav".into(),
-        ..Clip::default()
-    });
-    p.redraw();
-    p.f(10);
-    assert!(p.has("media-record") && p.has("media-spectrum"));
-}
+        p.replace(MediaKind::Audio, "b.wav");
+        assert_eq!(shown(&p), (roomy, roomy, true), "{viewport:?} replaced");
+        if roomy {
+            for _ in 0..12 {
+                p.m().feed_bands(&[1.0; 32]);
+                p.f(1);
+            }
+            assert!(
+                p.rect("media-bar-0")[3] > 10.0,
+                "bars did not react to the feed"
+            );
+        }
 
-#[test]
-fn a_replaced_audio_state_still_draws_and_moves_its_spectrum_bars() {
-    let mut p = Rig::new();
-    p.clip(MediaKind::Audio, "a.wav");
-    p.f(10);
-    *p.m() = MediaState::new(Clip {
-        kind: MediaKind::Audio,
-        name: "b.wav".into(),
-        ..Clip::default()
-    });
-    p.redraw();
-    p.f(10);
-    for _ in 0..12 {
-        p.m().feed_bands(&[1.0; 32]);
+        let (x, y) = p.pt("media-timeline", 0.75, 0.5);
+        p.0.pointer_move(x, y);
+        p.0.pointer_down(x, y);
         p.f(1);
+        p.0.pointer_up(x, y);
+        p.f(5);
+        assert_eq!(p.0.state.clock.position(), secs(75), "{viewport:?}");
     }
-    assert!(
-        p.has("media-bar-0"),
-        "no spectrum bars after the state was replaced"
-    );
-    assert!(
-        p.rect("media-bar-0")[3] > 10.0,
-        "bars did not react to the feed"
-    );
-}
-
-#[test]
-fn a_replaced_audio_state_still_draws_its_play_bar() {
-    let mut p = Rig::new();
-    p.clip(MediaKind::Audio, "a.wav");
-    p.f(10);
-    assert!(p.has("media-played"), "play bar for the first clip");
-    *p.m() = MediaState::new(Clip {
-        kind: MediaKind::Audio,
-        name: "b.wav".into(),
-        ..Clip::default()
-    });
-    p.redraw();
-    p.f(10);
-    assert!(
-        p.has("media-played"),
-        "no play bar after the state was replaced"
-    );
-
-    let (x, y) = p.pt("media-timeline", 0.75, 0.5);
-    p.0.pointer_move(x, y);
-    p.0.pointer_down(x, y);
-    p.f(1);
-    p.0.pointer_up(x, y);
-    p.f(5);
-    assert_eq!(p.0.state.clock.position(), secs(75));
 }
 
 #[test]
@@ -629,13 +610,8 @@ fn a_replaced_video_state_still_places_its_hover_bubble() {
     p.m().set_frame(Some([640, 360]));
     p.f(10);
 
-    *p.m() = MediaState::new(Clip {
-        kind: MediaKind::Video,
-        name: "b.mp4".into(),
-        ..Clip::default()
-    });
+    p.replace(MediaKind::Video, "b.mp4");
     p.m().set_frame(Some([640, 360]));
-    p.redraw();
     p.f(10);
 
     let (x, y) = p.pt("media-timeline", 0.75, 0.5);
