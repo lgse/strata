@@ -266,7 +266,8 @@ Strata learns capabilities per mount instead of trusting the filesystem type. Th
 the device number. Entries are dropped whenever the mount table changes.
 
 - It records whether `RENAME_NOREPLACE`, `RENAME_EXCHANGE`, hard links, symbolic links and renaming
-  over an empty folder work, and what the mount's type says of the [names](#names) it stores, of
+  over an empty folder work, whether a mount with neither `RENAME_NOREPLACE` nor hard links renames
+  over a file, and what the mount's type says of the [names](#names) it stores, of
   file sizes and of [identity](#identity): FAT holds no file of 4 GiB or more, so a paste that
   selects one fails before copying anything.
 - A capability is recorded only from a definitive answer (`ENOSYS`, `EOPNOTSUPP`, or a rejected
@@ -434,8 +435,10 @@ Before copying anything, Replace chooses how to remove the original, in this ord
    and putting the original back use the [reserved-name step](#the-reserved-name-step-and-its-risk)
    for files, and for folders where renaming over an empty folder is refused.
 4. Otherwise Replace fails before any data is copied. This happens only where a probe cannot
-   settle what the mount supports, or for a folder on a mount without `RENAME_NOREPLACE` that has
-   hard links but cannot rename over an empty folder.
+   settle what the mount supports, for a folder on a mount without `RENAME_NOREPLACE` that has
+   hard links but cannot rename over an empty folder, or for a file on a mount with neither
+   `RENAME_NOREPLACE` nor hard links that refuses to rename over a file, as sshfs does without the
+   server's `posix-rename@openssh.com` extension.
 
 Right before it removes the original, after the whole copy, Replace checks that the item at its name
 is still the one it read before copying, by the mount's [identity rule](#identity). Where the mount
@@ -1339,11 +1342,13 @@ Local renames go through the same routine instead of GIO's check-then-rename.
   taken even when it is another hard link to the same file, and so is one that differs from such a
   link's name only in case: renaming `a.txt` to its link `link.txt`, or to `Link.txt` on a
   case-insensitive folder, keeps the prompt open with "already exists", and nothing changes.
-  Another spelling of the item's own name passes where the folder lists no such name, as in
-  case-insensitive folders, and so does a case variant that a mount numbers separately when the
-  rule above counts it as the item itself. A name the folder matches to another link by rules
-  beyond case, such as Unicode normalization, passes the prompt; the rename then moves the item
-  aside and back and reports the name as taken.
+  Another spelling of the item's own name passes where the folder still lists the item's name and
+  no such name, as in case-insensitive folders, and so does a case variant that a mount numbers
+  separately when the rule above counts it as the item itself. A folder has only one name, so its
+  new spelling passes even where the folder matches it by rules beyond case, such as `ß` and `SS`
+  or NFC and NFD in casefolded ext4 folders. For a file with other hard links such a spelling may
+  be another link's name, so it counts as taken: the prompt keeps "already exists", and nothing
+  moves.
 - On mounts with neither `RENAME_NOREPLACE` nor usable hard links, renaming a file takes the
   [reserved-name step](#the-reserved-name-step-and-its-risk) like any other placement, and so does
   renaming a folder where renaming over an empty folder is refused, or on a

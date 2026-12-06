@@ -125,7 +125,7 @@ fn rewrite(path: &Path, data: &'static [u8]) -> Racer {
     Box::new(move || fs::write(&p, data).expect("rewrite"))
 }
 
-fn wait_later_ctime(probe: &Path, than: &fs::Metadata) {
+pub(super) fn wait_later_ctime(probe: &Path, than: &fs::Metadata) {
     loop {
         fs::write(probe, b"p").expect("ok");
         let s = fs::metadata(probe).expect("ok");

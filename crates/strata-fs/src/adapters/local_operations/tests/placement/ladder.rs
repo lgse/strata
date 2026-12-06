@@ -226,3 +226,70 @@ fn placement_errors_capability_learning_and_link_races() -> Result<(), Box<dyn E
     );
     Ok(())
 }
+
+#[test]
+fn failed_source_unlink_never_drops_the_placed_item() -> Result<(), Box<dyn Error>> {
+    let rows: [(bool, bool, bool, _, &[&str]); 5] = [
+        (true, true, false, Ok(Placed::RecreatedSymlink), &["target"]),
+        (
+            true,
+            false,
+            false,
+            Err(PlaceError::Io(Errno::IO)),
+            &["source"],
+        ),
+        (
+            true,
+            true,
+            true,
+            Err(PlaceError::Unconfirmed),
+            &["source", "target"],
+        ),
+        (false, true, false, Ok(Placed::Linked), &["other", "target"]),
+        (
+            false,
+            true,
+            true,
+            Err(PlaceError::Unconfirmed),
+            &["other", "source", "target"],
+        ),
+    ];
+    for (symlink, applied, replaced, want, left) in rows {
+        let r = tempfile::tempdir()?;
+        let src = r.path().join("source");
+        let mut q = without_flags(Errno::NOSYS);
+        if symlink {
+            std::os::unix::fs::symlink("elsewhere", &src)?;
+            q.links = Support::Rejected(Errno::OPNOTSUPP);
+        } else {
+            fs::write(&src, b"data")?;
+            fs::hard_link(&src, r.path().join("other"))?;
+        }
+        q = if applied {
+            q_lost(q, Op::Unlink, "source", Errno::IO)
+        } else {
+            q_fail(q, Op::Unlink, "source", 0, Errno::IO)
+        };
+        if replaced {
+            let theirs = src.clone();
+            q = q_after(
+                q,
+                Op::Unlink,
+                "source",
+                0,
+                Box::new(move || fs::write(&theirs, b"theirs").expect("ok")),
+            );
+        }
+        let orig = identity(&src);
+        let _s = FsQuirks::install(r.path(), q);
+        assert_eq!(place_in(r.path(), "source", "target", Some(orig)), want);
+        assert_eq!(names(r.path())?, left);
+        let kept = r.path().join(left.last().expect("a name is left"));
+        if symlink {
+            assert_eq!(fs::read_link(kept)?, Path::new("elsewhere"));
+        } else {
+            assert_eq!(identity(&kept), orig);
+        }
+    }
+    Ok(())
+}

@@ -22,10 +22,7 @@ use super::{
     native_fs::{self, LocalFileIdentity, Recorded},
 };
 use crate::{
-    adapters::volume::{
-        LONGEST_NAME_NTFS_3G_RENAMES_OVER, MountCapabilities, MountKey, learn_mount_capability,
-        mount_capabilities,
-    },
+    adapters::volume::{LONGEST_NAME_NTFS_3G_RENAMES_OVER, MountCapabilities},
     model::hidden_names::HiddenName,
     services::{Attributes, InodeNumbers},
 };
@@ -88,6 +85,7 @@ fn at<'a>(dir: BorrowedFd<'a>, name: &'a OsStr) -> Entry<'a> {
 mod aside;
 mod exchange;
 mod mount;
+mod ops;
 mod rename;
 mod rungs;
 
@@ -97,6 +95,7 @@ use mount::Mount;
 pub(super) use mount::{Feasibility, can_set_aside, links_hold, stages_folders};
 #[cfg(test)]
 pub(super) use mount::{Probed, probe};
+pub(super) use ops::{AsideFs, OpsFs, PlaceEntry, PlacementFs};
 pub(super) use rename::*;
 
 pub(super) fn place(
@@ -105,14 +104,91 @@ pub(super) fn place(
     to: Entry<'_>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
-    if let Some(expected) = expected
-        && fs
-            .stat(from, false)
-            .is_ok_and(|current| current.identity != expected)
-    {
-        return Err(PlaceError::Changed);
+    place_with(&OpsFs(fs), from.into(), to.into(), expected)
+}
+
+struct ExpectedTarget<'a, P> {
+    identity: LocalFileIdentity,
+    attributes: Option<Attributes>,
+    link_target: Option<&'a OsStr>,
+    pin: Option<&'a P>,
+}
+
+impl<P> Clone for ExpectedTarget<'_, P> {
+    fn clone(&self) -> Self {
+        *self
     }
-    verified(fs, to, expected, ladder(fs, from, to, expected))
+}
+
+impl<P> Copy for ExpectedTarget<'_, P> {}
+
+fn symlink_target_if_renewed<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to_dir: F::Dir<'_>,
+    current: &EntryStat,
+) -> Option<OsString> {
+    (current.kind == FileType::Symlink && fs.identity_at(to_dir).numbers == InodeNumbers::Renewed)
+        .then(|| fs.readlink(from).ok())
+        .flatten()
+}
+
+fn pin_if_unproven<F: PlacementFs>(
+    fs: &F,
+    entry: PlaceEntry<'_, F::Dir<'_>>,
+    to_dir: F::Dir<'_>,
+    current: &EntryStat,
+) -> Result<Option<F::Pin>, PlaceError> {
+    let traits = fs.identity_at(to_dir);
+    let unproven = current.identity.birth.is_none_or(|birth| birth == (0, 0))
+        || (current.is_directory() && !traits.folder_births);
+    if traits.numbers != InodeNumbers::Renewed || !unproven {
+        return Ok(None);
+    }
+    let Ok(pin) = fs.pin_entry(entry) else {
+        return Ok(None);
+    };
+    let Ok(pinned) = fs.stat_pin(&pin) else {
+        return Ok(None);
+    };
+    if pinned.identity == current.identity {
+        Ok(Some(pin))
+    } else {
+        Err(PlaceError::Changed)
+    }
+}
+
+fn place_with<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    expected: Option<LocalFileIdentity>,
+) -> Result<Placed, PlaceError> {
+    let mut attributes = None;
+    let mut link_target = None;
+    let mut pin = None;
+    if let Some(expected) = expected
+        && let Ok(current) = fs.stat(from, false)
+    {
+        if current.identity != expected {
+            return Err(PlaceError::Changed);
+        }
+        attributes = current.kept_attributes();
+        link_target = symlink_target_if_renewed(fs, from, to.dir, &current);
+        pin = pin_if_unproven(fs, from, to.dir, &current)?;
+    }
+    verified(
+        fs,
+        to,
+        expected.map(|identity| ExpectedTarget {
+            identity,
+            attributes,
+            link_target: link_target.as_deref(),
+            pin: pin.as_ref(),
+        }),
+        ladder(fs, from, to, expected),
+    )
+    .map(|(placed, _)| placed)
 }
 
 pub(super) fn place_staged(
@@ -121,7 +197,7 @@ pub(super) fn place_staged(
     to: Entry<'_>,
     expected: LocalFileIdentity,
 ) -> Result<Placed, PlaceError> {
-    ladder(fs, from, to, Some(expected))
+    ladder(&OpsFs(fs), from.into(), to.into(), Some(expected))
 }
 
 pub(super) fn publish_staged(
@@ -130,42 +206,86 @@ pub(super) fn publish_staged(
     to: Entry<'_>,
     expected: LocalFileIdentity,
 ) -> Result<Placed, PlaceError> {
+    publish_staged_with(&OpsFs(fs), from.into(), to.into(), expected)
+}
+
+fn publish_staged_with<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    expected: LocalFileIdentity,
+) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, Some(expected), true)
 }
 
-fn verified(
-    fs: &dyn FsOps,
-    to: Entry<'_>,
-    expected: Option<LocalFileIdentity>,
+fn verified<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    expected: Option<ExpectedTarget<'_, F::Pin>>,
     placed: Result<Placed, PlaceError>,
-) -> Result<Placed, PlaceError> {
+) -> Result<(Placed, Option<LocalFileIdentity>), PlaceError> {
     let placed = placed?;
     let Some(expected) = expected else {
-        return Ok(placed);
+        return Ok((placed, None));
     };
     if placed == Placed::RecreatedSymlink {
-        return Ok(placed);
+        return Ok((placed, None));
     }
-    match fs.stat(to, false) {
-        Ok(current) if current.identity == expected => Ok(placed),
-        _ => Err(PlaceError::Unconfirmed),
+    let Ok(current) = fs.stat(to, false) else {
+        return Err(PlaceError::Unconfirmed);
+    };
+    if let Some(pin) = expected.pin {
+        let Ok(pinned) = fs.stat_pin(pin) else {
+            return Err(PlaceError::Unconfirmed);
+        };
+        if pinned.identity != current.identity {
+            return Err(PlaceError::Unconfirmed);
+        }
+        if current.is_directory() {
+            return Ok((placed, Some(current.identity)));
+        }
+    }
+    let traits = fs.identity_at(to.dir);
+    let checked = match expected.pin {
+        Some(_) => expected.attributes,
+        None => native_fs::checked_attributes(expected.identity, expected.attributes, &current),
+    };
+    let unchanged =
+        if expected.identity.kind == FileType::Symlink && traits.numbers == InodeNumbers::Renewed {
+            match expected.link_target {
+                Some(target) => {
+                    native_fs::unchanged(traits, expected.identity, checked, &current)
+                        && fs.readlink(to).ok().as_deref() == Some(target)
+                }
+                None => current.identity == expected.identity,
+            }
+        } else {
+            native_fs::unchanged(traits, expected.identity, checked, &current)
+        };
+    if unchanged {
+        Ok((placed, Some(current.identity)))
+    } else {
+        Err(PlaceError::Unconfirmed)
     }
 }
 
-fn ladder(
-    fs: &dyn FsOps,
-    from: Entry<'_>,
-    to: Entry<'_>,
+fn ladder<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, expected, false)
 }
 
-fn stat_source(fs: &dyn FsOps, from: Entry<'_>) -> Result<EntryStat, PlaceError> {
+fn stat_source<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+) -> Result<EntryStat, PlaceError> {
     fs.stat(from, true).map_err(PlaceError::Io)
 }
 
-fn exists(fs: &dyn FsOps, entry: Entry<'_>) -> Result<bool, PlaceError> {
+fn exists<F: PlacementFs>(fs: &F, entry: PlaceEntry<'_, F::Dir<'_>>) -> Result<bool, PlaceError> {
     match fs.stat(entry, false) {
         Ok(_) => Ok(true),
         Err(Errno::NOENT) => Ok(false),
@@ -173,17 +293,29 @@ fn exists(fs: &dyn FsOps, entry: Entry<'_>) -> Result<bool, PlaceError> {
     }
 }
 
-fn link_reply_was_lost(fs: &dyn FsOps, to: Entry<'_>, source: &EntryStat) -> bool {
+fn link_reply_was_lost<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    source: &EntryStat,
+) -> bool {
     fs.stat(to, true)
         .is_ok_and(|target| target.identity == source.identity && target.nlink == source.nlink + 1)
-        && fs
-            .names(at(to.dir, OsStr::new(".")))
-            .is_ok_and(|names| names.iter().any(|name| name == to.name))
+        && fs.dir_contains_name(to.dir, to.name).is_ok_and(|has| has)
 }
 
 pub(super) fn remove_if_unchanged(
     fs: &dyn FsOps,
     entry: Entry<'_>,
+    identity: LocalFileIdentity,
+    attributes: Option<Attributes>,
+    flags: AtFlags,
+) -> bool {
+    remove_if_unchanged_with(&OpsFs(fs), entry.into(), identity, attributes, flags)
+}
+
+fn remove_if_unchanged_with<F: PlacementFs>(
+    fs: &F,
+    entry: PlaceEntry<'_, F::Dir<'_>>,
     identity: LocalFileIdentity,
     attributes: Option<Attributes>,
     flags: AtFlags,
@@ -196,7 +328,7 @@ pub(super) fn remove_if_unchanged(
         native_fs::removable(
             recorded,
             &current,
-            || mount_profile::identity_at(fs, entry.dir),
+            || fs.identity_at(entry.dir),
             flags.contains(AtFlags::REMOVEDIR),
         )
     };
@@ -204,13 +336,21 @@ pub(super) fn remove_if_unchanged(
         && matches!(fs.unlink(entry, flags), Ok(()) | Err(Errno::NOENT))
 }
 
-fn placeholder_is_ours(fs: &dyn FsOps, to: Entry<'_>, placeholder: LocalFileIdentity) -> bool {
+fn placeholder_is_ours<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    placeholder: LocalFileIdentity,
+) -> bool {
     fs.stat(to, true)
         .is_ok_and(|current| current.identity == placeholder)
-        && fs.names(to).is_ok_and(|names| names.is_empty())
+        && fs.dir_is_empty(to).is_ok_and(|empty| empty)
 }
 
-fn remove_placeholder(fs: &dyn FsOps, to: Entry<'_>, placeholder: LocalFileIdentity) -> bool {
+fn remove_placeholder<F: PlacementFs>(
+    fs: &F,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    placeholder: LocalFileIdentity,
+) -> bool {
     placeholder_is_ours(fs, to, placeholder) && fs.unlink(to, AtFlags::REMOVEDIR).is_ok()
 }
 
@@ -219,13 +359,21 @@ pub(super) fn contains(
     ancestor: LocalFileIdentity,
     dir: BorrowedFd<'_>,
 ) -> Option<bool> {
-    let mut current = fs.stat_fd(dir).ok()?;
+    contains_with(&OpsFs(fs), ancestor, dir)
+}
+
+fn contains_with<F: PlacementFs>(
+    fs: &F,
+    ancestor: LocalFileIdentity,
+    dir: F::Dir<'_>,
+) -> Option<bool> {
+    let mut current = fs.stat_dir(dir).ok()?;
     if current.identity == ancestor {
         return Some(true);
     }
     let mut handle = fs.open_parent(dir).ok()?;
     for _ in 0..4096 {
-        let parent = fs.stat_fd(handle.as_fd()).ok()?;
+        let parent = fs.stat_dir(F::borrow_dir(&handle)).ok()?;
         if parent.identity == ancestor {
             return Some(true);
         }
@@ -233,7 +381,7 @@ pub(super) fn contains(
             return Some(false);
         }
         current = parent;
-        handle = fs.open_parent(handle.as_fd()).ok()?;
+        handle = fs.open_parent(F::borrow_dir(&handle)).ok()?;
     }
     None
 }
@@ -278,15 +426,22 @@ pub(super) fn file_creation_error(error: Errno) -> PlaceError {
 }
 
 /// An entry being placed, and the name it goes to.
-#[derive(Clone, Copy)]
-struct Placing<'a> {
-    fs: &'a dyn FsOps,
-    from: Entry<'a>,
-    to: Entry<'a>,
+struct Placing<'fs, 'fn_, 'fd, 'tn, 'td, F: PlacementFs> {
+    fs: &'fs F,
+    from: PlaceEntry<'fn_, F::Dir<'fd>>,
+    to: PlaceEntry<'tn, F::Dir<'td>>,
 }
 
-fn first_placement(
-    placing: Placing<'_>,
+impl<F: PlacementFs> Clone for Placing<'_, '_, '_, '_, '_, F> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<F: PlacementFs> Copy for Placing<'_, '_, '_, '_, '_, F> {}
+
+fn first_placement<F: PlacementFs>(
+    placing: Placing<'_, '_, '_, '_, '_, F>,
     expected: Option<LocalFileIdentity>,
     require_private_stage: bool,
 ) -> Result<Placed, PlaceError> {
@@ -308,8 +463,8 @@ fn first_placement(
     rungs::fallback(placing, expected, error)
 }
 
-fn resolve(
-    placing: &Placing<'_>,
+fn resolve<F: PlacementFs>(
+    placing: &Placing<'_, '_, '_, '_, '_, F>,
     identity: Option<LocalFileIdentity>,
     error: Errno,
 ) -> Result<(), PlaceError> {

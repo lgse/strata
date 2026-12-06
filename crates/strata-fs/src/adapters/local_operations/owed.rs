@@ -28,6 +28,119 @@ use crate::{
     },
 };
 
+trait BarrierLike {
+    type Key: Copy + Eq;
+
+    fn mount_key(&self) -> Self::Key;
+    fn covers_same_target(&self, other: &Self) -> bool;
+    fn precedes(&self, other: &Self) -> bool;
+    fn flushes(&self) -> bool;
+}
+
+impl BarrierLike for Barrier {
+    type Key = MountKey;
+
+    fn mount_key(&self) -> MountKey {
+        self.key
+    }
+
+    fn covers_same_target(&self, other: &Self) -> bool {
+        Barrier::covers_same_target(self, other)
+    }
+
+    fn precedes(&self, other: &Self) -> bool {
+        Barrier::precedes(self, other)
+    }
+
+    fn flushes(&self) -> bool {
+        Barrier::flushes(self)
+    }
+}
+
+struct BatchFlushing<T, B, D> {
+    barriers: std::vec::IntoIter<B>,
+    entries: Vec<(T, D)>,
+}
+
+impl<T, B, D> BatchFlushing<T, B, D> {
+    fn next_barrier(&mut self) -> Option<B> {
+        self.barriers.next()
+    }
+
+    fn fail<FE, E>(
+        self,
+        error: &FE,
+        mut on_flush_error: impl FnMut(&D, &FE) -> E,
+    ) -> Vec<(T, Result<(), E>)> {
+        let mut settled = Vec::with_capacity(self.entries.len());
+        for (tag, deletions) in self.entries {
+            settled.push((tag, Err(on_flush_error(&deletions, error))));
+        }
+        settled
+    }
+
+    fn into_deleting<E>(mut self) -> BatchDeleting<T, D, E>
+    where
+        D: IntoIterator,
+    {
+        debug_assert!(self.barriers.next().is_none());
+        let settled = Vec::with_capacity(self.entries.len());
+        BatchDeleting {
+            entries: self.entries.into_iter(),
+            settled,
+        }
+    }
+}
+
+struct BatchDeleting<T, D, E> {
+    entries: std::vec::IntoIter<(T, D)>,
+    settled: Vec<(T, Result<(), E>)>,
+}
+
+impl<T, D: IntoIterator, E> BatchDeleting<T, D, E> {
+    fn next_entry(&mut self) -> Option<EntryDeleting<T, D::IntoIter, E>> {
+        let (tag, deletions) = self.entries.next()?;
+        Some(EntryDeleting {
+            tag,
+            deletions: deletions.into_iter(),
+            error: None,
+        })
+    }
+
+    fn finish_entry(&mut self, entry: EntryDeleting<T, D::IntoIter, E>) {
+        let result = match entry.error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        };
+        self.settled.push((entry.tag, result));
+    }
+
+    fn finish(self) -> Vec<(T, Result<(), E>)> {
+        self.settled
+    }
+}
+
+struct EntryDeleting<T, I, E> {
+    tag: T,
+    deletions: I,
+    error: Option<E>,
+}
+
+impl<T, I: Iterator, E> EntryDeleting<T, I, E> {
+    fn next_deletion(&mut self) -> Option<I::Item> {
+        if self.error.is_some() {
+            return None;
+        }
+        self.deletions.next()
+    }
+
+    fn record(&mut self, result: Result<(), E>) {
+        if let Err(error) = result {
+            self.error = Some(error);
+        }
+    }
+}
+
 pub(super) enum Deletion {
     Sources(gio::File, Manifest),
     /// With the links a GIO copy left out of it, which stay.
@@ -115,9 +228,33 @@ pub(super) struct Owed {
     deletions: Vec<Deletion>,
 }
 
+struct OwedCore<B, D> {
+    pub barrier: Option<B>,
+    pub nested: Vec<B>,
+    deletions: D,
+}
+
+impl<B, D: Default> Default for OwedCore<B, D> {
+    fn default() -> Self {
+        Self {
+            barrier: None,
+            nested: Vec::new(),
+            deletions: D::default(),
+        }
+    }
+}
+
 impl Owed {
     pub(super) fn owe(&mut self, deletion: Deletion) {
         self.deletions.push(deletion);
+    }
+
+    fn into_core(self) -> OwedCore<Barrier, Vec<Deletion>> {
+        OwedCore {
+            barrier: self.barrier,
+            nested: self.nested,
+            deletions: self.deletions,
+        }
     }
 
     pub(super) fn follow_renames(&mut self, renamed: &[(PathBuf, PathBuf)]) {
@@ -138,8 +275,8 @@ impl Owed {
         if self.deletions.is_empty() {
             return Ok(());
         }
-        let mut batch = Batch::new(None);
-        batch.add((), self, 0);
+        let mut batch = Batch::new(None, now());
+        batch.add((), self.into_core(), 0);
         batch
             .close(progress, &Arc::default(), cancellable)
             .await
@@ -155,6 +292,17 @@ pub(super) async fn flush(barrier: Barrier) -> Result<(), String> {
     copy_engine::reach(barrier, removable)
         .await
         .map_err(|error| device_flush_failure(&error))
+}
+
+fn flush_failure_error(deletions: &[Deletion], flush: &str) -> glib::Error {
+    // Each other message names where an original stays, and includes `flush`.
+    let message = deletions
+        .iter()
+        .map(|deletion| deletion.kept(flush))
+        .filter(|message| message != flush)
+        .reduce(|first, second| crate::i18n::join_sentences(&first, &second))
+        .unwrap_or_else(|| flush.to_owned());
+    io_error(message)
 }
 
 #[derive(Clone, Copy)]
@@ -216,51 +364,58 @@ fn now() -> Instant {
     }
 }
 
-struct Batch<T> {
-    key: Option<MountKey>,
-    barrier: Option<Barrier>,
-    nested: Vec<Barrier>,
-    entries: Vec<(T, Vec<Deletion>)>,
-    started: Instant,
+struct Batch<T, B: BarrierLike = Barrier, D = Vec<Deletion>, C = Instant> {
+    key: Option<B::Key>,
+    barriers: Vec<B>,
+    entries: Vec<(T, D)>,
+    started: C,
     copied: u64,
 }
 
-impl<T> Batch<T> {
-    fn new(key: Option<MountKey>) -> Self {
+impl<T, B: BarrierLike, D, C> Batch<T, B, D, C> {
+    fn new(key: Option<B::Key>, started: C) -> Self {
         Self {
             key,
-            barrier: None,
-            nested: Vec::new(),
+            barriers: Vec::new(),
             entries: Vec::new(),
-            started: now(),
+            started,
             copied: 0,
         }
     }
 
-    fn add(&mut self, tag: T, owed: Owed, copied: u64) {
+    fn add(&mut self, tag: T, owed: OwedCore<B, D>, copied: u64) {
         self.copied = self.copied.saturating_add(copied);
         if let Some(barrier) = owed.barrier {
-            keep_earliest(&mut self.barrier, barrier);
+            add_barrier(&mut self.barriers, barrier);
         }
         for barrier in owed.nested {
-            match self.nested.iter().position(|kept| kept.key == barrier.key) {
-                Some(index) => {
-                    let mut kept = Some(self.nested.swap_remove(index));
-                    keep_earliest(&mut kept, barrier);
-                    self.nested.extend(kept);
-                }
-                None => self.nested.push(barrier),
-            }
+            add_barrier(&mut self.barriers, barrier);
         }
         self.entries.push((tag, owed.deletions));
     }
 
-    fn due(&self) -> bool {
-        let limits = limits();
+    fn due_with(&self, limits: Limits, elapsed: Duration) -> bool {
         self.key.is_none()
             || self.entries.len() >= limits.items
             || self.copied >= limits.bytes
-            || now().saturating_duration_since(self.started) >= limits.age
+            || elapsed >= limits.age
+    }
+
+    fn any_flushes(&self) -> bool {
+        self.barriers.iter().any(BarrierLike::flushes)
+    }
+
+    fn into_flushing(self) -> BatchFlushing<T, B, D> {
+        BatchFlushing {
+            barriers: self.barriers.into_iter(),
+            entries: self.entries,
+        }
+    }
+}
+
+impl<T> Batch<T> {
+    fn due(&self) -> bool {
+        self.due_with(limits(), now().saturating_duration_since(self.started))
     }
 
     /// A failed flush deletes nothing.
@@ -270,57 +425,57 @@ impl<T> Batch<T> {
         unlinks: &Arc<Unlinks>,
         cancellable: &gio::Cancellable,
     ) -> Vec<(T, Result<(), glib::Error>)> {
-        let mut flushed = Ok(());
-        for barrier in self.barrier.into_iter().chain(self.nested) {
-            flushed = flush(barrier).await;
-            if flushed.is_err() {
-                break;
+        let mut flushing = self.into_flushing();
+        while let Some(barrier) = flushing.next_barrier() {
+            if let Err(error) = flush(barrier).await {
+                return flushing.fail(&error, |deletions, err| flush_failure_error(deletions, err));
             }
         }
-        let mut settled = Vec::with_capacity(self.entries.len());
-        for (tag, deletions) in self.entries {
-            let result = match &flushed {
-                Err(flush) => {
-                    // Each other message names where an original stays, and
-                    // includes `flush`.
-                    let message = deletions
-                        .iter()
-                        .map(|deletion| deletion.kept(flush))
-                        .filter(|message| message != flush)
-                        .reduce(|first, second| crate::i18n::join_sentences(&first, &second))
-                        .unwrap_or_else(|| flush.clone());
-                    Err(io_error(message))
-                }
-                Ok(()) => {
-                    let mut result = Ok(());
-                    for deletion in deletions {
-                        result = deletion.run(progress, unlinks, cancellable).await;
-                        if result.is_err() {
-                            break;
-                        }
-                    }
-                    result
-                }
-            };
-            settled.push((tag, result));
+        let mut deleting = flushing.into_deleting();
+        while let Some(mut entry) = deleting.next_entry() {
+            while let Some(deletion) = entry.next_deletion() {
+                let result = deletion.run(progress, unlinks, cancellable).await;
+                entry.record(result);
+            }
+            deleting.finish_entry(entry);
         }
-        settled
+        deleting.finish()
     }
 }
 
-fn keep_earliest(kept: &mut Option<Barrier>, barrier: Barrier) {
+fn add_barrier<B: BarrierLike>(barriers: &mut Vec<B>, barrier: B) {
+    match barriers
+        .iter()
+        .position(|kept| kept.covers_same_target(&barrier))
+    {
+        Some(index) => {
+            let mut kept = Some(barriers.swap_remove(index));
+            keep_earliest(&mut kept, barrier);
+            if let Some(kept) = kept {
+                barriers.push(kept);
+            }
+        }
+        None => barriers.push(barrier),
+    }
+}
+
+fn keep_earliest<B: BarrierLike>(kept: &mut Option<B>, barrier: B) {
     if kept.as_ref().is_none_or(|kept| barrier.precedes(kept)) {
         *kept = Some(barrier);
     }
 }
 
-struct Batches<T> {
-    open: Vec<Batch<T>>,
+struct Batches<T, B: BarrierLike = Barrier, D = Vec<Deletion>, C = Instant> {
+    open: Vec<Batch<T, B, D, C>>,
 }
 
-impl<T> Batches<T> {
-    fn add(&mut self, tag: T, owed: Owed, copied: u64) {
-        let key = owed.barrier.as_ref().map(|barrier| barrier.key);
+impl<T, B: BarrierLike, D, C> Batches<T, B, D, C> {
+    fn new() -> Self {
+        Self { open: Vec::new() }
+    }
+
+    fn add(&mut self, tag: T, owed: OwedCore<B, D>, copied: u64, started: C) {
+        let key = owed.barrier.as_ref().map(BarrierLike::mount_key);
         let index = match self
             .open
             .iter()
@@ -328,14 +483,17 @@ impl<T> Batches<T> {
         {
             Some(index) => index,
             None => {
-                self.open.push(Batch::new(key));
+                self.open.push(Batch::new(key, started));
                 self.open.len() - 1
             }
         };
         self.open[index].add(tag, owed, copied);
     }
 
-    fn take(&mut self, mut close: impl FnMut(&Batch<T>) -> bool) -> Vec<Batch<T>> {
+    fn take(
+        &mut self,
+        mut close: impl FnMut(&Batch<T, B, D, C>) -> bool,
+    ) -> Vec<Batch<T, B, D, C>> {
         let (closed, open) = std::mem::take(&mut self.open)
             .into_iter()
             .partition(|batch| close(batch));
@@ -380,7 +538,7 @@ impl Settling {
             moving,
             emit,
             progress,
-            batches: Batches { open: Vec::new() },
+            batches: Batches::new(),
             unlinks: Arc::default(),
             completed: Vec::new(),
             failed: Vec::new(),
@@ -425,7 +583,7 @@ impl Settling {
             self.done(done);
             return;
         }
-        self.batches.add(done, owed, copied);
+        self.batches.add(done, owed.into_core(), copied, now());
         if !last {
             let due = self.batches.take(Batch::due);
             self.close(due).await;
@@ -457,14 +615,7 @@ impl Settling {
     /// Closes every batch; the last barrier shows as writing to the device.
     pub(super) async fn finish(&mut self) {
         let batches = self.batches.take(|_| true);
-        let flushing = batches.iter().any(|batch| {
-            batch
-                .barrier
-                .iter()
-                .chain(&batch.nested)
-                .any(Barrier::flushes)
-        });
-        if flushing {
+        if batches.iter().any(Batch::any_flushes) {
             (self.emit)(OperationEvent::FlushingToDevice {
                 request_id: self.request_id,
             });

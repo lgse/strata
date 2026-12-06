@@ -18,6 +18,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 const FIRST_PAUSE: Duration = Duration::from_millis(10);
 const LONGEST_PAUSE: Duration = Duration::from_millis(50);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Pause {
     Retry,
     Spent,
@@ -28,6 +29,7 @@ pub(super) struct Wait {
     started: SystemTime,
     budget: Duration,
     pause: Duration,
+    slept: Duration,
 }
 
 impl Wait {
@@ -40,18 +42,25 @@ impl Wait {
             started,
             budget: budget.min(LIMIT),
             pause: FIRST_PAUSE,
+            slept: Duration::ZERO,
         }
     }
 
     pub(super) fn pause(&mut self, stopped: &dyn Fn() -> bool) -> Pause {
-        let Ok(spent) = now().duration_since(self.started) else {
-            return Pause::Spent;
-        };
+        if stopped() {
+            return Pause::Cancelled;
+        }
+        // A clock set back reports less than was slept, or nothing.
+        let spent = now()
+            .duration_since(self.started)
+            .map_or(self.slept, |spent| spent.max(self.slept));
         let left = self.budget.saturating_sub(spent);
         if left.is_zero() {
             return Pause::Spent;
         }
-        sleep(self.pause.min(left));
+        let step = self.pause.min(left);
+        sleep(step);
+        self.slept = self.slept.saturating_add(step);
         self.pause = (self.pause * 2).min(LONGEST_PAUSE);
         if stopped() {
             Pause::Cancelled
@@ -65,6 +74,7 @@ pub(super) fn closing(closetimeo: Duration) -> Duration {
     closetimeo.saturating_add(MARGIN).min(LIMIT)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct WaitCancelled;
 
 pub(super) fn retry_folder_rename<T, E>(

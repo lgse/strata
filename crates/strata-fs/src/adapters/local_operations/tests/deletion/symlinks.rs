@@ -136,3 +136,110 @@ fn a_removal_by_a_recorded_identity_follows_the_mounts_rule() -> Result<(), Box<
     }
     Ok(())
 }
+
+#[test]
+fn removal_rejects_made_up_birth_same_size_or_no_birth_and_exfat_swapped_folder()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let hour = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)?
+        .as_secs()
+        - 3600;
+
+    // 1. CIFS without serverino + Births::MadeUp: replacing a file with a same-size,
+    //    same-mtime file with a later ctime while retaining cached (inode, birth) must
+    //    fail permanent deletion (Recorded::of must keep ctime).
+    {
+        let root = tempfile::tempdir()?;
+        let (p, theirs, probe) = (
+            root.path().join("item"),
+            root.path().join("theirs"),
+            root.path().join("probe"),
+        );
+        fs::write(&p, b"recorded")?;
+        set_times(&p, hour, 0)?;
+        let before = fs::metadata(&p)?;
+        let _s = FsQuirks::install(
+            root.path(),
+            Quirks {
+                births: Births::MadeUp,
+                ..Quirks::cifs()
+            },
+        );
+        let exp = glib::MainContext::default()
+            .block_on(local_file_identity(&gio::File::for_path(&p)))?
+            .expect("recorded");
+        assert!(fs_quirks::autodisable_serverino(&p));
+        super::super::moves::wait_later_ctime(&probe, &before);
+        fs::write(&theirs, b"replaced")?;
+        set_times(&theirs, hour, 0)?;
+        fs::rename(&theirs, &p)?;
+        let err = perm_del(p.clone(), Some(exp)).expect_err("must reject same-size ctime change");
+        assert!(err.to_string().contains("changed"), "{err}");
+        assert_eq!(fs::read(&p)?, b"replaced");
+    }
+
+    // 2. CIFS without serverino + no_birth_time: replacing a file while retaining
+    //    cached inode and birth == None must still check recorded attributes.
+    {
+        let root = tempfile::tempdir()?;
+        let (p, theirs) = (root.path().join("item"), root.path().join("theirs"));
+        fs::write(&p, b"recorded")?;
+        fs::write(&theirs, b"theirs")?;
+        set_times(&p, hour, 0)?;
+        set_times(&theirs, hour, 0)?;
+        let _s = FsQuirks::install(
+            root.path(),
+            Quirks {
+                no_birth_time: true,
+                ..Quirks::cifs()
+            },
+        );
+        let exp = glib::MainContext::default()
+            .block_on(local_file_identity(&gio::File::for_path(&p)))?
+            .expect("recorded");
+        assert!(fs_quirks::autodisable_serverino(&p));
+        fs::rename(&theirs, &p)?;
+        let err =
+            perm_del(p.clone(), Some(exp)).expect_err("must reject replacement without birth");
+        assert!(err.to_string().contains("changed"), "{err}");
+        assert_eq!(fs::read(&p)?, b"theirs");
+    }
+
+    // 3. exFAT (!folder_births): replacing a folder with a brand-new unrelated folder
+    //    (different inode, non-zero birth) must never be treated as birth_reset_folder.
+    {
+        let root = tempfile::tempdir()?;
+        let name = ".strata-originals-repro";
+        let (dir, old) = (root.path().join(name), root.path().join("old"));
+        fs::create_dir(&dir)?;
+        let _s = FsQuirks::install(root.path(), Quirks::exfat());
+        let exp = glib::MainContext::default()
+            .block_on(local_file_identity(&gio::File::for_path(&dir)))?
+            .expect("recorded");
+        fs::rename(&dir, &old)?;
+        fs::create_dir(&dir)?;
+
+        let parent = open_local_parent_directory(root.path())?;
+        let removed = thread::scope(|s| {
+            s.spawn(|| {
+                super::super::super::placement::remove_if_unchanged(
+                    super::super::super::fs_ops::fs(),
+                    super::super::super::fs_ops::Entry::new(&parent, OsStr::new(name)),
+                    exp.identity,
+                    exp.attributes,
+                    rustix::fs::AtFlags::REMOVEDIR,
+                )
+            })
+            .join()
+        })
+        .expect("ok");
+        assert!(!removed && dir.is_dir());
+
+        let err = perm_del(dir.clone(), Some(exp)).expect_err("must reject swapped exfat folder");
+        assert!(err.to_string().contains("changed"), "{err}");
+        assert!(dir.is_dir());
+    }
+
+    Ok(())
+}
