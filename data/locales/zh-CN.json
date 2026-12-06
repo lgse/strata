@@ -923,7 +923,6 @@
   "The audio decoder failed": "音频解码失败",
   "The audio duration is unknown": "音频时长未知",
   "The background operation returned an unexpected result.": "后台操作返回了意外结果。",
-  "The bubblewrap sandbox is not available": "bubblewrap 沙盒不可用",
   "The change failed.": "更改失败。",
   "The command opened in your terminal. Select Refresh when it finishes.": "已在终端中打开命令。完成后请选择“刷新”。",
   "The connection timed out. Check the host and firewall.": "连接超时。请检查主机和防火墙。",
@@ -1615,5 +1614,6 @@
   "Sorted ascending": "按升序排序",
   "Sorted descending": "按降序排序",
   "Another operation is active": "另一项操作正在进行",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "重试删除前，请先完成该操作或将其最小化。失败的项目尚未删除。"
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "重试删除前，请先完成该操作或将其最小化。失败的项目尚未删除。",
+  "Open Diagnostics": "打开诊断"
 }

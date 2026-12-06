@@ -923,7 +923,6 @@
   "The audio decoder failed": "音声デコーダーでエラーが発生しました",
   "The audio duration is unknown": "音声の長さが不明です",
   "The background operation returned an unexpected result.": "バックグラウンドの操作が予期しない結果を返しました。",
-  "The bubblewrap sandbox is not available": "bubblewrap サンドボックスを利用できません",
   "The change failed.": "変更に失敗しました。",
   "The command opened in your terminal. Select Refresh when it finishes.": "コマンドをターミナルで開きました。完了したら「更新」を選択してください。",
   "The connection timed out. Check the host and firewall.": "接続がタイムアウトしました。ホストとファイアウォールを確認してください。",
@@ -1615,5 +1614,6 @@
   "Sorted ascending": "昇順で並べ替え済み",
   "Sorted descending": "降順で並べ替え済み",
   "Another operation is active": "別の操作を実行中です",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "削除を再試行する前に、その操作を完了または最小化してください。失敗した項目は削除されていません。"
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "削除を再試行する前に、その操作を完了または最小化してください。失敗した項目は削除されていません。",
+  "Open Diagnostics": "診断を開く"
 }

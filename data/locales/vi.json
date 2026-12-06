@@ -923,7 +923,6 @@
   "The audio decoder failed": "Bộ giải mã âm thanh bị lỗi",
   "The audio duration is unknown": "Không xác định được thời lượng âm thanh",
   "The background operation returned an unexpected result.": "Thao tác nền đã trả về kết quả không mong muốn.",
-  "The bubblewrap sandbox is not available": "Sandbox bubblewrap không khả dụng",
   "The change failed.": "Thay đổi thất bại.",
   "The command opened in your terminal. Select Refresh when it finishes.": "Lệnh đã được mở trong terminal. Hãy chọn Làm mới khi lệnh hoàn tất.",
   "The connection timed out. Check the host and firewall.": "Kết nối đã hết thời gian chờ. Hãy kiểm tra máy chủ và tường lửa.",
@@ -1615,5 +1614,6 @@
   "Sorted ascending": "Đã sắp xếp tăng dần",
   "Sorted descending": "Đã sắp xếp giảm dần",
   "Another operation is active": "Một thao tác khác đang hoạt động",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Hoàn tất hoặc thu nhỏ thao tác đó trước khi thử xóa lại. Các mục lỗi chưa bị xóa."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Hoàn tất hoặc thu nhỏ thao tác đó trước khi thử xóa lại. Các mục lỗi chưa bị xóa.",
+  "Open Diagnostics": "Mở chẩn đoán"
 }

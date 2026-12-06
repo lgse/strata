@@ -902,7 +902,6 @@
   "The archive could not be written": "無法寫入壓縮檔",
   "The audio decoder failed": "音訊解碼器失敗",
   "The audio duration is unknown": "音訊長度未知",
-  "The bubblewrap sandbox is not available": "bubblewrap 沙箱無法使用",
   "The command opened in your terminal. Select Refresh when it finishes.": "命令已在終端機中開啟。完成後請選擇「重新整理」。",
   "The connection timed out. Check the host and firewall.": "連線逾時。請檢查主機與防火牆。",
   "The connection to the host failed. Check that the server is running, then try again.": "與主機的連線失敗。請確認伺服器正在執行，然後再試一次。",
@@ -1615,5 +1614,6 @@
   "Sorted ascending": "依遞增排序",
   "Sorted descending": "依遞減排序",
   "Another operation is active": "另一個操作正在進行",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "完成或最小化該操作後再重試刪除。失敗的項目尚未被刪除。"
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "完成或最小化該操作後再重試刪除。失敗的項目尚未被刪除。",
+  "Open Diagnostics": "開啟診斷"
 }

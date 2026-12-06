@@ -937,6 +937,7 @@
   "package repository returned an invalid version": "软件源返回的版本无效",
   "package repository version has no matching stable release": "软件源中的版本没有对应的稳定版",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "在 %{path} 找不到 prlimit，无法显示缩略图和预览。",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "未在 %{path} 找到预览沙盒的运行时路径。请检查 STRATA_SANDBOX_ROOT。",
   "the AUR packaging marker contains an invalid package name": "AUR 打包标记中的软件包名无效",
   "the AUR packaging marker does not name a package": "AUR 打包标记未指明软件包",
   "the AUR response exceeded the size limit": "AUR 响应超出大小上限",
@@ -1171,5 +1172,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}”已不在原位置，因此无法撤销移动。被替换的原项目仍在回收站中。",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}”已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法撤销移动。被替换的原项目仍在回收站中。",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。"
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 请打开“设置”→“诊断”检查预览沙盒。"
 }
