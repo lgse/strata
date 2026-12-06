@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    ffi::{OsStr, OsString},
-    os::unix::ffi::{OsStrExt, OsStringExt},
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     adapters::{
-        trash_restore::{decode_trashinfo_path, trash_root_from_files_path},
+        trash_restore::{decode_trashinfo_path_bytes, trash_root_from_files_path},
         trash_support::{TrashError, TrashFailure},
         volume::{SillyNames, mount_watch},
     },
@@ -164,7 +164,6 @@ fn in_trash(location: &Path) -> bool {
 }
 
 fn trashed_instead(path: &Path) -> Option<ItemIdentity> {
-    let name = path.file_name()?;
     let uid = rustix::process::getuid().as_raw();
     let mut roots = vec![(glib::user_data_dir().join("Trash"), None)];
     if let Some(mount) = mount_watch::latest().mount_point_for(path) {
@@ -177,32 +176,31 @@ fn trashed_instead(path: &Path) -> Option<ItemIdentity> {
             Some(mount.to_path_buf()),
         ));
     }
-    let mut newest: Option<(String, PathBuf)> = None;
+    trashed_instead_in(&roots, path)
+}
+
+pub(super) fn trashed_instead_in(
+    roots: &[(PathBuf, Option<PathBuf>)],
+    path: &Path,
+) -> Option<ItemIdentity> {
+    let mut newest: Option<(Vec<u8>, PathBuf)> = None;
     let mut tied = false;
     for (root, topdir) in roots {
-        for index in 1.. {
-            let entry = numbered(name, index);
-            let mut info_name = entry.clone();
-            info_name.push(".trashinfo");
-            let Ok(info) = std::fs::read_to_string(root.join("info").join(info_name)) else {
-                break;
-            };
-            let field = |key: &str| info.lines().find_map(|line| line.strip_prefix(key));
-            let recorded = field("Path=").and_then(decode_trashinfo_path);
-            let recorded = match (recorded, &topdir) {
-                (Some(recorded), _) if recorded.is_absolute() => recorded,
-                (Some(recorded), Some(topdir)) => topdir.join(recorded),
-                _ => continue,
-            };
-            if recorded != path {
+        let Ok(infos) = std::fs::read_dir(root.join("info")) else {
+            continue;
+        };
+        let files_root = root.join("files");
+        for entry in infos.flatten() {
+            let Some((date, candidate)) =
+                matching_trash_candidate(&entry.path(), &files_root, topdir.as_deref(), path)
+            else {
                 continue;
-            }
-            let date = field("DeletionDate=").unwrap_or_default().to_owned();
+            };
             match &newest {
                 Some((newest_date, _)) if *newest_date > date => {}
                 Some((newest_date, _)) if *newest_date == date => tied = true,
                 _ => {
-                    newest = Some((date, root.join("files").join(&entry)));
+                    newest = Some((date, candidate));
                     tied = false;
                 }
             }
@@ -211,19 +209,41 @@ fn trashed_instead(path: &Path) -> Option<ItemIdentity> {
     identity_at_path(&newest.filter(|_| !tied)?.1)
 }
 
-fn numbered(name: &OsStr, index: usize) -> OsString {
-    if index == 1 {
-        return name.to_owned();
+fn matching_trash_candidate(
+    info_path: &Path,
+    files_root: &Path,
+    topdir: Option<&Path>,
+    path: &Path,
+) -> Option<(Vec<u8>, PathBuf)> {
+    let file_name = info_path
+        .file_name()?
+        .as_bytes()
+        .strip_suffix(b".trashinfo")?;
+    if file_name.is_empty() {
+        return None;
     }
-    let bytes = name.as_bytes();
-    let dot = bytes
-        .iter()
-        .position(|&byte| byte == b'.')
-        .unwrap_or(bytes.len());
-    let mut numbered = bytes[..dot].to_vec();
-    numbered.extend_from_slice(format!(".{index}").as_bytes());
-    numbered.extend_from_slice(&bytes[dot..]);
-    OsString::from_vec(numbered)
+    let info = std::fs::read(info_path).ok()?;
+    let recorded = trashinfo_field(&info, b"Path=").and_then(decode_trashinfo_path_bytes)?;
+    let recorded = match topdir {
+        _ if recorded.is_absolute() => recorded,
+        Some(topdir) => topdir.join(recorded),
+        None => return None,
+    };
+    if recorded != path {
+        return None;
+    }
+    let candidate = files_root.join(OsStr::from_bytes(file_name));
+    std::fs::symlink_metadata(&candidate).ok()?;
+    let date = trashinfo_field(&info, b"DeletionDate=")
+        .unwrap_or_default()
+        .to_vec();
+    Some((date, candidate))
+}
+
+fn trashinfo_field<'a>(info: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+    info.split(|&byte| byte == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .find_map(|line| line.strip_prefix(key))
 }
 
 fn still_open(at: Entry<'_>, error: glib::Error) -> glib::Error {

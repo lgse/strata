@@ -248,3 +248,213 @@ fn permanent_delete_of_trash_item_treats_already_removed_entries_as_deleted() {
         );
     });
 }
+
+fn trashinfo_bytes(
+    path_bytes: &[u8],
+    date: &[u8],
+    extra_line: Option<&[u8]>,
+    crlf: bool,
+) -> Vec<u8> {
+    let eol: &[u8] = if crlf { b"\r\n" } else { b"\n" };
+    let mut out = Vec::new();
+    out.extend_from_slice(b"[Trash Info]");
+    out.extend_from_slice(eol);
+    if let Some(extra) = extra_line {
+        out.extend_from_slice(extra);
+        out.extend_from_slice(eol);
+    }
+    out.extend_from_slice(b"Path=");
+    out.extend_from_slice(path_bytes);
+    out.extend_from_slice(eol);
+    out.extend_from_slice(b"DeletionDate=");
+    out.extend_from_slice(date);
+    out.extend_from_slice(eol);
+    out
+}
+
+fn write_trash_pair(trash: &Path, entry_name: &[u8], body: &[u8], info_bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    let file_path = trash
+        .join("files")
+        .join(std::ffi::OsStr::from_bytes(entry_name));
+    fs::write(&file_path, body).expect("file");
+    let mut info_name = entry_name.to_vec();
+    info_name.extend_from_slice(b".trashinfo");
+    fs::write(
+        trash
+            .join("info")
+            .join(std::ffi::OsStr::from_bytes(&info_name)),
+        info_bytes,
+    )
+    .expect("info");
+    file_path
+}
+
+fn trashed_instead_off_main(
+    roots: Vec<(PathBuf, Option<PathBuf>)>,
+    path: &Path,
+) -> Option<(u64, u64)> {
+    let path = path.to_owned();
+    std::thread::spawn(move || {
+        super::super::super::trash::trashed_instead_in(&roots, &path).map(numbers)
+    })
+    .join()
+    .expect("trashed_instead thread")
+}
+
+#[test]
+fn raced_swap_trash_finds_arrival_across_index_gaps_and_non_utf8_trashinfo() {
+    use std::os::unix::ffi::OsStrExt;
+    const NAME: &str = "adapters::local_operations::tests::deletion::trash::raced_swap_trash_finds_arrival_across_index_gaps_and_non_utf8_trashinfo";
+    crate::test_support::isolated_test(NAME, || {
+        let trash = glib::user_data_dir().join("Trash");
+        fs::create_dir_all(trash.join("files")).expect("files");
+        fs::create_dir_all(trash.join("info")).expect("info");
+
+        // 1. Gap in numbered .trashinfo indices on the raced-swap path.
+        let root = tempfile::tempdir().expect("ok");
+        let (item, arr) = (root.path().join("report.txt"), root.path().join("arr.txt"));
+        fs::write(&item, b"original").expect("ok");
+        fs::write(&arr, b"arrived").expect("ok");
+        let arrived = numbers_at(&arr);
+        let old_info = trashinfo_bytes(
+            item.as_os_str().as_bytes(),
+            b"2020-01-01T00:00:00",
+            None,
+            false,
+        );
+        for seeded in [b"report.txt".as_slice(), b"report.2.txt", b"report.txt.2"] {
+            write_trash_pair(&trash, seeded, b"old", &old_info);
+        }
+        let ic = item.clone();
+        let swap: Racer = Box::new(move || fs::rename(&arr, &ic).expect("ok"));
+        let trash_gap = trash.clone();
+        let make_gap: Racer = Box::new(move || {
+            for gap in ["report.2.txt", "report.txt.2"] {
+                let _ = fs::remove_file(trash_gap.join("files").join(gap));
+                let _ = fs::remove_file(trash_gap.join("info").join(format!("{gap}.trashinfo")));
+            }
+        });
+        let _q = FsQuirks::install(
+            root.path(),
+            Quirks {
+                before: vec![(Op::Trash, "report.txt", 0, swap)],
+                after: vec![(Op::Trash, "report.txt", 0, make_gap)],
+                ..Quirks::ext4()
+            },
+        );
+        assert_eq!(
+            trashed_items(&delete_and_wait(vec![file_entry(&item)], false)),
+            [(Location::local(&item), arrived)],
+            "gap in numbered .trashinfo must not return older index 1"
+        );
+
+        // 2. Non-UTF-8 filename and raw non-UTF-8 bytes inside .trashinfo on the raced-swap path.
+        let root2 = tempfile::tempdir().expect("ok");
+        let raw_name = std::ffi::OsStr::from_bytes(b"bad\xff.txt");
+        let (item2, arr2) = (root2.path().join(raw_name), root2.path().join("arr2.txt"));
+        fs::write(&item2, b"original").expect("ok");
+        fs::write(&arr2, b"arrived-raw").expect("ok");
+        let arrived2 = numbers_at(&arr2);
+        let ic2 = item2.clone();
+        let swap2: Racer = Box::new(move || fs::rename(&arr2, &ic2).expect("ok"));
+        let trash_raw = trash.clone();
+        let raw_target = item2.clone();
+        let rewrite_non_utf8: Racer = Box::new(move || {
+            let info = trashinfo_bytes(
+                raw_target.as_os_str().as_bytes(),
+                b"2099-01-01T00:00:00",
+                Some(b"# \xfe\xff"),
+                false,
+            );
+            let mut info_name = b"bad\xff.txt".to_vec();
+            info_name.extend_from_slice(b".trashinfo");
+            fs::write(
+                trash_raw
+                    .join("info")
+                    .join(std::ffi::OsStr::from_bytes(&info_name)),
+                info,
+            )
+            .expect("ok");
+        });
+        let _q2 = FsQuirks::install(
+            root2.path(),
+            Quirks {
+                before: vec![(Op::Trash, "*", 0, swap2)],
+                after: vec![(Op::Trash, "*", 0, rewrite_non_utf8)],
+                ..Quirks::ext4()
+            },
+        );
+        assert_eq!(
+            trashed_items(&delete_and_wait(vec![file_entry(&item2)], false)),
+            [(Location::local(&item2), arrived2)],
+            "non-UTF-8 .trashinfo must still resolve trashed arrival identity"
+        );
+    });
+}
+
+#[test]
+fn trashed_instead_handles_gaps_non_utf8_orphans_and_ties() {
+    use std::os::unix::ffi::OsStrExt;
+
+    // 1. Gaps in both suffix styles (report.txt.3 and report.3.txt) return the newer index 3,
+    //    ignoring orphaned newer .trashinfo files without a backing files/ entry.
+    for newest_name in [b"report.txt.3".as_slice(), b"report.3.txt"] {
+        let fx = tempfile::tempdir().expect("ok");
+        let trash = fx.path().join("Trash");
+        fs::create_dir_all(trash.join("files")).expect("files");
+        fs::create_dir_all(trash.join("info")).expect("info");
+        let orig = fx.path().join("report.txt");
+        let old_info = trashinfo_bytes(
+            orig.as_os_str().as_bytes(),
+            b"2026-01-01T00:00:00",
+            None,
+            false,
+        );
+        let new_info = trashinfo_bytes(
+            orig.as_os_str().as_bytes(),
+            b"2026-01-01T00:00:05",
+            None,
+            false,
+        );
+        let orphan_info = trashinfo_bytes(
+            orig.as_os_str().as_bytes(),
+            b"2026-01-01T00:00:10",
+            None,
+            false,
+        );
+        write_trash_pair(&trash, b"report.txt", b"older", &old_info);
+        let newest = write_trash_pair(&trash, newest_name, b"newer", &new_info);
+        fs::write(trash.join("info/report.orphan.trashinfo"), &orphan_info).expect("orphan");
+
+        assert_eq!(
+            trashed_instead_off_main(vec![(trash.clone(), None)], &orig),
+            Some(numbers_at(&newest))
+        );
+
+        // Same-second tie between two existing entries must return None instead of guessing.
+        write_trash_pair(&trash, b"report.tie.txt", b"tie", &new_info);
+        assert_eq!(trashed_instead_off_main(vec![(trash, None)], &orig), None);
+    }
+
+    // 2. Non-UTF-8 .trashinfo filename, raw non-UTF-8 Path= (absolute & relative to topdir),
+    //    and non-UTF-8 unrelated lines with CRLF endings all resolve cleanly.
+    let fx = tempfile::tempdir().expect("ok");
+    let trash = fx.path().join(".Trash-1000");
+    fs::create_dir_all(trash.join("files")).expect("files");
+    fs::create_dir_all(trash.join("info")).expect("info");
+    let raw_rel = b"dir/bad\xff.txt";
+    let orig = fx.path().join(std::ffi::OsStr::from_bytes(raw_rel));
+    fs::write(trash.join("info/corrupt.trashinfo"), b"\xff\xfe\xfd").expect("corrupt");
+    let info = trashinfo_bytes(
+        raw_rel,
+        b"2026-01-01T00:00:02",
+        Some(b"X-Note=\x80\xff"),
+        true,
+    );
+    let trashed = write_trash_pair(&trash, b"bad\xff.txt", b"payload", &info);
+    assert_eq!(
+        trashed_instead_off_main(vec![(trash, Some(fx.path().to_path_buf()))], &orig),
+        Some(numbers_at(&trashed))
+    );
+}
