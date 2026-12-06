@@ -231,13 +231,17 @@ fn assert_shared_trash_discovery(
         shared_vol.join("info/report.txt.trashinfo"),
         "[Trash Info]\nPath=Documents/report.txt\nDeletionDate=2026-01-01T00:00:00\n",
     )?;
-    let shared_hit =
-        find_trash_item_by_orig_path(&shared_vol, orig).expect("shared trash relative path");
+    let shared_hit = find_trash_item_by_orig_path(&shared_vol, orig, TrashItemLookup::default())
+        .expect("shared trash relative path");
     assert_eq!(shared_hit.source_path, shared_vol.join("files/report.txt"));
     assert_eq!(shared_hit.trash_root, shared_vol);
     assert!(
-        find_trash_item_by_orig_path(&shared_vol, Path::new("/elsewhere/Documents/report.txt"))
-            .is_none()
+        find_trash_item_by_orig_path(
+            &shared_vol,
+            Path::new("/elsewhere/Documents/report.txt"),
+            TrashItemLookup::default(),
+        )
+        .is_none()
     );
     fs::set_permissions(mount.join(".Trash"), fs::Permissions::from_mode(0o1777))?;
     let shared_named = format!(
@@ -251,8 +255,15 @@ fn assert_shared_trash_discovery(
             false,
         )
     );
-    let shared_gvfs = discover_trash_item(&Location::uri(shared_named), None, Some(orig), ctx)
-        .expect("gvfs-named shared trash item from relative trashinfo");
+    let shared_gvfs = discover_trash_item(
+        &Location::uri(shared_named),
+        TrashDiscoveryHint {
+            orig_path: Some(orig),
+            ..TrashDiscoveryHint::default()
+        },
+        ctx,
+    )
+    .expect("gvfs-named shared trash item from relative trashinfo");
     assert_eq!(shared_gvfs.source_path, shared_vol.join("files/report.txt"));
     Ok(())
 }
@@ -334,8 +345,10 @@ fn cross_device_discovery_ownership_and_batch_concurrency() -> std::io::Result<(
     let ctx = context_for(&home_trash, uid, &mount);
     let discovered = discover_trash_item(
         &Location::uri("trash:///report.txt"),
-        None,
-        Some(&orig),
+        TrashDiscoveryHint {
+            orig_path: Some(&orig),
+            ..TrashDiscoveryHint::default()
+        },
         &ctx,
     )
     .expect("orig-path hit over home basename collision");
@@ -346,11 +359,17 @@ fn cross_device_discovery_ownership_and_batch_concurrency() -> std::io::Result<(
     );
 
     // Relative .trashinfo discovery in per-user volume trash, GVfs-escaped URI, and shared .Trash/<uid>.
-    let found = find_trash_item_by_orig_path(&vol, &orig).expect("per-user relative path");
+    let found = find_trash_item_by_orig_path(&vol, &orig, TrashItemLookup::default())
+        .expect("per-user relative path");
     assert_eq!(found.source_path, vol.join("files/report.txt"));
     assert_eq!(found.trash_root, vol);
     assert!(
-        find_trash_item_by_orig_path(&vol, Path::new("/elsewhere/Documents/report.txt")).is_none()
+        find_trash_item_by_orig_path(
+            &vol,
+            Path::new("/elsewhere/Documents/report.txt"),
+            TrashItemLookup::default(),
+        )
+        .is_none()
     );
     let gvfs_escaped = format!(
         "trash:///{}",
@@ -360,8 +379,15 @@ fn cross_device_discovery_ownership_and_batch_concurrency() -> std::io::Result<(
             false,
         )
     );
-    let gvfs_hit = discover_trash_item(&Location::uri(gvfs_escaped), None, Some(&orig), &ctx)
-        .expect("gvfs-named volume item from relative trashinfo");
+    let gvfs_hit = discover_trash_item(
+        &Location::uri(gvfs_escaped),
+        TrashDiscoveryHint {
+            orig_path: Some(&orig),
+            ..TrashDiscoveryHint::default()
+        },
+        &ctx,
+    )
+    .expect("gvfs-named volume item from relative trashinfo");
     assert_eq!(gvfs_hit.source_path, vol.join("files/report.txt"));
     assert_eq!(
         gvfs_hit.trash_info.as_deref(),
@@ -438,5 +464,318 @@ fn cross_device_discovery_ownership_and_batch_concurrency() -> std::io::Result<(
     assert!(batch2.as_mut().poll(&mut cx).is_pending());
     drop(batch2);
     assert_eq!(active.get(), 0);
+    Ok(())
+}
+
+fn write_trash_item(
+    trash_root: &Path,
+    name: &str,
+    orig_path: &str,
+    deletion_date: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
+    fs::write(trash_root.join("files").join(name), body)?;
+    fs::write(
+        trash_root.join("info").join(format!("{name}.trashinfo")),
+        format!("[Trash Info]\nPath={orig_path}\nDeletionDate={deletion_date}\n"),
+    )
+}
+
+fn gvfs_volume_trash_uri(file_path: &Path) -> Location {
+    let encoded = glib::filename_to_uri(file_path, None).expect("file uri");
+    let raw_path = encoded.strip_prefix("file://").expect("file scheme");
+    let escaped = raw_path
+        .replace('`', "``")
+        .replace('\\', "`\\")
+        .replace('/', "\\");
+    Location::uri(format!(
+        "trash:///{}",
+        glib::Uri::escape_string(&escaped, None, false)
+    ))
+}
+
+#[test]
+fn fallback_discovery_disambiguates_same_orig_path_by_basename_and_deletion_date()
+-> std::io::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let mount = fixture.path().canonicalize()?;
+    let uid = rustix::process::getuid().as_raw();
+    let home_trash = make_trash(mount.join("home-trash"));
+    let orig = mount.join("Documents/report.txt");
+    let orig_str = orig.display().to_string();
+    let ctx = context_for(&home_trash, uid, &mount);
+
+    write_trash_item(
+        &home_trash,
+        "report.txt",
+        &orig_str,
+        "2026-01-01T10:00:00",
+        b"first",
+    )?;
+    write_trash_item(
+        &home_trash,
+        "report.2.txt",
+        &orig_str,
+        "2026-01-01T11:00:00",
+        b"second",
+    )?;
+    write_trash_item(
+        &home_trash,
+        "report copy.txt",
+        &orig_str,
+        "2026-01-01T11:00:00",
+        b"third",
+    )?;
+    write_trash_item(
+        &home_trash,
+        "\\report.txt",
+        &orig_str,
+        "2026-01-01T11:00:00",
+        b"fourth",
+    )?;
+
+    // Each trash:/// URI resolves to its own physical file and .trashinfo even when orig_path matches.
+    for (uri, expected_name, date) in [
+        ("trash:///report.txt", "report.txt", None),
+        ("trash:///report.2.txt", "report.2.txt", None),
+        (
+            "trash:///report.2.txt",
+            "report.2.txt",
+            Some("2026-01-01T11:00:00"),
+        ),
+        (
+            "trash:///report%20copy.txt",
+            "report copy.txt",
+            Some("2026-01-01T11:00:00"),
+        ),
+        (
+            "trash:///%60%5Creport.txt",
+            "\\report.txt",
+            Some("2026-01-01T11:00:00"),
+        ),
+    ] {
+        let hit = discover_trash_item(
+            &Location::uri(uri),
+            TrashDiscoveryHint {
+                orig_path: Some(&orig),
+                deletion_date: date,
+                ..TrashDiscoveryHint::default()
+            },
+            &ctx,
+        )
+        .expect(uri);
+        assert_eq!(
+            hit.source_path,
+            home_trash.join("files").join(expected_name),
+            "{uri}"
+        );
+        assert_eq!(
+            hit.trash_info.as_deref(),
+            Some(
+                home_trash
+                    .join("info")
+                    .join(format!("{expected_name}.trashinfo"))
+                    .as_path()
+            ),
+            "{uri}"
+        );
+    }
+
+    // Missing basename or conflicting DeletionDate must not resolve to a sibling entry.
+    for (uri, date) in [
+        ("trash:///report.3.txt", None),
+        ("trash:///report.2.txt", Some("2026-01-01T10:00:00")),
+        ("trash:///report.txt", Some("2026-01-01T12:00:00")),
+    ] {
+        assert!(
+            discover_trash_item(
+                &Location::uri(uri),
+                TrashDiscoveryHint {
+                    orig_path: Some(&orig),
+                    deletion_date: date,
+                    ..TrashDiscoveryHint::default()
+                },
+                &ctx,
+            )
+            .is_err(),
+            "{uri} @ {date:?}"
+        );
+    }
+
+    // Without a basename filter, find_trash_item_by_orig_path uses DeletionDate and rejects ties.
+    assert!(
+        find_trash_item_by_orig_path(&home_trash, &orig, TrashItemLookup::default()).is_none(),
+        "ambiguous orig_path without basename or DeletionDate must not guess"
+    );
+    assert_eq!(
+        find_trash_item_by_orig_path(
+            &home_trash,
+            &orig,
+            TrashItemLookup {
+                expected_name: None,
+                deletion_date: Some("2026-01-01T10:00:00"),
+            },
+        )
+        .map(|hit| hit.source_path),
+        Some(home_trash.join("files/report.txt"))
+    );
+    assert!(
+        find_trash_item_by_orig_path(
+            &home_trash,
+            &orig,
+            TrashItemLookup {
+                expected_name: None,
+                deletion_date: Some("2026-01-01T11:00:00"),
+            },
+        )
+        .is_none(),
+        "two entries sharing orig_path and DeletionDate must tie when basename is omitted"
+    );
+    assert!(
+        find_trash_item_by_orig_path(
+            &home_trash,
+            &orig,
+            TrashItemLookup {
+                expected_name: None,
+                deletion_date: Some("2026-01-01T12:00:00"),
+            },
+        )
+        .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn fallback_discovery_handles_cross_root_dates_gvfs_volume_uris_and_mismatched_metadata()
+-> std::io::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let mount = fixture.path().canonicalize()?;
+    let uid = rustix::process::getuid().as_raw();
+    let home_trash = make_trash(mount.join("home-trash"));
+    let vol_trash = make_trash(mount.join(format!(".Trash-{uid}")));
+    let shared_trash = make_trash(mount.join(".Trash").join(uid.to_string()));
+    fs::set_permissions(mount.join(".Trash"), fs::Permissions::from_mode(0o1777))?;
+    let orig = mount.join("Documents/report.txt");
+    let orig_str = orig.display().to_string();
+    let ctx = context_for(&home_trash, uid, &mount);
+
+    write_trash_item(
+        &home_trash,
+        "report.txt",
+        &orig_str,
+        "2026-01-01T10:00:00",
+        b"home",
+    )?;
+    write_trash_item(
+        &vol_trash,
+        "report.txt",
+        "Documents/report.txt",
+        "2026-01-01T11:00:00",
+        b"vol-1",
+    )?;
+    write_trash_item(
+        &vol_trash,
+        "report.2.txt",
+        "Documents/report.txt",
+        "2026-01-01T11:00:00",
+        b"vol-2",
+    )?;
+    write_trash_item(
+        &vol_trash,
+        "report copy.txt",
+        "Documents/report.txt",
+        "2026-01-01T11:00:00",
+        b"vol-3",
+    )?;
+    write_trash_item(
+        &shared_trash,
+        "report.txt",
+        "Documents/report.txt",
+        "2026-01-01T11:00:00",
+        b"shared-1",
+    )?;
+    write_trash_item(
+        &shared_trash,
+        "report.2.txt",
+        "Documents/report.txt",
+        "2026-01-01T11:00:00",
+        b"shared-2",
+    )?;
+
+    // DeletionDate disambiguates a plain trash:/// URI across trash roots, while ties are rejected.
+    let home_hit = discover_trash_item(
+        &Location::uri("trash:///report.txt"),
+        TrashDiscoveryHint {
+            orig_path: Some(&orig),
+            deletion_date: Some("2026-01-01T10:00:00"),
+            ..TrashDiscoveryHint::default()
+        },
+        &ctx,
+    )
+    .expect("unique home date");
+    assert_eq!(home_hit.source_path, home_trash.join("files/report.txt"));
+
+    for date in [
+        None,
+        Some("2026-01-01T11:00:00"),
+        Some("2026-01-01T12:00:00"),
+    ] {
+        assert!(
+            discover_trash_item(
+                &Location::uri("trash:///report.txt"),
+                TrashDiscoveryHint {
+                    orig_path: Some(&orig),
+                    deletion_date: date,
+                    ..TrashDiscoveryHint::default()
+                },
+                &ctx,
+            )
+            .is_err(),
+            "ambiguous or unmatched date {date:?} across roots must fail"
+        );
+    }
+
+    // GVfs volume-trash URIs distinguish both trash root and basename even with identical dates.
+    for target in [
+        vol_trash.join("files/report.txt"),
+        vol_trash.join("files/report.2.txt"),
+        vol_trash.join("files/report copy.txt"),
+        shared_trash.join("files/report.txt"),
+        shared_trash.join("files/report.2.txt"),
+    ] {
+        let hit = discover_trash_item(
+            &gvfs_volume_trash_uri(&target),
+            TrashDiscoveryHint {
+                orig_path: Some(&orig),
+                deletion_date: Some("2026-01-01T11:00:00"),
+                ..TrashDiscoveryHint::default()
+            },
+            &ctx,
+        )
+        .expect("volume gvfs uri");
+        assert_eq!(hit.source_path, target);
+    }
+
+    // A basename match whose .trashinfo contradicts orig_path must not be returned via fallback.
+    let single_home = make_trash(mount.join("single-home"));
+    let single_ctx = context_for(&single_home, uid, &mount);
+    write_trash_item(
+        &single_home,
+        "other.txt",
+        "/elsewhere/other.txt",
+        "2026-01-01T09:00:00",
+        b"other",
+    )?;
+    assert!(
+        discover_trash_item(
+            &Location::uri("trash:///other.txt"),
+            TrashDiscoveryHint {
+                orig_path: Some(&mount.join("Documents/other.txt")),
+                ..TrashDiscoveryHint::default()
+            },
+            &single_ctx,
+        )
+        .is_err()
+    );
     Ok(())
 }
