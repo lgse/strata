@@ -80,9 +80,8 @@ pub(super) fn beside_birth(
     attributes.filter(|_| recorded.birth.is_some_and(|birth| birth != (0, 0)))
 }
 
-/// Attributes usable to confirm a placed or set-aside entry: always usable
-/// alongside an exact identity match, and across a renewed inode only when
-/// paired with a reported birth time.
+/// What may vouch for an entry that was set aside or placed: its size and time beside the exact
+/// identity, and across a renumbering only beside a reported birth time.
 pub(super) fn checked_attributes(
     recorded: LocalFileIdentity,
     attributes: Option<Attributes>,
