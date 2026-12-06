@@ -168,8 +168,38 @@ impl LocalReplace<'_> {
                 Ok(None)
             }
             SourcePlaced::CopyAfterTrash(trashed) => Ok(Some(Removal::Trashed(trashed))),
+            SourcePlaced::FailedAfterTrash(trashed, error) => {
+                (self.on_replaced)(ReplacedOriginal::Trashed(trashed), None);
+                Err(error)
+            }
             SourcePlaced::PutBack => Ok(Some(Removal::Without(Displacement::SetAside))),
         }
+    }
+
+    fn fail_after_removal(&self, error: glib::Error, removal: Removal) -> glib::Error {
+        match removal {
+            Removal::Trashed(trashed) => {
+                (self.on_replaced)(ReplacedOriginal::Trashed(trashed), None);
+                original_in_trash(&crate::services::gio_error_detail(&error))
+            }
+            _ => error,
+        }
+    }
+
+    async fn open_barrier(
+        &self,
+        removal: Removal,
+    ) -> Result<Option<copy_engine::Barrier>, glib::Error> {
+        if !self.move_source && matches!(removal, Removal::Trashed(_)) {
+            return Ok(None);
+        }
+        let parent = split_local_path(&self.target_path)
+            .map_err(|error| self.fail_after_removal(error, removal))?
+            .0;
+        copy_engine::barrier(parent)
+            .await
+            .map(Some)
+            .map_err(|error| self.fail_after_removal(error, removal))
     }
 
     async fn remove_set_aside(&self, plan: &ReplacePlan, aside: placement::SetAside) {
@@ -199,10 +229,7 @@ impl LocalReplace<'_> {
         removal: Removal,
     ) -> Result<Owed, glib::Error> {
         let mut owed = Owed::default();
-        if self.move_source || !matches!(removal, Removal::Trashed(_)) {
-            owed.barrier =
-                Some(copy_engine::barrier(split_local_path(&self.target_path)?.0).await?);
-        }
+        owed.barrier = self.open_barrier(removal).await?;
         let progress = self.copying.progress.clone();
         let durability = Durability {
             // A Trash attempt that falls back syncs the stage then.
@@ -217,13 +244,22 @@ impl LocalReplace<'_> {
             target_path: &self.target_path,
             cancellable: self.cancellable,
         };
-        let (replaced, (sources, report)) = replace_through_stage(
+        let (replaced, (sources, report)) = match replace_through_stage(
             target,
             removal,
             (&self.source_path, self.move_source),
             (self.copying, durability),
         )
-        .await?;
+        .await
+        {
+            Ok(result) => result,
+            Err(failure) => {
+                if let Some(trashed) = failure.trashed {
+                    (self.on_replaced)(ReplacedOriginal::Trashed(*trashed), None);
+                }
+                return Err(failure.error);
+            }
+        };
         (self.on_replaced)(replaced.original, replaced.placed);
         if let Some(progress) = &progress {
             progress.report(report);
