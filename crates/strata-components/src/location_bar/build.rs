@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use rune::{Chord, Cx, El, Mods, Tx, el};
+use rune::{Chord, Cx, El, Mods, PointerEvent, Tx, el};
 use strata_kit::look::Look;
 
 use super::data::{LocationLabels, Trail};
@@ -28,6 +28,11 @@ pub(crate) fn route<S>(emit: &Emit<S>, s: &mut S, polled: Polled, tx: &mut Tx) {
     for intent in polled.intents {
         emit(s, intent, tx);
     }
+}
+
+/// Whether a press an `on_any_press` observer saw landed on the observing element.
+pub(crate) fn pressed_inside(p: &PointerEvent) -> bool {
+    (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y)
 }
 
 /// The key of ancestor crumb `i` (its button and drop zone) under the bar keyed `key`.
@@ -170,6 +175,9 @@ impl<'a, S: 'static> LocationBar<'a, S> {
             .window_drag()
             .on_pointer_move_local(move |s: &mut S, p, tx: &mut Tx| {
                 let polled = move_access(s).space_moved(p.window_x, p.window_y, p.pressing);
+                if !polled.changed {
+                    tx.live_only();
+                }
                 route(&move_emit, s, polled, tx);
             })
             .child(body);

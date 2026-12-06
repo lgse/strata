@@ -113,9 +113,10 @@ pub struct LocationBarState {
     spring: Option<Spring>,
     /// When "Path copied" showed, on `Tx::clock`.
     copied: Option<f64>,
-    /// Where a press on the crumbs' empty space began, in window points.
+    /// Where the press that opened the entry from the crumbs' empty space began, in window points.
     space_press: Option<(f32, f32)>,
-    /// Whether the current press is inside the completion popup.
+    /// The press being observed landed on the completion popup, whose observer runs before the
+    /// entry's (Rune notifies the topmost first).
     popup_press: bool,
     reveal: bool,
     /// Navigations so far: the crumb row's key, so each new trail mounts afresh.
@@ -431,15 +432,14 @@ impl LocationBarState {
         self.copied = Some(now);
     }
 
-    /// A primary press on the crumbs' empty space opens the entry, while the header's
-    /// deferred window drag still owns a drag past Rune's threshold.
+    /// Opens the entry on the press, as Rune's press observers see no release;
+    /// [`Self::space_moved`] closes it again if the press turns into a window drag.
     pub(crate) fn begin_space_edit(&mut self, text: &str, x: f32, y: f32) -> Polled {
         let out = self.begin_edit(text);
         self.space_press = Some((x, y));
         out
     }
 
-    /// Cancels an entry opened by the empty space once that press becomes a window drag.
     pub(crate) fn space_moved(&mut self, x: f32, y: f32, pressing: bool) -> Polled {
         if !pressing {
             self.space_press = None;
@@ -455,12 +455,11 @@ impl LocationBarState {
         Polled::default()
     }
 
-    /// Notes whether the current press is inside the completion popup.
     pub(crate) fn set_popup_press(&mut self, inside: bool) {
         self.popup_press = inside;
     }
 
-    /// A press anywhere while editing: outside the entry and its popup cancels it.
+    /// A primary press anywhere in the window: outside the entry and its popup, it cancels the edit.
     pub(crate) fn outside_press(&mut self, inside_entry: bool) -> Polled {
         self.space_press = None;
         let inside_popup = std::mem::take(&mut self.popup_press);

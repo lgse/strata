@@ -4,7 +4,7 @@ use rune::{El, Key, KeyEvent, PointerButton, Tx, row};
 use rune_kit::TextInput;
 use strata_kit::icons::IconName;
 
-use super::build::{Ctx, field_key, option_key, route};
+use super::build::{Ctx, field_key, option_key, pressed_inside, route};
 use super::completion::Command;
 use super::state::Polled;
 use crate::header;
@@ -67,8 +67,7 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
             if button != PointerButton::Primary {
                 return;
             }
-            let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
-            let polled = access(s).outside_press(inside);
+            let polled = access(s).outside_press(pressed_inside(&p));
             route(&outside_emit, s, polled, tx);
         })
 }

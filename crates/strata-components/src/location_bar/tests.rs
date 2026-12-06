@@ -200,9 +200,11 @@ struct CrumbHost {
     with_scroller: bool,
     intents: Vec<LocationIntent>,
     secondary_hits: u32,
+    views: std::cell::Cell<u32>,
 }
 
 fn crumb_view(h: &CrumbHost, cx: &mut rune::Cx<CrumbHost>) -> rune::El {
+    h.views.set(h.views.get() + 1);
     let mut layer = Vec::new();
     let bar = LocationBar::new(
         "loc",
@@ -277,6 +279,7 @@ fn mount(
         with_scroller: scroller,
         intents: Vec::new(),
         secondary_hits: 0,
+        views: std::cell::Cell::new(0),
     };
     let mut rt = rune::Runtime::new(host, crumb_view, size, rune::Env::default());
     frames(&mut rt, 4);
@@ -321,8 +324,20 @@ fn assert_current_visible(rt: &rune::Runtime<CrumbHost>) {
 #[test]
 fn empty_space_click_edits_drag_cancels_and_outside_press_dismisses() {
     let mut rt = mount(short_trail(), (500.0, 220.0), true, false, false);
+    rt.check_live_only(false);
     let (x, y) = center(&rt, "loc-crumbs-space");
     rt.pointer_move(x, y);
+    frames(&mut rt, 1);
+    let views = rt.state.views.get();
+    for dx in 1..=4 {
+        rt.pointer_move(x + dx as f32, y);
+        frames(&mut rt, 1);
+    }
+    assert_eq!(
+        rt.state.views.get(),
+        views,
+        "pointer motion over the bar rebuilds nothing"
+    );
     rt.pointer_down(x, y);
     frames(&mut rt, 1);
     assert!(rt.state.state.editing());
@@ -588,6 +603,7 @@ fn overflowing_breadcrumbs_stay_unclipped_quiet_at_rest_and_interactive() {
             with_scroller: false,
             intents: Vec::new(),
             secondary_hits: 0,
+            views: std::cell::Cell::new(0),
         };
         let mut rt = rune::Runtime::new(host, crumb_view, (width, height), rune::Env::default());
         frames(&mut rt, 6);

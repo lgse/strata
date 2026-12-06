@@ -6,7 +6,7 @@ use rune::{
 };
 use strata_kit::icons::IconName;
 
-use super::build::{Ctx, crumb_key, route};
+use super::build::{Ctx, crumb_key, pressed_inside, route};
 use super::data::{CRUMB_CHARS, Crumb, elide_middle};
 use super::drops;
 use super::intent::{LocationIntent, Via};
@@ -98,7 +98,7 @@ fn trail_content<S: 'static>(cx: &Ctx<'_, S>, viewport: &str) -> El {
             content = content.child(gap(cx, format!("gap-{i}")));
         }
     }
-    // Passive observation keeps the space bare, so a drag still reaches the header's window drag.
+    // An observer leaves the space bare, so a drag from it still moves the window.
     let (space_access, space_emit, space_text) =
         (cx.access, cx.emit.clone(), cx.trail.text.clone());
     content = content.child(
@@ -108,8 +108,7 @@ fn trail_content<S: 'static>(cx: &Ctx<'_, S>, viewport: &str) -> El {
             .h(cx.row())
             .a11y_hidden()
             .on_any_press(move |s: &mut S, button, p, tx: &mut Tx| {
-                let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
-                if button != PointerButton::Primary || !inside {
+                if button != PointerButton::Primary || !pressed_inside(&p) {
                     return;
                 }
                 let polled = space_access(s).begin_space_edit(&space_text, p.window_x, p.window_y);
