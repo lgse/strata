@@ -53,6 +53,8 @@ use replacement::MergePlan;
 use replacement::StageOverwrite;
 use replacement::can_trash;
 #[cfg(test)]
+use replacement::gio_merge_copy;
+#[cfg(test)]
 use replacement::merge_copy;
 #[cfg(test)]
 use replacement::merge_local;

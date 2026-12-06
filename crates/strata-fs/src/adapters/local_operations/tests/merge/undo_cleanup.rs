@@ -1427,3 +1427,296 @@ fn merge_aside_put_back_surfaces_failure_when_aside_folder_disappears() -> Resul
     }
     Ok(())
 }
+
+fn has_copy_stage(dir: &Path) -> io::Result<bool> {
+    Ok(names(dir)?.iter().any(|n| n.starts_with(".strata-copy-")))
+}
+
+fn merge_gio_with(
+    src: gio::File,
+    dst: &Path,
+    copy: CopyStep,
+    cancellable: gio::Cancellable,
+) -> (Result<(), glib::Error>, Vec<MergePlan>) {
+    let (plans, on_merged) = recorded_plans();
+    let res = block_on(merge_local_with(
+        src,
+        gf(dst),
+        false,
+        cancellable,
+        None,
+        hooks(
+            NamePolicy::default(),
+            copy,
+            Rc::new(trash_stage_overwrite),
+            &on_merged,
+        ),
+    ));
+    (res, plans.take())
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn gio_resource_merge_without_trash_rolls_back_overwritten_files_on_abort()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    register_test_resources();
+    let src = || gio::File::for_uri("resource:///io/github/lgse/Strata/icons/scalable");
+    let orig = [
+        ("actions/strata-arrow-down.svg", "original action"),
+        ("apps/io.github.lgse.Strata.svg", "original app"),
+        ("stays.txt", "keep"),
+    ];
+
+    // 1. Mid-merge cancel after placing the first overwritten resource file rolls it back cleanly.
+    let root = tempfile::tempdir()?;
+    let dst = root.path().join("scalable");
+    write_files(&dst, &orig)?;
+    let cancel = gio::Cancellable::new();
+    let saw_placed = Arc::new(AtomicBool::new(false));
+    let mut q = without_trash(qd());
+    for (name, rel, old) in [
+        (
+            "strata-arrow-down.svg",
+            "actions/strata-arrow-down.svg",
+            b"original action".as_slice(),
+        ),
+        (
+            "io.github.lgse.Strata.svg",
+            "apps/io.github.lgse.Strata.svg",
+            b"original app".as_slice(),
+        ),
+    ] {
+        let (c2, seen, path) = (cancel.clone(), saw_placed.clone(), dst.join(rel));
+        q = q_after(q, Op::Rename, name, 1, move || {
+            if fs::read(&path).is_ok_and(|bytes| bytes != old) {
+                seen.store(true, Ordering::Release);
+                c2.cancel();
+            }
+        });
+    }
+    let _s = fq_at(root.path(), q);
+    let (res, plans) = merge_gio_with(src(), &dst, real_copy(), cancel);
+    let err = res.expect_err("mid-merge cancel must fail");
+    let (_, over, placed) = undo_parts(plans);
+    assert!(
+        saw_placed.load(Ordering::Acquire)
+            && was_cancelled(&err)
+            && aside_folder(&dst)?.is_none()
+            && !has_copy_stage(&dst.join("actions"))?
+            && !has_copy_stage(&dst.join("apps"))?
+            && over.is_empty()
+            && placed.is_empty()
+    );
+    assert_files(&dst, &orig, "resource cancel rollback")?;
+
+    // 2. Post-copy sync_written failure rolls back both overwritten resource files cleanly.
+    let root = tempfile::tempdir()?;
+    let dst = root.path().join("scalable");
+    write_files(&dst, &orig)?;
+    let _s = fq_at(
+        root.path(),
+        q_fail(
+            without_trash(Quirks::cifs_posix()),
+            Op::SyncData,
+            "*",
+            0,
+            Errno::IO,
+        ),
+    );
+    let (res, _) = merge_gio_with(src(), &dst, real_copy(), gio::Cancellable::new());
+    let err = res.expect_err("sync failure must fail merge");
+    assert!(
+        !err.message()
+            .contains("Originals that could not be put back")
+            && aside_folder(&dst)?.is_none()
+    );
+    assert_files(&dst, &orig, "resource sync rollback")?;
+    Ok(())
+}
+
+fn check_gio_file_and_symlink_rollback(
+    label: &str,
+    base: Quirks,
+    symlinks: bool,
+    skip: usize,
+) -> Result<(), Box<dyn Error>> {
+    let (root, src, dst) = dirs()?;
+    write_files(
+        &src,
+        &[
+            ("a.txt", "new a"),
+            ("b.txt", "new b"),
+            ("new.txt", "created"),
+            ("new_sub/c.txt", "nested"),
+        ],
+    )?;
+    write_files(
+        &dst,
+        &[
+            ("a.txt", "old a"),
+            ("b.txt", "old b"),
+            ("stays.txt", "keep"),
+        ],
+    )?;
+    if symlinks {
+        std::os::unix::fs::symlink("new-a", src.join("link_a"))?;
+        std::os::unix::fs::symlink("new-b", src.join("link_b"))?;
+        std::os::unix::fs::symlink("old-a", dst.join("link_a"))?;
+        std::os::unix::fs::symlink("old-b", dst.join("link_b"))?;
+    }
+    let cancel = gio::Cancellable::new();
+    let saw_placed = Arc::new(AtomicBool::new(false));
+    let op = if symlinks && label == "sshfs-links" {
+        Op::Symlink
+    } else {
+        Op::Rename
+    };
+    let mut q = without_trash(base);
+    if symlinks {
+        for (name, target) in [("link_a", "new-a"), ("link_b", "new-b")] {
+            let (c2, seen, path) = (cancel.clone(), saw_placed.clone(), dst.join(name));
+            q = q_after(q, op, name, skip, move || {
+                if fs::read_link(&path).ok().as_deref() == Some(Path::new(target)) {
+                    seen.store(true, Ordering::Release);
+                    c2.cancel();
+                }
+            });
+        }
+    } else {
+        for (name, body) in [
+            ("a.txt", b"new a".as_slice()),
+            ("b.txt", b"new b".as_slice()),
+        ] {
+            let (c2, seen, path) = (cancel.clone(), saw_placed.clone(), dst.join(name));
+            q = q_after(q, op, name, skip, move || {
+                if fs::read(&path).ok().as_deref() == Some(body) {
+                    seen.store(true, Ordering::Release);
+                    c2.cancel();
+                }
+            });
+        }
+    }
+    let _s = fq_at(root.path(), q);
+    let gio_copy = super::super::super::gio_merge_copy(NamePolicy::default());
+    let (res, _) = merge_gio_with(gf(&src), &dst, gio_copy, cancel);
+    let err = res.expect_err(label);
+    assert!(
+        saw_placed.load(Ordering::Acquire)
+            && was_cancelled(&err)
+            && aside_folder(&dst)?.is_none()
+            && !has_copy_stage(&dst)?,
+        "{label}: unexpected rollback state, err={:?}",
+        err.message()
+    );
+    assert_files(
+        &dst,
+        &[
+            ("a.txt", "old a"),
+            ("b.txt", "old b"),
+            ("stays.txt", "keep"),
+        ],
+        label,
+    )?;
+    if symlinks {
+        assert_eq!(
+            fs::read_link(dst.join("link_a"))?,
+            Path::new("old-a"),
+            "{label}"
+        );
+        assert_eq!(
+            fs::read_link(dst.join("link_b"))?,
+            Path::new("old-b"),
+            "{label}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn gio_merge_copy_without_trash_rolls_back_files_symlinks_and_guards_racers()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    // 1. Files, symlinks (renamed & recreated), and renewed-inode mounts roll back cleanly.
+    for (label, base, symlinks, skip) in [
+        ("ext4-files", qd(), false, 1),
+        ("exfat-files", Quirks::exfat(), false, 1),
+        ("ext4-links", qd(), true, 1),
+        ("sshfs-links", Quirks::sshfs(), true, 0),
+    ] {
+        check_gio_file_and_symlink_rollback(label, base, symlinks, skip)?;
+    }
+
+    // 2. External modification after placement is preserved instead of unlinked during rollback.
+    let (root, src, dst) = dirs()?;
+    write_files(&src, &[("a.txt", "new a"), ("b.txt", "new b")])?;
+    write_files(&dst, &[("a.txt", "old a"), ("b.txt", "old b")])?;
+    let cancel = gio::Cancellable::new();
+    let touched = Arc::new(std::sync::Mutex::new(None::<&'static str>));
+    let mut q = without_trash(qd());
+    for name in ["a.txt", "b.txt"] {
+        let (c2, t2, path) = (cancel.clone(), touched.clone(), dst.join(name));
+        q = q_after(q, Op::Rename, name, 1, move || {
+            let mut slot = t2.lock().expect("ok");
+            if slot.is_none() && path.exists() {
+                fs::write(&path, b"theirs, longer").expect("write racer");
+                *slot = Some(name);
+                c2.cancel();
+            }
+        });
+    }
+    let _s = fq_at(root.path(), q);
+    let gio_copy = super::super::super::gio_merge_copy(NamePolicy::default());
+    let (res, _) = merge_gio_with(gf(&src), &dst, gio_copy, cancel);
+    let err = res.expect_err("raced rollback must preserve original in aside");
+    let aside = aside_folder(&dst)?.ok_or("aside preserved")?;
+    let modified = touched.lock().expect("ok").ok_or("modified name")?;
+    let other = if modified == "a.txt" {
+        "b.txt"
+    } else {
+        "a.txt"
+    };
+    let orig_modified = if modified == "a.txt" {
+        "old a"
+    } else {
+        "old b"
+    };
+    let orig_other = if other == "a.txt" { "old a" } else { "old b" };
+    assert!(err.message().contains(&aside) && !has_copy_stage(&dst)?);
+    assert_files(
+        &dst,
+        &[
+            (modified, "theirs, longer"),
+            (other, orig_other),
+            (&format!("{aside}/{modified}"), orig_modified),
+        ],
+        "raced after place",
+    )?;
+
+    // 3. External file arriving before placement is never overwritten and keeps original in aside.
+    let (root, src, dst) = dirs()?;
+    write_files(&src, &[("a.txt", "new a"), ("b.txt", "new b")])?;
+    write_files(&dst, &[("a.txt", "old a"), ("b.txt", "old b")])?;
+    let d2 = dst.clone();
+    let _s = fq_at(
+        root.path(),
+        q_before(without_trash(qd()), Op::Rename, "a.txt", 1, move || {
+            fs::write(d2.join("a.txt"), b"racer").expect("write racer");
+        }),
+    );
+    let gio_copy = super::super::super::gio_merge_copy(NamePolicy::default());
+    let (res, _) = merge_gio_with(gf(&src), &dst, gio_copy, gio::Cancellable::new());
+    let err = res.expect_err("existing racer must fail placement");
+    let aside = aside_folder(&dst)?.ok_or("aside preserved")?;
+    assert!(err.message().contains(&aside) && !has_copy_stage(&dst)?);
+    assert_files(
+        &dst,
+        &[
+            ("a.txt", "racer"),
+            ("b.txt", "old b"),
+            (&format!("{aside}/a.txt"), "old a"),
+        ],
+        "raced before place",
+    )?;
+    Ok(())
+}

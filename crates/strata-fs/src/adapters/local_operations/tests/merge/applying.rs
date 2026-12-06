@@ -10,22 +10,7 @@ fn engine_copy(names: NamePolicy) -> CopyStep {
 }
 
 fn gio_merge_copy(names: NamePolicy) -> CopyStep {
-    Rc::new(move |src, dst, _: super::super::super::MergeCopy, c| {
-        let names = super::super::super::GioNames::new(names.clone(), Default::default());
-        Box::pin(async move {
-            super::super::super::copy_recursively_with_progress(
-                src,
-                dst,
-                super::super::super::CopyInto::Existing,
-                c,
-                super::super::super::CopyRecord::Nothing,
-                None,
-                names,
-            )
-            .await
-            .map(|()| MergeCopied::default())
-        })
-    })
+    super::super::super::gio_merge_copy(names)
 }
 
 fn merge_fixing(
@@ -251,7 +236,7 @@ fn merging_unites_recurses_moves_rejects_files_and_handles_staging_failures()
 fn non_native_resource_merge_claims_no_provenance_and_keeps_unproven_copies_on_undo()
 -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    gio::resources_register_include!("strata.gresource")?;
+    register_test_resources();
     let root = tempfile::tempdir()?;
     let target = root.path().join("brand");
     let over = target.join("strata-logo-white.svg");
