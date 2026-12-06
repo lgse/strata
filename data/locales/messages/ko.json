@@ -761,6 +761,7 @@
   "The file “%{path}” belongs to another user": "파일 “%{path}”은(는) 다른 사용자의 소유입니다",
   "The folder association did not change (current value: %{value})": "폴더 연결이 변경되지 않았습니다(현재 값: %{value})",
   "The folder check stopped unexpectedly": "폴더 확인이 예기치 않게 중지되었습니다",
+  "The folder is a mount point or a separate volume": "폴더가 마운트 지점이거나 별도의 볼륨입니다",
   "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "폴더를 병합했지만 되돌려 놓지 못한 원본은 “%{folder}”에 있습니다: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "폴더를 병합했지만 “%{folder}”에서 대체된 원본을 제거할 수 없습니다: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "inotify 감시 한도(%{limit})가 낮아 일부 폴더가 자동으로 새로 고쳐지지 않을 수 있습니다.",

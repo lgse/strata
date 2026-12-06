@@ -66,7 +66,7 @@ fn assert_device_boundary_refusal() -> Result<(), Box<dyn Error>> {
     };
     assert!(deleted_locations.is_empty());
     assert!(
-        message.contains("tree/sub/subvol: The destination is on a different file system"),
+        message.contains("tree/sub/subvol: The folder is a mount point or a separate volume"),
         "{message}"
     );
     assert!(!message.contains("changed"), "{message}");
@@ -80,6 +80,9 @@ fn assert_device_boundary_refusal() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(scope.count(Op::Names), 0);
     assert_eq!(fs::read(subvol.join("sentinel"))?, b"keep");
+
+    perm_del(subvol.clone(), None)?;
+    assert!(!subvol.exists());
     Ok(())
 }
 
@@ -99,7 +102,7 @@ fn assert_xdev_open_refusal() -> Result<(), Box<dyn Error>> {
     let err = perm_del(tree, None).expect_err("must refuse EXDEV");
     let text = err.to_string();
     assert!(
-        text.contains("mnt") && text.contains("different file system"),
+        text.contains("mnt") && text.contains("mount point"),
         "{text}"
     );
     assert!(!text.contains("changed"), "{text}");
@@ -163,7 +166,7 @@ fn bind_mount_boundary_in_mount_namespace() -> Result<(), Box<dyn Error>> {
         panic!("expected CompletedWithErrors, got {events:?}");
     };
     assert!(
-        message.contains("tree/mnt: The destination is on a different file system"),
+        message.contains("tree/mnt: The folder is a mount point or a separate volume"),
         "{message}"
     );
     assert_eq!(
@@ -179,12 +182,12 @@ fn bind_mount_boundary_in_mount_namespace() -> Result<(), Box<dyn Error>> {
 
     // Nested mount of a different filesystem must also not be descended into.
     let err = perm_del(tmpfs_tree, None).expect_err("must refuse nested tmpfs mount");
-    assert!(err.to_string().contains("different file system"), "{err}");
+    assert!(err.to_string().contains("mount point"), "{err}");
     assert_eq!(fs::read(tmpfs_mnt.join("sentinel"))?, b"tmpfs-keep");
 
     // Deleting a mountpoint directly must fail before wiping its contents.
     let err = perm_del(direct_mnt.clone(), None).expect_err("must refuse mountpoint root");
-    assert!(err.to_string().contains("different file system"), "{err}");
+    assert!(err.to_string().contains("mount point"), "{err}");
     assert_eq!(fs::read(outside.join("sentinel"))?, b"keep");
 
     // Deleting a normal directory *inside* a bind mount must still succeed.

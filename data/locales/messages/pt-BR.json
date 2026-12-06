@@ -761,6 +761,7 @@
   "The file “%{path}” belongs to another user": "O arquivo “%{path}” pertence a outro usuário",
   "The folder association did not change (current value: %{value})": "A associação de pastas não foi alterada (valor atual: %{value})",
   "The folder check stopped unexpectedly": "A verificação da pasta parou inesperadamente",
+  "The folder is a mount point or a separate volume": "A pasta é um ponto de montagem ou um volume separado",
   "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "As pastas foram mescladas, mas os originais que não puderam ser devolvidos ao lugar estão em “%{folder}”: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "As pastas foram mescladas, mas não foi possível remover os originais substituídos de “%{folder}”: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "O limite de monitoramento do inotify é %{limit}, então algumas pastas podem não ser atualizadas automaticamente.",

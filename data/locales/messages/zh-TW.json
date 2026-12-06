@@ -733,6 +733,7 @@
   "The file “%{path}” belongs to another user": "檔案“%{path}”屬於其他使用者",
   "The folder association did not change (current value: %{value})": "資料夾關聯未變更（目前值：%{value}）",
   "The folder check stopped unexpectedly": "資料夾檢查意外停止",
+  "The folder is a mount point or a separate volume": "該資料夾是掛載點或獨立的磁碟區",
   "The installed package decides the release channel.": "已安裝的套件決定發行頻道。",
   "The interpreter “%{program}” was not found. Install it, or point the action at an interpreter that exists": "找不到解譯器“%{program}”。請安裝它，或將動作指向存在的解譯器",
   "The item was copied, but its staging copy could not be removed: %{error}": "項目已複製，但其暫存副本無法移除：%{error}",
