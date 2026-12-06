@@ -103,16 +103,7 @@ impl Copy {
         identity: LocalFileIdentity,
         descendants: impl IntoIterator<Item = (PathBuf, LocalFileIdentity)>,
     ) -> Ownership {
-        let descendants = descendants.into_iter().collect::<Vec<_>>();
-        let written = lock(&self.written);
-        let states = std::iter::once((PathBuf::new(), identity))
-            .chain(descendants.iter().cloned())
-            .filter_map(|(path, identity)| {
-                let (known, state) = written.get(&(identity.device, identity.inode))?;
-                (*known == identity).then_some((path, *state))
-            })
-            .collect::<Vec<_>>();
-        Ownership::created(identity, descendants).with_states(states)
+        Ownership::created(identity, descendants).with_written(&lock(&self.written))
     }
 
     pub(super) fn uncounted(&self) -> Arc<Self> {

@@ -684,11 +684,24 @@ impl Ownership {
         }
     }
 
-    pub(super) fn with_states(
+    pub(super) fn with_written(
         mut self,
-        states: impl IntoIterator<Item = (PathBuf, State)>,
+        written: &HashMap<(u64, u64), (LocalFileIdentity, State)>,
     ) -> Self {
-        self.states.extend(states);
+        let lookup = |identity: LocalFileIdentity| {
+            let (known, state) = written.get(&(identity.device, identity.inode))?;
+            (*known == identity).then_some(*state)
+        };
+        if let Some(identity) = self.identity
+            && let Some(state) = lookup(identity)
+        {
+            self.states.insert(PathBuf::new(), state);
+        }
+        for (path, &identity) in &self.descendants {
+            if let Some(state) = lookup(identity) {
+                self.states.insert(path.clone(), state);
+            }
+        }
         self
     }
 
@@ -702,51 +715,6 @@ impl Ownership {
             owned.states.insert(PathBuf::new(), State::of(stat));
         }
         owned
-    }
-
-    pub(super) fn capture(
-        fs: &dyn FsOps,
-        at: Entry<'_>,
-        identity: LocalFileIdentity,
-    ) -> Result<Self, Failure> {
-        let stat = fs.stat(at, false)?;
-        if stat.identity != identity {
-            return Err(Failure::Changed);
-        }
-        let mut ownership = Self::of(&stat);
-        if identity.kind == FileType::Directory {
-            let dir = fs.open_dir(at)?;
-            if fs.stat_fd(dir.as_fd())?.identity != identity {
-                return Err(Failure::Changed);
-            }
-            ownership.read_children(fs, dir.as_fd(), Path::new(""))?;
-        }
-        Ok(ownership)
-    }
-
-    fn read_children(
-        &mut self,
-        fs: &dyn FsOps,
-        dir: BorrowedFd<'_>,
-        path: &Path,
-    ) -> Result<(), Failure> {
-        for (name, _) in fs.list(dir)? {
-            let at = Entry { dir, name: &name };
-            let stat = fs.stat(at, false)?;
-            let path = path.join(&name);
-            self.descendants.insert(path.clone(), stat.identity);
-            if has_state(stat.kind) {
-                self.states.insert(path.clone(), State::of(&stat));
-            }
-            if stat.is_directory() {
-                let child = fs.open_dir(at)?;
-                if fs.stat_fd(child.as_fd())?.identity != stat.identity {
-                    return Err(Failure::Changed);
-                }
-                self.read_children(fs, child.as_fd(), &path)?;
-            }
-        }
-        Ok(())
     }
 
     /// An entry the operation renamed afterwards keeps its identity under its new name.

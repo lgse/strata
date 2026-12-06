@@ -82,7 +82,7 @@ pub(super) struct Tree {
     restrictive: Mutex<Vec<(usize, Restrictive)>>,
     links: Links,
     scopes: AtomicUsize,
-    created: Option<Arc<Created>>,
+    created: Mutex<HashMap<usize, Arc<Created>>>,
     stages: Mutex<Vec<StagedSibling>>,
     placed: Mutex<Vec<PathBuf>>,
     copies: Mutex<Vec<manifest::Published>>,
@@ -102,9 +102,27 @@ impl Tree {
         self.links.probe_in(mount.key, dir);
     }
 
-    fn made(&self, path: &Path, identity: LocalFileIdentity) {
-        if let Some(created) = &self.created {
+    fn track_created(&self, scope: usize) {
+        lock(&self.created).insert(scope, Arc::new(Created::default()));
+    }
+
+    fn take_created(&self, scope: usize) -> Option<Arc<Created>> {
+        lock(&self.created).remove(&scope)
+    }
+
+    fn has_created(&self, scope: usize) -> bool {
+        lock(&self.created).contains_key(&scope)
+    }
+
+    fn made(&self, scope: usize, path: &Path, identity: LocalFileIdentity) {
+        if let Some(created) = lock(&self.created).get(&scope).cloned() {
             created.add(path.to_path_buf(), identity);
+        }
+    }
+
+    fn unmake(&self, scope: usize, path: &Path) {
+        if let Some(created) = lock(&self.created).get(&scope).cloned() {
+            created.remove_path(path);
         }
     }
 
@@ -224,13 +242,17 @@ pub(super) fn walk(
     created: Option<Arc<Created>>,
     root: impl FnOnce(Arc<Tree>) -> TreeJob,
 ) -> (Result<(), glib::Error>, Walked) {
+    let mut tracked = HashMap::new();
+    if let Some(created) = created {
+        tracked.insert(0, created);
+    }
     let tree = Arc::new(Tree {
         copy: copy.clone(),
         workers: workers.max(1),
         restrictive: Mutex::default(),
         links: Links::default(),
         scopes: AtomicUsize::new(0),
-        created,
+        created: Mutex::new(tracked),
         stages: Mutex::default(),
         placed: Mutex::default(),
         copies: Mutex::default(),

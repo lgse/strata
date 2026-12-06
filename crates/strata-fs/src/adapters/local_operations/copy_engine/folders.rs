@@ -158,11 +158,43 @@ pub(super) fn fill(
 }
 
 #[derive(Default)]
-pub(super) struct Created(pub(super) Mutex<Vec<(PathBuf, LocalFileIdentity)>>);
+pub(super) struct Created(pub(super) Mutex<HashMap<PathBuf, LocalFileIdentity>>);
 
 impl Created {
     pub(super) fn add(&self, path: PathBuf, identity: LocalFileIdentity) {
-        lock(&self.0).push((path, identity));
+        lock(&self.0).insert(path, identity);
+    }
+
+    pub(super) fn remove_path(&self, path: &Path) {
+        lock(&self.0).remove(path);
+    }
+
+    pub(super) fn child(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+        current: LocalFileIdentity,
+    ) -> Option<(LocalFileIdentity, Vec<(PathBuf, LocalFileIdentity)>)> {
+        let made = lock(&self.0);
+        let requested = parent.join(name);
+        let (root_path, identity) = match made.get(&requested) {
+            Some(&identity) => (requested.as_path(), identity),
+            None => made
+                .iter()
+                .find(|(path, id)| **id == current && path.parent() == Some(parent))
+                .map(|(path, id)| (path.as_path(), *id))?,
+        };
+        let descendants = if identity.kind == FileType::Directory {
+            made.iter()
+                .filter_map(|(path, id)| {
+                    let relative = path.strip_prefix(root_path).ok()?;
+                    (!relative.as_os_str().is_empty()).then(|| (relative.to_path_buf(), *id))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some((identity, descendants))
     }
 
     pub(super) fn remove(
@@ -184,7 +216,9 @@ impl Created {
         if !mount.may_be(root.identity, &opened) {
             return Err(placement_error(PlaceError::Changed));
         }
-        let mut made = std::mem::take(&mut *lock(&self.0));
+        let mut made = std::mem::take(&mut *lock(&self.0))
+            .into_iter()
+            .collect::<Vec<_>>();
         made.sort_by(|(left, _), (right, _)| {
             let depth = |path: &Path| path.components().count();
             depth(right)
