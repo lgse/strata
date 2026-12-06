@@ -280,3 +280,114 @@ fn restore_keeps_unrestorable_changed_occupied_and_confined_trash_items()
     );
     Ok(())
 }
+
+fn lookup_trash_entry(
+    trash: &VolumeTrash,
+    orig: &Path,
+    originals: &HashMap<Location, ItemIdentity>,
+) -> Option<Result<Location, String>> {
+    let (root, orig, originals) = (trash.0.clone(), orig.to_path_buf(), originals.clone());
+    std::thread::spawn(move || {
+        trash_entries_at(
+            std::slice::from_ref(&root),
+            &HashSet::from([orig.clone()]),
+            &gio::Cancellable::new(),
+            &originals,
+        )
+        .remove(&orig)
+        .map(|found| {
+            found
+                .map(|entry| entry.source)
+                .map_err(|error| error.message().to_owned())
+        })
+    })
+    .join()
+    .expect("trash lookup thread")
+}
+
+#[test]
+fn trash_lookup_reports_same_second_ties_without_recorded_identity_and_resolves_newer_second()
+-> Result<(), Box<dyn Error>> {
+    let fx = tempfile::tempdir()?;
+    let trash = VolumeTrash::at(fx.path().join("Trash"))?;
+    let orig = fx.path().join("report.txt");
+    let orig_str = orig.display().to_string();
+    for (name, body) in [("report.txt", "first"), ("report.2.txt", "second")] {
+        fs::write(trash.file(name), body)?;
+        trash.add_info_at(name, &orig_str, "2026-01-01T00:00:00")?;
+    }
+
+    let empty = HashMap::new();
+    let expected_tie = "More than one item in Trash could be “report.txt”, so they were left there";
+    assert_eq!(
+        lookup_trash_entry(&trash, &orig, &empty),
+        Some(Err(expected_tie.to_owned()))
+    );
+
+    // A strictly newer deletion second clears the tie among older same-second items.
+    fs::write(trash.file("report.3.txt"), b"newest")?;
+    trash.add_info_at("report.3.txt", &orig_str, "2026-01-01T00:00:01")?;
+    assert_eq!(
+        lookup_trash_entry(&trash, &orig, &empty),
+        Some(Ok(Location::local(trash.file("report.3.txt"))))
+    );
+    Ok(())
+}
+
+#[test]
+fn trash_lookup_reports_same_second_ties_for_unvouched_exfat_folders_and_keeps_vouched_priority()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+
+    // 1. exFAT folders whose recorded identity is unproven and unvouched tie on same second,
+    //    and resolve cleanly when one has a newer deletion second.
+    let fx = tempfile::tempdir()?;
+    let _quirks = FsQuirks::install(fx.path(), Quirks::exfat());
+    let trash = VolumeTrash::at(fx.path().join("Trash"))?;
+    let orig = fx.path().join("report");
+    let orig_str = orig.display().to_string();
+    fs::create_dir(&orig)?;
+    let recorded = identity_off_main(&orig).ok_or("recorded identity")?;
+    let trashed = trash.file("report");
+    fs::rename(&orig, &trashed)?;
+    assert!(fs_quirks::evict(&trashed));
+    trash.add_info_at("report", &orig_str, "2026-01-01T00:00:00")?;
+    fs::create_dir(trash.file("report.2"))?;
+    trash.add_info_at("report.2", &orig_str, "2026-01-01T00:00:00")?;
+
+    let originals = HashMap::from([(Location::local(&orig), recorded)]);
+    let expected_tie = "More than one item in Trash could be “report”, so they were left there";
+    assert_eq!(
+        lookup_trash_entry(&trash, &orig, &originals),
+        Some(Err(expected_tie.to_owned()))
+    );
+
+    trash.add_info_at("report.2", &orig_str, "2026-01-01T00:00:01")?;
+    assert_eq!(
+        lookup_trash_entry(&trash, &orig, &originals),
+        Some(Ok(Location::local(trash.file("report.2"))))
+    );
+
+    // 2. A vouched candidate still beats newer (even tied) unvouched candidates.
+    let fx = tempfile::tempdir()?;
+    let _quirks = FsQuirks::install(fx.path(), Quirks::sshfs());
+    let trash = VolumeTrash::at(fx.path().join("Trash"))?;
+    let orig = fx.path().join("report");
+    let orig_str = orig.display().to_string();
+    fs::create_dir(&orig)?;
+    let recorded = identity_off_main(&orig).ok_or("recorded identity")?;
+    let trashed = trash.file("report");
+    fs::rename(&orig, &trashed)?;
+    trash.add_info_at("report", &orig_str, "2026-01-01T00:00:00")?;
+    for name in ["report.2", "report.3"] {
+        fs::create_dir(trash.file(name))?;
+        trash.add_info_at(name, &orig_str, "2026-01-01T00:00:02")?;
+    }
+
+    let originals = HashMap::from([(Location::local(&orig), recorded)]);
+    assert_eq!(
+        lookup_trash_entry(&trash, &orig, &originals),
+        Some(Ok(Location::local(trashed)))
+    );
+    Ok(())
+}
