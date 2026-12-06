@@ -41,8 +41,8 @@ pub fn location_for_file(file: &gio::File) -> Option<Location> {
     Some(Location::uri(sanitized))
 }
 
-/// Resolves a CLI path or URI argument, translating KDE Solid `mtp:udi=...` URIs before `gio::File`
-/// construction so `GDaemonFile` cannot normalize traversal segments beforehand.
+/// KDE Solid `mtp:udi=...` arguments are translated before a `gio::File` exists, so `GDaemonFile`
+/// cannot normalize traversal segments first.
 pub fn location_for_commandline_arg(argument: &OsStr, cwd: Option<&Path>) -> Option<Location> {
     let lossy = argument.to_string_lossy();
     if is_solid_mtp_uri(&lossy) {
@@ -64,7 +64,6 @@ pub fn location_for_commandline_arg(argument: &OsStr, cwd: Option<&Path>) -> Opt
     location_for_file(&file)
 }
 
-/// Resolves a URI argument (D-Bus `Open` / `FileManager1`), translating Solid MTP URIs pre-GIO.
 pub fn location_for_uri_arg(uri: &str) -> Option<Location> {
     if is_solid_mtp_uri(uri) {
         return resolve_solid_mtp_uri(uri);
@@ -72,7 +71,6 @@ pub fn location_for_uri_arg(uri: &str) -> Option<Location> {
     location_for_file(&gio::File::for_uri(uri))
 }
 
-/// Builds a canonical `gio::File` for a URI argument after Solid MTP translation and sanitization.
 pub fn gio_file_for_uri_arg(uri: &str) -> Option<gio::File> {
     location_for_uri_arg(uri).map(|location| gio_file_for_location(&location))
 }

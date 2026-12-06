@@ -389,8 +389,8 @@ fn is_uri_scheme_prefix(scheme: &str) -> bool {
     !scheme.contains('/') && !scheme.starts_with('.')
 }
 
-/// Redacts credentials, query, fragment, and control characters from a single raw launch or mount
-/// target without splitting on whitespace (preserving raw spaces in URI paths and native paths).
+/// [`sanitize_failure_message`] for one whole target: its spaces belong to the path, so it is not
+/// split on them. Control characters are dropped.
 pub fn sanitize_diagnostic_target(target: &str) -> String {
     let clean: String = target.chars().filter(|ch| !ch.is_control()).collect();
     if let Some((scheme, rest)) = clean.split_once("://")

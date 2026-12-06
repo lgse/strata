@@ -41,7 +41,7 @@ pub(crate) enum Opening {
     Present,
     /// An argument: a folder opens, a file is shown selected in its folder.
     Argument(Location),
-    /// An explicit launch target that could not be resolved to a valid location.
+    /// A target no location could be made from, already redacted for display.
     Unavailable(String),
     Reveal(RevealRequest),
     /// `--unlock-volume`: a window that unlocks the encrypted volume named.
