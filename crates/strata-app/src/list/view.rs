@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use rune::{El, col, text};
 use strata_components::{
-    collection::element::{Collection, LABEL, Roles, RowCx, Slot},
+    collection::element::{Collection, LABEL, Roles, RowCx, Slot, dim_hidden},
     list_table::{ListParts, ListTable},
     scroll::WheelHandoff,
 };
@@ -141,7 +141,7 @@ fn results_label(app: &App, rcx: &RowCx<'_>) -> El {
             .help(tip)
             .help_delay(strata_components::tooltip::ENTRY_DELAY_SECS);
     }
-    label
+    dim_hidden(label, rcx)
 }
 
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {

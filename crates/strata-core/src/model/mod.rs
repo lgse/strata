@@ -505,8 +505,8 @@ impl Location {
                     return false;
                 }
                 (
-                    gio::File::for_uri(&child.with_placeholder_host()),
-                    gio::File::for_uri(&root.with_placeholder_host()),
+                    gio::File::for_uri(&child.with_placeholder_normalized()),
+                    gio::File::for_uri(&root.with_placeholder_normalized()),
                 )
             }
             (None, None) => (gio::File::for_uri(uri), gio::File::for_uri(parent_uri)),

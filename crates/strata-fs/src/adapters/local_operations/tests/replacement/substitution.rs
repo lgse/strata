@@ -180,3 +180,187 @@ fn a_target_is_replaced_only_while_its_mount_still_knows_it() -> Result<(), Box<
     }
     Ok(())
 }
+
+#[test]
+fn an_exchange_that_took_effect_despite_its_error_keeps_the_original() -> Result<(), Box<dyn Error>>
+{
+    let _serial = serial()?;
+    for (errno, dir) in [
+        (Errno::IO, false),
+        (Errno::IO, true),
+        (Errno::ACCESS, false),
+        (Errno::ACCESS, true),
+    ] {
+        let row = format!("{errno:?}, folder {dir}");
+        let root = tempfile::tempdir()?;
+        let (src, tgt) = setup_pair(root.path(), dir)?;
+        let _q = FsQuirks::install(
+            root.path(),
+            without_trash(
+                TMPFS_MAGIC,
+                Quirks {
+                    lost_reply: vec![(Op::Exchange, "target", errno)],
+                    ..Quirks::default()
+                },
+            ),
+        );
+        let (res, rep) = replace_reporting(&src, &tgt, false);
+        assert_eq!(read_item(&tgt, dir)?, b"new", "{row}");
+        if errno == Errno::IO {
+            assert!(res.is_ok(), "{row}: {res:?}");
+            assert_eq!(rep, [ReplacedOriginal::Deleted], "{row}");
+            assert_eq!(names(root.path())?, ["source", "target"], "{row}");
+        } else {
+            // A refusal names no lost reply, so the swap goes unnoticed and what lies aside
+            // is not the copy: it stays for recovery.
+            assert!(res.is_err() && rep.is_empty(), "{row}: {res:?}");
+            let aside = originals_folder(root.path())?.ok_or("the original stays aside")?;
+            let original = root.path().join(aside).join("target");
+            assert_eq!(read_item(&original, dir)?, b"old", "{row}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn exchange_rollback_io_failure_evacuates_staged_copy_without_originals_leftover()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for dir in [false, true] {
+        let root = tempfile::tempdir()?;
+        let (src, tgt) = setup_pair(root.path(), dir)?;
+        let _q = FsQuirks::install(
+            root.path(),
+            without_trash(
+                TMPFS_MAGIC,
+                with_fail(
+                    Quirks {
+                        exchange: Exchange::Rejected,
+                        ..Quirks::default()
+                    },
+                    Op::Rename,
+                    "target",
+                    1,
+                    Errno::IO,
+                ),
+            ),
+        );
+        let (res, rep) = replace_reporting(&src, &tgt, false);
+        assert!(res.is_err() && rep.is_empty());
+        assert_eq!(read_item(&tgt, dir)?, b"old");
+        assert!(
+            originals_folder(root.path())?.is_none(),
+            "aborted staged copy must be cleaned/evacuated and .strata-originals-* removed"
+        );
+        if dir {
+            for extra in names(root.path())?
+                .into_iter()
+                .filter(|name| name != "source" && name != "target")
+            {
+                assert!(
+                    extra.starts_with(crate::model::hidden_names::HiddenName::Copy.prefix()),
+                    "unexpected leftover entry after dir rollback evacuation: {extra}"
+                );
+            }
+        } else {
+            assert_eq!(names(root.path())?, ["source", "target"]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn exchange_rollback_racer_exists_preserves_racer_without_originals_leftover()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let (src, tgt) = setup_pair(root.path(), false)?;
+    let stage_name = Arc::new(std::sync::Mutex::new(None::<String>));
+    let (dir_a, recorded_a) = (root.path().to_path_buf(), stage_name.clone());
+    let (dir_b, recorded_b) = (root.path().to_path_buf(), stage_name.clone());
+    let mut quirks = without_trash(
+        TMPFS_MAGIC,
+        Quirks {
+            exchange: Exchange::Rejected,
+            ..Quirks::default()
+        },
+    );
+    quirks.before.push((
+        Op::Rename,
+        "target",
+        0,
+        Box::new(move || {
+            let found = names(&dir_a)
+                .expect("ok")
+                .into_iter()
+                .find(|n| n.starts_with(".strata-copy-"));
+            *recorded_a.lock().expect("ok") = found;
+        }),
+    ));
+    quirks.before.push((
+        Op::Exchange,
+        "target",
+        0,
+        Box::new(move || {
+            let name = recorded_b.lock().expect("ok").clone().expect("stage");
+            fs::write(dir_b.join(name), b"racer").expect("ok");
+        }),
+    ));
+    let _q = FsQuirks::install(root.path(), quirks);
+    let (res, rep) = replace_reporting(&src, &tgt, false);
+    assert!(res.is_err() && rep.is_empty());
+    assert_eq!(fs::read(&tgt)?, b"old");
+    let raced = stage_name.lock().expect("ok").clone().expect("stage");
+    assert_eq!(fs::read(root.path().join(&raced))?, b"racer");
+    assert!(
+        originals_folder(root.path())?.is_none(),
+        "rollback Exists must not strand staged copy inside .strata-originals-*"
+    );
+    assert_eq!(names(root.path())?, [raced.as_str(), "source", "target"]);
+    Ok(())
+}
+
+#[test]
+fn exchange_unconfirmed_move_aside_does_not_strand_staged_copy_in_originals()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for rollback_fails in [false, true] {
+        let root = tempfile::tempdir()?;
+        let (src, tgt) = setup_pair(root.path(), false)?;
+        let dir_path = root.path().to_path_buf();
+        let mut quirks = without_trash(0x4d44, Quirks::vfat());
+        quirks.lost_reply.push((Op::Rename, "target", Errno::IO));
+        quirks.after.push((
+            Op::Rename,
+            "target",
+            0,
+            Box::new(move || {
+                let aside = originals_folder(&dir_path).expect("ok").expect("aside");
+                assert!(evict(&dir_path.join(aside).join("target")));
+            }),
+        ));
+        if rollback_fails {
+            quirks.fail.push((Op::Rename, "target", 1, Errno::IO));
+        }
+        let _q = FsQuirks::install(root.path(), quirks);
+        let (res, rep) = replace_reporting(&src, &tgt, false);
+        assert!(res.is_err() && rep.is_empty());
+        assert_eq!(fs::read(&tgt)?, b"old");
+        assert!(
+            originals_folder(root.path())?.is_none(),
+            "Unconfirmed move_aside must not strand staged copy inside .strata-originals-*"
+        );
+        let left = names(root.path())?;
+        if rollback_fails {
+            let [stage, rest @ ..] = left.as_slice() else {
+                panic!("nothing left");
+            };
+            assert!(stage.starts_with(".strata-copy-"), "{left:?}");
+            assert_eq!(fs::read(root.path().join(stage))?, b"new");
+            assert_eq!(rest, ["source", "target"]);
+        } else {
+            assert_eq!(left, ["source", "target"]);
+        }
+    }
+    Ok(())
+}

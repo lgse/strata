@@ -505,6 +505,9 @@ impl App {
             launch::Initial::Argument(location) => {
                 crate::application::open_argument(self, location)
             }
+            launch::Initial::Unavailable(target) => {
+                crate::application::open_unavailable(self, target)
+            }
             launch::Initial::Reveal(request) => crate::application::open_reveal(self, request),
             launch::Initial::Unlock(target) => {
                 tabs::session::queue_clean_start(self);

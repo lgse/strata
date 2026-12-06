@@ -80,6 +80,20 @@ pub(super) fn beside_birth(
     attributes.filter(|_| recorded.birth.is_some_and(|birth| birth != (0, 0)))
 }
 
+/// What may vouch for an entry that was set aside or placed: its size and time beside the exact
+/// identity, and across a renumbering only beside a reported birth time.
+pub(super) fn checked_attributes(
+    recorded: LocalFileIdentity,
+    attributes: Option<Attributes>,
+    current: &EntryStat,
+) -> Option<Attributes> {
+    if current.identity == recorded {
+        attributes
+    } else {
+        beside_birth(recorded, attributes)
+    }
+}
+
 /// Once `serverino` is gone, cifs keeps a replaced entry's cached number and birth.
 pub(super) fn removable(
     recorded: Recorded,
@@ -89,12 +103,21 @@ pub(super) fn removable(
 ) -> bool {
     let attributes = beside_birth(recorded.identity, recorded.attributes);
     let exact = current.identity == recorded.identity;
-    if exact && attributes.is_none() {
+    if exact && recorded.attributes.is_none() {
         return true;
     }
     let traits = traits();
-    (exact && !traits.made_up_births)
-        || unchanged(traits, recorded.identity, attributes, current)
+    if exact && !traits.made_up_births {
+        return true;
+    }
+    // Beside a made-up birth an equal number proves nothing, so the recorded size and time
+    // decide even where no birth is reported.
+    let checked = if exact {
+        recorded.attributes
+    } else {
+        attributes
+    };
+    unchanged(traits, recorded.identity, checked, current)
         || (folder_reset && birth_reset_folder(traits, recorded.identity, current))
 }
 
@@ -204,6 +227,11 @@ pub(super) fn birth_reset_folder(
         && recorded.kind == rustix::fs::FileType::Directory
         && current.identity.kind == recorded.kind
         && current.identity.device == recorded.device
+        && current.identity.inode == recorded.inode
+        && recorded
+            .handle
+            .zip(current.identity.handle)
+            .is_none_or(|(left, right)| left == right)
         && reported(recorded.birth)
         && reported(current.identity.birth)
 }

@@ -48,6 +48,8 @@ struct Host {
     takes_keys: bool,
     with_sibling: bool,
     width: f32,
+    height: f32,
+    on_other_press: Option<fn(&mut Host, &mut Tx)>,
 }
 
 fn listing(depth: u64) -> ListSource {
@@ -102,6 +104,8 @@ fn make_rt(
         takes_keys: false,
         with_sibling: sibling,
         width,
+        height: H,
+        on_other_press: None,
     };
     let mut tx = Tx::default();
     for d in 0..cols {
@@ -121,12 +125,20 @@ fn make_rt(
         |s: &Host, cx: &mut Cx<Host>| {
             let body = view_of(s.built.clone()).build(s, cx);
             if s.with_sibling {
+                let mut other = rune::el().key("other").size(s.width, 24.0).focusable(true);
+                if let Some(f) = s.on_other_press {
+                    other = other.on_press_tx(move |s: &mut Host, tx: &mut Tx| f(s, tx));
+                }
                 col()
-                    .size(s.width, H)
-                    .child(rune::el().key("other").size(s.width, 24.0).focusable(true))
-                    .child(col().w(s.width).h(H - 24.0).child(body))
+                    .w_full()
+                    .h_full()
+                    .child(other)
+                    .child(col().w(s.width).h(s.height - 24.0).child(body))
             } else {
-                col().size(s.width, H).child(body)
+                rune::row()
+                    .w_full()
+                    .h_full()
+                    .child(col().w(s.width).h(s.height).child(body))
             }
         },
         (width, H),
@@ -478,4 +490,145 @@ fn open_path_and_parent_row_fills_hover_and_context_menu() {
     rt.pointer_move(r0[0] + r0[2] * 0.5 + 2.0, r0[1] + r0[3] * 0.5);
     settle(&mut rt);
     assert!((painted_alpha(&rt) - generic.a).abs() < 1e-3);
+}
+
+fn set_strip_width(rt: &mut Runtime<Host>, width: f32) {
+    rt.update(move |s, tx| {
+        tx.instant();
+        s.width = width;
+    });
+    rt.frame(DT);
+    rt.frame(DT);
+}
+
+#[test]
+fn strip_shrink_keeps_active_column_visible() {
+    // 1. Repeated shrink / grow / shrink past the 0.5 s recheck window keeps the active column
+    // fully visible immediately even when animations are enabled.
+    let mut look = Look::fallback(false);
+    look.animations = true;
+    let mut rt = make_rt(4, 700.0, look, Some(3), false);
+    rt.frame(0.6);
+    assert_eq!(rt.state.columns.strip_offset(), 500.0);
+
+    for (width, expected_offset) in [(620.0, 580.0), (660.0, 540.0), (520.0, 680.0)] {
+        set_strip_width(&mut rt, width);
+        assert_eq!(rt.state.columns.strip_offset(), expected_offset);
+        assert_eq!(rt.state.columns.clipped_slice(3, &rt.state.look), None);
+    }
+    assert!(rt.live_only_warnings().is_empty());
+
+    // 2. Cumulative sub-0.5 px shrinks alongside height changes still trigger follow_shrink.
+    for (step, width) in [(1.0, 519.6), (2.0, 519.2)] {
+        rt.update(move |s, tx| {
+            tx.instant();
+            s.width = width;
+            s.height = H - step * 10.0;
+        });
+        rt.frame(DT);
+        rt.frame(DT);
+    }
+    assert!((rt.state.columns.strip_offset() - 680.8).abs() < 0.05);
+
+    // 3. Intermediate active column with trailing child follows shrink without snapping to show the child,
+    // and stays put when already fully visible.
+    let mut rt = make_rt(3, 600.0, Look::fallback(false), Some(1), false);
+    rt.update(|_, tx| tx.scroll_to_instant(keys::strip("t"), 0.0, 0.0));
+    rt.frame(DT);
+    set_strip_width(&mut rt, 520.0);
+    assert_eq!(rt.state.columns.strip_offset(), 80.0);
+
+    set_strip_width(&mut rt, 600.0);
+    rt.update(|_, tx| tx.scroll_to_instant(keys::strip("t"), 300.0, 0.0));
+    rt.frame(DT);
+    set_strip_width(&mut rt, 520.0);
+    assert_eq!(rt.state.columns.strip_offset(), 300.0);
+
+    // 4. Active column wider than the narrowed viewport keeps its leading edge aligned.
+    let mut rt = make_rt(2, 450.0, Look::fallback(false), Some(1), false);
+    rt.update(|s, tx| {
+        s.columns.set_column_width(1, 450.0);
+        s.columns.reveal_active(&s.look, tx);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.columns.strip_offset(), 300.0);
+    set_strip_width(&mut rt, 350.0);
+    assert_eq!(rt.state.columns.strip_offset(), 300.0);
+}
+
+#[test]
+fn pending_reveal_and_inflight_glide_preserve_layout_timing() {
+    // 1. reveal_active from an in-frame press handler survives commit and the next-frame initial
+    // poll so on_strip_layout reveals on the subsequent layout report (even on a grow).
+    let mut look = Look::fallback(false);
+    look.animations = false;
+    let mut rt = make_rt(4, 700.0, look, Some(3), true);
+    rt.update(|s, tx| {
+        s.width = 500.0;
+        tx.instant();
+    });
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        tx.scroll_to_instant(keys::strip("t"), 0.0, 0.0);
+        s.on_other_press = Some(|s, tx| {
+            // Grow the strip while calling reveal_active: only pending_reveal (not follow_shrink)
+            // can scroll to column 3 on a grow.
+            tx.instant();
+            s.width = 600.0;
+            s.columns.reveal_active(&s.look, tx);
+            // Reset offset to 0 so the layout-time reveal must be what moves the strip.
+            tx.scroll_to_instant(keys::strip("t"), 0.0, 0.0);
+        });
+    });
+    rt.frame(DT);
+    rt.pointer_move(20.0, 12.0);
+    rt.pointer_down(20.0, 12.0);
+    rt.pointer_up(20.0, 12.0);
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.columns.strip_offset(), 600.0);
+
+    // 2. Stale reveal_active (no layout change) expires and does not yank a manually scrolled strip on grow.
+    rt.update(|s, tx| s.columns.reveal_active(&s.look, tx));
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    rt.update(|_, tx| tx.scroll_to_instant(keys::strip("t"), 0.0, 0.0));
+    rt.frame(DT);
+    set_strip_width(&mut rt, 680.0);
+    assert_eq!(rt.state.columns.strip_offset(), 0.0);
+
+    // 3. Animated truncate + strip shrink keeps the in-flight glide instead of snapping to target.
+    let mut look = Look::fallback(false);
+    look.animations = true;
+    let mut rt = make_rt(4, 700.0, look, Some(3), false);
+    assert_eq!(rt.state.columns.strip_offset(), 500.0);
+    rt.update(|s, tx| {
+        let look = s.look.clone();
+        s.columns.truncate(3, &look, tx);
+        s.sources.0.truncate(3);
+        s.columns.set_active(0, &look, tx);
+        s.width = 620.0;
+    });
+    rt.frame(DT);
+    rt.frame(DT);
+    let mid = rt.state.columns.strip_offset();
+    assert!(
+        mid > 0.0 && mid < 280.0,
+        "truncate glide should stay animated on shrink, got offset {mid}"
+    );
+    settle(&mut rt);
+    assert_eq!(rt.state.columns.strip_offset(), 0.0);
+
+    // 4. Shrinking during an active RECHECK window (within 0.5 s of reveal) still immediately
+    // keeps the active column visible when the prior glide target no longer covers it.
+    let mut look = Look::fallback(false);
+    look.animations = true;
+    let mut rt = make_rt(4, 700.0, look, Some(3), false);
+    rt.update(|s, tx| s.columns.reveal_active(&s.look, tx));
+    for _ in 0..3 {
+        rt.frame(DT);
+    }
+    set_strip_width(&mut rt, 600.0);
+    assert_eq!(rt.state.columns.strip_offset(), 600.0);
 }

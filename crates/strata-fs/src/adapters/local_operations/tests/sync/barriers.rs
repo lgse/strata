@@ -231,3 +231,58 @@ fn nested_merge_smb_unreadable_and_lost_writeback_barriers() -> Result<(), Box<d
     assert!(paths.iter().all(|p| p.exists()) && item_moves(&ev).is_empty() && early.is_empty());
     Ok(())
 }
+
+#[test]
+fn unreadable_target_dir_on_sync_dir_mount_does_not_climb_to_parent() -> Result<(), Box<dyn Error>>
+{
+    let _serial = serial()?;
+    for (id, fs_type) in (450..).zip(["vfat", "ntfs3", "fuseblk"]) {
+        let root = tempfile::tempdir()?;
+        let (src, mount) = make_dirs(root.path())?;
+        let drop = mount.join("drop");
+        fs::create_dir(&drop)?;
+        let f = src.join("a.txt");
+        fs::write(&f, b"a")?;
+
+        let _s = FsQuirks::install(&src, Quirks::default());
+        // Only `drop` refuses to open; its parent `mount` stays readable.
+        let mq = FsQuirks::install(
+            &mount,
+            Quirks {
+                mount_type: Some((fs_type, "rw")),
+                fail: vec![(Op::OpenDir, ".", 0, Errno::ACCESS)],
+                ..Quirks::default()
+            },
+        );
+        let (ev, _) = paste_moves(
+            id,
+            &drop,
+            std::slice::from_ref(&f),
+            None,
+            &Barriers::default(),
+        );
+        assert!(
+            f.exists(),
+            "{fs_type}: source must NOT be deleted when target dir `drop` could not be opened for sync_dir"
+        );
+        assert!(
+            matches!(
+                terminal_transfer(&ev),
+                Some(OperationEvent::TransferFailed { message, .. })
+                    if message.contains("Could not safely open")
+            ),
+            "{fs_type}: expected open failure instead of climbing to parent, got {ev:?}"
+        );
+        let synced: Vec<std::ffi::OsString> = mq
+            .calls()
+            .iter()
+            .filter(|c| c.op == Op::SyncDir)
+            .filter_map(|c| c.names.first().cloned())
+            .collect();
+        assert!(
+            synced.is_empty(),
+            "{fs_type}: must not SyncDir parent directory instead of target dir, got {synced:?}"
+        );
+    }
+    Ok(())
+}

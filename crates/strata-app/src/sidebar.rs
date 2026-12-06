@@ -568,7 +568,11 @@ impl Sidebar {
 
     fn follow(&mut self, browser: &Browser) -> bool {
         let active = browser.active_location();
-        let at = |row: &places::Row| active.as_ref() == Some(&row.location);
+        let at = |row: &places::Row| {
+            active
+                .as_ref()
+                .is_some_and(|location| crate::open_failed::same_location(location, &row.location))
+        };
         let kept = self
             .current
             .as_ref()

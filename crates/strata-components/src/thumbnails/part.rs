@@ -12,7 +12,7 @@ use strata_kit::{
 use super::step::Step;
 use super::store::{Thumb, ThumbnailStore};
 use crate::{
-    collection::element::{ICON, RowCx, Slot},
+    collection::element::{ICON, RowCx, Slot, dim_hidden},
     contract::{Entry, EntryGlyph, EntryId, EntryKind},
     controls::icon_picker::drawn_emoji,
 };
@@ -34,21 +34,28 @@ pub(crate) fn badge_size(points: f32) -> f32 {
 }
 
 /// Overlays `badge` in the bottom-right corner of a `(inset, slot_points)` box.
-pub(crate) fn overlay_badge(el: El, badge: Option<Pixels>, (inset, slot_points): (f32, f32)) -> El {
+pub(crate) fn overlay_badge(
+    el: El,
+    badge: Option<Pixels>,
+    (inset, slot_points): (f32, f32),
+    opacity: f32,
+) -> El {
     let Some(badge_px) = badge else {
         return el;
     };
     let size = badge_size(slot_points);
     let edge = inset + slot_points - size;
-    el.child(
-        rune::el()
-            .key(BADGE)
-            .absolute(edge, edge)
-            .w(size)
-            .h(size)
-            .a11y_hidden()
-            .pixels_fit(&badge_px, SurfaceFit::Fit),
-    )
+    let mut node = rune::el()
+        .key(BADGE)
+        .absolute(edge, edge)
+        .w(size)
+        .h(size)
+        .a11y_hidden()
+        .pixels_fit(&badge_px, SurfaceFit::Fit);
+    if opacity < 1.0 {
+        node = node.opacity(opacity);
+    }
+    el.child(node)
 }
 
 type BadgeAccess<S> = (fn(&S, EntryId) -> u64, fn(&S, EntryId) -> Option<Pixels>);
@@ -184,7 +191,7 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                         .child(glyph),
                 };
                 let px = badge.and_then(|(_, px_fn)| px_fn(s, rcx.entry.id));
-                overlay_badge(built, px, (0.0, points))
+                dim_hidden(overlay_badge(built, px, (0.0, points), 1.0), rcx)
             },
         )
     }
@@ -200,10 +207,19 @@ pub(crate) fn mark_icon(marks: crate::collection::element::RowMarks) -> Option<I
     }
 }
 
-/// The opacity of an entry's placeholder icon.
+/// The opacity of an entry's placeholder icon (before any hidden-entry dimming on the slot).
 pub fn icon_opacity(rcx: &RowCx<'_>, dim_files: bool) -> f32 {
     let marked = mark_icon(rcx.state.marks).is_some();
-    file_icon_opacity(rcx.look, rcx.entry.kind, marked, dim_files)
+    let base = file_icon_opacity(rcx.look, rcx.entry.kind, marked, dim_files);
+    if !rcx.entry.hidden {
+        return base;
+    }
+    let hidden = strata_kit::slots::collection::hidden_opacity(rcx.look);
+    if hidden > base && hidden > 0.0 {
+        base / hidden
+    } else {
+        1.0
+    }
 }
 
 /// [`icon_opacity`]'s rule, for an entry of `kind`, `marked` (cut or copied) or not.
