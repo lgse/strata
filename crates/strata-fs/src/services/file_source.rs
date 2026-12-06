@@ -359,19 +359,52 @@ pub fn sanitize_uri_credentials(
 pub fn sanitize_failure_message(message: &str) -> String {
     message
         .split_inclusive(char::is_whitespace)
-        .map(|token| {
-            let Some((scheme, rest)) = token.split_once("://") else {
-                return token.to_owned();
-            };
-            let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-            let clean_rest = match rest[..authority_end].rfind('@') {
-                Some(userinfo_end) => &rest[userinfo_end + 1..],
-                None => rest,
-            };
-            let end = clean_rest.find(['?', '#']).unwrap_or(clean_rest.len());
-            format!("{scheme}://{}", &clean_rest[..end])
+        .map(|token| match token.split_once("://") {
+            Some((scheme, rest)) => redact_hierarchical_uri(scheme, rest),
+            None => token.to_owned(),
         })
         .collect()
+}
+
+fn redact_hierarchical_uri(scheme: &str, rest: &str) -> String {
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let clean_rest = match rest[..authority_end].rfind('@') {
+        Some(userinfo_end) => &rest[userinfo_end + 1..],
+        None => rest,
+    };
+    let end = clean_rest.find(['?', '#']).unwrap_or(clean_rest.len());
+    format!("{scheme}://{}", &clean_rest[..end])
+}
+
+fn is_rfc3986_scheme(scheme: &str) -> bool {
+    let mut bytes = scheme.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+fn is_uri_scheme_prefix(scheme: &str) -> bool {
+    !scheme.contains('/') && !scheme.starts_with('.')
+}
+
+/// [`sanitize_failure_message`] for one whole target: its spaces belong to the path, so it is not
+/// split on them. Control characters are dropped.
+pub fn sanitize_diagnostic_target(target: &str) -> String {
+    let clean: String = target.chars().filter(|ch| !ch.is_control()).collect();
+    if let Some((scheme, rest)) = clean.split_once("://")
+        && is_uri_scheme_prefix(scheme)
+    {
+        return redact_hierarchical_uri(scheme, rest);
+    }
+    if let Some((scheme, rest)) = clean.split_once(':')
+        && is_rfc3986_scheme(scheme)
+    {
+        let end = rest.find(['?', '#']).unwrap_or(rest.len());
+        return format!("{scheme}:{}", &rest[..end]);
+    }
+    clean
 }
 
 pub fn validate_uri_credentials(uri: &str) -> Result<String, LocationValidationError> {

@@ -12,7 +12,7 @@ use strata_components::sidebar::ItemId;
 use strata_core::{i18n::tr, model::Location};
 use strata_fs::{
     adapters::{invalidate_mount_snapshot, location_for_file},
-    services::gio_device_error_message,
+    services::{gio_device_error_message, sanitize_diagnostic_target},
 };
 
 use super::{
@@ -421,13 +421,86 @@ fn finish_device_mount(window_later: WeakLater<App>, mount: DeviceMount, outcome
     }
 }
 
+struct UnlockedTarget {
+    row_id: String,
+    location: Location,
+    user_asked_to_open: bool,
+    dismissed: bool,
+}
+
+fn apply_unlocked_location(app: &mut App, tx: &mut Tx, target: UnlockedTarget) {
+    invalidate_mount_snapshot();
+    match unlock_view_follow_up(
+        app.browser.active_location().as_ref(),
+        &target.location,
+        target.user_asked_to_open,
+        target.dismissed,
+    ) {
+        UnlockViewFollowUp::Reload => {
+            shell::publish(app);
+            app.browser.reload_active();
+            shell::settle(app, tx);
+        }
+        UnlockViewFollowUp::Navigate => {
+            app.sidebar.current = Some(ItemId::Device(target.row_id));
+            shell::publish(app);
+            app.browser.navigate(target.location);
+            shell::settle(app, tx);
+        }
+        UnlockViewFollowUp::None => {}
+    }
+}
+
+pub(super) fn warn_unresolvable_mount_root(raw_uri: &str) -> String {
+    let sanitized = sanitize_diagnostic_target(raw_uri);
+    tracing::warn!(uri = %sanitized, "mounted volume root could not be resolved");
+    sanitized
+}
+
+pub(super) fn show_unresolvable_mount_root(
+    app: &mut App,
+    sanitized_uri: String,
+    user_asked_to_open: bool,
+    dismissed: bool,
+) {
+    if user_asked_to_open && !dismissed {
+        let detail = rust_i18n::t!(
+            "The requested location is unavailable\n%{value1}",
+            value1 = sanitized_uri
+        )
+        .into_owned();
+        error_dialog::show(app, Error::new(tr("Unable to mount volume"), detail));
+    }
+}
+
+pub(super) fn resolve_mount_roots(
+    volume_root: Option<gio::File>,
+    successor_root: impl FnOnce() -> Option<gio::File>,
+) -> Result<Option<Location>, gio::File> {
+    if let Some(location) = volume_root.as_ref().and_then(location_for_file) {
+        return Ok(Some(location));
+    }
+    let successor = successor_root();
+    if let Some(location) = successor.as_ref().and_then(location_for_file) {
+        return Ok(Some(location));
+    }
+    match volume_root.or(successor) {
+        Some(failed) => Err(failed),
+        None => Ok(None),
+    }
+}
+
 fn open_unlocked_identity(window_later: WeakLater<App>, mount: DeviceMount) {
-    let location = mount
+    let volume_root = mount
         .device
         .volume()
         .and_then(|volume| volume.get_mount())
-        .and_then(|m| location_for_file(&m.root()))
-        .or_else(|| successor_mount_location(&mount.waited));
+        .map(|m| m.root());
+    let (location, unresolvable_uri) =
+        match resolve_mount_roots(volume_root, || successor_mount_root(&mount.waited)) {
+            Ok(location) => (location, None),
+            Err(failed_root) => (None, Some(warn_unresolvable_mount_root(&failed_root.uri()))),
+        };
     let dismissed = unlock_progress_dismissed(&mount.waited.keys);
     mount.guard.finish();
     refresh_all_sidebars();
@@ -437,26 +510,18 @@ fn open_unlocked_identity(window_later: WeakLater<App>, mount: DeviceMount) {
         later.then(move |app: &mut App, tx: &mut Tx| {
             super::refresh(app, Some(tx));
             if let Some(location) = location {
-                invalidate_mount_snapshot();
-                match unlock_view_follow_up(
-                    app.browser.active_location().as_ref(),
-                    &location,
-                    user_asked_to_open,
-                    dismissed,
-                ) {
-                    UnlockViewFollowUp::Reload => {
-                        shell::publish(app);
-                        app.browser.reload_active();
-                        shell::settle(app, tx);
-                    }
-                    UnlockViewFollowUp::Navigate => {
-                        app.sidebar.current = Some(ItemId::Device(row_id));
-                        shell::publish(app);
-                        app.browser.navigate(location);
-                        shell::settle(app, tx);
-                    }
-                    UnlockViewFollowUp::None => {}
-                }
+                apply_unlocked_location(
+                    app,
+                    tx,
+                    UnlockedTarget {
+                        row_id,
+                        location,
+                        user_asked_to_open,
+                        dismissed,
+                    },
+                );
+            } else if let Some(sanitized) = unresolvable_uri {
+                show_unresolvable_mount_root(app, sanitized, user_asked_to_open, dismissed);
             }
             true
         });
@@ -617,12 +682,12 @@ fn await_started_drive_volume(window_later: WeakLater<App>, mount: DeviceMount) 
         wait_until(
             || {
                 successor_volume(&mount.waited).is_some()
-                    || successor_mount_location(&mount.waited).is_some()
+                    || successor_mount_root(&mount.waited).is_some()
             },
             FOREIGN_VOLUME_MOUNT_WAIT,
         )
         .await;
-        if successor_mount_location(&mount.waited).is_some() {
+        if successor_mount_root(&mount.waited).is_some() {
             open_unlocked_identity(window_later, mount);
         } else if successor_volume(&mount.waited).is_some() {
             start_owned_successor(window_later, mount);
@@ -986,12 +1051,12 @@ fn successor_kind(waited: &DeviceMatch) -> VolumeSuccessorKind {
     VolumeSuccessorKind::Absent
 }
 
-fn successor_mount_location(waited: &DeviceMatch) -> Option<Location> {
+fn successor_mount_root(waited: &DeviceMatch) -> Option<gio::File> {
     gio::VolumeMonitor::get()
         .mounts()
         .into_iter()
         .find(|mount| waited.matches_mount(mount))
-        .and_then(|mount| location_for_file(&mount.root()))
+        .map(|mount| mount.root())
 }
 
 fn successor_volume(waited: &DeviceMatch) -> Option<gio::Volume> {
