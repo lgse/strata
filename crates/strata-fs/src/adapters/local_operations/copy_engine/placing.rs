@@ -142,6 +142,38 @@ pub(super) fn placed_within(
     }
 }
 
+pub(in crate::adapters::local_operations) async fn register_placed_links(
+    placed: Vec<(Location, PathBuf, PlacedSnapshot)>,
+    unlinks: Arc<Unlinks>,
+) -> HashMap<Location, OffMain<OwnerGuard>> {
+    let linked: Vec<_> = placed
+        .into_iter()
+        .filter(|(_, _, snapshot)| snapshot.get::<Placed>().is_some_and(Placed::has_hardlinks))
+        .collect();
+    if linked.is_empty() {
+        return HashMap::new();
+    }
+    run_blocking(move || {
+        let mut guards = HashMap::new();
+        for (location, path, snapshot) in linked {
+            let Some(placed) = snapshot.get::<Placed>() else {
+                continue;
+            };
+            let Some(folder) = path.parent() else {
+                continue;
+            };
+            if let Ok(parent) = open_local_parent_directory(folder)
+                && unlinks.register_folder(placed.owner(), &Arc::new(parent), &placed.root())
+            {
+                guards.insert(location, OffMain::new(unlinks.guard(placed.owner())));
+            }
+        }
+        Ok(guards)
+    })
+    .await
+    .unwrap_or_default()
+}
+
 pub(in crate::adapters::local_operations) async fn remove_placed(
     path: PathBuf,
     placed: PlacedSnapshot,
@@ -159,6 +191,7 @@ pub(in crate::adapters::local_operations) async fn remove_placed(
                 "The record of the placed item is unreadable",
             ));
         };
+        let _guard = unlinks.guard(placed.owner());
         let Some(folder) = path.parent() else {
             return failed(io_error(crate::i18n::tr("Invalid local filesystem target")));
         };

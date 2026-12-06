@@ -207,6 +207,7 @@ impl Copy {
             workers: None,
             manifest: self.recording,
             durable: self.durable,
+            unlinks: None,
         };
         Self::new(
             self.fs,

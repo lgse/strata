@@ -79,7 +79,7 @@ use data::Data;
 pub(super) use data::set_kernel_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(super) use manifest::now as clock_for_test;
-pub(super) use manifest::{Manifest, Ownership, Published, Unlinks, now, sleep};
+pub(super) use manifest::{Manifest, OwnerGuard, Ownership, Published, Unlinks, now, sleep};
 use manifest::{Placed, Removed};
 #[cfg(test)]
 pub(super) use manifest::{set_clock_for_test, set_placed_entries_for_test};

@@ -43,6 +43,9 @@ impl File {
         }
         let at = Entry::new(&*self.source, &self.name);
         let (opened, stat) = self.open_source(tree, at)?;
+        if let Some(folder) = &self.recorded_in {
+            folder.note_link(&self.name, &stat);
+        }
         let key = (self.scope, stat.identity.device, stat.identity.inode);
         let role = self.role(tree, key, &stat);
         if role == Role::Later {

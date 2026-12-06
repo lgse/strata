@@ -130,6 +130,7 @@ impl MoveCopy {
             names: self.copying.names,
             manifest: true,
             durable: true,
+            unlinks: self.copying.unlinks,
             ..copy_engine::Options::default()
         };
         let copied = copy_engine::copy_local(
