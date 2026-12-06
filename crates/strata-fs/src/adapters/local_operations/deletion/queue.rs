@@ -28,6 +28,7 @@ pub(in crate::adapters::local_operations) struct PinnedEntry {
 }
 
 pub(in crate::adapters::local_operations) struct LocalDeleteGuard {
+    ancestor: Option<Arc<LocalDeleteGuard>>,
     parent: Arc<OwnedFd>,
     name: OsString,
     handle: Arc<OwnedFd>,
@@ -36,7 +37,29 @@ pub(in crate::adapters::local_operations) struct LocalDeleteGuard {
 
 impl LocalDeleteGuard {
     fn ensure_unchanged(&self) -> Result<(), String> {
-        ensure_local_delete_target_unchanged(self.parent.as_ref(), &self.name, self.handle.as_ref())
+        let mut current = Some(self);
+        while let Some(guard) = current {
+            ensure_local_delete_target_unchanged(
+                guard.parent.as_ref(),
+                &guard.name,
+                guard.handle.as_ref(),
+            )?;
+            current = guard.ancestor.as_deref();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for LocalDeleteGuard {
+    fn drop(&mut self) {
+        // Unwind iteratively so deep directory trees cannot overflow the stack on drop.
+        let mut current = self.ancestor.take();
+        while let Some(guard) = current {
+            match Arc::try_unwrap(guard) {
+                Ok(mut inner) => current = inner.ancestor.take(),
+                Err(_) => break,
+            }
+        }
     }
 }
 
@@ -152,11 +175,15 @@ impl EntryDeletion {
 
     fn descend(self, queue: &LocalDeleteQueue, handle: Arc<OwnedFd>, children: Vec<OsString>) {
         let relative = self.child_path().unwrap_or_default();
-        let removal = DirectoryRemoval {
+        let guard = Arc::new(LocalDeleteGuard {
+            ancestor: self.guard,
             parent: self.parent,
             name: self.name,
             handle,
             relative: Arc::from(relative),
+        });
+        let removal = DirectoryRemoval {
+            guard: guard.clone(),
             completion: self.completion,
             deadline: self.deadline,
         };
@@ -164,13 +191,7 @@ impl EntryDeletion {
             remove_local_delete_directory(queue, removal);
             return;
         }
-        let guard = Arc::new(LocalDeleteGuard {
-            parent: removal.parent.clone(),
-            name: removal.name.clone(),
-            handle: removal.handle.clone(),
-            relative: removal.relative.clone(),
-        });
-        let parent = removal.handle.clone();
+        let parent = guard.handle.clone();
         let deadline = removal.deadline.clone();
         let group = Group::new(children.len(), LocalDeleteJob::RemoveDirectory(removal));
         for child in children {
@@ -187,17 +208,14 @@ impl EntryDeletion {
 }
 
 pub(in crate::adapters::local_operations) struct DirectoryRemoval {
-    parent: Arc<OwnedFd>,
-    name: OsString,
-    handle: Arc<OwnedFd>,
-    relative: Arc<Path>,
+    guard: Arc<LocalDeleteGuard>,
     completion: Option<Arc<Group<LocalDeleteJob>>>,
     deadline: Deadline,
 }
 
 impl DirectoryRemoval {
     fn ensure_unchanged(&self) -> Result<(), String> {
-        ensure_local_delete_target_unchanged(self.parent.as_ref(), &self.name, self.handle.as_ref())
+        self.guard.ensure_unchanged()
     }
 }
 
@@ -216,7 +234,7 @@ fn remove_local_delete_directory(queue: &LocalDeleteQueue, removal: DirectoryRem
             .map_err(|error| changed.set(Some(error)))
             .is_ok()
     };
-    let folder = Entry::new(removal.parent.as_ref(), &removal.name);
+    let folder = Entry::new(removal.guard.parent.as_ref(), &removal.guard.name);
     let deadline = &removal.deadline;
     match leftovers::remove_folder(fs(), folder, deadline, &|| queue.is_stopped(), &unchanged) {
         Ok(()) => {
@@ -241,9 +259,9 @@ fn refuse_directory(
         || os_error_detail(refused.errno()),
         crate::services::error_detail,
     );
-    let relative =
-        (!removal.relative.as_os_str().is_empty()).then(|| removal.relative.to_path_buf());
-    let error = LocalDeleteError::refused(&removal.name, reason).at(relative);
+    let relative = (!removal.guard.relative.as_os_str().is_empty())
+        .then(|| removal.guard.relative.to_path_buf());
+    let error = LocalDeleteError::refused(&removal.guard.name, reason).at(relative);
     // A folder kept only by open files leaves its parent in place but nothing else, so
     // what the delete removes does not depend on which worker reached it first.
     if open {
