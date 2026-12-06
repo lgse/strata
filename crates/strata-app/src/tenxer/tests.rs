@@ -401,6 +401,20 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
     k(h, " ");
     assert_eq!(focused_name(h).as_deref(), Some("b.txt"));
     assert_eq!(h.app().browser().selected_positions(1), [0]);
+
+    k(h, "h");
+    for enter_key in ["l", "o"] {
+        assert!(h.run_until(PATIENCE, |h| h.app().columns.active_depth() == 0));
+        mirror_child(h);
+        k(h, "v");
+        assert!(super::active_range(h.app()).is_some());
+        k(h, enter_key);
+        assert!(h.run_until(PATIENCE, |h| h.app().columns.active_depth() == 1));
+        k(h, "h");
+        assert!(h.run_until(PATIENCE, |h| h.app().columns.active_depth() == 0));
+        assert!(super::active_range(h.app()).is_none());
+        key(h, Key::Escape);
+    }
 }
 
 #[test]
