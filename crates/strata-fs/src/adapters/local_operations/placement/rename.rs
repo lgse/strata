@@ -252,12 +252,51 @@ pub(in crate::adapters::local_operations) fn alias_of(
     alias_of_with(&OpsFs(fs), from.into(), to.into())
 }
 
+/// Whether `left` and `right` are different spellings of the same directory entry.
+pub(in crate::adapters::local_operations) fn same_alias(
+    fs: &dyn FsOps,
+    left: Entry<'_>,
+    right: Entry<'_>,
+) -> bool {
+    same_alias_with(&OpsFs(fs), left.into(), right.into())
+}
+
 pub(super) fn alias_of_with<F: AsideFs>(
     fs: &F,
     from: PlaceEntry<'_, F::Dir<'_>>,
     to: PlaceEntry<'_, F::Dir<'_>>,
 ) -> Option<LocalFileIdentity> {
     alias_stat_with(fs, from, to).map(|stat| stat.identity)
+}
+
+pub(super) fn same_alias_with<F: AsideFs>(
+    fs: &F,
+    left: PlaceEntry<'_, F::Dir<'_>>,
+    right: PlaceEntry<'_, F::Dir<'_>>,
+) -> bool {
+    if !same_directory_with(fs, left.dir, right.dir) {
+        return false;
+    }
+    let (Ok(first), Ok(second)) = (fs.stat(left, true), fs.stat(right, true)) else {
+        return false;
+    };
+    let case_equal = same_ignoring_case(left.name, right.name);
+    if first.identity != second.identity {
+        // libfuse without `use_ino` numbers each spelling as its own node.
+        return (first.kind, first.size, first.mtime) == (second.kind, second.size, second.mtime)
+            && case_equal
+            && unique_case_match(fs, right.dir, left.name);
+    }
+    if !first.is_directory() && first.nlink == 1 {
+        return true;
+    }
+    if case_equal {
+        return unique_case_match(fs, right.dir, left.name);
+    }
+    // A folder has one name, so a spelling that leads to it is its own even where the mount
+    // matches names by more than case, as casefolded ext4 does for `ß` and `SS` or NFC and
+    // NFD. Such a spelling of a hard-linked file could be another link's name.
+    first.is_directory() && one_listed_folder_spelling(fs, right.dir, left.name, right.name)
 }
 
 fn alias_stat_with<F: AsideFs>(
@@ -311,7 +350,50 @@ fn only_spelling_matches<F: AsideFs>(
     ok && matched_from && !other_match
 }
 
-fn same_ignoring_case(left: &OsStr, right: &OsStr) -> bool {
+/// Whether the folder lists exactly one name matching `spelling` ignoring case.
+fn unique_case_match<F: AsideFs>(fs: &F, dir: F::Dir<'_>, spelling: &OsStr) -> bool {
+    let mut matches = 0usize;
+    let ok = fs
+        .visit_dir_names(dir, &mut |name| {
+            if same_ignoring_case(name, spelling) {
+                matches += 1;
+                if matches > 1 {
+                    return ControlFlow::Break(());
+                }
+            }
+            ControlFlow::Continue(())
+        })
+        .is_ok();
+    ok && matches == 1
+}
+
+/// Whether the folder lists `left` or `right` and no other name matching either ignoring case.
+fn one_listed_folder_spelling<F: AsideFs>(
+    fs: &F,
+    dir: F::Dir<'_>,
+    left: &OsStr,
+    right: &OsStr,
+) -> bool {
+    let mut listed = false;
+    let mut other_match = false;
+    let ok = fs
+        .visit_dir_names(dir, &mut |name| {
+            if !listed && (name == left || name == right) {
+                listed = true;
+            } else if same_ignoring_case(name, left) || same_ignoring_case(name, right) {
+                other_match = true;
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        })
+        .is_ok();
+    ok && listed && !other_match
+}
+
+pub(in crate::adapters::local_operations) fn same_ignoring_case(
+    left: &OsStr,
+    right: &OsStr,
+) -> bool {
     match (left.to_str(), right.to_str()) {
         (Some(left), Some(right)) => left.to_lowercase() == right.to_lowercase(),
         _ => left.eq_ignore_ascii_case(right),
