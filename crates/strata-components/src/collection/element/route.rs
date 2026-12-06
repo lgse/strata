@@ -34,7 +34,6 @@ pub(super) fn geometry<S: 'static>(cfg: &Config<S>, s: &S) -> Box<dyn Collection
     match line_map(cfg, s) {
         LineMap::Grouped(groups) => Box::new(
             GroupedRows::new(groups, row_height, st.viewport.w)
-                .top(cfg.top_pad)
                 .inset_y(cfg.row_gap_y)
                 .viewport_height(st.viewport.h),
         ),
@@ -59,7 +58,7 @@ fn in_stuck_header<S: 'static>(cfg: &Config<S>, s: &S, p: Point) -> bool {
     let Some(shown) = st.stuck_shown.get() else {
         return false;
     };
-    let dy = map.stuck_shift(offset, cfg.top_pad, h, shown);
+    let dy = map.stuck_shift(offset, h, shown);
     p.y >= offset + dy.max(0.0) && p.y < offset + dy + h
 }
 
@@ -914,8 +913,9 @@ pub(super) fn on_layout<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, r: [f32; 4],
         st.reveal(&cfg.key, src, index, tx);
     }
     if let Some(bar) = cfg.vertical_bar {
-        let lines = line_map(cfg, s).count((cfg.get)(s).0.len());
-        let content_h = lines as f32 * row_height + cfg.top_pad;
+        let map = line_map(cfg, s);
+        let lines = map.count((cfg.get)(s).0.len());
+        let content_h = lines as f32 * row_height + map.top_pad(cfg.top_pad);
         let shown = super::vertical_bar_shown(content_h, viewport.h, bar);
         changed |= (cfg.get)(s).1.v_bar_shown.replace(shown) != shown;
     }
