@@ -118,3 +118,211 @@ fn place_entry_paths_refusals_and_rollback() -> Result<(), Box<dyn Error>> {
     assert!(names(r.path())? == before && src.is_file());
     Ok(())
 }
+
+fn assert_placed(ev: &OperationEvent, root: &Path, expected: &[&str], context: &str) {
+    let exp: Vec<_> = expected
+        .iter()
+        .map(|p| Location::local(root.join(p)))
+        .collect();
+    assert!(
+        matches!(ev, OperationEvent::EntryPlaced { placed, .. } if *placed == exp),
+        "{context}: expected {exp:?}, got {ev:?}"
+    );
+}
+
+fn check_case_alias_mount(label: &str, quirks: Preset) -> Result<(), Box<dyn Error>> {
+    // Direct same-folder case-alias: "foo" -> "Foo/"
+    let r = tempfile::tempdir()?;
+    let _q = FsQuirks::install(r.path(), quirks());
+    let src = r.path().join("foo");
+    fs::write(&src, b"")?;
+    assert_placed(&place(&src, false, "Foo/", true), r.path(), &["Foo"], label);
+    assert_eq!(names(r.path())?, ["Foo"], "{label}");
+    assert!(r.path().join("Foo").is_dir(), "{label}");
+
+    // Same directory reached via "..": "foo" -> "../sub/Foo/"
+    let r = tempfile::tempdir()?;
+    let _q = FsQuirks::install(r.path(), quirks());
+    let sub = r.path().join("sub");
+    fs::create_dir(&sub)?;
+    let src = sub.join("foo");
+    fs::write(&src, b"")?;
+    assert_placed(
+        &place(&src, false, "../sub/Foo/", true),
+        &sub,
+        &["Foo"],
+        label,
+    );
+    assert_eq!(names(&sub)?, ["Foo"], "{label} via ..");
+    assert!(sub.join("Foo").is_dir(), "{label} via ..");
+
+    // Modified non-empty source refuses with "changed" without touching it.
+    let r = tempfile::tempdir()?;
+    let _q = FsQuirks::install(r.path(), quirks());
+    let src = r.path().join("foo");
+    fs::write(&src, b"typed")?;
+    let ev = place(&src, false, "Foo/", true);
+    assert!(
+        matches!(&ev, OperationEvent::Failed { message, .. } if message.contains("changed")),
+        "{label} non-empty: unexpected event {ev:?}"
+    );
+    assert_eq!(names(r.path())?, ["foo"], "{label} non-empty");
+    assert_eq!(fs::read(&src)?, b"typed", "{label} non-empty");
+
+    // Failed mkdir restores the removed empty source file.
+    let r = tempfile::tempdir()?;
+    let mut failing = quirks();
+    failing
+        .fail
+        .push((fs_quirks::Op::Mkdir, "Foo", 0, rustix::io::Errno::IO));
+    let _q = FsQuirks::install(r.path(), failing);
+    let src = r.path().join("foo");
+    fs::write(&src, b"")?;
+    let ev = place(&src, false, "Foo/", true);
+    assert!(
+        matches!(&ev, OperationEvent::Failed { .. }),
+        "{label} mkdir failure: unexpected event {ev:?}"
+    );
+    assert_eq!(names(r.path())?, ["foo"], "{label} mkdir failure");
+    assert!(src.is_file(), "{label} mkdir failure");
+    Ok(())
+}
+
+#[test]
+fn place_entry_case_insensitive_into_folder_replaces_own_alias() -> Result<(), Box<dyn Error>> {
+    let mounts: [(&str, Preset); 5] = [
+        ("ext4-casefolded", || Quirks {
+            case_insensitive: true,
+            ..Quirks::ext4()
+        }),
+        ("vfat", Quirks::vfat),
+        ("cifs-stale", || Quirks {
+            stale_aliases: true,
+            ..Quirks::cifs()
+        }),
+        ("ext4-casefolded-alias-inodes", || Quirks {
+            case_insensitive: true,
+            alias_inodes: true,
+            ..Quirks::ext4()
+        }),
+        ("vfat-alias-inodes", || Quirks {
+            alias_inodes: true,
+            ..Quirks::vfat()
+        }),
+    ];
+    for (label, quirks) in mounts {
+        check_case_alias_mount(label, quirks)?;
+    }
+
+    // Separate folder with case-variant name and directory case-only placement both succeed.
+    let r = tempfile::tempdir()?;
+    let _q = FsQuirks::install(r.path(), Quirks::vfat());
+    let src = r.path().join("foo");
+    fs::write(&src, b"")?;
+    assert_placed(
+        &place(&src, false, "nested/Foo/", true),
+        r.path(),
+        &["nested", "nested/Foo"],
+        "nested",
+    );
+    assert!(r.path().join("nested/Foo").is_dir() && !src.exists());
+
+    let dir_src = r.path().join("bar");
+    fs::create_dir(&dir_src)?;
+    assert_placed(
+        &place(&dir_src, true, "Bar/", false),
+        r.path(),
+        &["Bar"],
+        "dir",
+    );
+    assert!(r.path().join("Bar").is_dir() && !r.path().join("bar").exists());
+
+    // On a case-sensitive mount, an existing distinct "Foo" is NOT an alias of "foo".
+    let r = tempfile::tempdir()?;
+    let _q = FsQuirks::install(r.path(), Quirks::ext4());
+    let src = r.path().join("foo");
+    fs::write(&src, b"")?;
+    fs::write(r.path().join("Foo"), b"keep")?;
+    let ev = place(&src, false, "Foo/", true);
+    assert!(matches!(
+        &ev,
+        OperationEvent::Failed { message, .. } if message.contains("already exists")
+    ));
+    assert!(src.is_file());
+    assert_eq!(fs::read(r.path().join("Foo"))?, b"keep");
+    Ok(())
+}
+
+#[test]
+fn place_entry_reports_non_contiguous_created_folders_and_preserves_external_on_rollback()
+-> Result<(), Box<dyn Error>> {
+    let cases: [(&str, &[u8], bool, &[&str]); 3] = [
+        ("a/b/moved.txt", b"draft", false, &["a", "a/b/moved.txt"]),
+        (
+            "a/b/c/moved.txt",
+            b"draft",
+            false,
+            &["a", "a/b/c", "a/b/c/moved.txt"],
+        ),
+        ("a/b/docs/", b"", true, &["a", "a/b/docs"]),
+    ];
+    for (typed, contents, new_item, expected) in cases {
+        let r = tempfile::tempdir()?;
+        let src = r.path().join("draft.txt");
+        fs::write(&src, contents)?;
+        let raced_b = r.path().join("a/b");
+        let _q = FsQuirks::install(
+            r.path(),
+            Quirks {
+                after: vec![(
+                    fs_quirks::Op::Mkdir,
+                    "a",
+                    0,
+                    Box::new(move || fs::create_dir(&raced_b).expect("raced mkdir a/b")),
+                )],
+                ..Quirks::default()
+            },
+        );
+        assert_placed(
+            &place(&src, false, typed, new_item),
+            r.path(),
+            expected,
+            typed,
+        );
+        let final_path = r.path().join(expected[expected.len() - 1]);
+        assert!(!src.exists());
+        if typed.ends_with('/') {
+            assert!(final_path.is_dir());
+        } else {
+            assert_eq!(fs::read(&final_path)?, contents);
+        }
+    }
+
+    // Rollback removes folders we made ("a/b/c") without deleting externally created "a/b".
+    let r = tempfile::tempdir()?;
+    let src = r.path().join("draft.txt");
+    fs::write(&src, b"draft")?;
+    let raced_b = r.path().join("a/b");
+    let _q = FsQuirks::install(
+        r.path(),
+        Quirks {
+            after: vec![(
+                fs_quirks::Op::Mkdir,
+                "a",
+                0,
+                Box::new(move || {
+                    fs::create_dir(&raced_b).expect("raced mkdir a/b");
+                    fs::write(raced_b.join("external.txt"), b"keep").expect("external file");
+                }),
+            )],
+            fail: vec![(fs_quirks::Op::Rename, "moved.txt", 0, rustix::io::Errno::IO)],
+            ..Quirks::default()
+        },
+    );
+    let ev = place(&src, false, "a/b/c/moved.txt", false);
+    assert!(matches!(&ev, OperationEvent::Failed { .. }));
+    assert!(!r.path().join("a/b/c").exists());
+    assert_eq!(fs::read(r.path().join("a/b/external.txt"))?, b"keep");
+    assert_eq!(fs::read(&src)?, b"draft");
+    Ok(())
+}

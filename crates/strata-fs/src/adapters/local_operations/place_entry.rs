@@ -5,7 +5,7 @@ use super::{
     fs_ops::{Entry, FsOps, fs},
     native_fs::{open_local_parent_directory, os_error_detail},
     operation_handle,
-    placement::rename_in_place,
+    placement::{alias_of, rename_in_place},
     release::{self, ActiveOperation},
     rename_failure_error, run_local_fs_step, typed_names,
 };
@@ -89,14 +89,16 @@ pub(super) fn start(request: PlaceEntryRequest, emit: Rc<dyn Fn(OperationEvent)>
         let result =
             run_local_fs_step(move || place(fs(), &source, &placed_path, into_folder)).await;
         match result {
-            Ok(first_created) => {
+            Ok(created) => {
+                let mut created = created.into_iter().peekable();
                 let placed = path
                     .components()
                     .scan(start_folder, |folder, name| {
                         *folder = folder.child(OsStr::new(name))?;
                         Some(folder.clone())
                     })
-                    .skip(first_created)
+                    .enumerate()
+                    .filter_map(|(index, location)| created.next_if_eq(&index).map(|_| location))
                     .collect::<Vec<Location>>();
                 emit(OperationEvent::EntryPlaced {
                     request_id: id,
@@ -109,13 +111,13 @@ pub(super) fn start(request: PlaceEntryRequest, emit: Rc<dyn Fn(OperationEvent)>
     operation_handle(cancellable)
 }
 
-/// Returns how many of the path's folders already existed.
+/// Returns the component indices created or placed by this operation.
 fn place(
     fs: &dyn FsOps,
     source: &Path,
     path: &TypedPath,
     into_folder: bool,
-) -> Result<usize, String> {
+) -> Result<Vec<usize>, String> {
     let (Some(source_parent), Some(source_name)) = (source.parent(), source.file_name()) else {
         return Err(crate::i18n::tr("Invalid move destination"));
     };
@@ -151,7 +153,7 @@ impl Placement<'_> {
         start: &Path,
         path: &TypedPath,
         into_folder: bool,
-    ) -> Result<usize, String> {
+    ) -> Result<Vec<usize>, String> {
         for name in &path.folders {
             self.make_folder(name, true)?;
             let at = Entry::new(self.last(), OsStr::new(name));
@@ -161,22 +163,8 @@ impl Placement<'_> {
             })?;
             self.dirs.push(folder);
         }
-        let own_name =
-            path.up == 0 && path.folders.is_empty() && source_name == OsStr::new(&path.name);
-        if into_folder && own_name {
-            // The file makes way for the folder that takes its name, and
-            // comes back if that folder can't be made.
-            let mode = self.remove_empty(source_name, &path.name)?;
-            if let Err(error) = self.make_folder(&path.name, false) {
-                let source = Entry::new(&self.source_dir, source_name);
-                let _ = self
-                    .fs
-                    .create_exclusive(source, Mode::from_raw_mode(mode & 0o7777));
-                return Err(error);
-            }
-        } else if into_folder {
-            self.make_folder(&path.name, false)?;
-            self.remove_empty(source_name, &path.name)?;
+        if into_folder {
+            self.replace_with_folder(source_name, path)?;
         } else {
             let from = Entry::new(&self.source_dir, source_name);
             let target = Entry::new(self.last(), OsStr::new(&path.name));
@@ -189,8 +177,45 @@ impl Placement<'_> {
                     .to_owned()
             })?;
         }
-        let made_folders = self.made.len() - usize::from(into_folder);
-        Ok(path.folders.len() - made_folders)
+        let mut created: Vec<usize> = self
+            .made
+            .iter()
+            .map(|(dir, _)| *dir)
+            .take_while(|&dir| dir < path.folders.len())
+            .collect();
+        created.push(path.folders.len());
+        Ok(created)
+    }
+
+    fn replace_with_folder(&mut self, source_name: &OsStr, path: &TypedPath) -> Result<(), String> {
+        let target_name = OsStr::new(&path.name);
+        let same_slot = (path.up == 0 && path.folders.is_empty() && source_name == target_name)
+            || alias_of(
+                self.fs,
+                Entry::new(&self.source_dir, source_name),
+                Entry::new(self.last(), target_name),
+            )
+            .is_some();
+        if !same_slot {
+            self.make_folder(&path.name, false)?;
+            self.remove_empty(source_name, &path.name)?;
+            return Ok(());
+        }
+        // The file makes way for the folder that takes its name, and
+        // comes back if that folder can't be made.
+        let mode = self.remove_empty(source_name, &path.name)?;
+        if source_name != target_name {
+            // Revalidate the alias spelling so SMB drops its cached lookup before mkdir.
+            let _ = self.fs.stat(Entry::new(self.last(), target_name), true);
+        }
+        if let Err(error) = self.make_folder(&path.name, false) {
+            let source = Entry::new(&self.source_dir, source_name);
+            let _ = self
+                .fs
+                .create_exclusive(source, Mode::from_raw_mode(mode & 0o7777));
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn remove_empty(&self, source_name: &OsStr, name: &str) -> Result<u32, String> {
