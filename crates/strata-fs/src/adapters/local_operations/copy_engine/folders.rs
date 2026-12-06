@@ -32,7 +32,7 @@ pub(super) fn publish_folder(
     copy: &Arc<Copy>,
     staged: StagedSibling,
     name: &OsStr,
-    taken: Taken,
+    taken: &Taken,
     workers: usize,
 ) -> Result<(OsString, Ownership), Failure> {
     let ownership = staged

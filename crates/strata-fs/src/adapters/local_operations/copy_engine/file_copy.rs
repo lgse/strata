@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum FileTarget<'a> {
-    Final(&'a OsStr, Taken),
+    Final(&'a OsStr, &'a Taken),
     Hidden,
 }
 

@@ -28,7 +28,7 @@ pub(super) struct Written<'a> {
     pub(super) mount: &'a Mount,
 }
 
-type RetriedItem<'a> = (BorrowedFd<'a>, ((&'a OsStr, &'a OsStr), bool, Taken));
+type RetriedItem<'a> = (BorrowedFd<'a>, ((&'a OsStr, &'a OsStr), bool, &'a Taken));
 
 /// What one pass of a file copy saw: its digest, where it ended, and how unsettled the source was.
 type Pass = (
@@ -174,6 +174,9 @@ impl Copy {
         let (made, value, cause) = retry_refused(self, &rules, target, refused, |stricter| {
             let numbered = numbered_names(stricter, is_directory, rules.limit);
             for candidate in std::iter::once(stricter.to_os_string()).chain(numbered) {
+                if taken.avoids(&candidate) {
+                    continue;
+                }
                 match attempt(&candidate) {
                     Err(Failure::Place(PlaceError::Exists)) => {}
                     made => return made.map(|value| (candidate, value)),
@@ -181,7 +184,7 @@ impl Copy {
             }
             Err(Failure::Place(PlaceError::Exists))
         })?;
-        if taken == Taken::Fail || *name == *self.item {
+        if !taken.numbers() || *name == *self.item {
             lock(&self.left).item = Some((name.to_os_string(), cause));
         }
         Ok((made, value))
