@@ -2,7 +2,8 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    fs, io,
+    fs,
+    io::{self, Write},
     panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
@@ -11,17 +12,46 @@ use std::{
 
 use futures_channel::oneshot;
 
-use super::{FileStamp, file_stamp};
+use super::{FileStamp, LinkPolicy, file_stamp};
 use crate::util::ui_thread;
 
 const EXIT_FLUSH_WAIT: Duration = Duration::from_secs(10);
 
 type Job = Box<dyn FnOnce() + Send>;
 
+#[cfg(test)]
+type DiskOpHook = Box<dyn FnOnce(&Path) + Send>;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Policy {
     State,
     Config,
+}
+
+impl Policy {
+    fn link_policy(self) -> LinkPolicy {
+        match self {
+            Self::State => LinkPolicy::Reject,
+            Self::Config => LinkPolicy::FollowUserOwned,
+        }
+    }
+}
+
+fn apply_save(
+    path: &Path,
+    contents: Option<Vec<u8>>,
+    policy: Policy,
+) -> io::Result<Option<FileStamp>> {
+    match contents {
+        Some(contents) => {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            super::atomic_write_with(path, policy.link_policy(), |file| file.write_all(&contents))
+                .map(Some)
+        }
+        None => super::remove_with(path, policy.link_policy()).map(|()| None),
+    }
 }
 
 type Produce = Box<dyn FnOnce() -> io::Result<Vec<u8>> + Send>;
@@ -78,6 +108,8 @@ pub struct Writer {
     wake: Condvar,
     idle: Condvar,
     known: Mutex<HashMap<PathBuf, FileStamp>>,
+    #[cfg(test)]
+    after_disk_op: Mutex<Option<DiskOpHook>>,
 }
 
 impl Writer {
@@ -87,6 +119,8 @@ impl Writer {
             wake: Condvar::new(),
             idle: Condvar::new(),
             known: Mutex::default(),
+            #[cfg(test)]
+            after_disk_op: Mutex::default(),
         }));
         std::thread::Builder::new()
             .name(name.to_owned())
@@ -135,22 +169,19 @@ impl Writer {
             }),
             Contents::Removed => Ok(None),
         };
-        let result = contents.and_then(|contents| match contents {
-            Some(contents) => path
-                .parent()
-                .map_or(Ok(()), fs::create_dir_all)
-                .and_then(|()| match save.policy {
-                    Policy::State => super::atomic_write(path, &contents),
-                    Policy::Config => super::atomic_write_config(path, &contents),
-                }),
-            None if !path.is_file() => Ok(()),
-            None => fs::remove_file(path),
-        });
-        let result = result.map(|()| {
-            let stamp = file_stamp(path);
+        let result = contents.and_then(|contents| apply_save(path, contents, save.policy));
+        #[cfg(test)]
+        if let Some(hook) = self
+            .after_disk_op
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            hook(path);
+        }
+        if let Ok(stamp) = result {
             self.note(path, stamp);
-            stamp
-        });
+        }
         if let (Err(error), Some(failure)) = (&result, save.failure) {
             tracing::warn!(%error, path = %path.display(), "{failure}");
         }
@@ -270,6 +301,14 @@ impl Writer {
                 .0;
         }
         true
+    }
+
+    #[cfg(test)]
+    fn on_next_disk_op(&self, hook: impl FnOnce(&Path) + Send + 'static) {
+        *self
+            .after_disk_op
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     #[cfg(any(test, feature = "test-support"))]

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    fs,
+    fs, io,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::PathBuf,
     sync::{
         Arc, Barrier, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -10,7 +12,7 @@ use std::{
 };
 
 use super::{Contents, Policy, Writer};
-use crate::storage::{FileStamp, file_stamp};
+use crate::storage::{DestinationError, FileStamp, atomic_write, file_stamp};
 
 #[test]
 fn writer_serializes_jobs_survives_panics_coalesces_saves_and_tracks_rereads() {
@@ -222,4 +224,298 @@ fn concurrent_save_and_flush_waits_for_disk_write() {
     });
 
     assert_eq!(error.into_inner().expect("ok"), None);
+}
+
+fn finish_save(
+    writer: &Writer,
+    mut rx: futures_channel::oneshot::Receiver<io::Result<Option<FileStamp>>>,
+) -> io::Result<Option<FileStamp>> {
+    assert!(writer.flush(Duration::from_secs(10)));
+    rx.try_recv().expect("closed").expect("delivered")
+}
+
+fn assert_dest_error(
+    result: io::Result<Option<FileStamp>>,
+    kind: io::ErrorKind,
+    check: impl FnOnce(&DestinationError) -> bool,
+) {
+    let err = result.expect_err("expected destination error");
+    assert_eq!(err.kind(), kind);
+    let dest_err = err
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<DestinationError>())
+        .expect("error should wrap DestinationError");
+    assert!(check(dest_err), "unexpected DestinationError: {dest_err:?}");
+}
+
+#[test]
+fn removed_under_state_policy_rejects_symlinks_and_non_regular_entries() -> io::Result<()> {
+    let writer = Writer::start("strata-settings-remove-state-test");
+    let dir = tempfile::tempdir()?;
+
+    let missing = dir.path().join("missing.toml");
+    let res = finish_save(
+        writer,
+        writer.save(missing, Contents::Removed, Policy::State, None),
+    )?;
+    assert_eq!(res, None);
+
+    let regular = dir.path().join("regular.toml");
+    fs::write(&regular, b"state")?;
+    let res = finish_save(
+        writer,
+        writer.save(regular.clone(), Contents::Removed, Policy::State, None),
+    )?;
+    assert_eq!(res, None);
+    assert!(!regular.exists());
+
+    let target = dir.path().join("target.toml");
+    let link_to_file = dir.path().join("link-to-file.toml");
+    fs::write(&target, b"keep")?;
+    symlink(&target, &link_to_file)?;
+    assert_dest_error(
+        finish_save(
+            writer,
+            writer.save(link_to_file.clone(), Contents::Removed, Policy::State, None),
+        ),
+        io::ErrorKind::InvalidInput,
+        |e| matches!(e, DestinationError::NonRegular { .. }),
+    );
+    assert!(
+        fs::symlink_metadata(&link_to_file)?
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read(&target)?, b"keep");
+
+    let dangling = dir.path().join("dangling.toml");
+    symlink(dir.path().join("absent.toml"), &dangling)?;
+    assert_dest_error(
+        finish_save(
+            writer,
+            writer.save(dangling.clone(), Contents::Removed, Policy::State, None),
+        ),
+        io::ErrorKind::InvalidInput,
+        |e| matches!(e, DestinationError::NonRegular { .. }),
+    );
+    assert!(fs::symlink_metadata(&dangling)?.file_type().is_symlink());
+
+    let subdir = dir.path().join("subdir");
+    fs::create_dir(&subdir)?;
+    assert_dest_error(
+        finish_save(
+            writer,
+            writer.save(subdir.clone(), Contents::Removed, Policy::State, None),
+        ),
+        io::ErrorKind::InvalidInput,
+        |e| matches!(e, DestinationError::NonRegular { .. }),
+    );
+    assert!(subdir.is_dir());
+    Ok(())
+}
+
+#[test]
+fn removed_under_config_policy_follows_user_owned_links_and_rejects_unsafe_entries()
+-> io::Result<()> {
+    let writer = Writer::start("strata-settings-remove-config-test");
+    let dir = tempfile::tempdir()?;
+
+    for name in ["a", "b", "c"] {
+        fs::create_dir(dir.path().join(name))?;
+    }
+    let target = dir.path().join("c/real.toml");
+    let hop = dir.path().join("b/hop");
+    let link = dir.path().join("a/config.toml");
+    fs::write(&target, b"cfg")?;
+    symlink("../c/real.toml", &hop)?;
+    symlink("../b/hop", &link)?;
+    let res = finish_save(
+        writer,
+        writer.save(link.clone(), Contents::Removed, Policy::Config, None),
+    )?;
+    assert_eq!(res, None);
+    assert!(!target.exists());
+    assert_eq!(fs::read_link(&link)?, PathBuf::from("../b/hop"));
+    assert_eq!(fs::read_link(&hop)?, PathBuf::from("../c/real.toml"));
+
+    assert_dest_error(
+        finish_save(
+            writer,
+            writer.save(link.clone(), Contents::Removed, Policy::Config, None),
+        ),
+        io::ErrorKind::NotFound,
+        |e| matches!(e, DestinationError::MissingTarget { .. }),
+    );
+    assert!(fs::symlink_metadata(&link)?.file_type().is_symlink());
+
+    let folder = dir.path().join("folder");
+    let link_to_dir = dir.path().join("dir-link");
+    fs::create_dir(&folder)?;
+    symlink(&folder, &link_to_dir)?;
+    assert_dest_error(
+        finish_save(
+            writer,
+            writer.save(link_to_dir.clone(), Contents::Removed, Policy::Config, None),
+        ),
+        io::ErrorKind::InvalidInput,
+        |e| matches!(e, DestinationError::NonRegular { .. }),
+    );
+    assert!(folder.is_dir() && fs::symlink_metadata(&link_to_dir)?.file_type().is_symlink());
+
+    let (loop_a, loop_b) = (dir.path().join("loop-a"), dir.path().join("loop-b"));
+    symlink("loop-b", &loop_a)?;
+    symlink("loop-a", &loop_b)?;
+    assert_dest_error(
+        finish_save(
+            writer,
+            writer.save(loop_a, Contents::Removed, Policy::Config, None),
+        ),
+        io::ErrorKind::InvalidInput,
+        |e| matches!(e, DestinationError::TooManyLinks { .. }),
+    );
+    Ok(())
+}
+
+#[test]
+fn removed_under_config_policy_checks_ownership_and_wraps_target_errors() -> io::Result<()> {
+    if rustix::process::geteuid().is_root() {
+        return Ok(());
+    }
+    let writer = Writer::start("strata-settings-remove-config-perm-test");
+    let dir = tempfile::tempdir()?;
+
+    let foreign_link = dir.path().join("foreign.toml");
+    symlink("/proc/version", &foreign_link)?;
+    assert_dest_error(
+        finish_save(
+            writer,
+            writer.save(
+                foreign_link.clone(),
+                Contents::Removed,
+                Policy::Config,
+                None,
+            ),
+        ),
+        io::ErrorKind::PermissionDenied,
+        |e| matches!(e, DestinationError::NotOwned { symlink: false, .. }),
+    );
+    assert!(
+        fs::symlink_metadata(&foreign_link)?
+            .file_type()
+            .is_symlink()
+    );
+
+    let ro_dir = dir.path().join("ro");
+    fs::create_dir(&ro_dir)?;
+    let ro_target = ro_dir.join("locked.toml");
+    let ro_link = dir.path().join("ro-link.toml");
+    fs::write(&ro_target, b"locked")?;
+    symlink(&ro_target, &ro_link)?;
+    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555))?;
+    let res = finish_save(
+        writer,
+        writer.save(ro_link, Contents::Removed, Policy::Config, None),
+    );
+    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755))?;
+    assert_dest_error(res, io::ErrorKind::PermissionDenied, |e| {
+        matches!(e, DestinationError::AtTarget { .. })
+    });
+    assert_eq!(fs::read(&ro_target)?, b"locked");
+    Ok(())
+}
+
+#[test]
+fn post_rename_external_edit_is_not_adopted_into_known_stamp() -> io::Result<()> {
+    let writer = Writer::start("strata-settings-stamp-race-test");
+    let dir = tempfile::tempdir()?;
+
+    let regular = dir.path().join("state.toml");
+    let written = finish_save(
+        writer,
+        writer.save(
+            regular.clone(),
+            Contents::Bytes(b"v1".to_vec()),
+            Policy::State,
+            None,
+        ),
+    )?;
+    assert_eq!(written, file_stamp(&regular));
+    assert_eq!(writer.reread(&regular, |c| Ok(c.to_owned()))?, None);
+
+    // Atomic external replacement landing right after rename and before note().
+    writer.on_next_disk_op(|path| {
+        atomic_write(path, b"external-replaced").expect("external atomic write");
+    });
+    let raced = finish_save(
+        writer,
+        writer.save(
+            regular.clone(),
+            Contents::Bytes(b"ours".to_vec()),
+            Policy::State,
+            None,
+        ),
+    )?;
+    assert!(raced.is_some());
+    assert_ne!(raced, file_stamp(&regular));
+    assert_eq!(
+        writer.reread(&regular, |c| Ok(c.to_owned()))?.as_deref(),
+        Some("external-replaced")
+    );
+
+    // External recreation landing right after Contents::Removed and before note().
+    writer.on_next_disk_op(|path| {
+        fs::write(path, b"external-recreated").expect("external recreate");
+    });
+    let removed = finish_save(
+        writer,
+        writer.save(regular.clone(), Contents::Removed, Policy::State, None),
+    )?;
+    assert_eq!(removed, None);
+    assert_eq!(
+        writer.reread(&regular, |c| Ok(c.to_owned()))?.as_deref(),
+        Some("external-recreated")
+    );
+    Ok(())
+}
+
+#[test]
+fn post_rename_external_edit_through_symlink_is_not_adopted() -> io::Result<()> {
+    let writer = Writer::start("strata-settings-symlink-stamp-race-test");
+    let dir = tempfile::tempdir()?;
+
+    let real = dir.path().join("real-config.toml");
+    let cfg_link = dir.path().join("config.toml");
+    fs::write(&real, b"init")?;
+    symlink(&real, &cfg_link)?;
+    let link_written = finish_save(
+        writer,
+        writer.save(
+            cfg_link.clone(),
+            Contents::Bytes(b"cfg-v1".to_vec()),
+            Policy::Config,
+            None,
+        ),
+    )?;
+    assert_eq!(link_written, file_stamp(&cfg_link));
+    assert_eq!(writer.reread(&cfg_link, |c| Ok(c.to_owned()))?, None);
+
+    writer.on_next_disk_op(|path| {
+        fs::write(path, b"external-in-place-edit").expect("external in-place write");
+    });
+    let link_raced = finish_save(
+        writer,
+        writer.save(
+            cfg_link.clone(),
+            Contents::Bytes(b"cfg-ours".to_vec()),
+            Policy::Config,
+            None,
+        ),
+    )?;
+    assert!(link_raced.is_some());
+    assert_ne!(link_raced, file_stamp(&cfg_link));
+    assert_eq!(
+        writer.reread(&cfg_link, |c| Ok(c.to_owned()))?.as_deref(),
+        Some("external-in-place-edit")
+    );
+    Ok(())
 }
