@@ -614,8 +614,28 @@ fn staging_creation_uses_private_mode_and_verifies_identity() -> Result<(), Box<
         & 0o7777;
     assert_eq!(unverified_mode, expected_mode(0o700));
 
-    // 2. TOCTOU directory swap between post-mkdir stat and open_beneath is rejected without
-    //    unlinking the swapped directory.
+    // A default ACL decides the mode of a new folder, which the umask alone would get wrong.
+    let acl_root = tempfile::tempdir()?;
+    let acl_dest = ExtractionDestination::open(acl_root.path())?;
+    let (acl_stage, _staging) = acl_dest.create_staging()?;
+    let _q = FsQuirks::install(
+        acl_root.path(),
+        Quirks {
+            reported_mode: Some((".strata-extraction-*", 0o770)),
+            ..Quirks::ext4()
+        },
+    );
+    assert_eq!(
+        acl_dest.publish_staging_as_folder(&acl_stage, "bundle.zip")?,
+        "bundle"
+    );
+    let acl_bundle = acl_root.path().join("bundle");
+    assert_eq!(
+        fs::symlink_metadata(&acl_bundle)?.permissions().mode() & 0o7777,
+        0o770
+    );
+    assert!(fs::read_dir(&acl_bundle)?.next().is_none());
+
     enum Swap {
         PrivateDir,
         PermissiveDir,

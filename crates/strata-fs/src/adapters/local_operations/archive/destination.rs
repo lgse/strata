@@ -396,7 +396,8 @@ impl ExtractionDestination {
         if stat.identity != expected {
             return;
         }
-        let mode = (stat.mode & 0o2000) | (0o777 & !process_umask());
+        let mode = new_folder_mode(&directory)
+            .unwrap_or((stat.mode & 0o2000) | (0o777 & !process_umask()));
         let _ = best_effort(fs().chmod_fd(directory.as_fd(), mode));
     }
 
@@ -798,6 +799,21 @@ fn place_without_replacing(
         None,
     )
     .map(drop)
+}
+
+/// The mode a folder made in `directory` gets. Only the kernel knows it: a default ACL replaces
+/// the umask, and a folder made inside the still-private stage inherits the same one.
+fn new_folder_mode(directory: &OwnedFd) -> Option<u32> {
+    reserve_hidden_name(HiddenName::Extraction, |name| {
+        let entry = Entry::new(directory, name);
+        fs().mkdir(entry, Mode::from_raw_mode(0o777))
+            .map_err(creation_error)?;
+        let stat = fs().stat(entry, false);
+        let _ = fs().unlink(entry, AtFlags::REMOVEDIR);
+        stat.map(|stat| stat.mode & 0o2777).map_err(PlaceError::Io)
+    })
+    .ok()
+    .map(|(_, mode)| mode)
 }
 
 fn has_posix_ownership(dir: BorrowedFd<'_>) -> bool {
