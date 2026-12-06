@@ -402,7 +402,7 @@ fn discover_trash_item(
     let name = source.file_name().ok_or_else(|| {
         RestoreTargetError::new("Unable to determine where this item was deleted from")
     })?;
-    let encoded_path = gvfs_encoded_trash_path(source);
+    let encoded_path = gvfs_encoded_trash_path(source)?;
     let deletion_date = normalize_deletion_date(hint.deletion_date);
     let roots = candidate_trash_roots(context, hint.orig_path);
 
@@ -504,24 +504,36 @@ fn named_candidate_matches_metadata(
     )
 }
 
-fn gvfs_encoded_trash_path(source: &Location) -> Option<PathBuf> {
-    source.uri_value()?;
+fn gvfs_encoded_trash_path(source: &Location) -> Result<Option<PathBuf>, RestoreTargetError> {
+    if source.uri_value().is_none() {
+        return Ok(None);
+    }
     let file = gio_file_for_location(source);
     if !file
         .parent()
         .is_some_and(|parent| parent.uri().as_str() == "trash:///")
     {
-        return None;
+        return Ok(None);
     }
-    let basename = file.basename()?.into_os_string();
+    let Some(basename) = file.basename().map(PathBuf::into_os_string) else {
+        return Ok(None);
+    };
     let bytes = basename.as_bytes();
     if !bytes.starts_with(b"\\") {
-        return None;
+        return Ok(None);
     }
+    decode_gvfs_volume_trash_path(&bytes[1..])
+        .map(Some)
+        .ok_or_else(|| {
+            RestoreTargetError::new("Unable to determine where this item was deleted from")
+        })
+}
+
+fn decode_gvfs_volume_trash_path(bytes: &[u8]) -> Option<PathBuf> {
     let mut path = PathBuf::from("/");
     let mut segment = Vec::new();
     let mut escaped = false;
-    for &byte in &bytes[1..] {
+    for &byte in bytes {
         if escaped {
             segment.push(byte);
             escaped = false;

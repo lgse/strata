@@ -756,9 +756,56 @@ fn fallback_discovery_handles_cross_root_dates_gvfs_volume_uris_and_mismatched_m
         assert_eq!(hit.source_path, target);
     }
 
-    // A basename match whose .trashinfo contradicts orig_path must not be returned via fallback.
+    // Untrusted or malformed \-prefixed GVfs volume URIs must never fall back to home_trash.
+    for bad_uri in [
+        "trash:///%5Celsewhere%5Cfiles%5Creport.txt",
+        "trash:///%5C..%5C..%5Cfiles%5Creport.txt",
+        "trash:///%5C%5Cfiles%5Creport.txt",
+    ] {
+        assert!(
+            discover_trash_item(
+                &Location::uri(bad_uri),
+                TrashDiscoveryHint {
+                    orig_path: Some(&orig),
+                    deletion_date: Some("2026-01-01T10:00:00"),
+                    ..TrashDiscoveryHint::default()
+                },
+                &ctx,
+            )
+            .is_err(),
+            "{bad_uri} must fail instead of falling back to home_trash"
+        );
+    }
+
+    // A basename match whose .trashinfo contradicts orig_path must not be returned via fallback,
+    // and malformed/untrusted volume URIs still fail even when home_trash is the sole candidate.
     let single_home = make_trash(mount.join("single-home"));
     let single_ctx = context_for(&single_home, uid, &mount);
+    write_trash_item(
+        &single_home,
+        "report.txt",
+        &orig_str,
+        "2026-01-01T10:00:00",
+        b"sole-home",
+    )?;
+    for bad_uri in [
+        "trash:///%5Celsewhere%5Cfiles%5Creport.txt",
+        "trash:///%5C..%5C..%5Cfiles%5Creport.txt",
+        "trash:///%5C%5Cfiles%5Creport.txt",
+    ] {
+        assert!(
+            discover_trash_item(
+                &Location::uri(bad_uri),
+                TrashDiscoveryHint {
+                    orig_path: Some(&orig),
+                    ..TrashDiscoveryHint::default()
+                },
+                &single_ctx,
+            )
+            .is_err(),
+            "{bad_uri} must fail even when home_trash uniquely matches orig_path"
+        );
+    }
     write_trash_item(
         &single_home,
         "other.txt",
