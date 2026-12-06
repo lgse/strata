@@ -63,7 +63,8 @@ cargo kani -p strata-fs --lib --only-codegen
 
 ## Current verified modules
 
-Module hub: `crates/strata-fs/src/adapters/local_operations/placement/kani_proofs.rs`.
+Placement module hub (`placement::*`):
+`crates/strata-fs/src/adapters/local_operations/placement/kani_proofs.rs`.
 
 - **`placement::place`** (`placement.rs`, `placement/rungs.rs`, `placement/ops.rs`):
   - Proofs: `placement/kani_proofs/place.rs`
@@ -108,6 +109,19 @@ Module hub: `crates/strata-fs/src/adapters/local_operations/placement/kani_proof
     `kani_verify_direct_lost_reply_lookalike_and_alias_io`,
     `kani_verify_alias_of_never_clobbers_distinct_or_hardlink`,
     `kani_verify_rename_in_place_preserves_distinct_or_hardlink`.
+- **`copy_engine::barrier`** (`copy_engine/barrier.rs`):
+  - Proofs: `copy_engine/barrier/kani_proofs.rs`
+  - Harnesses (`copy_engine::barrier::kani_proofs::*`):
+    `kani_verify_plan_matrix_and_reach_ordering`,
+    `kani_verify_reach_error_short_circuit`,
+    `kani_verify_open_barrier_fd_target_and_fallbacks`.
+- **`owed`** (`owed.rs`):
+  - Proofs: `owed/kani_proofs.rs`
+  - Harnesses (`owed::kani_proofs::*`):
+    `kani_verify_batch_top_level_durability_dominance`,
+    `kani_verify_batch_nested_durability_dominance`,
+    `kani_verify_batch_close_flush_before_delete_and_stop_on_error`,
+    `kani_verify_batch_due_and_any_flushes`.
 
 ## Interpreting results
 

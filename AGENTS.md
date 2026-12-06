@@ -74,6 +74,10 @@ handoff.
     `placement/{rungs,mount,aside,exchange,rename,ops}.rs`) — verified by
     `placement/kani_proofs/{place,mount,aside,exchange,rename}.rs`
     (`cargo kani -p strata-fs --lib -j 4 --output-format terse`).
+  - `copy_engine::barrier` & `owed`
+    (`crates/strata-fs/src/adapters/local_operations/copy_engine/barrier.rs`,
+    `crates/strata-fs/src/adapters/local_operations/owed.rs`) — verified by
+    `copy_engine/barrier/kani_proofs.rs` and `owed/kani_proofs.rs`.
 - **QA scenarios (pinned container):**
   - `./scripts/qa.sh <scenario>[/<run>]` for targeted scenarios
   - `./scripts/qa.sh --smoke` for the critical-path smoke set (`tests/qa/smoke.txt`)
