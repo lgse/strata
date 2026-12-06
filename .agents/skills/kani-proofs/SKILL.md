@@ -64,7 +64,8 @@ cargo kani -p strata-fs --lib --only-codegen
 - Every harness must finish with `VERIFICATION:- SUCCESSFUL` and `0` failed
   checks (including unwinding assertions).
 - On failure, rerun the failing harness without `--output-format terse` (or with
-  `--concrete-playback=print`) to inspect the failing check and counterexample.
+  `-Z concrete-playback --concrete-playback=print`) to inspect the failing check
+  and counterexample.
 - When adding a new crate with `#[cfg(kani)]`, emit
   `println!("cargo::rustc-check-cfg=cfg(kani)");` in its `build.rs` so normal
   Clippy runs do not warn on `unexpected_cfgs`.
