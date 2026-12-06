@@ -25,12 +25,12 @@ pub(super) fn split(path: &Path) -> Result<(Arc<OwnedFd>, OsString), glib::Error
 pub(super) fn first_free<T>(
     copy: &Copy,
     dir: BorrowedFd<'_>,
-    (name, taken, is_directory): (&OsStr, Taken, bool),
+    (name, taken, is_directory): (&OsStr, &Taken, bool),
     mut attempt: impl FnMut(&OsStr) -> Result<T, Failure>,
 ) -> Result<(OsString, T), Failure> {
     for candidate in taken.names(name, is_directory, || copy.name_limit(dir)) {
         match attempt(&candidate) {
-            Err(Failure::Place(PlaceError::Exists)) if taken == Taken::Number => {}
+            Err(Failure::Place(PlaceError::Exists)) if taken.numbers() => {}
             Err(refused) if refused.refuses_name() => {
                 let names = (name, candidate.as_os_str());
                 return copy.retry_item((dir, (names, is_directory, taken)), refused, attempt);
@@ -63,7 +63,6 @@ pub(super) fn retry_refused<T>(
     Err(refused)
 }
 
-#[derive(Clone, Copy)]
 pub(super) enum NewItem {
     Published(Taken),
     InPlace(LocalFileIdentity),
@@ -77,12 +76,12 @@ pub(super) fn copy_new(
     workers: Option<usize>,
 ) -> Result<(OsString, Ownership), Failure> {
     let stat = copy.source_stat(source.entry())?;
+    let in_place = matches!(new, NewItem::InPlace(_));
     let taken = match new {
         NewItem::Published(taken) => taken,
         NewItem::InPlace(expected) if expected == stat.identity => Taken::Fail,
         NewItem::InPlace(_) => return Err(Failure::Changed),
     };
-    let in_place = matches!(new, NewItem::InPlace(_));
     let recorded_in = source.recorded_in.as_deref();
     match stat.kind {
         FileType::RegularFile if in_place => FileCopy::new(copy, parent.as_fd())
@@ -92,22 +91,22 @@ pub(super) fn copy_new(
             .copy_from(
                 source.entry(),
                 &stat,
-                FileTarget::Final(name, taken),
+                FileTarget::Final(name, &taken),
                 recorded_in,
             )
             .map(|(name, identity)| (name, copy.ownership(identity))),
         FileType::Symlink | FileType::Fifo => {
-            copy_special(copy, source, (parent, name), (&stat, taken))
+            copy_special(copy, source, (parent, name), (&stat, &taken))
         }
         FileType::Directory => {
             let workers = workers.unwrap_or_else(|| worker_count(source, parent));
             if in_place || !placement::stages_folders(copy.fs, parent.as_fd()) {
-                return first_free(copy, parent.as_fd(), (name, taken, true), |name| {
+                return first_free(copy, parent.as_fd(), (name, &taken, true), |name| {
                     direct_folder(copy, source, stat.identity, parent, name, workers)
                 });
             }
             let staged = stage_folder(copy, source, stat.identity, parent, workers)?;
-            publish_folder(copy, staged, name, taken, workers)
+            publish_folder(copy, staged, name, &taken, workers)
         }
         _ => Err(Failure::NotCopyable),
     }
@@ -117,7 +116,7 @@ pub(super) fn copy_special(
     copy: &Arc<Copy>,
     source: &Source,
     (parent, name): (&Arc<OwnedFd>, &OsStr),
-    (stat, taken): (&EntryStat, Taken),
+    (stat, taken): (&EntryStat, &Taken),
 ) -> Result<(OsString, Ownership), Failure> {
     copy.check_cancelled()?;
     let mount = copy.mount(parent.as_fd());

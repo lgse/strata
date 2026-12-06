@@ -225,14 +225,14 @@ pub(super) async fn first_free_target<T, F: Future<Output = Result<T, glib::Erro
     cancellable: &gio::Cancellable,
     mut attempt: impl FnMut(gio::File) -> F,
 ) -> Result<(gio::File, T), glib::Error> {
-    if taken == Taken::Fail {
+    if !taken.numbers() {
         return attempt(target.clone())
             .await
             .map(|value| (target.clone(), value));
     }
     if let (Some(parent), Some(name)) = (target.parent(), target.basename()) {
         let limit = mount_profile::folder_name_limit(&parent).await;
-        for name in numbered_names(name.as_os_str(), is_directory, limit) {
+        for name in taken.names(name.as_os_str(), is_directory, || limit) {
             cancellable.set_error_if_cancelled()?;
             let candidate = parent.child(&name);
             if let Some(result) = try_free_target(candidate, cancellable, &mut attempt).await {
