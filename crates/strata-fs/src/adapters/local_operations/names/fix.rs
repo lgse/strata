@@ -40,6 +40,9 @@ pub(in crate::adapters::local_operations) fn fix_name<'a>(
             Cow::Owned(shortened(&fixed, limit, is_directory)),
             profile.strip,
         );
+        if let Some(word_end) = reserved_word(fixed.as_bytes(), profile.reserved) {
+            fixed = Cow::Owned(unreserve_in_place(fixed.as_bytes(), word_end));
+        }
     }
     Fixed {
         name: Cow::Owned(fixed.into_owned()),
@@ -230,6 +233,19 @@ fn unreserved(name: Cow<'_, OsStr>, reserved: Reserved) -> Cow<'_, OsStr> {
     Cow::Owned(OsString::from_vec(unreserved))
 }
 
+/// Replaces the last character of a reserved device word with `_` without growing the name.
+fn unreserve_in_place(bytes: &[u8], word_end: usize) -> OsString {
+    let last_start = std::str::from_utf8(&bytes[..word_end])
+        .ok()
+        .and_then(|word| word.char_indices().next_back().map(|(index, _)| index))
+        .unwrap_or_else(|| word_end.saturating_sub(1));
+    let mut unreserved = Vec::with_capacity(bytes.len());
+    unreserved.extend_from_slice(&bytes[..last_start]);
+    unreserved.push(b'_');
+    unreserved.extend_from_slice(&bytes[word_end..]);
+    OsString::from_vec(unreserved)
+}
+
 fn reserved_word(name: &[u8], reserved: Reserved) -> Option<usize> {
     if reserved == Reserved::None {
         return None;
@@ -360,18 +376,48 @@ fn shortened(name: &OsStr, limit: Limit, is_directory: bool) -> OsString {
 
 fn cut(name: &[u8], at: usize, tail: &[u8], limit: Limit, is_directory: bool) -> Vec<u8> {
     let (stem, _) = split_extension(OsStr::from_bytes(name), is_directory);
-    let (stem_end, at) = if limit.half().fits(&name[stem.len()..]) {
-        (stem.len().min(at), at)
-    } else {
-        (name.len(), name.len())
-    };
-    let stem = &name[..stem_end];
-    let kept = [&name[stem_end..at], tail, &name[at..]].concat();
-    let end = match limit.without(&kept).prefix_end(stem) {
-        0 => pieces(stem).next().map_or(0, |(bytes, _)| bytes),
+    if limit.half().fits(&name[stem.len()..]) {
+        let stem_end = stem.len().min(at);
+        let kept = [&name[stem_end..at], tail, &name[at..]].concat();
+        if let Some(joined) = join_prefix(&name[..stem_end], &kept, limit) {
+            return joined;
+        }
+    }
+    let compact = tail.trim_ascii_start();
+    join_prefix(name, tail, limit)
+        .or_else(|| {
+            (compact != tail)
+                .then(|| join_prefix(name, compact, limit))
+                .flatten()
+        })
+        .or_else(|| fit_piece(compact, limit))
+        .unwrap_or_else(|| fallback_name(limit))
+}
+
+fn join_prefix(stem: &[u8], kept: &[u8], limit: Limit) -> Option<Vec<u8>> {
+    if !limit.fits(kept) {
+        return None;
+    }
+    let end = match limit.without(kept).prefix_end(stem) {
+        0 if !stem.is_empty() => return None,
+        0 => 0,
         end => cluster_start(stem, end),
     };
-    [&stem[..end], &kept].concat()
+    let joined = [&stem[..end], kept].concat();
+    (!matches!(joined.as_slice(), b"" | b"." | b"..")).then_some(joined)
+}
+
+fn fit_piece(bytes: &[u8], limit: Limit) -> Option<Vec<u8>> {
+    let truncated = &bytes[..limit.prefix_end(bytes)];
+    (!matches!(truncated, b"" | b"." | b"..")).then(|| truncated.to_vec())
+}
+
+fn fallback_name(limit: Limit) -> Vec<u8> {
+    if limit.fits(b"_") {
+        b"_".to_vec()
+    } else {
+        Vec::new()
+    }
 }
 
 const CLUSTER_WALK_BACK: usize = 8;
