@@ -1615,5 +1615,6 @@
   "Sorted ascending": "依遞增排序",
   "Sorted descending": "依遞減排序",
   "Another operation is active": "另一個操作正在進行",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "完成或最小化該操作後再重試刪除。失敗的項目尚未被刪除。"
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "完成或最小化該操作後再重試刪除。失敗的項目尚未被刪除。",
+  "Open Diagnostics": "開啟診斷"
 }

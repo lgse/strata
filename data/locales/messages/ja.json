@@ -937,6 +937,7 @@
   "package repository returned an invalid version": "パッケージリポジトリが無効なバージョンを返しました",
   "package repository version has no matching stable release": "パッケージリポジトリのバージョンに対応する安定版リリースがありません",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "%{path} に prlimit が見つからないため、サムネイルやプレビューを表示できません。",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "プレビューサンドボックスのランタイムパスが %{path} に見つかりません。STRATA_SANDBOX_ROOT を確認してください。",
   "the AUR packaging marker contains an invalid package name": "AUR パッケージマーカーのパッケージ名が無効です",
   "the AUR packaging marker does not name a package": "AUR パッケージマーカーにパッケージ名がありません",
   "the AUR response exceeded the size limit": "AUR の応答がサイズ制限を超えました",
@@ -1171,5 +1172,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "「%{name}」はすでにそこにないため、移動を元に戻せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "「%{name}」はすでにそこにないため、移動をやり直せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "移動した項目はすでにそこにないため、移動を元に戻せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "移動した項目はすでにそこにないため、移動をやり直せませんでした。置き換えられた元の項目はゴミ箱に残っています。"
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "移動した項目はすでにそこにないため、移動をやり直せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 設定 → 診断 でプレビューのサンドボックスを確認してください。"
 }

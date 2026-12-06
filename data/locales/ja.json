@@ -1615,5 +1615,6 @@
   "Sorted ascending": "昇順で並べ替え済み",
   "Sorted descending": "降順で並べ替え済み",
   "Another operation is active": "別の操作を実行中です",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "削除を再試行する前に、その操作を完了または最小化してください。失敗した項目は削除されていません。"
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "削除を再試行する前に、その操作を完了または最小化してください。失敗した項目は削除されていません。",
+  "Open Diagnostics": "診断を開く"
 }

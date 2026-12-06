@@ -1615,5 +1615,6 @@
   "Sorted ascending": "Növekvő sorrendbe rendezve",
   "Sorted descending": "Csökkenő sorrendbe rendezve",
   "Another operation is active": "Egy másik művelet aktív",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Fejezze be vagy minimalizálja azt a műveletet, mielőtt újrapróbálja a törlést. A sikertelen elemek nem lettek törölve."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Fejezze be vagy minimalizálja azt a műveletet, mielőtt újrapróbálja a törlést. A sikertelen elemek nem lettek törölve.",
+  "Open Diagnostics": "Diagnosztika megnyitása"
 }

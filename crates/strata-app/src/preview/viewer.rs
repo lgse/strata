@@ -89,6 +89,7 @@ pub(super) struct DocumentViewer {
 pub(super) const MESSAGE_KEY: &str = "preview-message";
 /// The key of the external `Open` action button on a message preview card.
 pub(super) const OPEN_EXTERNAL_KEY: &str = "preview-open-external";
+const DIAGNOSTICS_KEY: &str = "preview-open-diagnostics";
 
 pub(super) enum Viewer {
     Empty,
@@ -1158,8 +1159,17 @@ fn message_view(app: &App, title: &str, detail: Option<&str>, can_open: bool) ->
         card = card.child(
             text(detail.to_owned())
                 .font(look.kit.ty.ui)
-                .color(look.kit.c.text_muted),
+                .color(look.kit.c.text_muted)
+                .wrap(),
         );
+    }
+    if detail.is_some_and(strata_preview::sandbox::points_to_diagnostics) {
+        let button = Button::new(tr("Open Diagnostics"))
+            .on_press_tx(|app: &mut App, tx: &mut Tx| {
+                crate::settings_dialog::open_diagnostics_tx(app, tx)
+            })
+            .build(&look.kit);
+        card = card.child(buttons::on_return(DIAGNOSTICS_KEY.to_owned(), button));
     }
     if can_open {
         let open_label = tr("Open");
