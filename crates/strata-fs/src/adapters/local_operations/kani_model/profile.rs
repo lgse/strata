@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Mount quirk profiles, adversary configuration, and step-observer interface
-//! for the shared Kani filesystem model.
-
 use rustix::fs::FileType;
 
 use super::state::{KSlot, KState};
@@ -152,7 +149,6 @@ pub(in crate::adapters::local_operations) struct KAdversary {
     pub unlink_io_error: bool,
 }
 
-/// Combined mount and adversary configuration for [`super::KaniFs`].
 #[derive(Clone, Copy, Debug)]
 pub(in crate::adapters::local_operations) struct KConfig {
     pub profile: KMountProfile,
@@ -160,7 +156,6 @@ pub(in crate::adapters::local_operations) struct KConfig {
     pub adversary: KAdversary,
 }
 
-/// Initial filesystem layout for [`super::KaniFs::new`].
 #[derive(Clone, Copy, Debug)]
 pub(in crate::adapters::local_operations) struct KInitial {
     pub source_kind: FileType,
@@ -204,7 +199,6 @@ impl KStepEvent {
     }
 }
 
-/// Per-step invariant checker plugged into [`super::KaniFs`].
 pub(in crate::adapters::local_operations) trait StepObserver {
     fn on_step(&self, state: &KState, event: KStepEvent);
 }

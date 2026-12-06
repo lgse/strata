@@ -112,7 +112,6 @@ pub(in crate::adapters::local_operations) trait PlacementFs {
     }
 }
 
-/// Extension of [`PlacementFs`] for set-aside, exchange, and case-only rename protocols.
 pub(in crate::adapters::local_operations) trait AsideFs:
     PlacementFs
 {

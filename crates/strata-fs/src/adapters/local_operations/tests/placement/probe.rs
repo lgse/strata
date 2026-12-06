@@ -128,8 +128,6 @@ fn set_aside_names_stranded_item_and_probe_learns_mount_quirks() -> Result<(), B
 
 #[test]
 fn probe_refreshes_identity_after_renumbered_rename() -> Result<(), Box<dyn Error>> {
-    // 1. Renaming the probe file renumbers its inode: probe_links must still
-    //    recognize working hard links and remove_probe_file must clean up.
     let r = tempfile::tempdir()?;
     let parent = open_local_parent_directory(r.path())?;
     let dir_rename = r.path().to_path_buf();
@@ -167,8 +165,6 @@ fn probe_refreshes_identity_after_renumbered_rename() -> Result<(), Box<dyn Erro
         names(r.path())?
     );
 
-    // 2. Renaming the probe folder in probe_folders renumbers its inode:
-    //    probe_folders must still remove the renamed placeholder folder.
     let r = tempfile::tempdir()?;
     let parent = open_local_parent_directory(r.path())?;
     let dir = r.path().to_path_buf();
@@ -196,8 +192,6 @@ fn probe_refreshes_identity_after_renumbered_rename() -> Result<(), Box<dyn Erro
 
 #[test]
 fn probe_cleans_up_after_stat_failure() -> Result<(), Box<dyn Error>> {
-    // 1. Failing Op::Stat during probe(false, true, false) hits create_probe_file
-    //    (if it stats by path) or probe_links's stat(linked, true); neither may leak.
     let r = tempfile::tempdir()?;
     let parent = open_local_parent_directory(r.path())?;
     let _s = FsQuirks::install(
@@ -211,7 +205,6 @@ fn probe_cleans_up_after_stat_failure() -> Result<(), Box<dyn Error>> {
         names(r.path())?
     );
 
-    // 2. Failing Op::StatFd right after create_exclusive must clean up the probe file.
     let r = tempfile::tempdir()?;
     let parent = open_local_parent_directory(r.path())?;
     let _s = FsQuirks::install(
@@ -225,7 +218,6 @@ fn probe_cleans_up_after_stat_failure() -> Result<(), Box<dyn Error>> {
         names(r.path())?
     );
 
-    // 3. Failing Op::Stat right after probe_folders's mkdir must not leak the probe folder.
     let r = tempfile::tempdir()?;
     let parent = open_local_parent_directory(r.path())?;
     let _s = FsQuirks::install(
@@ -244,8 +236,6 @@ fn probe_cleans_up_after_stat_failure() -> Result<(), Box<dyn Error>> {
 #[test]
 fn can_set_aside_matches_place_on_sftp_without_posix_rename_rclone_and_ntfs_3g()
 -> Result<(), Box<dyn Error>> {
-    // 1. SFTP without posix-rename@openssh.com: renaming over an existing file returns EPERM.
-    //    can_set_aside must not promise Yes if place returns Unsupported for regular files.
     let r = tempfile::tempdir()?;
     let q = q_fail(
         q_fail(
@@ -269,7 +259,6 @@ fn can_set_aside_matches_place_on_sftp_without_posix_rename_rclone_and_ntfs_3g()
     let placed = place_in(r.path(), "source", "target", Some(orig));
     assert_eq!(placed, Err(PlaceError::Unsupported));
 
-    // 2. rclone: renames_folders_in_steps falls back to after_check, so Yes matches place.
     for folder in [false, true] {
         let r = tempfile::tempdir()?;
         let _s = FsQuirks::install(r.path(), Quirks::rclone());
@@ -282,7 +271,6 @@ fn can_set_aside_matches_place_on_sftp_without_posix_rename_rclone_and_ntfs_3g()
         assert!(placed.is_ok(), "rclone folder={folder}: {placed:?}");
     }
 
-    // 3. Default ntfs-3g supports NOREPLACE and hard links, so Yes matches place even for long names.
     let long = "x".repeat(237);
     for folder in [false, true] {
         let r = tempfile::tempdir()?;

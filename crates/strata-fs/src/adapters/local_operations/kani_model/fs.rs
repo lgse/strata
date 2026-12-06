@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Symbolic [`PlacementFs`] and [`AsideFs`] implementation over [`KState`].
-
 use std::{
     cell::RefCell,
     ffi::{OsStr, OsString},

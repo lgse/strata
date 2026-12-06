@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-//! Symbolic bounded model-checking proofs for `placement::rename` using Kani/CBMC.
-//!
-//! Uses compositional verification (`KaniPlacer` and `FallbackPlacer`) against the
-//! `NOREPLACE` + `resolve` + `verified` + fallback post-state contracts of
-//! `place_with` / `place_back_with` (whose 5-rung ladder is proven in
-//! `placement::kani_proofs::place`), keeping each harness fast while verifying real
-//! `KaniFs` state, `alias_of_with`, `same_directory_with`, `set_aside_with`,
-//! `OriginalsOf`, `verified`, and `resolve`.
+//! These harnesses run the production `rename_in_place_on`, `alias_of_with`, `set_aside_with`,
+//! `verified` and `resolve`, but not the placement ladder: `KaniPlacer` and `FallbackPlacer`
+//! stand in for `place_with` and `place_back_with` with a `NOREPLACE` rename and the states
+//! the fallback rungs can leave, which keeps each harness within CBMC's reach. The ladder is
+//! proven in `kani_proofs::place`.
 
 use std::ffi::OsStr;
 
@@ -57,9 +54,8 @@ impl StepObserver for RenameStepObserver {
     }
 }
 
-/// Compositional placer implementing the exact `NOREPLACE` + `resolve` + `verified`
-/// + `with_owner_write_with` behavior of `place_with` / `place_back_with` against
-/// `KaniFs`.
+/// Mirrors the first rung of `place_with` and `place_back_with`: a `NOREPLACE` rename with
+/// `resolve`, `verified` and `with_owner_write_with`. Keep it in step with them.
 struct KaniPlacer;
 
 impl<O: StepObserver> RenamePlacer<KaniFs<O>> for KaniPlacer {

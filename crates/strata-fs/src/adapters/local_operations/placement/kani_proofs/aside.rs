@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Symbolic bounded model-checking proofs for `placement::aside` using Kani/CBMC.
-
 use std::{cell::Cell, ffi::OsStr};
 
 use rustix::{

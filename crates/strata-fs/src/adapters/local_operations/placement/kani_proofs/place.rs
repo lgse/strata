@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Symbolic bounded model-checking proofs for `placement::place` using Kani/CBMC.
-
 use std::ffi::OsStr;
 
 use rustix::fs::FileType;

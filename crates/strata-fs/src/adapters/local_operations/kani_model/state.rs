@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Flat scalar-slot state and directory/slot helpers for the shared Kani model.
-
 use std::ffi::OsStr;
 
 use rustix::fs::FileType;

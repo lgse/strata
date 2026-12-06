@@ -159,7 +159,6 @@ fn direct_rename_resolves_lost_reply() -> Result<(), Box<dyn Error>> {
 #[test]
 fn case_only_rename_does_not_false_strand_when_place_back_renumbers_or_loses_reply()
 -> Result<(), Box<dyn Error>> {
-    // 1. InodeNumbers::Renewed renumbering on place_back(aside, to)
     {
         let root = tempfile::tempdir()?;
         let target = root.path().join("Report");
@@ -178,7 +177,6 @@ fn case_only_rename_does_not_false_strand_when_place_back_renumbers_or_loses_rep
         assert_eq!(fs::read(root.path().join("Report"))?, b"data");
     }
 
-    // 2. Lost reply + renumbering on place_back(aside, to)
     {
         let root = tempfile::tempdir()?;
         let target = root.path().join("Report");

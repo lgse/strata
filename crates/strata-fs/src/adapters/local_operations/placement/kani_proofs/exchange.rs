@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Symbolic bounded model-checking proofs for `placement::exchange` using Kani/CBMC.
-
 use std::ffi::OsStr;
 
 use rustix::fs::FileType;
@@ -57,12 +55,9 @@ fn parked_originals_dir_present(state: &KState) -> bool {
         || (state.parked_in == DIR_ORIGINALS_1 && state.originals_1.is_some())
 }
 
-/// Symbolic mount profile for exchange harnesses.
-///
-/// Uses `birth_times: false` (strictly harder for identity disambiguation) and
-/// ties `inode_numbers` to `renew_ino_on_rename` so CBMC explores every
-/// distinct exchange/rollback path without re-expanding `place::*`'s full rung
-/// matrix.
+/// `birth_times: false` is the harder case for telling items apart, and `inode_numbers`
+/// follows `renew_ino_on_rename`, so CBMC covers every exchange and rollback path without
+/// re-expanding the rung matrix that `place::*` proves.
 fn exchange_mount_profile(renew_ino_on_rename: bool) -> KMountProfile {
     KMountProfile {
         no_replace: KNoReplace::Supported,
