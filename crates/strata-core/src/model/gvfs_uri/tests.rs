@@ -41,7 +41,7 @@ fn bracketed_device_root_slash_parity_and_placeholder_segment() {
 }
 
 #[test]
-fn bracketed_device_schemes_round_trip_without_placeholder_leak() {
+fn bracketed_device_schemes_display_and_join_children_with_their_own_host() {
     for (uri, exp_display, exp_child) in [
         (
             "MTP://[usb:001,002]/",
@@ -60,26 +60,17 @@ fn bracketed_device_schemes_round_trip_without_placeholder_leak() {
         ),
     ] {
         let root = Location::uri(uri);
-        let shown = root.display_path();
-        let diag = root.diagnostic_path();
-        let child = root.child(OsStr::new("DCIM")).expect("child");
         assert_eq!(
-            (&shown, &diag, &child),
             (
-                &exp_display.into(),
-                &exp_display.into(),
-                &Location::uri(exp_child)
+                root.display_path(),
+                root.diagnostic_path(),
+                root.child(OsStr::new("DCIM")),
             ),
-            "{uri}"
-        );
-        assert!(
-            [
-                shown.as_str(),
-                diag.as_str(),
-                child.uri_value().expect("child URI"),
-            ]
-            .iter()
-            .all(|text| !text.contains("strata-bracketed-device")),
+            (
+                exp_display.into(),
+                exp_display.into(),
+                Some(Location::uri(exp_child)),
+            ),
             "{uri}"
         );
     }

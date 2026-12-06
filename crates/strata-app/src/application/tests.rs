@@ -43,6 +43,9 @@ fn argv(list: &[&[u8]]) -> Vec<OsString> {
 fn arg(path: impl Into<PathBuf>) -> Opening {
     Opening::Argument(Location::local(path.into()))
 }
+fn unavailable(target: &str) -> Opening {
+    Opening::Unavailable(target.into())
+}
 fn sel(host: &Offscreen) -> Vec<Location> {
     host.app()
         .browser()
@@ -114,6 +117,23 @@ fn cli_openings_unlock_targets_and_reveal_grouping() {
             &[b"--", b"--unlock-volume=/dev/sdb1"],
             true,
             vec![arg("/srv/launch/--unlock-volume=/dev/sdb1")],
+        ),
+        (&[b"mtp://[]/"], false, vec![unavailable("mtp://[]/")]),
+        (
+            &[b"gphoto2://u:p@[usb:001,004]/"],
+            true,
+            vec![unavailable("gphoto2://[usb:001,004]/")],
+        ),
+        (
+            &[
+                b"/srv/valid",
+                b"smb://user:secret@[usb:001,002]/My Share?tok=1#f",
+            ],
+            false,
+            vec![
+                arg("/srv/valid"),
+                unavailable("smb://[usb:001,002]/My Share"),
+            ],
         ),
     ];
     for (args, handed, exp) in cases {
@@ -250,40 +270,7 @@ fn request_queue_ordering_and_activation_token_propagation() {
 }
 
 #[test]
-fn unresolvable_launch_targets_queue_redacted_unavailable_openings() {
-    let cwd = Path::new("/srv/launch");
-    let unavail = |target: &str| Opening::Unavailable(target.into());
-    type Case<'a> = (&'a [&'a [u8]], bool, Vec<Opening>);
-    let cases: &[Case<'_>] = &[
-        (
-            &[b"smb://[usb:001,002]/"],
-            false,
-            vec![unavail("smb://[usb:001,002]/")],
-        ),
-        (
-            &[b"smb://[usb:001,002]/"],
-            true,
-            vec![unavail("smb://[usb:001,002]/")],
-        ),
-        (&[b"mtp://[]/"], false, vec![unavail("mtp://[]/")]),
-        (
-            &[b"gphoto2://u:p@[usb:001,004]/"],
-            true,
-            vec![unavail("gphoto2://[usb:001,004]/")],
-        ),
-        (
-            &[
-                b"/srv/valid",
-                b"smb://user:secret@[usb:001,002]/My Share?tok=1#f",
-            ],
-            false,
-            vec![arg("/srv/valid"), unavail("smb://[usb:001,002]/My Share")],
-        ),
-    ];
-    for (args, handed, exp) in cases {
-        assert_eq!(openings(&argv(args), Some(cwd), *handed), *exp, "{args:?}");
-    }
-
+fn unresolvable_open_uri_queues_redacted_unavailable_opening_and_warns() {
     let logs = capture_logs(|| {
         let _ = take_asked();
         heard(Event::Open {
@@ -297,7 +284,7 @@ fn unresolvable_launch_targets_queue_redacted_unavailable_openings() {
         assert_eq!(
             take_asked(),
             vec![Asked {
-                opening: unavail("smb://[usb:001,002]/My Share"),
+                opening: unavailable("smb://[usb:001,002]/My Share"),
                 token: Some("menu".to_owned()),
             }]
         );

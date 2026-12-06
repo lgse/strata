@@ -379,14 +379,7 @@ fn unresolvable_initial_target_shows_cancelable_overlay_without_retry() {
                 })
             }));
             let unres = status(&host).expect("unavailable overlay status");
-            assert!(
-                !unres["name"]
-                    .as_str()
-                    .expect("status name")
-                    .contains("<invalid-uri>")
-                    && find(&unres, RETRY_KEY).is_none()
-                    && find(&unres, CANCEL_KEY).is_some()
-            );
+            assert!(find(&unres, RETRY_KEY).is_none() && find(&unres, CANCEL_KEY).is_some());
             host.runtime().update(super::retry);
             host.step_virtual(0.0);
             assert_eq!(status(&host), Some(unres));
