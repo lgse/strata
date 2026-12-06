@@ -105,4 +105,22 @@ fn grouped_geometry_hits_bands_steps_and_stuck_header() {
         assert_eq!((map.top_group(y, H), map.stuck_extent(y, H)), (top, extent));
     }
     assert_eq!(LineMap::Packed(1).stuck_extent(4.0 * H, H), 0.0);
+
+    assert_eq!(map.top_pad(7.0), 0.0);
+    assert_eq!(LineMap::Packed(1).top_pad(7.0), 7.0);
+    assert_eq!(LineMap::Packed(3).top_pad(7.0), 0.0);
+    for (offset, shown, expected) in [
+        (0.0, 0, 0.0),
+        (-5.0, 0, 5.0),
+        (3.5 * H, 0, -0.5 * H),
+        (4.0 * H, 0, -H),
+        (4.0 * H, 1, 0.0),
+        (0.0, 1, -H),
+    ] {
+        assert_eq!(
+            map.stuck_shift(offset, H, shown),
+            expected,
+            "offset={offset} shown={shown}"
+        );
+    }
 }

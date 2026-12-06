@@ -10,7 +10,7 @@ use strata_kit::slots::list as tokens;
 use super::Shared;
 use super::column::CellContent;
 use super::resolve::Resolved;
-use crate::collection::element::{ContentSlot, Region, RowCx};
+use crate::collection::element::{ContentSlot, Region, RowCx, dim_hidden};
 use crate::contract::Point;
 
 /// The key of a row's cell in column `id`, under its row (`row-{entry}/cell-{id}`).
@@ -136,27 +136,33 @@ fn cells<S: 'static>(
                             cell.color
                                 .unwrap_or(if cell.muted { fonts.muted } else { fonts.base });
                         let font = if cell.mono { fonts.mono } else { fonts.text };
-                        text(t)
-                            .key(key)
-                            .w(p.w)
-                            .pl(pad)
-                            .font(font)
-                            .color(color)
-                            .align(column.align)
-                            .truncate()
+                        dim_hidden(
+                            text(t)
+                                .key(key)
+                                .w(p.w)
+                                .pl(pad)
+                                .font(font)
+                                .color(color)
+                                .align(column.align)
+                                .truncate(),
+                            rcx,
+                        )
                     }
                     // An element is cut at the cell's edge.
-                    CellContent::El(e) => justify(
-                        row()
-                            .key(key)
-                            .w(p.w)
-                            .h_full()
-                            .center_y()
-                            .pl(pad)
-                            .clip_soft(0.0),
-                        column.align,
-                    )
-                    .child(*e),
+                    CellContent::El(e) => dim_hidden(
+                        justify(
+                            row()
+                                .key(key)
+                                .w(p.w)
+                                .h_full()
+                                .center_y()
+                                .pl(pad)
+                                .clip_soft(0.0),
+                            column.align,
+                        )
+                        .child(*e),
+                        rcx,
+                    ),
                 }
             }
         };

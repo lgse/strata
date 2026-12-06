@@ -12,6 +12,7 @@ pub(super) fn build<S: 'static>(sh: &Rc<Shared<S>>, s: &S, cx: &Cx<S>) -> El {
     let p = (sh.parts)(s);
     let st = p.state;
     let look = p.look;
+    st.note_build();
     let motion = look.animations && !cx.is_reduced_motion();
     st.motion.set(motion);
     if !motion {
@@ -41,14 +42,7 @@ pub(super) fn build<S: 'static>(sh: &Rc<Shared<S>>, s: &S, cx: &Cx<S>) -> El {
         })
         .on_layout_tx(move |s: &mut S, r, tx: &mut Tx| {
             let p = (layout.parts_mut)(s);
-            p.state.strip = Rect::from(r);
-            let clipped_changed = p.state.sync_clipped(p.look);
-            let overflow_changed = p.state.sync_strip_overflow(p.look);
-            if p.state.reveal_after_layout {
-                p.state.reveal(p.look, tx);
-            } else if !clipped_changed && !overflow_changed {
-                tx.live_only();
-            }
+            p.state.on_strip_layout(Rect::from(r), p.look, tx);
         })
         .child(columns_row(sh, s));
     let keys_sh = sh.clone();

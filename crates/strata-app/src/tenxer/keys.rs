@@ -487,6 +487,17 @@ fn icons_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
 }
 
 fn rows_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    if let Some(outcome) = rows_navigation_keys(app, press, tx) {
+        return Some(outcome);
+    }
+    if press.is(GO) {
+        arm_default_chord(app, ChordKind::Go);
+        return Some(Outcome::Ran);
+    }
+    run_collection(app, press, false, tx)
+}
+
+fn rows_navigation_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
     let left = press.is(LEFT.or_alternates());
     if left && filter::dismiss_search_only(app, tx) {
         return Some(Outcome::Ran);
@@ -498,11 +509,35 @@ fn rows_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
         enter_or_open_folder(app, tx);
         return Some(Outcome::Ran);
     }
-    if press.is(GO) {
-        arm_default_chord(app, ChordKind::Go);
+    if enter_open_column_folder(app, press) {
         return Some(Outcome::Ran);
     }
-    run_collection(app, press, false, tx)
+    None
+}
+
+fn enters_open_column_key(app: &App, press: &KeyPress) -> bool {
+    let enter = press.is(ENTER) && !app.chooser.is_save();
+    enter || press.is(OPEN)
+}
+
+/// Enters an already-open child column through `Browser::activate_focused` so
+/// 10xer gets a provisional load cursor rather than the view's committed `select_only`.
+fn enter_open_column_folder(app: &App, press: &KeyPress) -> bool {
+    if !enters_open_column_key(app, press)
+        || !shows(app, "columns")
+        || filter::targets::selected(app).is_some()
+    {
+        return false;
+    }
+    let Some((depth, _, entry)) = app.browser.focused_item() else {
+        return false;
+    };
+    if !entry.is_directory() || !app.browser.is_open_child(depth, &entry.location) {
+        return false;
+    }
+    end_active_range(app);
+    app.browser.activate_focused();
+    true
 }
 
 fn cursor_for_preview(app: &App) -> Option<(usize, FileEntry)> {
@@ -542,6 +577,7 @@ fn enter_or_open_folder(app: &mut App, tx: &mut Tx) {
         app.browser.focused_entry()
     };
     if let Some(dir) = entry.as_ref().filter(|entry| entry.is_directory()) {
+        end_active_range(app);
         if search {
             app.browser.navigate(dir.location.clone());
         } else if shows(app, "columns") {

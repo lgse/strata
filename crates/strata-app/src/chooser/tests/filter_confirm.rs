@@ -209,6 +209,75 @@ fn chooser_filter_multi_confirm_directory_policy_and_save_overwrite() {
                     assert_eq!(dest.paths, [folder.path().join("todo.txt")]);
                 }
             }
+
+            // 5. SaveFile 10xer Columns with an open child folder: `o` enters with a load cursor; `Enter` saves.
+            {
+                let req = chooser_request(
+                    folder.path().to_path_buf(),
+                    ChooserKind::SaveFile {
+                        current_name: Some("draft.txt".into()),
+                    },
+                    vec![],
+                );
+                let (mut h, chosen) =
+                    spawn_chooser(ui, "columns", "tenxer_mode = true\n", req, None);
+                let documents = Location::local(folder.path().join("documents"));
+                focus_view(&mut h);
+                key(&mut h, Key::Text("j".into()));
+                assert_eq!(
+                    h.app()
+                        .browser()
+                        .focused_entry()
+                        .map(|e| e.display_name)
+                        .as_deref(),
+                    Some("documents")
+                );
+                h.app().browser().show_child(0, documents.clone());
+                assert!(h.run_until(PATIENCE, |h| {
+                    h.app().browser().active_depth() == Some(0)
+                        && h.app()
+                            .browser()
+                            .column_entry_counts(1)
+                            .is_some_and(|c| c.total == 3)
+                        && h.app().browser().selected_positions(1).is_empty()
+                }));
+                idle(&mut h);
+                key(&mut h, Key::Text("o".into()));
+                assert!(h.run_until(PATIENCE, |h| {
+                    h.app().columns.active_depth() == 1
+                        && h.app()
+                            .browser()
+                            .focused_entry()
+                            .is_some_and(|e| e.display_name == "notes.txt")
+                }));
+                assert!(
+                    chosen.borrow().is_none()
+                        && h.app().browser().selection_is_load_cursor()
+                        && h.app().browser().filled_entries(1).is_empty()
+                );
+                key(&mut h, Key::Text("j".into()));
+                assert!(h.app().browser().selected_positions(1).is_empty());
+
+                key(&mut h, Key::Text("h".into()));
+                assert!(h.run_until(PATIENCE, |h| {
+                    h.app().columns.active_depth() == 0
+                        && h.app().browser().location_at(1).is_none()
+                }));
+                h.app().browser().show_child(0, documents);
+                assert!(h.run_until(PATIENCE, |h| {
+                    h.app().browser().active_depth() == Some(0)
+                        && h.app()
+                            .browser()
+                            .column_entry_counts(1)
+                            .is_some_and(|c| c.total == 3)
+                }));
+                idle(&mut h);
+                key(&mut h, Key::Enter);
+                assert_eq!(
+                    finish_uris(&mut h, &chosen),
+                    [local_uri(&folder.path().join("draft.txt")).unwrap()]
+                );
+            }
         },
     );
 }

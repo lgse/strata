@@ -339,3 +339,126 @@ layout_test!(
         assert_eq!(shell::preferences(h.app()).browser_column_width, saved);
     }
 );
+
+fn open_subdir(h: &mut Offscreen, depth: usize, path: &Path) {
+    let loc = Location::local(path);
+    h.runtime().update(move |a, tx| {
+        (shell::shown_view(a).unwrap().rows.activate)(a, (depth, shell::id_of(a, &loc)), tx)
+    });
+    assert!(h.run_until(PATIENCE, |h| {
+        h.app().browser().column_entry_counts(depth + 1).is_some()
+    }));
+    settle(h);
+}
+
+fn drag_preview_divider(h: &mut Offscreen, dx: f32) {
+    let before = el_key(h, "preview-drawer").rect[2];
+    let grip = el_key(h, "preview-grip").rect;
+    let (x0, y) = (grip[0] + grip[2] * 0.5, grip[1] + grip[3] * 0.5);
+    h.runtime().pointer_move(x0, y);
+    h.runtime().pointer_down(x0, y);
+    h.turn();
+    for step in 1..=5 {
+        let x = x0 + dx * (step as f32 / 5.0);
+        h.runtime().pointer_move(x, y);
+        h.runtime().frame(0.15);
+    }
+    h.runtime().pointer_up(x0 + dx, y);
+    settle(h);
+    let after = el_key(h, "preview-drawer").rect[2];
+    if dx < 0.0 {
+        assert!(
+            after > before + 20.0,
+            "dragging left by {dx} should widen preview ({before} -> {after})"
+        );
+    } else if dx > 0.0 {
+        assert!(
+            after < before - 20.0,
+            "dragging right by {dx} should narrow preview ({before} -> {after})"
+        );
+    }
+}
+
+fn assert_column_in_strip(h: &mut Offscreen, name: &str, depth: usize) {
+    let strip = el_key(h, "columns-strip").rect;
+    let col = col_bounds(h, name);
+    assert!(
+        col[0] >= strip[0] - 0.5 && col[0] + col[2] <= strip[0] + strip[2] + 0.5,
+        "{name} column {col:?} clipped outside strip {strip:?}"
+    );
+    let filter_btn = el_key(h, &format!("columns-filter-{depth}"));
+    assert!(
+        filter_btn.visible[2] > 0.0,
+        "{name} header filter button hidden behind preview"
+    );
+    let reveal_name = format!("Reveal {name} column");
+    assert!(
+        all(&h.tree(), &|n| n["name"] == reveal_name).is_empty(),
+        "focused column {name} should not mount a reveal overlay"
+    );
+}
+
+layout_test!(preview_divider_resize_keeps_focused_column_visible, |h| {
+    let dir = fixture();
+    let gamma = dir.path().join("alpha/beta/gamma");
+    std::fs::create_dir_all(&gamma).unwrap();
+    let alpha_file = dir.path().join("alpha/inner.txt");
+    let gamma_file = gamma.join("deep.txt");
+    std::fs::write(&alpha_file, "alpha\n").unwrap();
+    std::fs::write(&gamma_file, "gamma\n").unwrap();
+
+    // 1. Two columns (root + alpha): widen 80, narrow 40, widen 140 keeps alpha fully visible.
+    open_view(&mut h, dir.path(), "columns", (1200.0, 760.0));
+    open_subdir(&mut h, 0, &dir.path().join("alpha"));
+    let loc = Location::local(&alpha_file);
+    h.runtime().update(move |a, tx| {
+        (shell::shown_view(a).unwrap().rows.select_only)(a, (1, shell::id_of(a, &loc)), tx);
+        tx.focus(shell::view_focus(a).unwrap().to_owned(), true);
+    });
+    settle(&mut h);
+    press(&mut h, Key::Text(" ".into()));
+    assert!(h.run_until(PATIENCE, |h| h.app().preview.drawer.is_open()
+        && !h.app().preview.viewer.is_empty()));
+    settle(&mut h);
+
+    for dx in [-80.0, 40.0, -140.0] {
+        drag_preview_divider(&mut h, dx);
+        assert_column_in_strip(&mut h, "alpha", 1);
+    }
+
+    // Keyboard resize of the preview divider also keeps the focused column visible.
+    let before_keys = el_key(&mut h, "preview-drawer").rect[2];
+    h.runtime().update(|a, _| a.preview.drawer.focus_divider());
+    settle(&mut h);
+    for _ in 0..5 {
+        press(&mut h, Key::Left);
+    }
+    let after_keys = el_key(&mut h, "preview-drawer").rect[2];
+    assert!(
+        after_keys > before_keys + 20.0,
+        "keyboard Left on divider should widen preview ({before_keys} -> {after_keys})"
+    );
+    assert_column_in_strip(&mut h, "alpha", 1);
+    press(&mut h, Key::Escape);
+
+    // 2. Four columns (root -> alpha -> beta -> gamma): widen 80, narrow 40, widen 140 keeps gamma visible.
+    h.runtime()
+        .update(|a, _| a.preview.drawer.clear_manual_width());
+    open_subdir(&mut h, 1, &dir.path().join("alpha/beta"));
+    open_subdir(&mut h, 2, &gamma);
+    let loc = Location::local(&gamma_file);
+    h.runtime().update(move |a, tx| {
+        (shell::shown_view(a).unwrap().rows.select_only)(a, (3, shell::id_of(a, &loc)), tx);
+        tx.focus(shell::view_focus(a).unwrap().to_owned(), true);
+    });
+    settle(&mut h);
+    press(&mut h, Key::Text(" ".into()));
+    assert!(h.run_until(PATIENCE, |h| h.app().preview.drawer.is_open()
+        && !h.app().preview.viewer.is_empty()));
+    settle(&mut h);
+
+    for dx in [-80.0, 40.0, -140.0] {
+        drag_preview_divider(&mut h, dx);
+        assert_column_in_strip(&mut h, "gamma", 3);
+    }
+});

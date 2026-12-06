@@ -184,3 +184,128 @@ fn thumbnails_land_without_commits_toggle_and_dim_rules() {
         (thumbs.len(), 0)
     );
 }
+
+#[test]
+fn hidden_entries_dim_icons_and_thumbnails_without_double_dimming() {
+    let mut store = ThumbnailStore::default();
+    let viewer = store.viewer();
+    let entries = vec![
+        {
+            let mut e = crate::contract::ListEntry::new(
+                crate::contract::EntryId::new(1),
+                "visible.png",
+                crate::contract::EntryKind::File,
+                "file_image",
+            );
+            e.thumbnail = Some(crate::contract::ThumbKey::new(101));
+            e
+        },
+        {
+            let mut e = crate::contract::ListEntry::new(
+                crate::contract::EntryId::new(2),
+                ".hidden.png",
+                crate::contract::EntryKind::File,
+                "file_image",
+            );
+            e.thumbnail = Some(crate::contract::ThumbKey::new(102));
+            e.hidden = true;
+            e
+        },
+        {
+            let mut e = crate::contract::ListEntry::new(
+                crate::contract::EntryId::new(3),
+                ".hidden-dir",
+                crate::contract::EntryKind::Folder,
+                "folder",
+            );
+            e.hidden = true;
+            e
+        },
+        {
+            let mut e = crate::contract::ListEntry::new(
+                crate::contract::EntryId::new(4),
+                ".cut-hidden.txt",
+                crate::contract::EntryKind::File,
+                "file",
+            );
+            e.hidden = true;
+            e
+        },
+    ];
+    let host = Host {
+        src: ListSource::new(entries),
+        coll: CollectionState::new(),
+        look: Look::fallback(false),
+        store,
+        viewer,
+        views: Rc::default(),
+        built: Rc::default(),
+        dim: true,
+        cut: vec![4],
+    };
+    let mut rt = Runtime::new(host, view, (400.0, 400.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+
+    let file_dim = strata_kit::slots::collection::file_icon_opacity(&rt.state.look);
+    let hidden = strata_kit::slots::collection::hidden_opacity(&rt.state.look);
+    let cut = strata_kit::slots::collection::cut_opacity(&rt.state.look);
+
+    for (id, op) in by_key(&rt, GLYPH) {
+        let want = match id {
+            1 => file_dim,
+            2 | 3 => hidden,
+            4 => cut * hidden,
+            other => panic!("unexpected row {other}"),
+        };
+        assert!(
+            (op - want).abs() < 1e-4,
+            "placeholder row {id}: got {op}, want {want}"
+        );
+    }
+
+    rt.state.serve();
+    rt.frame(DT);
+    rt.frame(DT);
+
+    for (id, op) in by_key(&rt, THUMB) {
+        let want = match id {
+            1 => 1.0,
+            2 => hidden,
+            other => panic!("unexpected thumb row {other}"),
+        };
+        assert!(
+            (op - want).abs() < 1e-4,
+            "thumbnail row {id}: got {op}, want {want}"
+        );
+    }
+
+    // Disabling hidden dimming (collection.hidden.opacity = 1.0) must keep hidden file
+    // placeholders at file_icon_opacity rather than brighter than regular files.
+    rt.update(|s, _| {
+        s.store.set_enabled(false);
+        strata_kit::tokens::set(
+            &mut s.look,
+            "collection.hidden.opacity",
+            strata_kit::tokens::Value::Number(1.0),
+        )
+        .unwrap();
+    });
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    for (id, op) in by_key(&rt, GLYPH) {
+        let want = match id {
+            1 | 2 => file_dim,
+            3 => 1.0,
+            4 => cut,
+            other => panic!("unexpected row {other}"),
+        };
+        assert!(
+            (op - want).abs() < 1e-3,
+            "hidden_opacity=1.0 row {id}: got {op}, want {want}"
+        );
+    }
+}

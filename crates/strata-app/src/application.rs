@@ -14,13 +14,19 @@ use std::{
 };
 
 use strata_core::model::Location;
-use strata_fs::adapters::{RevealMethod, RevealRequest, location_for_file, reveal_requests};
+use strata_fs::{
+    adapters::{
+        RevealMethod, RevealRequest, location_for_commandline_arg, location_for_uri_arg,
+        reveal_requests,
+    },
+    services::sanitize_diagnostic_target,
+};
 use strata_platform::single_instance::{
     self, AppId, Claim, Event, Launch, Options, Reveal, RevealMethod as Called,
 };
 
 pub(crate) use argument::{
-    OpenArgument, open as open_argument, open_in_tab as open_argument_in_tab,
+    OpenArgument, open as open_argument, open_in_tab as open_argument_in_tab, open_unavailable,
     overlay as argument_overlay,
 };
 pub(crate) use reveal::open as open_reveal;
@@ -35,6 +41,8 @@ pub(crate) enum Opening {
     Present,
     /// An argument: a folder opens, a file is shown selected in its folder.
     Argument(Location),
+    /// A target no location could be made from, already redacted for display.
+    Unavailable(String),
     Reveal(RevealRequest),
     /// `--unlock-volume`: a window that unlocks the encrypted volume named.
     Unlock(UnlockTarget),
@@ -146,9 +154,7 @@ fn heard(event: Event) {
         Event::Open {
             uris, activation, ..
         } => queue_with(
-            uris.iter()
-                .filter_map(|uri| location_for_file(&gio::File::for_uri(uri)))
-                .map(Opening::Argument),
+            uris.iter().map(|uri| opening_for_uri(uri)),
             activation.token(),
         ),
         // FileManager1's startup id is the caller's activation token, when it has one.
@@ -216,8 +222,7 @@ fn openings(arguments: &[OsString], cwd: Option<&Path>, handed_over: bool) -> Ve
     }
     paths
         .iter()
-        .filter_map(|path| location_for_argument(path, cwd))
-        .map(Opening::Argument)
+        .map(|path| opening_for_argument(path, cwd))
         .collect()
 }
 
@@ -240,12 +245,24 @@ fn paths(arguments: &[OsString]) -> Vec<&OsString> {
     paths
 }
 
-fn location_for_argument(argument: &OsString, cwd: Option<&Path>) -> Option<Location> {
-    let file = match cwd {
-        Some(cwd) => gio::File::for_commandline_arg_and_cwd(argument, cwd),
-        None => gio::File::for_commandline_arg(argument),
-    };
-    location_for_file(&file)
+fn unavailable_opening(raw: &str) -> Opening {
+    let sanitized = sanitize_diagnostic_target(raw);
+    tracing::warn!(target = %sanitized, "unresolvable launch target");
+    Opening::Unavailable(sanitized)
+}
+
+fn opening_for_argument(argument: &OsString, cwd: Option<&Path>) -> Opening {
+    match location_for_commandline_arg(argument, cwd) {
+        Some(location) => Opening::Argument(location),
+        None => unavailable_opening(&argument.to_string_lossy()),
+    }
+}
+
+fn opening_for_uri(uri: &str) -> Opening {
+    match location_for_uri_arg(uri) {
+        Some(location) => Opening::Argument(location),
+        None => unavailable_opening(uri),
+    }
 }
 
 #[cfg(test)]

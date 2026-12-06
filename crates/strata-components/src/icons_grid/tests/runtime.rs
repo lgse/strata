@@ -549,3 +549,97 @@ fn icons_grid_and_large_entry_glyph_apply_optical_stroke_scale() {
         }
     }
 }
+
+#[test]
+fn hidden_tiles_dim_content_while_keeping_selection_frame_opaque() {
+    let mut h = host(0, 600.0, 400.0);
+    let mut visible_file =
+        ListEntry::new(EntryId::new(1), "photo.png", EntryKind::File, "file_image");
+    visible_file.thumbnail = Some(ThumbKey::new(201));
+    let mut hidden_file = ListEntry::new(
+        EntryId::new(2),
+        ".secret.png",
+        EntryKind::File,
+        "file_image",
+    );
+    hidden_file.thumbnail = Some(ThumbKey::new(202));
+    hidden_file.hidden = true;
+    let mut hidden_dir = ListEntry::new(EntryId::new(3), ".config", EntryKind::Folder, "folder");
+    hidden_dir.hidden = true;
+    h.src = ListSource::new(vec![visible_file, hidden_file, hidden_dir]);
+    h.details.insert(EntryId::new(1), Arc::from("12 KB"));
+    h.details.insert(EntryId::new(2), Arc::from("4 KB"));
+    h.details.insert(EntryId::new(3), Arc::from("2 items"));
+    h.coll.selection.select_only(&h.src, 1);
+
+    let mut rt = Runtime::new(
+        h,
+        |s: &Host, _: &mut Cx<Host>| col().w(s.w).h(s.h).child(grid(s).build(s)),
+        (600.0, 400.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+
+    let hidden = strata_kit::slots::collection::hidden_opacity(&rt.state.look);
+    let file_dim = strata_kit::slots::collection::file_icon_opacity(&rt.state.look);
+    let opacity_of = |rt: &Runtime<Host>, row_id: u64, key: &str| {
+        let needle = format!("/row-{row_id}/");
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.contains(&needle) && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key} in {needle}"))
+            .opacity
+    };
+
+    // Before thumbnails land: hidden file & folder placeholders dim to hidden_opacity without
+    // double-dimming; frames stay 1.0 so selection highlight stays full strength.
+    assert!((opacity_of(&rt, 1, crate::thumbnails::GLYPH) - file_dim).abs() < 1e-4);
+    assert!((opacity_of(&rt, 2, crate::thumbnails::GLYPH) - hidden).abs() < 1e-4);
+    assert!((opacity_of(&rt, 3, crate::thumbnails::GLYPH) - hidden).abs() < 1e-4);
+    for id in [1, 2, 3] {
+        assert!(
+            (opacity_of(&rt, id, crate::collection::element::ICON) - 1.0).abs() < 1e-4,
+            "tile frame for row {id} should stay opaque"
+        );
+    }
+    assert!((opacity_of(&rt, 1, crate::collection::element::LABEL) - 1.0).abs() < 1e-4);
+    assert!((opacity_of(&rt, 2, crate::collection::element::LABEL) - hidden).abs() < 1e-4);
+    assert!((opacity_of(&rt, 3, crate::collection::element::LABEL) - hidden).abs() < 1e-4);
+    assert!((opacity_of(&rt, 1, crate::icons_grid::DETAILS) - 1.0).abs() < 1e-4);
+    assert!((opacity_of(&rt, 2, crate::icons_grid::DETAILS) - hidden).abs() < 1e-4);
+    assert!((opacity_of(&rt, 3, crate::icons_grid::DETAILS) - hidden).abs() < 1e-4);
+
+    // After thumbnails land: visible thumbnail draws at 1.0, hidden thumbnail draws at hidden_opacity.
+    while let Some(req) = rt.state.store.pop(0.0) {
+        let ready = Outcome::Ready {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        };
+        rt.state.store.complete(req.ticket, ready, 0.0);
+    }
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!((opacity_of(&rt, 1, crate::thumbnails::THUMB) - 1.0).abs() < 1e-4);
+    assert!((opacity_of(&rt, 2, crate::thumbnails::THUMB) - hidden).abs() < 1e-4);
+
+    // Setting collection.hidden.opacity = 1.0 keeps hidden file placeholders at file_icon_opacity.
+    rt.update(|s, _| {
+        s.store.set_enabled(false);
+        strata_kit::tokens::set(
+            &mut s.look,
+            "collection.hidden.opacity",
+            strata_kit::tokens::Value::Number(1.0),
+        )
+        .unwrap();
+    });
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    assert!((opacity_of(&rt, 1, crate::thumbnails::GLYPH) - file_dim).abs() < 1e-3);
+    assert!((opacity_of(&rt, 2, crate::thumbnails::GLYPH) - file_dim).abs() < 1e-3);
+    assert!((opacity_of(&rt, 3, crate::thumbnails::GLYPH) - 1.0).abs() < 1e-3);
+}
