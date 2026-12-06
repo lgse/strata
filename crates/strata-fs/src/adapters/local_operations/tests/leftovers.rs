@@ -544,10 +544,8 @@ fn recover_probe_sweep_and_leftover_review() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Delegates every real-FS `PlacementFs`/`AsideFs` operation to `OpsFs(fs())`,
-/// with an optional `stat` hook to simulate mount-specific server metadata quirks
-/// (synthetic inode collisions on `Renewed` mounts or stale un-synced caches)
-/// while all real mutations happen on disk inside `tempfile::tempdir()`.
+/// `OpsFs` with its `stat` answers passed through a hook, for a made-up inode number or a
+/// stale cached answer that `FsQuirks` cannot give for one name.
 struct StatHookFs<'a, S> {
     inner: super::super::placement::OpsFs<'a>,
     stat_hook: S,
@@ -732,7 +730,6 @@ fn deferred_close_wait_checks_cancel_before_sleep_and_handles_backwards_clock()
     let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
     let _clock = ClockGuard::set(t0);
 
-    // Already cancelled with remaining budget must return Cancelled without sleeping.
     let mut wait = Wait::since(t0, Duration::from_secs(1));
     assert_eq!(wait.pause(&|| true), Pause::Cancelled);
     assert_eq!(
@@ -741,11 +738,10 @@ fn deferred_close_wait_checks_cancel_before_sleep_and_handles_backwards_clock()
         "already-cancelled Wait::pause must not sleep"
     );
 
-    // Already cancelled with zero budget must still return Cancelled, not Spent.
+    // A spent budget does not hide the cancel.
     let mut zero_wait = Wait::since(t0, Duration::ZERO);
     assert_eq!(zero_wait.pause(&|| true), Pause::Cancelled);
 
-    // retry_folder_rename on a real directory must not sleep when already cancelled.
     let root = tempfile::tempdir()?;
     let dir = root.path().join("folder");
     fs::create_dir(&dir)?;
@@ -771,7 +767,7 @@ fn deferred_close_wait_checks_cancel_before_sleep_and_handles_backwards_clock()
         "already-cancelled retry_folder_rename must not sleep"
     );
 
-    // Backwards wall-clock jump (NTP step) must not abort Wait::pause prematurely.
+    // A clock set back five seconds, as by an NTP step.
     let mut bw_wait = Wait::since(t0, Duration::from_millis(100));
     let jumped = t0 - Duration::from_secs(5);
     super::super::copy_engine::set_clock_for_test(Some(jumped));
@@ -1089,7 +1085,7 @@ fn sweep_probes_rechecks_young_probes_after_aging() -> Result<(), Box<dyn Error>
 
 #[test]
 fn sweep_probes_revalidates_before_unlink() -> Result<(), Box<dyn Error>> {
-    use super::super::leftovers::{ProbeSlot, sweep_probe_with};
+    use super::super::leftovers::sweep_claimed_probe_with;
     use super::super::placement::{OpsFs, PlaceEntry, PlacementFs};
 
     let _serial = serial()?;
@@ -1118,13 +1114,11 @@ fn sweep_probes_revalidates_before_unlink() -> Result<(), Box<dyn Error>> {
             inner.stat(at, force_sync)
         },
     };
-    let mut slot = ProbeSlot::default();
-    sweep_probe_with(
+    sweep_claimed_probe_with(
         &hook_fs,
         PlaceEntry::new(root_fd.as_fd(), &name),
         t0,
-        &mut slot,
-        |_| {},
+        &mut |_| {},
     );
     assert!(
         probe.exists(),
@@ -1155,7 +1149,7 @@ fn sweep_probes_restores_slot_after_transient_open_failure() -> Result<(), Box<d
     fs::File::open(&aged_probe)?.set_modified(t0)?;
 
     let _scope = FsQuirks::install(root.path(), Quirks::ext4());
-    // Sweep `aged_name` while young so its slot transitions to `YoungUntil(t0 + 1h)`.
+    // `aged_name` is first seen while young.
     sweep_probes(
         fs(),
         &sub,
@@ -1164,7 +1158,7 @@ fn sweep_probes_restores_slot_after_transient_open_failure() -> Result<(), Box<d
     );
     assert!(aged_probe.exists());
 
-    // Advance past 1h and make `open_local_parent_directory(&sub)` fail transiently.
+    // An hour on, the folder cannot be opened for one sweep.
     super::super::copy_engine::set_clock_for_test(Some(t0 + 2 * hour));
     fs::rename(&sub, &away)?;
     let both = [fresh_name, aged_name];
@@ -1172,7 +1166,6 @@ fn sweep_probes_restores_slot_after_transient_open_failure() -> Result<(), Box<d
     fs::rename(&away, &sub)?;
     assert!(fresh_probe.exists() && aged_probe.exists());
 
-    // Subsequent sweep must not leave either entry wedged in InFlight.
     sweep_probes(fs(), &sub, &both, &Progress::unlaned());
     assert!(
         !fresh_probe.exists(),
