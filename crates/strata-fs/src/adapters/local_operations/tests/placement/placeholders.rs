@@ -188,6 +188,7 @@ fn lost_rename_replies_and_substituted_items() -> Result<(), Box<dyn Error>> {
         let src = r.path().join("source");
         make(&src, folder);
         let orig = identity(&src);
+        let orig_mtime = fs::symlink_metadata(&src)?.modified()?;
         let raced = if phase == 2 {
             r.path().join("target")
         } else {
@@ -197,6 +198,14 @@ fn lost_rename_replies_and_substituted_items() -> Result<(), Box<dyn Error>> {
         let mut racer: Racer = Box::new(move || {
             fs::rename(&raced, &moved).expect("ok");
             make(&raced, folder);
+            if !folder {
+                fs::File::options()
+                    .write(true)
+                    .open(&raced)
+                    .expect("ok")
+                    .set_modified(orig_mtime)
+                    .expect("ok");
+            }
         });
         let q = match phase {
             0 => {

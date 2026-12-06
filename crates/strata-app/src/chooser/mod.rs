@@ -83,6 +83,15 @@ impl Chooser {
         self.active.is_some()
     }
 
+    pub(crate) fn is_save(&self) -> bool {
+        self.active.as_ref().is_some_and(|active| {
+            matches!(
+                active.request.kind,
+                ChooserKind::SaveFile { .. } | ChooserKind::SaveFiles { .. }
+            )
+        })
+    }
+
     pub(crate) fn allows_multiple(&self) -> bool {
         self.active
             .as_ref()

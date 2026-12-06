@@ -18,6 +18,7 @@ use strata_fs::{
 use strata_platform::single_instance::{
     Activation, CommandLine, Event, Launch, Reveal, RevealMethod,
 };
+use strata_test_support::{capture_logs, captured_event};
 
 use super::{
     Asked, Opening, heard, openings, queue_first, queue_with, revealed, take, take_asked,
@@ -41,6 +42,9 @@ fn argv(list: &[&[u8]]) -> Vec<OsString> {
 }
 fn arg(path: impl Into<PathBuf>) -> Opening {
     Opening::Argument(Location::local(path.into()))
+}
+fn unavailable(target: &str) -> Opening {
+    Opening::Unavailable(target.into())
 }
 fn sel(host: &Offscreen) -> Vec<Location> {
     host.app()
@@ -113,6 +117,23 @@ fn cli_openings_unlock_targets_and_reveal_grouping() {
             &[b"--", b"--unlock-volume=/dev/sdb1"],
             true,
             vec![arg("/srv/launch/--unlock-volume=/dev/sdb1")],
+        ),
+        (&[b"mtp://[]/"], false, vec![unavailable("mtp://[]/")]),
+        (
+            &[b"gphoto2://u:p@[usb:001,004]/"],
+            true,
+            vec![unavailable("gphoto2://[usb:001,004]/")],
+        ),
+        (
+            &[
+                b"/srv/valid",
+                b"smb://user:secret@[usb:001,002]/My Share?tok=1#f",
+            ],
+            false,
+            vec![
+                arg("/srv/valid"),
+                unavailable("smb://[usb:001,002]/My Share"),
+            ],
         ),
     ];
     for (args, handed, exp) in cases {
@@ -245,6 +266,37 @@ fn request_queue_ordering_and_activation_token_propagation() {
             asked(folder_rev.clone(), Some("browser")),
             asked(folder_rev, None),
         ]
+    );
+}
+
+#[test]
+fn unresolvable_open_uri_queues_redacted_unavailable_opening_and_warns() {
+    let logs = capture_logs(|| {
+        let _ = take_asked();
+        heard(Event::Open {
+            uris: vec!["smb://alice:s3cret@[usb:001,002]/My Share?tok=1#frag".into()],
+            hint: String::new(),
+            activation: Activation {
+                xdg_activation_token: Some("menu".to_owned()),
+                desktop_startup_id: None,
+            },
+        });
+        assert_eq!(
+            take_asked(),
+            vec![Asked {
+                opening: unavailable("smb://[usb:001,002]/My Share"),
+                token: Some("menu".to_owned()),
+            }]
+        );
+    });
+    let warn = captured_event(&logs, "unresolvable launch target");
+    assert!(
+        warn.split_whitespace().next() == Some("WARN")
+            && warn.contains("smb://[usb:001,002]/My Share")
+            && ["alice", "s3cret", "tok", "frag"]
+                .iter()
+                .all(|secret| !logs.contains(secret)),
+        "{logs}"
     );
 }
 

@@ -70,6 +70,135 @@ impl Plan {
         }
         plan
     }
+
+    fn reach_with<S: BarrierSync>(self, removable: bool, sync: &mut S) -> Result<(), S::Error> {
+        // FAT and ntfs3 report lost renames only from the folder's fsync, and their
+        // sync_fs leaves the device cache unflushed, so the folder is synced around it.
+        if self.sync_dir && self.sync_fs {
+            sync.sync_dir()?;
+        }
+        if self.sync_fs {
+            sync.sync_fs()?;
+        }
+        if self.sync_dir || removable {
+            sync.sync_dir()?;
+        }
+        Ok(())
+    }
+}
+
+trait BarrierSync {
+    type Error;
+
+    fn sync_dir(&mut self) -> Result<(), Self::Error>;
+    fn sync_fs(&mut self) -> Result<(), Self::Error>;
+}
+
+struct RealBarrierSync<'a> {
+    fs: &'a dyn FsOps,
+    dir: BorrowedFd<'a>,
+}
+
+impl BarrierSync for RealBarrierSync<'_> {
+    type Error = Errno;
+
+    fn sync_dir(&mut self) -> Result<(), Errno> {
+        self.fs.sync_dir(self.dir)
+    }
+
+    fn sync_fs(&mut self) -> Result<(), Errno> {
+        self.fs.sync_fs(self.dir)
+    }
+}
+
+trait OpenBarrierFs {
+    type Dir;
+    type Fd;
+    type PinError;
+
+    fn pin(&self, folder: &Self::Dir) -> Result<Self::Fd, Self::PinError>;
+    fn mount_key(&self, fd: &Self::Fd) -> MountKey;
+    fn mount_info(&self, fd: &Self::Fd) -> (Family, Plan);
+    fn open_dir(&self, fd: &Self::Fd) -> Result<Self::Fd, Errno>;
+    fn open_tmpfile(&self, fd: &Self::Fd) -> Result<Self::Fd, Errno>;
+}
+
+enum OpenFdError<P> {
+    Pin(P),
+    Open(Errno),
+}
+
+fn open_barrier_fd_with<F: OpenBarrierFs>(
+    fs: &F,
+    ancestors: impl IntoIterator<Item = F::Dir>,
+) -> Result<F::Fd, OpenFdError<F::PinError>> {
+    let mut first: Option<(MountKey, Family, Plan, F::Fd)> = None;
+    for folder in ancestors {
+        let pinned = fs.pin(&folder).map_err(OpenFdError::Pin)?;
+        let here = fs.mount_key(&pinned);
+        let (family, plan) = match &first {
+            Some((key, _, _, _)) if *key != here => break,
+            Some((_, family, plan, _)) => (*family, *plan),
+            None => fs.mount_info(&pinned),
+        };
+        // Only flushing a folder or its filesystem reads it.
+        if !plan.sync_fs && !plan.sync_dir {
+            return Ok(pinned);
+        }
+        match fs.open_dir(&pinned) {
+            Ok(dir) => return Ok(dir),
+            // A mount that requires `fsync` on the target directory cannot
+            // substitute an ancestor fd, which would sync the wrong folder.
+            Err(Errno::ACCESS) if plan.sync_dir => return Err(OpenFdError::Open(Errno::ACCESS)),
+            Err(Errno::ACCESS) => {}
+            Err(error) => return Err(OpenFdError::Open(error)),
+        }
+        if first.is_none() {
+            first = Some((here, family, plan, pinned));
+        }
+    }
+    // Where no folder of the mount can be read, the destination still
+    // takes an unnamed file, which `syncfs` accepts.
+    if let Some((_, family, plan, pinned)) = &first
+        && !plan.sync_dir
+        && stage::tmpfile_allowed(*family)
+        && let Ok(file) = fs.open_tmpfile(pinned)
+    {
+        return Ok(file);
+    }
+    Err(OpenFdError::Open(Errno::ACCESS))
+}
+
+struct RealOpenBarrierFs<'a>(&'a dyn FsOps);
+
+impl<'a> OpenBarrierFs for RealOpenBarrierFs<'a> {
+    type Dir = &'a Path;
+    type Fd = OwnedFd;
+    type PinError = String;
+
+    fn pin(&self, folder: &Self::Dir) -> Result<Self::Fd, Self::PinError> {
+        open_local_parent_directory(folder)
+    }
+
+    fn mount_key(&self, fd: &Self::Fd) -> MountKey {
+        self.0.mount_key(fd.as_fd())
+    }
+
+    fn mount_info(&self, fd: &Self::Fd) -> (Family, Plan) {
+        let mount = Mount::new(self.0, fd.as_fd());
+        (mount.family, Plan::of(&mount))
+    }
+
+    fn open_dir(&self, fd: &Self::Fd) -> Result<Self::Fd, Errno> {
+        self.0.open_dir(Entry {
+            dir: fd.as_fd(),
+            name: OsStr::new("."),
+        })
+    }
+
+    fn open_tmpfile(&self, fd: &Self::Fd) -> Result<Self::Fd, Errno> {
+        self.0.open_tmpfile(fd.as_fd(), Mode::from_raw_mode(0o600))
+    }
 }
 
 pub(super) fn each_file(mount: &Mount) -> bool {
@@ -95,43 +224,14 @@ impl Barrier {
                 error = os_error_detail(error)
             ))
         };
-        let mut first: Option<(MountKey, Mount, OwnedFd)> = None;
-        for folder in path.ancestors() {
-            let pinned = open_local_parent_directory(folder).map_err(io_error)?;
-            let here = fs.mount_key(pinned.as_fd());
-            let mount = match &first {
-                Some((key, _, _)) if *key != here => break,
-                Some((_, mount, _)) => *mount,
-                None => Mount::new(fs, pinned.as_fd()),
-            };
-            let plan = Plan::of(&mount);
-            // Only flushing a folder or its filesystem reads it.
-            if !plan.sync_fs && !plan.sync_dir {
-                return Ok(Self::opened(fs, pinned, path.to_path_buf()));
-            }
-            let opened = fs.open_dir(Entry {
-                dir: pinned.as_fd(),
-                name: OsStr::new("."),
-            });
-            match opened {
-                Ok(dir) => return Ok(Self::opened(fs, dir, path.to_path_buf())),
-                Err(Errno::ACCESS) => {}
-                Err(error) => return Err(could_not_open(error)),
-            }
-            if first.is_none() {
-                first = Some((here, mount, pinned));
-            }
-        }
-        // Where no folder of the mount can be read, the destination still
-        // takes an unnamed file, which `syncfs` accepts.
-        if let Some((_, mount, pinned)) = &first
-            && !Plan::of(mount).sync_dir
-            && stage::tmpfile_allowed(mount.family)
-            && let Ok(file) = fs.open_tmpfile(pinned.as_fd(), Mode::from_raw_mode(0o600))
-        {
-            return Ok(Self::opened(fs, file, path.to_path_buf()));
-        }
-        Err(could_not_open(Errno::ACCESS))
+        let fd =
+            open_barrier_fd_with(&RealOpenBarrierFs(fs), path.ancestors()).map_err(|error| {
+                match error {
+                    OpenFdError::Pin(message) => io_error(message),
+                    OpenFdError::Open(errno) => could_not_open(errno),
+                }
+            })?;
+        Ok(Self::opened(fs, fd, path.to_path_buf()))
     }
 
     pub(super) fn at(fs: &dyn FsOps, dir: BorrowedFd<'_>, path: PathBuf) -> Result<Self, Errno> {
@@ -161,23 +261,23 @@ impl Barrier {
         self.plan.sync_fs || self.plan.sync_dir
     }
 
+    /// Whether `self` and `other` cover the same durability target so the
+    /// earlier barrier can replace the later one without dropping a folder fsync.
+    pub(in crate::adapters::local_operations) fn covers_same_target(&self, other: &Self) -> bool {
+        self.key == other.key
+            && (!(self.plan.sync_dir || other.plan.sync_dir) || self.path == other.path)
+    }
+
     /// Whether this was opened first, so it reports every error `other` would.
     pub(in crate::adapters::local_operations) fn precedes(&self, other: &Self) -> bool {
         self.opened < other.opened
     }
 
     pub(super) fn reach(&self, fs: &dyn FsOps, removable: bool) -> Result<(), Errno> {
-        // FAT and ntfs3 report lost renames only from the folder's fsync, and their
-        // sync_fs leaves the device cache unflushed, so the folder is synced around it.
-        if self.plan.sync_dir && self.plan.sync_fs {
-            fs.sync_dir(self.dir.as_fd())?;
-        }
-        if self.plan.sync_fs {
-            fs.sync_fs(self.dir.as_fd())?;
-        }
-        if self.plan.sync_dir || removable {
-            fs.sync_dir(self.dir.as_fd())?;
-        }
-        Ok(())
+        let mut sync = RealBarrierSync {
+            fs,
+            dir: self.dir.as_fd(),
+        };
+        self.plan.reach_with(removable, &mut sync)
     }
 }

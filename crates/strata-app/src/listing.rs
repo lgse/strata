@@ -244,6 +244,10 @@ impl Row {
         self.kind.is_folder_like()
     }
 
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
     pub(crate) fn facts(&self) -> &Facts {
         &self.facts
     }
@@ -864,6 +868,7 @@ impl EntrySource for Column {
         let (color, glyph) = self.worn.get(row.id).unwrap_or((None, None));
         let has_glyph = glyph.is_some();
         let entry = Entry::new(row.id, &row.name, row.kind, row.icon)
+            .hidden(row.hidden)
             .maybe_display_name(display_name)
             .maybe_color(color)
             .maybe_glyph(glyph);

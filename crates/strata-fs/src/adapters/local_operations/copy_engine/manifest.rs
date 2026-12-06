@@ -142,7 +142,7 @@ pub(super) fn unsettled(stat: &EntryStat, mount: &Mount, started: SystemTime) ->
     } else {
         modified.min(started)
     };
-    let settled = stamped.checked_add(coarse.window + COARSE_CLOCK)?;
+    let settled = stamped.checked_add(coarse.window.checked_add(COARSE_CLOCK)?)?;
     (started < settled).then_some(Unsettled {
         read: started,
         settled,
@@ -221,7 +221,7 @@ impl SourceSnapshot {
         }
         // Every change to an entry moves its change time; the identity and
         // link count are defence in depth.
-        same && current.nlink + unlinked == self.nlink
+        same && current.nlink.checked_add(unlinked) == Some(self.nlink)
             && match unlinked {
                 0 => current.ctime == self.ctime,
                 _ if traits.numbers == InodeNumbers::Renewed => left == Some(current.ctime),
@@ -548,15 +548,13 @@ impl Ownership {
         }
     }
 
-    fn matches(&self, path: &Path, stat: &EntryStat) -> bool {
-        self.identity_at(path)
-            .is_some_and(|identity| stat.identity == identity)
-    }
-
-    fn unchanged(&self, path: &Path, stat: &EntryStat) -> bool {
-        self.matches(path, stat)
-            && (stat.kind != FileType::RegularFile
-                || self.states.get(path).is_some_and(|state| state.holds(stat)))
+    fn unchanged(&self, path: &Path, stat: &EntryStat, traits: IdentityTraits) -> bool {
+        entry_unchanged(
+            self.identity_at(path),
+            self.states.get(path).copied(),
+            stat,
+            traits,
+        )
     }
 
     fn holds(
@@ -566,27 +564,13 @@ impl Ownership {
         stat: &EntryStat,
         traits: IdentityTraits,
     ) -> bool {
-        let Some(identity) = self.identity_at(path) else {
-            return false;
-        };
-        let state = self.states.get(path);
-        let exact = stat.identity == identity;
-        let same = if has_state(identity.kind) && state.is_none() {
-            exact
-        } else {
-            let attributes = native_fs::beside_birth(identity, state.map(State::attributes));
-            match native_fs::compare(traits, identity, attributes, stat) {
-                Proof::Same => true,
-                Proof::Different => false,
-                Proof::Unproven => exact || native_fs::birth_reset_folder(traits, identity, stat),
-            }
-        };
-        same && state.is_none_or(|state| {
-            state.holds(stat)
-                && state
+        let state = self.states.get(path).copied();
+        entry_holds_identity(self.identity_at(path), state, stat, traits)
+            && state.is_none_or(|state| {
+                state
                     .contents
                     .is_none_or(|contents| holds_contents(fs, at, stat, contents))
-        })
+            })
     }
 
     pub(in crate::adapters::local_operations) fn discard(
@@ -633,6 +617,39 @@ impl Ownership {
                 .is_ok_and(|stat| self.holds(fs, (at, path), &stat, traits))
         })
     }
+}
+
+fn entry_unchanged(
+    identity: Option<LocalFileIdentity>,
+    state: Option<State>,
+    stat: &EntryStat,
+    traits: IdentityTraits,
+) -> bool {
+    (stat.kind != FileType::RegularFile || state.is_some())
+        && entry_holds_identity(identity, state, stat, traits)
+}
+
+fn entry_holds_identity(
+    identity: Option<LocalFileIdentity>,
+    state: Option<State>,
+    stat: &EntryStat,
+    traits: IdentityTraits,
+) -> bool {
+    let Some(identity) = identity else {
+        return false;
+    };
+    let exact = stat.identity == identity;
+    let same = if has_state(identity.kind) && state.is_none() {
+        exact
+    } else {
+        let attributes = native_fs::beside_birth(identity, state.map(|s| s.attributes()));
+        match native_fs::compare(traits, identity, attributes, stat) {
+            Proof::Same => true,
+            Proof::Different => false,
+            Proof::Unproven => exact || native_fs::birth_reset_folder(traits, identity, stat),
+        }
+    };
+    same && state.is_none_or(|state| state.holds(stat))
 }
 
 fn holds_contents(
@@ -685,7 +702,7 @@ pub(super) fn snapshot(
     cancelled: &AtomicBool,
 ) -> Result<Manifest, Failure> {
     let root = Folder::root();
-    let listing = Listing::of(fs, parent.as_fd(), false);
+    let listing = Listing::of(fs, parent.as_fd(), false, false);
     record(fs, listing, name, &root, cancelled, None, None)?;
     Ok(Manifest {
         parent: OffMain::new(parent),
@@ -738,7 +755,7 @@ pub(super) fn placed(
         left,
         taken: AtomicUsize::new(0),
     };
-    let listing = Listing::of(fs, dir, true);
+    let listing = Listing::of(fs, dir, true, false);
     let recorded = record(fs, listing, name, &root, cancelled, Some(&budget), None)
         .and_then(|()| root.take().pop().ok_or(Failure::Changed));
     match recorded {
@@ -764,7 +781,7 @@ pub(super) fn placed_proven(
     };
     let recorded = record(
         fs,
-        Listing::of(fs, dir, true),
+        Listing::of(fs, dir, true, true),
         name,
         &root,
         cancelled,
@@ -798,12 +815,21 @@ pub(super) fn of(parent: Arc<OwnedFd>, root: Arc<Folder>) -> Manifest {
 struct Listing<'a> {
     dir: BorrowedFd<'a>,
     forced: bool,
+    traits: Option<IdentityTraits>,
 }
 
 impl<'a> Listing<'a> {
-    fn of(fs: &dyn FsOps, dir: BorrowedFd<'a>, placed: bool) -> Self {
-        let forced = placed || Mount::new(fs, dir).caches_attributes();
-        Self { dir, forced }
+    fn of(fs: &dyn FsOps, dir: BorrowedFd<'a>, placed: bool, with_traits: bool) -> Self {
+        let mount = (with_traits || !placed).then(|| Mount::new(fs, dir));
+        let forced = placed || mount.is_some_and(|mount| mount.caches_attributes());
+        let traits = with_traits
+            .then(|| mount.map(|mount| mount.identity_now(fs, dir)))
+            .flatten();
+        Self {
+            dir,
+            forced,
+            traits,
+        }
     }
 }
 
@@ -838,7 +864,9 @@ fn record(
         name,
     };
     let stat = fs.stat(at, listing.forced)?;
-    if ownership.is_some_and(|(owned, path)| !owned.unchanged(path, &stat)) {
+    if let Some((owned, path)) = ownership
+        && !owned.unchanged(path, &stat, listing.traits.unwrap_or_default())
+    {
         return Err(Failure::Changed);
     }
     if placed.is_some() && stat.kind == FileType::RegularFile {
@@ -854,7 +882,7 @@ fn record(
         return Err(Failure::Changed);
     }
     let recorded = folder.folder(name, stat.identity);
-    let children = Listing::of(fs, opened.as_fd(), placed.is_some());
+    let children = Listing::of(fs, opened.as_fd(), placed.is_some(), ownership.is_some());
     for (child, _) in fs.list(opened.as_fd())? {
         let child_path = ownership.map(|(_, path)| path.join(&child));
         record(

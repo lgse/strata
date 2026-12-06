@@ -1196,5 +1196,37 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
             );
         }
     }
+
+    // 5. On exFAT, whose folders' birth times reset, another folder put in the copy's place
+    //    before the source is deleted keeps the source.
+    {
+        let (_r, sources, dst) = dirs()?;
+        let src = sources.join("empty_folder");
+        fs::create_dir(&src)?;
+        let copy = dst.join("empty_folder");
+        let moved_aside = dst.join("old_empty_folder");
+        let dq = q_after(
+            Quirks {
+                rename_flags: Support::Supported,
+                tmpfile: Support::Rejected(Errno::OPNOTSUPP),
+                ..Quirks::exfat()
+            },
+            Op::Rename,
+            "empty_folder",
+            0,
+            move || {
+                fs::rename(&copy, &moved_aside).expect("ok");
+                fs::create_dir(&copy).expect("ok");
+            },
+        );
+        let _m = fq_pair(&sources, Quirks::ext4(), &dst, dq);
+        let ev = run_move(&dst, &src, fail);
+        assert_pasted(&ev, "exfat replaced folder");
+        assert!(
+            src.is_dir(),
+            "source folder must not be deleted when copy was replaced"
+        );
+        assert_eq!(reported(&ev).kept, [kept(src, KC::CopyGone)]);
+    }
     Ok(())
 }

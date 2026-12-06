@@ -266,6 +266,76 @@ fn click(host: &mut Offscreen, pane: &str, name: &str) {
     idle(host);
 }
 
+fn assert_hidden_dimming(host: &mut Offscreen, mode: &'static str, dims_files: bool) {
+    host.runtime().update(move |a: &mut App, tx| {
+        let _ = crate::shell::show_view(a, mode, tx);
+    });
+    idle(host);
+    let hidden_op = strata_kit::slots::collection::hidden_opacity(&host.app().look);
+    let file_op = strata_kit::slots::collection::file_icon_opacity(&host.app().look);
+    let source: &dyn EntrySource = match mode {
+        "columns" => &host.app().columns.listings.columns[0],
+        "list" => host.app().list.single.pane.source(),
+        "icons" => host.app().icons.single.pane.source(),
+        other => unreachable!("{other}"),
+    };
+    let id_of = |name: &str| {
+        (0..source.len())
+            .map(|i| source.entry(i))
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("{mode}: missing {name}"))
+            .id
+            .get()
+    };
+    let ids = [
+        (".cache", id_of(".cache"), hidden_op, hidden_op),
+        (".hidden.txt", id_of(".hidden.txt"), hidden_op, hidden_op),
+        ("archive", id_of("archive"), 1.0, 1.0),
+        (
+            "readme.md",
+            id_of("readme.md"),
+            1.0,
+            if dims_files { file_op } else { 1.0 },
+        ),
+    ];
+    let elements = host.runtime_ref().elements();
+    for (name, id, want_label, want_glyph) in ids {
+        let needle = format!("/row-{id}/");
+        for (part, want) in [
+            (strata_components::collection::element::LABEL, want_label),
+            (strata_components::thumbnails::GLYPH, want_glyph),
+        ] {
+            let op = elements
+                .iter()
+                .find(|e| !e.exiting && e.path.contains(&needle) && e.key.as_deref() == Some(part))
+                .unwrap_or_else(|| panic!("{mode}: missing {part} for {name}"))
+                .opacity;
+            assert!(
+                (op - want).abs() < 1e-4,
+                "{mode} {name} {part}: got {op}, want {want}"
+            );
+        }
+    }
+    if mode == "columns" {
+        let chevron_op = |id: u64| {
+            let needle = format!("/row-{id}/");
+            elements
+                .iter()
+                .find(|e| {
+                    !e.exiting && e.path.contains(&needle) && e.key.as_deref() == Some("chevron")
+                })
+                .unwrap_or_else(|| panic!("columns: missing chevron for row-{id}"))
+                .opacity
+        };
+        let hidden_dir_chevron = chevron_op(ids[0].1);
+        let visible_dir_chevron = chevron_op(ids[2].1);
+        assert!(
+            hidden_dir_chevron < visible_dir_chevron,
+            "columns hidden folder chevron ({hidden_dir_chevron}) should be dimmer than visible ({visible_dir_chevron})"
+        );
+    }
+}
+
 #[test]
 fn columns_core_lifecycle_mirror_clicks_disk_thumbs_undo_and_type_to_search() {
     hosted(
@@ -403,6 +473,13 @@ fn columns_core_lifecycle_mirror_clicks_disk_thumbs_undo_and_type_to_search() {
             open(&mut host, disk.path());
             press(&mut host, "ctrl+period");
             wait(&mut host, "shown", |s| s.panes[0].rows.len() == 7);
+            for (mode, dims_files) in [("columns", true), ("list", false), ("icons", true)] {
+                assert_hidden_dimming(&mut host, mode, dims_files);
+            }
+            host.runtime().update(|a: &mut App, tx| {
+                let _ = crate::shell::show_view(a, "columns", tx);
+            });
+            idle(&mut host);
             press(&mut host, "ctrl+h");
             wait(&mut host, "gone", |s| s.panes[0].rows.len() == 5);
             std::fs::write(disk.path().join("late.txt"), "late").expect("w");

@@ -141,3 +141,30 @@ fn show_items_keeps_colliding_non_utf8_names_distinct() {
             .map(|name| Location::local(downloads.join(OsStr::from_bytes(name))))
     );
 }
+
+#[test]
+fn reveal_requests_rejects_unresolvable_solid_mtp_and_canonicalizes_bracketed_spaces() {
+    let rejected = reveal_requests(
+        Method::Folders,
+        &uris(&[
+            "mtp:udi=/org/kde/solid/udev/sys/devices/nonexistent",
+            "smb://[usb:001,002]/share",
+        ]),
+    );
+    assert!(rejected.is_empty(), "unexpected requests: {rejected:?}");
+
+    let mtp = reveal_requests(
+        Method::Items,
+        &uris(&["mtp://[usb:002,005]/Internal Storage/photo 1.jpg"]),
+    );
+    assert_eq!(
+        mtp,
+        vec![RevealRequest {
+            directory: Location::uri("mtp://[usb:002,005]/Internal%20Storage"),
+            selection: vec![Location::uri(
+                "mtp://[usb:002,005]/Internal%20Storage/photo%201.jpg"
+            )],
+            properties: false,
+        }]
+    );
+}

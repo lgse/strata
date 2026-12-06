@@ -13,7 +13,9 @@ use strata_kit::shape::LookParams;
 
 use super::super::header::heading_cell_key;
 use super::super::*;
-use crate::collection::element::{Collection, CollectionState, row_key, viewport_path};
+use crate::collection::element::{
+    Collection, CollectionState, Groups, STUCK, header_key, row_key, viewport_path,
+};
 use crate::contract::{EntryId, EntryKind, ListEntry, ListSource};
 use crate::scroll::WheelHandoff;
 
@@ -569,4 +571,189 @@ fn sideways_scroll_vertical_bar_bottom_row_menu_handoff_and_a11y() {
                 && rt.state.sidebar_y.get() == 0.0
         );
     }
+}
+
+#[test]
+fn hidden_rows_dim_all_cells_and_follow_token_override() {
+    let mut host = Host::new(1, Look::fallback(false));
+    let mut hidden_file = ListEntry::new(EntryId::new(2), ".env", EntryKind::File, "");
+    hidden_file.hidden = true;
+    host.panes[0].listing = ListSource::new(vec![
+        ListEntry::new(EntryId::new(1), "readme.md", EntryKind::File, ""),
+        hidden_file,
+    ]);
+    let mut rt = Runtime::new(
+        host,
+        |s: &Host, _: &mut Cx<Host>| {
+            let mut layer = Vec::new();
+            let list = ListTable::new(
+                "list0",
+                columns(),
+                |s: &Host| ListParts {
+                    source: &s.panes[0].listing,
+                    collection: &s.panes[0].coll,
+                    table: &s.panes[0].table,
+                    layout: &s.layout,
+                    widths: &s.panes[0].widths,
+                    sort: s.sort.clone(),
+                    look: &s.look,
+                },
+                |s: &mut Host| &mut s.panes[0].table,
+            )
+            .build(
+                s,
+                Collection::new(
+                    "list0",
+                    |s: &Host| (&s.panes[0].listing, &s.panes[0].coll),
+                    |s: &mut Host| {
+                        let p = &mut s.panes[0];
+                        (&p.listing, &mut p.coll)
+                    },
+                    |s: &Host| &s.look,
+                    |_: &Host| 1,
+                ),
+                &mut layer,
+            );
+            col().w(W).h(H).child(list)
+        },
+        (W, H),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(DT);
+
+    let opacity_of = |rt: &Runtime<Host>, row_id: u64, key: &str| {
+        let needle = format!("/row-{row_id}/");
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.contains(&needle) && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key} in {needle}"))
+            .opacity
+    };
+    let row_opacity = |rt: &Runtime<Host>, row_id: u64| {
+        let key = row_key(EntryId::new(row_id));
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str()))
+            .expect("row")
+            .opacity
+    };
+
+    let hidden = strata_kit::slots::collection::hidden_opacity(&rt.state.look);
+    assert!((row_opacity(&rt, 1) - 1.0).abs() < 1e-4);
+    assert!((row_opacity(&rt, 2) - 1.0).abs() < 1e-4);
+    for key in [
+        crate::collection::element::ICON,
+        crate::collection::element::LABEL,
+        "cell-mode",
+        "cell-size",
+        "cell-type",
+    ] {
+        assert!(
+            (opacity_of(&rt, 1, key) - 1.0).abs() < 1e-4,
+            "visible {key}"
+        );
+        assert!(
+            (opacity_of(&rt, 2, key) - hidden).abs() < 1e-4,
+            "hidden {key}"
+        );
+    }
+
+    // Live override of `collection.hidden.opacity` invalidates memoized rows.
+    rt.update(|s, _| {
+        strata_kit::tokens::set(
+            &mut s.look,
+            "collection.hidden.opacity",
+            strata_kit::tokens::Value::Number(0.45),
+        )
+        .unwrap();
+    });
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    assert!((opacity_of(&rt, 2, crate::collection::element::LABEL) - 0.45).abs() < 1e-3);
+    assert!((opacity_of(&rt, 2, "cell-size") - 0.45).abs() < 1e-3);
+}
+
+fn grouped_list_runtime() -> Runtime<Host> {
+    let mut host = Host::new(1, Look::fallback(false));
+    host.panes[0].coll.set_groups(groups_from_runs(60, |i| {
+        if i < 5 {
+            (1, std::sync::Arc::from("Folders"))
+        } else if i < 20 {
+            (2, std::sync::Arc::from("Images"))
+        } else {
+            (3, std::sync::Arc::from("Text"))
+        }
+    }));
+    runtime_sized(host, (W, H))
+}
+
+fn click_point(rt: &mut Runtime<Host>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn grouped_first_section_header_is_flush_with_column_header_at_top() {
+    let mut rt = grouped_list_runtime();
+    let row_h = strata_kit::slots::list::row_height(&rt.state.look) + 2.0 * ROW_GAP_Y;
+    let strip = rect(&rt, "t0-headings");
+    let strip_bottom = strip[1] + strip[3];
+    let head0 = rect(&rt, &header_key(1));
+    let stuck = rect(&rt, STUCK);
+    let head1 = rect(&rt, &header_key(2));
+    assert!((head0[1] - strip_bottom).abs() < 0.5);
+    assert!((stuck[1] - strip_bottom).abs() < 0.5);
+    assert!((head1[1] - (strip_bottom + 6.0 * row_h)).abs() < 0.5);
+
+    // Clicking the flush first header hits no row; clicking directly below it hits entry 0.
+    click_point(&mut rt, head0[0] + 60.0, strip_bottom + row_h * 0.5);
+    assert!(rt.state.panes[0].coll.selection.is_empty());
+    click_point(&mut rt, head0[0] + 60.0, strip_bottom + row_h * 1.5);
+    assert_eq!(
+        rt.state.panes[0]
+            .coll
+            .selection
+            .selected_ids(&rt.state.panes[0].listing),
+        [EntryId::new(1)]
+    );
+
+    // Scrolling down into the second group and back to the top keeps the first header flush.
+    let vp_key = viewport_path("list0");
+    rt.update(|_, tx| tx.scroll_to_instant(vp_key.clone(), 0.0, 8.0 * row_h));
+    settle(&mut rt);
+    assert!((rect(&rt, STUCK)[1] - strip_bottom).abs() < 0.5);
+    rt.update(|_, tx| tx.scroll_to_instant(vp_key.clone(), 0.0, 0.0));
+    settle(&mut rt);
+    assert!((rect(&rt, &header_key(1))[1] - strip_bottom).abs() < 0.5);
+    assert!((rect(&rt, STUCK)[1] - strip_bottom).abs() < 0.5);
+
+    // Single group stays flush; ungrouping restores TOP_PAD above row 0 and keeps click hit-testing aligned.
+    rt.update(|s, _| {
+        s.panes[0]
+            .coll
+            .set_groups(groups_from_runs(60, |_| (9, std::sync::Arc::from("All"))));
+    });
+    settle(&mut rt);
+    assert!((rect(&rt, &header_key(9))[1] - strip_bottom).abs() < 0.5);
+    assert!((rect(&rt, STUCK)[1] - strip_bottom).abs() < 0.5);
+
+    rt.update(|s, _| s.panes[0].coll.set_groups(Groups::default()));
+    settle(&mut rt);
+    let row0 = rect(&rt, &row_key(EntryId::new(1)));
+    assert!((row0[1] - (strip_bottom + TOP_PAD)).abs() < 0.5);
+    click_point(&mut rt, row0[0] + 60.0, strip_bottom + 2.0);
+    assert!(rt.state.panes[0].coll.selection.is_empty());
+    click_point(&mut rt, row0[0] + 60.0, row0[1] + row_h * 0.5);
+    assert_eq!(
+        rt.state.panes[0]
+            .coll
+            .selection
+            .selected_ids(&rt.state.panes[0].listing),
+        [EntryId::new(1)]
+    );
 }

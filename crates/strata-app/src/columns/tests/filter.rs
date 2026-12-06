@@ -61,6 +61,8 @@ fn columns_filter_view_switch_chrome_dismiss_tab_rename_and_hidden() {
         |mut host| {
             // 1) Ctrl+F persists across Columns <-> Icons, Escape in Icons releases Holds::Filter; sort menu keeps it; chrome closes it.
             let folder = fixture();
+            std::fs::write(folder.path().join(".hidden"), "secret-entry.txt\n").expect("hidden");
+            std::fs::write(folder.path().join("secret-entry.txt"), "s").expect("secret");
             open(&mut host, folder.path());
             press(&mut host, "End");
             wait(&mut host, "todo", |s| {
@@ -143,8 +145,76 @@ fn columns_filter_view_switch_chrome_dismiss_tab_rename_and_hidden() {
             assert!(!seen(&host).panes[0].names().contains(&".hidden.txt"));
             press(&mut host, "ctrl+period");
             wait(&mut host, "hidden", |s| {
-                s.panes[0].names().contains(&".hidden.txt")
+                let names = s.panes[0].names();
+                names.contains(&".hidden.txt") && names.contains(&"secret-entry.txt")
             });
+            idle(&mut host);
+
+            let hidden_op = strata_kit::slots::collection::hidden_opacity(&host.app().look);
+            let check_hits = |host: &mut Offscreen, mode: &'static str, detail_key: &str| {
+                host.runtime().update(move |a, tx| {
+                    let _ = crate::shell::show_view(a, mode, tx);
+                });
+                idle(host);
+                let hits = if mode == "columns" {
+                    host.app().columns.listings.shown(0).expect("columns hits")
+                } else {
+                    host.app().filter.pane.hits().expect("pane hits")
+                };
+                let id_of = |name: &str| {
+                    use strata_components::contract::EntrySource;
+                    (0..hits.len())
+                        .map(|i| hits.entry(i))
+                        .find(|e| e.name == name)
+                        .unwrap_or_else(|| panic!("{mode} hits missing {name}"))
+                        .id
+                        .get()
+                };
+                let elements = host.runtime_ref().elements();
+                for (name, want) in [
+                    (".hidden.txt", hidden_op),
+                    ("secret-entry.txt", hidden_op),
+                    ("report.md", 1.0),
+                ] {
+                    let needle = format!("/row-{}/", id_of(name));
+                    let label_op = elements
+                        .iter()
+                        .find(|e| {
+                            !e.exiting
+                                && e.path.contains(&needle)
+                                && e.key.as_deref()
+                                    == Some(strata_components::collection::element::LABEL)
+                        })
+                        .unwrap_or_else(|| panic!("{mode} hits missing label for {name}"))
+                        .opacity;
+                    assert!(
+                        (label_op - want).abs() < 1e-4,
+                        "{mode} hits label {name}: got {label_op}, want {want}"
+                    );
+                    let detail_op = elements
+                        .iter()
+                        .find(|e| {
+                            !e.exiting
+                                && e.path.contains(&needle)
+                                && if detail_key == strata_components::icons_grid::DETAILS {
+                                    e.key.as_deref() == Some(detail_key)
+                                } else {
+                                    e.path.contains(&format!("/{detail_key}/"))
+                                        && e.key.as_deref()
+                                            == Some(strata_components::collection::element::LABEL)
+                                }
+                        })
+                        .unwrap_or_else(|| panic!("{mode} hits missing {detail_key} for {name}"))
+                        .opacity;
+                    assert!(
+                        (detail_op - want).abs() < 1e-4,
+                        "{mode} hits {detail_key} {name}: got {detail_op}, want {want}"
+                    );
+                }
+            };
+            check_hits(&mut host, "columns", "detail");
+            check_hits(&mut host, "list", "path");
+            check_hits(&mut host, "icons", strata_components::icons_grid::DETAILS);
         },
     );
 }

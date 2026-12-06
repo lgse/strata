@@ -57,6 +57,14 @@ impl<'a> BracketedDeviceUri<'a> {
         format!("{}://{PLACEHOLDER_HOST}", self.scheme)
     }
 
+    pub fn with_placeholder_normalized(&self) -> String {
+        if self.tail.is_empty() || self.tail == "/" {
+            self.with_placeholder_root_prefix()
+        } else {
+            self.with_placeholder_host()
+        }
+    }
+
     pub fn same_device(&self, other: &Self) -> bool {
         self.scheme.eq_ignore_ascii_case(other.scheme)
             && self.decoded_host() == other.decoded_host()
@@ -167,3 +175,6 @@ pub fn restore_authority_host(original: &str, mut serialized: String) -> String 
     serialized.replace_range(norm_span, raw_host);
     serialized
 }
+
+#[cfg(test)]
+mod tests;

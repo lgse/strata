@@ -236,6 +236,7 @@ fn thumbnail_keys_versions_and_not_responding() {
     )]));
     assert_ne!(c.key_version(), kv);
     c.set_show_hidden(true);
+    assert!(c.entry(0).hidden);
     c.apply(Edit::Refill(vec![(
         0,
         Row::of(
@@ -247,6 +248,7 @@ fn thumbnail_keys_versions_and_not_responding() {
         ),
     )]));
     assert_eq!(c.entry(0).thumbnail, None);
+    assert!(!c.entry(0).hidden);
 
     c.set_not_responding(true);
     c.set_load(Load::Listed);
