@@ -509,6 +509,11 @@ fn parse_location_input_preserves_trailing_slash_and_classifies_path_like_inputs
         "   ",
         r"file\name.txt",
         "user@host",
+        "user@host:path",
+        r"\\host\share",
+        "trash:",
+        r"$'\x2fetc\x2fpasswd'",
+        r"$'~\x2f.bashrc'",
     ] {
         assert!(
             !is_path_like_input(basename),
@@ -528,10 +533,9 @@ fn parse_location_input_preserves_trailing_slash_and_classifies_path_like_inputs
         "../report.txt",
         "file:///tmp/a.txt",
         "smb://host/share",
-        "trash:",
-        "recent:",
-        r"\\host\share",
-        "user@host:path",
+        "trash:///",
+        "//host/share",
+        "user@host:/tmp/a.txt",
         r"/tmp/My\ Dir/a.txt",
         r#""/tmp/My Dir/a.txt""#,
     ] {

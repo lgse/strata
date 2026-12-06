@@ -44,6 +44,8 @@ pub(super) fn classify_name_input(input: &str, base: Option<&Path>) -> Result<Na
     if let Some(url) = remote_file_url(input) {
         return Ok(NameInput::RemoteUrl(url));
     }
+    // The portal drops a suggested name that holds a `/`, and only text holding one is a
+    // path, so a name an application supplies cannot move the save out of the shown folder.
     if !is_path_like_input(input) {
         return Ok(NameInput::Basename);
     }

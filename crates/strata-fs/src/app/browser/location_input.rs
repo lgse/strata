@@ -92,36 +92,10 @@ pub(super) fn has_trailing_directory_marker(path: &Path) -> bool {
     bytes.ends_with(b"/") || bytes.ends_with(b"/.")
 }
 
-/// Whether `input` names a path, home shorthand, URI, or unsupported network shorthand
-/// rather than a plain single-segment basename.
+/// Whether `input` is a path rather than a single name: it holds a literal `/` or spells
+/// `~`. An escape that only decodes to `/`, as in `$'\x2f'`, does not make it one.
 pub fn is_path_like_input(input: &str) -> bool {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if typed_location_uri(trimmed).is_some() || unsupported_shorthand_message(trimmed).is_some() {
-        return true;
-    }
-    if has_path_marker(trimmed)
-        || shell_word::outer_quotes_removed(trimmed)
-            .map(str::trim)
-            .is_some_and(has_path_marker)
-    {
-        return true;
-    }
-    shell_word::unquoted(trimmed).is_some_and(|word| {
-        let word = word.trim_ascii();
-        word.contains(&b'/')
-            || word == b"~"
-            || std::str::from_utf8(word)
-                .ok()
-                .and_then(unsupported_shorthand_message)
-                .is_some()
-    })
-}
-
-fn has_path_marker(text: &str) -> bool {
-    text.contains('/') || text == "~"
+    input.contains('/') || typed_path(input).as_os_str() == "~"
 }
 
 fn resolved_local_path(

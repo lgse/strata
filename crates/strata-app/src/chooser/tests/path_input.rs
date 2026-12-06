@@ -229,10 +229,14 @@ fn verify_open_dirs_errors_and_recent(ui: UiThread, fx: &PathFixture) {
         ),
         ("s3://bucket/key".into(), LOCAL_ONLY_REFUSAL),
         ("file://otherhost/tmp/a.txt".into(), LOCAL_ONLY_REFUSAL),
-        (r"\\host\share".into(), LOCAL_ONLY_REFUSAL),
-        ("user@host:path".into(), LOCAL_ONLY_REFUSAL),
+        ("//host/share".into(), LOCAL_ONLY_REFUSAL),
+        ("user@host:/tmp/a.txt".into(), LOCAL_ONLY_REFUSAL),
         ("~other/file.txt".into(), UNSUPPORTED_HOME_SHORTHAND),
         ("file:///tmp/a%2Fb".into(), "Enter a valid URI."),
+        (
+            "user@host:path".into(),
+            "Choose an existing, accessible file",
+        ),
     ] {
         set_name(&mut h, &typed, true);
         trigger_accept(&mut h);
@@ -318,6 +322,7 @@ fn verify_save_valid_paths(ui: UiThread, fx: &PathFixture) {
     let target_home = crate::launch::home_directory().join("chooser-save-home.txt");
     let target_rel = fx.start.join("sub").join("rel-save.txt");
     let target_tilde_name = fx.start.join("~$report.docx");
+    let target_scp_name = fx.start.join("user@host:notes.txt");
 
     let cases = [
         (target_plain.to_string_lossy().into_owned(), target_plain),
@@ -329,6 +334,7 @@ fn verify_save_valid_paths(ui: UiThread, fx: &PathFixture) {
         (file_localhost_uri(&target_localhost), target_localhost),
         ("~/chooser-save-home.txt".into(), target_home),
         ("~$report.docx".into(), target_tilde_name),
+        ("user@host:notes.txt".into(), target_scp_name),
         ("sub/rel-save.txt".into(), target_rel),
     ];
     for (typed, expected) in cases {
@@ -429,8 +435,8 @@ fn verify_save_errors_and_recent(ui: UiThread, fx: &PathFixture) {
             LOCAL_ONLY_REFUSAL,
             true,
         ),
-        (r"\\host\share".into(), LOCAL_ONLY_REFUSAL, true),
-        ("user@host:path".into(), LOCAL_ONLY_REFUSAL, true),
+        ("//host/share".into(), LOCAL_ONLY_REFUSAL, true),
+        ("user@host:/tmp/a.txt".into(), LOCAL_ONLY_REFUSAL, true),
         ("~other/file.txt".into(), UNSUPPORTED_HOME_SHORTHAND, true),
         ("file:///tmp/a%2Fb".into(), "Enter a valid URI.", true),
         (
@@ -517,6 +523,17 @@ fn select_entry(h: &mut Offscreen, location: &Location) {
     });
 }
 
+fn verify_save_suggested_name_stays_in_folder(ui: UiThread, fx: &PathFixture) {
+    let planted = fx.outside_dir.join("planted.txt");
+    let suggested = format!("$'{}'", planted.to_string_lossy().replace('/', r"\x2f"));
+    let (mut h, chosen) =
+        spawn_chooser(ui, "list", "", save_req(&fx.start, Some(&suggested)), None);
+    assert_eq!(
+        accept_uris(&mut h, &chosen),
+        [local_uri(&fx.start.join(&suggested)).unwrap()]
+    );
+}
+
 fn verify_save_regressions(ui: UiThread, fx: &PathFixture) {
     let existing_sub = fx.start.join("existing_sub");
     std::fs::create_dir_all(&existing_sub).unwrap();
@@ -579,6 +596,7 @@ fn save_dialog_name_field_full_paths_overwrite_navigation_and_regressions() {
         || {
             let ui = UiThread::claim().expect("UI thread");
             let fx = PathFixture::new();
+            verify_save_suggested_name_stays_in_folder(ui, &fx);
             verify_save_valid_paths(ui, &fx);
             verify_save_overwrite_and_navigation(ui, &fx);
             verify_save_errors_and_recent(ui, &fx);
