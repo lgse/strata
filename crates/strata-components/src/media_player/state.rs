@@ -6,7 +6,7 @@ use std::time::Duration;
 use rune::{Live, Pixels, Tx};
 
 use super::ambient::{self, AmbientGlow, EdgeGrid};
-use super::audio::layout::Plan;
+use super::audio::layout::{Plan, plan as plan_audio};
 use super::audio::spectrum::Spectrum;
 use super::audio::{
     DISC_SLID_OUT, DISC_SLIDE_RATE, DISC_TUCK_RATE, DISC_TUCKED, FADE_SECONDS as ART_FADE_SECONDS,
@@ -160,15 +160,15 @@ pub struct MediaState {
 
     hover: Option<f32>,
     drag: Option<f32>,
-    timeline_w: f32,
-    bars: usize,
-    frame_box: [f32; 2],
+    timeline_w: Cell<f32>,
+    bars: Cell<usize>,
+    frame_box: Cell<[f32; 2]>,
     section_box: Option<[f32; 2]>,
     lower_height: f32,
     lower_laid_out: bool,
     decode_scale: f32,
     bubble_w: Cell<f32>,
-    plan: Plan,
+    plan: Cell<Plan>,
 
     pub(crate) live: Lives,
 
@@ -240,15 +240,15 @@ impl MediaState {
             spectrum: Spectrum::default(),
             hover: None,
             drag: None,
-            timeline_w: 0.0,
-            bars: 0,
-            frame_box: [0.0, 0.0],
+            timeline_w: Cell::new(0.0),
+            bars: Cell::new(0),
+            frame_box: Cell::new([0.0, 0.0]),
             section_box: None,
             lower_height: 0.0,
             lower_laid_out: false,
             decode_scale: 1.0,
             bubble_w: Cell::new(0.0),
-            plan: Plan::default(),
+            plan: Cell::new(Plan::default()),
             live: Lives::default(),
             stand_in: StandIn::Shown,
             asked_storyboard: false,
@@ -331,7 +331,7 @@ impl MediaState {
         self.disc_offset = DISC_TUCKED;
         self.tags = AudioTags::default();
         self.spectrum = Spectrum::default();
-        self.plan = Plan::default();
+        self.plan.set(Plan::default());
         self.details = Details::Loading;
         self.stand_in = StandIn::Shown;
         self.live.stand_in.set(1.0);
@@ -750,7 +750,7 @@ impl MediaState {
         };
         let dt = elapsed.clamp(0.0, 0.1);
         let moved = self.disc_offset + (target - self.disc_offset) * (1.0 - (-rate * dt).exp());
-        let side = self.plan.art.unwrap_or(160.0).max(1.0);
+        let side = self.plan.get().art.unwrap_or(160.0).max(1.0);
         self.disc_offset = if (target - moved).abs() * side < 0.5 {
             target
         } else {
@@ -1028,38 +1028,35 @@ impl MediaState {
     }
 
     fn fraction(&self, x: f32) -> f32 {
-        if self.timeline_w <= 0.0 {
+        let w = self.timeline_w.get();
+        if w <= 0.0 {
             0.0
         } else {
-            (x / self.timeline_w).clamp(0.0, 1.0)
+            (x / w).clamp(0.0, 1.0)
         }
     }
 
-    /// The timeline's laid-out width. True when the bar count changed (the view rebuilds).
-    pub(crate) fn set_timeline_width(&mut self, w: f32) -> bool {
-        self.timeline_w = w;
+    /// The timeline's laid-out width.
+    pub(crate) fn set_timeline_width(&self, w: f32) {
+        self.timeline_w.set(w);
         let pitch = self.bar_pitch.get().max(1.0);
         let bars = (((w + 1.0) / pitch).floor().max(1.0)) as usize;
-        let changed = self.bars != bars;
-        self.bars = bars;
+        self.bars.set(bars);
         self.place();
-        changed
     }
 
     pub(crate) fn timeline_width(&self) -> f32 {
-        self.timeline_w
+        self.timeline_w.get()
     }
 
     pub(crate) fn bars(&self) -> usize {
-        self.bars
+        self.bars.get()
     }
 
     /// The frame's laid-out size, for the bubble.
-    pub(crate) fn set_frame_box(&mut self, size: [f32; 2]) -> bool {
-        let changed = self.frame_box != size;
-        self.frame_box = size;
+    pub(crate) fn set_frame_box(&self, size: [f32; 2]) {
+        self.frame_box.set(size);
         self.place();
-        changed
     }
 
     /// Records the section or lower-controls layout box for uncapped decode sizing.
@@ -1089,26 +1086,23 @@ impl MediaState {
         self.bubble_w.set(w);
     }
 
-    pub(crate) fn set_audio_box(&mut self, plan: Plan) -> bool {
-        let changed = self.plan != plan;
-        self.plan = plan;
-        if changed {
+    /// The audio layout for the element's latest size, kept for hysteresis and the disc offset.
+    pub(crate) fn audio_plan(&self, size: Option<[f32; 2]>, fixed: f32, gap: f32) -> Plan {
+        let previous = self.plan.get();
+        let Some([width, height]) = size else {
+            return previous;
+        };
+        let next = plan_audio(width, height, fixed, gap, previous.wide);
+        if next != previous {
+            self.plan.set(next);
             self.place();
         }
-        changed
-    }
-
-    pub(crate) fn plan(&self) -> Plan {
-        self.plan
-    }
-
-    pub(crate) fn was_wide(&self) -> bool {
-        self.plan.wide
+        next
     }
 
     /// Writes the live values from the state.
     pub(crate) fn place(&self) {
-        let w = self.timeline_w;
+        let w = self.timeline_w.get();
         let played = self.drag.unwrap_or_else(|| self.played_fraction());
         let px = played * w;
         let h = self.wave_h.get();
@@ -1130,12 +1124,12 @@ impl MediaState {
             }
         }
         if let Some(f) = pointer {
-            let fw = self.frame_box[0];
+            let fw = self.frame_box.get()[0];
             let bw = self.bubble_w.get();
             let x = (f * fw - bw / 2.0).clamp(0.0, (fw - bw).max(0.0));
             self.live.bubble.set([x, 0.0]);
         }
-        let side = self.plan.art.unwrap_or(0.0);
+        let side = self.plan.get().art.unwrap_or(0.0);
         self.live.disc.set([self.disc_offset * side, 0.0]);
     }
 
@@ -1223,9 +1217,9 @@ impl MediaState {
             }),
             chapters: self.chapters_gen,
             levels: self.levels_shown,
-            bars: self.bars,
+            bars: self.bars(),
             spectrum: self.spectrum.count(),
-            plan: self.plan,
+            plan: self.plan.get(),
             volume: ((self.volume * 1000.0).round() as u32, self.muted),
             art: self.art.as_ref().map(|a| a.id),
             art_fade: self.art_fading().then(|| {

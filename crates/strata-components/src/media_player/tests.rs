@@ -551,3 +551,102 @@ fn stand_in_poster_and_album_art_crossfade_lifecycle() {
     p.clip(MediaKind::Video, "clip.mp4");
     assert!(!p.m().art_fading() && p.m().art().is_none());
 }
+
+#[test]
+fn a_replaced_audio_state_still_gets_its_record_and_spectrum() {
+    let mut p = Rig::new();
+    p.clip(MediaKind::Audio, "a.wav");
+    p.f(10);
+    assert!(p.has("media-record") && p.has("media-spectrum"));
+
+    *p.m() = MediaState::new(Clip {
+        kind: MediaKind::Audio,
+        name: "b.wav".into(),
+        ..Clip::default()
+    });
+    p.redraw();
+    p.f(10);
+    assert!(p.has("media-record") && p.has("media-spectrum"));
+}
+
+#[test]
+fn a_replaced_audio_state_still_draws_and_moves_its_spectrum_bars() {
+    let mut p = Rig::new();
+    p.clip(MediaKind::Audio, "a.wav");
+    p.f(10);
+    *p.m() = MediaState::new(Clip {
+        kind: MediaKind::Audio,
+        name: "b.wav".into(),
+        ..Clip::default()
+    });
+    p.redraw();
+    p.f(10);
+    for _ in 0..12 {
+        p.m().feed_bands(&[1.0; 32]);
+        p.f(1);
+    }
+    assert!(
+        p.has("media-bar-0"),
+        "no spectrum bars after the state was replaced"
+    );
+    assert!(
+        p.rect("media-bar-0")[3] > 10.0,
+        "bars did not react to the feed"
+    );
+}
+
+#[test]
+fn a_replaced_audio_state_still_draws_its_play_bar() {
+    let mut p = Rig::new();
+    p.clip(MediaKind::Audio, "a.wav");
+    p.f(10);
+    assert!(p.has("media-played"), "play bar for the first clip");
+    *p.m() = MediaState::new(Clip {
+        kind: MediaKind::Audio,
+        name: "b.wav".into(),
+        ..Clip::default()
+    });
+    p.redraw();
+    p.f(10);
+    assert!(
+        p.has("media-played"),
+        "no play bar after the state was replaced"
+    );
+
+    let (x, y) = p.pt("media-timeline", 0.75, 0.5);
+    p.0.pointer_move(x, y);
+    p.0.pointer_down(x, y);
+    p.f(1);
+    p.0.pointer_up(x, y);
+    p.f(5);
+    assert_eq!(p.0.state.clock.position(), secs(75));
+}
+
+#[test]
+fn a_replaced_video_state_still_places_its_hover_bubble() {
+    let mut p = Rig::new();
+    p.clip(MediaKind::Video, "a.mp4");
+    p.m().set_frame(Some([640, 360]));
+    p.f(10);
+
+    *p.m() = MediaState::new(Clip {
+        kind: MediaKind::Video,
+        name: "b.mp4".into(),
+        ..Clip::default()
+    });
+    p.m().set_frame(Some([640, 360]));
+    p.redraw();
+    p.f(10);
+
+    let (x, y) = p.pt("media-timeline", 0.75, 0.5);
+    p.0.pointer_move(x, y);
+    p.f(2);
+    assert!(p.has("media-bubble"), "no hover bubble");
+    let frame = p.rect("media-frame");
+    let bubble_x = p.rect("media-bubble")[0] - frame[0];
+    assert!(
+        bubble_x > frame[2] * 0.25,
+        "bubble did not follow the pointer: x {bubble_x} in frame width {}",
+        frame[2]
+    );
+}

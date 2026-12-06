@@ -2,7 +2,7 @@
 
 pub(crate) mod levels;
 
-use rune::{Color, Cursor, Drag, El, KeyEvent, Phase, Shape, Tx, WheelEvent, canvas, el};
+use rune::{Color, Cursor, Cx, Drag, El, KeyEvent, Phase, Shape, Tx, WheelEvent, canvas, el};
 use strata_kit::look::Look;
 use strata_kit::slots::media as slot;
 
@@ -26,6 +26,7 @@ pub(crate) fn timeline<S: 'static>(
     key: &str,
     plain: bool,
     look: &Look,
+    cx: &Cx<S>,
 ) -> El {
     let h = if plain {
         PLAIN_HEIGHT
@@ -35,12 +36,16 @@ pub(crate) fn timeline<S: 'static>(
     st.wave_h.set(h);
     st.bar_pitch
         .set(slot::waveform_bar(look) + slot::waveform_gap(look));
+    let timeline_key = format!("{key}-timeline");
+    if let Some([w, _]) = cx.layout_size(&timeline_key) {
+        st.set_timeline_width(w);
+    }
     let w = st.timeline_width();
     let secs = |d: std::time::Duration| d.as_secs() as f64;
     let total = st.duration().map_or(secs(st.position()), secs);
     let labels = st.labels();
     let mut e = el()
-        .key(format!("{key}-timeline"))
+        .key(timeline_key)
         .label(labels.timeline.clone())
         .range_value(secs(st.position()), 0.0, total)
         .range_step(super::time::SEEK_STEP.as_secs_f64())
@@ -51,14 +56,6 @@ pub(crate) fn timeline<S: 'static>(
         .min_w(0.0)
         .cursor(Cursor::Pointer)
         .child_exit(rune::Transition::none())
-        .on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
-            let st = access(s);
-            let moved = (st.timeline_width() - r[2]).abs() > 0.01;
-            let rebuilt = st.set_timeline_width(r[2]);
-            if !moved && !rebuilt {
-                tx.live_only();
-            }
-        })
         .on_pointer_move_local(move |s: &mut S, p, tx: &mut Tx| {
             if !access(s).hover_at(Some(p.x)) {
                 tx.live_only();
