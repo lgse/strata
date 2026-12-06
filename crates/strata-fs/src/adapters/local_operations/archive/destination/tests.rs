@@ -547,6 +547,54 @@ fn staging_creation_uses_private_mode_and_verifies_identity() -> Result<(), Box<
         & 0o7777;
     assert_eq!(published_mode, expected_mode(0o777));
 
+    // Inside a setgid destination directory, staging stays private and publishing preserves S_ISGID.
+    let sgid_root = tempfile::tempdir()?;
+    let sgid_dir = sgid_root.path().join("shared");
+    fs::create_dir(&sgid_dir)?;
+    fs::set_permissions(&sgid_dir, fs::Permissions::from_mode(0o2755))?;
+    assert_eq!(
+        fs::symlink_metadata(&sgid_dir)?.permissions().mode() & 0o2000,
+        0o2000
+    );
+    let sgid_dest = ExtractionDestination::open(&sgid_dir)?;
+    let (sgid_stage, _staging) = sgid_dest.create_staging()?;
+    let sgid_stage_mode = fs::symlink_metadata(sgid_dir.join(&sgid_stage))?
+        .permissions()
+        .mode()
+        & 0o7777;
+    assert_eq!(sgid_stage_mode & 0o077, 0);
+    assert_eq!(sgid_stage_mode, expected_mode(0o700) | 0o2000);
+    assert_eq!(
+        sgid_dest.publish_staging_as_folder(&sgid_stage, "bundle.zip")?,
+        "bundle"
+    );
+    let sgid_published_mode = fs::symlink_metadata(sgid_dir.join("bundle"))?
+        .permissions()
+        .mode()
+        & 0o7777;
+    assert_eq!(sgid_published_mode, expected_mode(0o777) | 0o2000);
+
+    // If pre-publish stat fails, identity is unknown so chmod_fd fails closed (skipped).
+    let unverified_root = tempfile::tempdir()?;
+    let unverified_dest = ExtractionDestination::open(unverified_root.path())?;
+    let (unverified_stage, _staging) = unverified_dest.create_staging()?;
+    let _q = FsQuirks::install(
+        unverified_root.path(),
+        Quirks {
+            fail: vec![(Op::Stat, ".strata-extraction-*", 0, rustix::io::Errno::IO)],
+            ..Quirks::ext4()
+        },
+    );
+    assert_eq!(
+        unverified_dest.publish_staging_as_folder(&unverified_stage, "bundle.zip")?,
+        "bundle"
+    );
+    let unverified_mode = fs::symlink_metadata(unverified_root.path().join("bundle"))?
+        .permissions()
+        .mode()
+        & 0o7777;
+    assert_eq!(unverified_mode, expected_mode(0o700));
+
     // 2. TOCTOU directory swap between post-mkdir stat and open_beneath is rejected without
     //    unlinking the swapped directory.
     enum Swap {

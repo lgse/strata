@@ -367,7 +367,9 @@ impl ExtractionDestination {
             };
             match place_without_replacing(&self.root, staging, &self.root, &name) {
                 Ok(()) => {
-                    self.restore_published_folder_mode(&name, expected);
+                    if let Some(expected) = expected {
+                        self.restore_published_folder_mode(&name, expected);
+                    }
                     return Ok(name.to_string_lossy().into_owned());
                 }
                 Err(PlaceError::Exists) => {}
@@ -384,18 +386,17 @@ impl ExtractionDestination {
         Err(crate::i18n::tr("No available extraction folder name"))
     }
 
-    fn restore_published_folder_mode(&self, name: &OsStr, expected: Option<LocalFileIdentity>) {
+    fn restore_published_folder_mode(&self, name: &OsStr, expected: LocalFileIdentity) {
         let Ok(directory) = self.open_directory(Path::new(name)) else {
             return;
         };
-        if let Some(expected) = expected
-            && !fs()
-                .stat_fd(directory.as_fd())
-                .is_ok_and(|stat| stat.identity == expected)
-        {
+        let Ok(stat) = fs().stat_fd(directory.as_fd()) else {
+            return;
+        };
+        if stat.identity != expected {
             return;
         }
-        let mode = 0o777 & !process_umask();
+        let mode = (stat.mode & 0o2000) | (0o777 & !process_umask());
         let _ = best_effort(fs().chmod_fd(directory.as_fd(), mode));
     }
 
