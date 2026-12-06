@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-//! Symbolic bounded model-checking proofs for `placement::place` using Kani/CBMC.
+//! Kani/CBMC bounded proofs that run the production `place_with` against [`KaniFs`].
 //!
-//! Uses a flat, zero-array, zero-allocation [`KaniFs`] implementing [`PlacementFs`]
-//! (tracking `from` and `to` directly as scalar fields rather than indexed tables)
-//! so CBMC can symbolically verify the real production `place_with` code across
-//! all mount quirk combinations, item kinds, and adversarial fault schedules in
-//! seconds.
+//! The model holds `from` and `to` as scalar fields, with no arrays and no
+//! allocation, which keeps every mount quirk, item kind and single-fault schedule
+//! within CBMC's reach.
 
 use std::{
     cell::RefCell,
@@ -253,7 +251,7 @@ impl KState {
         }
     }
 
-    /// Decrements nlink on any surviving link to `canon_id` and returns `Some(slot)` if last link.
+    /// `Some` only when the removed name was the item's last link.
     fn drop_entry(&mut self, which: Which, reuse_freed_ino: bool) -> Option<KSlot> {
         let removed = self.slot(which)?;
         self.set_slot(which, None);
