@@ -99,15 +99,19 @@ impl RestoreContext {
 }
 
 pub(crate) fn decode_trashinfo_path(encoded: &str) -> Option<PathBuf> {
-    let encoded = encoded.trim();
+    decode_trashinfo_path_bytes(encoded.trim().as_bytes())
+}
+
+pub(crate) fn decode_trashinfo_path_bytes(encoded: &[u8]) -> Option<PathBuf> {
+    let encoded = encoded.trim_ascii();
     if encoded.is_empty() {
         return None;
     }
     let encoded = encoded
-        .strip_prefix("file://")
-        .map(|rest| rest.strip_prefix("//").unwrap_or(rest))
+        .strip_prefix(b"file://")
+        .map(|rest| rest.strip_prefix(b"//").unwrap_or(rest))
         .unwrap_or(encoded);
-    let decoded = percent_decode(encoded.as_bytes())?;
+    let decoded = percent_decode(encoded)?;
     if decoded.is_empty() || decoded.contains(&0) || decoded.len() > MAX_RESTORE_PATH_BYTES {
         return None;
     }
