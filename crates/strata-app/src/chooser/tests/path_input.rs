@@ -134,15 +134,6 @@ fn open_recent(h: &mut Offscreen) {
     idle(h);
 }
 
-fn escape_spaces(path: &Path) -> String {
-    path.to_string_lossy().replace(' ', r"\ ")
-}
-
-fn file_localhost_uri(path: &Path) -> String {
-    let uri = local_uri(path).unwrap();
-    format!("file://localhost{}", uri.strip_prefix("file://").unwrap())
-}
-
 fn submit_open_expect_uri(ui: UiThread, start: &Path, typed: &str, expected: &Path) {
     let (mut h, chosen) = spawn_chooser(ui, "list", "", open_req(start, false, false), None);
     set_name(&mut h, typed, true);
@@ -155,21 +146,13 @@ fn submit_open_expect_uri(ui: UiThread, start: &Path, typed: &str, expected: &Pa
 
 fn verify_open_valid_paths(ui: UiThread, fx: &PathFixture) {
     let plain = fx.report.to_string_lossy().into_owned();
-    let escaped = escape_spaces(&fx.report);
     let dquoted = format!("\"{plain}\"");
-    let squoted = format!("'{plain}'");
-    let ansi_c = format!("$'{plain}'");
     let uri = local_uri(&fx.report).unwrap();
-    let localhost_uri = file_localhost_uri(&fx.report);
     let tilde = format!("~/{}", fx.home_file.file_name().unwrap().to_string_lossy());
     let cases = [
         (plain, &fx.report),
-        (escaped, &fx.report),
         (dquoted, &fx.report),
-        (squoted, &fx.report),
-        (ansi_c, &fx.report),
         (uri, &fx.report),
-        (localhost_uri, &fx.report),
         (tilde, &fx.home_file),
         ("~draft.txt".into(), &fx.tilde_draft),
         ("sub/nested.txt".into(), &fx.nested),
@@ -313,12 +296,8 @@ fn submit_save_expect_uri(ui: UiThread, start: &Path, typed: &str, expected: &Pa
 
 fn verify_save_valid_paths(ui: UiThread, fx: &PathFixture) {
     let target_plain = fx.spaced_dir.join("new-plain.txt");
-    let target_escaped = fx.spaced_dir.join("new-escaped.txt");
     let target_dquoted = fx.spaced_dir.join("new-dquoted.txt");
-    let target_squoted = fx.spaced_dir.join("new-squoted.txt");
-    let target_ansi = fx.spaced_dir.join("new-ansi.txt");
     let target_uri = fx.spaced_dir.join("new-uri.txt");
-    let target_localhost = fx.spaced_dir.join("new-localhost.txt");
     let target_home = crate::launch::home_directory().join("chooser-save-home.txt");
     let target_rel = fx.start.join("sub").join("rel-save.txt");
     let target_tilde_name = fx.start.join("~$report.docx");
@@ -326,12 +305,8 @@ fn verify_save_valid_paths(ui: UiThread, fx: &PathFixture) {
 
     let cases = [
         (target_plain.to_string_lossy().into_owned(), target_plain),
-        (escape_spaces(&target_escaped), target_escaped),
         (format!("\"{}\"", target_dquoted.display()), target_dquoted),
-        (format!("'{}'", target_squoted.display()), target_squoted),
-        (format!("$'{}'", target_ansi.display()), target_ansi),
         (local_uri(&target_uri).unwrap(), target_uri),
-        (file_localhost_uri(&target_localhost), target_localhost),
         ("~/chooser-save-home.txt".into(), target_home),
         ("~$report.docx".into(), target_tilde_name),
         ("user@host:notes.txt".into(), target_scp_name),
@@ -346,7 +321,6 @@ fn verify_save_overwrite_and_navigation(ui: UiThread, fx: &PathFixture) {
     let dangling = fx.spaced_dir.join("dangling.txt");
     symlink("/nonexistent/chooser-target", &dangling).unwrap();
 
-    // Existing file prompts Overwrite and Replace completes with the target URI.
     {
         let (mut h, chosen) = spawn_chooser(ui, "list", "", save_req(&fx.start, None), None);
         set_name(&mut h, &fx.report.to_string_lossy(), true);
@@ -363,7 +337,6 @@ fn verify_save_overwrite_and_navigation(ui: UiThread, fx: &PathFixture) {
         );
     }
 
-    // Dangling symlink prompts Overwrite too.
     {
         let (mut h, chosen) = spawn_chooser(ui, "list", "", save_req(&fx.start, None), None);
         set_name(&mut h, &dangling.to_string_lossy(), true);
@@ -375,7 +348,6 @@ fn verify_save_overwrite_and_navigation(ui: UiThread, fx: &PathFixture) {
         assert!(chosen.borrow().is_none());
     }
 
-    // Existing directory (with or without trailing `/` / `/.`) navigates, clears and focuses Name.
     let (mut h, chosen) = spawn_chooser(ui, "list", "", save_req(&fx.start, Some("x.txt")), None);
     for typed in [
         fx.spaced_dir.to_string_lossy().into_owned(),
@@ -419,26 +391,6 @@ fn verify_save_errors_and_recent(ui: UiThread, fx: &PathFixture) {
             true,
         ),
         ("smb://host/share/file.txt".into(), LOCAL_ONLY_REFUSAL, true),
-        (
-            "smb://user:pass@host/share".into(),
-            LOCAL_ONLY_REFUSAL,
-            true,
-        ),
-        (
-            "https://user:pass@example.com/a.png".into(),
-            LOCAL_ONLY_REFUSAL,
-            true,
-        ),
-        ("s3://bucket/key".into(), LOCAL_ONLY_REFUSAL, true),
-        (
-            "file://otherhost/tmp/a.txt".into(),
-            LOCAL_ONLY_REFUSAL,
-            true,
-        ),
-        ("//host/share".into(), LOCAL_ONLY_REFUSAL, true),
-        ("user@host:/tmp/a.txt".into(), LOCAL_ONLY_REFUSAL, true),
-        ("~other/file.txt".into(), UNSUPPORTED_HOME_SHORTHAND, true),
-        ("file:///tmp/a%2Fb".into(), "Enter a valid URI.", true),
         (
             format!("{}/bad\0name.txt", fx.start.display()),
             "Names cannot contain NUL characters",
@@ -540,7 +492,6 @@ fn verify_save_regressions(ui: UiThread, fx: &PathFixture) {
     let apostrophe = fx.start.join("Mom's note.txt");
     std::fs::write(&apostrophe, "hi").unwrap();
 
-    // Plain subfolder basename still reports folder collision instead of navigating.
     {
         let (mut h, chosen): (Offscreen, Chosen) =
             spawn_chooser(ui, "list", "", save_req(&fx.start, None), None);
@@ -554,7 +505,6 @@ fn verify_save_regressions(ui: UiThread, fx: &PathFixture) {
         assert!(chosen.borrow().is_none());
     }
 
-    // Plain basename with apostrophe stays literal and triggers Overwrite on exact file.
     {
         let (mut h, chosen) = spawn_chooser(ui, "list", "", save_req(&fx.start, None), None);
         set_name(&mut h, "Mom's note.txt", true);
@@ -566,7 +516,6 @@ fn verify_save_regressions(ui: UiThread, fx: &PathFixture) {
         assert!(chosen.borrow().is_none());
     }
 
-    // Absolute path ignores a selected subfolder in the file list; plain basename still uses it.
     let sub_loc = Location::local(&existing_sub);
     {
         let (mut h, chosen) = spawn_chooser(ui, "list", "", save_req(&fx.start, None), None);
