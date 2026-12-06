@@ -140,64 +140,80 @@ fn hard_links_twin_spellings_and_raced_link_replacement() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn direct_rename_resolves_lost_reply() -> Result<(), Box<dyn Error>> {
-    let root = tempfile::tempdir()?;
-    let _s = FsQuirks::install(
-        root.path(),
-        q_lost(Quirks::default(), Op::Rename, "target", Errno::IO),
-    );
-    fs::write(root.path().join("source"), b"data")?;
-    let orig = identity(&root.path().join("source"));
-    assert_eq!(
-        rename_in(root.path(), "source", "target"),
-        Ok(Renamed::Direct(Placed::Renamed))
-    );
-    assert_only(root.path(), "target", orig);
+fn a_rename_whose_reply_is_lost_is_confirmed_only_by_a_number_the_mount_does_not_make_up()
+-> Result<(), Box<dyn Error>> {
+    for (preset, want) in [
+        (
+            Quirks::default as Preset,
+            Ok(Renamed::Direct(Placed::Renamed)),
+        ),
+        (
+            Quirks::cifs_noserverino,
+            Err(RenameFailure::Place(PlaceError::Unconfirmed)),
+        ),
+    ] {
+        let root = tempfile::tempdir()?;
+        let _s = FsQuirks::install(
+            root.path(),
+            q_lost(preset(), Op::Rename, "target", Errno::IO),
+        );
+        fs::write(root.path().join("source"), b"data")?;
+        let orig = identity(&root.path().join("source"));
+        assert_eq!(rename_in(root.path(), "source", "target"), want);
+        assert_only(root.path(), "target", orig);
+    }
     Ok(())
 }
 
 #[test]
-fn case_only_rename_does_not_false_strand_when_place_back_renumbers_or_loses_reply()
+fn a_case_only_rename_that_cannot_be_confirmed_reports_the_spelling_the_folder_lists()
 -> Result<(), Box<dyn Error>> {
-    {
-        let root = tempfile::tempdir()?;
-        let target = root.path().join("Report");
-        let q = q_after(
-            ci(Quirks::cifs_noserverino()),
-            Op::Rename,
-            "Report",
-            1,
-            Box::new(move || fs_quirks::renumbered(&target)),
-        );
-        let _s = FsQuirks::install(root.path(), q);
-        fs::write(root.path().join("report"), b"data")?;
-        let res = rename_in(root.path(), "report", "Report");
-        assert_eq!(res, Ok(Renamed::CaseOnly));
-        assert_eq!(names(root.path())?, ["Report"]);
-        assert_eq!(fs::read(root.path().join("Report"))?, b"data");
+    type Fault = fn(Quirks, &Path) -> Quirks;
+    let renumbered: Fault = |q, root| {
+        let target = root.join("Report");
+        let renumber = Box::new(move || fs_quirks::renumbered(&target));
+        q_after(q, Op::Rename, "Report", 1, renumber)
+    };
+    let lost_and_renumbered: Fault = |q, root| {
+        let target = root.join("Report");
+        let renumber = Box::new(move || fs_quirks::renumbered(&target));
+        let q = q_lost(q, Op::Rename, "Report", Errno::IO);
+        q_after(q, Op::Rename, "Report", 1, renumber)
+    };
+    // The move to the new spelling is refused, yet the item has left the originals folder
+    // under another number when it is put back, as when a server carries out a request it
+    // answered with an error. A mount that ignores case reaches it by either spelling.
+    fn reappears(q: Quirks, root: &Path, spelling: &'static str) -> Quirks {
+        let root = root.to_path_buf();
+        let arrive = Box::new(move || {
+            let aside = names(&root)
+                .expect("ok")
+                .into_iter()
+                .find(|name| name.starts_with(".strata-originals-"))
+                .expect("the item is aside");
+            let target = root.join(spelling);
+            fs::rename(root.join(aside).join("report"), &target).expect("ok");
+            fs_quirks::renumbered(&target);
+        });
+        let q = q_fail(q, Op::Rename, "Report", 1, Errno::IO);
+        q_before(q, Op::Rename, "report", 3, arrive)
     }
-
-    {
+    let carried_out_after_refusal: Fault = |q, root| reappears(q, root, "Report");
+    let undone_after_refusal: Fault = |q, root| reappears(q, root, "report");
+    let unconfirmed = Err(RenameFailure::Place(PlaceError::Unconfirmed));
+    for (fault, want, listed) in [
+        (renumbered, Ok(Renamed::CaseOnly), "Report"),
+        (lost_and_renumbered, Ok(Renamed::CaseOnly), "Report"),
+        (carried_out_after_refusal, Ok(Renamed::CaseOnly), "Report"),
+        (undone_after_refusal, unconfirmed, "report"),
+    ] {
         let root = tempfile::tempdir()?;
-        let target = root.path().join("Report");
-        let q = q_after(
-            q_lost(
-                ci(Quirks::cifs_noserverino()),
-                Op::Rename,
-                "Report",
-                Errno::IO,
-            ),
-            Op::Rename,
-            "Report",
-            1,
-            Box::new(move || fs_quirks::renumbered(&target)),
-        );
+        let q = fault(ci(Quirks::cifs_noserverino()), root.path());
         let _s = FsQuirks::install(root.path(), q);
         fs::write(root.path().join("report"), b"data")?;
-        let res = rename_in(root.path(), "report", "Report");
-        assert_eq!(res, Ok(Renamed::CaseOnly));
-        assert_eq!(names(root.path())?, ["Report"]);
-        assert_eq!(fs::read(root.path().join("Report"))?, b"data");
+        assert_eq!(rename_in(root.path(), "report", "Report"), want);
+        assert_eq!(names(root.path())?, [listed]);
+        assert_eq!(fs::read(root.path().join(listed))?, b"data");
     }
     Ok(())
 }
@@ -267,7 +283,7 @@ fn direct_rename_non_moving_io_on_case_alias_returns_io_error() -> Result<(), Bo
 }
 
 #[test]
-fn case_only_symlink_rename_verifies_link_target_on_renewed() -> Result<(), Box<dyn Error>> {
+fn case_only_symlink_rename_succeeds_where_renames_renumber() -> Result<(), Box<dyn Error>> {
     let root = tempfile::tempdir()?;
     let target = root.path().join("Report");
     let q = q_after(

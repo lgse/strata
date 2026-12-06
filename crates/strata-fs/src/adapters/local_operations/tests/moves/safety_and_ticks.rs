@@ -1197,9 +1197,8 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
         }
     }
 
-    // 5. On exFAT (!folder_births), replacing the copied destination folder with a
-    //    brand-new unrelated folder (different inode) before source deletion must be
-    //    detected as CopyGone so the source is never deleted.
+    // 5. On exFAT, whose folders' birth times reset, another folder put in the copy's place
+    //    before the source is deleted keeps the source.
     {
         let (_r, sources, dst) = dirs()?;
         let src = sources.join("empty_folder");

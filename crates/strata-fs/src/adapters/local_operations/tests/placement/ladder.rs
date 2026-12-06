@@ -227,34 +227,63 @@ fn placement_errors_capability_learning_and_link_races() -> Result<(), Box<dyn E
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum SourceFault {
+    UnlinkReplyLost,
+    UnlinkRefused,
+    /// The source cannot be read once the new name exists.
+    Unreadable,
+}
+
 #[test]
-fn failed_source_unlink_never_drops_the_placed_item() -> Result<(), Box<dyn Error>> {
-    let rows: [(bool, bool, bool, _, &[&str]); 5] = [
-        (true, true, false, Ok(Placed::RecreatedSymlink), &["target"]),
+fn a_source_that_cannot_be_confirmed_gone_never_drops_the_placed_item() -> Result<(), Box<dyn Error>>
+{
+    use SourceFault::{UnlinkRefused, UnlinkReplyLost, Unreadable};
+    let rows: [(bool, SourceFault, bool, _, &[&str]); 6] = [
         (
             true,
+            UnlinkReplyLost,
             false,
+            Ok(Placed::RecreatedSymlink),
+            &["target"],
+        ),
+        (
+            true,
+            UnlinkRefused,
             false,
             Err(PlaceError::Io(Errno::IO)),
             &["source"],
         ),
         (
             true,
-            true,
+            UnlinkReplyLost,
             true,
             Err(PlaceError::Unconfirmed),
             &["source", "target"],
         ),
-        (false, true, false, Ok(Placed::Linked), &["other", "target"]),
+        (
+            true,
+            Unreadable,
+            false,
+            Err(PlaceError::Unconfirmed),
+            &["source", "target"],
+        ),
         (
             false,
-            true,
+            UnlinkReplyLost,
+            false,
+            Ok(Placed::Linked),
+            &["other", "target"],
+        ),
+        (
+            false,
+            UnlinkReplyLost,
             true,
             Err(PlaceError::Unconfirmed),
             &["other", "source", "target"],
         ),
     ];
-    for (symlink, applied, replaced, want, left) in rows {
+    for (symlink, fault, replaced, want, left) in rows {
         let r = tempfile::tempdir()?;
         let src = r.path().join("source");
         let mut q = without_flags(Errno::NOSYS);
@@ -265,10 +294,10 @@ fn failed_source_unlink_never_drops_the_placed_item() -> Result<(), Box<dyn Erro
             fs::write(&src, b"data")?;
             fs::hard_link(&src, r.path().join("other"))?;
         }
-        q = if applied {
-            q_lost(q, Op::Unlink, "source", Errno::IO)
-        } else {
-            q_fail(q, Op::Unlink, "source", 0, Errno::IO)
+        q = match fault {
+            UnlinkReplyLost => q_lost(q, Op::Unlink, "source", Errno::IO),
+            UnlinkRefused => q_fail(q, Op::Unlink, "source", 0, Errno::IO),
+            Unreadable => q_fail(q, Op::Stat, "source", 2, Errno::IO),
         };
         if replaced {
             let theirs = src.clone();
