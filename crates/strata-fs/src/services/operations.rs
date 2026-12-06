@@ -439,47 +439,107 @@ impl TransferReport {
     }
 
     pub fn follow_renames(&mut self) {
-        let mut chains = Vec::<Option<RenamedItem>>::with_capacity(self.renamed.len());
-        let mut by_start = HashMap::<Location, usize>::new();
-        let mut by_end = HashMap::<Location, usize>::new();
+        let mut chains = RenameChains {
+            chains: Vec::with_capacity(self.renamed.len()),
+            ..RenameChains::default()
+        };
         for item in std::mem::take(&mut self.renamed) {
-            let before = by_end.remove(&item.requested);
-            let after = by_start
-                .remove(&item.saved_as)
-                .filter(|after| Some(*after) != before);
-            match (before, after) {
-                (Some(before), after) => {
-                    let saved_as = match after.and_then(|after| chains[after].take()) {
-                        Some(after) => {
-                            by_end.remove(&after.saved_as);
-                            after.saved_as
-                        }
-                        None => item.saved_as,
-                    };
-                    if let Some(chain) = &mut chains[before] {
-                        chain.saved_as = saved_as.clone();
-                    }
-                    by_end.insert(saved_as, before);
-                }
-                (None, Some(after)) => {
-                    if let Some(chain) = &mut chains[after] {
-                        chain.requested = item.requested.clone();
-                        chain.cause = item.cause;
-                    }
-                    by_start.insert(item.requested, after);
-                }
-                (None, None) => {
-                    by_start.insert(item.requested.clone(), chains.len());
-                    by_end.insert(item.saved_as.clone(), chains.len());
-                    chains.push(Some(item));
-                }
-            }
+            chains.push(item);
         }
-        self.renamed = chains
-            .into_iter()
-            .flatten()
-            .filter(|chain| chain.requested != chain.saved_as)
-            .collect();
+        self.renamed = chains.finish();
+    }
+}
+
+#[derive(Default)]
+struct RenameChains {
+    chains: Vec<Option<RenamedItem>>,
+    by_start: HashMap<Location, Vec<usize>>,
+    by_end: HashMap<Location, Vec<usize>>,
+}
+
+impl RenameChains {
+    fn push(&mut self, item: RenamedItem) {
+        if item.requested == item.saved_as {
+            return;
+        }
+        let before = pop_chain(&mut self.by_end, &item.requested);
+        if let Some(id) = before
+            && self.closes_cycle(id, &item.saved_as)
+        {
+            remove_chain(&mut self.by_start, &item.saved_as, id);
+            self.chains[id] = None;
+            return;
+        }
+        let after = pop_chain(&mut self.by_start, &item.saved_as);
+        match (before, after) {
+            (Some(before), after) => self.extend_end(before, after, item.saved_as),
+            (None, Some(after)) => self.extend_start(after, item.requested, item.cause),
+            (None, None) => self.insert_new(item),
+        }
+    }
+
+    fn closes_cycle(&self, id: usize, saved_as: &Location) -> bool {
+        self.chains[id]
+            .as_ref()
+            .is_some_and(|chain| chain.requested == *saved_as)
+    }
+
+    fn extend_end(&mut self, before: usize, after: Option<usize>, fallback: Location) {
+        let saved_as = match after.and_then(|id| self.chains[id].take().map(|chain| (id, chain))) {
+            Some((id, chain)) => {
+                remove_chain(&mut self.by_end, &chain.saved_as, id);
+                chain.saved_as
+            }
+            None => fallback,
+        };
+        if let Some(chain) = &mut self.chains[before] {
+            chain.saved_as = saved_as.clone();
+        }
+        push_chain(&mut self.by_end, saved_as, before);
+    }
+
+    fn extend_start(&mut self, after: usize, requested: Location, cause: RenameCause) {
+        if let Some(chain) = &mut self.chains[after] {
+            chain.requested = requested.clone();
+            chain.cause = cause;
+        }
+        push_chain(&mut self.by_start, requested, after);
+    }
+
+    fn insert_new(&mut self, item: RenamedItem) {
+        let id = self.chains.len();
+        push_chain(&mut self.by_start, item.requested.clone(), id);
+        push_chain(&mut self.by_end, item.saved_as.clone(), id);
+        self.chains.push(Some(item));
+    }
+
+    fn finish(self) -> Vec<RenamedItem> {
+        self.chains.into_iter().flatten().collect()
+    }
+}
+
+fn push_chain(index: &mut HashMap<Location, Vec<usize>>, location: Location, id: usize) {
+    index.entry(location).or_default().push(id);
+}
+
+fn pop_chain(index: &mut HashMap<Location, Vec<usize>>, location: &Location) -> Option<usize> {
+    let ids = index.get_mut(location)?;
+    let id = ids.pop()?;
+    if ids.is_empty() {
+        index.remove(location);
+    }
+    Some(id)
+}
+
+fn remove_chain(index: &mut HashMap<Location, Vec<usize>>, location: &Location, id: usize) {
+    let Some(ids) = index.get_mut(location) else {
+        return;
+    };
+    if let Some(pos) = ids.iter().rposition(|&candidate| candidate == id) {
+        ids.swap_remove(pos);
+    }
+    if ids.is_empty() {
+        index.remove(location);
     }
 }
 
