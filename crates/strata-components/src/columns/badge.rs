@@ -11,7 +11,7 @@ use strata_kit::slots::columns as tokens;
 
 use super::keys::{BADGE, DETAIL};
 use super::view::{ColumnsParts, Shared};
-use crate::collection::element::{ContentSlot, Describe, LABEL, RowCx};
+use crate::collection::element::{ContentSlot, Describe, LABEL, RowCx, dim_hidden};
 
 /// The hover's fade in: Strata's `transition: opacity 120ms ease-out`.
 const FADE_IN: Anim = Anim::new(Curve::tween(0.12, Easing::EASE_OUT));
@@ -75,10 +75,11 @@ pub(super) fn detailed_height(look: &Look) -> f32 {
 }
 
 /// The name, and the detail under it when there is one: muted, wrapped to two lines.
-fn with_detail(label: El, detail: Option<&str>, look: &Look) -> El {
+fn with_detail(label: El, detail: Option<&str>, rcx: &RowCx<'_>) -> El {
     let Some(detail) = detail else {
         return label;
     };
+    let look = rcx.look;
     let kit = &look.kit;
     let line = text(detail.to_owned())
         .key(LABEL)
@@ -95,7 +96,10 @@ fn with_detail(label: El, detail: Option<&str>, look: &Look) -> El {
         .min_w(0.0)
         .gap(look.space.xxs)
         .child(label)
-        .child(col().key(DETAIL).w_full().min_w(0.0).child(line))
+        .child(dim_hidden(
+            col().key(DETAIL).w_full().min_w(0.0).child(line),
+            rcx,
+        ))
 }
 
 fn shows_tooltip(rcx: &RowCx<'_>) -> bool {
@@ -199,7 +203,7 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             let p = (b.parts)(s);
             let depth = depth_in(&p, serial);
             let tooltip = row_tooltip_in(&p, depth, rcx);
-            let label = with_detail(label, detail_text_in(&p, depth, rcx).as_deref(), look);
+            let label = with_detail(label, detail_text_in(&p, depth, rcx).as_deref(), rcx);
             let mut middle = row().grow(1.0).h_full().min_w(0.0).center_y().child(label);
             let shown = shown_text_in(&p, depth, rcx, (b.show_sizes)(s));
             let live = shown.is_some() && rcx.hover_live;
@@ -243,12 +247,16 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
 
 /// Trailing disclosure chevron on folder rows (Strata's `.file-chevron`).
 fn folder_chevron(look: &Look, rcx: &RowCx<'_>) -> El {
-    let opacity = if rcx.state.selected || rcx.state.marks.active_path {
+    let mut opacity = if rcx.state.selected || rcx.state.marks.active_path {
         1.0
     } else {
         0.55
     };
+    if rcx.entry.hidden {
+        opacity *= strata_kit::slots::collection::hidden_opacity(look);
+    }
     let chevron = icon(look.icon(IconName::ChevronRight), look.icon_size.sm)
+        .key("chevron")
         .color(look.kit.c.icon_accent)
         .a11y_hidden();
     if opacity < 1.0 {

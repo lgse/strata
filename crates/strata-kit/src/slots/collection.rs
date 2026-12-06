@@ -12,6 +12,7 @@ pub struct Collection {
     pub row_radius: Option<f32>,
     pub cut_opacity: Option<f32>,
     pub drag_opacity: Option<f32>,
+    pub hidden_opacity: Option<f32>,
     pub file_icon_opacity: Option<f32>,
     pub peek_fill: Option<Color>,
     pub active_path_fill: Option<Color>,
@@ -44,6 +45,10 @@ pub fn cut_opacity(look: &Look) -> f32 {
 
 pub fn drag_opacity(look: &Look) -> f32 {
     look.slots.collection.drag_opacity.unwrap_or(0.48)
+}
+
+pub fn hidden_opacity(look: &Look) -> f32 {
+    look.slots.collection.hidden_opacity.unwrap_or(0.65)
 }
 
 pub fn file_icon_opacity(look: &Look) -> f32 {
@@ -120,6 +125,13 @@ pub const TOKENS: &[Token] = &[
     Token::number("collection.drag.opacity", 0.0, 1.0, drag_opacity, |l, v| {
         l.slots.collection.drag_opacity = Some(v)
     }),
+    Token::number(
+        "collection.hidden.opacity",
+        0.0,
+        1.0,
+        hidden_opacity,
+        |l, v| l.slots.collection.hidden_opacity = Some(v),
+    ),
     Token::number(
         "collection.file_icon.opacity",
         0.0,
