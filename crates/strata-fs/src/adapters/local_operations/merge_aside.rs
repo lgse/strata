@@ -352,8 +352,13 @@ impl MergeAside {
         let mut failure = Ok(());
         self.moved.retain(|moved| {
             let original = Entry::new(&*moved.parent, &moved.name);
-            if fs().stat(original, false).err() != Some(Errno::NOENT) {
-                return true;
+            match fs().stat(original, false) {
+                Ok(_) => return true,
+                Err(Errno::NOENT) => {}
+                Err(error) => {
+                    failure = failure.and(Err(PlaceError::Io(error)));
+                    return true;
+                }
             }
             let aside = Entry::new(&*moved.aside_parent, &moved.name);
             match placement::place_back(fs(), aside, original, moved.identity, moved.attributes) {
@@ -509,7 +514,7 @@ pub(super) async fn finish(aside: Option<MergeAside>) -> Result<Option<MergeAsid
     .await?;
     if let Err(error) = put_back {
         return Err(io_error(rust_i18n::t!(
-            "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}",
+            "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}",
             folder = aside.folder_path().unwrap_or_default().display(),
             error = crate::services::error_detail(placement_reason(error))
         )));

@@ -944,6 +944,7 @@
   "Text size: %{size}px": "文字大小：%{size} px",
   "The copy stopped unexpectedly": "複製意外停止",
   "The deletion stopped unexpectedly": "刪除意外停止",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "資料夾已合併，但無法還原的原始項目位於 “%{folder}”：%{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "資料夾已合併，但無法從 “%{folder}” 移除被取代的原始項目：%{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "inotify 監視上限為 %{limit}，因此部分資料夾可能不會自動重新整理。",
   "The merge stopped. Originals that could not be put back are in “%{folder}”: %{error}": "合併已停止。無法還原的原始項目位於 “%{folder}”：%{error}",
