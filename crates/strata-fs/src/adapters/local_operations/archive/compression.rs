@@ -372,7 +372,7 @@ impl Publication {
                     parent: OffMain::new(stage.parent.clone()),
                     originals,
                     name: OsString::from(&self.name),
-                    identity: Recorded::across_rename(current),
+                    identity: Recorded::of(current),
                 })))
             }
             Ok(Exchanged::Refused) => match set_aside_if_safe(fs(), stage.parent.as_fd(), false) {
