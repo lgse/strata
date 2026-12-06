@@ -124,6 +124,34 @@ pub(super) fn placed_within(
     }
 }
 
+pub(in crate::adapters::local_operations) async fn register_placed_links(
+    placed: Vec<(PathBuf, PlacedSnapshot)>,
+    unlinks: Arc<Unlinks>,
+) {
+    let linked: Vec<_> = placed
+        .into_iter()
+        .filter(|(_, snapshot)| snapshot.get::<Placed>().is_some_and(Placed::has_hardlinks))
+        .collect();
+    if linked.is_empty() {
+        return;
+    }
+    let _ = run_blocking(move || {
+        for (path, snapshot) in linked {
+            let Some(placed) = snapshot.get::<Placed>() else {
+                continue;
+            };
+            let Some(folder) = path.parent() else {
+                continue;
+            };
+            if let Ok(parent) = open_local_parent_directory(folder) {
+                unlinks.register_folder(placed.owner(), &Arc::new(parent), &placed.root());
+            }
+        }
+        Ok(())
+    })
+    .await;
+}
+
 pub(in crate::adapters::local_operations) async fn remove_placed(
     path: PathBuf,
     placed: PlacedSnapshot,

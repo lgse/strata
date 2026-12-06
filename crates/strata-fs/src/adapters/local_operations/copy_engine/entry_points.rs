@@ -17,6 +17,7 @@ pub(in crate::adapters::local_operations) struct Options {
     pub workers: Option<usize>,
     pub manifest: bool,
     pub durable: bool,
+    pub unlinks: Option<Arc<Unlinks>>,
 }
 
 pub(in crate::adapters::local_operations) async fn copy_local(

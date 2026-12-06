@@ -96,10 +96,15 @@ pub(super) async fn following<T: Send + 'static>(
             },
             Item::Pinned(parent, name) => (parent, name),
         };
+        let unlinks = options.unlinks.clone();
+        let recorded_in = options
+            .manifest
+            .then(|| manifest::Folder::root_in(parent.clone(), unlinks.clone()));
+        let owner = recorded_in.as_ref().map(|root| root.owner());
         let source = Source {
             parent,
             name,
-            recorded_in: options.manifest.then(manifest::Folder::root),
+            recorded_in,
         };
         let copy = Copy::new(
             fs(),
@@ -108,6 +113,11 @@ pub(super) async fn following<T: Send + 'static>(
             (options, Deadline::default()),
         );
         let value = work(&copy, &source).map_err(|failure| failure.into_error(&source.name));
+        if value.is_err()
+            && let (Some(unlinks), Some(owner)) = (&unlinks, owner)
+        {
+            unlinks.unregister(owner);
+        }
         let manifest = source.recorded_in.map(|root| {
             let mut manifest = manifest::of(source.parent, root);
             for copy in std::mem::take(&mut *lock(&copy.copies)) {

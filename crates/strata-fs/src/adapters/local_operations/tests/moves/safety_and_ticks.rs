@@ -269,7 +269,7 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
             0,
             move || w3.store(fq::autodisable_serverino(&at), Ordering::Release),
         );
-        for name in ["a", "b", "a", "b"] {
+        for name in ["a", "b", "a", "b", "a", "b"] {
             let (d, c, p, probe) = (
                 deleting.clone(),
                 checked.clone(),
@@ -277,7 +277,7 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
                 root.path().join("probe"),
             );
             q = q_before(q, Op::Stat, name, 0, move || {
-                if d.load(Ordering::Acquire) && c.fetch_add(1, Ordering::SeqCst) == 1 {
+                if d.load(Ordering::Acquire) && c.fetch_add(1, Ordering::SeqCst) == 2 {
                     let b = fs::metadata(&p).expect("ok");
                     wait_later_ctime(&probe, &b);
                     fs::write(&p, b"LINKED").expect("ok");

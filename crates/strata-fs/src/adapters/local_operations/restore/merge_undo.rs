@@ -178,6 +178,14 @@ struct Removal {
 
 impl MergeUndo {
     async fn run(mut self, overwritten: &[Location], created: &[Location]) {
+        let placed = self
+            .placed
+            .iter()
+            .filter_map(|(location, snapshot)| {
+                Some((location.native_path()?.to_path_buf(), snapshot.clone()))
+            })
+            .collect();
+        copy_engine::register_placed_links(placed, self.unlinks.clone()).await;
         // Copies only: the incoming item duplicates the surviving source, so it
         // is deleted when unchanged before the original comes back from Trash.
         for (index, location) in overwritten.iter().enumerate() {

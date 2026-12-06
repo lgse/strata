@@ -415,6 +415,13 @@ impl<T> Batch<T> {
         unlinks: &Arc<Unlinks>,
         cancellable: &gio::Cancellable,
     ) -> Vec<(T, Result<(), glib::Error>)> {
+        for (_, deletions) in &self.entries {
+            for deletion in deletions {
+                if let Deletion::Sources(_, manifest) = deletion {
+                    unlinks.register_manifest(manifest);
+                }
+            }
+        }
         let mut flushing = self.into_flushing();
         while let Some(barrier) = flushing.next_barrier() {
             if let Err(error) = flush(barrier).await {
@@ -568,10 +575,19 @@ impl Settling {
         self.completed.push(done.index);
     }
 
+    pub(super) fn unlinks(&self) -> Arc<Unlinks> {
+        self.unlinks.clone()
+    }
+
     pub(super) async fn owe(&mut self, done: Done, owed: Owed, copied: u64, last: bool) {
         if owed.deletions.is_empty() {
             self.done(done);
             return;
+        }
+        for deletion in &owed.deletions {
+            if let Deletion::Sources(_, manifest) = deletion {
+                self.unlinks.register_manifest(manifest);
+            }
         }
         self.batches.add(done, owed.into_core(), copied, now());
         if !last {
