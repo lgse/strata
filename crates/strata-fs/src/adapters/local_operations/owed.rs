@@ -234,16 +234,6 @@ struct OwedCore<B, D> {
     deletions: D,
 }
 
-impl<B, D: Default> Default for OwedCore<B, D> {
-    fn default() -> Self {
-        Self {
-            barrier: None,
-            nested: Vec::new(),
-            deletions: D::default(),
-        }
-    }
-}
-
 impl Owed {
     pub(super) fn owe(&mut self, deletion: Deletion) {
         self.deletions.push(deletion);
