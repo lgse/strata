@@ -249,6 +249,16 @@ impl Rig {
         self.0.invalidate();
         self.0.frame(DT);
     }
+    /// A new state under the same key, as the host builds for each previewed file.
+    fn replace(&mut self, kind: MediaKind, name: &str) {
+        *self.m() = MediaState::new(Clip {
+            kind,
+            name: name.into(),
+            ..Clip::default()
+        });
+        self.redraw();
+        self.f(10);
+    }
     fn clip(&mut self, kind: MediaKind, name: &str) {
         self.m().set_clip(Clip {
             kind,
@@ -550,4 +560,69 @@ fn stand_in_poster_and_album_art_crossfade_lifecycle() {
     p.art(Some(5));
     p.clip(MediaKind::Video, "clip.mp4");
     assert!(!p.m().art_fading() && p.m().art().is_none());
+}
+
+#[test]
+fn a_replaced_audio_state_lays_out_at_the_size_its_elements_kept() {
+    // Controls only, then room for the record and spectrum. With controls only nothing
+    // moves when the state is replaced, so only the build can size the timeline.
+    for (viewport, roomy) in [((240.0, 220.0), false), ((480.0, 640.0), true)] {
+        let mut p = Rig::new();
+        p.0.set_viewport(viewport, 1.0);
+        p.clip(MediaKind::Audio, "a.wav");
+        p.f(10);
+        let shown = |p: &Rig| {
+            (
+                p.has("media-record"),
+                p.has("media-spectrum"),
+                p.has("media-played"),
+            )
+        };
+        assert_eq!(shown(&p), (roomy, roomy, true), "{viewport:?}");
+
+        p.replace(MediaKind::Audio, "b.wav");
+        assert_eq!(shown(&p), (roomy, roomy, true), "{viewport:?} replaced");
+        if roomy {
+            for _ in 0..12 {
+                p.m().feed_bands(&[1.0; 32]);
+                p.f(1);
+            }
+            assert!(
+                p.rect("media-bar-0")[3] > 10.0,
+                "bars did not react to the feed"
+            );
+        }
+
+        let (x, y) = p.pt("media-timeline", 0.75, 0.5);
+        p.0.pointer_move(x, y);
+        p.0.pointer_down(x, y);
+        p.f(1);
+        p.0.pointer_up(x, y);
+        p.f(5);
+        assert_eq!(p.0.state.clock.position(), secs(75), "{viewport:?}");
+    }
+}
+
+#[test]
+fn a_replaced_video_state_still_places_its_hover_bubble() {
+    let mut p = Rig::new();
+    p.clip(MediaKind::Video, "a.mp4");
+    p.m().set_frame(Some([640, 360]));
+    p.f(10);
+
+    p.replace(MediaKind::Video, "b.mp4");
+    p.m().set_frame(Some([640, 360]));
+    p.f(10);
+
+    let (x, y) = p.pt("media-timeline", 0.75, 0.5);
+    p.0.pointer_move(x, y);
+    p.f(2);
+    assert!(p.has("media-bubble"), "no hover bubble");
+    let frame = p.rect("media-frame");
+    let bubble_x = p.rect("media-bubble")[0] - frame[0];
+    assert!(
+        bubble_x > frame[2] * 0.25,
+        "bubble did not follow the pointer: x {bubble_x} in frame width {}",
+        frame[2]
+    );
 }
