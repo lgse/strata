@@ -27,7 +27,6 @@ use crate::{
     services::IdentityTraits,
 };
 
-/// A directory handle paired with an entry name, decoupled from OS file descriptors.
 pub(in crate::adapters::local_operations) struct PlaceEntry<'a, D: Copy> {
     pub dir: D,
     pub name: &'a OsStr,
@@ -47,10 +46,9 @@ impl<'a, D: Copy> PlaceEntry<'a, D> {
     }
 }
 
-/// Narrow filesystem and mount-capability interface used by `placement::place`.
-///
-/// Production code adapts `&dyn FsOps` via [`OpsFs`]; verification tests run the
-/// same production `placement::place` code against an in-memory adversarial model.
+/// The filesystem and mount-capability calls `placement::place` makes: [`OpsFs`]
+/// passes them to `&dyn FsOps`, and the Kani proofs answer them from an in-memory
+/// model so they run the production code.
 pub(in crate::adapters::local_operations) trait PlacementFs {
     type Dir<'a>: Copy;
     type OwnedDir;

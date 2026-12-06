@@ -334,7 +334,7 @@ impl KState {
         self.find_slot_by_canon(canon_id)
     }
 
-    /// Decrements nlink on any surviving link to `canon_id` and returns `Some(slot)` if last link.
+    /// `Some` only when the removed name was the item's last link.
     pub(super) fn drop_entry(&mut self, which: SlotId, reuse_freed_ino: bool) -> Option<KSlot> {
         let removed = self.slot(which)?;
         self.set_slot(which, None);
