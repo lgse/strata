@@ -48,7 +48,7 @@ use crate::{
         },
         volume::{Family, MountKey, NameProfile},
     },
-    services::{IdentityTraits, KeptCause, Proof, RenameCause, SpecialKind},
+    services::{IdentityTraits, KeptCause, NameMode, Proof, RenameCause, SpecialKind},
 };
 
 mod file;
