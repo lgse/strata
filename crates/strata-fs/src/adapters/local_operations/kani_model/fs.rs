@@ -1189,6 +1189,19 @@ impl<O: StepObserver> AsideFs for KaniFs<O> {
         Ok(handle)
     }
 
+    fn open_pin(&self, at: PlaceEntry<'_, u8>) -> Result<u8, Errno> {
+        let which = which_slot(at.dir, at.name, self.extra.case_insensitive);
+        self.maybe_inject_race(which == Some(SlotId::From), which == Some(SlotId::To));
+        self.maybe_race_parked(which == Some(SlotId::Parked));
+        let state = self.state.borrow();
+        let which = which.ok_or(Errno::NOENT)?;
+        let slot = state.slot(which).ok_or(Errno::NOENT)?;
+        if matches!(which, SlotId::Probe0 | SlotId::Probe1) {
+            return Err(Errno::NOENT);
+        }
+        Ok(DIR_PINNED_BASE + slot.canon_id)
+    }
+
     fn open_dir(&self, at: PlaceEntry<'_, u8>) -> Result<u8, Errno> {
         let which = which_slot(at.dir, at.name, self.extra.case_insensitive);
         self.maybe_inject_race(which == Some(SlotId::From), which == Some(SlotId::To));

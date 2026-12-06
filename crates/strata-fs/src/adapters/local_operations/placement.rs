@@ -207,17 +207,18 @@ fn verified<F: PlacementFs>(
         return Err(PlaceError::Unconfirmed);
     };
     let traits = fs.identity_at(to.dir);
+    let checked = native_fs::checked_attributes(expected.identity, expected.attributes, &current);
     let unchanged =
         if expected.identity.kind == FileType::Symlink && traits.numbers == InodeNumbers::Renewed {
             match expected.link_target {
                 Some(target) => {
-                    native_fs::unchanged(traits, expected.identity, expected.attributes, &current)
+                    native_fs::unchanged(traits, expected.identity, checked, &current)
                         && fs.readlink(to).ok().as_deref() == Some(target)
                 }
                 None => current.identity == expected.identity,
             }
         } else {
-            native_fs::unchanged(traits, expected.identity, expected.attributes, &current)
+            native_fs::unchanged(traits, expected.identity, checked, &current)
         };
     if unchanged {
         Ok((placed, Some(current.identity)))

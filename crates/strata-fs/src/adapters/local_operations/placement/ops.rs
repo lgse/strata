@@ -8,7 +8,7 @@ use std::{
 };
 
 use rustix::{
-    fs::{AtFlags, Mode, RenameFlags},
+    fs::{AtFlags, Mode, OFlags, RenameFlags},
     io::Errno,
 };
 
@@ -16,7 +16,7 @@ use super::{
     super::{
         fs_ops::{Entry, EntryStat, FsOps},
         leftovers::{self, Deadline, Refused},
-        mount_profile,
+        mount_profile, native_fs,
     },
     PlaceError,
     mount::{Probed, probe_with},
@@ -116,6 +116,7 @@ pub(in crate::adapters::local_operations) trait AsideFs:
     PlacementFs
 {
     fn open_beneath(&self, dir: Self::Dir<'_>, name: &OsStr) -> Result<Self::OwnedDir, PlaceError>;
+    fn open_pin(&self, at: PlaceEntry<'_, Self::Dir<'_>>) -> Result<Self::OwnedDir, Errno>;
     fn open_dir(&self, at: PlaceEntry<'_, Self::Dir<'_>>) -> Result<Self::OwnedDir, Errno>;
     fn chmod_dir(&self, dir: Self::Dir<'_>, mode: u32) -> Result<(), Errno>;
     fn remove_originals_dir(
@@ -262,6 +263,17 @@ impl PlacementFs for OpsFs<'_> {
 impl AsideFs for OpsFs<'_> {
     fn open_beneath(&self, dir: BorrowedFd<'_>, name: &OsStr) -> Result<OwnedFd, PlaceError> {
         super::aside::open_beneath(self.0, dir, Path::new(name))
+    }
+
+    fn open_pin(&self, at: PlaceEntry<'_, BorrowedFd<'_>>) -> Result<OwnedFd, Errno> {
+        native_fs::retry_local_open(|| {
+            self.0.open_at(
+                raw(at.dir, at.name),
+                OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+                None,
+            )
+        })
     }
 
     fn open_dir(&self, at: PlaceEntry<'_, BorrowedFd<'_>>) -> Result<OwnedFd, Errno> {

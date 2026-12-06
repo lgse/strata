@@ -322,6 +322,10 @@ impl AsideFs for RemoveDirFs {
         unreachable!()
     }
 
+    fn open_pin(&self, _at: PlaceEntry<'_, u8>) -> Result<u8, Errno> {
+        unreachable!()
+    }
+
     fn open_dir(&self, _at: PlaceEntry<'_, u8>) -> Result<u8, Errno> {
         unreachable!()
     }

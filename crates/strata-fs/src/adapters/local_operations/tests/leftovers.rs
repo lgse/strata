@@ -686,6 +686,12 @@ where
     ) -> Result<OwnedFd, super::super::placement::PlaceError> {
         self.inner.open_beneath(dir, name)
     }
+    fn open_pin(
+        &self,
+        at: super::super::placement::PlaceEntry<'_, Self::Dir<'_>>,
+    ) -> Result<OwnedFd, Errno> {
+        self.inner.open_pin(at)
+    }
     fn open_dir(
         &self,
         at: super::super::placement::PlaceEntry<'_, Self::Dir<'_>>,

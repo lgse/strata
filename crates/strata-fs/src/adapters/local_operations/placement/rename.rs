@@ -275,7 +275,8 @@ fn matches_case_moved<F: PlacementFs>(
             traits.numbers == InodeNumbers::Renewed || current.identity == expected.identity;
         return attrs_ok && id_ok;
     }
-    native_fs::unchanged(traits, expected.identity, expected.attributes, current)
+    let checked = native_fs::beside_birth(expected.identity, expected.attributes);
+    native_fs::unchanged(traits, expected.identity, checked, current)
 }
 
 fn landed_at<F: PlacementFs>(

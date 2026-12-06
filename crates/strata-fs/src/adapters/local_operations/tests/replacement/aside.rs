@@ -240,6 +240,7 @@ fn set_aside_and_put_back_succeed_when_rename_renews_inode_number() -> Result<()
         (Quirks::exfat, true, false),
         (Quirks::exfat, true, true),
         (Quirks::exfat_fuse, false, false),
+        (Quirks::exfat_fuse, false, true),
         (Quirks::exfat_fuse, true, false),
         (Quirks::cifs_noserverino, false, false),
         (Quirks::cifs_noserverino, true, false),

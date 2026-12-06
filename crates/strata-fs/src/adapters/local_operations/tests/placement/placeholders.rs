@@ -188,6 +188,12 @@ fn lost_rename_replies_and_substituted_items() -> Result<(), Box<dyn Error>> {
         let src = r.path().join("source");
         make(&src, folder);
         let orig = identity(&src);
+        let src_mtime = (!folder).then(|| {
+            fs::metadata(&src)
+                .expect("src metadata")
+                .modified()
+                .expect("src mtime")
+        });
         let raced = if phase == 2 {
             r.path().join("target")
         } else {
@@ -197,6 +203,16 @@ fn lost_rename_replies_and_substituted_items() -> Result<(), Box<dyn Error>> {
         let mut racer: Racer = Box::new(move || {
             fs::rename(&raced, &moved).expect("ok");
             make(&raced, folder);
+            // Match source mtime so coarse-jiffy kernels (same-tick writes) are
+            // covered deterministically on every host.
+            if let Some(mtime) = src_mtime {
+                fs::File::options()
+                    .write(true)
+                    .open(&raced)
+                    .expect("open replacement")
+                    .set_modified(mtime)
+                    .expect("match mtime");
+            }
         });
         let q = match phase {
             0 => {
