@@ -16,9 +16,9 @@ external branch protections, or system/developer instructions.
 
 ## Agent skills
 
-Five project skills are committed under `.agents/skills/` (un-ignored in
+Four project skills are committed under `.agents/skills/` (un-ignored in
 `.gitignore` and symlinked from `.claude/skills/`): `qa-scenarios`, `qa-drive`,
-`qa-quality`, `pr-review`, and `kani-proofs`. Third-party skills are tracked in
+`qa-quality`, and `pr-review`. Third-party skills are tracked in
 `skills-lock.json` and restored with `npx skills experimental_install` (never
 vendor third-party skill files under `.agents/`).
 
@@ -63,31 +63,6 @@ handoff.
 - **Compositor, D-Bus, and windowed tests:** `mise run test-platform [filter]`
   (e.g. `window::` for shell/host/QA-host changes, `p2::` for a `strata-platform`
   shim). Each test runs in its own private headless sway session.
-- **Formal proofs (Kani):** Run the relevant `#[cfg(kani)]` harnesses whenever
-  altering verified code (see `.agents/skills/kani-proofs/SKILL.md`). Never pass
-  unbounded `-j` to `cargo kani` (each CBMC solver can use several GiB of RAM
-  and running too many harnesses in parallel exhausts system memory); cap
-  concurrency with `-j 4` (or `-j 2` on smaller hosts / alongside other heavy
-  work):
-  - Shared symbolic model: `crates/strata-fs/src/adapters/local_operations/kani_model/`
-  - `placement` (`crates/strata-fs/src/adapters/local_operations/placement.rs`,
-    `placement/{rungs,mount,aside,exchange,rename,ops}.rs`) — verified by
-    `placement/kani_proofs/{place,mount,aside,exchange,rename}.rs`
-    (`cargo kani -p strata-fs --lib -j 4 --output-format terse`).
-  - `copy_engine::barrier` & `owed`
-    (`crates/strata-fs/src/adapters/local_operations/copy_engine/barrier.rs`,
-    `crates/strata-fs/src/adapters/local_operations/owed.rs`) — verified by
-    `copy_engine/barrier/kani_proofs.rs` and `owed/kani_proofs.rs`.
-  - Identity, removability & manifest predicates
-    (`crates/strata-fs/src/services/item_identity.rs`,
-    `crates/strata-fs/src/adapters/local_operations/native_fs.rs`,
-    `crates/strata-fs/src/adapters/local_operations/copy_engine/manifest.rs`) —
-    verified by `item_identity/kani_proofs.rs`, `native_fs/kani_proofs.rs`, and
-    `copy_engine/manifest/kani_proofs.rs`.
-  - `deferred_close` & `leftovers`
-    (`crates/strata-fs/src/adapters/local_operations/deferred_close.rs`,
-    `crates/strata-fs/src/adapters/local_operations/leftovers.rs`) — verified by
-    `deferred_close/kani_proofs.rs` and `leftovers/kani_proofs.rs`.
 - **QA scenarios (pinned container):**
   - `./scripts/qa.sh <scenario>[/<run>]` for targeted scenarios
   - `./scripts/qa.sh --smoke` for the critical-path smoke set (`tests/qa/smoke.txt`)
