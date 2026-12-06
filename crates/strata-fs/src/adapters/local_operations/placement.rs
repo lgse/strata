@@ -303,6 +303,16 @@ fn link_reply_was_lost<F: PlacementFs>(
         && fs.dir_contains_name(to.dir, to.name).is_ok_and(|has| has)
 }
 
+pub(super) fn try_remove_if_unchanged(
+    fs: &dyn FsOps,
+    entry: Entry<'_>,
+    identity: LocalFileIdentity,
+    attributes: Option<Attributes>,
+    flags: AtFlags,
+) -> Result<bool, Errno> {
+    try_remove_if_unchanged_with(&OpsFs(fs), entry.into(), identity, attributes, flags)
+}
+
 pub(super) fn remove_if_unchanged(
     fs: &dyn FsOps,
     entry: Entry<'_>,
@@ -310,7 +320,7 @@ pub(super) fn remove_if_unchanged(
     attributes: Option<Attributes>,
     flags: AtFlags,
 ) -> bool {
-    remove_if_unchanged_with(&OpsFs(fs), entry.into(), identity, attributes, flags)
+    try_remove_if_unchanged(fs, entry, identity, attributes, flags).unwrap_or(false)
 }
 
 fn remove_if_unchanged_with<F: PlacementFs>(
@@ -320,20 +330,38 @@ fn remove_if_unchanged_with<F: PlacementFs>(
     attributes: Option<Attributes>,
     flags: AtFlags,
 ) -> bool {
+    try_remove_if_unchanged_with(fs, entry, identity, attributes, flags).unwrap_or(false)
+}
+
+fn try_remove_if_unchanged_with<F: PlacementFs>(
+    fs: &F,
+    entry: PlaceEntry<'_, F::Dir<'_>>,
+    identity: LocalFileIdentity,
+    attributes: Option<Attributes>,
+    flags: AtFlags,
+) -> Result<bool, Errno> {
     let recorded = Recorded {
         identity,
         attributes,
     };
-    let removable = |current: EntryStat| {
-        native_fs::removable(
-            recorded,
-            &current,
-            || fs.identity_at(entry.dir),
-            flags.contains(AtFlags::REMOVEDIR),
-        )
+    let current = match fs.stat(entry, true) {
+        Ok(current) => current,
+        Err(Errno::NOENT) => return Ok(false),
+        Err(error) => return Err(error),
     };
-    fs.stat(entry, true).is_ok_and(removable)
-        && matches!(fs.unlink(entry, flags), Ok(()) | Err(Errno::NOENT))
+    let removable = native_fs::removable(
+        recorded,
+        &current,
+        || fs.identity_at(entry.dir),
+        flags.contains(AtFlags::REMOVEDIR),
+    );
+    if !removable {
+        return Ok(false);
+    }
+    match fs.unlink(entry, flags) {
+        Ok(()) | Err(Errno::NOENT) => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 fn placeholder_is_ours<F: PlacementFs>(

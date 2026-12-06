@@ -532,3 +532,55 @@ fn failed_claimed_hardlink_cleanup_preserves_concurrent_arrival_with_reused_inod
     );
     Ok(())
 }
+
+#[test]
+fn failed_placeholder_unlink_os_error_keeps_placeholder_in_created_for_rollback()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let hour = an_hour_ago()?;
+    let (_r, src_dir, dst) = dirs()?;
+    let folder = src_dir.join("folder");
+    fs::create_dir(&folder)?;
+    let (upper, lower) = (folder.join("noteA.txt"), folder.join("notea.txt"));
+    fs::write(&upper, b"linked payload")?;
+    set_times(&upper, hour, 0)?;
+    fs::hard_link(&upper, &lower)?;
+
+    let moved = dst.join("folder");
+    let dq = q_fail(
+        q_mt("fuse.testfs", "rw"),
+        Op::Unlink,
+        "note*",
+        0,
+        Errno::BUSY,
+    );
+    let _s = fq_at(&src_dir, Quirks::ext4());
+    let d_scope = fq_at(&dst, dq);
+
+    let ev = run_move(&dst, &folder, TC::FailIfExists);
+    assert!(
+        matches!(
+            terminal_transfer(&ev.borrow()),
+            Some(OperationEvent::TransferFailed { .. })
+        ),
+        "expected failed move on EBUSY placeholder unlink, got {:?}",
+        ev.borrow()
+    );
+    assert!(
+        d_scope
+            .calls()
+            .iter()
+            .any(|call| call.op == Op::Mkdir && call.names.iter().any(|name| name == "folder"))
+            && !d_scope.used_name(".strata-copy-*"),
+        "expected live direct_folder without folder staging"
+    );
+    assert!(
+        !moved.exists(),
+        "direct_folder rollback must remove the still-present placeholder and destination folder"
+    );
+    assert!(
+        upper.exists() && lower.exists(),
+        "source files must remain intact on failed move"
+    );
+    Ok(())
+}

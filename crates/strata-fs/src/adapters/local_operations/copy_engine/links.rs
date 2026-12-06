@@ -334,15 +334,15 @@ fn unclaim(
     let (Some(claimed), Some(file_name)) = (name.claimed, name.path.file_name()) else {
         return Ok(());
     };
-    let removed = placement::remove_if_unchanged(
+    let removed = placement::try_remove_if_unchanged(
         fs,
         Entry::new(&dir, file_name),
         claimed,
         None,
         AtFlags::empty(),
-    );
-    // Drop the placeholder from `Created` as soon as we release it, whether the
-    // link later renumbers or fails before cleanup runs.
+    )?;
+    // Drop the placeholder from `Created` once it is unlinked or no longer ours;
+    // keep it tracked on OS errors so rollback can still remove it.
     if let Some(created) = created {
         created.remove_path(&name.path);
     }
