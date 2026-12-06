@@ -2,12 +2,19 @@
 
 use std::{
     ffi::OsStr,
-    os::unix::ffi::OsStrExt,
+    io::Read,
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::ffi::OsStrExt,
+    },
     path::{Path, PathBuf},
 };
 
 use gio::prelude::*;
-use rustix::io::Errno;
+use rustix::{
+    fs::{Mode, OFlags},
+    io::Errno,
+};
 
 use super::{
     await_cancellable, cancelled_local_operation,
@@ -33,6 +40,7 @@ use crate::{
 };
 
 const NOT_MOVED_REASON: &str = "Trash reported success, but the item was not moved";
+pub(super) const MAX_TRASHINFO_BYTES: usize = 64 * 1024;
 
 pub(in crate::adapters) async fn trash_entry(
     file: &gio::File,
@@ -186,14 +194,26 @@ pub(super) fn trashed_instead_in(
     let mut newest: Option<(Vec<u8>, PathBuf)> = None;
     let mut tied = false;
     for (root, topdir) in roots {
-        let Ok(infos) = std::fs::read_dir(root.join("info")) else {
+        let info_root = root.join("info");
+        let Ok(info_dir) = rustix::fs::open(
+            &info_root,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) else {
+            continue;
+        };
+        let Ok(infos) = std::fs::read_dir(&info_root) else {
             continue;
         };
         let files_root = root.join("files");
+        let scan = TrashRootScan {
+            info_dir: info_dir.as_fd(),
+            files_root: &files_root,
+            topdir: topdir.as_deref(),
+            target: path,
+        };
         for entry in infos.flatten() {
-            let Some((date, candidate)) =
-                matching_trash_candidate(&entry.path(), &files_root, topdir.as_deref(), path)
-            else {
+            let Some((date, candidate)) = scan.candidate(&entry.file_name()) else {
                 continue;
             };
             match &newest {
@@ -209,41 +229,85 @@ pub(super) fn trashed_instead_in(
     identity_at_path(&newest.filter(|_| !tied)?.1)
 }
 
-fn matching_trash_candidate(
-    info_path: &Path,
-    files_root: &Path,
-    topdir: Option<&Path>,
-    path: &Path,
-) -> Option<(Vec<u8>, PathBuf)> {
-    let file_name = info_path
-        .file_name()?
-        .as_bytes()
-        .strip_suffix(b".trashinfo")?;
-    if file_name.is_empty() {
-        return None;
-    }
-    let info = std::fs::read(info_path).ok()?;
-    let recorded = trashinfo_field(&info, b"Path=").and_then(decode_trashinfo_path_bytes)?;
-    let recorded = match topdir {
-        _ if recorded.is_absolute() => recorded,
-        Some(topdir) => topdir.join(recorded),
-        None => return None,
-    };
-    if recorded != path {
-        return None;
-    }
-    let candidate = files_root.join(OsStr::from_bytes(file_name));
-    std::fs::symlink_metadata(&candidate).ok()?;
-    let date = trashinfo_field(&info, b"DeletionDate=")
-        .unwrap_or_default()
-        .to_vec();
-    Some((date, candidate))
+struct TrashRootScan<'a> {
+    info_dir: BorrowedFd<'a>,
+    files_root: &'a Path,
+    topdir: Option<&'a Path>,
+    target: &'a Path,
 }
 
-fn trashinfo_field<'a>(info: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
-    info.split(|&byte| byte == b'\n')
-        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
-        .find_map(|line| line.strip_prefix(key))
+impl TrashRootScan<'_> {
+    fn candidate(&self, entry_name: &OsStr) -> Option<(Vec<u8>, PathBuf)> {
+        let file_name = entry_name.as_bytes().strip_suffix(b".trashinfo")?;
+        if matches!(file_name, b"" | b"." | b"..") {
+            return None;
+        }
+        let info = read_trashinfo(self.info_dir, entry_name)?;
+        let (recorded, date) = parse_trashinfo(&info)?;
+        let recorded = match self.topdir {
+            _ if recorded.is_absolute() => recorded,
+            Some(topdir) => topdir.join(recorded),
+            None => return None,
+        };
+        if recorded != self.target {
+            return None;
+        }
+        let candidate = self.files_root.join(OsStr::from_bytes(file_name));
+        std::fs::symlink_metadata(&candidate).ok()?;
+        Some((date, candidate))
+    }
+}
+
+fn read_trashinfo(info_dir: BorrowedFd<'_>, name: &OsStr) -> Option<Vec<u8>> {
+    let fd = rustix::fs::openat(
+        info_dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let file = std::fs::File::from(fd);
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_TRASHINFO_BYTES as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(MAX_TRASHINFO_BYTES + 1).ok()?;
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= MAX_TRASHINFO_BYTES).then_some(bytes)
+}
+
+fn parse_trashinfo(info: &[u8]) -> Option<(PathBuf, Vec<u8>)> {
+    let mut in_trash_info = false;
+    let mut path = None;
+    let mut date = None;
+    for raw_line in info.split(|&byte| byte == b'\n') {
+        let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+        if line.starts_with(b"[") && line.ends_with(b"]") {
+            if in_trash_info {
+                break;
+            }
+            in_trash_info = line == b"[Trash Info]";
+            continue;
+        }
+        if !in_trash_info {
+            continue;
+        }
+        if path.is_none()
+            && let Some(raw_path) = line.strip_prefix(b"Path=")
+        {
+            path = Some(decode_trashinfo_path_bytes(raw_path)?);
+        } else if date.is_none()
+            && let Some(raw_date) = line.strip_prefix(b"DeletionDate=")
+        {
+            let trimmed = raw_date.trim_ascii();
+            if trimmed.is_empty() {
+                return None;
+            }
+            date = Some(trimmed.to_vec());
+        }
+    }
+    Some((path?, date?))
 }
 
 fn still_open(at: Entry<'_>, error: glib::Error) -> glib::Error {

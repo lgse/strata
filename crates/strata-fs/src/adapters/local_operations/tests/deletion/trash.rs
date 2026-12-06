@@ -458,3 +458,120 @@ fn trashed_instead_handles_gaps_non_utf8_orphans_and_ties() {
         Some(numbers_at(&trashed))
     );
 }
+
+#[test]
+fn trashed_instead_skips_symlinks_fifos_oversized_and_dot_trashinfo_names() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+
+    let fx = tempfile::tempdir().expect("ok");
+    let trash = fx.path().join("Trash");
+    fs::create_dir_all(trash.join("files")).expect("files");
+    fs::create_dir_all(trash.join("info")).expect("info");
+    let orig = fx.path().join("report.txt");
+    let newer_info = trashinfo_bytes(
+        orig.as_os_str().as_bytes(),
+        b"2099-01-01T00:00:00",
+        None,
+        false,
+    );
+
+    // Special dot filenames (`..trashinfo` -> `.`, `...trashinfo` -> `..`) must never resolve
+    // to `files/` or `Trash/`.
+    fs::write(trash.join("info/..trashinfo"), &newer_info).expect("dot");
+    fs::write(trash.join("info/...trashinfo"), &newer_info).expect("dotdot");
+    assert_eq!(
+        trashed_instead_off_main(vec![(trash.clone(), None)], &orig),
+        None
+    );
+
+    // Symlinked .trashinfo, oversized .trashinfo, and FIFO .trashinfo must all be skipped
+    // without following links, allocating unboundedly, or blocking.
+    let external = fx.path().join("external.trashinfo");
+    fs::write(&external, &newer_info).expect("external");
+    fs::write(trash.join("files/report.sym"), b"sym").expect("sym file");
+    symlink(&external, trash.join("info/report.sym.trashinfo")).expect("symlink");
+
+    let mut oversized = newer_info.clone();
+    oversized.resize(super::super::super::trash::MAX_TRASHINFO_BYTES + 1, b' ');
+    write_trash_pair(&trash, b"report.big", b"big", &oversized);
+
+    fs::write(trash.join("files/report.fifo"), b"fifo").expect("fifo file");
+    rustix::fs::mkfifoat(
+        rustix::fs::CWD,
+        trash.join("info/report.fifo.trashinfo"),
+        rustix::fs::Mode::from_raw_mode(0o600),
+    )
+    .expect("mkfifo");
+
+    let valid_info = trashinfo_bytes(
+        orig.as_os_str().as_bytes(),
+        b"2026-01-01T00:00:01",
+        None,
+        false,
+    );
+    let valid = write_trash_pair(&trash, b"report.txt", b"real", &valid_info);
+    assert_eq!(
+        trashed_instead_off_main(vec![(trash, None)], &orig),
+        Some(numbers_at(&valid))
+    );
+}
+
+#[test]
+fn trashed_instead_enforces_trash_info_section_and_valid_deletion_date() {
+    let fx = tempfile::tempdir().expect("ok");
+    let orig = fx.path().join("report.txt");
+    let p = orig.display();
+    let invalid_cases = [
+        (
+            "missing_header",
+            format!("Path={p}\nDeletionDate=2099-01-01T00:00:00\n"),
+        ),
+        (
+            "other_section_only",
+            format!("[Other]\nPath={p}\nDeletionDate=2099-01-01T00:00:00\n"),
+        ),
+        (
+            "date_in_other_section_after",
+            format!("[Trash Info]\nPath={p}\n[Other]\nDeletionDate=2099-01-01T00:00:00\n"),
+        ),
+        (
+            "path_in_other_section_before",
+            format!("[Other]\nPath={p}\n[Trash Info]\nDeletionDate=2099-01-01T00:00:00\n"),
+        ),
+        ("missing_date", format!("[Trash Info]\nPath={p}\n")),
+        (
+            "empty_date",
+            format!("[Trash Info]\nPath={p}\nDeletionDate=\n"),
+        ),
+        (
+            "whitespace_date",
+            format!("[Trash Info]\nPath={p}\nDeletionDate= \t \n"),
+        ),
+    ];
+    for (label, payload) in invalid_cases {
+        let trash = fx.path().join(label);
+        fs::create_dir_all(trash.join("files")).expect("files");
+        fs::create_dir_all(trash.join("info")).expect("info");
+        write_trash_pair(&trash, b"report.txt", b"x", payload.as_bytes());
+        assert_eq!(
+            trashed_instead_off_main(vec![(trash, None)], &orig),
+            None,
+            "{label} must be rejected"
+        );
+    }
+
+    // Untrimmed DeletionDate= is trimmed and ties cleanly with the same trimmed timestamp.
+    let trash = fx.path().join("trimmed");
+    fs::create_dir_all(trash.join("files")).expect("files");
+    fs::create_dir_all(trash.join("info")).expect("info");
+    let padded = format!("[Trash Info]\nPath={p}\nDeletionDate=  2026-01-01T00:00:05 \t\n");
+    let first = write_trash_pair(&trash, b"report.txt", b"a", padded.as_bytes());
+    assert_eq!(
+        trashed_instead_off_main(vec![(trash.clone(), None)], &orig),
+        Some(numbers_at(&first))
+    );
+    let exact = format!("[Trash Info]\nPath={p}\nDeletionDate=2026-01-01T00:00:05\n");
+    write_trash_pair(&trash, b"report.2.txt", b"b", exact.as_bytes());
+    assert_eq!(trashed_instead_off_main(vec![(trash, None)], &orig), None);
+}
