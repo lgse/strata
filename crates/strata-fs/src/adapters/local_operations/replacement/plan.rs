@@ -319,6 +319,10 @@ fn place_beside_original(
 ) -> Result<SourcePlaced, glib::Error> {
     let (target, source) = (plan.target_entry(), plan.source_entry());
     let name = plan.target_display();
+    displacement_or_refusal(
+        placement::set_aside_if_safe(fs(), plan.target_parent.as_fd(), plan.directory()),
+        &name,
+    )?;
     let aside = placement::set_aside(fs(), target, current.identity, current.kept_attributes())
         .map_err(|error| set_aside_failure(error, &name))?;
     let error = match placement::place(fs(), source, target, Some(plan.source.identity)) {
