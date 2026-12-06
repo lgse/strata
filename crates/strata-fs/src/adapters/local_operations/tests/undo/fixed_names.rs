@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::adapters::local_operations::copy_engine::{Destination, Options, copy_local};
 
 #[test]
 fn undo_move_and_fixed_names_keep_fix_aliases_native_and_gio() -> Result<(), Box<dyn Error>> {
@@ -163,6 +164,118 @@ fn undo_move_and_fixed_names_keep_fix_aliases_native_and_gio() -> Result<(), Box
                     && matches!(rep.kept[0].cause, KeptCause::NameNotRestored { .. })
             );
             assert_eq!(renamed_beneath(&proj, &rep).len(), 3);
+        }
+    }
+    Ok(())
+}
+
+fn strict_colon_quirks() -> Quirks {
+    fn refuses_colon(name: &OsStr) -> Option<Errno> {
+        name.as_encoded_bytes()
+            .contains(&b':')
+            .then_some(Errno::INVAL)
+    }
+    Quirks {
+        mount_type: Some(("fuse.strictfs", "rw,user_id=0,group_id=0")),
+        invalid_name: Some(refuses_colon),
+        ..Quirks::default()
+    }
+}
+
+#[test]
+fn keep_mode_refuses_renaming_children_in_folder_copy() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for (is_dir, child, fixed) in [(false, "a:b", "a_b"), (true, "sub:dir", "sub_dir")] {
+        for mode in [NameMode::Keep, NameMode::Fix] {
+            let root = tempfile::tempdir()?;
+            let (src, disk) = (root.path().join("s/p"), root.path().join("d"));
+            fs::create_dir_all(&src)?;
+            fs::create_dir(&disk)?;
+            if is_dir {
+                fs::create_dir(src.join(child))?;
+                fs::write(src.join(child).join("leaf"), b"leaf")?;
+            } else {
+                fs::write(src.join(child), b"data")?;
+            }
+            let _d = FsQuirks::install(&disk, strict_colon_quirks());
+            let target = disk.join("p");
+            let res = glib::MainContext::default().block_on(copy_new_recursively_on_filesystem(
+                gio::File::for_path(&src),
+                gio::File::for_path(&target),
+                Taken::Fail,
+                gio::Cancellable::new(),
+                None,
+                NamePolicy::new(mode),
+                None,
+            ));
+            if mode == NameMode::Keep {
+                let err = res.expect_err("Keep mode must refuse renaming child");
+                assert!(err.matches(gio::IOErrorEnum::InvalidFilename), "{err}");
+                assert!(names(&disk)?.is_empty());
+            } else {
+                res?;
+                assert_eq!(names(&target)?, [fixed]);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn keep_mode_refuses_renaming_children_in_merge_and_undo() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for mode in [NameMode::Keep, NameMode::Fix] {
+        let root = tempfile::tempdir()?;
+        let (src, disk) = (root.path().join("s/p"), root.path().join("d"));
+        let dst = disk.join("p");
+        fs::create_dir_all(&src)?;
+        fs::create_dir_all(&dst)?;
+        fs::write(src.join("a:b"), b"data")?;
+        let _d = FsQuirks::install(&disk, strict_colon_quirks());
+        let res = glib::MainContext::default().block_on(copy_local(
+            src,
+            Destination::Merge(dst.clone(), None),
+            Options {
+                names: NamePolicy::new(mode),
+                ..Options::default()
+            },
+            None,
+            &gio::Cancellable::new(),
+        ));
+        if mode == NameMode::Keep {
+            let err = res
+                .map(drop)
+                .expect_err("Keep mode merge must refuse renaming child");
+            assert!(err.matches(gio::IOErrorEnum::InvalidFilename), "{err}");
+            assert!(names(&dst)?.is_empty());
+        } else {
+            res?;
+            assert_eq!(names(&dst)?, ["a_b"]);
+        }
+    }
+
+    for mode in [NameMode::Keep, NameMode::Fix] {
+        let root = tempfile::tempdir()?;
+        let (disk, moved) = (root.path().join("d"), root.path().join("m/p"));
+        fs::create_dir(&disk)?;
+        fs::create_dir_all(&moved)?;
+        fs::write(moved.join("a:b"), b"data")?;
+        let _d = FsQuirks::install(&disk, strict_colon_quirks());
+        let ev = undo_move(UndoMoveRequest {
+            names: mode,
+            ..undo_request(1531, vec![fail_if_exists(record(&disk.join("p"), &moved))])
+        });
+        if mode == NameMode::Keep {
+            assert!(
+                matches!(ev.last(), Some(OperationEvent::TransferFailed { .. })),
+                "expected TransferFailed under Keep: {ev:?}"
+            );
+            assert!(names(&disk)?.is_empty());
+            assert_eq!(fs::read(moved.join("a:b"))?, b"data");
+        } else {
+            assert_pasted(&ev, "fix undo");
+            assert_eq!(names(&disk.join("p"))?, ["a_b"]);
+            assert!(!moved.exists());
         }
     }
     Ok(())

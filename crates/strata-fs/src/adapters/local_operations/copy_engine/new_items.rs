@@ -48,6 +48,9 @@ pub(super) fn retry_refused<T>(
     refused: Failure,
     mut make: impl FnMut(&OsStr) -> Result<(OsString, T), Failure>,
 ) -> Result<(OsString, T, RenameCause), Failure> {
+    if copy.names.mode != NameMode::Fix {
+        return Err(refused);
+    }
     for (strictness, stricter, cause) in stricter_names(name, &rules.fixed, is_directory) {
         match make(&stricter) {
             Ok((made, value)) => {
