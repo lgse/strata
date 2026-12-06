@@ -391,7 +391,7 @@ pub(super) fn open_local_parent_directory(parent_path: &Path) -> Result<OwnedFd,
     })
 }
 
-/// Open a canonicalized restore parent beneath `allowed_root` without following symlinks.
+/// `parent_path` must already be canonical: any symlink below `allowed_root` is refused.
 pub(super) fn open_local_parent_beneath(
     parent_path: &Path,
     allowed_root: &Path,

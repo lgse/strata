@@ -321,7 +321,6 @@ fn nul_member_names_fail_without_leaking_into_skipped_report() -> Result<(), Box
         }
     }
 
-    // A NUL link member after a valid entry fails the extraction and does not leak into skipped.
     for member in [Link(b"ok.txt"), Hard("ok.txt")] {
         let root = tempfile::tempdir()?;
         let _q = FsQuirks::install(root.path(), Quirks::ext4());

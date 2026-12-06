@@ -148,7 +148,6 @@ fn assert_revalidated_before_mkdir(calls: &[fs_quirks::Call], from: &str, to: &s
 }
 
 fn check_case_alias_mount(label: &str, quirks: Preset) -> Result<(), Box<dyn Error>> {
-    // Direct same-folder case-alias: "foo" -> "Foo/"
     let r = tempfile::tempdir()?;
     let q = FsQuirks::install(r.path(), quirks());
     let src = r.path().join("foo");
@@ -160,7 +159,6 @@ fn check_case_alias_mount(label: &str, quirks: Preset) -> Result<(), Box<dyn Err
         assert_revalidated_before_mkdir(&q.calls(), "foo", "Foo");
     }
 
-    // Same directory reached via "..": "foo" -> "../sub/Foo/"
     let r = tempfile::tempdir()?;
     let _q = FsQuirks::install(r.path(), quirks());
     let sub = r.path().join("sub");
@@ -176,7 +174,6 @@ fn check_case_alias_mount(label: &str, quirks: Preset) -> Result<(), Box<dyn Err
     assert_eq!(names(&sub)?, ["Foo"], "{label} via ..");
     assert!(sub.join("Foo").is_dir(), "{label} via ..");
 
-    // Modified non-empty source refuses with "changed" without touching it.
     let r = tempfile::tempdir()?;
     let _q = FsQuirks::install(r.path(), quirks());
     let src = r.path().join("foo");
@@ -189,7 +186,6 @@ fn check_case_alias_mount(label: &str, quirks: Preset) -> Result<(), Box<dyn Err
     assert_eq!(names(r.path())?, ["foo"], "{label} non-empty");
     assert_eq!(fs::read(&src)?, b"typed", "{label} non-empty");
 
-    // Failed mkdir restores the removed empty source file.
     let r = tempfile::tempdir()?;
     let mut failing = quirks();
     failing
@@ -234,7 +230,6 @@ fn place_entry_case_insensitive_into_folder_replaces_own_alias() -> Result<(), B
         check_case_alias_mount(label, quirks)?;
     }
 
-    // Separate folder with case-variant name and directory case-only placement both succeed.
     let r = tempfile::tempdir()?;
     let _q = FsQuirks::install(r.path(), Quirks::vfat());
     let src = r.path().join("foo");
@@ -257,7 +252,6 @@ fn place_entry_case_insensitive_into_folder_replaces_own_alias() -> Result<(), B
     );
     assert!(r.path().join("Bar").is_dir() && !r.path().join("bar").exists());
 
-    // On a case-sensitive mount, an existing distinct "Foo" is NOT an alias of "foo".
     let r = tempfile::tempdir()?;
     let _q = FsQuirks::install(r.path(), Quirks::ext4());
     let src = r.path().join("foo");
@@ -275,7 +269,6 @@ fn place_entry_case_insensitive_into_folder_replaces_own_alias() -> Result<(), B
 
 #[test]
 fn place_entry_unlisted_source_alias_and_hardlink_collisions() -> Result<(), Box<dyn Error>> {
-    // Unlisted source spelling ("foo" for on-disk "Foo") under alias_inodes and nlink >= 2.
     for (alias_inodes, hardlink) in [(true, false), (false, true)] {
         for expected_name in ["Foo", "FOO"] {
             let r = tempfile::tempdir()?;
@@ -306,7 +299,6 @@ fn place_entry_unlisted_source_alias_and_hardlink_collisions() -> Result<(), Box
         }
     }
 
-    // Distinct same-directory hard links still collide and leave source untouched.
     for (case_insensitive, link_name, typed, kept) in [
         (true, "bar", "Bar/", ["bar", "foo"]),
         (false, "Foo", "Foo/", ["Foo", "foo"]),
@@ -378,7 +370,6 @@ fn place_entry_reports_non_contiguous_created_folders_and_preserves_external_on_
         }
     }
 
-    // Rollback removes folders we made ("a/b/c") without deleting externally created "a/b".
     let r = tempfile::tempdir()?;
     let src = r.path().join("draft.txt");
     fs::write(&src, b"draft")?;

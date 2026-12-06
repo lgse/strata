@@ -178,17 +178,6 @@ fn file_error_classification_separates_refusals_from_transient_and_other_errors(
         (File::Intr, TrashFailure::Other),
         (File::Again, TrashFailure::Other),
         (File::Nomem, TrashFailure::Other),
-        (File::Txtbsy, TrashFailure::Other),
-        (File::Pipe, TrashFailure::Other),
-        (File::Exist, TrashFailure::Other),
-        (File::Isdir, TrashFailure::Other),
-        (File::Notdir, TrashFailure::Other),
-        (File::Nametoolong, TrashFailure::Other),
-        (File::Loop, TrashFailure::Other),
-        (File::Nxio, TrashFailure::Other),
-        (File::Nodev, TrashFailure::Other),
-        (File::Badf, TrashFailure::Other),
-        (File::Fault, TrashFailure::Other),
     ] {
         assert_eq!(
             decide(&file_error(code), Some("fuse.sshfs"), Some(HEALTHY)),

@@ -546,7 +546,7 @@ impl Pending {
         }
     }
 
-    /// Verifies the linked source name against the snapshot `Role::First` copied.
+    /// Recorded with the snapshot `Role::First` copied, so a link changed since that copy stays.
     pub(super) fn made(self, snapshot: SourceSnapshot) {
         if snapshot.contents.is_some() && !self.openable {
             return self.keep(KeptCause::Changed);

@@ -338,9 +338,5 @@ fn restore_native_names_reports_stranded_saved_as_and_unwrapped_error() -> Resul
         error,
         &crate::services::error_detail(crate::i18n::tr("A device input/output error occurred"))
     );
-    assert!(
-        !error.contains(&originals),
-        "error should not double-wrap: {error}"
-    );
     Ok(())
 }

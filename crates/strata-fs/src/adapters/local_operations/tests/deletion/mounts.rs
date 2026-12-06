@@ -157,7 +157,6 @@ fn bind_mount_boundary_in_mount_namespace() -> Result<(), Box<dyn Error>> {
     let _tmpfs = MountGuard::tmpfs(&tmpfs_mnt)?;
     fs::write(tmpfs_mnt.join("sentinel"), b"tmpfs-keep")?;
 
-    // Nested same-filesystem bind mount inside a deleted tree must not be descended into.
     let events = delete_and_wait(vec![directory_entry(&tree)], true);
     let Some(OperationEvent::CompletedWithErrors {
         message, blocker, ..
@@ -180,17 +179,14 @@ fn bind_mount_boundary_in_mount_namespace() -> Result<(), Box<dyn Error>> {
     assert_eq!(fs::read(outside.join("sentinel"))?, b"keep");
     assert_eq!(fs::read(nested_mnt.join("sentinel"))?, b"keep");
 
-    // Nested mount of a different filesystem must also not be descended into.
     let err = perm_del(tmpfs_tree, None).expect_err("must refuse nested tmpfs mount");
     assert!(err.to_string().contains("mount point"), "{err}");
     assert_eq!(fs::read(tmpfs_mnt.join("sentinel"))?, b"tmpfs-keep");
 
-    // Deleting a mountpoint directly must fail before wiping its contents.
     let err = perm_del(direct_mnt.clone(), None).expect_err("must refuse mountpoint root");
     assert!(err.to_string().contains("mount point"), "{err}");
     assert_eq!(fs::read(outside.join("sentinel"))?, b"keep");
 
-    // Deleting a normal directory *inside* a bind mount must still succeed.
     let inside_dir = direct_mnt.join("inner");
     fs::create_dir_all(inside_dir.join("sub"))?;
     fs::write(inside_dir.join("sub/file.txt"), b"remove")?;

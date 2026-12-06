@@ -546,7 +546,6 @@ fn remove_tree_deep_under_descriptor_limit() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn staging_creation_uses_private_mode_and_verifies_identity() -> Result<(), Box<dyn Error>> {
-    // 1. Staging starts 0o700; publishing restores umask-adjusted folder permissions.
     let root = tempfile::tempdir()?;
     let dest = ExtractionDestination::open(root.path())?;
     let (sname, _staging) = dest.create_staging()?;
@@ -555,7 +554,6 @@ fn staging_creation_uses_private_mode_and_verifies_identity() -> Result<(), Box<
         .mode()
         & 0o7777;
     assert_eq!(stage_mode, expected_mode(0o700));
-    assert_eq!(stage_mode & 0o077, 0);
     assert_eq!(
         dest.publish_staging_as_folder(&sname, "bundle.zip")?,
         "bundle"
@@ -566,7 +564,6 @@ fn staging_creation_uses_private_mode_and_verifies_identity() -> Result<(), Box<
         & 0o7777;
     assert_eq!(published_mode, expected_mode(0o777));
 
-    // Inside a setgid destination directory, staging stays private and publishing preserves S_ISGID.
     let sgid_root = tempfile::tempdir()?;
     let sgid_dir = sgid_root.path().join("shared");
     fs::create_dir(&sgid_dir)?;
@@ -581,7 +578,6 @@ fn staging_creation_uses_private_mode_and_verifies_identity() -> Result<(), Box<
         .permissions()
         .mode()
         & 0o7777;
-    assert_eq!(sgid_stage_mode & 0o077, 0);
     assert_eq!(sgid_stage_mode, expected_mode(0o700) | 0o2000);
     assert_eq!(
         sgid_dest.publish_staging_as_folder(&sgid_stage, "bundle.zip")?,
@@ -593,7 +589,7 @@ fn staging_creation_uses_private_mode_and_verifies_identity() -> Result<(), Box<
         & 0o7777;
     assert_eq!(sgid_published_mode, expected_mode(0o777) | 0o2000);
 
-    // If pre-publish stat fails, identity is unknown so chmod_fd fails closed (skipped).
+    // Without a pre-publish identity the folder keeps 0o700.
     let unverified_root = tempfile::tempdir()?;
     let unverified_dest = ExtractionDestination::open(unverified_root.path())?;
     let (unverified_stage, _staging) = unverified_dest.create_staging()?;
@@ -700,7 +696,6 @@ fn staging_creation_uses_private_mode_and_verifies_identity() -> Result<(), Box<
         assert_eq!(fs::read(outside.path().join("secret.txt"))?, b"outside");
     }
 
-    // 3. Transient open failure cleans up our unchanged staging directory.
     let fail_root = tempfile::tempdir()?;
     let _q = FsQuirks::install(
         fail_root.path(),

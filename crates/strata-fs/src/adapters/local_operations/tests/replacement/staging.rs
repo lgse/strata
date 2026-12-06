@@ -192,10 +192,8 @@ fn copy_from_stage_cleanup_eio_keeps_live_replacement_without_put_back()
     let target_name = "x".repeat(240);
     let long_pair = [OsString::from(&target_name), OsString::from(&target_name)];
 
-    // Set-aside replacement on ntfs_3g with a 240-byte target name:
-    // rename/link fall back to copy_from_stage; EIO unlinking .strata-copy-*
-    // must not trigger put_back, strand .strata-originals-*, skip on_replaced,
-    // or emit a contradictory "Could not replace" error.
+    // A 240-byte name on ntfs-3g refuses rename and link, so publication falls back to
+    // `copy_from_stage`.
     for (moving, separate_vol) in [(false, false), (true, true)] {
         let root = tempfile::tempdir()?;
         let (s_dir, d_dir) = if separate_vol {

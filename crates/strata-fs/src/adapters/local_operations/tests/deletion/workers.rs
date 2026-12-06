@@ -369,7 +369,6 @@ fn moved_ancestor_aborts_nested_entry_and_directory_deletion() -> Result<(), Box
         assert_moved_ancestor_aborts(case)?;
     }
 
-    // DirectoryRemoval after children were already deleted must still verify ancestors.
     let root = tempfile::tempdir()?;
     let target = root.path().join("target");
     let sub = target.join("sub");
@@ -390,7 +389,6 @@ fn moved_ancestor_aborts_nested_entry_and_directory_deletion() -> Result<(), Box
     );
     assert!(moved.join("sub").is_dir());
 
-    // End-to-end permanent delete: move ancestor right after opening nested non-empty or empty dir.
     assert_perm_del_aborts_on_moved_ancestor(false)?;
     assert_perm_del_aborts_on_moved_ancestor(true)?;
     Ok(())

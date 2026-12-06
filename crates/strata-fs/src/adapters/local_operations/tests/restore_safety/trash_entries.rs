@@ -324,7 +324,6 @@ fn trash_lookup_reports_same_second_ties_without_recorded_identity_and_resolves_
         Some(Err(expected_tie.to_owned()))
     );
 
-    // A strictly newer deletion second clears the tie among older same-second items.
     fs::write(trash.file("report.3.txt"), b"newest")?;
     trash.add_info_at("report.3.txt", &orig_str, "2026-01-01T00:00:01")?;
     assert_eq!(
@@ -339,8 +338,6 @@ fn trash_lookup_reports_same_second_ties_for_unvouched_exfat_folders_and_keeps_v
 -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
 
-    // 1. exFAT folders whose recorded identity is unproven and unvouched tie on same second,
-    //    and resolve cleanly when one has a newer deletion second.
     let fx = tempfile::tempdir()?;
     let _quirks = FsQuirks::install(fx.path(), Quirks::exfat());
     let trash = VolumeTrash::at(fx.path().join("Trash"))?;
@@ -368,7 +365,6 @@ fn trash_lookup_reports_same_second_ties_for_unvouched_exfat_folders_and_keeps_v
         Some(Ok(Location::local(trash.file("report.2"))))
     );
 
-    // 2. A vouched candidate still beats newer (even tied) unvouched candidates.
     let fx = tempfile::tempdir()?;
     let _quirks = FsQuirks::install(fx.path(), Quirks::sshfs());
     let trash = VolumeTrash::at(fx.path().join("Trash"))?;

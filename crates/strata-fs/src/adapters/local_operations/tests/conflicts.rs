@@ -671,7 +671,6 @@ fn transfer_noop_distinguishes_hardlinks_from_same_entry() -> Result<(), Box<dyn
 #[test]
 fn paste_hardlinks_in_separate_directories_is_not_noop() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    // 1. Copy FailIfExists fails instead of silently skipping.
     let (_r, d1, d2) = dirs()?;
     fs::write(d1.join("f"), b"shared")?;
     fs::hard_link(d1.join("f"), d2.join("f"))?;
@@ -686,7 +685,6 @@ fn paste_hardlinks_in_separate_directories_is_not_noop() -> Result<(), Box<dyn E
         Some(OperationEvent::TransferFailed { .. })
     ));
 
-    // 2. Copy KeepBoth creates a numbered copy alongside the existing hardlink.
     let ev = paste_settled(paste_req(
         3357,
         &d2,
@@ -696,7 +694,6 @@ fn paste_hardlinks_in_separate_directories_is_not_noop() -> Result<(), Box<dyn E
     assert!(matches!(ev.last(), Some(OperationEvent::Pasted { .. })));
     assert_eq!(fs::read(d2.join("f (1)"))?, b"shared");
 
-    // 3. Copy ReplaceExisting breaks the hardlink with an independent file at the target.
     let (_r, d1, d2) = dirs()?;
     fs::write(d1.join("f"), b"shared")?;
     fs::hard_link(d1.join("f"), d2.join("f"))?;
@@ -716,7 +713,6 @@ fn paste_hardlinks_in_separate_directories_is_not_noop() -> Result<(), Box<dyn E
             && fs::read(d2.join("f"))? == b"shared"
     );
 
-    // 4. Move ReplaceExisting removes the source link while keeping the target intact.
     let (_r, d1, d2) = dirs()?;
     fs::write(d1.join("f"), b"shared")?;
     fs::hard_link(d1.join("f"), d2.join("f"))?;

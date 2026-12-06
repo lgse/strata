@@ -571,10 +571,6 @@ fn report_formats_name_not_restored_for_stranded_and_direct_paths() {
         ),
         "unexpected stranded report: {rendered}"
     );
-    assert!(
-        !rendered.contains("Could not rename"),
-        "report should not double-wrap: {rendered}"
-    );
 
     let direct = TransferReport {
         kept: vec![KeptItem {

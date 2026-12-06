@@ -629,8 +629,6 @@ fn case_variant_numbering_preserves_numbered_siblings() -> Result<(), Box<dyn Er
         assert_eq!(names(&src)?.is_empty(), moving);
     }
 
-    // Folding mounts (vfat, folds == true) also keep "foo (1)" and avoid collisions,
-    // while case-sensitive ext4 keeps all three exact names unchanged.
     for (dq, expected_held, expected_renames) in [
         (
             Quirks::vfat(),
@@ -739,7 +737,6 @@ fn case_variant_numbering_handles_multiple_collisions_extensions_dirs_and_existi
         }
     }
 
-    // Directories with dots keep their sibling directory intact too.
     let (_r, src, dst) = dirs()?;
     let folders = ["dir.v1", "DIR.v1", "dir.v1 (1)"];
     for folder in folders {

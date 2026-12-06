@@ -270,8 +270,8 @@ fn replace(
             file.set_permissions(fs::Permissions::from_mode(mode))?;
         }
         file.sync_all()?;
-        // Capture the stamp from the private temp FD before rename so an
-        // external edit right after rename is never adopted as our own write.
+        // Stamped before the rename: a stat by path afterwards could adopt an external edit as
+        // our own write.
         let stamp = stamp_of(&file.metadata()?);
         drop(file);
         // `rename` never follows a link, so a target swapped for one after this

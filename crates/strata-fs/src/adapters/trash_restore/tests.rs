@@ -534,7 +534,6 @@ fn fallback_discovery_disambiguates_same_orig_path_by_basename_and_deletion_date
         b"fourth",
     )?;
 
-    // Each trash:/// URI resolves to its own physical file and .trashinfo even when orig_path matches.
     for (uri, expected_name, date) in [
         ("trash:///report.txt", "report.txt", None),
         ("trash:///report.2.txt", "report.2.txt", None),
@@ -581,7 +580,6 @@ fn fallback_discovery_disambiguates_same_orig_path_by_basename_and_deletion_date
         );
     }
 
-    // Missing basename or conflicting DeletionDate must not resolve to a sibling entry.
     for (uri, date) in [
         ("trash:///report.3.txt", None),
         ("trash:///report.2.txt", Some("2026-01-01T10:00:00")),
@@ -602,7 +600,6 @@ fn fallback_discovery_disambiguates_same_orig_path_by_basename_and_deletion_date
         );
     }
 
-    // Without a basename filter, find_trash_item_by_orig_path uses DeletionDate and rejects ties.
     assert!(
         find_trash_item_by_orig_path(&home_trash, &orig, TrashItemLookup::default()).is_none(),
         "ambiguous orig_path without basename or DeletionDate must not guess"
@@ -702,7 +699,6 @@ fn fallback_discovery_handles_cross_root_dates_gvfs_volume_uris_and_mismatched_m
         b"shared-2",
     )?;
 
-    // DeletionDate disambiguates a plain trash:/// URI across trash roots, while ties are rejected.
     let home_hit = discover_trash_item(
         &Location::uri("trash:///report.txt"),
         TrashDiscoveryHint {
@@ -735,7 +731,6 @@ fn fallback_discovery_handles_cross_root_dates_gvfs_volume_uris_and_mismatched_m
         );
     }
 
-    // GVfs volume-trash URIs distinguish both trash root and basename even with identical dates.
     for target in [
         vol_trash.join("files/report.txt"),
         vol_trash.join("files/report.2.txt"),
@@ -756,7 +751,6 @@ fn fallback_discovery_handles_cross_root_dates_gvfs_volume_uris_and_mismatched_m
         assert_eq!(hit.source_path, target);
     }
 
-    // Untrusted or malformed \-prefixed GVfs volume URIs must never fall back to home_trash.
     for bad_uri in [
         "trash:///%5Celsewhere%5Cfiles%5Creport.txt",
         "trash:///%5C..%5C..%5Cfiles%5Creport.txt",
@@ -777,8 +771,6 @@ fn fallback_discovery_handles_cross_root_dates_gvfs_volume_uris_and_mismatched_m
         );
     }
 
-    // A basename match whose .trashinfo contradicts orig_path must not be returned via fallback,
-    // and malformed/untrusted volume URIs still fail even when home_trash is the sole candidate.
     let single_home = make_trash(mount.join("single-home"));
     let single_ctx = context_for(&single_home, uid, &mount);
     write_trash_item(

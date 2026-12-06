@@ -158,7 +158,6 @@ fn follow_renames_preserves_chain_invariants_across_cycles_and_orderings() {
             expected_flow,
             "net rename flow must be conserved"
         );
-        // Fixed-point / idempotence and no remaining chainable or self-rename links.
         report.follow_renames();
         assert_eq!(report.renamed, first, "follow_renames must be idempotent");
         for chain in &first {
@@ -178,7 +177,6 @@ fn follow_renames_preserves_chain_invariants_across_cycles_and_orderings() {
         first
     };
 
-    // Issue #3356 reproducer and all 24 permutations of [A->B, B->A, A->C, X->A].
     let cycle_chain = [
         item("a", "b", RenameCause::Taken),
         item("b", "a", RenameCause::Alias),
@@ -195,7 +193,6 @@ fn follow_renames_preserves_chain_invariants_across_cycles_and_orderings() {
         }
     }
 
-    // Pure 2-cycle, 3-cycle, and self-rename cancel completely.
     assert_eq!(
         follow(vec![
             item("a", "b", RenameCause::Taken),
@@ -213,7 +210,6 @@ fn follow_renames_preserves_chain_invariants_across_cycles_and_orderings() {
     );
     assert_eq!(follow(vec![item("a", "a", RenameCause::Taken)]), []);
 
-    // Longer 3-cycle followed by outgoing/incoming links on the cycle vertex.
     assert_eq!(
         follow(vec![
             item("a", "b", RenameCause::Taken),
@@ -225,7 +221,6 @@ fn follow_renames_preserves_chain_invariants_across_cycles_and_orderings() {
         [item("x", "d", RenameCause::TooLong)]
     );
 
-    // Nested cycles cancel regardless of edge ordering.
     for order in [[0, 1, 2, 3], [1, 2, 0, 3], [0, 2, 1, 3], [2, 0, 1, 3]] {
         let nested = [
             item("a", "b", RenameCause::Taken),
@@ -264,7 +259,6 @@ fn follow_renames_preserves_chain_invariants_across_cycles_and_orderings() {
         [item("x", "c", RenameCause::TooLong)]
     );
 
-    // Duplicate endpoints survive adjacent cycle cancellation without losing chains or causes.
     assert_eq!(
         follow(vec![
             item("a", "c", RenameCause::Invalid),

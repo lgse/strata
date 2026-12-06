@@ -269,9 +269,6 @@ fn distinct_files_and_hardlinks_remain_replaceable_alongside_alias_inodes()
     use super::super::super::replacement::plan_replace;
 
     let _serial = serial()?;
-    // Same-directory hardlink on a case-insensitive mount with alias_inodes:
-    // any case-alias pair of Photo.txt (including two non-listed spellings) is same_item,
-    // while link.txt (and its case-alias) is replaced.
     let root = tempfile::tempdir()?;
     let photo = root.path().join("Photo.txt");
     let photo_lower = root.path().join("photo.txt");
@@ -293,7 +290,6 @@ fn distinct_files_and_hardlinks_remain_replaceable_alongside_alias_inodes()
     assert_eq!(fs::symlink_metadata(&photo)?.nlink(), 1);
     assert_ne!(inode(&link)?, orig);
 
-    // Cross-directory hardlink is a separate entry even under case_insensitive + alias_inodes.
     let root = tempfile::tempdir()?;
     let (dir_a, dir_b) = (root.path().join("a"), root.path().join("b"));
     fs::create_dir(&dir_a)?;
@@ -309,8 +305,7 @@ fn distinct_files_and_hardlinks_remain_replaceable_alongside_alias_inodes()
     assert!(plan_replace(&a_photo, &b_photo, true)?.is_some());
     assert!(plan_replace(&a_photo, &b_alias, true)?.is_some());
 
-    // Case-sensitive twin names (both distinct same-size/same-mtime files and hardlinks)
-    // remain distinct items and scan the directory at most once during planning.
+    // Case-sensitive twins with equal size and mtime stay distinct.
     for hardlinked in [false, true] {
         let root = tempfile::tempdir()?;
         let (upper, lower) = (root.path().join("Photo.txt"), root.path().join("photo.txt"));
@@ -364,7 +359,6 @@ fn same_dir_plan_replace_skips_alias_probes_for_unrelated_names_and_handles_fold
     );
     assert_eq!(scope.count(Op::Names), 0);
 
-    // Non-case-matching folder alias (e.g. stripped trailing dot) is same_item in both directions.
     let root = tempfile::tempdir()?;
     let folder = root.path().join("beta");
     let alias = root.path().join("beta.");

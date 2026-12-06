@@ -233,7 +233,6 @@ fn unreserved(name: Cow<'_, OsStr>, reserved: Reserved) -> Cow<'_, OsStr> {
     Cow::Owned(OsString::from_vec(unreserved))
 }
 
-/// Replaces the last character of a reserved device word with `_` without growing the name.
 fn unreserve_in_place(bytes: &[u8], word_end: usize) -> OsString {
     let last_start = std::str::from_utf8(&bytes[..word_end])
         .ok()

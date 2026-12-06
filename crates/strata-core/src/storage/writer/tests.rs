@@ -442,7 +442,6 @@ fn post_rename_external_edit_is_not_adopted_into_known_stamp() -> io::Result<()>
     assert_eq!(written, file_stamp(&regular));
     assert_eq!(writer.reread(&regular, |c| Ok(c.to_owned()))?, None);
 
-    // Atomic external replacement landing right after rename and before note().
     writer.on_next_disk_op(|path| {
         atomic_write(path, b"external-replaced").expect("external atomic write");
     });
@@ -462,7 +461,6 @@ fn post_rename_external_edit_is_not_adopted_into_known_stamp() -> io::Result<()>
         Some("external-replaced")
     );
 
-    // External recreation landing right after Contents::Removed and before note().
     writer.on_next_disk_op(|path| {
         fs::write(path, b"external-recreated").expect("external recreate");
     });

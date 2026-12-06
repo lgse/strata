@@ -185,7 +185,6 @@ fn unlinks_clean_up_on_copy_gone_and_dropped_manifest() -> Result<(), Box<dyn Er
     let _m = fq_pair(&src_dir, Quirks::ext4(), &dst, Quirks::ext4());
     let unlinks = Arc::new(copy_engine::Unlinks::default());
 
-    // 1. CopyGone early return in manifest::delete unregisters its links.
     let copied = block_on(copy_engine::copy_local(
         file_a,
         copy_engine::Destination::New(dst.join("a.txt"), Taken::Fail),
@@ -214,7 +213,6 @@ fn unlinks_clean_up_on_copy_gone_and_dropped_manifest() -> Result<(), Box<dyn Er
         "CopyGone must unregister its manifest from Unlinks"
     );
 
-    // 2. Dropping a registered Manifest (e.g. failed flush / aborted move) unregisters via RAII.
     let copied = block_on(copy_engine::copy_local(
         file_b,
         copy_engine::Destination::New(dst.join("b.txt"), Taken::Fail),

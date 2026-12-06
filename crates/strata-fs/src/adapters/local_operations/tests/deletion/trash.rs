@@ -311,7 +311,6 @@ fn raced_swap_trash_finds_arrival_across_index_gaps_and_non_utf8_trashinfo() {
         fs::create_dir_all(trash.join("files")).expect("files");
         fs::create_dir_all(trash.join("info")).expect("info");
 
-        // 1. Gap in numbered .trashinfo indices on the raced-swap path.
         let root = tempfile::tempdir().expect("ok");
         let (item, arr) = (root.path().join("report.txt"), root.path().join("arr.txt"));
         fs::write(&item, b"original").expect("ok");
@@ -349,7 +348,6 @@ fn raced_swap_trash_finds_arrival_across_index_gaps_and_non_utf8_trashinfo() {
             "gap in numbered .trashinfo must not return older index 1"
         );
 
-        // 2. Non-UTF-8 filename and raw non-UTF-8 bytes inside .trashinfo on the raced-swap path.
         let root2 = tempfile::tempdir().expect("ok");
         let raw_name = std::ffi::OsStr::from_bytes(b"bad\xff.txt");
         let (item2, arr2) = (root2.path().join(raw_name), root2.path().join("arr2.txt"));
@@ -397,8 +395,6 @@ fn raced_swap_trash_finds_arrival_across_index_gaps_and_non_utf8_trashinfo() {
 fn trashed_instead_handles_gaps_non_utf8_orphans_and_ties() {
     use std::os::unix::ffi::OsStrExt;
 
-    // 1. Gaps in both suffix styles (report.txt.3 and report.3.txt) return the newer index 3,
-    //    ignoring orphaned newer .trashinfo files without a backing files/ entry.
     for newest_name in [b"report.txt.3".as_slice(), b"report.3.txt"] {
         let fx = tempfile::tempdir().expect("ok");
         let trash = fx.path().join("Trash");
@@ -432,13 +428,10 @@ fn trashed_instead_handles_gaps_non_utf8_orphans_and_ties() {
             Some(numbers_at(&newest))
         );
 
-        // Same-second tie between two existing entries must return None instead of guessing.
         write_trash_pair(&trash, b"report.tie.txt", b"tie", &new_info);
         assert_eq!(trashed_instead_off_main(vec![(trash, None)], &orig), None);
     }
 
-    // 2. Non-UTF-8 .trashinfo filename, raw non-UTF-8 Path= (absolute & relative to topdir),
-    //    and non-UTF-8 unrelated lines with CRLF endings all resolve cleanly.
     let fx = tempfile::tempdir().expect("ok");
     let trash = fx.path().join(".Trash-1000");
     fs::create_dir_all(trash.join("files")).expect("files");
@@ -476,8 +469,7 @@ fn trashed_instead_skips_symlinks_fifos_oversized_and_dot_trashinfo_names() {
         false,
     );
 
-    // Special dot filenames (`..trashinfo` -> `.`, `...trashinfo` -> `..`) must never resolve
-    // to `files/` or `Trash/`.
+    // `..trashinfo` and `...trashinfo` strip to `.` and `..`.
     fs::write(trash.join("info/..trashinfo"), &newer_info).expect("dot");
     fs::write(trash.join("info/...trashinfo"), &newer_info).expect("dotdot");
     assert_eq!(
@@ -485,8 +477,6 @@ fn trashed_instead_skips_symlinks_fifos_oversized_and_dot_trashinfo_names() {
         None
     );
 
-    // Symlinked .trashinfo, oversized .trashinfo, and FIFO .trashinfo must all be skipped
-    // without following links, allocating unboundedly, or blocking.
     let external = fx.path().join("external.trashinfo");
     fs::write(&external, &newer_info).expect("external");
     fs::write(trash.join("files/report.sym"), b"sym").expect("sym file");
@@ -561,7 +551,6 @@ fn trashed_instead_enforces_trash_info_section_and_valid_deletion_date() {
         );
     }
 
-    // Untrimmed DeletionDate= is trimmed and ties cleanly with the same trimmed timestamp.
     let trash = fx.path().join("trimmed");
     fs::create_dir_all(trash.join("files")).expect("files");
     fs::create_dir_all(trash.join("info")).expect("info");

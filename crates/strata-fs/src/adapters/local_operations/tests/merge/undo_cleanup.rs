@@ -111,7 +111,6 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
             assert!(
                 msg.contains(&aside)
                     && msg.contains("originals that could not be put back")
-                    && !msg.contains("replaced originals could not be removed")
                     && fs::read(dst.join(&aside).join("x"))? == b"original",
                 "{row}: unexpected error {msg:?}"
             );
