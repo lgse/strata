@@ -359,19 +359,21 @@ pub fn sanitize_uri_credentials(
 pub fn sanitize_failure_message(message: &str) -> String {
     message
         .split_inclusive(char::is_whitespace)
-        .map(|token| {
-            let Some((scheme, rest)) = token.split_once("://") else {
-                return token.to_owned();
-            };
-            let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-            let clean_rest = match rest[..authority_end].rfind('@') {
-                Some(userinfo_end) => &rest[userinfo_end + 1..],
-                None => rest,
-            };
-            let end = clean_rest.find(['?', '#']).unwrap_or(clean_rest.len());
-            format!("{scheme}://{}", &clean_rest[..end])
+        .map(|token| match token.split_once("://") {
+            Some((scheme, rest)) => redact_hierarchical_uri(scheme, rest),
+            None => token.to_owned(),
         })
         .collect()
+}
+
+fn redact_hierarchical_uri(scheme: &str, rest: &str) -> String {
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let clean_rest = match rest[..authority_end].rfind('@') {
+        Some(userinfo_end) => &rest[userinfo_end + 1..],
+        None => rest,
+    };
+    let end = clean_rest.find(['?', '#']).unwrap_or(clean_rest.len());
+    format!("{scheme}://{}", &clean_rest[..end])
 }
 
 fn is_rfc3986_scheme(scheme: &str) -> bool {
@@ -394,13 +396,7 @@ pub fn sanitize_diagnostic_target(target: &str) -> String {
     if let Some((scheme, rest)) = clean.split_once("://")
         && is_uri_scheme_prefix(scheme)
     {
-        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        let clean_rest = match rest[..authority_end].rfind('@') {
-            Some(userinfo_end) => &rest[userinfo_end + 1..],
-            None => rest,
-        };
-        let end = clean_rest.find(['?', '#']).unwrap_or(clean_rest.len());
-        return format!("{scheme}://{}", &clean_rest[..end]);
+        return redact_hierarchical_uri(scheme, rest);
     }
     if let Some((scheme, rest)) = clean.split_once(':')
         && is_rfc3986_scheme(scheme)

@@ -245,10 +245,6 @@ fn paths(arguments: &[OsString]) -> Vec<&OsString> {
     paths
 }
 
-fn location_for_argument(argument: &OsString, cwd: Option<&Path>) -> Option<Location> {
-    location_for_commandline_arg(argument, cwd)
-}
-
 fn unavailable_opening(raw: &str) -> Opening {
     let sanitized = sanitize_diagnostic_target(raw);
     tracing::warn!(target = %sanitized, "unresolvable launch target");
@@ -256,7 +252,7 @@ fn unavailable_opening(raw: &str) -> Opening {
 }
 
 fn opening_for_argument(argument: &OsString, cwd: Option<&Path>) -> Opening {
-    match location_for_argument(argument, cwd) {
+    match location_for_commandline_arg(argument, cwd) {
         Some(location) => Opening::Argument(location),
         None => unavailable_opening(&argument.to_string_lossy()),
     }

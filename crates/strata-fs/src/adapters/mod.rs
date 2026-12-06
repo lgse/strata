@@ -50,7 +50,6 @@ pub use local_operations::{
     sync_probe_len, sync_probe_observations,
 };
 pub use local_preview::LocalPreviewProvider;
-pub use solid_mtp::{is_solid_mtp_uri, translate_solid_mtp_uri};
 #[cfg(any(test, feature = "test-support"))]
 pub use volume::set_mountinfo_for_isolated_test;
 pub use volume::{DropVolumeQuery, DropVolumes, lookup_drop_volumes};

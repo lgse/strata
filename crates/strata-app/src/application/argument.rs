@@ -332,22 +332,14 @@ pub(super) fn cancel(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn retry(app: &mut App, tx: &mut Tx) {
-    if !matches!(
-        app.open_argument.status,
-        Some(Status::Unavailable {
-            target: UnavailableTarget::Location(_),
-            ..
-        })
-    ) {
-        return;
-    }
     let Some(Status::Unavailable {
         target: UnavailableTarget::Location(location),
         ..
-    }) = app.open_argument.status.take()
+    }) = &app.open_argument.status
     else {
         return;
     };
+    let location = location.clone();
     open(app, location);
     shell::settle(app, tx);
 }
