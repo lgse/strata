@@ -115,7 +115,7 @@ pub(super) fn sanitized_archive_path(name: impl AsRef<OsStr>) -> Result<PathBuf,
     let native = name.as_ref();
     let name = native.to_string_lossy();
     let normalized = slash_separated(native);
-    if normalized.is_empty() || normalized.starts_with(b"/") {
+    if normalized.is_empty() || normalized.starts_with(b"/") || normalized.contains(&0) {
         return Err(unsafe_archive_path(&name));
     }
 
@@ -349,7 +349,7 @@ impl ExtractionDestination {
         archive_name: &str,
     ) -> Result<String, String> {
         let stem = archive_stem(archive_name);
-        if stem.contains('/') {
+        if stem.contains(['/', '\0']) {
             return Err(
                 rust_i18n::t!("Invalid extraction folder name “%{name}”", name = stem).into_owned(),
             );
