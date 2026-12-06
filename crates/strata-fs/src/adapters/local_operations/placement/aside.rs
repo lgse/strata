@@ -257,7 +257,9 @@ fn unchanged_identity_with<F: PlacementFs>(
     (expected, attributes): Expected,
 ) -> Result<EntryStat, PlaceError> {
     let unchanged = |current: &EntryStat| {
-        native_fs::unchanged(fs.identity_at(from.dir), expected, attributes, current)
+        let traits = fs.identity_at(from.dir);
+        let checked = native_fs::checked_attributes(expected, attributes, current);
+        native_fs::unchanged(traits, expected, checked, current)
     };
     match fs.stat(from, false) {
         Ok(current) if unchanged(&current) => Ok(current),
@@ -365,10 +367,12 @@ pub(in crate::adapters::local_operations) fn place_back_with<F: AsideFs>(
     (identity, attributes): Expected,
 ) -> Result<Placed, PlaceError> {
     let current = fs.stat(from, false).ok();
-    if let Some(current) = &current
-        && !native_fs::unchanged(fs.identity_at(from.dir), identity, attributes, current)
-    {
-        return Err(PlaceError::Changed);
+    if let Some(current) = &current {
+        let traits = fs.identity_at(from.dir);
+        let checked = native_fs::checked_attributes(identity, attributes, current);
+        if !native_fs::unchanged(traits, identity, checked, current) {
+            return Err(PlaceError::Changed);
+        }
     }
     let link_target = current
         .as_ref()

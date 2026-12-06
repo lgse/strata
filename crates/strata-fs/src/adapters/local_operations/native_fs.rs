@@ -90,6 +90,21 @@ pub(super) fn beside_birth(
     attributes.filter(|_| reported_birth(recorded.birth).is_some())
 }
 
+/// Attributes usable to confirm a placed or set-aside entry: always usable
+/// alongside an exact identity match, and across a renewed inode only when
+/// paired with a reported birth time.
+pub(super) fn checked_attributes(
+    recorded: LocalFileIdentity,
+    attributes: Option<Attributes>,
+    current: &EntryStat,
+) -> Option<Attributes> {
+    if current.identity == recorded {
+        attributes
+    } else {
+        beside_birth(recorded, attributes)
+    }
+}
+
 /// Once `serverino` is gone, cifs keeps a replaced entry's cached number and birth.
 pub(super) fn removable(
     recorded: Recorded,
