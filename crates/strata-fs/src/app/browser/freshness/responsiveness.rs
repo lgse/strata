@@ -124,17 +124,36 @@ impl Browser {
                 }
                 self.receive_failure(
                     request_id,
-                    crate::i18n::tr("The location is not mounted"),
-                    false,
-                    false,
-                    true,
+                    crate::app::browser::loading::LoadFailure {
+                        message: crate::i18n::tr("The location is not mounted"),
+                        refused: false,
+                        denied: false,
+                        not_mounted: true,
+                    },
                 );
             }
         }
     }
 
+    /// Clears disconnected state on `depth` and reloads it, preserving any existing entries.
+    pub fn recover_disconnected_column(self: &Rc<Self>, depth: usize) -> bool {
+        if !self.column_disconnected(depth) {
+            return false;
+        }
+        let has_entries = self
+            .column_entry_counts(depth)
+            .is_some_and(|counts| counts.total > 0);
+        self.set_column_disconnected(depth, false);
+        if has_entries {
+            self.refresh_column_preserving_entries(depth);
+        } else {
+            self.retry_column(depth);
+        }
+        true
+    }
+
     fn handle_remote_mount_added(self: &Rc<Self>, root: &Location) {
-        let affected: Vec<(usize, bool)> = {
+        let affected: Vec<usize> = {
             let state = self.state.borrow();
             state
                 .columns
@@ -143,16 +162,11 @@ impl Browser {
                 .filter(|(depth, column)| {
                     column.location.is_within(root) && self.column_disconnected(*depth)
                 })
-                .map(|(depth, column)| (depth, !column.entries.is_empty()))
+                .map(|(depth, _)| depth)
                 .collect()
         };
-        for (depth, has_entries) in affected {
-            self.set_column_disconnected(depth, false);
-            if has_entries {
-                self.refresh_column_preserving_entries(depth);
-            } else {
-                self.retry_column(depth);
-            }
+        for depth in affected {
+            self.recover_disconnected_column(depth);
         }
     }
 

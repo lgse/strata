@@ -188,11 +188,8 @@ fn chooser_folder_menu(app: &App, depth: usize) -> Option<Opening> {
 }
 
 fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
-    if app.browser.is_chooser_mode() {
-        return chooser_entry_menu(app, depth, id);
-    }
-    let (entry, entries) = context_entries(app, depth, id)?;
     if app.browser.column_disconnected(depth) {
+        let (entry, entries) = context_entries(app, depth, id)?;
         return Some(disconnected_entry_menu(
             &entry,
             &entries,
@@ -200,6 +197,10 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
             id,
         ));
     }
+    if app.browser.is_chooser_mode() {
+        return chooser_entry_menu(app, depth, id);
+    }
+    let (entry, entries) = context_entries(app, depth, id)?;
     let folder = app.browser.location_at(depth);
     let can_create = can_create_in_pane(app, depth, id);
     let restorable_leftover =
@@ -242,17 +243,18 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
 }
 
 fn folder_menu(app: &App, depth: usize) -> Option<Opening> {
-    if app.browser.is_chooser_mode() {
-        return chooser_folder_menu(app, depth);
-    }
-    let location = app.browser.location_at(depth)?;
     if app.browser.column_disconnected(depth) {
+        let location = app.browser.location_at(depth)?;
         return Some(disconnected_folder_menu(
             &location,
             app.browser.preferences().show_hidden,
             Hints::of(shell::preferences(app)),
         ));
     }
+    if app.browser.is_chooser_mode() {
+        return chooser_folder_menu(app, depth);
+    }
+    let location = app.browser.location_at(depth)?;
     let name = location.display_name();
     let counts = app.browser.column_entry_counts(depth);
     let provider_paths = location.native_path().map(|p| vec![p.to_path_buf()]);

@@ -308,6 +308,13 @@ impl FileSource for ChooserFileSource {
         self.source.follow_responsiveness(notify)
     }
 
+    fn follow_remote_mounts(
+        &self,
+        notify: Rc<dyn Fn(strata_fs::services::RemoteMountEvent)>,
+    ) -> LoadHandle {
+        self.source.follow_remote_mounts(notify)
+    }
+
     fn find_by_identity(
         &self,
         departed: Location,

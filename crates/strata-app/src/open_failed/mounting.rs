@@ -327,42 +327,51 @@ fn complete_mount_success(
             );
             shell::settle(app, tx);
         }
-        MountGoal::RetryColumn { depth, .. } => {
-            shell::publish(app);
-            let root =
-                strata_fs::services::remote_mount_root(&target).unwrap_or_else(|| target.clone());
-            let mut retried_target = false;
-            for d in 0.. {
-                let Some(loc) = app.browser.location_at(d) else {
-                    break;
-                };
-                if app.browser.column_disconnected(d) && loc.is_within(&root) {
-                    app.browser.set_column_disconnected(d, false);
-                    app.browser.retry_column(d);
-                    retried_target |= d == depth;
-                }
-            }
-            if !retried_target {
-                app.browser.set_column_disconnected(depth, false);
-                app.browser.retry_column(depth);
-            }
-            for browser in shell::all_browsers() {
-                if Rc::ptr_eq(&browser, &app.browser) {
-                    continue;
-                }
-                for d in 0.. {
-                    let Some(loc) = browser.location_at(d) else {
-                        break;
-                    };
-                    if browser.column_disconnected(d) && loc.is_within(&root) {
-                        browser.set_column_disconnected(d, false);
-                        browser.retry_column(d);
-                    }
-                }
-            }
-            shell::settle(app, tx);
+        MountGoal::RetryColumn { depth, .. } => complete_retry_column(app, depth, &target, tx),
+    }
+}
+
+fn recover_browser_columns(
+    browser: &Rc<strata_fs::app::Browser>,
+    root: &Location,
+    target_depth: Option<usize>,
+) -> (bool, bool) {
+    let mut recovered_any = false;
+    let mut recovered_target = false;
+    for depth in 0.. {
+        let Some(location) = browser.location_at(depth) else {
+            break;
+        };
+        if location.is_within(root) && browser.recover_disconnected_column(depth) {
+            recovered_any = true;
+            recovered_target |= target_depth == Some(depth);
         }
     }
+    (recovered_any, recovered_target)
+}
+
+fn complete_retry_column(app: &mut App, depth: usize, target: &Location, tx: &mut Tx) {
+    shell::publish(app);
+    let root = strata_fs::services::remote_mount_root(target).unwrap_or_else(|| target.clone());
+    let (_, recovered_target) = recover_browser_columns(&app.browser, &root, Some(depth));
+    let target_already_live = app
+        .browser
+        .column_snapshot(depth)
+        .is_some_and(|snap| snap.loading || (snap.error.is_none() && !snap.disconnected));
+    if !recovered_target && !target_already_live {
+        app.browser.retry_column(depth);
+    }
+    let mut woke_sibling = false;
+    for browser in shell::all_browsers() {
+        if Rc::ptr_eq(&browser, &app.browser) {
+            continue;
+        }
+        woke_sibling |= recover_browser_columns(&browser, &root, None).0;
+    }
+    if woke_sibling {
+        crate::host::queues::wake_pending();
+    }
+    shell::settle(app, tx);
 }
 
 fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error, tx: &mut Tx) {

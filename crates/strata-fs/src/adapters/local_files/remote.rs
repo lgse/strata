@@ -279,6 +279,35 @@ async fn race_with_drop(
     .await
 }
 
+fn watch_remote_drop(
+    location: &Location,
+) -> (Option<LoadHandle>, futures_channel::oneshot::Receiver<()>) {
+    let (drop_tx, drop_rx) = futures_channel::oneshot::channel();
+    let drop_tx = Rc::new(RefCell::new(Some(drop_tx)));
+    let watch = crate::services::is_network_share(location).then(|| {
+        let watched = location.clone();
+        crate::adapters::volume::remote_mounts::follow(Rc::new(move |event| {
+            if let crate::services::RemoteMountEvent::Removed(root) = event
+                && watched.is_within(&root)
+                && let Some(tx) = drop_tx.borrow_mut().take()
+            {
+                let _ = tx.send(());
+            }
+        }))
+    });
+    (watch, drop_rx)
+}
+
+fn emit_admit_refusal(request_id: RequestId, emit: &Rc<dyn Fn(DirectoryEvent)>) {
+    emit(DirectoryEvent::Failed {
+        request_id,
+        message: crate::services::io_error_message(&ErrorKind::TimedOut.into()),
+        refused: true,
+        denied: false,
+        not_mounted: false,
+    });
+}
+
 pub(super) fn enumerate_remote(
     request: DirectoryRequest,
     emit: Rc<dyn Fn(DirectoryEvent)>,
@@ -291,33 +320,12 @@ pub(super) fn enumerate_remote(
             true => Class::Background,
             false => Class::Interactive,
         };
-        let admitted = mount_lanes::admit_remote(
-            mount_lanes::authority(location.uri_value().unwrap_or_default()),
-            class,
-        );
-        let Ok(admitted) = admitted else {
-            emit(DirectoryEvent::Failed {
-                request_id,
-                message: crate::services::io_error_message(&ErrorKind::TimedOut.into()),
-                refused: true,
-                denied: false,
-                not_mounted: false,
-            });
+        let authority = mount_lanes::authority(location.uri_value().unwrap_or_default());
+        let Ok(admitted) = mount_lanes::admit_remote(authority, class) else {
+            emit_admit_refusal(request_id, &emit);
             return;
         };
-        let (drop_tx, drop_rx) = futures_channel::oneshot::channel();
-        let drop_tx = Rc::new(RefCell::new(Some(drop_tx)));
-        let _mount_watch = crate::services::is_network_share(&location).then(|| {
-            let watched = location.clone();
-            crate::adapters::volume::remote_mounts::follow(Rc::new(move |event| {
-                if let crate::services::RemoteMountEvent::Removed(root) = event
-                    && watched.is_within(&root)
-                    && let Some(tx) = drop_tx.borrow_mut().take()
-                {
-                    let _ = tx.send(());
-                }
-            }))
-        });
+        let (_mount_watch, drop_rx) = watch_remote_drop(&location);
         let mut load = RemoteLoad {
             request: &request,
             location: &location,

@@ -514,6 +514,13 @@ impl Location {
                 if file.equal(&parent) || file.has_prefix(&parent) {
                     return true;
                 }
+                if parent_uri.ends_with(":///")
+                    && uri
+                        .get(..parent_uri.len())
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(parent_uri))
+                {
+                    return true;
+                }
                 fn trim_root(u: &str) -> &str {
                     if u.ends_with('/') && !u.ends_with(":///") {
                         u.trim_end_matches('/')

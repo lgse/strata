@@ -552,6 +552,12 @@ fn cursor_for_preview(app: &App) -> Option<(usize, FileEntry)> {
 fn preview_at_cursor(app: &mut App, tx: &mut Tx) {
     shell::publish(app);
     if let Some((depth, entry)) = cursor_for_preview(app) {
+        if app.browser.column_disconnected(depth)
+            || crate::remote_status::is_location_disconnected(app, &entry.location)
+        {
+            crate::open_failed::report_disconnected(app);
+            return;
+        }
         if !entry.is_directory() {
             if !preview::toggle_file_without_focus(app, entry, Some(depth), tx) {
                 app.tenxer.flash.show(tr("Nothing to preview"), tx);
@@ -571,11 +577,21 @@ fn preview_at_cursor(app: &mut App, tx: &mut Tx) {
 
 fn enter_or_open_folder(app: &mut App, tx: &mut Tx) {
     let search = filter::targets::selected(app).is_some();
-    let entry = if search {
-        filter::targets::under_cursor(app).map(|(_, entry)| entry)
+    let (depth, entry) = if search {
+        match filter::targets::under_cursor(app) {
+            Some((depth, entry)) => (Some(depth), Some(entry)),
+            None => (app.browser.active_depth(), None),
+        }
     } else {
-        app.browser.focused_entry()
+        (app.browser.active_depth(), app.browser.focused_entry())
     };
+    if let Some(entry_ref) = entry.as_ref()
+        && (depth.is_some_and(|d| app.browser.column_disconnected(d))
+            || crate::remote_status::is_location_disconnected(app, &entry_ref.location))
+    {
+        crate::open_failed::report_disconnected(app);
+        return;
+    }
     if let Some(dir) = entry.as_ref().filter(|entry| entry.is_directory()) {
         end_active_range(app);
         if search {

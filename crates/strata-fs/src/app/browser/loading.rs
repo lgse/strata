@@ -18,6 +18,13 @@ pub(super) struct LoadCompletion {
     pub(super) can_delete: Option<bool>,
 }
 
+pub(super) struct LoadFailure {
+    pub(super) message: String,
+    pub(super) refused: bool,
+    pub(super) denied: bool,
+    pub(super) not_mounted: bool,
+}
+
 enum OpenLoad {
     Native(usize),
     Remote(usize),
@@ -68,7 +75,15 @@ impl Browser {
                 refused,
                 denied,
                 not_mounted,
-            } => self.receive_failure(request_id, message, refused, denied, not_mounted),
+            } => self.receive_failure(
+                request_id,
+                LoadFailure {
+                    message,
+                    refused,
+                    denied,
+                    not_mounted,
+                },
+            ),
             DirectoryEvent::MetadataFilled {
                 request_id,
                 updates,
@@ -196,14 +211,13 @@ impl Browser {
         }
     }
 
-    pub(super) fn receive_failure(
-        self: &Rc<Self>,
-        request_id: RequestId,
-        message: String,
-        refused: bool,
-        denied: bool,
-        not_mounted: bool,
-    ) {
+    pub(super) fn receive_failure(self: &Rc<Self>, request_id: RequestId, failure: LoadFailure) {
+        let LoadFailure {
+            message,
+            refused,
+            denied,
+            not_mounted,
+        } = failure;
         let depth = self.state.borrow().depth_for_request(request_id);
         if !not_mounted
             && depth.is_some_and(|depth| self.keep_listing(depth, request_id, true, refused))

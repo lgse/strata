@@ -409,6 +409,13 @@ fn placed(folder: Option<Location>, path: &TypedPath) -> Option<Location> {
 }
 
 fn ask(app: &mut App, editing: Editing, typed: String) {
+    if app.browser.column_disconnected(editing.depth)
+        || crate::remote_status::is_location_disconnected(app, &editing.entry.location)
+    {
+        app.browser.clear_group_folder();
+        shell::sync_freshness_hold(app);
+        return;
+    }
     let Some(wanted) = wanted(&editing, &typed) else {
         // A folder made for a selection keeps the name it was made with.
         app.browser.clear_group_folder();

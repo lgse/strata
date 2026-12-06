@@ -295,3 +295,25 @@ fn transfer_targets_trash_decoding_colors_and_archive_stems() {
     assert_eq!(ArchiveFormat::stem("café.skill"), "café");
     assert_eq!(ArchiveFormat::stem(".hidden.skill"), ".hidden");
 }
+
+#[test]
+fn location_is_within_handles_uri_trailing_slashes_and_share_boundaries() {
+    for (child, root, expected) in [
+        ("sftp://host/docs", "sftp://host/", true),
+        ("sftp://host/", "sftp://host", true),
+        ("sftp://host/docs/sub", "sftp://host/docs/", true),
+        ("sftp://host2/docs", "sftp://host/", false),
+        ("sftp://host/docs2", "sftp://host/docs/", false),
+        ("smb://nas/share/sub", "smb://nas/share/", true),
+        ("smb://nas/share", "smb://nas/share/", true),
+        ("smb://nas/share2/sub", "smb://nas/share/", false),
+        ("network:///server", "network:///", true),
+        ("file:///tmp/a", "file:///", true),
+    ] {
+        assert_eq!(
+            u(child).is_within(&u(root)),
+            expected,
+            "{child} within {root}"
+        );
+    }
+}

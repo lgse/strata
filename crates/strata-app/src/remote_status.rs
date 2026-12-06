@@ -23,15 +23,15 @@ use strata_fs::{
 
 use crate::{App, shell, sidebar};
 
-/// How long an intentional sidebar Disconnect suppresses error-chip marking for
-/// the resulting `mount-removed` signal.
+/// How long after an intentional sidebar Disconnect completes that trailing
+/// `mount-removed` / `ColumnDisconnected` notifications are suppressed.
 const INTENTIONAL_DISCONNECT_WINDOW: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct State {
     errored: HashSet<Location>,
-    disconnecting: Vec<(Location, Instant)>,
-    version: u64,
+    in_flight_disconnects: Vec<Location>,
+    recent_intentional: Vec<(Location, Instant)>,
     _watch: Option<LoadHandle>,
 }
 
@@ -46,19 +46,26 @@ fn normalized_root(location: &Location) -> Option<Location> {
     remote_mount_root(location).or_else(|| Some(location.clone()))
 }
 
-fn prune_disconnecting(state: &mut State, now: Instant) {
+fn roots_overlap(a: &Location, b: &Location) -> bool {
+    a.is_within(b) || b.is_within(a)
+}
+
+fn prune_recent_intentional(state: &mut State, now: Instant) {
     state
-        .disconnecting
+        .recent_intentional
         .retain(|(_, since)| now.saturating_duration_since(*since) < INTENTIONAL_DISCONNECT_WINDOW);
 }
 
-fn was_intentional_disconnect(state: &mut State, root: &Location) -> bool {
-    prune_disconnecting(state, Instant::now());
-    let before = state.disconnecting.len();
+fn is_intentional_disconnect(state: &mut State, root: &Location) -> bool {
+    prune_recent_intentional(state, Instant::now());
     state
-        .disconnecting
-        .retain(|(planned, _)| !root.is_within(planned) && !planned.is_within(root));
-    state.disconnecting.len() != before
+        .in_flight_disconnects
+        .iter()
+        .any(|planned| roots_overlap(root, planned))
+        || state
+            .recent_intentional
+            .iter()
+            .any(|(planned, _)| roots_overlap(root, planned))
 }
 
 /// Starts listening to process-wide GVfs remote mount events if not already listening.
@@ -76,7 +83,7 @@ fn handle_mount_event(event: RemoteMountEvent) {
     match event {
         RemoteMountEvent::Removed(root) => {
             let intentional =
-                STATE.with(|cell| was_intentional_disconnect(&mut cell.borrow_mut(), &root));
+                STATE.with(|cell| is_intentional_disconnect(&mut cell.borrow_mut(), &root));
             if intentional {
                 clear_error(&root);
             } else {
@@ -84,6 +91,11 @@ fn handle_mount_event(event: RemoteMountEvent) {
             }
         }
         RemoteMountEvent::Added(root) => {
+            STATE.with(|cell| {
+                cell.borrow_mut()
+                    .recent_intentional
+                    .retain(|(planned, _)| !roots_overlap(&root, planned));
+            });
             clear_error(&root);
         }
     }
@@ -96,12 +108,10 @@ pub(crate) fn mark_error(location: &Location) {
     };
     let changed = STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        if state.errored.insert(root) {
-            state.version += 1;
-            true
-        } else {
-            false
+        if is_intentional_disconnect(&mut state, &root) {
+            return false;
         }
+        state.errored.insert(root)
     });
     if changed {
         notify_windows();
@@ -118,13 +128,8 @@ pub(crate) fn clear_error(location: &Location) {
         let before = state.errored.len();
         state
             .errored
-            .retain(|errored| !root.is_within(errored) && !errored.is_within(&root));
-        if state.errored.len() != before {
-            state.version += 1;
-            true
-        } else {
-            false
-        }
+            .retain(|errored| !roots_overlap(&root, errored));
+        state.errored.len() != before
     });
     if changed {
         notify_windows();
@@ -137,26 +142,30 @@ pub(crate) fn begin_intentional_disconnect(root: &Location) {
         return;
     };
     STATE.with(|cell| {
-        let mut state = cell.borrow_mut();
-        prune_disconnecting(&mut state, Instant::now());
-        state.disconnecting.push((normalized, Instant::now()));
+        cell.borrow_mut().in_flight_disconnects.push(normalized);
     });
     clear_error(root);
 }
 
-/// Cleans up an intentional Disconnect guard when the unmount failed and the share stayed mounted.
+/// Completes an intentional Disconnect guard, keeping a short grace window after unmount succeeds.
 pub(crate) fn finish_intentional_disconnect(root: &Location, failed_still_mounted: bool) {
-    if !failed_still_mounted {
-        return;
-    }
     let Some(normalized) = normalized_root(root) else {
         return;
     };
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        state.disconnecting.retain(|(planned, _)| {
-            !normalized.is_within(planned) && !planned.is_within(&normalized)
-        });
+        if let Some(index) = state
+            .in_flight_disconnects
+            .iter()
+            .position(|planned| roots_overlap(&normalized, planned))
+        {
+            state.in_flight_disconnects.remove(index);
+        }
+        let now = Instant::now();
+        prune_recent_intentional(&mut state, now);
+        if !failed_still_mounted {
+            state.recent_intentional.push((normalized, now));
+        }
     });
 }
 
@@ -239,8 +248,8 @@ pub(crate) fn reset_for_test() {
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
         state.errored.clear();
-        state.disconnecting.clear();
-        state.version = 0;
+        state.in_flight_disconnects.clear();
+        state.recent_intentional.clear();
     });
 }
 

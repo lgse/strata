@@ -80,10 +80,18 @@ fn error_chip_tracks_unexpected_drops_isolates_smb_shares_and_ignores_intentiona
     clear_error(&Location::uri("smb://nas.test/share-a/"));
     assert!(!is_errored(&smb_a));
 
-    // Intentional sidebar Disconnect suppresses error marking for the ensuing mount-removed.
+    // Intentional sidebar Disconnect suppresses both mount-removed and trailing ColumnDisconnected
+    // mark_error notifications while in flight and during the grace window, then re-arms on Added.
     begin_intentional_disconnect(&sftp_root);
-    handle_mount_event(RemoteMountEvent::Removed(sftp_root));
+    handle_mount_event(RemoteMountEvent::Removed(sftp_root.clone()));
+    mark_error(&sftp_pin);
     assert!(!is_errored(&sftp_pin));
+    finish_intentional_disconnect(&sftp_root, false);
+    mark_error(&sftp_pin);
+    assert!(!is_errored(&sftp_pin));
+    handle_mount_event(RemoteMountEvent::Added(sftp_root.clone()));
+    handle_mount_event(RemoteMountEvent::Removed(sftp_root));
+    assert!(is_errored(&sftp_pin));
     reset_for_test();
 }
 
@@ -113,9 +121,13 @@ fn disconnected_sftp_folder_dims_blocks_ops_shows_banner_and_chips_and_recovers_
             reset_for_test();
             ensure_watching();
 
-            // Pin the remote folder and open it.
+            // Pin the remote folder in the sidebar bookmarks and open it.
+            let bm = strata_fs::adapters::bookmarks::pinned_places_path();
+            std::fs::create_dir_all(bm.parent().unwrap()).unwrap();
+            std::fs::write(&bm, "sftp://drop.test/docs drop docs\n").unwrap();
             let docs_pin = docs.clone();
             host.runtime().update(move |app, _| {
+                crate::sidebar::relist_if_started(app);
                 app.browser.navigate_location(docs_pin.clone(), true);
             });
             assert!(host.run_until(PATIENCE, |h| {
@@ -159,13 +171,60 @@ fn disconnected_sftp_folder_dims_blocks_ops_shows_banner_and_chips_and_recovers_
             });
             assert!(!crate::clipboard::has_files(host.app()));
 
-            // Opening a dimmed entry is rejected with an error dialog.
+            // Opening a dimmed entry is rejected with an error dialog (Enter, open-in-tab, open-in-window, open-with).
             host.runtime().update(|app, _| {
                 app.browser.activate_in_place(0, 0);
             });
             assert!(host.run_until(PATIENCE, |h| dialog_open(&h.tree())));
             send_key(&mut host, KeyEvent::from(Key::Enter));
             assert!(host.run_until(PATIENCE, |h| !dialog_open(&h.tree())));
+
+            for action in ["open-in-tab", "open-in-window", "open-with"] {
+                host.runtime().update(move |app, tx| {
+                    let _ = commands::run(app, action, commands::On::Focus, tx);
+                });
+                assert!(
+                    host.run_until(PATIENCE, |h| dialog_open(&h.tree())),
+                    "{action} should report disconnected error dialog"
+                );
+                send_key(&mut host, KeyEvent::from(Key::Enter));
+                assert!(host.run_until(PATIENCE, |h| !dialog_open(&h.tree())));
+            }
+
+            // An empty open disconnected folder must still show the Disconnected banner.
+            let empty_dir = Location::uri("sftp://drop.test/empty");
+            source.mark_mounted("sftp://drop.test/empty");
+            source.set_listing("sftp://drop.test/empty", Vec::new());
+            let empty_nav = empty_dir.clone();
+            host.runtime().update(move |app, _| {
+                app.browser.navigate_location(empty_nav.clone(), true);
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&empty_dir)
+                    && h.app()
+                        .browser()
+                        .column_entry_counts(0)
+                        .is_some_and(|c| c.total == 0)
+            }));
+            source.mark_unmounted("sftp://drop.test/empty");
+            remote_mounts::emit_for_test(RemoteMountEvent::Removed(root.clone()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_disconnected(0) && has_key_suffix(h, "-disconnected")
+            }));
+
+            // Navigate back to the non-empty folder (re-mark mounted briefly, then drop) for F5 tests.
+            source.mark_mounted("sftp://drop.test/docs");
+            let docs_back = docs.clone();
+            host.runtime().update(move |app, _| {
+                app.browser.navigate_location(docs_back.clone(), true);
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&docs)
+                    && !h.app().browser().column_disconnected(0)
+            }));
+            source.mark_unmounted("sftp://drop.test/docs");
+            remote_mounts::emit_for_test(RemoteMountEvent::Removed(root.clone()));
+            assert!(host.run_until(PATIENCE, |h| h.app().browser().column_disconnected(0)));
 
             // F5 while server is still down attempts remount and reports an error, keeping error chip.
             let allow_remount = Rc::new(Cell::new(false));

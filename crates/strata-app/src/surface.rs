@@ -292,7 +292,9 @@ pub(crate) struct NoticeSlot<'a> {
 /// Listing notices stacked above a column's entries (disconnected, stalled-mount, and administrator warnings).
 pub(crate) fn notices(look: &Look, surface: &Surface, slot: NoticeSlot<'_>) -> Option<El> {
     let mut banners = Vec::new();
-    if slot.listing.disconnected() && slot.listing.len() > 0 {
+    if slot.listing.disconnected()
+        && (slot.listing.len() > 0 || !matches!(slot.listing.load(), Load::Failed(_)))
+    {
         banners.push(danger_notice_banner(
             look,
             Notice {

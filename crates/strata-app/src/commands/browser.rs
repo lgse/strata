@@ -40,6 +40,27 @@ fn refresh_depth_or_remount(app: &mut App, depth: usize, tx: &mut Tx) {
     }
 }
 
+fn refresh_all_columns(app: &mut App, tx: &mut Tx) {
+    let depths: Vec<usize> = (0..)
+        .take_while(|depth| app.browser.location_at(*depth).is_some())
+        .collect();
+    if depths.is_empty() {
+        app.browser.reload_active();
+        return;
+    }
+    let mut started_remount = false;
+    for depth in depths {
+        if !app.browser.column_disconnected(depth) {
+            app.browser.retry_column(depth);
+        } else if !started_remount {
+            started_remount = crate::open_failed::retry_disconnected(app, depth, tx);
+            if !started_remount {
+                app.browser.retry_column(depth);
+            }
+        }
+    }
+}
+
 /// F5 reloads every open column in Columns view and only the active pane in Icons and List;
 /// the pane menu's row reloads its own column.
 fn refresh(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
@@ -52,27 +73,7 @@ fn refresh(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     match column {
         Some(depth) => refresh_depth_or_remount(app, depth, tx),
         None if shell::shown_view(app).is_some_and(|view| (view.shows)("columns")) => {
-            let depths: Vec<usize> = (0..)
-                .take_while(|depth| app.browser.location_at(*depth).is_some())
-                .collect();
-            if depths.is_empty() {
-                app.browser.reload_active();
-            } else {
-                let mut started_remount = false;
-                for depth in depths {
-                    if app.browser.column_disconnected(depth) {
-                        if !started_remount {
-                            started_remount =
-                                crate::open_failed::retry_disconnected(app, depth, tx);
-                            if !started_remount {
-                                app.browser.retry_column(depth);
-                            }
-                        }
-                    } else {
-                        app.browser.retry_column(depth);
-                    }
-                }
-            }
+            refresh_all_columns(app, tx);
         }
         None => match app.browser.active_depth() {
             Some(depth) => refresh_depth_or_remount(app, depth, tx),
