@@ -12,7 +12,7 @@ use rustix::{fs::AtFlags, io::Errno};
 
 use super::{
     Copy, Created, Failure, FileCopy, Mount, is_fatal, lock,
-    manifest::{Contents, Pending},
+    manifest::{Pending, SourceSnapshot},
     metadata::Snapshot,
     restrictive,
     tree::{self, Names},
@@ -49,11 +49,19 @@ pub(super) struct Name {
     pub(super) recorded: Option<Pending>,
 }
 
-#[derive(Default)]
-struct First {
-    written: Option<(PathBuf, LocalFileIdentity)>,
-    contents: Option<Contents>,
-    torn: bool,
+#[derive(Clone, Default)]
+enum First {
+    #[default]
+    Pending,
+    Written(Box<WrittenFirst>),
+    Torn,
+}
+
+#[derive(Clone)]
+struct WrittenFirst {
+    path: PathBuf,
+    identity: LocalFileIdentity,
+    snapshot: SourceSnapshot,
 }
 
 /// Linking another name changes its parent's modification time.
@@ -128,17 +136,20 @@ impl Links {
         key: Key,
         path: PathBuf,
         identity: LocalFileIdentity,
-        contents: Option<Contents>,
+        snapshot: SourceSnapshot,
     ) {
         if let Some(first) = lock(&self.state).firsts.get_mut(&key) {
-            first.written = Some((path, identity));
-            first.contents = contents;
+            *first = First::Written(Box::new(WrittenFirst {
+                path,
+                identity,
+                snapshot,
+            }));
         }
     }
 
     pub(super) fn torn(&self, key: Key) {
         if let Some(first) = lock(&self.state).firsts.get_mut(&key) {
-            first.torn = true;
+            *first = First::Torn;
         }
     }
 
@@ -193,13 +204,7 @@ impl Links {
             state.retimed = others;
             let firsts = later
                 .iter()
-                .filter_map(|name| {
-                    let first = state.firsts.get(&name.key)?;
-                    Some((
-                        name.key,
-                        (first.written.clone(), first.contents.clone(), first.torn),
-                    ))
-                })
+                .filter_map(|name| Some((name.key, state.firsts.get(&name.key)?.clone())))
                 .collect::<HashMap<_, _>>();
             (later, firsts, retimed)
         };
@@ -207,11 +212,18 @@ impl Links {
         let mut linking = true;
         for mut name in later {
             copy.check_cancelled()?;
-            let made = match firsts.get(&name.key) {
-                Some((Some((path, identity)), _, _)) => {
-                    make(copy, (root, base), (path, *identity), &name, &mut linking)
-                }
-                Some((None, _, true)) => {
+            let (made, snapshot) = match firsts.get(&name.key) {
+                Some(First::Written(written)) => (
+                    make(
+                        copy,
+                        (root, base),
+                        (&written.path, written.identity),
+                        &name,
+                        &mut linking,
+                    ),
+                    &written.snapshot,
+                ),
+                Some(First::Torn) => {
                     leave(copy, (root, base), &name)
                         .map_err(|failure| failure.named(&name.source))?;
                     if let Some(recorded) = name.recorded.take() {
@@ -222,17 +234,14 @@ impl Links {
                     }
                     continue;
                 }
-                _ => Err(Failure::Changed),
+                _ => return Err(Failure::Changed.named(&name.source)),
             };
             let (path, made) = made.map_err(|failure| failure.named(&name.source))?;
             if let Some(created) = created {
                 created.add(path, made);
             }
             if let Some(recorded) = name.recorded.take() {
-                let contents = firsts
-                    .get(&name.key)
-                    .and_then(|(_, contents, _)| contents.clone());
-                recorded.made(contents);
+                recorded.made(snapshot.clone());
             }
             copy.add_file(name.size);
         }
