@@ -74,7 +74,7 @@ impl File {
         copy.wrote(created.identity, &read);
         if role == Role::First {
             tree.links
-                .written(key, path, created.identity, read.contents.clone());
+                .written(key, path, created.identity, read.snapshot());
         }
         if let Some(folder) = &self.recorded_in {
             folder.file(&self.name, read);
@@ -112,7 +112,7 @@ impl File {
             size: stat.size,
             recorded: self.recorded_in.clone().map(|folder| {
                 let openable = !tree.opens_one_name_per_file();
-                Pending::new(folder, &self.name, stat, openable)
+                Pending::new(folder, &self.name, openable)
             }),
         };
         tree.links.role(tree.copy.fs, &self.mount, name)

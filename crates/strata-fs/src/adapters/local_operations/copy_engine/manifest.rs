@@ -174,10 +174,16 @@ pub(super) struct Read {
     pub copied: Option<digest::Digest>,
 }
 
+impl Read {
+    pub(super) fn snapshot(&self) -> SourceSnapshot {
+        SourceSnapshot::of(&self.stat, self.contents.clone())
+    }
+}
+
 const MIB: usize = 1 << 20;
 
 #[derive(Clone)]
-struct SourceSnapshot {
+pub(super) struct SourceSnapshot {
     identity: LocalFileIdentity,
     nlink: u64,
     size: u64,
@@ -312,27 +318,25 @@ impl Folder {
 pub(super) struct Pending {
     folder: Arc<Folder>,
     name: OsString,
-    snapshot: SourceSnapshot,
     /// Whether the deletion may open this name to compare its contents.
     openable: bool,
 }
 
 impl Pending {
-    pub(super) fn new(folder: Arc<Folder>, name: &OsStr, stat: &EntryStat, openable: bool) -> Self {
+    pub(super) fn new(folder: Arc<Folder>, name: &OsStr, openable: bool) -> Self {
         Self {
             folder,
             name: name.to_os_string(),
-            snapshot: SourceSnapshot::of(stat, None),
             openable,
         }
     }
 
-    pub(super) fn made(mut self, contents: Option<Contents>) {
-        if contents.is_some() && !self.openable {
+    /// Verifies the linked source name against the snapshot `Role::First` copied.
+    pub(super) fn made(self, snapshot: SourceSnapshot) {
+        if snapshot.contents.is_some() && !self.openable {
             return self.keep(KeptCause::Changed);
         }
-        self.snapshot.contents = contents.map(Box::new);
-        self.folder.add(&self.name, Node::Entry(self.snapshot));
+        self.folder.add(&self.name, Node::Entry(snapshot));
     }
 
     pub(super) fn keep(self, cause: KeptCause) {

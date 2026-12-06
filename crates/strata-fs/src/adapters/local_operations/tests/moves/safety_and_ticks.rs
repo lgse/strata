@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::sync::atomic::AtomicUsize;
+use std::sync::{Condvar, Mutex, atomic::AtomicUsize};
 
 use super::*;
 
@@ -1227,6 +1227,107 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
             "source folder must not be deleted when copy was replaced"
         );
         assert_eq!(reported(&ev).kept, [kept(src, KC::CopyGone)]);
+    }
+    Ok(())
+}
+
+fn wait_for_signal(signal: &(Mutex<bool>, Condvar), case: &str) {
+    let (lock, cvar) = signal;
+    let (done, _) = cvar
+        .wait_timeout_while(lock.lock().expect("lock"), Duration::from_secs(5), |done| {
+            !*done
+        })
+        .expect("wait");
+    assert!(
+        *done,
+        "{case}: Role::First never finished before Role::Later"
+    );
+}
+
+#[test]
+fn hardlink_modified_between_first_and_later_keeps_all_source_links() -> Result<(), Box<dyn Error>>
+{
+    let _serial = serial()?;
+    let hour = an_hour_ago()?;
+    for (case, conflict, restore_mtime, coarse) in [
+        ("modified", TC::FailIfExists, false, false),
+        ("merge modified", TC::Merge, false, false),
+        ("restored mtime", TC::FailIfExists, true, false),
+        ("same coarse tick", TC::FailIfExists, false, true),
+    ] {
+        let tick = SystemTime::now() - Duration::from_secs(1);
+        let _clk = coarse.then(|| ClockGuard::set(tick));
+        let _k = coarse.then(|| KernelGuard::set(Some((6, 12, 0))));
+        let (root, src_dir, dst) = dirs()?;
+        let folder = src_dir.join("folder");
+        fs::create_dir(&folder)?;
+        if conflict == TC::Merge {
+            fs::create_dir(dst.join("folder"))?;
+        }
+        let (link_a, link_b) = (folder.join("link-a"), folder.join("link-b"));
+        fs::write(&link_a, b"old")?;
+        if !coarse {
+            set_times(&link_a, hour, 0)?;
+        }
+        fs::hard_link(&link_a, &link_b)?;
+
+        let first_done = Arc::new((Mutex::new(false), Condvar::new()));
+        let signal = first_done.clone();
+        let dq = q_after(qd(), Op::Close, "link-*", 0, move || {
+            *signal.0.lock().expect("lock") = true;
+            signal.1.notify_all();
+        });
+        let (wait, target, probe) = (first_done, link_a.clone(), root.path().join("probe"));
+        let new_bytes: &[u8] = if restore_mtime || coarse {
+            b"new"
+        } else {
+            b"new-content"
+        };
+        let sq = q_before(
+            Quirks {
+                coarse_clock: coarse.then_some(tick),
+                ..Quirks::ext4()
+            },
+            Op::OpenSource,
+            "link-*",
+            1,
+            move || {
+                wait_for_signal(&wait, case);
+                let before = fs::metadata(&target).expect("before");
+                if restore_mtime {
+                    wait_later_ctime(&probe, &before);
+                }
+                fs::write(&target, new_bytes).expect("rewrite");
+                if restore_mtime {
+                    put_times_back(&target, &before).expect("restore mtime");
+                }
+            },
+        );
+
+        let _m = fq_pair(&src_dir, sq, &dst, dq);
+        let ev = run_move(&dst, &folder, conflict);
+        assert_pasted(&ev, case);
+
+        let moved = dst.join("folder");
+        let (dst_a, dst_b) = (moved.join("link-a"), moved.join("link-b"));
+        assert!(
+            fs::read(&dst_a)? == b"old"
+                && fs::read(&dst_b)? == b"old"
+                && fs::metadata(&dst_a)?.ino() == fs::metadata(&dst_b)?.ino(),
+            "{case}: destination links should hold the copied bytes on one inode"
+        );
+        assert!(
+            link_a.exists()
+                && link_b.exists()
+                && fs::read(&link_a)? == new_bytes
+                && fs::read(&link_b)? == new_bytes,
+            "{case}: both modified source hardlinks must be preserved"
+        );
+        assert_eq!(
+            kept_in_order(reported(&ev).kept),
+            [kept(link_a, KC::Changed), kept(link_b, KC::Changed)],
+            "{case}: both source links must be reported kept as Changed"
+        );
     }
     Ok(())
 }
