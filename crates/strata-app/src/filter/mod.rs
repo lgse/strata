@@ -607,10 +607,14 @@ fn build_hits(
     let mut rows = Vec::with_capacity(items.len());
     let mut found = HashMap::with_capacity(items.len());
     for item in items {
-        let entry = hits::entry_of(item);
+        let mut entry = hits::entry_of(item);
         let id = ids.of(&entry.location);
+        let existing = listing.and_then(|column| column.row_of(id));
+        if existing.is_some_and(Row::is_hidden) {
+            entry.is_hidden = true;
+        }
         let mut row = Row::of_with_id(&entry, id);
-        if let Some(existing) = listing.and_then(|column| column.row_of(id)) {
+        if let Some(existing) = existing {
             row.keep_key_of(existing);
         }
         rows.push(row);

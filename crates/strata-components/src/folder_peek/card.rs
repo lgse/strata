@@ -210,11 +210,24 @@ fn entry_row<S>(
     let folder = entry.kind.is_folder_like();
     let size = look.icon_size.md;
     let mark = crate::thumbnails::entry_glyph(look, entry, size, k.c.icon_accent);
-    // Files a little fainter than folders, as Strata's 0.82 icon opacity.
-    let mark = if folder {
-        mark
+    // Files a little fainter than folders, while hidden rows target `min(file_op, hidden_op)` on the glyph.
+    let hidden_op = rows_tokens::hidden_opacity(look);
+    let file_op = rows_tokens::file_icon_opacity(look);
+    let mark_op = if folder {
+        1.0
+    } else if entry.hidden {
+        if hidden_op > file_op && hidden_op > 0.0 {
+            file_op / hidden_op
+        } else {
+            1.0
+        }
     } else {
-        mark.opacity(rows_tokens::file_icon_opacity(look))
+        file_op
+    };
+    let mark = if mark_op < 1.0 {
+        mark.opacity(mark_op)
+    } else {
+        mark
     };
     let mark = match (&sh.thumbs, entry.thumbnail) {
         (Some(store), Some(key)) if store(s).enabled() => {
@@ -250,6 +263,12 @@ fn entry_row<S>(
                 .opacity(0.55)
                 .a11y_hidden(),
         );
+    }
+    if entry.hidden {
+        let opacity = rows_tokens::hidden_opacity(look);
+        if opacity < 1.0 {
+            r = r.opacity(opacity);
+        }
     }
     r
 }
