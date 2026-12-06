@@ -761,6 +761,7 @@
   "The file “%{path}” belongs to another user": "El archivo «%{path}» pertenece a otro usuario",
   "The folder association did not change (current value: %{value})": "La asociación de carpetas no cambió (valor actual: %{value})",
   "The folder check stopped unexpectedly": "La comprobación de la carpeta se detuvo de forma inesperada",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "Las carpetas se combinaron, pero los originales que no se pudieron devolver a su sitio están en «%{folder}»: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "Las carpetas se combinaron, pero no se pudieron eliminar los originales reemplazados de «%{folder}»: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "El límite de vigilancia de inotify es %{limit}, así que es posible que algunas carpetas no se actualicen automáticamente.",
   "The installed package decides the release channel.": "El paquete instalado determina el canal de versiones.",

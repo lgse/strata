@@ -761,6 +761,7 @@
   "The file “%{path}” belongs to another user": "The file “%{path}” belongs to another user",
   "The folder association did not change (current value: %{value})": "The folder association did not change (current value: %{value})",
   "The folder check stopped unexpectedly": "The folder check stopped unexpectedly",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "The inotify watch limit is %{limit}, so some folders may not refresh automatically.",
   "The installed package decides the release channel.": "The installed package decides the release channel.",

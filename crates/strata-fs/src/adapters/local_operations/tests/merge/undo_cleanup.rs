@@ -135,7 +135,15 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
         let (res, _) = merge_through_trash(&src, &dst, moving, real_copy());
         if matches!(row, "put back fails" | "name taken") {
             let aside = aside_folder(&dst)?.ok_or("aside")?;
-            assert!(res.is_err() && fs::read(dst.join(&aside).join("x"))? == b"original");
+            let err = res.expect_err("put-back failure should fail merge");
+            let msg = err.message();
+            assert!(
+                msg.contains(&aside)
+                    && msg.contains("originals that could not be put back")
+                    && !msg.contains("replaced originals could not be removed")
+                    && fs::read(dst.join(&aside).join("x"))? == b"original",
+                "{row}: unexpected error {msg:?}"
+            );
             if row == "name taken" {
                 assert_eq!(fs::read(dst.join("x"))?, b"theirs");
             }
@@ -1255,6 +1263,43 @@ fn check_never_brings_back_later_trashed() -> Result<(), Box<dyn Error>> {
         );
         fs::remove_file(later)?;
         fs::remove_file(trash.join("info/report.later.txt.trashinfo"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn merge_aside_preserves_unreplaced_originals_when_stat_fails() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for errno in [Errno::IO, Errno::ACCESS, Errno::STALE] {
+        let (_r, src, dst) = dirs()?;
+        fs::create_dir(&src)?;
+        let _sock_x = std::os::unix::net::UnixListener::bind(src.join("x"))?;
+        let _sock_z = std::os::unix::net::UnixListener::bind(src.join("z"))?;
+        write_files(
+            &dst,
+            &[("x", "original x"), ("z", "original z"), ("y", "kept")],
+        )?;
+        // Fail the stat in put_back_unreplaced after set_aside and copy have finished.
+        let dq = q_fail(without_trash(qd()), Op::Stat, "x", 5, errno);
+        let _m = fq_pair(&src, qd(), &dst, dq);
+        let (res, _) = merge_through_trash(&src, &dst, false, real_copy());
+        let err = res.expect_err("stat failure in put_back_unreplaced must fail merge");
+        let aside = aside_folder(&dst)?.ok_or("aside folder must be preserved")?;
+        let msg = err.message();
+        assert!(
+            msg.contains(&aside)
+                && msg.contains("originals that could not be put back")
+                && !msg.contains("replaced originals could not be removed"),
+            "{errno:?}: unexpected error {msg:?}"
+        );
+        assert!(
+            !dst.join("x").exists()
+                && fs::read(dst.join(&aside).join("x"))? == b"original x"
+                && fs::read(dst.join("z"))? == b"original z"
+                && !dst.join(&aside).join("z").exists()
+                && fs::read(dst.join("y"))? == b"kept",
+            "{errno:?}: aside or restored files in unexpected state"
+        );
     }
     Ok(())
 }

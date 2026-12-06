@@ -761,6 +761,7 @@
   "The file “%{path}” belongs to another user": "Файл «%{path}» принадлежит другому пользователю",
   "The folder association did not change (current value: %{value})": "Связь с папками не изменилась (текущее значение: %{value})",
   "The folder check stopped unexpectedly": "Проверка папки неожиданно прервалась",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "Папки объединены, но оригиналы, которые не удалось вернуть на место, находятся в «%{folder}»: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "Папки объединены, но не удалось удалить заменённые оригиналы из «%{folder}»: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "Лимит отслеживания inotify равен %{limit}, поэтому некоторые папки могут не обновляться автоматически.",
   "The installed package decides the release channel.": "Установленный пакет определяет канал выпуска.",
