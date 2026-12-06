@@ -1303,3 +1303,127 @@ fn merge_aside_preserves_unreplaced_originals_when_stat_fails() -> Result<(), Bo
     }
     Ok(())
 }
+
+#[derive(Clone, Copy)]
+enum PutBackDisruption {
+    RemoveAsideEntry { cancel: bool },
+    PostMoveUnconfirmed,
+    RenameAsideFolder,
+}
+
+fn disrupt_aside_during_copy(
+    target: &Path,
+    aside: &str,
+    disruption: PutBackDisruption,
+) -> Result<(), glib::Error> {
+    match disruption {
+        PutBackDisruption::RemoveAsideEntry { .. } => {
+            fs::remove_file(target.join(aside).join("a.txt")).map_err(io_error)?;
+        }
+        PutBackDisruption::RenameAsideFolder => {
+            fs::rename(target.join(aside), target.join("moved-aside")).map_err(io_error)?;
+            fs::write(target.join("a.txt"), b"theirs").map_err(io_error)?;
+        }
+        PutBackDisruption::PostMoveUnconfirmed => {}
+    }
+    Err(match disruption {
+        PutBackDisruption::RemoveAsideEntry { cancel: false } => {
+            glib::Error::new(gio::IOErrorEnum::Failed, "injected copy failure")
+        }
+        _ => super::super::super::cancelled_local_operation(),
+    })
+}
+
+fn run_disrupted_put_back_case(
+    label: &str,
+    disruption: PutBackDisruption,
+    expected_detail: &str,
+) -> Result<(), Box<dyn Error>> {
+    let (_r, src, dst) = dirs()?;
+    write_files(&src, &[("a.txt", "new a"), ("b.txt", "new b")])?;
+    write_files(&dst, &[("a.txt", "old a"), ("b.txt", "old b")])?;
+    let mut dq = without_trash(qd());
+    if matches!(disruption, PutBackDisruption::PostMoveUnconfirmed) {
+        let dst_a = dst.join("a.txt");
+        dq = q_after(dq, Op::Rename, "a.txt", 1, move || {
+            fs::remove_file(&dst_a).expect("remove restored a.txt before verify");
+        });
+    }
+    let _m = fq_pair(&src, qd(), &dst, dq);
+    let seen_aside = Rc::new(RefCell::new(None));
+    let recorded = seen_aside.clone();
+    let step: CopyStep = Rc::new(move |_, target, _, _| {
+        let recorded = recorded.clone();
+        Box::pin(async move {
+            let target = target.path().expect("target path");
+            let aside = aside_folder(&target)
+                .map_err(io_error)?
+                .ok_or_else(|| io_error("aside folder missing"))?;
+            *recorded.borrow_mut() = Some(aside.clone());
+            disrupt_aside_during_copy(&target, &aside, disruption)?;
+            Ok(MergeCopied::default())
+        })
+    });
+    let (res, _) = merge_through_trash(&src, &dst, false, step);
+    let aside = seen_aside.take().ok_or("recorded aside folder")?;
+    let err = res.expect_err("put_back failure must fail abandoned merge");
+    assert!(
+        aside_folder(&dst)?.is_none()
+            && !was_cancelled(&err)
+            && err.message().contains(&aside)
+            && err
+                .message()
+                .contains("Originals that could not be put back")
+            && err.message().contains(expected_detail),
+        "{label}: unexpected error {:?} (cancelled={})",
+        err.message(),
+        was_cancelled(&err)
+    );
+    assert_eq!(fs::read(dst.join("b.txt"))?, b"old b", "{label}");
+    if matches!(disruption, PutBackDisruption::RenameAsideFolder) {
+        assert_eq!(fs::read(dst.join("a.txt"))?, b"theirs", "{label}");
+        assert_eq!(
+            fs::read(dst.join("moved-aside/a.txt"))?,
+            b"old a",
+            "{label}"
+        );
+    } else {
+        assert!(!dst.join("a.txt").exists(), "{label}");
+    }
+    Ok(())
+}
+
+#[test]
+fn merge_aside_put_back_surfaces_failure_when_aside_folder_disappears() -> Result<(), Box<dyn Error>>
+{
+    use super::super::super::{placement::PlaceError, placement_reason};
+
+    let _serial = serial()?;
+    let unconfirmed = crate::services::error_detail(placement_reason(PlaceError::Unconfirmed));
+    let exists = crate::services::error_detail(placement_reason(PlaceError::Exists));
+    for (label, disruption, expected_detail) in [
+        (
+            "entry disappeared (cancelled)",
+            PutBackDisruption::RemoveAsideEntry { cancel: true },
+            unconfirmed.as_str(),
+        ),
+        (
+            "entry disappeared (copy error)",
+            PutBackDisruption::RemoveAsideEntry { cancel: false },
+            "injected copy failure",
+        ),
+        (
+            "post-move unconfirmed",
+            PutBackDisruption::PostMoveUnconfirmed,
+            unconfirmed.as_str(),
+        ),
+        (
+            "aside folder renamed",
+            PutBackDisruption::RenameAsideFolder,
+            exists.as_str(),
+        ),
+    ] {
+        run_disrupted_put_back_case(label, disruption, expected_detail)?;
+    }
+    Ok(())
+}
