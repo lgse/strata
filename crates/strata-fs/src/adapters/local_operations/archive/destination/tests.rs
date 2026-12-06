@@ -6,7 +6,7 @@ use std::{
     fs,
     io::Write,
     os::unix::{
-        ffi::OsStringExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::{MetadataExt, PermissionsExt, symlink},
     },
     path::{Path, PathBuf},
@@ -60,9 +60,23 @@ fn path_sanitization_and_archive_stem_parsing() -> Result<(), Box<dyn Error>> {
         "C:a",
         "./c:notes",
         "//srv/s/a",
+        "\0",
+        "a\0b",
+        "dir/\0file",
+        "dir\0/file",
+        "dir\\a\0b",
+        "a\0b/../clean",
     ] {
         assert!(sanitized_archive_path(bad).is_err(), "accepted {bad:?}");
     }
+    assert!(
+        sanitized_archive_path(OsStr::from_bytes(b"a\xff\0b")).is_err(),
+        "accepted non-UTF-8 path with NUL"
+    );
+    assert_eq!(
+        sanitized_archive_path(OsStr::from_bytes(b"report-\xff.txt"))?,
+        Path::new(OsStr::from_bytes(b"report-\xff.txt"))
+    );
     for (raw, exp) in [
         ("../marker", "marker"),
         ("safe\\..\\..\\marker", "marker"),
@@ -115,6 +129,11 @@ fn pinned_destination_symlink_confinement_links_and_staging_cleanup() -> Result<
     put(&staging, "second.txt", |p| staging.create_file(p, None))?
         .0
         .write_all(b"second")?;
+    assert!(
+        dest.publish_staging_as_folder(&sname, "bad\0name.zip")
+            .expect_err("NUL folder name rejected")
+            .contains("Invalid extraction folder name")
+    );
     assert_eq!(
         dest.publish_staging_as_folder(&sname, "bundle.zip")?,
         "bundle"
