@@ -122,3 +122,73 @@ fn same_fs_replacing_move_ntfs_aliases_substitution_and_rollback() -> Result<(),
     }
     Ok(())
 }
+
+#[test]
+fn same_fs_replacing_move_without_trash_refuses_before_setting_aside_when_unsafe()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for (preset, dir, trash) in [
+        (
+            Quirks::without_folder_placement as Preset,
+            true,
+            Trash::Unsupported,
+        ),
+        (Quirks::without_placement, false, Trash::Unsupported),
+        (
+            Quirks::without_folder_placement,
+            true,
+            Trash::SucceedsWithoutMoving,
+        ),
+        (
+            Quirks::without_placement,
+            false,
+            Trash::SucceedsWithoutMoving,
+        ),
+    ] {
+        let root = tempfile::tempdir()?;
+        let (src, tgt) = setup_pair(root.path(), dir)?;
+        let orig = inode(&tgt)?;
+        let scope = FsQuirks::install(
+            root.path(),
+            Quirks {
+                trash,
+                fs_type: Some(FUSE_SUPER_MAGIC),
+                ..preset()
+            },
+        );
+        let (res, rep) = replace_reporting(&src, &tgt, true);
+        let err = res.expect_err("unsafe same-mount replacing move must refuse upfront");
+        assert!(
+            err.message().contains("replaced safely"),
+            "unexpected error for dir={dir}, trash={trash:?}: {}",
+            err.message()
+        );
+        assert!(rep.is_empty());
+        assert!(
+            !scope.used_name(".strata-originals-*"),
+            "target must not be moved into .strata-originals-* when set-aside is unsafe"
+        );
+        assert!(originals_folder(root.path())?.is_none());
+        assert_eq!(inode(&tgt)?, orig);
+        expect_left(&tgt, dir, b"old", &["source", "target"]);
+        assert_eq!(read_item(&src, dir)?, b"new");
+    }
+
+    // Files remain replaceable on a mount that only lacks folder placement.
+    let root = tempfile::tempdir()?;
+    let (src, tgt) = setup_pair(root.path(), false)?;
+    let moved = inode(&src)?;
+    let _scope = FsQuirks::install(
+        root.path(),
+        without_trash(FUSE_SUPER_MAGIC, Quirks::without_folder_placement()),
+    );
+    let (res, rep) = replace_reporting(&src, &tgt, true);
+    assert!(
+        res.is_ok()
+            && rep == [ReplacedOriginal::Deleted]
+            && inode(&tgt)? == moved
+            && !src.exists()
+            && originals_folder(root.path())?.is_none()
+    );
+    Ok(())
+}
