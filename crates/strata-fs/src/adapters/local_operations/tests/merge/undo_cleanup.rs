@@ -943,8 +943,8 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
     assert_eq!(placed_paths(&placed), [dst.join("a/first.txt")]);
     drop(_lim);
 
-    // Merging onto a Renewed mount (vfat) where renaming staged entries renews st_ino
-    // must still record the undo PlacedSnapshot instead of failing Ownership::unchanged.
+    // vfat renumbers a staged entry when it is renamed into place; the merge still records it
+    // for Undo.
     for is_dir in [false, true] {
         let (_r, sources, dst) = dirs()?;
         let name = if is_dir { "sub" } else { "notes.txt" };

@@ -245,7 +245,7 @@ fn unreadable_target_dir_on_sync_dir_mount_does_not_climb_to_parent() -> Result<
         fs::write(&f, b"a")?;
 
         let _s = FsQuirks::install(&src, Quirks::default());
-        // Fail only the first OpenDir(".") (on `drop`), leaving parent `mount` readable.
+        // Only `drop` refuses to open; its parent `mount` stays readable.
         let mq = FsQuirks::install(
             &mount,
             Quirks {

@@ -267,7 +267,7 @@ fn direct_rename_non_moving_io_on_case_alias_returns_io_error() -> Result<(), Bo
 }
 
 #[test]
-fn case_only_symlink_rename_verifies_link_target_on_renewed() -> Result<(), Box<dyn Error>> {
+fn case_only_symlink_rename_succeeds_where_renames_renumber() -> Result<(), Box<dyn Error>> {
     let root = tempfile::tempdir()?;
     let target = root.path().join("Report");
     let q = q_after(
