@@ -280,3 +280,67 @@ fn keep_mode_refuses_renaming_children_in_merge_and_undo() -> Result<(), Box<dyn
     }
     Ok(())
 }
+
+#[test]
+fn restore_native_names_reports_stranded_saved_as_and_unwrapped_error() -> Result<(), Box<dyn Error>>
+{
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let (origin, moved) = (root.path().join("o"), root.path().join("m/p"));
+    let proj = origin.join("p");
+    fs::create_dir(&origin)?;
+    fs::create_dir_all(&moved)?;
+    let source = moved.join("report.txt");
+    fs::write(&source, b"data")?;
+    let orig_inode = inode(&source);
+
+    let _s = FsQuirks::install(
+        root.path(),
+        Quirks {
+            case_insensitive: true,
+            fail: vec![
+                (Op::Rename, "Report.txt", 1, Errno::IO),
+                (Op::Rename, "report.txt", 1, Errno::IO),
+            ],
+            ..Quirks::default()
+        },
+    );
+    let rec = MoveRecord {
+        original: Location::local(&proj),
+        current: Location::local(&moved),
+        renamed: vec![RenamedItem {
+            requested: Location::local(moved.join("Report.txt")),
+            saved_as: Location::local(moved.join("report.txt")),
+            cause: RenameCause::Alias,
+        }],
+        replaced: None,
+    };
+    let ev = undo_move(undo_request(1592, vec![fail_if_exists(rec)]));
+    assert_pasted(&ev, "stranded restore");
+
+    let [originals] = names(&proj)?.try_into().map_err(|_| "one stranded dir")?;
+    assert!(originals.starts_with(".strata-originals-"), "{originals}");
+    let stranded_path = proj.join(&originals).join("report.txt");
+    assert_eq!(inode(&stranded_path), orig_inode);
+    assert_eq!(fs::read(&stranded_path)?, b"data");
+
+    let rep = followed_report(&ev);
+    assert_eq!(rep.kept.len(), 1, "{rep:?}");
+    assert_eq!(
+        rep.kept[0].location,
+        Location::local(proj.join("Report.txt"))
+    );
+    let KeptCause::NameNotRestored { saved_as, error } = &rep.kept[0].cause else {
+        panic!("expected NameNotRestored, got {:?}", rep.kept[0].cause);
+    };
+    assert_eq!(saved_as, &Location::local(&stranded_path));
+    assert_eq!(
+        error,
+        &crate::services::error_detail(crate::i18n::tr("A device input/output error occurred"))
+    );
+    assert!(
+        !error.contains(&originals),
+        "error should not double-wrap: {error}"
+    );
+    Ok(())
+}

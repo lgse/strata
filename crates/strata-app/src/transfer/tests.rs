@@ -551,3 +551,63 @@ mod dock_focus;
 mod preparing;
 mod tenxer_move;
 mod window_dock;
+
+#[test]
+fn report_formats_name_not_restored_for_stranded_and_direct_paths() {
+    let stranded = TransferReport {
+        kept: vec![KeptItem {
+            location: Location::local("/origin/p/Report.txt"),
+            cause: KeptCause::NameNotRestored {
+                saved_as: Location::local("/origin/p/.strata-originals-abc123/report.txt"),
+                error: "A device input/output error occurred".into(),
+            },
+        }],
+        ..TransferReport::default()
+    };
+    let rendered = super::reported(&stranded).expect("stranded report");
+    assert!(
+        rendered.contains(
+            "• “.strata-originals-abc123/report.txt” could not be renamed back to “Report.txt”: A device input/output error occurred"
+        ),
+        "unexpected stranded report: {rendered}"
+    );
+    assert!(
+        !rendered.contains("Could not rename"),
+        "report should not double-wrap: {rendered}"
+    );
+
+    let direct = TransferReport {
+        kept: vec![KeptItem {
+            location: Location::local("/origin/p/failed:3"),
+            cause: KeptCause::NameNotRestored {
+                saved_as: Location::local("/origin/p/failed_3"),
+                error: "Permission denied".into(),
+            },
+        }],
+        ..TransferReport::default()
+    };
+    let rendered_direct = super::reported(&direct).expect("direct report");
+    assert!(
+        rendered_direct
+            .contains("• “failed_3” could not be renamed back to “failed:3”: Permission denied"),
+        "unexpected direct report: {rendered_direct}"
+    );
+
+    let remote = TransferReport {
+        kept: vec![KeptItem {
+            location: Location::uri("smb://server/share/item:1.txt"),
+            cause: KeptCause::NameNotRestored {
+                saved_as: Location::uri("smb://server/share/item_1.txt"),
+                error: "Operation not supported".into(),
+            },
+        }],
+        ..TransferReport::default()
+    };
+    let rendered_remote = super::reported(&remote).expect("remote report");
+    assert!(
+        rendered_remote.contains(
+            "• “item_1.txt” could not be renamed back to “item:1.txt”: Operation not supported"
+        ),
+        "unexpected remote report: {rendered_remote}"
+    );
+}
