@@ -18,10 +18,14 @@ mod uri;
 pub(super) use shorthand::unsupported_shorthand_message;
 use uri::{is_uri_like, location_from_uri, virtual_root};
 
+pub const UNSUPPORTED_HOME_SHORTHAND: &str =
+    "Only ~ and ~/ paths are supported for the current user's home directory.";
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParsedLocationInput {
     pub location: Location,
-    /// Whether the parsed local path ended with an explicit `/` before normalization.
+    /// Whether the parsed local path ended with an explicit directory marker (`/` or `/.`)
+    /// before lexical normalization.
     pub trailing_slash: bool,
 }
 
@@ -45,7 +49,7 @@ pub(super) fn location_from_input_with_home(
 }
 
 /// Parses typed or pasted location input while preserving whether a local path
-/// ended with an explicit trailing `/` before lexical normalization.
+/// ended with an explicit trailing `/` or `/.` before lexical normalization.
 pub fn parse_location_input(
     input: &str,
     base: Option<&Path>,
@@ -75,12 +79,17 @@ pub fn parse_location_input_with_home(
     if let Some(message) = path.to_str().and_then(unsupported_shorthand_message) {
         return Err(LocationValidationError::UnsupportedShorthand(message));
     }
-    let trailing_slash = path.as_os_str().as_bytes().ends_with(b"/");
+    let trailing_slash = has_trailing_directory_marker(&path);
     let resolved = resolved_local_path(path, base, home)?;
     Ok(ParsedLocationInput {
         location: Location::local(lexically_normalized(&resolved)),
         trailing_slash,
     })
+}
+
+pub(super) fn has_trailing_directory_marker(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_bytes();
+    bytes.ends_with(b"/") || bytes.ends_with(b"/.")
 }
 
 /// Whether `input` names a path, home shorthand, URI, or unsupported network shorthand
@@ -103,7 +112,7 @@ pub fn is_path_like_input(input: &str) -> bool {
     shell_word::unquoted(trimmed).is_some_and(|word| {
         let word = word.trim_ascii();
         word.contains(&b'/')
-            || word.starts_with(b"~")
+            || word == b"~"
             || std::str::from_utf8(word)
                 .ok()
                 .and_then(unsupported_shorthand_message)
@@ -112,7 +121,7 @@ pub fn is_path_like_input(input: &str) -> bool {
 }
 
 fn has_path_marker(text: &str) -> bool {
-    text.contains('/') || text.starts_with('~')
+    text.contains('/') || text == "~"
 }
 
 fn resolved_local_path(
@@ -130,7 +139,7 @@ fn resolved_local_path(
     }
     if bytes.starts_with(b"~") {
         return Err(LocationValidationError::UnsupportedShorthand(
-            "Only ~ and ~/ paths are supported for the current user's home directory.",
+            UNSUPPORTED_HOME_SHORTHAND,
         ));
     }
     Ok(match base.filter(|_| path.is_relative()) {

@@ -9,8 +9,9 @@ pub use browser::{
     SelectionUpdate, VisibleDepths, VisualKind,
 };
 pub use browser::{
-    ParsedLocationInput, folder_destination_texts, is_path_like_input, parse_location_input,
-    parse_location_input_with_home, trash_destination_texts, typed_location_uri,
+    ParsedLocationInput, UNSUPPORTED_HOME_SHORTHAND, folder_destination_texts, is_path_like_input,
+    parse_location_input, parse_location_input_with_home, trash_destination_texts,
+    typed_location_uri,
 };
 pub use navigation::{
     EntryInsertion, EntrySplice, FolderSortResolver, compare_display_names, compare_type_groups,

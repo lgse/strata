@@ -7,6 +7,7 @@ use std::{
 
 use rune::Tx;
 use strata_core::model::Location;
+use strata_fs::app::UNSUPPORTED_HOME_SHORTHAND;
 
 use super::{
     Chosen, MODULE, accept_uris, active, chooser_request, click_node_by_key, finish_uris, open_one,
@@ -32,6 +33,7 @@ struct PathFixture {
     report: PathBuf,
     photo: PathBuf,
     nested: PathBuf,
+    tilde_draft: PathBuf,
     home_file: PathBuf,
     outside_dir: PathBuf,
     outside_file: PathBuf,
@@ -39,6 +41,7 @@ struct PathFixture {
     confined_file: PathBuf,
     confined_escape_dir: PathBuf,
     confined_escape_file: PathBuf,
+    confined_dangling_escape: PathBuf,
 }
 
 impl PathFixture {
@@ -56,12 +59,14 @@ impl PathFixture {
         let report = spaced_dir.join("report.txt");
         let photo = spaced_dir.join("photo.png");
         let nested = sub.join("nested.txt");
+        let tilde_draft = start.join("~draft.txt");
         let outside_file = outside_dir.join("secret.txt");
         let confined_file = confined_root.join("inside.txt");
         for (file, body) in [
             (&report, "report"),
             (&photo, "png"),
             (&nested, "nested"),
+            (&tilde_draft, "draft"),
             (&outside_file, "secret"),
             (&confined_file, "inside"),
         ] {
@@ -71,8 +76,10 @@ impl PathFixture {
         std::fs::write(&home_file, "home").unwrap();
         let confined_escape_dir = confined_root.join("escape-dir");
         let confined_escape_file = confined_root.join("escape-file.txt");
+        let confined_dangling_escape = confined_root.join("dangling-escape.txt");
         symlink(&outside_dir, &confined_escape_dir).unwrap();
         symlink(&outside_file, &confined_escape_file).unwrap();
+        symlink(outside_dir.join("missing.txt"), &confined_dangling_escape).unwrap();
         Self {
             _root: root,
             start,
@@ -80,6 +87,7 @@ impl PathFixture {
             report,
             photo,
             nested,
+            tilde_draft,
             home_file,
             outside_dir,
             outside_file,
@@ -87,6 +95,7 @@ impl PathFixture {
             confined_file,
             confined_escape_dir,
             confined_escape_file,
+            confined_dangling_escape,
         }
     }
 }
@@ -114,14 +123,6 @@ fn wait_error(h: &mut Offscreen, expected: &str) {
         "expected error {expected:?}, got {:?}",
         active(h).error
     );
-}
-
-fn wait_any_error(h: &mut Offscreen) -> String {
-    assert!(h.run_until(PATIENCE, |h| {
-        let c = active(h);
-        !c.destination_check && c.error.is_some()
-    }));
-    active(h).error.clone().unwrap()
 }
 
 fn open_recent(h: &mut Offscreen) {
@@ -170,6 +171,7 @@ fn verify_open_valid_paths(ui: UiThread, fx: &PathFixture) {
         (uri, &fx.report),
         (localhost_uri, &fx.report),
         (tilde, &fx.home_file),
+        ("~draft.txt".into(), &fx.tilde_draft),
         ("sub/nested.txt".into(), &fx.nested),
         ("../My Dir/report.txt".into(), &fx.report),
     ];
@@ -178,49 +180,65 @@ fn verify_open_valid_paths(ui: UiThread, fx: &PathFixture) {
     }
 }
 
-fn verify_open_dirs_errors_and_recent(ui: UiThread, fx: &PathFixture) {
-    let req = open_one(&fx.start, vec![pat_filter("Text", "*.txt")]);
-    let (mut h, chosen) = spawn_chooser(ui, "list", "", req, None);
-
+fn verify_open_dirs(h: &mut Offscreen, chosen: &Chosen, fx: &PathFixture) {
     for typed in [
         fx.spaced_dir.to_string_lossy().into_owned(),
         format!("{}/", fx.spaced_dir.display()),
+        format!("{}/.", fx.spaced_dir.display()),
     ] {
         h.app().open(Location::local(&fx.start));
         assert!(h.run_until(PATIENCE, |h| {
             h.app().browser().active_location() == Some(Location::local(&fx.start))
         }));
-        set_name(&mut h, &typed, true);
-        trigger_accept(&mut h);
+        set_name(h, &typed, true);
+        trigger_accept(h);
         let target = Location::local(&fx.spaced_dir);
         assert!(h.run_until(PATIENCE, |h| {
             !active(h).destination_check
                 && h.app().browser().active_location() == Some(target.clone())
         }));
-        assert!(chosen.borrow().is_none() && active(&h).name.text.is_empty());
+        assert!(chosen.borrow().is_none() && active(h).name.text.is_empty());
     }
+}
+
+fn verify_open_dirs_errors_and_recent(ui: UiThread, fx: &PathFixture) {
+    let req = open_one(&fx.start, vec![pat_filter("Text", "*.txt")]);
+    let (mut h, chosen) = spawn_chooser(ui, "list", "", req, None);
+    verify_open_dirs(&mut h, &chosen, fx);
 
     let trailing_file = format!("{}/", fx.report.display());
+    let trailing_dot_file = format!("{}/.", fx.report.display());
+    let trailing_dot_uri = format!("{}/.", local_uri(&fx.report).unwrap());
     let missing_dir = format!("{}/missing/", fx.start.display());
+    let missing_dot = format!("{}/missing/.", fx.start.display());
     let missing_file = format!("{}/missing.txt", fx.start.display());
     let wrong_filter = fx.photo.to_string_lossy().into_owned();
     for (typed, expected) in [
         (trailing_file, "Choose an existing, accessible file"),
+        (trailing_dot_file, "Choose an existing, accessible file"),
+        (trailing_dot_uri, "Choose an existing, accessible file"),
         (missing_dir, "Choose an existing, accessible file"),
+        (missing_dot, "Choose an existing, accessible file"),
         (missing_file, "Choose an existing, accessible file"),
         (wrong_filter, "The file does not match the selected filter"),
         ("smb://host/share/file.txt".into(), LOCAL_ONLY_REFUSAL),
+        ("smb://user:pass@host/share".into(), LOCAL_ONLY_REFUSAL),
+        (
+            "https://user:pass@example.com/a.png".into(),
+            LOCAL_ONLY_REFUSAL,
+        ),
+        ("s3://bucket/key".into(), LOCAL_ONLY_REFUSAL),
+        ("file://otherhost/tmp/a.txt".into(), LOCAL_ONLY_REFUSAL),
+        (r"\\host\share".into(), LOCAL_ONLY_REFUSAL),
+        ("user@host:path".into(), LOCAL_ONLY_REFUSAL),
+        ("~other/file.txt".into(), UNSUPPORTED_HOME_SHORTHAND),
+        ("file:///tmp/a%2Fb".into(), "Enter a valid URI."),
     ] {
         set_name(&mut h, &typed, true);
         trigger_accept(&mut h);
         wait_error(&mut h, expected);
         assert!(chosen.borrow().is_none() && active(&h).name.text == typed);
     }
-
-    set_name(&mut h, "~other/file.txt", true);
-    trigger_accept(&mut h);
-    let msg = wait_any_error(&mut h);
-    assert!(!msg.is_empty() && chosen.borrow().is_none());
 
     open_recent(&mut h);
     set_name(&mut h, "sub/nested.txt", true);
@@ -299,6 +317,7 @@ fn verify_save_valid_paths(ui: UiThread, fx: &PathFixture) {
     let target_localhost = fx.spaced_dir.join("new-localhost.txt");
     let target_home = crate::launch::home_directory().join("chooser-save-home.txt");
     let target_rel = fx.start.join("sub").join("rel-save.txt");
+    let target_tilde_name = fx.start.join("~$report.docx");
 
     let cases = [
         (target_plain.to_string_lossy().into_owned(), target_plain),
@@ -309,6 +328,7 @@ fn verify_save_valid_paths(ui: UiThread, fx: &PathFixture) {
         (local_uri(&target_uri).unwrap(), target_uri),
         (file_localhost_uri(&target_localhost), target_localhost),
         ("~/chooser-save-home.txt".into(), target_home),
+        ("~$report.docx".into(), target_tilde_name),
         ("sub/rel-save.txt".into(), target_rel),
     ];
     for (typed, expected) in cases {
@@ -349,11 +369,12 @@ fn verify_save_overwrite_and_navigation(ui: UiThread, fx: &PathFixture) {
         assert!(chosen.borrow().is_none());
     }
 
-    // Existing directory (with or without trailing slash) navigates, clears Name, focuses Name.
+    // Existing directory (with or without trailing `/` / `/.`) navigates, clears and focuses Name.
     let (mut h, chosen) = spawn_chooser(ui, "list", "", save_req(&fx.start, Some("x.txt")), None);
     for typed in [
         fx.spaced_dir.to_string_lossy().into_owned(),
         format!("{}/", fx.spaced_dir.display()),
+        format!("{}/.", fx.spaced_dir.display()),
     ] {
         h.app().open(Location::local(&fx.start));
         assert!(h.run_until(PATIENCE, |h| {
@@ -377,11 +398,14 @@ fn verify_save_overwrite_and_navigation(ui: UiThread, fx: &PathFixture) {
     }
 }
 
-fn verify_save_errors_recent_and_confined(ui: UiThread, fx: &PathFixture) {
+fn verify_save_errors_and_recent(ui: UiThread, fx: &PathFixture) {
     let (mut h, chosen) = spawn_chooser(ui, "list", "", save_req(&fx.start, None), None);
 
     let trailing_file = format!("{}/", fx.report.display());
+    let trailing_dot_file = format!("{}/.", fx.report.display());
+    let trailing_dot_uri = format!("{}/.", local_uri(&fx.report).unwrap());
     let missing_dir = format!("{}/missing-dir/", fx.start.display());
+    let missing_dot = format!("{}/missing-dir/.", fx.start.display());
     for (typed, expected, expect_name_error) in [
         (
             "https://example.com/file.txt".into(),
@@ -390,12 +414,35 @@ fn verify_save_errors_recent_and_confined(ui: UiThread, fx: &PathFixture) {
         ),
         ("smb://host/share/file.txt".into(), LOCAL_ONLY_REFUSAL, true),
         (
+            "smb://user:pass@host/share".into(),
+            LOCAL_ONLY_REFUSAL,
+            true,
+        ),
+        (
+            "https://user:pass@example.com/a.png".into(),
+            LOCAL_ONLY_REFUSAL,
+            true,
+        ),
+        ("s3://bucket/key".into(), LOCAL_ONLY_REFUSAL, true),
+        (
+            "file://otherhost/tmp/a.txt".into(),
+            LOCAL_ONLY_REFUSAL,
+            true,
+        ),
+        (r"\\host\share".into(), LOCAL_ONLY_REFUSAL, true),
+        ("user@host:path".into(), LOCAL_ONLY_REFUSAL, true),
+        ("~other/file.txt".into(), UNSUPPORTED_HOME_SHORTHAND, true),
+        ("file:///tmp/a%2Fb".into(), "Enter a valid URI.", true),
+        (
             format!("{}/bad\0name.txt", fx.start.display()),
             "Names cannot contain NUL characters",
             true,
         ),
         (trailing_file, "Choose an accessible local folder", true),
+        (trailing_dot_file, "Choose an accessible local folder", true),
+        (trailing_dot_uri, "Choose an accessible local folder", true),
         (missing_dir, "Choose an accessible local folder", true),
+        (missing_dot, "Choose an accessible local folder", true),
         (
             format!("{}/no-such-parent/out.txt", fx.start.display()),
             "Choose an accessible local folder",
@@ -412,22 +459,23 @@ fn verify_save_errors_recent_and_confined(ui: UiThread, fx: &PathFixture) {
             assert_eq!(h.runtime().presented_focus_key(), Some(NAME_KEY), "{typed}");
         }
     }
+    verify_save_recent(&mut h, &chosen, fx);
+}
 
-    open_recent(&mut h);
-    set_name(&mut h, "sub/from-recent.txt", true);
-    trigger_accept(&mut h);
-    wait_error(&mut h, "Choose an accessible local folder");
-    assert!(active(&h).name_error.is_some() && chosen.borrow().is_none());
+fn verify_save_recent(h: &mut Offscreen, chosen: &Chosen, fx: &PathFixture) {
+    open_recent(h);
+    set_name(h, "sub/from-recent.txt", true);
+    trigger_accept(h);
+    wait_error(h, "Choose an accessible local folder");
+    assert!(active(h).name_error.is_some() && chosen.borrow().is_none());
 
     let from_recent = fx.spaced_dir.join("from-recent.txt");
-    set_name(&mut h, &from_recent.to_string_lossy(), true);
-    assert_eq!(
-        accept_uris(&mut h, &chosen),
-        [local_uri(&from_recent).unwrap()]
-    );
+    set_name(h, &from_recent.to_string_lossy(), true);
+    assert_eq!(accept_uris(h, chosen), [local_uri(&from_recent).unwrap()]);
+}
 
-    // Confined Save rejects outside-root and escaping-symlink paths, accepts inside-root.
-    let (mut ch, cchosen) = spawn_chooser(
+fn verify_save_confined(ui: UiThread, fx: &PathFixture) {
+    let (mut h, chosen) = spawn_chooser(
         ui,
         "list",
         "",
@@ -444,16 +492,18 @@ fn verify_save_errors_recent_and_confined(ui: UiThread, fx: &PathFixture) {
             .to_string_lossy()
             .into_owned(),
         fx.confined_escape_dir.to_string_lossy().into_owned(),
+        fx.confined_escape_file.to_string_lossy().into_owned(),
+        fx.confined_dangling_escape.to_string_lossy().into_owned(),
     ] {
-        set_name(&mut ch, &typed, true);
-        trigger_accept(&mut ch);
-        wait_error(&mut ch, OUTSIDE_ROOT);
-        assert!(cchosen.borrow().is_none());
+        set_name(&mut h, &typed, true);
+        trigger_accept(&mut h);
+        wait_error(&mut h, OUTSIDE_ROOT);
+        assert!(chosen.borrow().is_none(), "should not complete: {typed}");
     }
     let inside_new = fx.confined_root.join("new-inside.txt");
-    set_name(&mut ch, &inside_new.to_string_lossy(), true);
+    set_name(&mut h, &inside_new.to_string_lossy(), true);
     assert_eq!(
-        accept_uris(&mut ch, &cchosen),
+        accept_uris(&mut h, &chosen),
         [local_uri(&inside_new).unwrap()]
     );
 }
@@ -531,7 +581,8 @@ fn save_dialog_name_field_full_paths_overwrite_navigation_and_regressions() {
             let fx = PathFixture::new();
             verify_save_valid_paths(ui, &fx);
             verify_save_overwrite_and_navigation(ui, &fx);
-            verify_save_errors_recent_and_confined(ui, &fx);
+            verify_save_errors_and_recent(ui, &fx);
+            verify_save_confined(ui, &fx);
             verify_save_regressions(ui, &fx);
         },
     );

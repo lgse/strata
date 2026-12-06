@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::os::unix::ffi::OsStrExt;
-
-use super::ParsedLocationInput;
+use super::{ParsedLocationInput, has_trailing_directory_marker};
 use crate::{
     model::{Location, lexically_normalized},
     services::{LocationValidationError, validate_uri_credentials},
@@ -57,7 +55,7 @@ fn location_from_file_uri(uri: &str) -> Result<ParsedLocationInput, LocationVali
             "A file:// URI must name a file on this computer. Use smb:// or sftp:// for another computer.",
         ));
     }
-    let trailing_slash = path.as_os_str().as_bytes().ends_with(b"/");
+    let trailing_slash = has_trailing_directory_marker(&path);
     Ok(ParsedLocationInput {
         location: Location::local(lexically_normalized(&path)),
         trailing_slash,

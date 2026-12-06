@@ -61,8 +61,8 @@ pub use freshness::{FreshnessInput, Presence, VisibleDepths};
 #[cfg(test)]
 use location_input::location_from_input_with_home;
 pub use location_input::{
-    ParsedLocationInput, is_path_like_input, parse_location_input, parse_location_input_with_home,
-    typed_location_uri,
+    ParsedLocationInput, UNSUPPORTED_HOME_SHORTHAND, is_path_like_input, parse_location_input,
+    parse_location_input_with_home, typed_location_uri,
 };
 pub use operation_start::{folder_destination_texts, trash_destination_texts};
 use publication::{PublicationPlan, PublishTerminal, StagedPublish};
