@@ -126,20 +126,22 @@ fn open_directory_target<Fd: AsFd>(
     let opened = fs()
         .stat_fd(handle.as_fd())
         .map_err(|error| recheck_failed(name, error))?;
+    let list = || fs().names(Entry::new(&handle, OsStr::new(".")));
     // A subvolume is no mount, so only its device number tells it apart. One the user picked
-    // is theirs to delete; one met on the way down is not.
+    // is theirs to delete; one met on the way down is not, unless it is empty, as the folder
+    // a btrfs snapshot keeps in place of a nested subvolume is.
     if in_deleted_folder {
         let parent_stat = fs()
             .stat_fd(parent.as_fd())
             .map_err(|error| recheck_failed(name, error))?;
-        if opened.identity.device != parent_stat.identity.device {
+        if opened.identity.device != parent_stat.identity.device
+            && !list().is_ok_and(|children| children.is_empty())
+        {
             return Err(LocalDeleteError::refused(name, separate_volume()));
         }
     }
     ensure_expected_local_identity(parent, name, &opened, expected)?;
-    let children = fs()
-        .names(Entry::new(&handle, OsStr::new(".")))
-        .map_err(os_error_text)?;
+    let children = list().map_err(os_error_text)?;
     Ok(LocalDeleteStep::Directory { handle, children })
 }
 

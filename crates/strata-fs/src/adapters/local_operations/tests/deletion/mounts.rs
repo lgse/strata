@@ -47,7 +47,7 @@ fn assert_device_boundary_refusal() -> Result<(), Box<dyn Error>> {
     let subvol = tree.join("sub/subvol");
     fs::create_dir_all(&subvol)?;
     fs::write(subvol.join("sentinel"), b"keep")?;
-    let scope = FsQuirks::install(
+    let _scope = FsQuirks::install(
         &subvol,
         Quirks {
             own_device: true,
@@ -73,16 +73,19 @@ fn assert_device_boundary_refusal() -> Result<(), Box<dyn Error>> {
     assert_eq!(
         *blocker,
         Some(crate::services::DeleteBlocker {
-            root: tree,
+            root: tree.clone(),
             child: "sub/subvol".into(),
             one_of_several: false,
         })
     );
-    assert_eq!(scope.count(Op::Names), 0);
     assert_eq!(fs::read(subvol.join("sentinel"))?, b"keep");
 
     perm_del(subvol.clone(), None)?;
     assert!(!subvol.exists());
+
+    fs::create_dir(&subvol)?;
+    perm_del(tree.clone(), None)?;
+    assert!(!tree.exists());
     Ok(())
 }
 
