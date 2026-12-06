@@ -158,7 +158,7 @@ pub(super) fn fill(
 }
 
 #[derive(Default)]
-pub(super) struct Created(pub(super) Mutex<HashMap<PathBuf, LocalFileIdentity>>);
+pub(super) struct Created(pub(super) Mutex<BTreeMap<PathBuf, LocalFileIdentity>>);
 
 impl Created {
     pub(super) fn add(&self, path: PathBuf, identity: LocalFileIdentity) {
@@ -184,11 +184,12 @@ impl Created {
                 .find(|(path, id)| **id == current && path.parent() == Some(parent))
                 .map(|(path, id)| (path.as_path(), *id))?,
         };
+        // Paths order by component, so everything beneath a folder follows it directly.
         let descendants = if identity.kind == FileType::Directory {
-            made.iter()
-                .filter_map(|(path, id)| {
+            made.range::<Path, _>((Bound::Excluded(root_path), Bound::Unbounded))
+                .map_while(|(path, id)| {
                     let relative = path.strip_prefix(root_path).ok()?;
-                    (!relative.as_os_str().is_empty()).then(|| (relative.to_path_buf(), *id))
+                    Some((relative.to_path_buf(), *id))
                 })
                 .collect()
         } else {
