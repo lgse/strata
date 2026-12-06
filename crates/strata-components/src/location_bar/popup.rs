@@ -2,11 +2,11 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use rune::{Color, El, GrowthSpec, ScrollSpec, Tx, col, icon, memo, row, text};
+use rune::{Color, El, GrowthSpec, PointerButton, ScrollSpec, Tx, col, icon, memo, row, text};
 use rune_kit::{Placement, popover};
 use strata_kit::look::Look;
 
-use super::build::{Access, Ctx, Emit, field_key, option_key, route};
+use super::build::{Access, Ctx, Emit, field_key, option_key, pressed_inside, route};
 use super::data::Candidate;
 use super::state::HandlerSlot;
 use crate::contract::MatchedText;
@@ -53,6 +53,7 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>, width: f32, layer: &mut Vec<El>)
         .scroll_margin(look.space.lg)
         .clip_soft(0.0)
         .child(rows);
+    let popup_access = cx.access;
     let content = col()
         .key(format!("{}-suggestions-panel", cx.key))
         .role("none")
@@ -61,6 +62,9 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>, width: f32, layer: &mut Vec<El>)
         // The entry keeps the keyboard while the pointer picks a row.
         .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
+        .on_any_press(move |s: &mut S, button, p, _| {
+            popup_access(s).set_popup_press(button == PointerButton::Primary && pressed_inside(&p));
+        })
         .instant_changes()
         .child(viewport);
     layer.push(popover::anchored(

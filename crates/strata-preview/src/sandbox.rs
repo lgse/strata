@@ -463,6 +463,7 @@ fn parse_canonical(
         progress,
     };
     let mut poll_progress = || model_progress.poll();
+    let namespace_reported = child.namespace_reported();
     let status = if is_model_thumbnail(operation) {
         model::wait_for_thumbnail(
             child,
@@ -476,6 +477,12 @@ fn parse_canonical(
         wait_for_renderer_reporting(&mut child, cancellation, timeout, &mut poll_progress)?
     };
     if !status.success() {
+        if let Some(error) = runtime_configuration_error(true) {
+            return Err(error);
+        }
+        if !namespace_reported {
+            return Err(sandbox_could_not_start());
+        }
         return Err(renderer_failure(operation, output.path()));
     }
     read_parse_output(request.operation, output.path())
@@ -514,10 +521,46 @@ fn resolve_renderer_executable(
     Ok(snapshot)
 }
 
+const DIAGNOSTICS_POINTER: &str =
+    "%{reason} Open Settings → Diagnostics to check the preview sandbox.";
+
+fn with_diagnostics_pointer(reason: String) -> String {
+    rust_i18n::t!(DIAGNOSTICS_POINTER, reason = reason).into_owned()
+}
+
+/// Matches the pointer as a suffix, so every translation must lead with `%{reason}`.
+pub fn points_to_diagnostics(message: &str) -> bool {
+    message.ends_with(with_diagnostics_pointer(String::new()).trim())
+}
+
 /// Fixed text for a missing or untrusted bubblewrap; the detail names system directories.
 pub fn sandbox_unavailable(detail: &str) -> String {
     tracing::warn!(detail, "the bubblewrap sandbox is unavailable");
-    crate::i18n::tr("The bubblewrap sandbox is not available")
+    with_diagnostics_pointer(crate::i18n::tr(
+        "Bubblewrap (bwrap) isn't installed, so no thumbnails or previews can be shown.",
+    ))
+}
+
+pub(crate) fn sandbox_could_not_start() -> String {
+    with_diagnostics_pointer(crate::i18n::tr(
+        "The sandbox couldn't start. Unprivileged user namespaces may be disabled or restricted, for example by AppArmor.",
+    ))
+}
+
+pub(crate) fn runtime_configuration_error(needs_prlimit: bool) -> Option<String> {
+    let message = match runtime::configuration_problem(runtime::current(), needs_prlimit)? {
+        runtime::ConfigurationProblem::PrlimitMissing { path } => rust_i18n::t!(
+            "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.",
+            path = path
+        )
+        .into_owned(),
+        runtime::ConfigurationProblem::RootMissing { path } => rust_i18n::t!(
+            "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.",
+            path = path
+        )
+        .into_owned(),
+    };
+    Some(with_diagnostics_pointer(message))
 }
 
 pub fn sandbox_start_failed(error: &io::Error) -> String {

@@ -938,6 +938,7 @@
   "package repository returned an invalid version": "a csomagtároló érvénytelen verziót adott vissza",
   "package repository version has no matching stable release": "a csomagtároló verziójához nincs egyező stabil kiadás",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "A prlimit nem található itt: %{path}, így a bélyegképek és előnézetek nem jeleníthetők meg.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "A homokozó előnézetének futtatási útvonala nem található itt: %{path}. Ellenőrizze a STRATA_SANDBOX_ROOT értékét.",
   "the AUR packaging marker contains an invalid package name": "az AUR csomagolási jelölő érvénytelen csomagnevet tartalmaz",
   "the AUR packaging marker does not name a package": "az AUR csomagolási jelölő nem nevez meg csomagot",
   "the AUR response exceeded the size limit": "az AUR válasza túllépte a méretkorlátot",
@@ -1172,5 +1173,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "A(z) „%{name}” már nincs ott, ezért az áthelyezés nem vonható vissza. A lecserélt eredeti még a kukában van.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "A(z) „%{name}” már nincs ott, ezért az áthelyezés nem hajtható végre újra. A lecserélt eredeti még a kukában van.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Az áthelyezett elemek már nincsenek ott, ezért az áthelyezés nem vonható vissza. A lecserélt eredetik még a kukában vannak.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Az áthelyezett elemek már nincsenek ott, ezért az áthelyezés nem hajtható végre újra. A lecserélt eredetik még a kukában vannak."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Az áthelyezett elemek már nincsenek ott, ezért az áthelyezés nem hajtható végre újra. A lecserélt eredetik még a kukában vannak.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} A Beállítások → Diagnosztika menüben ellenőrizheti a homokozó előnézetét."
 }

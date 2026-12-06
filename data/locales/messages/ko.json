@@ -938,6 +938,7 @@
   "package repository returned an invalid version": "패키지 저장소가 잘못된 버전을 반환했습니다",
   "package repository version has no matching stable release": "패키지 저장소 버전과 일치하는 안정 릴리스가 없습니다",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "%{path}에서 prlimit을 찾을 수 없어 썸네일과 미리 보기를 표시할 수 없습니다.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "미리 보기 샌드박스 런타임 경로를 %{path}에서 찾을 수 없습니다. STRATA_SANDBOX_ROOT를 확인하세요.",
   "the AUR packaging marker contains an invalid package name": "AUR 패키징 마커의 패키지 이름이 잘못되었습니다",
   "the AUR packaging marker does not name a package": "AUR 패키징 마커에 패키지 이름이 없습니다",
   "the AUR response exceeded the size limit": "AUR 응답이 크기 제한을 초과했습니다",
@@ -1172,5 +1173,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}” 항목이 더 이상 그 위치에 없어 이동을 실행 취소할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” 항목이 더 이상 그 위치에 없어 이동을 다시 실행할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "이동한 항목이 더 이상 그 위치에 없어 이동을 실행 취소할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "이동한 항목이 더 이상 그 위치에 없어 이동을 다시 실행할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "이동한 항목이 더 이상 그 위치에 없어 이동을 다시 실행할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 설정 → 진단에서 미리보기 샌드박스를 확인하세요."
 }

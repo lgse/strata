@@ -951,6 +951,7 @@
   "The record of the placed item is unreadable": "放置項目的記錄無法讀取",
   "Too many entries to record": "項目過多，無法記錄",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "在 %{path} 找不到 prlimit，因此無法顯示縮圖或預覽。",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "在 %{path} 找不到預覽沙箱的執行階段路徑。請檢查 STRATA_SANDBOX_ROOT。",
   "“%{name}”": "“%{name}”",
   "“%{name}” (device file)": "“%{name}”（裝置檔案）",
   "“%{name}” (named pipe)": "“%{name}”（具名管道）",
@@ -1172,5 +1173,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}” 已不在該位置，因此無法復原移動。被取代的原始項目仍在垃圾桶中。",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” 已不在該位置，因此無法重做移動。被取代的原始項目仍在垃圾桶中。",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "已移動的項目已不在該位置，因此無法復原移動。被取代的原始項目仍在垃圾桶中。",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移動的項目已不在該位置，因此無法重做移動。被取代的原始項目仍在垃圾桶中。"
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移動的項目已不在該位置，因此無法重做移動。被取代的原始項目仍在垃圾桶中。",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 請開啟「設定」→「診斷」檢查預覽沙盒。"
 }

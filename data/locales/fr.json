@@ -923,7 +923,6 @@
   "The audio decoder failed": "Le décodeur audio a échoué",
   "The audio duration is unknown": "La durée de l’audio est inconnue",
   "The background operation returned an unexpected result.": "L’opération en arrière-plan a renvoyé un résultat inattendu.",
-  "The bubblewrap sandbox is not available": "Le bac à sable bubblewrap n’est pas disponible",
   "The change failed.": "La modification a échoué.",
   "The command opened in your terminal. Select Refresh when it finishes.": "La commande s’est ouverte dans votre terminal. Sélectionnez Actualiser une fois qu’elle est terminée.",
   "The connection timed out. Check the host and firewall.": "La connexion a expiré. Vérifiez l’hôte et le pare-feu.",
@@ -1615,5 +1614,6 @@
   "Sorted ascending": "Trié par ordre croissant",
   "Sorted descending": "Trié par ordre décroissant",
   "Another operation is active": "Une autre opération est en cours",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Terminez ou réduisez cette opération avant de retenter la suppression. Les éléments concernés n’ont pas été supprimés."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Terminez ou réduisez cette opération avant de retenter la suppression. Les éléments concernés n’ont pas été supprimés.",
+  "Open Diagnostics": "Ouvrir les diagnostics"
 }

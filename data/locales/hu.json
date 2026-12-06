@@ -923,7 +923,6 @@
   "The audio decoder failed": "A hangdekódoló meghibásodott",
   "The audio duration is unknown": "A hang időtartama ismeretlen",
   "The background operation returned an unexpected result.": "A háttérművelet váratlan eredményt adott vissza.",
-  "The bubblewrap sandbox is not available": "Nem érhető el a bubblewrap homokozó",
   "The change failed.": "Nem sikerült a módosítás.",
   "The command opened in your terminal. Select Refresh when it finishes.": "A parancs megnyílt a terminálban. Válassza a frissítés lehetőséget, amikor befejeződik.",
   "The connection timed out. Check the host and firewall.": "A kapcsolat időtúllépés miatt megszakadt. Ellenőrizze a kiszolgálót és a tűzfalat.",
@@ -1615,5 +1614,6 @@
   "Sorted ascending": "Növekvő sorrendbe rendezve",
   "Sorted descending": "Csökkenő sorrendbe rendezve",
   "Another operation is active": "Egy másik művelet aktív",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Fejezze be vagy minimalizálja azt a műveletet, mielőtt újrapróbálja a törlést. A sikertelen elemek nem lettek törölve."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Fejezze be vagy minimalizálja azt a műveletet, mielőtt újrapróbálja a törlést. A sikertelen elemek nem lettek törölve.",
+  "Open Diagnostics": "Diagnosztika megnyitása"
 }

@@ -938,6 +938,7 @@
   "package repository returned an invalid version": "package repository returned an invalid version",
   "package repository version has no matching stable release": "package repository version has no matching stable release",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "the AUR packaging marker contains an invalid package name",
   "the AUR packaging marker does not name a package": "the AUR packaging marker does not name a package",
   "the AUR response exceeded the size limit": "the AUR response exceeded the size limit",
@@ -1172,5 +1173,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Open Settings → Diagnostics to check the preview sandbox."
 }

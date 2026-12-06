@@ -938,6 +938,7 @@
   "package repository returned an invalid version": "le dépôt de paquets a renvoyé une version non valide",
   "package repository version has no matching stable release": "la version du dépôt de paquets n’a pas de version stable correspondante",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "prlimit est introuvable à l’emplacement %{path}, donc aucune miniature ni aucun aperçu ne peut s’afficher.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "Le chemin d’exécution du bac à sable d’aperçu est introuvable à l’emplacement %{path}. Vérifiez STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "le marqueur de paquet AUR contient un nom de paquet non valide",
   "the AUR packaging marker does not name a package": "le marqueur de paquet AUR ne nomme aucun paquet",
   "the AUR response exceeded the size limit": "la réponse de l’AUR dépasse la taille maximale",
@@ -1172,5 +1173,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "« %{name} » ne s’y trouve plus, le déplacement n’a donc pas pu être annulé. L’original remplacé est toujours dans la corbeille.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "« %{name} » ne s’y trouve plus, le déplacement n’a donc pas pu être rétabli. L’original remplacé est toujours dans la corbeille.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être annulé. Leurs originaux remplacés sont toujours dans la corbeille.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être rétabli. Leurs originaux remplacés sont toujours dans la corbeille."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être rétabli. Leurs originaux remplacés sont toujours dans la corbeille.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Ouvrez Réglages → Diagnostics pour vérifier le bac à sable d’aperçu."
 }

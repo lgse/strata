@@ -938,6 +938,7 @@
   "package repository returned an invalid version": "kho gói trả về phiên bản không hợp lệ",
   "package repository version has no matching stable release": "phiên bản trong kho gói không có bản phát hành ổn định tương ứng",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "Không tìm thấy prlimit tại %{path} nên không thể hiển thị hình thu nhỏ hay bản xem trước.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "Không tìm thấy đường dẫn runtime của sandbox xem trước tại %{path}. Hãy kiểm tra STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "tệp đánh dấu gói AUR chứa tên gói không hợp lệ",
   "the AUR packaging marker does not name a package": "tệp đánh dấu gói AUR không ghi tên gói",
   "the AUR response exceeded the size limit": "phản hồi từ AUR vượt quá giới hạn kích thước",
@@ -1172,5 +1173,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}” không còn ở đó nữa nên không thể hoàn tác thao tác di chuyển. Bản gốc bị thay thế vẫn còn trong Thùng rác.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” không còn ở đó nữa nên không thể làm lại thao tác di chuyển. Bản gốc bị thay thế vẫn còn trong Thùng rác.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Các mục đã di chuyển không còn ở đó nữa nên không thể hoàn tác thao tác di chuyển. Các bản gốc bị thay thế vẫn còn trong Thùng rác.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Các mục đã di chuyển không còn ở đó nữa nên không thể làm lại thao tác di chuyển. Các bản gốc bị thay thế vẫn còn trong Thùng rác."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Các mục đã di chuyển không còn ở đó nữa nên không thể làm lại thao tác di chuyển. Các bản gốc bị thay thế vẫn còn trong Thùng rác.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Mở Cài đặt → Chẩn đoán để kiểm tra sandbox xem trước."
 }
