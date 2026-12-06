@@ -56,7 +56,10 @@ fn same_entry(source: &gio::File, target: &gio::File) -> bool {
         return false;
     }
     if source_name == target_name {
-        return true;
+        return matches!(
+            (std::fs::symlink_metadata(&source_path), std::fs::symlink_metadata(&target_path)),
+            (Ok(source), Ok(target)) if file_identity(&source) == file_identity(&target)
+        );
     }
     let Ok(dir) = open_local_parent_directory(target_parent) else {
         return false;

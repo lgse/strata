@@ -203,6 +203,42 @@ fn alias_inode_quirks(trash: Trash) -> Quirks {
     }
 }
 
+#[test]
+fn a_same_named_item_is_replaced_between_folders_that_report_one_identity()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for dir in [false, true] {
+        let root = tempfile::tempdir()?;
+        let (snapshot, live) = (
+            root.path().join("snapshot/docs"),
+            root.path().join("live/docs"),
+        );
+        fs::create_dir_all(&snapshot)?;
+        fs::create_dir_all(&live)?;
+        let (src, tgt) = (snapshot.join("item"), live.join("item"));
+        write_item(&src, dir, b"snapshot")?;
+        write_item(&tgt, dir, b"live")?;
+        let _scope = FsQuirks::install(
+            root.path(),
+            without_trash(
+                NFS_SUPER_MAGIC,
+                Quirks {
+                    twin_folders: Some("docs"),
+                    ..Quirks::default()
+                },
+            ),
+        );
+        let (res, rep) = replace_reporting(&src, &tgt, false);
+        assert!(
+            res.is_ok() && rep == [ReplacedOriginal::Deleted],
+            "dir={dir}: {res:?}, {rep:?}"
+        );
+        assert_eq!(read_item(&tgt, dir)?, b"snapshot");
+        assert_eq!(read_item(&src, dir)?, b"snapshot");
+    }
+    Ok(())
+}
+
 fn plan_replace_is_some(src: &Path, tgt: &Path, mv: bool) -> Result<bool, glib::Error> {
     use super::super::super::replacement::plan_replace;
 

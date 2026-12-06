@@ -138,7 +138,7 @@ impl Inspected {
             return false;
         }
         if self.source_name == self.target_name {
-            return true;
+            return self.source.identity == self.target.identity;
         }
         // Only case-matching spellings can alias with distinct inode numbers (FUSE without
         // `use_ino`); avoid forced stats and directory scans for unrelated names.
