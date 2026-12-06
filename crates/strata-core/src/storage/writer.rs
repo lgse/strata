@@ -45,15 +45,32 @@ struct Save {
 
 enum Task {
     Run(Job),
-    Save(PathBuf),
+    Save { path: PathBuf, save: Save },
 }
 
 #[derive(Default)]
 struct Queue {
     tasks: VecDeque<Task>,
-    saves: HashMap<PathBuf, Save>,
     running: bool,
     submitted: u64,
+}
+
+impl Queue {
+    /// Finds a pending save for `path` that can absorb a newer save without
+    /// reordering across any intervening `Task::Run` barrier.
+    fn pending_save(&mut self, path: &Path) -> Option<&mut Save> {
+        for task in self.tasks.iter_mut().rev() {
+            match task {
+                Task::Run(_) => return None,
+                Task::Save {
+                    path: existing,
+                    save,
+                } if existing == path => return Some(save),
+                Task::Save { .. } => {}
+            }
+        }
+        None
+    }
 }
 
 pub struct Writer {
@@ -85,26 +102,21 @@ impl Writer {
     fn work(&self) {
         let mut queue = self.lock();
         loop {
-            let task = match queue.tasks.pop_front() {
-                Some(Task::Run(job)) => job,
-                Some(Task::Save(path)) => {
-                    let Some(save) = queue.saves.remove(&path) else {
-                        continue;
-                    };
-                    Box::new(move || self.write(&path, save)) as Box<dyn FnOnce() + Send + '_>
-                }
-                None => {
-                    self.idle.notify_all();
-                    queue = self
-                        .wake
-                        .wait(queue)
-                        .unwrap_or_else(PoisonError::into_inner);
-                    continue;
-                }
+            let Some(task) = queue.tasks.pop_front() else {
+                self.idle.notify_all();
+                queue = self
+                    .wake
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner);
+                continue;
             };
             queue.running = true;
             drop(queue);
-            if std::panic::catch_unwind(AssertUnwindSafe(task)).is_err() {
+            let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| match task {
+                Task::Run(job) => job(),
+                Task::Save { path, save } => self.write(&path, save),
+            }));
+            if outcome.is_err() {
                 tracing::error!("a settings file job panicked");
             }
             queue = self.lock();
@@ -218,24 +230,28 @@ impl Writer {
     ) -> oneshot::Receiver<io::Result<Option<FileStamp>>> {
         let (send, receive) = oneshot::channel();
         let mut queue = self.lock();
-        if let Some(waiting) = queue.saves.get_mut(&path) {
-            waiting.contents = contents;
+        let superseded = if let Some(waiting) = queue.pending_save(&path) {
+            let previous = std::mem::replace(&mut waiting.contents, contents);
             waiting.policy = policy;
             waiting.failure = failure;
             waiting.done.push(send);
-            return receive;
-        }
-        queue.saves.insert(
-            path.clone(),
-            Save {
-                contents,
-                policy,
-                failure,
-                done: vec![send],
-            },
-        );
+            Some(previous)
+        } else {
+            queue.tasks.push_back(Task::Save {
+                path,
+                save: Save {
+                    contents,
+                    policy,
+                    failure,
+                    done: vec![send],
+                },
+            });
+            None
+        };
+        queue.submitted += 1;
         drop(queue);
-        self.submit(Task::Save(path));
+        self.wake.notify_one();
+        drop(superseded);
         receive
     }
 
