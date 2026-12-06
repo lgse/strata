@@ -1339,11 +1339,13 @@ Local renames go through the same routine instead of GIO's check-then-rename.
   taken even when it is another hard link to the same file, and so is one that differs from such a
   link's name only in case: renaming `a.txt` to its link `link.txt`, or to `Link.txt` on a
   case-insensitive folder, keeps the prompt open with "already exists", and nothing changes.
-  Another spelling of the item's own name passes where the folder lists no such name, as in
-  case-insensitive folders, and so does a case variant that a mount numbers separately when the
-  rule above counts it as the item itself. A name the folder matches to another link by rules
-  beyond case, such as Unicode normalization, passes the prompt; the rename then moves the item
-  aside and back and reports the name as taken.
+  Another spelling of the item's own name passes where the folder still lists the item's name and
+  no such name, as in case-insensitive folders, and so does a case variant that a mount numbers
+  separately when the rule above counts it as the item itself. A folder has only one name, so its
+  new spelling passes even where the folder matches it by rules beyond case, such as `ß` and `SS`
+  or NFC and NFD in casefolded ext4 folders. For a file with other hard links such a spelling may
+  be another link's name, so it counts as taken: the prompt keeps "already exists", and nothing
+  moves.
 - On mounts with neither `RENAME_NOREPLACE` nor usable hard links, renaming a file takes the
   [reserved-name step](#the-reserved-name-step-and-its-risk) like any other placement, and so does
   renaming a folder where renaming over an empty folder is refused, or on a

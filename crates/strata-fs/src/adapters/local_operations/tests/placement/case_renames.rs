@@ -297,11 +297,11 @@ fn case_only_symlink_rename_verifies_link_target_on_renewed() -> Result<(), Box<
 }
 
 #[test]
-fn alias_of_rejects_non_case_alias_of_distinct_hardlink() -> Result<(), Box<dyn Error>> {
+fn a_spelling_matched_beyond_case_is_a_folders_own_but_not_a_hard_linked_files()
+-> Result<(), Box<dyn Error>> {
     use super::super::super::placement::alias_of;
 
-    let root = tempfile::tempdir()?;
-    let q = Quirks {
+    let without_trailing_dot = || Quirks {
         stored_as: Some(|name| {
             name.to_str()
                 .and_then(|s| s.strip_suffix('.'))
@@ -309,7 +309,9 @@ fn alias_of_rejects_non_case_alias_of_distinct_hardlink() -> Result<(), Box<dyn 
         }),
         ..Quirks::default()
     };
-    let scope = FsQuirks::install(root.path(), q);
+
+    let root = tempfile::tempdir()?;
+    let scope = FsQuirks::install(root.path(), without_trailing_dot());
     fs::write(root.path().join("alpha"), b"shared")?;
     fs::hard_link(root.path().join("alpha"), root.path().join("beta"))?;
     let dir = open_local_parent_directory(root.path())?;
@@ -327,6 +329,26 @@ fn alias_of_rejects_non_case_alias_of_distinct_hardlink() -> Result<(), Box<dyn 
     );
     assert_eq!(scope.count(Op::Rename), 1);
     assert_eq!(names(root.path())?, ["alpha", "beta"]);
+
+    let root = tempfile::tempdir()?;
+    let _scope = FsQuirks::install(root.path(), without_trailing_dot());
+    make(&root.path().join("beta"), true);
+    let orig = identity(&root.path().join("beta"));
+    let dir = open_local_parent_directory(root.path())?;
+    assert!(
+        alias_of(
+            fs(),
+            Entry::new(&dir, OsStr::new("beta")),
+            Entry::new(&dir, OsStr::new("beta.")),
+        )
+        .is_some()
+    );
+    assert_eq!(
+        rename_in(root.path(), "beta", "beta."),
+        Ok(Renamed::CaseOnly)
+    );
+    assert_only(root.path(), "beta", orig);
+    assert_eq!(fs::read(root.path().join("beta/inside.txt"))?, b"inside");
     Ok(())
 }
 

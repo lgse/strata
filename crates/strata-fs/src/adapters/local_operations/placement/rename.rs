@@ -333,34 +333,36 @@ fn alias_stat_with<F: AsideFs>(
         // libfuse without `use_ino` numbers each spelling as its own node.
         let same_item = (source.kind, source.size, source.mtime)
             == (target.kind, target.size, target.mtime)
+            && same_ignoring_case(from.name, to.name)
             && only_spelling_matches(fs, to.dir, from.name, to.name);
         return same_item.then_some(source);
     }
     let single_name = !source.is_directory() && source.nlink == 1;
-    let alias = single_name || only_spelling_matches(fs, to.dir, from.name, to.name);
+    // A folder has one name, so a spelling that leads to it is its own even where the mount
+    // matches names by more than case, as casefolded ext4 does for `ß` and `SS` or NFC and
+    // NFD. Such a spelling of a hard-linked file could be another link's name.
+    let own_spelling = source.is_directory() || same_ignoring_case(from.name, to.name);
+    let alias =
+        single_name || (own_spelling && only_spelling_matches(fs, to.dir, from.name, to.name));
     alias.then_some(source)
 }
 
+/// Whether the folder lists `from_name` and no other name that matches `to_name` ignoring case.
 fn only_spelling_matches<F: AsideFs>(
     fs: &F,
     dir: F::Dir<'_>,
     from_name: &OsStr,
     to_name: &OsStr,
 ) -> bool {
-    if !same_ignoring_case(from_name, to_name) {
-        return false;
-    }
     let mut matched_from = false;
     let mut other_match = false;
     let ok = fs
         .visit_dir_names(dir, &mut |name| {
-            if same_ignoring_case(name, to_name) {
-                if !matched_from && name == from_name {
-                    matched_from = true;
-                } else {
-                    other_match = true;
-                    return ControlFlow::Break(());
-                }
+            if !matched_from && name == from_name {
+                matched_from = true;
+            } else if same_ignoring_case(name, to_name) {
+                other_match = true;
+                return ControlFlow::Break(());
             }
             ControlFlow::Continue(())
         })
