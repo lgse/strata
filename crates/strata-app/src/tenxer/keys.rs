@@ -552,9 +552,7 @@ fn cursor_for_preview(app: &App) -> Option<(usize, FileEntry)> {
 fn preview_at_cursor(app: &mut App, tx: &mut Tx) {
     shell::publish(app);
     if let Some((depth, entry)) = cursor_for_preview(app) {
-        if app.browser.column_disconnected(depth)
-            || crate::remote_status::is_location_disconnected(app, &entry.location)
-        {
+        if app.browser.column_disconnected(depth) {
             crate::open_failed::report_disconnected(app);
             return;
         }
@@ -585,10 +583,7 @@ fn enter_or_open_folder(app: &mut App, tx: &mut Tx) {
     } else {
         (app.browser.active_depth(), app.browser.focused_entry())
     };
-    if let Some(entry_ref) = entry.as_ref()
-        && (depth.is_some_and(|d| app.browser.column_disconnected(d))
-            || crate::remote_status::is_location_disconnected(app, &entry_ref.location))
-    {
+    if entry.is_some() && depth.is_some_and(|d| app.browser.column_disconnected(d)) {
         crate::open_failed::report_disconnected(app);
         return;
     }

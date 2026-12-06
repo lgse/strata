@@ -18,39 +18,40 @@ pub(crate) fn from_the_listing(_: &App, at: &Situation) -> bool {
 }
 
 pub(crate) enum Focused {
-    /// The result under the results' cursor.
-    Result(FileEntry),
-    /// The browser's cursor entry.
-    Entry(FileEntry),
+    /// The result under the results' cursor, with its column depth.
+    Result(usize, FileEntry),
+    /// The browser's cursor entry, with its column depth.
+    Entry(usize, FileEntry),
 }
 
 pub(crate) fn focused(app: &App) -> Option<Focused> {
-    let result = crate::filter::targets::under_cursor(app).map(|(_, entry)| Focused::Result(entry));
-    result.or_else(|| app.browser.focused_entry().map(Focused::Entry))
+    let result = crate::filter::targets::under_cursor(app)
+        .map(|(depth, entry)| Focused::Result(depth, entry));
+    result.or_else(|| {
+        app.browser
+            .focused_item()
+            .map(|(depth, _, entry)| Focused::Entry(depth, entry))
+    })
 }
 
 fn open_focused(app: &mut App, tx: &mut Tx) -> Outcome {
     match focused(app) {
         None => Outcome::Declined,
-        Some(Focused::Result(entry) | Focused::Entry(entry))
-            if app
-                .browser
-                .active_depth()
-                .is_some_and(|d| app.browser.column_disconnected(d))
-                || crate::remote_status::is_location_disconnected(app, &entry.location) =>
+        Some(Focused::Result(depth, _) | Focused::Entry(depth, _))
+            if app.browser.column_disconnected(depth) =>
         {
             crate::open_failed::report_disconnected(app);
             Outcome::Ran
         }
-        Some(Focused::Result(entry) | Focused::Entry(entry)) if entry.is_directory() => {
+        Some(Focused::Result(_, entry) | Focused::Entry(_, entry)) if entry.is_directory() => {
             open_in_new_tab(app, entry.location, tx);
             Outcome::Ran
         }
-        Some(Focused::Result(file)) => {
+        Some(Focused::Result(_, file)) => {
             app.browser.open_location(file.location);
             Outcome::Ran
         }
-        Some(Focused::Entry(_)) => {
+        Some(Focused::Entry(..)) => {
             commands::run(app, "activate", On::Focus, tx);
             Outcome::Ran
         }
@@ -71,10 +72,6 @@ fn opened(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
             let Some((_, entries)) = menus::context_entries(app, *depth, *id) else {
                 return Outcome::Declined;
             };
-            if crate::remote_status::any_entry_disconnected(app, &entries) {
-                crate::open_failed::report_disconnected(app);
-                return Outcome::Ran;
-            }
             let folders: Vec<_> = entries
                 .into_iter()
                 .filter(FileEntry::is_directory)

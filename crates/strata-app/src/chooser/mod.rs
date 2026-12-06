@@ -273,9 +273,7 @@ pub(crate) fn confirms_focused(app: &mut App, tx: &mut Tx) -> bool {
     if entry.is_directory() {
         return false;
     }
-    if depth.is_some_and(|d| app.browser.column_disconnected(d))
-        || crate::remote_status::is_location_disconnected(app, &entry.location)
-    {
+    if depth.is_some_and(|d| app.browser.column_disconnected(d)) {
         crate::open_failed::report_disconnected(app);
         return true;
     }
@@ -329,9 +327,7 @@ pub(crate) fn confirm_key_activation(
     if entry.is_directory() {
         return false;
     }
-    if app.browser.column_disconnected(depth)
-        || crate::remote_status::is_location_disconnected(app, &entry.location)
-    {
+    if app.browser.column_disconnected(depth) {
         crate::open_failed::report_disconnected(app);
         return true;
     }

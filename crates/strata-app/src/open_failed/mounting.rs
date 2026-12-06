@@ -163,6 +163,7 @@ struct MountTask {
 
 fn start_mount(app: &mut App, mount: PendingMount, credentials: Option<MountCredentials>) {
     log_mount_started(&mount.location, mount.strategy);
+    crate::remote_status::clear_intentional_disconnect(&mount.location);
     let activity = mount
         .connect_attempt_id()
         .is_none()

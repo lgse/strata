@@ -955,9 +955,7 @@ pub(crate) fn open_hit(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
     let Some(entry) = app.filter.found.get(&id).cloned() else {
         return;
     };
-    if app.browser.column_disconnected(depth)
-        || crate::remote_status::is_location_disconnected(app, &entry.location)
-    {
+    if app.browser.column_disconnected(depth) {
         crate::open_failed::report_disconnected(app);
         return;
     }

@@ -35,10 +35,11 @@ fn dialog_open(node: &Value) -> bool {
         .is_some_and(|children| children.iter().any(dialog_open))
 }
 
-fn has_key(host: &Offscreen, key: &str) -> bool {
+fn count_key(host: &Offscreen, key: &str) -> usize {
     host.elements()
         .iter()
-        .any(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .filter(|el| !el.exiting && el.key.as_deref() == Some(key))
+        .count()
 }
 
 fn has_key_suffix(host: &Offscreen, suffix: &str) -> bool {
@@ -89,7 +90,12 @@ fn error_chip_tracks_unexpected_drops_isolates_smb_shares_and_ignores_intentiona
     finish_intentional_disconnect(&sftp_root, false);
     mark_error(&sftp_pin);
     assert!(!is_errored(&sftp_pin));
+    // Starting an explicit reconnect clears the post-disconnect grace window so a failure marks errored.
+    clear_intentional_disconnect(&sftp_pin);
+    mark_error(&sftp_pin);
+    assert!(is_errored(&sftp_pin));
     handle_mount_event(RemoteMountEvent::Added(sftp_root.clone()));
+    assert!(!is_errored(&sftp_pin));
     handle_mount_event(RemoteMountEvent::Removed(sftp_root));
     assert!(is_errored(&sftp_pin));
     reset_for_test();
@@ -257,15 +263,17 @@ fn disconnected_sftp_folder_dims_blocks_ops_shows_banner_and_chips_and_recovers_
             send_key(&mut host, KeyEvent::from(Key::Enter));
             assert!(host.run_until(PATIENCE, |h| !dialog_open(&h.tree())));
 
-            // Network screen shows the error chip on the errored remote entry.
+            // Network screen shows the error chip on the errored remote entry AND on the sidebar pin.
             host.runtime().update(|app, _| {
                 app.browser
                     .navigate_location(Location::uri("network:///"), true);
             });
             assert!(host.run_until(PATIENCE, |h| {
                 h.app().browser().active_location() == Some(Location::uri("network:///"))
-                    && has_key(h, ERROR_CHIP)
+                    && count_key(h, ERROR_CHIP) >= 2
             }));
+            let net_entry_id = shell::id_of(host.app(), &root);
+            assert!(with_marks(host.app(), 0, net_entry_id, RowMarks::default()).error_chip);
 
             // Navigate back to disconnected docs? No — remounting via F5 recovers!
             // Re-open disconnected docs by marking mounted briefly, dropping, then recovering via F5.

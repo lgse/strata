@@ -169,6 +169,18 @@ pub(crate) fn finish_intentional_disconnect(root: &Location, failed_still_mounte
     });
 }
 
+/// Clears any recent intentional-disconnect grace entry when the user explicitly retries mounting.
+pub(crate) fn clear_intentional_disconnect(location: &Location) {
+    let Some(normalized) = normalized_root(location) else {
+        return;
+    };
+    STATE.with(|cell| {
+        cell.borrow_mut()
+            .recent_intentional
+            .retain(|(planned, _)| !roots_overlap(&normalized, planned));
+    });
+}
+
 /// Whether `location` belongs to a remote mount currently in an errored/disconnected state.
 pub(crate) fn is_errored(location: &Location) -> bool {
     if !is_network_share(location) {
