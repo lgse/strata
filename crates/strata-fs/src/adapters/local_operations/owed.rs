@@ -410,12 +410,12 @@ impl<T> Batch<T> {
 
     /// A failed flush deletes nothing.
     async fn close(
-        self,
+        mut self,
         progress: Option<&TransferProgressTracker>,
         unlinks: &Arc<Unlinks>,
         cancellable: &gio::Cancellable,
     ) -> Vec<(T, Result<(), glib::Error>)> {
-        for (_, deletions) in &self.entries {
+        for (_, deletions) in &mut self.entries {
             for deletion in deletions {
                 if let Deletion::Sources(_, manifest) = deletion {
                     unlinks.register_manifest(manifest);
@@ -579,12 +579,12 @@ impl Settling {
         self.unlinks.clone()
     }
 
-    pub(super) async fn owe(&mut self, done: Done, owed: Owed, copied: u64, last: bool) {
+    pub(super) async fn owe(&mut self, done: Done, mut owed: Owed, copied: u64, last: bool) {
         if owed.deletions.is_empty() {
             self.done(done);
             return;
         }
-        for deletion in &owed.deletions {
+        for deletion in &mut owed.deletions {
             if let Deletion::Sources(_, manifest) = deletion {
                 self.unlinks.register_manifest(manifest);
             }

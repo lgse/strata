@@ -129,6 +129,7 @@ pub(in crate::adapters::local_operations) async fn run_merge_undo(
     let context = RestoreContext::current().await;
     let undo = MergeUndo {
         unlinks: Arc::default(),
+        placed_guards: HashMap::new(),
         context,
         deleted_pins,
         request_id,
@@ -156,6 +157,7 @@ struct Outcome {
 /// Reverts one merge. The pins of what it deleted are forgotten only once it has reported.
 struct MergeUndo {
     unlinks: Arc<copy_engine::Unlinks>,
+    placed_guards: HashMap<Location, OffMain<copy_engine::OwnerGuard>>,
     context: RestoreContext,
     deleted_pins: DeletedPins,
     request_id: OperationRequestId,
@@ -182,10 +184,14 @@ impl MergeUndo {
             .placed
             .iter()
             .filter_map(|(location, snapshot)| {
-                Some((location.native_path()?.to_path_buf(), snapshot.clone()))
+                Some((
+                    location.clone(),
+                    location.native_path()?.to_path_buf(),
+                    snapshot.clone(),
+                ))
             })
             .collect();
-        copy_engine::register_placed_links(placed, self.unlinks.clone()).await;
+        self.placed_guards = copy_engine::register_placed_links(placed, self.unlinks.clone()).await;
         // Copies only: the incoming item duplicates the surviving source, so it
         // is deleted when unchanged before the original comes back from Trash.
         for (index, location) in overwritten.iter().enumerate() {
@@ -241,6 +247,16 @@ impl MergeUndo {
         self.outcome.failed_locations.push(location.clone());
     }
 
+    async fn release_placed_guard(&mut self, location: &Location) {
+        if let Some(guard) = self.placed_guards.remove(location) {
+            let _ = run_blocking(move || {
+                drop(guard);
+                Ok(())
+            })
+            .await;
+        }
+    }
+
     async fn revert_overwrite(&mut self, index: usize, location: &Location) -> ControlFlow<()> {
         let mut deleting = false;
         let result = match (self.staged_original)(location.clone(), self.cancellable.clone()).await
@@ -262,6 +278,7 @@ impl MergeUndo {
             }
             Err(error) => Err(error),
         };
+        self.release_placed_guard(location).await;
         let restored_location = match result {
             Ok(Reverted::Restored(report, identity)) => {
                 Some(self.restored(location, report, *identity))
@@ -338,6 +355,7 @@ impl MergeUndo {
             Err(error) => Err(error),
             Ok(_) => self.trash_created(&file, location, &mut removal).await,
         };
+        self.release_placed_guard(location).await;
         let deleted_locations = match result {
             Ok(()) if removal.kept => {
                 self.kept_created(location);

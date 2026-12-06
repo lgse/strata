@@ -16,7 +16,7 @@ use std::{
 
 use ring::digest;
 use rustix::{
-    fs::{AtFlags, FileType},
+    fs::{AtFlags, FileType, Mode, OFlags, ResolveFlags},
     io::Errno,
 };
 
@@ -30,7 +30,7 @@ use crate::{
             io_error,
             leftovers::{self, Deadline, Refused},
             native_fs::{self, LocalFileIdentity},
-            placement, translated_io_error,
+            translated_io_error,
             work_queue::{self, Group, Job, WorkQueue},
         },
         volume::{CoarseTimes, Family},
@@ -79,27 +79,71 @@ impl UnlinkState {
     }
 }
 
+pub(in crate::adapters::local_operations) struct OwnerGuard {
+    unlinks: Option<Arc<Unlinks>>,
+    owner: u64,
+}
+
+impl OwnerGuard {
+    fn is_for(&self, unlinks: &Arc<Unlinks>, owner: u64) -> bool {
+        self.owner == owner
+            && self
+                .unlinks
+                .as_ref()
+                .is_some_and(|held| Arc::ptr_eq(held, unlinks))
+    }
+
+    pub(super) fn disarm(&mut self) {
+        self.unlinks = None;
+    }
+}
+
+impl Drop for OwnerGuard {
+    fn drop(&mut self) {
+        if let Some(unlinks) = self.unlinks.take() {
+            unlinks.unregister(self.owner);
+        }
+    }
+}
+
 impl Unlinks {
     pub(in crate::adapters::local_operations) fn leftovers(&self) -> &Deadline {
         &self.leftovers
     }
 
-    pub(in crate::adapters::local_operations) fn register_manifest(&self, manifest: &Manifest) {
-        self.register_folder(manifest.root.owner, &manifest.parent, &manifest.root);
+    pub(super) fn guard(self: &Arc<Self>, owner: u64) -> OwnerGuard {
+        OwnerGuard {
+            unlinks: Some(self.clone()),
+            owner,
+        }
     }
 
-    pub(super) fn register_folder(&self, owner: u64, parent: &Arc<OwnedFd>, root: &Folder) {
+    pub(in crate::adapters::local_operations) fn register_manifest(
+        self: &Arc<Self>,
+        manifest: &mut Manifest,
+    ) {
+        let owner = manifest.root.owner;
+        if self.register_folder(owner, &manifest.parent, &manifest.root) {
+            manifest.attach_guard(self);
+        }
+    }
+
+    pub(super) fn register_folder(&self, owner: u64, parent: &Arc<OwnedFd>, root: &Folder) -> bool {
         let mut names = HashMap::new();
         linked_names(root, Path::new(""), &mut names);
+        if names.is_empty() {
+            return false;
+        }
         let mut state = lock(&self.state);
         if !state.registered.insert(owner) {
-            return;
+            return false;
         }
         for (key, paths) in names {
             for path in paths {
                 state.push_link(key, owner, parent, path);
             }
         }
+        true
     }
 
     fn note_link(&self, owner: u64, root: &Arc<OwnedFd>, key: (u64, u64), path: PathBuf) {
@@ -116,6 +160,11 @@ impl Unlinks {
             entries.retain(|entry| entry.owner != owner);
             !entries.is_empty()
         });
+    }
+
+    #[cfg(test)]
+    pub(in crate::adapters::local_operations) fn linked_entries_for_test(&self) -> usize {
+        lock(&self.state).linked.values().map(Vec::len).sum()
     }
 }
 
@@ -319,6 +368,7 @@ struct LinkedSink {
     unlinks: Arc<Unlinks>,
     owner: u64,
     root: OffMain<Arc<OwnedFd>>,
+    noted: Arc<AtomicBool>,
     path: PathBuf,
 }
 
@@ -328,12 +378,14 @@ impl LinkedSink {
             unlinks: self.unlinks.clone(),
             owner: self.owner,
             root: OffMain::new((*self.root).clone()),
+            noted: self.noted.clone(),
             path: self.path.join(name),
         }
     }
 
     fn note(&self, name: &OsStr, identity: LocalFileIdentity, nlink: u64) {
         if nlink > 1 {
+            self.noted.store(true, Ordering::Release);
             self.unlinks.note_link(
                 self.owner,
                 &self.root,
@@ -408,6 +460,7 @@ impl Folder {
             unlinks,
             owner,
             root: OffMain::new(parent),
+            noted: Arc::new(AtomicBool::new(false)),
             path: PathBuf::new(),
         });
         Arc::new(Self {
@@ -420,6 +473,12 @@ impl Folder {
 
     pub(super) fn owner(&self) -> u64 {
         self.owner
+    }
+
+    pub(super) fn noted_links(&self) -> bool {
+        self.sink
+            .as_ref()
+            .is_some_and(|sink| sink.noted.load(Ordering::Acquire))
     }
 
     pub(super) fn note_link(&self, name: &OsStr, stat: &EntryStat) {
@@ -499,9 +558,17 @@ pub(in crate::adapters::local_operations) struct Manifest {
     pub(super) parent: OffMain<Arc<OwnedFd>>,
     pub(super) root: Arc<Folder>,
     copies: Vec<Published>,
+    guards: Vec<OffMain<OwnerGuard>>,
 }
 
 impl Manifest {
+    fn attach_guard(&mut self, unlinks: &Arc<Unlinks>) {
+        let owner = self.root.owner;
+        if !self.guards.iter().any(|guard| guard.is_for(unlinks, owner)) {
+            self.guards.push(OffMain::new(unlinks.guard(owner)));
+        }
+    }
+
     pub(in crate::adapters::local_operations) fn copied_to(&mut self, copy: Published) {
         self.copies.push(copy);
     }
@@ -863,6 +930,7 @@ pub(super) fn snapshot(
         parent: OffMain::new(parent),
         root,
         copies: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
@@ -975,11 +1043,12 @@ struct Budget<'a> {
     taken: AtomicUsize,
 }
 
-pub(super) fn of(parent: Arc<OwnedFd>, root: Arc<Folder>) -> Manifest {
+pub(super) fn of(parent: Arc<OwnedFd>, root: Arc<Folder>, guard: Option<OwnerGuard>) -> Manifest {
     Manifest {
         parent: OffMain::new(parent),
         root,
         copies: Vec::new(),
+        guards: guard.into_iter().map(OffMain::new).collect(),
     }
 }
 
@@ -1148,9 +1217,11 @@ pub(super) fn delete(
         parent,
         root,
         copies,
+        guards,
     } = manifest;
     // Deleting what only a copy that is gone held would lose it.
     if copies.iter().any(|copy| !copy.stays(fs)) {
+        drop(guards);
         let kept = root
             .take()
             .into_iter()
@@ -1159,6 +1230,7 @@ pub(super) fn delete(
         return (kept, Ok(()));
     }
     let removed = remove(fs, parent.into_inner(), &root, unlinks, cancelled);
+    drop(guards);
     (removed.kept, removed.result)
 }
 
@@ -1210,6 +1282,7 @@ fn walk(
     let mount = Mount::new(fs, parent.as_fd());
     let identity = mount.identity_now(fs, parent.as_fd());
     let owner = root.owner;
+    let _guard = (!compare_only).then(|| unlinks.guard(owner));
     if counts_links(identity) && !compare_only {
         unlinks.register_folder(owner, &parent, root);
     }
@@ -1252,9 +1325,7 @@ fn walk(
     work_queue::run_workers(&queue, workers, Some(10), |work| {
         thread::Builder::new().spawn(work)
     });
-    if !compare_only {
-        deletion.unlinks.unregister(owner);
-    }
+    drop(_guard);
     Removed {
         kept: std::mem::take(&mut *lock(&deletion.kept)),
         removed: deletion.removed.load(Ordering::Acquire),
@@ -1273,7 +1344,20 @@ fn stat_beneath(
     if parent.as_os_str().is_empty() {
         return fs.stat(Entry { dir: root, name }, force_sync).ok();
     }
-    let dir = placement::open_beneath(fs, root, parent).ok()?;
+    // Omit NO_XDEV so hardlinks inside a nested mount under the moved tree still resolve,
+    // while blocking symlinks, magiclinks, and `..` escapes.
+    let dir = native_fs::retry_local_open(|| {
+        fs.open_at(
+            Entry {
+                dir: root,
+                name: parent.as_os_str(),
+            },
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            Some(ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS),
+        )
+    })
+    .ok()?;
     fs.stat(Entry::new(&dir, name), force_sync).ok()
 }
 

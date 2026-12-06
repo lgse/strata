@@ -100,7 +100,10 @@ pub(super) async fn following<T: Send + 'static>(
         let recorded_in = options
             .manifest
             .then(|| manifest::Folder::root_in(parent.clone(), unlinks.clone()));
-        let owner = recorded_in.as_ref().map(|root| root.owner());
+        let mut guard = recorded_in
+            .as_ref()
+            .zip(unlinks)
+            .map(|(root, unlinks)| unlinks.guard(root.owner()));
         let source = Source {
             parent,
             name,
@@ -113,18 +116,24 @@ pub(super) async fn following<T: Send + 'static>(
             (options, Deadline::default()),
         );
         let value = work(&copy, &source).map_err(|failure| failure.into_error(&source.name));
-        if value.is_err()
-            && let (Some(unlinks), Some(owner)) = (&unlinks, owner)
-        {
-            unlinks.unregister(owner);
-        }
-        let manifest = source.recorded_in.map(|root| {
-            let mut manifest = manifest::of(source.parent, root);
-            for copy in std::mem::take(&mut *lock(&copy.copies)) {
-                manifest.copied_to(copy);
+        let manifest = match (&value, source.recorded_in) {
+            (Ok(_), Some(root)) => {
+                let guard = if root.noted_links() {
+                    guard.take()
+                } else {
+                    if let Some(guard) = &mut guard {
+                        guard.disarm();
+                    }
+                    None
+                };
+                let mut manifest = manifest::of(source.parent, root, guard);
+                for copy in std::mem::take(&mut *lock(&copy.copies)) {
+                    manifest.copied_to(copy);
+                }
+                Some(manifest)
             }
-            manifest
-        });
+            _ => None,
+        };
         (value, std::mem::take(&mut *lock(&copy.left)), manifest)
     })
     .await;

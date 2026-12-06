@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::adapters::local_operations::copy_engine;
+use crate::adapters::local_operations::{copy_engine, run_blocking};
 
 #[test]
 fn cross_manifest_hardlinks_track_ctime_on_ext4_and_cifs_noserverino() -> Result<(), Box<dyn Error>>
@@ -169,5 +169,217 @@ fn left_after_removing_refuses_intermediate_symlink_traversal() -> Result<(), Bo
             link_c.exists()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn unlinks_clean_up_on_copy_gone_and_dropped_manifest() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let hour = an_hour_ago()?;
+    let cancel = gio::Cancellable::new();
+    let (_r, src_dir, dst) = dirs()?;
+    let (file_a, file_b) = (src_dir.join("a.txt"), src_dir.join("b.txt"));
+    fs::write(&file_a, b"linked")?;
+    set_times(&file_a, hour, 0)?;
+    fs::hard_link(&file_a, &file_b)?;
+    let _m = fq_pair(&src_dir, Quirks::ext4(), &dst, Quirks::ext4());
+    let unlinks = Arc::new(copy_engine::Unlinks::default());
+
+    // 1. CopyGone early return in manifest::delete unregisters its links.
+    let copied = block_on(copy_engine::copy_local(
+        file_a,
+        copy_engine::Destination::New(dst.join("a.txt"), Taken::Fail),
+        copy_engine::Options {
+            manifest: true,
+            unlinks: Some(unlinks.clone()),
+            ..copy_engine::Options::default()
+        },
+        None,
+        &cancel,
+    ))?;
+    let mut manifest = copied.manifest.ok_or("expected manifest")?;
+    unlinks.register_manifest(&mut manifest);
+    assert_eq!(unlinks.linked_entries_for_test(), 1);
+    fs::remove_file(dst.join("a.txt"))?;
+    let (kept, res) = block_on(copy_engine::delete_unchanged_sources(
+        manifest,
+        unlinks.clone(),
+        &cancel,
+    ));
+    res?;
+    assert_eq!(kept, [(PathBuf::from("a.txt"), KC::CopyGone)]);
+    assert_eq!(
+        unlinks.linked_entries_for_test(),
+        0,
+        "CopyGone must unregister its manifest from Unlinks"
+    );
+
+    // 2. Dropping a registered Manifest (e.g. failed flush / aborted move) unregisters via RAII.
+    let copied = block_on(copy_engine::copy_local(
+        file_b,
+        copy_engine::Destination::New(dst.join("b.txt"), Taken::Fail),
+        copy_engine::Options {
+            manifest: true,
+            unlinks: Some(unlinks.clone()),
+            ..copy_engine::Options::default()
+        },
+        None,
+        &cancel,
+    ))?;
+    let mut manifest = copied.manifest.ok_or("expected manifest")?;
+    unlinks.register_manifest(&mut manifest);
+    assert_eq!(unlinks.linked_entries_for_test(), 1);
+    block_on(run_blocking(move || {
+        drop(manifest);
+        Ok(())
+    }))?;
+    assert_eq!(
+        unlinks.linked_entries_for_test(),
+        0,
+        "dropping a Manifest without deleting must unregister from Unlinks"
+    );
+    Ok(())
+}
+
+#[test]
+fn remove_placed_unregisters_on_compare_and_not_found_exits() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let hour = an_hour_ago()?;
+    let cancel = gio::Cancellable::new();
+    let unlinks = Arc::new(copy_engine::Unlinks::default());
+    let root = tempfile::tempdir()?;
+    let (sub_a, sub_b) = (root.path().join("sub_a"), root.path().join("sub_b"));
+    fs::create_dir(&sub_a)?;
+    fs::create_dir(&sub_b)?;
+    let (p_a, p_b) = (sub_a.join("x"), sub_b.join("x"));
+    fs::write(&p_a, b"placed")?;
+    set_times(&p_a, hour, 0)?;
+    fs::hard_link(&p_a, &p_b)?;
+
+    let budget = copy_engine::placed_budget();
+    let snap_a =
+        block_on(copy_engine::placed(p_a.clone(), budget.clone(), &cancel)).ok_or("placed a")?;
+    let snap_b = block_on(copy_engine::placed(p_b.clone(), budget, &cancel)).ok_or("placed b")?;
+    let guards = block_on(copy_engine::register_placed_links(
+        vec![
+            (Location::local(&p_a), p_a.clone(), snap_a.clone()),
+            (Location::local(&p_b), p_b.clone(), snap_b.clone()),
+        ],
+        unlinks.clone(),
+    ));
+    assert_eq!(unlinks.linked_entries_for_test(), 2);
+
+    fs::write(&p_a, b"tampered")?;
+    let removed_a = block_on(copy_engine::remove_placed(
+        p_a,
+        snap_a,
+        unlinks.clone(),
+        &cancel,
+    ));
+    removed_a.result?;
+    assert!(!removed_a.kept.is_empty());
+    assert_eq!(
+        unlinks.linked_entries_for_test(),
+        1,
+        "remove_placed must unregister when compare keeps the item"
+    );
+
+    fs::remove_dir_all(&sub_b)?;
+    let removed_b = block_on(copy_engine::remove_placed(
+        p_b,
+        snap_b,
+        unlinks.clone(),
+        &cancel,
+    ));
+    removed_b.result?;
+    assert_eq!(
+        unlinks.linked_entries_for_test(),
+        0,
+        "remove_placed must unregister when parent is NotFound"
+    );
+    block_on(run_blocking(move || {
+        drop(guards);
+        Ok(())
+    }))?;
+    Ok(())
+}
+
+const NESTED_MOUNT_HARDLINK_CHILD: &str = "STRATA_TEST_NESTED_MOUNT_HARDLINK";
+
+#[test]
+fn left_after_removing_tracks_hardlinks_inside_nested_mount() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let unshare_ok = std::process::Command::new("unshare")
+        .args(["-Ur", "-m", "true"])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !unshare_ok {
+        return Ok(());
+    }
+    let inner =
+        "adapters::local_operations::tests::moves::hardlinks::nested_mount_hardlinks_in_namespace";
+    let out = std::process::Command::new("unshare")
+        .args(["-Ur", "-m", "--"])
+        .arg(std::env::current_exe()?)
+        .args([inner, "--exact", "--ignored", "--test-threads=1"])
+        .env(NESTED_MOUNT_HARDLINK_CHILD, "1")
+        .output()?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "run by left_after_removing_tracks_hardlinks_inside_nested_mount"]
+fn nested_mount_hardlinks_in_namespace() -> Result<(), Box<dyn Error>> {
+    if std::env::var_os(NESTED_MOUNT_HARDLINK_CHILD).is_none() {
+        return Ok(());
+    }
+    let _serial = serial()?;
+    let hour = an_hour_ago()?;
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("folder");
+    let submount = folder.join("submount");
+    fs::create_dir_all(&submount)?;
+    let status = std::process::Command::new("mount")
+        .args(["-t", "tmpfs", "tmpfs"])
+        .arg(&submount)
+        .status()?;
+    assert!(status.success(), "mount tmpfs failed: {status}");
+    struct Umount(PathBuf);
+    impl Drop for Umount {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("umount").arg(&self.0).status();
+        }
+    }
+    let _umount = Umount(submount.clone());
+
+    let (link_a, link_b) = (submount.join("a"), submount.join("b"));
+    fs::write(&link_a, b"nested")?;
+    set_times(&link_a, hour, 0)?;
+    fs::hard_link(&link_a, &link_b)?;
+
+    let cancel = gio::Cancellable::new();
+    let manifest = block_on(copy_engine::snapshot(folder, &cancel))?;
+    let unlinks = Arc::new(copy_engine::Unlinks::default());
+    let (kept, res) = block_on(copy_engine::delete_unchanged_sources(
+        manifest,
+        unlinks.clone(),
+        &cancel,
+    ));
+    res?;
+    assert!(
+        !link_a.exists() && !link_b.exists(),
+        "both hardlinks inside nested mount must be deleted, kept={kept:?}"
+    );
+    assert!(
+        !kept.iter().any(|(_, cause)| *cause == KC::Changed),
+        "neither hardlink inside nested mount may be falsely kept as Changed, kept={kept:?}"
+    );
+    assert_eq!(unlinks.linked_entries_for_test(), 0);
     Ok(())
 }
