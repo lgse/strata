@@ -521,16 +521,14 @@ fn resolve_renderer_executable(
     Ok(snapshot)
 }
 
-/// Appends the pointer to Settings → Diagnostics to a reason the sandbox cannot start.
+const DIAGNOSTICS_POINTER: &str =
+    "%{reason} Open Settings → Diagnostics to check the preview sandbox.";
+
 fn with_diagnostics_pointer(reason: String) -> String {
-    rust_i18n::t!(
-        "%{reason} Open Settings → Diagnostics to check the preview sandbox.",
-        reason = reason
-    )
-    .into_owned()
+    rust_i18n::t!(DIAGNOSTICS_POINTER, reason = reason).into_owned()
 }
 
-/// Whether a preview failure message is one of the sandbox-unavailable reasons.
+/// Matches the pointer as a suffix, so every translation must lead with `%{reason}`.
 pub fn points_to_diagnostics(message: &str) -> bool {
     message.ends_with(with_diagnostics_pointer(String::new()).trim())
 }

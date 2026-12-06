@@ -295,8 +295,15 @@ fn unavailable_reasons_point_to_diagnostics() {
         super::super::sandbox_could_not_start(),
         super::super::sandbox_unavailable("system directories"),
     ] {
-        assert!(reason.contains("Diagnostics"), "{reason}");
         assert!(super::super::points_to_diagnostics(&reason), "{reason}");
     }
     assert!(!super::super::points_to_diagnostics("The renderer failed"));
+    for locale in rust_i18n::available_locales!() {
+        let pointed = rust_i18n::t!(
+            super::super::DIAGNOSTICS_POINTER,
+            locale = locale,
+            reason = "\u{1}"
+        );
+        assert!(pointed.starts_with('\u{1}'), "{locale}: {pointed}");
+    }
 }
