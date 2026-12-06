@@ -266,6 +266,7 @@ pub struct Quirks {
     pub reflink: Support,
     pub copy_range_end: Option<u64>,
     pub reported_mode: Option<(&'static str, u32)>,
+    pub reported_owner: Option<(&'static str, u32)>,
     pub name_opens: NameOpens,
     pub deferred_close: Option<(&'static str, SystemTime)>,
     pub stale_read_only: bool,

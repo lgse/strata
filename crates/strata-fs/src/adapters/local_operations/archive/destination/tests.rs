@@ -698,11 +698,19 @@ fn staging_creation_uses_private_mode_and_verifies_identity() -> Result<(), Box<
     assert!(fail_dest.create_staging().is_err());
     assert!(fail_root.path().read_dir()?.next().is_none());
 
-    // 4. Non-POSIX mount preset (VFAT) still creates staging cleanly.
-    let vfat_root = tempfile::tempdir()?;
-    let _q = FsQuirks::install(vfat_root.path(), Quirks::vfat());
-    let vfat_dest = ExtractionDestination::open(vfat_root.path())?;
-    let (vfat_stage, _) = vfat_dest.create_staging()?;
-    assert!(vfat_dest.remove_empty_staging(&vfat_stage)?);
+    // sshfs shows the remote login as the owner, whoever the local user is.
+    let remote_owner = rustix::process::geteuid().as_raw().wrapping_add(1);
+    for (quirks, accepted) in [(Quirks::sshfs(), true), (Quirks::ext4(), false)] {
+        let owner_root = tempfile::tempdir()?;
+        let _q = FsQuirks::install(
+            owner_root.path(),
+            Quirks {
+                reported_owner: Some((".strata-extraction-*", remote_owner)),
+                ..quirks
+            },
+        );
+        let owner_dest = ExtractionDestination::open(owner_root.path())?;
+        assert_eq!(owner_dest.create_staging().is_ok(), accepted);
+    }
     Ok(())
 }

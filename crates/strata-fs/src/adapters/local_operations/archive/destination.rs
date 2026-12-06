@@ -817,12 +817,10 @@ fn has_posix_ownership(dir: BorrowedFd<'_>) -> bool {
 }
 
 fn verify_created_staging(parent: &EntryStat, posix_ownership: bool, stat: &EntryStat) -> bool {
-    let euid = rustix::process::geteuid().as_raw();
-    let owner_ok = if posix_ownership {
-        stat.uid == euid && stat.mode & 0o077 == 0
-    } else {
-        stat.uid == euid || stat.uid == parent.uid
-    };
+    // Elsewhere the server or the mount options pick the owner (sshfs as another user, a
+    // squashing NFS export), so it says nothing about who made the folder.
+    let owner_ok = !posix_ownership
+        || (stat.uid == rustix::process::geteuid().as_raw() && stat.mode & 0o077 == 0);
     stat.is_directory() && stat.identity.device == parent.identity.device && owner_ok
 }
 

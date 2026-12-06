@@ -233,7 +233,7 @@ impl State {
         }
     }
 
-    /// The link count, mode, group and size an entry reports.
+    /// The link count, mode, owner, group and size an entry reports.
     fn report_attributes(&self, path: Option<&Path>, stat: &mut EntryStat) {
         if self.quirks.single_link_count {
             stat.nlink = 1;
@@ -243,6 +243,12 @@ impl State {
             && matches(pattern, &[name])
         {
             stat.mode = mode;
+        }
+        if let (Some((pattern, uid)), Some(name)) =
+            (self.quirks.reported_owner, path.and_then(Path::file_name))
+            && matches(pattern, &[name])
+        {
+            stat.uid = uid;
         }
         if self.quirks.foreign_group {
             stat.gid = stat.gid.wrapping_add(1);
