@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Key, KeyEvent, Tx, row};
+use rune::{El, Key, KeyEvent, PointerButton, Tx, row};
 use rune_kit::TextInput;
 use strata_kit::icons::IconName;
 
@@ -19,7 +19,7 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
         .highlighted()
         .filter(|_| open)
         .map(|i| option_key(cx.key, i));
-    let (change_emit, key_emit) = (cx.emit.clone(), cx.emit.clone());
+    let (change_emit, key_emit, outside_emit) = (cx.emit.clone(), cx.emit.clone(), cx.emit.clone());
     let complete = cx.complete.to_vec();
     let field = TextInput::new(&state.edit)
         .width(None)
@@ -63,6 +63,14 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
         )
         .child(entry_button(cx, IconName::Check, "navigate", false))
         .child(entry_button(cx, IconName::Close, "cancel", true))
+        .on_any_press(move |s: &mut S, button, p, tx: &mut Tx| {
+            if button != PointerButton::Primary {
+                return;
+            }
+            let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
+            let polled = access(s).outside_press(inside);
+            route(&outside_emit, s, polled, tx);
+        })
 }
 
 fn entry_button<S: 'static>(cx: &Ctx<'_, S>, icon: IconName, suffix: &str, cancel: bool) -> El {
