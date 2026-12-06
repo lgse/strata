@@ -64,6 +64,10 @@ impl PlaceError {
 pub(super) const ENOTSUPP: Errno = Errno::from_raw_os_error(524);
 
 const NAME_ATTEMPTS: usize = 8;
+#[cfg(not(kani))]
+const HIDDEN_NAME_ATTEMPTS: usize = NAME_ATTEMPTS;
+#[cfg(kani)]
+const HIDDEN_NAME_ATTEMPTS: usize = 2;
 /// Bounds "name (n)" numbering, so a fault reported as `Exists` cannot loop forever.
 pub(super) const NUMBERED_NAME_ATTEMPTS: u64 = 10_000;
 
@@ -97,7 +101,13 @@ use mount::Mount;
 pub(super) use mount::{Feasibility, can_set_aside, links_hold, stages_folders};
 #[cfg(test)]
 pub(super) use mount::{Probed, probe};
-use ops::{OpsFs, PlaceEntry, PlacementFs};
+#[cfg(kani)]
+pub(super) use mount::{Probed, probe_with};
+use ops::OpsFs;
+#[cfg(kani)]
+pub(super) use ops::{AsideFs, PlaceEntry, PlacementFs};
+#[cfg(not(kani))]
+use ops::{AsideFs, PlaceEntry, PlacementFs};
 pub(super) use rename::*;
 
 pub(super) fn place(
@@ -109,20 +119,88 @@ pub(super) fn place(
     place_with(&OpsFs(fs), from.into(), to.into(), expected)
 }
 
-fn place_with<'a, F: PlacementFs>(
-    fs: &'a F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'a, F::Dir<'a>>,
+struct ExpectedTarget<'a, P> {
+    identity: LocalFileIdentity,
+    attributes: Option<Attributes>,
+    link_target: Option<&'a OsStr>,
+    pin: Option<&'a P>,
+}
+
+impl<P> Clone for ExpectedTarget<'_, P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P> Copy for ExpectedTarget<'_, P> {}
+
+fn symlink_target_if_renewed<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to_dir: F::Dir<'_>,
+    current: &EntryStat,
+) -> Option<OsString> {
+    (current.kind == FileType::Symlink && fs.identity_at(to_dir).numbers == InodeNumbers::Renewed)
+        .then(|| fs.readlink(from).ok())
+        .flatten()
+}
+
+fn pin_if_unproven<F: PlacementFs>(
+    fs: &F,
+    entry: PlaceEntry<'_, F::Dir<'_>>,
+    to_dir: F::Dir<'_>,
+    current: &EntryStat,
+) -> Result<Option<F::Pin>, PlaceError> {
+    let traits = fs.identity_at(to_dir);
+    let unproven = current.identity.birth.is_none_or(|birth| birth == (0, 0))
+        || (current.is_directory() && !traits.folder_births);
+    if traits.numbers != InodeNumbers::Renewed || !unproven {
+        return Ok(None);
+    }
+    let Ok(pin) = fs.pin_entry(entry) else {
+        return Ok(None);
+    };
+    let Ok(pinned) = fs.stat_pin(&pin) else {
+        return Ok(None);
+    };
+    if pinned.identity == current.identity {
+        Ok(Some(pin))
+    } else {
+        Err(PlaceError::Changed)
+    }
+}
+
+fn place_with<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
+    let mut attributes = None;
+    let mut link_target = None;
+    let mut pin = None;
     if let Some(expected) = expected
-        && fs
-            .stat(from, false)
-            .is_ok_and(|current| current.identity != expected)
+        && let Ok(current) = fs.stat(from, false)
     {
-        return Err(PlaceError::Changed);
+        if current.identity != expected {
+            return Err(PlaceError::Changed);
+        }
+        attributes = current.kept_attributes();
+        link_target = symlink_target_if_renewed(fs, from, to.dir, &current);
+        pin = pin_if_unproven(fs, from, to.dir, &current)?;
     }
-    verified(fs, to, expected, ladder(fs, from, to, expected))
+    verified(
+        fs,
+        to,
+        expected.map(|identity| ExpectedTarget {
+            identity,
+            attributes,
+            link_target: link_target.as_deref(),
+            pin: pin.as_ref(),
+        }),
+        ladder(fs, from, to, expected),
+    )
+    .map(|(placed, _)| placed)
 }
 
 pub(super) fn place_staged(
@@ -143,10 +221,10 @@ pub(super) fn publish_staged(
     publish_staged_with(&OpsFs(fs), from.into(), to.into(), expected)
 }
 
-fn publish_staged_with<'a, F: PlacementFs>(
-    fs: &'a F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'a, F::Dir<'a>>,
+fn publish_staged_with<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: LocalFileIdentity,
 ) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, Some(expected), true)
@@ -155,26 +233,54 @@ fn publish_staged_with<'a, F: PlacementFs>(
 fn verified<F: PlacementFs>(
     fs: &F,
     to: PlaceEntry<'_, F::Dir<'_>>,
-    expected: Option<LocalFileIdentity>,
+    expected: Option<ExpectedTarget<'_, F::Pin>>,
     placed: Result<Placed, PlaceError>,
-) -> Result<Placed, PlaceError> {
+) -> Result<(Placed, Option<LocalFileIdentity>), PlaceError> {
     let placed = placed?;
     let Some(expected) = expected else {
-        return Ok(placed);
+        return Ok((placed, None));
     };
     if placed == Placed::RecreatedSymlink {
-        return Ok(placed);
+        return Ok((placed, None));
     }
-    match fs.stat(to, false) {
-        Ok(current) if current.identity == expected => Ok(placed),
-        _ => Err(PlaceError::Unconfirmed),
+    let Ok(current) = fs.stat(to, false) else {
+        return Err(PlaceError::Unconfirmed);
+    };
+    if let Some(pin) = expected.pin {
+        let Ok(pinned) = fs.stat_pin(pin) else {
+            return Err(PlaceError::Unconfirmed);
+        };
+        if pinned.identity != current.identity {
+            return Err(PlaceError::Unconfirmed);
+        }
+        if current.is_directory() {
+            return Ok((placed, Some(current.identity)));
+        }
+    }
+    let traits = fs.identity_at(to.dir);
+    let unchanged =
+        if expected.identity.kind == FileType::Symlink && traits.numbers == InodeNumbers::Renewed {
+            match expected.link_target {
+                Some(target) => {
+                    native_fs::unchanged(traits, expected.identity, expected.attributes, &current)
+                        && fs.readlink(to).ok().as_deref() == Some(target)
+                }
+                None => current.identity == expected.identity,
+            }
+        } else {
+            native_fs::unchanged(traits, expected.identity, expected.attributes, &current)
+        };
+    if unchanged {
+        Ok((placed, Some(current.identity)))
+    } else {
+        Err(PlaceError::Unconfirmed)
     }
 }
 
-fn ladder<'a, F: PlacementFs>(
-    fs: &'a F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'a, F::Dir<'a>>,
+fn ladder<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
     expected: Option<LocalFileIdentity>,
 ) -> Result<Placed, PlaceError> {
     first_placement(Placing { fs, from, to }, expected, false)
@@ -312,6 +418,21 @@ pub(super) fn reserve_hidden_name<T>(
     Err(PlaceError::Exists)
 }
 
+fn reserve_hidden_name_with<F: PlacementFs, T>(
+    fs: &F,
+    hidden: HiddenName,
+    mut attempt: impl FnMut(&OsStr) -> Result<T, PlaceError>,
+) -> Result<(OsString, T), PlaceError> {
+    for index in 0..HIDDEN_NAME_ATTEMPTS {
+        let name = fs.fresh_hidden_name(hidden, index);
+        match attempt(&name) {
+            Err(PlaceError::Exists) => continue,
+            result => return result.map(|value| (name, value)),
+        }
+    }
+    Err(PlaceError::Exists)
+}
+
 pub(super) fn creation_error(error: Errno) -> PlaceError {
     match error {
         Errno::EXIST => PlaceError::Exists,
@@ -328,22 +449,22 @@ pub(super) fn file_creation_error(error: Errno) -> PlaceError {
 }
 
 /// An entry being placed, and the name it goes to.
-struct Placing<'a, F: PlacementFs> {
-    fs: &'a F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'a, F::Dir<'a>>,
+struct Placing<'fs, 'fn_, 'fd, 'tn, 'td, F: PlacementFs> {
+    fs: &'fs F,
+    from: PlaceEntry<'fn_, F::Dir<'fd>>,
+    to: PlaceEntry<'tn, F::Dir<'td>>,
 }
 
-impl<F: PlacementFs> Clone for Placing<'_, F> {
+impl<F: PlacementFs> Clone for Placing<'_, '_, '_, '_, '_, F> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<F: PlacementFs> Copy for Placing<'_, F> {}
+impl<F: PlacementFs> Copy for Placing<'_, '_, '_, '_, '_, F> {}
 
 fn first_placement<F: PlacementFs>(
-    placing: Placing<'_, F>,
+    placing: Placing<'_, '_, '_, '_, '_, F>,
     expected: Option<LocalFileIdentity>,
     require_private_stage: bool,
 ) -> Result<Placed, PlaceError> {
@@ -366,7 +487,7 @@ fn first_placement<F: PlacementFs>(
 }
 
 fn resolve<F: PlacementFs>(
-    placing: &Placing<'_, F>,
+    placing: &Placing<'_, '_, '_, '_, '_, F>,
     identity: Option<LocalFileIdentity>,
     error: Errno,
 ) -> Result<(), PlaceError> {

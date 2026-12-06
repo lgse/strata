@@ -2,43 +2,88 @@
 
 use super::*;
 
-pub(in crate::adapters::local_operations) struct Originals {
+pub(super) struct OriginalsOf<D> {
     pub name: OsString,
-    handle: OffMain<Arc<OwnedFd>>,
+    pub(super) handle: D,
 }
 
-impl Originals {
-    pub(in crate::adapters::local_operations) fn create(
-        fs: &dyn FsOps,
-        dir: BorrowedFd<'_>,
+impl<D> OriginalsOf<D> {
+    pub(super) fn create_with<F: AsideFs<OwnedDir = D>>(
+        fs: &F,
+        dir: F::Dir<'_>,
     ) -> Result<Self, PlaceError> {
-        let (name, identity) = reserve_hidden_name(HiddenName::Originals, |name| {
-            fs.mkdir(at(dir, name), Mode::from_raw_mode(0o700))
-                .map_err(creation_error)?;
-            fs.stat(at(dir, name), false)
-                .map(|stat| stat.identity)
-                .map_err(PlaceError::Io)
+        let (name, identity) = reserve_hidden_name_with(fs, HiddenName::Originals, |name| {
+            let entry = PlaceEntry::new(dir, name);
+            if let Err(error) = fs.mkdir(entry, Mode::from_raw_mode(0o700)) {
+                if may_have_lost_reply(error) {
+                    let _ = fs.unlink(entry, AtFlags::REMOVEDIR);
+                }
+                return Err(creation_error(error));
+            }
+            match fs.stat(entry, false) {
+                Ok(stat) => Ok(stat.identity),
+                Err(error) => {
+                    let _ = fs.unlink(entry, AtFlags::REMOVEDIR);
+                    Err(PlaceError::Io(error))
+                }
+            }
         })
         .map_err(|error| match error {
             PlaceError::InvalidName => PlaceError::Unsupported,
             error => error,
         })?;
-        let opened = open_beneath(fs, dir, Path::new(&name)).and_then(|handle| {
-            match fs.stat_fd(handle.as_fd()) {
+        let opened = fs.open_beneath(dir, &name).and_then(|handle| {
+            match fs.stat_dir(F::borrow_dir(&handle)) {
                 Ok(stat) if stat.identity == identity => Ok(handle),
                 Ok(_) => Err(PlaceError::Changed),
                 Err(error) => Err(PlaceError::Io(error)),
             }
         });
         match opened {
-            Ok(handle) => Ok(Self {
-                name,
-                handle: OffMain::new(Arc::new(handle)),
-            }),
+            Ok(handle) => Ok(Self { name, handle }),
             Err(error) => {
-                remove_if_unchanged(fs, at(dir, &name), identity, None, AtFlags::REMOVEDIR);
+                remove_if_unchanged_with(
+                    fs,
+                    PlaceEntry::new(dir, &name),
+                    identity,
+                    None,
+                    AtFlags::REMOVEDIR,
+                );
                 Err(error)
             }
+        }
+    }
+
+    pub(super) fn place_entry<'a, F: PlacementFs<OwnedDir = D>>(
+        &'a self,
+        name: &'a OsStr,
+    ) -> PlaceEntry<'a, F::Dir<'a>> {
+        PlaceEntry::new(F::borrow_dir(&self.handle), name)
+    }
+
+    pub(super) fn kept(&self, name: &OsStr) -> OsString {
+        Path::new(&self.name).join(name).into_os_string()
+    }
+
+    pub(super) fn remove_with<F: AsideFs<OwnedDir = D>>(
+        &self,
+        fs: &F,
+        dir: F::Dir<'_>,
+    ) -> Result<(), Refused> {
+        fs.remove_originals_dir(dir, &self.name, F::borrow_dir(&self.handle))
+    }
+}
+
+pub(in crate::adapters::local_operations) struct Originals {
+    pub name: OsString,
+    handle: OffMain<Arc<OwnedFd>>,
+}
+
+impl Originals {
+    pub(super) fn from_owned(owned: OriginalsOf<OwnedFd>) -> Self {
+        Self {
+            name: owned.name,
+            handle: OffMain::new(Arc::new(owned.handle)),
         }
     }
 
@@ -88,6 +133,43 @@ impl Originals {
     }
 }
 
+pub(super) struct SetAsideOf<D> {
+    pub originals: OriginalsOf<D>,
+    pub name: OsString,
+    pub identity: LocalFileIdentity,
+    pub attributes: Option<Attributes>,
+}
+
+impl<D> SetAsideOf<D> {
+    pub(super) fn place_entry<F: PlacementFs<OwnedDir = D>>(&self) -> PlaceEntry<'_, F::Dir<'_>> {
+        self.originals.place_entry::<F>(&self.name)
+    }
+
+    pub(super) fn kept(&self) -> OsString {
+        self.originals.kept(&self.name)
+    }
+
+    #[cfg(kani)]
+    #[allow(dead_code)]
+    pub(super) fn as_ref<F: PlacementFs<OwnedDir = D>>(&self) -> SetAsideRef<'_, F::Dir<'_>> {
+        SetAsideRef {
+            originals_name: &self.originals.name,
+            originals_dir: F::borrow_dir(&self.originals.handle),
+            name: &self.name,
+            identity: self.identity,
+            attributes: self.attributes,
+        }
+    }
+}
+
+pub(super) struct SetAsideRef<'a, D: Copy> {
+    pub originals_name: &'a OsStr,
+    pub originals_dir: D,
+    pub name: &'a OsStr,
+    pub identity: LocalFileIdentity,
+    pub attributes: Option<Attributes>,
+}
+
 pub(in crate::adapters::local_operations) struct SetAside {
     pub originals: Originals,
     pub name: OsString,
@@ -96,6 +178,26 @@ pub(in crate::adapters::local_operations) struct SetAside {
 }
 
 impl SetAside {
+    fn from_owned(owned: SetAsideOf<OwnedFd>) -> Self {
+        Self {
+            originals: Originals::from_owned(owned.originals),
+            name: owned.name,
+            identity: owned.identity,
+            attributes: owned.attributes,
+        }
+    }
+
+    fn as_ref(&self) -> SetAsideRef<'_, BorrowedFd<'_>> {
+        let entry = self.entry();
+        SetAsideRef {
+            originals_name: &self.originals.name,
+            originals_dir: entry.dir,
+            name: entry.name,
+            identity: self.identity,
+            attributes: self.attributes,
+        }
+    }
+
     pub(in crate::adapters::local_operations) fn entry(&self) -> Entry<'_> {
         self.originals.entry(&self.name)
     }
@@ -136,54 +238,64 @@ pub(in crate::adapters::local_operations) fn move_aside(
     expected: LocalFileIdentity,
     attributes: Option<Attributes>,
 ) -> Result<(LocalFileIdentity, Option<Attributes>), PlaceError> {
-    let current = unchanged_identity(fs, from, (expected, attributes))?;
-    let ops = OpsFs(fs);
-    renamed_aside(
-        Placing {
-            fs: &ops,
-            from: from.into(),
-            to: to.into(),
-        },
-        current,
-    )
-    .map(|_| (current, attributes))
+    move_aside_with(&OpsFs(fs), from.into(), to.into(), (expected, attributes))
 }
 
-type Expected = (LocalFileIdentity, Option<Attributes>);
+pub(super) type Expected = (LocalFileIdentity, Option<Attributes>);
 
-fn unchanged_identity(
-    fs: &dyn FsOps,
-    from: Entry<'_>,
+pub(super) fn move_aside_with<F: AsideFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    expected: Expected,
+) -> Result<(LocalFileIdentity, Option<Attributes>), PlaceError> {
+    let current = unchanged_identity_with(fs, from, expected)?;
+    let attributes = expected.1.or_else(|| current.kept_attributes());
+    let link_target = symlink_target_if_renewed(fs, from, to.dir, &current);
+    let pin = pin_if_unproven(fs, from, to.dir, &current)?;
+    let target = ExpectedTarget {
+        identity: current.identity,
+        attributes,
+        link_target: link_target.as_deref(),
+        pin: pin.as_ref(),
+    };
+    let moved = renamed_aside(Placing { fs, from, to }, target)?;
+    Ok((moved, expected.1))
+}
+
+fn unchanged_identity_with<F: PlacementFs>(
+    fs: &F,
+    from: PlaceEntry<'_, F::Dir<'_>>,
     (expected, attributes): Expected,
-) -> Result<LocalFileIdentity, PlaceError> {
+) -> Result<EntryStat, PlaceError> {
     let unchanged = |current: &EntryStat| {
-        current.identity == expected
-            || native_fs::unchanged(
-                mount_profile::identity_at(fs, from.dir),
-                expected,
-                attributes,
-                current,
-            )
+        native_fs::unchanged(fs.identity_at(from.dir), expected, attributes, current)
     };
     match fs.stat(from, false) {
-        Ok(current) if unchanged(&current) => Ok(current.identity),
+        Ok(current) if unchanged(&current) => Ok(current),
         Ok(_) | Err(Errno::NOENT) => Err(PlaceError::Changed),
         Err(error) => Err(PlaceError::Io(error)),
     }
 }
 
-fn renamed_aside<F: PlacementFs>(
-    placing: Placing<'_, F>,
-    current: LocalFileIdentity,
-) -> Result<Placed, PlaceError> {
+fn renamed_aside<F: AsideFs>(
+    placing: Placing<'_, '_, '_, '_, '_, F>,
+    expected: ExpectedTarget<'_, F::Pin>,
+) -> Result<LocalFileIdentity, PlaceError> {
     let Placing { fs, from, to } = placing;
-    match fs.rename(from, to, RenameFlags::empty()) {
-        Ok(()) => verified(fs, to, Some(current), Ok(Placed::Renamed)),
-        Err(Errno::XDEV) => Err(PlaceError::CrossDevice),
+    let placed = match fs.rename(from, to, RenameFlags::empty()) {
+        Ok(()) => Placed::Renamed,
+        Err(Errno::XDEV) => return Err(PlaceError::CrossDevice),
         Err(error) if may_have_lost_reply(error) => {
-            resolve(&placing, Some(current), error).map(|()| Placed::Renamed)
+            resolve(&placing, Some(expected.identity), error)?;
+            Placed::Renamed
         }
-        Err(error) => Err(PlaceError::Io(error)),
+        Err(error) => return Err(PlaceError::Io(error)),
+    };
+    match verified(fs, to, Some(expected), Ok(placed)) {
+        Ok((_, Some(identity))) => Ok(identity),
+        Ok((_, None)) => Ok(expected.identity),
+        Err(error) => Err(error),
     }
 }
 
@@ -193,12 +305,20 @@ pub(in crate::adapters::local_operations) fn set_aside(
     expected: LocalFileIdentity,
     attributes: Option<Attributes>,
 ) -> Result<SetAside, RenameFailure> {
-    let originals = Originals::create(fs, entry.dir).map_err(RenameFailure::Place)?;
-    let moved = with_owner_write(fs, entry, (expected, attributes), || {
-        move_aside(fs, entry, originals.entry(entry.name), expected, attributes)
+    set_aside_with(&OpsFs(fs), entry.into(), (expected, attributes)).map(SetAside::from_owned)
+}
+
+pub(super) fn set_aside_with<'a, F: AsideFs>(
+    fs: &F,
+    entry: PlaceEntry<'a, F::Dir<'a>>,
+    expected: Expected,
+) -> Result<SetAsideOf<F::OwnedDir>, RenameFailure> {
+    let originals = OriginalsOf::create_with(fs, entry.dir).map_err(RenameFailure::Place)?;
+    let moved = with_owner_write_with(fs, entry, expected, || {
+        move_aside_with(fs, entry, originals.place_entry::<F>(entry.name), expected)
     });
     match moved {
-        Ok((identity, attributes)) => Ok(SetAside {
+        Ok((identity, attributes)) => Ok(SetAsideOf {
             originals,
             name: entry.name.to_os_string(),
             identity,
@@ -209,7 +329,7 @@ pub(in crate::adapters::local_operations) fn set_aside(
             error,
         }),
         Err(error) => {
-            let _ = originals.remove(fs, entry.dir, &Deadline::default());
+            let _ = originals.remove_with(fs, entry.dir);
             Err(RenameFailure::Place(error))
         }
     }
@@ -221,14 +341,22 @@ pub(in crate::adapters::local_operations) fn put_back(
     aside: &SetAside,
     name: &OsStr,
 ) -> Result<(), PlaceError> {
-    place_back(
+    put_back_with(&OpsFs(fs), dir, aside.as_ref(), name)
+}
+
+pub(super) fn put_back_with<'a, 'b, F: AsideFs>(
+    fs: &F,
+    dir: F::Dir<'a>,
+    aside: SetAsideRef<'b, F::Dir<'b>>,
+    name: &'a OsStr,
+) -> Result<(), PlaceError> {
+    place_back_with(
         fs,
-        aside.entry(),
-        at(dir, name),
-        aside.identity,
-        aside.attributes,
+        PlaceEntry::new(aside.originals_dir, aside.name),
+        PlaceEntry::new(dir, name),
+        (aside.identity, aside.attributes),
     )?;
-    let _ = aside.originals.remove(fs, dir, &Deadline::default());
+    let _ = fs.remove_originals_dir(dir, aside.originals_name, aside.originals_dir);
     Ok(())
 }
 
@@ -239,26 +367,44 @@ pub(in crate::adapters::local_operations) fn place_back(
     identity: LocalFileIdentity,
     attributes: Option<Attributes>,
 ) -> Result<Placed, PlaceError> {
-    let current = match fs.stat(from, false) {
-        Ok(current) => current,
-        Err(_) => return place(fs, from, to, Some(identity)),
-    };
-    if !native_fs::unchanged(
-        mount_profile::identity_at(fs, from.dir),
-        identity,
-        attributes,
-        &current,
-    ) {
+    place_back_with(&OpsFs(fs), from.into(), to.into(), (identity, attributes))
+}
+
+pub(super) fn place_back_with<'a, 'b, F: AsideFs>(
+    fs: &F,
+    from: PlaceEntry<'a, F::Dir<'a>>,
+    to: PlaceEntry<'b, F::Dir<'b>>,
+    (identity, attributes): Expected,
+) -> Result<Placed, PlaceError> {
+    let current = fs.stat(from, false).ok();
+    if let Some(current) = &current
+        && !native_fs::unchanged(fs.identity_at(from.dir), identity, attributes, current)
+    {
         return Err(PlaceError::Changed);
     }
-    with_owner_write(fs, from, (current.identity, None), || {
-        place(fs, from, to, Some(current.identity))
+    let link_target = current
+        .as_ref()
+        .and_then(|stat| symlink_target_if_renewed(fs, from, to.dir, stat));
+    let pin = match &current {
+        Some(stat) => pin_if_unproven(fs, from, to.dir, stat)?,
+        None => None,
+    };
+    let expected_id = current.as_ref().map_or(identity, |stat| stat.identity);
+    let expected = ExpectedTarget {
+        identity: expected_id,
+        attributes: attributes.or_else(|| current.as_ref().and_then(EntryStat::kept_attributes)),
+        link_target: link_target.as_deref(),
+        pin: pin.as_ref(),
+    };
+    with_owner_write_with(fs, from, (expected_id, None), || {
+        let placed = ladder(fs, from, to, Some(expected_id))?;
+        verified(fs, to, Some(expected), Ok(placed)).map(|(placed, _)| placed)
     })
 }
 
-fn with_owner_write<T>(
-    fs: &dyn FsOps,
-    folder: Entry<'_>,
+pub(super) fn with_owner_write_with<F: AsideFs, T>(
+    fs: &F,
+    folder: PlaceEntry<'_, F::Dir<'_>>,
     (expected, attributes): Expected,
     moved: impl Fn() -> Result<T, PlaceError>,
 ) -> Result<T, PlaceError> {
@@ -269,22 +415,20 @@ fn with_owner_write<T>(
     let Ok(opened) = fs.open_dir(folder) else {
         return Err(refused);
     };
-    let locked = fs.stat_fd(opened.as_fd()).ok().filter(|stat| {
+    let locked = fs.stat_dir(F::borrow_dir(&opened)).ok().filter(|stat| {
         stat.mode & 0o200 == 0
-            && native_fs::unchanged(
-                mount_profile::identity_at(fs, folder.dir),
-                expected,
-                attributes,
-                stat,
-            )
+            && native_fs::unchanged(fs.identity_at(folder.dir), expected, attributes, stat)
     });
     let Some(locked) = locked else {
         return Err(refused);
     };
-    if fs.chmod_fd(opened.as_fd(), locked.mode | 0o200).is_err() {
+    if fs
+        .chmod_dir(F::borrow_dir(&opened), locked.mode | 0o200)
+        .is_err()
+    {
         return Err(refused);
     }
     let result = moved();
-    let _ = fs.chmod_fd(opened.as_fd(), locked.mode);
+    let _ = fs.chmod_dir(F::borrow_dir(&opened), locked.mode);
     result
 }
