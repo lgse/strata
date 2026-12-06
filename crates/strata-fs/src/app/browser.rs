@@ -58,9 +58,12 @@ mod undo;
 
 use folder_sorts::SortOrigin;
 pub use freshness::{FreshnessInput, Presence, VisibleDepths};
+pub use location_input::{
+    ParsedLocationInput, UNSUPPORTED_HOME_SHORTHAND, is_path_like_input, parse_location_input,
+    typed_location_uri,
+};
 #[cfg(test)]
-use location_input::location_from_input_with_home;
-pub use location_input::typed_location_uri;
+use location_input::{location_from_input_with_home, parse_location_input_with_home};
 pub use operation_start::{folder_destination_texts, trash_destination_texts};
 use publication::{PublicationPlan, PublishTerminal, StagedPublish};
 #[cfg(test)]
