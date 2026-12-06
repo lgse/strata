@@ -319,6 +319,76 @@ fn assert_current_visible(rt: &rune::Runtime<CrumbHost>) {
 }
 
 #[test]
+fn empty_space_click_edits_drag_cancels_and_outside_press_dismisses() {
+    let mut rt = mount(short_trail(), (500.0, 220.0), true, false, false);
+    let (x, y) = center(&rt, "loc-crumbs-space");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    frames(&mut rt, 1);
+    assert!(rt.state.state.editing());
+    rt.pointer_move(x + 4.0, y + 2.0);
+    frames(&mut rt, 1);
+    rt.pointer_up(x + 4.0, y + 2.0);
+    frames(&mut rt, 1);
+    assert!(
+        rt.state.state.editing(),
+        "sub-threshold click slip keeps the edit"
+    );
+
+    rt.pointer_down(250.0, 200.0);
+    frames(&mut rt, 1);
+    rt.pointer_up(250.0, 200.0);
+    frames(&mut rt, 1);
+    assert!(
+        !rt.state.state.editing() && rt.state.intents.contains(&LocationIntent::Cancelled),
+        "an outside primary press cancels like Escape"
+    );
+
+    let mut rt = mount(short_trail(), (500.0, 220.0), true, false, false);
+    let (x, y) = center(&rt, "loc-crumbs-space");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    frames(&mut rt, 1);
+    assert!(rt.state.state.editing());
+    rt.pointer_move(x + 12.0, y);
+    assert_eq!(
+        rt.take_titlebar_action(),
+        Some(rune::TitlebarAction::Drag),
+        "the same gesture still becomes the window drag"
+    );
+    frames(&mut rt, 1);
+    rt.pointer_up(x + 12.0, y);
+    frames(&mut rt, 1);
+    assert!(
+        !rt.state.state.editing(),
+        "the optimistic edit leaves with the drag"
+    );
+}
+
+#[test]
+fn completion_popup_clicks_submit_instead_of_dismissing_as_outside() {
+    let mut rt = mount(short_trail(), (500.0, 220.0), true, false, false);
+    rt.update(|h, _| {
+        let q = query(&h.state.begin_edit("~/D"));
+        let _ = h.state.deliver(Completions::new(q.generation, two()));
+    });
+    frames(&mut rt, 2);
+    assert!(rt.state.state.suggestions_open());
+    let (x, y) = center(&rt, "loc-option-1");
+    rt.pointer_down(x, y);
+    frames(&mut rt, 1);
+    rt.pointer_up(x, y);
+    frames(&mut rt, 1);
+    assert!(
+        rt.state.intents.contains(&LocationIntent::Submit {
+            text: "~/Documents/".into()
+        }),
+        "popup row click submits; intents: {:?}",
+        rt.state.intents
+    );
+}
+
+#[test]
 fn mounted_middle_press_copy_reveal_overflow_pinning_and_ancestor_menu() {
     // 1. Middle-click & Ctrl+middle-click intents; disabled emits nothing.
     let mut rt = mount(short_trail(), (500.0, 48.0), true, true, false);

@@ -97,6 +97,14 @@ fn crumb_space_drags_the_window_and_the_current_name_edits(host: &mut Offscreen)
     assert_eq!(host.runtime().cursor(), Cursor::Default);
     host.runtime().pointer_down(x, y);
     host.turn();
+    host.runtime().pointer_up(x, y);
+    idle(host);
+    assert!(host.app().location.state.entry_focused());
+    tap(host, Key::Escape);
+    assert!(!host.app().location.state.editing());
+
+    host.runtime().pointer_down(x, y);
+    host.turn();
     host.runtime().pointer_move(x + 12.0, y);
     assert_eq!(
         host.runtime().take_titlebar_action(),
@@ -104,12 +112,17 @@ fn crumb_space_drags_the_window_and_the_current_name_edits(host: &mut Offscreen)
     );
     host.runtime().pointer_up(x + 12.0, y);
     idle(host);
+    assert!(!host.app().location.state.editing());
+
     host.runtime().pointer_down(x, y);
     host.turn();
     host.runtime().pointer_move(x + 4.0, y + 2.0);
     host.runtime().pointer_up(x + 4.0, y + 2.0);
     idle(host);
+    assert!(host.app().location.state.entry_focused());
+    tap(host, Key::Escape);
     assert!(!host.app().location.state.editing());
+
     hover(host, "location-current");
     assert_eq!(host.runtime().cursor(), Cursor::Pointer);
     click(host, "location-current");

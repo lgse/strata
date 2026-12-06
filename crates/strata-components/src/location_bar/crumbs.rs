@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{
-    Anim, Cursor, Curve, Easing, El, PointerEvent, ScrollSource, TextStyle, Tx, WheelEvent, col,
-    el, icon, row, text,
+    Anim, Cursor, Curve, Easing, El, PointerButton, PointerEvent, ScrollSource, TextStyle, Tx,
+    WheelEvent, col, el, icon, row, text,
 };
 use strata_kit::icons::IconName;
 
@@ -98,13 +98,23 @@ fn trail_content<S: 'static>(cx: &Ctx<'_, S>, viewport: &str) -> El {
             content = content.child(gap(cx, format!("gap-{i}")));
         }
     }
-    // Bare so a press there drags the window from the header.
+    // Passive observation keeps the space bare, so a drag still reaches the header's window drag.
+    let (space_access, space_emit, space_text) =
+        (cx.access, cx.emit.clone(), cx.trail.text.clone());
     content = content.child(
         el().key(format!("{}-crumbs-space", cx.key))
             .grow(1.0)
             .min_w(look.space.xl)
             .h(cx.row())
-            .a11y_hidden(),
+            .a11y_hidden()
+            .on_any_press(move |s: &mut S, button, p, tx: &mut Tx| {
+                let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
+                if button != PointerButton::Primary || !inside {
+                    return;
+                }
+                let polled = space_access(s).begin_space_edit(&space_text, p.window_x, p.window_y);
+                route(&space_emit, s, polled, tx);
+            }),
     );
     let access = cx.access;
     let reveal_key = viewport.to_owned();

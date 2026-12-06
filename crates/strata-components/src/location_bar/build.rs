@@ -159,6 +159,7 @@ impl<'a, S: 'static> LocationBar<'a, S> {
         } else {
             crumbs::view(&ctx)
         };
+        let (move_access, move_emit) = (self.access, self.emit.clone());
         let mut bar = el()
             .key(self.key.clone())
             .role("navigation")
@@ -166,6 +167,11 @@ impl<'a, S: 'static> LocationBar<'a, S> {
             .grow(1.0)
             .min_w(0.0)
             .h(ctx.row())
+            .window_drag()
+            .on_pointer_move_local(move |s: &mut S, p, tx: &mut Tx| {
+                let polled = move_access(s).space_moved(p.window_x, p.window_y, p.pressing);
+                route(&move_emit, s, polled, tx);
+            })
             .child(body);
         if !self.state.editing() && self.state.menu().is_some() {
             bar = bar.child(menu::view(&ctx, layer));
