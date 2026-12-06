@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod applying;
+mod aside_rollback;
 mod undo_cleanup;
 mod undo_restore;
 
@@ -33,6 +34,35 @@ fn register_test_resources() {
     REGISTERED.call_once(|| {
         gio::resources_register_include!("strata.gresource").expect("register test resources");
     });
+}
+
+fn aside_folder(target: &Path) -> io::Result<Option<String>> {
+    Ok(names(target)?
+        .into_iter()
+        .find(|n| n.starts_with(".strata-merge-")))
+}
+
+fn merge_through_trash(
+    src: &Path,
+    dst: &Path,
+    moving: bool,
+    copy: CopyStep,
+) -> (Result<(), glib::Error>, Vec<MergePlan>) {
+    let (plans, on_merged) = recorded_plans();
+    let res = block_on(merge_local_with(
+        gf(src),
+        gf(dst),
+        moving,
+        gio::Cancellable::new(),
+        None,
+        hooks(
+            NamePolicy::default(),
+            copy,
+            Rc::new(trash_stage_overwrite),
+            &on_merged,
+        ),
+    ));
+    (res, plans.take())
 }
 
 fn real_copy() -> CopyStep {
