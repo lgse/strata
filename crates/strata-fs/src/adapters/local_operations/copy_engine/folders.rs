@@ -162,7 +162,42 @@ pub(super) struct Created(pub(super) Mutex<Vec<(PathBuf, LocalFileIdentity)>>);
 
 impl Created {
     pub(super) fn add(&self, path: PathBuf, identity: LocalFileIdentity) {
-        lock(&self.0).push((path, identity));
+        let mut made = lock(&self.0);
+        if let Some((_, existing)) = made.iter_mut().find(|(at, _)| *at == path) {
+            *existing = identity;
+        } else {
+            made.push((path, identity));
+        }
+    }
+
+    pub(super) fn remove_path(&self, path: &Path) {
+        lock(&self.0).retain(|(made, _)| made != path);
+    }
+
+    pub(super) fn child(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+        current: LocalFileIdentity,
+    ) -> Option<(LocalFileIdentity, Vec<(PathBuf, LocalFileIdentity)>)> {
+        let made = lock(&self.0);
+        let requested = parent.join(name);
+        let (root_path, identity) = made
+            .iter()
+            .find(|(path, _)| *path == requested)
+            .or_else(|| {
+                made.iter()
+                    .find(|(path, id)| *id == current && path.parent() == Some(parent))
+            })
+            .map(|(path, id)| (path.as_path(), *id))?;
+        let descendants = made
+            .iter()
+            .filter_map(|(path, id)| {
+                let relative = path.strip_prefix(root_path).ok()?;
+                (!relative.as_os_str().is_empty()).then(|| (relative.to_path_buf(), *id))
+            })
+            .collect();
+        Some((identity, descendants))
     }
 
     pub(super) fn remove(

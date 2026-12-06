@@ -106,15 +106,6 @@ impl Copy {
         Ownership::created(identity, descendants).with_written(&lock(&self.written))
     }
 
-    pub(super) fn captured_ownership(
-        &self,
-        at: Entry<'_>,
-        identity: LocalFileIdentity,
-    ) -> Result<Ownership, Failure> {
-        let ownership = Ownership::capture(self.fs, at, identity)?;
-        Ok(ownership.with_written(&lock(&self.written)))
-    }
-
     pub(super) fn uncounted(&self) -> Arc<Self> {
         let options = Options {
             names: self.names.clone(),

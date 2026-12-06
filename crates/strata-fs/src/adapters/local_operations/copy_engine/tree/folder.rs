@@ -213,7 +213,7 @@ impl Making<'_> {
         let (path, created) = make_numbered(copy, names, path, true, RenameCause::Alias, |name| {
             claim_folder(fs, Entry::new(dir, name), names)
         })?;
-        self.tree.made(&path, created);
+        self.tree.made(made.scope, &path, created);
         self.queue.enqueue(TreeJob::Folder(
             self.tree.clone(),
             Folder {
@@ -240,7 +240,7 @@ impl Making<'_> {
                 make_numbered(copy, names, path, false, RenameCause::Alias, |name| {
                     claim_file(copy, Entry::new(dir, name), names, made.mount.family)
                 })?;
-            self.tree.made(&path, identity);
+            self.tree.made(made.scope, &path, identity);
             (path, Some(identity))
         } else {
             (path.to_path_buf(), None)
@@ -289,7 +289,7 @@ impl Making<'_> {
                 return Ok(false);
             }
         };
-        if self.tree.created.is_some() || names.adopts() {
+        if self.tree.has_created(made.scope) || names.adopts() {
             self.note_made(&path)?;
         }
         made.record(name, &link);
@@ -301,7 +301,7 @@ impl Making<'_> {
         let copy = &self.tree.copy;
         let name = file_name(path);
         let stat = copy.fs.stat(Entry::new(&*self.made.dir, &name), false)?;
-        self.tree.made(path, stat.identity);
+        self.tree.made(self.made.scope, path, stat.identity);
         self.made.names.made(&name, stat.identity);
         copy.record_state(stat.identity, &stat);
         Ok(())
@@ -325,7 +325,7 @@ impl Making<'_> {
             self.skip(name, SpecialKind::Pipe)?;
             return Ok(false);
         };
-        self.tree.made(&path, identity);
+        self.tree.made(made.scope, &path, identity);
         names.made(&file_name(&path), identity);
         made.record(name, &pipe);
         self.queue.complete(Some(self.group.clone()));

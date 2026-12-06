@@ -230,7 +230,7 @@ impl Links {
                         recorded.keep(KeptCause::Changed);
                     }
                     if let Some(created) = created {
-                        lock(&created.0).retain(|(path, _)| path != &name.path);
+                        created.remove_path(&name.path);
                     }
                     continue;
                 }
@@ -238,6 +238,9 @@ impl Links {
             };
             let (path, made) = made.map_err(|failure| failure.named(&name.source))?;
             if let Some(created) = created {
+                if name.claimed.is_some() && path != name.path {
+                    created.remove_path(&name.path);
+                }
                 created.add(path, made);
             }
             if let Some(recorded) = name.recorded.take() {

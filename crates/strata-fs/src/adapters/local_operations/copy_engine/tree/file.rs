@@ -146,7 +146,7 @@ impl File {
             Err(error) if !taken(fs, target, error) => Err(creation_failure(fs, target, error)),
             Err(_) if self.names.adopts() => {
                 let identity = adopt(fs, target, Some(&self.names), fresh_file)?;
-                tree.made(&self.path.with_file_name(name), identity);
+                tree.made(self.scope, &self.path.with_file_name(name), identity);
                 Ok((open_made(fs, target)?, Some(identity)))
             }
             Err(_) => Err(Failure::Place(PlaceError::Exists)),
@@ -160,7 +160,7 @@ impl File {
         (expected, created): (Option<LocalFileIdentity>, &EntryStat),
     ) -> Result<(), Failure> {
         let Some(expected) = expected else {
-            tree.made(path, created.identity);
+            tree.made(self.scope, path, created.identity);
             self.names.made(&file_name(path), created.identity);
             return Ok(());
         };
@@ -170,6 +170,10 @@ impl File {
             Proof::Unproven => created.size == 0,
         };
         if ours {
+            if created.identity != expected {
+                tree.made(self.scope, path, created.identity);
+                self.names.made(&file_name(path), created.identity);
+            }
             Ok(())
         } else {
             Err(Failure::Place(PlaceError::Changed))
@@ -200,9 +204,7 @@ impl File {
     }
 
     fn not_written(&self, tree: &Tree, path: &Path, (key, role): (LinkKey, Role)) {
-        if let Some(created) = &tree.created {
-            lock(&created.0).retain(|(made, _)| made != path);
-        }
+        tree.unmake(self.scope, path);
         if let Some(folder) = &self.recorded_in {
             folder.keep(&self.name, KeptCause::Changed);
         }

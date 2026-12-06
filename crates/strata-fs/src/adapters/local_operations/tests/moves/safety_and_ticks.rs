@@ -1332,6 +1332,30 @@ fn hardlink_modified_between_first_and_later_keeps_all_source_links() -> Result<
     Ok(())
 }
 
+fn evict_staged_on_close(
+    mut quirks: Quirks,
+    copy: &Path,
+    evicted: &Arc<AtomicUsize>,
+    targets: &[(&'static str, &'static [&'static str])],
+) -> Quirks {
+    for &(name, rels) in targets {
+        let (dir, count) = (copy.to_path_buf(), evicted.clone());
+        quirks = q_after(quirks, Op::Close, name, 0, move || {
+            for entry in fs::read_dir(&dir).expect("read destination") {
+                let stage = entry.expect("stage entry").path();
+                if stage.join(rels[0]).exists() {
+                    for rel in rels {
+                        fq::renumbered(&stage.join(rel));
+                    }
+                    count.fetch_add(1, Ordering::AcqRel);
+                    return;
+                }
+            }
+        });
+    }
+    quirks
+}
+
 #[test]
 fn merge_move_on_vfat_preserves_copy_digest() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
@@ -1339,13 +1363,25 @@ fn merge_move_on_vfat_preserves_copy_digest() -> Result<(), Box<dyn Error>> {
     let sec = SystemTime::now().duration_since(epoch)?.as_secs() / 2 * 2;
     let _clk = ClockGuard::set(epoch + Duration::from_secs(sec) + Duration::from_millis(500));
 
-    for (case, overwrite) in [
-        ("direct child overwritten", Some(("f", b"XXXX".as_slice()))),
+    for (case, evict, overwrite) in [
+        ("direct child overwritten", false, Some(("f", &b"XXXX"[..]))),
         (
             "nested child overwritten",
-            Some(("sub/g", b"YYYY".as_slice())),
+            false,
+            Some(("sub/g", &b"YYYY"[..])),
         ),
-        ("unmodified", None),
+        (
+            "evicted direct child overwritten",
+            true,
+            Some(("f", &b"XXXX"[..])),
+        ),
+        (
+            "evicted nested child overwritten",
+            true,
+            Some(("sub/g", &b"YYYY"[..])),
+        ),
+        ("evicted unmodified", true, None),
+        ("unmodified", false, None),
     ] {
         let (_r, sources, dst) = dirs()?;
         let (src, copy) = (sources.join("folder"), dst.join("folder"));
@@ -1358,7 +1394,7 @@ fn merge_move_on_vfat_preserves_copy_digest() -> Result<(), Box<dyn Error>> {
         let hooked = Arc::new(AtomicBool::new(false));
         let h2 = hooked.clone();
         let target = overwrite.map(|(rel, bytes)| (copy.join(rel), bytes));
-        let dq = q_after(Quirks::vfat(), Op::Rename, "sub", 0, move || {
+        let mut dq = q_after(Quirks::vfat(), Op::Rename, "sub", 0, move || {
             if let Some((path, bytes)) = &target {
                 let before = fs::metadata(path).expect("metadata before overwrite");
                 fs::write(path, bytes).expect("overwrite destination copy");
@@ -1366,10 +1402,24 @@ fn merge_move_on_vfat_preserves_copy_digest() -> Result<(), Box<dyn Error>> {
             }
             h2.store(true, Ordering::Release);
         });
+        let evicted = Arc::new(AtomicUsize::new(0));
+        if evict {
+            dq = evict_staged_on_close(
+                dq,
+                &copy,
+                &evicted,
+                &[("f", &["f"]), ("g", &["sub/g", "sub"])],
+            );
+        }
         let _m = fq_pair(&sources, Quirks::ext4(), &dst, dq);
         let ev = run_move(&dst, &src, TC::Merge);
         assert_pasted(&ev, case);
         assert!(hooked.load(Ordering::Acquire), "{case}: rename hook ran");
+        assert_eq!(
+            evicted.load(Ordering::Acquire),
+            if evict { 2 } else { 0 },
+            "{case}: evicted"
+        );
 
         if let Some((rel, bytes)) = overwrite {
             assert_eq!(fs::read(copy.join(rel))?, bytes, "{case}: copy overwritten");
@@ -1382,13 +1432,13 @@ fn merge_move_on_vfat_preserves_copy_digest() -> Result<(), Box<dyn Error>> {
             assert_eq!(
                 reported(&ev).kept,
                 [kept(src, KC::CopyGone)],
-                "{case}: source kept as CopyGone"
+                "{case}: kept as CopyGone"
             );
         } else {
             assert!(!src.exists(), "{case}: unmodified source deleted");
             assert!(
                 reported(&ev).kept.is_empty(),
-                "{case}: unmodified move keeps nothing"
+                "{case}: unmodified keeps nothing"
             );
             assert_files(
                 &copy,
