@@ -149,7 +149,7 @@ impl Place {
         let fs = copy.fs;
         let staged = Entry::new(&*self.stage, name);
         let identity = fs.stat(staged, false)?.identity;
-        let ownership = manifest::Ownership::capture(fs, staged, identity)?;
+        let ownership = copy.captured_ownership(staged, identity)?;
         let link = (identity.kind == FileType::Symlink)
             .then(|| read_link(fs, staged))
             .transpose()?;

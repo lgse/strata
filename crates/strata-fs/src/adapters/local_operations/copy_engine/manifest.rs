@@ -466,11 +466,24 @@ impl Ownership {
         }
     }
 
-    pub(super) fn with_states(
+    pub(super) fn with_written(
         mut self,
-        states: impl IntoIterator<Item = (PathBuf, State)>,
+        written: &HashMap<(u64, u64), (LocalFileIdentity, State)>,
     ) -> Self {
-        self.states.extend(states);
+        let lookup = |identity: LocalFileIdentity| {
+            let (known, state) = written.get(&(identity.device, identity.inode))?;
+            (*known == identity).then_some(*state)
+        };
+        if let Some(identity) = self.identity
+            && let Some(state) = lookup(identity)
+        {
+            self.states.insert(PathBuf::new(), state);
+        }
+        for (path, &identity) in &self.descendants {
+            if let Some(state) = lookup(identity) {
+                self.states.insert(path.clone(), state);
+            }
+        }
         self
     }
 
