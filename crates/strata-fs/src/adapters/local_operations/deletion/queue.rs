@@ -54,11 +54,8 @@ impl Drop for LocalDeleteGuard {
     fn drop(&mut self) {
         // Unwind iteratively so deep directory trees cannot overflow the stack on drop.
         let mut current = self.ancestor.take();
-        while let Some(guard) = current {
-            match Arc::try_unwrap(guard) {
-                Ok(mut inner) => current = inner.ancestor.take(),
-                Err(_) => break,
-            }
+        while let Some(mut inner) = current.and_then(Arc::into_inner) {
+            current = inner.ancestor.take();
         }
     }
 }
