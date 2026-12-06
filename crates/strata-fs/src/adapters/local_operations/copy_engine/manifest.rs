@@ -58,18 +58,10 @@ struct Unlinked {
 
 impl Unlinked {
     fn since(&self, nlink: u64) -> (u64, Option<(i64, u32)>) {
-        unlinked_since(&self.counts, self.left, nlink)
+        let since = self.counts.iter().filter(|&&count| count <= nlink).count() as u64;
+        let latest_followed = self.counts.last().is_some_and(|&count| count <= nlink);
+        (since, self.left.filter(|_| latest_followed))
     }
-}
-
-fn unlinked_since(
-    counts: &[u64],
-    left: Option<(i64, u32)>,
-    nlink: u64,
-) -> (u64, Option<(i64, u32)>) {
-    let since = counts.iter().filter(|&&count| count <= nlink).count() as u64;
-    let latest_followed = counts.last().is_some_and(|&count| count <= nlink);
-    (since, left.filter(|_| latest_followed))
 }
 
 /// The time tests pretend it is, which waits move on instead of sleeping.
@@ -136,25 +128,11 @@ pub(super) struct Unsettled {
 }
 
 pub(super) fn unsettled(stat: &EntryStat, mount: &Mount, started: SystemTime) -> Option<Unsettled> {
-    unsettled_for(
-        stat.mtime,
-        mount.coarse_times,
-        mount.family,
-        super::data::kernel(),
-        started,
-    )
-}
-
-fn unsettled_for(
-    (seconds, nanoseconds): (i64, u32),
-    coarse_times: Option<CoarseTimes>,
-    family: Family,
-    kernel: (u32, u32, u32),
-    started: SystemTime,
-) -> Option<Unsettled> {
-    let coarse = coarse_times
+    let (seconds, nanoseconds) = stat.mtime;
+    let coarse = mount
+        .coarse_times
         .or_else(|| CoarseTimes::whole_second(nanoseconds))
-        .or_else(|| family.coarse_clock(kernel))?;
+        .or_else(|| mount.family.coarse_clock(super::data::kernel()))?;
     let modified =
         UNIX_EPOCH.checked_add(Duration::new(u64::try_from(seconds).ok()?, nanoseconds))?;
     // Our clock stamps a time ahead of it only once it reaches that time; a

@@ -26,56 +26,6 @@ pub(in crate::adapters::local_operations) fn rename_in_place(
     rename_in_place_with(&OpsFs(fs), from.into(), to.into())
 }
 
-pub(super) trait RenamePlacer<F: AsideFs> {
-    fn place<'a, 'b>(
-        &self,
-        fs: &F,
-        from: PlaceEntry<'a, F::Dir<'a>>,
-        to: PlaceEntry<'b, F::Dir<'b>>,
-        expected: Option<LocalFileIdentity>,
-    ) -> Result<Placed, PlaceError>;
-
-    fn place_back<'a, 'b>(
-        &self,
-        fs: &F,
-        from: PlaceEntry<'a, F::Dir<'a>>,
-        to: PlaceEntry<'b, F::Dir<'b>>,
-        expected: Expected,
-    ) -> Result<Placed, PlaceError>;
-}
-
-struct RealPlacer;
-
-impl<F: AsideFs> RenamePlacer<F> for RealPlacer {
-    fn place<'a, 'b>(
-        &self,
-        fs: &F,
-        from: PlaceEntry<'a, F::Dir<'a>>,
-        to: PlaceEntry<'b, F::Dir<'b>>,
-        expected: Option<LocalFileIdentity>,
-    ) -> Result<Placed, PlaceError> {
-        place_with(fs, from, to, expected)
-    }
-
-    fn place_back<'a, 'b>(
-        &self,
-        fs: &F,
-        from: PlaceEntry<'a, F::Dir<'a>>,
-        to: PlaceEntry<'b, F::Dir<'b>>,
-        expected: Expected,
-    ) -> Result<Placed, PlaceError> {
-        place_back_with(fs, from, to, expected)
-    }
-}
-
-pub(super) fn rename_in_place_with<'a, 'b, F: AsideFs>(
-    fs: &F,
-    from: PlaceEntry<'a, F::Dir<'a>>,
-    to: PlaceEntry<'b, F::Dir<'b>>,
-) -> Result<Renamed, RenameFailure> {
-    rename_in_place_on(fs, from, to, &RealPlacer)
-}
-
 #[derive(Clone, Copy)]
 struct CaseExpected<'a> {
     identity: LocalFileIdentity,
@@ -83,16 +33,15 @@ struct CaseExpected<'a> {
     link_target: Option<&'a OsStr>,
 }
 
-struct RenameOp<'fs, 'a, 'b, F: AsideFs, P: RenamePlacer<F>> {
+struct RenameOp<'fs, 'a, 'b, F: AsideFs> {
     fs: &'fs F,
     from: PlaceEntry<'a, F::Dir<'a>>,
     to: PlaceEntry<'b, F::Dir<'b>>,
-    placer: &'fs P,
 }
 
-impl<F: AsideFs, P: RenamePlacer<F>> RenameOp<'_, '_, '_, F, P> {
+impl<F: AsideFs> RenameOp<'_, '_, '_, F> {
     fn direct_place(&self, initial: Option<&EntryStat>) -> Result<Placed, PlaceError> {
-        match self.placer.place(self.fs, self.from, self.to, None) {
+        match place_with(self.fs, self.from, self.to, None) {
             Err(PlaceError::Io(error)) if may_have_lost_reply(error) => match initial {
                 Some(source) => self.resolve_direct_lost_reply(source.identity, error),
                 None => Err(PlaceError::Io(error)),
@@ -150,10 +99,7 @@ impl<F: AsideFs, P: RenamePlacer<F>> RenameOp<'_, '_, '_, F, P> {
             };
         }
         let place_expected = (aside.identity, aside.attributes);
-        match self
-            .placer
-            .place_back(self.fs, aside_entry, self.from, place_expected)
-        {
+        match place_back_with(self.fs, aside_entry, self.from, place_expected) {
             Ok(_) => Err(RenameFailure::Place(error)),
             Err(rollback_error) => {
                 self.after_failed_rollback(aside, expected, error, rollback_error)
@@ -187,21 +133,15 @@ impl<F: AsideFs, P: RenamePlacer<F>> RenameOp<'_, '_, '_, F, P> {
     }
 }
 
-pub(super) fn rename_in_place_on<'a, 'b, F: AsideFs, P: RenamePlacer<F>>(
+pub(super) fn rename_in_place_with<'a, 'b, F: AsideFs>(
     fs: &F,
     from: PlaceEntry<'a, F::Dir<'a>>,
     to: PlaceEntry<'b, F::Dir<'b>>,
-    placer: &P,
 ) -> Result<Renamed, RenameFailure> {
     if from.name == to.name && same_directory_with(fs, from.dir, to.dir) {
         return Ok(Renamed::Unchanged);
     }
-    let op = RenameOp {
-        fs,
-        from,
-        to,
-        placer,
-    };
+    let op = RenameOp { fs, from, to };
     let initial = fs.stat(from, false).ok();
     match op.direct_place(initial.as_ref()) {
         Err(PlaceError::Exists) => {}
@@ -223,7 +163,7 @@ pub(super) fn rename_in_place_on<'a, 'b, F: AsideFs, P: RenamePlacer<F>>(
         attributes: aside.attributes,
         link_target: link_target.as_deref(),
     };
-    let renamed = match placer.place_back(fs, aside.place_entry::<F>(), to, expected) {
+    let renamed = match place_back_with(fs, aside.place_entry::<F>(), to, expected) {
         Ok(_) => Ok(Renamed::CaseOnly),
         Err(error) => op.recover_case_rename(&aside, case_expected, error),
     };

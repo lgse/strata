@@ -55,8 +55,8 @@ const LINGERS: Duration = Duration::from_secs(2);
 const PROBES_STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 const REVIEWED_ENTRIES: usize = 1_000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum SweepProbeOutcome {
+#[derive(Clone, Copy)]
+enum SweepProbeOutcome {
     Done,
     Young { stale_at: SystemTime },
 }
@@ -86,7 +86,7 @@ impl ProbeSlot {
         }
     }
 
-    pub(super) fn finish(&mut self, outcome: SweepProbeOutcome) {
+    fn finish(&mut self, outcome: SweepProbeOutcome) {
         *self = match outcome {
             SweepProbeOutcome::Done => Self::Done,
             SweepProbeOutcome::Young { stale_at } => Self::YoungUntil(stale_at),
@@ -97,7 +97,7 @@ impl ProbeSlot {
 static SWEPT: LazyLock<Mutex<HashMap<(PathBuf, OsString), ProbeSlot>>> =
     LazyLock::new(Mutex::default);
 
-pub(super) trait LeftoversFs: AsideFs {
+trait LeftoversFs: AsideFs {
     fn visit_entry_names(
         &self,
         at: PlaceEntry<'_, Self::Dir<'_>>,
@@ -122,12 +122,6 @@ impl LeftoversFs for OpsFs<'_> {
         }
         Ok(())
     }
-}
-
-pub(super) struct RemoveHooks<'a> {
-    pub start_wait: &'a mut dyn FnMut(Duration) -> Wait,
-    pub pause_wait: &'a mut dyn FnMut(&mut Wait, &dyn Fn() -> bool) -> Pause,
-    pub stopped: &'a dyn Fn() -> bool,
 }
 
 #[derive(Clone, Default)]
@@ -176,23 +170,16 @@ pub(super) fn remove_folder(
     stopped: &dyn Fn() -> bool,
     unchanged: &dyn Fn() -> bool,
 ) -> Result<(), Refused> {
-    let mut start_wait = |budget| deadline.wait(budget);
-    let mut pause_wait = |wait: &mut Wait, stop: &dyn Fn() -> bool| wait.pause(stop);
-    let mut hooks = RemoveHooks {
-        start_wait: &mut start_wait,
-        pause_wait: &mut pause_wait,
-        stopped,
-    };
-    remove_folder_with(&OpsFs(fs), at.into(), &mut hooks, unchanged)
+    remove_folder_with(&OpsFs(fs), at.into(), (deadline, stopped), unchanged)
 }
 
-pub(super) fn remove_folder_with<F: LeftoversFs>(
+fn remove_folder_with<F: LeftoversFs>(
     fs: &F,
     at: PlaceEntry<'_, F::Dir<'_>>,
-    hooks: &mut RemoveHooks<'_>,
+    (deadline, stopped): (&Deadline, &dyn Fn() -> bool),
     unchanged: &dyn Fn() -> bool,
 ) -> Result<(), Refused> {
-    if (hooks.stopped)() {
+    if stopped() {
         return Err(Refused::Stopped(Errno::CANCELED));
     }
     let mut wait = None;
@@ -207,12 +194,12 @@ pub(super) fn remove_folder_with<F: LeftoversFs>(
         };
         at_once = held.emptied && !at_once;
         if at_once {
-            if (hooks.stopped)() {
+            if stopped() {
                 return Err(Refused::Stopped(errno));
             }
         } else {
-            let wait = wait.get_or_insert_with(|| (hooks.start_wait)(held.budget));
-            match (hooks.pause_wait)(wait, hooks.stopped) {
+            let wait = wait.get_or_insert_with(|| deadline.wait(held.budget));
+            match wait.pause(stopped) {
                 Pause::Retry => {}
                 Pause::Spent => return Err(Refused::StillOpen(errno)),
                 Pause::Cancelled => return Err(Refused::Stopped(errno)),
@@ -231,23 +218,16 @@ pub(super) fn remove_held_folder(
     deadline: &Deadline,
     stopped: &dyn Fn() -> bool,
 ) -> Result<(), Refused> {
-    let mut start_wait = |budget| deadline.wait(budget);
-    let mut pause_wait = |wait: &mut Wait, stop: &dyn Fn() -> bool| wait.pause(stop);
-    let mut hooks = RemoveHooks {
-        start_wait: &mut start_wait,
-        pause_wait: &mut pause_wait,
-        stopped,
-    };
-    remove_held_folder_with(&OpsFs(fs), at.into(), held, &mut hooks)
+    remove_held_folder_with(&OpsFs(fs), at.into(), held, (deadline, stopped))
 }
 
-pub(super) fn remove_held_folder_with<F: LeftoversFs>(
+fn remove_held_folder_with<F: LeftoversFs>(
     fs: &F,
     at: PlaceEntry<'_, F::Dir<'_>>,
     held: F::Dir<'_>,
-    hooks: &mut RemoveHooks<'_>,
+    (deadline, stopped): (&Deadline, &dyn Fn() -> bool),
 ) -> Result<(), Refused> {
-    if (hooks.stopped)() {
+    if stopped() {
         return Err(Refused::Stopped(Errno::CANCELED));
     }
     let unchanged = || match (fs.stat(at, false), fs.stat_dir(held)) {
@@ -257,7 +237,7 @@ pub(super) fn remove_held_folder_with<F: LeftoversFs>(
     if !unchanged() {
         return Err(Refused::Changed(Errno::NOENT));
     }
-    remove_folder_with(fs, at, hooks, &unchanged)
+    remove_folder_with(fs, at, (deadline, stopped), &unchanged)
 }
 
 pub(super) fn kept_open(fs: &dyn FsOps, folder: Entry<'_>, errno: Errno) -> KeptCause {
@@ -288,12 +268,12 @@ pub(super) fn is_leftover(fs: &dyn FsOps, dir: BorrowedFd<'_>, name: &OsStr) -> 
     })
 }
 
-pub(super) struct Held {
-    pub emptied: bool,
-    pub budget: Duration,
+struct Held {
+    emptied: bool,
+    budget: Duration,
 }
 
-pub(super) fn held_only_with<F: LeftoversFs>(
+fn held_only_with<F: LeftoversFs>(
     fs: &F,
     at: PlaceEntry<'_, F::Dir<'_>>,
     errno: Errno,
@@ -403,106 +383,31 @@ pub(super) fn start_recovery(
         } else {
             Vec::new()
         };
-        let flags = RecoveryFlags {
-            has_not_attempted: !recovered.not_attempted.is_empty(),
-            has_errors: !errors.is_empty(),
-            removed: recovered.removed,
-        };
-        match recovery_outcome(flags) {
-            RecoveryOutcome::Cancelled => emit(cancelled_event(
+        if !recovered.not_attempted.is_empty() {
+            emit(cancelled_event(
                 request.id,
                 recovered.restored,
                 failed,
                 recovered.not_attempted,
                 affected,
-            )),
-            RecoveryOutcome::Restored => emit(OperationEvent::Restored {
+            ));
+        } else if errors.is_empty() {
+            emit(OperationEvent::Restored {
                 request_id: request.id,
                 locations: left,
                 restored: recovered.restored,
-            }),
-            RecoveryOutcome::CompletedWithErrors => {
-                emit(OperationEvent::RestoreCompletedWithErrors {
-                    request_id: request.id,
-                    restored_locations: left,
-                    restored: recovered.restored,
-                    message: operation_error_summary(&errors, FailedAction::Restore),
-                })
-            }
+            });
+        } else {
+            emit(OperationEvent::RestoreCompletedWithErrors {
+                request_id: request.id,
+                restored_locations: left,
+                restored: recovered.restored,
+                message: operation_error_summary(&errors, FailedAction::Restore),
+            });
         }
         drop(operation);
     });
     operation_handle(cancellable)
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct RecoveryFlags {
-    pub has_not_attempted: bool,
-    pub has_errors: bool,
-    pub removed: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum RecoveryOutcome {
-    Cancelled,
-    Restored,
-    CompletedWithErrors,
-}
-
-pub(super) fn recovery_outcome(flags: RecoveryFlags) -> RecoveryOutcome {
-    if flags.has_not_attempted {
-        RecoveryOutcome::Cancelled
-    } else if !flags.has_errors {
-        RecoveryOutcome::Restored
-    } else {
-        RecoveryOutcome::CompletedWithErrors
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum RemoveDisposition {
-    Removed,
-    Stopped,
-    Silent,
-    Refused(Refused),
-}
-
-pub(super) fn remove_disposition(result: Result<(), Refused>) -> RemoveDisposition {
-    match result {
-        Ok(()) | Err(Refused::Os(Errno::NOENT)) => RemoveDisposition::Removed,
-        Err(Refused::Os(Errno::NOTEMPTY | Errno::EXIST) | Refused::Changed(_)) => {
-            RemoveDisposition::Silent
-        }
-        Err(Refused::Stopped(_)) => RemoveDisposition::Stopped,
-        Err(refused) => RemoveDisposition::Refused(refused),
-    }
-}
-
-pub(super) fn finalize_container<F: LeftoversFs>(
-    fs: &F,
-    folder: PlaceEntry<'_, F::Dir<'_>>,
-    held: F::Dir<'_>,
-    hooks: &mut RemoveHooks<'_>,
-) -> RemoveDisposition {
-    remove_disposition(remove_held_folder_with(fs, folder, held, hooks))
-}
-
-pub(super) fn apply_container_disposition(
-    flags: &mut RecoveryFlags,
-    disposition: RemoveDisposition,
-) -> Option<Refused> {
-    match disposition {
-        RemoveDisposition::Removed => {
-            flags.removed = true;
-            None
-        }
-        RemoveDisposition::Stopped => {
-            flags.has_not_attempted = true;
-            None
-        }
-        RemoveDisposition::Silent => None,
-        RemoveDisposition::Refused(refused) => Some(refused),
-    }
 }
 
 pub(super) struct PutSource<'a, 'd, D: Copy> {
@@ -735,22 +640,17 @@ impl Recovery<'_> {
         reported: usize,
     ) -> bool {
         let fs = self.fs;
-        let mut start_wait = |budget| self.deadline.wait(budget);
-        let mut pause_wait = |wait: &mut Wait, stop: &dyn Fn() -> bool| wait.pause(stop);
-        let mut hooks = RemoveHooks {
-            start_wait: &mut start_wait,
-            pause_wait: &mut pause_wait,
-            stopped: self.stopped,
-        };
-        let disposition = finalize_container(&OpsFs(fs), folder.into(), held.as_fd(), &mut hooks);
-        let mut flags = RecoveryFlags::default();
-        let Some(refused) = apply_container_disposition(&mut flags, disposition) else {
-            if flags.has_not_attempted {
+        let removed = remove_held_folder(fs, folder, held.as_fd(), &self.deadline, self.stopped);
+        let refused = match removed {
+            Ok(()) | Err(Refused::Os(Errno::NOENT)) => return true,
+            Err(Refused::Os(Errno::NOTEMPTY | Errno::EXIST) | Refused::Changed(_)) => return false,
+            Err(Refused::Stopped(_)) => {
                 self.recovered
                     .not_attempted
                     .push(Location::local(self.inside(relative)));
+                return false;
             }
-            return flags.removed;
+            Err(refused) => refused,
         };
         let cause = match refused {
             Refused::Os(_) if self.reported() != reported => return false,
@@ -832,7 +732,7 @@ fn listed(fs: &dyn FsOps, held: &OwnedFd) -> Result<Vec<OsString>, Errno> {
     Ok(names)
 }
 
-pub(super) fn same_inode_with<F: PlacementFs>(
+fn same_inode_with<F: PlacementFs>(
     fs: &F,
     aside: PlaceEntry<'_, F::Dir<'_>>,
     named: PlaceEntry<'_, F::Dir<'_>>,
@@ -906,7 +806,7 @@ pub(super) fn sweep_probe_with<F: PlacementFs>(
     slot.finish(outcome);
 }
 
-pub(super) fn sweep_claimed_probe_with<F: PlacementFs>(
+fn sweep_claimed_probe_with<F: PlacementFs>(
     fs: &F,
     entry: PlaceEntry<'_, F::Dir<'_>>,
     now: SystemTime,

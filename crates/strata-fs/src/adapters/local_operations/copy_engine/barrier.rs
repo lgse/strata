@@ -16,10 +16,10 @@ use crate::adapters::{
         io_error,
         native_fs::{open_local_parent_directory, os_error_detail},
     },
-    volume::{Family, FuseFormat, MountKey},
+    volume::{Family, MountKey},
 };
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Default)]
 struct Plan {
     each_file: bool,
     sync_fs: bool,
@@ -27,8 +27,8 @@ struct Plan {
 }
 
 impl Plan {
-    fn of_parts(family: Family, fuse_format: Option<FuseFormat>, kernel: (u32, u32, u32)) -> Self {
-        let mut plan = match family {
+    fn of(mount: &Mount) -> Self {
+        let mut plan = match mount.family {
             Family::Fat | Family::Ntfs3 => Self {
                 sync_fs: true,
                 sync_dir: true,
@@ -37,7 +37,7 @@ impl Plan {
             // Without FUSE_SYNCFS, `syncfs` writes back the device's cache
             // but flushes nothing. ntfs-3g and exfat-fuse sync and flush their
             // whole device for a folder's `fsync`, which reaches every file.
-            Family::Fuse if fuse_format.is_some() => Self {
+            Family::Fuse if mount.fuse_format.is_some() => Self {
                 sync_fs: true,
                 sync_dir: true,
                 ..Self::default()
@@ -65,14 +65,10 @@ impl Plan {
             },
         };
         // Before Linux 5.8, `syncfs` reports no writeback errors.
-        if kernel < (5, 8, 0) {
+        if kernel() < (5, 8, 0) {
             plan.each_file = true;
         }
         plan
-    }
-
-    fn of(mount: &Mount) -> Self {
-        Self::of_parts(mount.family, mount.fuse_format, kernel())
     }
 
     fn reach_with<S: BarrierSync>(self, removable: bool, sync: &mut S) -> Result<(), S::Error> {
@@ -127,7 +123,6 @@ trait OpenBarrierFs {
     fn open_tmpfile(&self, fd: &Self::Fd) -> Result<Self::Fd, Errno>;
 }
 
-#[derive(Debug, Eq, PartialEq)]
 enum OpenFdError<P> {
     Pin(P),
     Open(Errno),
