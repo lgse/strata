@@ -27,6 +27,14 @@ type UndoParts = (
     HashMap<Location, PlacedSnapshot>,
 );
 
+#[cfg(feature = "test-support")]
+fn register_test_resources() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        gio::resources_register_include!("strata.gresource").expect("register test resources");
+    });
+}
+
 fn real_copy() -> CopyStep {
     super::super::merge_copy(None, NamePolicy::default())
 }

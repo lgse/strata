@@ -77,6 +77,24 @@ impl Placing {
         }
     }
 
+    pub(in crate::adapters::local_operations) fn has_aside(&self) -> bool {
+        !self.aside.is_empty()
+    }
+
+    pub(in crate::adapters::local_operations) fn is_aside(&self, path: &Path) -> bool {
+        self.aside.contains(path)
+    }
+
+    pub(in crate::adapters::local_operations) fn record_over_aside(
+        &self,
+        path: PathBuf,
+        ownership: Ownership,
+    ) {
+        if self.aside.contains(&path) {
+            lock(&self.over_aside).insert(path, ownership);
+        }
+    }
+
     pub(in crate::adapters::local_operations) fn over_aside(&self) -> HashMap<PathBuf, Ownership> {
         std::mem::take(&mut *lock(&self.over_aside))
     }

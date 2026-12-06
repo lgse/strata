@@ -171,6 +171,7 @@ pub(super) fn copy_recursively_with_progress(
         into,
         cancellable,
         record,
+        placing: None,
         progress,
         names,
     };
@@ -333,6 +334,7 @@ async fn copy_remote_file(
                 into: CopyInto::Existing,
                 cancellable,
                 record: CopyRecord::Nothing,
+                placing: None,
                 progress: progress.clone(),
                 names: GioNames::new(names.clone(), LeftOut::default()),
             };
@@ -373,6 +375,7 @@ async fn copy_new_tree(
                 into: CopyInto::New,
                 cancellable: copy.cancellable.clone(),
                 record: CopyRecord::Nothing,
+                placing: None,
                 progress: copy.progress.clone(),
                 names: GioNames::new(copy.names.clone(), left_out.clone()),
             };
