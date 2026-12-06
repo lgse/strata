@@ -24,8 +24,7 @@ pub const UNSUPPORTED_HOME_SHORTHAND: &str =
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParsedLocationInput {
     pub location: Location,
-    /// Whether the parsed local path ended with an explicit directory marker (`/` or `/.`)
-    /// before lexical normalization.
+    /// The local path was written with a trailing `/` or `/.`, which normalization drops.
     pub trailing_slash: bool,
 }
 
@@ -37,8 +36,6 @@ pub(super) fn location_from_input(
     parse_location_input(input, base).map(|parsed| parsed.location)
 }
 
-/// Reads pasted text as a terminal or Copy path would have written it: one layer of
-/// quotes, shell escapes, and `file://` URIs name the same location as the plain path.
 #[cfg(test)]
 pub(super) fn location_from_input_with_home(
     input: &str,
@@ -48,8 +45,6 @@ pub(super) fn location_from_input_with_home(
     parse_location_input_with_home(input, base, home).map(|parsed| parsed.location)
 }
 
-/// Parses typed or pasted location input while preserving whether a local path
-/// ended with an explicit trailing `/` or `/.` before lexical normalization.
 pub fn parse_location_input(
     input: &str,
     base: Option<&Path>,
@@ -57,7 +52,9 @@ pub fn parse_location_input(
     parse_location_input_with_home(input, base, &glib::home_dir())
 }
 
-pub fn parse_location_input_with_home(
+/// Reads pasted text as a terminal or Copy path would have written it: one layer of
+/// quotes, shell escapes, and `file://` URIs name the same location as the plain path.
+pub(super) fn parse_location_input_with_home(
     input: &str,
     base: Option<&Path>,
     home: &Path,
