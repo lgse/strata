@@ -140,6 +140,17 @@ fn disconnected_sftp_folder_dims_blocks_ops_shows_banner_and_chips_and_recovers_
             // Open entries are dimmed, remote status is errored, and file operations are blocked.
             assert!(with_marks(host.app(), 0, report_id, RowMarks::default()).disconnected);
             assert!(is_errored(&docs));
+
+            // Switching views while disconnected must preserve the disconnected banner and dimming.
+            host.runtime().update(|app, tx| {
+                let _ = commands::run(app, "view-list", commands::On::Focus, tx);
+            });
+            assert!(host.run_until(PATIENCE, |h| has_key_suffix(h, "-disconnected")));
+            host.runtime().update(|app, tx| {
+                let _ = commands::run(app, "view-columns", commands::On::Focus, tx);
+            });
+            assert!(host.run_until(PATIENCE, |h| has_key_suffix(h, "-disconnected")));
+            assert!(with_marks(host.app(), 0, report_id, RowMarks::default()).disconnected);
             assert!(!crate::clipboard::may_paste(host.app(), &docs));
             assert!(crate::new_item::focused_create_parent(host.app()).is_none());
             host.runtime().update(|app, tx| {

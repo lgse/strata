@@ -496,8 +496,6 @@ impl Column {
         }
         if matches!(load, Load::Failed(_)) {
             self.not_responding = false;
-        } else if load == Load::Listed {
-            self.disconnected = false;
         }
         self.load = load;
     }
