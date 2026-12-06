@@ -864,18 +864,26 @@ fn recovery_same_inode_guards_renewed_inodes() -> Result<(), Box<dyn Error>> {
     );
     let root_fd = open_local_parent_directory(root.path())?;
     let orig_fd = open_local_parent_directory(&container)?;
+    let song = OsStr::new("song.flac");
+    let src_stat = OpsFs(fs()).stat(PlaceEntry::new(orig_fd.as_fd(), song), false)?;
+    let root_raw = root_fd.as_fd();
+    // The occupied name reports the leftover's number, as two files can where numbers
+    // are made up.
     let hook_fs = StatHookFs {
         inner: OpsFs(fs()),
-        stat_hook: |at: PlaceEntry<'_, std::os::fd::BorrowedFd<'_>>,
-                    force_sync: bool,
-                    inner: &OpsFs<'_>| {
+        stat_hook: move |at: PlaceEntry<'_, std::os::fd::BorrowedFd<'_>>,
+                         force_sync: bool,
+                         inner: &OpsFs<'_>| {
             let mut stat = inner.stat(at, force_sync)?;
-            stat.identity.inode = 0;
+            if std::os::fd::AsRawFd::as_raw_fd(&at.dir)
+                == std::os::fd::AsRawFd::as_raw_fd(&root_raw)
+                && at.name == song
+            {
+                stat.identity.inode = src_stat.identity.inode;
+            }
             Ok(stat)
         },
     };
-    let song = OsStr::new("song.flac");
-    let src_stat = hook_fs.stat(PlaceEntry::new(orig_fd.as_fd(), song), false)?;
     let outcome = put_item_with(
         &hook_fs,
         PutSource {
