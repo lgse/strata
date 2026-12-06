@@ -203,52 +203,64 @@ fn alias_inode_quirks(trash: Trash) -> Quirks {
     }
 }
 
-#[test]
-fn case_alias_with_distinct_inodes_is_same_item_and_not_trashed_or_replaced()
--> Result<(), Box<dyn Error>> {
+fn plan_replace_is_some(src: &Path, tgt: &Path, mv: bool) -> Result<bool, glib::Error> {
     use super::super::super::replacement::plan_replace;
 
-    let _serial = serial()?;
-    for (trash, dir) in [
-        (Trash::Supported, false),
-        (Trash::Supported, true),
-        (Trash::Unsupported, false),
-        (Trash::Unsupported, true),
-    ] {
-        let root = tempfile::tempdir_in(glib::home_dir())?;
-        let (listed, alias) = (root.path().join("Photo.txt"), root.path().join("photo.txt"));
-        write_item(&listed, dir, b"photo")?;
-        let orig = inode(&listed)?;
-        let scope = FsQuirks::install(root.path(), alias_inode_quirks(trash));
+    let (src, tgt) = (src.to_path_buf(), tgt.to_path_buf());
+    std::thread::spawn(move || plan_replace(&src, &tgt, mv).map(|plan| plan.is_some()))
+        .join()
+        .expect("plan_replace thread")
+}
 
-        for (src, tgt, mv) in [
-            (&listed, &alias, true),
-            (&listed, &alias, false),
-            (&alias, &listed, true),
-            (&alias, &listed, false),
-            (&listed, &listed, true),
-            (&listed, &listed, false),
-        ] {
-            assert!(
-                plan_replace(src, tgt, mv)?.is_none(),
-                "expected Ok(None) for {:?} -> {:?} (mv={mv}, dir={dir}, trash={trash:?})",
-                src.file_name(),
-                tgt.file_name()
-            );
-            let (res, rep) = replace_reporting(src, tgt, mv);
-            assert!(
-                res.is_ok() && rep.is_empty(),
-                "unexpected replace result for {:?} -> {:?} (mv={mv}, dir={dir}, trash={trash:?}): {res:?}, {rep:?}",
-                src.file_name(),
-                tgt.file_name()
-            );
-        }
-        assert_eq!(scope.count(Op::Trash), 0);
-        assert!(!scope.used_name(".strata-originals-*"));
-        assert_eq!(inode(&listed)?, orig);
-        expect_left(&listed, dir, b"photo", &["Photo.txt"]);
-    }
-    Ok(())
+#[test]
+fn case_alias_with_distinct_inodes_is_same_item_and_not_trashed_or_replaced() {
+    crate::test_support::isolated_test(
+        "adapters::local_operations::tests::replacement::moves::case_alias_with_distinct_inodes_is_same_item_and_not_trashed_or_replaced",
+        || {
+            for (trash, dir) in [
+                (Trash::Supported, false),
+                (Trash::Supported, true),
+                (Trash::Unsupported, false),
+                (Trash::Unsupported, true),
+            ] {
+                let root = tempfile::tempdir_in(glib::home_dir()).expect("tempdir");
+                let listed = root.path().join("Photo.txt");
+                let lower = root.path().join("photo.txt");
+                let upper = root.path().join("PHOTO.txt");
+                write_item(&listed, dir, b"photo").expect("write");
+                let orig = inode(&listed).expect("inode");
+                let scope = FsQuirks::install(root.path(), alias_inode_quirks(trash));
+
+                for (src, tgt, mv) in [
+                    (&listed, &lower, true),
+                    (&listed, &lower, false),
+                    (&lower, &listed, true),
+                    (&lower, &listed, false),
+                    (&upper, &lower, true),
+                    (&lower, &upper, false),
+                    (&listed, &listed, true),
+                ] {
+                    assert!(
+                        !plan_replace_is_some(src, tgt, mv).expect("plan"),
+                        "expected Ok(None) for {:?} -> {:?} (mv={mv}, dir={dir}, trash={trash:?})",
+                        src.file_name(),
+                        tgt.file_name()
+                    );
+                    let (res, rep) = replace_reporting(src, tgt, mv);
+                    assert!(
+                        res.is_ok() && rep.is_empty(),
+                        "unexpected replace result for {:?} -> {:?} (mv={mv}, dir={dir}, trash={trash:?}): {res:?}, {rep:?}",
+                        src.file_name(),
+                        tgt.file_name()
+                    );
+                }
+                assert_eq!(scope.count(Op::Trash), 0);
+                assert!(!scope.used_name(".strata-originals-*"));
+                assert_eq!(inode(&listed).expect("inode"), orig);
+                expect_left(&listed, dir, b"photo", &["Photo.txt"]);
+            }
+        },
+    );
 }
 
 #[test]
@@ -258,18 +270,21 @@ fn distinct_files_and_hardlinks_remain_replaceable_alongside_alias_inodes()
 
     let _serial = serial()?;
     // Same-directory hardlink on a case-insensitive mount with alias_inodes:
-    // case-alias of Photo.txt is same_item, while link.txt (and its case-alias) is replaced.
+    // any case-alias pair of Photo.txt (including two non-listed spellings) is same_item,
+    // while link.txt (and its case-alias) is replaced.
     let root = tempfile::tempdir()?;
     let photo = root.path().join("Photo.txt");
-    let photo_alias = root.path().join("photo.txt");
+    let photo_lower = root.path().join("photo.txt");
+    let photo_upper = root.path().join("PHOTO.txt");
     let link = root.path().join("link.txt");
     let link_alias = root.path().join("LINK.TXT");
     fs::write(&photo, b"photo")?;
     fs::hard_link(&photo, &link)?;
     let orig = inode(&photo)?;
     let _scope = FsQuirks::install(root.path(), alias_inode_quirks(Trash::Unsupported));
-    assert!(plan_replace(&photo, &photo_alias, true)?.is_none());
-    assert!(plan_replace(&photo_alias, &photo, true)?.is_none());
+    assert!(plan_replace(&photo, &photo_lower, true)?.is_none());
+    assert!(plan_replace(&photo_lower, &photo, true)?.is_none());
+    assert!(plan_replace(&photo_upper, &photo_lower, true)?.is_none());
     assert!(plan_replace(&photo, &link, true)?.is_some());
     assert!(plan_replace(&photo, &link_alias, true)?.is_some());
     let (res, rep) = replace_reporting(&photo, &link, false);
@@ -295,7 +310,7 @@ fn distinct_files_and_hardlinks_remain_replaceable_alongside_alias_inodes()
     assert!(plan_replace(&a_photo, &b_alias, true)?.is_some());
 
     // Case-sensitive twin names (both distinct same-size/same-mtime files and hardlinks)
-    // remain distinct items and are replaced.
+    // remain distinct items and scan the directory at most once during planning.
     for hardlinked in [false, true] {
         let root = tempfile::tempdir()?;
         let (upper, lower) = (root.path().join("Photo.txt"), root.path().join("photo.txt"));
@@ -311,15 +326,64 @@ fn distinct_files_and_hardlinks_remain_replaceable_alongside_alias_inodes()
                 .set_modified(modified)?;
         }
         let orig_upper = inode(&upper)?;
-        let _scope = FsQuirks::install(
+        let scope = FsQuirks::install(
             root.path(),
             without_trash(NFS_SUPER_MAGIC, Quirks::default()),
         );
         assert!(plan_replace(&upper, &lower, true)?.is_some());
+        assert_eq!(scope.count(Op::Names), 1);
         let (res, rep) = replace_reporting(&upper, &lower, true);
         assert!(res.is_ok() && rep == [ReplacedOriginal::Deleted]);
         assert_eq!(inode(&lower)?, orig_upper);
         assert_eq!(names(root.path())?, ["photo.txt"]);
     }
+    Ok(())
+}
+
+#[test]
+fn same_dir_plan_replace_skips_alias_probes_for_unrelated_names_and_handles_folder_aliases()
+-> Result<(), Box<dyn Error>> {
+    use super::super::super::replacement::plan_replace;
+
+    let _serial = serial()?;
+    // Unrelated files in the same directory must not pay for forced stats or directory scans.
+    let root = tempfile::tempdir()?;
+    let (src, tgt) = setup_pair(root.path(), false)?;
+    let scope = FsQuirks::install(
+        root.path(),
+        without_trash(NFS_SUPER_MAGIC, Quirks::default()),
+    );
+    assert!(plan_replace(&src, &tgt, true)?.is_some());
+    assert_eq!(
+        scope
+            .calls()
+            .iter()
+            .filter(|call| call.op == Op::Stat && call.forced)
+            .count(),
+        0
+    );
+    assert_eq!(scope.count(Op::Names), 0);
+
+    // Non-case-matching folder alias (e.g. stripped trailing dot) is same_item in both directions.
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("beta");
+    let alias = root.path().join("beta.");
+    write_item(&folder, true, b"inside")?;
+    let _scope = FsQuirks::install(
+        root.path(),
+        without_trash(
+            FUSE_SUPER_MAGIC,
+            Quirks {
+                stored_as: Some(|name| {
+                    name.to_str()
+                        .and_then(|s| s.strip_suffix('.'))
+                        .map(OsString::from)
+                }),
+                ..Quirks::default()
+            },
+        ),
+    );
+    assert!(plan_replace(&folder, &alias, true)?.is_none());
+    assert!(plan_replace(&alias, &folder, true)?.is_none());
     Ok(())
 }

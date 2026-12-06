@@ -137,12 +137,18 @@ impl Inspected {
         if source_directory != Some(target_directory.identity) {
             return false;
         }
-        // A hard link elsewhere in the folder is a separate name and is replaced, while
-        // FUSE mounts without `use_ino` can assign distinct inode numbers to case aliases
-        // of the same entry.
-        self.source_name == self.target_name
-            || placement::alias_of(fs(), self.source_entry(), self.target_entry()).is_some()
-            || placement::alias_of(fs(), self.target_entry(), self.source_entry()).is_some()
+        if self.source_name == self.target_name {
+            return true;
+        }
+        // Only case-matching spellings can alias with distinct inode numbers (FUSE without
+        // `use_ino`); avoid forced stats and directory scans for unrelated names.
+        if self.source.identity != self.target.identity
+            && !placement::same_ignoring_case(&self.source_name, &self.target_name)
+        {
+            return false;
+        }
+        // A hard link elsewhere in the folder is a separate name and is replaced.
+        placement::same_alias(fs(), self.source_entry(), self.target_entry())
     }
 
     fn renames_within(&self, target_directory: Option<EntryStat>) -> bool {
