@@ -267,3 +267,224 @@ fn failed_cancelled_parallel_and_hard_link_batches() -> Result<(), Box<dyn Error
     );
     Ok(())
 }
+
+fn run_two_dir_undo_move(
+    id: u64,
+    src: &Path,
+    dst: &Path,
+) -> Result<(PathBuf, PathBuf, Vec<OperationEvent>), Box<dyn Error>> {
+    let (dir_a, dir_b) = (dst.join("dir_a"), dst.join("dir_b"));
+    fs::create_dir(&dir_a)?;
+    fs::create_dir(&dir_b)?;
+    let (src_a, src_b) = (src.join("a.txt"), src.join("b.txt"));
+    fs::write(&src_a, b"alpha")?;
+    fs::write(&src_b, b"beta")?;
+
+    let req = UndoMoveRequest {
+        id: OperationRequestId(id),
+        items: vec![
+            UndoMoveItem {
+                record: MoveRecord {
+                    original: Location::local(dir_a.join("a.txt")),
+                    current: Location::local(&src_a),
+                    renamed: vec![],
+                    replaced: None,
+                },
+                conflict: TransferConflict::FailIfExists,
+            },
+            UndoMoveItem {
+                record: MoveRecord {
+                    original: Location::local(dir_b.join("b.txt")),
+                    current: Location::local(&src_b),
+                    renamed: vec![],
+                    replaced: None,
+                },
+                conflict: TransferConflict::FailIfExists,
+            },
+        ],
+        cleanup_locations: vec![],
+        names: NameMode::Keep,
+    };
+    let ev = Rc::new(RefCell::new(Vec::new()));
+    let em = ev.clone();
+    let _op = LocalOperationProvider.undo_move(req, Rc::new(move |e| em.borrow_mut().push(e)));
+    pump_until_transfer(&ev);
+    Ok((src_a, src_b, ev.take()))
+}
+
+fn synced_dir_names(calls: &[Call]) -> Vec<std::ffi::OsString> {
+    calls
+        .iter()
+        .filter(|c| c.op == Op::SyncDir)
+        .filter_map(|c| c.names.first().cloned())
+        .collect()
+}
+
+fn assert_both_dirs_synced_before_unlink(
+    id: u64,
+    fs_type: &'static str,
+) -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let (src, dst) = make_dirs(root.path())?;
+    let dq = FsQuirks::install(
+        &dst,
+        Quirks {
+            mount_type: Some((fs_type, "rw")),
+            ..Quirks::default()
+        },
+    );
+    let (_sq, at_unlink) = calls_at_first_unlink(&src, dq.reader());
+    let (src_a, src_b, ev) = run_two_dir_undo_move(id, &src, &dst)?;
+    assert_pasted(&ev, fs_type);
+
+    let before_unlink = at_unlink
+        .lock()
+        .expect("ok")
+        .take()
+        .ok_or("expected source unlink")?;
+    let synced_dirs = synced_dir_names(&before_unlink);
+    assert!(
+        synced_dirs.iter().any(|n| n == "dir_a") && synced_dirs.iter().any(|n| n == "dir_b"),
+        "{fs_type}: both dir_a and dir_b must be fsync'd before unlinking sources, got {synced_dirs:?}"
+    );
+    assert!(!src_a.exists() && !src_b.exists());
+    Ok(())
+}
+
+fn assert_second_dir_sync_error_keeps_sources(
+    id: u64,
+    fs_type: &'static str,
+) -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let (src, dst) = make_dirs(root.path())?;
+    let _sq = FsQuirks::install(&src, Quirks::default());
+    let _dq = FsQuirks::install(
+        &dst,
+        Quirks {
+            mount_type: Some((fs_type, "rw")),
+            fail: vec![(Op::SyncDir, "dir_b", 0, Errno::IO)],
+            ..Quirks::default()
+        },
+    );
+    let (src_a, src_b, ev) = run_two_dir_undo_move(id, &src, &dst)?;
+    assert!(
+        matches!(
+            terminal_transfer(&ev),
+            Some(OperationEvent::TransferFailed { .. })
+        ),
+        "{fs_type}: SyncDir failure on dir_b must fail the batch, got {ev:?}"
+    );
+    assert!(
+        src_a.exists() && src_b.exists(),
+        "{fs_type}: sources must NOT be deleted when dir_b SyncDir fails"
+    );
+    Ok(())
+}
+
+#[test]
+fn sync_dir_batches_flush_every_target_directory_before_deleting_sources()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let _l = LimitsGuard::set(NO_LIMITS);
+    for (id, fs_type) in (370..).zip(["vfat", "ntfs3", "fuseblk"]) {
+        assert_both_dirs_synced_before_unlink(id, fs_type)?;
+        assert_second_dir_sync_error_keeps_sources(id + 100, fs_type)?;
+    }
+    Ok(())
+}
+
+fn run_nested_sync_dir_failure_case(fs_type: &'static str) -> Result<(), Box<dyn Error>> {
+    use super::super::super::{
+        copy_engine,
+        owed::{Deletion, Done, Owed, Settling, Source},
+        progress::TransferProgressTracker,
+    };
+
+    let root = tempfile::tempdir()?;
+    let (src, dst) = make_dirs(root.path())?;
+    let nested_mount = root.path().join("nested_mount");
+    let (sub_a, sub_b) = (nested_mount.join("sub_a"), nested_mount.join("sub_b"));
+    fs::create_dir_all(&sub_a)?;
+    fs::create_dir_all(&sub_b)?;
+    let (src_a, src_b) = (src.join("a.txt"), src.join("b.txt"));
+    fs::write(&src_a, b"a")?;
+    fs::write(&src_b, b"b")?;
+
+    let _sq = FsQuirks::install(&src, Quirks::default());
+    let _dq = FsQuirks::install(&dst, Quirks::ext4());
+    let nq = FsQuirks::install(
+        &nested_mount,
+        Quirks {
+            mount_type: Some((fs_type, "rw")),
+            fail: vec![(Op::SyncDir, "sub_b", 0, Errno::IO)],
+            ..Quirks::default()
+        },
+    );
+
+    let emit: Rc<dyn Fn(OperationEvent)> = Rc::new(|_| {});
+    let progress =
+        TransferProgressTracker::new(OperationRequestId(490), Some(2), Some(2), emit.clone());
+    let sources = vec![
+        Source {
+            location: Location::local(&src_a),
+            merged: false,
+        },
+        Source {
+            location: Location::local(&src_b),
+            merged: false,
+        },
+    ];
+
+    let mut settling = Settling::new(OperationRequestId(490), (sources, true), emit, progress);
+    glib::MainContext::default().block_on(async {
+        for (index, (src_file, sub_dir, last)) in [(&src_a, &sub_a, false), (&src_b, &sub_b, true)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut owed = Owed::default();
+            owed.barrier = Some(
+                copy_engine::barrier(dst.clone())
+                    .await
+                    .expect("top barrier"),
+            );
+            owed.nested = vec![
+                copy_engine::barrier(sub_dir.clone())
+                    .await
+                    .expect("nested barrier"),
+            ];
+            owed.owe(Deletion::Source(gio::File::for_path(src_file), vec![]));
+            let done = Done {
+                index,
+                moved_to: None,
+            };
+            settling.owe(done, owed, 1, last).await;
+        }
+        settling.finish().await;
+    });
+
+    let synced_dirs = synced_dir_names(&nq.calls());
+    assert!(
+        synced_dirs.iter().any(|n| n == "sub_b"),
+        "{fs_type}: nested barrier for sub_b must be fsync'd, got {synced_dirs:?}"
+    );
+    assert!(
+        settling.failure().is_some(),
+        "{fs_type}: SyncDir failure on nested sub_b must fail settling"
+    );
+    assert!(
+        src_a.exists() && src_b.exists(),
+        "{fs_type}: sources must NOT be deleted when nested sub_b SyncDir fails"
+    );
+    Ok(())
+}
+
+#[test]
+fn sync_dir_nested_barriers_flush_every_nested_directory_before_deleting_sources()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let _l = LimitsGuard::set(NO_LIMITS);
+    for fs_type in ["vfat", "ntfs3", "fuseblk"] {
+        run_nested_sync_dir_failure_case(fs_type)?;
+    }
+    Ok(())
+}
