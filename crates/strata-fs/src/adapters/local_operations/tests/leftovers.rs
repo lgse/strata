@@ -564,6 +564,7 @@ where
     type Dir<'d> = std::os::fd::BorrowedFd<'d>;
     type OwnedDir = OwnedFd;
     type CreatedFile = OwnedFd;
+    type Pin = OwnedFd;
     type MountId = crate::adapters::volume::MountKey;
 
     fn borrow_dir(owned: &OwnedFd) -> std::os::fd::BorrowedFd<'_> {
@@ -624,6 +625,15 @@ where
     fn stat_file(&self, file: &OwnedFd) -> Result<super::super::fs_ops::EntryStat, Errno> {
         self.inner.stat_file(file)
     }
+    fn pin_entry(
+        &self,
+        at: super::super::placement::PlaceEntry<'_, Self::Dir<'_>>,
+    ) -> Result<OwnedFd, Errno> {
+        self.inner.pin_entry(at)
+    }
+    fn stat_pin(&self, pin: &OwnedFd) -> Result<super::super::fs_ops::EntryStat, Errno> {
+        self.inner.stat_pin(pin)
+    }
     fn open_parent(&self, dir: Self::Dir<'_>) -> Result<OwnedFd, Errno> {
         self.inner.open_parent(dir)
     }
@@ -642,9 +652,6 @@ where
     }
     fn dir_contains_name(&self, dir: Self::Dir<'_>, name: &OsStr) -> Result<bool, Errno> {
         self.inner.dir_contains_name(dir, name)
-    }
-    fn fresh_hidden_name(&self, hidden: HiddenName, attempt: usize) -> OsString {
-        self.inner.fresh_hidden_name(hidden, attempt)
     }
     fn mount_id(&self, dir: Self::Dir<'_>) -> Self::MountId {
         self.inner.mount_id(dir)

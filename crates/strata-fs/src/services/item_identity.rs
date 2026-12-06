@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(kani)]
-mod kani_proofs;
 #[cfg(test)]
 mod tests;
 

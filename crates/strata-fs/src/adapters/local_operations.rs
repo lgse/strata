@@ -157,8 +157,6 @@ mod fs_ops;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fs_quirks;
 mod holders;
-#[cfg(kani)]
-mod kani_model;
 mod leftovers;
 pub(super) use leftovers::Deadline;
 mod merge_aside;

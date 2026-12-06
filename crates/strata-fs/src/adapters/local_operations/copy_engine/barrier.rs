@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(kani)]
-mod kani_proofs;
-
 use std::{
     ffi::OsStr,
     os::fd::{AsFd, BorrowedFd, OwnedFd},

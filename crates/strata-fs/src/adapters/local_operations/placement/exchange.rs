@@ -50,11 +50,6 @@ fn resolve_exchange<F: PlacementFs>(
     Err(PlaceError::Unconfirmed)
 }
 
-#[cfg(not(kani))]
-const EVACUATE_NAME_ATTEMPTS: usize = NAME_ATTEMPTS;
-#[cfg(kani)]
-const EVACUATE_NAME_ATTEMPTS: usize = 1;
-
 /// Takes an aborted stage out of `.strata-originals-*`, where `leftovers::recover` would
 /// mistake it for a user original. Only a stage whose identity is confirmed is unlinked;
 /// one a move left unconfirmed goes out under a fresh stage name instead.
@@ -81,13 +76,9 @@ fn evacuate_parked_stage<F: AsideFs>(
         AtFlags::empty()
     };
     if expected.is_none() || fs.unlink(parked, flags).is_err() {
-        for index in 0..EVACUATE_NAME_ATTEMPTS {
-            let name = fs.fresh_hidden_name(HiddenName::Copy, index);
-            match place_with(fs, parked, PlaceEntry::new(dir, &name), None) {
-                Err(PlaceError::Exists) => continue,
-                _ => break,
-            }
-        }
+        let _ = reserve_hidden_name(HiddenName::Copy, |name| {
+            place_with(fs, parked, PlaceEntry::new(dir, name), None)
+        });
     }
     let _ = originals.remove_with(fs, dir);
 }

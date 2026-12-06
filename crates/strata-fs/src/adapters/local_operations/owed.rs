@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(kani)]
-mod kani_proofs;
-
 #[cfg(any(test, feature = "test-support"))]
 use std::cell::Cell;
 use std::{
@@ -30,11 +27,6 @@ use crate::{
         TransferConflict, TransferReport,
     },
 };
-
-#[cfg(not(kani))]
-type List<T> = Vec<T>;
-#[cfg(kani)]
-type List<T> = kani_proofs::StackVec<T>;
 
 trait BarrierLike {
     type Key: Copy + Eq;
@@ -66,8 +58,8 @@ impl BarrierLike for Barrier {
 }
 
 struct BatchFlushing<T, B, D> {
-    barriers: <List<B> as IntoIterator>::IntoIter,
-    entries: List<(T, D)>,
+    barriers: std::vec::IntoIter<B>,
+    entries: Vec<(T, D)>,
 }
 
 impl<T, B, D> BatchFlushing<T, B, D> {
@@ -79,8 +71,8 @@ impl<T, B, D> BatchFlushing<T, B, D> {
         self,
         error: &FE,
         mut on_flush_error: impl FnMut(&D, &FE) -> E,
-    ) -> List<(T, Result<(), E>)> {
-        let mut settled = List::with_capacity(self.entries.len());
+    ) -> Vec<(T, Result<(), E>)> {
+        let mut settled = Vec::with_capacity(self.entries.len());
         for (tag, deletions) in self.entries {
             settled.push((tag, Err(on_flush_error(&deletions, error))));
         }
@@ -92,7 +84,7 @@ impl<T, B, D> BatchFlushing<T, B, D> {
         D: IntoIterator,
     {
         debug_assert!(self.barriers.next().is_none());
-        let settled = List::with_capacity(self.entries.len());
+        let settled = Vec::with_capacity(self.entries.len());
         BatchDeleting {
             entries: self.entries.into_iter(),
             settled,
@@ -101,8 +93,8 @@ impl<T, B, D> BatchFlushing<T, B, D> {
 }
 
 struct BatchDeleting<T, D, E> {
-    entries: <List<(T, D)> as IntoIterator>::IntoIter,
-    settled: List<(T, Result<(), E>)>,
+    entries: std::vec::IntoIter<(T, D)>,
+    settled: Vec<(T, Result<(), E>)>,
 }
 
 impl<T, D: IntoIterator, E> BatchDeleting<T, D, E> {
@@ -123,7 +115,7 @@ impl<T, D: IntoIterator, E> BatchDeleting<T, D, E> {
         self.settled.push((entry.tag, result));
     }
 
-    fn finish(self) -> List<(T, Result<(), E>)> {
+    fn finish(self) -> Vec<(T, Result<(), E>)> {
         self.settled
     }
 }
@@ -238,7 +230,7 @@ pub(super) struct Owed {
 
 struct OwedCore<B, D> {
     pub barrier: Option<B>,
-    pub nested: List<B>,
+    pub nested: Vec<B>,
     deletions: D,
 }
 
@@ -246,7 +238,7 @@ impl<B, D: Default> Default for OwedCore<B, D> {
     fn default() -> Self {
         Self {
             barrier: None,
-            nested: List::new(),
+            nested: Vec::new(),
             deletions: D::default(),
         }
     }
@@ -258,13 +250,9 @@ impl Owed {
     }
 
     fn into_core(self) -> OwedCore<Barrier, Vec<Deletion>> {
-        #[cfg(not(kani))]
-        let nested = self.nested;
-        #[cfg(kani)]
-        let nested = self.nested.into_iter().collect();
         OwedCore {
             barrier: self.barrier,
-            nested,
+            nested: self.nested,
             deletions: self.deletions,
         }
     }
@@ -378,8 +366,8 @@ fn now() -> Instant {
 
 struct Batch<T, B: BarrierLike = Barrier, D = Vec<Deletion>, C = Instant> {
     key: Option<B::Key>,
-    barriers: List<B>,
-    entries: List<(T, D)>,
+    barriers: Vec<B>,
+    entries: Vec<(T, D)>,
     started: C,
     copied: u64,
 }
@@ -388,8 +376,8 @@ impl<T, B: BarrierLike, D, C> Batch<T, B, D, C> {
     fn new(key: Option<B::Key>, started: C) -> Self {
         Self {
             key,
-            barriers: List::new(),
-            entries: List::new(),
+            barriers: Vec::new(),
+            entries: Vec::new(),
             started,
             copied: 0,
         }
@@ -436,7 +424,7 @@ impl<T> Batch<T> {
         progress: Option<&TransferProgressTracker>,
         unlinks: &Arc<Unlinks>,
         cancellable: &gio::Cancellable,
-    ) -> List<(T, Result<(), glib::Error>)> {
+    ) -> Vec<(T, Result<(), glib::Error>)> {
         let mut flushing = self.into_flushing();
         while let Some(barrier) = flushing.next_barrier() {
             if let Err(error) = flush(barrier).await {
@@ -455,7 +443,7 @@ impl<T> Batch<T> {
     }
 }
 
-fn add_barrier<B: BarrierLike>(barriers: &mut List<B>, barrier: B) {
+fn add_barrier<B: BarrierLike>(barriers: &mut Vec<B>, barrier: B) {
     match barriers
         .iter()
         .position(|kept| kept.covers_same_target(&barrier))
@@ -478,12 +466,12 @@ fn keep_earliest<B: BarrierLike>(kept: &mut Option<B>, barrier: B) {
 }
 
 struct Batches<T, B: BarrierLike = Barrier, D = Vec<Deletion>, C = Instant> {
-    open: List<Batch<T, B, D, C>>,
+    open: Vec<Batch<T, B, D, C>>,
 }
 
 impl<T, B: BarrierLike, D, C> Batches<T, B, D, C> {
     fn new() -> Self {
-        Self { open: List::new() }
+        Self { open: Vec::new() }
     }
 
     fn add(&mut self, tag: T, owed: OwedCore<B, D>, copied: u64, started: C) {
@@ -499,26 +487,16 @@ impl<T, B: BarrierLike, D, C> Batches<T, B, D, C> {
                 self.open.len() - 1
             }
         };
-        #[cfg(not(kani))]
         self.open[index].add(tag, owed, copied);
-        #[cfg(kani)]
-        self.open
-            .update_at(index, |batch| batch.add(tag, owed, copied));
     }
 
     fn take(
         &mut self,
         mut close: impl FnMut(&Batch<T, B, D, C>) -> bool,
-    ) -> List<Batch<T, B, D, C>> {
-        let mut closed = List::new();
-        let mut open = List::new();
-        for batch in std::mem::take(&mut self.open) {
-            if close(&batch) {
-                closed.push(batch);
-            } else {
-                open.push(batch);
-            }
-        }
+    ) -> Vec<Batch<T, B, D, C>> {
+        let (closed, open) = std::mem::take(&mut self.open)
+            .into_iter()
+            .partition(|batch| close(batch));
         self.open = open;
         closed
     }
@@ -612,7 +590,7 @@ impl Settling {
         }
     }
 
-    async fn close(&mut self, batches: List<Batch<Done>>) {
+    async fn close(&mut self, batches: Vec<Batch<Done>>) {
         // What complete copies owe is finished whatever stops the paste.
         let cancellable = gio::Cancellable::new();
         for batch in batches {

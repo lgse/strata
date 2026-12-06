@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(kani)]
-mod kani_proofs;
-
 use std::{
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},

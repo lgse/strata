@@ -19,11 +19,9 @@ use super::{
         mount_profile,
     },
     PlaceError,
-    mount::{Probed, probe_with},
 };
 use crate::{
     adapters::volume::{MountCapabilities, MountKey, learn_mount_capability, mount_capabilities},
-    model::hidden_names::HiddenName,
     services::IdentityTraits,
 };
 
@@ -46,9 +44,8 @@ impl<'a, D: Copy> PlaceEntry<'a, D> {
     }
 }
 
-/// The filesystem and mount-capability calls `placement::place` makes: [`OpsFs`]
-/// passes them to `&dyn FsOps`, and the Kani proofs answer them from an in-memory
-/// model so they run the production code.
+/// The filesystem and mount-capability calls `placement` makes; [`OpsFs`] passes them
+/// to `&dyn FsOps`.
 pub(in crate::adapters::local_operations) trait PlacementFs {
     type Dir<'a>: Copy;
     type OwnedDir;
@@ -87,7 +84,6 @@ pub(in crate::adapters::local_operations) trait PlacementFs {
     ) -> Result<Self::CreatedFile, Errno>;
     fn dir_is_empty(&self, dir: PlaceEntry<'_, Self::Dir<'_>>) -> Result<bool, Errno>;
     fn dir_contains_name(&self, dir: Self::Dir<'_>, name: &OsStr) -> Result<bool, Errno>;
-    fn fresh_hidden_name(&self, hidden: HiddenName, attempt: usize) -> OsString;
 
     fn mount_id(&self, dir: Self::Dir<'_>) -> Self::MountId;
     fn mount_capabilities(&self, key: Self::MountId) -> MountCapabilities;
@@ -98,18 +94,6 @@ pub(in crate::adapters::local_operations) trait PlacementFs {
         key: Self::MountId,
         learn: &mut dyn FnMut(&mut MountCapabilities),
     );
-    fn probe_mount(
-        &self,
-        dir: Self::Dir<'_>,
-        renames: bool,
-        links: bool,
-        folders: bool,
-    ) -> Result<Probed, Errno>
-    where
-        Self: Sized,
-    {
-        probe_with(self, dir, renames, links, folders)
-    }
 }
 
 pub(in crate::adapters::local_operations) trait AsideFs:
@@ -246,10 +230,6 @@ impl PlacementFs for OpsFs<'_> {
         self.0
             .names(raw(dir, OsStr::new(".")))
             .map(|names| names.iter().any(|entry| entry == name))
-    }
-
-    fn fresh_hidden_name(&self, hidden: HiddenName, _attempt: usize) -> OsString {
-        hidden.fresh()
     }
 
     fn mount_id(&self, dir: BorrowedFd<'_>) -> MountKey {

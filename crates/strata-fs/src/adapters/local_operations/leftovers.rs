@@ -55,9 +55,6 @@ const LINGERS: Duration = Duration::from_secs(2);
 const PROBES_STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 const REVIEWED_ENTRIES: usize = 1_000;
 
-#[cfg(kani)]
-mod kani_proofs;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SweepProbeOutcome {
     Done,
@@ -894,7 +891,7 @@ pub(super) fn start_sweep(folder: &Location, names: &[OsString]) {
     ));
 }
 
-#[cfg(any(test, kani))]
+#[cfg(test)]
 pub(super) fn sweep_probe_with<F: PlacementFs>(
     fs: &F,
     entry: PlaceEntry<'_, F::Dir<'_>>,

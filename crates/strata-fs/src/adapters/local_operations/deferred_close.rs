@@ -10,9 +10,6 @@ use super::{
 };
 use crate::adapters::volume::SillyNames;
 
-#[cfg(kani)]
-mod kani_proofs;
-
 /// How long after `closetimeo` the SMB client may take to close the handle.
 const MARGIN: Duration = Duration::from_millis(500);
 

@@ -43,7 +43,7 @@ impl<'fs, 'dir, F: PlacementFs> Mount<'fs, 'dir, F> {
     pub(super) fn probe(&self, links: bool, folders: bool) -> Result<Probed, Errno> {
         let renames = self.capabilities().no_replace.is_none();
         self.probed_links.set(self.probed_links.get() || links);
-        let probed = self.fs.probe_mount(self.dir, renames, links, folders)?;
+        let probed = probe_with(self.fs, self.dir, renames, links, folders)?;
         self.learn(|capabilities| {
             if probed.links_keep_numbers {
                 capabilities.links_keep_numbers = true;
@@ -190,7 +190,7 @@ fn create_probe_file<F: PlacementFs>(
     fs: &F,
     dir: F::Dir<'_>,
 ) -> Result<(OsString, LocalFileIdentity), PlaceError> {
-    reserve_hidden_name_with(fs, HiddenName::Probe, |name| {
+    reserve_hidden_name(HiddenName::Probe, |name| {
         let entry = PlaceEntry::new(dir, name);
         let created = fs
             .create_exclusive(entry, Mode::from_raw_mode(0o600))
@@ -242,7 +242,7 @@ fn probe_rename<F: PlacementFs>(
     dir: F::Dir<'_>,
     current: &OsStr,
 ) -> Result<(OsString, Option<bool>), PlaceError> {
-    reserve_hidden_name_with(fs, HiddenName::Probe, |name| {
+    reserve_hidden_name(HiddenName::Probe, |name| {
         match fs.rename(
             PlaceEntry::new(dir, current),
             PlaceEntry::new(dir, name),
@@ -262,7 +262,7 @@ fn probe_links<F: PlacementFs>(
     identity: LocalFileIdentity,
     probed: &mut Probed,
 ) {
-    let linked = reserve_hidden_name_with(fs, HiddenName::Probe, |name| {
+    let linked = reserve_hidden_name(HiddenName::Probe, |name| {
         match fs.link(PlaceEntry::new(dir, current), PlaceEntry::new(dir, name)) {
             Ok(()) => Ok(Some(true)),
             Err(Errno::EXIST) => Err(PlaceError::Exists),
@@ -307,9 +307,8 @@ fn probe_folders<F: PlacementFs>(fs: &F, dir: F::Dir<'_>) -> Option<bool> {
             }
         }
     };
-    let (moved, moved_identity) = reserve_hidden_name_with(fs, HiddenName::Probe, mkdir).ok()?;
-    let Ok((target, target_identity)) = reserve_hidden_name_with(fs, HiddenName::Probe, mkdir)
-    else {
+    let (moved, moved_identity) = reserve_hidden_name(HiddenName::Probe, mkdir).ok()?;
+    let Ok((target, target_identity)) = reserve_hidden_name(HiddenName::Probe, mkdir) else {
         remove_placeholder(fs, PlaceEntry::new(dir, &moved), moved_identity);
         return None;
     };

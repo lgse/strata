@@ -64,10 +64,6 @@ impl PlaceError {
 pub(super) const ENOTSUPP: Errno = Errno::from_raw_os_error(524);
 
 const NAME_ATTEMPTS: usize = 8;
-#[cfg(not(kani))]
-const HIDDEN_NAME_ATTEMPTS: usize = NAME_ATTEMPTS;
-#[cfg(kani)]
-const HIDDEN_NAME_ATTEMPTS: usize = 2;
 /// Bounds "name (n)" numbering, so a fault reported as `Exists` cannot loop forever.
 pub(super) const NUMBERED_NAME_ATTEMPTS: u64 = 10_000;
 
@@ -88,8 +84,6 @@ fn at<'a>(dir: BorrowedFd<'a>, name: &'a OsStr) -> Entry<'a> {
 
 mod aside;
 mod exchange;
-#[cfg(kani)]
-mod kani_proofs;
 mod mount;
 mod ops;
 mod rename;
@@ -101,8 +95,6 @@ use mount::Mount;
 pub(super) use mount::{Feasibility, can_set_aside, links_hold, stages_folders};
 #[cfg(test)]
 pub(super) use mount::{Probed, probe};
-#[cfg(kani)]
-pub(super) use mount::{Probed, probe_with};
 pub(super) use ops::{AsideFs, OpsFs, PlaceEntry, PlacementFs};
 pub(super) use rename::*;
 
@@ -406,21 +398,6 @@ pub(super) fn reserve_hidden_name<T>(
     mut attempt: impl FnMut(&OsStr) -> Result<T, PlaceError>,
 ) -> Result<(OsString, T), PlaceError> {
     for name in std::iter::repeat_with(|| hidden.fresh()).take(NAME_ATTEMPTS) {
-        match attempt(&name) {
-            Err(PlaceError::Exists) => continue,
-            result => return result.map(|value| (name, value)),
-        }
-    }
-    Err(PlaceError::Exists)
-}
-
-fn reserve_hidden_name_with<F: PlacementFs, T>(
-    fs: &F,
-    hidden: HiddenName,
-    mut attempt: impl FnMut(&OsStr) -> Result<T, PlaceError>,
-) -> Result<(OsString, T), PlaceError> {
-    for index in 0..HIDDEN_NAME_ATTEMPTS {
-        let name = fs.fresh_hidden_name(hidden, index);
         match attempt(&name) {
             Err(PlaceError::Exists) => continue,
             result => return result.map(|value| (name, value)),

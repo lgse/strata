@@ -371,15 +371,8 @@ fn only_spelling_matches<F: AsideFs>(
 }
 
 fn same_ignoring_case(left: &OsStr, right: &OsStr) -> bool {
-    #[cfg(kani)]
-    {
-        left.eq_ignore_ascii_case(right)
-    }
-    #[cfg(not(kani))]
-    {
-        match (left.to_str(), right.to_str()) {
-            (Some(left), Some(right)) => left.to_lowercase() == right.to_lowercase(),
-            _ => left.eq_ignore_ascii_case(right),
-        }
+    match (left.to_str(), right.to_str()) {
+        (Some(left), Some(right)) => left.to_lowercase() == right.to_lowercase(),
+        _ => left.eq_ignore_ascii_case(right),
     }
 }

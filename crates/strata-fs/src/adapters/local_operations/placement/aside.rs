@@ -12,7 +12,7 @@ impl<D> OriginalsOf<D> {
         fs: &F,
         dir: F::Dir<'_>,
     ) -> Result<Self, PlaceError> {
-        let (name, identity) = reserve_hidden_name_with(fs, HiddenName::Originals, |name| {
+        let (name, identity) = reserve_hidden_name(HiddenName::Originals, |name| {
             let entry = PlaceEntry::new(dir, name);
             if let Err(error) = fs.mkdir(entry, Mode::from_raw_mode(0o700)) {
                 if may_have_lost_reply(error) {
@@ -147,18 +147,6 @@ impl<D> SetAsideOf<D> {
 
     pub(super) fn kept(&self) -> OsString {
         self.originals.kept(&self.name)
-    }
-
-    #[cfg(kani)]
-    #[allow(dead_code)]
-    pub(super) fn as_ref<F: PlacementFs<OwnedDir = D>>(&self) -> SetAsideRef<'_, F::Dir<'_>> {
-        SetAsideRef {
-            originals_name: &self.originals.name,
-            originals_dir: F::borrow_dir(&self.originals.handle),
-            name: &self.name,
-            identity: self.identity,
-            attributes: self.attributes,
-        }
     }
 }
 
