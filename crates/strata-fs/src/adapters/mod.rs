@@ -12,6 +12,7 @@ mod local_files;
 mod local_jobs;
 mod local_operations;
 mod local_preview;
+mod solid_mtp;
 pub mod thumbnail_cache;
 pub mod trash;
 pub mod trash_restore;
@@ -22,8 +23,8 @@ pub use file_manager1::{
     Method as RevealMethod, RevealRequest, export_file_manager, reveal_requests,
 };
 pub use gio_location::{
-    CONTENT_TYPE_ATTRIBUTES, content_type_of, gio_file_for_location, location_for_file,
-    reveal_target_for_file,
+    CONTENT_TYPE_ATTRIBUTES, content_type_of, gio_file_for_location, gio_file_for_uri_arg,
+    location_for_commandline_arg, location_for_file, location_for_uri_arg, reveal_target_for_file,
 };
 pub use local_actions::{LocalActionStore, resolve_executable as resolve_action_executable};
 pub use local_files::LocalFileSource;

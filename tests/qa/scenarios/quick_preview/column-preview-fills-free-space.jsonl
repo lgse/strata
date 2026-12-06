@@ -21,6 +21,16 @@
 {"note":"number","expr":{"times":[{"floor_divide":[{"of":{"kept":"bounds"},"get":"width"},5]},-1]},"as":"back"}
 {"drag":{"from":{"kept":"bounds"},"from_at":[2,"50%"],"to":{"point":[{"of":{"kept":"bounds"},"at":2,"plus":"$back"},{"of":{"kept":"bounds"},"at":"50%"}]}}}
 {"wait":{"compare":{"left":{"of":{"preview":true},"get":"width"},"op":">","right":{"sum":["$nested",{"floor_divide":["$distance",2]}]}}},"message":"the dragged width to widen the preview"}
+{"wait":{"all":[{"compare":{"left":{"of":{"pane":"folder"},"get":"right"},"op":"<=","right":{"of":{"preview":true},"get":"x"}}},{"absent":{"role":"button","name":"Reveal folder column"}}]},"message":"the focused column to stay visible while widening the preview"}
+{"remember":{"preview":true},"as":"widened"}
+{"note":"number","expr":{"of":{"preview":true},"get":"width"},"as":"after_first"}
+{"drag":{"from":{"kept":"widened"},"from_at":[2,"50%"],"to":{"point":[{"of":{"kept":"widened"},"at":2,"plus":40},{"of":{"kept":"widened"},"at":"50%"}]}}}
+{"wait":{"compare":{"left":{"of":{"preview":true},"get":"width"},"op":"<","right":{"minus":["$after_first",20]}}},"message":"dragging right to narrow the preview"}
+{"remember":{"preview":true},"as":"narrowed"}
+{"note":"number","expr":{"of":{"preview":true},"get":"width"},"as":"after_narrow"}
+{"drag":{"from":{"kept":"narrowed"},"from_at":[2,"50%"],"to":{"point":[{"of":{"kept":"narrowed"},"at":2,"plus":-100},{"of":{"kept":"narrowed"},"at":"50%"}]}}}
+{"wait":{"compare":{"left":{"of":{"preview":true},"get":"width"},"op":">","right":{"sum":["$after_narrow",60]}}},"message":"dragging left again to widen the preview further"}
+{"wait":{"all":[{"compare":{"left":{"of":{"pane":"folder"},"get":"right"},"op":"<=","right":{"of":{"preview":true},"get":"x"}}},{"absent":{"role":"button","name":"Reveal folder column"}}]},"message":"the focused column to stay visible after widening the preview again"}
 {"note":"number","expr":{"of":{"preview":true},"get":"width"},"as":"chosen"}
 {"remember":{"preview":true},"as":"resized"}
 {"remember":{"window":true},"as":"window"}
