@@ -279,6 +279,7 @@ pub(in crate::adapters::local_operations) enum SourcePlaced {
     Trashed(Option<ItemIdentity>),
     SetAside(placement::SetAside),
     CopyAfterTrash(Option<ItemIdentity>),
+    FailedAfterTrash(Option<ItemIdentity>, glib::Error),
     /// The original is back at its name, and the source must be copied.
     PutBack,
 }
@@ -291,32 +292,33 @@ pub(in crate::adapters::local_operations) fn place_source(
     let target = plan.target_entry();
     let current = ensure_unchanged(target, &plan.target, &plan.target_pin)?;
     match trash::trash_verified(target, target_path, &current, cancellable) {
-        Ok(trashed) => return place_after_trash(plan, trashed),
+        Ok(trashed) => return Ok(place_after_trash(plan, trashed)),
         Err(error) if is_trash_unsupported_failure(false, &error) => {}
         Err(error) => return Err(error.error),
     }
     place_beside_original(plan, &current)
 }
 
-fn place_after_trash(
-    plan: &ReplacePlan,
-    trashed: Option<ItemIdentity>,
-) -> Result<SourcePlaced, glib::Error> {
+fn place_after_trash(plan: &ReplacePlan, trashed: Option<ItemIdentity>) -> SourcePlaced {
     let expected = Some(plan.source.identity);
     match placement::place(fs(), plan.source_entry(), plan.target_entry(), expected) {
-        Ok(_) => Ok(SourcePlaced::Trashed(trashed)),
+        Ok(_) => SourcePlaced::Trashed(trashed),
         Err(
             error @ (PlaceError::Exists
             | PlaceError::Changed
             | PlaceError::Unconfirmed
             | PlaceError::IntoItself),
-        ) => Err(original_in_trash(&crate::services::error_detail(
-            placement_reason(error),
-        ))),
-        Err(_) if !plan.copy_stays_outside_source() => Err(original_in_trash(
-            &crate::services::error_detail(placement_reason(PlaceError::IntoItself)),
-        )),
-        Err(_) => Ok(SourcePlaced::CopyAfterTrash(trashed)),
+        ) => SourcePlaced::FailedAfterTrash(
+            trashed,
+            original_in_trash(&crate::services::error_detail(placement_reason(error))),
+        ),
+        Err(_) if !plan.copy_stays_outside_source() => SourcePlaced::FailedAfterTrash(
+            trashed,
+            original_in_trash(&crate::services::error_detail(placement_reason(
+                PlaceError::IntoItself,
+            ))),
+        ),
+        Err(_) => SourcePlaced::CopyAfterTrash(trashed),
     }
 }
 

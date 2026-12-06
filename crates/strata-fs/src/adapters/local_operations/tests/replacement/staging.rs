@@ -283,3 +283,108 @@ fn copy_from_stage_cleanup_eio_after_trash_invokes_on_replaced_without_contradic
         },
     );
 }
+
+#[test]
+fn post_trash_failures_preserve_in_trash_notice_and_report_trashed_original() {
+    crate::test_support::isolated_test(
+        "adapters::local_operations::tests::replacement::staging::post_trash_failures_preserve_in_trash_notice_and_report_trashed_original",
+        || {
+            let cases: [(&str, bool, Quirks, Option<&str>, bool); 4] = [
+                (
+                    "copy_after_trash barrier EIO",
+                    true,
+                    with_fail(
+                        with_fail(Quirks::default(), Op::Rename, "source", 0, Errno::XDEV),
+                        Op::OpenDir,
+                        ".",
+                        0,
+                        Errno::IO,
+                    ),
+                    Some("Could not safely open"),
+                    false,
+                ),
+                (
+                    "copy_after_trash copy_to_stage EIO",
+                    true,
+                    with_fail(
+                        with_fail(Quirks::default(), Op::Rename, "source", 0, Errno::XDEV),
+                        Op::OpenSource,
+                        "source",
+                        0,
+                        Errno::IO,
+                    ),
+                    None,
+                    false,
+                ),
+                (
+                    "place_after_trash exists",
+                    true,
+                    with_fail(Quirks::default(), Op::Rename, "source", 0, Errno::EXIST),
+                    None,
+                    false,
+                ),
+                (
+                    "staged publish_trashed EIO",
+                    false,
+                    with_fail(
+                        Quirks::default(),
+                        Op::Rename,
+                        ".strata-copy-*",
+                        0,
+                        Errno::IO,
+                    ),
+                    None,
+                    true,
+                ),
+            ];
+            for (label, moving, quirks, detail, expects_stage) in cases {
+                let root = tempfile::tempdir_in(glib::home_dir()).expect("tempdir");
+                let (src, tgt) = setup_pair(root.path(), false).expect("pair");
+                let scope = FsQuirks::install(root.path(), quirks);
+                let (res, rep) = replace_reporting(&src, &tgt, moving);
+                let err = res.expect_err(&format!("{label}: expected post-trash failure"));
+                let msg = err.message();
+                assert!(
+                    msg.contains("the original is in Trash"),
+                    "{label}: dropped in-Trash notice: {msg}"
+                );
+                if let Some(detail) = detail {
+                    assert!(
+                        msg.contains(detail),
+                        "{label}: missing detail {detail:?} in {msg}"
+                    );
+                }
+                let [ReplacedOriginal::Trashed(Some(identity))] = rep.as_slice() else {
+                    panic!("{label}: expected single on_replaced(Trashed(Some)), got {rep:?}");
+                };
+                assert!(
+                    !tgt.exists() && fs::read(&src).expect("src") == b"new",
+                    "{label}: unexpected post-failure files"
+                );
+                assert_eq!(
+                    scope.used_name(".strata-copy-*"),
+                    expects_stage,
+                    "{label}: unexpected staging usage"
+                );
+                assert_eq!(
+                    names(root.path()).expect("names"),
+                    ["source"],
+                    "{label}: leftover files in target folder"
+                );
+                let target_loc = Location::local(&tgt);
+                let staged = glib::MainContext::default()
+                    .block_on(crate::adapters::local_operations::trashed_merge_original(
+                        target_loc.clone(),
+                        gio::Cancellable::new(),
+                        HashMap::from([(target_loc, *identity)]),
+                    ))
+                    .expect("trashed original must be recoverable from Trash");
+                assert_eq!(
+                    fs::read(staged.physical_path.expect("physical path")).expect("read trashed"),
+                    b"old",
+                    "{label}: trashed content mismatch"
+                );
+            }
+        },
+    );
+}
