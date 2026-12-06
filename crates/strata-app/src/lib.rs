@@ -77,6 +77,7 @@ mod popover;
 mod preview;
 mod properties;
 mod raw_details;
+mod remote_status;
 mod removable;
 mod rename;
 mod rename_failed;

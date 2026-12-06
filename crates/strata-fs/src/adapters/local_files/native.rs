@@ -362,6 +362,7 @@ impl NativeReport<'_> {
             message,
             refused,
             denied,
+            not_mounted: false,
         });
     }
 

@@ -150,3 +150,269 @@ fn a_folder_that_failed_while_its_mount_was_stalled_reloads_once_the_mount_answe
         );
     }
 }
+
+#[test]
+fn remote_mount_drop_marks_all_browsers_disconnected_rejects_ops_and_recovers_on_remount() {
+    use crate::services::{DirectoryEvent, FileSource, RemoteMountEvent, StampAnswer};
+    use std::{
+        cell::{Cell, RefCell},
+        time::SystemTime,
+    };
+
+    type HeldLoad = (RequestId, Rc<dyn Fn(DirectoryEvent)>);
+    type MountListener = Rc<dyn Fn(RemoteMountEvent)>;
+
+    struct SftpTestSource {
+        mounted: Cell<bool>,
+        stalled: Cell<bool>,
+        hold_open: Cell<bool>,
+        held: RefCell<Vec<HeldLoad>>,
+        listeners: RefCell<Vec<MountListener>>,
+        stamp_answer: RefCell<Option<StampAnswer>>,
+    }
+
+    impl SftpTestSource {
+        fn new() -> Rc<Self> {
+            Rc::new(Self {
+                mounted: Cell::new(true),
+                stalled: Cell::new(false),
+                hold_open: Cell::new(false),
+                held: RefCell::new(Vec::new()),
+                listeners: RefCell::new(Vec::new()),
+                stamp_answer: RefCell::new(None),
+            })
+        }
+
+        fn emit_mount(&self, event: RemoteMountEvent) {
+            let listeners = self.listeners.borrow().clone();
+            for notify in listeners {
+                notify(event.clone());
+            }
+        }
+    }
+
+    impl FileSource for SftpTestSource {
+        fn validate_location(&self, _: &Location) -> Result<(), LocationValidationError> {
+            Ok(())
+        }
+
+        fn enumerate(
+            &self,
+            request: DirectoryRequest,
+            emit: Rc<dyn Fn(DirectoryEvent)>,
+        ) -> LoadHandle {
+            if !self.mounted.get() {
+                emit(DirectoryEvent::Failed {
+                    request_id: request.id,
+                    message: "The location is not mounted".into(),
+                    refused: false,
+                    denied: false,
+                    not_mounted: true,
+                });
+                return LoadHandle::new(|| {});
+            }
+            let file_loc = Location::uri(format!(
+                "{}/readme.txt",
+                request
+                    .location
+                    .uri_value()
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+            ));
+            emit(DirectoryEvent::Stamp {
+                request_id: request.id,
+                stamp: Box::new(DirectoryStamp {
+                    modified: (1, 0),
+                    changed: Some((1, 0)),
+                    identity: None,
+                    mount: Some(MountToken::Remote("sftp://@server.test:-1".into())),
+                    outside_writers: true,
+                    coarse_window: None,
+                    daemon_cache: None,
+                    read_at: SystemTime::now(),
+                }),
+            });
+            emit(DirectoryEvent::Batch {
+                request_id: request.id,
+                entries: vec![file_entry_at(file_loc, "readme.txt")],
+            });
+            if self.hold_open.get() {
+                self.held.borrow_mut().push((request.id, emit));
+            } else {
+                emit(DirectoryEvent::Finished {
+                    request_id: request.id,
+                    truncated: false,
+                    can_trash: Some(false),
+                    can_delete: Some(false),
+                });
+            }
+            LoadHandle::new(|| {})
+        }
+
+        fn responsiveness(&self, _: &Location) -> Responsiveness {
+            match self.stalled.get() {
+                true => Responsiveness::NotResponding,
+                false => Responsiveness::Answering,
+            }
+        }
+
+        fn follow_remote_mounts(&self, notify: Rc<dyn Fn(RemoteMountEvent)>) -> LoadHandle {
+            self.listeners.borrow_mut().push(notify);
+            LoadHandle::new(|| {})
+        }
+
+        fn check_stamps(
+            &self,
+            locations: Vec<Location>,
+            emit: Rc<dyn Fn(Location, StampAnswer)>,
+        ) -> LoadHandle {
+            let answer = self
+                .stamp_answer
+                .borrow()
+                .clone()
+                .unwrap_or(StampAnswer::Unsupported);
+            for location in locations {
+                emit(location, answer.clone());
+            }
+            LoadHandle::new(|| {})
+        }
+    }
+
+    fn file_entry_at(location: Location, name: &str) -> FileEntry {
+        FileEntry {
+            location,
+            thumbnail_path: None,
+            native_name: name.into(),
+            display_name: name.into(),
+            kind: crate::model::EntryKind::File,
+            size: crate::model::MetadataValue::Known(10),
+            modified_unix_seconds: crate::model::MetadataValue::Unknown,
+            created_unix_seconds: crate::model::MetadataValue::Unknown,
+            recent_unix_seconds: crate::model::MetadataValue::Unknown,
+            recent_uri: None,
+            mode: crate::model::MetadataValue::Unknown,
+            image_dimensions: crate::model::MetadataValue::Unknown,
+            child_count: crate::model::MetadataValue::Unknown,
+            duration_seconds: crate::model::MetadataValue::Unknown,
+            listable: crate::model::MetadataValue::Unknown,
+            is_hidden: false,
+        }
+    }
+
+    let source = SftpTestSource::new();
+    let root = Location::uri("sftp://server.test/");
+    let dir_a = Location::uri("sftp://server.test/a");
+    let dir_b = Location::uri("sftp://server.test/b");
+
+    // 1. Mid-load drop aborts as LoadFailed { not_mounted: true } + disconnected, never truncated.
+    source.hold_open.set(true);
+    let mid_load = Browser::new(source.clone());
+    let mid_events = recorded(&mid_load);
+    mid_load.navigate(dir_a.clone());
+    assert_eq!(names_at(&mid_load, 0), owned(&["readme.txt"]));
+    source.mounted.set(false);
+    source.emit_mount(RemoteMountEvent::Removed(root.clone()));
+    assert!(mid_load.column_disconnected(0));
+    assert_eq!(
+        count_ev!(
+            mid_events,
+            BrowserEvent::LoadFailed {
+                depth: 0,
+                not_mounted: true,
+                ..
+            }
+        ),
+        1
+    );
+    assert_eq!(
+        count_ev!(
+            mid_events,
+            BrowserEvent::LoadFinished {
+                truncated: true,
+                ..
+            }
+        ),
+        0
+    );
+
+    // 2. Two open settled browsers both disconnect on mount-removed, reject activation,
+    //    report failure on F5 even if lane was NotResponding, and recover on mount-added.
+    source.mounted.set(true);
+    source.hold_open.set(false);
+    let b1 = Browser::new(source.clone());
+    let b2 = Browser::new(source.clone());
+    b1.navigate(dir_a.clone());
+    b2.navigate(dir_b.clone());
+    let e1 = recorded(&b1);
+    let e2 = recorded(&b2);
+
+    source.mounted.set(false);
+    source.stalled.set(true);
+    // F5 on a stalled lane whose mount is gone must NOT swallow NotMounted in keep_listing.
+    b1.reload_active();
+    assert!(b1.column_disconnected(0));
+    assert_eq!(
+        count_ev!(
+            e1,
+            BrowserEvent::LoadFailed {
+                depth: 0,
+                not_mounted: true,
+                ..
+            }
+        ),
+        1
+    );
+    assert_eq!(count_ev!(e1, BrowserEvent::LoadFinished { .. }), 0);
+
+    // External mount-removed marks the other settled window disconnected too.
+    source.emit_mount(RemoteMountEvent::Removed(root.clone()));
+    assert!(b2.column_disconnected(0));
+    assert_eq!(
+        count_ev!(
+            e2,
+            BrowserEvent::ColumnDisconnected {
+                depth: 0,
+                disconnected: true
+            }
+        ),
+        1
+    );
+
+    // Activation on a disconnected column is rejected (no OpenRequested emitted).
+    e2.borrow_mut().clear();
+    b2.activate_in_place(0, 0);
+    assert_eq!(
+        count_ev!(
+            e2,
+            BrowserEvent::DisconnectedOperationRejected { depth: 0, .. }
+        ),
+        1
+    );
+    assert_eq!(count_ev!(e2, BrowserEvent::OpenRequested { .. }), 0);
+
+    // Remount recovers both browsers automatically.
+    source.mounted.set(true);
+    source.stalled.set(false);
+    source.emit_mount(RemoteMountEvent::Added(root));
+    assert!(!b1.column_disconnected(0) && !b2.column_disconnected(0));
+    assert_eq!(names_at(&b1, 0), owned(&["readme.txt"]));
+    assert_eq!(names_at(&b2, 0), owned(&["readme.txt"]));
+
+    // 3. Background freshness stamp returning StampAnswer::NotMounted marks column disconnected.
+    let b3 = Browser::new(source.clone());
+    let clock = Instant::now();
+    b3.freshness.clock.set(Some((clock, Duration::ZERO)));
+    b3.set_freshness(FreshnessInput {
+        presence: Presence::Focused,
+        ..FreshnessInput::default()
+    });
+    b3.navigate(dir_a);
+    assert!(!b3.column_disconnected(0));
+    *source.stamp_answer.borrow_mut() = Some(StampAnswer::NotMounted);
+    b3.freshness.clock.set(Some((
+        clock + Duration::from_secs(60),
+        Duration::from_secs(60),
+    )));
+    b3.freshness_tick();
+    assert!(b3.column_disconnected(0));
+}

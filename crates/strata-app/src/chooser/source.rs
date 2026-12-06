@@ -245,6 +245,7 @@ impl FileSource for ChooserFileSource {
                     message: error.message(),
                     refused: false,
                     denied: false,
+                    not_mounted: false,
                 });
                 None
             }
@@ -305,6 +306,13 @@ impl FileSource for ChooserFileSource {
 
     fn follow_responsiveness(&self, notify: Rc<dyn Fn()>) -> LoadHandle {
         self.source.follow_responsiveness(notify)
+    }
+
+    fn follow_remote_mounts(
+        &self,
+        notify: Rc<dyn Fn(strata_fs::services::RemoteMountEvent)>,
+    ) -> LoadHandle {
+        self.source.follow_remote_mounts(notify)
     }
 
     fn find_by_identity(

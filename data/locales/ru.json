@@ -1615,5 +1615,7 @@
   "Sorted ascending": "Отсортировано по возрастанию",
   "Sorted descending": "Отсортировано по убыванию",
   "Another operation is active": "Выполняется другая операция",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Завершите или сверните эту операцию перед повторной попыткой удаления. Элементы с ошибками не были удалены."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Завершите или сверните эту операцию перед повторной попыткой удаления. Элементы с ошибками не были удалены.",
+  "Disconnected": "Отключено",
+  "Disconnected. This location is no longer mounted.": "Отключено. Это расположение больше не подключено."
 }

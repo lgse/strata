@@ -37,6 +37,7 @@ enum Finding {
     Stale,
     Departed,
     Inaccessible,
+    Disconnected,
     Unreachable,
     Unanswered,
     Unsupported,
@@ -54,6 +55,7 @@ impl Finding {
             (StampAnswer::Stamp(_), _) => Self::Stale,
             (StampAnswer::Missing, _) => Self::Departed,
             (StampAnswer::Inaccessible, _) => Self::Inaccessible,
+            (StampAnswer::NotMounted, _) => Self::Disconnected,
             (StampAnswer::Unreachable, _) => Self::Unreachable,
             (StampAnswer::Unresponsive, _) => Self::Unanswered,
             (StampAnswer::Unsupported, _) => Self::Unsupported,
@@ -290,7 +292,7 @@ impl Browser {
         };
         let at_interval = now + self.check_interval(column.unchanged);
         column.next_due = match finding {
-            Finding::Unsupported => None,
+            Finding::Unsupported | Finding::Disconnected => None,
             Finding::Unreachable => Some(now + UNREACHABLE_RETRY),
             _ => Some(
                 column
@@ -320,6 +322,10 @@ impl Browser {
         below_departed: bool,
     ) -> bool {
         match verdict.finding {
+            Finding::Disconnected => {
+                self.set_column_disconnected(checked.depth, true);
+                false
+            }
             Finding::Inaccessible if verdict.free && !self.freshness_held() => {
                 self.refresh_column_preserving_entries(checked.depth);
                 false

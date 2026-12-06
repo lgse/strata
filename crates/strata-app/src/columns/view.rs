@@ -177,6 +177,7 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
         marks
     };
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = crate::remote_status::with_marks(app, depth, id, marks);
     crate::motion::with_marks(app, id, marks)
 }
 

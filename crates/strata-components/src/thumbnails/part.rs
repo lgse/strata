@@ -26,11 +26,45 @@ pub const GLYPH: &str = "glyph";
 /// The key of an optional corner badge over the part.
 pub const BADGE: &str = "badge";
 
+/// The key of an optional corner error chip over the part.
+pub const ERROR_CHIP: &str = "error-chip";
+
 /// Corner badge side for a `points × points` slot, matching Strata's `ThumbnailSlot`
 /// while staying smaller than the slot itself at small text sizes.
 pub(crate) fn badge_size(points: f32) -> f32 {
     let floor = (points * 0.65).min(10.0);
     (points * 0.55).clamp(floor, 24.0).max(1.0)
+}
+
+/// Overlays a corner danger error chip (`IconName::Error`) in the bottom-right of `(inset, slot_points)`.
+pub(crate) fn overlay_error_chip(
+    look: &Look,
+    el: El,
+    show: bool,
+    (inset, slot_points): (f32, f32),
+) -> El {
+    if !show {
+        return el;
+    }
+    let size = (slot_points * 0.52).clamp(10.0, 20.0).min(slot_points);
+    let glyph = (size - 2.0).max(7.0);
+    let edge = inset + slot_points - size;
+    el.child(
+        row()
+            .key(ERROR_CHIP)
+            .absolute(edge, edge)
+            .w(size)
+            .h(size)
+            .radius(size / 2.0)
+            .fill(look.kit.c.bg_base)
+            .center()
+            .a11y_hidden()
+            .child(
+                icon(look.icon(IconName::Error), glyph)
+                    .color(look.kit.c.danger.icon)
+                    .a11y_hidden(),
+            ),
+    )
 }
 
 /// Overlays `badge` in the bottom-right corner of a `(inset, slot_points)` box.
@@ -159,6 +193,7 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                 badge
                     .map_or(0, |(ver, _)| ver(s, rcx.entry.id))
                     .hash(&mut h);
+                rcx.state.marks.error_chip.hash(&mut h);
                 h.finish()
             },
             move |s: &S, rcx: &RowCx<'_>| {
@@ -184,7 +219,8 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                         .child(glyph),
                 };
                 let px = badge.and_then(|(_, px_fn)| px_fn(s, rcx.entry.id));
-                overlay_badge(built, px, (0.0, points))
+                let built = overlay_badge(built, px, (0.0, points));
+                overlay_error_chip(rcx.look, built, rcx.state.marks.error_chip, (0.0, points))
             },
         )
     }

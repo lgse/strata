@@ -17,6 +17,7 @@ pub(super) enum RemoteTerminal {
     Failed {
         request_id: RequestId,
         message: String,
+        not_mounted: bool,
     },
 }
 
@@ -240,16 +241,21 @@ impl Browser {
             RemoteTerminal::Failed {
                 request_id,
                 message,
+                not_mounted,
             } => {
                 let failed = self
                     .state
                     .borrow_mut()
                     .fail(request_id, message.clone(), None);
                 if let Some(depth) = failed {
+                    if not_mounted {
+                        self.set_column_disconnected(depth, true);
+                    }
                     self.emit(BrowserEvent::LoadFailed {
                         depth,
                         message,
                         administrator: None,
+                        not_mounted,
                     });
                 }
             }

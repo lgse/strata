@@ -1615,5 +1615,7 @@
   "Sorted ascending": "Aufsteigend sortiert",
   "Sorted descending": "Absteigend sortiert",
   "Another operation is active": "Ein anderer Vorgang ist aktiv",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Schließen Sie diesen Vorgang ab oder minimieren Sie ihn, bevor Sie erneut löschen. Die fehlgeschlagenen Elemente wurden nicht gelöscht."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Schließen Sie diesen Vorgang ab oder minimieren Sie ihn, bevor Sie erneut löschen. Die fehlgeschlagenen Elemente wurden nicht gelöscht.",
+  "Disconnected": "Getrennt",
+  "Disconnected. This location is no longer mounted.": "Getrennt. Dieser Speicherort ist nicht mehr eingehängt."
 }

@@ -62,8 +62,8 @@ pub(crate) use preferences::{
 pub(crate) use preferences::{reload_omarchy, reload_overrides};
 pub(crate) use presence::window_shown;
 pub(crate) use siblings::{
-    all_browsers, live_update_preferences, register_formatting, share_settings, window_id,
-    window_later,
+    all_browsers, live_update_preferences, notify_all_windows, register_formatting, share_settings,
+    window_id, window_later,
 };
 use tabs::{Here, Tabs};
 
@@ -256,8 +256,35 @@ fn follow_item_lifecycle(
         BrowserEvent::ItemRestored { location, identity } => {
             on_item_restored(location, *identity, queue);
         }
-        BrowserEvent::LoadFailed { depth, .. } => {
+        BrowserEvent::LoadFailed {
+            depth, not_mounted, ..
+        } => {
+            if *not_mounted
+                && let Some(location) = browser.upgrade().and_then(|b| b.location_at(*depth))
+            {
+                crate::remote_status::mark_error(&location);
+            }
             on_load_failed(*depth, browser, queue);
+        }
+        BrowserEvent::LoadFinished { depth, .. } => {
+            if let Some(b) = browser.upgrade()
+                && !b.column_disconnected(*depth)
+                && let Some(location) = b.location_at(*depth)
+            {
+                crate::remote_status::clear_error(&location);
+            }
+        }
+        BrowserEvent::ColumnDisconnected {
+            depth,
+            disconnected,
+        } => {
+            if let Some(location) = browser.upgrade().and_then(|b| b.location_at(*depth)) {
+                if *disconnected {
+                    crate::remote_status::mark_error(&location);
+                } else {
+                    crate::remote_status::clear_error(&location);
+                }
+            }
         }
         BrowserEvent::LocationNavigationRejected { error, .. } => {
             on_location_navigation_rejected(key, error, browser, queue);
@@ -490,6 +517,7 @@ impl App {
     }
 
     pub(crate) fn start(&mut self, initial: launch::Initial) {
+        crate::remote_status::ensure_watching();
         // Rune starts in the bundled families; the saved font needs a transaction.
         self.window.events.later().then(|app, tx| {
             let Some(font) = &app.look.font else {

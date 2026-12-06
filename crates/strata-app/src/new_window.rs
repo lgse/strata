@@ -41,6 +41,10 @@ fn opened(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     match &call.on {
         On::Place(location) => application::ask_for_window(location.clone()),
         On::Row((depth, id)) => {
+            if app.browser.column_disconnected(*depth) {
+                crate::open_failed::report_disconnected(app);
+                return Outcome::Ran;
+            }
             let Some((_, entries)) = menus::context_entries(app, *depth, *id) else {
                 return Outcome::Declined;
             };
@@ -59,15 +63,21 @@ fn opened(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
 fn open_focused(app: &mut App, tx: &mut Tx) -> Outcome {
     match focused(app) {
         None => Outcome::Declined,
-        Some(Focused::Result(entry) | Focused::Entry(entry)) if entry.is_directory() => {
+        Some(Focused::Result(depth, _) | Focused::Entry(depth, _))
+            if app.browser.column_disconnected(depth) =>
+        {
+            crate::open_failed::report_disconnected(app);
+            Outcome::Ran
+        }
+        Some(Focused::Result(_, entry) | Focused::Entry(_, entry)) if entry.is_directory() => {
             application::ask_for_window(entry.location);
             Outcome::Ran
         }
-        Some(Focused::Result(file)) => {
+        Some(Focused::Result(_, file)) => {
             app.browser.open_location(file.location);
             Outcome::Ran
         }
-        Some(Focused::Entry(_)) => {
+        Some(Focused::Entry(..)) => {
             commands::run(app, "activate", On::Focus, tx);
             Outcome::Ran
         }

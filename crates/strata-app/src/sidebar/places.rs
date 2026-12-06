@@ -298,9 +298,16 @@ fn build_pin(
     (location, name): &(Location, String),
     settings: &Preferences,
 ) -> Pin {
+    let errored = crate::remote_status::is_errored(location);
+    let description = if errored {
+        format!("{} — {}", location.display_path(), tr("Disconnected"))
+    } else {
+        location.display_path()
+    };
     let pin = Pin::new(id, name.as_str())
         .accepts_drops(location.native_path().is_some())
-        .description(location.display_path());
+        .description(description)
+        .error(errored);
     let pin = match pin_keycap(ordinal) {
         Some(cap) => pin.keycap(cap),
         None => pin,

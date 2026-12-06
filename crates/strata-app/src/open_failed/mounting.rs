@@ -40,6 +40,10 @@ enum MountGoal {
         parent_depth: usize,
         parent_location: Option<Location>,
     },
+    RetryColumn {
+        depth: usize,
+        column_location: Location,
+    },
 }
 
 struct PendingMount {
@@ -71,6 +75,10 @@ impl PendingMount {
                 parent_depth,
                 parent_location,
             } => app.browser.location_at(*parent_depth) == *parent_location,
+            MountGoal::RetryColumn {
+                depth,
+                column_location,
+            } => app.browser.location_at(*depth).as_ref() == Some(column_location),
         }
     }
 
@@ -131,6 +139,20 @@ pub(super) fn mount_then_descend(
     start_mount(app, mount, None);
 }
 
+pub(super) fn mount_then_retry_column(app: &mut App, depth: usize, location: Location) {
+    let cancellable = super::replace_active_mount(app, None);
+    let mount = PendingMount {
+        location: location.clone(),
+        strategy: MountStrategy::EnclosingVolume,
+        cancellable,
+        goal: MountGoal::RetryColumn {
+            depth,
+            column_location: location,
+        },
+    };
+    start_mount(app, mount, None);
+}
+
 struct MountTask {
     location: Location,
     strategy: MountStrategy,
@@ -141,6 +163,7 @@ struct MountTask {
 
 fn start_mount(app: &mut App, mount: PendingMount, credentials: Option<MountCredentials>) {
     log_mount_started(&mount.location, mount.strategy);
+    crate::remote_status::clear_intentional_disconnect(&mount.location);
     let activity = mount
         .connect_attempt_id()
         .is_none()
@@ -255,6 +278,8 @@ fn complete_mount_success(
 ) {
     invalidate_mount_snapshot();
     let target = resolved.unwrap_or_else(|| mount.location.clone());
+    crate::remote_status::clear_error(&mount.location);
+    crate::remote_status::clear_error(&target);
     match mount.goal {
         MountGoal::Navigate {
             connect_attempt, ..
@@ -303,10 +328,57 @@ fn complete_mount_success(
             );
             shell::settle(app, tx);
         }
+        MountGoal::RetryColumn { depth, .. } => complete_retry_column(app, depth, &target, tx),
     }
 }
 
+fn recover_browser_columns(
+    browser: &Rc<strata_fs::app::Browser>,
+    root: &Location,
+    target_depth: Option<usize>,
+) -> (bool, bool) {
+    let mut recovered_any = false;
+    let mut recovered_target = false;
+    for depth in 0.. {
+        let Some(location) = browser.location_at(depth) else {
+            break;
+        };
+        if location.is_within(root) && browser.recover_disconnected_column(depth) {
+            recovered_any = true;
+            recovered_target |= target_depth == Some(depth);
+        }
+    }
+    (recovered_any, recovered_target)
+}
+
+fn complete_retry_column(app: &mut App, depth: usize, target: &Location, tx: &mut Tx) {
+    shell::publish(app);
+    let root = strata_fs::services::remote_mount_root(target).unwrap_or_else(|| target.clone());
+    let (_, recovered_target) = recover_browser_columns(&app.browser, &root, Some(depth));
+    let target_already_live = app
+        .browser
+        .column_snapshot(depth)
+        .is_some_and(|snap| snap.loading || (snap.error.is_none() && !snap.disconnected));
+    if !recovered_target && !target_already_live {
+        app.browser.retry_column(depth);
+    }
+    let mut woke_sibling = false;
+    for browser in shell::all_browsers() {
+        if Rc::ptr_eq(&browser, &app.browser) {
+            continue;
+        }
+        woke_sibling |= recover_browser_columns(&browser, &root, None).0;
+    }
+    if woke_sibling {
+        crate::host::queues::wake_pending();
+    }
+    shell::settle(app, tx);
+}
+
 fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error, tx: &mut Tx) {
+    if !strata_fs::services::mount_error_is_cancelled(error) {
+        crate::remote_status::mark_error(&mount.location);
+    }
     let tab = shell::tabs::shown_tab(app);
     let restored = matches!(mount.goal, MountGoal::Navigate { .. })
         && mount.connect_attempt_id().is_none()

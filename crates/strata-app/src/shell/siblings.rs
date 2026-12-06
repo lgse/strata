@@ -168,6 +168,22 @@ pub(super) fn close_other_windows(except_id: u64) {
     crate::host::queues::wake_pending();
 }
 
+/// Runs `update` on every live open window in the process and wakes pending queues.
+pub(crate) fn notify_all_windows(update: impl Fn(&mut App, &mut Tx) -> bool + Clone + 'static) {
+    let targets: Vec<Later<App>> = OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        open.retain(|window| window.later.is_live());
+        open.iter()
+            .filter_map(|window| window.later.upgrade())
+            .collect()
+    });
+    for later in targets {
+        let update = update.clone();
+        later.then(move |app: &mut App, tx: &mut Tx| update(app, tx));
+    }
+    crate::host::queues::wake_pending();
+}
+
 /// Every live [`Browser`] across all open windows and tabs in the process.
 pub(crate) fn all_browsers() -> Vec<Rc<Browser>> {
     OPEN.with(|open| {

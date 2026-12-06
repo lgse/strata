@@ -79,7 +79,11 @@ pub(super) fn stamp_failure(error: rustix::io::Errno) -> StampAnswer {
 }
 
 pub(super) fn remote_stamp_failure(error: &glib::Error) -> StampAnswer {
-    if error.matches(gio::IOErrorEnum::NotFound) || error.matches(gio::IOErrorEnum::NotDirectory) {
+    if error.matches(gio::IOErrorEnum::NotMounted) {
+        StampAnswer::NotMounted
+    } else if error.matches(gio::IOErrorEnum::NotFound)
+        || error.matches(gio::IOErrorEnum::NotDirectory)
+    {
         StampAnswer::Missing
     } else if error.matches(gio::IOErrorEnum::PermissionDenied) {
         StampAnswer::Inaccessible

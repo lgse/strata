@@ -149,6 +149,7 @@ fn tile_icon_version<S>(shared: &Shared<S>, key: u64, s: &S, rcx: &RowCx<'_>) ->
         .as_ref()
         .map_or(0, |(ver, _)| ver(s, rcx.entry.id))
         .hash(&mut h);
+    rcx.state.marks.error_chip.hash(&mut h);
     h.finish()
 }
 
@@ -197,6 +198,12 @@ pub(super) fn icon_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Slot<S>
                 .as_ref()
                 .and_then(|(_, f)| f(s, rcx.entry.id));
             frame = crate::thumbnails::overlay_badge(frame, px, (m.frame_pad, m.slot));
+            frame = crate::thumbnails::overlay_error_chip(
+                look,
+                frame,
+                rcx.state.marks.error_chip,
+                (m.frame_pad, m.slot),
+            );
             if let Some(fill) = fill {
                 frame = frame.fill(fill);
             }

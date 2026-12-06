@@ -42,14 +42,35 @@ pub(crate) fn action_icon_size(look: &Look) -> f32 {
 /// controls while keeping the trailing status spinner at full contrast.
 const DISABLED_CONTENT_OPACITY: f32 = 0.5;
 
-fn icon_slot(look: &Look, icon: El, dimmed: bool) -> El {
+fn icon_slot(look: &Look, icon_el: El, dimmed: bool, error: bool) -> El {
     let size = slot::icon_box(look);
-    let slot = row()
+    let mut slot = row()
         .key("icon")
         .size(size, size)
         .center()
-        .child(icon)
+        .child(icon_el)
         .a11y_hidden();
+    if error {
+        let chip = (size * 0.48).clamp(9.0, 12.0).min(size);
+        let glyph = (chip - 2.0).max(7.0);
+        let edge = size - chip;
+        slot = slot.child(
+            row()
+                .key(crate::thumbnails::ERROR_CHIP)
+                .absolute(edge, edge)
+                .w(chip)
+                .h(chip)
+                .radius(chip / 2.0)
+                .fill(look.kit.c.surface_raised)
+                .center()
+                .a11y_hidden()
+                .child(
+                    icon(look.icon(IconName::Error), glyph)
+                        .color(look.kit.c.danger.icon)
+                        .a11y_hidden(),
+                ),
+        );
+    }
     if dimmed {
         slot.layer_opacity(DISABLED_CONTENT_OPACITY)
     } else {
@@ -77,8 +98,8 @@ fn row_shell(look: &Look, leading: El, selected: bool, interactive: bool) -> El 
 }
 
 /// A rail row: the icon alone, where the full row has it, so a step moves no icon.
-fn rail_row(look: &Look, icon: El, selected: bool) -> El {
-    row_shell(look, icon_slot(look, icon, false), selected, true)
+fn rail_row(look: &Look, icon: El, selected: bool, error: bool) -> El {
+    row_shell(look, icon_slot(look, icon, false, error), selected, true)
 }
 
 struct FullRow<'a> {
@@ -86,6 +107,7 @@ struct FullRow<'a> {
     label: &'a str,
     selected: bool,
     dimmed: bool,
+    error: bool,
     trailing: Option<El>,
 }
 
@@ -103,7 +125,7 @@ fn full_row(look: &Look, spec: FullRow<'_>) -> El {
     }
     let mut r = row_shell(
         look,
-        icon_slot(look, spec.icon, spec.dimmed),
+        icon_slot(look, spec.icon, spec.dimmed, spec.error),
         spec.selected,
         !spec.dimmed,
     )
@@ -187,6 +209,8 @@ pub(crate) struct Spec<'a> {
     pub reorder: Option<(usize, usize)>,
     /// The row is lifted by its reorder drag.
     pub lifted: bool,
+    /// The row's primary icon wears a corner danger error chip.
+    pub error: bool,
 }
 
 pub(crate) fn over(top: rune::Color, bottom: rune::Color) -> rune::Color {
@@ -472,7 +496,7 @@ pub(crate) fn folder_row<S: 'static>(
     let look = ctx.look;
     let focus_selected = ctx.focus_selected(&spec.item, spec.selected);
     let built = if ctx.rail {
-        rail_row(look, icon, focus_selected)
+        rail_row(look, icon, focus_selected, spec.error)
     } else {
         let trailing = match (spec.keycap, ctx.state.keycaps) {
             (Some(cap), true) => Some(
@@ -490,6 +514,7 @@ pub(crate) fn folder_row<S: 'static>(
                 label: spec.label,
                 selected: focus_selected,
                 dimmed: false,
+                error: spec.error,
                 trailing,
             },
         )
@@ -691,6 +716,7 @@ fn pending_device_el<S>(ctx: &Ctx<'_, S>, d: &Device, selected: bool, focus_sele
             label: d.label.as_str(),
             selected: focus_selected,
             dimmed: true,
+            error: false,
             trailing,
         },
     )
@@ -719,6 +745,7 @@ pub(crate) fn device_row<S: 'static>(
         }),
         reorder: None,
         lifted: false,
+        error: false,
     };
     let focus_selected = ctx.focus_selected(&item, selected);
     if d.pending {
@@ -727,7 +754,7 @@ pub(crate) fn device_row<S: 'static>(
     }
     let icon = row_icon(look, &RowIcon::Name(d.icon), None, selected);
     let el = if ctx.rail {
-        rail_row(look, icon, focus_selected)
+        rail_row(look, icon, focus_selected, false)
     } else {
         let trailing =
             (d.lock.is_some() || d.release.is_some()).then(|| device_actions(ctx, d, nav));
@@ -738,6 +765,7 @@ pub(crate) fn device_row<S: 'static>(
                 label: d.label.as_str(),
                 selected: focus_selected,
                 dimmed: false,
+                error: false,
                 trailing,
             },
         )

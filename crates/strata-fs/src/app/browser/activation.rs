@@ -15,10 +15,24 @@ impl Browser {
         !self.is_chooser_mode() && ArchiveFormat::for_entry(entry).is_some()
     }
 
+    fn reject_if_disconnected(&self, depth: usize, location: &Location) -> bool {
+        if !self.column_disconnected(depth) {
+            return false;
+        }
+        self.emit(BrowserEvent::DisconnectedOperationRejected {
+            depth,
+            location: location.clone(),
+        });
+        true
+    }
+
     pub fn preview(self: &Rc<Self>, depth: usize, position: usize) {
         let Some(entry) = self.entry_at(depth, position) else {
             return;
         };
+        if self.reject_if_disconnected(depth, &entry.location) {
+            return;
+        }
         if entry.is_directory() && self.is_open_child(depth, &entry.location) {
             self.close_column(depth + 1);
             return;
@@ -58,12 +72,18 @@ impl Browser {
     }
 
     pub fn activate(self: &Rc<Self>, depth: usize, position: usize) {
-        let open_child = self.entry_at(depth, position).is_some_and(|entry| {
+        let entry = self.entry_at(depth, position);
+        let open_child = entry.as_ref().is_some_and(|entry| {
             entry.is_directory()
                 && !entry.is_locked_folder()
                 && self.is_open_child(depth, &entry.location)
         });
         self.select(depth, position);
+        if let Some(entry) = entry.as_ref()
+            && self.reject_if_disconnected(depth, &entry.location)
+        {
+            return;
+        }
         if open_child {
             // Reopening lands where opening did, without picking a child entry.
             self.set_active_column(depth + 1);
@@ -114,6 +134,9 @@ impl Browser {
         let Some(entry) = self.entry_at(depth, position) else {
             return;
         };
+        if self.reject_if_disconnected(depth, &entry.location) {
+            return;
+        }
         if self.open_locked_folder(&entry, select_first) {
             return;
         }
@@ -178,6 +201,9 @@ impl Browser {
             self.move_selection(1);
             return;
         };
+        if self.reject_if_disconnected(depth, &entry.location) {
+            return;
+        }
 
         if self.open_locked_folder(&entry, select_first) {
             return;

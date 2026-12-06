@@ -28,6 +28,26 @@ impl RemoteLoad<'_> {
         self.started.elapsed().as_millis() as u64
     }
 
+    fn finish_time_budget(&self) {
+        if !crate::adapters::volume::remote_mounts::location_mount_present(self.location) {
+            tracing::warn!(
+                request_id = self.request.id.0,
+                entries = self.total_entries,
+                elapsed_ms = self.elapsed_ms(),
+                "remote mount gone when directory load time budget expired"
+            );
+            (self.emit)(DirectoryEvent::Failed {
+                request_id: self.request.id,
+                message: crate::i18n::tr("The location is not mounted"),
+                refused: false,
+                denied: false,
+                not_mounted: true,
+            });
+            return;
+        }
+        self.finish_truncated("time budget");
+    }
+
     fn finish_truncated(&self, reason: &'static str) {
         let request_id = self.request.id;
         tracing::warn!(
@@ -121,7 +141,7 @@ impl RemoteLoad<'_> {
                 None
             }
             Err(_) => {
-                self.finish_truncated("time budget");
+                self.finish_time_budget();
                 None
             }
         }
@@ -195,7 +215,7 @@ impl RemoteLoad<'_> {
     async fn next_batch(&mut self, enumerator: &gio::FileEnumerator) -> ControlFlow<()> {
         let remaining = self.remaining();
         if remaining.is_zero() {
-            self.finish_truncated("time budget");
+            self.finish_time_budget();
             return ControlFlow::Break(());
         }
         let next = self
@@ -218,7 +238,7 @@ impl RemoteLoad<'_> {
                 ControlFlow::Break(())
             }
             Err(_) => {
-                self.finish_truncated("time budget");
+                self.finish_time_budget();
                 ControlFlow::Break(())
             }
         }
@@ -226,11 +246,11 @@ impl RemoteLoad<'_> {
 
     async fn run(&mut self) {
         if self.remaining().is_zero() {
-            self.finish_truncated("time budget");
+            self.finish_time_budget();
             return;
         }
         if self.stamp().await.is_break() {
-            self.finish_truncated("time budget");
+            self.finish_time_budget();
             return;
         }
         let Some(enumerator) = self.open().await else {
@@ -238,6 +258,54 @@ impl RemoteLoad<'_> {
         };
         while self.next_batch(&enumerator).await.is_continue() {}
     }
+}
+
+async fn race_with_drop(
+    run: impl std::future::Future<Output = ()>,
+    dropped: futures_channel::oneshot::Receiver<()>,
+) -> bool {
+    use std::future::Future;
+    let mut run = std::pin::pin!(run);
+    let mut dropped = std::pin::pin!(dropped);
+    std::future::poll_fn(|cx| {
+        if let std::task::Poll::Ready(Ok(())) = dropped.as_mut().poll(cx) {
+            return std::task::Poll::Ready(true);
+        }
+        match run.as_mut().poll(cx) {
+            std::task::Poll::Ready(()) => std::task::Poll::Ready(false),
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    })
+    .await
+}
+
+fn watch_remote_drop(
+    location: &Location,
+) -> (Option<LoadHandle>, futures_channel::oneshot::Receiver<()>) {
+    let (drop_tx, drop_rx) = futures_channel::oneshot::channel();
+    let drop_tx = Rc::new(RefCell::new(Some(drop_tx)));
+    let watch = crate::services::is_network_share(location).then(|| {
+        let watched = location.clone();
+        crate::adapters::volume::remote_mounts::follow(Rc::new(move |event| {
+            if let crate::services::RemoteMountEvent::Removed(root) = event
+                && watched.is_within(&root)
+                && let Some(tx) = drop_tx.borrow_mut().take()
+            {
+                let _ = tx.send(());
+            }
+        }))
+    });
+    (watch, drop_rx)
+}
+
+fn emit_admit_refusal(request_id: RequestId, emit: &Rc<dyn Fn(DirectoryEvent)>) {
+    emit(DirectoryEvent::Failed {
+        request_id,
+        message: crate::services::io_error_message(&ErrorKind::TimedOut.into()),
+        refused: true,
+        denied: false,
+        not_mounted: false,
+    });
 }
 
 pub(super) fn enumerate_remote(
@@ -252,19 +320,12 @@ pub(super) fn enumerate_remote(
             true => Class::Background,
             false => Class::Interactive,
         };
-        let admitted = mount_lanes::admit_remote(
-            mount_lanes::authority(location.uri_value().unwrap_or_default()),
-            class,
-        );
-        let Ok(admitted) = admitted else {
-            emit(DirectoryEvent::Failed {
-                request_id,
-                message: crate::services::io_error_message(&ErrorKind::TimedOut.into()),
-                refused: true,
-                denied: false,
-            });
+        let authority = mount_lanes::authority(location.uri_value().unwrap_or_default());
+        let Ok(admitted) = mount_lanes::admit_remote(authority, class) else {
+            emit_admit_refusal(request_id, &emit);
             return;
         };
+        let (_mount_watch, drop_rx) = watch_remote_drop(&location);
         let mut load = RemoteLoad {
             request: &request,
             location: &location,
@@ -280,7 +341,21 @@ pub(super) fn enumerate_remote(
             names_digest: 0,
             first_batch: true,
         };
-        load.run().await;
+        if race_with_drop(load.run(), drop_rx).await {
+            tracing::warn!(
+                request_id = request_id.0,
+                entries = load.total_entries,
+                elapsed_ms = load.elapsed_ms(),
+                "directory load aborted after remote mount removal"
+            );
+            emit(DirectoryEvent::Failed {
+                request_id,
+                message: crate::i18n::tr("The location is not mounted"),
+                refused: false,
+                denied: false,
+                not_mounted: true,
+            });
+        }
     });
 
     LoadHandle::new(move || {

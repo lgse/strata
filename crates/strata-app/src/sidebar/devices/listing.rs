@@ -412,15 +412,6 @@ pub(super) fn label_identity(uuid: Option<&str>, root_uri: Option<&str>) -> Opti
         })
 }
 
-/// GVfs network backends: their mounts are shares to disconnect, not drives to eject.
-const NETWORK_SHARE_SCHEMES: &[&str] = &["smb", "sftp", "ftp", "ftps", "dav", "davs", "afp", "nfs"];
-
 pub(super) fn is_network_share(location: &Location) -> bool {
-    location.uri_value().is_some_and(|uri| {
-        glib::Uri::parse_scheme(uri).is_some_and(|scheme| {
-            NETWORK_SHARE_SCHEMES
-                .iter()
-                .any(|known| scheme.eq_ignore_ascii_case(known))
-        })
-    })
+    strata_fs::services::is_network_share(location)
 }

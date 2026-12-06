@@ -499,11 +499,72 @@ pub enum Watching {
     Unavailable,
 }
 
+/// GVfs network share URI schemes: mounts that can drop independently of local mountinfo.
+pub const NETWORK_SHARE_SCHEMES: &[&str] =
+    &["smb", "sftp", "ftp", "ftps", "dav", "davs", "afp", "nfs"];
+
+/// Whether `location` is a GVfs network share URI (`sftp://`, `smb://`, etc.).
+pub fn is_network_share(location: &Location) -> bool {
+    location.uri_value().is_some_and(|uri| {
+        glib::Uri::parse_scheme(uri).is_some_and(|scheme| {
+            NETWORK_SHARE_SCHEMES
+                .iter()
+                .any(|known| scheme.eq_ignore_ascii_case(known))
+        })
+    })
+}
+
+/// Normalizes a network-share location to its enclosing mount root URI.
+///
+/// For `smb://host/share/sub`, keeps the share segment (`smb://host/share/`); for other
+/// network schemes (`sftp://`, `ftp://`, `dav://`, …), normalizes to the root (`/`).
+pub fn remote_mount_root(location: &Location) -> Option<Location> {
+    if !is_network_share(location) {
+        return None;
+    }
+    let uri = location.uri_value()?;
+    let parsed = glib::Uri::parse(uri, GIO_URI_PARSE_FLAGS | glib::UriFlags::NON_DNS).ok()?;
+    let scheme = parsed.scheme();
+    let root_path = if scheme.eq_ignore_ascii_case("smb") {
+        match parsed.path().split('/').find(|segment| !segment.is_empty()) {
+            Some(share) => format!("/{share}/"),
+            None => "/".to_owned(),
+        }
+    } else {
+        "/".to_owned()
+    };
+    let build_flags = if parsed.auth_params().is_some() {
+        GIO_URI_BUILD_FLAGS | glib::UriFlags::HAS_AUTH_PARAMS | glib::UriFlags::NON_DNS
+    } else {
+        GIO_URI_BUILD_FLAGS | glib::UriFlags::NON_DNS
+    };
+    let rebuilt = glib::Uri::build_with_user(
+        build_flags,
+        &scheme,
+        parsed.user().as_deref(),
+        None,
+        parsed.auth_params().as_deref(),
+        parsed.host().as_deref(),
+        parsed.port(),
+        &root_path,
+        None,
+        None,
+    );
+    Some(Location::uri(to_str_preserving_host(uri, &rebuilt)))
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RemoteMountEvent {
+    Removed(Location),
+    Added(Location),
+}
+
 #[derive(Clone, Debug)]
 pub enum StampAnswer {
     Stamp(Box<DirectoryStamp>),
     Missing,
     Inaccessible,
+    NotMounted,
     Unreachable,
     Unresponsive,
     Unsupported,
@@ -537,6 +598,8 @@ pub enum DirectoryEvent {
         refused: bool,
         /// Permissions keep the user out of a native folder that exists.
         denied: bool,
+        /// The enclosing remote mount is confirmed absent (`G_IO_ERROR_NOT_MOUNTED`).
+        not_mounted: bool,
     },
     MetadataFilled {
         request_id: RequestId,
@@ -677,6 +740,10 @@ pub trait FileSource {
     }
 
     fn follow_responsiveness(&self, _notify: Rc<dyn Fn()>) -> LoadHandle {
+        LoadHandle::new(|| {})
+    }
+
+    fn follow_remote_mounts(&self, _notify: Rc<dyn Fn(RemoteMountEvent)>) -> LoadHandle {
         LoadHandle::new(|| {})
     }
 

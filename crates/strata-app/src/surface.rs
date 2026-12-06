@@ -72,6 +72,7 @@ pub(crate) struct Surface {
     retry: String,
     administrator: String,
     not_responding: String,
+    disconnected: String,
     administrator_notice: String,
     readings: Vec<Reading>,
 }
@@ -119,6 +120,7 @@ impl Surface {
             retry: tr("Retry"),
             administrator: tr("Open as Administrator"),
             not_responding: tr("Not responding. This list may be out of date."),
+            disconnected: tr("Disconnected. This location is no longer mounted."),
             administrator_notice: tr(
                 "Browsing as administrator. New items belong to root, and deleted items skip Trash.",
             ),
@@ -225,6 +227,29 @@ pub(crate) struct Notice<'a> {
 pub(crate) fn notice_banner(look: &Look, notice: Notice<'_>) -> El {
     let kit = &look.kit;
     let c = &kit.c;
+    styled_notice_banner(
+        look,
+        notice,
+        (
+            kit.alpha(c.bg_accent, 0.12),
+            kit.alpha(c.std_border, 0.5),
+            c.icon_accent,
+        ),
+    )
+}
+
+fn danger_notice_banner(look: &Look, notice: Notice<'_>) -> El {
+    let c = &look.kit.c;
+    styled_notice_banner(look, notice, (c.danger.bg, c.danger.border, c.danger.icon))
+}
+
+fn styled_notice_banner(
+    look: &Look,
+    notice: Notice<'_>,
+    (fill, border, icon_color): (rune::Color, rune::Color, rune::Color),
+) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
     let body = col().grow(1.0).min_w(0.0).child(
         text(notice.text.to_owned())
             .font(kit.ty.small)
@@ -243,11 +268,11 @@ pub(crate) fn notice_banner(look: &Look, notice: Notice<'_>) -> El {
         .py(look.space.sm)
         .gap(look.space.md)
         .items_start()
-        .fill(kit.alpha(c.bg_accent, 0.12))
-        .border_sides([0.0, 0.0, 1.0, 0.0], kit.alpha(c.std_border, 0.5))
+        .fill(fill)
+        .border_sides([0.0, 0.0, 1.0, 0.0], border)
         .child(
             icon(look.icon(notice.glyph), look.icon_size.md)
-                .color(c.icon_accent)
+                .color(icon_color)
                 .a11y_hidden(),
         )
         .child(body);
@@ -264,10 +289,22 @@ pub(crate) struct NoticeSlot<'a> {
     pub(crate) administrator: bool,
 }
 
-/// Listing notices stacked above a column's entries (stalled-mount and administrator warnings).
+/// Listing notices stacked above a column's entries (disconnected, stalled-mount, and administrator warnings).
 pub(crate) fn notices(look: &Look, surface: &Surface, slot: NoticeSlot<'_>) -> Option<El> {
     let mut banners = Vec::new();
-    if slot.listing.not_responding() && !matches!(slot.listing.load(), Load::Failed(_)) {
+    if slot.listing.disconnected()
+        && (slot.listing.len() > 0 || !matches!(slot.listing.load(), Load::Failed(_)))
+    {
+        banners.push(danger_notice_banner(
+            look,
+            Notice {
+                key: format!("{}-disconnected", slot.scope),
+                glyph: IconName::Error,
+                text: &surface.disconnected,
+                live: true,
+            },
+        ));
+    } else if slot.listing.not_responding() && !matches!(slot.listing.load(), Load::Failed(_)) {
         banners.push(notice_banner(
             look,
             Notice {
@@ -303,7 +340,9 @@ fn administrator(app: &App, depth: usize) -> Option<Location> {
 /// Retry: the column's folder is read again (`install_pane_surface`'s `retry_column`).
 fn retry(app: &mut App, depth: usize, tx: &mut Tx) {
     shell::publish(app);
-    app.browser.retry_column(depth);
+    if !crate::open_failed::retry_disconnected(app, depth, tx) {
+        app.browser.retry_column(depth);
+    }
     shell::settle(app, tx);
 }
 

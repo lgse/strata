@@ -81,6 +81,7 @@ impl Fixture {
             grouping,
             reveal,
             not_responding: false,
+            disconnected: false,
         }))
     }
     fn replace(&mut self, depth: usize, rows: Vec<Row>, marks: Marks) -> Applied {
