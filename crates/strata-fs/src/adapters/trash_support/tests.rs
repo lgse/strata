@@ -159,6 +159,62 @@ fn classifier_maps_errors_by_mount_and_mount_health() {
     }
 }
 
+#[test]
+fn file_error_classification_separates_refusals_from_transient_and_other_errors() {
+    use glib::FileError as File;
+    let refused = TrashFailure::Unsupported(UnsupportedReason::FuseRefused);
+    for (code, expected) in [
+        (File::Nospc, TrashFailure::NoSpace),
+        (File::Noent, TrashFailure::NotFound),
+        (File::Rofs, TrashFailure::ReadOnly),
+        (File::Acces, refused),
+        (File::Perm, refused),
+        (File::Inval, refused),
+        (File::Nosys, refused),
+        (File::Failed, refused),
+        (File::Io, TrashFailure::Other),
+        (File::Mfile, TrashFailure::Other),
+        (File::Nfile, TrashFailure::Other),
+        (File::Intr, TrashFailure::Other),
+        (File::Again, TrashFailure::Other),
+        (File::Nomem, TrashFailure::Other),
+        (File::Txtbsy, TrashFailure::Other),
+        (File::Pipe, TrashFailure::Other),
+        (File::Exist, TrashFailure::Other),
+        (File::Isdir, TrashFailure::Other),
+        (File::Notdir, TrashFailure::Other),
+        (File::Nametoolong, TrashFailure::Other),
+        (File::Loop, TrashFailure::Other),
+        (File::Nxio, TrashFailure::Other),
+        (File::Nodev, TrashFailure::Other),
+        (File::Badf, TrashFailure::Other),
+        (File::Fault, TrashFailure::Other),
+    ] {
+        assert_eq!(
+            decide(&file_error(code), Some("fuse.sshfs"), Some(HEALTHY)),
+            expected,
+            "{code:?} on healthy fuse.sshfs"
+        );
+    }
+    assert_eq!(
+        decide(&file_error(File::Perm), Some("ext4"), Some(HEALTHY)),
+        TrashFailure::Other,
+        "File::Perm on non-FUSE is not FuseRefused"
+    );
+    assert_eq!(
+        decide(
+            &file_error(File::Nosys),
+            Some("fuse.sshfs"),
+            Some(FuseFacts {
+                mount_reachable: false,
+                ..HEALTHY
+            })
+        ),
+        TrashFailure::Other,
+        "File::Nosys on unreachable FUSE is not FuseRefused"
+    );
+}
+
 /// Canonical, because the classifier resolves symlinks before looking up a mount.
 fn mounted_at(root: &Path, mount_id: u64, fs_type: &str) -> MountTable {
     let root = fs::canonicalize(root).expect("fixture root");
@@ -211,6 +267,7 @@ fn unsupported_mounts_are_remembered_per_mount_instance() {
 pub(in crate::adapters) struct RefusingMount {
     pub(in crate::adapters) mounts: MountTable,
     refused_child: Option<PathBuf>,
+    error: Option<glib::Error>,
     attempts: Cell<usize>,
 }
 
@@ -219,11 +276,22 @@ impl RefusingMount {
         Self {
             mounts: mounted_at(root, mount_id, fs_type),
             refused_child: None,
+            error: None,
             attempts: Cell::new(0),
         }
     }
 
+    fn with_error(root: &Path, mount_id: u64, fs_type: &str, error: glib::Error) -> Self {
+        Self {
+            error: Some(error),
+            ..Self::at(root, mount_id, fs_type)
+        }
+    }
+
     fn error(&self) -> glib::Error {
+        if let Some(error) = &self.error {
+            return error.clone();
+        }
         self.refused_child.as_ref().map_or_else(
             || io(gio::IOErrorEnum::Failed),
             |child| super::super::delete_blocker::tests::refusal(child),
@@ -345,6 +413,67 @@ fn a_refused_child_on_fuse_neither_offers_deletion_nor_marks_the_mount() {
         assert_eq!(unsupported_reason_in(&environment.mounts, &item), None);
     }
     assert!(leftover_trash(root.path()).exists());
+}
+
+#[test]
+fn transient_file_errors_on_fuse_do_not_poison_unsupported_cache() {
+    use glib::FileError as File;
+    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("main context lock");
+    let refused = TrashFailure::Unsupported(UnsupportedReason::FuseRefused);
+    let cases = [
+        (File::Io, TrashFailure::Other),
+        (File::Mfile, TrashFailure::Other),
+        (File::Nfile, TrashFailure::Other),
+        (File::Intr, TrashFailure::Other),
+        (File::Again, TrashFailure::Other),
+        (File::Nomem, TrashFailure::Other),
+        (File::Acces, refused),
+        (File::Perm, refused),
+        (File::Inval, refused),
+        (File::Nosys, refused),
+        (File::Failed, refused),
+    ];
+    for (index, (code, expected)) in cases.into_iter().enumerate() {
+        let expect_unsupported = expected == refused;
+        for via_worker in [false, true] {
+            let root = tempfile::tempdir().expect("tempdir");
+            let item = root.path().join("doomed.txt");
+            fs::write(&item, b"doomed").expect("fixture");
+            let mount_id = 7210 + (index as u64) * 2 + u64::from(via_worker);
+            let environment =
+                RefusingMount::with_error(root.path(), mount_id, "fuse.sshfs", file_error(code));
+            let result = if via_worker {
+                let trash = leftover_trash(root.path());
+                verified_with_cleanup_in(&environment.mounts, &environment.home(), &item, || {
+                    fs::create_dir_all(trash.join("info")).expect("info");
+                    fs::create_dir_all(trash.join("files")).expect("files");
+                    Err(environment.error())
+                })
+            } else {
+                glib::MainContext::default()
+                    .block_on(trash_with_cleanup_in(
+                        &environment,
+                        &gio::File::for_path(&item),
+                        &gio::Cancellable::new(),
+                    ))
+                    .map(|_| ())
+            };
+            let case = format!("{code:?} via_worker={via_worker}");
+            assert_eq!(result.expect_err("trash fails").failure, expected, "{case}");
+            assert_eq!(
+                unsupported_reason_in(&environment.mounts, &item).map(|(_, reason)| reason),
+                expect_unsupported.then_some(UnsupportedReason::FuseRefused),
+                "{case}"
+            );
+            assert_eq!(
+                leftover_trash(root.path()).exists(),
+                !expect_unsupported,
+                "{case}"
+            );
+        }
+    }
 }
 
 #[test]
