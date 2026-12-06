@@ -905,9 +905,10 @@ device. That covers the source of a move that copied, an original that Replace e
 aside, a merge's set-aside originals, an archive's replaced original, and the Trash copy after a
 restore copy. The flush goes through a folder opened before the copy wrote, because since Linux 5.8
 `syncfs` reports only the writeback errors that follow its descriptor's open; a folder others may
-only write into is replaced by the nearest readable folder above it on the same mount. Plain
-copies never sync, but every close is checked, which catches the write errors NFS, SMB and FUSE
-report there.
+only write into is replaced by the nearest readable folder above it on the same mount. Where the
+flush includes an `fsync` of the folder (FAT, exFAT, ntfs3 and FUSE below), another folder's `fsync`
+does not cover it, so there the operation fails and deletes nothing. Plain copies never sync, but
+every close is checked, which catches the write errors NFS, SMB and FUSE report there.
 
 | Destination | Flush | Why |
 | --- | --- | --- |
@@ -929,7 +930,9 @@ report there.
 
 **Batches.** A paste collects what it owes per destination filesystem and flushes once per batch:
 at 256 items, at 1 GiB copied, 5 s after the batch's first item (checked as items finish), and at
-the end of the paste, including on cancel or failure. Sources are deleted in batches, and each item
+the end of the paste, including on cancel or failure. Where the flush includes an `fsync` of the
+folder, a batch that placed into several folders, as undoing moves does, flushes each of them
+before it deletes anything. Sources are deleted in batches, and each item
 is recorded as moved, for Undo, once its source is deleted. Cancelling stops copying, then
 completes the deletions of the batch, whose copies are on disk. Between local folders, an item the
 cancel cuts off is removed from the destination and counted as not attempted; a merge keeps what it
@@ -1671,10 +1674,12 @@ replaces an existing item."
 ### Stale probes
 
 A `.strata-probe-*` name in a listed folder is removed in the background, through the mount's
-[request lane](#request-lanes), once per folder and name in a session, when `lstat` shows an empty
-file or a folder (removed with `rmdir`, so only when empty) whose modification time is over an hour
-old. Probes live for milliseconds. Any error, such as a read-only mount or share, a refusal or a
-device that went away, is ignored, never retried and never reported. On an unplugged FAT, exFAT or
+[request lane](#request-lanes), when a fresh `lstat` shows an empty file or a folder (removed with
+`rmdir`, so only when empty) whose modification time is over an hour old. Each folder and name is
+looked at once in a session; a probe found younger is looked at again once it has passed the hour,
+and a folder that could not be opened leaves its probes for the next listing. Probes live for
+milliseconds. Any other error, such as a read-only mount or share, a refusal or a device that went
+away, is ignored, never retried and never reported. On an unplugged FAT, exFAT or
 NTFS device an `unlink` can report success against the cache; such a probe is back after the
 device is plugged in again and goes then. vfat stores local times, so on a stick last written by a
 computer in a time zone to the west a fresh probe can look up to 26 hours old; removing such a live
