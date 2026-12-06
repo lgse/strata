@@ -990,60 +990,68 @@ fn pump_cancel_on_gate(
 }
 
 #[test]
-fn recovery_cancelled_before_container_removal_reports_cancelled() -> Result<(), Box<dyn Error>> {
+fn a_cancelled_recovery_reports_what_it_left() -> Result<(), Box<dyn Error>> {
     use std::sync::{Condvar, Mutex};
 
     let _serial = serial()?;
-    let root = tempfile::tempdir()?;
-    let container = root.path().join(HiddenName::Originals.fresh());
-    fs::create_dir(&container)?;
-    fs::write(container.join("song.flac"), b"old")?;
+    // The cancel arrives right after the first item is restored: with a second item still
+    // inside, and with the container emptied but not yet removed.
+    for (id, left_inside) in [(1591, Some("b.flac")), (1592, None)] {
+        let root = tempfile::tempdir()?;
+        let container = root.path().join(HiddenName::Originals.fresh());
+        fs::create_dir(&container)?;
+        fs::write(container.join("a.flac"), b"old")?;
+        if let Some(left) = left_inside {
+            fs::write(container.join(left), b"left")?;
+        }
 
-    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
-    let worker_gate = Arc::clone(&gate);
-    let _scope = FsQuirks::install(
-        root.path(),
-        Quirks {
-            after: vec![(
-                Op::Rename,
-                "song.flac",
-                0,
-                Box::new(move || {
-                    let mut state = worker_gate.0.lock().expect("lock");
-                    state.0 = true;
-                    worker_gate.1.notify_all();
-                    while !state.1 {
-                        state = worker_gate.1.wait(state).expect("wait");
-                    }
-                }),
-            )],
-            ..Quirks::ext4()
-        },
-    );
+        let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+        let worker_gate = Arc::clone(&gate);
+        let _scope = FsQuirks::install(
+            root.path(),
+            Quirks {
+                after: vec![(
+                    Op::Rename,
+                    "a.flac",
+                    0,
+                    Box::new(move || {
+                        let mut state = worker_gate.0.lock().expect("lock");
+                        state.0 = true;
+                        worker_gate.1.notify_all();
+                        while !state.1 {
+                            state = worker_gate.1.wait(state).expect("wait");
+                        }
+                    }),
+                )],
+                ..Quirks::ext4()
+            },
+        );
 
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let em = events.clone();
-    let handle = LocalOperationProvider.recover(
-        RecoverRequest {
-            id: OperationRequestId(1591),
-            container: Location::local(&container),
-        },
-        Rc::new(move |e| em.borrow_mut().push(e)),
-    );
-    pump_cancel_on_gate(&gate, &events, Some(handle));
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let em = events.clone();
+        let handle = LocalOperationProvider.recover(
+            RecoverRequest {
+                id: OperationRequestId(id),
+                container: Location::local(&container),
+            },
+            Rc::new(move |e| em.borrow_mut().push(e)),
+        );
+        pump_cancel_on_gate(&gate, &events, Some(handle));
 
-    let ev = events.take();
-    assert!(
-        matches!(
-            ev.last(),
-            Some(OperationEvent::Cancelled { result, .. })
-                if result.completed == [Location::local(root.path().join("song.flac"))]
-                    && result.not_attempted == [Location::local(&container)]
-        ),
-        "expected Cancelled event when stopped before removing container, got: {ev:?}"
-    );
-    assert!(container.exists());
-    assert_eq!(fs::read(root.path().join("song.flac"))?, b"old");
+        let ev = events.take();
+        let not_attempted = left_inside.map_or(container.clone(), |left| container.join(left));
+        assert!(
+            matches!(
+                ev.last(),
+                Some(OperationEvent::Cancelled { result, .. })
+                    if result.completed == [Location::local(root.path().join("a.flac"))]
+                        && result.not_attempted == [Location::local(&not_attempted)]
+            ),
+            "{left_inside:?}: {ev:?}"
+        );
+        assert!(not_attempted.exists(), "{left_inside:?}");
+        assert_eq!(fs::read(root.path().join("a.flac"))?, b"old");
+    }
     Ok(())
 }
 

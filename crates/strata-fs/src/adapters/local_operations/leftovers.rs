@@ -571,9 +571,13 @@ impl Recovery<'_> {
             Ok(()) | Err(Refused::Os(Errno::NOENT)) => return true,
             Err(Refused::Os(Errno::NOTEMPTY | Errno::EXIST) | Refused::Changed(_)) => return false,
             Err(Refused::Stopped(_)) => {
-                self.recovered
-                    .not_attempted
-                    .push(Location::local(self.inside(relative)));
+                // What was left inside is reported already; the folder counts only when the
+                // stop came after it was emptied.
+                if self.reported() == reported {
+                    self.recovered
+                        .not_attempted
+                        .push(Location::local(self.inside(relative)));
+                }
                 return false;
             }
             Err(refused) => refused,
