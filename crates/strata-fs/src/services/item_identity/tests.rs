@@ -102,6 +102,8 @@ fn an_item_is_known_again_only_by_what_its_mount_proves() {
     eq(ren, no_b(FILE), no_b(resized), ren, false, false);
     eq(ren, no_b(FOLDER), no_b(renum(FOLDER)), ren, false, false);
     eq(ren, zero_b, renum(zero_b), ren, false, false);
+    eq(ren, no_b(FOLDER), FOLDER, ren, false, true);
+    eq(ren, zero_b, FOLDER, ren, false, true);
     eq(ren, no_b(FOLDER), no_b(FOLDER), ren, false, true);
     eq(exfat, FOLDER, renum(FOLDER), exfat, false, false);
     eq(exfat, FILE, renum(FILE), exfat, true, true);
