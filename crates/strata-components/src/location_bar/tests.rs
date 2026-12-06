@@ -200,9 +200,11 @@ struct CrumbHost {
     with_scroller: bool,
     intents: Vec<LocationIntent>,
     secondary_hits: u32,
+    views: std::cell::Cell<u32>,
 }
 
 fn crumb_view(h: &CrumbHost, cx: &mut rune::Cx<CrumbHost>) -> rune::El {
+    h.views.set(h.views.get() + 1);
     let mut layer = Vec::new();
     let bar = LocationBar::new(
         "loc",
@@ -277,6 +279,7 @@ fn mount(
         with_scroller: scroller,
         intents: Vec::new(),
         secondary_hits: 0,
+        views: std::cell::Cell::new(0),
     };
     let mut rt = rune::Runtime::new(host, crumb_view, size, rune::Env::default());
     frames(&mut rt, 4);
@@ -315,6 +318,88 @@ fn assert_current_visible(rt: &rune::Runtime<CrumbHost>) {
         cur.visible[2] > 0.0
             && cur.rect[0] >= strip.rect[0] - 1.0
             && cur.rect[0] + cur.rect[2] <= strip.rect[0] + strip.rect[2] + 1.0
+    );
+}
+
+#[test]
+fn empty_space_click_edits_drag_cancels_and_outside_press_dismisses() {
+    let mut rt = mount(short_trail(), (500.0, 220.0), true, false, false);
+    rt.check_live_only(false);
+    let (x, y) = center(&rt, "loc-crumbs-space");
+    rt.pointer_move(x, y);
+    frames(&mut rt, 1);
+    let views = rt.state.views.get();
+    for dx in 1..=4 {
+        rt.pointer_move(x + dx as f32, y);
+        frames(&mut rt, 1);
+    }
+    assert_eq!(
+        rt.state.views.get(),
+        views,
+        "pointer motion over the bar rebuilds nothing"
+    );
+    rt.pointer_down(x, y);
+    frames(&mut rt, 1);
+    assert!(rt.state.state.editing());
+    rt.pointer_move(x + 4.0, y + 2.0);
+    frames(&mut rt, 1);
+    rt.pointer_up(x + 4.0, y + 2.0);
+    frames(&mut rt, 1);
+    assert!(
+        rt.state.state.editing(),
+        "sub-threshold click slip keeps the edit"
+    );
+
+    rt.pointer_down(250.0, 200.0);
+    frames(&mut rt, 1);
+    rt.pointer_up(250.0, 200.0);
+    frames(&mut rt, 1);
+    assert!(
+        !rt.state.state.editing() && rt.state.intents.contains(&LocationIntent::Cancelled),
+        "an outside primary press cancels like Escape"
+    );
+
+    let mut rt = mount(short_trail(), (500.0, 220.0), true, false, false);
+    let (x, y) = center(&rt, "loc-crumbs-space");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    frames(&mut rt, 1);
+    assert!(rt.state.state.editing());
+    rt.pointer_move(x + 12.0, y);
+    assert_eq!(
+        rt.take_titlebar_action(),
+        Some(rune::TitlebarAction::Drag),
+        "the same gesture still becomes the window drag"
+    );
+    frames(&mut rt, 1);
+    rt.pointer_up(x + 12.0, y);
+    frames(&mut rt, 1);
+    assert!(
+        !rt.state.state.editing(),
+        "the optimistic edit leaves with the drag"
+    );
+}
+
+#[test]
+fn completion_popup_clicks_submit_instead_of_dismissing_as_outside() {
+    let mut rt = mount(short_trail(), (500.0, 220.0), true, false, false);
+    rt.update(|h, _| {
+        let q = query(&h.state.begin_edit("~/D"));
+        let _ = h.state.deliver(Completions::new(q.generation, two()));
+    });
+    frames(&mut rt, 2);
+    assert!(rt.state.state.suggestions_open());
+    let (x, y) = center(&rt, "loc-option-1");
+    rt.pointer_down(x, y);
+    frames(&mut rt, 1);
+    rt.pointer_up(x, y);
+    frames(&mut rt, 1);
+    assert!(
+        rt.state.intents.contains(&LocationIntent::Submit {
+            text: "~/Documents/".into()
+        }),
+        "popup row click submits; intents: {:?}",
+        rt.state.intents
     );
 }
 
@@ -518,6 +603,7 @@ fn overflowing_breadcrumbs_stay_unclipped_quiet_at_rest_and_interactive() {
             with_scroller: false,
             intents: Vec::new(),
             secondary_hits: 0,
+            views: std::cell::Cell::new(0),
         };
         let mut rt = rune::Runtime::new(host, crumb_view, (width, height), rune::Env::default());
         frames(&mut rt, 6);

@@ -113,6 +113,11 @@ pub struct LocationBarState {
     spring: Option<Spring>,
     /// When "Path copied" showed, on `Tx::clock`.
     copied: Option<f64>,
+    /// Where the press that opened the entry from the crumbs' empty space began, in window points.
+    space_press: Option<(f32, f32)>,
+    /// The press being observed landed on the completion popup, whose observer runs before the
+    /// entry's (Rune notifies the topmost first).
+    popup_press: bool,
     reveal: bool,
     /// Navigations so far: the crumb row's key, so each new trail mounts afresh.
     trail_generation: u64,
@@ -158,6 +163,8 @@ impl Default for LocationBarState {
             drop: None,
             spring: None,
             copied: None,
+            space_press: None,
+            popup_press: false,
             reveal: true,
             trail_generation: 0,
             strip_width: 0.0,
@@ -244,6 +251,7 @@ impl LocationBarState {
     pub fn begin_edit(&mut self, text: &str) -> Polled {
         let mut out = Polled::changed();
         self.menu = None;
+        self.space_press = None;
         if self.editing {
             self.edit.set_selection(0, self.edit.text.len());
             self.edit.break_history_group();
@@ -424,6 +432,43 @@ impl LocationBarState {
         self.copied = Some(now);
     }
 
+    /// Opens the entry on the press, as Rune's press observers see no release;
+    /// [`Self::space_moved`] closes it again if the press turns into a window drag.
+    pub(crate) fn begin_space_edit(&mut self, text: &str, x: f32, y: f32) -> Polled {
+        let out = self.begin_edit(text);
+        self.space_press = Some((x, y));
+        out
+    }
+
+    pub(crate) fn space_moved(&mut self, x: f32, y: f32, pressing: bool) -> Polled {
+        if !pressing {
+            self.space_press = None;
+            return Polled::default();
+        }
+        let dragging = self.space_press.is_some_and(|(px, py)| {
+            (x - px).abs() >= rune::drag_out::DRAG_THRESHOLD
+                || (y - py).abs() >= rune::drag_out::DRAG_THRESHOLD
+        });
+        if self.editing && dragging {
+            return self.cancel();
+        }
+        Polled::default()
+    }
+
+    pub(crate) fn set_popup_press(&mut self, inside: bool) {
+        self.popup_press = inside;
+    }
+
+    /// A primary press anywhere in the window: outside the entry and its popup, it cancels the edit.
+    pub(crate) fn outside_press(&mut self, inside_entry: bool) -> Polled {
+        self.space_press = None;
+        let inside_popup = std::mem::take(&mut self.popup_press);
+        if !self.editing || inside_entry || inside_popup {
+            return Polled::default();
+        }
+        self.cancel()
+    }
+
     pub(crate) fn drag_over(
         &mut self,
         index: usize,
@@ -532,6 +577,8 @@ impl LocationBarState {
         self.reveal = true;
         self.pin.pin();
         self.menu = None;
+        self.space_press = None;
+        self.popup_press = false;
         self.completion.clear()
     }
 }
