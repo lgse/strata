@@ -209,28 +209,23 @@ impl Links {
             (later, firsts, retimed)
         };
         later.sort_by(|left, right| left.path.cmp(&right.path));
+        let target = Target {
+            root,
+            base,
+            created,
+        };
         let mut linking = true;
         for mut name in later {
             copy.check_cancelled()?;
             let (made, snapshot) = match firsts.get(&name.key) {
                 Some(First::Written(written)) => (
-                    make(
-                        copy,
-                        (root, base),
-                        (&written.path, written.identity),
-                        &name,
-                        &mut linking,
-                    ),
+                    make(copy, target, written, (&name, &mut linking)),
                     &written.snapshot,
                 ),
                 Some(First::Torn) => {
-                    leave(copy, (root, base), &name)
-                        .map_err(|failure| failure.named(&name.source))?;
+                    leave(copy, target, &name).map_err(|failure| failure.named(&name.source))?;
                     if let Some(recorded) = name.recorded.take() {
                         recorded.keep(KeptCause::Changed);
-                    }
-                    if let Some(created) = created {
-                        created.remove_path(&name.path);
                     }
                     continue;
                 }
@@ -238,9 +233,6 @@ impl Links {
             };
             let (path, made) = made.map_err(|failure| failure.named(&name.source))?;
             if let Some(created) = created {
-                if name.claimed.is_some() && path != name.path {
-                    created.remove_path(&name.path);
-                }
                 created.add(path, made);
             }
             if let Some(recorded) = name.recorded.take() {
@@ -260,35 +252,32 @@ impl Links {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    root: BorrowedFd<'a>,
+    base: &'a Path,
+    created: Option<&'a Created>,
+}
+
 fn beneath<'a>(base: &Path, path: &'a Path) -> Result<&'a Path, Failure> {
     path.strip_prefix(base).map_err(|_| Failure::Changed)
 }
 
 fn make(
     copy: &Copy,
-    (root, base): (BorrowedFd<'_>, &Path),
-    (first, identity): (&Path, LocalFileIdentity),
-    name: &Name,
-    linking: &mut bool,
+    target: Target<'_>,
+    first: &WrittenFirst,
+    (name, linking): (&Name, &mut bool),
 ) -> Result<(PathBuf, LocalFileIdentity), Failure> {
     let fs = copy.fs;
-    let (Some(first_name), Some(file_name)) = (first.file_name(), name.path.file_name()) else {
+    let identity = first.identity;
+    let (Some(first_name), Some(_)) = (first.path.file_name(), name.path.file_name()) else {
         return Err(Failure::Changed);
     };
-    let first_dir = parent(fs, root, beneath(base, first)?)?;
-    let dir = parent(fs, root, beneath(base, &name.path)?)?;
+    let first_dir = parent(fs, target.root, beneath(target.base, &first.path)?)?;
+    let dir = parent(fs, target.root, beneath(target.base, &name.path)?)?;
     let from = Entry::new(&first_dir, first_name);
-    if let Some(claimed) = name.claimed
-        && !placement::remove_if_unchanged(
-            fs,
-            Entry::new(&dir, file_name),
-            claimed,
-            None,
-            AtFlags::empty(),
-        )
-    {
-        return Err(Failure::Place(PlaceError::Changed));
-    }
+    unclaim(fs, dir.as_fd(), name, target.created)?;
     tree::make_numbered(
         copy,
         &name.names,
@@ -328,18 +317,36 @@ fn make(
     )
 }
 
-fn leave(copy: &Copy, (root, base): (BorrowedFd<'_>, &Path), name: &Name) -> Result<(), Failure> {
+fn leave(copy: &Copy, target: Target<'_>, name: &Name) -> Result<(), Failure> {
+    if name.claimed.is_none() || name.path.file_name().is_none() {
+        return Ok(());
+    }
+    let dir = parent(copy.fs, target.root, beneath(target.base, &name.path)?)?;
+    unclaim(copy.fs, dir.as_fd(), name, target.created)
+}
+
+fn unclaim(
+    fs: &dyn FsOps,
+    dir: BorrowedFd<'_>,
+    name: &Name,
+    created: Option<&Created>,
+) -> Result<(), Failure> {
     let (Some(claimed), Some(file_name)) = (name.claimed, name.path.file_name()) else {
         return Ok(());
     };
-    let dir = parent(copy.fs, root, beneath(base, &name.path)?)?;
-    if placement::remove_if_unchanged(
-        copy.fs,
+    let removed = placement::remove_if_unchanged(
+        fs,
         Entry::new(&dir, file_name),
         claimed,
         None,
         AtFlags::empty(),
-    ) {
+    );
+    // Drop the placeholder from `Created` as soon as we release it, whether the
+    // link later renumbers or fails before cleanup runs.
+    if let Some(created) = created {
+        created.remove_path(&name.path);
+    }
+    if removed {
         Ok(())
     } else {
         Err(Failure::Place(PlaceError::Changed))

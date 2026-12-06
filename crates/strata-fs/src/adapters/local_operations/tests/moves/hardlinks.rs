@@ -383,3 +383,152 @@ fn nested_mount_hardlinks_in_namespace() -> Result<(), Box<dyn Error>> {
     assert_eq!(unlinks.linked_entries_for_test(), 0);
     Ok(())
 }
+
+fn colliding_hardlink_folder(src_dir: &Path, hour: u64) -> io::Result<PathBuf> {
+    let folder = src_dir.join("folder");
+    fs::create_dir(&folder)?;
+    let (upper, lower) = (folder.join("Note.txt"), folder.join("note.txt"));
+    fs::write(&upper, b"linked payload")?;
+    set_times(&upper, hour, 0)?;
+    fs::hard_link(&upper, &lower)?;
+    Ok(folder)
+}
+
+fn race_placeholder_unlink(
+    mut dq: Quirks,
+    moved: &Path,
+) -> (Quirks, Arc<std::sync::Mutex<Option<&'static str>>>) {
+    let raced = Arc::new(std::sync::Mutex::new(None::<&'static str>));
+    for name in ["Note.txt", "note.txt"] {
+        let (target, flag) = (moved.join(name), raced.clone());
+        dq = q_after(dq, Op::Unlink, name, 0, move || {
+            let mut slot = flag.lock().expect("lock");
+            if slot.is_none() {
+                fs::write(&target, b"concurrent arrival").expect("write concurrent arrival");
+                *slot = Some(name);
+            }
+        });
+    }
+    (dq, raced)
+}
+
+#[test]
+fn renumbered_claimed_hardlink_in_direct_folder_passes_ownership_stays()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let hour = an_hour_ago()?;
+    for (case, link_fallback) in [("hardlink", false), ("copy fallback", true)] {
+        let (_r, src_dir, dst) = dirs()?;
+        let folder = colliding_hardlink_folder(&src_dir, hour)?;
+        let moved = dst.join("folder");
+        let mut dq = q_mt("fuse.testfs", "rw");
+        if link_fallback {
+            dq = q_fail(dq, Op::Link, "Note (1).txt", 0, Errno::MLINK);
+            dq = q_fail(dq, Op::Link, "note (1).txt", 0, Errno::MLINK);
+        }
+        let (dq, raced) = race_placeholder_unlink(dq, &moved);
+        let _s = fq_at(&src_dir, Quirks::ext4());
+        let d_scope = fq_at(&dst, dq);
+
+        let ev = run_move(&dst, &folder, TC::FailIfExists);
+        assert_pasted(&ev, case);
+        assert!(
+            d_scope
+                .calls()
+                .iter()
+                .any(|call| call.op == Op::Mkdir && call.names.iter().any(|name| name == "folder"))
+                && !d_scope.used_name(".strata-copy-*"),
+            "{case}: expected live direct_folder without folder staging"
+        );
+        let raced_name = raced
+            .lock()
+            .expect("lock")
+            .expect("claimed hardlink placeholder unlink hook must fire");
+        let (first_name, renumbered_name) = if raced_name == "note.txt" {
+            ("Note.txt", "note (1).txt")
+        } else {
+            ("note.txt", "Note (1).txt")
+        };
+
+        assert!(
+            !folder.exists() && reported(&ev).kept.is_empty(),
+            "{case}: source must be deleted without spurious CopyGone, kept={:?}",
+            reported(&ev).kept
+        );
+        assert_eq!(
+            fs::read(moved.join(raced_name))?,
+            b"concurrent arrival",
+            "{case}: concurrent arrival at {raced_name} must remain untouched"
+        );
+        let (first_path, renumbered_path) = (moved.join(first_name), moved.join(renumbered_name));
+        assert_eq!(fs::read(&first_path)?, b"linked payload", "{case}");
+        assert_eq!(fs::read(&renumbered_path)?, b"linked payload", "{case}");
+        let (first_ino, renumbered_ino, concurrent_ino) = (
+            fs::metadata(&first_path)?.ino(),
+            fs::metadata(&renumbered_path)?.ino(),
+            fs::metadata(moved.join(raced_name))?.ino(),
+        );
+        assert_eq!(
+            first_ino == renumbered_ino,
+            !link_fallback,
+            "{case}: unexpected destination inode sharing"
+        );
+        assert_ne!(first_ino, concurrent_ino, "{case}");
+        assert_ne!(renumbered_ino, concurrent_ino, "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_claimed_hardlink_cleanup_preserves_concurrent_arrival_with_reused_inode()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let hour = an_hour_ago()?;
+    let (_r, src_dir, dst) = dirs()?;
+    let folder = colliding_hardlink_folder(&src_dir, hour)?;
+    let moved = dst.join("folder");
+    let mut dq = Quirks {
+        no_birth_time: true,
+        reused_inodes: Some("*"),
+        ..q_mt("fuse.testfs", "rw")
+    };
+    dq = q_fail(dq, Op::Link, "Note (1).txt", 0, Errno::NOSPC);
+    dq = q_fail(dq, Op::Link, "note (1).txt", 0, Errno::NOSPC);
+    let (dq, raced) = race_placeholder_unlink(dq, &moved);
+    let _s = fq_at(&src_dir, Quirks::ext4());
+    let d_scope = fq_at(&dst, dq);
+
+    let ev = run_move(&dst, &folder, TC::FailIfExists);
+    let raced_name = raced
+        .lock()
+        .expect("lock")
+        .expect("claimed hardlink placeholder unlink hook must fire");
+    let unlinks: Vec<_> = d_scope
+        .calls()
+        .into_iter()
+        .filter(|call| call.op == Op::Unlink && call.names.iter().any(|n| n == raced_name))
+        .collect();
+    assert_eq!(
+        unlinks.len(),
+        1,
+        "direct_folder cleanup must not unlink {raced_name} again after links::make unlinked its placeholder; calls={unlinks:?}"
+    );
+    assert!(
+        matches!(
+            terminal_transfer(&ev.borrow()),
+            Some(OperationEvent::TransferFailed { .. })
+        ),
+        "expected failed move on ENOSPC, got {:?}",
+        ev.borrow()
+    );
+    assert_eq!(
+        fs::read(moved.join(raced_name))?,
+        b"concurrent arrival",
+        "direct_folder cleanup must not delete concurrent arrival at {raced_name} after placeholder unlink"
+    );
+    assert!(
+        folder.join("Note.txt").exists() && folder.join("note.txt").exists(),
+        "source files must remain intact on failed move"
+    );
+    Ok(())
+}
