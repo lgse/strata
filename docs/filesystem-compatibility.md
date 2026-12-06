@@ -266,7 +266,8 @@ Strata learns capabilities per mount instead of trusting the filesystem type. Th
 the device number. Entries are dropped whenever the mount table changes.
 
 - It records whether `RENAME_NOREPLACE`, `RENAME_EXCHANGE`, hard links, symbolic links and renaming
-  over an empty folder work, and what the mount's type says of the [names](#names) it stores, of
+  over an empty folder work, whether a mount with neither `RENAME_NOREPLACE` nor hard links renames
+  over a file, and what the mount's type says of the [names](#names) it stores, of
   file sizes and of [identity](#identity): FAT holds no file of 4 GiB or more, so a paste that
   selects one fails before copying anything.
 - A capability is recorded only from a definitive answer (`ENOSYS`, `EOPNOTSUPP`, or a rejected
@@ -434,8 +435,10 @@ Before copying anything, Replace chooses how to remove the original, in this ord
    and putting the original back use the [reserved-name step](#the-reserved-name-step-and-its-risk)
    for files, and for folders where renaming over an empty folder is refused.
 4. Otherwise Replace fails before any data is copied. This happens only where a probe cannot
-   settle what the mount supports, or for a folder on a mount without `RENAME_NOREPLACE` that has
-   hard links but cannot rename over an empty folder.
+   settle what the mount supports, for a folder on a mount without `RENAME_NOREPLACE` that has
+   hard links but cannot rename over an empty folder, or for a file on a mount with neither
+   `RENAME_NOREPLACE` nor hard links that refuses to rename over a file, as sshfs does without the
+   server's `posix-rename@openssh.com` extension.
 
 Right before it removes the original, after the whole copy, Replace checks that the item at its name
 is still the one it read before copying, by the mount's [identity rule](#identity). Where the mount
