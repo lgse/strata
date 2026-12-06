@@ -311,28 +311,43 @@ fn exchange_rollback_racer_exists_preserves_racer_without_originals_leftover()
 fn exchange_unconfirmed_move_aside_does_not_strand_staged_copy_in_originals()
 -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    let root = tempfile::tempdir()?;
-    let (src, tgt) = setup_pair(root.path(), false)?;
-    let dir_path = root.path().to_path_buf();
-    let mut quirks = without_trash(0x4d44, Quirks::vfat());
-    quirks.lost_reply.push((Op::Rename, "target", Errno::IO));
-    quirks.after.push((
-        Op::Rename,
-        "target",
-        0,
-        Box::new(move || {
-            let aside = originals_folder(&dir_path).expect("ok").expect("aside");
-            assert!(evict(&dir_path.join(aside).join("target")));
-        }),
-    ));
-    let _q = FsQuirks::install(root.path(), quirks);
-    let (res, rep) = replace_reporting(&src, &tgt, false);
-    assert!(res.is_err() && rep.is_empty());
-    assert_eq!(fs::read(&tgt)?, b"old");
-    assert!(
-        originals_folder(root.path())?.is_none(),
-        "Unconfirmed move_aside must not strand staged copy inside .strata-originals-*"
-    );
-    assert_eq!(names(root.path())?, ["source", "target"]);
+    for rollback_fails in [false, true] {
+        let root = tempfile::tempdir()?;
+        let (src, tgt) = setup_pair(root.path(), false)?;
+        let dir_path = root.path().to_path_buf();
+        let mut quirks = without_trash(0x4d44, Quirks::vfat());
+        quirks.lost_reply.push((Op::Rename, "target", Errno::IO));
+        quirks.after.push((
+            Op::Rename,
+            "target",
+            0,
+            Box::new(move || {
+                let aside = originals_folder(&dir_path).expect("ok").expect("aside");
+                assert!(evict(&dir_path.join(aside).join("target")));
+            }),
+        ));
+        if rollback_fails {
+            quirks.fail.push((Op::Rename, "target", 1, Errno::IO));
+        }
+        let _q = FsQuirks::install(root.path(), quirks);
+        let (res, rep) = replace_reporting(&src, &tgt, false);
+        assert!(res.is_err() && rep.is_empty());
+        assert_eq!(fs::read(&tgt)?, b"old");
+        assert!(
+            originals_folder(root.path())?.is_none(),
+            "Unconfirmed move_aside must not strand staged copy inside .strata-originals-*"
+        );
+        let left = names(root.path())?;
+        if rollback_fails {
+            let [stage, rest @ ..] = left.as_slice() else {
+                panic!("nothing left");
+            };
+            assert!(stage.starts_with(".strata-copy-"), "{left:?}");
+            assert_eq!(fs::read(root.path().join(stage))?, b"new");
+            assert_eq!(rest, ["source", "target"]);
+        } else {
+            assert_eq!(left, ["source", "target"]);
+        }
+    }
     Ok(())
 }

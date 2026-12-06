@@ -55,8 +55,9 @@ const EVACUATE_NAME_ATTEMPTS: usize = NAME_ATTEMPTS;
 #[cfg(kani)]
 const EVACUATE_NAME_ATTEMPTS: usize = 1;
 
-/// Unlinks or evacuates a confirmed staged copy out of `.strata-originals-*` so
-/// `leftovers::recover` cannot later mistake an aborted stage for a user original.
+/// Takes an aborted stage out of `.strata-originals-*`, where `leftovers::recover` would
+/// mistake it for a user original. Only a stage whose identity is confirmed is unlinked;
+/// one a move left unconfirmed goes out under a fresh stage name instead.
 fn evacuate_parked_stage<F: AsideFs>(
     fs: &F,
     originals: &OriginalsOf<F::OwnedDir>,
@@ -79,7 +80,7 @@ fn evacuate_parked_stage<F: AsideFs>(
     } else {
         AtFlags::empty()
     };
-    if fs.unlink(parked, flags).is_err() {
+    if expected.is_none() || fs.unlink(parked, flags).is_err() {
         for index in 0..EVACUATE_NAME_ATTEMPTS {
             let name = fs.fresh_hidden_name(HiddenName::Copy, index);
             match place_with(fs, parked, PlaceEntry::new(dir, &name), None) {
