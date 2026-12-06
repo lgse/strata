@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: MIT
 
+use std::os::unix::ffi::OsStrExt;
+
+use super::ParsedLocationInput;
 use crate::{
     model::{Location, lexically_normalized},
     services::{LocationValidationError, validate_uri_credentials},
 };
 
-pub(super) fn location_from_uri(input: &str) -> Result<Location, LocationValidationError> {
+pub(super) fn location_from_uri(
+    input: &str,
+) -> Result<ParsedLocationInput, LocationValidationError> {
     if let Some(root) = virtual_root(input) {
-        return Ok(Location::uri(root));
+        return Ok(ParsedLocationInput {
+            location: Location::uri(root),
+            trailing_slash: false,
+        });
     }
     let scheme_end = input.find("://").unwrap_or_default();
     let scheme = &input[..scheme_end];
@@ -35,10 +43,13 @@ pub(super) fn location_from_uri(input: &str) -> Result<Location, LocationValidat
     }
     // Typed text must take GIO's percent-encoded form to match listed children.
     let uri = validate_uri_credentials(&format!("{normalized}{}", &input[scheme_end..]))?;
-    Ok(Location::uri(without_query_or_fragment(uri)))
+    Ok(ParsedLocationInput {
+        location: Location::uri(without_query_or_fragment(uri)),
+        trailing_slash: false,
+    })
 }
 
-fn location_from_file_uri(uri: &str) -> Result<Location, LocationValidationError> {
+fn location_from_file_uri(uri: &str) -> Result<ParsedLocationInput, LocationValidationError> {
     let (path, host) =
         glib::filename_from_uri(uri).map_err(|_| LocationValidationError::InvalidUri)?;
     if host.is_some_and(|host| !host.is_empty() && !host.eq_ignore_ascii_case("localhost")) {
@@ -46,7 +57,11 @@ fn location_from_file_uri(uri: &str) -> Result<Location, LocationValidationError
             "A file:// URI must name a file on this computer. Use smb:// or sftp:// for another computer.",
         ));
     }
-    Ok(Location::local(lexically_normalized(&path)))
+    let trailing_slash = path.as_os_str().as_bytes().ends_with(b"/");
+    Ok(ParsedLocationInput {
+        location: Location::local(lexically_normalized(&path)),
+        trailing_slash,
+    })
 }
 
 /// GVfs folds a URI's query and fragment into the mount spec, so a backend that ignores them,

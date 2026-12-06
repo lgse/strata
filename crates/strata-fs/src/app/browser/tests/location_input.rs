@@ -391,3 +391,141 @@ fn typed_file_reveal_preview_open_parent_failures_and_leaving_pending_reveal() {
         assert!(previews.borrow().is_empty());
     }
 }
+
+#[test]
+fn parse_location_input_preserves_trailing_slash_and_classifies_path_like_inputs() {
+    let home = Path::new("/home/fixture");
+    let base = Some(Path::new("/fixture/start"));
+
+    for (input, base, exp_loc, exp_trailing) in [
+        ("/tmp/dir", None, loc("/tmp/dir"), false),
+        ("/tmp/dir/", None, loc("/tmp/dir"), true),
+        ("/", None, loc("/"), true),
+        (
+            "/tmp/existing-file.txt/",
+            None,
+            loc("/tmp/existing-file.txt"),
+            true,
+        ),
+        ("~", None, loc("/home/fixture"), false),
+        ("~/", None, loc("/home/fixture"), true),
+        ("~/docs", None, loc("/home/fixture/docs"), false),
+        ("~/docs/", None, loc("/home/fixture/docs"), true),
+        (
+            r"/tmp/My\ Dir/file.txt",
+            None,
+            loc("/tmp/My Dir/file.txt"),
+            false,
+        ),
+        (r"/tmp/My\ Dir/", None, loc("/tmp/My Dir"), true),
+        (
+            r#""/tmp/My Dir/file.txt""#,
+            None,
+            loc("/tmp/My Dir/file.txt"),
+            false,
+        ),
+        (r#""/tmp/My Dir/""#, None, loc("/tmp/My Dir"), true),
+        (
+            "'/tmp/My Dir/file.txt'",
+            None,
+            loc("/tmp/My Dir/file.txt"),
+            false,
+        ),
+        ("'/tmp/My Dir/'", None, loc("/tmp/My Dir"), true),
+        (
+            "$'/tmp/My Dir/file.txt'",
+            None,
+            loc("/tmp/My Dir/file.txt"),
+            false,
+        ),
+        ("$'/tmp/My Dir/'", None, loc("/tmp/My Dir"), true),
+        ("file:///tmp/dir/", None, loc("/tmp/dir"), true),
+        ("file:///tmp/file.txt/", None, loc("/tmp/file.txt"), true),
+        ("file:///tmp/file.txt", None, loc("/tmp/file.txt"), false),
+        ("file:///", None, loc("/"), true),
+        (
+            "file://localhost/tmp/My%20Dir/file.txt",
+            None,
+            loc("/tmp/My Dir/file.txt"),
+            false,
+        ),
+        (
+            "file://localhost/tmp/My%20Dir/",
+            None,
+            loc("/tmp/My Dir"),
+            true,
+        ),
+        (
+            "sub/report.txt",
+            base,
+            loc("/fixture/start/sub/report.txt"),
+            false,
+        ),
+        ("sub/", base, loc("/fixture/start/sub"), true),
+        ("../report.txt", base, loc("/fixture/report.txt"), false),
+        ("sub/report.txt", None, loc("sub/report.txt"), false),
+        ("smb://host/share/", None, uri("smb://host/share/"), false),
+    ] {
+        assert_eq!(
+            parse_location_input_with_home(input, base, home),
+            Ok(ParsedLocationInput {
+                location: exp_loc,
+                trailing_slash: exp_trailing,
+            }),
+            "{input}"
+        );
+    }
+
+    for rejected in [
+        "~other/docs",
+        "file://otherhost/tmp/a.txt",
+        r"\\host\share",
+        "user@host:/tmp/a.txt",
+    ] {
+        assert!(
+            parse_location_input_with_home(rejected, base, home).is_err(),
+            "{rejected}"
+        );
+    }
+
+    for basename in [
+        "report.txt",
+        "Mom's note.txt",
+        r#""report.txt""#,
+        ".",
+        "..",
+        "   ",
+        r"file\name.txt",
+        "user@host",
+    ] {
+        assert!(
+            !is_path_like_input(basename),
+            "expected basename: {basename}"
+        );
+    }
+
+    for path_like in [
+        "/tmp/a.txt",
+        "~",
+        " ~ ",
+        "'~'",
+        r#""~""#,
+        "$'~'",
+        "~other/docs",
+        "sub/report.txt",
+        "../report.txt",
+        "file:///tmp/a.txt",
+        "smb://host/share",
+        "trash:",
+        "recent:",
+        r"\\host\share",
+        "user@host:path",
+        r"/tmp/My\ Dir/a.txt",
+        r#""/tmp/My Dir/a.txt""#,
+    ] {
+        assert!(
+            is_path_like_input(path_like),
+            "expected path-like: {path_like}"
+        );
+    }
+}

@@ -18,33 +18,101 @@ mod uri;
 pub(super) use shorthand::unsupported_shorthand_message;
 use uri::{is_uri_like, location_from_uri, virtual_root};
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ParsedLocationInput {
+    pub location: Location,
+    /// Whether the parsed local path ended with an explicit `/` before normalization.
+    pub trailing_slash: bool,
+}
+
 /// A relative path resolves against the native folder `base`.
 pub(super) fn location_from_input(
     input: &str,
     base: Option<&Path>,
 ) -> Result<Location, LocationValidationError> {
-    location_from_input_with_home(input, base, &glib::home_dir())
+    parse_location_input(input, base).map(|parsed| parsed.location)
 }
 
 /// Reads pasted text as a terminal or Copy path would have written it: one layer of
 /// quotes, shell escapes, and `file://` URIs name the same location as the plain path.
+#[cfg(test)]
 pub(super) fn location_from_input_with_home(
     input: &str,
     base: Option<&Path>,
     home: &Path,
 ) -> Result<Location, LocationValidationError> {
+    parse_location_input_with_home(input, base, home).map(|parsed| parsed.location)
+}
+
+/// Parses typed or pasted location input while preserving whether a local path
+/// ended with an explicit trailing `/` before lexical normalization.
+pub fn parse_location_input(
+    input: &str,
+    base: Option<&Path>,
+) -> Result<ParsedLocationInput, LocationValidationError> {
+    parse_location_input_with_home(input, base, &glib::home_dir())
+}
+
+pub fn parse_location_input_with_home(
+    input: &str,
+    base: Option<&Path>,
+    home: &Path,
+) -> Result<ParsedLocationInput, LocationValidationError> {
     if let Some(uri) = typed_location_uri(input) {
         return location_from_uri(uri);
     }
-    let path = typed_path(input);
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(LocationValidationError::Empty);
+    }
+    if let Some(message) = unsupported_shorthand_message(trimmed) {
+        return Err(LocationValidationError::UnsupportedShorthand(message));
+    }
+    let path = typed_path(trimmed);
     if path.as_os_str().is_empty() {
         return Err(LocationValidationError::Empty);
     }
     if let Some(message) = path.to_str().and_then(unsupported_shorthand_message) {
         return Err(LocationValidationError::UnsupportedShorthand(message));
     }
+    let trailing_slash = path.as_os_str().as_bytes().ends_with(b"/");
     let resolved = resolved_local_path(path, base, home)?;
-    Ok(Location::local(lexically_normalized(&resolved)))
+    Ok(ParsedLocationInput {
+        location: Location::local(lexically_normalized(&resolved)),
+        trailing_slash,
+    })
+}
+
+/// Whether `input` names a path, home shorthand, URI, or unsupported network shorthand
+/// rather than a plain single-segment basename.
+pub fn is_path_like_input(input: &str) -> bool {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if typed_location_uri(trimmed).is_some() || unsupported_shorthand_message(trimmed).is_some() {
+        return true;
+    }
+    if has_path_marker(trimmed)
+        || shell_word::outer_quotes_removed(trimmed)
+            .map(str::trim)
+            .is_some_and(has_path_marker)
+    {
+        return true;
+    }
+    shell_word::unquoted(trimmed).is_some_and(|word| {
+        let word = word.trim_ascii();
+        word.contains(&b'/')
+            || word.starts_with(b"~")
+            || std::str::from_utf8(word)
+                .ok()
+                .and_then(unsupported_shorthand_message)
+                .is_some()
+    })
+}
+
+fn has_path_marker(text: &str) -> bool {
+    text.contains('/') || text.starts_with('~')
 }
 
 fn resolved_local_path(

@@ -43,7 +43,7 @@ const MAX_GLOB_STAR_RUNS: usize = 2;
 const MAX_SAVE_FILES: usize = 256;
 pub(crate) const MAX_STRING_BYTES: usize = 4_096;
 const MAX_FILENAME_BYTES: usize = 255;
-const PATH_IO_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const PATH_IO_TIMEOUT: Duration = Duration::from_secs(3);
 pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
