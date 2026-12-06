@@ -61,12 +61,11 @@ fn same_entry(source: &gio::File, target: &gio::File) -> bool {
     let Ok(dir) = open_local_parent_directory(target_parent) else {
         return false;
     };
-    placement::alias_of(
+    placement::same_alias(
         fs(),
         Entry::new(&dir, source_name),
         Entry::new(&dir, target_name),
     )
-    .is_some()
 }
 
 pub(super) fn target_is_within_source(source: &gio::File, target: &gio::File) -> Option<bool> {

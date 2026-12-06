@@ -589,53 +589,81 @@ fn transfer_noop_distinguishes_hardlinks_from_same_entry() -> Result<(), Box<dyn
     }
 
     let _serial = serial()?;
-    let ci_root = tempfile::tempdir()?;
-    let (ci_d1, ci_d2, ci_alias) = (
-        ci_root.path().join("d1"),
-        ci_root.path().join("d2"),
-        ci_root.path().join("alias_d1"),
-    );
-    fs::create_dir(&ci_d1)?;
-    fs::create_dir(&ci_d2)?;
-    symlink(&ci_d1, &ci_alias)?;
-    fs::write(ci_d1.join("Report.txt"), b"report")?;
-    fs::hard_link(ci_d1.join("Report.txt"), ci_d2.join("Report.txt"))?;
-    fs::hard_link(ci_d1.join("Report.txt"), ci_d1.join("link.txt"))?;
-    let _q = fq_at(
-        ci_root.path(),
-        Quirks {
-            case_insensitive: true,
-            ..Quirks::default()
-        },
-    );
-    let (ci_d1_f, ci_d2_f, ci_alias_f) = (gf(&ci_d1), gf(&ci_d2), gf(&ci_alias));
-    for (src, dst, tgt, expected) in [
-        (
-            ci_d1_f.child("Report.txt"),
-            &ci_d1_f,
-            ci_d1_f.child("report.txt"),
-            true,
-        ),
-        (
-            ci_alias_f.child("Report.txt"),
-            &ci_d1_f,
-            ci_d1_f.child("report.txt"),
-            true,
-        ),
-        (
-            ci_d1_f.child("Report.txt"),
-            &ci_d2_f,
-            ci_d2_f.child("report.txt"),
-            false,
-        ),
-        (
-            ci_d1_f.child("Report.txt"),
-            &ci_d1_f,
-            ci_d1_f.child("link.txt"),
-            false,
-        ),
-    ] {
-        assert_eq!(transfer_is_noop(&src, dst, &tgt), expected);
+    for alias_inodes in [false, true] {
+        let ci_root = tempfile::tempdir()?;
+        let (ci_d1, ci_d2, ci_alias) = (
+            ci_root.path().join("d1"),
+            ci_root.path().join("d2"),
+            ci_root.path().join("alias_d1"),
+        );
+        fs::create_dir(&ci_d1)?;
+        fs::create_dir(&ci_d2)?;
+        symlink(&ci_d1, &ci_alias)?;
+        fs::write(ci_d1.join("Report.txt"), b"report")?;
+        fs::hard_link(ci_d1.join("Report.txt"), ci_d2.join("Report.txt"))?;
+        fs::hard_link(ci_d1.join("Report.txt"), ci_d1.join("link.txt"))?;
+        fs::write(ci_d1.join("other.txt"), b"other")?;
+        let _q = fq_at(
+            ci_root.path(),
+            Quirks {
+                case_insensitive: true,
+                alias_inodes,
+                ..Quirks::default()
+            },
+        );
+        let (ci_d1_f, ci_d2_f, ci_alias_f) = (gf(&ci_d1), gf(&ci_d2), gf(&ci_alias));
+        for (src, dst, tgt, expected) in [
+            (
+                ci_d1_f.child("Report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("report.txt"),
+                true,
+            ),
+            (
+                ci_d1_f.child("report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("Report.txt"),
+                true,
+            ),
+            (
+                ci_d1_f.child("REPORT.TXT"),
+                &ci_d1_f,
+                ci_d1_f.child("report.txt"),
+                true,
+            ),
+            (
+                ci_alias_f.child("Report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("report.txt"),
+                true,
+            ),
+            (
+                ci_alias_f.child("report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("Report.txt"),
+                true,
+            ),
+            (
+                ci_d1_f.child("Report.txt"),
+                &ci_d2_f,
+                ci_d2_f.child("report.txt"),
+                false,
+            ),
+            (
+                ci_d1_f.child("Report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("link.txt"),
+                false,
+            ),
+            (
+                ci_d1_f.child("Report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("other.txt"),
+                false,
+            ),
+        ] {
+            assert_eq!(transfer_is_noop(&src, dst, &tgt), expected);
+        }
     }
     Ok(())
 }
