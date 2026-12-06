@@ -1615,5 +1615,6 @@
   "Sorted ascending": "Ordinato in modo crescente",
   "Sorted descending": "Ordinato in modo decrescente",
   "Another operation is active": "È in corso un’altra operazione",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Completa o riduci a icona l’operazione prima di riprovare a eliminare. Gli elementi con errori non sono stati eliminati."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Completa o riduci a icona l’operazione prima di riprovare a eliminare. Gli elementi con errori non sono stati eliminati.",
+  "Open Diagnostics": "Apri diagnostica"
 }

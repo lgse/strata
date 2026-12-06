@@ -544,6 +544,11 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     tx.focus_when_shown(initial_focus_key(app), tx.focus_visible() || tx.by_keys());
 }
 
+pub(crate) fn open_diagnostics_tx(app: &mut App, tx: &mut Tx) {
+    open_settings_tx(app, tx);
+    on_nav_press(app, PageId::Diagnostics, tx);
+}
+
 pub(crate) fn open_update_dialog_tx(app: &mut App, opener: Option<String>, tx: &mut Tx) {
     if !updater_enabled() {
         return;

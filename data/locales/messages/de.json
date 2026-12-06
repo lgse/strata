@@ -937,6 +937,7 @@
   "package repository returned an invalid version": "Paket-Repository hat eine ungültige Version zurückgegeben",
   "package repository version has no matching stable release": "zur Version im Paket-Repository gibt es keine passende stabile Version",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "prlimit wurde unter %{path} nicht gefunden, daher können keine Miniaturansichten oder Vorschauen angezeigt werden.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "Der Laufzeitpfad der Vorschau-Sandbox wurde unter %{path} nicht gefunden. Prüfen Sie STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "die AUR-Paketmarkierung enthält einen ungültigen Paketnamen",
   "the AUR packaging marker does not name a package": "die AUR-Paketmarkierung nennt kein Paket",
   "the AUR response exceeded the size limit": "die AUR-Antwort überschreitet die Größenbeschränkung",
@@ -1171,5 +1172,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "„%{name}“ ist nicht mehr dort, daher konnte das Verschieben nicht rückgängig gemacht werden. Das ersetzte Original ist noch im Papierkorb.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "„%{name}“ ist nicht mehr dort, daher konnte das Verschieben nicht wiederholt werden. Das ersetzte Original ist noch im Papierkorb.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Die verschobenen Elemente sind nicht mehr dort, daher konnte das Verschieben nicht rückgängig gemacht werden. Ihre ersetzten Originale sind noch im Papierkorb.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Die verschobenen Elemente sind nicht mehr dort, daher konnte das Verschieben nicht wiederholt werden. Ihre ersetzten Originale sind noch im Papierkorb."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Die verschobenen Elemente sind nicht mehr dort, daher konnte das Verschieben nicht wiederholt werden. Ihre ersetzten Originale sind noch im Papierkorb.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Öffne Einstellungen → Diagnose, um die Vorschau-Sandbox zu prüfen."
 }

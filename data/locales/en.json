@@ -1615,5 +1615,6 @@
   "Sorted ascending": "Sorted ascending",
   "Sorted descending": "Sorted descending",
   "Another operation is active": "Another operation is active",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Finish or minimize that operation before retrying deletion. The failed items have not been deleted."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.",
+  "Open Diagnostics": "Open Diagnostics"
 }
