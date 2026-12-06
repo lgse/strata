@@ -5,7 +5,7 @@ use super::{
     fs_ops::{Entry, FsOps, fs},
     native_fs::{open_local_parent_directory, os_error_detail},
     operation_handle,
-    placement::{alias_of, rename_in_place},
+    placement::{rename_in_place, same_alias},
     release::{self, ActiveOperation},
     rename_failure_error, run_local_fs_step, typed_names,
 };
@@ -190,12 +190,11 @@ impl Placement<'_> {
     fn replace_with_folder(&mut self, source_name: &OsStr, path: &TypedPath) -> Result<(), String> {
         let target_name = OsStr::new(&path.name);
         let same_slot = (path.up == 0 && path.folders.is_empty() && source_name == target_name)
-            || alias_of(
+            || same_alias(
                 self.fs,
                 Entry::new(&self.source_dir, source_name),
                 Entry::new(self.last(), target_name),
-            )
-            .is_some();
+            );
         if !same_slot {
             self.make_folder(&path.name, false)?;
             self.remove_empty(source_name, &path.name)?;

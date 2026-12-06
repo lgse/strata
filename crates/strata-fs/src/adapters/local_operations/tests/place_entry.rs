@@ -130,15 +130,35 @@ fn assert_placed(ev: &OperationEvent, root: &Path, expected: &[&str], context: &
     );
 }
 
+fn assert_revalidated_before_mkdir(calls: &[fs_quirks::Call], from: &str, to: &str) {
+    let unlink = calls
+        .iter()
+        .position(|c| c.op == fs_quirks::Op::Unlink && c.names == [OsStr::new(from)])
+        .expect("unlink of source");
+    let mkdir = calls
+        .iter()
+        .position(|c| c.op == fs_quirks::Op::Mkdir && c.names == [OsStr::new(to)])
+        .expect("mkdir of target");
+    assert!(
+        calls[unlink + 1..mkdir]
+            .iter()
+            .any(|c| c.op == fs_quirks::Op::Stat && c.forced && c.names == [OsStr::new(to)]),
+        "expected forced stat of {to} between unlink and mkdir: {calls:?}"
+    );
+}
+
 fn check_case_alias_mount(label: &str, quirks: Preset) -> Result<(), Box<dyn Error>> {
     // Direct same-folder case-alias: "foo" -> "Foo/"
     let r = tempfile::tempdir()?;
-    let _q = FsQuirks::install(r.path(), quirks());
+    let q = FsQuirks::install(r.path(), quirks());
     let src = r.path().join("foo");
     fs::write(&src, b"")?;
     assert_placed(&place(&src, false, "Foo/", true), r.path(), &["Foo"], label);
     assert_eq!(names(r.path())?, ["Foo"], "{label}");
     assert!(r.path().join("Foo").is_dir(), "{label}");
+    if label == "cifs-stale" {
+        assert_revalidated_before_mkdir(&q.calls(), "foo", "Foo");
+    }
 
     // Same directory reached via "..": "foo" -> "../sub/Foo/"
     let r = tempfile::tempdir()?;
@@ -250,6 +270,66 @@ fn place_entry_case_insensitive_into_folder_replaces_own_alias() -> Result<(), B
     ));
     assert!(src.is_file());
     assert_eq!(fs::read(r.path().join("Foo"))?, b"keep");
+    Ok(())
+}
+
+#[test]
+fn place_entry_unlisted_source_alias_and_hardlink_collisions() -> Result<(), Box<dyn Error>> {
+    // Unlisted source spelling ("foo" for on-disk "Foo") under alias_inodes and nlink >= 2.
+    for (alias_inodes, hardlink) in [(true, false), (false, true)] {
+        for expected_name in ["Foo", "FOO"] {
+            let r = tempfile::tempdir()?;
+            let _q = FsQuirks::install(
+                r.path(),
+                Quirks {
+                    case_insensitive: true,
+                    alias_inodes,
+                    ..Quirks::ext4()
+                },
+            );
+            fs::write(r.path().join("Foo"), b"")?;
+            if hardlink {
+                fs::hard_link(r.path().join("Foo"), r.path().join("other"))?;
+            }
+            let typed = format!("{expected_name}/");
+            let label = format!("alias_inodes={alias_inodes} hardlink={hardlink} -> {typed}");
+            assert_placed(
+                &place(&r.path().join("foo"), false, &typed, true),
+                r.path(),
+                &[expected_name],
+                &label,
+            );
+            assert!(r.path().join(expected_name).is_dir(), "{label}");
+            if hardlink {
+                assert!(r.path().join("other").is_file(), "{label}");
+            }
+        }
+    }
+
+    // Distinct same-directory hard links still collide and leave source untouched.
+    for (case_insensitive, link_name, typed, kept) in [
+        (true, "bar", "Bar/", ["bar", "foo"]),
+        (false, "Foo", "Foo/", ["Foo", "foo"]),
+    ] {
+        let r = tempfile::tempdir()?;
+        let _q = FsQuirks::install(
+            r.path(),
+            Quirks {
+                case_insensitive,
+                ..Quirks::ext4()
+            },
+        );
+        let src = r.path().join("foo");
+        fs::write(&src, b"")?;
+        fs::hard_link(&src, r.path().join(link_name))?;
+        let ev = place(&src, false, typed, true);
+        assert!(matches!(
+            &ev,
+            OperationEvent::Failed { message, .. } if message.contains("already exists")
+        ));
+        assert_eq!(names(r.path())?, kept);
+        assert!(src.is_file() && r.path().join(link_name).is_file());
+    }
     Ok(())
 }
 
