@@ -346,15 +346,11 @@ impl NavigationState {
     pub fn focus_child(&mut self) -> Option<(usize, Option<usize>)> {
         let child_depth = self.active_column?.checked_add(1)?;
         let column = self.columns.get_mut(child_depth)?;
-        let position = column.selected.or_else(|| {
-            column
-                .entries
-                .iter()
-                .position(|entry| column.preferences.show_hidden || !entry.is_hidden)
-        });
+        let position = column.selected.or_else(|| column.first_visible());
         if column.selected.is_none() {
             if let Some(position) = position {
-                place_committed_cursor(column, position);
+                column.pending_selection.clear();
+                column.select_loaded_entry(position);
             } else if column.load_state == LoadState::Loading {
                 column.select_first_on_load = true;
             }
