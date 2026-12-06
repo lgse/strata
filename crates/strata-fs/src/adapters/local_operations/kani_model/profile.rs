@@ -117,6 +117,7 @@ pub(in crate::adapters::local_operations) struct KExtraProfile {
     pub refuse_rename_over_file: bool,
     pub race_parked_swap: bool,
     pub race_from_arrival: bool,
+    pub stale_to_cache: bool,
 }
 
 impl Default for KExtraProfile {
@@ -138,6 +139,7 @@ impl Default for KExtraProfile {
             refuse_rename_over_file: false,
             race_parked_swap: false,
             race_from_arrival: false,
+            stale_to_cache: false,
         }
     }
 }

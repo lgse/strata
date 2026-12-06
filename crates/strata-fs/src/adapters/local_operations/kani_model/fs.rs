@@ -946,6 +946,16 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
         {
             state.to_raced_since_last_stat = false;
         }
+        if self.extra.stale_to_cache && which == Some(SlotId::To) && state.faults_remaining > 0 {
+            if let Some(cached) = state.to {
+                state.faults_remaining -= 1;
+                let _ = state.drop_entry(SlotId::To, self.profile.reuse_freed_ino);
+                if !force_sync {
+                    return Ok(KState::stat_slot(cached));
+                }
+                return Err(Errno::NOENT);
+            }
+        }
         if self.extra.stale_alias_cache && which == Some(SlotId::From) {
             if force_sync {
                 state.stale_alias_active = false;

@@ -133,7 +133,9 @@ pub(in crate::adapters::local_operations) trait AsideFs:
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct OpsFs<'a>(pub(super) &'a dyn FsOps);
+pub(in crate::adapters::local_operations) struct OpsFs<'a>(
+    pub(in crate::adapters::local_operations) &'a dyn FsOps,
+);
 
 impl<'a> From<Entry<'a>> for PlaceEntry<'a, BorrowedFd<'a>> {
     fn from(entry: Entry<'a>) -> Self {
