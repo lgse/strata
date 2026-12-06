@@ -389,6 +389,8 @@ pub(crate) struct Column {
     truncated: bool,
     /// The folder's source has stopped responding to reads or freshness probes.
     not_responding: bool,
+    /// The enclosing remote mount has disconnected.
+    disconnected: bool,
     /// A sort or a refresh is running over a listing that stays up.
     busy: bool,
     /// The row of the column before this one whose folder this is.
@@ -418,6 +420,7 @@ impl Column {
             load: Load::Loading,
             truncated: false,
             not_responding: false,
+            disconnected: false,
             busy: false,
             from,
             grouping: None,
@@ -493,6 +496,8 @@ impl Column {
         }
         if matches!(load, Load::Failed(_)) {
             self.not_responding = false;
+        } else if load == Load::Listed {
+            self.disconnected = false;
         }
         self.load = load;
     }
@@ -510,7 +515,19 @@ impl Column {
     }
 
     pub(crate) fn set_not_responding(&mut self, not_responding: bool) {
-        self.not_responding = not_responding && !matches!(self.load, Load::Failed(_));
+        self.not_responding =
+            not_responding && !self.disconnected && !matches!(self.load, Load::Failed(_));
+    }
+
+    pub(crate) fn disconnected(&self) -> bool {
+        self.disconnected
+    }
+
+    pub(crate) fn set_disconnected(&mut self, disconnected: bool) {
+        self.disconnected = disconnected;
+        if disconnected {
+            self.not_responding = false;
+        }
     }
 
     pub(crate) fn set_busy(&mut self, busy: bool) {

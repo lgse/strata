@@ -67,7 +67,7 @@ fn supports_folder_open_with(location: &Location) -> bool {
 
 /// Starts the asynchronous Open With lookup for a newly opened context menu.
 pub(crate) fn prepare_menu(app: &mut App, depth: usize, entry: Option<EntryId>) {
-    if !commands::has(app, "open-with") {
+    if !commands::has(app, "open-with") || app.browser.column_disconnected(depth) {
         return;
     }
     app.open_with.menu_selection = None;

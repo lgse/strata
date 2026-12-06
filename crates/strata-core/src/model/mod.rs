@@ -509,7 +509,24 @@ impl Location {
                     gio::File::for_uri(&root.with_placeholder_normalized()),
                 )
             }
-            (None, None) => (gio::File::for_uri(uri), gio::File::for_uri(parent_uri)),
+            (None, None) => {
+                let (file, parent) = (gio::File::for_uri(uri), gio::File::for_uri(parent_uri));
+                if file.equal(&parent) || file.has_prefix(&parent) {
+                    return true;
+                }
+                fn trim_root(u: &str) -> &str {
+                    if u.ends_with('/') && !u.ends_with(":///") {
+                        u.trim_end_matches('/')
+                    } else {
+                        u
+                    }
+                }
+                let (t_uri, t_parent) = (trim_root(uri), trim_root(parent_uri));
+                if t_uri == uri && t_parent == parent_uri {
+                    return false;
+                }
+                (gio::File::for_uri(t_uri), gio::File::for_uri(t_parent))
+            }
             _ => return false,
         };
         file.equal(&parent) || file.has_prefix(&parent)

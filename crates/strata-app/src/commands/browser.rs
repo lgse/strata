@@ -34,9 +34,15 @@ fn toggle_hidden(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+fn refresh_depth_or_remount(app: &mut App, depth: usize, tx: &mut Tx) {
+    if !crate::open_failed::retry_disconnected(app, depth, tx) {
+        app.browser.retry_column(depth);
+    }
+}
+
 /// F5 reloads every open column in Columns view and only the active pane in Icons and List;
 /// the pane menu's row reloads its own column.
-fn refresh(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
+fn refresh(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     let column = match call.on {
         On::Row((depth, _)) | On::Column(depth) => Some(depth),
         On::Focus => None,
@@ -44,11 +50,34 @@ fn refresh(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     };
     strata_fs::adapters::trash_support::forget_all();
     match column {
-        Some(depth) => app.browser.retry_column(depth),
+        Some(depth) => refresh_depth_or_remount(app, depth, tx),
         None if shell::shown_view(app).is_some_and(|view| (view.shows)("columns")) => {
-            app.browser.refresh_all();
+            let depths: Vec<usize> = (0..)
+                .take_while(|depth| app.browser.location_at(*depth).is_some())
+                .collect();
+            if depths.is_empty() {
+                app.browser.reload_active();
+            } else {
+                let mut started_remount = false;
+                for depth in depths {
+                    if app.browser.column_disconnected(depth) {
+                        if !started_remount {
+                            started_remount =
+                                crate::open_failed::retry_disconnected(app, depth, tx);
+                            if !started_remount {
+                                app.browser.retry_column(depth);
+                            }
+                        }
+                    } else {
+                        app.browser.retry_column(depth);
+                    }
+                }
+            }
         }
-        None => app.browser.reload_active(),
+        None => match app.browser.active_depth() {
+            Some(depth) => refresh_depth_or_remount(app, depth, tx),
+            None => app.browser.reload_active(),
+        },
     }
     Outcome::Ran
 }
@@ -57,6 +86,10 @@ fn open(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     let On::Row(row) = call.on else {
         return Outcome::Declined;
     };
+    if app.browser.column_disconnected(row.0) {
+        crate::open_failed::report_disconnected(app);
+        return Outcome::Ran;
+    }
     if crate::open_with::open_selection_default(app, row.0, row.1) {
         return Outcome::Ran;
     }

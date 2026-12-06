@@ -192,6 +192,14 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         return chooser_entry_menu(app, depth, id);
     }
     let (entry, entries) = context_entries(app, depth, id)?;
+    if app.browser.column_disconnected(depth) {
+        return Some(disconnected_entry_menu(
+            &entry,
+            &entries,
+            Hints::of(shell::preferences(app)),
+            id,
+        ));
+    }
     let folder = app.browser.location_at(depth);
     let can_create = can_create_in_pane(app, depth, id);
     let restorable_leftover =
@@ -238,6 +246,13 @@ fn folder_menu(app: &App, depth: usize) -> Option<Opening> {
         return chooser_folder_menu(app, depth);
     }
     let location = app.browser.location_at(depth)?;
+    if app.browser.column_disconnected(depth) {
+        return Some(disconnected_folder_menu(
+            &location,
+            app.browser.preferences().show_hidden,
+            Hints::of(shell::preferences(app)),
+        ));
+    }
     let name = location.display_name();
     let counts = app.browser.column_entry_counts(depth);
     let provider_paths = location.native_path().map(|p| vec![p.to_path_buf()]);
@@ -1168,6 +1183,55 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
             typing,
         ))
         .section(delete_rows(target))
+}
+
+fn disconnected_entry_menu(
+    entry: &FileEntry,
+    entries: &[FileEntry],
+    typing: Hints,
+    id: EntryId,
+) -> Opening {
+    let model = if entries.len() > 1 {
+        let heading = rust_i18n::t!("%{items} selected", items = count("items", entries.len()));
+        MenuModel::new()
+            .header_line(heading)
+            .header_line(summary(entries))
+            .section(section(&[(COPY_PATHS, true), (COPY_NAMES, true)], typing))
+    } else {
+        MenuModel::new()
+            .header_line(entry.display_name.clone())
+            .header_line(compact_path(&entry.location))
+            .section(section(&[(COPY_PATH, true), (COPY_NAME, true)], typing))
+    };
+    Opening {
+        name: entry.display_name.clone(),
+        target: MenuTarget::Entry(id),
+        model,
+        custom_slot: None,
+        provider_slot: 0,
+        provider_paths: None,
+        send_to_sources: None,
+        background: false,
+    }
+}
+
+fn disconnected_folder_menu(location: &Location, hidden_shown: bool, typing: Hints) -> Opening {
+    let hidden = if hidden_shown {
+        HIDE_HIDDEN
+    } else {
+        SHOW_HIDDEN
+    };
+    let model = MenuModel::new().section(Section::new([REFRESH.item(typing), hidden.item(typing)]));
+    Opening {
+        name: location.display_name(),
+        target: MenuTarget::Background,
+        model,
+        custom_slot: None,
+        provider_slot: 0,
+        provider_paths: None,
+        send_to_sources: None,
+        background: true,
+    }
 }
 
 /// The menu of the entry under the pointer, or of the selection it is part of.

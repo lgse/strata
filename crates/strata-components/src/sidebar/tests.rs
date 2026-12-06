@@ -676,3 +676,28 @@ fn hidden_to_full_keeps_sidebar_fill_and_border_without_transparent_flash() {
         }
     }
 }
+
+#[test]
+fn errored_remote_pin_renders_corner_error_chip_in_full_and_rail_modes() {
+    let mut h = Host::new(Look::fallback(true));
+    h.pins = vec![
+        Pin::remote("ok-pin", "Healthy"),
+        Pin::remote("bad-pin", "Broken").error(true),
+    ];
+    let mut r = Rig::new(h, (360.0, 500.0));
+    let chip_count = |r: &Rig| {
+        r.0.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.key.as_deref() == Some(crate::thumbnails::ERROR_CHIP))
+            .count()
+    };
+    assert_eq!(chip_count(&r), 1, "full sidebar shows one error chip");
+
+    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
+    r.settle(40);
+    assert_eq!(chip_count(&r), 1, "rail sidebar keeps the error chip");
+
+    r.0.update(|h, _| h.pins[1].error = false);
+    r.settle(4);
+    assert_eq!(chip_count(&r), 0, "clearing error removes the chip");
+}

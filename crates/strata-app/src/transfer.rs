@@ -606,7 +606,7 @@ pub(crate) fn paste_destination(
 }
 
 fn resolve_paste_location(app: &App, on: &On) -> Option<Location> {
-    match on {
+    let target = match on {
         On::Column(depth) => app
             .browser
             .location_at(*depth)
@@ -634,7 +634,8 @@ fn resolve_paste_location(app: &App, on: &On) -> Option<Location> {
                 .or_else(|| app.browser.active_location());
             paste_destination(&selected, column, app.browser.selection_is_load_cursor())
         }
-    }
+    };
+    target.filter(|location| !crate::remote_status::is_location_disconnected(app, location))
 }
 
 fn paste(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
@@ -734,6 +735,9 @@ fn duplicate_transfer(entries: &[FileEntry]) -> Option<(Location, Vec<Location>)
 
 fn duplicate(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     let entries = duplicate_entries(app, &call.on);
+    if crate::remote_status::any_entry_disconnected(app, &entries) {
+        return Outcome::Ran;
+    }
     let Some((destination, sources)) = duplicate_transfer(&entries) else {
         return match call.on {
             On::Focus => Outcome::Declined,

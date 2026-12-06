@@ -245,6 +245,7 @@ impl FileSource for ChooserFileSource {
                     message: error.message(),
                     refused: false,
                     denied: false,
+                    not_mounted: false,
                 });
                 None
             }

@@ -328,6 +328,14 @@ impl Pane {
                     column.set_not_responding(stalled);
                 }
             }
+            Change::Disconnected {
+                depth,
+                disconnected,
+            } => {
+                if let Some(column) = self.columns.get_mut(depth) {
+                    column.set_disconnected(disconnected);
+                }
+            }
             Change::Hidden { show_hidden, marks } => {
                 for column in &mut self.columns {
                     column.set_show_hidden(show_hidden);
@@ -379,6 +387,7 @@ impl Pane {
             grouping,
             reveal,
             not_responding,
+            disconnected,
         } = added;
         self.columns.truncate(depth);
         // The browser adds columns in order, each after the last.
@@ -390,6 +399,7 @@ impl Pane {
             .with_pending_rename(self.pending_rename.clone());
         column.set_grouping(grouping);
         column.set_not_responding(not_responding);
+        column.set_disconnected(disconnected);
         self.columns.push(column);
         if active || self.shown == Some(depth) {
             self.show(Some(depth), reveal, tx);
@@ -404,6 +414,7 @@ impl Pane {
             column.relocate(moved.location, None);
             column.set_grouping(moved.grouping);
             column.set_not_responding(moved.not_responding);
+            column.set_disconnected(moved.disconnected);
             column.apply(Edit::Replace(moved.rows));
             self.settle_at(depth, &moved.marks, tx);
         }

@@ -284,6 +284,7 @@ impl Browser {
                 depth: task.depth,
                 message: "Sorting the directory failed.".to_owned(),
                 administrator: None,
+                not_mounted: false,
             });
         }
     }

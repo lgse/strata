@@ -21,6 +21,7 @@ pub(super) fn enumerate(request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEven
                     message,
                     refused: false,
                     denied: false,
+                    not_mounted: false,
                 }),
                 result => emit(DirectoryEvent::Finished {
                     request_id: request.id,

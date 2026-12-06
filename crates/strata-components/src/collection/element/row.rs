@@ -39,6 +39,10 @@ pub struct RowMarks {
     pub name_matches: NameMatches,
     /// Gone from view while its entry stays listed.
     pub vanished: bool,
+    /// Open folder whose remote mount disconnected: drawn dimmed.
+    pub disconnected: bool,
+    /// Entry whose remote mount is in an error/disconnected state: shows a corner danger chip.
+    pub error_chip: bool,
 }
 
 /// What a row draws from: its entry's place in the selection, and the host's marks.
@@ -621,7 +625,7 @@ fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) 
     if state.marks.cut {
         opacity = opacity.min(tokens::cut_opacity(look));
     }
-    if state.marks.dragging {
+    if state.marks.dragging || state.marks.disconnected {
         opacity = opacity.min(tokens::drag_opacity(look));
     }
     if cfg.bare_items {

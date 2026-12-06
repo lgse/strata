@@ -58,4 +58,4 @@ pub use volume::{
     invalidate_mount_snapshot, mount_can_unplug, mount_is_removable, volume_can_unplug,
     with_mount_snapshot,
 };
-pub use volume::{mount_lanes, mount_watch};
+pub use volume::{mount_lanes, mount_watch, remote_mounts};

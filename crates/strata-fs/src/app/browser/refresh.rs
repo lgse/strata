@@ -123,6 +123,17 @@ impl Browser {
     }
 
     pub(super) fn refresh_column(self: &Rc<Self>, depth: usize) {
+        if self.column_disconnected(depth) {
+            if self
+                .column_entry_counts(depth)
+                .is_some_and(|counts| counts.total > 0)
+            {
+                self.refresh_column_preserving_entries(depth);
+            } else {
+                self.refresh_column_with_reveal(depth, None);
+            }
+            return;
+        }
         if self.keeps_listing_on_refresh(depth) {
             self.refresh_keeping_listing(depth, false);
             return;

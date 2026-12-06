@@ -788,12 +788,20 @@ pub(crate) fn listing_marks<V: SinglePane>(app: &App, id: EntryId) -> RowMarks {
         marks
     };
     let marks = crate::peek::with_marks(app, V::KEY, id, marks);
+    let marks = match pane::<V>(app).depth() {
+        Some(depth) => crate::remote_status::with_marks(app, depth, id, marks),
+        None => marks,
+    };
     crate::motion::with_marks(app, id, marks)
 }
 
 pub(crate) fn result_marks(app: &App, id: EntryId) -> RowMarks {
     let marks = highlight::hit_marks(app, id, filter::pane::marks(app, id));
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = match app.browser.active_depth() {
+        Some(depth) => crate::remote_status::with_marks(app, depth, id, marks),
+        None => marks,
+    };
     crate::motion::with_marks(app, id, marks)
 }
 

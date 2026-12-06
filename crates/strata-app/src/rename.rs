@@ -249,6 +249,11 @@ fn open(app: &mut App, target: Target, tx: &mut Tx) -> bool {
         naming,
         initial: selection,
     } = target;
+    if app.browser.column_disconnected(depth)
+        || crate::remote_status::is_location_disconnected(app, &entry.location)
+    {
+        return false;
+    }
     let Some(view) = host(app).filter(|_| can_rename(&entry)) else {
         return false;
     };

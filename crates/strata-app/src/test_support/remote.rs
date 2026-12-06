@@ -123,6 +123,16 @@ impl FileSource for RemoteFileSource {
             return LocalFileSource.enumerate(request, emit);
         }
         let key = normalize(request.location.uri_value().unwrap_or_default());
+        if !self.mounted.borrow().contains(&key) {
+            emit(DirectoryEvent::Failed {
+                request_id: request.id,
+                message: strata_core::i18n::tr("The location is not mounted"),
+                refused: false,
+                denied: false,
+                not_mounted: true,
+            });
+            return LoadHandle::new(|| {});
+        }
         let entries = self
             .listings
             .borrow()
@@ -142,6 +152,13 @@ impl FileSource for RemoteFileSource {
             can_delete: Some(false),
         });
         LoadHandle::new(|| {})
+    }
+
+    fn follow_remote_mounts(
+        &self,
+        notify: Rc<dyn Fn(strata_fs::services::RemoteMountEvent)>,
+    ) -> LoadHandle {
+        strata_fs::adapters::remote_mounts::follow(notify)
     }
 }
 

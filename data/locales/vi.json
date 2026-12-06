@@ -1615,5 +1615,7 @@
   "Sorted ascending": "Đã sắp xếp tăng dần",
   "Sorted descending": "Đã sắp xếp giảm dần",
   "Another operation is active": "Một thao tác khác đang hoạt động",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Hoàn tất hoặc thu nhỏ thao tác đó trước khi thử xóa lại. Các mục lỗi chưa bị xóa."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Hoàn tất hoặc thu nhỏ thao tác đó trước khi thử xóa lại. Các mục lỗi chưa bị xóa.",
+  "Disconnected": "Đã ngắt kết nối",
+  "Disconnected. This location is no longer mounted.": "Đã ngắt kết nối. Vị trí này không còn được gắn kết."
 }

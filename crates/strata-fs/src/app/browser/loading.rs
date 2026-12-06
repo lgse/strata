@@ -67,7 +67,8 @@ impl Browser {
                 message,
                 refused,
                 denied,
-            } => self.receive_failure(request_id, message, refused, denied),
+                not_mounted,
+            } => self.receive_failure(request_id, message, refused, denied, not_mounted),
             DirectoryEvent::MetadataFilled {
                 request_id,
                 updates,
@@ -195,19 +196,28 @@ impl Browser {
         }
     }
 
-    fn receive_failure(
+    pub(super) fn receive_failure(
         self: &Rc<Self>,
         request_id: RequestId,
         message: String,
         refused: bool,
         denied: bool,
+        not_mounted: bool,
     ) {
         let depth = self.state.borrow().depth_for_request(request_id);
-        if depth.is_some_and(|depth| self.keep_listing(depth, request_id, true, refused)) {
+        if !not_mounted
+            && depth.is_some_and(|depth| self.keep_listing(depth, request_id, true, refused))
+        {
             return;
         }
         if let Some(depth) = depth {
-            self.note_listing_unfinished(depth, refused);
+            if not_mounted {
+                self.kept_listings.borrow_mut().remove(&depth);
+                self.preserving_refreshes.borrow_mut().remove(&depth);
+                self.set_column_disconnected(depth, true);
+            } else {
+                self.note_listing_unfinished(depth, refused);
+            }
         }
         match self.open_load_target(request_id) {
             Some(OpenLoad::Native(depth)) => {
@@ -221,6 +231,7 @@ impl Browser {
                     RemoteTerminal::Failed {
                         request_id,
                         message,
+                        not_mounted,
                     },
                 );
                 self.flush_coalesced_capped(Some(depth));
@@ -240,6 +251,7 @@ impl Browser {
                 depth,
                 message,
                 administrator,
+                not_mounted,
             });
             self.check_failed_root_load(depth);
         } else if state.fail_peek(request_id, message.clone()) {

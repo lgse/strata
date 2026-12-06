@@ -813,8 +813,10 @@ pub(super) fn disconnect_share(app: &mut App, share: ShareDisconnect, tx: &mut T
     let Some(guard) = DisconnectGuard::acquire(id) else {
         return;
     };
+    crate::remote_status::begin_intentional_disconnect(&root);
     let way_back = leave_device_across_all(app, &root, Some(tx));
     let window_later = shell::window_later(app).downgrade();
+    let disconnect_root = root.clone();
     glib::MainContext::default().spawn_local(async move {
         let bound = BoundOperation::new(window_later.clone(), OperationOptions::default());
         let gio_root = mount.root();
@@ -823,7 +825,9 @@ pub(super) fn disconnect_share(app: &mut App, share: ShareDisconnect, tx: &mut T
             .await;
         let outcome = bound.finish(result);
         drop(guard);
-        if outcome.result.is_err() && share_still_mounted(&gio_root) {
+        let failed_still_mounted = outcome.result.is_err() && share_still_mounted(&gio_root);
+        crate::remote_status::finish_intentional_disconnect(&disconnect_root, failed_still_mounted);
+        if failed_still_mounted {
             way_back.restore();
         }
         let error_message = match outcome.result {

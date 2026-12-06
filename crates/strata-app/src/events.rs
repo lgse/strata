@@ -32,6 +32,7 @@ pub(crate) struct Added {
     pub(crate) grouping: Option<ViewPreferences>,
     pub(crate) reveal: bool,
     pub(crate) not_responding: bool,
+    pub(crate) disconnected: bool,
 }
 
 /// A column whose folder moved, with everything it shows read again.
@@ -42,6 +43,7 @@ pub(crate) struct Moved {
     pub(crate) marks: Marks,
     pub(crate) grouping: Option<ViewPreferences>,
     pub(crate) not_responding: bool,
+    pub(crate) disconnected: bool,
 }
 
 /// Where the browser put the cursor, for the child column that follows it.
@@ -93,6 +95,10 @@ pub(crate) enum Change {
     NotResponding {
         depth: usize,
         stalled: bool,
+    },
+    Disconnected {
+        depth: usize,
+        disconnected: bool,
     },
     Hidden {
         show_hidden: bool,
@@ -291,6 +297,7 @@ impl Reader<'_> {
             grouping: self.grouping(depth),
             reveal: true,
             not_responding: snapshot.not_responding,
+            disconnected: snapshot.disconnected,
         }));
         let rows = self.column(depth);
         self.edited(depth, Edit::Replace(rows));
@@ -307,16 +314,16 @@ impl Reader<'_> {
             let Some(location) = self.browser.location_at(depth) else {
                 break;
             };
-            let not_responding = self
-                .browser
-                .column_snapshot(depth)
-                .is_some_and(|snapshot| snapshot.not_responding);
+            let snapshot = self.browser.column_snapshot(depth);
+            let not_responding = snapshot.as_ref().is_some_and(|s| s.not_responding);
+            let disconnected = snapshot.as_ref().is_some_and(|s| s.disconnected);
             columns.push(Moved {
                 location,
                 rows: self.column(depth),
                 marks: self.marks(depth),
                 grouping: self.grouping(depth),
                 not_responding,
+                disconnected,
             });
         }
         self.changes.push(Change::Relocated {
@@ -373,6 +380,9 @@ impl Reader<'_> {
                     not_responding: snapshot
                         .as_ref()
                         .is_some_and(|snapshot| snapshot.not_responding),
+                    disconnected: snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.disconnected),
                 }));
             }
             BrowserEvent::ColumnsRelocated { from_depth } => self.relocated(*from_depth),
@@ -468,6 +478,15 @@ impl Reader<'_> {
                 self.changes.push(Change::NotResponding {
                     depth: *depth,
                     stalled: *not_responding,
+                });
+            }
+            BrowserEvent::ColumnDisconnected {
+                depth,
+                disconnected,
+            } => {
+                self.changes.push(Change::Disconnected {
+                    depth: *depth,
+                    disconnected: *disconnected,
                 });
             }
             BrowserEvent::LoadFinished { depth, truncated } => {

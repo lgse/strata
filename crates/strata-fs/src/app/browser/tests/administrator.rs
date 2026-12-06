@@ -23,6 +23,7 @@ impl FileSource for LockedFolderSource {
                 message: "Permission denied".into(),
                 refused: false,
                 denied: true,
+                not_mounted: false,
             });
             return LoadHandle::new(|| {});
         }

@@ -130,6 +130,7 @@ fn remote_directory_failure(request_id: RequestId, error: &glib::Error) -> Direc
         message: crate::services::gio_backend_error_message(error),
         refused: false,
         denied: false,
+        not_mounted: error.matches(gio::IOErrorEnum::NotMounted),
     }
 }
 
@@ -589,6 +590,13 @@ impl FileSource for LocalFileSource {
     fn follow_responsiveness(&self, notify: Rc<dyn Fn()>) -> LoadHandle {
         mount_lanes::follow(&notify);
         LoadHandle::new(move || drop(notify))
+    }
+
+    fn follow_remote_mounts(
+        &self,
+        notify: Rc<dyn Fn(crate::services::RemoteMountEvent)>,
+    ) -> LoadHandle {
+        crate::adapters::volume::remote_mounts::follow(notify)
     }
 
     fn probe_stamp(&self, location: Location, emit: Rc<dyn Fn(StampAnswer)>) -> LoadHandle {

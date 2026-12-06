@@ -391,6 +391,7 @@ fn places<S: 'static>(
             description: p.description.as_deref(),
             reorder: Some((i, n)),
             lifted: ctx.state.places_reorder.dragging() == Some(i),
+            error: false,
         };
         let intent: Rc<dyn Fn(usize, Landing) -> SidebarIntent> =
             Rc::new(move |from, landing| SidebarIntent::MovePlace {
@@ -460,6 +461,7 @@ fn pinned<S: 'static>(
             description: p.description.as_deref(),
             reorder: Some((i, n)),
             lifted: !collapsed && ctx.state.pins_reorder.dragging() == Some(i),
+            error: p.error,
         };
         let ids = ids.clone();
         let intent: Rc<dyn Fn(usize, Landing) -> SidebarIntent> =

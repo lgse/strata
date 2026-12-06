@@ -437,6 +437,14 @@ impl Columns {
                     column.set_not_responding(stalled);
                 }
             }
+            Change::Disconnected {
+                depth,
+                disconnected,
+            } => {
+                if let Some(column) = self.listings.columns.get_mut(depth) {
+                    column.set_disconnected(disconnected);
+                }
+            }
             Change::Hidden { show_hidden, marks } => {
                 for column in &mut self.listings.columns {
                     column.set_show_hidden(show_hidden);
@@ -558,6 +566,7 @@ impl Columns {
             show_hidden,
             active,
             not_responding,
+            disconnected,
             ..
         } = added;
         self.listings.drop_hits_from(depth);
@@ -576,6 +585,7 @@ impl Columns {
             .with_worn(worn)
             .with_pending_rename(pending);
         column.set_not_responding(not_responding);
+        column.set_disconnected(disconnected);
         self.listings.columns.push(column);
         if depth == 0 {
             self.rebuilding.set(true);
@@ -621,6 +631,7 @@ impl Columns {
             let from = depth.checked_sub(1).map(|_| self.ids.of(&moved.location));
             column.relocate(moved.location, from);
             column.set_not_responding(moved.not_responding);
+            column.set_disconnected(moved.disconnected);
             column.apply(Edit::Replace(moved.rows));
             self.settle(depth, &moved.marks, hands);
         }
