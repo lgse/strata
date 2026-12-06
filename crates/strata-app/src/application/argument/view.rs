@@ -2,6 +2,7 @@
 
 use rune::{Align, El, LiveRegion, col, row, text};
 use rune_kit::{Button, ButtonVariant, Spinner};
+use strata_components::dialog::confirm_button;
 use strata_core::i18n::tr;
 use strata_kit::look::Look;
 
@@ -85,20 +86,14 @@ pub(super) fn unavailable(look: &Look, target: &UnavailableTarget) -> El {
             location.display_path(),
             buttons::on_return(
                 RETRY_KEY,
-                Button::new(tr("Retry"))
-                    .variant(ButtonVariant::Neutral)
-                    .on_press_tx(super::retry)
-                    .build(kit),
+                confirm_button(look, tr("Retry"), Some(super::retry)),
             ),
         ),
         UnavailableTarget::Unresolvable(raw) => (
             raw.clone(),
             buttons::on_return(
                 CANCEL_KEY,
-                Button::new(tr("Cancel"))
-                    .variant(ButtonVariant::Neutral)
-                    .on_press_tx(super::cancel)
-                    .build(kit),
+                confirm_button(look, tr("Cancel"), Some(super::cancel)),
             ),
         ),
     };
