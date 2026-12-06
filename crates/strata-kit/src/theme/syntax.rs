@@ -198,6 +198,8 @@ pub const SCOPES: &[(&str, Role)] = &[
     ("storage.type.extends", Role::Keyword),
     // JavaScript has no type keywords: Babel's `storage.type.js` is `const`, `let`, `async`.
     ("storage.type.js", Role::Keyword),
+    // Luau's `storage.type.luau` is the `type` declaration keyword; types use `support.type`/`entity.name.type`.
+    ("storage.type.luau", Role::Keyword),
     ("storage.type.keyword", Role::Keyword),
     ("storage.type.keyword.map", Role::Type),
     ("storage.type.keyword.chan", Role::Type),

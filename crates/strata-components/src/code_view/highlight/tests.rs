@@ -14,7 +14,7 @@ use strata_kit::theme::syntax::syntect_theme;
 use syntect::highlighting::{
     HighlightState, Highlighter as SynHighlighter, RangedHighlightIterator, Theme,
 };
-use syntect::parsing::{ParseState, ScopeStack, SyntaxReference};
+use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
 use super::detect::{detect, syntaxes};
 use super::engine::Lines;
@@ -45,11 +45,11 @@ type Runs = Vec<(Range<usize>, Color)>;
 
 pub(super) fn reference(
     text: &str,
-    syntax: &SyntaxReference,
+    (set, syntax): (&SyntaxSet, &SyntaxReference),
     theme: &Theme,
     long_line: usize,
 ) -> Vec<Runs> {
-    let (set, hl) = (syntaxes().expect("grammars"), SynHighlighter::new(theme));
+    let hl = SynHighlighter::new(theme);
     let (default, mut ps, mut hs, lines) = (
         hl.get_default().foreground,
         ParseState::new(syntax),
@@ -113,7 +113,7 @@ fn runs_of(spans: &[Span]) -> Runs {
         .map(|s| (s.start as usize..s.end as usize, s.color.expect("color")))
         .collect()
 }
-fn syntax_for(name: &str, text: &str) -> &'static SyntaxReference {
+fn syntax_for(name: &str, text: &str) -> (&'static SyntaxSet, &'static SyntaxReference) {
     detect(syntaxes().expect("grammars"), None, Some(name), text)
 }
 
@@ -229,7 +229,7 @@ fn detection_long_line_crlf_and_random_queued_edits() {
         ),
         (Some("no-such-grammar"), None, "", "Plain Text"),
     ] {
-        assert_eq!(detect(set, exp, name, text).name, want);
+        assert_eq!(detect(set, exp, name, text).1.name, want);
     }
 
     let (theme, mut pump) = (light(), Pump::new(light()));
@@ -517,4 +517,86 @@ fn theme_worker_eviction_wakers_and_code_blocks() {
     pump.run();
     let (r, c) = blocks.current_check();
     assert!(blocks.poll() && blocks.cached_bytes() <= (4 << 20) && r == c && blocks.visits() >= v0);
+}
+
+#[test]
+fn luau_detection_and_highlighting() {
+    let set = syntaxes().expect("grammars");
+    for &(exp, name, text) in &[
+        (None, Some("foo.luau"), ""),
+        (None, Some("CLIENT.LUAU"), ""),
+        (None, Some("init.client.luau"), ""),
+        (Some("luau"), None, ""),
+        (Some("Luau"), None, ""),
+        (None, None, "-- vim: ft=luau\nlocal x = 1\n"),
+        (None, None, "-- -*- luau -*-\nlocal x = 1\n"),
+    ] {
+        let (_, syn) = detect(set, exp, name, text);
+        assert_eq!(
+            (syn.name.as_str(), syn.scope.build_string().as_str()),
+            ("Luau", "source.luau"),
+            "exp={exp:?} name={name:?}"
+        );
+    }
+
+    let src = "\
+@native
+export type Counter = { value: number }
+local function step(c: Counter, name: string): string
+    for i = 1, 3 do
+        if i == 2 then continue end
+        c.value += (i :: any)
+    end
+    return `hello {name}`
+end
+";
+    let mut pump = Pump::new(light());
+    let mut doc = pump.open(Source::new(src).file_name("client.luau"));
+    let lines = all_lines(&mut pump, &mut doc);
+    assert_eq!(doc.syntax(), Some("Luau"));
+    assert_eq!(
+        lines,
+        reference(src, syntax_for("client.luau", src), &light(), LONG_LINE)
+    );
+
+    let text_lines: Vec<&str> = src.lines().collect();
+    let token_color = |line: usize, token: &str| {
+        let at = text_lines[line]
+            .find(token)
+            .unwrap_or_else(|| panic!("missing {token:?} on line {line}"));
+        let range = at..at + token.len();
+        lines[line]
+            .iter()
+            .find(|(r, _)| r.start <= range.start && range.end <= r.end)
+            .map(|(_, c)| *c)
+    };
+    for &(line, token) in &[
+        (0, "@native"),
+        (1, "export"),
+        (1, "type"),
+        (1, "Counter"),
+        (1, "number"),
+        (2, "Counter"),
+        (2, "string"),
+        (4, "continue"),
+        (5, "+="),
+        (5, "::"),
+        (5, "any"),
+        (7, "`hello "),
+    ] {
+        assert!(
+            token_color(line, token).is_some(),
+            "expected colored run covering {token:?} on line {line}: {:?}",
+            lines[line]
+        );
+    }
+    let (kw_export, kw_type, ty_counter, ty_number) = (
+        token_color(1, "export").unwrap(),
+        token_color(1, "type").unwrap(),
+        token_color(1, "Counter").unwrap(),
+        token_color(1, "number").unwrap(),
+    );
+    assert_eq!(kw_type, kw_export);
+    assert_eq!(ty_counter, ty_number);
+    assert_ne!(kw_type, ty_counter);
 }

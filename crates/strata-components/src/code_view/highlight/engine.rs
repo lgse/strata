@@ -10,7 +10,7 @@ use rune::Color;
 use syntect::highlighting::Theme;
 use syntect::parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet};
 
-use super::detect;
+use super::detect::{self, Syntaxes};
 use super::palette::{Class, Interner};
 use super::{LineEdit, Mode, Options};
 
@@ -164,6 +164,7 @@ fn parse_line(
 /// One open text.
 pub(crate) struct Doc {
     lines: Lines,
+    set: &'static SyntaxSet,
     syntax: &'static SyntaxReference,
     /// Checkpoint interval: 1 for an editable text (a state per line), else S4's 64.
     every: usize,
@@ -195,10 +196,16 @@ pub(crate) struct Doc {
 }
 
 impl Doc {
-    fn new(lines: Lines, syntax: &'static SyntaxReference, every: usize) -> Doc {
+    fn new(
+        lines: Lines,
+        set: &'static SyntaxSet,
+        syntax: &'static SyntaxReference,
+        every: usize,
+    ) -> Doc {
         let initial = State::new(syntax);
         Doc {
             lines,
+            set,
             syntax,
             every: every.max(1),
             cursor: (every > 1).then(|| initial.clone()),
@@ -515,6 +522,7 @@ struct Pool {
 struct BlockJob {
     pool: u64,
     key: u64,
+    set: &'static SyntaxSet,
     lines: Lines,
     state: State,
     line: usize,
@@ -532,7 +540,7 @@ pub(crate) struct OpenArgs {
 /// The highlighter thread's state: every document, block pool and block job.
 pub(crate) struct Engine {
     /// `None` when the grammar set failed to load: everything answers plain at once.
-    set: Option<&'static SyntaxSet>,
+    set: Option<&'static Syntaxes>,
     theme: Arc<Theme>,
     opts: Options,
     docs: HashMap<u64, Doc>,
@@ -552,7 +560,7 @@ impl Engine {
     pub(crate) fn with_syntaxes(
         theme: Arc<Theme>,
         opts: Options,
-        set: Option<&'static SyntaxSet>,
+        set: Option<&'static Syntaxes>,
     ) -> Engine {
         Engine {
             set,
@@ -566,11 +574,11 @@ impl Engine {
         }
     }
 
-    fn ctx(&self) -> Option<Ctx> {
-        Some(Ctx {
-            set: self.set?,
+    fn ctx(&self, set: &'static SyntaxSet) -> Ctx {
+        Ctx {
+            set,
             long_line: self.opts.long_line,
-        })
+        }
     }
 
     /// Opens a text, replacing any open under `id` (a retry after a failure).
@@ -586,7 +594,7 @@ impl Engine {
             }))
             .ok()
         });
-        let Some(syntax) = detected else {
+        let Some((owner, syntax)) = detected else {
             self.docs.remove(&id);
             self.out.push((id, Reply::Failed));
             self.out.push((id, Reply::Idle { seq }));
@@ -596,7 +604,7 @@ impl Engine {
             Mode::Editable => 1,
             Mode::Preview => self.opts.checkpoint_every,
         };
-        let mut doc = Doc::new(Lines::new(args.text), syntax, every);
+        let mut doc = Doc::new(Lines::new(args.text), owner, syntax, every);
         doc.seq = seq;
         doc.outbox.push(Reply::Opened {
             syntax: syntax.name.clone(),
@@ -657,9 +665,10 @@ impl Engine {
             .set
             .and_then(|set| catch_unwind(|| detect::by_token(set, lang)).ok().flatten());
         match syntax {
-            Some(syntax) => self.blocks.push_back(BlockJob {
+            Some((owner, syntax)) => self.blocks.push_back(BlockJob {
                 pool,
                 key,
+                set: owner,
                 lines: Lines::new(code),
                 state: State::new(syntax),
                 line: 0,
@@ -703,25 +712,44 @@ impl Engine {
     }
 
     pub(crate) fn step(&mut self) -> bool {
-        let Some(ctx) = self.ctx() else {
+        if self.set.is_none() {
             // No grammars: open answered `Failed`, blocks answered plain; nothing to do.
             return false;
-        };
+        }
+        let long_line = self.opts.long_line;
         let deadline = Some(Instant::now() + self.opts.slice);
         let mut ids: Vec<u64> = self.docs.keys().copied().collect();
         ids.sort_unstable();
         let did = if let Some(&id) = ids.iter().find(|id| self.docs[id].foreground.is_some()) {
-            self.guarded(id, |d| d.run_foreground(ctx))
+            self.guarded(id, |d| {
+                let ctx = Ctx {
+                    set: d.set,
+                    long_line,
+                };
+                d.run_foreground(ctx)
+            })
         } else if let Some(&id) = ids.iter().find(|id| self.docs[id].show.is_some()) {
             self.guarded(id, |d| match d.show.take() {
-                Some(range) => d.serve_show(ctx, range),
+                Some(range) => {
+                    let ctx = Ctx {
+                        set: d.set,
+                        long_line,
+                    };
+                    d.serve_show(ctx, range)
+                }
                 None => Ok(()),
             })
         } else if !self.blocks.is_empty() {
-            self.block_slice(ctx, deadline);
+            self.block_slice(deadline);
             true
         } else if let Some(id) = self.next_pass(&ids) {
-            self.guarded(id, |d| d.run_pass(ctx, usize::MAX, deadline))
+            self.guarded(id, |d| {
+                let ctx = Ctx {
+                    set: d.set,
+                    long_line,
+                };
+                d.run_pass(ctx, usize::MAX, deadline)
+            })
         } else {
             false
         };
@@ -756,10 +784,11 @@ impl Engine {
         true
     }
 
-    fn block_slice(&mut self, ctx: Ctx, deadline: Option<Instant>) {
+    fn block_slice(&mut self, deadline: Option<Instant>) {
         let Some(mut job) = self.blocks.pop_front() else {
             return;
         };
+        let ctx = self.ctx(job.set);
         let Some(pool) = self.pools.get_mut(&job.pool) else {
             return;
         };

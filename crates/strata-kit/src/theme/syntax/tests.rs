@@ -118,6 +118,17 @@ fn syntax_resolution_wcag_aa_syntect_and_token_overrides() {
             &["source.rust", "storage.type.function.rust"],
             Role::Keyword,
         ),
+        (&["source.luau", "storage.type.luau"], Role::Keyword),
+        (&["source.luau", "support.type.luau"], Role::Type),
+        (&["source.luau", "entity.name.type.luau"], Role::Type),
+        (
+            &[
+                "source.luau",
+                "meta.annotation.luau",
+                "variable.annotation.luau",
+            ],
+            Role::Preprocessor,
+        ),
         (
             &[
                 "source.python",
