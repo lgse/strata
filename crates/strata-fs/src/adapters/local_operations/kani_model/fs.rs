@@ -679,6 +679,7 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
     type Dir<'a> = u8;
     type OwnedDir = u8;
     type CreatedFile = KSlot;
+    type Pin = u8;
     type MountId = u8;
 
     fn borrow_dir(owned: &Self::OwnedDir) -> Self::Dir<'_> {
@@ -992,6 +993,24 @@ impl<O: StepObserver> PlacementFs for KaniFs<O> {
             }
         }
         Ok(KState::stat_slot(*file))
+    }
+
+    fn pin_entry(&self, at: PlaceEntry<'_, u8>) -> Result<u8, Errno> {
+        let which = which_slot(at.dir, at.name, self.extra.case_insensitive);
+        self.maybe_inject_race(which == Some(SlotId::From), which == Some(SlotId::To));
+        self.maybe_race_parked(which == Some(SlotId::Parked));
+        let state = self.state.borrow();
+        let slot = which.and_then(|w| state.slot(w)).ok_or(Errno::NOENT)?;
+        Ok(slot.canon_id)
+    }
+
+    fn stat_pin(&self, pin: &u8) -> Result<EntryStat, Errno> {
+        let state = self.state.borrow();
+        state
+            .find_slot_by_canon(*pin)
+            .and_then(|w| state.slot(w))
+            .map(KState::stat_slot)
+            .ok_or(Errno::NOENT)
     }
 
     fn open_parent(&self, dir: u8) -> Result<u8, Errno> {

@@ -119,12 +119,20 @@ pub(super) fn place(
     place_with(&OpsFs(fs), from.into(), to.into(), expected)
 }
 
-#[derive(Clone, Copy)]
-struct ExpectedTarget<'a> {
+struct ExpectedTarget<'a, P> {
     identity: LocalFileIdentity,
     attributes: Option<Attributes>,
     link_target: Option<&'a OsStr>,
+    pin: Option<&'a P>,
 }
+
+impl<P> Clone for ExpectedTarget<'_, P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P> Copy for ExpectedTarget<'_, P> {}
 
 fn symlink_target_if_renewed<F: PlacementFs>(
     fs: &F,
@@ -137,6 +145,31 @@ fn symlink_target_if_renewed<F: PlacementFs>(
         .flatten()
 }
 
+fn pin_if_unproven<F: PlacementFs>(
+    fs: &F,
+    entry: PlaceEntry<'_, F::Dir<'_>>,
+    to_dir: F::Dir<'_>,
+    current: &EntryStat,
+) -> Result<Option<F::Pin>, PlaceError> {
+    let traits = fs.identity_at(to_dir);
+    let unproven = current.identity.birth.is_none_or(|birth| birth == (0, 0))
+        || (current.is_directory() && !traits.folder_births);
+    if traits.numbers != InodeNumbers::Renewed || !unproven {
+        return Ok(None);
+    }
+    let Ok(pin) = fs.pin_entry(entry) else {
+        return Ok(None);
+    };
+    let Ok(pinned) = fs.stat_pin(&pin) else {
+        return Ok(None);
+    };
+    if pinned.identity == current.identity {
+        Ok(Some(pin))
+    } else {
+        Err(PlaceError::Changed)
+    }
+}
+
 fn place_with<F: PlacementFs>(
     fs: &F,
     from: PlaceEntry<'_, F::Dir<'_>>,
@@ -145,6 +178,7 @@ fn place_with<F: PlacementFs>(
 ) -> Result<Placed, PlaceError> {
     let mut attributes = None;
     let mut link_target = None;
+    let mut pin = None;
     if let Some(expected) = expected
         && let Ok(current) = fs.stat(from, false)
     {
@@ -153,6 +187,7 @@ fn place_with<F: PlacementFs>(
         }
         attributes = current.kept_attributes();
         link_target = symlink_target_if_renewed(fs, from, to.dir, &current);
+        pin = pin_if_unproven(fs, from, to.dir, &current)?;
     }
     verified(
         fs,
@@ -161,6 +196,7 @@ fn place_with<F: PlacementFs>(
             identity,
             attributes,
             link_target: link_target.as_deref(),
+            pin: pin.as_ref(),
         }),
         ladder(fs, from, to, expected),
     )
@@ -197,7 +233,7 @@ fn publish_staged_with<F: PlacementFs>(
 fn verified<F: PlacementFs>(
     fs: &F,
     to: PlaceEntry<'_, F::Dir<'_>>,
-    expected: Option<ExpectedTarget<'_>>,
+    expected: Option<ExpectedTarget<'_, F::Pin>>,
     placed: Result<Placed, PlaceError>,
 ) -> Result<(Placed, Option<LocalFileIdentity>), PlaceError> {
     let placed = placed?;
@@ -210,6 +246,17 @@ fn verified<F: PlacementFs>(
     let Ok(current) = fs.stat(to, false) else {
         return Err(PlaceError::Unconfirmed);
     };
+    if let Some(pin) = expected.pin {
+        let Ok(pinned) = fs.stat_pin(pin) else {
+            return Err(PlaceError::Unconfirmed);
+        };
+        if pinned.identity != current.identity {
+            return Err(PlaceError::Unconfirmed);
+        }
+        if current.is_directory() {
+            return Ok((placed, Some(current.identity)));
+        }
+    }
     let traits = fs.identity_at(to.dir);
     let unchanged =
         if expected.identity.kind == FileType::Symlink && traits.numbers == InodeNumbers::Renewed {

@@ -8,7 +8,7 @@ use std::{
 };
 
 use rustix::{
-    fs::{AtFlags, Mode, RenameFlags},
+    fs::{AtFlags, Mode, OFlags, RenameFlags},
     io::Errno,
 };
 
@@ -55,6 +55,7 @@ pub(in crate::adapters::local_operations) trait PlacementFs {
     type Dir<'a>: Copy;
     type OwnedDir;
     type CreatedFile;
+    type Pin;
     type MountId: Copy;
 
     fn borrow_dir(owned: &Self::OwnedDir) -> Self::Dir<'_>;
@@ -78,6 +79,8 @@ pub(in crate::adapters::local_operations) trait PlacementFs {
     -> Result<EntryStat, Errno>;
     fn stat_dir(&self, dir: Self::Dir<'_>) -> Result<EntryStat, Errno>;
     fn stat_file(&self, file: &Self::CreatedFile) -> Result<EntryStat, Errno>;
+    fn pin_entry(&self, at: PlaceEntry<'_, Self::Dir<'_>>) -> Result<Self::Pin, Errno>;
+    fn stat_pin(&self, pin: &Self::Pin) -> Result<EntryStat, Errno>;
     fn open_parent(&self, dir: Self::Dir<'_>) -> Result<Self::OwnedDir, Errno>;
     fn create_exclusive(
         &self,
@@ -152,6 +155,7 @@ impl PlacementFs for OpsFs<'_> {
     type Dir<'a> = BorrowedFd<'a>;
     type OwnedDir = OwnedFd;
     type CreatedFile = OwnedFd;
+    type Pin = OwnedFd;
     type MountId = MountKey;
 
     fn borrow_dir(owned: &Self::OwnedDir) -> Self::Dir<'_> {
@@ -206,6 +210,19 @@ impl PlacementFs for OpsFs<'_> {
 
     fn stat_file(&self, file: &OwnedFd) -> Result<EntryStat, Errno> {
         self.0.stat_fd(file.as_fd())
+    }
+
+    fn pin_entry(&self, at: PlaceEntry<'_, BorrowedFd<'_>>) -> Result<OwnedFd, Errno> {
+        self.0.open_at(
+            raw(at.dir, at.name),
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            None,
+        )
+    }
+
+    fn stat_pin(&self, pin: &OwnedFd) -> Result<EntryStat, Errno> {
+        self.0.stat_fd(pin.as_fd())
     }
 
     fn open_parent(&self, dir: BorrowedFd<'_>) -> Result<OwnedFd, Errno> {

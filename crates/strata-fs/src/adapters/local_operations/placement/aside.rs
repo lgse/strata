@@ -252,13 +252,14 @@ pub(super) fn move_aside_with<F: AsideFs>(
     let current = unchanged_identity_with(fs, from, expected)?;
     let attributes = expected.1.or_else(|| current.kept_attributes());
     let link_target = symlink_target_if_renewed(fs, from, to.dir, &current);
-    let pin = pin_if_unproven_dir(fs, from, &current);
+    let pin = pin_if_unproven(fs, from, to.dir, &current)?;
     let target = ExpectedTarget {
         identity: current.identity,
         attributes,
         link_target: link_target.as_deref(),
+        pin: pin.as_ref(),
     };
-    let moved = renamed_aside(Placing { fs, from, to }, target, pin.as_ref())?;
+    let moved = renamed_aside(Placing { fs, from, to }, target)?;
     Ok((moved, expected.1))
 }
 
@@ -277,46 +278,9 @@ fn unchanged_identity_with<F: PlacementFs>(
     }
 }
 
-fn pin_if_unproven_dir<F: AsideFs>(
-    fs: &F,
-    entry: PlaceEntry<'_, F::Dir<'_>>,
-    current: &EntryStat,
-) -> Option<F::OwnedDir> {
-    if !current.is_directory() {
-        return None;
-    }
-    let traits = fs.identity_at(entry.dir);
-    let unproven =
-        current.identity.birth.is_none_or(|birth| birth == (0, 0)) || !traits.folder_births;
-    if traits.numbers != InodeNumbers::Renewed || !unproven {
-        return None;
-    }
-    let handle = fs.open_beneath(entry.dir, entry.name).ok()?;
-    let opened = fs.stat_dir(F::borrow_dir(&handle)).ok()?;
-    (opened.identity == current.identity).then_some(handle)
-}
-
-fn confirm_pinned<F: AsideFs>(
-    fs: &F,
-    to: PlaceEntry<'_, F::Dir<'_>>,
-    pin: Option<&F::OwnedDir>,
-) -> Result<LocalFileIdentity, PlaceError> {
-    let pin = pin.ok_or(PlaceError::Unconfirmed)?;
-    let after = fs.stat(to, false).map_err(|_| PlaceError::Unconfirmed)?;
-    let pinned = fs
-        .stat_dir(F::borrow_dir(pin))
-        .map_err(|_| PlaceError::Unconfirmed)?;
-    if after.identity == pinned.identity {
-        Ok(after.identity)
-    } else {
-        Err(PlaceError::Unconfirmed)
-    }
-}
-
 fn renamed_aside<F: AsideFs>(
     placing: Placing<'_, '_, '_, '_, '_, F>,
-    expected: ExpectedTarget<'_>,
-    pin: Option<&F::OwnedDir>,
+    expected: ExpectedTarget<'_, F::Pin>,
 ) -> Result<LocalFileIdentity, PlaceError> {
     let Placing { fs, from, to } = placing;
     let placed = match fs.rename(from, to, RenameFlags::empty()) {
@@ -331,7 +295,6 @@ fn renamed_aside<F: AsideFs>(
     match verified(fs, to, Some(expected), Ok(placed)) {
         Ok((_, Some(identity))) => Ok(identity),
         Ok((_, None)) => Ok(expected.identity),
-        Err(PlaceError::Unconfirmed) => confirm_pinned(fs, to, pin),
         Err(error) => Err(error),
     }
 }
@@ -422,22 +385,20 @@ pub(super) fn place_back_with<'a, 'b, F: AsideFs>(
     let link_target = current
         .as_ref()
         .and_then(|stat| symlink_target_if_renewed(fs, from, to.dir, stat));
-    let pin = current
-        .as_ref()
-        .and_then(|stat| pin_if_unproven_dir(fs, from, stat));
+    let pin = match &current {
+        Some(stat) => pin_if_unproven(fs, from, to.dir, stat)?,
+        None => None,
+    };
     let expected_id = current.as_ref().map_or(identity, |stat| stat.identity);
     let expected = ExpectedTarget {
         identity: expected_id,
         attributes: attributes.or_else(|| current.as_ref().and_then(EntryStat::kept_attributes)),
         link_target: link_target.as_deref(),
+        pin: pin.as_ref(),
     };
     with_owner_write_with(fs, from, (expected_id, None), || {
         let placed = ladder(fs, from, to, Some(expected_id))?;
-        match verified(fs, to, Some(expected), Ok(placed)) {
-            Ok((placed, _)) => Ok(placed),
-            Err(PlaceError::Unconfirmed) => confirm_pinned(fs, to, pin.as_ref()).map(|_| placed),
-            Err(error) => Err(error),
-        }
+        verified(fs, to, Some(expected), Ok(placed)).map(|(placed, _)| placed)
     })
 }
 

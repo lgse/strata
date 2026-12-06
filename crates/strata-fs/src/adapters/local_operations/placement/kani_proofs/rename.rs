@@ -18,8 +18,8 @@ use rustix::{
 
 use super::super::{
     Expected, ExpectedTarget, PlaceEntry, PlaceError, Placed, PlacementFs, Placing, RenameFailure,
-    RenamePlacer, Renamed, alias_of_with, may_have_lost_reply, native_fs, rename_in_place_on,
-    resolve, symlink_target_if_renewed, verified, with_owner_write_with,
+    RenamePlacer, Renamed, alias_of_with, may_have_lost_reply, native_fs, pin_if_unproven,
+    rename_in_place_on, resolve, symlink_target_if_renewed, verified, with_owner_write_with,
 };
 use crate::adapters::local_operations::{
     kani_model::{
@@ -72,6 +72,7 @@ impl<O: StepObserver> RenamePlacer<KaniFs<O>> for KaniPlacer {
     ) -> Result<Placed, PlaceError> {
         let mut attributes = None;
         let mut link_target = None;
+        let mut pin = None;
         if let Some(expected) = expected
             && let Ok(current) = fs.stat(from, false)
         {
@@ -80,6 +81,7 @@ impl<O: StepObserver> RenamePlacer<KaniFs<O>> for KaniPlacer {
             }
             attributes = current.kept_attributes();
             link_target = symlink_target_if_renewed(fs, from, to.dir, &current);
+            pin = pin_if_unproven(fs, from, to.dir, &current)?;
         }
         let placing = Placing { fs, from, to };
         let placed = match fs.rename(from, to, RenameFlags::NOREPLACE) {
@@ -98,6 +100,7 @@ impl<O: StepObserver> RenamePlacer<KaniFs<O>> for KaniPlacer {
                 identity,
                 attributes,
                 link_target: link_target.as_deref(),
+                pin: pin.as_ref(),
             }),
             placed,
         )
