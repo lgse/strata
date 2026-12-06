@@ -338,7 +338,7 @@ impl MergeAside {
             }
         }
         let reason = match (self.remove_folders(&Deadline::default()), failure) {
-            (Left::Nothing, _) => return Ok(None),
+            (Left::Nothing, None) => return Ok(None),
             (Left::StillOpen(kept), None) => return Ok(Some(kept)),
             (_, failure) => failure.unwrap_or(PlaceError::Unconfirmed),
         };
