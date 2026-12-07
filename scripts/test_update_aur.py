@@ -255,6 +255,30 @@ class PackageValuesTests(unittest.TestCase):
         self.assertEqual(values["SHA256_X86_64"], DIGEST)
         self.assertEqual(values["SHA256_AARCH64"], OTHER_DIGEST)
 
+    def test_each_release_depends_on_the_toolkit_it_was_built_with(self):
+        template = (
+            pathlib.Path(__file__).resolve().parent.parent / "packaging/aur/PKGBUILD.in"
+        ).read_text()
+        for version, uses_gtk4 in (
+            ("1.2.2", True),
+            ("1.2.2-rc.1", True),
+            ("1.3.0-rc.1", False),
+            ("1.3.0", False),
+        ):
+            with self.subTest(version=version):
+                pkgbuild = render(
+                    template, package_values("strata-bin", version, 1, self.checksums)
+                )
+                depends = set(pkgbuild_array(pkgbuild, "depends"))
+                optdepends = set(pkgbuild_array(pkgbuild, "optdepends"))
+                self.assertEqual(GTK4_REQUIRED_DEPENDS <= depends, uses_gtk4)
+                self.assertEqual(GTK4_OPTIONAL_DEPENDS <= optdepends, uses_gtk4)
+                self.assertEqual("libxkbcommon" in depends, not uses_gtk4)
+                if not uses_gtk4:
+                    self.assertFalse(
+                        {d for d in depends | optdepends if "gtk" in d or "gst" in d}
+                    )
+
     def test_the_packages_name_each_other_as_alternates(self):
         for pkgname, package in PACKAGES.items():
             self.assertEqual(PACKAGES[package["alternate"]]["alternate"], pkgname)

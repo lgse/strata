@@ -51,7 +51,7 @@ pub enum Kind {
     TypeToSearchShadowed,
     TextFieldLimit(FieldLimit),
     ContextOverlap(Command),
-    ReservedByGtk,
+    ReservedByFileList,
     /// A key an input method needs while a text field has focus.
     InputMethodKey,
     ChooserMnemonic,
@@ -87,7 +87,7 @@ impl Kind {
             Self::Duplicate(_)
             | Self::ShadowsChordGroup(_)
             | Self::ShiftedSortStep
-            | Self::ReservedByGtk
+            | Self::ReservedByFileList
             | Self::InputMethodKey
             | Self::FixedKey(_)
             | Self::NeverMatches
@@ -193,8 +193,8 @@ fn top_level_findings(mine: Side, scope: Scope, policy: Policy, findings: &mut F
     if type_to_search_shadows(mine, scope, policy, shipped) {
         findings.add(Kind::TypeToSearchShadowed);
     }
-    if in_list_views && GTK_OWNED.iter().any(|key| overlaps(*key, candidate)) {
-        findings.add(Kind::ReservedByGtk);
+    if in_list_views && SELECTION_KEYS.iter().any(|key| overlaps(*key, candidate)) {
+        findings.add(Kind::ReservedByFileList);
     }
     if in_text_fields && needs_input_method(candidate, shipped) {
         findings.add(Kind::InputMethodKey);
@@ -602,7 +602,7 @@ const IN_DEFAULT_TEXT_FIELDS: &[Command] = &[
 
 const READ_UNBOUND: &[(Command, Map)] = &[(COPY_PATH, Map::Tenxer)];
 
-const GTK_OWNED: [Binding; 9] = [
+const SELECTION_KEYS: [Binding; 9] = [
     SELECTION_TOGGLE,
     EXTEND_UP,
     EXTEND_DOWN,
