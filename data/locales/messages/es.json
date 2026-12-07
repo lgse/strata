@@ -1175,5 +1175,10 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "«%{name}» ya no está ahí, así que no se pudo rehacer el movimiento. El original reemplazado sigue en la papelera.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Los elementos movidos ya no están ahí, así que no se pudo deshacer el movimiento. Sus originales reemplazados siguen en la papelera.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Los elementos movidos ya no están ahí, así que no se pudo rehacer el movimiento. Sus originales reemplazados siguen en la papelera.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Abre Ajustes → Diagnóstico para comprobar el entorno aislado de vista previa."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Abre Ajustes → Diagnóstico para comprobar el entorno aislado de vista previa.",
+  "Place plugins in %{path} and reload to activate them.": "Coloque los complementos en %{path} y recargue para activarlos.",
+  "API v%{version}": "API v%{version}",
+  "Select %{name}": "Seleccionar %{name}",
+  "Reload %{name}": "Recargar %{name}",
+  "Entry %{index}": "Entrada %{index}"
 }

@@ -130,11 +130,12 @@ fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() 
                 .update(|a, _| told = shell::saved(a).windows_told());
             assert_eq!(told, 2);
 
-            // Preferences & look (scrollbar hover width, corner roundness) propagate live across windows.
+            // Preferences & look (scrollbar hover width, corner roundness, plugins_enabled) propagate live across windows.
             let peeking = !shell::preferences(first.app()).folder_peeking;
             first.runtime().update(move |a, tx| {
                 shell::saved(a).change(move |s| {
                     s.folder_peeking = peeking;
+                    s.plugins_enabled = false;
                     s.scrollbar_hover_width = ScrollbarHoverWidth::new(22);
                     s.corner_roundness = target;
                 });
@@ -142,6 +143,7 @@ fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() 
             });
             wait(&mut second, |h| {
                 shell::preferences(h.app()).folder_peeking == peeking
+                    && !shell::preferences(h.app()).plugins_enabled
                     && scroll_tokens::hover_width(&h.app().look) == Some(22.0)
                     && (h.app().look.roundness - target_factor).abs() < f32::EPSILON
             });
@@ -169,23 +171,25 @@ fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() 
             assert_eq!(
                 (
                     saved.folder_peeking,
+                    saved.plugins_enabled,
                     saved.scrollbar_expand_on_hover,
                     saved.corner_roundness
                 ),
-                (!peeking, false, target)
+                (!peeking, false, false, target)
             );
 
             // Explicit startup overrides apply on first frame.
             write_settings(
-                "mode = \"theme\"\ntheme = \"tokyo-night\"\nscrollbar_expand_on_hover = true\nscrollbar_hover_width = 18\ncorner_roundness = 60\n",
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\nplugins_enabled = false\nscrollbar_expand_on_hover = true\nscrollbar_hover_width = 18\ncorner_roundness = 60\n",
             );
             let fresh = Offscreen::new(ui, startup::load_settings());
             assert_eq!(
                 (
+                    shell::preferences(fresh.app()).plugins_enabled,
                     scroll_tokens::hover_width(&fresh.app().look),
                     fresh.app().look.roundness
                 ),
-                (Some(18.0), shape::factor(60))
+                (false, Some(18.0), shape::factor(60))
             );
         },
     );

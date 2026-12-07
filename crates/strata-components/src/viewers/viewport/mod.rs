@@ -79,11 +79,12 @@ impl ContentMap {
 }
 
 type ZoomFn<S> = Rc<dyn Fn(&mut S, ZoomReport, &mut Tx)>;
+type AccessFn<S> = Rc<dyn Fn(&mut S) -> &mut ViewportState>;
 type OverlayFn<'a> = Box<dyn FnOnce(&ContentMap) -> El + 'a>;
 
 pub struct Viewport<'a, S> {
     state: &'a ViewportState,
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     key: String,
     pixels: Option<&'a Pixels>,
     label: Option<String>,
@@ -100,9 +101,16 @@ pub struct Viewport<'a, S> {
 impl<'a, S: 'static> Viewport<'a, S> {
     /// The viewport for `state`, which `access` finds in the app's state.
     pub fn new(state: &'a ViewportState, access: fn(&mut S) -> &mut ViewportState) -> Self {
+        Self::new_with(state, access)
+    }
+
+    pub(crate) fn new_with(
+        state: &'a ViewportState,
+        access: impl Fn(&mut S) -> &mut ViewportState + 'static,
+    ) -> Self {
         Viewport {
             state,
-            access,
+            access: Rc::new(access),
             key: "viewport".into(),
             pixels: None,
             label: None,
@@ -214,6 +222,7 @@ impl<'a, S: 'static> Viewport<'a, S> {
             frame = frame.label(label);
         }
         {
+            let access = access.clone();
             let on_zoom = on_zoom.clone();
             frame = frame.on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
                 let st = access(s);
@@ -325,18 +334,19 @@ impl<'a, S: 'static> Viewport<'a, S> {
             .focusable(true)
             .no_focus_ring()
             .on_key(key_handler(
-                access,
+                access.clone(),
                 on_zoom.clone(),
                 keys,
                 scale,
                 look.space.xxl,
             ))
-            .on_wheel(wheel_handler(access, on_zoom.clone(), scale));
+            .on_wheel(wheel_handler(access.clone(), on_zoom.clone(), scale));
         let on_zoom_drag = on_zoom.clone();
         if cfg!(target_os = "macos") {
-            frame = frame.on_magnify(magnify_handler(access, on_zoom, scale));
+            frame = frame.on_magnify(magnify_handler(access.clone(), on_zoom, scale));
         }
         if pans {
+            let access = access.clone();
             let on_zoom = on_zoom_drag;
             frame =
                 frame
@@ -389,7 +399,7 @@ fn emit<S>(f: &Option<ZoomFn<S>>, s: &mut S, report: Option<ZoomReport>, tx: &mu
 }
 
 fn key_handler<S: 'static>(
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     on_zoom: Option<ZoomFn<S>>,
     keys: fn(&KeyEvent) -> Option<ZoomKey>,
     scale: f32,
@@ -433,7 +443,7 @@ fn key_handler<S: 'static>(
 }
 
 fn wheel_handler<S: 'static>(
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     on_zoom: Option<ZoomFn<S>>,
     scale: f32,
 ) -> impl Fn(&mut S, WheelEvent, &mut Tx) -> bool + 'static {
@@ -473,7 +483,7 @@ fn wheel_handler<S: 'static>(
 }
 
 fn magnify_handler<S: 'static>(
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     on_zoom: Option<ZoomFn<S>>,
     scale: f32,
 ) -> impl Fn(&mut S, MagnifyEvent, &mut Tx) -> bool + 'static {

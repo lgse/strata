@@ -1175,5 +1175,10 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}”已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法撤销移动。被替换的原项目仍在回收站中。",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 请打开“设置”→“诊断”检查预览沙盒。"
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 请打开“设置”→“诊断”检查预览沙盒。",
+  "Place plugins in %{path} and reload to activate them.": "将插件放入 %{path} 后重新加载即可启用。",
+  "API v%{version}": "API v%{version}",
+  "Select %{name}": "选择 %{name}",
+  "Reload %{name}": "重新加载 %{name}",
+  "Entry %{index}": "条目 %{index}"
 }

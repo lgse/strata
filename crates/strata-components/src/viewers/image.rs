@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::rc::Rc;
+
 use rune::{Cx, El, Pixels, Tx, col, text};
 use strata_kit::look::Look;
 
@@ -23,11 +25,12 @@ impl Default for ImageLabels {
 }
 
 type ZoomFn<S> = Box<dyn Fn(&mut S, ZoomReport, &mut Tx)>;
+type AccessFn<S> = Rc<dyn Fn(&mut S) -> &mut ViewportState>;
 
 /// The image view: `ImageView::new(&s.image, access) … .build(look, cx)`. It fills its parent.
 pub struct ImageView<'a, S> {
     state: &'a ViewportState,
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     key: String,
     pixels: Option<&'a Pixels>,
     name: String,
@@ -40,9 +43,16 @@ pub struct ImageView<'a, S> {
 
 impl<'a, S: 'static> ImageView<'a, S> {
     pub fn new(state: &'a ViewportState, access: fn(&mut S) -> &mut ViewportState) -> Self {
+        Self::new_with(state, access)
+    }
+
+    pub(crate) fn new_with(
+        state: &'a ViewportState,
+        access: impl Fn(&mut S) -> &mut ViewportState + 'static,
+    ) -> Self {
         ImageView {
             state,
-            access,
+            access: Rc::new(access),
             key: "image".into(),
             pixels: None,
             name: String::new(),
@@ -102,7 +112,8 @@ impl<'a, S: 'static> ImageView<'a, S> {
     pub fn build(self, look: &Look, cx: &mut Cx<S>) -> El {
         let k = &look.kit;
         let dimensions = self.size_px.map(self.labels.dimensions);
-        let mut viewport = Viewport::new(self.state, self.access)
+        let access = self.access;
+        let mut viewport = Viewport::new_with(self.state, move |s| access(s))
             .key(format!("{}-picture", self.key))
             .label(self.name.clone())
             .transparent(self.transparent);

@@ -7,8 +7,8 @@ use strata_kit::look::Look;
 
 use super::state::{SliderChange, SliderState, takes_wheel};
 
-type Get<S> = fn(&S) -> &SliderState;
-type GetMut<S> = fn(&mut S) -> &mut SliderState;
+type Get<S> = Rc<dyn Fn(&S) -> &SliderState>;
+type GetMut<S> = Rc<dyn Fn(&mut S) -> &mut SliderState>;
 type Report<S> = Rc<dyn Fn(&mut S, f64, SliderChange, &mut Tx)>;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,11 +80,24 @@ pub struct Slider<S> {
 }
 
 impl<S: 'static> Slider<S> {
-    pub fn new(key: impl Into<String>, get: Get<S>, get_mut: GetMut<S>) -> Self {
+    pub fn new(
+        key: impl Into<String>,
+        get: fn(&S) -> &SliderState,
+        get_mut: fn(&mut S) -> &mut SliderState,
+    ) -> Self {
+        Self::new_with(key, get, get_mut)
+    }
+
+    /// Creates a slider backed by dynamic capturing state accessors (e.g. keyed map entries).
+    pub fn new_with(
+        key: impl Into<String>,
+        get: impl Fn(&S) -> &SliderState + 'static,
+        get_mut: impl Fn(&mut S) -> &mut SliderState + 'static,
+    ) -> Self {
         Slider {
             key: key.into(),
-            get,
-            get_mut,
+            get: Rc::new(get),
+            get_mut: Rc::new(get_mut),
             snaps: Vec::new(),
             free_drag: false,
             wheel: None,
@@ -161,7 +174,7 @@ impl<S: 'static> Slider<S> {
         if let Some(t) = &self.value_text {
             slider = slider.a11y_value(t.clone());
         }
-        let get_mut = self.get_mut;
+        let get_mut = Rc::clone(&self.get_mut);
         slider = slider.on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
             if !get_mut(s).set_width(r[2]) {
                 tx.live_only();
@@ -255,11 +268,12 @@ impl<S: 'static> Slider<S> {
 
     /// The pointer, keys, wheel and assistive actions.
     fn wire(&self, mut slider: El, m: Metrics) -> El {
-        let get_mut = self.get_mut;
+        let get_mut = Rc::clone(&self.get_mut);
         let report = self.report.clone();
+        let gm_tell = Rc::clone(&get_mut);
         let tell = move |s: &mut S, change: Option<SliderChange>, tx: &mut Tx| {
             if let (Some(change), Some(f)) = (change, &report) {
-                let v = get_mut(s).value();
+                let v = gm_tell(s).value();
                 f(s, v, change, tx);
             }
         };
@@ -268,8 +282,9 @@ impl<S: 'static> Slider<S> {
         let snaps: Rc<[f64]> = self.snaps.iter().map(|s| s.value).collect();
         let free = self.free_drag;
         let t = tell.clone();
+        let gm_drag = Rc::clone(&get_mut);
         slider = slider.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
-            let st = get_mut(s);
+            let st = gm_drag(s);
             let change = match d.phase {
                 Phase::Down => st.press(d.x, m.knob, &snaps, m.snap_within, free),
                 Phase::Move => st.drag(d.x, m.knob, &snaps, m.snap_within, free),
@@ -279,12 +294,13 @@ impl<S: 'static> Slider<S> {
         });
 
         let t = tell.clone();
+        let gm_key = Rc::clone(&get_mut);
         slider = slider.on_key(move |s: &mut S, e: &KeyEvent, tx: &mut Tx| {
             let mods = e.mods;
             if mods.shift || mods.ctrl || mods.alt || mods.cmd || mods.logo {
                 return false;
             }
-            let st = get_mut(s);
+            let st = gm_key(s);
             let page = st.range().page_steps();
             let moved = match e.key {
                 Key::PageUp => st.step(page),
@@ -295,13 +311,15 @@ impl<S: 'static> Slider<S> {
             true
         });
         let t = tell.clone();
+        let gm_step = Rc::clone(&get_mut);
         slider = slider.on_step(move |s: &mut S, steps: i32, tx: &mut Tx| {
-            let moved = get_mut(s).step(steps);
+            let moved = gm_step(s).step(steps);
             t(s, moved.then_some(SliderChange::Commit), tx);
         });
         let t = tell.clone();
+        let gm_limit = Rc::clone(&get_mut);
         slider = slider.on_step_limit(move |s: &mut S, max: bool, tx: &mut Tx| {
-            let moved = get_mut(s).jump_to_end(max);
+            let moved = gm_limit(s).jump_to_end(max);
             t(s, moved.then_some(SliderChange::Commit), tx);
         });
         if let Some(amount) = self.wheel {
@@ -382,7 +400,8 @@ impl<S: 'static> Slider<S> {
             if self.disabled {
                 b = b.disabled(true);
             } else {
-                let (get_mut, report, value) = (self.get_mut, self.report.clone(), snap.value);
+                let (get_mut, report, value) =
+                    (Rc::clone(&self.get_mut), self.report.clone(), snap.value);
                 b = b
                     .focusable(true)
                     .cursor(Cursor::Pointer)

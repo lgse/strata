@@ -1,0 +1,44 @@
+id = "strata.cert-preview"
+name = "Certificate Preview"
+version = "1.0.0"
+api_version = 1
+description = "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints."
+entry = "init.luau"
+kinds = ["preview"]
+capabilities = ["process", "clipboard"]
+
+[preview]
+extensions = ["pem", "crt", "cer", "der"]
+mime_types = ["application/x-x509-ca-cert", "application/pkix-cert"]
+priority = 10
+override_builtin = false
+
+[defaults]
+fingerprint_hash = "sha256"
+show_extensions = false
+show_pem_details = true
+
+[[settings_schema]]
+key = "fingerprint_hash"
+label = "Fingerprint digest"
+description = "Hash algorithm displayed for the certificate fingerprint and copy action"
+section = "Fingerprint"
+type = "enum"
+options = [
+    { value = "sha256", label = "SHA-256" },
+    { value = "sha1", label = "SHA-1" },
+]
+
+[[settings_schema]]
+key = "show_extensions"
+label = "Show X.509 extensions"
+description = "Include Subject Alternative Names and key usage extensions when openssl is available"
+section = "Details"
+type = "bool"
+
+[[settings_schema]]
+key = "show_pem_details"
+label = "Show PEM / ASN.1 details"
+description = "Include PEM block counts, block labels, and DER structure size rows"
+section = "Details"
+type = "bool"

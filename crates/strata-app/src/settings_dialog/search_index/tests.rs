@@ -86,7 +86,7 @@ fn all_avail() -> Availability {
 #[test]
 fn shortcut_rows_never_take_a_query_from_a_setting() {
     crate::startup::install_key_library().unwrap();
-    let with = build_index(1, all_avail(), &Keymap::defaults(), None);
+    let with = build_index(1, all_avail(), &Keymap::defaults(), None, None);
     let mut only = with.clone();
     only.rows.retain(|r| r.group.is_none());
 
@@ -145,7 +145,7 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
             .collect(),
     );
     let keymap = resolve_keymap(&ov, None);
-    let idx = build_index_in("en", 1, all_avail(), &keymap, Some(&catalog));
+    let idx = build_index_in("en", 1, all_avail(), &keymap, Some(&catalog), None);
     let s = control();
 
     let (ren, copy, sort, slot, prt, bak, miss) = (
@@ -192,7 +192,7 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         update_notes: false,
         ..all_avail()
     };
-    let hidden_idx = build_index_in("en", 2, gated, &keymap, None);
+    let hidden_idx = build_index_in("en", 2, gated, &keymap, None, None);
     assert!(
         hidden_idx
             .rows
@@ -226,7 +226,7 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         ),
         ("en", "File icons", "theme", "show-thumbnails", "file-icons"),
     ] {
-        let i = build_index_in(loc, 1, gated, &keymap, None);
+        let i = build_index_in(loc, 1, gated, &keymap, None, None);
         let (p, mut h) = query(&i, text);
         assert!(
             p.as_deref() == Some(page) && s.shows_row(&h, row) && s.shows_section(&h, sec),
@@ -247,7 +247,7 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
     // "problems" / localized "PROBLÈMES" surface only failures; broad vs specific custom actions; IndexStamp invalidation.
     for (loc, q) in [("en", "problems"), ("fr", "PROBLÈMES")] {
         let (_, h) = query(
-            &build_index_in(loc, 2, all_avail(), &keymap, Some(&catalog)),
+            &build_index_in(loc, 2, all_avail(), &keymap, Some(&catalog), None),
             q,
         );
         assert!(s.shows_row(&h, &miss) && !s.shows_row(&h, &prt));
@@ -265,13 +265,16 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         all_avail(),
         Some(Rc::clone(&rc_km)),
         Some(Rc::clone(&rc_a)),
+        1,
     );
     assert!(stamp.matches(
         "en",
         &IndexInputs {
             avail: all_avail(),
             keymap: &rc_km,
-            catalog: Some(&rc_a)
+            catalog: Some(&rc_a),
+            plugins: None,
+            plugins_revision: 1,
         }
     ));
     assert!(!stamp.matches(
@@ -279,7 +282,19 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         &IndexInputs {
             avail: all_avail(),
             keymap: &rc_km,
-            catalog: Some(&rc_b)
+            catalog: Some(&rc_b),
+            plugins: None,
+            plugins_revision: 1,
+        }
+    ));
+    assert!(!stamp.matches(
+        "en",
+        &IndexInputs {
+            avail: all_avail(),
+            keymap: &rc_km,
+            catalog: Some(&rc_a),
+            plugins: None,
+            plugins_revision: 2,
         }
     ));
 }

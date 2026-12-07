@@ -308,6 +308,8 @@ icon_names! {
     GitBranch = "git_branch" => line!(r#"<circle cx="5" cy="4" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><circle cx="5" cy="12" r="1.5"/><path d="M5 5.5v5M11 7a4 4 0 0 1-6 3.5"/>"#),
     /// General or uncategorized integrations.
     Blocks = "blocks" => line!(r#"<rect x="2.5" y="8" width="5" height="5" rx="0.8"/><rect x="8.5" y="8" width="5" height="5" rx="0.8"/><rect x="8.5" y="2.5" width="5" height="5" rx="0.8"/>"#),
+    /// Plugins and extensions.
+    Puzzle = "puzzle" => line!(r#"<path d="M9.5 3.5a1.5 1.5 0 1 1 3 0v1.5h1.5a1 1 0 0 1 1 1v2.5h-1.5a1.5 1.5 0 1 0 0 3H15V14a1 1 0 0 1-1 1h-2.5v-1.5a1.5 1.5 0 1 0-3 0V15H6a1 1 0 0 1-1-1v-2.5h1.5a1.5 1.5 0 1 0 0-3H5V6a1 1 0 0 1 1-1h3.5z"/>"#),
     /// Strata's monochrome brand mark.
     StrataLogo = "strata_logo" => (284.0, r#"<g fill="currentColor"><path d="M38 82 142 22 174 40 70 100v24l104 62-32 18L38 142Z"/><path d="M142 88l104 60v60l-104 60-32-18 104-60v-24l-104-60Z"/><path d="M174 74l32-18 40 23v36l-72-41Z"/><path d="M38 176l72 42-32 18-40-23Z"/></g>"#),
 

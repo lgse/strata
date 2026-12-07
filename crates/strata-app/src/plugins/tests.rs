@@ -1,0 +1,743 @@
+// SPDX-License-Identifier: MIT
+
+use std::cell::RefCell;
+use std::fs;
+use std::io::Cursor;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
+use strata_desktop::settings::plugins::{PluginsConfig, save_plugins_config};
+use strata_kit::look::Look;
+use strata_luau::{HostError, PluginHostBridge, ThemeInfo};
+use strata_plugin_ir::{PluginHealth, PreviewCtx, PreviewFileInfo, PreviewViewportCtx};
+
+use super::bridge::{MAX_CLIPBOARD_BYTES, StrataHostBridge, TimerRegistry};
+use super::images::{ImageDecodeScope, decode_path_image};
+use super::{
+    PluginChange, PluginOpenOutcome, PluginService, PluginSessionEvent, is_light_look,
+    theme_info_from_look,
+};
+
+fn pump_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+    let ctx = glib::MainContext::default();
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        while ctx.iteration(false) {}
+        if pred() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    while ctx.iteration(false) {}
+    pred()
+}
+
+fn write_plugin(root: &Path, folder: &str, manifest: &str, script: &str) {
+    let dir = root.join(folder);
+    fs::create_dir_all(&dir).expect("create plugin dir");
+    fs::write(dir.join("manifest.toml"), manifest).expect("write manifest");
+    fs::write(dir.join("init.luau"), script).expect("write script");
+}
+
+fn file_entry(path: &Path) -> FileEntry {
+    let name = path.file_name().expect("file name").to_os_string();
+    FileEntry {
+        location: Location::local(path.to_path_buf()),
+        native_name: name.clone(),
+        thumbnail_path: None,
+        display_name: name.to_string_lossy().into_owned(),
+        kind: EntryKind::File,
+        size: MetadataValue::Known(fs::metadata(path).map_or(0, |m| m.len())),
+        modified_unix_seconds: MetadataValue::Unknown,
+        created_unix_seconds: MetadataValue::Unknown,
+        recent_unix_seconds: MetadataValue::Unknown,
+        is_hidden: false,
+        mode: MetadataValue::Unknown,
+        image_dimensions: MetadataValue::Unknown,
+        child_count: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Unknown,
+        listable: MetadataValue::Unknown,
+        recent_uri: None,
+    }
+}
+
+fn sample_png_bytes(w: u32, h: u32) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        w,
+        h,
+        image::Rgba([20, 120, 220, 180]),
+    ))
+    .write_to(&mut out, image::ImageFormat::Png)
+    .expect("encode png");
+    out.into_inner()
+}
+
+#[test]
+fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let file_path = tmp.path().join("sample.txt");
+    let other_path = tmp.path().join("secret.txt");
+    fs::write(&file_path, "Hello 🌍 world").expect("write sample");
+    fs::write(&other_path, "top secret").expect("write other");
+
+    let copied = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let copied_sink = Arc::clone(&copied);
+    let theme = Arc::new(RwLock::new(ThemeInfo::default()));
+    let timers = Arc::new(TimerRegistry::new());
+    let bridge = StrataHostBridge::new(
+        Arc::clone(&theme),
+        timers,
+        Arc::new(move |text| {
+            copied_sink.lock().expect("lock").push(text);
+        }),
+    );
+
+    let path_str = file_path.to_str().expect("utf8 path");
+    let other_str = other_path.to_str().expect("utf8 other path");
+
+    // Without an active preview target bound, file_read_* must deny access.
+    assert!(matches!(
+        bridge.file_read_text("test.plugin", path_str, 8),
+        Err(HostError::Denied(_))
+    ));
+    assert!(matches!(
+        bridge.file_read_bytes("test.plugin", path_str, 0, 5),
+        Err(HostError::Denied(_))
+    ));
+
+    // Bind active preview file for "test.plugin".
+    bridge.set_active_file("test.plugin", Some(&file_path));
+
+    // Bounded UTF-8 read truncating mid-emoji does not panic or emit garbage tail bytes.
+    let short = bridge
+        .file_read_text("test.plugin", path_str, 8)
+        .expect("read bounded text");
+    assert_eq!(short, "Hello ");
+
+    let slice = bridge
+        .file_read_bytes("test.plugin", path_str, 0, 5)
+        .expect("read bounded bytes");
+    assert_eq!(slice, b"Hello");
+
+    // Reading a different file path through file_read_* is denied.
+    assert!(matches!(
+        bridge.file_read_text("test.plugin", other_str, 64),
+        Err(HostError::Denied(_))
+    ));
+    assert!(matches!(
+        bridge.file_read_bytes("test.plugin", other_str, 0, 10),
+        Err(HostError::Denied(_))
+    ));
+
+    // Clearing the active preview file revokes file_read_* access immediately.
+    bridge.set_active_file("test.plugin", None);
+    assert!(matches!(
+        bridge.file_read_text("test.plugin", path_str, 8),
+        Err(HostError::Denied(_))
+    ));
+
+    assert!(bridge.fs_exists("test.plugin", path_str).expect("exists"));
+    let stat = bridge.fs_stat("test.plugin", path_str).expect("stat");
+    assert!(stat.exists && stat.is_file && !stat.is_dir);
+
+    let missing = bridge
+        .fs_stat(
+            "test.plugin",
+            tmp.path().join("nope.txt").to_str().expect("utf8"),
+        )
+        .expect("missing stat");
+    assert!(!missing.exists);
+
+    let entries = bridge
+        .fs_list_dir("test.plugin", tmp.path().to_str().expect("utf8"))
+        .expect("list dir");
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().any(|e| e.name == "sample.txt"));
+
+    assert!(bridge.fs_exists("test.plugin", "bad\0path").is_err());
+
+    bridge
+        .clipboard_copy("test.plugin", "copied-text")
+        .expect("clipboard copy");
+    assert_eq!(copied.lock().expect("lock").as_slice(), ["copied-text"]);
+
+    // Oversized clipboard payloads are rejected cleanly without invoking the sink.
+    let oversized = "x".repeat(MAX_CLIPBOARD_BYTES + 1);
+    assert!(matches!(
+        bridge.clipboard_copy("test.plugin", &oversized),
+        Err(HostError::InvalidArgument(_))
+    ));
+    assert_eq!(copied.lock().expect("lock").len(), 1);
+
+    // FIFOs (named pipes) must be rejected immediately without blocking on open().
+    let fifo_path = tmp.path().join("pipe.fifo");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo_path)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo should create FIFO");
+    let fifo_str = fifo_path.to_str().expect("utf8 fifo path");
+    bridge.set_active_file("test.plugin", Some(&fifo_path));
+    assert!(matches!(
+        bridge.file_read_text("test.plugin", fifo_str, 16),
+        Err(HostError::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        bridge.fs_read_bytes("test.plugin", fifo_str, 0, 16),
+        Err(HostError::InvalidArgument(_))
+    ));
+    assert!(
+        decode_path_image(
+            fifo_str,
+            &ImageDecodeScope {
+                has_fs_cap: true,
+                active_file: None,
+                plugin_dir: None,
+            },
+        )
+        .is_none()
+    );
+
+    let dark_look = Look::fallback(true);
+    let light_look = Look::fallback(false);
+    assert!(!is_light_look(&dark_look));
+    assert!(is_light_look(&light_look));
+
+    let info = theme_info_from_look(&light_look, "classic-light");
+    assert!(info.is_light);
+    assert_eq!(info.name, "classic-light");
+    assert!(
+        info.tokens
+            .get("accent")
+            .is_some_and(|v| v.starts_with('#'))
+    );
+    assert!(
+        info.tokens
+            .get("surface")
+            .is_some_and(|v| v.starts_with('#'))
+    );
+    assert!(
+        info.tokens
+            .get("text_base")
+            .is_some_and(|v| v.starts_with('#'))
+    );
+    *theme.write().expect("write theme") = info;
+    assert_eq!(bridge.theme_info().name, "classic-light");
+}
+
+#[test]
+fn service_discovers_ranks_persists_and_reloads_from_disk() {
+    crate::test_support::in_own_process(
+        "plugins::tests::service_discovers_ranks_persists_and_reloads_from_disk",
+        &[],
+        || {
+            let _ui = crate::startup::UiThread::claim().expect("claim ui");
+            service_discovers_ranks_persists_and_reloads_from_disk_inner();
+        },
+    );
+}
+
+fn service_discovers_ranks_persists_and_reloads_from_disk_inner() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let user_dir = tmp.path().join("user-plugins");
+    let bundled_dir = tmp.path().join("bundled-plugins");
+    let cfg_path = tmp.path().join("plugins.toml");
+    fs::create_dir_all(&user_dir).expect("mkdir user");
+    fs::create_dir_all(&bundled_dir).expect("mkdir bundled");
+
+    write_plugin(
+        &bundled_dir,
+        "bundled.low",
+        r#"
+api_version = 1
+id = "bundled.low"
+name = "Bundled Low"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["foo"]
+priority = 5
+override_builtin = false
+"#,
+        "return {}",
+    );
+    write_plugin(
+        &user_dir,
+        "user.high",
+        r#"
+api_version = 1
+id = "user.high"
+name = "User High"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["foo"]
+priority = 20
+override_builtin = true
+[defaults]
+label = "default-label"
+"#,
+        "return {}",
+    );
+
+    let svc =
+        PluginService::new_for_test(user_dir.clone(), vec![bundled_dir], cfg_path.clone(), false);
+    assert_eq!(svc.plugins_dir(), user_dir);
+    let rev0 = svc.revision();
+    assert!(svc.sync_theme(&Look::fallback(true)));
+    assert!(!svc.sync_theme(&Look::fallback(true)));
+    let copied = Rc::new(RefCell::new(Vec::<String>::new()));
+    let copied_cb = Rc::clone(&copied);
+    svc.set_clipboard_sink_for_test(move |s| copied_cb.borrow_mut().push(s));
+
+    let descs = svc.descriptors();
+    assert_eq!(descs.len(), 2);
+    // Bundled starts disabled; user starts enabled.
+    let bundled = descs
+        .iter()
+        .find(|d| d.manifest.id == "bundled.low")
+        .unwrap();
+    let user = descs.iter().find(|d| d.manifest.id == "user.high").unwrap();
+    assert!(!bundled.enabled);
+    assert!(matches!(bundled.health, PluginHealth::Disabled));
+    assert!(user.enabled);
+    assert!(matches!(user.health, PluginHealth::Active));
+
+    let sample = tmp.path().join("test.foo");
+    fs::write(&sample, "abc").expect("write file");
+    let entry = file_entry(&sample);
+    let (pre, post) = svc.candidates_for(&entry, Some("application/octet-stream"));
+    assert_eq!(pre, vec!["user.high"]);
+    assert!(post.is_empty());
+
+    // Enable bundled plugin & demote user plugin to post-builtin.
+    let changes = Rc::new(RefCell::new(Vec::<PluginChange>::new()));
+    let changes_cb = Rc::clone(&changes);
+    let _guard = svc.observe(Rc::new(move |ch| changes_cb.borrow_mut().push(ch)));
+
+    svc.set_enabled("bundled.low", true);
+    svc.set_override_builtin("user.high", false);
+    svc.set_setting(
+        "user.high",
+        "label".to_owned(),
+        serde_json::json!("custom-label"),
+    );
+
+    assert!(pump_until(Duration::from_secs(3), || {
+        let (pre, post) = svc.candidates_for(&entry, Some("application/octet-stream"));
+        pre.is_empty() && post == vec!["user.high".to_owned(), "bundled.low".to_owned()]
+    }));
+    assert!(svc.revision() > rev0);
+    let updated_user = svc
+        .descriptors()
+        .iter()
+        .find(|d| d.manifest.id == "user.high")
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        updated_user.settings.get("label"),
+        Some(&serde_json::json!("custom-label"))
+    );
+
+    // Explicit per-plugin reload and full reload bump revision and notify observers.
+    let rev_before_reload = svc.revision();
+    svc.reload_plugin("user.high");
+    assert!(pump_until(Duration::from_secs(3), || {
+        svc.revision() > rev_before_reload
+            && changes.borrow().iter().any(|c| {
+                matches!(c, PluginChange::PluginReloaded { plugin_id } if plugin_id == "user.high")
+            })
+    }));
+    let rev_before_all = svc.revision();
+    svc.reload_all();
+    assert!(pump_until(Duration::from_secs(3), || {
+        svc.revision() > rev_before_all
+            && changes
+                .borrow()
+                .iter()
+                .any(|c| matches!(c, PluginChange::ReloadedAll))
+    }));
+
+    // Reset settings back to defaults.
+    svc.reset_settings("user.high");
+    assert!(pump_until(Duration::from_secs(3), || {
+        svc.descriptors()
+            .iter()
+            .find(|d| d.manifest.id == "user.high")
+            .and_then(|d| d.settings.get("label"))
+            == Some(&serde_json::json!("default-label"))
+    }));
+
+    // External edit to plugins.toml (from another process/thread) is adopted by reload_from_disk().
+    let mut external = PluginsConfig::default();
+    external.set_enabled("bundled.low", false);
+    external.set_override_builtin("user.high", true);
+    let cfg_path_bg = cfg_path.clone();
+    std::thread::spawn(move || {
+        save_plugins_config(&cfg_path_bg, &external).expect("save external plugins.toml");
+    })
+    .join()
+    .expect("join save thread");
+    svc.reload_from_disk();
+    let (pre, post) = svc.candidates_for(&entry, Some("application/octet-stream"));
+    assert_eq!(pre, vec!["user.high"]);
+    assert!(post.is_empty());
+}
+
+#[test]
+fn worker_runs_timers_decodes_path_images_and_auto_reloads_on_edit() {
+    crate::test_support::in_own_process(
+        "plugins::tests::worker_runs_timers_decodes_path_images_and_auto_reloads_on_edit",
+        &[],
+        || {
+            let _ui = crate::startup::UiThread::claim().expect("claim ui");
+            worker_runs_timers_decodes_path_images_and_auto_reloads_on_edit_inner();
+        },
+    );
+}
+
+fn worker_runs_timers_decodes_path_images_and_auto_reloads_on_edit_inner() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let user_dir = tmp.path().join("plugins");
+    let cfg_path = tmp.path().join("plugins.toml");
+    let plugin_dir = user_dir.join("acme.live");
+    fs::create_dir_all(&plugin_dir).expect("mkdir plugin dir");
+
+    let plugin_img_path = plugin_dir.join("thumb.png");
+    let outside_img_path = tmp.path().join("outside.png");
+    let escape_symlink_path = plugin_dir.join("escape.png");
+    fs::write(&plugin_img_path, sample_png_bytes(8, 6)).expect("write plugin png");
+    fs::write(&outside_img_path, sample_png_bytes(4, 4)).expect("write outside png");
+    std::os::unix::fs::symlink(&outside_img_path, &escape_symlink_path)
+        .expect("create escape symlink");
+    let target_file = tmp.path().join("doc.xyz");
+    fs::write(&target_file, "hello").expect("write target");
+
+    let script_v1 = format!(
+        r#"
+local M = {{}}
+function M.open(ctx)
+    strata.timer.after_ms(25, "tick")
+    return {{ count = 0, img = {:?}, outside = {:?}, escape = {:?} }}
+end
+function M.render(state, panel_ctx)
+    return {{
+        node = ui.col({{}}, {{
+            ui.text("v1:" .. tostring(state.count)),
+            ui.image({{ path = state.img }}),
+            ui.image({{ path = state.outside }}),
+            ui.image({{ path = state.escape }}),
+        }}),
+    }}
+end
+function M.on_action(state, action_id, payload)
+    if action_id == "tick" then
+        state.count += 1
+    end
+end
+return M
+"#,
+        plugin_img_path.to_str().unwrap(),
+        outside_img_path.to_str().unwrap(),
+        escape_symlink_path.to_str().unwrap(),
+    );
+
+    write_plugin(
+        &user_dir,
+        "acme.live",
+        r#"
+api_version = 1
+id = "acme.live"
+name = "Live"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+capabilities = ["timer"]
+[preview]
+extensions = ["xyz"]
+"#,
+        &script_v1,
+    );
+
+    // Second plugin WITH Capability::Fs can decode outside images.
+    let fs_script = format!(
+        r#"
+local M = {{}}
+function M.preview(ctx)
+    return ui.simple_preview({{
+        image = {{ path = {:?} }},
+    }})
+end
+return M
+"#,
+        outside_img_path.to_str().unwrap(),
+    );
+    write_plugin(
+        &user_dir,
+        "acme.fsimg",
+        r#"
+api_version = 1
+id = "acme.fsimg"
+name = "FsImg"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+capabilities = ["fs"]
+[preview]
+extensions = ["xyz"]
+"#,
+        &fs_script,
+    );
+
+    let svc = PluginService::new_for_test(user_dir.clone(), Vec::new(), cfg_path, true);
+    let opened = Rc::new(RefCell::new(None::<(u64, PluginOpenOutcome)>));
+    let opened_cb = Rc::clone(&opened);
+    let session_updates = Rc::new(RefCell::new(Vec::<String>::new()));
+    let session_cb = Rc::clone(&session_updates);
+
+    let ctx = PreviewCtx {
+        file: PreviewFileInfo {
+            path: target_file.to_string_lossy().into_owned(),
+            name: "doc.xyz".to_owned(),
+            stem: "doc".to_owned(),
+            extension: Some("xyz".to_owned()),
+            mime: "application/octet-stream".to_owned(),
+            size: 5,
+            modified_unix: None,
+            is_symlink: false,
+        },
+        config: serde_json::Map::new(),
+        viewport: PreviewViewportCtx::default(),
+    };
+    let sid_cell = Rc::new(std::cell::Cell::new(0u64));
+    let sid_copy = Rc::clone(&sid_cell);
+    let sid = svc.start_preview(
+        "acme.live",
+        ctx.clone(),
+        Arc::new(AtomicBool::new(false)),
+        move |outcome| {
+            *opened_cb.borrow_mut() = Some((sid_copy.get(), outcome));
+        },
+    );
+    sid_cell.set(sid);
+    svc.attach_session(
+        sid,
+        Rc::new(move |ev| {
+            if let PluginSessionEvent::PanelUpdated { panel, .. } = ev {
+                session_cb.borrow_mut().push(format!("{:?}", panel.node));
+            }
+        }),
+    );
+
+    assert!(pump_until(Duration::from_secs(3), || {
+        opened.borrow().is_some()
+    }));
+    // Verify off-thread ImageSource::Path enforces capability/plugin-dir scoping:
+    // image inside plugin dir decodes; arbitrary outside image and symlink escape are blocked.
+    {
+        let guard = opened.borrow();
+        let (_, outcome) = guard.as_ref().unwrap();
+        let PluginOpenOutcome::Panel { decoded_paths, .. } = outcome else {
+            panic!("expected Panel outcome");
+        };
+        let decoded = decoded_paths
+            .get(plugin_img_path.to_str().unwrap())
+            .expect("decoded plugin-dir path image");
+        assert_eq!((decoded.width, decoded.height), (8, 6));
+        assert!(decoded.has_alpha);
+        assert!(
+            !decoded_paths.contains_key(outside_img_path.to_str().unwrap()),
+            "zero-fs-cap plugin must not decode arbitrary host image"
+        );
+        assert!(
+            !decoded_paths.contains_key(escape_symlink_path.to_str().unwrap()),
+            "zero-fs-cap plugin must not escape plugin dir via symlink"
+        );
+    }
+
+    // Plugin with Capability::Fs CAN decode outside host images.
+    let fs_opened = Rc::new(RefCell::new(None::<PluginOpenOutcome>));
+    let fs_opened_cb = Rc::clone(&fs_opened);
+    svc.start_preview(
+        "acme.fsimg",
+        ctx.clone(),
+        Arc::new(AtomicBool::new(false)),
+        move |outcome| {
+            *fs_opened_cb.borrow_mut() = Some(outcome);
+        },
+    );
+    assert!(pump_until(Duration::from_secs(3), || {
+        fs_opened.borrow().is_some()
+    }));
+    match fs_opened.borrow().as_ref().unwrap() {
+        PluginOpenOutcome::Simple { decoded_image, .. } => {
+            let decoded = decoded_image
+                .as_ref()
+                .expect("fs-cap plugin decodes outside image");
+            assert_eq!((decoded.width, decoded.height), (4, 4));
+        }
+        _ => panic!("expected Simple outcome from fs-cap plugin"),
+    }
+
+    // Verify timer fired on_action and delivered updated panel!
+    assert!(pump_until(Duration::from_secs(3), || {
+        session_updates.borrow().iter().any(|s| s.contains("v1:1"))
+    }));
+
+    // Edit init.luau on disk and verify watcher triggers auto-reload!
+    let reloaded = Rc::new(RefCell::new(false));
+    let reloaded_cb = Rc::clone(&reloaded);
+    let _obs = svc.observe(Rc::new(move |ch| {
+        if matches!(ch, PluginChange::PluginReloaded { ref plugin_id } if plugin_id == "acme.live")
+        {
+            *reloaded_cb.borrow_mut() = true;
+        }
+    }));
+
+    let script_v2 = r#"
+local M = {}
+function M.preview(ctx)
+    return ui.simple_preview({
+        info = { { label = "VERSION", value = "v2-reloaded" } },
+    })
+end
+return M
+"#;
+    fs::write(user_dir.join("acme.live/init.luau"), script_v2).expect("overwrite init.luau");
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        *reloaded.borrow()
+    }));
+
+    // Verify the reloaded VM produces the v2 preview.
+    let reopened = Rc::new(RefCell::new(None::<PluginOpenOutcome>));
+    let reopened_cb = Rc::clone(&reopened);
+    svc.start_preview(
+        "acme.live",
+        ctx,
+        Arc::new(AtomicBool::new(false)),
+        move |outcome| {
+            *reopened_cb.borrow_mut() = Some(outcome);
+        },
+    );
+    assert!(pump_until(Duration::from_secs(3), || {
+        reopened.borrow().is_some()
+    }));
+    let guard = reopened.borrow();
+    match guard.as_ref().unwrap() {
+        PluginOpenOutcome::Simple { preview, .. } => {
+            assert_eq!(preview.info[0].value, "v2-reloaded");
+        }
+        _ => panic!("expected Simple v2 preview after auto-reload"),
+    }
+}
+
+#[test]
+fn watcher_handles_delayed_user_dir_creation_deletion_and_recreation() {
+    crate::test_support::in_own_process(
+        "plugins::tests::watcher_handles_delayed_user_dir_creation_deletion_and_recreation",
+        &[],
+        || {
+            let _ui = crate::startup::UiThread::claim().expect("claim ui");
+            watcher_handles_delayed_user_dir_creation_deletion_and_recreation_inner();
+        },
+    );
+}
+
+fn watcher_handles_delayed_user_dir_creation_deletion_and_recreation_inner() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let user_dir = tmp.path().join("delayed-plugins");
+    let cfg_path = tmp.path().join("plugins.toml");
+    assert!(!user_dir.exists());
+
+    let svc = PluginService::new_for_test(user_dir.clone(), Vec::new(), cfg_path, true);
+    assert!(svc.descriptors().is_empty());
+
+    let reloaded_all_count = Rc::new(RefCell::new(0usize));
+    let reloaded_all_cb = Rc::clone(&reloaded_all_count);
+    let plugin_reloaded = Rc::new(RefCell::new(Vec::<String>::new()));
+    let plugin_reloaded_cb = Rc::clone(&plugin_reloaded);
+    let _obs = svc.observe(Rc::new(move |ch| match ch {
+        PluginChange::ReloadedAll => *reloaded_all_cb.borrow_mut() += 1,
+        PluginChange::PluginReloaded { plugin_id } => {
+            plugin_reloaded_cb.borrow_mut().push(plugin_id);
+        }
+        _ => {}
+    }));
+
+    // 1. Creating user_dir after startup starts watching and discovers plugins.
+    write_plugin(
+        &user_dir,
+        "acme.late",
+        r#"
+api_version = 1
+id = "acme.late"
+name = "Late Plugin"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["late"]
+"#,
+        "return {}",
+    );
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        *reloaded_all_count.borrow() >= 1
+            && svc
+                .descriptors()
+                .iter()
+                .any(|d| d.manifest.id == "acme.late")
+    }));
+
+    // 2. Deleting user_dir clears descriptors and drops the stale watcher.
+    let count_after_create = *reloaded_all_count.borrow();
+    fs::remove_dir_all(&user_dir).expect("remove user_dir");
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        *reloaded_all_count.borrow() > count_after_create && svc.descriptors().is_empty()
+    }));
+
+    // 3. Recreating user_dir discovers new plugins and re-arms live edit watching.
+    let count_after_delete = *reloaded_all_count.borrow();
+    write_plugin(
+        &user_dir,
+        "acme.reborn",
+        r#"
+api_version = 1
+id = "acme.reborn"
+name = "Reborn Plugin"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["reborn"]
+"#,
+        "return {}",
+    );
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        *reloaded_all_count.borrow() > count_after_delete
+            && svc
+                .descriptors()
+                .iter()
+                .any(|d| d.manifest.id == "acme.reborn")
+    }));
+
+    fs::write(user_dir.join("acme.reborn/init.luau"), "return { v = 2 }")
+        .expect("edit reborn script");
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        plugin_reloaded
+            .borrow()
+            .iter()
+            .any(|id| id == "acme.reborn")
+    }));
+}

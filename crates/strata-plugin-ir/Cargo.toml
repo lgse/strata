@@ -1,0 +1,19 @@
+[package]
+name = "strata-plugin-ir"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Pure data types for Strata Luau plugins: manifests, declarative ViewNode IR, previews, and health"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true

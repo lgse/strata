@@ -286,6 +286,7 @@ fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
     leave_launch_folder();
     spawn_stale_portal_refresh();
     let ui = startup::UiThread::claim()?;
+    crate::plugins::ensure_loaded();
     crate::settings_dialog::schedule_rollback_cleanup();
     application::attach(primary);
     if service {
@@ -303,7 +304,9 @@ fn portal() -> Result<(), String> {
     gvfs::restart_with_local_vfs_if_unresponsive();
     let settings = startup::initialize_process();
     leave_launch_folder();
-    host::portal::run(startup::UiThread::claim()?, settings)
+    let ui = startup::UiThread::claim()?;
+    crate::plugins::ensure_loaded();
+    host::portal::run(ui, settings)
 }
 
 const BROWSER_WORKER: &str = "--browser-worker";

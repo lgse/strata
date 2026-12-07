@@ -117,6 +117,14 @@ fn on_search_navigate(app: &mut App, to: Navigate, tx: &mut Tx) {
     match page {
         PageId::General => super::desktop_integration::on_page_selected(app, page),
         PageId::Actions => super::actions::ensure_observing(app),
+        PageId::Plugins => {
+            super::plugins::ensure_observing(app);
+            if let Some(row) = to.row.as_deref()
+                && let Some(plugin_id) = super::plugins::plugin_id_from_target(row)
+            {
+                super::plugins::select_plugin(app, plugin_id);
+            }
+        }
         PageId::Keyboard => {
             super::keyboard::on_shown(app, to.row.is_some());
         }
@@ -659,6 +667,7 @@ fn open_choice_popup(
     app.settings_dialog.search_popover_open = false;
     app.settings_dialog.font_picker.close();
     app.settings_dialog.updates.close_release_picker();
+    app.settings_dialog.plugins.close_popovers();
     app.settings_dialog.choice_bar.release();
     app.settings_dialog.open_choice = Some(id);
     if !first_opt_key.is_empty() {
@@ -1063,6 +1072,7 @@ pub(super) fn sync_search_index_if_needed(
         inputs.avail,
         inputs.keymap,
         inputs.catalog.map(Rc::as_ref),
+        inputs.plugins.map(|list| list.as_slice()),
     );
     let same_locale = stamp.locale() == now_locale;
     if index_changed(index, &fresh, same_locale) {
@@ -1075,5 +1085,6 @@ pub(super) fn sync_search_index_if_needed(
         inputs.avail,
         Some(Rc::clone(inputs.keymap)),
         inputs.catalog.cloned(),
+        inputs.plugins_revision,
     );
 }

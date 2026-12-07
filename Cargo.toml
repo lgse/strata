@@ -44,6 +44,8 @@ kamadak-exif = "0.6.1"
 landlock = "0.4.7"
 libc = "0.2"
 mermaid-svg = "0.7.0"
+mlua = { version = "0.11", features = ["luau", "vendored", "serialize", "send"] }
+notify = "8.2"
 pango = "0.22.9"
 poppler = { package = "poppler-rs", version = "0.26.0" }
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -65,6 +67,7 @@ sha2 = "0.11.0"
 ssf-rs = "0.1.1"
 tar = "0.4.46"
 tempfile = "3.27.0"
+thiserror = "2.0"
 toml = "1.1"
 tracing = "0.1.41"
 tracing-subscriber = "0.3.20"
@@ -80,6 +83,8 @@ zstd = "0.14.3"
 strata-core = { version = "0.0.0", path = "crates/strata-core", default-features = false }
 strata-desktop = { version = "0.0.0", path = "crates/strata-desktop" }
 strata-fs = { version = "0.0.0", path = "crates/strata-fs", default-features = false }
+strata-luau = { version = "0.0.0", path = "crates/strata-luau" }
+strata-plugin-ir = { version = "0.0.0", path = "crates/strata-plugin-ir" }
 strata-preview = { version = "0.0.0", path = "crates/strata-preview", default-features = false }
 strata-qa = { version = "0.0.0", path = "crates/strata-qa" }
 strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }

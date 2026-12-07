@@ -1175,5 +1175,10 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” non è più lì, quindi lo spostamento non può essere ripetuto. L’originale sostituito è ancora nel cestino.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Gli elementi spostati non sono più lì, quindi lo spostamento non può essere annullato. I relativi originali sostituiti sono ancora nel cestino.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Gli elementi spostati non sono più lì, quindi lo spostamento non può essere ripetuto. I relativi originali sostituiti sono ancora nel cestino.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Apri Impostazioni → Diagnostica per controllare la sandbox di anteprima."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Apri Impostazioni → Diagnostica per controllare la sandbox di anteprima.",
+  "Place plugins in %{path} and reload to activate them.": "Inserisci i plugin in %{path} e ricarica per attivarli.",
+  "API v%{version}": "API v%{version}",
+  "Select %{name}": "Seleziona %{name}",
+  "Reload %{name}": "Ricarica %{name}",
+  "Entry %{index}": "Voce %{index}"
 }

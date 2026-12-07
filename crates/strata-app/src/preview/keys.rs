@@ -175,15 +175,19 @@ fn opens_archive_on_enter_in_columns(app: &App, at: &Situation) -> bool {
 }
 
 fn in_preview_outside_find(app: &App, at: &Situation) -> bool {
+    let in_drawer = at.within("preview") || app.preview.viewer.owns_plugin_focus(at.focused());
     app.preview.enabled
-        && at.within("preview")
+        && in_drawer
         && !app.preview.drawer.is_find_focused()
         && !app.preview.viewer.is_prompt_focused()
         && !app.preview.viewer.is_page_input_focused()
+        && !app.preview.viewer.is_plugin_text_focused()
 }
 
 fn in_tenxer_preview(app: &App, at: &Situation) -> bool {
-    let in_drawer = at.within("preview") || app.preview.viewer.is_prompt_focused();
+    let in_drawer = at.within("preview")
+        || app.preview.viewer.is_prompt_focused()
+        || app.preview.viewer.owns_plugin_focus(at.focused());
     shell::preferences(app).tenxer_mode && app.preview.enabled && in_drawer
 }
 

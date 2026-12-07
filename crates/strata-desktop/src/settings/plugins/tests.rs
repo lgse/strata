@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: MIT
+
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    future::Future,
+    io,
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    path::PathBuf,
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
+
+use serde_json::json;
+
+use super::*;
+use crate::settings::{Preferences, parse_preferences};
+
+fn settled<T>(pending: impl Future<Output = T>) -> T {
+    writer::settle();
+    match pin!(pending)
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(ready) => ready,
+        Poll::Pending => panic!("writer settled without completing save"),
+    }
+}
+
+#[test]
+fn roundtrips_all_setting_types_and_missing_file_defaults() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("strata/plugins.toml");
+
+    let missing = load_plugins_config(&path).expect("missing file yields default");
+    assert_eq!(missing, PluginsConfig::default());
+
+    let mut config = PluginsConfig::default();
+    config.set_enabled("strata.font-preview", true);
+    config.set_override_builtin("strata.font-preview", false);
+    config.set_setting("strata.font-preview", "show_metrics".into(), json!(true));
+    config.set_setting("strata.font-preview", "font_size".into(), json!(28));
+    config.set_setting("strata.font-preview", "line_height".into(), json!(1.45));
+    config.set_setting(
+        "strata.font-preview",
+        "sample_text".into(),
+        json!("Sphinx of black quartz, judge my vow"),
+    );
+    config.set_setting(
+        "strata.font-preview",
+        "fallback_fonts".into(),
+        json!(["JetBrains Mono", "Noto Sans", "DejaVu Sans"]),
+    );
+    config.set_setting(
+        "strata.font-preview",
+        "presets".into(),
+        json!([
+            { "name": "Compact", "size": 14, "scale": 0.9, "bold": false },
+            { "name": "Poster", "size": 48, "scale": 1.5, "bold": true }
+        ]),
+    );
+    // Null settings are omitted rather than failing TOML serialization.
+    config.set_setting("strata.font-preview", "ignored_null".into(), json!(null));
+
+    save_plugins_config(&path, &config).expect("save plugins.toml");
+    let loaded = load_plugins_config(&path).expect("load plugins.toml");
+
+    let mut expected = config.clone();
+    expected
+        .plugins
+        .get_mut("strata.font-preview")
+        .expect("plugin entry")
+        .settings
+        .remove("ignored_null");
+    assert_eq!(loaded, expected);
+}
+
+#[test]
+fn preserves_unknown_top_level_keys_salvages_bad_entries_and_protects_corrupt_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("plugins.toml");
+
+    fs::write(
+        &path,
+        concat!(
+            "from_future_strata = \"kept\"\n",
+            "schema_version = 2\n",
+            "\n",
+            "[plugins.\"acme.valid\"]\n",
+            "enabled = true\n",
+            "override_builtin = true\n",
+            "\n",
+            "[plugins.\"acme.valid\".settings]\n",
+            "max_rows = 200\n",
+            "\n",
+            "[plugins.\"acme.partial\"]\n",
+            "enabled = \"not-a-bool\"\n",
+            "override_builtin = false\n",
+            "\n",
+            "[plugins.\"acme.partial\".settings]\n",
+            "label = \"ok\"\n",
+            "\n",
+            "[plugins]\n",
+            "not_a_table = 42\n",
+        ),
+    )
+    .expect("write fixture");
+
+    let mut loaded = load_plugins_config(&path).expect("salvage valid entries");
+    assert_eq!(loaded.plugins.len(), 2);
+    assert_eq!(
+        loaded.plugins.get("acme.valid").and_then(|e| e.enabled),
+        Some(true)
+    );
+    assert_eq!(
+        loaded
+            .plugins
+            .get("acme.partial")
+            .and_then(|e| e.override_builtin),
+        Some(false)
+    );
+    assert_eq!(
+        loaded.plugins.get("acme.partial").and_then(|e| e.enabled),
+        None
+    );
+    assert_eq!(
+        loaded
+            .plugins
+            .get("acme.partial")
+            .and_then(|e| e.settings.get("label")),
+        Some(&json!("ok"))
+    );
+
+    loaded.set_setting("acme.valid", "max_rows".into(), json!(500));
+    save_plugins_config(&path, &loaded).expect("save over existing file");
+
+    let raw: toml::Table = fs::read_to_string(&path)
+        .expect("read saved")
+        .parse()
+        .expect("parse saved toml");
+    assert_eq!(
+        raw.get("from_future_strata").and_then(toml::Value::as_str),
+        Some("kept")
+    );
+    assert_eq!(
+        raw.get("schema_version").and_then(toml::Value::as_integer),
+        Some(2)
+    );
+    assert_eq!(
+        load_plugins_config(&path)
+            .expect("reload")
+            .plugins
+            .get("acme.valid")
+            .and_then(|e| e.settings.get("max_rows")),
+        Some(&json!(500))
+    );
+
+    // Corrupt TOML fails load and is never clobbered on save.
+    let broken = "[plugins\nbroken = [1, 2\n";
+    fs::write(&path, broken).expect("write broken");
+    assert_eq!(
+        load_plugins_config(&path).expect_err("broken toml").kind(),
+        io::ErrorKind::InvalidData
+    );
+    assert_eq!(
+        save_plugins_config(&path, &loaded)
+            .expect_err("refuse overwrite")
+            .kind(),
+        io::ErrorKind::InvalidData
+    );
+    assert_eq!(fs::read_to_string(&path).expect("still intact"), broken);
+}
+
+#[test]
+fn symlink_safe_atomic_and_queued_saves() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target_dir = dir.path().join("dotfiles");
+    let config_dir = dir.path().join("config/strata");
+    fs::create_dir_all(&target_dir).expect("target dir");
+    fs::create_dir_all(&config_dir).expect("config dir");
+
+    let real_file = target_dir.join("plugins.toml");
+    fs::write(&real_file, "preserved = true\n").expect("seed target");
+    fs::set_permissions(&real_file, fs::Permissions::from_mode(0o640)).expect("chmod");
+
+    let link_path = config_dir.join("plugins.toml");
+    symlink(&real_file, &link_path).expect("symlink");
+
+    let mut config = PluginsConfig::default();
+    config.set_enabled("strata.cert-preview", true);
+    save_plugins_config(&link_path, &config).expect("save through user symlink");
+
+    // Symlink itself remains a symlink, while target gets the atomic update and keeps 0o640.
+    assert!(
+        fs::symlink_metadata(&link_path)
+            .expect("lstat")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::metadata(&real_file).expect("stat").mode() & 0o777,
+        0o640
+    );
+    let target_raw = fs::read_to_string(&real_file).expect("read target");
+    assert!(target_raw.contains("preserved = true"));
+    assert!(
+        load_plugins_config(&link_path)
+            .expect("reload through link")
+            .effective_enabled("strata.cert-preview", true)
+    );
+
+    // Dangling symlink must be refused without creating the missing target.
+    let missing_target = target_dir.join("missing.toml");
+    let dangling = config_dir.join("dangling.toml");
+    symlink(&missing_target, &dangling).expect("dangling link");
+    assert_eq!(
+        save_plugins_config(&dangling, &config)
+            .expect_err("dangling refused")
+            .kind(),
+        io::ErrorKind::NotFound
+    );
+    assert!(!missing_target.exists());
+
+    // Queued save via background settings writer persists atomically.
+    let queued_path = config_dir.join("queued-plugins.toml");
+    config.set_setting("strata.cert-preview", "fingerprint".into(), json!("sha256"));
+    settled(queue_save_plugins_config(
+        queued_path.clone(),
+        config.clone(),
+    ))
+    .expect("queued save succeeded");
+    assert_eq!(
+        load_plugins_config(&queued_path).expect("load queued"),
+        config
+    );
+}
+
+#[test]
+fn effective_defaults_overrides_merged_settings_and_reset() {
+    let mut config = PluginsConfig::default();
+
+    // Bundled plugins default disabled; user plugins default enabled.
+    assert!(!config.effective_enabled("strata.hex-inspector", true));
+    assert!(config.effective_enabled("user.custom", false));
+
+    config.set_enabled("strata.hex-inspector", true);
+    config.set_enabled("user.custom", false);
+    assert!(config.effective_enabled("strata.hex-inspector", true));
+    assert!(!config.effective_enabled("user.custom", false));
+
+    // override_builtin falls back to manifest default until explicitly set.
+    assert!(!config.effective_override_builtin("strata.hex-inspector", false));
+    assert!(config.effective_override_builtin("strata.hex-inspector", true));
+    config.set_override_builtin("strata.hex-inspector", true);
+    assert!(config.effective_override_builtin("strata.hex-inspector", false));
+
+    // Merged settings apply user overrides on top of defaults.
+    let defaults = BTreeMap::from([
+        ("bytes_per_row".into(), json!(16)),
+        ("uppercase_hex".into(), json!(true)),
+    ]);
+    config.set_setting("strata.hex-inspector", "bytes_per_row".into(), json!(32));
+    let merged = config.merged_settings("strata.hex-inspector", &defaults);
+    assert_eq!(merged.get("bytes_per_row"), Some(&json!(32)));
+    assert_eq!(merged.get("uppercase_hex"), Some(&json!(true)));
+
+    // Resetting clears settings while keeping enabled / override_builtin flags.
+    config.reset_plugin_settings("strata.hex-inspector");
+    assert!(config.effective_enabled("strata.hex-inspector", true));
+    assert!(config.effective_override_builtin("strata.hex-inspector", false));
+    assert_eq!(
+        config.merged_settings("strata.hex-inspector", &defaults),
+        defaults
+    );
+
+    // Resetting an entry that only held settings removes the empty plugin entry.
+    config.set_setting("user.only-settings", "k".into(), json!("v"));
+    assert!(config.plugins.contains_key("user.only-settings"));
+    config.reset_plugin_settings("user.only-settings");
+    assert!(!config.plugins.contains_key("user.only-settings"));
+}
+
+#[test]
+fn paths_and_bundled_discovery_order() {
+    let settings_parent = settings_path()
+        .parent()
+        .expect("settings parent")
+        .to_path_buf();
+    assert_eq!(plugins_dir(), settings_parent.join("plugins"));
+    assert_eq!(plugins_config_path(), settings_parent.join("plugins.toml"));
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace_plugins = temp.path().join("repo/data/plugins");
+    let fake_exe_dir = temp.path().join("repo/target/debug");
+    let env_override = temp.path().join("override-plugins");
+    let xdg_a = temp.path().join("xdg-a");
+    let xdg_b = temp.path().join("xdg-b");
+    fs::create_dir_all(&workspace_plugins).expect("workspace plugins");
+    fs::create_dir_all(&fake_exe_dir).expect("fake exe dir");
+
+    let xdg_dirs = OsString::from(format!("{}:{}", xdg_a.display(), xdg_b.display()));
+    let dirs = bundled_plugins_dirs_from(
+        Some(env_override.as_os_str().to_owned()),
+        Some(fake_exe_dir.join("strata")),
+        Some(xdg_dirs),
+    );
+    assert_eq!(
+        dirs,
+        vec![
+            env_override,
+            workspace_plugins
+                .canonicalize()
+                .expect("canonical workspace plugins"),
+            xdg_a.join("strata/plugins"),
+            xdg_b.join("strata/plugins"),
+        ]
+    );
+
+    // When XDG_DATA_DIRS is unset, standard /usr/local/share and /usr/share fallbacks apply.
+    let fallback = bundled_plugins_dirs_from(None, None, None);
+    assert_eq!(
+        fallback,
+        vec![
+            PathBuf::from("/usr/local/share/strata/plugins"),
+            PathBuf::from("/usr/share/strata/plugins"),
+        ]
+    );
+}
+
+#[test]
+fn preferences_plugins_enabled_defaults_roundtrips_and_salvages() {
+    assert!(Preferences::default().plugins_enabled);
+
+    let omitted =
+        parse_preferences("mode = \"theme\"\ntheme = \"tokyo-night\"\n").expect("parse omitted");
+    assert!(omitted.plugins_enabled);
+
+    let disabled =
+        parse_preferences("mode = \"theme\"\ntheme = \"tokyo-night\"\nplugins_enabled = false\n")
+            .expect("parse disabled");
+    assert!(!disabled.plugins_enabled);
+
+    let encoded = toml::to_string(&disabled).expect("encode prefs");
+    let roundtripped = parse_preferences(&encoded).expect("roundtrip prefs");
+    assert!(!roundtripped.plugins_enabled);
+
+    let salvaged =
+        parse_preferences("mode = \"theme\"\ntheme = \"nord\"\nplugins_enabled = \"yes\"\n")
+            .expect("salvage invalid plugins_enabled");
+    assert!(salvaged.plugins_enabled);
+    assert_eq!(salvaged.theme, "nord");
+}

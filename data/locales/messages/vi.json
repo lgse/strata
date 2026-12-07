@@ -1175,5 +1175,10 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” không còn ở đó nữa nên không thể làm lại thao tác di chuyển. Bản gốc bị thay thế vẫn còn trong Thùng rác.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Các mục đã di chuyển không còn ở đó nữa nên không thể hoàn tác thao tác di chuyển. Các bản gốc bị thay thế vẫn còn trong Thùng rác.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Các mục đã di chuyển không còn ở đó nữa nên không thể làm lại thao tác di chuyển. Các bản gốc bị thay thế vẫn còn trong Thùng rác.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Mở Cài đặt → Chẩn đoán để kiểm tra sandbox xem trước."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Mở Cài đặt → Chẩn đoán để kiểm tra sandbox xem trước.",
+  "Place plugins in %{path} and reload to activate them.": "Đặt tiện ích mở rộng vào %{path} rồi tải lại để kích hoạt.",
+  "API v%{version}": "API v%{version}",
+  "Select %{name}": "Chọn %{name}",
+  "Reload %{name}": "Tải lại %{name}",
+  "Entry %{index}": "Bản ghi %{index}"
 }

@@ -139,6 +139,7 @@ fn focused(app: &mut App, focused: bool, _: &mut Tx) {
 }
 
 fn shut_down_subsystems() {
+    crate::plugins::shutdown();
     crate::settings_dialog::shutdown_updates();
     crate::file_providers::shutdown();
     crate::dnd::shutdown();

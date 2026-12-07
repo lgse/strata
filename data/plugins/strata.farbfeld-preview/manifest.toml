@@ -1,0 +1,48 @@
+id = "strata.farbfeld-preview"
+name = "Farbfeld Image Preview"
+version = "1.0.0"
+api_version = 1
+description = "Thumbnail and metadata preview for suckless farbfeld (.ff) 16-bit RGBA images using a sandboxed external decoder."
+entry = "init.luau"
+kinds = ["preview"]
+capabilities = ["process"]
+
+[preview]
+extensions = ["ff"]
+mime_types = ["image/x-farbfeld"]
+priority = 10
+override_builtin = false
+
+[defaults]
+max_preview_edge = 1024
+alpha_mode = "preserve"
+show_metadata = true
+
+[[settings_schema]]
+key = "max_preview_edge"
+label = "Maximum preview edge"
+description = "Downsample larger farbfeld images so their longest edge stays within this pixel budget"
+section = "Display"
+type = "int"
+min = 256
+max = 2048
+step = 128
+unit = "px"
+
+[[settings_schema]]
+key = "alpha_mode"
+label = "Transparency handling"
+description = "Preserve alpha transparency with a checkerboard backdrop or force opaque RGB inspection"
+section = "Display"
+type = "enum"
+options = [
+    { value = "preserve", label = "Preserve alpha" },
+    { value = "opaque", label = "Force opaque" },
+]
+
+[[settings_schema]]
+key = "show_metadata"
+label = "Show image metadata"
+description = "Display dimensions, bit depth, pixel count, and raw byte size below the image"
+section = "Details"
+type = "bool"

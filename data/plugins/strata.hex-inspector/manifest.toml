@@ -1,0 +1,71 @@
+id = "strata.hex-inspector"
+name = "Hex Inspector"
+version = "1.0.0"
+api_version = 1
+description = "Interactive paged hexadecimal and ASCII binary viewer with byte-frequency histogram and Ctrl+F search."
+entry = "init.luau"
+kinds = ["preview"]
+capabilities = []
+
+[preview]
+extensions = ["bin", "elf", "o", "wasm", "rom", "img", "dat"]
+mime_types = []
+priority = 10
+override_builtin = false
+
+[defaults]
+bytes_per_row = "16"
+rows_per_page = 32
+uppercase_hex = true
+extra_column = "none"
+show_histogram = true
+
+[[settings_schema]]
+key = "bytes_per_row"
+label = "Bytes per row"
+description = "Number of byte columns displayed on each dump row"
+section = "Layout"
+type = "enum"
+options = [
+    { value = "8", label = "8 bytes" },
+    { value = "16", label = "16 bytes" },
+    { value = "32", label = "32 bytes" },
+]
+
+[[settings_schema]]
+key = "rows_per_page"
+label = "Rows per page"
+description = "Number of rows loaded per page window"
+section = "Layout"
+type = "int"
+min = 16
+max = 128
+step = 16
+unit = "rows"
+
+[[settings_schema]]
+key = "uppercase_hex"
+label = "Uppercase hexadecimal"
+description = "Format offsets and byte values using uppercase A–F digits"
+section = "Formatting"
+type = "bool"
+
+[[settings_schema]]
+key = "extra_column"
+label = "Additional representation column"
+description = "Display an extra independently selectable byte representation column beside hex and ASCII"
+section = "Formatting"
+type = "enum"
+options = [
+    { value = "none", label = "None" },
+    { value = "decimal", label = "Decimal" },
+    { value = "octal", label = "Octal" },
+    { value = "binary", label = "Binary" },
+]
+
+[[settings_schema]]
+key = "show_histogram"
+label = "Show byte-frequency histogram"
+description = "Render a 16-bucket byte distribution and Shannon entropy bar chart above the dump"
+section = "Analysis"
+type = "bool"

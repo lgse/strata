@@ -10,7 +10,7 @@ pub struct NumberFieldState {
     suffix: String,
     value: f64,
     /// The field's text. Rune sets `edit.focused` while it has the keyboard.
-    pub(super) edit: TextEdit,
+    pub(crate) edit: TextEdit,
     invalid: bool,
     /// The field's menu has the keyboard: losing it to the menu commits nothing.
     held: bool,
@@ -87,7 +87,13 @@ impl NumberFieldState {
         self.held
     }
 
-    pub(super) fn parse(&self) -> Option<f64> {
+    /// Commits any pending edit when focus leaves the field, returning `Some(Some(value))`
+    /// when the value changed or `Some(None)` when invalid text was reverted.
+    pub fn poll_blur(&mut self) -> Option<Option<f64>> {
+        self.blurred()
+    }
+
+    pub(crate) fn parse(&self) -> Option<f64> {
         let mut t = self.edit.text.trim();
         let unit = self.suffix.trim();
         if !unit.is_empty()
@@ -109,7 +115,7 @@ impl NumberFieldState {
         (v >= self.range.min() && v <= self.range.max()).then_some(v)
     }
 
-    pub(super) fn commit_text(&mut self) -> Option<f64> {
+    pub(crate) fn commit_text(&mut self) -> Option<f64> {
         let moved = match self.parse() {
             Some(v) if v != self.value => {
                 self.value = v;
@@ -121,7 +127,7 @@ impl NumberFieldState {
         moved.then_some(self.value)
     }
 
-    pub(super) fn step(&mut self, steps: i32) -> Option<f64> {
+    pub(crate) fn step(&mut self, steps: i32) -> Option<f64> {
         let before = self.value;
         self.commit_text();
         self.value = self.range.stepped(self.value, steps);
@@ -130,7 +136,7 @@ impl NumberFieldState {
     }
 
     /// The typed text committed, then the minimum (`false`) or the maximum.
-    pub(super) fn jump_to_end(&mut self, max: bool) -> Option<f64> {
+    pub(crate) fn jump_to_end(&mut self, max: bool) -> Option<f64> {
         let before = self.value;
         self.commit_text();
         self.value = if max {
@@ -142,7 +148,7 @@ impl NumberFieldState {
         (self.value != before).then_some(self.value)
     }
 
-    pub(super) fn wheel(&mut self, dy: f32, precise: bool) -> Option<f64> {
+    pub(crate) fn wheel(&mut self, dy: f32, precise: bool) -> Option<f64> {
         let notches = wheel_notches(&mut self.wheel, dy, precise);
         if notches == 0.0 {
             return None;
@@ -150,7 +156,7 @@ impl NumberFieldState {
         self.step(notches as i32)
     }
 
-    pub(super) fn blurred(&mut self) -> Option<Option<f64>> {
+    pub(crate) fn blurred(&mut self) -> Option<Option<f64>> {
         if self.edit.focused {
             self.seen = true;
             return None;

@@ -89,18 +89,18 @@ impl SliderState {
         });
     }
 
-    pub(super) fn width(&self) -> f32 {
+    pub(crate) fn width(&self) -> f32 {
         self.width
     }
 
     /// Records the track's width; true when it changed.
-    pub(super) fn set_width(&mut self, w: f32) -> bool {
+    pub(crate) fn set_width(&mut self, w: f32) -> bool {
         let moved = (self.width - w).abs() > 0.01;
         self.width = w;
         moved
     }
 
-    pub(super) fn x_of(&self, value: f64, knob: f32) -> f32 {
+    pub(crate) fn x_of(&self, value: f64, knob: f32) -> f32 {
         let travel = (self.width - knob).max(0.0);
         knob / 2.0 + self.range.fraction(value) as f32 * travel
     }
@@ -125,7 +125,7 @@ impl SliderState {
         }
     }
 
-    pub(super) fn press(
+    pub(crate) fn press(
         &mut self,
         x: f32,
         knob: f32,
@@ -147,7 +147,7 @@ impl SliderState {
     }
 
     /// The pointer moved to track point `x` while dragging.
-    pub(super) fn drag(
+    pub(crate) fn drag(
         &mut self,
         x: f32,
         knob: f32,
@@ -160,7 +160,7 @@ impl SliderState {
             .then_some(SliderChange::Live)
     }
 
-    pub(super) fn release(&mut self, cancelled: bool) -> Option<SliderChange> {
+    pub(crate) fn release(&mut self, cancelled: bool) -> Option<SliderChange> {
         let grab = self.grab.take()?;
         let moved = self.value != grab.start;
         if cancelled {
@@ -170,22 +170,22 @@ impl SliderState {
         moved.then_some(SliderChange::Commit)
     }
 
-    pub(super) fn step(&mut self, steps: i32) -> bool {
+    pub(crate) fn step(&mut self, steps: i32) -> bool {
         self.move_to(self.range.stepped(self.value, steps))
     }
 
     /// To the minimum (`false`) or the maximum. True when the value moved.
-    pub(super) fn jump_to_end(&mut self, max: bool) -> bool {
+    pub(crate) fn jump_to_end(&mut self, max: bool) -> bool {
         let r = self.range;
         self.move_to(if max { r.max() } else { r.min() })
     }
 
     /// Straight to `value` (a snap label). True when the value moved.
-    pub(super) fn set(&mut self, value: f64) -> bool {
+    pub(crate) fn set(&mut self, value: f64) -> bool {
         self.move_to(self.range.clamp(value))
     }
 
-    pub(super) fn wheel(&mut self, dy: f32, precise: bool, amount: f64) -> bool {
+    pub(crate) fn wheel(&mut self, dy: f32, precise: bool, amount: f64) -> bool {
         let notches = wheel_notches(&mut self.wheel, dy, precise);
         if notches == 0.0 {
             return false;
