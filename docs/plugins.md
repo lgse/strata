@@ -5,6 +5,11 @@ preview drawer with custom metadata cards, rendered images, and interactive
 inspection panels. Each plugin runs in an isolated Luau VM with strict memory,
 time, and capability limits.
 
+> For the complete, code-verified contract covering every manifest rule,
+> lifecycle hook, `ViewNode` primitive, `ui.draw.*` op, semantic color token,
+> `strata.*` host API, and sandbox limit, see the
+> [Plugin API Reference](plugin-api.md).
+
 ## Where plugins live
 
 Strata discovers plugins from two locations:
