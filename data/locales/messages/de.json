@@ -1175,5 +1175,10 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "„%{name}“ ist nicht mehr dort, daher konnte das Verschieben nicht wiederholt werden. Das ersetzte Original ist noch im Papierkorb.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Die verschobenen Elemente sind nicht mehr dort, daher konnte das Verschieben nicht rückgängig gemacht werden. Ihre ersetzten Originale sind noch im Papierkorb.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Die verschobenen Elemente sind nicht mehr dort, daher konnte das Verschieben nicht wiederholt werden. Ihre ersetzten Originale sind noch im Papierkorb.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Öffne Einstellungen → Diagnose, um die Vorschau-Sandbox zu prüfen."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Öffne Einstellungen → Diagnose, um die Vorschau-Sandbox zu prüfen.",
+  "Place plugins in %{path} and reload to activate them.": "Legen Sie Plugins in %{path} ab und laden Sie neu, um sie zu aktivieren.",
+  "API v%{version}": "API v%{version}",
+  "Select %{name}": "%{name} auswählen",
+  "Reload %{name}": "%{name} neu laden",
+  "Entry %{index}": "Eintrag %{index}"
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use strata_components::controls::settings_search::{IndexPage, IndexRow, SearchIndex};
 use strata_desktop::{
@@ -13,6 +14,7 @@ use strata_desktop::{
     },
 };
 use strata_fs::services::ActionCatalog;
+use strata_plugin_ir::{PluginDescriptor, SettingFieldKind, SettingFieldSchema};
 
 #[cfg(test)]
 mod tests;
@@ -459,6 +461,20 @@ const TARGETS: &[TargetDef] = &[
         "share copy actions folder",
     ),
     row!(
+        "plugins-enabled",
+        "plugins",
+        "plugins-general",
+        "Enable plugins",
+        "plugins extensions luau previews enable disable",
+    ),
+    row!(
+        "plugins-folder",
+        "plugins",
+        "plugins-general",
+        "Plugins folder",
+        "plugins folder directory reload luau manifest",
+    ),
+    row!(
         KEYBOARD_SHORTCUTS,
         "keyboard",
         "keyboard-group",
@@ -573,6 +589,9 @@ pub(super) fn section_heading(section: &str) -> Option<&'static str> {
         "transparency" => Some("TRANSPARENCY"),
         "motion-group" => Some("MOTION"),
         "actions-group" => Some("CUSTOM ACTIONS"),
+        "plugins-general" => Some("PLUGINS"),
+        "plugins-installed" => Some("INSTALLED"),
+        "plugins-settings" => Some("SETTINGS"),
         "updates-status" => Some("STATUS"),
         "updates-preferences" => Some("PREFERENCES"),
         "updates-notes" => Some("RELEASE NOTES"),
@@ -616,6 +635,8 @@ pub(super) struct IndexInputs<'a> {
     pub(super) avail: Availability,
     pub(super) keymap: &'a Rc<Keymap>,
     pub(super) catalog: Option<&'a Rc<ActionCatalog>>,
+    pub(super) plugins: Option<&'a Arc<Vec<PluginDescriptor>>>,
+    pub(super) plugins_revision: u64,
 }
 
 pub(super) struct IndexStamp {
@@ -624,6 +645,7 @@ pub(super) struct IndexStamp {
     avail: Availability,
     keymap: Option<Rc<Keymap>>,
     catalog: Option<Rc<ActionCatalog>>,
+    plugins_revision: u64,
 }
 
 impl IndexStamp {
@@ -632,6 +654,7 @@ impl IndexStamp {
         avail: Availability,
         keymap: Option<Rc<Keymap>>,
         catalog: Option<Rc<ActionCatalog>>,
+        plugins_revision: u64,
     ) -> Self {
         Self {
             locale,
@@ -639,6 +662,7 @@ impl IndexStamp {
             avail,
             keymap,
             catalog,
+            plugins_revision,
         }
     }
 
@@ -650,6 +674,7 @@ impl IndexStamp {
         self.locale == locale
             && self.updater == updater_enabled()
             && self.avail == inputs.avail
+            && self.plugins_revision == inputs.plugins_revision
             && self
                 .keymap
                 .as_ref()
@@ -667,9 +692,10 @@ pub(super) fn build_index(
     avail: Availability,
     keymap: &Keymap,
     catalog: Option<&ActionCatalog>,
+    plugins: Option<&[PluginDescriptor]>,
 ) -> SearchIndex {
     let locale = rust_i18n::locale();
-    build_index_in(&locale, revision, avail, keymap, catalog)
+    build_index_in(&locale, revision, avail, keymap, catalog, plugins)
 }
 
 fn build_index_in(
@@ -678,12 +704,14 @@ fn build_index_in(
     avail: Availability,
     keymap: &Keymap,
     catalog: Option<&ActionCatalog>,
+    plugins: Option<&[PluginDescriptor]>,
 ) -> SearchIndex {
     let settings_words = format!("settings {}", translate_plain(locale, "Settings"));
     let mut pages = vec![
         IndexPage::new("general", translate_plain(locale, "General")).keywords(&settings_words),
         IndexPage::new("theme", translate_plain(locale, "Appearance")).keywords(&settings_words),
         IndexPage::new("actions", translate_plain(locale, "Actions")).keywords(&settings_words),
+        IndexPage::new("plugins", translate_plain(locale, "Plugins")).keywords(&settings_words),
         IndexPage::new("keyboard", translate_plain(locale, "Keyboard")).keywords(&settings_words),
         IndexPage::new("integrations", translate_plain(locale, "Integrations"))
             .keywords(&settings_words),
@@ -730,6 +758,9 @@ fn build_index_in(
     }
     if let Some(catalog) = catalog {
         append_custom_actions(&mut rows, locale, catalog);
+    }
+    if let Some(plugins) = plugins {
+        append_plugins(&mut rows, plugins);
     }
     for target in super::keyboard::search_targets(keymap, catalog) {
         rows.push(
@@ -784,6 +815,95 @@ fn append_custom_actions(rows: &mut Vec<IndexRow>, locale: &str, catalog: &Actio
             entry = entry.keywords(english_error);
         }
         rows.push(entry);
+    }
+}
+
+fn append_plugins(rows: &mut Vec<IndexRow>, plugins: &[PluginDescriptor]) {
+    for desc in plugins {
+        let mut plugin_row = IndexRow::new(
+            super::plugins::plugin_target_id(&desc.manifest.id),
+            "plugins",
+            desc.manifest.name.clone(),
+        )
+        .section("plugins-installed")
+        .keywords(&desc.manifest.id);
+        if !desc.manifest.description.is_empty() {
+            plugin_row = plugin_row.keywords(&desc.manifest.description);
+        }
+        if let Some(matcher) = &desc.manifest.preview {
+            for ext in &matcher.extensions {
+                let clean = ext.trim().trim_start_matches('.');
+                if !clean.is_empty() {
+                    plugin_row = plugin_row.keywords(clean).keywords(format!(".{clean}"));
+                }
+            }
+            for mime in &matcher.mime_types {
+                if !mime.trim().is_empty() {
+                    plugin_row = plugin_row.keywords(mime);
+                }
+            }
+            for glob in &matcher.filename_globs {
+                if !glob.is_empty() {
+                    plugin_row = plugin_row.keywords(glob);
+                }
+            }
+        }
+        for cap in &desc.manifest.capabilities {
+            plugin_row = plugin_row.keywords(cap.as_str());
+        }
+        rows.push(plugin_row);
+
+        for field in &desc.manifest.settings_schema {
+            let mut field_row = IndexRow::new(
+                super::plugins::setting_target_id(&desc.manifest.id, &field.key),
+                "plugins",
+                field.label.clone(),
+            )
+            .section("plugins-settings")
+            .keywords(&desc.manifest.name)
+            .keywords(&desc.manifest.id)
+            .keywords(&field.key);
+            if let Some(desc_text) = field.description.as_deref().filter(|s| !s.is_empty()) {
+                field_row = field_row.keywords(desc_text);
+            }
+            if let Some(sec) = field.section.as_deref().filter(|s| !s.is_empty()) {
+                field_row = field_row.keywords(sec);
+            }
+            append_schema_field_keywords(&mut field_row, field);
+            rows.push(field_row);
+        }
+    }
+}
+
+fn push_keyword(buf: &mut String, word: &str) {
+    if word.is_empty() {
+        return;
+    }
+    if !buf.is_empty() {
+        buf.push(' ');
+    }
+    buf.push_str(word);
+}
+
+fn append_schema_field_keywords(row: &mut IndexRow, field: &SettingFieldSchema) {
+    match &field.kind {
+        SettingFieldKind::Enum { options } => {
+            for opt in options {
+                push_keyword(&mut row.keywords, &opt.label);
+                push_keyword(&mut row.keywords, &opt.value);
+                if let Some(desc) = opt.description.as_deref() {
+                    push_keyword(&mut row.keywords, desc);
+                }
+            }
+        }
+        SettingFieldKind::ObjectList { item_fields } => {
+            for sub in item_fields {
+                push_keyword(&mut row.keywords, &sub.label);
+                push_keyword(&mut row.keywords, &sub.key);
+                append_schema_field_keywords(row, sub);
+            }
+        }
+        _ => {}
     }
 }
 

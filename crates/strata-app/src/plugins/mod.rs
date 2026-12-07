@@ -161,13 +161,6 @@ pub(crate) struct PluginService {
     paths: ServicePaths,
     config: RefCell<PluginsConfig>,
     descriptors: Arc<RwLock<Arc<Vec<PluginDescriptor>>>>,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read by Task 6 Settings -> Plugins search IndexStamp"
-        )
-    )]
     revision: Arc<AtomicU64>,
     theme: Arc<RwLock<ThemeInfo>>,
     globally_enabled: AtomicBool,
@@ -314,24 +307,22 @@ impl PluginService {
     }
 
     /// Monotonic revision counter bumped on every discovery, reload, health, or config change.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by Task 6 Settings -> Plugins search IndexStamp"
-        )
-    )]
     pub(crate) fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
 
     /// User plugins directory (`$XDG_CONFIG_HOME/strata/plugins`).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Task 6 Settings -> Plugins screen")
-    )]
     pub(crate) fn plugins_dir(&self) -> PathBuf {
         self.paths.user_dir.clone()
+    }
+
+    /// Returns whether plugin `id` has any saved setting overrides in `plugins.toml`.
+    pub(crate) fn has_setting_overrides(&self, id: &str) -> bool {
+        self.config
+            .borrow()
+            .plugins
+            .get(id)
+            .is_some_and(|entry| !entry.settings.is_empty())
     }
 
     /// Subscribes to service-level plugin changes until the returned guard is dropped.
@@ -350,10 +341,6 @@ impl PluginService {
     }
 
     /// Enables or disables plugin `id`, persisting to `plugins.toml` and updating the worker.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Task 6 Settings -> Plugins screen")
-    )]
     pub(crate) fn set_enabled(&self, id: &str, enabled: bool) {
         {
             let mut cfg = self.config.borrow_mut();
@@ -367,10 +354,6 @@ impl PluginService {
     }
 
     /// Updates `override_builtin` for plugin `id`, persisting to `plugins.toml`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Task 6 Settings -> Plugins screen")
-    )]
     pub(crate) fn set_override_builtin(&self, id: &str, override_builtin: bool) {
         {
             let mut cfg = self.config.borrow_mut();
@@ -384,10 +367,6 @@ impl PluginService {
     }
 
     /// Updates a single schema setting for plugin `id`, persisting to `plugins.toml`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Task 6 Settings -> Plugins screen")
-    )]
     pub(crate) fn set_setting(&self, id: &str, key: String, value: serde_json::Value) {
         let overrides = {
             let mut cfg = self.config.borrow_mut();
@@ -402,10 +381,6 @@ impl PluginService {
     }
 
     /// Resets all user setting overrides for plugin `id` back to manifest defaults.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Task 6 Settings -> Plugins screen")
-    )]
     pub(crate) fn reset_settings(&self, id: &str) {
         {
             let mut cfg = self.config.borrow_mut();
@@ -418,10 +393,6 @@ impl PluginService {
     }
 
     /// Re-discovers all plugins and reloads every enabled VM on the worker thread.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Task 6 Settings -> Plugins screen")
-    )]
     pub(crate) fn reload_all(&self) {
         let cfg = self.config.borrow().clone();
         let _ = self.worker_tx.send(WorkerCmd::ReloadAll {
@@ -432,10 +403,6 @@ impl PluginService {
     }
 
     /// Reloads a single plugin's `manifest.toml` and entry script in a fresh sandboxed VM.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Task 6 Settings -> Plugins screen")
-    )]
     pub(crate) fn reload_plugin(&self, id: &str) {
         let _ = self.worker_tx.send(WorkerCmd::ReloadPlugin {
             plugin_id: id.to_owned(),
@@ -663,10 +630,6 @@ impl PluginService {
         windows.push(later);
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Task 6 Settings -> Plugins screen")
-    )]
     fn json_overrides_for(
         &self,
         cfg: &PluginsConfig,
@@ -681,10 +644,6 @@ impl PluginService {
         out
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Task 6 Settings -> Plugins screen")
-    )]
     fn save_config_async(&self) {
         let path = self.paths.config_path.clone();
         let cfg = self.config.borrow().clone();

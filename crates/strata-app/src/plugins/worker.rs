@@ -40,41 +40,21 @@ pub(crate) enum WorkerCmd {
         config: PluginsConfig,
         reply: Option<Sender<()>>,
     },
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "dispatched by Task 6 Settings -> Plugins screen")
-    )]
     ReloadPlugin {
         plugin_id: String,
     },
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "dispatched by Task 6 Settings -> Plugins screen")
-    )]
     SetEnabled {
         plugin_id: String,
         enabled: bool,
     },
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "dispatched by Task 6 Settings -> Plugins screen")
-    )]
     SetOverrideBuiltin {
         plugin_id: String,
         override_builtin: Option<bool>,
     },
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "dispatched by Task 6 Settings -> Plugins screen")
-    )]
     SetSetting {
         plugin_id: String,
         overrides: serde_json::Map<String, serde_json::Value>,
     },
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "dispatched by Task 6 Settings -> Plugins screen")
-    )]
     ResetSettings {
         plugin_id: String,
     },

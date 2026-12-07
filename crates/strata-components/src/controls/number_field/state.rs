@@ -87,6 +87,12 @@ impl NumberFieldState {
         self.held
     }
 
+    /// Commits any pending edit when focus leaves the field, returning `Some(Some(value))`
+    /// when the value changed or `Some(None)` when invalid text was reverted.
+    pub fn poll_blur(&mut self) -> Option<Option<f64>> {
+        self.blurred()
+    }
+
     pub(crate) fn parse(&self) -> Option<f64> {
         let mut t = self.edit.text.trim();
         let unit = self.suffix.trim();

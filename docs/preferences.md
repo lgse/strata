@@ -115,15 +115,17 @@ not from another control that might be midway through synchronization.
 | Recent Send-to destinations | `send_to_recent_destinations` stores up to three relative directory paths per stable removable-device ID. The selection menu lists those that a check on the device's lane last found inside its current canonical root, checks again each time it opens, and activation checks again; no Settings control is exposed. |
 | Restore open tabs | Plain launches reopen the previous tabs in strip order with the previously active tab selected, when the Startup toggle is on (the default). Explicit folder arguments, reveal requests, and unlock flows bypass restore. Toggle it under General → Startup; the toggle binds live across Settings windows. |
 | Window buttons (minimize, maximize, close) | Every window header binds at construction and updates live. When no choice is saved, all three buttons are hidden on recognized tiling sessions (Hyprland, Sway, i3 and niri) and shown on other desktops, including KDE, GNOME and unknown sessions. Detection matches complete, case-insensitive names in the colon-separated `XDG_CURRENT_DESKTOP`; any recognized tiler takes precedence in a mixed list. Missing or unrecognized desktop names keep the controls visible. Each explicitly saved choice, whether visible or hidden, is unchanged. The maximize button also restores a maximized window. |
+| Enable plugins | `plugins_enabled` (on by default) gates custom Luau preview plugins across all browser windows and the portal file chooser. Bound at startup before Settings opens and synchronized live across windows via **Settings → Plugins**: turning it off immediately stops dispatching preview plugins and reloads any open plugin preview through the built-in previewer; turning it back on re-evaluates matching plugins live. |
 
 Tab locations persist in a separate session store (`$XDG_CONFIG_HOME/strata/tabs.toml`),
 saved whenever tabs change and validated on load.
 
 Reading the files that build the first window happens on the interface thread
-before that window shows: `settings.toml`, `folder-views.toml`, `tabs.toml`, custom
+before that window shows: `settings.toml`, `folder-views.toml`, `tabs.toml`, `plugins.toml`, custom
 themes, the Omarchy theme state, and the shared `gtk-3.0/bookmarks` file. These startup reads are an
 exception to keeping file calls off the interface thread. Every later save goes
-through the settings writer: preferences, folder settings, the tabs session, folder
+through the settings writer: preferences, folder settings, the tabs session, plugin
+settings (`plugins.toml`), folder
 history, recent applications, custom themes, pinned folders and custom actions. The
 source-preview syntax theme is synthesized in memory from the active palette. Open With reads recent applications on the writer
 too, so a launch that is still being recorded is listed. Every later re-read after
@@ -147,7 +149,7 @@ Synchronization between independently running application processes, or manual
 external edits to `settings.toml` while Strata runs, is not supported by this
 in-process binding mechanism. Browser windows read external edits on the next
 launch; the background portal daemon (`strata --portal`) reloads `settings.toml`
-from disk each time a chooser opens.
+and `plugins.toml` (plus discovered plugin manifests) from disk each time a chooser opens.
 A save writes only the settings this process changed or repaired at startup since
 its last successful save, over the file as it is on disk, so it keeps what another
 process, such as the portal chooser, wrote to the other settings, and keys this
@@ -606,6 +608,26 @@ resting on a preset snap-point (such as 4 px) is saved as that preset rather tha
 through `strata-kit::Look` density tokens. **Frame** adds vertical inset in lock step
 to the browser header, tab strip, Icons/List pane header, Miller column headers, preview
 header, and sidebar rows so their heights stay aligned.
+
+## Plugins
+
+Global plugin execution is controlled by `plugins_enabled` (default `true`) in
+`settings.toml`. Per-plugin state lives independently in
+`$XDG_CONFIG_HOME/strata/plugins.toml` (normally `~/.config/strata/plugins.toml`)
+under `[plugins.<id>]`, storing explicit `enabled` overrides, `override_builtin`
+preview precedence overrides, and schema-driven user setting overrides under
+`[plugins.<id>.settings]`. Keeping plugin overrides in their own store prevents
+arbitrary plugin schema values from polluting `settings.toml` or triggering
+preference salvage.
+
+`plugins.toml` is loaded once at startup before the first window renders, and
+changes made in **Settings → Plugins** are written atomically through
+`storage::writer` (preserving user-owned symlinks and permissions). Live updates
+propagate immediately across all open browser windows, active preview drawers,
+and open Settings dialogs via `PluginService` observers, while a debounced
+watcher on `$XDG_CONFIG_HOME/strata/plugins/` hot-reloads edited manifests and
+Luau scripts. When a portal file chooser (`strata --portal`) opens, it reloads
+`plugins.toml` and discovered manifests from disk.
 
 ## Adding a preference
 

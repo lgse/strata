@@ -1175,5 +1175,10 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” 已不在該位置，因此無法重做移動。被取代的原始項目仍在垃圾桶中。",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "已移動的項目已不在該位置，因此無法復原移動。被取代的原始項目仍在垃圾桶中。",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移動的項目已不在該位置，因此無法重做移動。被取代的原始項目仍在垃圾桶中。",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 請開啟「設定」→「診斷」檢查預覽沙盒。"
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 請開啟「設定」→「診斷」檢查預覽沙盒。",
+  "Place plugins in %{path} and reload to activate them.": "將外掛放入 %{path} 後重新載入即可啟用。",
+  "API v%{version}": "API v%{version}",
+  "Select %{name}": "選擇 %{name}",
+  "Reload %{name}": "重新載入 %{name}",
+  "Entry %{index}": "條目 %{index}"
 }

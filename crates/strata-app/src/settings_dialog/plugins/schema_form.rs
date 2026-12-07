@@ -1,0 +1,1058 @@
+// SPDX-License-Identifier: MIT
+
+//! Selected plugin error diagnostics, behavior controls, and schema-driven settings form.
+
+use std::rc::Rc;
+
+use rune::{Align, Color, El, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_kit::TextInput;
+use serde_json::{Value, json};
+use strata_components::controls::switch::Switch;
+use strata_core::i18n::tr;
+use strata_desktop::keys::bindings::ENTER;
+use strata_kit::{icons::IconName, look::Look};
+use strata_plugin_ir::{
+    EnumOption, PluginDescriptor, PluginHealth, PluginKind, SettingFieldKind, SettingFieldSchema,
+};
+
+use super::super::{
+    controls::{
+        ChoiceOption, NamedSegment, PageCtx, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET,
+        action_surface, bounded_scroll_with_bar, card_surface, entry_kit, entry_surface,
+        form_button, group_card, panel_border, row_pad, segmented_toggles_named, settings_bar_look,
+    },
+    fonts,
+};
+use super::fields::{
+    IconActionSpec, KeyedChoiceSpec, KeyedNumberSpec, KeyedSliderSpec, KeyedTextSpec,
+    NumericControlKind, commit_object_list_field, commit_top_level_setting,
+    default_object_for_fields, field_state_key, icon_action_button, keyed_choice_menu,
+    keyed_number_field, keyed_slider_field, keyed_text_input, numeric_control_kind,
+};
+use super::{NumericCommitFn, setting_target_id};
+use crate::{
+    App, buttons,
+    commands::{self, Situation},
+    plugins::PluginService,
+};
+
+pub(super) const ERROR_CARD_KEY: &str = "settings-plugin-error-card";
+pub(super) const COPY_TRACEBACK_KEY: &str = "settings-plugin-copy-traceback";
+pub(super) const ERROR_RELOAD_KEY: &str = "settings-plugin-error-reload";
+const TRACEBACK_SCROLL_KEY: &str = "settings-plugin-traceback-scroll";
+const TRACEBACK_BAR_KEY: &str = "settings-plugin-traceback-scrollbar";
+
+type CommitValueFn = Rc<dyn Fn(&mut App, Value)>;
+
+pub(super) fn build_selected_plugin(
+    ctx: PageCtx<'_>,
+    desc: &PluginDescriptor,
+    service: &PluginService,
+    menu_layer: &mut Vec<El>,
+) -> Vec<El> {
+    let mut out = Vec::new();
+    let searching = ctx.app.settings_dialog.search.searching();
+
+    if let PluginHealth::Error { message, traceback } = &desc.health {
+        out.push(build_error_diagnostics_card(
+            ctx,
+            &desc.manifest.id,
+            &desc.manifest.name,
+            message,
+            traceback,
+        ));
+    }
+
+    if !searching && let Some(behavior) = build_behavior_section(ctx, desc, service) {
+        out.extend(behavior);
+    }
+
+    out.extend(build_schema_sections(ctx, desc, menu_layer));
+    out
+}
+
+fn split_error_diagnostics<'a>(message: &'a str, traceback: &'a str) -> (&'a str, &'a str) {
+    let tb = traceback.trim();
+    if !tb.is_empty() {
+        return (message.trim(), tb);
+    }
+    if let Some((head, tail)) = message.split_once("\nstack traceback:") {
+        return (head.trim(), tail.trim());
+    }
+    (message.trim(), "")
+}
+
+fn build_error_diagnostics_card(
+    ctx: PageCtx<'_>,
+    plugin_id: &str,
+    plugin_name: &str,
+    message: &str,
+    traceback: &str,
+) -> El {
+    let app = ctx.app;
+    let look = &app.look;
+    let kit = &look.kit;
+    let c = &kit.c;
+    let (summary, tb) = split_error_diagnostics(message, traceback);
+    let copy_payload = if tb.is_empty() {
+        summary.to_owned()
+    } else if summary.is_empty() {
+        tb.to_owned()
+    } else {
+        format!("{summary}\n{tb}")
+    };
+
+    let header = row()
+        .items_center()
+        .gap(look.space.sm)
+        .child(
+            icon(look.icon(IconName::Warning), fonts::icon_size(look, 18.0))
+                .color(c.danger.fg)
+                .a11y_hidden(),
+        )
+        .child(
+            col()
+                .gap(2.0)
+                .child(
+                    text(tr("Plugin error"))
+                        .font(fonts::title(look))
+                        .color(c.text_base),
+                )
+                .child(
+                    text(plugin_name.to_owned())
+                        .font(fonts::description(look))
+                        .color(c.text_muted),
+                ),
+        );
+
+    let actions = build_error_action_bar(look, plugin_id, &copy_payload);
+
+    col()
+        .key(ERROR_CARD_KEY)
+        .w_full()
+        .min_w(0.0)
+        .mt(20.0)
+        .padding(row_pad(app))
+        .gap(10.0)
+        .radius(look.round(10.0))
+        .fill(card_surface(look))
+        .border(1.0, c.danger.border)
+        .child(header)
+        .child(
+            text(summary.to_owned())
+                .font(fonts::text(look))
+                .color(c.text_base)
+                .selectable(true)
+                .selection_color(kit.selection())
+                .wrap(),
+        )
+        .children(build_traceback_scroll(app, tb))
+        .child(actions)
+}
+
+fn build_traceback_scroll(app: &App, traceback: &str) -> Option<El> {
+    let trimmed = traceback.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let look = &app.look;
+    let kit = &look.kit;
+    let c = &kit.c;
+    let bar = &app.settings_dialog.plugins.traceback_bar;
+
+    let inner = col().w_full().min_w(0.0).padding(look.space.md).child(
+        text(trimmed.to_owned())
+            .key("settings-plugin-traceback-text")
+            .font(kit.ty.mono)
+            .color(c.text_muted)
+            .align(Align::Start)
+            .selectable(true)
+            .selection_color(kit.selection())
+            .wrap_anywhere(),
+    );
+    let viewport = col()
+        .key(TRACEBACK_SCROLL_KEY)
+        .w_full()
+        .max_h(200.0)
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .on_scroll_offset(bar.watch())
+        .child(inner);
+    let scrolled = bounded_scroll_with_bar(
+        viewport,
+        bar,
+        (TRACEBACK_BAR_KEY, TRACEBACK_SCROLL_KEY),
+        settings_bar_look(look, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET),
+    );
+    Some(
+        col()
+            .w_full()
+            .min_w(0.0)
+            .radius(look.round(6.0))
+            .fill(c.danger.bg)
+            .border(1.0, c.border_muted)
+            .child(scrolled),
+    )
+}
+
+fn build_error_action_bar(look: &Look, plugin_id: &str, traceback: &str) -> El {
+    let mut bar = row().gap(8.0).flex_wrap().items_center();
+    if !traceback.trim().is_empty() {
+        let copied = traceback.to_owned();
+        let copy_btn = form_button(tr("Copy traceback"))
+            .on_press_tx(move |app: &mut App, _: &mut Tx| {
+                app.clipboard.write_text(&copied);
+            })
+            .build(&look.kit);
+        bar = bar.child(buttons::on_return(
+            COPY_TRACEBACK_KEY,
+            action_surface(look, copy_btn),
+        ));
+    }
+    let pid = plugin_id.to_owned();
+    let reload_btn = form_button(tr("Reload"))
+        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+            crate::plugins::service(app).reload_plugin(&pid);
+        })
+        .build(&look.kit);
+    bar.child(buttons::on_return(
+        ERROR_RELOAD_KEY,
+        action_surface(look, reload_btn),
+    ))
+}
+
+fn build_behavior_section(
+    ctx: PageCtx<'_>,
+    desc: &PluginDescriptor,
+    service: &PluginService,
+) -> Option<Vec<El>> {
+    let look = &ctx.app.look;
+    let id = &desc.manifest.id;
+    let has_preview = desc.manifest.has_kind(PluginKind::Preview);
+    let has_overrides = service.has_setting_overrides(id);
+    if !has_preview && !has_overrides {
+        return None;
+    }
+
+    let mut rows = Vec::new();
+    if has_preview {
+        let pid = id.clone();
+        let override_on = desc.override_builtin;
+        let toggle = Switch::new(override_on)
+            .label(tr("Override built-in previews"))
+            .description(tr(
+                "Use this plugin before Strata’s built-in previewer for matching files.",
+            ))
+            .on_toggle_tx(move |app: &mut App, _: &mut Tx| {
+                crate::plugins::service(app).set_override_builtin(&pid, !override_on);
+            })
+            .build(look)
+            .key(format!("settings-plugin-override-{id}"));
+        rows.push(Some(verbatim_option_row(
+            ctx,
+            &tr("Override built-in previews"),
+            Some(&tr(
+                "Use this plugin before Strata’s built-in previewer for matching files.",
+            )),
+            toggle,
+            false,
+        )));
+    }
+
+    if has_overrides {
+        let pid = id.clone();
+        let reset_btn = form_button(tr("Reset to defaults"))
+            .on_press_tx(move |app: &mut App, _: &mut Tx| {
+                crate::plugins::service(app).reset_settings(&pid);
+                app.settings_dialog.plugins.prune_transient_fields();
+            })
+            .build(&look.kit);
+        let control = buttons::on_return(
+            format!("settings-plugin-reset-{id}"),
+            action_surface(look, reset_btn),
+        );
+        rows.push(Some(verbatim_option_row(
+            ctx,
+            &tr("Reset to defaults"),
+            Some(&tr(
+                "Restore this plugin’s settings to their default values.",
+            )),
+            control,
+            ctx.layout.compact_content,
+        )));
+    }
+
+    let card = group_card(look, rows)?;
+    let heading = section_title_text(look, tr("BEHAVIOR"), 24.0);
+    Some(vec![heading, card])
+}
+
+fn build_schema_sections(
+    ctx: PageCtx<'_>,
+    desc: &PluginDescriptor,
+    menu_layer: &mut Vec<El>,
+) -> Vec<El> {
+    let look = &ctx.app.look;
+    if desc.manifest.settings_schema.is_empty() {
+        if ctx.app.settings_dialog.search.searching() {
+            return Vec::new();
+        }
+        let empty_row = col()
+            .key("settings-plugin-no-schema")
+            .w_full()
+            .padding(row_pad(ctx.app))
+            .child(
+                text(tr("This plugin has no configurable settings."))
+                    .font(fonts::description(look))
+                    .color(look.kit.c.text_muted)
+                    .wrap(),
+            );
+        return group_card(look, vec![Some(empty_row)])
+            .map(|card| vec![section_title_text(look, tr("SETTINGS"), 24.0), card])
+            .unwrap_or_default();
+    }
+
+    let groups = group_fields_by_section(&desc.manifest.settings_schema);
+    let mut out = Vec::new();
+    for (section_label, fields) in groups {
+        let mut rows = Vec::new();
+        for field in fields {
+            let target = setting_target_id(&desc.manifest.id, &field.key);
+            if !ctx.search.shows_row(ctx.app, &target) {
+                continue;
+            }
+            let current = desc.settings.get(&field.key);
+            let pid = desc.manifest.id.clone();
+            let fkey = field.key.clone();
+            let commit: CommitValueFn = Rc::new(move |app, val| {
+                commit_top_level_setting(app, &pid, &fkey, val);
+            });
+            let state_key = field_state_key(&desc.manifest.id, &field.key);
+            let el_prefix = format!("settings-plugin-field-{}-{}", desc.manifest.id, field.key);
+            let row_el = render_schema_field_row(
+                ctx,
+                FieldRenderSpec {
+                    plugin_id: &desc.manifest.id,
+                    state_key: &state_key,
+                    element_prefix: &el_prefix,
+                    field,
+                    current,
+                    commit,
+                    highlight_title: true,
+                },
+                menu_layer,
+            );
+            rows.push(ctx.search.row(ctx.app, look, &target, row_el));
+        }
+        if let Some(card) = group_card(look, rows) {
+            out.push(section_title_text(look, section_label, 24.0));
+            out.push(card);
+        }
+    }
+    out
+}
+
+fn group_fields_by_section<'a>(
+    schema: &'a [SettingFieldSchema],
+) -> Vec<(String, Vec<&'a SettingFieldSchema>)> {
+    let default_label = tr("Settings");
+    let mut groups: Vec<(String, Vec<&'a SettingFieldSchema>)> = Vec::new();
+    for field in schema {
+        let label = field
+            .section
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| default_label.clone(), str::to_owned);
+        if let Some((_, list)) = groups.iter_mut().find(|(existing, _)| existing == &label) {
+            list.push(field);
+        } else {
+            groups.push((label, vec![field]));
+        }
+    }
+    groups
+}
+
+fn section_title_text(look: &Look, heading: String, top_pad: f32) -> El {
+    text(heading)
+        .font(fonts::heading(look))
+        .color(look.kit.c.text_muted)
+        .px(4.0)
+        .pt(top_pad)
+        .pb(10.0)
+}
+
+struct FieldRenderSpec<'a> {
+    plugin_id: &'a str,
+    state_key: &'a str,
+    element_prefix: &'a str,
+    field: &'a SettingFieldSchema,
+    current: Option<&'a Value>,
+    commit: CommitValueFn,
+    highlight_title: bool,
+}
+
+fn render_schema_field_row(
+    ctx: PageCtx<'_>,
+    spec: FieldRenderSpec<'_>,
+    menu_layer: &mut Vec<El>,
+) -> El {
+    match &spec.field.kind {
+        SettingFieldKind::StringList => render_string_list_row(ctx, &spec),
+        SettingFieldKind::ObjectList { item_fields } => {
+            render_object_list_row(ctx, &spec, item_fields, menu_layer)
+        }
+        _ => {
+            let stacked = match &spec.field.kind {
+                SettingFieldKind::Bool => false,
+                SettingFieldKind::Int { .. } | SettingFieldKind::Float { .. } => {
+                    ctx.layout.narrow_controls
+                }
+                _ => ctx.layout.compact_content,
+            };
+            let control = render_inline_control(ctx, &spec, menu_layer);
+            field_option_row(ctx, &spec, control, stacked)
+        }
+    }
+}
+
+fn render_inline_control(
+    ctx: PageCtx<'_>,
+    spec: &FieldRenderSpec<'_>,
+    menu_layer: &mut Vec<El>,
+) -> El {
+    let app = ctx.app;
+    let look = &app.look;
+    match &spec.field.kind {
+        SettingFieldKind::Bool => {
+            let checked = spec.current.and_then(Value::as_bool).unwrap_or(false);
+            let commit = Rc::clone(&spec.commit);
+            let mut sw = Switch::new(checked)
+                .label(spec.field.label.clone())
+                .on_toggle_tx(move |app: &mut App, _: &mut Tx| {
+                    commit(app, Value::Bool(!checked));
+                });
+            if let Some(desc) = spec.field.description.as_deref().filter(|s| !s.is_empty()) {
+                sw = sw.description(desc.to_owned());
+            }
+            sw.build(look).key(spec.element_prefix.to_owned())
+        }
+        SettingFieldKind::Int { .. } => render_numeric_control(ctx, spec, true),
+        SettingFieldKind::Float { .. } => render_numeric_control(ctx, spec, false),
+        SettingFieldKind::Enum { options } => render_enum_control(ctx, spec, options, menu_layer),
+        SettingFieldKind::String {
+            placeholder,
+            secret,
+        } => {
+            let commit = Rc::clone(&spec.commit);
+            let width = (!ctx.layout.compact_content).then_some(220.0);
+            keyed_text_input(
+                app,
+                KeyedTextSpec {
+                    state_key: spec.state_key.to_owned(),
+                    element_key: spec.element_prefix.to_owned(),
+                    label: spec.field.label.clone(),
+                    placeholder: placeholder.clone(),
+                    secret: *secret,
+                    width,
+                    on_change: Rc::new(move |app, val| commit(app, Value::String(val))),
+                },
+            )
+        }
+        SettingFieldKind::StringList | SettingFieldKind::ObjectList { .. } => el(),
+    }
+}
+
+fn render_numeric_control(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>, is_int: bool) -> El {
+    let commit = Rc::clone(&spec.commit);
+    let on_change: NumericCommitFn = Rc::new(move |app, v| {
+        if is_int {
+            #[expect(clippy::cast_possible_truncation, reason = "integer schema field")]
+            commit(app, json!(v.round() as i64));
+        } else {
+            commit(app, json!(v));
+        }
+    });
+    match numeric_control_kind(&spec.field.kind) {
+        NumericControlKind::Slider => keyed_slider_field(
+            ctx.app,
+            ctx.layout.compact_content,
+            KeyedSliderSpec {
+                state_key: spec.state_key.to_owned(),
+                element_key: spec.element_prefix.to_owned(),
+                label: spec.field.label.clone(),
+                on_change,
+            },
+        ),
+        NumericControlKind::Stepper => keyed_number_field(
+            ctx.app,
+            KeyedNumberSpec {
+                state_key: spec.state_key.to_owned(),
+                element_key: spec.element_prefix.to_owned(),
+                label: spec.field.label.clone(),
+                on_change,
+            },
+        ),
+    }
+}
+
+fn render_enum_control(
+    ctx: PageCtx<'_>,
+    spec: &FieldRenderSpec<'_>,
+    options: &[EnumOption],
+    menu_layer: &mut Vec<El>,
+) -> El {
+    let current = spec.current.and_then(Value::as_str).unwrap_or("");
+    if options.len() <= 3 {
+        let segments: Vec<NamedSegment> = options
+            .iter()
+            .map(|opt| {
+                let val = opt.value.clone();
+                let commit = Rc::clone(&spec.commit);
+                NamedSegment {
+                    visible: opt.label.clone(),
+                    accessible: opt.label.clone(),
+                    active: opt.value == current,
+                    on_pick: Rc::new(move |app, _| commit(app, Value::String(val.clone()))),
+                }
+            })
+            .collect();
+        return segmented_toggles_named(
+            &ctx.app.look,
+            spec.element_prefix,
+            Some(spec.field.label.clone()),
+            segments,
+        );
+    }
+
+    let current_label = options.iter().find(|o| o.value == current).map_or_else(
+        || {
+            options
+                .first()
+                .map_or_else(String::new, |o| o.label.clone())
+        },
+        |o| o.label.clone(),
+    );
+    let choice_options: Vec<ChoiceOption> = options
+        .iter()
+        .map(|opt| {
+            let val = opt.value.clone();
+            let commit = Rc::clone(&spec.commit);
+            let mut item =
+                ChoiceOption::new(opt.label.clone(), opt.value == current, move |app, _| {
+                    commit(app, Value::String(val.clone()));
+                });
+            if let Some(desc) = opt.description.as_deref().filter(|s| !s.is_empty()) {
+                item = item.subtitle(desc);
+            }
+            item
+        })
+        .collect();
+    keyed_choice_menu(
+        ctx,
+        KeyedChoiceSpec {
+            id: spec.state_key.to_owned(),
+            title: spec.field.label.clone(),
+            current: current_label,
+            options: choice_options,
+        },
+        menu_layer,
+    )
+}
+
+fn render_string_list_row(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>) -> El {
+    let app = ctx.app;
+    let items: Vec<String> = spec
+        .current
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let input_row = build_string_list_input_row(app, spec, items.clone());
+    let list_el = build_string_list_items(&app.look, spec, &items);
+
+    col()
+        .w_full()
+        .min_w(0.0)
+        .padding(row_pad(app))
+        .gap(8.0)
+        .child(build_field_header(ctx, spec))
+        .child(input_row)
+        .child(list_el)
+}
+
+fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>, items: Vec<String>) -> El {
+    let look = &app.look;
+    let kit = &look.kit;
+    let draft_key = spec.state_key.to_owned();
+    let draft_edit = app
+        .settings_dialog
+        .plugins
+        .string_list_drafts
+        .get(&draft_key)
+        .unwrap_or(&app.settings_dialog.plugins.fallback_text);
+    let add_handler = make_string_list_adder(draft_key.clone(), items, Rc::clone(&spec.commit));
+    let add_on_enter = Rc::clone(&add_handler);
+    let dk_edit = draft_key;
+    let input = TextInput::new(draft_edit)
+        .label(spec.field.label.clone())
+        .placeholder(tr("Add item…"))
+        .width(None)
+        .on_edit(move |app: &mut App| {
+            app.settings_dialog
+                .plugins
+                .string_list_drafts
+                .entry(dk_edit.clone())
+                .or_default()
+        })
+        .on_key(move |app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            let at = Situation::of(app, tx);
+            if commands::read(app, ev, &at, tx).untyped().is(ENTER) {
+                add_on_enter(app);
+                return true;
+            }
+            false
+        })
+        .build(&entry_kit(kit))
+        .key(format!("{}-draft", spec.element_prefix));
+    let add_btn = form_button(tr("Add"))
+        .on_press_tx(move |app: &mut App, _: &mut Tx| add_handler(app))
+        .build(kit);
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .child(entry_surface(look, input).grow(1.0).min_w(0.0))
+        .child(buttons::on_return(
+            format!("{}-add", spec.element_prefix),
+            action_surface(look, add_btn),
+        ))
+}
+
+fn make_string_list_adder(
+    draft_key: String,
+    items: Vec<String>,
+    commit: CommitValueFn,
+) -> Rc<dyn Fn(&mut App)> {
+    Rc::new(move |app: &mut App| {
+        let draft = app
+            .settings_dialog
+            .plugins
+            .string_list_drafts
+            .get(&draft_key)
+            .map_or_else(String::new, |e| e.text.trim().to_owned());
+        if draft.is_empty() {
+            return;
+        }
+        let mut next = items.clone();
+        next.push(draft);
+        if let Some(edit) = app
+            .settings_dialog
+            .plugins
+            .string_list_drafts
+            .get_mut(&draft_key)
+        {
+            edit.replace_text("");
+        }
+        commit(
+            app,
+            Value::Array(next.into_iter().map(Value::String).collect()),
+        );
+    })
+}
+
+fn build_string_list_items(look: &Look, spec: &FieldRenderSpec<'_>, items: &[String]) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let divider = kit.alpha(c.std_border, c.std_border.a * 0.35);
+
+    let inner = if items.is_empty() {
+        col().w_full().min_w(0.0).padding(8.0).child(
+            text(tr("No items yet."))
+                .font(fonts::description(look))
+                .color(c.text_muted),
+        )
+    } else {
+        let rows: Vec<El> = items
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| {
+                let mut after = items.to_vec();
+                after.remove(idx);
+                let commit = Rc::clone(&spec.commit);
+                let rm = icon_action_button(
+                    look,
+                    IconActionSpec {
+                        key: format!("{}-remove-{idx}", spec.element_prefix),
+                        accessible: tr("Remove item"),
+                        tooltip: tr("Remove item"),
+                        glyph: IconName::Trash,
+                        danger: true,
+                        on_press: Rc::new(move |app, _| {
+                            let arr = after.iter().cloned().map(Value::String).collect();
+                            commit(app, Value::Array(arr));
+                        }),
+                    },
+                );
+                let mut line = row()
+                    .key(format!("{}-item-{idx}", spec.element_prefix))
+                    .w_full()
+                    .min_w(0.0)
+                    .padding(8.0)
+                    .gap(8.0)
+                    .items_center()
+                    .child(
+                        text(item.clone())
+                            .font(kit.ty.ui)
+                            .color(c.text_base)
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(rm);
+                if idx > 0 {
+                    line = line.border_sides([1.0, 0.0, 0.0, 0.0], divider);
+                }
+                line
+            })
+            .collect();
+        col().w_full().min_w(0.0).children(rows)
+    };
+
+    col()
+        .w_full()
+        .min_w(0.0)
+        .radius(look.round(8.0))
+        .fill(look.transparency.overlay_color(kit.c.bg_base))
+        .border(1.0, panel_border(look))
+        .child(inner)
+}
+
+fn render_object_list_row(
+    ctx: PageCtx<'_>,
+    spec: &FieldRenderSpec<'_>,
+    item_fields: &[SettingFieldSchema],
+    menu_layer: &mut Vec<El>,
+) -> El {
+    let app = ctx.app;
+    let look = &app.look;
+    let objects: Vec<serde_json::Map<String, Value>> = spec
+        .current
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|v| v.as_object().cloned().unwrap_or_default())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut cards = col().w_full().min_w(0.0).gap(8.0);
+    if objects.is_empty() {
+        cards = cards.child(
+            col()
+                .w_full()
+                .padding(10.0)
+                .radius(look.round(8.0))
+                .fill(look.transparency.overlay_color(look.kit.c.bg_base))
+                .border(1.0, panel_border(look))
+                .child(
+                    text(tr("No entries yet."))
+                        .font(fonts::description(look))
+                        .color(look.kit.c.text_muted),
+                ),
+        );
+    } else {
+        for (idx, obj) in objects.iter().enumerate() {
+            cards = cards.child(build_object_list_card(
+                ctx,
+                spec,
+                item_fields,
+                (&objects, idx, obj),
+                menu_layer,
+            ));
+        }
+    }
+
+    let add_commit = Rc::clone(&spec.commit);
+    let add_fields = item_fields.to_vec();
+    let add_objects = objects;
+    let add_btn = form_button(tr("Add entry"))
+        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+            let mut next = add_objects.clone();
+            next.push(default_object_for_fields(&add_fields));
+            let arr = next.into_iter().map(Value::Object).collect();
+            add_commit(app, Value::Array(arr));
+        })
+        .build(&look.kit);
+    let add_el = buttons::on_return(
+        format!("{}-add", spec.element_prefix),
+        action_surface(look, add_btn),
+    );
+
+    col()
+        .w_full()
+        .min_w(0.0)
+        .padding(row_pad(app))
+        .gap(10.0)
+        .child(build_field_header(ctx, spec))
+        .child(cards)
+        .child(row().child(add_el))
+}
+
+fn build_object_list_card(
+    ctx: PageCtx<'_>,
+    spec: &FieldRenderSpec<'_>,
+    item_fields: &[SettingFieldSchema],
+    (all_objects, idx, obj): (
+        &[serde_json::Map<String, Value>],
+        usize,
+        &serde_json::Map<String, Value>,
+    ),
+    menu_layer: &mut Vec<El>,
+) -> El {
+    let look = &ctx.app.look;
+    let card_header = build_object_card_header(look, spec, all_objects, idx);
+    let mut sub_rows = col().w_full().min_w(0.0).gap(8.0);
+    for sub in item_fields {
+        sub_rows = sub_rows.child(build_object_sub_field(
+            ctx,
+            spec,
+            (idx, obj, sub),
+            menu_layer,
+        ));
+    }
+    col()
+        .key(format!("{}-card-{idx}", spec.element_prefix))
+        .w_full()
+        .min_w(0.0)
+        .padding(10.0)
+        .gap(8.0)
+        .radius(look.round(8.0))
+        .fill(look.fill.muted)
+        .border(1.0, panel_border(look))
+        .child(card_header)
+        .child(sub_rows)
+}
+
+fn build_object_card_header(
+    look: &Look,
+    spec: &FieldRenderSpec<'_>,
+    all_objects: &[serde_json::Map<String, Value>],
+    idx: usize,
+) -> El {
+    let mut after_rm = all_objects.to_vec();
+    after_rm.remove(idx);
+    let rm_commit = Rc::clone(&spec.commit);
+    let rm_prefix = format!("{}:", spec.state_key);
+    let remove_btn = icon_action_button(
+        look,
+        IconActionSpec {
+            key: format!("{}-remove-{idx}", spec.element_prefix),
+            accessible: tr("Remove entry"),
+            tooltip: tr("Remove entry"),
+            glyph: IconName::Trash,
+            danger: true,
+            on_press: Rc::new(move |app, _| {
+                prune_object_list_prefix(&mut app.settings_dialog.plugins, &rm_prefix);
+                let arr = after_rm.iter().cloned().map(Value::Object).collect();
+                rm_commit(app, Value::Array(arr));
+            }),
+        },
+    );
+    row()
+        .w_full()
+        .items_center()
+        .child(
+            text(rust_i18n::t!("Entry %{index}", index = idx + 1).into_owned())
+                .font(fonts::caption(look))
+                .color(look.kit.c.text_muted)
+                .grow(1.0),
+        )
+        .child(remove_btn)
+}
+
+fn build_object_sub_field(
+    ctx: PageCtx<'_>,
+    spec: &FieldRenderSpec<'_>,
+    (idx, obj, sub): (usize, &serde_json::Map<String, Value>, &SettingFieldSchema),
+    menu_layer: &mut Vec<El>,
+) -> El {
+    let sub_state_key = format!("{}:{idx}:{}", spec.state_key, sub.key);
+    let sub_el_prefix = format!("{}-item-{idx}-{}", spec.element_prefix, sub.key);
+    let pid = spec.plugin_id.to_owned();
+    let list_key = spec.field.key.clone();
+    let sub_key = sub.key.clone();
+    let sub_commit: CommitValueFn = Rc::new(move |app, val| {
+        commit_object_list_field(app, &pid, &list_key, idx, &sub_key, val);
+    });
+    let sub_spec = FieldRenderSpec {
+        plugin_id: spec.plugin_id,
+        state_key: &sub_state_key,
+        element_prefix: &sub_el_prefix,
+        field: sub,
+        current: obj.get(&sub.key),
+        commit: sub_commit,
+        highlight_title: false,
+    };
+    match &sub.kind {
+        SettingFieldKind::StringList => render_string_list_row(ctx, &sub_spec),
+        SettingFieldKind::ObjectList {
+            item_fields: nested,
+        } => render_object_list_row(ctx, &sub_spec, nested, menu_layer),
+        _ => {
+            let control = render_inline_control(ctx, &sub_spec, menu_layer);
+            sub_field_row(&ctx.app.look, sub, control, ctx.layout.compact_content)
+        }
+    }
+}
+
+fn sub_field_row(look: &Look, field: &SettingFieldSchema, control: El, compact: bool) -> El {
+    let label = text(field.label.clone())
+        .font(fonts::text(look))
+        .color(look.kit.c.text_base);
+    if compact {
+        col()
+            .w_full()
+            .min_w(0.0)
+            .gap(4.0)
+            .child(label)
+            .child(control)
+    } else {
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(12.0)
+            .items_center()
+            .child(col().grow(1.0).min_w(0.0).child(label))
+            .child(control)
+    }
+}
+
+fn prune_object_list_prefix(state: &mut super::PluginsPageState, prefix: &str) {
+    state.text_edits.retain(|k, _| !k.starts_with(prefix));
+    state.slider_fields.retain(|k, _| !k.starts_with(prefix));
+    state.number_fields.retain(|k, _| !k.starts_with(prefix));
+    state
+        .string_list_drafts
+        .retain(|k, _| !k.starts_with(prefix));
+    state.numeric_commits.retain(|k, _| !k.starts_with(prefix));
+    state.revealed_secrets.retain(|k| !k.starts_with(prefix));
+    if state
+        .open_choice_key
+        .as_deref()
+        .is_some_and(|k| k.starts_with(prefix))
+    {
+        state.close_popovers();
+    }
+}
+
+fn build_field_header(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>) -> El {
+    let look = &ctx.app.look;
+    let title = if spec.highlight_title {
+        ctx.search
+            .title(ctx.app, look, &spec.field.label, fonts::title(look))
+    } else {
+        text(spec.field.label.clone())
+            .font(fonts::title(look))
+            .color(look.kit.c.text_base)
+    };
+    let mut header = col().w_full().min_w(0.0).gap(2.0).child(title);
+    if let Some(desc) = spec.field.description.as_deref().filter(|s| !s.is_empty()) {
+        header = header.child(
+            text(desc.to_owned())
+                .font(fonts::description(look))
+                .color(look.kit.c.text_muted)
+                .wrap(),
+        );
+    }
+    header
+}
+
+fn field_option_row(
+    ctx: PageCtx<'_>,
+    spec: &FieldRenderSpec<'_>,
+    control: El,
+    stacked: bool,
+) -> El {
+    let look = &ctx.app.look;
+    let title = if spec.highlight_title {
+        ctx.search
+            .title(ctx.app, look, &spec.field.label, fonts::title(look))
+    } else {
+        text(spec.field.label.clone())
+            .font(fonts::title(look))
+            .color(look.kit.c.text_base)
+    };
+    let mut copy = if stacked {
+        col().w_full().min_w(0.0).gap(2.0)
+    } else {
+        col().grow(1.0).min_w(0.0).gap(2.0)
+    }
+    .child(title);
+    if let Some(desc) = spec.field.description.as_deref().filter(|s| !s.is_empty()) {
+        copy = copy.child(
+            text(desc.to_owned())
+                .font(fonts::description(look))
+                .color(look.kit.c.text_muted)
+                .wrap(),
+        );
+    }
+    let line = if stacked {
+        col()
+            .child(copy)
+            .child(col().w_full().min_w(0.0).child(control))
+    } else {
+        row().items_center().child(copy).child(control)
+    };
+    line.w_full()
+        .min_w(0.0)
+        .padding(ctx.layout.row_padding())
+        .gap(16.0)
+        .fill(Color::TRANSPARENT)
+}
+
+fn verbatim_option_row(
+    ctx: PageCtx<'_>,
+    title: &str,
+    description: Option<&str>,
+    control: El,
+    stacked: bool,
+) -> El {
+    let look = &ctx.app.look;
+    let mut copy = if stacked {
+        col().w_full().min_w(0.0).gap(2.0)
+    } else {
+        col().grow(1.0).min_w(0.0).gap(2.0)
+    }
+    .child(
+        text(title.to_owned())
+            .font(fonts::title(look))
+            .color(look.kit.c.text_base),
+    );
+    if let Some(desc) = description.filter(|s| !s.is_empty()) {
+        copy = copy.child(
+            text(desc.to_owned())
+                .font(fonts::description(look))
+                .color(look.kit.c.text_muted)
+                .wrap(),
+        );
+    }
+    let line = if stacked {
+        col()
+            .child(copy)
+            .child(col().w_full().min_w(0.0).child(control))
+    } else {
+        row().items_center().child(copy).child(control)
+    };
+    line.w_full()
+        .min_w(0.0)
+        .padding(ctx.layout.row_padding())
+        .gap(16.0)
+}

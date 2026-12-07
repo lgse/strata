@@ -593,6 +593,7 @@ pub(super) fn build_view(
         } => build_error_card(
             app,
             ErrorCardSpec {
+                plugin_id: &viewer.plugin_id,
                 plugin_name: &viewer.plugin_name,
                 message,
                 traceback,
@@ -630,6 +631,7 @@ fn on_panel_intent(app: &mut App, intent: LuauViewIntent, _tx: &mut Tx) {
 }
 
 struct ErrorCardSpec<'a> {
+    plugin_id: &'a str,
     plugin_name: &'a str,
     message: &'a str,
     traceback: &'a str,
@@ -693,6 +695,7 @@ fn build_error_card(app: &App, spec: ErrorCardSpec<'_>) -> El {
                 .children(build_traceback_block(look, spec.traceback))
                 .child(build_error_actions(
                     app,
+                    spec.plugin_id,
                     spec.traceback,
                     spec.can_fallback_builtin,
                 )),
@@ -729,7 +732,12 @@ fn build_traceback_block(look: &Look, traceback: &str) -> Option<El> {
     )
 }
 
-fn build_error_actions(app: &App, traceback: &str, can_fallback_builtin: bool) -> El {
+fn build_error_actions(
+    app: &App,
+    plugin_id: &str,
+    traceback: &str,
+    can_fallback_builtin: bool,
+) -> El {
     let look = &app.look;
     let mut actions = row().flex_wrap().gap(look.space.sm);
 
@@ -752,8 +760,11 @@ fn build_error_actions(app: &App, traceback: &str, can_fallback_builtin: bool) -
 
     if !app.browser.is_chooser_mode() {
         let label = tr("Open Settings");
+        let pid = plugin_id.to_owned();
         let btn = Button::new(&label)
-            .on_press_tx(crate::settings_dialog::open_settings_tx)
+            .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+                crate::settings_dialog::open_plugins_settings_tx(app, Some(&pid), tx);
+            })
             .build(&look.kit);
         actions = actions.child(buttons::on_return(PLUGIN_SETTINGS_BTN_KEY, btn));
     }
