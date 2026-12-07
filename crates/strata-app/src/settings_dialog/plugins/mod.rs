@@ -60,6 +60,8 @@ pub(super) struct PluginsPageState {
     later: Later<App>,
     observer: Option<ListenerGuard<PluginChangeCallback>>,
     pub(super) selected_id: Option<String>,
+    synced_plugin_id: Option<String>,
+    synced_revision: (u64, u64),
     pub(super) text_edits: HashMap<String, TextEdit>,
     pub(super) string_list_drafts: HashMap<String, TextEdit>,
     pub(super) slider_fields: HashMap<String, SliderFieldState>,
@@ -81,6 +83,8 @@ impl PluginsPageState {
             later,
             observer: None,
             selected_id: None,
+            synced_plugin_id: None,
+            synced_revision: (0, 0),
             text_edits: HashMap::new(),
             string_list_drafts: HashMap::new(),
             slider_fields: HashMap::new(),
@@ -137,6 +141,7 @@ impl PluginsPageState {
         self.number_fields.clear();
         self.numeric_commits.clear();
         self.revealed_secrets.clear();
+        self.synced_plugin_id = None;
         self.close_popovers();
         self.traceback_bar.release();
     }
@@ -144,6 +149,8 @@ impl PluginsPageState {
     pub(super) fn closed(&mut self) {
         self.observer = None;
         self.selected_id = None;
+        self.synced_plugin_id = None;
+        self.synced_revision = (0, 0);
         self.prune_transient_fields();
     }
 }
@@ -171,10 +178,8 @@ pub(super) fn ensure_observing(app: &mut App) {
 }
 
 pub(super) fn select_plugin(app: &mut App, plugin_id: &str) {
-    let changed = app.settings_dialog.plugins.selected_id.as_deref() != Some(plugin_id);
-    if changed {
+    if app.settings_dialog.plugins.selected_id.as_deref() != Some(plugin_id) {
         app.settings_dialog.plugins.selected_id = Some(plugin_id.to_owned());
-        app.settings_dialog.plugins.prune_transient_fields();
     }
     sync_selected_plugin_state(app);
 }
@@ -220,7 +225,7 @@ pub(super) fn poll(app: &mut App, _tx: &mut Tx) -> bool {
         commit(app, value);
     }
     if app.settings_dialog.page == super::PageId::Plugins {
-        sync_selected_plugin_state(app);
+        changed |= sync_selected_plugin_state(app);
     }
     changed
 }
@@ -238,58 +243,71 @@ pub(super) fn open_plugins_folder(app: &mut App) {
     app.open(Location::local(dir));
 }
 
-pub(super) fn sync_selected_plugin_state(app: &mut App) {
-    let descriptors = crate::plugins::service(app).descriptors();
-    let active = resolve_selected_descriptor(
-        app.settings_dialog.plugins.selected_id.as_deref(),
-        &descriptors,
-    );
+pub(super) fn sync_selected_plugin_state(app: &mut App) -> bool {
+    let service = crate::plugins::service(app);
+    let rev = service.ui_revision();
+    let descriptors = service.effective_descriptors();
+    let (_, active) = resolve_visible_and_active(app, &descriptors);
+    let active_id = active.map(|d| d.manifest.id.clone());
+    let active_changed = app.settings_dialog.plugins.synced_plugin_id != active_id;
+    let rev_changed = app.settings_dialog.plugins.synced_revision != rev;
+    if !active_changed && !rev_changed {
+        return false;
+    }
+    if active_changed {
+        app.settings_dialog.plugins.prune_transient_fields();
+        app.settings_dialog.plugins.synced_plugin_id = active_id;
+    }
+    app.settings_dialog.plugins.synced_revision = rev;
     match active {
         Some(desc) => fields::sync_schema_fields(&mut app.settings_dialog.plugins, desc),
         None => app.settings_dialog.plugins.prune_transient_fields(),
     }
+    true
 }
 
-pub(super) fn resolve_selected_descriptor<'a>(
-    selected_id: Option<&str>,
+fn plugin_matches_search_state(
+    app: &App,
+    search: &strata_components::controls::settings_search::SettingsSearch<App>,
+    searching: bool,
+    desc: &PluginDescriptor,
+) -> bool {
+    if !searching {
+        return true;
+    }
+    if search.shows_row(app, &plugin_target_id(&desc.manifest.id)) {
+        return true;
+    }
+    desc.manifest
+        .settings_schema
+        .iter()
+        .any(|field| search.shows_row(app, &setting_target_id(&desc.manifest.id, &field.key)))
+}
+
+fn resolve_visible_and_active<'a>(
+    app: &App,
     descriptors: &'a [PluginDescriptor],
-) -> Option<&'a PluginDescriptor> {
-    selected_id
-        .and_then(|sel| descriptors.iter().find(|d| d.manifest.id == sel))
-        .or_else(|| descriptors.first())
-}
-
-pub(super) fn plugin_matches_search(ctx: PageCtx<'_>, desc: &PluginDescriptor) -> bool {
-    if !ctx.app.settings_dialog.search.searching() {
-        return true;
-    }
-    if ctx
-        .search
-        .shows_row(ctx.app, &plugin_target_id(&desc.manifest.id))
-    {
-        return true;
-    }
-    desc.manifest.settings_schema.iter().any(|field| {
-        ctx.search
-            .shows_row(ctx.app, &setting_target_id(&desc.manifest.id, &field.key))
-    })
-}
-
-pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
-    let service = crate::plugins::service(ctx.app);
-    let descriptors = service.descriptors();
+) -> (Vec<&'a PluginDescriptor>, Option<&'a PluginDescriptor>) {
+    let search = super::controls::search_handle();
+    let searching = app.settings_dialog.search.searching();
     let visible: Vec<&PluginDescriptor> = descriptors
         .iter()
-        .filter(|desc| plugin_matches_search(ctx, desc))
+        .filter(|desc| plugin_matches_search_state(app, &search, searching, desc))
         .collect();
-    let active = ctx
-        .app
+    let active = app
         .settings_dialog
         .plugins
         .selected_id
         .as_deref()
         .and_then(|sel| visible.iter().copied().find(|d| d.manifest.id == sel))
         .or_else(|| visible.first().copied());
+    (visible, active)
+}
+
+pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
+    let service = crate::plugins::service(ctx.app);
+    let descriptors = service.effective_descriptors();
+    let (visible, active) = resolve_visible_and_active(ctx.app, &descriptors);
     let selected_id = active.map(|d| d.manifest.id.as_str());
 
     let mut items = Vec::new();

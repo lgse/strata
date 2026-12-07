@@ -162,6 +162,7 @@ pub(crate) struct PluginService {
     config: RefCell<PluginsConfig>,
     descriptors: Arc<RwLock<Arc<Vec<PluginDescriptor>>>>,
     revision: Arc<AtomicU64>,
+    ui_config_revision: Cell<u64>,
     theme: Arc<RwLock<ThemeInfo>>,
     globally_enabled: AtomicBool,
     listeners: Rc<Listeners<ChangeCallback>>,
@@ -253,6 +254,7 @@ impl PluginService {
             config: RefCell::new(config),
             descriptors,
             revision,
+            ui_config_revision: Cell::new(0),
             theme,
             globally_enabled: AtomicBool::new(true),
             listeners: Rc::new(Listeners::new()),
@@ -306,9 +308,51 @@ impl PluginService {
         )
     }
 
+    /// Snapshot of discovered plugins overlaid with the UI thread's latest saved `plugins.toml`
+    /// overrides (`enabled`, `override_builtin`, and merged `manifest.defaults` + `settings`),
+    /// avoiding stale reads while worker updates are still in flight.
+    pub(crate) fn effective_descriptors(&self) -> Vec<PluginDescriptor> {
+        let base = self.descriptors();
+        let cfg = self.config.borrow();
+        base.iter()
+            .map(|desc| {
+                let mut merged = desc.clone();
+                let is_bundled = matches!(merged.source, PluginSource::Bundled);
+                merged.enabled = cfg.effective_enabled(&merged.manifest.id, is_bundled);
+                merged.override_builtin = cfg.effective_override_builtin(
+                    &merged.manifest.id,
+                    merged
+                        .manifest
+                        .preview
+                        .as_ref()
+                        .is_some_and(|p| p.override_builtin),
+                );
+                let mut settings = merged.manifest.defaults.clone();
+                if let Some(entry) = cfg.plugins.get(&merged.manifest.id) {
+                    for (k, v) in &entry.settings {
+                        settings.insert(k.clone(), v.clone());
+                    }
+                }
+                merged.settings = settings;
+                merged
+            })
+            .collect()
+    }
+
     /// Monotonic revision counter bumped on every discovery, reload, health, or config change.
     pub(crate) fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
+    }
+
+    /// Combined `(worker_revision, ui_config_revision)` tracking both worker publishes and
+    /// synchronous UI-thread configuration edits.
+    pub(crate) fn ui_revision(&self) -> (u64, u64) {
+        (self.revision(), self.ui_config_revision.get())
+    }
+
+    fn bump_ui_config_revision(&self) {
+        let next = self.ui_config_revision.get().wrapping_add(1);
+        self.ui_config_revision.set(next);
     }
 
     /// User plugins directory (`$XDG_CONFIG_HOME/strata/plugins`).
@@ -346,6 +390,7 @@ impl PluginService {
             let mut cfg = self.config.borrow_mut();
             cfg.set_enabled(id, enabled);
         }
+        self.bump_ui_config_revision();
         self.save_config_async();
         let _ = self.worker_tx.send(WorkerCmd::SetEnabled {
             plugin_id: id.to_owned(),
@@ -359,6 +404,7 @@ impl PluginService {
             let mut cfg = self.config.borrow_mut();
             cfg.set_override_builtin(id, override_builtin);
         }
+        self.bump_ui_config_revision();
         self.save_config_async();
         let _ = self.worker_tx.send(WorkerCmd::SetOverrideBuiltin {
             plugin_id: id.to_owned(),
@@ -373,6 +419,7 @@ impl PluginService {
             cfg.set_setting(id, key, value);
             self.json_overrides_for(&cfg, id)
         };
+        self.bump_ui_config_revision();
         self.save_config_async();
         let _ = self.worker_tx.send(WorkerCmd::SetSetting {
             plugin_id: id.to_owned(),
@@ -386,6 +433,7 @@ impl PluginService {
             let mut cfg = self.config.borrow_mut();
             cfg.reset_plugin_settings(id);
         }
+        self.bump_ui_config_revision();
         self.save_config_async();
         let _ = self.worker_tx.send(WorkerCmd::ResetSettings {
             plugin_id: id.to_owned(),
@@ -420,6 +468,7 @@ impl PluginService {
             self.config.borrow().clone()
         });
         *self.config.borrow_mut() = fresh.clone();
+        self.bump_ui_config_revision();
         let (reply_tx, reply_rx) = mpsc::channel();
         if self
             .worker_tx

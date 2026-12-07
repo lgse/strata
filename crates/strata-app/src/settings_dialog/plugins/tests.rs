@@ -8,13 +8,17 @@ use rune::{Key, KeyEvent, Mods};
 use serde_json::{Value, json};
 use strata_core::model::Location;
 use strata_desktop::settings::plugins::load_plugins_config;
+use strata_plugin_ir::{SettingFieldKind, SettingFieldSchema};
 
 use super::super::{
     PageId,
-    tests::{click, element_help, has_state, press, type_text},
+    tests::{click, click_at, element_help, has_state, node_bounds, press, type_text},
+};
+use super::fields::{
+    NumericControlKind, default_object_for_fields, float_range, int_range, numeric_control_kind,
 };
 use super::list::{EMPTY_OPEN_FOLDER_KEY, OPEN_FOLDER_KEY};
-use super::schema_form::{COPY_TRACEBACK_KEY, ERROR_CARD_KEY};
+use super::schema_form::{COPY_TRACEBACK_KEY, ERROR_CARD_KEY, group_fields_by_section};
 use crate::{
     host::offscreen::Offscreen,
     plugins::{PluginService, TestServiceGuard, install_test_service},
@@ -75,6 +79,34 @@ fn is_mounted(host: &Offscreen, key: &str) -> bool {
     host.elements()
         .iter()
         .any(|el| !el.exiting && el.key.as_deref() == Some(key))
+}
+
+fn click_element(host: &mut Offscreen, key: &str) {
+    assert!(host.run_until(PATIENCE, |h| is_mounted(h, key)), "{key}");
+    for _ in 0..24 {
+        let r = host
+            .elements()
+            .into_iter()
+            .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+            .expect("mounted element")
+            .rect;
+        let pane = node_bounds(&host.tree(), "settings-page");
+        let visible = pane.is_none_or(|[_, py, _, ph]| r[1] >= py && r[1] + r[3] <= py + ph);
+        if r[2] > 0.0 && r[3] > 0.0 && visible {
+            click_at(host, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+            return;
+        }
+        let (wx, wy, dy) = pane.map_or((600.0, 380.0, -160.0), |[px, py, pw, ph]| {
+            (
+                px + pw - 8.0,
+                py + ph / 2.0,
+                if r[1] < py { 160.0 } else { -160.0 },
+            )
+        });
+        host.runtime().wheel(wx, wy, dy);
+        idle(host);
+    }
+    panic!("{key} never scrolled into settings-page viewport");
 }
 
 fn select_file(host: &mut Offscreen, loc: &Location) {
@@ -791,6 +823,487 @@ extensions = ["alp"]
                 Some("alpha.first")
             );
             assert!(is_mounted(&host, "settings-plugin-row-alpha.first"));
+        },
+    );
+}
+
+#[test]
+fn numeric_ranges_handle_extreme_equal_nonfinite_and_one_sided_bounds() {
+    let int_cases = [
+        (Some(5), Some(5), None),
+        (Some(10), Some(5), Some(2)),
+        (Some(i64::MIN), Some(i64::MAX), None),
+        (Some(i64::MAX), None, None),
+        (None, Some(i64::MIN), None),
+        (Some(i64::MAX), Some(i64::MAX), Some(i64::MAX)),
+        (Some(2_000_000), None, None),
+        (None, Some(-2_000_000), None),
+    ];
+    for (min, max, step) in int_cases {
+        let r = int_range(min, max, step);
+        assert!(r.min().is_finite() && r.max().is_finite());
+        assert!(r.min() < r.max(), "int_range({min:?}, {max:?}, {step:?})");
+        assert!((r.max() - r.min()).is_finite());
+    }
+    assert_eq!(int_range(Some(2_000_000), None, None).min(), 2_000_000.0);
+    assert_eq!(int_range(None, Some(-2_000_000), None).max(), -2_000_000.0);
+
+    let float_cases = [
+        (Some(0.5), Some(0.5), Some(0.1)),
+        (Some(-f64::MAX), Some(f64::MAX), Some(f64::MAX)),
+        (Some(f64::MAX), Some(f64::MAX), Some(1e-6)),
+        (Some(f64::NAN), Some(f64::INFINITY), Some(f64::NAN)),
+        (Some(f64::NEG_INFINITY), None, Some(0.0)),
+        (Some(2_000_000.0), None, None),
+        (None, Some(-2_000_000.0), None),
+    ];
+    for (min, max, step) in float_cases {
+        let r = float_range(min, max, step);
+        assert!(r.min().is_finite() && r.max().is_finite());
+        assert!(r.min() < r.max(), "float_range({min:?}, {max:?}, {step:?})");
+        assert!((r.max() - r.min()).is_finite());
+    }
+    assert_eq!(
+        float_range(Some(2_000_000.0), None, None).min(),
+        2_000_000.0
+    );
+    assert_eq!(
+        float_range(None, Some(-2_000_000.0), None).max(),
+        -2_000_000.0
+    );
+
+    assert_eq!(
+        numeric_control_kind(&SettingFieldKind::Int {
+            min: Some(i64::MAX - 10),
+            max: Some(i64::MAX),
+            step: Some(1),
+            unit: None,
+        }),
+        NumericControlKind::Stepper
+    );
+    assert_eq!(
+        numeric_control_kind(&SettingFieldKind::Float {
+            min: Some(f64::NAN),
+            max: Some(1.0),
+            step: None,
+            unit: None,
+        }),
+        NumericControlKind::Stepper
+    );
+
+    let defaults = default_object_for_fields(&[
+        SettingFieldSchema {
+            key: "nan_f".into(),
+            label: "NaN".into(),
+            description: None,
+            section: None,
+            kind: SettingFieldKind::Float {
+                min: Some(f64::NAN),
+                max: None,
+                step: None,
+                unit: None,
+            },
+        },
+        SettingFieldSchema {
+            key: "inf_f".into(),
+            label: "Inf".into(),
+            description: None,
+            section: None,
+            kind: SettingFieldKind::Float {
+                min: Some(f64::INFINITY),
+                max: None,
+                step: None,
+                unit: None,
+            },
+        },
+        SettingFieldSchema {
+            key: "ok_f".into(),
+            label: "Ok".into(),
+            description: None,
+            section: None,
+            kind: SettingFieldKind::Float {
+                min: Some(2.5),
+                max: None,
+                step: None,
+                unit: None,
+            },
+        },
+    ]);
+    assert_eq!(defaults.get("nan_f"), Some(&json!(0.0)));
+    assert_eq!(defaults.get("inf_f"), Some(&json!(0.0)));
+    assert_eq!(defaults.get("ok_f"), Some(&json!(2.5)));
+}
+
+#[test]
+fn live_search_syncs_newly_matched_plugin_controls_without_enter() {
+    hosted(
+        MODULE,
+        "live_search_syncs_newly_matched_plugin_controls_without_enter",
+        |mut host| {
+            let env = mount_plugins(&mut host, |_, user| {
+                write_plugin(
+                    user,
+                    "alpha.first",
+                    r#"
+api_version = 1
+id = "alpha.first"
+name = "Alpha First"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["alp"]
+[defaults]
+alpha_note = "alpha-default"
+[[settings_schema]]
+key = "alpha_note"
+label = "Alpha note"
+type = "string"
+"#,
+                    "return {}",
+                );
+                write_plugin(
+                    user,
+                    "beta.second",
+                    r#"
+api_version = 1
+id = "beta.second"
+name = "Beta Second"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["bet"]
+[defaults]
+zebra_note = "beta-default"
+[[settings_schema]]
+key = "zebra_note"
+label = "Zebra target"
+type = "string"
+"#,
+                    "return {}",
+                );
+            });
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-plugins");
+            click(&mut host, "settings-plugin-select-alpha.first");
+            assert_eq!(
+                host.app()
+                    .settings_dialog
+                    .plugins
+                    .text_edits
+                    .get("alpha.first:alpha_note")
+                    .map(|e| e.text.as_str()),
+                Some("alpha-default")
+            );
+
+            // Filter via live search without pressing Enter; beta.second becomes active and synced.
+            focus_key(&mut host, "settings-search-field");
+            type_text(&mut host, "Zebra target");
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
+                    .settings_dialog
+                    .plugins
+                    .text_edits
+                    .get("beta.second:zebra_note")
+                    .is_some_and(|e| e.text == "beta-default")
+                    && !h
+                        .app()
+                        .settings_dialog
+                        .plugins
+                        .text_edits
+                        .contains_key("alpha.first:alpha_note")
+            }));
+
+            set_input_text(
+                &mut host,
+                "settings-plugin-field-beta.second-zebra_note",
+                "edited-via-search",
+            );
+            assert!(host.run_until(PATIENCE, |_| {
+                descriptor_setting(&env.service, "beta.second", "zebra_note")
+                    == Some(json!("edited-via-search"))
+            }));
+        },
+    );
+}
+
+#[test]
+fn nested_object_list_edits_update_root_setting_at_depth_two() {
+    hosted(
+        MODULE,
+        "nested_object_list_edits_update_root_setting_at_depth_two",
+        |mut host| {
+            let env = mount_plugins(&mut host, |_, user| {
+                write_plugin(
+                    user,
+                    "nested.demo",
+                    r#"
+api_version = 1
+id = "nested.demo"
+name = "Nested Demo"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["nst"]
+[[settings_schema]]
+key = "groups"
+label = "Rule groups"
+type = "object_list"
+item_fields = [
+  { key = "title", label = "Title", type = "string" },
+  { key = "rules", label = "Rules", type = "object_list", item_fields = [
+    { key = "pattern", label = "Pattern", type = "string" },
+    { key = "weight", label = "Weight", type = "int", min = 1, max = 100, step = 1 },
+  ] },
+]
+"#,
+                    "return {}",
+                );
+            });
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-plugins");
+            click(&mut host, "settings-plugin-field-nested.demo-groups-add");
+            set_input_text(
+                &mut host,
+                "settings-plugin-field-nested.demo-groups-item-0-title",
+                "Sources",
+            );
+            click(
+                &mut host,
+                "settings-plugin-field-nested.demo-groups-item-0-rules-add",
+            );
+            set_input_text(
+                &mut host,
+                "settings-plugin-field-nested.demo-groups-item-0-rules-item-0-pattern",
+                "*.rs",
+            );
+            set_number_text(
+                &mut host,
+                "settings-plugin-field-nested.demo-groups-item-0-rules-item-0-weight-field",
+                "42",
+            );
+
+            let expected = json!([{
+                "title": "Sources",
+                "rules": [{ "pattern": "*.rs", "weight": 42 }]
+            }]);
+            assert!(host.run_until(PATIENCE, |_| {
+                descriptor_setting(&env.service, "nested.demo", "groups") == Some(expected.clone())
+            }));
+            strata_core::storage::writer::settle();
+            let saved = load_plugins_config(&env.cfg_path).expect("load plugins.toml");
+            let entry = saved.plugins.get("nested.demo").expect("nested.demo entry");
+            assert_eq!(entry.settings.get("groups"), Some(&expected));
+            assert!(!entry.settings.contains_key("rules"));
+        },
+    );
+}
+
+#[test]
+fn rapid_stepper_clicks_and_back_to_back_object_edits_do_not_clobber() {
+    hosted(
+        MODULE,
+        "rapid_stepper_clicks_and_back_to_back_object_edits_do_not_clobber",
+        |mut host| {
+            let env = mount_plugins(&mut host, |_, user| {
+                write_plugin(
+                    user,
+                    "rapid.demo",
+                    r#"
+api_version = 1
+id = "rapid.demo"
+name = "Rapid Demo"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["rpd"]
+[defaults]
+counter = 100
+pairs = [{ left = "a", right = "b" }]
+[[settings_schema]]
+key = "counter"
+label = "Counter"
+type = "int"
+min = 0
+max = 5000
+step = 10
+[[settings_schema]]
+key = "pairs"
+label = "Pairs"
+type = "object_list"
+item_fields = [
+  { key = "left", label = "Left", type = "string" },
+  { key = "right", label = "Right", type = "string" },
+]
+"#,
+                    "return {}",
+                );
+            });
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-plugins");
+            for _ in 0..4 {
+                click_element(
+                    &mut host,
+                    "settings-plugin-field-rapid.demo-counter-increase",
+                );
+            }
+            let effective_counter = env
+                .service
+                .effective_descriptors()
+                .into_iter()
+                .find(|d| d.manifest.id == "rapid.demo")
+                .and_then(|d| d.settings.get("counter").cloned());
+            assert_eq!(effective_counter, Some(json!(140)));
+
+            set_input_text(
+                &mut host,
+                "settings-plugin-field-rapid.demo-pairs-item-0-left",
+                "first",
+            );
+            set_input_text(
+                &mut host,
+                "settings-plugin-field-rapid.demo-pairs-item-0-right",
+                "second",
+            );
+
+            let expected_pairs = json!([{ "left": "first", "right": "second" }]);
+            assert!(host.run_until(PATIENCE, |_| {
+                descriptor_setting(&env.service, "rapid.demo", "counter") == Some(json!(140))
+                    && descriptor_setting(&env.service, "rapid.demo", "pairs")
+                        == Some(expected_pairs.clone())
+            }));
+        },
+    );
+}
+
+#[test]
+fn open_choice_popover_prunes_when_dropdown_field_disappears() {
+    hosted(
+        MODULE,
+        "open_choice_popover_prunes_when_dropdown_field_disappears",
+        |mut host| {
+            let mut plugin_dir = PathBuf::new();
+            let env = mount_plugins(&mut host, |_, user| {
+                plugin_dir = user.join("dropdown.demo");
+                write_plugin(
+                    user,
+                    "dropdown.demo",
+                    r#"
+api_version = 1
+id = "dropdown.demo"
+name = "Dropdown Demo"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["drp"]
+[defaults]
+palette = "a"
+[[settings_schema]]
+key = "palette"
+label = "Palette"
+type = "enum"
+options = [
+  { value = "a", label = "One" },
+  { value = "b", label = "Two" },
+  { value = "c", label = "Three" },
+  { value = "d", label = "Four" },
+]
+"#,
+                    "return {}",
+                );
+            });
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-plugins");
+            click(
+                &mut host,
+                "settings-plugin-choice-dropdown.demo:palette-toggle",
+            );
+            assert!(host.app().settings_dialog.plugins.popover_open());
+
+            // Hot-reload manifest without the 4-option dropdown -> open popover must close.
+            fs::write(
+                plugin_dir.join("manifest.toml"),
+                r#"
+api_version = 1
+id = "dropdown.demo"
+name = "Dropdown Demo"
+version = "1.0.1"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["drp"]
+"#,
+            )
+            .expect("rewrite manifest");
+            env.service.reload_plugin("dropdown.demo");
+            assert!(host.run_until(PATIENCE, |h| {
+                !h.app().settings_dialog.plugins.popover_open()
+            }));
+        },
+    );
+}
+
+#[test]
+fn default_schema_section_uses_uppercase_heading_and_never_collides_with_literal_settings() {
+    hosted(
+        MODULE,
+        "default_schema_section_uses_uppercase_heading_and_never_collides_with_literal_settings",
+        |mut host| {
+            let env = mount_plugins(&mut host, |_, user| {
+                write_plugin(
+                    user,
+                    "sections.demo",
+                    r#"
+api_version = 1
+id = "sections.demo"
+name = "Sections Demo"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["sec"]
+[[settings_schema]]
+key = "unsectioned"
+label = "Default option"
+type = "bool"
+[[settings_schema]]
+key = "explicit"
+label = "Explicit option"
+section = "Settings"
+type = "bool"
+"#,
+                    "return {}",
+                );
+            });
+
+            let descs = env.service.effective_descriptors();
+            let desc = descs
+                .iter()
+                .find(|d| d.manifest.id == "sections.demo")
+                .expect("sections.demo descriptor");
+            let groups = group_fields_by_section(&desc.manifest.settings_schema);
+            assert_eq!(groups.len(), 2);
+            assert_eq!(groups[0].0, None);
+            assert_eq!(groups[1].0, Some("Settings"));
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-plugins");
+            let tree = host.tree();
+            assert!(!view::all(&tree, &|n| view::text(n, "name") == "SETTINGS").is_empty());
+            assert!(
+                !view::all(&tree, &|n| {
+                    n["role"] == "label" && view::text(n, "name") == "Settings"
+                })
+                .is_empty()
+            );
         },
     );
 }

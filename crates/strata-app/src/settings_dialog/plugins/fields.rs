@@ -40,6 +40,9 @@ pub(super) type PressHandler = Rc<dyn Fn(&mut App, &mut Tx)>;
 
 const SLIDER_WIDTH: f32 = 180.0;
 const FIELD_SLOT_WIDTH: f32 = 72.0;
+const DEFAULT_SPAN: f64 = 1_000_000.0;
+const SAFE_NUMERIC_LIMIT: f64 = 1e12;
+const MIN_FLOAT_STEP: f64 = 1e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NumericControlKind {
@@ -59,13 +62,25 @@ pub(super) enum BadgeTone {
 pub(super) fn numeric_control_kind(kind: &SettingFieldKind) -> NumericControlKind {
     match kind {
         SettingFieldKind::Int { min, max, .. } => match (min, max) {
-            (Some(lo), Some(hi)) if hi > lo && hi.saturating_sub(*lo) <= 1000 => {
+            (Some(lo), Some(hi))
+                if hi > lo
+                    && hi.saturating_sub(*lo) <= 1000
+                    && (*lo as f64).abs() <= SAFE_NUMERIC_LIMIT
+                    && (*hi as f64).abs() <= SAFE_NUMERIC_LIMIT =>
+            {
                 NumericControlKind::Slider
             }
             _ => NumericControlKind::Stepper,
         },
         SettingFieldKind::Float { min, max, .. } => match (min, max) {
-            (Some(lo), Some(hi)) if lo.is_finite() && hi.is_finite() && hi > lo => {
+            (Some(lo), Some(hi))
+                if lo.is_finite()
+                    && hi.is_finite()
+                    && hi > lo
+                    && (hi - lo).is_finite()
+                    && lo.abs() <= SAFE_NUMERIC_LIMIT
+                    && hi.abs() <= SAFE_NUMERIC_LIMIT =>
+            {
                 NumericControlKind::Slider
             }
             _ => NumericControlKind::Stepper,
@@ -74,25 +89,50 @@ pub(super) fn numeric_control_kind(kind: &SettingFieldKind) -> NumericControlKin
     }
 }
 
-pub(super) fn int_range(min: Option<i64>, max: Option<i64>, step: Option<i64>) -> Range {
-    let st = step.unwrap_or(1).max(1) as f64;
-    let lo = min.unwrap_or(-1_000_000) as f64;
-    let mut hi = max.unwrap_or(1_000_000) as f64;
+fn clamp_safe(value: f64) -> f64 {
+    value.clamp(-SAFE_NUMERIC_LIMIT, SAFE_NUMERIC_LIMIT)
+}
+
+fn resolve_bounds(min: Option<f64>, max: Option<f64>, step: f64) -> (f64, f64) {
+    let span = DEFAULT_SPAN.max(step);
+    let (mut lo, mut hi) = match (min, max) {
+        (Some(lo), Some(hi)) => (clamp_safe(lo), clamp_safe(hi)),
+        (Some(lo), None) => {
+            let lo = clamp_safe(lo);
+            (lo, clamp_safe(lo + span))
+        }
+        (None, Some(hi)) => {
+            let hi = clamp_safe(hi);
+            (clamp_safe(hi - span), hi)
+        }
+        (None, None) => (-span, span),
+    };
+    let delta = step.max(lo.abs().max(hi.abs()) * 1e-9).max(MIN_FLOAT_STEP);
     if hi <= lo {
-        hi = lo + st;
+        hi = clamp_safe(lo + delta);
     }
+    if hi <= lo {
+        lo = clamp_safe(hi - delta);
+    }
+    (lo, hi)
+}
+
+pub(super) fn int_range(min: Option<i64>, max: Option<i64>, step: Option<i64>) -> Range {
+    let st = (step.unwrap_or(1).max(1) as f64).clamp(1.0, SAFE_NUMERIC_LIMIT);
+    let (lo, hi) = resolve_bounds(min.map(|v| v as f64), max.map(|v| v as f64), st);
     Range::new(lo, hi, st)
 }
 
 pub(super) fn float_range(min: Option<f64>, max: Option<f64>, step: Option<f64>) -> Range {
-    let lo = min.filter(|v| v.is_finite()).unwrap_or(-1_000_000.0);
-    let mut hi = max.filter(|v| v.is_finite()).unwrap_or(1_000_000.0);
-    let st = step
+    let min_f = min.filter(|v| v.is_finite());
+    let max_f = max.filter(|v| v.is_finite());
+    let explicit_step = step
         .filter(|s| s.is_finite() && *s > 0.0)
-        .unwrap_or_else(|| default_float_step(lo, hi));
-    if hi <= lo {
-        hi = lo + st;
-    }
+        .map(|s| s.clamp(MIN_FLOAT_STEP, SAFE_NUMERIC_LIMIT));
+    let provisional = explicit_step.unwrap_or(1.0);
+    let (lo, hi) = resolve_bounds(min_f, max_f, provisional);
+    let st = explicit_step
+        .unwrap_or_else(|| default_float_step(lo, hi).clamp(MIN_FLOAT_STEP, SAFE_NUMERIC_LIMIT));
     Range::new(lo, hi, st)
 }
 
@@ -126,33 +166,128 @@ pub(super) fn choice_toggle_key(choice_id: &str) -> String {
     format!("settings-plugin-choice-{choice_id}-toggle")
 }
 
-/// Commits a top-level setting value for `plugin_id` via `PluginService`.
-pub(super) fn commit_top_level_setting(app: &mut App, plugin_id: &str, key: &str, value: Value) {
-    crate::plugins::service(app).set_setting(plugin_id, key.to_owned(), value);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SettingPathStep {
+    Key(String),
+    Index(usize),
 }
 
-/// Commits a single field inside an `ObjectList` entry by reading the latest array snapshot.
-pub(super) fn commit_object_list_field(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SettingPath {
+    pub(super) plugin_id: String,
+    pub(super) root_key: String,
+    pub(super) steps: Vec<SettingPathStep>,
+}
+
+impl SettingPath {
+    pub(super) fn root(plugin_id: &str, root_key: &str) -> Self {
+        Self {
+            plugin_id: plugin_id.to_owned(),
+            root_key: root_key.to_owned(),
+            steps: Vec::new(),
+        }
+    }
+
+    pub(super) fn child_object_field(&self, index: usize, sub_key: &str) -> Self {
+        let mut steps = self.steps.clone();
+        steps.push(SettingPathStep::Index(index));
+        steps.push(SettingPathStep::Key(sub_key.to_owned()));
+        Self {
+            plugin_id: self.plugin_id.clone(),
+            root_key: self.root_key.clone(),
+            steps,
+        }
+    }
+}
+
+fn get_at_path<'a>(mut cursor: &'a Value, steps: &[SettingPathStep]) -> Option<&'a Value> {
+    for step in steps {
+        cursor = match step {
+            SettingPathStep::Key(key) => cursor.as_object()?.get(key)?,
+            SettingPathStep::Index(idx) => cursor.as_array()?.get(*idx)?,
+        };
+    }
+    Some(cursor)
+}
+
+fn set_at_path(mut cursor: &mut Value, steps: &[SettingPathStep], value: Value) -> bool {
+    let Some((last, prefix)) = steps.split_last() else {
+        *cursor = value;
+        return true;
+    };
+    for step in prefix {
+        cursor = match step {
+            SettingPathStep::Key(key) => {
+                match cursor.as_object_mut().and_then(|m| m.get_mut(key)) {
+                    Some(next) => next,
+                    None => return false,
+                }
+            }
+            SettingPathStep::Index(idx) => {
+                match cursor.as_array_mut().and_then(|a| a.get_mut(*idx)) {
+                    Some(next) => next,
+                    None => return false,
+                }
+            }
+        };
+    }
+    match last {
+        SettingPathStep::Key(key) => {
+            let Some(map) = cursor.as_object_mut() else {
+                return false;
+            };
+            map.insert(key.clone(), value);
+            true
+        }
+        SettingPathStep::Index(idx) => {
+            let Some(slot) = cursor.as_array_mut().and_then(|a| a.get_mut(*idx)) else {
+                return false;
+            };
+            *slot = value;
+            true
+        }
+    }
+}
+
+/// Commits a value at any valid schema nesting depth against the latest effective UI state.
+pub(super) fn commit_setting_path(app: &mut App, path: &SettingPath, value: Value) {
+    let service = crate::plugins::service(app);
+    if path.steps.is_empty() {
+        service.set_setting(&path.plugin_id, path.root_key.clone(), value);
+        return;
+    }
+    let descriptors = service.effective_descriptors();
+    let Some(mut root_val) = descriptors
+        .iter()
+        .find(|d| d.manifest.id == path.plugin_id)
+        .and_then(|d| d.settings.get(&path.root_key))
+        .cloned()
+    else {
+        return;
+    };
+    if set_at_path(&mut root_val, &path.steps, value) {
+        service.set_setting(&path.plugin_id, path.root_key.clone(), root_val);
+    }
+}
+
+/// Applies an in-place mutation to the latest effective array value at `path` and persists it.
+pub(super) fn mutate_array_at_path(
     app: &mut App,
-    plugin_id: &str,
-    list_key: &str,
-    index: usize,
-    sub_key: &str,
-    value: Value,
+    path: &SettingPath,
+    mutate: impl FnOnce(&mut Vec<Value>),
 ) {
     let service = crate::plugins::service(app);
-    let descriptors = service.descriptors();
-    let mut items: Vec<Value> = descriptors
+    let descriptors = service.effective_descriptors();
+    let mut items = descriptors
         .iter()
-        .find(|d| d.manifest.id == plugin_id)
-        .and_then(|d| d.settings.get(list_key))
+        .find(|d| d.manifest.id == path.plugin_id)
+        .and_then(|d| d.settings.get(&path.root_key))
+        .and_then(|root| get_at_path(root, &path.steps))
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if let Some(Value::Object(obj)) = items.get_mut(index) {
-        obj.insert(sub_key.to_owned(), value);
-        service.set_setting(plugin_id, list_key.to_owned(), Value::Array(items));
-    }
+    mutate(&mut items);
+    commit_setting_path(app, path, Value::Array(items));
 }
 
 pub(super) fn default_object_for_fields(item_fields: &[SettingFieldSchema]) -> Map<String, Value> {
@@ -161,7 +296,9 @@ pub(super) fn default_object_for_fields(item_fields: &[SettingFieldSchema]) -> M
         let value = match &field.kind {
             SettingFieldKind::Bool => Value::Bool(false),
             SettingFieldKind::Int { min, .. } => json!(min.unwrap_or(0)),
-            SettingFieldKind::Float { min, .. } => json!(min.unwrap_or(0.0)),
+            SettingFieldKind::Float { min, .. } => {
+                json!(min.filter(|v| v.is_finite()).unwrap_or(0.0))
+            }
             SettingFieldKind::Enum { options } => Value::String(
                 options
                     .first()
@@ -182,6 +319,7 @@ struct SyncTracker {
     numbers: HashSet<String>,
     texts: HashSet<String>,
     drafts: HashSet<String>,
+    choices: HashSet<String>,
 }
 
 impl SyncTracker {
@@ -191,6 +329,7 @@ impl SyncTracker {
             numbers: HashSet::new(),
             texts: HashSet::new(),
             drafts: HashSet::new(),
+            choices: HashSet::new(),
         }
     }
 }
@@ -202,12 +341,8 @@ pub(super) fn sync_schema_fields(state: &mut PluginsPageState, desc: &PluginDesc
     for field in &desc.manifest.settings_schema {
         let current = desc.settings.get(&field.key);
         let state_key = field_state_key(plugin_id, &field.key);
-        let pid = plugin_id.to_owned();
-        let fkey = field.key.clone();
-        let commit: ValueCommitFn = Rc::new(move |app, val| {
-            commit_top_level_setting(app, &pid, &fkey, val);
-        });
-        sync_single_field(state, &mut active, (&state_key, field, current), commit);
+        let path = SettingPath::root(plugin_id, &field.key);
+        sync_single_field(state, &mut active, (&state_key, &path, field, current));
     }
     prune_inactive_fields(state, &active);
 }
@@ -215,12 +350,18 @@ pub(super) fn sync_schema_fields(state: &mut PluginsPageState, desc: &PluginDesc
 fn sync_single_field(
     state: &mut PluginsPageState,
     active: &mut SyncTracker,
-    (state_key, field, current): (&str, &SettingFieldSchema, Option<&Value>),
-    commit: ValueCommitFn,
+    (state_key, path, field, current): (&str, &SettingPath, &SettingFieldSchema, Option<&Value>),
 ) {
     match &field.kind {
         SettingFieldKind::Int { .. } | SettingFieldKind::Float { .. } => {
+            let path_owned = path.clone();
+            let commit: ValueCommitFn = Rc::new(move |app, val| {
+                commit_setting_path(app, &path_owned, val);
+            });
             sync_numeric_field(state, active, (state_key, field, current), commit);
+        }
+        SettingFieldKind::Enum { options } if options.len() > 3 => {
+            active.choices.insert(state_key.to_owned());
         }
         SettingFieldKind::String { .. } => {
             let value = current.and_then(Value::as_str).unwrap_or("");
@@ -242,7 +383,7 @@ fn sync_single_field(
         }
         SettingFieldKind::ObjectList { item_fields } => {
             if let Some(items) = current.and_then(Value::as_array) {
-                sync_object_list_items(state, active, (state_key, &field.key, item_fields, items));
+                sync_object_list_items(state, active, (state_key, path, item_fields, items));
             }
         }
         SettingFieldKind::Bool | SettingFieldKind::Enum { .. } => {}
@@ -302,28 +443,20 @@ fn sync_numeric_field(
 fn sync_object_list_items(
     state: &mut PluginsPageState,
     active: &mut SyncTracker,
-    (list_state_key, list_field_key, item_fields, items): (
+    (list_state_key, list_path, item_fields, items): (
         &str,
-        &str,
+        &SettingPath,
         &[SettingFieldSchema],
         &[Value],
     ),
 ) {
-    let Some((plugin_id, _)) = list_state_key.split_once(':') else {
-        return;
-    };
     for (idx, item) in items.iter().enumerate() {
         let obj = item.as_object();
         for sub in item_fields {
             let sub_key = format!("{list_state_key}:{idx}:{}", sub.key);
+            let sub_path = list_path.child_object_field(idx, &sub.key);
             let sub_val = obj.and_then(|map| map.get(&sub.key));
-            let pid = plugin_id.to_owned();
-            let lkey = list_field_key.to_owned();
-            let skey = sub.key.clone();
-            let sub_commit: ValueCommitFn = Rc::new(move |app, val| {
-                commit_object_list_field(app, &pid, &lkey, idx, &skey, val);
-            });
-            sync_single_field(state, active, (&sub_key, sub, sub_val), sub_commit);
+            sync_single_field(state, active, (&sub_key, &sub_path, sub, sub_val));
         }
     }
 }
@@ -386,6 +519,13 @@ fn prune_inactive_fields(state: &mut PluginsPageState, active: &SyncTracker) {
         .numeric_commits
         .retain(|k, _| active.sliders.contains(k) || active.numbers.contains(k));
     state.revealed_secrets.retain(|k| active.texts.contains(k));
+    if state
+        .open_choice_key
+        .as_deref()
+        .is_some_and(|key| !active.choices.contains(key))
+    {
+        state.close_popovers();
+    }
 }
 
 pub(super) struct KeyedSliderSpec {

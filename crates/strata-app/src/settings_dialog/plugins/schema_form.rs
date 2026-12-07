@@ -25,9 +25,9 @@ use super::super::{
 };
 use super::fields::{
     IconActionSpec, KeyedChoiceSpec, KeyedNumberSpec, KeyedSliderSpec, KeyedTextSpec,
-    NumericControlKind, commit_object_list_field, commit_top_level_setting,
-    default_object_for_fields, field_state_key, icon_action_button, keyed_choice_menu,
-    keyed_number_field, keyed_slider_field, keyed_text_input, numeric_control_kind,
+    NumericControlKind, SettingPath, commit_setting_path, default_object_for_fields,
+    field_state_key, icon_action_button, keyed_choice_menu, keyed_number_field, keyed_slider_field,
+    keyed_text_input, mutate_array_at_path, numeric_control_kind,
 };
 use super::{NumericCommitFn, setting_target_id};
 use crate::{
@@ -268,6 +268,7 @@ fn build_behavior_section(
             .on_press_tx(move |app: &mut App, _: &mut Tx| {
                 crate::plugins::service(app).reset_settings(&pid);
                 app.settings_dialog.plugins.prune_transient_fields();
+                super::sync_selected_plugin_state(app);
             })
             .build(&look.kit);
         let control = buttons::on_return(
@@ -317,7 +318,7 @@ fn build_schema_sections(
 
     let groups = group_fields_by_section(&desc.manifest.settings_schema);
     let mut out = Vec::new();
-    for (section_label, fields) in groups {
+    for (section_key, fields) in groups {
         let mut rows = Vec::new();
         for field in fields {
             let target = setting_target_id(&desc.manifest.id, &field.key);
@@ -325,17 +326,17 @@ fn build_schema_sections(
                 continue;
             }
             let current = desc.settings.get(&field.key);
-            let pid = desc.manifest.id.clone();
-            let fkey = field.key.clone();
+            let path = SettingPath::root(&desc.manifest.id, &field.key);
+            let path_for_commit = path.clone();
             let commit: CommitValueFn = Rc::new(move |app, val| {
-                commit_top_level_setting(app, &pid, &fkey, val);
+                commit_setting_path(app, &path_for_commit, val);
             });
             let state_key = field_state_key(&desc.manifest.id, &field.key);
             let el_prefix = format!("settings-plugin-field-{}-{}", desc.manifest.id, field.key);
             let row_el = render_schema_field_row(
                 ctx,
                 FieldRenderSpec {
-                    plugin_id: &desc.manifest.id,
+                    path,
                     state_key: &state_key,
                     element_prefix: &el_prefix,
                     field,
@@ -348,29 +349,28 @@ fn build_schema_sections(
             rows.push(ctx.search.row(ctx.app, look, &target, row_el));
         }
         if let Some(card) = group_card(look, rows) {
-            out.push(section_title_text(look, section_label, 24.0));
+            let heading = section_key.map_or_else(|| tr("SETTINGS"), str::to_owned);
+            out.push(section_title_text(look, heading, 24.0));
             out.push(card);
         }
     }
     out
 }
 
-fn group_fields_by_section<'a>(
+pub(super) fn group_fields_by_section<'a>(
     schema: &'a [SettingFieldSchema],
-) -> Vec<(String, Vec<&'a SettingFieldSchema>)> {
-    let default_label = tr("Settings");
-    let mut groups: Vec<(String, Vec<&'a SettingFieldSchema>)> = Vec::new();
+) -> Vec<(Option<&'a str>, Vec<&'a SettingFieldSchema>)> {
+    let mut groups: Vec<(Option<&'a str>, Vec<&'a SettingFieldSchema>)> = Vec::new();
     for field in schema {
-        let label = field
+        let key = field
             .section
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(|| default_label.clone(), str::to_owned);
-        if let Some((_, list)) = groups.iter_mut().find(|(existing, _)| existing == &label) {
+            .filter(|s| !s.is_empty());
+        if let Some((_, list)) = groups.iter_mut().find(|(existing, _)| *existing == key) {
             list.push(field);
         } else {
-            groups.push((label, vec![field]));
+            groups.push((key, vec![field]));
         }
     }
     groups
@@ -386,7 +386,7 @@ fn section_title_text(look: &Look, heading: String, top_pad: f32) -> El {
 }
 
 struct FieldRenderSpec<'a> {
-    plugin_id: &'a str,
+    path: SettingPath,
     state_key: &'a str,
     element_prefix: &'a str,
     field: &'a SettingFieldSchema,
@@ -574,7 +574,7 @@ fn render_string_list_row(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>) -> El {
                 .collect()
         })
         .unwrap_or_default();
-    let input_row = build_string_list_input_row(app, spec, items.clone());
+    let input_row = build_string_list_input_row(app, spec);
     let list_el = build_string_list_items(&app.look, spec, &items);
 
     col()
@@ -587,7 +587,7 @@ fn render_string_list_row(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>) -> El {
         .child(list_el)
 }
 
-fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>, items: Vec<String>) -> El {
+fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>) -> El {
     let look = &app.look;
     let kit = &look.kit;
     let draft_key = spec.state_key.to_owned();
@@ -597,7 +597,7 @@ fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>, items: Vec
         .string_list_drafts
         .get(&draft_key)
         .unwrap_or(&app.settings_dialog.plugins.fallback_text);
-    let add_handler = make_string_list_adder(draft_key.clone(), items, Rc::clone(&spec.commit));
+    let add_handler = make_string_list_adder(draft_key.clone(), spec.path.clone());
     let add_on_enter = Rc::clone(&add_handler);
     let dk_edit = draft_key;
     let input = TextInput::new(draft_edit)
@@ -636,11 +636,7 @@ fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>, items: Vec
         ))
 }
 
-fn make_string_list_adder(
-    draft_key: String,
-    items: Vec<String>,
-    commit: CommitValueFn,
-) -> Rc<dyn Fn(&mut App)> {
+fn make_string_list_adder(draft_key: String, path: SettingPath) -> Rc<dyn Fn(&mut App)> {
     Rc::new(move |app: &mut App| {
         let draft = app
             .settings_dialog
@@ -651,8 +647,6 @@ fn make_string_list_adder(
         if draft.is_empty() {
             return;
         }
-        let mut next = items.clone();
-        next.push(draft);
         if let Some(edit) = app
             .settings_dialog
             .plugins
@@ -661,10 +655,8 @@ fn make_string_list_adder(
         {
             edit.replace_text("");
         }
-        commit(
-            app,
-            Value::Array(next.into_iter().map(Value::String).collect()),
-        );
+        mutate_array_at_path(app, &path, |items| items.push(Value::String(draft)));
+        super::sync_selected_plugin_state(app);
     })
 }
 
@@ -684,9 +676,7 @@ fn build_string_list_items(look: &Look, spec: &FieldRenderSpec<'_>, items: &[Str
             .iter()
             .enumerate()
             .map(|(idx, item)| {
-                let mut after = items.to_vec();
-                after.remove(idx);
-                let commit = Rc::clone(&spec.commit);
+                let rm_path = spec.path.clone();
                 let rm = icon_action_button(
                     look,
                     IconActionSpec {
@@ -696,8 +686,12 @@ fn build_string_list_items(look: &Look, spec: &FieldRenderSpec<'_>, items: &[Str
                         glyph: IconName::Trash,
                         danger: true,
                         on_press: Rc::new(move |app, _| {
-                            let arr = after.iter().cloned().map(Value::String).collect();
-                            commit(app, Value::Array(arr));
+                            mutate_array_at_path(app, &rm_path, |arr| {
+                                if idx < arr.len() {
+                                    arr.remove(idx);
+                                }
+                            });
+                            super::sync_selected_plugin_state(app);
                         }),
                     },
                 );
@@ -774,21 +768,20 @@ fn render_object_list_row(
                 ctx,
                 spec,
                 item_fields,
-                (&objects, idx, obj),
+                (idx, obj),
                 menu_layer,
             ));
         }
     }
 
-    let add_commit = Rc::clone(&spec.commit);
+    let add_path = spec.path.clone();
     let add_fields = item_fields.to_vec();
-    let add_objects = objects;
     let add_btn = form_button(tr("Add entry"))
         .on_press_tx(move |app: &mut App, _: &mut Tx| {
-            let mut next = add_objects.clone();
-            next.push(default_object_for_fields(&add_fields));
-            let arr = next.into_iter().map(Value::Object).collect();
-            add_commit(app, Value::Array(arr));
+            mutate_array_at_path(app, &add_path, |items| {
+                items.push(Value::Object(default_object_for_fields(&add_fields)));
+            });
+            super::sync_selected_plugin_state(app);
         })
         .build(&look.kit);
     let add_el = buttons::on_return(
@@ -810,15 +803,11 @@ fn build_object_list_card(
     ctx: PageCtx<'_>,
     spec: &FieldRenderSpec<'_>,
     item_fields: &[SettingFieldSchema],
-    (all_objects, idx, obj): (
-        &[serde_json::Map<String, Value>],
-        usize,
-        &serde_json::Map<String, Value>,
-    ),
+    (idx, obj): (usize, &serde_json::Map<String, Value>),
     menu_layer: &mut Vec<El>,
 ) -> El {
     let look = &ctx.app.look;
-    let card_header = build_object_card_header(look, spec, all_objects, idx);
+    let card_header = build_object_card_header(look, spec, idx);
     let mut sub_rows = col().w_full().min_w(0.0).gap(8.0);
     for sub in item_fields {
         sub_rows = sub_rows.child(build_object_sub_field(
@@ -841,15 +830,8 @@ fn build_object_list_card(
         .child(sub_rows)
 }
 
-fn build_object_card_header(
-    look: &Look,
-    spec: &FieldRenderSpec<'_>,
-    all_objects: &[serde_json::Map<String, Value>],
-    idx: usize,
-) -> El {
-    let mut after_rm = all_objects.to_vec();
-    after_rm.remove(idx);
-    let rm_commit = Rc::clone(&spec.commit);
+fn build_object_card_header(look: &Look, spec: &FieldRenderSpec<'_>, idx: usize) -> El {
+    let rm_path = spec.path.clone();
     let rm_prefix = format!("{}:", spec.state_key);
     let remove_btn = icon_action_button(
         look,
@@ -861,8 +843,12 @@ fn build_object_card_header(
             danger: true,
             on_press: Rc::new(move |app, _| {
                 prune_object_list_prefix(&mut app.settings_dialog.plugins, &rm_prefix);
-                let arr = after_rm.iter().cloned().map(Value::Object).collect();
-                rm_commit(app, Value::Array(arr));
+                mutate_array_at_path(app, &rm_path, |items| {
+                    if idx < items.len() {
+                        items.remove(idx);
+                    }
+                });
+                super::sync_selected_plugin_state(app);
             }),
         },
     );
@@ -886,14 +872,13 @@ fn build_object_sub_field(
 ) -> El {
     let sub_state_key = format!("{}:{idx}:{}", spec.state_key, sub.key);
     let sub_el_prefix = format!("{}-item-{idx}-{}", spec.element_prefix, sub.key);
-    let pid = spec.plugin_id.to_owned();
-    let list_key = spec.field.key.clone();
-    let sub_key = sub.key.clone();
+    let sub_path = spec.path.child_object_field(idx, &sub.key);
+    let path_for_commit = sub_path.clone();
     let sub_commit: CommitValueFn = Rc::new(move |app, val| {
-        commit_object_list_field(app, &pid, &list_key, idx, &sub_key, val);
+        commit_setting_path(app, &path_for_commit, val);
     });
     let sub_spec = FieldRenderSpec {
-        plugin_id: spec.plugin_id,
+        path: sub_path,
         state_key: &sub_state_key,
         element_prefix: &sub_el_prefix,
         field: sub,
