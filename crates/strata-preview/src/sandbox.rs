@@ -23,6 +23,7 @@ pub mod browser;
 pub mod media;
 pub mod metadata;
 mod model;
+pub mod plugin_process;
 pub mod raw_metadata;
 pub mod runtime;
 
