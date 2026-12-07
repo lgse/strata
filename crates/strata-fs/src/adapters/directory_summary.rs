@@ -7,12 +7,12 @@ use std::{
     collections::HashSet,
     future::Future,
     path::PathBuf,
-    pin::Pin,
     rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -64,6 +64,7 @@ const DIRECTORY_ATTRIBUTES: &str =
     "standard::name,standard::type,standard::is-symlink,standard::size,standard::is-hidden";
 const ENUMERATION_BATCH_SIZE: i32 = 512;
 const PROGRESS_BATCH_SIZE: usize = 64;
+const PARALLEL_DIRECTORIES: usize = 8;
 const MAX_DEPTH: usize = 64;
 const TIME_BUDGET: Duration = Duration::from_secs(300);
 const IO_TIMEOUT: Duration = mount_lanes::NOT_RESPONDING_AFTER;
@@ -505,12 +506,84 @@ fn apply_batch_error(
     Ok(())
 }
 
+/// Polls independent futures together and keeps their results in input order.
+async fn measure_concurrently(
+    futures: impl IntoIterator<Item = impl Future<Output = DirectorySummary>>,
+) -> Vec<DirectorySummary> {
+    let mut pending: Vec<_> = futures.into_iter().map(Box::pin).collect();
+    let mut results = vec![None; pending.len()];
+    std::future::poll_fn(|cx| {
+        for (result, future) in results.iter_mut().zip(pending.iter_mut()) {
+            if result.is_none()
+                && let Poll::Ready(measured) = future.as_mut().poll(cx)
+            {
+                *result = Some(measured);
+            }
+        }
+        if results.iter().all(Option::is_some) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+    results.into_iter().map(Option::unwrap).collect()
+}
+
+/// Measures queued siblings before the walk reaches entries after them.
+///
+/// Draining here keeps the old stop-on-stall order: a stalled child prevents later siblings
+/// from being read. Remote lanes stay sequential, so a stall cannot open a second sibling.
+async fn drain_directories(
+    scope: &WalkScope,
+    enumerator: &Closing<gio::FileEnumerator>,
+    pending: &mut Vec<(gio::File, gio::FileInfo)>,
+    summary: &mut DirectorySummary,
+) -> Result<bool, glib::Error> {
+    if pending.is_empty() {
+        return Ok(true);
+    }
+    if scope.budget.stopped() || scope.budget.lane_stalled() {
+        summary.issues.unreadable = true;
+        return Ok(false);
+    }
+    if scope.budget.exhausted() {
+        summary.issues.timed_out = true;
+        return Ok(false);
+    }
+    let measured = measure_concurrently(pending.drain(..).map(|(file, info)| {
+        measure_entry(
+            file,
+            info,
+            scope.depth,
+            scope.hidden_ancestor,
+            scope.budget.clone(),
+        )
+    }))
+    .await;
+    for part in measured {
+        summary.include(part);
+    }
+    if scope.budget.lane_stalled() {
+        summary.issues.unreadable = true;
+        return Ok(false);
+    }
+    scope.budget.report_progress();
+    if enumerator.is_closed() {
+        summary.issues.unreadable = true;
+        return Ok(false);
+    }
+    glib::timeout_future(Duration::ZERO).await;
+    Ok(true)
+}
+
 async fn measure_batch(
     scope: &WalkScope,
     enumerator: &Closing<gio::FileEnumerator>,
     children: Vec<gio::FileInfo>,
     summary: &mut DirectorySummary,
 ) -> Result<bool, glib::Error> {
+    let mut pending = Vec::new();
     for (index, info) in children.into_iter().enumerate() {
         if scope.budget.stopped() || scope.budget.lane_stalled() {
             summary.issues.unreadable = true;
@@ -520,16 +593,36 @@ async fn measure_batch(
             summary.issues.timed_out = true;
             return Ok(false);
         }
-        summary.include(
-            measure_entry(
-                scope.directory.child(info.name()),
-                info,
-                scope.depth,
-                scope.hidden_ancestor,
-                scope.budget.clone(),
-            )
-            .await?,
-        );
+        let file = scope.directory.child(info.name());
+        let is_directory = info.file_type() == gio::FileType::Directory;
+        let parallel = is_directory
+            && !info_is_symlink(&info)
+            && scope.directory.is_native()
+            && file.is_native()
+            && scope.depth < scope.budget.max_depth
+            && !scope.budget.is_nested_mount(&file);
+        if parallel {
+            pending.push((file, info));
+            if pending.len() == PARALLEL_DIRECTORIES
+                && !drain_directories(scope, enumerator, &mut pending, summary).await?
+            {
+                return Ok(false);
+            }
+        } else {
+            if !drain_directories(scope, enumerator, &mut pending, summary).await? {
+                return Ok(false);
+            }
+            summary.include(
+                measure_entry(
+                    file,
+                    info,
+                    scope.depth,
+                    scope.hidden_ancestor,
+                    scope.budget.clone(),
+                )
+                .await,
+            );
+        }
         if scope.budget.lane_stalled() {
             summary.issues.unreadable = true;
             return Ok(false);
@@ -545,7 +638,7 @@ async fn measure_batch(
             glib::timeout_future(Duration::ZERO).await;
         }
     }
-    Ok(true)
+    drain_directories(scope, enumerator, &mut pending, summary).await
 }
 
 async fn measure_children(
@@ -649,52 +742,54 @@ async fn measure_nested_mount(
     summary
 }
 
-type MeasurementFuture = Pin<Box<dyn Future<Output = Result<DirectorySummary, glib::Error>>>>;
-
-fn measure_entry(
+/// Counts one entry and, for a directory, measures its subtree.
+///
+/// Only the subtree gets boxed, so files cost no allocation and the recursion stays finite.
+async fn measure_entry(
     file: gio::File,
     info: gio::FileInfo,
     depth: usize,
     hidden_ancestor: bool,
     budget: Rc<MeasurementBudget>,
-) -> MeasurementFuture {
-    Box::pin(async move {
-        let is_directory = info.file_type() == gio::FileType::Directory;
-        let is_hidden = hidden_ancestor || info_is_hidden(&info);
-        let mut summary = DirectorySummary {
-            item_count: 1,
-            total_size: if info.file_type() == gio::FileType::Regular
-                && info.has_attribute(gio::FILE_ATTRIBUTE_STANDARD_SIZE)
-            {
-                info.size().max(0) as u64
-            } else {
-                0
-            },
-            visible_file_count: usize::from(!is_hidden && !is_directory),
-            visible_folder_count: usize::from(!is_hidden && is_directory),
-            issues: MeasurementIssues::default(),
-        };
-        let mut total = budget.total.get();
-        total.include(summary);
-        budget.total.set(total);
-        if is_directory && !info_is_symlink(&info) {
-            if depth >= budget.max_depth {
-                summary.issues.depth_limited = true;
-            } else if budget.exhausted() {
-                summary.issues.timed_out = true;
-            } else if let Ok(_hold) = budget.hold(&file) {
-                let children = if budget.is_nested_mount(&file) {
-                    measure_nested_mount(&file, depth + 1, is_hidden, budget).await
+) -> DirectorySummary {
+    let is_directory = info.file_type() == gio::FileType::Directory;
+    let is_hidden = hidden_ancestor || info_is_hidden(&info);
+    let mut summary = DirectorySummary {
+        item_count: 1,
+        total_size: if info.file_type() == gio::FileType::Regular
+            && info.has_attribute(gio::FILE_ATTRIBUTE_STANDARD_SIZE)
+        {
+            info.size().max(0) as u64
+        } else {
+            0
+        },
+        visible_file_count: usize::from(!is_hidden && !is_directory),
+        visible_folder_count: usize::from(!is_hidden && is_directory),
+        issues: MeasurementIssues::default(),
+    };
+    let mut total = budget.total.get();
+    total.include(summary);
+    budget.total.set(total);
+    if is_directory && !info_is_symlink(&info) {
+        if depth >= budget.max_depth {
+            summary.issues.depth_limited = true;
+        } else if budget.exhausted() {
+            summary.issues.timed_out = true;
+        } else if let Ok(_hold) = budget.hold(&file) {
+            let children = Box::pin(async {
+                if budget.is_nested_mount(&file) {
+                    measure_nested_mount(&file, depth + 1, is_hidden, budget.clone()).await
                 } else {
-                    measure_directory_children(&file, depth + 1, is_hidden, budget).await
-                };
-                summary.include(children);
-            } else {
-                summary.issues.unreadable = true;
-            }
+                    measure_directory_children(&file, depth + 1, is_hidden, budget.clone()).await
+                }
+            })
+            .await;
+            summary.include(children);
+        } else {
+            summary.issues.unreadable = true;
         }
-        Ok(summary)
-    })
+    }
+    summary
 }
 
 #[cfg(test)]

@@ -226,9 +226,36 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
             0,
             false,
             MeasurementBudget::for_test(|_| {}),
-        ))
-        .expect("m");
+        ));
     }
     glib::log_remove_handler(Some("GLib-GIO"), handler);
     assert!(logs.lock().expect("l").is_empty());
+}
+
+#[test]
+fn parallel_local_siblings_keep_visible_counts_and_hidden_sizes() {
+    crate::test_support::isolated_test(
+        "adapters::directory_summary::tests::parallel_local_siblings_keep_visible_counts_and_hidden_sizes",
+        || {
+            let ctx = PrivateContext::new();
+            let root = tempfile::tempdir().expect("fixture");
+            let siblings = PARALLEL_DIRECTORIES * 3;
+            for i in 0..siblings {
+                let folder = root.path().join(format!("d-{i}"));
+                fs::create_dir_all(folder.join("inner")).expect("d");
+                fs::write(folder.join("inner/file"), b"1234").expect("f");
+                fs::write(folder.join(".hidden"), b"12").expect("h");
+            }
+            fs::write(root.path().join("top"), b"abc").expect("top");
+
+            let summary = ctx
+                .block_on(summarize_directory(&gio::File::for_path(root.path())))
+                .expect("summary");
+            assert!(!summary.truncated());
+            assert_eq!(summary.item_count, 1 + 4 * siblings);
+            assert_eq!(summary.total_size, 3 + 6 * siblings as u64);
+            assert_eq!(summary.visible_file_count, 1 + siblings);
+            assert_eq!(summary.visible_folder_count, 2 * siblings);
+        },
+    );
 }
