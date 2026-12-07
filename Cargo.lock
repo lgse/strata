@@ -4856,7 +4856,9 @@ version = "0.0.1"
 dependencies = [
  "rune",
  "rune-kit",
+ "serde_json",
  "strata-kit",
+ "strata-plugin-ir",
  "syntect",
  "two-face",
  "unicode-segmentation",
@@ -4962,6 +4964,7 @@ dependencies = [
  "strata-components",
  "strata-kit",
  "strata-platform",
+ "strata-plugin-ir",
  "strata-test-peer",
  "swash",
 ]

@@ -127,6 +127,7 @@ pub(super) const fn index(name: IconName) -> usize {
         IconName::Smartphone => i::STRATA_SMARTPHONE,
         IconName::GitBranch => i::STRATA_GIT_BRANCH,
         IconName::Blocks => i::STRATA_BLOCKS,
+        IconName::Puzzle => i::STRATA_KIT_PUZZLE,
         IconName::StrataLogo => i::STRATA_LOGO,
 
         // Media.

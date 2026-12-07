@@ -296,7 +296,7 @@ fn field_height(look: &Look) -> f32 {
     (look.frame.control + look.space.md).max(32.0)
 }
 
-pub(super) fn key_step(st: &mut NumberFieldState, e: &KeyEvent) -> Option<Option<f64>> {
+pub(crate) fn key_step(st: &mut NumberFieldState, e: &KeyEvent) -> Option<Option<f64>> {
     let m = e.mods;
     if m.shift || m.alt || m.logo {
         return None;
