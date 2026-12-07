@@ -564,7 +564,6 @@ fn launcher_hands_directories_to_ghostty_only_for_its_stock_entry() {
 
 #[test]
 fn preference_resolution_order_custom_args_and_missing_choice() {
-    // preferred_command maps the saved pair onto the effective command line.
     assert_eq!(preferred_command("auto", "st"), None);
     assert_eq!(preferred_command("", "st"), None);
     assert_eq!(preferred_command("custom", "  "), None);
@@ -579,12 +578,10 @@ fn preference_resolution_order_custom_args_and_missing_choice() {
 
     let bin = tempfile::tempdir().unwrap();
     for program in ["konsole", "myterm"] {
-        let script = write_script(bin.path(), program, "exit 0");
-        assert!(script.exists());
+        write_script(bin.path(), program, "exit 0");
     }
     let path = Some(bin.path().as_os_str());
 
-    // Resolution order: preference beats $TERMINAL, which beats the scan.
     let chosen = Emulator::resolve_with(
         path,
         Some(OsStr::new("konsole")),
@@ -606,8 +603,6 @@ fn preference_resolution_order_custom_args_and_missing_choice() {
         Some(OsStr::new("konsole"))
     );
 
-    // A custom command keeps its arguments; an unlisted program inherits the
-    // working directory and runs commands behind `-e`.
     let custom = Emulator::resolve_with(path, None, Some(OsStr::new("myterm --opt val"))).unwrap();
     assert_eq!(
         custom
@@ -628,7 +623,6 @@ fn preference_resolution_order_custom_args_and_missing_choice() {
         "no --working-directory style flag for an unlisted program"
     );
 
-    // A chosen known terminal keeps its own flags.
     let known = Emulator::resolve_with(path, None, Some(OsStr::new("konsole"))).unwrap();
     assert_eq!(
         known
@@ -641,8 +635,6 @@ fn preference_resolution_order_custom_args_and_missing_choice() {
             .collect::<Vec<_>>()
     );
 
-    // A missing chosen terminal still resolves to it, instead of falling back
-    // to an installed one, so the launch error names the choice.
     let missing = Emulator::resolve_with(path, None, Some(OsStr::new("no-such-term"))).unwrap();
     assert_eq!(missing.program(), OsStr::new("no-such-term"));
     let error = missing.exec_command(&["true"]).spawn().unwrap_err();
@@ -652,11 +644,9 @@ fn preference_resolution_order_custom_args_and_missing_choice() {
         "error names the choice: {failure}"
     );
 
-    // Text shell parsing rejects still resolves, to the text itself.
     let broken = Emulator::resolve_with(path, None, Some(OsStr::new("st \"unclosed"))).unwrap();
     assert_eq!(broken.program(), OsStr::new("st \"unclosed"));
 
-    // Blank preference text is no choice and falls through.
     let blank =
         Emulator::resolve_with(path, Some(OsStr::new("konsole")), Some(OsStr::new("   "))).unwrap();
     assert_eq!(
@@ -685,7 +675,6 @@ fn saved_and_live_terminal_preference_and_missing_choice() {
         ],
         || {
             let log = PathBuf::from(std::env::var_os("PATH").unwrap()).join("launches.log");
-            // A saved non-default choice applies at startup, before any edit.
             let settings = strata_desktop::settings::settings_path();
             fs::create_dir_all(settings.parent().unwrap()).unwrap();
             fs::write(
@@ -706,7 +695,6 @@ fn saved_and_live_terminal_preference_and_missing_choice() {
                 "custom arguments are passed: {line}"
             );
 
-            // A live change takes effect on the next launch, without restart.
             host.runtime().update(|app, _| {
                 shell::saved(app).change(|prefs| prefs.terminal = "konsole".to_owned());
             });
@@ -720,8 +708,6 @@ fn saved_and_live_terminal_preference_and_missing_choice() {
                 "konsole keeps its own flags: {konsole_args}"
             );
 
-            // A chosen terminal that cannot be launched errors, naming the
-            // choice, and never falls back to an installed terminal.
             host.runtime().update(|app, _| {
                 shell::saved(app).change(|prefs| {
                     prefs.terminal = "custom".to_owned();

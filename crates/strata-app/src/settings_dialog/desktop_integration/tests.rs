@@ -190,7 +190,6 @@ fn portal_indicators_actions_errors_and_restart_notices() {
         |mut host| {
             let mock = install_mock(&mut host, false);
             open_ready(&mut host);
-            pause_polling(&mut host);
 
             for (key, name) in [
                 (

@@ -366,9 +366,6 @@ pub(super) fn spawn_reaped_receiver(
     answered
 }
 
-/// The command line a terminal preference chooses, if any: the custom text
-/// for `"custom"`, the program name for a list choice, nothing for `"auto"`
-/// or for a custom command left blank.
 pub(crate) fn preferred_command(terminal: &str, custom_command: &str) -> Option<OsString> {
     match terminal {
         "custom" => {
@@ -380,7 +377,6 @@ pub(crate) fn preferred_command(terminal: &str, custom_command: &str) -> Option<
     }
 }
 
-/// The known terminals currently executable on `PATH`, in preference order.
 pub(crate) fn installed_known(path_var: Option<&OsStr>) -> Vec<&'static str> {
     KNOWN_TERMINALS
         .iter()

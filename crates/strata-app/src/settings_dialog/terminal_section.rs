@@ -43,8 +43,6 @@ pub(super) fn sync_field(state: &mut TerminalState, prefs: &Preferences) {
     }
 }
 
-/// Detects the installed known terminals off the interface thread, once per
-/// opening of Settings.
 pub(in crate::settings_dialog) fn on_open(app: &mut App) {
     if app.settings_dialog.terminal.scanning {
         return;
