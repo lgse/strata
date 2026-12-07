@@ -1,0 +1,26 @@
+[package]
+name = "strata-luau"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Sandboxed Luau plugin runtime, host bridge, UI parsers, and file watcher for Strata"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+mlua.workspace = true
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+strata-plugin-ir.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

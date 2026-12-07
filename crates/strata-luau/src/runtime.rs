@@ -1,0 +1,888 @@
+// SPDX-License-Identifier: MIT
+
+//! Per-plugin isolated Luau VM manager, discovery, precedence ranking, and preview lifecycle.
+
+pub(crate) mod budget;
+mod sandbox;
+mod session;
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use mlua::Lua;
+use strata_plugin_ir::{
+    PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth, PluginKeyEvent,
+    PluginKind, PluginManifest, PluginMetrics, PluginPreviewOutput, PluginSource, PreviewCtx,
+    PreviewFileInfo,
+};
+
+use crate::api::{ApiContext, merge_config};
+use crate::error::LuauError;
+use crate::host_bridge::PluginHostBridge;
+
+pub use budget::{HostPauseGuard, InterruptBudget};
+use sandbox::{VmFailure, spawn_plugin_vm};
+use session::{
+    invoke_can_preview, invoke_on_action, invoke_on_close, invoke_on_config_change, invoke_on_find,
+    invoke_on_find_end, invoke_on_find_step, invoke_on_key, invoke_open_preview,
+    invoke_render_panel, set_active_file,
+};
+
+/// Default per-VM Luau memory limit (32 MiB).
+pub const MEMORY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
+/// Default CPU interrupt budget for interactive render, action, key, and config hooks (50ms).
+pub const RENDER_INTERRUPT_BUDGET: Duration = Duration::from_millis(50);
+/// Default CPU interrupt budget for initial preview/open calls (2000ms).
+pub const OPEN_INTERRUPT_BUDGET: Duration = Duration::from_millis(2_000);
+
+/// Saved user overrides supplied when discovering or loading plugins.
+#[derive(Debug, Clone, Default)]
+pub struct PluginLoadOptions {
+    /// Explicit enabled toggle (when `None`, defaults to `false` for `Bundled`, `true` for `User`).
+    pub enabled: Option<bool>,
+    /// Explicit `override_builtin` toggle (when `None`, falls back to manifest setting).
+    pub override_builtin: Option<bool>,
+    /// User-customized schema settings overlaid on `manifest.defaults`.
+    pub config_overrides: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Ranked preview plugin match returned by [`PluginManager::matching_candidates`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCandidate {
+    pub id: String,
+    pub override_builtin: bool,
+    pub priority: i32,
+}
+
+struct PluginInstance {
+    manifest: PluginManifest,
+    source: PluginSource,
+    dir: PathBuf,
+    enabled: bool,
+    override_builtin_override: Option<bool>,
+    config_overrides: serde_json::Map<String, serde_json::Value>,
+    shared_config: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
+    active_file: Arc<Mutex<Option<PreviewFileInfo>>>,
+    interrupt_budget: Arc<InterruptBudget>,
+    lua: Option<Lua>,
+    has_active_session: bool,
+    health: PluginHealth,
+    metrics: PluginMetrics,
+}
+
+impl PluginInstance {
+    fn effective_override_builtin(&self) -> bool {
+        self.override_builtin_override.unwrap_or_else(|| {
+            self.manifest
+                .preview
+                .as_ref()
+                .is_some_and(|p| p.override_builtin)
+        })
+    }
+
+    fn effective_priority(&self) -> i32 {
+        self.manifest.preview.as_ref().map_or(0, |p| p.priority)
+    }
+
+    fn merged_settings(&self) -> serde_json::Map<String, serde_json::Value> {
+        merge_config(&self.manifest.defaults, &self.config_overrides)
+    }
+
+    fn descriptor(&self) -> PluginDescriptor {
+        PluginDescriptor {
+            manifest: self.manifest.clone(),
+            source: self.source,
+            dir: self.dir.clone(),
+            health: self.health.clone(),
+            metrics: self.metrics.clone(),
+            settings: self.merged_settings(),
+            enabled: self.enabled,
+            override_builtin: self.effective_override_builtin(),
+        }
+    }
+
+    fn record_failure(&mut self, failure: &VmFailure) {
+        if matches!(failure, VmFailure::Cancelled) {
+            return;
+        }
+        let (message, traceback) = failure.health_details();
+        tracing::warn!(
+            plugin_id = %self.manifest.id,
+            error = %message,
+            traceback = %traceback,
+            "Luau plugin runtime error"
+        );
+        self.health = PluginHealth::Error { message, traceback };
+        self.metrics.errors += 1;
+        self.has_active_session = false;
+        set_active_file(&self.active_file, None);
+    }
+}
+
+/// Manages per-plugin isolated Luau VMs, discovery, lifecycle hooks, and error isolation.
+pub struct PluginManager {
+    host: Arc<dyn PluginHostBridge>,
+    memory_limit: usize,
+    render_budget: Duration,
+    open_budget: Duration,
+    plugins: BTreeMap<String, PluginInstance>,
+}
+
+impl PluginManager {
+    /// Creates an empty [`PluginManager`] backed by `host`.
+    #[must_use]
+    pub fn new(host: Arc<dyn PluginHostBridge>) -> Self {
+        Self {
+            host,
+            memory_limit: MEMORY_LIMIT_BYTES,
+            render_budget: RENDER_INTERRUPT_BUDGET,
+            open_budget: OPEN_INTERRUPT_BUDGET,
+            plugins: BTreeMap::new(),
+        }
+    }
+
+    /// Overrides the per-VM memory cap (defaults to [`MEMORY_LIMIT_BYTES`]).
+    #[must_use]
+    pub fn with_memory_limit(mut self, bytes: usize) -> Self {
+        self.memory_limit = bytes;
+        self
+    }
+
+    /// Overrides the render/action/key/config CPU interrupt budget (defaults to 50ms).
+    #[must_use]
+    pub fn with_render_budget(mut self, budget: Duration) -> Self {
+        self.render_budget = budget;
+        self
+    }
+
+    /// Overrides the initial `preview`/`open` CPU interrupt budget (defaults to 2000ms).
+    #[must_use]
+    pub fn with_open_budget(mut self, budget: Duration) -> Self {
+        self.open_budget = budget;
+        self
+    }
+
+    /// Loads (or replaces) a single plugin directory containing `manifest.toml`.
+    ///
+    /// If the manifest or entry script is invalid, the plugin is still recorded with
+    /// [`PluginHealth::Error`] so Settings UI and diagnostics can inspect and reload it.
+    pub fn load_plugin_dir(
+        &mut self,
+        dir: &Path,
+        source: PluginSource,
+        enabled: bool,
+        config_overrides: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<String, LuauError> {
+        self.load_plugin_dir_with_options(
+            dir,
+            source,
+            PluginLoadOptions {
+                enabled: Some(enabled),
+                override_builtin: None,
+                config_overrides,
+            },
+        )
+    }
+
+    /// Discovers plugins across `roots` (subdirectories containing `manifest.toml`).
+    ///
+    /// User plugins override bundled plugins when both share the same `manifest.id`.
+    /// Invalid manifests and faulty scripts stay recorded in [`PluginHealth::Error`]
+    /// and are collected in the returned error list without aborting discovery.
+    pub fn discover_dirs(
+        &mut self,
+        roots: &[(PathBuf, PluginSource)],
+        options_by_id: &BTreeMap<String, PluginLoadOptions>,
+    ) -> Vec<LuauError> {
+        let mut errors = Vec::new();
+        let mut valid_candidates: BTreeMap<String, (PathBuf, PluginSource)> = BTreeMap::new();
+
+        for (root, source) in roots {
+            if !root.is_dir() {
+                continue;
+            }
+            let subdirs = match collect_sorted_subdirs(root) {
+                Ok(dirs) => dirs,
+                Err(err) => {
+                    errors.push(err);
+                    continue;
+                }
+            };
+            for plugin_dir in subdirs {
+                let manifest_path = plugin_dir.join("manifest.toml");
+                if !manifest_path.is_file() {
+                    continue;
+                }
+                match PluginManifest::from_file(&manifest_path) {
+                    Ok(manifest) => {
+                        let replace = match valid_candidates.get(&manifest.id) {
+                            None => true,
+                            Some((_, existing_src)) => {
+                                *source == PluginSource::User
+                                    || *existing_src == PluginSource::Bundled
+                            }
+                        };
+                        if replace {
+                            valid_candidates.insert(manifest.id, (plugin_dir, *source));
+                        }
+                    }
+                    Err(err) => {
+                        let luau_err = LuauError::Manifest(err);
+                        self.record_invalid_manifest(&plugin_dir, *source, &luau_err.to_string());
+                        errors.push(luau_err);
+                    }
+                }
+            }
+        }
+
+        for (id, (dir, source)) in valid_candidates {
+            let opts = options_by_id.get(&id).cloned().unwrap_or_default();
+            if let Err(err) = self.load_plugin_dir_with_options(&dir, source, opts) {
+                errors.push(err);
+            }
+        }
+
+        errors
+    }
+
+    /// Reloads a plugin's `manifest.toml` and entry script in a fresh sandboxed VM.
+    pub fn reload_plugin(&mut self, id: &str) -> Result<(), LuauError> {
+        self.close_preview(id);
+        let Some(prev) = self.plugins.get(id) else {
+            return Err(LuauError::PluginNotFound(id.to_owned()));
+        };
+        let dir = prev.dir.clone();
+        let source = prev.source;
+        let opts = PluginLoadOptions {
+            enabled: Some(prev.enabled),
+            override_builtin: prev.override_builtin_override,
+            config_overrides: prev.config_overrides.clone(),
+        };
+        let prev_reloads = prev.metrics.reloads;
+
+        let res = self.load_plugin_dir_with_options(&dir, source, opts);
+        if let Some(inst) = self.plugins.get_mut(id) {
+            inst.metrics.reloads = prev_reloads + 1;
+        }
+        res.map(|_| ())
+    }
+
+    /// Enables or disables a plugin at runtime.
+    pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<(), LuauError> {
+        if !self.plugins.contains_key(id) {
+            return Err(LuauError::PluginNotFound(id.to_owned()));
+        }
+        if !enabled {
+            self.close_preview(id);
+            if let Some(inst) = self.plugins.get_mut(id) {
+                inst.enabled = false;
+                inst.lua = None;
+                inst.health = PluginHealth::Disabled;
+            }
+            return Ok(());
+        }
+
+        if let Some(inst) = self.plugins.get_mut(id) {
+            inst.enabled = true;
+        }
+        self.reload_plugin(id)
+    }
+
+    /// Updates the user `override_builtin` precedence override for `id`.
+    pub fn set_override_builtin(
+        &mut self,
+        id: &str,
+        override_builtin: Option<bool>,
+    ) -> Result<(), LuauError> {
+        let inst = self
+            .plugins
+            .get_mut(id)
+            .ok_or_else(|| LuauError::PluginNotFound(id.to_owned()))?;
+        inst.override_builtin_override = override_builtin;
+        Ok(())
+    }
+
+    /// Replaces user config overrides for `id`, updates `strata.config`, and notifies
+    /// `M.on_config_change(state, merged_config)` when an active session is open.
+    pub fn update_config(
+        &mut self,
+        id: &str,
+        overrides: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), LuauError> {
+        let budget = self.render_budget;
+        let inst = self
+            .plugins
+            .get_mut(id)
+            .ok_or_else(|| LuauError::PluginNotFound(id.to_owned()))?;
+        inst.config_overrides = overrides;
+        let merged = inst.merged_settings();
+        {
+            let mut cfg_guard = inst
+                .shared_config
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *cfg_guard = merged.clone();
+        }
+
+        if inst.enabled
+            && inst.has_active_session
+            && matches!(inst.health, PluginHealth::Active)
+            && let Some(lua) = inst.lua.as_ref()
+            && let Err(failure) =
+                invoke_on_config_change(lua, &inst.interrupt_budget, budget, &merged)
+        {
+            inst.record_failure(&failure);
+            return Err(failure.into_luau_error(id));
+        }
+        Ok(())
+    }
+
+    /// Returns matching enabled, active preview plugin IDs sorted by
+    /// `(effective_override_builtin desc, priority desc, id asc)`.
+    #[must_use]
+    pub fn matching_plugins(&self, file: &PreviewFileInfo) -> Vec<String> {
+        self.matching_candidates(file)
+            .into_iter()
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// Returns matching enabled, active preview plugin candidates sorted by
+    /// `(effective_override_builtin desc, priority desc, id asc)`.
+    #[must_use]
+    pub fn matching_candidates(&self, file: &PreviewFileInfo) -> Vec<PluginCandidate> {
+        let mut matches: Vec<PluginCandidate> = self
+            .plugins
+            .values()
+            .filter(|inst| {
+                inst.enabled
+                    && matches!(inst.health, PluginHealth::Active)
+                    && inst.manifest.has_kind(PluginKind::Preview)
+                    && inst
+                        .manifest
+                        .preview
+                        .as_ref()
+                        .is_some_and(|m| m.matches(&file.name, &file.mime))
+            })
+            .map(|inst| PluginCandidate {
+                id: inst.manifest.id.clone(),
+                override_builtin: inst.effective_override_builtin(),
+                priority: inst.effective_priority(),
+            })
+            .collect();
+
+        matches.sort_by(|a, b| {
+            (
+                Reverse(a.override_builtin),
+                Reverse(a.priority),
+                a.id.as_str(),
+            )
+                .cmp(&(
+                    Reverse(b.override_builtin),
+                    Reverse(b.priority),
+                    b.id.as_str(),
+                ))
+        });
+        matches
+    }
+
+    /// Runs `M.can_preview(file)` with `strata.file` temporarily scoped to `file`.
+    pub fn can_preview(&mut self, id: &str, file: &PreviewFileInfo) -> Result<bool, LuauError> {
+        let budget = self.render_budget;
+        let inst = self.active_instance_mut(id)?;
+        let prev_file = inst
+            .active_file
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        set_active_file(&inst.active_file, Some(file.clone()));
+
+        let res = match inst.lua.as_ref() {
+            Some(lua) => invoke_can_preview(lua, &inst.interrupt_budget, budget, file),
+            None => Ok(false),
+        };
+        set_active_file(&inst.active_file, prev_file);
+
+        match res {
+            Ok(allowed) => Ok(allowed),
+            Err(failure) => {
+                inst.record_failure(&failure);
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
+    /// Opens a file preview via Tier 2 (`M.open` + `M.render`) or Tier 1 (`M.preview`).
+    pub fn open_preview(
+        &mut self,
+        id: &str,
+        ctx: &PreviewCtx,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<PluginPreviewOutput, LuauError> {
+        self.close_preview(id);
+        let open_budget = self.open_budget;
+        let render_budget = self.render_budget;
+        let inst = self.active_instance_mut(id)?;
+
+        let mut merged_config = inst.merged_settings();
+        for (k, v) in &ctx.config {
+            merged_config.insert(k.clone(), v.clone());
+        }
+        {
+            let mut cfg_guard = inst
+                .shared_config
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *cfg_guard = merged_config.clone();
+        }
+        set_active_file(&inst.active_file, Some(ctx.file.clone()));
+
+        let effective_ctx = PreviewCtx {
+            file: ctx.file.clone(),
+            config: merged_config,
+            viewport: ctx.viewport.clone(),
+        };
+
+        let Some(lua) = inst.lua.as_ref() else {
+            set_active_file(&inst.active_file, None);
+            return Ok(PluginPreviewOutput::Fallback);
+        };
+
+        match invoke_open_preview(
+            lua,
+            &inst.interrupt_budget,
+            open_budget,
+            render_budget,
+            &effective_ctx,
+            cancel,
+        ) {
+            Ok((output, has_session, elapsed_us)) => {
+                inst.has_active_session = has_session;
+                if !has_session {
+                    set_active_file(&inst.active_file, None);
+                } else {
+                    inst.metrics.opens += 1;
+                    inst.metrics.last_open_us = elapsed_us;
+                    if matches!(output, PluginPreviewOutput::Panel(_)) {
+                        inst.metrics.renders += 1;
+                    }
+                }
+                Ok(output)
+            }
+            Err(failure) => {
+                if matches!(failure, VmFailure::Cancelled) {
+                    inst.has_active_session = false;
+                    set_active_file(&inst.active_file, None);
+                } else {
+                    inst.record_failure(&failure);
+                }
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
+    /// Re-renders an open Tier 2 panel preview.
+    pub fn render_panel(&mut self, id: &str, ctx: &PanelCtx) -> Result<PanelPreview, LuauError> {
+        let budget = self.render_budget;
+        let inst = self.session_instance_mut(id)?;
+        let effective_ctx = merge_panel_ctx(inst, ctx);
+        let started = Instant::now();
+        let Some(lua) = inst.lua.as_ref() else {
+            return Err(LuauError::PluginDisabled(id.to_owned()));
+        };
+        match invoke_render_panel(lua, &inst.interrupt_budget, budget, &effective_ctx, None) {
+            Ok(panel) => {
+                inst.metrics.renders += 1;
+                inst.metrics.last_render_us = started.elapsed().as_micros() as u64;
+                Ok(panel)
+            }
+            Err(failure) => {
+                inst.record_failure(&failure);
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
+    /// Dispatches an interactive UI action (`M.on_action`) and re-renders when a panel is active.
+    pub fn on_action(
+        &mut self,
+        id: &str,
+        action_id: &str,
+        payload: serde_json::Value,
+        ctx: &PanelCtx,
+    ) -> Result<Option<PanelPreview>, LuauError> {
+        let budget = self.render_budget;
+        let inst = self.session_instance_mut(id)?;
+        let effective_ctx = merge_panel_ctx(inst, ctx);
+        let started = Instant::now();
+        let Some(lua) = inst.lua.as_ref() else {
+            return Err(LuauError::PluginDisabled(id.to_owned()));
+        };
+        match invoke_on_action(
+            lua,
+            &inst.interrupt_budget,
+            budget,
+            action_id,
+            &payload,
+            &effective_ctx,
+        ) {
+            Ok(panel) => {
+                inst.metrics.actions += 1;
+                if panel.is_some() {
+                    inst.metrics.renders += 1;
+                    inst.metrics.last_render_us = started.elapsed().as_micros() as u64;
+                }
+                Ok(panel)
+            }
+            Err(failure) => {
+                inst.record_failure(&failure);
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
+    /// Dispatches a keyboard event (`M.on_key`) and re-renders if consumed.
+    pub fn on_key(
+        &mut self,
+        id: &str,
+        event: &PluginKeyEvent,
+        ctx: &PanelCtx,
+    ) -> Result<(bool, Option<PanelPreview>), LuauError> {
+        let budget = self.render_budget;
+        let inst = self.session_instance_mut(id)?;
+        let effective_ctx = merge_panel_ctx(inst, ctx);
+        let Some(lua) = inst.lua.as_ref() else {
+            return Err(LuauError::PluginDisabled(id.to_owned()));
+        };
+        match invoke_on_key(lua, &inst.interrupt_budget, budget, event, &effective_ctx) {
+            Ok((consumed, panel)) => {
+                if panel.is_some() {
+                    inst.metrics.renders += 1;
+                }
+                Ok((consumed, panel))
+            }
+            Err(failure) => {
+                inst.record_failure(&failure);
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
+    /// Runs `M.on_find(state, query)` and re-renders the active panel.
+    pub fn on_find(
+        &mut self,
+        id: &str,
+        query: &str,
+        ctx: &PanelCtx,
+    ) -> Result<(Option<PluginFindStatus>, Option<PanelPreview>), LuauError> {
+        let budget = self.render_budget;
+        let inst = self.session_instance_mut(id)?;
+        let effective_ctx = merge_panel_ctx(inst, ctx);
+        let Some(lua) = inst.lua.as_ref() else {
+            return Err(LuauError::PluginDisabled(id.to_owned()));
+        };
+        match invoke_on_find(lua, &inst.interrupt_budget, budget, query, &effective_ctx) {
+            Ok(res) => {
+                if res.1.is_some() {
+                    inst.metrics.renders += 1;
+                }
+                Ok(res)
+            }
+            Err(failure) => {
+                inst.record_failure(&failure);
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
+    /// Runs `M.on_find_step(state, forward)` and re-renders the active panel.
+    pub fn on_find_step(
+        &mut self,
+        id: &str,
+        forward: bool,
+        ctx: &PanelCtx,
+    ) -> Result<(Option<PluginFindStatus>, Option<PanelPreview>), LuauError> {
+        let budget = self.render_budget;
+        let inst = self.session_instance_mut(id)?;
+        let effective_ctx = merge_panel_ctx(inst, ctx);
+        let Some(lua) = inst.lua.as_ref() else {
+            return Err(LuauError::PluginDisabled(id.to_owned()));
+        };
+        match invoke_on_find_step(lua, &inst.interrupt_budget, budget, forward, &effective_ctx) {
+            Ok(res) => {
+                if res.1.is_some() {
+                    inst.metrics.renders += 1;
+                }
+                Ok(res)
+            }
+            Err(failure) => {
+                inst.record_failure(&failure);
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
+    /// Runs `M.on_find_end(state)` and re-renders the active panel.
+    pub fn on_find_end(
+        &mut self,
+        id: &str,
+        ctx: &PanelCtx,
+    ) -> Result<Option<PanelPreview>, LuauError> {
+        let budget = self.render_budget;
+        let inst = self.session_instance_mut(id)?;
+        let effective_ctx = merge_panel_ctx(inst, ctx);
+        let Some(lua) = inst.lua.as_ref() else {
+            return Err(LuauError::PluginDisabled(id.to_owned()));
+        };
+        match invoke_on_find_end(lua, &inst.interrupt_budget, budget, &effective_ctx) {
+            Ok(panel) => {
+                if panel.is_some() {
+                    inst.metrics.renders += 1;
+                }
+                Ok(panel)
+            }
+            Err(failure) => {
+                inst.record_failure(&failure);
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
+    /// Closes any active preview session on `id`, invoking `M.on_close(state)` if present.
+    pub fn close_preview(&mut self, id: &str) {
+        let budget = self.render_budget;
+        let Some(inst) = self.plugins.get_mut(id) else {
+            return;
+        };
+        if inst.has_active_session
+            && let Some(lua) = inst.lua.as_ref()
+            && let Err(failure) = invoke_on_close(lua, &inst.interrupt_budget, budget)
+        {
+            inst.record_failure(&failure);
+        }
+        inst.has_active_session = false;
+        set_active_file(&inst.active_file, None);
+    }
+
+    /// Returns descriptors for all discovered plugins (including disabled and errored ones).
+    #[must_use]
+    pub fn descriptors(&self) -> Vec<PluginDescriptor> {
+        self.plugins
+            .values()
+            .map(PluginInstance::descriptor)
+            .collect()
+    }
+
+    /// Returns the descriptor for a single plugin ID, if known.
+    #[must_use]
+    pub fn descriptor(&self, id: &str) -> Option<PluginDescriptor> {
+        self.plugins.get(id).map(PluginInstance::descriptor)
+    }
+
+    /// Resolves which loaded plugin owns a filesystem path (for hot-reload mapping).
+    #[must_use]
+    pub fn plugin_id_for_path(&self, path: &Path) -> Option<String> {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        for (id, inst) in &self.plugins {
+            let root = std::fs::canonicalize(&inst.dir).unwrap_or_else(|_| inst.dir.clone());
+            if canonical.starts_with(&root) {
+                return Some(id.clone());
+            }
+        }
+        None
+    }
+
+    fn load_plugin_dir_with_options(
+        &mut self,
+        dir: &Path,
+        source: PluginSource,
+        opts: PluginLoadOptions,
+    ) -> Result<String, LuauError> {
+        let manifest_path = dir.join("manifest.toml");
+        let manifest = match PluginManifest::from_file(&manifest_path) {
+            Ok(m) => m,
+            Err(err) => {
+                let luau_err = LuauError::Manifest(err);
+                self.record_invalid_manifest(dir, source, &luau_err.to_string());
+                return Err(luau_err);
+            }
+        };
+
+        let id = manifest.id.clone();
+        let enabled = opts.enabled.unwrap_or(matches!(source, PluginSource::User));
+        let merged = merge_config(&manifest.defaults, &opts.config_overrides);
+        let shared_config = Arc::new(Mutex::new(merged));
+        let active_file = Arc::new(Mutex::new(None));
+        let interrupt_budget = InterruptBudget::new();
+
+        let mut instance = PluginInstance {
+            manifest: manifest.clone(),
+            source,
+            dir: dir.to_path_buf(),
+            enabled,
+            override_builtin_override: opts.override_builtin,
+            config_overrides: opts.config_overrides,
+            shared_config: Arc::clone(&shared_config),
+            active_file: Arc::clone(&active_file),
+            interrupt_budget: Arc::clone(&interrupt_budget),
+            lua: None,
+            has_active_session: false,
+            health: if enabled {
+                PluginHealth::Active
+            } else {
+                PluginHealth::Disabled
+            },
+            metrics: PluginMetrics::default(),
+        };
+
+        if !enabled {
+            self.plugins.insert(id.clone(), instance);
+            return Ok(id);
+        }
+
+        let api_ctx = ApiContext {
+            plugin_id: Arc::from(id.as_str()),
+            capabilities: Arc::new(
+                manifest
+                    .capabilities
+                    .iter()
+                    .copied()
+                    .collect::<HashSet<_>>(),
+            ),
+            config: shared_config,
+            active_file,
+            host: Arc::clone(&self.host),
+            interrupt_budget: Arc::clone(&interrupt_budget),
+        };
+
+        match spawn_plugin_vm(
+            &manifest,
+            dir,
+            api_ctx,
+            self.memory_limit,
+            self.open_budget,
+            &interrupt_budget,
+        ) {
+            Ok(lua) => {
+                instance.lua = Some(lua);
+                self.plugins.insert(id.clone(), instance);
+                Ok(id)
+            }
+            Err(failure) => {
+                instance.record_failure(&failure);
+                self.plugins.insert(id.clone(), instance);
+                Err(failure.into_luau_error(&id))
+            }
+        }
+    }
+
+    fn record_invalid_manifest(&mut self, dir: &Path, source: PluginSource, message: &str) {
+        let fallback_id = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("invalid-plugin")
+            .to_owned();
+        let manifest = PluginManifest {
+            id: fallback_id.clone(),
+            name: fallback_id.clone(),
+            version: "0.0.0".to_owned(),
+            description: String::new(),
+            entry: "init.luau".to_owned(),
+            kinds: Vec::new(),
+            capabilities: Vec::new(),
+            preview: None,
+            defaults: serde_json::Map::new(),
+            settings_schema: Vec::new(),
+        };
+        tracing::warn!(
+            plugin_dir = %dir.display(),
+            error = %message,
+            "invalid plugin manifest recorded in error state"
+        );
+        self.plugins.insert(
+            fallback_id,
+            PluginInstance {
+                manifest,
+                source,
+                dir: dir.to_path_buf(),
+                enabled: matches!(source, PluginSource::User),
+                override_builtin_override: None,
+                config_overrides: serde_json::Map::new(),
+                shared_config: Arc::new(Mutex::new(serde_json::Map::new())),
+                active_file: Arc::new(Mutex::new(None)),
+                interrupt_budget: InterruptBudget::new(),
+                lua: None,
+                has_active_session: false,
+                health: PluginHealth::Error {
+                    message: message.to_owned(),
+                    traceback: String::new(),
+                },
+                metrics: PluginMetrics {
+                    errors: 1,
+                    ..PluginMetrics::default()
+                },
+            },
+        );
+    }
+
+    fn active_instance_mut(&mut self, id: &str) -> Result<&mut PluginInstance, LuauError> {
+        let inst = self
+            .plugins
+            .get_mut(id)
+            .ok_or_else(|| LuauError::PluginNotFound(id.to_owned()))?;
+        if !inst.enabled {
+            return Err(LuauError::PluginDisabled(id.to_owned()));
+        }
+        if let PluginHealth::Error { message, traceback } = &inst.health {
+            return Err(LuauError::Runtime {
+                plugin_id: id.to_owned(),
+                message: message.clone(),
+                traceback: traceback.clone(),
+            });
+        }
+        Ok(inst)
+    }
+
+    fn session_instance_mut(&mut self, id: &str) -> Result<&mut PluginInstance, LuauError> {
+        let inst = self.active_instance_mut(id)?;
+        if !inst.has_active_session {
+            return Err(LuauError::NoActiveSession(id.to_owned()));
+        }
+        Ok(inst)
+    }
+}
+
+fn merge_panel_ctx(inst: &PluginInstance, ctx: &PanelCtx) -> PanelCtx {
+    let mut merged = inst.merged_settings();
+    for (k, v) in &ctx.config {
+        merged.insert(k.clone(), v.clone());
+    }
+    PanelCtx {
+        viewport: ctx.viewport.clone(),
+        config: merged,
+        find_query: ctx.find_query.clone(),
+        wrap: ctx.wrap,
+    }
+}
+
+fn collect_sorted_subdirs(root: &Path) -> Result<Vec<PathBuf>, LuauError> {
+    let entries = std::fs::read_dir(root).map_err(|source| LuauError::Io {
+        path: root.to_path_buf(),
+        source,
+    })?;
+    let mut subdirs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    subdirs.sort();
+    Ok(subdirs)
+}
+
+#[cfg(test)]
+mod tests;
