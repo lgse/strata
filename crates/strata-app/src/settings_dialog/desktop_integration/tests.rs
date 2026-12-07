@@ -103,12 +103,13 @@ fn install_mock(h: &mut Offscreen, udiskie_restart: bool) -> Mock {
         udiskie_calls: Arc::new(Mutex::new(Vec::new())),
         udiskie_checks: Arc::new(AtomicUsize::new(0)),
     };
-    let (ps, ps_apply, p_next, pa, pc, us, uc, uch) = (
+    let (ps, ps_apply, p_next, pa, pc, us, us_apply, uc, uch) = (
         Arc::clone(&m.portal_status),
         Arc::clone(&m.portal_status),
         Arc::clone(&m.portal_next),
         Arc::clone(&m.portal_apply),
         Arc::clone(&m.portal_calls),
+        Arc::clone(&m.udiskie_status),
         Arc::clone(&m.udiskie_status),
         Arc::clone(&m.udiskie_calls),
         Arc::clone(&m.udiskie_checks),
@@ -131,6 +132,10 @@ fn install_mock(h: &mut Offscreen, udiskie_restart: bool) -> Mock {
         }),
         udiskie_apply: Arc::new(move |enable| {
             uc.lock().unwrap().push(enable);
+            if let Ok(status) = us_apply.lock().unwrap().as_mut() {
+                status.configured = enable;
+                status.has_installation = enable;
+            }
             Ok(UdiskieChange::for_test(udiskie_restart))
         }),
     });
@@ -139,10 +144,22 @@ fn install_mock(h: &mut Offscreen, udiskie_restart: bool) -> Mock {
 
 fn open_ready(h: &mut Offscreen) {
     click(h, "header-settings");
+    pause_polling(h);
     wait(h, |h| {
         let d = &h.app().settings_dialog.desktop_integration;
         d.portal.known && d.udiskie.known
     });
+}
+
+fn pause_polling(h: &mut Offscreen) {
+    let paused_until = h.runtime().clock + 3600.0;
+    h.app_mut().settings_dialog.desktop_integration.next_poll_at = Some(paused_until);
+}
+
+fn poll_once(h: &mut Offscreen) {
+    h.app_mut().settings_dialog.desktop_integration.next_poll_at = Some(0.0);
+    h.runtime().frame(2.1);
+    pause_polling(h);
 }
 
 fn apply_portal_btn(h: &mut Offscreen, btn: &str, configured: bool) {
@@ -173,6 +190,7 @@ fn portal_indicators_actions_errors_and_restart_notices() {
         |mut host| {
             let mock = install_mock(&mut host, false);
             open_ready(&mut host);
+            pause_polling(&mut host);
 
             for (key, name) in [
                 (
@@ -219,7 +237,7 @@ fn portal_indicators_actions_errors_and_restart_notices() {
             assert!(!p.has_error());
 
             // RestartNotice persists across status polls; clean restore clears it.
-            host.runtime().frame(2.1);
+            poll_once(&mut host);
             wait(&mut host, |h| {
                 !h.app().settings_dialog.desktop_integration.portal.busy()
             });
@@ -240,7 +258,7 @@ fn portal_indicators_actions_errors_and_restart_notices() {
                         m.kind == MessageKind::ApplyError && m.text == "permission denied"
                     })
             });
-            host.runtime().frame(2.1);
+            poll_once(&mut host);
             wait(&mut host, |h| {
                 !h.app().settings_dialog.desktop_integration.portal.busy()
             });
@@ -250,7 +268,7 @@ fn portal_indicators_actions_errors_and_restart_notices() {
             );
 
             *mock.portal_status.lock().unwrap() = Err("xdg missing".into());
-            host.runtime().frame(2.1);
+            poll_once(&mut host);
             wait(&mut host, |h| {
                 !h.app().settings_dialog.desktop_integration.portal.known
             });
@@ -260,7 +278,7 @@ fn portal_indicators_actions_errors_and_restart_notices() {
             );
 
             *mock.portal_status.lock().unwrap() = portal_pair(false, None);
-            host.runtime().frame(2.1);
+            poll_once(&mut host);
             wait(&mut host, |h| {
                 h.app().settings_dialog.desktop_integration.portal.known
             });
@@ -282,14 +300,13 @@ fn udiskie_row_visibility_actions_polling_and_restart_notice() {
             assert!(!has(&host, "settings-udiskie-use"));
 
             *mock.udiskie_status.lock().unwrap() = udiskie_st(true, false);
-            host.runtime().frame(2.1);
+            poll_once(&mut host);
             wait(&mut host, |h| has(h, "settings-udiskie-use"));
             assert_eq!(
                 label(&host, "settings-udiskie-indicator"),
                 indicator_description("Unlock encrypted volumes", false)
             );
 
-            *mock.udiskie_status.lock().unwrap() = udiskie_st(true, true);
             click(&mut host, "settings-udiskie-use");
             wait(&mut host, |h| {
                 has(h, "settings-udiskie-restore")
@@ -298,7 +315,6 @@ fn udiskie_row_visibility_actions_polling_and_restart_notice() {
             assert_eq!(*mock.udiskie_calls.lock().unwrap(), vec![true]);
             assert!(label(&host, "settings-udiskie-message").contains("Restart udiskie"));
 
-            *mock.udiskie_status.lock().unwrap() = udiskie_st(true, false);
             click(&mut host, "settings-udiskie-restore");
             wait(&mut host, |h| {
                 has(h, "settings-udiskie-use")
@@ -307,7 +323,7 @@ fn udiskie_row_visibility_actions_polling_and_restart_notice() {
             assert_eq!(*mock.udiskie_calls.lock().unwrap(), vec![true, false]);
 
             let checks = mock.udiskie_checks.load(Ordering::Acquire);
-            host.runtime().frame(2.1);
+            poll_once(&mut host);
             wait(&mut host, |_| {
                 mock.udiskie_checks.load(Ordering::Acquire) > checks
             });

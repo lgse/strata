@@ -1615,5 +1615,13 @@
   "Sorted ascending": "Отсортировано по возрастанию",
   "Sorted descending": "Отсортировано по убыванию",
   "Another operation is active": "Выполняется другая операция",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Завершите или сверните эту операцию перед повторной попыткой удаления. Элементы с ошибками не были удалены."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Завершите или сверните эту операцию перед повторной попыткой удаления. Элементы с ошибками не были удалены.",
+  "TERMINAL": "ТЕРМИНАЛ",
+  "Auto": "Автоматически",
+  "Uses $TERMINAL, or finds an installed terminal": "Использует $TERMINAL или находит установленный терминал",
+  "Custom command": "Пользовательская команда",
+  "The terminal emulator for opening folders and running commands.": "Эмулятор терминала для открытия папок и запуска команд.",
+  "The command line to start the terminal, including any arguments.": "Командная строка для запуска терминала, включая аргументы.",
+  "e.g. st -f mono": "напр. st -f mono",
+  "settings_keywords.terminal": "терминал эмулятор консоль оболочка команда приглашение пользовательский автоматически определение"
 }

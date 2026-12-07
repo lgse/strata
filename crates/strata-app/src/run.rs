@@ -112,7 +112,8 @@ fn confirmed(app: &mut App) {
         return;
     };
     let later = app.run.later.clone();
-    start(path, later);
+    let preferred = crate::terminal::preference_snapshot(app);
+    start(path, later, preferred);
 }
 
 /// "Unable to run program", with why.
@@ -121,16 +122,18 @@ fn failed(app: &mut App, detail: String) {
     error_dialog::show(app, Error::new(tr("Unable to run program"), detail));
 }
 
-fn start(path: PathBuf, later: Later<App>) {
+fn start(path: PathBuf, later: Later<App>, preferred: Option<std::ffi::OsString>) {
     crate::terminal::spawn_reaped(
         later,
         move || {
-            program_command(&path, crate::terminal::Emulator::resolve)
-                .and_then(|mut command| command.spawn())
-                .map_err(|error| {
-                    tracing::warn!(%error, "unable to run program");
-                    error.to_string()
-                })
+            program_command(&path, || {
+                crate::terminal::Emulator::resolve(preferred.as_deref())
+            })
+            .and_then(|mut command| command.spawn())
+            .map_err(|error| {
+                tracing::warn!(%error, "unable to run program");
+                error.to_string()
+            })
         },
         failed,
     );

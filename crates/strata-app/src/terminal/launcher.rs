@@ -15,6 +15,7 @@ use strata_fs::services::{UNEXPECTED_SYSTEM_ERROR, io_error_detail};
 use crate::{App, slots::Later};
 
 pub(super) const PREFERRED_LAUNCHER: &str = "xdg-terminal-exec";
+const X_TERMINAL_EMULATOR: &str = "x-terminal-emulator";
 pub(crate) const OMARCHY_PRESENTATION_LAUNCHER: &str =
     "omarchy-launch-floating-terminal-with-presentation";
 
@@ -48,6 +49,12 @@ const KNOWN_TERMINALS: &[KnownTerminal] = &[
         leading: &[],
         directory: DirectoryStyle::Joined("--dir="),
         exec: ExecStyle::Separator,
+    },
+    KnownTerminal {
+        program: X_TERMINAL_EMULATOR,
+        leading: &[],
+        directory: DirectoryStyle::Inherited,
+        exec: ExecStyle::Flag("-e"),
     },
     KnownTerminal {
         program: "konsole",
@@ -115,6 +122,12 @@ const KNOWN_TERMINALS: &[KnownTerminal] = &[
         directory: DirectoryStyle::Inherited,
         exec: ExecStyle::Flag("-e"),
     },
+    KnownTerminal {
+        program: "st",
+        leading: &[],
+        directory: DirectoryStyle::Inherited,
+        exec: ExecStyle::Flag("-e"),
+    },
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,17 +140,26 @@ pub(crate) struct Emulator {
 }
 
 impl Emulator {
-    pub(crate) fn resolve() -> Option<Self> {
+    pub(crate) fn resolve(preferred: Option<&OsStr>) -> Option<Self> {
         Self::resolve_with(
             std::env::var_os("PATH").as_deref(),
             std::env::var_os("TERMINAL").as_deref(),
+            preferred,
         )
     }
 
+    /// Resolution order: the preferred command line, `$TERMINAL`, the first
+    /// known terminal on `PATH`. A preference always resolves, even to a
+    /// program that is missing, so its launch error names what the user chose
+    /// instead of silently opening another terminal.
     pub(crate) fn resolve_with(
         path_var: Option<&OsStr>,
         terminal_var: Option<&OsStr>,
+        preferred: Option<&OsStr>,
     ) -> Option<Self> {
+        if let Some(chosen) = preferred.and_then(|text| chosen_terminal(path_var, text)) {
+            return Some(chosen);
+        }
         if let Some(explicit) = explicit_terminal(path_var, terminal_var) {
             return Some(explicit);
         }
@@ -288,7 +310,7 @@ pub(crate) fn omarchy_presentation_command(
 pub(crate) fn no_terminal_message() -> String {
     let fallbacks = KNOWN_TERMINALS
         .iter()
-        .skip(1)
+        .filter(|known| known.program != PREFERRED_LAUNCHER && known.program != X_TERMINAL_EMULATOR)
         .map(|known| known.program)
         .collect::<Vec<_>>()
         .join(", ");
@@ -342,6 +364,47 @@ pub(super) fn spawn_reaped_receiver(
         tracing::warn!(%error, "unable to start reaper thread");
     }
     answered
+}
+
+/// The command line a terminal preference chooses, if any: the custom text
+/// for `"custom"`, the program name for a list choice, nothing for `"auto"`
+/// or for a custom command left blank.
+pub(crate) fn preferred_command(terminal: &str, custom_command: &str) -> Option<OsString> {
+    match terminal {
+        "custom" => {
+            let command = custom_command.trim();
+            (!command.is_empty()).then(|| OsString::from(command))
+        }
+        "auto" | "" => None,
+        program => Some(OsString::from(program)),
+    }
+}
+
+/// The known terminals currently executable on `PATH`, in preference order.
+pub(crate) fn installed_known(path_var: Option<&OsStr>) -> Vec<&'static str> {
+    KNOWN_TERMINALS
+        .iter()
+        .filter(|known| find_on_path(path_var, known.program).is_some())
+        .map(|known| known.program)
+        .collect()
+}
+
+/// The user's choice, parsed like `$TERMINAL`. Text that shell parsing
+/// rejects still resolves, to the text itself, so the launch error names it.
+fn chosen_terminal(path_var: Option<&OsStr>, text: &OsStr) -> Option<Emulator> {
+    let trimmed = text.to_str()?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(
+        explicit_terminal(path_var, Some(text)).unwrap_or_else(|| Emulator {
+            program: OsString::from(trimmed),
+            leading: Vec::new(),
+            directory: DirectoryStyle::Inherited,
+            exec: ExecStyle::Flag("-e"),
+            search_path: path_var.map(OsStr::to_owned),
+        }),
+    )
 }
 
 fn explicit_terminal(path_var: Option<&OsStr>, terminal_var: Option<&OsStr>) -> Option<Emulator> {

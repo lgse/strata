@@ -1615,5 +1615,13 @@
   "Sorted ascending": "Ordenado de forma ascendente",
   "Sorted descending": "Ordenado de forma descendente",
   "Another operation is active": "Hay otra operación activa",
-  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Finaliza o minimiza esa operación antes de volver a intentar la eliminación. Los elementos con errores no se han eliminado."
+  "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Finaliza o minimiza esa operación antes de volver a intentar la eliminación. Los elementos con errores no se han eliminado.",
+  "TERMINAL": "TERMINAL",
+  "Auto": "Automático",
+  "Uses $TERMINAL, or finds an installed terminal": "Usa $TERMINAL, o busca un terminal instalado",
+  "Custom command": "Comando personalizado",
+  "The terminal emulator for opening folders and running commands.": "El emulador de terminal para abrir carpetas y ejecutar comandos.",
+  "The command line to start the terminal, including any arguments.": "La línea de comandos para iniciar el terminal, incluidos los argumentos.",
+  "e.g. st -f mono": "p. ej. st -f mono",
+  "settings_keywords.terminal": "terminal emulador consola shell comando indicador personalizado auto detección"
 }
