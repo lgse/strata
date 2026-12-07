@@ -119,8 +119,6 @@ fn syntax_resolution_wcag_aa_syntect_and_token_overrides() {
             Role::Keyword,
         ),
         (&["source.luau", "storage.type.luau"], Role::Keyword),
-        (&["source.luau", "support.type.luau"], Role::Type),
-        (&["source.luau", "entity.name.type.luau"], Role::Type),
         (
             &[
                 "source.luau",

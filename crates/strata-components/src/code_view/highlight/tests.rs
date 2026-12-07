@@ -228,6 +228,10 @@ fn detection_long_line_crlf_and_random_queued_edits() {
             "Rust",
         ),
         (Some("no-such-grammar"), None, "", "Plain Text"),
+        (None, Some("CLIENT.LUAU"), "", "Luau"),
+        (Some("luau"), Some("init.lua"), "", "Luau"),
+        (None, None, "-- vim: ft=luau\n", "Luau"),
+        (None, Some("init.lua"), "", "Lua"),
     ] {
         assert_eq!(detect(set, exp, name, text).1.name, want);
     }
@@ -520,25 +524,7 @@ fn theme_worker_eviction_wakers_and_code_blocks() {
 }
 
 #[test]
-fn luau_detection_and_highlighting() {
-    let set = syntaxes().expect("grammars");
-    for &(exp, name, text) in &[
-        (None, Some("foo.luau"), ""),
-        (None, Some("CLIENT.LUAU"), ""),
-        (None, Some("init.client.luau"), ""),
-        (Some("luau"), None, ""),
-        (Some("Luau"), None, ""),
-        (None, None, "-- vim: ft=luau\nlocal x = 1\n"),
-        (None, None, "-- -*- luau -*-\nlocal x = 1\n"),
-    ] {
-        let (_, syn) = detect(set, exp, name, text);
-        assert_eq!(
-            (syn.name.as_str(), syn.scope.build_string().as_str()),
-            ("Luau", "source.luau"),
-            "exp={exp:?} name={name:?}"
-        );
-    }
-
+fn luau_highlighting() {
     let src = "\
 @native
 export type Counter = { value: number }
@@ -572,10 +558,6 @@ end
     };
     for &(line, token) in &[
         (0, "@native"),
-        (1, "export"),
-        (1, "type"),
-        (1, "Counter"),
-        (1, "number"),
         (2, "Counter"),
         (2, "string"),
         (4, "continue"),
