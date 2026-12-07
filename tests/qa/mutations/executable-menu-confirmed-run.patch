@@ -1,11 +1,12 @@
 diff --git a/crates/strata-app/src/run.rs b/crates/strata-app/src/run.rs
 --- a/crates/strata-app/src/run.rs
 +++ b/crates/strata-app/src/run.rs
-@@ -149,5 +149,6 @@ fn start(path: PathBuf, later: Later<App>) {
+@@ -127,6 +127,7 @@ fn start(path: PathBuf, later: Later<App>, preferred: Option<std::ffi::OsString>)
          later,
          move || {
--            program_command(&path, crate::terminal::Emulator::resolve)
+-            program_command(&path, || {
 +            let _ = &path;
-+            program_command(Path::new("/bin/true"), crate::terminal::Emulator::resolve)
-                 .and_then(|mut command| command.spawn())
-                 .map_err(|error| {
++            program_command(Path::new("/bin/true"), || {
+                 crate::terminal::Emulator::resolve(preferred.as_deref())
+             })
+             .and_then(|mut command| command.spawn())
