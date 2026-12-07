@@ -582,6 +582,18 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
+    fn must_stop(&mut self) -> bool {
+        let budget = &self.scope.budget;
+        if budget.stopped() || budget.lane_stalled() {
+            self.summary.issues.unreadable = true;
+        } else if budget.exhausted() {
+            self.summary.issues.timed_out = true;
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Reads the queued folders together, before the walk starts a folder listed after them.
     ///
     /// That keeps the stop-on-stall order of reading them in turn: once one of them stalls,
@@ -590,15 +602,10 @@ impl Batch<'_> {
         if self.queued.is_empty() {
             return true;
         }
+        if self.must_stop() {
+            return false;
+        }
         let scope = self.scope;
-        if scope.budget.stopped() || scope.budget.lane_stalled() {
-            self.summary.issues.unreadable = true;
-            return false;
-        }
-        if scope.budget.exhausted() {
-            self.summary.issues.timed_out = true;
-            return false;
-        }
         let folders = self.queued.drain(..).map(|(info, read)| async move {
             let _read = read;
             measure_entry(scope, info).await
@@ -617,8 +624,7 @@ impl Batch<'_> {
         true
     }
 
-    /// Queues the folder while the walk has a read to spare, and reads it in place otherwise.
-    async fn folder(&mut self, info: gio::FileInfo) -> bool {
+    async fn queue_or_read(&mut self, info: gio::FileInfo) -> bool {
         let mut read = ParallelRead::claim(&self.scope.budget);
         if read.is_none() {
             if !self.drain().await {
@@ -647,17 +653,12 @@ async fn measure_batch(
         queued: Vec::new(),
     };
     for (index, info) in children.into_iter().enumerate() {
-        if scope.budget.stopped() || scope.budget.lane_stalled() {
-            batch.summary.issues.unreadable = true;
-            return false;
-        }
-        if scope.budget.exhausted() {
-            batch.summary.issues.timed_out = true;
+        if batch.must_stop() {
             return false;
         }
         if !descends(scope, &info) {
             batch.summary.include(measure_entry(scope, info).await);
-        } else if !batch.folder(info).await {
+        } else if !batch.queue_or_read(info).await {
             return false;
         }
         if scope.budget.lane_stalled() {
