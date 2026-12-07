@@ -1,0 +1,349 @@
+--!strict
+-- Bundled Strata X.509 Certificate Preview plugin (Tier 1 Simple Preview).
+
+local pem = require("./pem")
+
+local M = {}
+
+local MONTHS: { [string]: number } = {
+	Jan = 1,
+	Feb = 2,
+	Mar = 3,
+	Apr = 4,
+	May = 5,
+	Jun = 6,
+	Jul = 7,
+	Aug = 8,
+	Sep = 9,
+	Oct = 10,
+	Nov = 11,
+	Dec = 12,
+}
+
+type OpenSslDetails = {
+	subject: string?,
+	issuer: string?,
+	not_before: string?,
+	not_after: string?,
+	serial: string?,
+	fingerprint: string?,
+	fingerprint_label: string?,
+	extensions: { string },
+}
+
+local function trim(s: string): string
+	local out = string.gsub(s, "^%s+", "")
+	out = string.gsub(out, "%s+$", "")
+	return out
+end
+
+local function cfg_string(cfg: JsonObject, key: string, default: string): string
+	local v = cfg[key]
+	if type(v) == "string" and #v > 0 then
+		return v
+	end
+	return default
+end
+
+local function cfg_bool(cfg: JsonObject, key: string, default: boolean): boolean
+	local v = cfg[key]
+	if type(v) == "boolean" then
+		return v
+	end
+	return default
+end
+
+-- Parses OpenSSL UTC timestamp strings such as "Jan  5 12:30:00 2028 GMT".
+local function parse_openssl_time(date_str: string?): number?
+	if not date_str then
+		return nil
+	end
+	local mon_s, day_s, hour_s, min_s, sec_s, year_s =
+		string.match(date_str, "^(%a+)%s+(%d+)%s+(%d+):(%d+):(%d+)%s+(%d+)")
+	if not mon_s then
+		return nil
+	end
+	local month = MONTHS[mon_s]
+	local day = tonumber(day_s)
+	local hour = tonumber(hour_s)
+	local min = tonumber(min_s)
+	local sec = tonumber(sec_s)
+	local year = tonumber(year_s)
+	if not month or not day or not hour or not min or not sec or not year then
+		return nil
+	end
+	local ok, ts = pcall(os.time, {
+		year = year,
+		month = month,
+		day = day,
+		hour = hour,
+		min = min,
+		sec = sec,
+	})
+	if ok and type(ts) == "number" then
+		return ts
+	end
+	return nil
+end
+
+local function validity_badge(not_before: string?, not_after: string?): PreviewBadge?
+	local ok_now, now = pcall(os.time)
+	if not ok_now or type(now) ~= "number" then
+		return nil
+	end
+	local nb = parse_openssl_time(not_before)
+	local na = parse_openssl_time(not_after)
+	if na and now > na then
+		return { label = "Expired", tone = "danger" }
+	end
+	if nb and now < nb then
+		return { label = "Not yet valid", tone = "warning" }
+	end
+	if na then
+		local remaining_days = (na - now) / 86400
+		if remaining_days <= 30 then
+			return { label = "Expiring soon", tone = "warning" }
+		end
+		return { label = "Valid", tone = "success" }
+	end
+	return nil
+end
+
+local function parse_openssl_output(stdout: string): OpenSslDetails
+	local details: OpenSslDetails = {
+		extensions = {},
+	}
+	local in_ext = false
+	for raw_line in string.gmatch(stdout, "[^\r\n]+") do
+		local line = trim(raw_line)
+		local subj = string.match(line, "^subject%s*=%s*(.+)$")
+		local iss = string.match(line, "^issuer%s*=%s*(.+)$")
+		local nb = string.match(line, "^notBefore%s*=%s*(.+)$")
+		local na = string.match(line, "^notAfter%s*=%s*(.+)$")
+		local ser = string.match(line, "^serial%s*=%s*(.+)$")
+		local fp_label, fp_val = string.match(line, "^([A-Za-z0-9%-]+)%s+[Ff]ingerprint%s*=%s*(.+)$")
+
+		if subj then
+			details.subject = trim(subj)
+			in_ext = false
+		elseif iss then
+			details.issuer = trim(iss)
+			in_ext = false
+		elseif nb then
+			details.not_before = trim(nb)
+			in_ext = false
+		elseif na then
+			details.not_after = trim(na)
+			in_ext = false
+		elseif ser then
+			details.serial = trim(ser)
+			in_ext = false
+		elseif fp_label and fp_val then
+			details.fingerprint_label = string.upper(fp_label)
+			details.fingerprint = trim(fp_val)
+			in_ext = false
+		elseif string.find(line, "X509v3", 1, true) then
+			table.insert(details.extensions, line)
+			in_ext = true
+		elseif in_ext and #line > 0 then
+			table.insert(details.extensions, line)
+		end
+	end
+	return details
+end
+
+local function run_openssl(
+	file_path: string,
+	inform: string,
+	hash_alg: string,
+	show_extensions: boolean
+): OpenSslDetails?
+	local digest_flag = if hash_alg == "sha1" then "-sha1" else "-sha256"
+	local args: { string } = {
+		"x509",
+		"-inform",
+		inform,
+		"-in",
+		file_path,
+		"-noout",
+		"-subject",
+		"-issuer",
+		"-dates",
+		"-serial",
+		"-fingerprint",
+		digest_flag,
+	}
+	if show_extensions then
+		table.insert(args, "-ext")
+		table.insert(args, "subjectAltName,keyUsage,extendedKeyUsage,basicConstraints")
+	end
+
+	local ok, out = pcall(strata.process.run, {
+		program = "openssl",
+		args = args,
+		timeout_ms = 3000,
+	})
+	if not ok or not out or out.exit_code ~= 0 or out.timed_out or #out.stdout == 0 then
+		return nil
+	end
+	local parsed = parse_openssl_output(out.stdout)
+	if not parsed.subject and not parsed.issuer and not parsed.fingerprint then
+		return nil
+	end
+	return parsed
+end
+
+local function summarize_block_labels(blocks: { pem.PemBlock }): string
+	local counts: { [string]: number } = {}
+	local order: { string } = {}
+	for _, blk in blocks do
+		if not counts[blk.label] then
+			counts[blk.label] = 1
+			table.insert(order, blk.label)
+		else
+			counts[blk.label] += 1
+		end
+	end
+	local parts: { string } = {}
+	for _, label in order do
+		local c = counts[label]
+		if c > 1 then
+			table.insert(parts, string.format("%s ×%d", label, c))
+		else
+			table.insert(parts, label)
+		end
+	end
+	return table.concat(parts, ", ")
+end
+
+function M.preview(ctx: PreviewCtx): SimplePreview?
+	local ok_read, raw = pcall(strata.file.read_bytes, 0, 262144)
+	if not ok_read or not raw or buffer.len(raw) == 0 then
+		return nil
+	end
+
+	local structure = pem.inspect(raw)
+	if not structure then
+		return nil
+	end
+
+	local hash_alg = cfg_string(ctx.config, "fingerprint_hash", "sha256")
+	local show_extensions = cfg_bool(ctx.config, "show_extensions", false)
+	local show_pem_details = cfg_bool(ctx.config, "show_pem_details", true)
+
+	local badges: { PreviewBadge } = {}
+	if structure.has_certificate then
+		table.insert(badges, { label = "X.509", tone = "accent" })
+	end
+	table.insert(badges, { label = structure.encoding, tone = "muted" })
+	if structure.has_private_key then
+		table.insert(badges, { label = "Private Key", tone = "warning" })
+	end
+
+	local details: OpenSslDetails? = nil
+	if structure.has_certificate then
+		details = run_openssl(ctx.file.path, structure.encoding, hash_alg, show_extensions)
+	end
+
+	local info: { InfoEntry } = {}
+	local notices: { string } = {}
+	local actions: { SimpleAction } = {}
+	local header_details: { string } = { structure.encoding }
+
+	if details then
+		local status_badge = validity_badge(details.not_before, details.not_after)
+		if status_badge then
+			table.insert(badges, status_badge)
+			table.insert(header_details, status_badge.label)
+		end
+
+		if details.subject then
+			table.insert(info, { label = "SUBJECT", value = details.subject, copyable = true })
+		end
+		if details.issuer then
+			table.insert(info, { label = "ISSUER", value = details.issuer, copyable = true })
+		end
+		if details.not_before then
+			table.insert(info, { label = "VALID FROM", value = details.not_before, monospace = true })
+		end
+		if details.not_after then
+			table.insert(info, { label = "VALID UNTIL", value = details.not_after, monospace = true })
+		end
+		if details.serial then
+			table.insert(info, {
+				label = "SERIAL",
+				value = details.serial,
+				monospace = true,
+				copyable = true,
+			})
+		end
+		if details.fingerprint then
+			local fp_label = (details.fingerprint_label or string.upper(hash_alg)) .. " FINGERPRINT"
+			table.insert(info, {
+				label = fp_label,
+				value = details.fingerprint,
+				monospace = true,
+				copyable = true,
+			})
+			table.insert(actions, {
+				label = "Copy fingerprint",
+				icon = "strata-copy",
+				handler = "copy_fingerprint",
+				payload = details.fingerprint,
+			})
+		end
+		if show_extensions and #details.extensions > 0 then
+			table.insert(info, {
+				label = "EXTENSIONS",
+				value = table.concat(details.extensions, " · "),
+				monospace = true,
+			})
+		end
+	elseif structure.has_certificate then
+		table.insert(badges, { label = "Header Summary", tone = "muted" })
+		table.insert(notices, "OpenSSL was unavailable; showing pure-Luau PEM/ASN.1 structural summary.")
+	else
+		table.insert(notices, "No X.509 certificate block found; showing PEM container summary.")
+	end
+
+	if show_pem_details or not details then
+		if structure.x509_version then
+			table.insert(info, { label = "X.509 VERSION", value = structure.x509_version, monospace = true })
+		end
+		if structure.encoding == "PEM" then
+			table.insert(info, {
+				label = "PEM BLOCKS",
+				value = tostring(#structure.blocks),
+				monospace = true,
+			})
+			table.insert(info, {
+				label = "BLOCK TYPES",
+				value = summarize_block_labels(structure.blocks),
+			})
+			table.insert(header_details, string.format("%d PEM block(s)", #structure.blocks))
+		end
+		if structure.der_size > 0 then
+			table.insert(info, {
+				label = "DER SIZE",
+				value = string.format("%d B", structure.der_size),
+				monospace = true,
+			})
+		end
+	end
+
+	return ui.simple_preview({
+		header_details = header_details,
+		badges = badges,
+		info = info,
+		notices = notices,
+		actions = actions,
+	})
+end
+
+function M.on_action(_state: any, action_id: string, payload: JsonValue?)
+	if action_id == "copy_fingerprint" and type(payload) == "string" and #payload > 0 then
+		pcall(strata.clipboard.copy, payload)
+	end
+end
+
+return M

@@ -1,0 +1,56 @@
+id = "strata.font-preview"
+name = "Font Preview"
+version = "1.0.0"
+description = "Inspects TrueType, OpenType, WOFF, and WOFF2 font metadata and renders a specimen preview."
+entry = "init.luau"
+kinds = ["preview"]
+capabilities = ["process"]
+
+[preview]
+extensions = ["ttf", "otf", "woff", "woff2"]
+mime_types = ["font/*"]
+priority = 10
+override_builtin = false
+
+[defaults]
+sample_text = "The quick brown fox jumps over the lazy dog"
+font_size = 28
+show_metrics = true
+render_mode = "auto"
+
+[[settings_schema]]
+key = "sample_text"
+label = "Sample text"
+description = "Pangram or text shown in the font specimen preview"
+section = "Display"
+type = "string"
+placeholder = "The quick brown fox jumps over the lazy dog"
+
+[[settings_schema]]
+key = "font_size"
+label = "Specimen size"
+description = "Point size used when rendering the specimen preview"
+section = "Display"
+type = "int"
+min = 12
+max = 72
+step = 2
+unit = "pt"
+
+[[settings_schema]]
+key = "render_mode"
+label = "Preview mode"
+description = "Render a visual specimen banner alongside metadata or show metadata rows only"
+section = "Display"
+type = "enum"
+options = [
+    { value = "auto", label = "Auto specimen" },
+    { value = "metadata_only", label = "Metadata only" },
+]
+
+[[settings_schema]]
+key = "show_metrics"
+label = "Show glyph metrics"
+description = "Include glyph count, units-per-EM, ascender, descender, and bounding box rows"
+section = "Details"
+type = "bool"

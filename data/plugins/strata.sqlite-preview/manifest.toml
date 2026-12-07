@@ -1,0 +1,44 @@
+id = "strata.sqlite-preview"
+name = "SQLite Database Preview"
+version = "1.0.0"
+description = "Inspects SQLite 3 database headers, table schemas, and paginated query rows inside a sandbox."
+entry = "init.luau"
+kinds = ["preview"]
+capabilities = ["process", "clipboard"]
+
+[preview]
+extensions = ["sqlite", "sqlite3", "db"]
+mime_types = ["application/vnd.sqlite3", "application/x-sqlite3"]
+priority = 10
+override_builtin = false
+
+[defaults]
+max_rows = 50
+show_rowids = false
+null_display = "NULL"
+
+[[settings_schema]]
+key = "max_rows"
+label = "Rows per page"
+description = "Maximum number of rows fetched per table page"
+section = "Query"
+type = "int"
+min = 10
+max = 200
+step = 10
+unit = "rows"
+
+[[settings_schema]]
+key = "show_rowids"
+label = "Show SQLite rowid column"
+description = "Prepend the implicit rowid column when browsing regular tables"
+section = "Display"
+type = "bool"
+
+[[settings_schema]]
+key = "null_display"
+label = "NULL placeholder"
+description = "Text displayed for SQL NULL cell values"
+section = "Display"
+type = "string"
+placeholder = "NULL"
