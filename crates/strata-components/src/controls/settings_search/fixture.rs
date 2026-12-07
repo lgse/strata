@@ -465,7 +465,7 @@ pub fn index() -> SearchIndex {
             "diagnostics",
             "diagnostics",
             "Run diagnostics",
-            "troubleshoot troubleshooting problems health check dependencies missing packages report bug sandbox bubblewrap ffmpeg gstreamer gvfs sftp smb udisks portal",
+            "troubleshoot troubleshooting problems health check dependencies missing packages report bug sandbox bubblewrap ffmpeg gvfs sftp smb udisks portal",
             None,
         ),
         row(

@@ -512,7 +512,7 @@ const TARGETS: &[TargetDef] = &[
         "diagnostics",
         "diagnostics-group",
         "Run diagnostics",
-        "troubleshoot troubleshooting problems health check dependencies missing packages report bug sandbox bubblewrap ffmpeg gstreamer gvfs sftp smb udisks portal",
+        "troubleshoot troubleshooting problems health check dependencies missing packages report bug sandbox bubblewrap ffmpeg gvfs sftp smb udisks portal",
     ),
     row!(
         "version",

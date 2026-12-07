@@ -139,7 +139,7 @@ three groups:
     `Waker` (covered Wayland windows do not run `poll` on `Waker` alone).
 - **Banned crates:** `gtk4`, `gdk4`, `gdk4-wayland`, `gdk4-x11`, `sourceview5`,
   `gstreamer`, and `gstreamer-app` are banned in `deny.toml`. Never reintroduce
-  them. `packaging/media-runtime/` is archived 1.x history only.
+  them.
 - **Test support:** Gate cross-crate test helpers with
   `#[cfg(any(test, feature = "test-support"))]`.
 - **Rune upstream:** Rune is pre-release and takes no PRs; never vendor or patch
