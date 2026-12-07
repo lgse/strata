@@ -62,7 +62,8 @@ impl DirectorySummary {
 
 const DIRECTORY_ATTRIBUTES: &str =
     "standard::name,standard::type,standard::is-symlink,standard::size,standard::is-hidden";
-const ENUMERATION_BATCH_SIZE: i32 = 512;
+const ENUMERATION_BATCH_SIZE: i32 = 2048;
+const YIELD_INTERVAL: usize = 512;
 const PROGRESS_BATCH_SIZE: usize = 64;
 const PARALLEL_DIRECTORIES: usize = 8;
 const MAX_DEPTH: usize = 64;
@@ -593,8 +594,12 @@ async fn measure_batch(
             summary.issues.timed_out = true;
             return Ok(false);
         }
-        let file = scope.directory.child(info.name());
         let is_directory = info.file_type() == gio::FileType::Directory;
+        let file = if is_directory {
+            scope.directory.child(info.name())
+        } else {
+            scope.directory.clone()
+        };
         let parallel = is_directory
             && !info_is_symlink(&info)
             && scope.directory.is_native()
@@ -634,7 +639,7 @@ async fn measure_batch(
                 return Ok(false);
             }
         }
-        if (index + 1) % ENUMERATION_BATCH_SIZE as usize == 0 {
+        if (index + 1) % YIELD_INTERVAL == 0 {
             glib::timeout_future(Duration::ZERO).await;
         }
     }
