@@ -105,6 +105,11 @@ export type EventProps = {
 
 export type ContainerProps = EventProps & NodeStyle
 
+export type ControlProps = NodeStyle & {
+	key: string?,
+	style: NodeStyle?,
+}
+
 --------------------------------------------------------------------------------
 -- Image & Choice Helpers
 --------------------------------------------------------------------------------
@@ -115,10 +120,14 @@ export type RgbaImageData = {
 	bytes: BinaryData,
 }
 
-export type ImageSourceProps = {
+export type ImageSource = {
 	path: string?,
 	png_bytes: BinaryData?,
 	rgba: RgbaImageData?,
+}
+
+export type ImageSourceProps = ImageSource & {
+	source: ImageSource?,
 }
 
 export type ChoiceOption = {
@@ -376,12 +385,14 @@ export type UiModule = {
 	col: ((props: ContainerProps?, children: { ViewNode }?) -> ViewNode) & ((children: { ViewNode }) -> ViewNode),
 	stack: ((props: ContainerProps?, children: { ViewNode }?) -> ViewNode) & ((children: { ViewNode }) -> ViewNode),
 	box: ((props: ContainerProps?, children: { ViewNode }?) -> ViewNode) & ((children: { ViewNode }) -> ViewNode),
-	scroll: (props: (ContainerProps & { axis: ScrollAxis? })?, children: { ViewNode }?) -> ViewNode,
-	grid: (
+	scroll: ((props: (ContainerProps & { axis: ScrollAxis? })?, children: { ViewNode }?) -> ViewNode)
+		& ((children: { ViewNode }) -> ViewNode),
+	grid: ((
 		props: (ContainerProps & { columns: number?, row_gap: number?, col_gap: number? })?,
 		children: { ViewNode }?
-	) -> ViewNode,
-	spacer: (flex: (number | ContainerProps)?) -> ViewNode,
+	) -> ViewNode) & ((children: { ViewNode }) -> ViewNode),
+	spacer: ((flex: (number | ContainerProps)?) -> ViewNode)
+		& ((flex: number, opts: ContainerProps?) -> ViewNode),
 
 	-- Display & Strata preview primitives
 	text: ((text: string, opts: (ContainerProps & { align: TextAlign?, selectable: boolean? })?) -> ViewNode)
@@ -403,13 +414,13 @@ export type UiModule = {
 		& ((opts: ContainerProps & { title: string, subtitle: string? }) -> ViewNode),
 	separator: (opts: (ContainerProps & { vertical: boolean? })?) -> ViewNode,
 	progress: ((value: number, opts: (ContainerProps & { indeterminate: boolean?, label: string? })?) -> ViewNode)
-		& ((opts: ContainerProps & { value: number?, indeterminate: boolean?, label: string? }) -> ViewNode),
+		& ((opts: (ContainerProps & { value: number?, indeterminate: boolean?, label: string? })?) -> ViewNode),
 
 	-- Interactive controls
 	button: ((label: string, opts: (ContainerProps & { icon: string?, variant: ButtonVariant?, disabled: boolean?, active: boolean? })?) -> ViewNode)
 		& ((opts: ContainerProps & { label: string?, icon: string?, variant: ButtonVariant?, disabled: boolean?, active: boolean? }) -> ViewNode),
-	toggle: (opts: ContainerProps & { checked: boolean?, label: string?, disabled: boolean?, on_change: ActionRef? }) -> ViewNode,
-	slider: (opts: ContainerProps & {
+	toggle: (opts: ControlProps & { checked: boolean?, label: string?, disabled: boolean?, on_change: ActionRef? }) -> ViewNode,
+	slider: (opts: ControlProps & {
 		value: number?,
 		min: number?,
 		max: number?,
@@ -419,20 +430,20 @@ export type UiModule = {
 		disabled: boolean?,
 		on_change: ActionRef?,
 	}) -> ViewNode,
-	dropdown: (opts: ContainerProps & {
+	dropdown: (opts: ControlProps & {
 		value: string?,
-		options: { ChoiceOption },
+		options: { ChoiceOption }?,
 		placeholder: string?,
 		disabled: boolean?,
 		on_change: ActionRef?,
 	}) -> ViewNode,
-	segmented: (opts: ContainerProps & {
+	segmented: (opts: ControlProps & {
 		value: string?,
-		options: { ChoiceOption },
+		options: { ChoiceOption }?,
 		disabled: boolean?,
 		on_change: ActionRef?,
 	}) -> ViewNode,
-	text_field: (opts: ContainerProps & {
+	text_field: (opts: ControlProps & {
 		value: string?,
 		placeholder: string?,
 		multiline: boolean?,
@@ -441,7 +452,7 @@ export type UiModule = {
 		on_change: ActionRef?,
 		on_submit: ActionRef?,
 	}) -> ViewNode,
-	number_field: (opts: ContainerProps & {
+	number_field: (opts: ControlProps & {
 		value: number?,
 		min: number?,
 		max: number?,
@@ -600,12 +611,12 @@ export type StrataModule = {
 }
 
 export type PreviewPlugin<State = any> = {
-	can_preview: ((file: PreviewFileInfo) -> boolean)?,
+	can_preview: ((file: PreviewFileInfo) -> boolean?)?,
 	preview: ((ctx: PreviewCtx) -> SimplePreview?)?,
 	open: ((ctx: PreviewCtx) -> State?)?,
 	render: ((state: State, panel_ctx: PanelCtx) -> ViewNode | PanelResult)?,
 	on_action: ((state: State, action_id: string, payload: JsonValue?) -> ())?,
-	on_key: ((state: State, key: KeyEvent) -> boolean)?,
+	on_key: ((state: State, key: KeyEvent) -> boolean?)?,
 	on_find: ((state: State, query: string) -> FindStatus?)?,
 	on_find_step: ((state: State, forward: boolean) -> FindStatus?)?,
 	on_find_end: ((state: State) -> ())?,

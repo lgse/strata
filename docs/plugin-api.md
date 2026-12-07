@@ -296,7 +296,7 @@ All Rust `None` and JSON `null` values serialize to Luau `nil`.
 }
 ```
 
-#### `PluginKeyEvent` (passed to `M.on_key`)
+#### `KeyEvent` (Rust IR: `PluginKeyEvent`, passed to `M.on_key`)
 
 | Field | Type | Notes |
 | --- | --- | --- |
@@ -306,7 +306,7 @@ All Rust `None` and JSON `null` values serialize to Luau `nil`.
 | `shift` | `boolean` | Shift modifier |
 | `super_key` | `boolean` | Super / Meta / Logo modifier *(note: node `on_key` action payloads use key `"super"`, whereas `M.on_key` receives `super_key`)* |
 
-#### `PluginFindStatus` (returned by `M.on_find` / `M.on_find_step`)
+#### `FindStatus` (Rust IR: `PluginFindStatus`, returned by `M.on_find` / `M.on_find_step`)
 
 ```lua
 {
@@ -324,7 +324,7 @@ All Rust `None` and JSON `null` values serialize to Luau `nil`.
 | `M.open` | `(ctx: PreviewCtx) -> State?` | 2,000 ms *(cancellable)* | Tier 2 entry point. Return any non-`nil` state to open an interactive session (followed immediately by `M.render`), or `nil` to decline (`Fallback`). Takes precedence over `M.preview` if both exist. |
 | `M.render` | `(state: State, panel_ctx: PanelCtx) -> ViewNode \| PanelResult` | 50 ms | Builds the Tier 2 declarative tree. Returns either a bare `ViewNode` or a `PanelResult` table (see below). |
 | `M.on_action` | `(state: State, action_id: string, payload: JsonValue?)` | 50 ms | Handles Tier 2 control/event actions, Tier 1 `SimplePreview.actions` buttons, and fired `strata.timer` callbacks. Automatically calls `M.render` afterward if `M.render` is defined. |
-| `M.on_key` | `(state: State, key: PluginKeyEvent) -> boolean?` | 50 ms | Invoked when a focused `ViewNode` with `on_key` receives a key press (after the node's `on_key` action fires). Re-renders **only** when returning exact boolean `true` and `M.render` is defined. |
+| `M.on_key` | `(state: State, key: KeyEvent) -> boolean?` | 50 ms | Invoked when a focused `ViewNode` with `on_key` receives a key press (after the node's `on_key` action fires). Re-renders **only** when returning exact boolean `true` and `M.render` is defined. |
 | `M.on_find` | `(state: State, query: string) -> FindStatus?` | 50 ms | Invoked as the user edits the preview drawer `Ctrl+F` query. Returns `{ current?, total }` or `nil`, then automatically re-renders if `M.render` is defined. |
 | `M.on_find_step` | `(state: State, forward: boolean) -> FindStatus?` | 50 ms | Steps to the next (`forward = true`) or previous (`forward = false`) match. Returns `FindStatus?`, then automatically re-renders. |
 | `M.on_find_end` | `(state: State)` | 50 ms | Called when the find bar closes. Clears highlight state, then automatically re-renders. |
@@ -501,7 +501,7 @@ merges it with any static `ActionRef.payload` before calling
 | `ui.text` | `text: string` *(req)*, `align?: "left" \| "center" \| "right"`, `selectable?: boolean` | `align` defaults to `"left"` (`"start"`/`"end"` aliases accepted); `selectable` defaults to `false`. Uses `NodeStyle` typography (`color`, `font_family`, `font_size`, `font_weight`, `italic`, `monospace`, `wrap`, `ellipsize`). |
 | `ui.icon` | One of `name?: string`, `glyph?: string`, `svg?: string` *(req)*; `size?: number`, `color?: SemanticColor` | `size` defaults to `look.icon_size.md`; `color` falls back to `style.color`, then `icon_base`. `name` resolves Lucide/Catppuccin icons (optional `"lucide:"` / `"catppuccin:"` prefix; falls back to `File`). `svg` is rasterized up to `256 KiB` (`MAX_SVG_BYTES`) and is not tinted by `color`. |
 | `ui.image` | `ImageSource` (`path` \| `png_bytes` \| `rgba`, flat or under `source`) *(req)*, `fit?: ImageFit`, `width?: number`, `height?: number`, `alt?: string` | `fit` defaults to `"contain"`. Renders a muted placeholder frame while loading or if blocked/invalid. |
-| `ui.image_viewport` | `ImageSource` (`path` \| `png_bytes` \| `rgba`, flat or under `source`) *(req)*, `fit?: ImageFit`, `caption?: string`, `checkerboard?: boolean` | Mounts Strata's native pan/zoom `ImageView`. `fit` defaults to `"contain"`; `checkerboard` defaults to `false`. |
+| `ui.image_viewport` | `ImageSource` (`path` \| `png_bytes` \| `rgba`, flat or under `source`) *(req)*, `fit?: ImageFit`, `caption?: string`, `checkerboard?: boolean` | Mounts Strata's native pan/zoom `ImageView`. `checkerboard` defaults to `false`. `fit` defaults to `"contain"` and is parsed into the IR, but currently ignored by `LuauView` (`ImageView` manages fit/zoom natively). |
 | `ui.code_block` | `code: string` *(req)*, `language?: string`, `line_numbers?: boolean`, `wrap?: boolean` | Syntax-highlighted asynchronously via `syntect`. `line_numbers` default `false`; `wrap` default `false` (uses wrap-anywhere when `true`). Always selectable monospace text inside a bordered `surface` box. |
 | `ui.canvas` | `width?: number`, `height?: number`, `ops?: CanvasOp[]` | `width` defaults to `200.0` (min `1.0`), `height` defaults to `100.0` (min `1.0`), `ops` default `[]`. Clipped to `style.radius`. |
 | `ui.info_row` | `label: string` *(req)*, `value: string` *(req)*, `monospace?: boolean`, `copyable?: boolean` | `monospace` default `false`; `copyable` default `false`. Selectable wrapped value; `copyable = true` adds a native copy button (no `"clipboard"` capability needed). |
@@ -516,8 +516,8 @@ merges it with any static `ActionRef.payload` before calling
 | --- | --- | --- |
 | `ui.button` | `label?: string`, `icon?: string`, `variant?: ButtonVariant`, `disabled?: boolean`, `active?: boolean`, + `EventProps` | `variant`: `"default"` *(default)*, `"primary"`, `"ghost"`, `"danger"`, `"pill"`. `disabled` / `active` default `false`. When `disabled = true`, opacity is `0.45` and events are suppressed. `tooltip` renders **only** when icon-only (`icon ~= nil and label == nil`). |
 | `ui.toggle` | `checked?: boolean`, `label?: string`, `disabled?: boolean`, `on_change?: ActionRef` | `checked` / `disabled` default `false`. `on_change` payload: `{ checked: boolean }`. |
-| `ui.slider` | `value?: number`, `min?: number`, `max?: number`, `step?: number`, `unit?: string`, `ticks?: SliderTick[]`, `disabled?: boolean`, `on_change?: ActionRef` | `min` default `0.0`, `max` default `100.0` (error if `min > max`), `value` default `min`, `step` default `max(|max-min|/100, 0.01)` (clamped `>= 1e-6`; bounds clamped to `±1e12`). `SliderTick` is `number` or `{ value: number, label?: string }` (snaps within `look.space.lg`). `on_change` payload: `{ value: number, phase: "live" \| "commit" \| "cancel" }`. |
-| `ui.dropdown` | `value?: string`, `options?: ChoiceOption[]`, `placeholder?: string`, `disabled?: boolean`, `on_change?: ActionRef` | `value` default `""`, `options` default `[]`. `ChoiceOption`: `{ value: string, label: string, icon?: string, disabled?: boolean }`. Anchored modal popover (`min_w = 160px`). `on_change` payload: `{ value: string }`. |
+| `ui.slider` | `value?: number`, `min?: number`, `max?: number`, `step?: number`, `unit?: string`, `ticks?: SliderTick[]`, `disabled?: boolean`, `on_change?: ActionRef` | `min` default `0.0`, `max` default `100.0` (error if `min > max`), `value` default `min`, `step` default `max(|max-min|/100, 0.01)` (clamped `>= 1e-6`; bounds clamped to `±1e12`). `SliderTick` is `number` or `{ value: number, label?: string }` (ticks render as 4px markers and snap within `look.space.lg`; `SliderTick.label` is parsed into the IR but currently ignored by `LuauView`). `on_change` payload: `{ value: number, phase: "live" \| "commit" \| "cancel" }`. |
+| `ui.dropdown` | `value?: string`, `options?: ChoiceOption[]`, `placeholder?: string`, `disabled?: boolean`, `on_change?: ActionRef` | `value` default `""`, `options` default `[]`. `ChoiceOption`: `{ value: string, label: string, icon?: string, disabled?: boolean }` (`ChoiceOption.icon` is parsed into the IR but currently ignored by `LuauView` on `dropdown`; it is rendered on `ui.segmented`). Anchored modal popover (`min_w = 160px`). `on_change` payload: `{ value: string }`. |
 | `ui.segmented` | `value?: string`, `options?: ChoiceOption[]`, `disabled?: boolean`, `on_change?: ActionRef` | `value` default `""`, `options` default `[]`. Renders `radiogroup` with optional per-option `icon` and `disabled`. `on_change` payload: `{ value: string }`. |
 | `ui.text_field` | `value?: string`, `placeholder?: string`, `multiline?: boolean`, `secret?: boolean`, `disabled?: boolean`, `on_change?: ActionRef`, `on_submit?: ActionRef` | `value` default `""`; `multiline`, `secret`, `disabled` default `false`. External `value` updates are deferred while focused. `on_submit` fires on unmodified `Enter` when `multiline == false`. Payload: `{ value: string }`. |
 | `ui.number_field` | `value?: number`, `min?: number`, `max?: number`, `step?: number`, `unit?: string`, `disabled?: boolean`, `on_change?: ActionRef` | `value` default `0.0`; `min` default `-1e6`, `max` default `1e6` (clamped `±1e12`), `step` default `1.0`. Renders `[-]` / input / optional unit / `[+]`. `on_change` payload: `{ value: number }`. |
@@ -689,9 +689,14 @@ Missing capabilities raise a Luau runtime error:
 ### `strata.file` (active-file scoped)
 
 - **Capability:** None (strictly scoped to the currently previewed file).
-- **Availability:** Only callable while a preview file is bound (`can_preview`,
+- **Availability:** Callable while a preview file is bound (`can_preview`,
   `preview`, `open`, `render`, `on_action`, `on_key`, `on_find*`,
-  `on_config_change`, `on_close`). Calling during module load raises an error.
+  `on_config_change`). Calling during module load raises an error. In Strata's
+  app host (`worker.rs` / `bridge.rs`), the host unbinds `active_files` before
+  invoking `M.on_close`, so `strata.file.read_text`, `strata.file.read_bytes`,
+  and `strata.file.lines` fail with
+  `denied: no active preview target bound for plugin` during `M.on_close`; only
+  `strata.file.info()` remains readable until `M.on_close` returns.
 - **Safety:** The host verifies the canonical path against the bound preview
   target, opens with `O_NONBLOCK`, and rejects non-regular files (FIFOs,
   devices, directories).

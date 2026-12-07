@@ -146,7 +146,7 @@ local M = {}
 
 function M.preview(ctx: PreviewCtx): SimplePreview?
     local buf = strata.file.read_bytes(0, 16)
-    if buffer.len(buf) < 4 or buffer.readstring(buf, 0, 4) ~= "ACME" then
+    if buffer.len(buf) < 5 or buffer.readstring(buf, 0, 4) ~= "ACME" then
         return nil -- fall through to next candidate or built-in viewer
     end
 
@@ -188,11 +188,11 @@ switching, table selection, canvas charts, or `Ctrl+F` find).
 
 | Hook | Signature | Purpose |
 | --- | --- | --- |
-| `M.can_preview` | `(file: PreviewFileInfo) -> boolean` | Optional fast header sniff before opening |
+| `M.can_preview` | `(file: PreviewFileInfo) -> boolean?` | Optional fast header sniff before opening |
 | `M.open` | `(ctx: PreviewCtx) -> State?` | Initializes panel state; return `nil` to fall through |
 | `M.render` | `(state: State, panel_ctx: PanelCtx) -> ViewNode \| PanelResult` | Builds the declarative `ui.*` tree |
 | `M.on_action` | `(state: State, action_id: string, payload: JsonValue?)` | Handles button presses and control changes |
-| `M.on_key` | `(state: State, key: KeyEvent) -> boolean` | Optional key handler (return `true` if consumed) |
+| `M.on_key` | `(state: State, key: KeyEvent) -> boolean?` | Optional key handler (return `true` if consumed) |
 | `M.on_find` | `(state: State, query: string) -> FindStatus?` | Integrates with the preview drawer `Ctrl+F` bar |
 | `M.on_find_step` | `(state: State, forward: boolean) -> FindStatus?` | Steps to next/previous search match |
 | `M.on_find_end` | `(state: State)` | Clears search state when the find bar closes |
@@ -280,7 +280,7 @@ plugin to `Error` health with its traceback without crashing Strata.
 | `strata.file` | *(none — scoped to active file)* | `info()`, `read_text(max_bytes?)`, `read_bytes(offset?, len?)`, `lines(max_lines?, max_bytes?)` |
 | `strata.clipboard` | `"clipboard"` | `copy(text)` |
 | `strata.fs` | `"fs"` | Read-only `exists`, `read_text`, `read_bytes`, `list_dir`, `stat` |
-| `strata.process` | `"process"` | `run({ program, args?, stdin?, timeout_ms? })` |
+| `strata.process` | `"process"` | `run({ program, args?, stdin?, binary?, timeout_ms? })` (`binary = true` returns raw bytes in `stdout_bytes`) |
 | `strata.timer` | `"timer"` | `after_ms(delay_ms, action_id)`, `cancel(timer_id)` |
 
 ### `bwrap` sandboxing for `strata.process`
