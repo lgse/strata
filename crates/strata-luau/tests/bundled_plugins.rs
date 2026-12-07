@@ -465,6 +465,7 @@ fn mock_sqlite_host(header: Vec<u8>) -> Arc<FixtureHost> {
         Ok(ProcessRunOutput {
             exit_code: 0,
             stdout,
+            stdout_bytes: None,
             stderr: String::new(),
             timed_out: false,
         })
@@ -591,6 +592,7 @@ fn font_preview_parses_sfnt_with_fallback_rgba_and_magick_png() {
             Ok(ProcessRunOutput {
                 exit_code: 0,
                 stdout: "data:image/png;base64,iVBORw0KGgo=".to_owned(),
+                stdout_bytes: None,
                 stderr: String::new(),
                 timed_out: false,
             })
@@ -701,6 +703,7 @@ X509v3 Subject Alternative Name:
         Ok(ProcessRunOutput {
             exit_code: 0,
             stdout: openssl_stdout.to_owned(),
+            stdout_bytes: None,
             stderr: String::new(),
             timed_out: false,
         })
@@ -760,6 +763,7 @@ fn cert_preview_detects_expired_der_and_pure_luau_fallback() {
         Ok(ProcessRunOutput {
             exit_code: 0,
             stdout: "subject=CN = old.example\nnotBefore=Jan  1 00:00:00 2019 GMT\nnotAfter=Jan  1 00:00:00 2020 GMT\nSHA1 Fingerprint=11:22:33\n".to_owned(),
+            stdout_bytes: None,
             stderr: String::new(),
             timed_out: false,
         })
@@ -1229,6 +1233,7 @@ fn sqlite_preview_pagination_exact_boundary_cli_separator_and_utf8_truncation() 
         Ok(ProcessRunOutput {
             exit_code: 0,
             stdout,
+            stdout_bytes: None,
             stderr: String::new(),
             timed_out: false,
         })
@@ -1436,6 +1441,7 @@ fn cert_preview_rejects_zero_prefixed_plain_text_and_hardens_dash_paths() {
         Ok(ProcessRunOutput {
             exit_code: 0,
             stdout: "subject=CN = dash.example\nSHA256 Fingerprint=DE:AD\n".to_owned(),
+            stdout_bytes: None,
             stderr: String::new(),
             timed_out: false,
         })

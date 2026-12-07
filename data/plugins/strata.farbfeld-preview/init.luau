@@ -1,6 +1,7 @@
 --!strict
--- Bundled Strata Farbfeld (.ff) Image Preview plugin (Tier 1 Simple Preview, pure Luau).
--- Format spec: 8-byte ASCII "farbfeld" + u32 BE width + u32 BE height + w*h*8 bytes of 16-bit BE RGBA.
+-- Bundled Strata Farbfeld (.ff) Image Preview plugin (Tier 1 Simple Preview).
+-- Reads the 16-byte farbfeld header in Luau for instant validation/metadata, and delegates
+-- image decoding + thumbnailing to a bwrap-sandboxed external decoder (`magick`/`convert` or `ff2png`).
 
 local M = {}
 
@@ -8,7 +9,8 @@ local MAGIC = "farbfeld"
 local HEADER_BYTES = 16
 local BYTES_PER_PIXEL = 8
 local MAX_HEADER_EDGE = 65535
-local MAX_ROW_CHUNK_BYTES = 512 * 1024
+local MAX_FF2PNG_STDIN_BYTES = 16 * 1024 * 1024
+local PNG_SIGNATURE = "\137PNG\r\n\26\n"
 
 local function read_u32_be(buf: buffer, offset: number): number
 	local b0 = buffer.readu8(buf, offset)
@@ -66,124 +68,56 @@ local function format_int(n: number): string
 	return out
 end
 
-local function compute_output_dims(width: number, height: number, max_edge: number): (number, number, boolean)
-	if width <= max_edge and height <= max_edge then
-		return width, height, false
+local function is_valid_png(buf: buffer?): boolean
+	if not buf or buffer.len(buf) < #PNG_SIGNATURE then
+		return false
 	end
-	local scale = max_edge / math.max(width, height)
-	local out_w = math.max(1, math.floor(width * scale + 0.5))
-	local out_h = math.max(1, math.floor(height * scale + 0.5))
-	return out_w, out_h, true
+	return buffer.readstring(buf, 0, #PNG_SIGNATURE) == PNG_SIGNATURE
 end
 
-local function decode_full_res(
-	width: number,
-	height: number,
-	force_opaque: boolean
-): (buffer, boolean, boolean)
-	local rgba = buffer.create(width * height * 4)
-	local row_bytes = width * BYTES_PER_PIXEL
-	local rows_per_chunk = math.max(1, math.floor(MAX_ROW_CHUNK_BYTES / row_bytes))
-	local has_alpha = false
-	local truncated = false
-	local dst_off = 0
-
-	local y = 0
-	while y < height do
-		local count = math.min(rows_per_chunk, height - y)
-		local byte_offset = HEADER_BYTES + y * row_bytes
-		local expected = count * row_bytes
-		local ok, chunk = pcall(strata.file.read_bytes, byte_offset, expected)
-		if not ok or not chunk then
-			truncated = true
-			break
-		end
-		local chunk_len = buffer.len(chunk)
-		if chunk_len < expected then
-			truncated = true
-		end
-		local full_pixels = math.floor(chunk_len / BYTES_PER_PIXEL)
-		local max_pixels = count * width
-		local pixels = math.min(full_pixels, max_pixels)
-
-		for p = 0, pixels - 1 do
-			local src = p * BYTES_PER_PIXEL
-			local r = buffer.readu8(chunk, src)
-			local g = buffer.readu8(chunk, src + 2)
-			local b = buffer.readu8(chunk, src + 4)
-			local a = buffer.readu8(chunk, src + 6)
-			if a < 255 then
-				has_alpha = true
-			end
-			buffer.writeu8(rgba, dst_off, r)
-			buffer.writeu8(rgba, dst_off + 1, g)
-			buffer.writeu8(rgba, dst_off + 2, b)
-			buffer.writeu8(rgba, dst_off + 3, if force_opaque then 255 else a)
-			dst_off += 4
-		end
-		if pixels < max_pixels then
-			dst_off += (max_pixels - pixels) * 4
-			break
-		end
-		y += count
+local function try_magick_thumbnail(max_edge: number, force_opaque: boolean): (buffer?, string?)
+	local args: { string } = { "farbfeld:{file}" }
+	if force_opaque then
+		table.insert(args, "-alpha")
+		table.insert(args, "off")
 	end
+	table.insert(args, "-thumbnail")
+	table.insert(args, string.format("%dx%d>", max_edge, max_edge))
+	table.insert(args, "png:-")
 
-	return rgba, has_alpha, truncated
+	for _, prog in { "magick", "convert" } do
+		local ok, res = pcall(strata.process.run, {
+			program = prog,
+			args = args,
+			binary = true,
+			timeout_ms = 5000,
+		})
+		if ok and res and not res.timed_out and res.exit_code == 0 and is_valid_png(res.stdout_bytes) then
+			return res.stdout_bytes, prog
+		end
+	end
+	return nil, nil
 end
 
-local function decode_downsampled(
-	width: number,
-	height: number,
-	out_w: number,
-	out_h: number,
-	force_opaque: boolean
-): (buffer, boolean, boolean)
-	local rgba = buffer.create(out_w * out_h * 4)
-	local row_bytes = width * BYTES_PER_PIXEL
-	local has_alpha = false
-	local truncated = false
-
-	-- Precompute horizontal source pixel indices for fast row sampling.
-	local x_map = table.create(out_w, 0)
-	for ox = 0, out_w - 1 do
-		local sx = math.min(width - 1, math.floor((ox * width) / out_w))
-		x_map[ox + 1] = sx * BYTES_PER_PIXEL
+local function try_ff2png(file_size: number): (buffer?, string?)
+	if file_size <= 0 or file_size > MAX_FF2PNG_STDIN_BYTES then
+		return nil, nil
 	end
-
-	local dst_off = 0
-	for oy = 0, out_h - 1 do
-		local sy = math.min(height - 1, math.floor((oy * height) / out_h))
-		local byte_offset = HEADER_BYTES + sy * row_bytes
-		local ok, row_buf = pcall(strata.file.read_bytes, byte_offset, row_bytes)
-		if not ok or not row_buf then
-			truncated = true
-			dst_off += out_w * 4
-		else
-			local row_len = buffer.len(row_buf)
-			if row_len < row_bytes then
-				truncated = true
-			end
-			for ox = 1, out_w do
-				local src = x_map[ox]
-				if src + 7 < row_len then
-					local r = buffer.readu8(row_buf, src)
-					local g = buffer.readu8(row_buf, src + 2)
-					local b = buffer.readu8(row_buf, src + 4)
-					local a = buffer.readu8(row_buf, src + 6)
-					if a < 255 then
-						has_alpha = true
-					end
-					buffer.writeu8(rgba, dst_off, r)
-					buffer.writeu8(rgba, dst_off + 1, g)
-					buffer.writeu8(rgba, dst_off + 2, b)
-					buffer.writeu8(rgba, dst_off + 3, if force_opaque then 255 else a)
-				end
-				dst_off += 4
-			end
-		end
+	local read_ok, raw = pcall(strata.file.read_bytes, 0, file_size)
+	if not read_ok or not raw or buffer.len(raw) < HEADER_BYTES then
+		return nil, nil
 	end
-
-	return rgba, has_alpha, truncated
+	local ok, res = pcall(strata.process.run, {
+		program = "ff2png",
+		args = {},
+		stdin = raw,
+		binary = true,
+		timeout_ms = 5000,
+	})
+	if ok and res and not res.timed_out and res.exit_code == 0 and is_valid_png(res.stdout_bytes) then
+		return res.stdout_bytes, "ff2png"
+	end
+	return nil, nil
 end
 
 function M.can_preview(_file: PreviewFileInfo): boolean
@@ -214,33 +148,30 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 	local force_opaque = alpha_mode == "opaque"
 	local show_metadata = parse_bool(ctx.config, "show_metadata", true)
 
-	local out_w, out_h, downsampled = compute_output_dims(width, height, max_edge)
-	local rgba, has_alpha, truncated
-	if downsampled then
-		rgba, has_alpha, truncated = decode_downsampled(width, height, out_w, out_h, force_opaque)
-	else
-		rgba, has_alpha, truncated = decode_full_res(width, height, force_opaque)
-	end
-
 	local expected_bytes = HEADER_BYTES + width * height * BYTES_PER_PIXEL
-	if ctx.file.size > 0 and ctx.file.size < expected_bytes then
-		truncated = true
+	local truncated = ctx.file.size > 0 and ctx.file.size < expected_bytes
+	local downsampled = math.max(width, height) > max_edge
+
+	local png_bytes, decoder = try_magick_thumbnail(max_edge, force_opaque)
+	if not png_bytes then
+		png_bytes, decoder = try_ff2png(ctx.file.size)
+		if decoder == "ff2png" then
+			downsampled = false
+		end
 	end
 
 	local badges: { PreviewBadge } = {
 		{ label = "Farbfeld", tone = "accent" },
 		{ label = "16-bit RGBA", tone = "muted" },
 	}
-	if has_alpha then
-		table.insert(badges, {
-			label = if force_opaque then "Alpha (opaque view)" else "Alpha",
-			tone = if force_opaque then "warning" else "success",
-		})
-	else
-		table.insert(badges, { label = "Opaque", tone = "muted" })
+	if decoder then
+		table.insert(badges, { label = decoder, tone = "muted" })
 	end
-	if downsampled then
-		table.insert(badges, { label = "Downsampled", tone = "muted" })
+	if force_opaque and decoder and decoder ~= "ff2png" then
+		table.insert(badges, { label = "Opaque view", tone = "warning" })
+	end
+	if downsampled and png_bytes then
+		table.insert(badges, { label = "Thumbnail", tone = "muted" })
 	end
 
 	local info: { InfoEntry } = {}
@@ -250,12 +181,6 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 			value = string.format("%d × %d px", width, height),
 			copyable = true,
 		})
-		if downsampled then
-			table.insert(info, {
-				label = "PREVIEW",
-				value = string.format("%d × %d px", out_w, out_h),
-			})
-		end
 		table.insert(info, {
 			label = "BIT DEPTH",
 			value = "16-bit/channel RGBA (64 bpp)",
@@ -268,39 +193,37 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 			label = "RAW DATA",
 			value = format_bytes(expected_bytes),
 		})
-		table.insert(info, {
-			label = "TRANSPARENCY",
-			value = if not has_alpha
-				then "Opaque"
-				elseif force_opaque then "Has alpha (rendered opaque)"
-				else "Alpha preserved",
-		})
+		if decoder then
+			table.insert(info, {
+				label = "DECODER",
+				value = decoder .. " (sandboxed)",
+			})
+		end
 	end
 
 	local notices: { string } = {}
 	if truncated then
-		table.insert(notices, "File ended before all pixel rows could be read; showing partial image.")
+		table.insert(notices, "File is smaller than the declared farbfeld header dimensions.")
 	end
-	if downsampled then
+	if not png_bytes then
 		table.insert(
 			notices,
-			string.format("Downsampled from %d × %d to %d × %d for preview.", width, height, out_w, out_h)
+			"Install ImageMagick (magick) or farbfeld (ff2png) to render image previews."
 		)
 	end
 
-	local caption = string.format("%d × %d · 16-bit RGBA", width, height)
-
-	return ui.simple_preview({
-		image = {
-			rgba = {
-				width = out_w,
-				height = out_h,
-				bytes = rgba,
-			},
+	local image_spec: SimpleImageSpec? = nil
+	if png_bytes then
+		image_spec = {
+			png_bytes = png_bytes,
 			fit = "contain",
 			zoomable = true,
-			caption = caption,
-		},
+			caption = string.format("%d × %d · 16-bit RGBA", width, height),
+		}
+	end
+
+	return ui.simple_preview({
+		image = image_spec,
 		header_details = {
 			string.format("%d × %d", width, height),
 			"16-bit RGBA",

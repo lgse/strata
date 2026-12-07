@@ -96,6 +96,7 @@ impl PluginHostBridge for MockHost {
         Ok(ProcessRunOutput {
             exit_code: 0,
             stdout: "sandboxed-ok".into(),
+            stdout_bytes: None,
             stderr: String::new(),
             timed_out: false,
         })

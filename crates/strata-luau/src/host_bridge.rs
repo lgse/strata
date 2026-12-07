@@ -42,6 +42,10 @@ pub struct ProcessRunRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stdin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdin_bytes: Option<Vec<u8>>,
+    #[serde(default)]
+    pub binary: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_file: Option<String>,
@@ -52,6 +56,8 @@ pub struct ProcessRunRequest {
 pub struct ProcessRunOutput {
     pub exit_code: i32,
     pub stdout: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_bytes: Option<Vec<u8>>,
     pub stderr: String,
     pub timed_out: bool,
 }

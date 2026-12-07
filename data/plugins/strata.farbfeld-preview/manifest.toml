@@ -2,10 +2,10 @@ id = "strata.farbfeld-preview"
 name = "Farbfeld Image Preview"
 version = "1.0.0"
 api_version = 1
-description = "Pure-Luau lossless decoder and metadata preview for suckless farbfeld (.ff) 16-bit RGBA images."
+description = "Thumbnail and metadata preview for suckless farbfeld (.ff) 16-bit RGBA images using a sandboxed external decoder."
 entry = "init.luau"
 kinds = ["preview"]
-capabilities = []
+capabilities = ["process"]
 
 [preview]
 extensions = ["ff"]

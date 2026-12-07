@@ -539,13 +539,15 @@ export type FsStat = {
 export type ProcessRunRequest = {
 	program: string,
 	args: { string }?,
-	stdin: string?,
+	stdin: (string | buffer)?,
+	binary: boolean?,
 	timeout_ms: number?,
 }
 
 export type ProcessRunOutput = {
 	exit_code: number,
 	stdout: string,
+	stdout_bytes: buffer?,
 	stderr: string,
 	timed_out: boolean,
 }

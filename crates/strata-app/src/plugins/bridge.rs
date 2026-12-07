@@ -384,26 +384,38 @@ impl PluginHostBridge for StrataHostBridge {
             .timeout_ms
             .filter(|&ms| ms > 0)
             .map_or(DEFAULT_PLUGIN_PROCESS_TIMEOUT, Duration::from_millis);
+        let binary = request.binary;
         let sandbox_req = PluginProcessRequest {
             program: request.program,
             args: request.args,
             active_file: request.active_file.map(PathBuf::from),
-            stdin: request.stdin.map(String::into_bytes),
+            stdin: request
+                .stdin_bytes
+                .or_else(|| request.stdin.map(String::into_bytes)),
             timeout,
             max_output_bytes: DEFAULT_PLUGIN_OUTPUT_BYTES,
             env: BTreeMap::new(),
         };
         let cancel = self.current_cancel();
         match run_sandboxed(&sandbox_req, &cancel) {
-            Ok(out) => Ok(ProcessRunOutput {
-                exit_code: out.status,
-                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-                timed_out: out.timed_out,
-            }),
+            Ok(out) => {
+                let (stdout, stdout_bytes) = if binary {
+                    (String::new(), Some(out.stdout))
+                } else {
+                    (String::from_utf8_lossy(&out.stdout).into_owned(), None)
+                };
+                Ok(ProcessRunOutput {
+                    exit_code: out.status,
+                    stdout,
+                    stdout_bytes,
+                    stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+                    timed_out: out.timed_out,
+                })
+            }
             Err(PluginProcessError::TimedOut) => Ok(ProcessRunOutput {
                 exit_code: -1,
                 stdout: String::new(),
+                stdout_bytes: None,
                 stderr: "sandboxed plugin process timed out".to_owned(),
                 timed_out: true,
             }),

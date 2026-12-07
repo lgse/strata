@@ -2,21 +2,53 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
-use strata_luau::{HostError, HostResult, PluginHostBridge, PluginLoadOptions, PluginManager};
+use strata_luau::{
+    HostError, HostResult, PluginHostBridge, PluginLoadOptions, PluginManager, ProcessRunOutput,
+    ProcessRunRequest,
+};
 use strata_plugin_ir::{
     BadgeTone, ImageSource, PluginPreviewOutput, PluginSource, PreviewCtx, PreviewFileInfo,
     PreviewViewportCtx, SimplePreview,
 };
 
-struct BytesHost {
+type ProcessHandler = Box<dyn Fn(&ProcessRunRequest) -> HostResult<ProcessRunOutput> + Send + Sync>;
+
+struct FarbfeldHost {
     bytes: Vec<u8>,
+    process_handler: Option<ProcessHandler>,
+    calls: Mutex<Vec<ProcessRunRequest>>,
 }
 
-impl PluginHostBridge for BytesHost {
+impl FarbfeldHost {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            process_handler: None,
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn with_process(
+        mut self,
+        handler: impl Fn(&ProcessRunRequest) -> HostResult<ProcessRunOutput> + Send + Sync + 'static,
+    ) -> Self {
+        self.process_handler = Some(Box::new(handler));
+        self
+    }
+
+    fn calls(&self) -> Vec<ProcessRunRequest> {
+        self.calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl PluginHostBridge for FarbfeldHost {
     fn file_read_bytes(
         &self,
         _plugin_id: &str,
@@ -40,25 +72,41 @@ impl PluginHostBridge for BytesHost {
     ) -> HostResult<String> {
         Err(HostError::InvalidArgument("binary fixture".into()))
     }
+
+    fn process_run(
+        &self,
+        _plugin_id: &str,
+        request: ProcessRunRequest,
+    ) -> HostResult<ProcessRunOutput> {
+        self.calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(request.clone());
+        match &self.process_handler {
+            Some(handler) => handler(&request),
+            None => Err(HostError::Unsupported("process_run".into())),
+        }
+    }
 }
 
-fn build_farbfeld(width: u32, height: u32, pixels: &[[u16; 4]]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 + pixels.len() * 8);
+fn build_farbfeld_header(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16);
     out.extend_from_slice(b"farbfeld");
     out.extend_from_slice(&width.to_be_bytes());
     out.extend_from_slice(&height.to_be_bytes());
-    for &[r, g, b, a] in pixels {
-        out.extend_from_slice(&r.to_be_bytes());
-        out.extend_from_slice(&g.to_be_bytes());
-        out.extend_from_slice(&b.to_be_bytes());
-        out.extend_from_slice(&a.to_be_bytes());
-    }
     out
 }
 
-fn load_farbfeld_manager(bytes: Vec<u8>) -> PluginManager {
+fn minimal_png_bytes() -> Vec<u8> {
+    vec![
+        0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D',
+        b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89,
+    ]
+}
+
+fn load_farbfeld_manager(host: Arc<FarbfeldHost>) -> PluginManager {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/plugins");
-    let host = Arc::new(BytesHost { bytes });
     let mut mgr = PluginManager::new(host);
     let mut overrides = BTreeMap::new();
     overrides.insert(
@@ -99,23 +147,35 @@ fn expect_simple(out: PluginPreviewOutput) -> SimplePreview {
 }
 
 #[test]
-fn farbfeld_decodes_16bit_rgba_and_respects_alpha_mode() {
-    // 2x2 image: opaque red, semi-transparent green, blue, transparent white
-    let pixels = [
-        [0xFFFF, 0x0000, 0x0000, 0xFFFF],
-        [0x0000, 0x8080, 0x0000, 0x8000],
-        [0x0000, 0x0000, 0xFFFF, 0xFFFF],
-        [0xFFFF, 0xFFFF, 0xFFFF, 0x0000],
-    ];
-    let bytes = build_farbfeld(2, 2, &pixels);
-    let mut mgr = load_farbfeld_manager(bytes.clone());
+fn farbfeld_uses_sandboxed_magick_thumbnail_with_binary_stdout_and_alpha_option() {
+    let mut bytes = build_farbfeld_header(1920, 1080);
+    bytes.extend_from_slice(&[0_u8; 32]);
+    let fake_png = minimal_png_bytes();
+    let png_for_mock = fake_png.clone();
 
-    let ctx = ff_ctx("sample.ff", bytes.len() as u64, Map::new());
+    let host = Arc::new(FarbfeldHost::new(bytes.clone()).with_process(move |req| {
+        assert_eq!(req.program, "magick");
+        assert!(req.binary, "expected binary=true for PNG stdout");
+        assert_eq!(
+            req.args.first().map(String::as_str),
+            Some("farbfeld:{file}")
+        );
+        assert_eq!(req.args.last().map(String::as_str), Some("png:-"));
+        Ok(ProcessRunOutput {
+            exit_code: 0,
+            stdout: String::new(),
+            stdout_bytes: Some(png_for_mock.clone()),
+            stderr: String::new(),
+            timed_out: false,
+        })
+    }));
+    let mut mgr = load_farbfeld_manager(Arc::clone(&host));
+
+    let ctx = ff_ctx("hero.ff", 16 + 1920 * 1080 * 8, Map::new());
     assert!(
         mgr.can_preview("strata.farbfeld-preview", &ctx.file)
             .expect("can_preview")
     );
-
     let simple = expect_simple(
         mgr.open_preview(
             "strata.farbfeld-preview",
@@ -124,129 +184,132 @@ fn farbfeld_decodes_16bit_rgba_and_respects_alpha_mode() {
         )
         .expect("preview"),
     );
-    let img = simple.image.as_ref().expect("decoded image");
+
+    let img = simple.image.as_ref().expect("thumbnail image");
     assert!(img.zoomable);
-    match &img.source {
-        ImageSource::Rgba {
-            width,
-            height,
-            bytes: rgba,
-        } => {
-            assert_eq!((*width, *height), (2, 2));
-            assert_eq!(
-                rgba.as_slice(),
-                &[
-                    255, 0, 0, 255, // red
-                    0, 128, 0, 128, // semi-transparent green
-                    0, 0, 255, 255, // blue
-                    255, 255, 255, 0, // transparent white
-                ]
-            );
-        }
-        other => panic!("expected Rgba output, got {other:?}"),
-    }
+    assert_eq!(img.source, ImageSource::PngBytes(fake_png.clone()));
+    assert!(simple.badges.iter().any(|b| b.label == "magick"));
+    assert!(simple.badges.iter().any(|b| b.label == "Thumbnail"));
     assert!(
         simple
-            .badges
+            .info
             .iter()
-            .any(|b| b.label == "Alpha" && b.tone == BadgeTone::Success)
+            .any(|r| r.label == "DIMENSIONS" && r.value == "1920 × 1080 px")
     );
     assert!(
         simple
             .info
             .iter()
-            .any(|r| r.label == "DIMENSIONS" && r.value == "2 × 2 px")
+            .any(|r| r.label == "DECODER" && r.value == "magick (sandboxed)")
     );
 
-    // Force opaque mode keeps RGB while forcing alpha = 255.
+    // Opaque alpha mode passes `-alpha off` and respects `max_preview_edge` & `show_metadata = false`.
     let mut opaque_cfg = Map::new();
     opaque_cfg.insert("alpha_mode".into(), json!("opaque"));
+    opaque_cfg.insert("max_preview_edge".into(), json!(512));
     opaque_cfg.insert("show_metadata".into(), json!(false));
     let opaque = expect_simple(
         mgr.open_preview(
             "strata.farbfeld-preview",
-            &ff_ctx("sample.ff", bytes.len() as u64, opaque_cfg),
+            &ff_ctx("hero.ff", 16 + 1920 * 1080 * 8, opaque_cfg),
             Arc::new(AtomicBool::new(false)),
         )
         .expect("opaque preview"),
     );
     assert!(opaque.info.is_empty());
-    match &opaque.image.expect("opaque image").source {
-        ImageSource::Rgba { bytes: rgba, .. } => {
-            assert_eq!(rgba[3], 255);
-            assert_eq!(rgba[7], 255);
-            assert_eq!(rgba[15], 255);
-        }
-        other => panic!("expected Rgba output, got {other:?}"),
-    }
+    assert!(
+        opaque
+            .badges
+            .iter()
+            .any(|b| b.label == "Opaque view" && b.tone == BadgeTone::Warning)
+    );
+    let calls = host.calls();
+    let second = calls.last().expect("second magick call");
+    assert!(second.args.windows(2).any(|w| w == ["-alpha", "off"]));
+    assert!(
+        second
+            .args
+            .windows(2)
+            .any(|w| w == ["-thumbnail", "512x512>"])
+    );
 }
 
 #[test]
-fn farbfeld_downsamples_large_images_reports_truncation_and_rejects_invalid_magic() {
-    // 512x256 opaque image downsampled to max_preview_edge = 256 -> 256x128
-    let pixels = vec![[0x4000, 0x8000, 0xC000, 0xFFFF]; 512 * 256];
-    let bytes = build_farbfeld(512, 256, &pixels);
-    let mut mgr = load_farbfeld_manager(bytes.clone());
+fn farbfeld_falls_back_to_ff2png_metadata_only_and_rejects_invalid_magic() {
+    let mut bytes = build_farbfeld_header(4, 4);
+    bytes.extend_from_slice(&[0xFF_u8; 4 * 4 * 8]);
+    let fake_png = minimal_png_bytes();
+    let png_for_mock = fake_png.clone();
+    let expected_stdin = bytes.clone();
 
-    let mut cfg = Map::new();
-    cfg.insert("max_preview_edge".into(), json!(256));
-    let simple = expect_simple(
+    // magick/convert unavailable -> falls back to ff2png with binary stdin
+    let host = Arc::new(FarbfeldHost::new(bytes.clone()).with_process(move |req| {
+        if req.program == "ff2png" {
+            assert!(req.binary);
+            assert_eq!(req.stdin_bytes.as_deref(), Some(expected_stdin.as_slice()));
+            Ok(ProcessRunOutput {
+                exit_code: 0,
+                stdout: String::new(),
+                stdout_bytes: Some(png_for_mock.clone()),
+                stderr: String::new(),
+                timed_out: false,
+            })
+        } else {
+            Err(HostError::NotFound(req.program.clone()))
+        }
+    }));
+    let mut mgr = load_farbfeld_manager(host);
+    let ff2png_out = expect_simple(
         mgr.open_preview(
             "strata.farbfeld-preview",
-            &ff_ctx("wide.ff", bytes.len() as u64, cfg),
+            &ff_ctx("icon.ff", bytes.len() as u64, Map::new()),
             Arc::new(AtomicBool::new(false)),
         )
-        .expect("downsampled preview"),
+        .expect("ff2png fallback"),
     );
-    match &simple.image.expect("downsampled image").source {
-        ImageSource::Rgba {
-            width,
-            height,
-            bytes: rgba,
-        } => {
-            assert_eq!((*width, *height), (256, 128));
-            assert_eq!(rgba.len(), 256 * 128 * 4);
-            assert_eq!(&rgba[0..4], &[0x40, 0x80, 0xC0, 0xFF]);
-        }
-        other => panic!("expected Rgba output, got {other:?}"),
-    }
-    assert!(simple.badges.iter().any(|b| b.label == "Downsampled"));
-    assert!(simple.badges.iter().any(|b| b.label == "Opaque"));
-    assert!(
-        simple
-            .notices
-            .iter()
-            .any(|n| n.contains("Downsampled from 512 × 256 to 256 × 128"))
+    assert_eq!(
+        ff2png_out.image.expect("ff2png image").source,
+        ImageSource::PngBytes(fake_png)
     );
+    assert!(ff2png_out.badges.iter().any(|b| b.label == "ff2png"));
 
-    // Truncated farbfeld renders partial image with a clear notice.
-    let truncated_bytes = build_farbfeld(4, 4, &[[0xFFFF, 0x0000, 0x0000, 0xFFFF]; 2]);
-    let mut trunc_mgr = load_farbfeld_manager(truncated_bytes.clone());
-    let trunc = expect_simple(
-        trunc_mgr
+    // No external decoder available -> clean metadata-only card with notice
+    let no_tool_host = Arc::new(FarbfeldHost::new(bytes.clone()));
+    let mut no_tool_mgr = load_farbfeld_manager(no_tool_host);
+    let meta_only = expect_simple(
+        no_tool_mgr
             .open_preview(
                 "strata.farbfeld-preview",
-                &ff_ctx("partial.ff", truncated_bytes.len() as u64, Map::new()),
+                &ff_ctx("icon.ff", bytes.len() as u64, Map::new()),
                 Arc::new(AtomicBool::new(false)),
             )
-            .expect("truncated preview"),
+            .expect("metadata only fallback"),
     );
-    assert!(trunc.notices.iter().any(|n| n.contains("partial image")));
+    assert!(meta_only.image.is_none());
+    assert!(
+        meta_only
+            .notices
+            .iter()
+            .any(|n| n.contains("ImageMagick") && n.contains("ff2png"))
+    );
 
-    // Non-farbfeld .ff falls back cleanly.
-    let mut bad_mgr = load_farbfeld_manager(b"not farbfeld data".to_vec());
+    // Invalid magic falls through cleanly to Strata's next handler
+    let bad_host = Arc::new(FarbfeldHost::new(b"not farbfeld data".to_vec()));
+    let mut bad_mgr = load_farbfeld_manager(bad_host);
     let bad_ctx = ff_ctx("wrong.ff", 17, Map::new());
     assert!(
         !bad_mgr
             .can_preview("strata.farbfeld-preview", &bad_ctx.file)
             .expect("can_preview invalid")
     );
-    let out = bad_mgr
-        .open_preview(
-            "strata.farbfeld-preview",
-            &bad_ctx,
-            Arc::new(AtomicBool::new(false)),
-        )
-        .expect("fallback");
-    assert_eq!(out, PluginPreviewOutput::Fallback);
+    assert_eq!(
+        bad_mgr
+            .open_preview(
+                "strata.farbfeld-preview",
+                &bad_ctx,
+                Arc::new(AtomicBool::new(false)),
+            )
+            .expect("fallback"),
+        PluginPreviewOutput::Fallback
+    );
 }

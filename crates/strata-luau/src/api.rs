@@ -346,7 +346,18 @@ fn build_process_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
             c.require_cap(Capability::Process, "strata.process.run")?;
             let program: String = spec.get("program")?;
             let args: Vec<String> = spec.get::<Option<Vec<String>>>("args")?.unwrap_or_default();
-            let stdin: Option<String> = spec.get("stdin")?;
+            let (stdin, stdin_bytes) = match spec.get::<Value>("stdin")? {
+                Value::Nil => (None, None),
+                Value::String(s) => (Some(s.to_str()?.to_owned()), None),
+                Value::Buffer(buf) => (None, Some(buf.to_vec())),
+                other => {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "strata.process.run: stdin must be string or buffer, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            let binary: bool = spec.get::<Option<bool>>("binary")?.unwrap_or(false);
             let timeout_ms: Option<u64> = spec.get("timeout_ms")?;
             let active_file = c
                 .active_file
@@ -358,13 +369,23 @@ fn build_process_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
                 program,
                 args,
                 stdin,
+                stdin_bytes,
+                binary,
                 timeout_ms,
                 active_file,
             };
             let out = c
                 .with_host_io(|| c.host.process_run(&c.plugin_id, req))
                 .map_err(host_err)?;
-            to_lua_value(lua, &out)
+            let res = lua.create_table()?;
+            res.set("exit_code", out.exit_code)?;
+            res.set("stdout", out.stdout)?;
+            res.set("stderr", out.stderr)?;
+            res.set("timed_out", out.timed_out)?;
+            if let Some(bytes) = out.stdout_bytes {
+                res.set("stdout_bytes", lua.create_buffer(&bytes)?)?;
+            }
+            Ok(Value::Table(res))
         })?,
     )?;
     Ok(tbl)
