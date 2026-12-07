@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 //! Plugin preview load orchestration: pre-builtin override pass, post-builtin fallback pass,
-//! cancellation, session event routing, and live theme/config/reload refresh.
+//! cancellation, synchronous session listener attachment, and live theme/config/reload refresh.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,14 +13,18 @@ use std::time::Duration;
 use rune::Tx;
 use strata_core::model::{EntryKind, FileEntry, MetadataValue};
 use strata_fs::services::{Preview, PreviewRequestId, SecretString};
-use strata_plugin_ir::{PreviewCtx, PreviewFileInfo, PreviewViewportCtx};
+use strata_plugin_ir::{
+    PanelPreview, PreviewCtx, PreviewFileInfo, PreviewViewportCtx, SimplePreview,
+};
 
 use super::{
     load,
-    plugin::{PluginInit, PluginViewer},
+    plugin::{PanelResources, PluginInit, PluginViewer},
     viewer::Viewer,
 };
-use crate::plugins::{PluginChange, PluginOpenOutcome, PluginService, PluginSessionEvent};
+use crate::plugins::{
+    DecodedPluginImage, PluginChange, PluginOpenOutcome, PluginService, PluginSessionEvent,
+};
 use crate::{App, shell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +55,26 @@ impl Drop for PluginLoadState {
             self.service.close_session(&plugin_id, session_id);
         }
     }
+}
+
+pub(super) struct PreBuiltinRequest<'a> {
+    pub(super) request_id: PreviewRequestId,
+    pub(super) entry: &'a FileEntry,
+    pub(super) render_document: bool,
+    pub(super) archive_password: Option<SecretString>,
+}
+
+struct OpenReply {
+    expected: PreviewRequestId,
+    plugin_id: String,
+    session_id: u64,
+    outcome: PluginOpenOutcome,
+}
+
+struct MountMeta {
+    plugin_id: String,
+    plugin_name: String,
+    session_id: u64,
 }
 
 pub(super) fn build_preview_file_info(entry: &FileEntry, mime: &str) -> PreviewFileInfo {
@@ -110,30 +134,26 @@ pub(super) fn build_viewport_ctx(app: &App) -> PreviewViewportCtx {
     }
 }
 
-/// Attempts the pre-builtin (`override_builtin == true`) plugin pass for `entry`.
-/// Returns `true` if a plugin candidate was dispatched and now owns `request_id`.
-pub(super) fn try_pre_builtin(
-    app: &mut App,
-    request_id: PreviewRequestId,
-    entry: &FileEntry,
-    render_document: bool,
-    archive_password: Option<SecretString>,
-) -> bool {
+/// Attempts the pre-builtin (`override_builtin == true`) plugin pass for `req.entry`.
+/// Returns `true` if a plugin candidate was dispatched and now owns `req.request_id`.
+pub(super) fn try_pre_builtin(app: &mut App, req: PreBuiltinRequest<'_>) -> bool {
     if !shell::preferences(app).plugins_enabled {
         return false;
     }
     let service = crate::plugins::service(app);
-    let (guessed_mime, _) = strata_fs::services::guess_content_type(Path::new(&entry.native_name));
-    let (pre_candidates, _) = service.candidates_for(entry, Some(&guessed_mime));
+    let (guessed_mime, _) =
+        strata_fs::services::guess_content_type(Path::new(&req.entry.native_name));
+    let (pre_candidates, _) = service.candidates_for(req.entry, Some(&guessed_mime));
     if pre_candidates.is_empty() {
         return false;
     }
 
+    let request_id = req.request_id;
     app.preview.loader.plugin_load = Some(PluginLoadState {
         request_id,
-        entry: entry.clone(),
-        render_document,
-        archive_password,
+        entry: req.entry.clone(),
+        render_document: req.render_document,
+        archive_password: req.archive_password,
         content_type: guessed_mime,
         phase: PluginLoadPhase::PreBuiltin,
         remaining: pre_candidates.into(),
@@ -220,9 +240,8 @@ fn dispatch_next_candidate(app: &mut App, expected: PreviewRequestId) -> bool {
             Rc::clone(&state.service),
         )
     };
-    let file_info = build_preview_file_info(&entry, &content_type);
     let ctx = PreviewCtx {
-        file: file_info,
+        file: build_preview_file_info(&entry, &content_type),
         config: serde_json::Map::new(),
         viewport,
     };
@@ -234,12 +253,18 @@ fn dispatch_next_candidate(app: &mut App, expected: PreviewRequestId) -> bool {
     let session_cb = Rc::clone(&session_cell);
 
     let session_id = service.start_preview(&plugin_id, ctx, Arc::clone(&cancel), move |outcome| {
-        let sid = session_cb.get();
-        later.then(move |app: &mut App, tx: &mut Tx| {
-            on_plugin_open_outcome(app, expected, plugin_id_cb, sid, outcome, tx)
-        });
+        let reply = OpenReply {
+            expected,
+            plugin_id: plugin_id_cb,
+            session_id: session_cb.get(),
+            outcome,
+        };
+        later.then(move |app: &mut App, tx: &mut Tx| on_plugin_open_outcome(app, reply, tx));
     });
     session_cell.set(session_id);
+    // Attach synchronously so immediate timers scheduled inside `M.open` queue onto `later`
+    // in FIFO order right after `OpenFinished` rather than being dropped.
+    attach_session_listener(app, &service, session_id);
 
     if let Some(state) = app.preview.loader.plugin_load.as_mut() {
         state.active_cancel = cancel;
@@ -248,24 +273,17 @@ fn dispatch_next_candidate(app: &mut App, expected: PreviewRequestId) -> bool {
     true
 }
 
-fn on_plugin_open_outcome(
-    app: &mut App,
-    expected: PreviewRequestId,
-    plugin_id: String,
-    session_id: u64,
-    outcome: PluginOpenOutcome,
-    tx: &mut Tx,
-) -> bool {
+fn on_plugin_open_outcome(app: &mut App, reply: OpenReply, tx: &mut Tx) -> bool {
     let is_current = app.preview.enabled
-        && app.preview.loader.current_request == Some(expected)
+        && app.preview.loader.current_request == Some(reply.expected)
         && app
             .preview
             .loader
             .plugin_load
             .as_ref()
-            .is_some_and(|st| st.request_id == expected);
+            .is_some_and(|st| st.request_id == reply.expected);
     if !is_current {
-        crate::plugins::service(app).close_session(&plugin_id, session_id);
+        crate::plugins::service(app).close_session(&reply.plugin_id, reply.session_id);
         return false;
     }
 
@@ -274,69 +292,90 @@ fn on_plugin_open_outcome(
         && state
             .active_session
             .as_ref()
-            .is_some_and(|(_, sid)| *sid == session_id)
+            .is_some_and(|(_, sid)| *sid == reply.session_id)
     {
-        // Ownership of `session_id` has now arrived; don't let Drop close it prematurely.
         state.active_session = None;
     }
 
+    match reply.outcome {
+        PluginOpenOutcome::Cancelled => {
+            crate::plugins::service(app).close_session(&reply.plugin_id, reply.session_id);
+            false
+        }
+        PluginOpenOutcome::Fallback => {
+            crate::plugins::service(app).close_session(&reply.plugin_id, reply.session_id);
+            handle_plugin_fallback(app, reply.expected, tx)
+        }
+        _ => mount_open_outcome(app, reply, tx),
+    }
+}
+
+struct MountContext {
+    state: PluginLoadState,
+    meta: MountMeta,
+}
+
+fn mount_open_outcome(app: &mut App, reply: OpenReply, tx: &mut Tx) -> bool {
+    let OpenReply {
+        plugin_id,
+        session_id,
+        outcome,
+        ..
+    } = reply;
+    let Some(state) = app.preview.loader.plugin_load.take() else {
+        crate::plugins::service(app).close_session(&plugin_id, session_id);
+        return false;
+    };
     match outcome {
-        PluginOpenOutcome::Cancelled => false,
-        PluginOpenOutcome::Fallback => handle_plugin_fallback(app, expected, tx),
         PluginOpenOutcome::Simple {
             plugin_name,
             preview,
             decoded_image,
         } => {
-            let Some(state) = app.preview.loader.plugin_load.take() else {
-                return false;
-            };
-            mount_simple_plugin(
-                app,
+            let ctx = MountContext {
                 state,
-                (plugin_id, plugin_name, session_id),
-                preview,
-                decoded_image,
-                tx,
-            );
-            true
+                meta: MountMeta {
+                    plugin_id,
+                    plugin_name,
+                    session_id,
+                },
+            };
+            mount_simple_plugin(app, ctx, (preview, decoded_image), tx);
         }
         PluginOpenOutcome::Panel {
             plugin_name,
             panel,
             decoded_paths,
         } => {
-            let Some(state) = app.preview.loader.plugin_load.take() else {
-                return false;
-            };
-            mount_panel_plugin(
-                app,
+            let ctx = MountContext {
                 state,
-                (plugin_id, plugin_name, session_id),
-                panel,
-                decoded_paths,
-                tx,
-            );
-            true
+                meta: MountMeta {
+                    plugin_id,
+                    plugin_name,
+                    session_id,
+                },
+            };
+            mount_panel_plugin(app, ctx, (panel, decoded_paths), tx);
         }
         PluginOpenOutcome::Error {
             plugin_name,
             message,
             traceback,
         } => {
-            let Some(state) = app.preview.loader.plugin_load.take() else {
-                return false;
-            };
-            mount_error_plugin(
-                app,
+            state.service.close_session(&plugin_id, session_id);
+            let ctx = MountContext {
                 state,
-                (plugin_id, plugin_name, session_id),
-                (message, traceback),
-                tx,
-            );
-            true
+                meta: MountMeta {
+                    plugin_id,
+                    plugin_name,
+                    session_id,
+                },
+            };
+            mount_error_plugin(app, ctx, (message, traceback), tx);
         }
+        PluginOpenOutcome::Cancelled | PluginOpenOutcome::Fallback => return false,
     }
+    true
 }
 
 fn handle_plugin_fallback(app: &mut App, expected: PreviewRequestId, tx: &mut Tx) -> bool {
@@ -370,79 +409,63 @@ fn handle_plugin_fallback(app: &mut App, expected: PreviewRequestId, tx: &mut Tx
     }
 }
 
-fn mount_simple_plugin(
-    app: &mut App,
-    state: PluginLoadState,
-    (plugin_id, plugin_name, session_id): (String, String, u64),
-    preview: Box<strata_plugin_ir::SimplePreview>,
-    decoded_image: Option<crate::plugins::DecodedPluginImage>,
-    tx: &mut Tx,
-) {
+fn prepare_plugin_mount(app: &mut App) {
     app.preview.loader.current_request = None;
     app.preview.loader.reset_held_retry();
     app.preview.viewer.stop();
     app.preview.media_checks.stop();
     app.preview.outgoing_audio_art = None;
+}
 
-    let init = make_plugin_init(app, &state, plugin_id, plugin_name, session_id);
-    attach_session_listener(app, &state.service, session_id);
+fn mount_simple_plugin(
+    app: &mut App,
+    ctx: MountContext,
+    (preview, decoded_image): (Box<SimplePreview>, Option<DecodedPluginImage>),
+    tx: &mut Tx,
+) {
+    prepare_plugin_mount(app);
+    let init = make_plugin_init(app, &ctx.state, ctx.meta);
     let cache = app.window.image_cache().map(Arc::as_ref);
     let viewer = PluginViewer::simple(init, preview, decoded_image, cache);
-    finish_mount(app, state, viewer, tx);
+    finish_mount(app, ctx.state, viewer, tx);
 }
 
 fn mount_panel_plugin(
     app: &mut App,
-    state: PluginLoadState,
-    (plugin_id, plugin_name, session_id): (String, String, u64),
-    panel: Box<strata_plugin_ir::PanelPreview>,
-    decoded_paths: std::collections::HashMap<String, crate::plugins::DecodedPluginImage>,
+    ctx: MountContext,
+    (panel, decoded_paths): (Box<PanelPreview>, HashMap<String, DecodedPluginImage>),
     tx: &mut Tx,
 ) {
-    app.preview.loader.current_request = None;
-    app.preview.loader.reset_held_retry();
-    app.preview.viewer.stop();
-    app.preview.media_checks.stop();
-    app.preview.outgoing_audio_art = None;
-
-    let init = make_plugin_init(app, &state, plugin_id, plugin_name, session_id);
-    attach_session_listener(app, &state.service, session_id);
+    prepare_plugin_mount(app);
+    let init = make_plugin_init(app, &ctx.state, ctx.meta);
     let highlighter = app.preview.loader.highlighter(&app.look);
     let cache = app.window.image_cache();
-    let viewer = PluginViewer::panel(init, panel, decoded_paths, cache, &highlighter);
-    finish_mount(app, state, viewer, tx);
+    let resources = PanelResources {
+        image_cache: cache,
+        highlighter: &highlighter,
+    };
+    let viewer = PluginViewer::panel(init, panel, decoded_paths, resources);
+    finish_mount(app, ctx.state, viewer, tx);
 }
 
 fn mount_error_plugin(
     app: &mut App,
-    state: PluginLoadState,
-    (plugin_id, plugin_name, session_id): (String, String, u64),
+    ctx: MountContext,
     (message, traceback): (String, String),
     tx: &mut Tx,
 ) {
-    app.preview.loader.current_request = None;
-    app.preview.loader.reset_held_retry();
-    app.preview.viewer.stop();
-    app.preview.media_checks.stop();
-    app.preview.outgoing_audio_art = None;
-
-    let can_fallback = state.phase == PluginLoadPhase::PreBuiltin;
-    let init = make_plugin_init(app, &state, plugin_id, plugin_name, session_id);
+    prepare_plugin_mount(app);
+    let can_fallback = ctx.state.phase == PluginLoadPhase::PreBuiltin;
+    let init = make_plugin_init(app, &ctx.state, ctx.meta);
     let viewer = PluginViewer::error(init, message, traceback, can_fallback);
-    finish_mount(app, state, viewer, tx);
+    finish_mount(app, ctx.state, viewer, tx);
 }
 
-fn make_plugin_init(
-    app: &App,
-    state: &PluginLoadState,
-    plugin_id: String,
-    plugin_name: String,
-    session_id: u64,
-) -> PluginInit {
+fn make_plugin_init(app: &App, state: &PluginLoadState, meta: MountMeta) -> PluginInit {
     PluginInit {
-        plugin_id,
-        plugin_name,
-        session_id,
+        plugin_id: meta.plugin_id,
+        plugin_name: meta.plugin_name,
+        session_id: meta.session_id,
         entry: state.entry.clone(),
         service: Rc::clone(&state.service),
         viewport_ctx: build_viewport_ctx(app),
@@ -505,6 +528,38 @@ fn on_plugin_session_event(
     changed
 }
 
+/// Syncs `strata.theme` into the window's `PluginService` and re-renders an active plugin panel.
+pub(super) fn sync_theme(app: &mut App) -> bool {
+    if !crate::plugins::sync_theme(app) {
+        return false;
+    }
+    let look = app.look.clone();
+    match &mut app.preview.viewer {
+        Viewer::Plugin(plugin) => plugin.request_rerender(&look),
+        _ => false,
+    }
+}
+
+/// Syncs the global `plugins_enabled` preference to the window's `PluginService` and reloads
+/// an open preview when the toggle changes.
+pub(super) fn sync_preferences(app: &mut App) -> bool {
+    let plugins_enabled = shell::preferences(app).plugins_enabled;
+    crate::plugins::service(app).set_globally_enabled(plugins_enabled);
+    if app.preview.last_plugins_enabled == plugins_enabled {
+        return false;
+    }
+    app.preview.last_plugins_enabled = plugins_enabled;
+    on_global_plugins_enabled_changed(app, plugins_enabled)
+}
+
+fn service_matches_entry(app: &App, entry: &FileEntry, target_id: Option<&str>) -> bool {
+    let (pre, post) = crate::plugins::service(app).candidates_for(entry, None);
+    match target_id {
+        Some(id) => pre.iter().any(|c| c == id) || post.iter().any(|c| c == id),
+        None => !pre.is_empty() || !post.is_empty(),
+    }
+}
+
 /// Refreshes an open preview drawer live when a plugin reloads, changes settings, or toggles state.
 pub(super) fn on_plugin_change(app: &mut App, change: &PluginChange, tx: &mut Tx) -> bool {
     if !app.preview.enabled || !app.preview.drawer.is_open() {
@@ -521,82 +576,70 @@ pub(super) fn on_plugin_change(app: &mut App, change: &PluginChange, tx: &mut Tx
         Viewer::Plugin(plugin) if plugin.shows(&entry) => Some(plugin.plugin_id.as_str()),
         _ => None,
     };
-    let matches_entry = |id: &str| {
-        let (pre, post) = crate::plugins::service(app).candidates_for(&entry, None);
-        pre.iter().any(|c| c == id) || post.iter().any(|c| c == id)
-    };
+    if !shell::preferences(app).plugins_enabled {
+        return showing_id.is_some() && trigger_reload(app, entry, tx);
+    }
+    if let PluginChange::ConfigChanged { plugin_id } = change {
+        return showing_id == Some(plugin_id.as_str()) && handle_config_change(app, entry, tx);
+    }
+    if should_reload_for_change(app, change, showing_id, &entry) {
+        return trigger_reload(app, entry, tx);
+    }
+    false
+}
 
+fn handle_config_change(app: &mut App, entry: FileEntry, tx: &mut Tx) -> bool {
+    let is_panel = matches!(&app.preview.viewer, Viewer::Plugin(p) if p.is_panel());
+    if !is_panel {
+        return trigger_reload(app, entry, tx);
+    }
+    let look = app.look.clone();
+    if let Viewer::Plugin(plugin) = &mut app.preview.viewer
+        && plugin.request_rerender(&look)
+    {
+        tx.wake_after(Duration::ZERO);
+        return true;
+    }
+    false
+}
+
+fn should_reload_for_change(
+    app: &App,
+    change: &PluginChange,
+    showing_id: Option<&str>,
+    entry: &FileEntry,
+) -> bool {
     match change {
-        PluginChange::ConfigChanged { plugin_id } => {
-            if showing_id != Some(plugin_id.as_str()) {
-                return false;
-            }
-            let is_panel = matches!(&app.preview.viewer, Viewer::Plugin(p) if p.is_panel());
-            if is_panel {
-                let look = app.look.clone();
-                if let Viewer::Plugin(plugin) = &mut app.preview.viewer
-                    && plugin.request_rerender(&look)
-                {
-                    tx.wake_after(Duration::ZERO);
-                    return true;
-                }
-                return false;
-            }
-            load::reload_keeping_view(app, entry);
-            tx.wake_after(Duration::ZERO);
-            true
-        }
-        PluginChange::PluginReloaded { plugin_id } => {
-            if showing_id == Some(plugin_id.as_str()) || matches_entry(plugin_id) {
-                load::reload_keeping_view(app, entry);
-                tx.wake_after(Duration::ZERO);
-                true
-            } else {
-                false
-            }
+        PluginChange::PluginReloaded { plugin_id }
+        | PluginChange::OverrideBuiltinChanged { plugin_id, .. } => {
+            showing_id == Some(plugin_id.as_str())
+                || service_matches_entry(app, entry, Some(plugin_id))
         }
         PluginChange::EnabledChanged { plugin_id, enabled } => {
-            let affected = if *enabled {
-                matches_entry(plugin_id)
+            if *enabled {
+                service_matches_entry(app, entry, Some(plugin_id))
             } else {
                 showing_id == Some(plugin_id.as_str())
-            };
-            if affected {
-                load::reload_keeping_view(app, entry);
-                tx.wake_after(Duration::ZERO);
-                true
-            } else {
-                false
-            }
-        }
-        PluginChange::OverrideBuiltinChanged { plugin_id, .. } => {
-            if showing_id == Some(plugin_id.as_str()) || matches_entry(plugin_id) {
-                load::reload_keeping_view(app, entry);
-                tx.wake_after(Duration::ZERO);
-                true
-            } else {
-                false
             }
         }
         PluginChange::ReloadedAll => {
-            let relevant = matches!(
+            matches!(
                 app.preview.viewer,
                 Viewer::Plugin(_) | Viewer::Message { .. }
-            ) || crate::plugins::has_matching_preview_plugin(&entry, None);
-            if relevant {
-                load::reload_keeping_view(app, entry);
-                tx.wake_after(Duration::ZERO);
-                true
-            } else {
-                false
-            }
+            ) || service_matches_entry(app, entry, None)
         }
-        PluginChange::HealthChanged { .. } => false,
+        PluginChange::ConfigChanged { .. } | PluginChange::HealthChanged { .. } => false,
     }
 }
 
+fn trigger_reload(app: &mut App, entry: FileEntry, tx: &mut Tx) -> bool {
+    load::reload_keeping_view(app, entry);
+    tx.wake_after(Duration::ZERO);
+    true
+}
+
 /// Refreshes an open preview when the global `plugins_enabled` preference toggles.
-pub(super) fn on_global_plugins_enabled_changed(app: &mut App, enabled: bool) -> bool {
+fn on_global_plugins_enabled_changed(app: &mut App, enabled: bool) -> bool {
     if !app.preview.enabled || !app.preview.drawer.is_open() {
         return false;
     }
@@ -604,7 +647,7 @@ pub(super) fn on_global_plugins_enabled_changed(app: &mut App, enabled: bool) ->
         return false;
     };
     let needs_reload = if enabled {
-        crate::plugins::has_matching_preview_plugin(&entry, None)
+        service_matches_entry(app, &entry, None)
     } else {
         matches!(app.preview.viewer, Viewer::Plugin(_)) || app.preview.loader.plugin_load.is_some()
     };

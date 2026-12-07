@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 use strata_desktop::settings::plugins::{PluginsConfig, save_plugins_config};
 use strata_kit::look::Look;
-use strata_luau::{PluginHostBridge, ThemeInfo};
+use strata_luau::{HostError, PluginHostBridge, ThemeInfo};
 use strata_plugin_ir::{PluginHealth, PreviewCtx, PreviewFileInfo, PreviewViewportCtx};
 
-use super::bridge::{StrataHostBridge, TimerRegistry};
+use super::bridge::{MAX_CLIPBOARD_BYTES, StrataHostBridge, TimerRegistry};
 use super::{
     PluginChange, PluginOpenOutcome, PluginService, PluginSessionEvent, is_light_look,
     theme_info_from_look,
@@ -80,7 +80,9 @@ fn sample_png_bytes(w: u32, h: u32) -> Vec<u8> {
 fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let file_path = tmp.path().join("sample.txt");
+    let other_path = tmp.path().join("secret.txt");
     fs::write(&file_path, "Hello 🌍 world").expect("write sample");
+    fs::write(&other_path, "top secret").expect("write other");
 
     let copied = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let copied_sink = Arc::clone(&copied);
@@ -95,6 +97,21 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
     );
 
     let path_str = file_path.to_str().expect("utf8 path");
+    let other_str = other_path.to_str().expect("utf8 other path");
+
+    // Without an active preview target bound, file_read_* must deny access.
+    assert!(matches!(
+        bridge.file_read_text("test.plugin", path_str, 8),
+        Err(HostError::Denied(_))
+    ));
+    assert!(matches!(
+        bridge.file_read_bytes("test.plugin", path_str, 0, 5),
+        Err(HostError::Denied(_))
+    ));
+
+    // Bind active preview file for "test.plugin".
+    bridge.set_active_file("test.plugin", Some(&file_path));
+
     // Bounded UTF-8 read truncating mid-emoji does not panic or emit garbage tail bytes.
     let short = bridge
         .file_read_text("test.plugin", path_str, 8)
@@ -105,6 +122,23 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
         .file_read_bytes("test.plugin", path_str, 0, 5)
         .expect("read bounded bytes");
     assert_eq!(slice, b"Hello");
+
+    // Reading a different file path through file_read_* is denied.
+    assert!(matches!(
+        bridge.file_read_text("test.plugin", other_str, 64),
+        Err(HostError::Denied(_))
+    ));
+    assert!(matches!(
+        bridge.file_read_bytes("test.plugin", other_str, 0, 10),
+        Err(HostError::Denied(_))
+    ));
+
+    // Clearing the active preview file revokes file_read_* access immediately.
+    bridge.set_active_file("test.plugin", None);
+    assert!(matches!(
+        bridge.file_read_text("test.plugin", path_str, 8),
+        Err(HostError::Denied(_))
+    ));
 
     assert!(bridge.fs_exists("test.plugin", path_str).expect("exists"));
     let stat = bridge.fs_stat("test.plugin", path_str).expect("stat");
@@ -121,8 +155,8 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
     let entries = bridge
         .fs_list_dir("test.plugin", tmp.path().to_str().expect("utf8"))
         .expect("list dir");
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].name, "sample.txt");
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().any(|e| e.name == "sample.txt"));
 
     assert!(bridge.fs_exists("test.plugin", "bad\0path").is_err());
 
@@ -130,6 +164,14 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
         .clipboard_copy("test.plugin", "copied-text")
         .expect("clipboard copy");
     assert_eq!(copied.lock().expect("lock").as_slice(), ["copied-text"]);
+
+    // Oversized clipboard payloads are rejected cleanly without invoking the sink.
+    let oversized = "x".repeat(MAX_CLIPBOARD_BYTES + 1);
+    assert!(matches!(
+        bridge.clipboard_copy("test.plugin", &oversized),
+        Err(HostError::InvalidArgument(_))
+    ));
+    assert_eq!(copied.lock().expect("lock").len(), 1);
 
     let dark_look = Look::fallback(true);
     let light_look = Look::fallback(false);
@@ -335,10 +377,16 @@ fn worker_runs_timers_decodes_path_images_and_auto_reloads_on_edit_inner() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let user_dir = tmp.path().join("plugins");
     let cfg_path = tmp.path().join("plugins.toml");
-    fs::create_dir_all(&user_dir).expect("mkdir");
+    let plugin_dir = user_dir.join("acme.live");
+    fs::create_dir_all(&plugin_dir).expect("mkdir plugin dir");
 
-    let img_path = tmp.path().join("thumb.png");
-    fs::write(&img_path, sample_png_bytes(8, 6)).expect("write png");
+    let plugin_img_path = plugin_dir.join("thumb.png");
+    let outside_img_path = tmp.path().join("outside.png");
+    let escape_symlink_path = plugin_dir.join("escape.png");
+    fs::write(&plugin_img_path, sample_png_bytes(8, 6)).expect("write plugin png");
+    fs::write(&outside_img_path, sample_png_bytes(4, 4)).expect("write outside png");
+    std::os::unix::fs::symlink(&outside_img_path, &escape_symlink_path)
+        .expect("create escape symlink");
     let target_file = tmp.path().join("doc.xyz");
     fs::write(&target_file, "hello").expect("write target");
 
@@ -347,13 +395,15 @@ fn worker_runs_timers_decodes_path_images_and_auto_reloads_on_edit_inner() {
 local M = {{}}
 function M.open(ctx)
     strata.timer.after_ms(25, "tick")
-    return {{ count = 0, img = {:?} }}
+    return {{ count = 0, img = {:?}, outside = {:?}, escape = {:?} }}
 end
 function M.render(state, panel_ctx)
     return {{
         node = ui.col({{}}, {{
             ui.text("v1:" .. tostring(state.count)),
             ui.image({{ path = state.img }}),
+            ui.image({{ path = state.outside }}),
+            ui.image({{ path = state.escape }}),
         }}),
     }}
 end
@@ -364,7 +414,9 @@ function M.on_action(state, action_id, payload)
 end
 return M
 "#,
-        img_path.to_str().unwrap()
+        plugin_img_path.to_str().unwrap(),
+        outside_img_path.to_str().unwrap(),
+        escape_symlink_path.to_str().unwrap(),
     );
 
     write_plugin(
@@ -382,6 +434,36 @@ capabilities = ["timer"]
 extensions = ["xyz"]
 "#,
         &script_v1,
+    );
+
+    // Second plugin WITH Capability::Fs can decode outside images.
+    let fs_script = format!(
+        r#"
+local M = {{}}
+function M.preview(ctx)
+    return ui.simple_preview({{
+        image = {{ path = {:?} }},
+    }})
+end
+return M
+"#,
+        outside_img_path.to_str().unwrap(),
+    );
+    write_plugin(
+        &user_dir,
+        "acme.fsimg",
+        r#"
+api_version = 1
+id = "acme.fsimg"
+name = "FsImg"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+capabilities = ["fs"]
+[preview]
+extensions = ["xyz"]
+"#,
+        &fs_script,
     );
 
     let svc = PluginService::new_for_test(user_dir.clone(), Vec::new(), cfg_path, true);
@@ -427,7 +509,8 @@ extensions = ["xyz"]
     assert!(pump_until(Duration::from_secs(3), || {
         opened.borrow().is_some()
     }));
-    // Verify off-thread ImageSource::Path decode succeeded.
+    // Verify off-thread ImageSource::Path enforces capability/plugin-dir scoping:
+    // image inside plugin dir decodes; arbitrary outside image and symlink escape are blocked.
     {
         let guard = opened.borrow();
         let (_, outcome) = guard.as_ref().unwrap();
@@ -435,10 +518,42 @@ extensions = ["xyz"]
             panic!("expected Panel outcome");
         };
         let decoded = decoded_paths
-            .get(img_path.to_str().unwrap())
-            .expect("decoded path image");
+            .get(plugin_img_path.to_str().unwrap())
+            .expect("decoded plugin-dir path image");
         assert_eq!((decoded.width, decoded.height), (8, 6));
         assert!(decoded.has_alpha);
+        assert!(
+            !decoded_paths.contains_key(outside_img_path.to_str().unwrap()),
+            "zero-fs-cap plugin must not decode arbitrary host image"
+        );
+        assert!(
+            !decoded_paths.contains_key(escape_symlink_path.to_str().unwrap()),
+            "zero-fs-cap plugin must not escape plugin dir via symlink"
+        );
+    }
+
+    // Plugin with Capability::Fs CAN decode outside host images.
+    let fs_opened = Rc::new(RefCell::new(None::<PluginOpenOutcome>));
+    let fs_opened_cb = Rc::clone(&fs_opened);
+    svc.start_preview(
+        "acme.fsimg",
+        ctx.clone(),
+        Arc::new(AtomicBool::new(false)),
+        move |outcome| {
+            *fs_opened_cb.borrow_mut() = Some(outcome);
+        },
+    );
+    assert!(pump_until(Duration::from_secs(3), || {
+        fs_opened.borrow().is_some()
+    }));
+    match fs_opened.borrow().as_ref().unwrap() {
+        PluginOpenOutcome::Simple { decoded_image, .. } => {
+            let decoded = decoded_image
+                .as_ref()
+                .expect("fs-cap plugin decodes outside image");
+            assert_eq!((decoded.width, decoded.height), (4, 4));
+        }
+        _ => panic!("expected Simple outcome from fs-cap plugin"),
     }
 
     // Verify timer fired on_action and delivered updated panel!
@@ -492,4 +607,107 @@ return M
         }
         _ => panic!("expected Simple v2 preview after auto-reload"),
     }
+}
+
+#[test]
+fn watcher_handles_delayed_user_dir_creation_deletion_and_recreation() {
+    crate::test_support::in_own_process(
+        "plugins::tests::watcher_handles_delayed_user_dir_creation_deletion_and_recreation",
+        &[],
+        || {
+            let _ui = crate::startup::UiThread::claim().expect("claim ui");
+            watcher_handles_delayed_user_dir_creation_deletion_and_recreation_inner();
+        },
+    );
+}
+
+fn watcher_handles_delayed_user_dir_creation_deletion_and_recreation_inner() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let user_dir = tmp.path().join("delayed-plugins");
+    let cfg_path = tmp.path().join("plugins.toml");
+    assert!(!user_dir.exists());
+
+    let svc = PluginService::new_for_test(user_dir.clone(), Vec::new(), cfg_path, true);
+    assert!(svc.descriptors().is_empty());
+
+    let reloaded_all_count = Rc::new(RefCell::new(0usize));
+    let reloaded_all_cb = Rc::clone(&reloaded_all_count);
+    let plugin_reloaded = Rc::new(RefCell::new(Vec::<String>::new()));
+    let plugin_reloaded_cb = Rc::clone(&plugin_reloaded);
+    let _obs = svc.observe(Rc::new(move |ch| match ch {
+        PluginChange::ReloadedAll => *reloaded_all_cb.borrow_mut() += 1,
+        PluginChange::PluginReloaded { plugin_id } => {
+            plugin_reloaded_cb.borrow_mut().push(plugin_id);
+        }
+        _ => {}
+    }));
+
+    // 1. Creating user_dir after startup starts watching and discovers plugins.
+    write_plugin(
+        &user_dir,
+        "acme.late",
+        r#"
+api_version = 1
+id = "acme.late"
+name = "Late Plugin"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["late"]
+"#,
+        "return {}",
+    );
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        *reloaded_all_count.borrow() >= 1
+            && svc
+                .descriptors()
+                .iter()
+                .any(|d| d.manifest.id == "acme.late")
+    }));
+
+    // 2. Deleting user_dir clears descriptors and drops the stale watcher.
+    let count_after_create = *reloaded_all_count.borrow();
+    fs::remove_dir_all(&user_dir).expect("remove user_dir");
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        *reloaded_all_count.borrow() > count_after_create && svc.descriptors().is_empty()
+    }));
+
+    // 3. Recreating user_dir discovers new plugins and re-arms live edit watching.
+    let count_after_delete = *reloaded_all_count.borrow();
+    write_plugin(
+        &user_dir,
+        "acme.reborn",
+        r#"
+api_version = 1
+id = "acme.reborn"
+name = "Reborn Plugin"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["reborn"]
+"#,
+        "return {}",
+    );
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        *reloaded_all_count.borrow() > count_after_delete
+            && svc
+                .descriptors()
+                .iter()
+                .any(|d| d.manifest.id == "acme.reborn")
+    }));
+
+    fs::write(user_dir.join("acme.reborn/init.luau"), "return { v = 2 }")
+        .expect("edit reborn script");
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        plugin_reloaded
+            .borrow()
+            .iter()
+            .any(|id| id == "acme.reborn")
+    }));
 }

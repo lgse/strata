@@ -182,50 +182,59 @@ pub(crate) struct PluginService {
     test_clipboard: RefCell<Option<ClipboardSink>>,
 }
 
+fn load_initial_config(path: &Path) -> PluginsConfig {
+    load_plugins_config(path).unwrap_or_else(|err| {
+        tracing::warn!(
+            path = %path.display(),
+            %err,
+            "unable to load plugins.toml; falling back to defaults"
+        );
+        PluginsConfig::default()
+    })
+}
+
+fn build_host_bridge(
+    service_id: u64,
+    theme: &Arc<RwLock<ThemeInfo>>,
+    timers: &Arc<TimerRegistry>,
+) -> Arc<StrataHostBridge> {
+    let clipboard_sink: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |text| {
+        glib::MainContext::default().invoke(move || {
+            dispatch_clipboard_copy(service_id, text);
+        });
+    });
+    Arc::new(StrataHostBridge::new(
+        Arc::clone(theme),
+        Arc::clone(timers),
+        clipboard_sink,
+    ))
+}
+
+fn discover_initial_manager(
+    paths: &ServicePaths,
+    config: &PluginsConfig,
+    bridge: &Arc<StrataHostBridge>,
+) -> (PluginManager, Arc<RwLock<Arc<Vec<PluginDescriptor>>>>) {
+    let roots = paths.roots();
+    let mut manager =
+        PluginManager::new(Arc::clone(bridge) as Arc<dyn strata_luau::PluginHostBridge>);
+    let load_opts = load_options_from_config(config);
+    for err in manager.discover_dirs(&roots, &load_opts) {
+        tracing::warn!(%err, "plugin startup discovery issue");
+    }
+    let initial = Arc::new(manager.descriptors());
+    (manager, Arc::new(RwLock::new(initial)))
+}
+
 impl PluginService {
     fn new(paths: ServicePaths) -> Rc<Self> {
         let service_id = NEXT_SERVICE_ID.fetch_add(1, Ordering::Relaxed);
-        let config = load_plugins_config(&paths.config_path).unwrap_or_else(|err| {
-            tracing::warn!(
-                path = %paths.config_path.display(),
-                %err,
-                "unable to load plugins.toml; falling back to defaults"
-            );
-            PluginsConfig::default()
-        });
-
+        let config = load_initial_config(&paths.config_path);
         let theme = Arc::new(RwLock::new(ThemeInfo::default()));
         let timers = Arc::new(TimerRegistry::new());
-        let clipboard_sink: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |text| {
-            glib::MainContext::default().invoke(move || {
-                dispatch_clipboard_copy(service_id, text);
-            });
-        });
-        let bridge = Arc::new(StrataHostBridge::new(
-            Arc::clone(&theme),
-            Arc::clone(&timers),
-            clipboard_sink,
-        ));
-
-        // Run initial discovery before spawning the worker so the first rendered frame
-        // already has an accurate descriptor & matcher snapshot.
-        let roots = paths.roots();
-        let mut manager =
-            PluginManager::new(Arc::clone(&bridge) as Arc<dyn strata_luau::PluginHostBridge>);
-        let load_opts = load_options_from_config(&config);
-        for err in manager.discover_dirs(&roots, &load_opts) {
-            tracing::warn!(%err, "plugin startup discovery issue");
-        }
-        let initial_descriptors = Arc::new(manager.descriptors());
-        let descriptors = Arc::new(RwLock::new(initial_descriptors));
+        let bridge = build_host_bridge(service_id, &theme, &timers);
+        let (manager, descriptors) = discover_initial_manager(&paths, &config, &bridge);
         let revision = Arc::new(AtomicU64::new(1));
-
-        let deliver: Arc<dyn Fn(u64, WorkerEvent) + Send + Sync> = Arc::new(|target_id, event| {
-            glib::MainContext::default().invoke(move || {
-                dispatch_worker_event(target_id, event);
-            });
-        });
-
         let (worker_tx, worker_handle) = spawn_worker(WorkerInit {
             service_id,
             manager,
@@ -235,13 +244,16 @@ impl PluginService {
                 descriptors: Arc::clone(&descriptors),
                 revision: Arc::clone(&revision),
             },
-            roots,
+            roots: paths.roots(),
             user_dir: paths.user_dir.clone(),
             config: config.clone(),
             enable_watcher: paths.enable_watcher,
-            deliver,
+            deliver: Arc::new(|target_id, event| {
+                glib::MainContext::default().invoke(move || {
+                    dispatch_worker_event(target_id, event);
+                });
+            }),
         });
-
         let service = Rc::new(Self {
             id: service_id,
             paths,
@@ -260,7 +272,6 @@ impl PluginService {
             #[cfg(test)]
             test_clipboard: RefCell::new(None),
         });
-
         SERVICES.with(|map| {
             map.borrow_mut().insert(service_id, Rc::downgrade(&service));
         });

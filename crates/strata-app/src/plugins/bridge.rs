@@ -2,11 +2,12 @@
 
 //! Host-side [`PluginHostBridge`] implementation for Strata (`StrataHostBridge`).
 //!
-//! Enforces strict read caps, read-only filesystem queries, mandatory `bwrap` jailing
-//! for subprocess execution via `strata_preview::sandbox::plugin_process::run_sandboxed`,
-//! UI-thread clipboard dispatch, live theme token snapshots, and bounded one-shot timers.
+//! Enforces active-file scoping on `file_read_*`, bounded reads, clipboard size caps,
+//! read-only filesystem queries, mandatory `bwrap` jailing for subprocess execution via
+//! `strata_preview::sandbox::plugin_process::run_sandboxed`, live theme snapshots, and
+//! bounded one-shot timers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,8 @@ use strata_preview::sandbox::plugin_process::{
 
 /// Hard upper bound per host read operation (16 MiB).
 pub(crate) const MAX_HOST_READ_BYTES: usize = 16 * 1024 * 1024;
+/// Hard upper bound on text written to the clipboard by a plugin (1 MiB).
+pub(crate) const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
 /// Hard upper bound on entries returned by `strata.fs.list_dir`.
 const MAX_LIST_DIR_ENTRIES: usize = 2_048;
 /// Maximum simultaneous pending timers across plugins.
@@ -161,6 +164,7 @@ impl Drop for ActiveCancelGuard {
 pub(crate) struct StrataHostBridge {
     theme: Arc<RwLock<ThemeInfo>>,
     active_cancel: Arc<Mutex<Option<Cancellation>>>,
+    active_files: Mutex<HashMap<String, PathBuf>>,
     clipboard_sink: Arc<dyn Fn(String) + Send + Sync>,
     timers: Arc<TimerRegistry>,
 }
@@ -174,9 +178,35 @@ impl StrataHostBridge {
         Self {
             theme,
             active_cancel: Arc::new(Mutex::new(None)),
+            active_files: Mutex::new(HashMap::new()),
             clipboard_sink,
             timers,
         }
+    }
+
+    /// Records (or clears) the canonical active preview target file for `plugin_id`.
+    pub(crate) fn set_active_file(&self, plugin_id: &str, path: Option<&Path>) {
+        let mut files = self
+            .active_files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match path {
+            Some(p) => {
+                let canonical = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                files.insert(plugin_id.to_owned(), canonical);
+            }
+            None => {
+                files.remove(plugin_id);
+            }
+        }
+    }
+
+    /// Clears all tracked active preview target files across plugins.
+    pub(crate) fn clear_all_active_files(&self) {
+        self.active_files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     /// Binds `cancel` as the active preview cancellation flag while a Luau hook executes.
@@ -199,29 +229,56 @@ impl StrataHostBridge {
             .clone()
             .unwrap_or_default()
     }
+
+    fn verify_active_file(&self, plugin_id: &str, file_path: &str) -> HostResult<PathBuf> {
+        validate_path_str(file_path)?;
+        let expected = self
+            .active_files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(plugin_id)
+            .cloned()
+            .ok_or_else(|| {
+                HostError::Denied("no active preview target bound for plugin".to_owned())
+            })?;
+        let canonical = fs::canonicalize(file_path).map_err(map_io_error)?;
+        if canonical != expected {
+            return Err(HostError::Denied(
+                "file path does not match active preview target".to_owned(),
+            ));
+        }
+        Ok(canonical)
+    }
 }
 
 impl PluginHostBridge for StrataHostBridge {
     fn file_read_text(
         &self,
-        _plugin_id: &str,
+        plugin_id: &str,
         file_path: &str,
         max_bytes: usize,
     ) -> HostResult<String> {
-        read_bounded_text(file_path, max_bytes)
+        let verified = self.verify_active_file(plugin_id, file_path)?;
+        read_bounded_text_path(&verified, max_bytes)
     }
 
     fn file_read_bytes(
         &self,
-        _plugin_id: &str,
+        plugin_id: &str,
         file_path: &str,
         offset: u64,
         len: usize,
     ) -> HostResult<Vec<u8>> {
-        read_bounded_bytes(file_path, offset, len)
+        let verified = self.verify_active_file(plugin_id, file_path)?;
+        read_bounded_bytes_path(&verified, offset, len)
     }
 
     fn clipboard_copy(&self, _plugin_id: &str, text: &str) -> HostResult<()> {
+        if text.len() > MAX_CLIPBOARD_BYTES {
+            return Err(HostError::InvalidArgument(format!(
+                "clipboard payload exceeds {MAX_CLIPBOARD_BYTES} byte limit"
+            )));
+        }
         (self.clipboard_sink)(text.to_owned());
         Ok(())
     }
@@ -232,7 +289,8 @@ impl PluginHostBridge for StrataHostBridge {
     }
 
     fn fs_read_text(&self, _plugin_id: &str, path: &str, max_bytes: usize) -> HostResult<String> {
-        read_bounded_text(path, max_bytes)
+        validate_path_str(path)?;
+        read_bounded_text_path(Path::new(path), max_bytes)
     }
 
     fn fs_read_bytes(
@@ -242,7 +300,8 @@ impl PluginHostBridge for StrataHostBridge {
         offset: u64,
         len: usize,
     ) -> HostResult<Vec<u8>> {
-        read_bounded_bytes(path, offset, len)
+        validate_path_str(path)?;
+        read_bounded_bytes_path(Path::new(path), offset, len)
     }
 
     fn fs_list_dir(&self, _plugin_id: &str, path: &str) -> HostResult<Vec<FsEntry>> {
@@ -385,19 +444,19 @@ fn validate_path_str(path: &str) -> HostResult<()> {
     Ok(())
 }
 
-fn read_bounded_bytes(path: &str, offset: u64, len: usize) -> HostResult<Vec<u8>> {
-    validate_path_str(path)?;
+fn read_bounded_bytes_path(path: &Path, offset: u64, len: usize) -> HostResult<Vec<u8>> {
     let limit = len.min(MAX_HOST_READ_BYTES);
+    let mut file = File::open(path).map_err(map_io_error)?;
+    let meta = file.metadata().map_err(map_io_error)?;
+    if !meta.is_file() {
+        return Err(HostError::InvalidArgument(format!(
+            "`{}` is not a regular file",
+            path.display()
+        )));
+    }
     if limit == 0 {
         return Ok(Vec::new());
     }
-    let meta = fs::metadata(path).map_err(map_io_error)?;
-    if !meta.is_file() {
-        return Err(HostError::InvalidArgument(format!(
-            "`{path}` is not a regular file"
-        )));
-    }
-    let mut file = File::open(path).map_err(map_io_error)?;
     if offset > 0 {
         file.seek(SeekFrom::Start(offset)).map_err(map_io_error)?;
     }
@@ -408,9 +467,9 @@ fn read_bounded_bytes(path: &str, offset: u64, len: usize) -> HostResult<Vec<u8>
     Ok(buf)
 }
 
-fn read_bounded_text(path: &str, max_bytes: usize) -> HostResult<String> {
+fn read_bounded_text_path(path: &Path, max_bytes: usize) -> HostResult<String> {
     let limit = max_bytes.min(MAX_HOST_READ_BYTES);
-    let mut bytes = read_bounded_bytes(path, 0, limit)?;
+    let mut bytes = read_bounded_bytes_path(path, 0, limit)?;
     if bytes.len() == limit {
         trim_incomplete_utf8_tail(&mut bytes);
     }

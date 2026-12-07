@@ -404,10 +404,12 @@ fn start_request_with_options(
     if !skip_plugins
         && super::plugin_load::try_pre_builtin(
             app,
-            request_id,
-            &entry,
-            render_document,
-            archive_password.clone(),
+            super::plugin_load::PreBuiltinRequest {
+                request_id,
+                entry: &entry,
+                render_document,
+                archive_password: archive_password.clone(),
+            },
         )
     {
         return;

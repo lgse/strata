@@ -279,6 +279,16 @@ function M.render(state, panel_ctx)
         node = ui.col({}, {
             ui.text("Count: " .. tostring(state.count), { key = "count-label" }),
             ui.button({ key = "inc-btn", label = "Increment", on_press = "inc" }),
+            ui.segmented({
+                key = "mode-seg",
+                value = "one",
+                options = {
+                    { value = "one", label = "One" },
+                    { value = "two", label = "Two" },
+                },
+                on_change = "mode",
+            }),
+            ui.info_row({ key = "hash-row", label = "Hash", value = "cafe", copyable = true }),
             ui.text_field({ key = "note-field", value = state.text, on_change = "edit" }),
         }),
     }
@@ -358,6 +368,17 @@ return M
 
         // Focusing a non-text control lets Left return to the file view.
         focus_key(&mut h, "inc-btn");
+        wait_until(&mut h, |h| h.app().preview.viewer.leaves_on_left());
+        key(&mut h, Key::Left);
+        assert_eq!(focused_key(&h).as_deref(), Some("columns"));
+
+        // Focusing suffixed non-text controls (-seg-0, -copy) also owns focus and returns Left.
+        focus_key(&mut h, "mode-seg-seg-0");
+        wait_until(&mut h, |h| h.app().preview.viewer.leaves_on_left());
+        key(&mut h, Key::Left);
+        assert_eq!(focused_key(&h).as_deref(), Some("columns"));
+
+        focus_key(&mut h, "hash-row-copy");
         wait_until(&mut h, |h| h.app().preview.viewer.leaves_on_left());
         key(&mut h, Key::Left);
         assert_eq!(focused_key(&h).as_deref(), Some("columns"));
@@ -562,4 +583,115 @@ return M
         svc.poll_watcher_now();
         tree_has_name(&h.tree(), "v2:bonjour")
     }));
+});
+
+hosted_test!(zero_ms_timer_in_open_delivers_update_without_race, |h| {
+    let (_root, _svc, _guard) = mount_test_plugins(
+        &mut h,
+        |user| {
+            write_plugin(
+                user,
+                "acme.instant",
+                r#"
+api_version = 1
+id = "acme.instant"
+name = "Instant Timer"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+capabilities = ["timer"]
+[preview]
+extensions = ["inst"]
+override_builtin = true
+"#,
+                r#"
+local M = {}
+function M.open(ctx)
+    strata.timer.after_ms(0, "instant")
+    return { ticks = 0 }
+end
+function M.render(state, panel_ctx)
+    return ui.text("tick:" .. tostring(state.ticks))
+end
+function M.on_action(state, action_id, payload)
+    if action_id == "instant" then
+        state.ticks += 1
+    end
+end
+return M
+"#,
+            );
+        },
+        false,
+    );
+
+    let dir = listed_with(&mut h, &[("fast.inst", "x")]);
+    disable_auto_preview(&mut h);
+    select(&mut h, &Location::local(dir.path().join("fast.inst")));
+    focus_view(&mut h);
+    space(&mut h);
+
+    wait_until(&mut h, |h| tree_has_name(&h.tree(), "tick:1"));
+});
+
+hosted_test!(plugin_change_ignored_when_plugins_globally_disabled, |h| {
+    let (_root, svc, _guard) = mount_test_plugins(
+        &mut h,
+        |user| {
+            write_plugin(
+                user,
+                "acme.txt",
+                r#"
+api_version = 1
+id = "acme.txt"
+name = "Txt Plugin"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["txt"]
+override_builtin = true
+"#,
+                r#"
+local M = {}
+function M.preview(ctx)
+    return ui.simple_preview({ info = { { label = "K", value = "V" } } })
+end
+return M
+"#,
+            );
+        },
+        false,
+    );
+
+    let dir = listed_with(&mut h, &[("note.txt", "hello")]);
+    disable_auto_preview(&mut h);
+    set_prefs(&mut h, |prefs| prefs.plugins_enabled = false);
+    upd(&mut h, |app, tx| {
+        shell::sync_live_preferences(app, tx);
+    });
+    let p = Recorded::default();
+    install(&mut h, &p);
+
+    select(&mut h, &Location::local(dir.path().join("note.txt")));
+    focus_view(&mut h);
+    space(&mut h);
+    p.wait_for(&mut h, 0);
+    p.answer_as(
+        0,
+        "text/plain",
+        PreviewContent::Text {
+            content: "hello".to_owned(),
+            truncated: false,
+        },
+    );
+    wait_for_code_preview(&mut h);
+
+    // Reloading plugins while globally disabled must NOT trigger a reload of the open builtin view.
+    let before = p.count();
+    let rev_before = svc.revision();
+    svc.reload_plugin("acme.txt");
+    svc.reload_all();
+    wait_until(&mut h, |_| svc.revision() >= rev_before + 2);
+    assert_eq!(p.count(), before);
 });

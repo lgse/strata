@@ -586,13 +586,15 @@ impl Viewer {
                 plugin,
                 app,
                 cx,
-                plugin::SimpleAccess {
-                    get: plugin_simple_ref,
-                    get_mut: plugin_simple_mut,
-                },
-                plugin::PanelAccess {
-                    get: plugin_panel_ref,
-                    get_mut: plugin_panel_mut,
+                plugin::PluginViewAccess {
+                    simple: plugin::SimpleAccess {
+                        get: plugin_simple_ref,
+                        get_mut: plugin_simple_mut,
+                    },
+                    panel: plugin::PanelAccess {
+                        get: plugin_panel_ref,
+                        get_mut: plugin_panel_mut,
+                    },
                 },
             )),
             Self::Message {

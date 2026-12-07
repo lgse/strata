@@ -83,6 +83,11 @@ pub(super) struct PluginViewer {
     cached_text_focused: bool,
 }
 
+pub(super) struct PanelResources<'a> {
+    pub(super) image_cache: Option<&'a std::sync::Arc<ImageCache>>,
+    pub(super) highlighter: &'a Highlighter,
+}
+
 impl PluginViewer {
     pub(super) fn simple(
         init: PluginInit,
@@ -118,20 +123,19 @@ impl PluginViewer {
         init: PluginInit,
         preview: Box<PanelPreview>,
         decoded_paths: HashMap<String, DecodedPluginImage>,
-        image_cache: Option<&std::sync::Arc<ImageCache>>,
-        highlighter: &Highlighter,
+        resources: PanelResources<'_>,
     ) -> Self {
         let mut state = LuauViewState::new();
         upload_decoded_paths(
             &mut state,
             decoded_paths,
-            image_cache.map(std::sync::Arc::as_ref),
+            resources.image_cache.map(std::sync::Arc::as_ref),
         );
         state.sync(
             &preview.node,
             PLUGIN_PANEL_KEY,
-            image_cache,
-            Some(highlighter),
+            resources.image_cache,
+            Some(resources.highlighter),
         );
         let header_details = preview.header_details.clone();
         let wrap = preview.wrap.unwrap_or(init.wrap);
@@ -235,22 +239,19 @@ impl PluginViewer {
         };
         if state.focused_input.as_deref() == Some(key)
             || state.sliders.contains_key(key)
+            || state.viewports.contains_key(key)
             || view_node_owns_key(&preview.node, key)
         {
             return true;
         }
-        if let Some(stem) = key
-            .strip_suffix("-input")
-            .or_else(|| key.strip_suffix("-trigger"))
-            .or_else(|| key.strip_suffix("-switch"))
-            && (state.text_edits.contains_key(stem)
-                || state.number_fields.contains_key(stem)
-                || state.open_dropdown.as_deref() == Some(stem)
-                || view_node_owns_key(&preview.node, stem))
-        {
-            return true;
-        }
-        false
+        let Some(stem) = strip_control_suffix(key) else {
+            return false;
+        };
+        state.text_edits.contains_key(stem)
+            || state.number_fields.contains_key(stem)
+            || state.viewports.contains_key(stem)
+            || state.open_dropdown.as_deref() == Some(stem)
+            || view_node_owns_key(&preview.node, stem)
     }
 
     pub(super) fn leaves_on_left(&self) -> bool {
@@ -470,6 +471,23 @@ fn to_find_status(status: PluginFindStatus) -> FindStatus {
     }
 }
 
+fn strip_control_suffix(key: &str) -> Option<&str> {
+    for suffix in ["-input", "-trigger", "-switch", "-copy", "-picture"] {
+        if let Some(stem) = key.strip_suffix(suffix) {
+            return Some(stem);
+        }
+    }
+    for marker in ["-seg-", "-opt-"] {
+        if let Some((stem, idx)) = key.rsplit_once(marker)
+            && !idx.is_empty()
+            && idx.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Some(stem);
+        }
+    }
+    None
+}
+
 fn view_node_owns_key(node: &strata_plugin_ir::ViewNode, target: &str) -> bool {
     use strata_plugin_ir::ViewNode;
     let custom_key = match node {
@@ -538,16 +556,20 @@ pub(super) struct PanelAccess {
     pub(super) get_mut: fn(&mut App) -> &mut LuauViewState,
 }
 
+pub(super) struct PluginViewAccess {
+    pub(super) simple: SimpleAccess,
+    pub(super) panel: PanelAccess,
+}
+
 pub(super) fn build_view(
     viewer: &PluginViewer,
     app: &App,
     cx: &mut Cx<App>,
-    simple_access: SimpleAccess,
-    panel_access: PanelAccess,
+    access: PluginViewAccess,
 ) -> El {
     match &viewer.body {
         PluginBody::Simple { preview, .. } => {
-            PluginSimpleView::new(preview, simple_access.get, simple_access.get_mut)
+            PluginSimpleView::new(preview, access.simple.get, access.simple.get_mut)
                 .key(PLUGIN_SIMPLE_KEY)
                 .labels(labels::plugin_simple())
                 .drag_source(crate::dnd::binder(app), crate::dnd::preview_drag_source())
@@ -555,7 +577,7 @@ pub(super) fn build_view(
                 .build(app, &app.look, cx)
         }
         PluginBody::Panel { preview, .. } => {
-            let mut view = LuauView::new(&preview.node, panel_access.get, panel_access.get_mut)
+            let mut view = LuauView::new(&preview.node, access.panel.get, access.panel.get_mut)
                 .key(PLUGIN_PANEL_KEY)
                 .labels(labels::luau_view())
                 .on_intent(on_panel_intent);
@@ -570,10 +592,12 @@ pub(super) fn build_view(
             can_fallback_builtin,
         } => build_error_card(
             app,
-            &viewer.plugin_name,
-            message,
-            traceback,
-            *can_fallback_builtin,
+            ErrorCardSpec {
+                plugin_name: &viewer.plugin_name,
+                message,
+                traceback,
+                can_fallback_builtin: *can_fallback_builtin,
+            },
         ),
     }
 }
@@ -605,13 +629,14 @@ fn on_panel_intent(app: &mut App, intent: LuauViewIntent, _tx: &mut Tx) {
     }
 }
 
-fn build_error_card(
-    app: &App,
-    plugin_name: &str,
-    message: &str,
-    traceback: &str,
+struct ErrorCardSpec<'a> {
+    plugin_name: &'a str,
+    message: &'a str,
+    traceback: &'a str,
     can_fallback_builtin: bool,
-) -> El {
+}
+
+fn build_error_card(app: &App, spec: ErrorCardSpec<'_>) -> El {
     let look = &app.look;
     let kit = &look.kit;
     let c = &kit.c;
@@ -633,7 +658,7 @@ fn build_error_card(
                         .color(c.text_base),
                 )
                 .child(
-                    text(plugin_name.to_owned())
+                    text(spec.plugin_name.to_owned())
                         .font(kit.ty.small)
                         .color(c.text_muted),
                 ),
@@ -658,15 +683,19 @@ fn build_error_card(
                 .border(1.0, c.danger.border)
                 .child(header)
                 .child(
-                    text(message.to_owned())
+                    text(spec.message.to_owned())
                         .font(kit.ty.ui)
                         .color(c.text_base)
                         .selectable(true)
                         .selection_color(kit.selection())
                         .wrap(),
                 )
-                .children(build_traceback_block(look, traceback))
-                .child(build_error_actions(app, traceback, can_fallback_builtin)),
+                .children(build_traceback_block(look, spec.traceback))
+                .child(build_error_actions(
+                    app,
+                    spec.traceback,
+                    spec.can_fallback_builtin,
+                )),
         );
     if app.preview.content_focus != super::ContentFocus::None {
         card = card.focusable(true).no_focus_ring();
