@@ -190,12 +190,13 @@ struct MeasurementBudget {
     stopped: Arc<AtomicBool>,
     nested_mounts: HashSet<PathBuf>,
     lane: RefCell<LaneState>,
+    spare_reads: Cell<usize>,
 }
 
 impl MeasurementBudget {
     fn new(
         limits: MeasurementLimits,
-        nested_mounts: HashSet<PathBuf>,
+        mounts: WalkMounts,
         on_progress: impl Fn(DirectorySummary) + 'static,
     ) -> Self {
         Self {
@@ -206,8 +207,9 @@ impl MeasurementBudget {
             reported: Cell::default(),
             on_progress: Box::new(on_progress),
             stopped: Arc::default(),
-            nested_mounts,
+            nested_mounts: mounts.nested,
             lane: RefCell::new(LaneState::Unlaned),
+            spare_reads: Cell::new(mounts.parallel_reads),
         }
     }
 
@@ -219,7 +221,7 @@ impl MeasurementBudget {
                 time_budget: TIME_BUDGET,
                 io_timeout: IO_TIMEOUT,
             },
-            HashSet::new(),
+            WalkMounts::default(),
             on_progress,
         ))
     }
@@ -288,18 +290,55 @@ impl MeasurementBudget {
     }
 }
 
-fn nested_mounts_under(root: &gio::File) -> HashSet<PathBuf> {
-    if !root.is_native() {
-        return HashSet::new();
+#[derive(Default)]
+struct WalkMounts {
+    nested: HashSet<PathBuf>,
+    parallel_reads: usize,
+}
+
+impl WalkMounts {
+    /// Folder reads overlap only inside one local filesystem: a nested mount swaps the walk's
+    /// single lane, and a share that stops answering would hold every read started on it.
+    fn under(root: &gio::File) -> Self {
+        let Some(root_path) = root.path().filter(|_| root.is_native()) else {
+            return Self::default();
+        };
+        let mounts = mount_watch::latest();
+        let nested: HashSet<_> = mounts
+            .points()
+            .filter(|(_, point)| *point != root_path && point.starts_with(&root_path))
+            .map(|(_, point)| point.to_path_buf())
+            .collect();
+        let parallel_reads = if nested.is_empty() && !mounts.is_remote_share(&root_path) {
+            PARALLEL_DIRECTORIES
+        } else {
+            0
+        };
+        Self {
+            nested,
+            parallel_reads,
+        }
     }
-    let Some(root_path) = root.path() else {
-        return HashSet::new();
-    };
-    mount_watch::latest()
-        .points()
-        .filter(|(_, point)| *point != root_path && point.starts_with(&root_path))
-        .map(|(_, point)| point.to_path_buf())
-        .collect()
+}
+
+/// One of the walk's overlapped folder reads, given back when the folder is done.
+///
+/// The walk shares one count: each folder being read holds a directory handle open, so a
+/// count per folder would multiply with depth.
+struct ParallelRead(Rc<MeasurementBudget>);
+
+impl ParallelRead {
+    fn claim(budget: &Rc<MeasurementBudget>) -> Option<Self> {
+        let spare = budget.spare_reads.get().checked_sub(1)?;
+        budget.spare_reads.set(spare);
+        Some(Self(budget.clone()))
+    }
+}
+
+impl Drop for ParallelRead {
+    fn drop(&mut self) {
+        self.0.spare_reads.set(self.0.spare_reads.get() + 1);
+    }
 }
 
 fn mount_stalled_error() -> glib::Error {
@@ -463,7 +502,7 @@ async fn summarize_directory_with_limits(
     on_progress(DirectorySummary::default());
     let budget = Rc::new(MeasurementBudget::new(
         limits,
-        nested_mounts_under(root),
+        WalkMounts::under(root),
         on_progress,
     ));
     if budget.exhausted() {
@@ -507,75 +546,93 @@ fn apply_batch_error(
     Ok(())
 }
 
-/// Polls independent futures together and keeps their results in input order.
-async fn measure_concurrently(
-    futures: impl IntoIterator<Item = impl Future<Output = DirectorySummary>>,
-) -> Vec<DirectorySummary> {
-    let mut pending: Vec<_> = futures.into_iter().map(Box::pin).collect();
-    let mut results = vec![None; pending.len()];
+async fn measure_together(
+    parts: impl IntoIterator<Item = impl Future<Output = DirectorySummary>>,
+) -> DirectorySummary {
+    let mut running: Vec<_> = parts.into_iter().map(Box::pin).collect();
+    let mut total = DirectorySummary::default();
     std::future::poll_fn(|cx| {
-        for (result, future) in results.iter_mut().zip(pending.iter_mut()) {
-            if result.is_none()
-                && let Poll::Ready(measured) = future.as_mut().poll(cx)
-            {
-                *result = Some(measured);
+        running.retain_mut(|part| match part.as_mut().poll(cx) {
+            Poll::Ready(measured) => {
+                total.include(measured);
+                false
             }
-        }
-        if results.iter().all(Option::is_some) {
+            Poll::Pending => true,
+        });
+        if running.is_empty() {
             Poll::Ready(())
         } else {
             Poll::Pending
         }
     })
     .await;
-    results.into_iter().map(Option::unwrap).collect()
+    total
 }
 
-/// Measures queued siblings before the walk reaches entries after them.
-///
-/// Draining here keeps the old stop-on-stall order: a stalled child prevents later siblings
-/// from being read. Remote lanes stay sequential, so a stall cannot open a second sibling.
-async fn drain_directories(
-    scope: &WalkScope,
-    enumerator: &Closing<gio::FileEnumerator>,
-    pending: &mut Vec<(gio::File, gio::FileInfo)>,
-    summary: &mut DirectorySummary,
-) -> Result<bool, glib::Error> {
-    if pending.is_empty() {
-        return Ok(true);
+fn descends(scope: &WalkScope, info: &gio::FileInfo) -> bool {
+    info.file_type() == gio::FileType::Directory
+        && !info_is_symlink(info)
+        && scope.depth < scope.budget.max_depth
+}
+
+struct Batch<'a> {
+    scope: &'a WalkScope,
+    enumerator: &'a Closing<gio::FileEnumerator>,
+    summary: &'a mut DirectorySummary,
+    queued: Vec<(gio::FileInfo, ParallelRead)>,
+}
+
+impl Batch<'_> {
+    /// Reads the queued folders together, before the walk starts a folder listed after them.
+    ///
+    /// That keeps the stop-on-stall order of reading them in turn: once one of them stalls,
+    /// no later sibling is opened.
+    async fn drain(&mut self) -> bool {
+        if self.queued.is_empty() {
+            return true;
+        }
+        let scope = self.scope;
+        if scope.budget.stopped() || scope.budget.lane_stalled() {
+            self.summary.issues.unreadable = true;
+            return false;
+        }
+        if scope.budget.exhausted() {
+            self.summary.issues.timed_out = true;
+            return false;
+        }
+        let folders = self.queued.drain(..).map(|(info, read)| async move {
+            let _read = read;
+            measure_entry(scope, info).await
+        });
+        self.summary.include(measure_together(folders).await);
+        if scope.budget.lane_stalled() {
+            self.summary.issues.unreadable = true;
+            return false;
+        }
+        scope.budget.report_progress();
+        if self.enumerator.is_closed() {
+            self.summary.issues.unreadable = true;
+            return false;
+        }
+        glib::timeout_future(Duration::ZERO).await;
+        true
     }
-    if scope.budget.stopped() || scope.budget.lane_stalled() {
-        summary.issues.unreadable = true;
-        return Ok(false);
+
+    /// Queues the folder while the walk has a read to spare, and reads it in place otherwise.
+    async fn folder(&mut self, info: gio::FileInfo) -> bool {
+        let mut read = ParallelRead::claim(&self.scope.budget);
+        if read.is_none() {
+            if !self.drain().await {
+                return false;
+            }
+            read = ParallelRead::claim(&self.scope.budget);
+        }
+        match read {
+            Some(read) => self.queued.push((info, read)),
+            None => self.summary.include(measure_entry(self.scope, info).await),
+        }
+        true
     }
-    if scope.budget.exhausted() {
-        summary.issues.timed_out = true;
-        return Ok(false);
-    }
-    let measured = measure_concurrently(pending.drain(..).map(|(file, info)| {
-        measure_entry(
-            file,
-            info,
-            scope.depth,
-            scope.hidden_ancestor,
-            scope.budget.clone(),
-        )
-    }))
-    .await;
-    for part in measured {
-        summary.include(part);
-    }
-    if scope.budget.lane_stalled() {
-        summary.issues.unreadable = true;
-        return Ok(false);
-    }
-    scope.budget.report_progress();
-    if enumerator.is_closed() {
-        summary.issues.unreadable = true;
-        return Ok(false);
-    }
-    glib::timeout_future(Duration::ZERO).await;
-    Ok(true)
 }
 
 async fn measure_batch(
@@ -583,67 +640,43 @@ async fn measure_batch(
     enumerator: &Closing<gio::FileEnumerator>,
     children: Vec<gio::FileInfo>,
     summary: &mut DirectorySummary,
-) -> Result<bool, glib::Error> {
-    let mut pending = Vec::new();
+) -> bool {
+    let mut batch = Batch {
+        scope,
+        enumerator,
+        summary,
+        queued: Vec::new(),
+    };
     for (index, info) in children.into_iter().enumerate() {
         if scope.budget.stopped() || scope.budget.lane_stalled() {
-            summary.issues.unreadable = true;
-            return Ok(false);
+            batch.summary.issues.unreadable = true;
+            return false;
         }
         if scope.budget.exhausted() {
-            summary.issues.timed_out = true;
-            return Ok(false);
+            batch.summary.issues.timed_out = true;
+            return false;
         }
-        let is_directory = info.file_type() == gio::FileType::Directory;
-        let file = if is_directory {
-            scope.directory.child(info.name())
-        } else {
-            scope.directory.clone()
-        };
-        let parallel = is_directory
-            && !info_is_symlink(&info)
-            && scope.directory.is_native()
-            && file.is_native()
-            && scope.depth < scope.budget.max_depth
-            && !scope.budget.is_nested_mount(&file);
-        if parallel {
-            pending.push((file, info));
-            if pending.len() == PARALLEL_DIRECTORIES
-                && !drain_directories(scope, enumerator, &mut pending, summary).await?
-            {
-                return Ok(false);
-            }
-        } else {
-            if !drain_directories(scope, enumerator, &mut pending, summary).await? {
-                return Ok(false);
-            }
-            summary.include(
-                measure_entry(
-                    file,
-                    info,
-                    scope.depth,
-                    scope.hidden_ancestor,
-                    scope.budget.clone(),
-                )
-                .await,
-            );
+        if !descends(scope, &info) {
+            batch.summary.include(measure_entry(scope, info).await);
+        } else if !batch.folder(info).await {
+            return false;
         }
         if scope.budget.lane_stalled() {
-            summary.issues.unreadable = true;
-            return Ok(false);
+            batch.summary.issues.unreadable = true;
+            return false;
         }
         if (index + 1) % PROGRESS_BATCH_SIZE == 0 {
             scope.budget.report_progress();
             if enumerator.is_closed() {
-                summary.issues.unreadable = true;
-                return Ok(false);
+                batch.summary.issues.unreadable = true;
+                return false;
             }
         }
         if (index + 1) % YIELD_INTERVAL == 0 {
             glib::timeout_future(Duration::ZERO).await;
         }
     }
-    drain_directories(scope, enumerator, &mut pending, summary).await
+    batch.drain().await
 }
 
 async fn measure_children(
@@ -669,7 +702,7 @@ async fn measure_children(
                 break;
             }
         };
-        if !measure_batch(&scope, &enumerator, children, &mut summary).await? {
+        if !measure_batch(&scope, &enumerator, children, &mut summary).await {
             break;
         }
         scope.budget.report_progress();
@@ -747,18 +780,10 @@ async fn measure_nested_mount(
     summary
 }
 
-/// Counts one entry and, for a directory, measures its subtree.
-///
-/// Only the subtree gets boxed, so files cost no allocation and the recursion stays finite.
-async fn measure_entry(
-    file: gio::File,
-    info: gio::FileInfo,
-    depth: usize,
-    hidden_ancestor: bool,
-    budget: Rc<MeasurementBudget>,
-) -> DirectorySummary {
+async fn measure_entry(scope: &WalkScope, info: gio::FileInfo) -> DirectorySummary {
+    let budget = &scope.budget;
     let is_directory = info.file_type() == gio::FileType::Directory;
-    let is_hidden = hidden_ancestor || info_is_hidden(&info);
+    let is_hidden = scope.hidden_ancestor || info_is_hidden(&info);
     let mut summary = DirectorySummary {
         item_count: 1,
         total_size: if info.file_type() == gio::FileType::Regular
@@ -775,26 +800,38 @@ async fn measure_entry(
     let mut total = budget.total.get();
     total.include(summary);
     budget.total.set(total);
-    if is_directory && !info_is_symlink(&info) {
-        if depth >= budget.max_depth {
-            summary.issues.depth_limited = true;
-        } else if budget.exhausted() {
-            summary.issues.timed_out = true;
-        } else if let Ok(_hold) = budget.hold(&file) {
-            let children = Box::pin(async {
-                if budget.is_nested_mount(&file) {
-                    measure_nested_mount(&file, depth + 1, is_hidden, budget.clone()).await
-                } else {
-                    measure_directory_children(&file, depth + 1, is_hidden, budget.clone()).await
-                }
-            })
-            .await;
-            summary.include(children);
-        } else {
-            summary.issues.unreadable = true;
+    if !is_directory || info_is_symlink(&info) {
+        return summary;
+    }
+    if scope.depth >= budget.max_depth {
+        summary.issues.depth_limited = true;
+    } else if budget.exhausted() {
+        summary.issues.timed_out = true;
+    } else {
+        let file = scope.directory.child(info.name());
+        match budget.hold(&file) {
+            Ok(_hold) => {
+                // Async recursion needs the box; only a folder that is read pays for it.
+                let subtree = measure_subtree(&file, scope.depth + 1, is_hidden, budget);
+                summary.include(Box::pin(subtree).await);
+            }
+            Err(()) => summary.issues.unreadable = true,
         }
     }
     summary
+}
+
+async fn measure_subtree(
+    file: &gio::File,
+    child_depth: usize,
+    is_hidden: bool,
+    budget: &Rc<MeasurementBudget>,
+) -> DirectorySummary {
+    if budget.is_nested_mount(file) {
+        measure_nested_mount(file, child_depth, is_hidden, budget.clone()).await
+    } else {
+        measure_directory_children(file, child_depth, is_hidden, budget.clone()).await
+    }
 }
 
 #[cfg(test)]

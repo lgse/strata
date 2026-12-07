@@ -363,6 +363,13 @@ fn already_stalled_nested_mount_inside_local_folder_is_skipped_without_stalling_
                 mount_lanes::responsiveness(&nas_dir),
                 Responsiveness::Stalled
             );
+
+            let reads = |path: &Path| WalkMounts::under(&gio::File::for_path(path)).parallel_reads;
+            assert_eq!(
+                [reads(&local_dir), reads(root.path()), reads(&nas_dir)],
+                [PARALLEL_DIRECTORIES, 0, 0],
+                "folder reads overlap only on one local filesystem"
+            );
         },
     );
 }
