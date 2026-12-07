@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: MIT
 
+use std::os::fd::OwnedFd;
+
+use super::super::{
+    fs_ops::OffMain,
+    native_fs::LocalFileIdentity,
+    progress::FileProgressReporter,
+    replacement::{StageContent, StagedSibling, discard_incomplete_staged},
+};
 use super::*;
 
 /// How a GIO copy of a tree writes each item.
@@ -8,6 +16,7 @@ pub(in crate::adapters::local_operations) struct GioCopy {
     pub(in crate::adapters::local_operations) into: CopyInto,
     pub(in crate::adapters::local_operations) cancellable: gio::Cancellable,
     pub(in crate::adapters::local_operations) record: CopyRecord,
+    pub(in crate::adapters::local_operations) placing: Option<Arc<copy_engine::Placing>>,
     pub(in crate::adapters::local_operations) progress: Option<Rc<TransferProgressTracker>>,
     pub(in crate::adapters::local_operations) names: GioNames,
 }
@@ -59,6 +68,7 @@ async fn copy_folder(
         CopyRecord::Root(_) => CopyRecord::Nothing,
         record => record,
     };
+    let placing = copy.placing.filter(|_| existing.is_some());
     let enumerator = gio_close::enumerate_children(
         source,
         "standard::name,standard::type",
@@ -72,6 +82,7 @@ async fn copy_folder(
         links: folder.names.links,
         copy: GioCopy {
             record,
+            placing,
             names: copy.names.within(folder),
             ..copy
         },
@@ -184,15 +195,172 @@ async fn copy_file(
         .as_ref()
         .and_then(FileTransferProgress::reporter);
     let link = (info.file_type() == gio::FileType::SymbolicLink).then(|| source.clone());
-    let result = copy_file_with_progress(source, target, flags, copy.cancellable, reporter)
-        .await
-        .map_err(|error| refused_link(link, error));
+    let over_aside = copy
+        .placing
+        .zip(native_path(&target))
+        .filter(|(placing, path)| placing.is_aside(path));
+    let result = match over_aside {
+        Some((placing, target_path)) => {
+            let aside = AsideTarget {
+                source,
+                target_path,
+                placing,
+                link,
+            };
+            copy_file_over_aside(aside, copy.cancellable, reporter).await
+        }
+        None => copy_file_with_progress(source, target, flags, copy.cancellable, reporter)
+            .await
+            .map_err(|error| refused_link(link, error)),
+    };
     if result.is_ok()
         && let Some(file_progress) = file_progress
     {
         file_progress.finish(source_size);
     }
     result
+}
+
+struct AsideTarget {
+    source: gio::File,
+    target_path: PathBuf,
+    placing: Arc<copy_engine::Placing>,
+    link: Option<gio::File>,
+}
+
+async fn copy_file_over_aside(
+    aside: AsideTarget,
+    cancellable: gio::Cancellable,
+    reporter: Option<FileProgressReporter>,
+) -> Result<(), glib::Error> {
+    cancellable.set_error_if_cancelled()?;
+    let (staged, stage_path, target_name) = create_aside_stage(&aside.target_path).await?;
+    let staged = OffMain::new(staged);
+    let flags = gio::FileCopyFlags::ALL_METADATA | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
+    let copied = copy_file_with_progress(
+        aside.source,
+        gio::File::for_path(stage_path),
+        flags,
+        cancellable.clone(),
+        reporter,
+    )
+    .await
+    .map_err(|error| refused_link(aside.link, error))
+    .and_then(|()| cancellable.set_error_if_cancelled());
+    if let Err(error) = copied {
+        let cleanup = discard_incomplete_staged(staged.into_inner()).await;
+        return Err(copy_failure_after_cleanup(error, cleanup));
+    }
+    place_aside_stage(staged, aside.target_path, target_name, aside.placing).await
+}
+
+async fn create_aside_stage(
+    target_path: &Path,
+) -> Result<(StagedSibling, PathBuf, OsString), glib::Error> {
+    let (Some(parent_path), Some(target_name)) = (
+        target_path.parent().map(Path::to_path_buf),
+        target_path.file_name().map(OsStr::to_os_string),
+    ) else {
+        return Err(translated_io_error("Invalid local filesystem target"));
+    };
+    run_blocking(move || {
+        let parent = Arc::new(open_local_parent_directory(&parent_path).map_err(io_error)?);
+        let staged =
+            StagedSibling::create(parent, StageContent::Directory).map_err(placement_error)?;
+        let stage_path = parent_path.join(&staged.name).join(&target_name);
+        Ok((staged, stage_path, target_name))
+    })
+    .await
+}
+
+async fn place_aside_stage(
+    staged: OffMain<StagedSibling>,
+    target_path: PathBuf,
+    target_name: OsString,
+    placing: Arc<copy_engine::Placing>,
+) -> Result<(), glib::Error> {
+    let parent = staged.parent.clone();
+    let stage_name = staged.name.clone();
+    let stage_identity = staged.identity;
+    let step = gio::spawn_blocking(move || {
+        place_staged_entry(
+            &parent,
+            (&stage_name, stage_identity),
+            (&target_name, target_path),
+            &placing,
+        )
+    })
+    .await;
+    let placed = match step {
+        Ok(placed) => placed,
+        Err(error) => {
+            let cleanup = discard_incomplete_staged(staged.into_inner()).await;
+            return Err(copy_failure_after_cleanup(
+                io_error(blocking_join_message(error)),
+                cleanup,
+            ));
+        }
+    };
+    match placed {
+        Ok(true) => Ok(()),
+        Ok(false) => discard_incomplete_staged(staged.into_inner())
+            .await
+            .map_err(|error| {
+                io_error(rust_i18n::t!(
+                    "The item was copied, but its staging copy could not be removed: %{error}",
+                    error = crate::services::gio_error_detail(&error)
+                ))
+            }),
+        // Either name may hold the copy, so neither is removed.
+        Err(PlaceError::Unconfirmed) => Err(placement_error(PlaceError::Unconfirmed)),
+        Err(error) => {
+            let cleanup = discard_incomplete_staged(staged.into_inner()).await;
+            Err(copy_failure_after_cleanup(placement_error(error), cleanup))
+        }
+    }
+}
+
+fn place_staged_entry(
+    parent: &OwnedFd,
+    (stage_name, stage_identity): (&OsStr, LocalFileIdentity),
+    (target_name, target_path): (&OsStr, PathBuf),
+    placing: &copy_engine::Placing,
+) -> Result<bool, PlaceError> {
+    let fs = fs();
+    let stage_entry = Entry::new(parent, stage_name);
+    let dir = fs.open_dir(stage_entry).map_err(PlaceError::Io)?;
+    let dir_stat = fs.stat_fd(dir.as_fd()).map_err(PlaceError::Io)?;
+    if !copy_engine::same_stage_identity(fs, parent.as_fd(), stage_identity, &dir_stat) {
+        return Err(PlaceError::Changed);
+    }
+    let from = Entry::new(&dir, target_name);
+    let to = Entry::new(parent, target_name);
+    let stat = fs.stat(from, false).map_err(PlaceError::Io)?;
+    if stat.is_directory() {
+        return Err(PlaceError::Changed);
+    }
+    let identity = stat.identity;
+    let ownership = copy_engine::file_ownership(&stat);
+    let link = (identity.kind == rustix::fs::FileType::Symlink)
+        .then(|| fs.readlink(from).ok())
+        .flatten();
+    let placed = placement::place_staged(fs, from, to, identity);
+    drop(dir);
+    let placed = placed?;
+    let ownership = match placed {
+        placement::Placed::RecreatedSymlink => {
+            copy_engine::recreated_link_ownership(fs, to, link.as_deref())
+        }
+        _ => ownership,
+    };
+    placing.record_over_aside(target_path, ownership);
+    Ok(placement::remove_if_unchanged(
+        fs,
+        stage_entry,
+        dir_stat.identity,
+        None,
+        rustix::fs::AtFlags::REMOVEDIR,
+    ))
 }
 
 /// SMB and MTP backends refuse links.

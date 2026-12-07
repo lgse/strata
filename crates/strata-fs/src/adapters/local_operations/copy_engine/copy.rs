@@ -28,7 +28,7 @@ pub(super) struct Written<'a> {
     pub(super) mount: &'a Mount,
 }
 
-type RetriedItem<'a> = (BorrowedFd<'a>, ((&'a OsStr, &'a OsStr), bool, Taken));
+type RetriedItem<'a> = (BorrowedFd<'a>, ((&'a OsStr, &'a OsStr), bool, &'a Taken));
 
 /// What one pass of a file copy saw: its digest, where it ended, and how unsettled the source was.
 type Pass = (
@@ -103,16 +103,7 @@ impl Copy {
         identity: LocalFileIdentity,
         descendants: impl IntoIterator<Item = (PathBuf, LocalFileIdentity)>,
     ) -> Ownership {
-        let descendants = descendants.into_iter().collect::<Vec<_>>();
-        let written = lock(&self.written);
-        let states = std::iter::once((PathBuf::new(), identity))
-            .chain(descendants.iter().cloned())
-            .filter_map(|(path, identity)| {
-                let (known, state) = written.get(&(identity.device, identity.inode))?;
-                (*known == identity).then_some((path, *state))
-            })
-            .collect::<Vec<_>>();
-        Ownership::created(identity, descendants).with_states(states)
+        Ownership::created(identity, descendants).with_written(&lock(&self.written))
     }
 
     pub(super) fn uncounted(&self) -> Arc<Self> {
@@ -174,6 +165,9 @@ impl Copy {
         let (made, value, cause) = retry_refused(self, &rules, target, refused, |stricter| {
             let numbered = numbered_names(stricter, is_directory, rules.limit);
             for candidate in std::iter::once(stricter.to_os_string()).chain(numbered) {
+                if taken.avoids(&candidate) {
+                    continue;
+                }
                 match attempt(&candidate) {
                     Err(Failure::Place(PlaceError::Exists)) => {}
                     made => return made.map(|value| (candidate, value)),
@@ -181,7 +175,7 @@ impl Copy {
             }
             Err(Failure::Place(PlaceError::Exists))
         })?;
-        if taken == Taken::Fail || *name == *self.item {
+        if !taken.numbers() || *name == *self.item {
             lock(&self.left).item = Some((name.to_os_string(), cause));
         }
         Ok((made, value))
@@ -207,6 +201,7 @@ impl Copy {
             workers: None,
             manifest: self.recording,
             durable: self.durable,
+            unlinks: None,
         };
         Self::new(
             self.fs,

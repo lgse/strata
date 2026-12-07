@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "Le fichier « %{path} » appartient à un autre utilisateur",
   "The folder association did not change (current value: %{value})": "L’association des dossiers n’a pas changé (valeur actuelle : %{value})",
   "The folder check stopped unexpectedly": "La vérification du dossier s’est arrêtée de manière inattendue",
+  "The folder is a mount point or a separate volume": "Le dossier est un point de montage ou un volume distinct",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "Les dossiers ont été fusionnés, mais les originaux qui n’ont pas pu être remis en place se trouvent dans « %{folder} » : %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "Les dossiers ont été fusionnés, mais les originaux remplacés n’ont pas pu être supprimés de « %{folder} » : %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "La limite de surveillance inotify est de %{limit}, donc certains dossiers peuvent ne pas s’actualiser automatiquement.",
   "The installed package decides the release channel.": "Le paquet installé détermine le canal de publication.",

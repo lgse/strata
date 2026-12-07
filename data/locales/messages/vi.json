@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "Tệp “%{path}” thuộc về người dùng khác",
   "The folder association did not change (current value: %{value})": "Liên kết thư mục không thay đổi (giá trị hiện tại: %{value})",
   "The folder check stopped unexpectedly": "Quá trình kiểm tra thư mục đã dừng đột ngột",
+  "The folder is a mount point or a separate volume": "Thư mục là điểm gắn kết hoặc một phân vùng riêng",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "Đã hợp nhất các thư mục, nhưng các bản gốc không thể đưa về chỗ cũ nằm trong “%{folder}”: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "Đã hợp nhất các thư mục, nhưng không thể xóa các bản gốc bị thay thế khỏi “%{folder}”: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "Giới hạn theo dõi inotify là %{limit} nên một số thư mục có thể không tự làm mới.",
   "The installed package decides the release channel.": "Gói đã cài đặt quyết định kênh phát hành.",

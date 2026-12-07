@@ -99,15 +99,19 @@ impl RestoreContext {
 }
 
 pub(crate) fn decode_trashinfo_path(encoded: &str) -> Option<PathBuf> {
-    let encoded = encoded.trim();
+    decode_trashinfo_path_bytes(encoded.trim().as_bytes())
+}
+
+pub(crate) fn decode_trashinfo_path_bytes(encoded: &[u8]) -> Option<PathBuf> {
+    let encoded = encoded.trim_ascii();
     if encoded.is_empty() {
         return None;
     }
     let encoded = encoded
-        .strip_prefix("file://")
-        .map(|rest| rest.strip_prefix("//").unwrap_or(rest))
+        .strip_prefix(b"file://")
+        .map(|rest| rest.strip_prefix(b"//").unwrap_or(rest))
         .unwrap_or(encoded);
-    let decoded = percent_decode(encoded.as_bytes())?;
+    let decoded = percent_decode(encoded)?;
     if decoded.is_empty() || decoded.contains(&0) || decoded.len() > MAX_RESTORE_PATH_BYTES {
         return None;
     }
@@ -185,6 +189,9 @@ pub(crate) async fn plan_restore_for_location(
     let original_target = original_target.cloned();
     let trash_info = trash_info.map(Path::to_path_buf);
     let gio_orig = gio_item.as_ref().map(|item| item.orig_path.clone());
+    let gio_deletion_date = gio_item
+        .as_ref()
+        .and_then(|item| item.deletion_date.clone());
     let gio_target = gio_item.and_then(|item| item.target_path);
     let known_files = known_files.map(|item| item.source_path);
     let context = context.clone();
@@ -209,8 +216,11 @@ pub(crate) async fn plan_restore_for_location(
                     || {
                         discover_trash_item(
                             &source,
-                            trash_info.as_deref(),
-                            Some(&orig_path),
+                            TrashDiscoveryHint {
+                                known_info: trash_info.as_deref(),
+                                orig_path: Some(&orig_path),
+                                deletion_date: gio_deletion_date.as_deref(),
+                            },
                             &context,
                         )
                     },
@@ -351,13 +361,31 @@ struct DiscoveredTrashItem {
     trash_info: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct TrashDiscoveryHint<'a> {
+    known_info: Option<&'a Path>,
+    orig_path: Option<&'a Path>,
+    deletion_date: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct TrashItemLookup<'a> {
+    expected_name: Option<&'a OsStr>,
+    deletion_date: Option<&'a str>,
+}
+
+enum OrigMatch {
+    Found(DiscoveredTrashItem),
+    NotFound,
+    Ambiguous,
+}
+
 fn discover_trash_item(
     source: &Location,
-    known_info: Option<&Path>,
-    orig_path: Option<&Path>,
+    hint: TrashDiscoveryHint<'_>,
     context: &RestoreContext,
 ) -> Result<DiscoveredTrashItem, RestoreTargetError> {
-    if let Some(info) = known_info
+    if let Some(info) = hint.known_info
         && let Some(trash_root) = trash_root_from_info_path(info)
     {
         let source_path = source
@@ -378,26 +406,71 @@ fn discover_trash_item(
     let name = source.file_name().ok_or_else(|| {
         RestoreTargetError::new("Unable to determine where this item was deleted from")
     })?;
-    let mut named = Vec::new();
-    let mut by_orig = None;
-    for trash_root in candidate_trash_roots(context, orig_path) {
-        if by_orig.is_none()
-            && let Some(orig_path) = orig_path
-            && let Some(found) = find_trash_item_by_orig_path(&trash_root, orig_path)
-        {
-            by_orig = Some(found);
-        }
-        let source_path = trash_root.join("files").join(&name);
-        if std::fs::symlink_metadata(&source_path).is_ok() {
-            named.push(DiscoveredTrashItem {
-                trash_info: info_path_for_files_path(&source_path),
-                trash_root: trash_root.clone(),
-                source_path,
-            });
+    let encoded_path = gvfs_encoded_trash_path(source)?;
+    let deletion_date = normalize_deletion_date(hint.deletion_date);
+    let roots = candidate_trash_roots(context, hint.orig_path);
+
+    if let Some(orig_path) = hint.orig_path {
+        let lookup = TrashItemLookup {
+            expected_name: Some(name.as_os_str()),
+            deletion_date,
+        };
+        match discover_by_orig_path(&roots, orig_path, lookup, encoded_path.as_deref()) {
+            OrigMatch::Found(item) => return Ok(item),
+            OrigMatch::Ambiguous => {
+                return Err(RestoreTargetError::new(
+                    "Unable to determine where this item was deleted from",
+                ));
+            }
+            OrigMatch::NotFound => {}
         }
     }
-    if let Some(orig) = by_orig {
-        return Ok(orig);
+    discover_by_name(&roots, &name, hint, encoded_path.as_deref())
+}
+
+fn discover_by_orig_path(
+    roots: &[PathBuf],
+    orig_path: &Path,
+    lookup: TrashItemLookup<'_>,
+    encoded_path: Option<&Path>,
+) -> OrigMatch {
+    let mut matches = roots
+        .iter()
+        .filter_map(|trash_root| find_trash_item_by_orig_path(trash_root, orig_path, lookup))
+        .filter(|item| encoded_path.is_none_or(|encoded| same_trash_entry_path(item, encoded)))
+        .collect::<Vec<_>>();
+    match matches.len() {
+        0 => OrigMatch::NotFound,
+        1 => OrigMatch::Found(matches.remove(0)),
+        _ => OrigMatch::Ambiguous,
+    }
+}
+
+fn discover_by_name(
+    roots: &[PathBuf],
+    name: &OsStr,
+    hint: TrashDiscoveryHint<'_>,
+    encoded_path: Option<&Path>,
+) -> Result<DiscoveredTrashItem, RestoreTargetError> {
+    let deletion_date = normalize_deletion_date(hint.deletion_date);
+    let mut named = Vec::new();
+    for trash_root in roots {
+        let source_path = trash_root.join("files").join(name);
+        if std::fs::symlink_metadata(&source_path).is_err() {
+            continue;
+        }
+        let item = DiscoveredTrashItem {
+            trash_info: info_path_for_files_path(&source_path),
+            trash_root: trash_root.clone(),
+            source_path,
+        };
+        if encoded_path.is_some_and(|encoded| !same_trash_entry_path(&item, encoded)) {
+            continue;
+        }
+        if !named_candidate_matches_metadata(&item, hint.orig_path, deletion_date) {
+            continue;
+        }
+        named.push(item);
     }
     if named.len() == 1 {
         return Ok(named.remove(0));
@@ -405,6 +478,108 @@ fn discover_trash_item(
     Err(RestoreTargetError::new(
         "Unable to determine where this item was deleted from",
     ))
+}
+
+fn named_candidate_matches_metadata(
+    item: &DiscoveredTrashItem,
+    orig_path: Option<&Path>,
+    deletion_date: Option<&str>,
+) -> bool {
+    if orig_path.is_none() && deletion_date.is_none() {
+        return true;
+    }
+    let Some(info_path) = item.trash_info.as_deref() else {
+        return false;
+    };
+    if let Some(meta) = read_trashinfo(info_path) {
+        let orig_ok = orig_path.is_none_or(|wanted| {
+            lexically_normalize(wanted).is_some_and(|wanted| {
+                absolute_original(&item.trash_root, meta.orig_path.clone()).as_deref()
+                    == Some(wanted.as_path())
+            })
+        });
+        let date_ok =
+            deletion_date.is_none_or(|wanted| meta.deletion_date.as_deref() == Some(wanted));
+        return orig_ok && date_ok;
+    }
+    matches!(
+        std::fs::symlink_metadata(info_path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && deletion_date.is_none()
+    )
+}
+
+fn gvfs_encoded_trash_path(source: &Location) -> Result<Option<PathBuf>, RestoreTargetError> {
+    if source.uri_value().is_none() {
+        return Ok(None);
+    }
+    let file = gio_file_for_location(source);
+    if !file
+        .parent()
+        .is_some_and(|parent| parent.uri().as_str() == "trash:///")
+    {
+        return Ok(None);
+    }
+    let Some(basename) = file.basename().map(PathBuf::into_os_string) else {
+        return Ok(None);
+    };
+    let bytes = basename.as_bytes();
+    if !bytes.starts_with(b"\\") {
+        return Ok(None);
+    }
+    decode_gvfs_volume_trash_path(&bytes[1..])
+        .map(Some)
+        .ok_or_else(|| {
+            RestoreTargetError::new("Unable to determine where this item was deleted from")
+        })
+}
+
+fn decode_gvfs_volume_trash_path(bytes: &[u8]) -> Option<PathBuf> {
+    let mut path = PathBuf::from("/");
+    let mut segment = Vec::new();
+    let mut escaped = false;
+    for &byte in bytes {
+        if escaped {
+            segment.push(byte);
+            escaped = false;
+        } else if byte == b'`' {
+            escaped = true;
+        } else if byte == b'\\' {
+            push_gvfs_segment(&mut path, &segment)?;
+            segment.clear();
+        } else {
+            segment.push(byte);
+        }
+    }
+    if escaped {
+        return None;
+    }
+    push_gvfs_segment(&mut path, &segment)?;
+    lexically_normalize(&path)
+}
+
+fn push_gvfs_segment(path: &mut PathBuf, raw: &[u8]) -> Option<()> {
+    let text = std::str::from_utf8(raw).ok()?;
+    let unescaped = glib::Uri::unescape_bytes(text, Some("/")).ok()?;
+    let bytes = unescaped.as_ref();
+    if bytes.is_empty() || bytes.contains(&0) || bytes == b"." || bytes == b".." {
+        return None;
+    }
+    path.push(OsStr::from_bytes(bytes));
+    Some(())
+}
+
+fn same_trash_entry_path(candidate: &DiscoveredTrashItem, encoded_path: &Path) -> bool {
+    if candidate.source_path == encoded_path {
+        return true;
+    }
+    let Some(encoded_root) = trash_root_from_files_path(encoded_path) else {
+        return false;
+    };
+    encoded_path.file_name() == candidate.source_path.file_name()
+        && matches!(
+            (candidate.trash_root.canonicalize(), encoded_root.canonicalize()),
+            (Ok(left), Ok(right)) if left == right
+        )
 }
 
 fn orig_path_from_known(
@@ -435,13 +610,14 @@ fn orig_path_from_known(
 struct GioTrashItem {
     orig_path: PathBuf,
     target_path: Option<PathBuf>,
+    deletion_date: Option<String>,
 }
 
 async fn query_gio_trash_item(location: &Location) -> Result<GioTrashItem, RestoreTargetError> {
     let file = gio_file_for_location(location);
     let info = file
         .query_info_future(
-            "trash::orig-path,standard::target-uri",
+            "trash::orig-path,standard::target-uri,trash::deletion-date",
             gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
             glib::Priority::DEFAULT,
         )
@@ -466,9 +642,14 @@ async fn query_gio_trash_item(location: &Location) -> Result<GioTrashItem, Resto
                 .is_none_or(|host| host.eq_ignore_ascii_case("localhost"))
                 .then_some(path)
         });
+    let deletion_date = info
+        .attribute_string("trash::deletion-date")
+        .map(|date| date.trim().to_owned())
+        .filter(|date| !date.is_empty());
     Ok(GioTrashItem {
         orig_path,
         target_path,
+        deletion_date,
     })
 }
 
@@ -481,22 +662,86 @@ fn trash_item_from_files_path(path: &Path) -> Option<DiscoveredTrashItem> {
     })
 }
 
-fn orig_path_from_trashinfo(info_path: &Path) -> Option<PathBuf> {
+struct TrashInfoMetadata {
+    orig_path: PathBuf,
+    deletion_date: Option<String>,
+}
+
+fn read_trashinfo(info_path: &Path) -> Option<TrashInfoMetadata> {
     let contents = std::fs::read_to_string(info_path).ok()?;
-    contents
+    let orig_path = contents
         .lines()
         .find_map(|line| line.strip_prefix("Path="))
-        .and_then(decode_trashinfo_path)
+        .and_then(decode_trashinfo_path)?;
+    let deletion_date = contents
+        .lines()
+        .find_map(|line| line.strip_prefix("DeletionDate="))
+        .map(str::trim)
+        .filter(|date| !date.is_empty())
+        .map(str::to_owned);
+    Some(TrashInfoMetadata {
+        orig_path,
+        deletion_date,
+    })
+}
+
+fn orig_path_from_trashinfo(info_path: &Path) -> Option<PathBuf> {
+    read_trashinfo(info_path).map(|meta| meta.orig_path)
+}
+
+fn normalize_deletion_date(date: Option<&str>) -> Option<&str> {
+    date.map(str::trim).filter(|date| !date.is_empty())
+}
+
+fn valid_trash_entry_name(name: &OsStr) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes != b"."
+        && bytes != b".."
+        && !bytes.contains(&b'/')
+        && !bytes.contains(&0)
+}
+
+fn trash_item_if_matching(
+    trash_root: &Path,
+    file_name: &OsStr,
+    wanted: &Path,
+    deletion_date: Option<&str>,
+) -> Option<DiscoveredTrashItem> {
+    if !valid_trash_entry_name(file_name) {
+        return None;
+    }
+    let mut info_name = file_name.as_bytes().to_vec();
+    info_name.extend_from_slice(b".trashinfo");
+    let info_path = trash_root.join("info").join(OsStr::from_bytes(&info_name));
+    let meta = read_trashinfo(&info_path)?;
+    if absolute_original(trash_root, meta.orig_path).as_deref() != Some(wanted) {
+        return None;
+    }
+    if deletion_date.is_some_and(|wanted_date| meta.deletion_date.as_deref() != Some(wanted_date)) {
+        return None;
+    }
+    let source_path = trash_root.join("files").join(file_name);
+    std::fs::symlink_metadata(&source_path).ok()?;
+    Some(DiscoveredTrashItem {
+        trash_root: trash_root.to_path_buf(),
+        source_path,
+        trash_info: Some(info_path),
+    })
 }
 
 fn find_trash_item_by_orig_path(
     trash_root: &Path,
     orig_path: &Path,
+    lookup: TrashItemLookup<'_>,
 ) -> Option<DiscoveredTrashItem> {
-    let info_root = trash_root.join("info");
-    let files_root = trash_root.join("files");
     let wanted = lexically_normalize(orig_path)?;
-    let infos = std::fs::read_dir(info_root).ok()?;
+    let deletion_date = normalize_deletion_date(lookup.deletion_date);
+    if let Some(expected_name) = lookup.expected_name {
+        return trash_item_if_matching(trash_root, expected_name, &wanted, deletion_date);
+    }
+    let infos = std::fs::read_dir(trash_root.join("info")).ok()?;
+    let mut matched = None;
     for info in infos.flatten() {
         let info_path = info.path();
         let Some(name) = info_path.file_name() else {
@@ -505,22 +750,20 @@ fn find_trash_item_by_orig_path(
         let Some(file_name) = name.as_bytes().strip_suffix(b".trashinfo") else {
             continue;
         };
-        let path = orig_path_from_trashinfo(&info_path)
-            .and_then(|path| absolute_original(trash_root, path));
-        if path.as_ref() != Some(&wanted) {
+        let Some(item) = trash_item_if_matching(
+            trash_root,
+            OsStr::from_bytes(file_name),
+            &wanted,
+            deletion_date,
+        ) else {
             continue;
+        };
+        if matched.is_some() {
+            return None;
         }
-        let source_path = files_root.join(OsStr::from_bytes(file_name));
-        if std::fs::symlink_metadata(&source_path).is_err() {
-            continue;
-        }
-        return Some(DiscoveredTrashItem {
-            trash_root: trash_root.to_path_buf(),
-            source_path,
-            trash_info: Some(info_path),
-        });
+        matched = Some(item);
     }
-    None
+    matched
 }
 
 pub(crate) fn absolute_original(trash_root: &Path, recorded: PathBuf) -> Option<PathBuf> {

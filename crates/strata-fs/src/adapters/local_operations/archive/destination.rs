@@ -17,24 +17,28 @@ use std::{
 };
 
 use rustix::{
-    fs::{FileType, Mode},
+    fs::{AtFlags, FileType, Mode, OFlags, ResolveFlags},
     io::Errno,
 };
 
 use super::super::{
     copy_engine::{holds_no_links, refusal_reason, refuses_name, refuses_node, taken},
-    fs_ops::{Entry, fs},
-    mount_profile::{FolderRules, NamePolicy, Site},
+    fs_ops::{Entry, EntryStat, fs},
+    mount_profile::{FolderRules, NamePolicy, Site, known_mount},
     names::{
         fix::{Fixed, fix_name},
         numbered_name, stricter_names, with_number,
     },
-    placement::{NUMBERED_NAME_ATTEMPTS, PlaceError, creation_error, place, reserve_hidden_name},
+    native_fs::{LocalFileIdentity, retry_local_open},
+    placement::{
+        NUMBERED_NAME_ATTEMPTS, PlaceError, creation_error, open_beneath, place,
+        remove_if_unchanged, reserve_hidden_name,
+    },
     placement_reason,
 };
 use super::{ArchiveError, extraction::MemberMetadata};
 use crate::{
-    adapters::volume::{NameLimit, Strictness},
+    adapters::volume::{Family, NameLimit, Strictness},
     model::{ArchiveFormat, hidden_names::HiddenName},
     services::{NameMode, RenameCause, error_detail},
 };
@@ -111,7 +115,7 @@ pub(super) fn sanitized_archive_path(name: impl AsRef<OsStr>) -> Result<PathBuf,
     let native = name.as_ref();
     let name = native.to_string_lossy();
     let normalized = slash_separated(native);
-    if normalized.is_empty() || normalized.starts_with(b"/") {
+    if normalized.is_empty() || normalized.starts_with(b"/") || normalized.contains(&0) {
         return Err(unsafe_archive_path(&name));
     }
 
@@ -251,37 +255,55 @@ impl ExtractionDestination {
     }
 
     pub(super) fn create_staging(&self) -> Result<(OsString, Self), String> {
-        let (name, ()) = reserve_hidden_name(HiddenName::Extraction, |name| {
-            fs().mkdir(
-                Entry::new(&self.root, name),
-                rustix::fs::Mode::from_raw_mode(0o777),
-            )
-            .map_err(creation_error)
+        let parent_stat = fs()
+            .stat_fd(self.root.as_fd())
+            .map_err(|error| staging_creation_failed(&errno_detail(error)))?;
+        let posix_ownership = has_posix_ownership(self.root.as_fd());
+        let (name, identity) = reserve_hidden_name(HiddenName::Extraction, |name| {
+            let entry = Entry::new(&self.root, name);
+            fs().mkdir(entry, Mode::from_raw_mode(0o700))
+                .map_err(creation_error)?;
+            match fs().stat(entry, false) {
+                Ok(stat) if verify_created_staging(&parent_stat, posix_ownership, &stat) => {
+                    Ok(stat.identity)
+                }
+                Ok(_) => Err(PlaceError::Changed),
+                Err(error) => {
+                    let _ = fs().unlink(entry, AtFlags::REMOVEDIR);
+                    Err(PlaceError::Io(error))
+                }
+            }
         })
         .map_err(|error| staging_creation_failed(&error_detail(placement_reason(error))))?;
         // `O_PATH` opens nothing on the server: an SMB server keeps a folder this client still
         // has open pending deletion, so removing an emptied stage would leave it listed.
-        let root = fs()
-            .open_at(
-                Entry::new(&self.root, &name),
-                rustix::fs::OFlags::PATH
-                    | rustix::fs::OFlags::DIRECTORY
-                    | rustix::fs::OFlags::NOFOLLOW
-                    | rustix::fs::OFlags::CLOEXEC,
-                rustix::fs::Mode::empty(),
-                None,
-            )
-            .map_err(|error| {
-                let _ = fs().unlink(
+        let opened = open_beneath(fs(), self.root.as_fd(), Path::new(&name)).and_then(|handle| {
+            let stat = fs().stat_fd(handle.as_fd()).map_err(PlaceError::Io)?;
+            if stat.identity == identity
+                && verify_created_staging(&parent_stat, posix_ownership, &stat)
+            {
+                Ok(handle)
+            } else {
+                Err(PlaceError::Changed)
+            }
+        });
+        let root = match opened {
+            Ok(handle) => handle,
+            Err(error) => {
+                remove_if_unchanged(
+                    fs(),
                     Entry::new(&self.root, &name),
-                    rustix::fs::AtFlags::REMOVEDIR,
+                    identity,
+                    None,
+                    AtFlags::REMOVEDIR,
                 );
-                rust_i18n::t!(
+                return Err(rust_i18n::t!(
                     "Could not open the extraction staging folder: %{error}",
-                    error = errno_detail(error)
+                    error = error_detail(placement_reason(error))
                 )
-                .into_owned()
-            })?;
+                .into_owned());
+            }
+        };
         let staging = Self {
             root,
             names: self.names.clone(),
@@ -327,11 +349,15 @@ impl ExtractionDestination {
         archive_name: &str,
     ) -> Result<String, String> {
         let stem = archive_stem(archive_name);
-        if stem.contains('/') {
+        if stem.contains(['/', '\0']) {
             return Err(
                 rust_i18n::t!("Invalid extraction folder name “%{name}”", name = stem).into_owned(),
             );
         }
+        let expected = fs()
+            .stat(Entry::new(&self.root, staging), false)
+            .ok()
+            .map(|stat| stat.identity);
         let stem = self.folder_name(archive_name).name;
         for suffix in 0..NUMBERED_NAME_ATTEMPTS {
             let name = if suffix == 0 {
@@ -340,7 +366,12 @@ impl ExtractionDestination {
                 numbered_name(&stem, suffix, OsStr::new(""), self.name_limit(), true)
             };
             match place_without_replacing(&self.root, staging, &self.root, &name) {
-                Ok(()) => return Ok(name.to_string_lossy().into_owned()),
+                Ok(()) => {
+                    if let Some(expected) = expected {
+                        self.restore_published_folder_mode(&name, expected);
+                    }
+                    return Ok(name.to_string_lossy().into_owned());
+                }
                 Err(PlaceError::Exists) => {}
                 Err(error) => {
                     return Err(rust_i18n::t!(
@@ -353,6 +384,21 @@ impl ExtractionDestination {
             }
         }
         Err(crate::i18n::tr("No available extraction folder name"))
+    }
+
+    fn restore_published_folder_mode(&self, name: &OsStr, expected: LocalFileIdentity) {
+        let Ok(directory) = self.open_directory(Path::new(name)) else {
+            return;
+        };
+        let Ok(stat) = fs().stat_fd(directory.as_fd()) else {
+            return;
+        };
+        if stat.identity != expected {
+            return;
+        }
+        let mode = new_folder_mode(&directory)
+            .unwrap_or((stat.mode & 0o2000) | (0o777 & !process_umask()));
+        let _ = best_effort(fs().chmod_fd(directory.as_fd(), mode));
     }
 
     pub(super) fn publish_single_root(
@@ -755,40 +801,191 @@ fn place_without_replacing(
     .map(drop)
 }
 
-/// Never follows symlinks. With `files` disabled, any non-directory preserves its ancestors.
-fn remove_tree(parent: BorrowedFd<'_>, name: &OsStr, files: bool) -> rustix::io::Result<bool> {
-    let directory = fs().open_at(
-        Entry { dir: parent, name },
-        rustix::fs::OFlags::RDONLY
-            | rustix::fs::OFlags::DIRECTORY
-            | rustix::fs::OFlags::NOFOLLOW
-            | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-        None,
-    )?;
-    let mut children = Vec::new();
-    for (child, file_type) in fs().list(directory.as_fd())? {
+/// The mode a folder made in `directory` gets. Only the kernel knows it: a default ACL replaces
+/// the umask, and a folder made inside the still-private stage inherits the same one.
+fn new_folder_mode(directory: &OwnedFd) -> Option<u32> {
+    reserve_hidden_name(HiddenName::Extraction, |name| {
+        let entry = Entry::new(directory, name);
+        fs().mkdir(entry, Mode::from_raw_mode(0o777))
+            .map_err(creation_error)?;
+        let stat = fs().stat(entry, false);
+        let _ = fs().unlink(entry, AtFlags::REMOVEDIR);
+        stat.map(|stat| stat.mode & 0o2777).map_err(PlaceError::Io)
+    })
+    .ok()
+    .map(|(_, mode)| mode)
+}
+
+fn has_posix_ownership(dir: BorrowedFd<'_>) -> bool {
+    matches!(
+        known_mount(fs(), dir).1.family,
+        Some(
+            Family::Ext
+                | Family::Xfs
+                | Family::Btrfs
+                | Family::F2fs
+                | Family::Tmpfs
+                | Family::Bcachefs
+                | Family::Zfs
+                | Family::Overlay
+        )
+    )
+}
+
+fn verify_created_staging(parent: &EntryStat, posix_ownership: bool, stat: &EntryStat) -> bool {
+    // Elsewhere the server or the mount options pick the owner (sshfs as another user, a
+    // squashing NFS export), so it says nothing about who made the folder.
+    let owner_ok = !posix_ownership
+        || (stat.uid == rustix::process::geteuid().as_raw() && stat.mode & 0o077 == 0);
+    stat.is_directory() && stat.identity.device == parent.identity.device && owner_ok
+}
+
+const TREE_RESOLVE: ResolveFlags = ResolveFlags::BENEATH
+    .union(ResolveFlags::NO_SYMLINKS)
+    .union(ResolveFlags::NO_MAGICLINKS)
+    .union(ResolveFlags::NO_XDEV);
+
+/// Chunk limit below Linux's 4096-byte `PATH_MAX` so arbitrarily deep trees stay removable.
+const OPEN_CHUNK_BYTES: usize = 3072;
+
+fn open_tree_entry(
+    dir: BorrowedFd<'_>,
+    name: &OsStr,
+    flags: OFlags,
+) -> rustix::io::Result<OwnedFd> {
+    retry_local_open(|| {
+        fs().open_at(
+            Entry { dir, name },
+            flags,
+            Mode::empty(),
+            Some(TREE_RESOLVE),
+        )
+    })
+}
+
+fn open_tree_dir(
+    root: BorrowedFd<'_>,
+    components: &[OsString],
+    flags: OFlags,
+) -> rustix::io::Result<OwnedFd> {
+    let path_flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let mut current: Option<OwnedFd> = None;
+    let mut index = 0;
+    while index < components.len() {
+        let mut chunk = PathBuf::from(&components[index]);
+        let mut bytes = components[index].as_bytes().len();
+        index += 1;
+        while index < components.len() {
+            let next_len = components[index].as_bytes().len();
+            if bytes + 1 + next_len > OPEN_CHUNK_BYTES {
+                break;
+            }
+            chunk.push(&components[index]);
+            bytes += 1 + next_len;
+            index += 1;
+        }
+        let step_flags = if index == components.len() {
+            flags
+        } else {
+            path_flags
+        };
+        let base = current.as_ref().map_or(root, AsFd::as_fd);
+        current = Some(open_tree_entry(base, chunk.as_os_str(), step_flags)?);
+    }
+    Ok(current.expect("tree path is never empty"))
+}
+
+fn drain_tree_dir(
+    directory: BorrowedFd<'_>,
+    files: bool,
+) -> rustix::io::Result<Option<Vec<OsString>>> {
+    let mut non_dirs = Vec::new();
+    let mut subdirs = Vec::new();
+    for (child, file_type) in fs().list(directory)? {
         let file_type = match file_type {
-            rustix::fs::FileType::Unknown => fs().stat(Entry::new(&directory, &child), false)?.kind,
+            FileType::Unknown => {
+                fs().stat(
+                    Entry {
+                        dir: directory,
+                        name: &child,
+                    },
+                    false,
+                )?
+                .kind
+            }
             file_type => file_type,
         };
-        let is_directory = file_type == rustix::fs::FileType::Directory;
-        if !is_directory && !files {
-            return Ok(false);
-        }
-        children.push((child.to_os_string(), is_directory));
-    }
-    for (child, is_directory) in children {
-        if !is_directory {
-            fs().unlink(Entry::new(&directory, &child), rustix::fs::AtFlags::empty())?;
-        } else if !remove_tree(directory.as_fd(), &child, files)? {
-            return Ok(false);
+        if file_type == FileType::Directory {
+            subdirs.push(child);
+        } else if !files {
+            return Ok(None);
+        } else {
+            non_dirs.push(child);
         }
     }
-    // Closed first: an SMB server keeps a folder this client has open pending deletion.
-    drop(directory);
-    fs().unlink(Entry { dir: parent, name }, rustix::fs::AtFlags::REMOVEDIR)?;
-    Ok(true)
+    for child in non_dirs {
+        fs().unlink(
+            Entry {
+                dir: directory,
+                name: &child,
+            },
+            AtFlags::empty(),
+        )?;
+    }
+    Ok(Some(subdirs))
+}
+
+/// Never follows symlinks, keeps open descriptors O(1) across any depth, and preserves ancestors
+/// of any non-directory when `files` is disabled.
+fn remove_tree(parent: BorrowedFd<'_>, name: &OsStr, files: bool) -> rustix::io::Result<bool> {
+    let read_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let path_flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+
+    let mut path = vec![name.to_os_string()];
+    let mut pending: Vec<Vec<OsString>> = Vec::new();
+    let mut current = Some(open_tree_entry(parent, name, read_flags)?);
+
+    loop {
+        if let Some(directory) = current.take() {
+            let Some(mut subdirs) = drain_tree_dir(directory.as_fd(), files)? else {
+                return Ok(false);
+            };
+            if let Some(child) = subdirs.pop() {
+                let next = open_tree_entry(directory.as_fd(), &child, read_flags)?;
+                drop(directory);
+                pending.push(subdirs);
+                path.push(child);
+                current = Some(next);
+                continue;
+            }
+            // Closed first: an SMB server keeps a folder this client has open pending deletion.
+            drop(directory);
+        }
+
+        let leaf = path.pop().expect("active directory has a name");
+        if path.is_empty() {
+            fs().unlink(
+                Entry {
+                    dir: parent,
+                    name: &leaf,
+                },
+                AtFlags::REMOVEDIR,
+            )?;
+            return Ok(true);
+        }
+
+        let dir_fd = open_tree_dir(parent, &path, path_flags)?;
+        fs().unlink(Entry::new(&dir_fd, &leaf), AtFlags::REMOVEDIR)?;
+        if let Some(child) = pending.last_mut().expect("parent frame exists").pop() {
+            let next = open_tree_entry(dir_fd.as_fd(), &child, read_flags)?;
+            drop(dir_fd);
+            path.push(child);
+            current = Some(next);
+        } else {
+            drop(dir_fd);
+            pending.pop();
+        }
+    }
 }
 
 pub(super) struct ExtractNameResolver {

@@ -123,6 +123,7 @@ struct State {
     written: HashSet<(u64, u64)>,
     written_times: HashMap<(u64, u64), WrittenTime>,
     renumbered: HashSet<PathBuf>,
+    twin: Option<LocalFileIdentity>,
     /// Writebacks lost so far, and how many each open folder has reported.
     writebacks_lost: u64,
     reported_losses: HashMap<RawFd, u64>,

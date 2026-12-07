@@ -197,24 +197,53 @@ pub fn atomic_write_config_unless_changed(
         |file| file.write_all(contents),
         |destination| Ok(file_stamp(destination) == expected),
     )
+    .map(|stamp| stamp.is_some())
 }
 
 pub fn atomic_write(path: &Path, contents: &[u8]) -> io::Result<()> {
-    atomic_write_with(path, LinkPolicy::Reject, |file| file.write_all(contents))
+    atomic_write_with(path, LinkPolicy::Reject, |file| file.write_all(contents)).map(|_| ())
 }
 
 pub fn atomic_write_config(path: &Path, contents: &[u8]) -> io::Result<()> {
     atomic_write_with(path, LinkPolicy::FollowUserOwned, |file| {
         file.write_all(contents)
     })
+    .map(|_| ())
 }
 
 fn atomic_write_with(
     path: &Path,
     policy: LinkPolicy,
     write: impl FnOnce(&mut File) -> io::Result<()>,
-) -> io::Result<()> {
-    replace(path, policy, write, |_| Ok(true)).map(|_| ())
+) -> io::Result<FileStamp> {
+    replace(path, policy, write, |_| Ok(true))?
+        .ok_or_else(|| io::Error::other("unconditional write was skipped"))
+}
+
+fn remove_with(path: &Path, policy: LinkPolicy) -> io::Result<()> {
+    crate::util::ui_thread::assert_off();
+    let destination = resolve_destination(path, policy)?;
+    if destination.mode.is_none() {
+        return Ok(());
+    }
+    match fs::remove_file(&destination.path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(wrap_target_error(path, &destination.path, error)),
+    }
+}
+
+fn wrap_target_error(path: &Path, target: &Path, error: io::Error) -> io::Error {
+    if target == path {
+        error
+    } else {
+        let kind = error.kind();
+        DestinationError::AtTarget {
+            target: target.to_path_buf(),
+            error,
+        }
+        .into_io(kind)
+    }
 }
 
 fn replace(
@@ -222,25 +251,14 @@ fn replace(
     policy: LinkPolicy,
     write: impl FnOnce(&mut File) -> io::Result<()>,
     unchanged: impl FnOnce(&Path) -> io::Result<bool>,
-) -> io::Result<bool> {
+) -> io::Result<Option<FileStamp>> {
     crate::util::ui_thread::assert_off();
     let destination = resolve_destination(path, policy)?;
     let parent = destination
         .path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"))?;
-    let at_target = |error: io::Error| {
-        if destination.path == path {
-            error
-        } else {
-            let kind = error.kind();
-            DestinationError::AtTarget {
-                target: destination.path.clone(),
-                error,
-            }
-            .into_io(kind)
-        }
-    };
+    let at_target = |error: io::Error| wrap_target_error(path, &destination.path, error);
     let (temporary_path, mut file) = create_temporary_file(parent).map_err(at_target)?;
 
     let result = (|| {
@@ -252,17 +270,20 @@ fn replace(
             file.set_permissions(fs::Permissions::from_mode(mode))?;
         }
         file.sync_all()?;
+        // Stamped before the rename: a stat by path afterwards could adopt an external edit as
+        // our own write.
+        let stamp = stamp_of(&file.metadata()?);
         drop(file);
         // `rename` never follows a link, so a target swapped for one after this
         // check is replaced itself rather than written through.
         validate_destination(&destination.path)?;
         if !unchanged(&destination.path)? {
-            return Ok(false);
+            return Ok(None);
         }
         fs::rename(&temporary_path, &destination.path).map_err(at_target)?;
-        Ok(true)
+        Ok(Some(stamp))
     })();
-    if !matches!(result, Ok(true)) {
+    if !matches!(result, Ok(Some(_))) {
         let _ = fs::remove_file(temporary_path);
     }
     result

@@ -214,3 +214,182 @@ fn worker_cancellation_parallel_trees_and_removed_reporter() -> Result<(), Box<d
     assert_eq!(vals(), [3]);
     Ok(())
 }
+
+struct MovedAncestorCase<'a> {
+    steps_before_move: usize,
+    worker_count: usize,
+    replace_moved: bool,
+    leaf_parts: &'a [&'a str],
+    move_subpath: &'a [&'a str],
+    expected_name: &'a str,
+}
+
+fn assert_moved_ancestor_aborts(case: &MovedAncestorCase<'_>) -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let target = root.path().join("target");
+    let leaf_dir = case
+        .leaf_parts
+        .iter()
+        .fold(target.clone(), |p, part| p.join(part));
+    fs::create_dir_all(&leaf_dir)?;
+    let files: Vec<String> = (0..case.worker_count.max(1))
+        .map(|i| format!("precious-{i}"))
+        .collect();
+    for name in &files {
+        fs::write(leaf_dir.join(name), b"keep")?;
+    }
+
+    let q = Arc::new(LocalDeleteQueue::new(Arc::new(AtomicBool::new(false))));
+    enqueue_root(&q, delete_root(&target)?);
+    for _ in 0..case.steps_before_move {
+        process_next(&q);
+    }
+
+    let moved_src = case
+        .move_subpath
+        .iter()
+        .fold(target.clone(), |p, part| p.join(part));
+    let moved_dst = root.path().join("moved");
+    fs::rename(&moved_src, &moved_dst)?;
+    if case.replace_moved {
+        fs::create_dir(&moved_src)?;
+        fs::write(moved_src.join("replacement"), b"rep")?;
+    }
+
+    run_local_delete_workers(&q, case.worker_count, |w| thread::Builder::new().spawn(w));
+    let err = q.result().expect_err("must abort on moved ancestor");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("changed") && msg.contains(case.expected_name),
+        "{msg}"
+    );
+
+    let preserved_dir = case.leaf_parts[case.move_subpath.len()..]
+        .iter()
+        .fold(moved_dst, |p, part| p.join(part));
+    assert!(preserved_dir.is_dir());
+    for name in &files {
+        assert_eq!(fs::read(preserved_dir.join(name))?, b"keep");
+    }
+    if case.replace_moved {
+        assert_eq!(fs::read(moved_src.join("replacement"))?, b"rep");
+    }
+    Ok(())
+}
+
+fn assert_perm_del_aborts_on_moved_ancestor(empty_sub: bool) -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let target = root.path().join("target");
+    let sub = target.join("sub");
+    let moved = root.path().join("moved");
+    fs::create_dir_all(&sub)?;
+    let file_count = if empty_sub { 0 } else { 8 };
+    for i in 0..file_count {
+        fs::write(sub.join(format!("precious-{i}")), b"keep")?;
+    }
+    let (t, m) = (target.clone(), moved.clone());
+    let _q = FsQuirks::install(
+        root.path(),
+        Quirks {
+            after: vec![(
+                Op::OpenAt,
+                "sub",
+                0,
+                Box::new(move || fs::rename(&t, &m).expect("rename")),
+            )],
+            ..Quirks::default()
+        },
+    );
+    let err = perm_del(target, None).expect_err("must abort permanent delete");
+    let msg = err.to_string();
+    assert!(msg.contains("changed") && msg.contains("target"), "{msg}");
+    assert!(moved.join("sub").is_dir());
+    for i in 0..file_count {
+        assert_eq!(fs::read(moved.join(format!("sub/precious-{i}")))?, b"keep");
+    }
+    Ok(())
+}
+
+const MOVED_ANCESTOR_CASES: &[MovedAncestorCase<'static>] = &[
+    MovedAncestorCase {
+        steps_before_move: 2,
+        worker_count: 1,
+        replace_moved: false,
+        leaf_parts: &["sub"],
+        move_subpath: &[],
+        expected_name: "target",
+    },
+    MovedAncestorCase {
+        steps_before_move: 2,
+        worker_count: 1,
+        replace_moved: true,
+        leaf_parts: &["sub"],
+        move_subpath: &[],
+        expected_name: "target",
+    },
+    MovedAncestorCase {
+        steps_before_move: 2,
+        worker_count: 4,
+        replace_moved: false,
+        leaf_parts: &["sub"],
+        move_subpath: &[],
+        expected_name: "target",
+    },
+    MovedAncestorCase {
+        steps_before_move: 3,
+        worker_count: 1,
+        replace_moved: false,
+        leaf_parts: &["a", "b"],
+        move_subpath: &[],
+        expected_name: "target",
+    },
+    MovedAncestorCase {
+        steps_before_move: 3,
+        worker_count: 4,
+        replace_moved: false,
+        leaf_parts: &["a", "b"],
+        move_subpath: &[],
+        expected_name: "target",
+    },
+    MovedAncestorCase {
+        steps_before_move: 3,
+        worker_count: 1,
+        replace_moved: false,
+        leaf_parts: &["a", "b"],
+        move_subpath: &["a"],
+        expected_name: "a",
+    },
+];
+
+#[test]
+fn moved_ancestor_aborts_nested_entry_and_directory_deletion() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+
+    for case in MOVED_ANCESTOR_CASES {
+        assert_moved_ancestor_aborts(case)?;
+    }
+
+    let root = tempfile::tempdir()?;
+    let target = root.path().join("target");
+    let sub = target.join("sub");
+    let moved = root.path().join("moved");
+    fs::create_dir_all(&sub)?;
+    fs::write(sub.join("disposable"), b"rm")?;
+    let q = Arc::new(LocalDeleteQueue::new(Arc::new(AtomicBool::new(false))));
+    enqueue_root(&q, delete_root(&target)?);
+    process_next(&q); // descend target
+    process_next(&q); // descend target/sub
+    process_next(&q); // unlink disposable -> enqueues RemoveDirectory(sub)
+    fs::rename(&target, &moved)?;
+    run_local_delete_workers(&q, 1, |w| thread::Builder::new().spawn(w));
+    let err = q.result().expect_err("must abort RemoveDirectory(sub)");
+    assert!(
+        err.to_string().contains("changed") && err.to_string().contains("target"),
+        "{err}"
+    );
+    assert!(moved.join("sub").is_dir());
+
+    assert_perm_del_aborts_on_moved_ancestor(false)?;
+    assert_perm_del_aborts_on_moved_ancestor(true)?;
+    Ok(())
+}

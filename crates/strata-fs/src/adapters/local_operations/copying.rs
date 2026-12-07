@@ -171,6 +171,7 @@ pub(super) fn copy_recursively_with_progress(
         into,
         cancellable,
         record,
+        placing: None,
         progress,
         names,
     };
@@ -247,7 +248,7 @@ pub(super) async fn copy_new_with_ownership(
     if let Some((source_path, target_path)) = native_paths(&source, &target) {
         return copy_native(source_path, target_path, copy).await;
     }
-    let source_type = if !target.is_native() || copy.taken == Taken::Number {
+    let source_type = if !target.is_native() || copy.taken.numbers() {
         Some(file_type(&source, &copy.cancellable).await?)
     } else {
         None
@@ -333,6 +334,7 @@ async fn copy_remote_file(
                 into: CopyInto::Existing,
                 cancellable,
                 record: CopyRecord::Nothing,
+                placing: None,
                 progress: progress.clone(),
                 names: GioNames::new(names.clone(), LeftOut::default()),
             };
@@ -364,6 +366,7 @@ async fn copy_new_tree(
     copy: NewCopy,
 ) -> Result<(gio::File, Option<copy_engine::Ownership>), glib::Error> {
     let left_out = copy.left.clone().unwrap_or_default();
+    let numbers = copy.taken.numbers();
     let copied = first_free_target(
         &target,
         (copy.taken, is_directory),
@@ -373,10 +376,11 @@ async fn copy_new_tree(
                 into: CopyInto::New,
                 cancellable: copy.cancellable.clone(),
                 record: CopyRecord::Nothing,
+                placing: None,
                 progress: copy.progress.clone(),
                 names: GioNames::new(copy.names.clone(), left_out.clone()),
             };
-            copy_new_root(source.clone(), target, tree, copy.taken)
+            copy_new_root(source.clone(), target, tree, numbers)
         },
     )
     .await?;
@@ -390,7 +394,7 @@ async fn copy_new_root(
     source: gio::File,
     target: gio::File,
     mut tree: GioCopy,
-    taken: Taken,
+    numbers: bool,
 ) -> Result<(), glib::Error> {
     let created_root = Rc::new(CreatedCopyRoot::new());
     tree.record = CopyRecord::Root(created_root.clone());
@@ -412,7 +416,7 @@ async fn copy_new_root(
     }
     // Taken inside a folder this copy made, where no other
     // name for the folder helps.
-    if taken == Taken::Number && error.matches(gio::IOErrorEnum::Exists) {
+    if numbers && error.matches(gio::IOErrorEnum::Exists) {
         return Err(io_error(crate::services::gio_error_message(&error)));
     }
     Err(error)

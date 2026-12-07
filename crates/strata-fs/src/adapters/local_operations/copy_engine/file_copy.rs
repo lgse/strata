@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum FileTarget<'a> {
-    Final(&'a OsStr, Taken),
+    Final(&'a OsStr, &'a Taken),
     Hidden,
 }
 
@@ -60,6 +60,9 @@ impl<'a> FileCopy<'a> {
         let fs = self.copy.fs;
         self.copy.check_cancelled()?;
         let source = self.open(at, seen)?;
+        if let Some(folder) = recorded_in {
+            folder.note_link(at.name, &source.stat);
+        }
         let parent = fs.stat_fd(self.dir)?;
         let mut tmpfile = None;
         if stage::tmpfile_allowed(self.target.family)
@@ -103,6 +106,9 @@ impl<'a> FileCopy<'a> {
         let source = self.open(at, seen)?;
         if source.stat.identity != seen.identity {
             return Err(Failure::Changed);
+        }
+        if let Some(folder) = recorded_in {
+            folder.note_link(at.name, &source.stat);
         }
         let parent = fs.stat_fd(self.dir)?;
         let identity = self.create(name, &parent, |file, fd| {

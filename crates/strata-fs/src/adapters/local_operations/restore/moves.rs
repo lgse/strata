@@ -231,6 +231,7 @@ impl RestoreMove {
         let barrier = copy_engine::barrier(self.paths.target_parent.clone()).await?;
         let options = copy_engine::Options {
             durable: true,
+            unlinks: Some(self.unlinks.clone()),
             ..copy_engine::Options::default()
         };
         let display_name = &self.display_name;

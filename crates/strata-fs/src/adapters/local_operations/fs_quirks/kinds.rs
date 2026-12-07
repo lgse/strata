@@ -223,6 +223,8 @@ pub struct Quirks {
     pub name_max: Option<u32>,
     pub trash: Trash,
     pub reused_inodes: Option<&'static str>,
+    /// Folders by these names report one identity, as a bcachefs snapshot and its origin do.
+    pub twin_folders: Option<&'static str>,
     /// As on NFSv3, ntfs-3g and exfat-fuse.
     pub no_birth_time: bool,
     pub births: Births,
@@ -266,6 +268,7 @@ pub struct Quirks {
     pub reflink: Support,
     pub copy_range_end: Option<u64>,
     pub reported_mode: Option<(&'static str, u32)>,
+    pub reported_owner: Option<(&'static str, u32)>,
     pub name_opens: NameOpens,
     pub deferred_close: Option<(&'static str, SystemTime)>,
     pub stale_read_only: bool,

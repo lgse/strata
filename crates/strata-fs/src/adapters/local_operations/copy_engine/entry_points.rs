@@ -17,6 +17,7 @@ pub(in crate::adapters::local_operations) struct Options {
     pub workers: Option<usize>,
     pub manifest: bool,
     pub durable: bool,
+    pub unlinks: Option<Arc<Unlinks>>,
 }
 
 pub(in crate::adapters::local_operations) async fn copy_local(
@@ -222,6 +223,23 @@ pub(super) fn sync_tree(
 
 pub(in crate::adapters::local_operations) fn file_ownership(stat: &EntryStat) -> Ownership {
     Ownership::of(stat)
+}
+
+pub(in crate::adapters::local_operations) fn recreated_link_ownership(
+    fs: &dyn FsOps,
+    at: Entry<'_>,
+    link: Option<&OsStr>,
+) -> Ownership {
+    tree::made_again(fs, at, link)
+}
+
+pub(in crate::adapters::local_operations) fn same_stage_identity(
+    fs: &dyn FsOps,
+    dir: BorrowedFd<'_>,
+    recorded: LocalFileIdentity,
+    current: &EntryStat,
+) -> bool {
+    Mount::new(fs, dir).may_be(recorded, current)
 }
 
 pub(in crate::adapters::local_operations) fn staged_ownership(staged: &StagedSibling) -> Ownership {

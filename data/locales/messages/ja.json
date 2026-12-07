@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "ファイル「%{path}」は別のユーザーが所有しています",
   "The folder association did not change (current value: %{value})": "フォルダーの関連付けは変更されませんでした（現在の値: %{value}）",
   "The folder check stopped unexpectedly": "フォルダーの確認が予期せず停止しました",
+  "The folder is a mount point or a separate volume": "フォルダーはマウントポイントまたは別のボリュームです",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "フォルダーは統合されましたが、元に戻せなかった元の項目は「%{folder}」にあります: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "フォルダーは統合されましたが、置き換えた元の項目を「%{folder}」から削除できませんでした: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "inotify の監視上限が %{limit} のため、一部のフォルダーが自動的に更新されない場合があります。",
   "The installed package decides the release channel.": "インストールされたパッケージによってリリースチャンネルが決まります。",

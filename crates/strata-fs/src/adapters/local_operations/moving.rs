@@ -75,8 +75,13 @@ pub(super) async fn move_owing(
         attempt_move,
         remote_copy,
     } = moving;
-    if let Moved::Done(target) =
-        attempt_move(source.clone(), target.clone(), taken, cancellable.clone()).await?
+    if let Moved::Done(target) = attempt_move(
+        source.clone(),
+        target.clone(),
+        taken.clone(),
+        cancellable.clone(),
+    )
+    .await?
     {
         return Ok(Transferred {
             target,
@@ -130,6 +135,7 @@ impl MoveCopy {
             names: self.copying.names,
             manifest: true,
             durable: true,
+            unlinks: self.copying.unlinks,
             ..copy_engine::Options::default()
         };
         let copied = copy_engine::copy_local(
@@ -319,7 +325,7 @@ pub(super) fn attempt_move(progress: Option<Rc<TransferProgressTracker>>) -> Mov
             )
         });
         Box::pin(async move {
-            let is_directory = taken == Taken::Number
+            let is_directory = taken.numbers()
                 && await_cancellable(&source, &cancellable, |source, cancellable, result| {
                     source.query_info_async(
                         "standard::type",
