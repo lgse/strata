@@ -76,6 +76,9 @@ fn classification_normalization_viewport_and_archive_tree() {
         Some(0o100755)
     ));
     assert!(!is_extensionless_dotfile(OsStr::new(".a.toml")));
+    assert!(has_plain_text_extension(OsStr::new("script.luau")));
+    assert!(has_plain_text_extension(OsStr::new("CLIENT.LUAU")));
+    assert!(!has_plain_text_extension(OsStr::new("archive.bin")));
 
     let sorted = archive_preview_tree(vec![
         entry("B/f", false, 1),

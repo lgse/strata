@@ -303,6 +303,17 @@ full per-syntax attribution list for this version is published at
 <https://codeberg.org/CosmicHarper/two-face/src/tag/v0.5.2+bat-0.26.1/generated/acknowledgements_full.md>
 and is also accessible programmatically through `two_face::acknowledgement::listing()`.
 
+### Luau syntax definition (`luau-goodies`)
+
+- Project: <https://github.com/vivainio/luau-goodies>
+- Revision: `134815413568f5149a1828d4ea0dd2e9053ac6a3`
+- Copyright: 2026 vivainio (derived from `sublimehq/Packages` Lua syntax)
+- Licenses: MIT (`luau-goodies`) and permissive `sublimehq/Packages` license
+- Included asset: `crates/strata-components/src/code_view/highlight/syntaxes/Luau.sublime-syntax`
+- Full licenses: [`data/licenses/Luau-Goodies-MIT.txt`](data/licenses/Luau-Goodies-MIT.txt) and [`data/licenses/Luau-Goodies-SublimeHQ-Packages.txt`](data/licenses/Luau-Goodies-SublimeHQ-Packages.txt)
+
+The syntax definition is distributed unmodified and loaded alongside `two-face`'s bundled definitions in `strata-components`.
+
 ## Rust dependencies
 
 Rust dependency licenses are declared in each package's metadata and are validated in CI with `cargo-deny`. To review the current dependency graph locally, run:

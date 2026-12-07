@@ -21,6 +21,7 @@ ignore = [
   { id = "RUSTSEC-2026-0371", reason = "zbus 5 is required transitively by rune / accesskit_unix" },
   { id = "RUSTSEC-2026-0372", reason = "zbus 5 is required transitively by rune / accesskit_unix" },
   { id = "RUSTSEC-2025-0141", reason = "bincode 1 is syntect's syntax dump format on the Rune side; unmaintained, no known vulnerability, and its authors call 1.3.3 complete" },
+  { id = "RUSTSEC-2024-0320", reason = "yaml-rust is syntect's yaml-load dependency; unmaintained, no known vulnerability, and only parses Strata's trusted compile-time bundled .sublime-syntax assets, never untrusted user input" },
 ]
 
 [licenses]

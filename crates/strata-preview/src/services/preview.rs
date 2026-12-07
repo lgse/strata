@@ -620,7 +620,12 @@ pub fn has_plain_text_extension(name: &OsStr) -> bool {
     Path::new(name)
         .extension()
         .and_then(OsStr::to_str)
-        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "conf" | "ini"))
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "conf" | "ini" | "luau"
+            )
+        })
 }
 
 pub fn normalize_preview_text(text: &str) -> Cow<'_, str> {

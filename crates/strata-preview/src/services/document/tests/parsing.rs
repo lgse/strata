@@ -111,6 +111,16 @@ fn html_and_markdown_parsing_preserve_semantics_strip_active_content_and_reject_
         document_kind("text/plain", std::ffi::OsStr::new("README.md"), true).is_some()
             && document_kind("text/plain", std::ffi::OsStr::new("a.md"), false).is_none()
     );
+    assert_eq!(
+        blocks(
+            DocumentKind::Markdown,
+            "```luau\nexport type Id = number\n```",
+        ),
+        vec![DocumentBlock::Code {
+            markup: "export type Id = number\n".into(),
+            language: Some("luau"),
+        }]
+    );
 
     let lrow = |c| DocumentBlock::ListTableRow { depth: 0, cells: c };
     for (md, html, exp) in [
