@@ -828,7 +828,7 @@ fn column_press<S: 'static>(
         let stale = std::mem::take(&mut p.state.folder_press);
         reset_other_columns(p.state, depth);
         p.state.press_was_active = p.state.active == depth;
-        p.state.targeted = Some(depth);
+        let was_targeted = p.state.targeted.replace(depth);
         if input.button == PointerButton::Middle
             || classify_peek_press(&mut p, depth, input)
             || is_opening_second_click(&p, depth, input)
@@ -839,8 +839,11 @@ fn column_press<S: 'static>(
             if folder.is_some() {
                 p.state.folder_press = true;
                 p.state.columns[depth].folder_press.set(true);
+                // The open happens on release; taking the markers now would move the
+                // strip and preview slot mid-gesture.
+                p.state.targeted = was_targeted;
             }
-            (stale, folder, p.state.active != depth)
+            (stale, folder, folder.is_none() && p.state.active != depth)
         }
     };
     if let Some(id) = folder_press {
