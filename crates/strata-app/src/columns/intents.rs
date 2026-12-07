@@ -209,8 +209,6 @@ pub(super) fn heard(app: &mut App, intent: ColumnsIntent, tx: &mut Tx) {
         if let Some(hold) = app.columns.location_hold.take() {
             app.columns.publish(&app.browser, Some(Input::Pointer));
             shell::tabs::release_pressed_location_hold(app, hold, tx);
-            // The press ended with no activation (a drag or a cancel): the open it
-            // armed on `FolderPressStarted` never happened.
             crate::preview::clear_press_opening(app);
             shell::settle(app, tx);
         }
@@ -246,10 +244,8 @@ pub(super) fn heard(app: &mut App, intent: ColumnsIntent, tx: &mut Tx) {
         // Published above, and with it the active column a key moved the keyboard to.
         ColumnsIntent::Cursor { .. } | ColumnsIntent::Selection { .. } => {}
         ColumnsIntent::Active { depth } => {
-            // A press's selection handover may have focused the pressed column in the
-            // browser mid-gesture; the view's activation decision settles it here —
-            // without it, columns::tests::tab_location and columns::tests::press leave
-            // the browser parked on the parent column.
+            // A press's selection handover can focus the pressed column in the browser
+            // while the view's active column stays put, so `publish` never re-points it.
             if app.browser.active_depth() != Some(depth) {
                 app.browser.set_active_column(depth);
             }

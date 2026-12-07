@@ -55,8 +55,6 @@ fn parent_folder_press_keeps_child_active_and_strip_still() {
             // backward snap of the offset leaves it clipped.
             let content_right = before + state.strip_rect().w;
 
-            // A press on the open child's row in the parent column only arms its re-enter:
-            // the child column stays active and the strip never snaps left.
             let open_child = row_pt(&mut host, 1, "infinitexyz", false);
             ptr(&mut host, open_child, true);
             assert_eq!(
@@ -71,10 +69,8 @@ fn parent_folder_press_keeps_child_active_and_strip_still() {
                 "re-entering the open child moved the strip"
             );
 
-            // A sibling folder press holds the same markers, and through the release, the
-            // swap and the settle: the view's active column never becomes the parent, the
-            // strip's offset never decreases, and the new child lands fully inside the
-            // viewport.
+            // The press hands the browser the parent column; the view must not follow it
+            // at any frame of the release, swap and settle.
             let sibling = row_pt(&mut host, 1, "Versions", false);
             ptr(&mut host, sibling, true);
             assert_eq!(
@@ -127,7 +123,6 @@ fn parent_folder_press_keeps_child_active_and_strip_still() {
                 "opening the sibling under-scrolled the strip: {offset} + {page} < {content_right}"
             );
 
-            // A file press in the parent column still takes the column and closes the child.
             let file = row_pt(&mut host, 1, "notes.txt", false);
             ptr(&mut host, file, true);
             assert_eq!(host.app().columns.state.active(), 1);

@@ -639,9 +639,6 @@ fn pending_reveal_and_inflight_glide_preserve_layout_timing() {
 
 #[test]
 fn single_click_folder_press_keeps_active_column_and_strip_still() {
-    // A plain press on a folder row in a non-active column only arms the open for release:
-    // the pressed column never takes the active or targeted markers (or the scroll offset
-    // they pull with them) — the column the click opens keeps them until activation lands.
     let mut rt = make_rt(3, 500.0, Look::fallback(false), Some(2), false);
     rt.update(|s, _| {
         s.pointer =
@@ -657,7 +654,7 @@ fn single_click_folder_press_keeps_active_column_and_strip_still() {
     };
     assert_eq!(markers(&rt), (2, 2, 400.0));
     let col1 = rt.state.columns.column_key(1).unwrap();
-    // The open child re-clicked, then a sibling folder: the press changes nothing the eye sees.
+    // The open child, then a sibling folder.
     for id in [EntryId::new(101), EntryId::new(102)] {
         let row = row_in_col(&rt, &col1, id).unwrap().rect;
         let (x, y) = (row[0] + row[2] * 0.5, row[1] + row[3] * 0.5);

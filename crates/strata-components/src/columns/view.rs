@@ -839,9 +839,8 @@ fn column_press<S: 'static>(
             if folder.is_some() {
                 p.state.folder_press = true;
                 p.state.columns[depth].folder_press.set(true);
-                // A single-click folder press only arms the open for release: the pressed
-                // column never takes the active or targeted markers, so the preview slot
-                // and strip offset they pull with them never move mid-gesture.
+                // The open happens on release; taking the markers now would move the
+                // strip and preview slot mid-gesture.
                 p.state.targeted = was_targeted;
             }
             (stale, folder, folder.is_none() && p.state.active != depth)
