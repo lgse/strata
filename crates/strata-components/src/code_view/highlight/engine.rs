@@ -196,6 +196,13 @@ pub(crate) struct Doc {
 }
 
 impl Doc {
+    fn ctx(&self, long_line: usize) -> Ctx {
+        Ctx {
+            set: self.set,
+            long_line,
+        }
+    }
+
     fn new(
         lines: Lines,
         set: &'static SyntaxSet,
@@ -574,13 +581,6 @@ impl Engine {
         }
     }
 
-    fn ctx(&self, set: &'static SyntaxSet) -> Ctx {
-        Ctx {
-            set,
-            long_line: self.opts.long_line,
-        }
-    }
-
     /// Opens a text, replacing any open under `id` (a retry after a failure).
     pub(crate) fn open(&mut self, id: u64, seq: u64, args: OpenArgs) {
         let detected = self.set.and_then(|set| {
@@ -721,35 +721,17 @@ impl Engine {
         let mut ids: Vec<u64> = self.docs.keys().copied().collect();
         ids.sort_unstable();
         let did = if let Some(&id) = ids.iter().find(|id| self.docs[id].foreground.is_some()) {
-            self.guarded(id, |d| {
-                let ctx = Ctx {
-                    set: d.set,
-                    long_line,
-                };
-                d.run_foreground(ctx)
-            })
+            self.guarded(id, |d| d.run_foreground(d.ctx(long_line)))
         } else if let Some(&id) = ids.iter().find(|id| self.docs[id].show.is_some()) {
             self.guarded(id, |d| match d.show.take() {
-                Some(range) => {
-                    let ctx = Ctx {
-                        set: d.set,
-                        long_line,
-                    };
-                    d.serve_show(ctx, range)
-                }
+                Some(range) => d.serve_show(d.ctx(long_line), range),
                 None => Ok(()),
             })
         } else if !self.blocks.is_empty() {
             self.block_slice(deadline);
             true
         } else if let Some(id) = self.next_pass(&ids) {
-            self.guarded(id, |d| {
-                let ctx = Ctx {
-                    set: d.set,
-                    long_line,
-                };
-                d.run_pass(ctx, usize::MAX, deadline)
-            })
+            self.guarded(id, |d| d.run_pass(d.ctx(long_line), usize::MAX, deadline))
         } else {
             false
         };
@@ -788,7 +770,10 @@ impl Engine {
         let Some(mut job) = self.blocks.pop_front() else {
             return;
         };
-        let ctx = self.ctx(job.set);
+        let ctx = Ctx {
+            set: job.set,
+            long_line: self.opts.long_line,
+        };
         let Some(pool) = self.pools.get_mut(&job.pool) else {
             return;
         };

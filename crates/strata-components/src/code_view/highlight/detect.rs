@@ -7,11 +7,9 @@ use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBu
 
 const LUAU_SYNTAX: &str = include_str!("syntaxes/Luau.sublime-syntax");
 
-/// Bundled `two-face` grammars alongside Strata's extra compile-time `.sublime-syntax` grammars.
-///
-/// Kept as separate `SyntaxSet`s so adding extra grammars never decompresses and re-compresses
-/// `two-face`'s full syntax dump at runtime. Each lookup returns the owning `SyntaxSet` alongside
-/// its `SyntaxReference` because `ParseState::parse_line` must use the set that owns the syntax.
+/// `two-face`'s grammars and Strata's own, in separate sets: merging them would rebuild
+/// `two-face`'s whole dump at startup. Lookups return the owning set, which
+/// `ParseState::parse_line` needs.
 pub(crate) struct Syntaxes {
     base: SyntaxSet,
     extra: Option<SyntaxSet>,
