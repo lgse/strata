@@ -51,7 +51,6 @@ fn fixed_height(look: &Look) -> f32 {
         + slot::waveform_height(look)
         + 32.0
         + 4.0 * look.space.sm
-        + 2.0 * look.space.xl
 }
 
 pub(crate) fn audio<S: 'static>(
@@ -66,7 +65,12 @@ pub(crate) fn audio<S: 'static>(
     let keys_emit = emit.clone();
     let fixed = fixed_height(look);
     let gap = look.space.lg;
-    let p = st.audio_plan(cx.layout_size(key), fixed, gap);
+    let pad = look.space.xl;
+    // Plan inside the padding so the art never reaches the pane's edges.
+    let inner = cx
+        .layout_size(key)
+        .map(|[w, h]| [w - 2.0 * pad, h - 2.0 * pad]);
+    let p = st.audio_plan(inner, fixed, gap);
     let tags = st.tags();
     let title = tags
         .title
@@ -161,7 +165,7 @@ pub(crate) fn audio<S: 'static>(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .padding(look.space.xl)
+        .padding(pad)
         .center()
         .child(body)
 }
