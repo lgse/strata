@@ -6,6 +6,7 @@ use rune::{
     Align, Color, Cursor, Drag, El, GesturePhase, Key, KeyEvent, Phase, PointerPress, TextEdit, Tx,
     WheelEvent, col, el, icon, row, text, text_input,
 };
+use rune_kit::{Placement, popover, scrim};
 use serde_json::{Value, json};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -14,12 +15,14 @@ use strata_plugin_ir::{
 };
 
 use crate::controls::number_field::{NumberFieldState, key_step};
-use crate::controls::slider::{SliderChange, SliderState, takes_wheel};
+use crate::controls::slider::{Range, SliderChange, SliderState, takes_wheel};
 use crate::controls::switch::Switch;
 
 use super::LuauViewLabels;
 use super::state::{LuauViewState, number_range, slider_range};
 use super::style::{apply_node_style, resolve_named_icon};
+
+const POPUP_MIN_WIDTH: f32 = 160.0;
 
 /// Typed interactive intent emitted by [`super::LuauView`].
 #[derive(Clone, Debug, PartialEq)]
@@ -64,9 +67,7 @@ pub(crate) fn emit_action<S>(
     extra: Option<Value>,
     tx: &mut Tx,
 ) {
-    let Some(emit) = intent else {
-        return;
-    };
+    let Some(emit) = intent else { return };
     let payload = match extra {
         Some(ev) => merge_payload(action.payload.as_ref(), ev),
         None => action.payload.clone().unwrap_or(Value::Null),
@@ -105,9 +106,7 @@ fn attach_pointer_events<S: 'static>(
         let intent = ctx.intent.clone();
         element = element
             .cursor(Cursor::Pointer)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                emit_action(&intent, s, &act, None, tx);
-            });
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| emit_action(&intent, s, &act, None, tx));
     }
     if let Some(act) = events.on_secondary_press.clone() {
         let intent = ctx.intent.clone();
@@ -159,12 +158,8 @@ fn attach_wheel_and_drag<S: 'static>(
                 Phase::Up => "up",
             };
             let ev = json!({
-                "phase": phase,
-                "x": d.x,
-                "y": d.y,
-                "dx": d.dx,
-                "dy": d.dy,
-                "cancelled": d.cancelled(),
+                "phase": phase, "x": d.x, "y": d.y,
+                "dx": d.dx, "dy": d.dy, "cancelled": d.cancelled(),
             });
             emit_action(&intent, s, &act, Some(ev), tx);
         });
@@ -173,7 +168,7 @@ fn attach_wheel_and_drag<S: 'static>(
 }
 
 fn attach_key_events<S: 'static>(
-    mut element: El,
+    element: El,
     events: &ActionBinding,
     ctx: &ControlCtx<'_, S>,
 ) -> El {
@@ -181,24 +176,20 @@ fn attach_key_events<S: 'static>(
         return element;
     };
     let intent = ctx.intent.clone();
-    element = element
+    element
         .focusable(true)
         .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-            let plugin_key = key_event_to_plugin(ev);
+            let pk = key_event_to_plugin(ev);
             let data = json!({
-                "key": plugin_key.key,
-                "ctrl": plugin_key.ctrl,
-                "alt": plugin_key.alt,
-                "shift": plugin_key.shift,
-                "super": plugin_key.super_key,
+                "key": pk.key, "ctrl": pk.ctrl, "alt": pk.alt,
+                "shift": pk.shift, "super": pk.super_key,
             });
             emit_action(&intent, s, &act, Some(data), tx);
             if let Some(emit) = &intent {
-                emit(s, LuauViewIntent::KeyPressed(plugin_key), tx);
+                emit(s, LuauViewIntent::KeyPressed(pk), tx);
             }
             true
-        });
-    element
+        })
 }
 
 pub(crate) struct ButtonSpec<'a> {
@@ -223,8 +214,7 @@ pub(crate) fn render_button<S: 'static>(
         ButtonVariant::Pill => look.round(999.0),
         _ => look.round(6.0),
     };
-
-    let mut content = row()
+    let mut btn = row()
         .key(node_key.to_owned())
         .role("button")
         .items_center()
@@ -241,34 +231,29 @@ pub(crate) fn render_button<S: 'static>(
         .fill(fill)
         .border(1.0, border)
         .focus_ring(2.0, 1.0, kit.c.border_focus);
-
     if let Some(name) = spec.icon
         && let Some(glyph) = resolve_named_icon(name, look)
     {
-        content = content.child(icon(glyph, look.icon_size.md).color(ink).a11y_hidden());
+        btn = btn.child(icon(glyph, look.icon_size.md).color(ink).a11y_hidden());
     }
     if let Some(lbl) = spec.label {
-        content = content.label(lbl.to_owned()).child(
+        btn = btn.label(lbl.to_owned()).child(
             text(lbl.to_owned())
                 .font(kit.ty.ui_compact)
                 .color(ink)
                 .a11y_hidden(),
         );
     } else if let Some(tip) = spec.props.events.tooltip.as_deref() {
-        content = content.label(tip.to_owned());
+        btn = btn.label(tip.to_owned());
     }
-
     if spec.active {
-        content = content.checked(true);
+        btn = btn.checked(true);
     }
-
-    content = apply_node_style(content, &spec.props.style, look);
-
+    btn = apply_node_style(btn, &spec.props.style, look);
     if spec.disabled {
-        return content.disabled(true).layer_opacity(0.45);
+        return btn.disabled(true).layer_opacity(0.45);
     }
-
-    let btn = content
+    let btn = btn
         .focusable(true)
         .cursor(Cursor::Pointer)
         .hover(hover)
@@ -337,7 +322,12 @@ pub(crate) fn render_toggle<S: 'static>(
     let Some(lbl) = label else {
         return apply_node_style(switch_el.key(node_key.to_owned()), &props.style, look);
     };
-    let mut wrap = row()
+    let ink = if disabled {
+        look.kit.c.text_muted
+    } else {
+        look.kit.c.text_base
+    };
+    let wrap = row()
         .key(node_key.to_owned())
         .items_center()
         .gap(look.space.md)
@@ -345,15 +335,10 @@ pub(crate) fn render_toggle<S: 'static>(
         .child(
             text(lbl.to_owned())
                 .font(look.kit.ty.ui)
-                .color(if disabled {
-                    look.kit.c.text_muted
-                } else {
-                    look.kit.c.text_base
-                })
+                .color(ink)
                 .a11y_hidden(),
         );
-    wrap = apply_node_style(wrap, &props.style, look);
-    wrap
+    apply_node_style(wrap, &props.style, look)
 }
 
 pub(crate) struct SliderSpec<'a> {
@@ -374,29 +359,61 @@ pub(crate) fn render_slider<S: 'static>(
     ctx: &ControlCtx<'_, S>,
 ) -> El {
     let look = ctx.look;
-    let kit = &look.kit;
-    let c = &kit.c;
     let range = slider_range(spec.min, spec.max, spec.step);
-    let fallback_state = SliderState::new(spec.value, range);
-    let st = ctx.state.sliders.get(node_key).unwrap_or(&fallback_state);
-    let height = look.frame.control;
-    let knob = look.icon_size.md.min(height);
-    let track_h = (knob * 0.375).round().max(4.0);
-    let mid = height * 0.5;
-    let w = if st.width() > 0.0 { st.width() } else { 180.0 };
+    let fallback = SliderState::new(spec.value, range);
+    let st = ctx.state.sliders.get(node_key).unwrap_or(&fallback);
     let val = if st.dragging() {
         st.value()
     } else {
         range.clamp(spec.value)
     };
-    let x = knob * 0.5 + range.fraction(val) as f32 * (w - knob).max(0.0);
     let value_str = match spec.unit {
         Some(u) if !u.is_empty() => format!("{}{u}", range.format(val)),
         _ => range.format(val),
     };
+    let knob = look.icon_size.md.min(look.frame.control);
+    let mut track = build_slider_track(spec, node_key, st, range, val, &value_str, look);
+    track = if spec.disabled {
+        track.disabled(true).layer_opacity(0.45)
+    } else {
+        wire_slider(track, spec, node_key, knob, ctx)
+    };
 
+    let mut container = row()
+        .items_center()
+        .gap(look.space.sm)
+        .w_full()
+        .child(col().grow(1.0).min_w(0.0).child(track));
+    if spec.unit.is_some() {
+        container = container.child(
+            text(value_str)
+                .font(look.kit.ty.small)
+                .color(look.kit.c.text_muted)
+                .a11y_hidden(),
+        );
+    }
+    apply_node_style(container, &spec.props.style, look)
+}
+
+fn build_slider_track(
+    spec: &SliderSpec<'_>,
+    node_key: &str,
+    st: &SliderState,
+    range: Range,
+    val: f64,
+    value_str: &str,
+    look: &Look,
+) -> El {
+    let c = &look.kit.c;
+    let height = look.frame.control;
+    let knob = look.icon_size.md.min(height);
+    let track_h = (knob * 0.375).round().max(4.0);
+    let mid = height * 0.5;
+    let w = if st.width() > 0.0 { st.width() } else { 180.0 };
+    let x = knob * 0.5 + range.fraction(val) as f32 * (w - knob).max(0.0);
     let track_r = look.round(999.0).min(track_h * 0.5);
     let knob_r = look.round(999.0).min(knob * 0.5);
+
     let mut track = el()
         .key(node_key.to_owned())
         .role("slider")
@@ -405,7 +422,7 @@ pub(crate) fn render_slider<S: 'static>(
         .h(height)
         .range_value(val, range.min(), range.max())
         .range_step(range.step())
-        .a11y_value(value_str.clone())
+        .a11y_value(value_str.to_owned())
         .child(
             el().key(format!("{node_key}-track"))
                 .pin(Some(0.0), Some(mid - track_h * 0.5), None, None)
@@ -424,7 +441,12 @@ pub(crate) fn render_slider<S: 'static>(
                 .a11y_hidden(),
         );
 
-    for (i, tick) in spec.ticks.iter().enumerate() {
+    for (i, tick) in spec
+        .ticks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.value.is_finite())
+    {
         let tx_pos = knob * 0.5 + range.fraction(tick.value) as f32 * (w - knob).max(0.0);
         track = track.child(
             el().key(format!("{node_key}-tick-{i}"))
@@ -435,7 +457,7 @@ pub(crate) fn render_slider<S: 'static>(
         );
     }
 
-    track = track.child(
+    track.child(
         el().key(format!("{node_key}-knob"))
             .pin(Some(x - knob * 0.5), Some(mid - knob * 0.5), None, None)
             .size(knob, knob)
@@ -444,46 +466,26 @@ pub(crate) fn render_slider<S: 'static>(
             .border(1.5, c.border_active)
             .focus_ring(2.0, 2.0, c.border_focus)
             .a11y_hidden(),
-    );
-
-    if spec.disabled {
-        track = track.disabled(true).layer_opacity(0.45);
-    } else {
-        track = wire_slider(track, spec, node_key, knob, ctx);
-    }
-
-    let mut container = row()
-        .items_center()
-        .gap(look.space.sm)
-        .w_full()
-        .child(col().grow(1.0).min_w(0.0).child(track));
-    if spec.unit.is_some() {
-        container = container.child(
-            text(value_str)
-                .font(kit.ty.small)
-                .color(c.text_muted)
-                .a11y_hidden(),
-        );
-    }
-    apply_node_style(container, &spec.props.style, look)
+    )
 }
 
 fn wire_slider<S: 'static>(
-    mut track: El,
+    track: El,
     spec: &SliderSpec<'_>,
     node_key: &str,
     knob: f32,
     ctx: &ControlCtx<'_, S>,
 ) -> El {
-    let get_mut = ctx.get_mut;
-    let key = node_key.to_owned();
-    let (init, min, max, step) = (spec.value, spec.min, spec.max, spec.step);
-    let snap_within = ctx.look.space.lg;
-    let snaps: Rc<[f64]> = spec.ticks.iter().map(|t| t.value).collect();
-    let intent = ctx.intent.clone();
-    let action = spec.on_change.cloned();
+    let report = make_slider_report(ctx.intent.clone(), spec.on_change.cloned());
+    let track = wire_slider_drag_and_layout(track, spec, node_key, knob, ctx, &report);
+    wire_slider_steps_and_wheel(track, spec, node_key, ctx, &report)
+}
 
-    let report: SliderReportFn<S> = Rc::new(move |s, v, change, tx| {
+fn make_slider_report<S: 'static>(
+    intent: Option<IntentFn<S>>,
+    action: Option<ActionRef>,
+) -> SliderReportFn<S> {
+    Rc::new(move |s, v, change, tx| {
         let Some(act) = &action else { return };
         let phase = match change {
             SliderChange::Live => "live",
@@ -497,65 +499,96 @@ fn wire_slider<S: 'static>(
             Some(json!({ "value": v, "phase": phase })),
             tx,
         );
-    });
+    })
+}
 
-    let layout_key = key.clone();
-    track = track.cursor(Cursor::Pointer).focusable(true).on_layout_tx(
-        move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
+fn wire_slider_drag_and_layout<S: 'static>(
+    track: El,
+    spec: &SliderSpec<'_>,
+    node_key: &str,
+    knob: f32,
+    ctx: &ControlCtx<'_, S>,
+    report: &SliderReportFn<S>,
+) -> El {
+    let get_mut = ctx.get_mut;
+    let (init, min, max, step) = (spec.value, spec.min, spec.max, spec.step);
+    let snap_within = ctx.look.space.lg;
+    let snaps: Rc<[f64]> = spec
+        .ticks
+        .iter()
+        .filter(|t| t.value.is_finite())
+        .map(|t| t.value)
+        .collect();
+    let layout_key = node_key.to_owned();
+    let drag_key = node_key.to_owned();
+    let drag_report = report.clone();
+
+    track
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
             let st = get_mut(s).slider_mut(&layout_key, init, min, max, step);
             if !st.set_width(r[2]) {
                 tx.live_only();
             }
-        },
-    );
+        })
+        .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+            let st = get_mut(s).slider_mut(&drag_key, init, min, max, step);
+            let change = match d.phase {
+                Phase::Down => st.press(d.x, knob, &snaps, snap_within, false),
+                Phase::Move => st.drag(d.x, knob, &snaps, snap_within, false),
+                Phase::Up => st.release(d.cancelled()),
+            };
+            if let Some(ch) = change {
+                let v = st.value();
+                drag_report(s, v, ch, tx);
+            }
+        })
+}
 
-    let drag_key = key.clone();
-    let drag_report = report.clone();
-    track = track.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
-        let st = get_mut(s).slider_mut(&drag_key, init, min, max, step);
-        let change = match d.phase {
-            Phase::Down => st.press(d.x, knob, &snaps, snap_within, false),
-            Phase::Move => st.drag(d.x, knob, &snaps, snap_within, false),
-            Phase::Up => st.release(d.cancelled()),
-        };
-        if let Some(ch) = change {
-            let v = st.value();
-            drag_report(s, v, ch, tx);
-        }
-    });
-
-    let step_key = key.clone();
-    let step_report = report.clone();
-    track = track.on_step(move |s: &mut S, steps: i32, tx: &mut Tx| {
-        let st = get_mut(s).slider_mut(&step_key, init, min, max, step);
-        if st.step(steps) {
-            let v = st.value();
-            step_report(s, v, SliderChange::Commit, tx);
-        }
-    });
-
-    let lim_key = key.clone();
-    let lim_report = report.clone();
-    track = track.on_step_limit(move |s: &mut S, to_max: bool, tx: &mut Tx| {
-        let st = get_mut(s).slider_mut(&lim_key, init, min, max, step);
-        if st.jump_to_end(to_max) {
-            let v = st.value();
-            lim_report(s, v, SliderChange::Commit, tx);
-        }
-    });
-
+fn wire_slider_steps_and_wheel<S: 'static>(
+    track: El,
+    spec: &SliderSpec<'_>,
+    node_key: &str,
+    ctx: &ControlCtx<'_, S>,
+    report: &SliderReportFn<S>,
+) -> El {
+    let get_mut = ctx.get_mut;
+    let (init, min, max, step) = (spec.value, spec.min, spec.max, spec.step);
     let wheel_step = slider_range(min, max, step).step();
-    track.on_wheel(move |s: &mut S, w: WheelEvent, tx: &mut Tx| {
-        if !takes_wheel(&w) {
-            return false;
-        }
-        let st = get_mut(s).slider_mut(&key, init, min, max, step);
-        if st.wheel(w.dy, w.precise, wheel_step) {
-            let v = st.value();
-            report(s, v, SliderChange::Commit, tx);
-        }
-        true
-    })
+    let step_key = node_key.to_owned();
+    let lim_key = node_key.to_owned();
+    let wheel_key = node_key.to_owned();
+    let step_report = report.clone();
+    let lim_report = report.clone();
+    let wheel_report = report.clone();
+
+    track
+        .on_step(move |s: &mut S, steps: i32, tx: &mut Tx| {
+            let st = get_mut(s).slider_mut(&step_key, init, min, max, step);
+            if st.step(steps) {
+                let v = st.value();
+                step_report(s, v, SliderChange::Commit, tx);
+            }
+        })
+        .on_step_limit(move |s: &mut S, to_max: bool, tx: &mut Tx| {
+            let st = get_mut(s).slider_mut(&lim_key, init, min, max, step);
+            if st.jump_to_end(to_max) {
+                let v = st.value();
+                lim_report(s, v, SliderChange::Commit, tx);
+            }
+        })
+        .on_wheel(move |s: &mut S, w: WheelEvent, tx: &mut Tx| {
+            if !takes_wheel(&w) {
+                return false;
+            }
+            let st = get_mut(s).slider_mut(&wheel_key, init, min, max, step);
+            if st.wheel(w.dy, w.precise, wheel_step) {
+                let v = st.value();
+                wheel_report(s, v, SliderChange::Commit, tx);
+            }
+            true
+        })
 }
 
 pub(crate) struct DropdownSpec<'a> {
@@ -571,11 +604,28 @@ pub(crate) fn render_dropdown<S: 'static>(
     spec: &DropdownSpec<'_>,
     node_key: &str,
     ctx: &ControlCtx<'_, S>,
+    overlays: &mut Vec<El>,
+) -> El {
+    let is_open = !spec.disabled && ctx.state.open_dropdown.as_deref() == Some(node_key);
+    let trigger_key = format!("{node_key}-trigger");
+    let trigger = build_dropdown_trigger(spec, node_key, &trigger_key, is_open, ctx);
+    if is_open {
+        push_dropdown_popover(spec, node_key, &trigger_key, ctx, overlays);
+    }
+    let wrapper = col().key(node_key.to_owned()).child(trigger);
+    apply_node_style(wrapper, &spec.props.style, ctx.look)
+}
+
+fn build_dropdown_trigger<S: 'static>(
+    spec: &DropdownSpec<'_>,
+    node_key: &str,
+    trigger_key: &str,
+    is_open: bool,
+    ctx: &ControlCtx<'_, S>,
 ) -> El {
     let look = ctx.look;
     let kit = &look.kit;
     let c = &kit.c;
-    let is_open = !spec.disabled && ctx.state.open_dropdown.as_deref() == Some(node_key);
     let current_label = spec
         .options
         .iter()
@@ -583,14 +633,13 @@ pub(crate) fn render_dropdown<S: 'static>(
         .map(|o| o.label.as_str())
         .or(spec.placeholder)
         .unwrap_or(ctx.labels.dropdown_placeholder.as_str());
-
     let chevron = look.icon(if is_open {
         IconName::ChevronUp
     } else {
         IconName::ChevronDown
     });
     let mut trigger = row()
-        .key(format!("{node_key}-trigger"))
+        .key(trigger_key.to_owned())
         .role("combobox")
         .label(current_label.to_owned())
         .expanded(is_open)
@@ -625,113 +674,143 @@ pub(crate) fn render_dropdown<S: 'static>(
                 .color(c.icon_muted)
                 .a11y_hidden(),
         );
-
     if spec.disabled {
-        trigger = trigger.disabled(true).layer_opacity(0.45);
-    } else {
-        let get_mut = ctx.get_mut;
-        let key_owned = node_key.to_owned();
-        trigger = trigger
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .hover(c.hover)
-            .press(c.pressed)
-            .press_on_return()
-            .on_press_tx(move |s: &mut S, _: &mut Tx| {
-                let st = get_mut(s);
-                if st.open_dropdown.as_deref() == Some(key_owned.as_str()) {
-                    st.open_dropdown = None;
-                } else {
-                    st.open_dropdown = Some(key_owned.clone());
-                }
-            });
+        return trigger.disabled(true).layer_opacity(0.45);
     }
-
-    let mut wrapper = col()
-        .key(node_key.to_owned())
-        .gap(look.space.xs)
-        .child(trigger);
-    if is_open {
-        wrapper = wrapper.child(render_dropdown_menu(spec, node_key, ctx));
-    }
-    apply_node_style(wrapper, &spec.props.style, look)
+    let get_mut = ctx.get_mut;
+    let key_owned = node_key.to_owned();
+    let chosen_idx = spec
+        .options
+        .iter()
+        .position(|o| o.value == spec.value)
+        .unwrap_or(0);
+    let first_opt = format!("{node_key}-opt-{chosen_idx}");
+    trigger = trigger
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover(c.hover)
+        .press(c.pressed)
+        .press_on_return()
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            let st = get_mut(s);
+            if st.open_dropdown.as_deref() == Some(key_owned.as_str()) {
+                st.open_dropdown = None;
+            } else {
+                st.open_dropdown = Some(key_owned.clone());
+                let ring = tx.focus_visible() || tx.by_keys();
+                tx.focus_when_shown(first_opt.clone(), ring);
+            }
+        });
+    trigger
 }
 
-fn render_dropdown_menu<S: 'static>(
+fn push_dropdown_popover<S: 'static>(
     spec: &DropdownSpec<'_>,
     node_key: &str,
+    trigger_key: &str,
     ctx: &ControlCtx<'_, S>,
-) -> El {
+    overlays: &mut Vec<El>,
+) {
     let look = ctx.look;
-    let c = &look.kit.c;
+    let kit = &look.kit;
+    let c = &kit.c;
+    let get_mut = ctx.get_mut;
+    let rows = spec
+        .options
+        .iter()
+        .enumerate()
+        .map(|(i, opt)| build_dropdown_option(spec, node_key, i, opt, ctx));
     let mut menu = col()
         .key(format!("{node_key}-menu"))
         .role("listbox")
-        .w_full()
+        .focus_group()
+        .focus_return(trigger_key)
+        .min_w(POPUP_MIN_WIDTH)
         .padding(look.space.xs)
         .gap(look.space.xxs)
         .radius(look.round(8.0))
         .fill(look.transparency.opaque(c.surface_raised))
-        .border(1.0, c.border_strong);
-
-    for (idx, opt) in spec.options.iter().enumerate() {
-        let selected = opt.value == spec.value;
-        let mut item = row()
-            .key(format!("{node_key}-opt-{idx}"))
-            .role("option")
-            .label(opt.label.clone())
-            .checked(selected)
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap(look.space.sm)
-            .px(look.space.sm)
-            .py(look.space.xs)
-            .radius(look.round(5.0))
-            .fill(if selected {
-                look.fill.highlight
-            } else {
-                Color::TRANSPARENT
-            })
-            .child(
-                text(opt.label.clone())
-                    .font(look.kit.ty.ui_compact)
-                    .color(if selected { c.text_accent } else { c.text_base })
-                    .truncate()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .a11y_hidden(),
-            );
-        if selected {
-            item = item.child(
-                icon(look.icon(IconName::Check), look.icon_size.sm)
-                    .color(c.icon_accent)
-                    .a11y_hidden(),
-            );
-        }
-        if opt.disabled {
-            item = item.disabled(true).layer_opacity(0.45);
-        } else {
-            let get_mut = ctx.get_mut;
-            let intent = ctx.intent.clone();
-            let act = spec.on_change.cloned();
-            let val = opt.value.clone();
-            item = item
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .hover(c.hover)
-                .press(c.pressed)
-                .press_on_return()
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                    get_mut(s).open_dropdown = None;
-                    if let Some(a) = &act {
-                        emit_action(&intent, s, a, Some(json!({ "value": val })), tx);
-                    }
-                });
-        }
-        menu = menu.child(item);
+        .border(1.0, c.border_strong)
+        .children(rows)
+        .modal(true, move |s: &mut S| get_mut(s).open_dropdown = None)
+        .modal_wheel_outside(true);
+    if look.glow.on {
+        menu = menu.shadow(0.0, look.glow.radius, look.glow.color.alpha(0.24));
     }
-    menu
+    overlays.push(scrim(format!("{node_key}-scrim"), move |s: &mut S| {
+        get_mut(s).open_dropdown = None;
+    }));
+    overlays.push(popover::anchored(
+        kit,
+        menu,
+        trigger_key,
+        Placement::BottomStart,
+        look.space.xs,
+    ));
+}
+
+fn build_dropdown_option<S: 'static>(
+    spec: &DropdownSpec<'_>,
+    node_key: &str,
+    idx: usize,
+    opt: &ChoiceOption,
+    ctx: &ControlCtx<'_, S>,
+) -> El {
+    let look = ctx.look;
+    let c = &look.kit.c;
+    let selected = opt.value == spec.value;
+    let mut item = row()
+        .key(format!("{node_key}-opt-{idx}"))
+        .role("option")
+        .label(opt.label.clone())
+        .checked(selected)
+        .focus_selected(selected)
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(look.space.sm)
+        .px(look.space.sm)
+        .py(look.space.xs)
+        .radius(look.round(5.0))
+        .fill(if selected {
+            look.fill.highlight
+        } else {
+            Color::TRANSPARENT
+        })
+        .child(
+            text(opt.label.clone())
+                .font(look.kit.ty.ui_compact)
+                .color(if selected { c.text_accent } else { c.text_base })
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0)
+                .a11y_hidden(),
+        );
+    if selected {
+        item = item.child(
+            icon(look.icon(IconName::Check), look.icon_size.sm)
+                .color(c.icon_accent)
+                .a11y_hidden(),
+        );
+    }
+    if opt.disabled {
+        return item.disabled(true).layer_opacity(0.45);
+    }
+    let get_mut = ctx.get_mut;
+    let intent = ctx.intent.clone();
+    let act = spec.on_change.cloned();
+    let val = opt.value.clone();
+    item.focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover(c.hover)
+        .press(c.pressed)
+        .press_on_return()
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            get_mut(s).open_dropdown = None;
+            if let Some(a) = &act {
+                emit_action(&intent, s, a, Some(json!({ "value": val })), tx);
+            }
+        })
 }
 
 pub(crate) fn render_segmented<S: 'static>(
@@ -744,9 +823,18 @@ pub(crate) fn render_segmented<S: 'static>(
     ctx: &ControlCtx<'_, S>,
 ) -> El {
     let look = ctx.look;
-    let kit = &look.kit;
-    let c = &kit.c;
-    let mut group = row()
+    let items = options.iter().enumerate().map(|(idx, opt)| {
+        build_segment_button(
+            node_key,
+            idx,
+            opt,
+            opt.value == value,
+            disabled,
+            on_change,
+            ctx,
+        )
+    });
+    let group = row()
         .key(node_key.to_owned())
         .role("radiogroup")
         .items_center()
@@ -754,77 +842,82 @@ pub(crate) fn render_segmented<S: 'static>(
         .gap(look.space.xxs)
         .radius(look.round(8.0))
         .fill(look.fill.muted)
-        .border(1.0, c.border_base);
+        .border(1.0, look.kit.c.border_base)
+        .children(items);
+    apply_node_style(group, &props.style, look)
+}
 
-    for (idx, opt) in options.iter().enumerate() {
-        let selected = opt.value == value;
-        let off = disabled || opt.disabled;
-        let mut seg = row()
-            .key(format!("{node_key}-seg-{idx}"))
-            .role("radio")
-            .label(opt.label.clone())
-            .checked(selected)
-            .items_center()
-            .justify_center()
-            .gap(look.space.xs)
-            .px(look.space.md)
-            .py(look.space.xs)
-            .radius(look.round(6.0))
-            .fill(if selected {
-                look.transparency.opaque(c.surface_raised)
+fn build_segment_button<S: 'static>(
+    node_key: &str,
+    idx: usize,
+    opt: &ChoiceOption,
+    selected: bool,
+    group_disabled: bool,
+    on_change: Option<&ActionRef>,
+    ctx: &ControlCtx<'_, S>,
+) -> El {
+    let look = ctx.look;
+    let c = &look.kit.c;
+    let mut seg = row()
+        .key(format!("{node_key}-seg-{idx}"))
+        .role("radio")
+        .label(opt.label.clone())
+        .checked(selected)
+        .items_center()
+        .justify_center()
+        .gap(look.space.xs)
+        .px(look.space.md)
+        .py(look.space.xs)
+        .radius(look.round(6.0))
+        .fill(if selected {
+            look.transparency.opaque(c.surface_raised)
+        } else {
+            Color::TRANSPARENT
+        })
+        .border(
+            1.0,
+            if selected {
+                c.border_strong
             } else {
                 Color::TRANSPARENT
-            })
-            .border(
-                1.0,
-                if selected {
-                    c.border_strong
-                } else {
-                    Color::TRANSPARENT
-                },
-            )
-            .focus_ring(2.0, 0.0, c.border_focus);
-
-        if let Some(icon_name) = opt.icon.as_deref()
-            && let Some(glyph) = resolve_named_icon(icon_name, look)
-        {
-            seg = seg.child(
-                icon(glyph, look.icon_size.sm)
-                    .color(if selected {
-                        c.icon_accent
-                    } else {
-                        c.icon_muted
-                    })
-                    .a11y_hidden(),
-            );
-        }
+            },
+        )
+        .focus_ring(2.0, 0.0, c.border_focus);
+    if let Some(icon_name) = opt.icon.as_deref()
+        && let Some(glyph) = resolve_named_icon(icon_name, look)
+    {
         seg = seg.child(
-            text(opt.label.clone())
-                .font(kit.ty.ui_compact)
-                .color(if selected { c.text_base } else { c.text_muted })
+            icon(glyph, look.icon_size.sm)
+                .color(if selected {
+                    c.icon_accent
+                } else {
+                    c.icon_muted
+                })
                 .a11y_hidden(),
         );
-        if off {
-            seg = seg.disabled(true).layer_opacity(0.45);
-        } else {
-            let intent = ctx.intent.clone();
-            let act = on_change.cloned();
-            let val = opt.value.clone();
-            seg = seg
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .hover(c.hover)
-                .press(c.pressed)
-                .press_on_return()
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                    if let Some(a) = &act {
-                        emit_action(&intent, s, a, Some(json!({ "value": val })), tx);
-                    }
-                });
-        }
-        group = group.child(seg);
     }
-    apply_node_style(group, &props.style, look)
+    seg = seg.child(
+        text(opt.label.clone())
+            .font(look.kit.ty.ui_compact)
+            .color(if selected { c.text_base } else { c.text_muted })
+            .a11y_hidden(),
+    );
+    if group_disabled || opt.disabled {
+        return seg.disabled(true).layer_opacity(0.45);
+    }
+    let intent = ctx.intent.clone();
+    let act = on_change.cloned();
+    let val = opt.value.clone();
+    seg.focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover(c.hover)
+        .press(c.pressed)
+        .press_on_return()
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            if let Some(a) = &act {
+                emit_action(&intent, s, a, Some(json!({ "value": val })), tx);
+            }
+        })
 }
 
 pub(crate) struct TextFieldSpec<'a> {
@@ -852,6 +945,7 @@ pub(crate) fn render_text_field<S: 'static>(
 
     let mut input = text_input(edit, kit.ty.ui_compact)
         .key(format!("{node_key}-input"))
+        .label(spec.placeholder.unwrap_or(node_key).to_owned())
         .w_full()
         .color(c.text_base)
         .caret(c.text_base, kit.selection())
@@ -865,12 +959,11 @@ pub(crate) fn render_text_field<S: 'static>(
     if let Some(ph) = spec.placeholder {
         input = input.placeholder(ph.to_owned(), c.text_faint);
     }
-
-    if spec.disabled {
-        input = input.disabled(true);
+    input = if spec.disabled {
+        input.disabled(true)
     } else {
-        input = wire_text_field(input, spec, node_key, ctx);
-    }
+        wire_text_field(input, spec, node_key, ctx)
+    };
 
     let mut frame = row()
         .key(node_key.to_owned())
@@ -914,7 +1007,6 @@ fn wire_text_field<S: 'static>(
     let get_mut = ctx.get_mut;
     let key = node_key.to_owned();
     let initial = spec.value.to_owned();
-
     let edit_key = key.clone();
     let edit_init = initial.clone();
     input = input.on_edit(move |s: &mut S| get_mut(s).text_edit_mut(&edit_key, &edit_init));
@@ -938,7 +1030,6 @@ fn wire_text_field<S: 'static>(
             emit_action(&intent, s, &act, Some(json!({ "value": val })), tx);
         });
     }
-
     if !spec.multiline
         && let Some(act) = spec.on_submit.cloned()
     {
@@ -952,7 +1043,6 @@ fn wire_text_field<S: 'static>(
             true
         });
     }
-
     input
 }
 
@@ -972,15 +1062,38 @@ pub(crate) fn render_number_field<S: 'static>(
     node_key: &str,
     ctx: &ControlCtx<'_, S>,
 ) -> El {
-    let look = ctx.look;
-    let kit = &look.kit;
-    let c = &kit.c;
     let range = number_range(spec.min, spec.max, spec.step);
     let mut fallback = NumberFieldState::new(spec.value, range);
     if let Some(u) = spec.unit {
         fallback = fallback.suffix(u);
     }
     let st = ctx.state.number_fields.get(node_key).unwrap_or(&fallback);
+    let frame = build_number_frame(spec, node_key, st, ctx);
+
+    let mut spin = el()
+        .key(node_key.to_owned())
+        .role("spinbutton")
+        .range_value(st.value(), range.min(), range.max())
+        .range_step(range.step())
+        .a11y_value(st.value_text())
+        .child(frame);
+    spin = if spec.disabled {
+        spin.disabled(true).layer_opacity(0.45)
+    } else {
+        wire_number_spin(spin, spec, node_key, ctx)
+    };
+    apply_node_style(spin, &spec.props.style, ctx.look)
+}
+
+fn build_number_frame<S: 'static>(
+    spec: &NumberFieldSpec<'_>,
+    node_key: &str,
+    st: &NumberFieldState,
+    ctx: &ControlCtx<'_, S>,
+) -> El {
+    let look = ctx.look;
+    let kit = &look.kit;
+    let c = &kit.c;
     let height = (look.frame.control + look.space.md).max(32.0);
     let focused = st.edit().focused && !spec.disabled;
     let invalid = st.invalid() && !spec.disabled;
@@ -994,12 +1107,11 @@ pub(crate) fn render_number_field<S: 'static>(
         .caret(c.text_base, kit.selection())
         .spellcheck(false)
         .invalid(invalid);
-
-    if spec.disabled {
-        field = field.disabled(true);
+    field = if spec.disabled {
+        field.disabled(true)
     } else {
-        field = wire_number_input(field, spec, node_key, ctx);
-    }
+        wire_number_input(field, spec, node_key, ctx)
+    };
 
     let mut value_box = row()
         .px(look.space.sm)
@@ -1015,7 +1127,7 @@ pub(crate) fn render_number_field<S: 'static>(
         );
     }
 
-    let frame = row()
+    row()
         .role("textbox")
         .h(height)
         .items_center()
@@ -1037,21 +1149,7 @@ pub(crate) fn render_number_field<S: 'static>(
         )
         .child(number_stepper(spec, node_key, false, height, ctx))
         .child(value_box)
-        .child(number_stepper(spec, node_key, true, height, ctx));
-
-    let mut spin = el()
-        .key(node_key.to_owned())
-        .role("spinbutton")
-        .range_value(st.value(), range.min(), range.max())
-        .range_step(range.step())
-        .a11y_value(st.value_text())
-        .child(frame);
-    if spec.disabled {
-        spin = spin.disabled(true).layer_opacity(0.45);
-    } else {
-        spin = wire_number_spin(spin, spec, node_key, ctx);
-    }
-    apply_node_style(spin, &spec.props.style, look)
+        .child(number_stepper(spec, node_key, true, height, ctx))
 }
 
 fn wire_number_input<S: 'static>(
@@ -1067,10 +1165,10 @@ fn wire_number_input<S: 'static>(
     let intent = ctx.intent.clone();
     let act = spec.on_change.cloned();
 
-    let k1 = key.clone();
-    let u1 = unit.clone();
-    let k2 = key.clone();
-    let u2 = unit.clone();
+    let (k1, u1) = (key.clone(), unit.clone());
+    let (k2, u2) = (key.clone(), unit.clone());
+    let (k3, u3) = (key.clone(), unit.clone());
+    let (blur_intent, blur_act) = (intent.clone(), act.clone());
     let focus_key = format!("{node_key}-input");
 
     input
@@ -1079,12 +1177,20 @@ fn wire_number_input<S: 'static>(
                 .number_field_mut(&k1, val, min, max, step, u1.as_deref())
                 .edit_mut()
         })
-        .on_focus_change(move |s: &mut S, focused: bool, _: &mut Tx| {
+        .on_focus_change(move |s: &mut S, focused: bool, tx: &mut Tx| {
             let st = get_mut(s);
             if focused {
                 st.focused_input = Some(focus_key.clone());
-            } else if st.focused_input.as_deref() == Some(focus_key.as_str()) {
+                return;
+            }
+            if st.focused_input.as_deref() == Some(focus_key.as_str()) {
                 st.focused_input = None;
+            }
+            let moved = st
+                .number_field_mut(&k3, val, min, max, step, u3.as_deref())
+                .commit_text();
+            if let (Some(v), Some(a)) = (moved, &blur_act) {
+                emit_action(&blur_intent, s, a, Some(json!({ "value": v })), tx);
             }
         })
         .on_input_change(move |s: &mut S, _: &mut Tx| {
@@ -1117,10 +1223,7 @@ fn wire_number_spin<S: 'static>(
     let intent = ctx.intent.clone();
     let act = spec.on_change.cloned();
 
-    let k1 = key.clone();
-    let u1 = unit.clone();
-    let i1 = intent.clone();
-    let a1 = act.clone();
+    let (k1, u1, i1, a1) = (key.clone(), unit.clone(), intent.clone(), act.clone());
     spin.on_step(move |s: &mut S, steps: i32, tx: &mut Tx| {
         let moved = get_mut(s)
             .number_field_mut(&k1, val, min, max, step, u1.as_deref())
@@ -1159,7 +1262,7 @@ fn number_stepper<S: 'static>(
     } else {
         [0.0, 1.0, 0.0, 0.0]
     };
-    let mut btn = el()
+    let btn = el()
         .key(format!("{node_key}-{}", if up { "inc" } else { "dec" }))
         .role("button")
         .w(height.max(30.0))
@@ -1181,8 +1284,7 @@ fn number_stepper<S: 'static>(
     let unit = spec.unit.map(str::to_owned);
     let intent = ctx.intent.clone();
     let act = spec.on_change.cloned();
-    btn = btn
-        .cursor(Cursor::Pointer)
+    btn.cursor(Cursor::Pointer)
         .hit()
         .hover(c.hover)
         .on_press_tx(move |s: &mut S, tx: &mut Tx| {
@@ -1193,8 +1295,7 @@ fn number_stepper<S: 'static>(
                 emit_action(&intent, s, a, Some(json!({ "value": v })), tx);
             }
         })
-        .focusable(false);
-    btn
+        .focusable(false)
 }
 
 pub(crate) struct MenuRowSpec<'a> {
@@ -1213,30 +1314,7 @@ pub(crate) fn render_menu_row<S: 'static>(
     ctx: &ControlCtx<'_, S>,
 ) -> El {
     let look = ctx.look;
-    let kit = &look.kit;
-    let c = &kit.c;
-
-    let mut title_col = col().grow(1.0).min_w(0.0).gap(look.space.xxs).child(
-        text(spec.label.to_owned())
-            .font(kit.ty.ui)
-            .color(if spec.active {
-                c.text_accent
-            } else {
-                c.text_base
-            })
-            .truncate()
-            .a11y_hidden(),
-    );
-    if let Some(desc) = spec.description {
-        title_col = title_col.child(
-            text(desc.to_owned())
-                .font(kit.ty.small)
-                .color(c.text_muted)
-                .truncate()
-                .a11y_hidden(),
-        );
-    }
-
+    let c = &look.kit.c;
     let mut item = row()
         .key(node_key.to_owned())
         .role("menuitem")
@@ -1253,7 +1331,6 @@ pub(crate) fn render_menu_row<S: 'static>(
             Color::TRANSPARENT
         })
         .focus_ring(2.0, 0.0, c.border_focus);
-
     if let Some(icon_name) = spec.icon
         && let Some(glyph) = resolve_named_icon(icon_name, look)
     {
@@ -1267,17 +1344,16 @@ pub(crate) fn render_menu_row<S: 'static>(
                 .a11y_hidden(),
         );
     }
-    item = item.child(title_col);
+    item = item.child(build_menu_row_title(spec, look));
     if let Some(sc) = spec.shortcut {
         item = item.child(
             text(sc.to_owned())
-                .font(kit.ty.small)
+                .font(look.kit.ty.small)
                 .color(c.text_faint)
                 .a11y_hidden(),
         );
     }
     item = apply_node_style(item, &spec.props.style, look);
-
     if spec.disabled {
         return item.disabled(true).layer_opacity(0.45);
     }
@@ -1288,6 +1364,31 @@ pub(crate) fn render_menu_row<S: 'static>(
         .press(c.pressed)
         .press_on_return();
     attach_events(item, node_key, &spec.props.events, false, ctx)
+}
+
+fn build_menu_row_title(spec: &MenuRowSpec<'_>, look: &Look) -> El {
+    let c = &look.kit.c;
+    let mut title_col = col().grow(1.0).min_w(0.0).gap(look.space.xxs).child(
+        text(spec.label.to_owned())
+            .font(look.kit.ty.ui)
+            .color(if spec.active {
+                c.text_accent
+            } else {
+                c.text_base
+            })
+            .truncate()
+            .a11y_hidden(),
+    );
+    if let Some(desc) = spec.description {
+        title_col = title_col.child(
+            text(desc.to_owned())
+                .font(look.kit.ty.small)
+                .color(c.text_muted)
+                .truncate()
+                .a11y_hidden(),
+        );
+    }
+    title_col
 }
 
 /// Converts a Rune [`KeyEvent`] into a pure-data [`PluginKeyEvent`].

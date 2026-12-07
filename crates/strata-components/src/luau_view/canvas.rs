@@ -8,6 +8,7 @@ use rune::{
 use strata_kit::look::Look;
 use strata_plugin_ir::{CanvasOp, NodeProps, TextAlign};
 
+use super::state::{MAX_CANVAS_PIXELS_BYTES, MAX_CANVAS_PIXELS_DIM, validate_rgba_buffer};
 use super::style::{resolve_color, resolve_font_family};
 
 /// Painter's-order layer partition produced from a [`strata_plugin_ir::ViewNode::Canvas`] op list.
@@ -310,7 +311,8 @@ fn build_text_overlay(
     }
     let size = font_size
         .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(look.kit.ty.small.size);
+        .unwrap_or(look.kit.ty.small.size)
+        .clamp(6.0, 128.0);
     let mut ts = TextStyle::new(size, 400.0);
     if let Some(fam) = font_family.as_deref() {
         ts = ts.family(resolve_font_family(fam));
@@ -350,11 +352,16 @@ fn build_pixels_overlay(op: Option<&CanvasOp>, node_key: &str, idx: usize) -> Op
     else {
         return None;
     };
-    if !x.is_finite() || !y.is_finite() || *pw == 0 || *ph == 0 {
-        return None;
-    }
-    let expected = (*pw as usize).checked_mul(*ph as usize)?.checked_mul(4)?;
-    if rgba.len() != expected {
+    if !x.is_finite()
+        || !y.is_finite()
+        || !validate_rgba_buffer(
+            *pw,
+            *ph,
+            rgba,
+            MAX_CANVAS_PIXELS_DIM,
+            MAX_CANVAS_PIXELS_BYTES,
+        )
+    {
         return None;
     }
     let pixels = Pixels::new();
@@ -393,14 +400,15 @@ fn sample_arc_points(cx: f32, cy: f32, radius: f32, start: f32, end: f32) -> Vec
         return Vec::new();
     }
     let sweep = end - start;
-    if sweep.abs() < f32::EPSILON {
+    if !sweep.is_finite() || sweep.abs() < f32::EPSILON {
         return Vec::new();
     }
-    let steps = ((sweep.abs() * radius * 0.25).ceil() as usize).clamp(8, 72);
+    let clamped_sweep = sweep.clamp(-2.0 * PI, 2.0 * PI);
+    let steps = ((clamped_sweep.abs() * radius * 0.25).ceil() as usize).clamp(8, 72);
     (0..=steps)
         .map(|i| {
             let t = i as f32 / steps as f32;
-            let theta = start + sweep * t;
+            let theta = start + clamped_sweep * t;
             [cx + radius * theta.cos(), cy + radius * theta.sin()]
         })
         .collect()

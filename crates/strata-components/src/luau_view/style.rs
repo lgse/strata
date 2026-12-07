@@ -315,14 +315,13 @@ fn apply_spacing_and_alignment(mut el: El, style: &NodeStyle) -> El {
 }
 
 fn apply_padding(el: El, p: EdgeInsets) -> El {
-    el.pt(p.top.max(0.0))
-        .pr(p.right.max(0.0))
-        .pb(p.bottom.max(0.0))
-        .pl(p.left.max(0.0))
+    let s = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    el.pt(s(p.top)).pr(s(p.right)).pb(s(p.bottom)).pl(s(p.left))
 }
 
 fn apply_margin(el: El, m: EdgeInsets) -> El {
-    el.mt(m.top).mr(m.right).mb(m.bottom).ml(m.left)
+    let s = |v: f32| if v.is_finite() { v } else { 0.0 };
+    el.mt(s(m.top)).mr(s(m.right)).mb(s(m.bottom)).ml(s(m.left))
 }
 
 /// Applies cross-axis [`NodeAlign`] and main-axis [`Justify`] on flex containers.

@@ -442,79 +442,106 @@ fn build_info_rows<S: 'static>(
     intent: &Option<IntentFn<S>>,
     look: &Look,
 ) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
-    let heading_offset = ((strata_kit::typography::line_of(kit.ty.ui)
+    let heading_offset = ((strata_kit::typography::line_of(look.kit.ty.ui)
         - strata_kit::typography::line_of(look.ty.heading))
         * 0.5)
         .max(0.0);
+    let children = rows
+        .iter()
+        .enumerate()
+        .map(|(idx, entry)| build_info_row(key, idx, entry, heading_offset, labels, intent, look));
+    col()
+        .key(format!("{key}-info"))
+        .w_full()
+        .gap(look.space.xs)
+        .children(children)
+}
 
-    let mut table = col().key(format!("{key}-info")).w_full().gap(look.space.xs);
-    for (idx, entry) in rows.iter().enumerate() {
-        let font = if entry.monospace {
-            kit.ty.mono
-        } else {
-            kit.ty.ui
-        };
-        let mut line = row()
-            .key(format!("{key}-info-{idx}"))
-            .w_full()
-            .gap(look.space.md)
-            .items_start()
-            .child(
-                text(entry.label.clone())
-                    .label(entry.label.clone())
-                    .font(look.ty.heading)
-                    .color(c.text_muted)
-                    .w(LABEL_WIDTH)
-                    .mt(heading_offset),
-            )
-            .child(
-                text(keep_words_whole(&entry.value))
-                    .label(entry.value.clone())
-                    .description(entry.label.clone())
-                    .font(font)
-                    .color(c.text_base)
-                    .selectable(true)
-                    .selection_color(kit.selection())
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .wrap(),
-            );
-
-        if entry.copyable {
-            let emit_fn = intent.clone();
-            let val = entry.value.clone();
-            let copy_tip = labels.copy_value.clone();
-            line = line.child(
-                el().key(format!("{key}-info-{idx}-copy"))
-                    .role("button")
-                    .label(copy_tip.clone())
-                    .help(copy_tip)
-                    .size(look.frame.control, look.frame.control)
-                    .radius(look.round(6.0))
-                    .center()
-                    .focusable(true)
-                    .cursor(Cursor::Pointer)
-                    .hover(c.hover)
-                    .press(c.pressed)
-                    .focus_ring(2.0, 0.0, c.border_focus)
-                    .press_on_return()
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                        if let Some(emit) = &emit_fn {
-                            emit(s, PluginSimpleIntent::CopyValue(val.clone()), tx);
-                        }
-                    })
-                    .child(
-                        icon(look.icon(IconName::Copy), look.icon_size.sm)
-                            .color(c.icon_muted)
-                            .a11y_hidden(),
-                    ),
-            );
-        }
-        table = table.child(line);
+fn build_info_row<S: 'static>(
+    key: &str,
+    idx: usize,
+    entry: &InfoEntry,
+    heading_offset: f32,
+    labels: &PluginSimpleLabels,
+    intent: &Option<IntentFn<S>>,
+    look: &Look,
+) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let font = if entry.monospace {
+        kit.ty.mono
+    } else {
+        kit.ty.ui
+    };
+    let mut line = row()
+        .key(format!("{key}-info-{idx}"))
+        .w_full()
+        .gap(look.space.md)
+        .items_start()
+        .child(
+            text(entry.label.clone())
+                .label(entry.label.clone())
+                .font(look.ty.heading)
+                .color(c.text_muted)
+                .w(LABEL_WIDTH)
+                .mt(heading_offset),
+        )
+        .child(
+            text(keep_words_whole(&entry.value))
+                .label(entry.value.clone())
+                .description(entry.label.clone())
+                .font(font)
+                .color(c.text_base)
+                .selectable(true)
+                .selection_color(kit.selection())
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
+        );
+    if entry.copyable {
+        line = line.child(build_copy_button(
+            format!("{key}-info-{idx}-copy"),
+            entry.value.clone(),
+            labels.copy_value.clone(),
+            intent,
+            look,
+        ));
     }
-    table
+    line
+}
+
+fn build_copy_button<S: 'static>(
+    button_key: String,
+    value: String,
+    copy_tip: String,
+    intent: &Option<IntentFn<S>>,
+    look: &Look,
+) -> El {
+    let c = &look.kit.c;
+    let emit_fn = intent.clone();
+    el().key(button_key)
+        .role("button")
+        .label(copy_tip.clone())
+        .help(copy_tip)
+        .size(look.frame.control, look.frame.control)
+        .radius(look.round(6.0))
+        .center()
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover(c.hover)
+        .press(c.pressed)
+        .focus_ring(2.0, 0.0, c.border_focus)
+        .press_on_return()
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            if let Some(emit) = &emit_fn {
+                emit(s, PluginSimpleIntent::CopyValue(value.clone()), tx);
+            }
+        })
+        .child(
+            icon(look.icon(IconName::Copy), look.icon_size.sm)
+                .color(c.icon_muted)
+                .a11y_hidden(),
+        )
 }
 
 fn build_actions<S: 'static>(
@@ -523,69 +550,77 @@ fn build_actions<S: 'static>(
     intent: &Option<IntentFn<S>>,
     look: &Look,
 ) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
-    let mut bar = row()
+    let buttons = actions
+        .iter()
+        .enumerate()
+        .map(|(idx, act)| build_action_button(key, idx, act, intent, look));
+    row()
         .key(format!("{key}-actions"))
         .w_full()
         .flex_wrap()
-        .gap(look.space.sm);
+        .gap(look.space.sm)
+        .children(buttons)
+}
 
-    for (idx, act) in actions.iter().enumerate() {
-        let (fill, hover, border, ink) = action_palette(act.variant, look);
-        let radius = match act.variant {
-            ButtonVariant::Pill => look.round(999.0),
-            _ => look.round(6.0),
-        };
-        let mut btn = row()
-            .key(format!("{key}-action-{idx}"))
-            .role("button")
-            .label(act.label.clone())
-            .items_center()
-            .justify_center()
-            .gap(look.space.xs)
-            .px(look.space.md)
-            .py(look.space.xs)
-            .min_h(look.frame.control + look.space.xs)
-            .radius(radius)
-            .fill(fill)
-            .border(1.0, border)
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .hover(hover)
-            .press(c.pressed)
-            .focus_ring(2.0, 1.0, c.border_focus)
-            .press_on_return();
-
-        if let Some(icon_name) = act.icon.as_deref()
-            && let Some(glyph) = resolve_named_icon(icon_name, look)
-        {
-            btn = btn.child(icon(glyph, look.icon_size.sm).color(ink).a11y_hidden());
-        }
-        btn = btn.child(
-            text(act.label.clone())
-                .font(kit.ty.ui_compact)
-                .color(ink)
-                .a11y_hidden(),
-        );
-        let emit_fn = intent.clone();
-        let handler = act.action.handler.clone();
-        let payload = act.action.payload.clone().unwrap_or(Value::Null);
-        btn = btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-            if let Some(emit) = &emit_fn {
-                emit(
-                    s,
-                    PluginSimpleIntent::Action {
-                        handler: handler.clone(),
-                        payload: payload.clone(),
-                    },
-                    tx,
-                );
-            }
-        });
-        bar = bar.child(btn);
+fn build_action_button<S: 'static>(
+    key: &str,
+    idx: usize,
+    act: &SimpleAction,
+    intent: &Option<IntentFn<S>>,
+    look: &Look,
+) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
+    let (fill, hover, border, ink) = action_palette(act.variant, look);
+    let radius = match act.variant {
+        ButtonVariant::Pill => look.round(999.0),
+        _ => look.round(6.0),
+    };
+    let mut btn = row()
+        .key(format!("{key}-action-{idx}"))
+        .role("button")
+        .label(act.label.clone())
+        .items_center()
+        .justify_center()
+        .gap(look.space.xs)
+        .px(look.space.md)
+        .py(look.space.xs)
+        .min_h(look.frame.control + look.space.xs)
+        .radius(radius)
+        .fill(fill)
+        .border(1.0, border)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover(hover)
+        .press(c.pressed)
+        .focus_ring(2.0, 1.0, c.border_focus)
+        .press_on_return();
+    if let Some(icon_name) = act.icon.as_deref()
+        && let Some(glyph) = resolve_named_icon(icon_name, look)
+    {
+        btn = btn.child(icon(glyph, look.icon_size.sm).color(ink).a11y_hidden());
     }
-    bar
+    btn = btn.child(
+        text(act.label.clone())
+            .font(kit.ty.ui_compact)
+            .color(ink)
+            .a11y_hidden(),
+    );
+    let emit_fn = intent.clone();
+    let handler = act.action.handler.clone();
+    let payload = act.action.payload.clone().unwrap_or(Value::Null);
+    btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        if let Some(emit) = &emit_fn {
+            emit(
+                s,
+                PluginSimpleIntent::Action {
+                    handler: handler.clone(),
+                    payload: payload.clone(),
+                },
+                tx,
+            );
+        }
+    })
 }
 
 fn action_palette(variant: ButtonVariant, look: &Look) -> (Color, Color, Color, Color) {

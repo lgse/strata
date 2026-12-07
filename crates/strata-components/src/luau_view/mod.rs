@@ -43,7 +43,10 @@ use controls::{
     render_menu_row, render_number_field, render_segmented, render_slider, render_text_field,
     render_toggle,
 };
-use state::node_key;
+use state::{
+    MAX_IMAGE_DIMENSION, MAX_IMAGE_RGBA_BYTES, node_key, plugin_image_limits,
+    validate_encoded_image, validate_rgba_buffer,
+};
 use style::{apply_node_style, surface_fit, text_style_for};
 
 /// Localized UI labels used by [`LuauView`] for chrome controls (never hardcoded in renderers).
@@ -144,7 +147,15 @@ impl<'a, S: 'static> LuauView<'a, S> {
             image_cache: self.image_cache.as_ref(),
             highlighter: self.highlighter.as_ref(),
         };
-        render_node(self.node, &self.key, &rctx, cx)
+        let mut overlays = Vec::new();
+        let body = render_node(self.node, &self.key, &rctx, &mut overlays, cx);
+        el().key(format!("{}-host", self.key))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(body.w_full().h_full())
+            .children(overlays)
     }
 }
 
@@ -158,6 +169,7 @@ fn render_node<S: 'static>(
     node: &ViewNode,
     path: &str,
     rctx: &RenderCtx<'_, S>,
+    overlays: &mut Vec<El>,
     cx: &mut Cx<S>,
 ) -> El {
     let key = node_key(node, path);
@@ -168,7 +180,7 @@ fn render_node<S: 'static>(
         | ViewNode::Box { .. }
         | ViewNode::Scroll { .. }
         | ViewNode::Grid { .. }
-        | ViewNode::Spacer { .. } => render_layout(node, &key, rctx, cx),
+        | ViewNode::Spacer { .. } => render_layout(node, &key, rctx, overlays, cx),
 
         ViewNode::Text { .. }
         | ViewNode::Icon { .. }
@@ -189,7 +201,7 @@ fn render_node<S: 'static>(
         | ViewNode::Segmented { .. }
         | ViewNode::TextField { .. }
         | ViewNode::NumberField { .. }
-        | ViewNode::MenuRow { .. } => render_control(node, &key, &rctx.ctrl),
+        | ViewNode::MenuRow { .. } => render_control(node, &key, &rctx.ctrl, overlays),
     }
 }
 
@@ -197,6 +209,7 @@ fn render_layout<S: 'static>(
     node: &ViewNode,
     key: &str,
     rctx: &RenderCtx<'_, S>,
+    overlays: &mut Vec<El>,
     cx: &mut Cx<S>,
 ) -> El {
     let look = rctx.ctrl.look;
@@ -204,28 +217,52 @@ fn render_layout<S: 'static>(
         ViewNode::Row { props, children } => {
             let mut e = row().key(key.to_owned());
             for (i, child) in children.iter().enumerate() {
-                e = e.child(render_node(child, &format!("{key}/{i}"), rctx, cx));
+                e = e.child(render_node(
+                    child,
+                    &format!("{key}/{i}"),
+                    rctx,
+                    overlays,
+                    cx,
+                ));
             }
             finalize_node(e, key, props, &rctx.ctrl)
         }
         ViewNode::Col { props, children } => {
             let mut e = col().key(key.to_owned());
             for (i, child) in children.iter().enumerate() {
-                e = e.child(render_node(child, &format!("{key}/{i}"), rctx, cx));
+                e = e.child(render_node(
+                    child,
+                    &format!("{key}/{i}"),
+                    rctx,
+                    overlays,
+                    cx,
+                ));
             }
             finalize_node(e, key, props, &rctx.ctrl)
         }
         ViewNode::Stack { props, children } => {
             let mut e = el().key(key.to_owned());
             for (i, child) in children.iter().enumerate() {
-                e = e.child(render_node(child, &format!("{key}/{i}"), rctx, cx));
+                e = e.child(render_node(
+                    child,
+                    &format!("{key}/{i}"),
+                    rctx,
+                    overlays,
+                    cx,
+                ));
             }
             finalize_node(e, key, props, &rctx.ctrl)
         }
         ViewNode::Box { props, children } => {
             let mut e = col().key(key.to_owned());
             for (i, child) in children.iter().enumerate() {
-                e = e.child(render_node(child, &format!("{key}/{i}"), rctx, cx));
+                e = e.child(render_node(
+                    child,
+                    &format!("{key}/{i}"),
+                    rctx,
+                    overlays,
+                    cx,
+                ));
             }
             finalize_node(e, key, props, &rctx.ctrl)
         }
@@ -233,7 +270,7 @@ fn render_layout<S: 'static>(
             props,
             axis,
             children,
-        } => render_scroll(props, *axis, children, key, rctx, cx),
+        } => render_scroll(props, *axis, children, key, rctx, overlays, cx),
         ViewNode::Grid {
             props,
             columns,
@@ -252,7 +289,13 @@ fn render_layout<S: 'static>(
                 .max(0.0);
             let mut e = el().key(key.to_owned()).grid_columns(&tracks).gaps(rg, cg);
             for (i, child) in children.iter().enumerate() {
-                e = e.child(render_node(child, &format!("{key}/{i}"), rctx, cx));
+                e = e.child(render_node(
+                    child,
+                    &format!("{key}/{i}"),
+                    rctx,
+                    overlays,
+                    cx,
+                ));
             }
             finalize_node(e, key, props, &rctx.ctrl)
         }
@@ -271,18 +314,22 @@ fn render_scroll<S: 'static>(
     children: &[ViewNode],
     key: &str,
     rctx: &RenderCtx<'_, S>,
+    overlays: &mut Vec<El>,
     cx: &mut Cx<S>,
 ) -> El {
     let look = rctx.ctrl.look;
     let scroll_key = format!("{key}-vp");
-    let v_bar = rctx
-        .ctrl
-        .state
-        .scroll_bars
-        .get(&format!("{key}-v"))
-        .cloned()
-        .unwrap_or_default();
-    let h_bar = matches!(axis, ScrollAxis::Horizontal | ScrollAxis::Both).then(|| {
+    let has_v = matches!(axis, ScrollAxis::Vertical | ScrollAxis::Both);
+    let has_h = matches!(axis, ScrollAxis::Horizontal | ScrollAxis::Both);
+    let v_bar = has_v.then(|| {
+        rctx.ctrl
+            .state
+            .scroll_bars
+            .get(&format!("{key}-v"))
+            .cloned()
+            .unwrap_or_default()
+    });
+    let h_bar = has_h.then(|| {
         rctx.ctrl
             .state
             .scroll_bars
@@ -291,9 +338,15 @@ fn render_scroll<S: 'static>(
             .unwrap_or_default()
     });
 
-    let mut content = col().w_full();
+    let mut content = if has_h { col() } else { col().w_full() };
     for (i, child) in children.iter().enumerate() {
-        content = content.child(render_node(child, &format!("{key}/{i}"), rctx, cx));
+        content = content.child(render_node(
+            child,
+            &format!("{key}/{i}"),
+            rctx,
+            overlays,
+            cx,
+        ));
     }
 
     let v_watch = v_bar.clone();
@@ -308,19 +361,21 @@ fn render_scroll<S: 'static>(
             stick_bottom: false,
         })
         .on_scroll_offset(move |p| {
-            v_watch.follow(p);
+            if let Some(vb) = &v_watch {
+                vb.follow(p);
+            }
             if let Some(hb) = &h_watch {
                 hb.follow(p);
             }
         });
-    if matches!(axis, ScrollAxis::Horizontal | ScrollAxis::Both) {
+    if has_h {
         vp = vp.scroll_xy();
     }
     vp = vp.child(content);
 
     let mut bars: Vec<El> = Vec::new();
-    if matches!(axis, ScrollAxis::Vertical | ScrollAxis::Both) {
-        bars.push(v_bar.build::<S>(&format!("{key}-vbar"), &scroll_key, BarLook::app(look)));
+    if let Some(vb) = &v_bar {
+        bars.push(vb.build::<S>(&format!("{key}-vbar"), &scroll_key, BarLook::app(look)));
     }
     if let Some(hb) = &h_bar {
         bars.push(hb.build::<S>(
@@ -329,8 +384,14 @@ fn render_scroll<S: 'static>(
             BarLook::app(look).horizontal(),
         ));
     }
-    let wrapped = v_bar.area(overlay(vp, bars)).key(key.to_owned());
-    finalize_node(wrapped, key, props, &rctx.ctrl)
+    let mut wrapped = overlay(vp, bars);
+    if let Some(hb) = &h_bar {
+        wrapped = hb.area(wrapped);
+    }
+    if let Some(vb) = &v_bar {
+        wrapped = vb.area(wrapped);
+    }
+    finalize_node(wrapped.key(key.to_owned()), key, props, &rctx.ctrl)
 }
 
 fn render_display<S: 'static>(
@@ -526,12 +587,11 @@ fn render_icon<S: 'static>(
                 .font(ts)
                 .color(ink)
         }
-        IconSource::Svg(svg_markup) => {
-            if let Some(cache) = rctx.image_cache {
-                let img = cache.load(svg_markup.as_bytes().to_vec());
+        IconSource::Svg(_) => {
+            if let Some(pixels) = rctx.ctrl.state.svg_icon_pixels(key) {
                 el().key(key.to_owned())
                     .size(sz, sz)
-                    .pixels_fit(img.pixels(), rune::SurfaceFit::Fit)
+                    .pixels_fit(pixels, rune::SurfaceFit::Fit)
             } else {
                 icon(look.icon(IconName::File), sz)
                     .key(key.to_owned())
@@ -880,7 +940,12 @@ fn render_progress<S: 'static>(
     finalize_node(root, key, props, ctx)
 }
 
-fn render_control<S: 'static>(node: &ViewNode, key: &str, ctx: &ControlCtx<'_, S>) -> El {
+fn render_control<S: 'static>(
+    node: &ViewNode,
+    key: &str,
+    ctx: &ControlCtx<'_, S>,
+    overlays: &mut Vec<El>,
+) -> El {
     match node {
         ViewNode::Button {
             props,
@@ -959,6 +1024,7 @@ fn render_control<S: 'static>(node: &ViewNode, key: &str, ctx: &ControlCtx<'_, S
             },
             key,
             ctx,
+            overlays,
         ),
         ViewNode::Segmented {
             props,
@@ -1061,10 +1127,13 @@ fn transient_pixels(
             height,
             bytes,
         } => {
-            let expected = (*width as usize)
-                .checked_mul(*height as usize)?
-                .checked_mul(4)?;
-            if *width == 0 || *height == 0 || bytes.len() != expected {
+            if !validate_rgba_buffer(
+                *width,
+                *height,
+                bytes,
+                MAX_IMAGE_DIMENSION,
+                MAX_IMAGE_RGBA_BYTES,
+            ) {
                 return None;
             }
             let px = Pixels::new();
@@ -1072,8 +1141,14 @@ fn transient_pixels(
             Some((px, Some([*width, *height])))
         }
         ImageSource::PngBytes(bytes) => {
+            if !validate_encoded_image(bytes) {
+                return None;
+            }
             let cache = cache?;
-            let img = cache.load(bytes.clone());
+            let img = cache.load_with_limits(bytes.to_vec(), plugin_image_limits());
+            if img.error().is_some() {
+                return None;
+            }
             Some((img.pixels().clone(), img.size()))
         }
         ImageSource::Path(_) => None,

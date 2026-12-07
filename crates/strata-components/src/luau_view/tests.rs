@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
+use std::sync::Arc;
+
+use rune::{Cx, El, Env, ImageCache, Key, KeyEvent, Mods, Runtime, TextEdit, col, text_input};
 use serde_json::json;
 use strata_kit::look::Look;
 use strata_plugin_ir::{
@@ -10,6 +12,7 @@ use strata_plugin_ir::{
 };
 
 use super::canvas::{CanvasLayer, build_vector_shape, partition_canvas_layers};
+use super::state::validate_encoded_image;
 use super::style::{resolve_color, resolve_named_icon};
 use super::{LuauView, LuauViewIntent, LuauViewState};
 
@@ -554,4 +557,523 @@ fn image_viewport_code_block_and_layout_variants_mount_cleanly() {
     rt.state.state.reset();
     assert!(rt.state.state.pixels_cache.is_empty());
     assert!(rt.state.state.viewports.is_empty());
+}
+
+#[test]
+fn sync_prunes_stale_state_and_reconciles_ranges() {
+    let cache = Arc::new(ImageCache::new(Arc::new(|| {})));
+    let rgba = [0x11, 0x22, 0x33, 0xff].repeat(4);
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#000"/></svg>"##;
+    let initial = ViewNode::Scroll {
+        props: props_with_key("scr-1"),
+        axis: ScrollAxis::Both,
+        children: vec![
+            ViewNode::TextField {
+                props: props_with_key("tf-old"),
+                value: "hello".into(),
+                placeholder: None,
+                multiline: false,
+                secret: false,
+                disabled: false,
+                on_change: None,
+                on_submit: None,
+            },
+            ViewNode::NumberField {
+                props: props_with_key("nf-keep"),
+                value: 4.0,
+                min: Some(0.0),
+                max: Some(10.0),
+                step: Some(1.0),
+                unit: Some("px".into()),
+                disabled: false,
+                on_change: None,
+            },
+            ViewNode::Slider {
+                props: props_with_key("sl-keep"),
+                value: 50.0,
+                min: 0.0,
+                max: 100.0,
+                step: Some(10.0),
+                unit: None,
+                ticks: Vec::new(),
+                disabled: false,
+                on_change: None,
+            },
+            ViewNode::Dropdown {
+                props: props_with_key("dd-old"),
+                value: "a".into(),
+                options: vec![ChoiceOption {
+                    value: "a".into(),
+                    label: "A".into(),
+                    icon: None,
+                    disabled: false,
+                }],
+                placeholder: None,
+                disabled: false,
+                on_change: None,
+            },
+            ViewNode::ImageViewport {
+                props: props_with_key("vp-old"),
+                source: ImageSource::Rgba {
+                    width: 2,
+                    height: 2,
+                    bytes: rgba,
+                },
+                fit: ImageFit::Contain,
+                caption: None,
+                checkerboard: false,
+            },
+            ViewNode::Icon {
+                props: props_with_key("svg-old"),
+                source: IconSource::Svg(svg.into()),
+                size: Some(16.0),
+                color: None,
+            },
+        ],
+    };
+
+    let mut st = LuauViewState::new();
+    st.sync(&initial, "root", Some(&cache), None);
+    st.open_dropdown = Some("dd-old".into());
+    st.focused_input = Some("tf-old-input".into());
+    assert!(st.text_edits.contains_key("tf-old"));
+    assert!(st.scroll_bars.contains_key("scr-1-v"));
+    assert!(st.scroll_bars.contains_key("scr-1-h"));
+    assert!(st.viewports.contains_key("vp-old"));
+    assert!(st.pixels_cache.contains_key("vp-old"));
+    assert!(st.svg_icons.contains_key("svg-old"));
+
+    let updated = ViewNode::Col {
+        props: NodeProps::default(),
+        children: vec![
+            ViewNode::NumberField {
+                props: props_with_key("nf-keep"),
+                value: 25.0,
+                min: Some(5.0),
+                max: Some(50.0),
+                step: Some(5.0),
+                unit: Some("pt".into()),
+                disabled: false,
+                on_change: None,
+            },
+            ViewNode::Slider {
+                props: props_with_key("sl-keep"),
+                value: 120.0,
+                min: 10.0,
+                max: 200.0,
+                step: Some(20.0),
+                unit: None,
+                ticks: Vec::new(),
+                disabled: false,
+                on_change: None,
+            },
+        ],
+    };
+    st.sync(&updated, "root", Some(&cache), None);
+
+    assert!(st.text_edits.is_empty());
+    assert!(st.scroll_bars.is_empty());
+    assert!(st.viewports.is_empty());
+    assert!(st.pixels_cache.is_empty());
+    assert!(st.svg_icons.is_empty());
+    assert_eq!(st.open_dropdown, None);
+    assert_eq!(st.focused_input, None);
+
+    let nf = st
+        .number_fields
+        .get("nf-keep")
+        .expect("retained number field");
+    assert_eq!(
+        (nf.range().min(), nf.range().max(), nf.unit()),
+        (5.0, 50.0, "pt")
+    );
+    assert_eq!(nf.value(), 25.0);
+
+    let sl = st.sliders.get("sl-keep").expect("retained slider");
+    assert_eq!((sl.range().min(), sl.range().max()), (10.0, 200.0));
+    assert_eq!(sl.value(), 120.0);
+}
+
+#[test]
+fn has_focused_text_input_ignores_external_inputs() {
+    struct DualHost {
+        external: TextEdit,
+        node: ViewNode,
+        state: LuauViewState,
+        look: Look,
+        plugin_focused: bool,
+        focused_key: Option<String>,
+    }
+    fn dual_view(h: &DualHost, cx: &mut Cx<DualHost>) -> El {
+        col()
+            .w_full()
+            .h_full()
+            .child(
+                text_input(&h.external, h.look.kit.ty.ui)
+                    .single_line()
+                    .key("external-search")
+                    .label("External search")
+                    .w(200.0)
+                    .h(32.0)
+                    .on_edit(|h: &mut DualHost| &mut h.external),
+            )
+            .child(
+                col().w_full().grow(1.0).child(
+                    LuauView::new(
+                        &h.node,
+                        |h: &DualHost| &h.state,
+                        |h: &mut DualHost| &mut h.state,
+                    )
+                    .key("panel")
+                    .build(h, &h.look, cx),
+                ),
+            )
+    }
+
+    let node = ViewNode::Col {
+        props: NodeProps::default(),
+        children: vec![ViewNode::TextField {
+            props: props_with_key("owned-tf"),
+            value: String::new(),
+            placeholder: None,
+            multiline: false,
+            secret: false,
+            disabled: false,
+            on_change: None,
+            on_submit: None,
+        }],
+    };
+    let mut state = LuauViewState::new();
+    state.sync(&node, "panel", None, None);
+    let host = DualHost {
+        external: TextEdit::new(""),
+        node,
+        state,
+        look: Look::fallback(true),
+        plugin_focused: false,
+        focused_key: None,
+    };
+    let mut rt = Runtime::new(host, dual_view, (400.0, 300.0), Env::new(true, 1.0));
+    rt.on_key = Some(|h, _ev, tx| {
+        h.focused_key = tx.focused().map(str::to_owned);
+        h.plugin_focused = h.state.has_focused_text_input(tx);
+        false
+    });
+    rt.frame(0.0);
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    let ext = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("external-search"))
+        .expect("external input mounted");
+    rt.pointer_down(ext.rect[0] + 10.0, ext.rect[1] + 10.0);
+    rt.pointer_up(ext.rect[0] + 10.0, ext.rect[1] + 10.0);
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.external.focused);
+    rt.key(KeyEvent {
+        key: Key::Function(5),
+        mods: Mods::default(),
+    });
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.focused_key.as_deref(), Some("external-search"));
+    assert!(!rt.state.plugin_focused);
+
+    let owned = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("owned-tf-input"))
+        .expect("owned input mounted");
+    rt.pointer_down(owned.rect[0] + 10.0, owned.rect[1] + 10.0);
+    rt.pointer_up(owned.rect[0] + 10.0, owned.rect[1] + 10.0);
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt.key(KeyEvent {
+        key: Key::Function(5),
+        mods: Mods::default(),
+    });
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.focused_key.as_deref(), Some("owned-tf-input"));
+    assert!(rt.state.plugin_focused);
+}
+
+#[test]
+fn dropdown_floating_popover_dismisses_on_escape_and_outside_click() {
+    let node = ViewNode::Col {
+        props: NodeProps {
+            style: NodeStyle {
+                padding: Some(EdgeInsets::all(12.0)),
+                ..NodeStyle::default()
+            },
+            events: ActionBinding::default(),
+        },
+        children: vec![ViewNode::Dropdown {
+            props: props_with_key("dd-pop"),
+            value: "one".into(),
+            options: vec![
+                ChoiceOption {
+                    value: "one".into(),
+                    label: "One".into(),
+                    icon: None,
+                    disabled: false,
+                },
+                ChoiceOption {
+                    value: "two".into(),
+                    label: "Two".into(),
+                    icon: None,
+                    disabled: false,
+                },
+            ],
+            placeholder: None,
+            disabled: false,
+            on_change: Some(ActionRef::new("pick")),
+        }],
+    };
+    let mut rt = mount(node, true);
+
+    click_key(&mut rt, "dd-pop-trigger");
+    assert_eq!(rt.state.state.open_dropdown.as_deref(), Some("dd-pop"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("dd-pop-scrim"))
+    );
+
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    step(&mut rt);
+    assert_eq!(rt.state.state.open_dropdown, None);
+
+    click_key(&mut rt, "dd-pop-trigger");
+    assert_eq!(rt.state.state.open_dropdown.as_deref(), Some("dd-pop"));
+    rt.pointer_down(600.0, 440.0);
+    rt.pointer_up(600.0, 440.0);
+    step(&mut rt);
+    assert_eq!(rt.state.state.open_dropdown, None);
+}
+
+#[test]
+fn number_field_blur_commits_typed_value_and_emits_on_change() {
+    let node = ViewNode::Col {
+        props: NodeProps {
+            style: NodeStyle {
+                padding: Some(EdgeInsets::all(12.0)),
+                gap: Some(12.0),
+                ..NodeStyle::default()
+            },
+            events: ActionBinding::default(),
+        },
+        children: vec![
+            ViewNode::NumberField {
+                props: props_with_key("nf-blur"),
+                value: 10.0,
+                min: Some(0.0),
+                max: Some(100.0),
+                step: Some(1.0),
+                unit: None,
+                disabled: false,
+                on_change: Some(ActionRef::new("set_num")),
+            },
+            ViewNode::Button {
+                props: props_with_key("btn-other"),
+                label: Some("Blur target".into()),
+                icon: None,
+                variant: ButtonVariant::Default,
+                disabled: false,
+                active: false,
+            },
+        ],
+    };
+    let mut rt = mount(node, true);
+
+    click_key(&mut rt, "nf-blur-input");
+    rt.update(|h, _| {
+        let nf = h
+            .state
+            .number_fields
+            .get_mut("nf-blur")
+            .expect("number field exists");
+        nf.edit_mut().replace_text("42");
+        nf.edited();
+    });
+    step(&mut rt);
+
+    click_key(&mut rt, "btn-other");
+    assert_eq!(
+        rt.state.intents.last(),
+        Some(&LuauViewIntent::Action {
+            handler: "set_num".into(),
+            payload: json!({ "value": 42.0 }),
+        })
+    );
+}
+
+#[test]
+fn encoded_png_enforces_ihdr_limits_and_completes_async_decode_in_poll() {
+    let mut bomb = Vec::from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+    bomb.extend_from_slice(b"IHDR");
+    bomb.extend_from_slice(&99_999u32.to_be_bytes());
+    bomb.extend_from_slice(&99_999u32.to_be_bytes());
+    assert!(!validate_encoded_image(&bomb));
+
+    let cache = Arc::new(ImageCache::new(Arc::new(|| {})));
+    let bomb_node = ViewNode::ImageViewport {
+        props: props_with_key("vp-bomb"),
+        source: ImageSource::PngBytes(bomb),
+        fit: ImageFit::Contain,
+        caption: None,
+        checkerboard: false,
+    };
+    let mut st = LuauViewState::new();
+    st.sync(&bomb_node, "root", Some(&cache), None);
+    assert!(!st.image_handles.contains_key("vp-bomb"));
+    assert!(!st.pixels_cache.contains_key("vp-bomb"));
+
+    // Valid 1×1 white RGBA PNG (standard CRC-checked minimal PNG).
+    let png_1x1: Vec<u8> = vec![
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0x0f, 0x04, 0x00, 0x09, 0xfb, 0x03, 0xfd, 0xfb, 0x5e, 0x6b, 0x2b, 0x00, 0x00, 0x00, 0x00,
+        0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    assert!(validate_encoded_image(&png_1x1));
+    let good_node = ViewNode::ImageViewport {
+        props: props_with_key("vp-png"),
+        source: ImageSource::PngBytes(png_1x1),
+        fit: ImageFit::Contain,
+        caption: None,
+        checkerboard: false,
+    };
+    st.sync(&good_node, "root", Some(&cache), None);
+    let (_, handle) = st.image_handles.get("vp-png").expect("handle queued");
+    assert_eq!(handle.wait(), Ok([1, 1]));
+
+    let mut rt = mount(
+        ViewNode::Col {
+            props: NodeProps::default(),
+            children: Vec::new(),
+        },
+        true,
+    );
+    rt.state.state = st;
+    let mut polled = false;
+    rt.update(|h, tx| polled = h.state.poll(tx));
+    assert!(polled);
+    assert_eq!(
+        rt.state.state.pixels_cache.get("vp-png").map(|e| e.2),
+        Some([1, 1])
+    );
+    assert_eq!(
+        rt.state
+            .state
+            .viewports
+            .get("vp-png")
+            .and_then(|vp| vp.content()),
+        Some([1.0, 1.0])
+    );
+}
+
+#[test]
+fn extreme_and_non_finite_numeric_inputs_render_without_panic() {
+    let node = ViewNode::Col {
+        props: NodeProps {
+            style: NodeStyle {
+                padding: Some(EdgeInsets {
+                    top: f32::NAN,
+                    right: f32::INFINITY,
+                    bottom: -10.0,
+                    left: 4.0,
+                }),
+                margin: Some(EdgeInsets {
+                    top: f32::NEG_INFINITY,
+                    right: f32::NAN,
+                    bottom: 0.0,
+                    left: 0.0,
+                }),
+                ..NodeStyle::default()
+            },
+            events: ActionBinding::default(),
+        },
+        children: vec![
+            ViewNode::Slider {
+                props: props_with_key("sl-wild"),
+                value: f64::NAN,
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+                step: Some(0.0),
+                unit: Some("%".into()),
+                ticks: vec![SliderTick {
+                    value: f64::NAN,
+                    label: None,
+                }],
+                disabled: false,
+                on_change: None,
+            },
+            ViewNode::NumberField {
+                props: props_with_key("nf-wild"),
+                value: f64::INFINITY,
+                min: Some(1.0e300),
+                max: Some(-1.0e300),
+                step: Some(f64::NAN),
+                unit: None,
+                disabled: false,
+                on_change: None,
+            },
+            ViewNode::Canvas {
+                props: props_with_key("cv-wild"),
+                width: 120.0,
+                height: 60.0,
+                ops: vec![
+                    CanvasOp::Arc {
+                        cx: 30.0,
+                        cy: 30.0,
+                        radius: 20.0,
+                        start_angle: -1.0e38,
+                        end_angle: 1.0e38,
+                        fill: Some("accent".into()),
+                        stroke: Some("text_base".into()),
+                        stroke_width: Some(f32::NAN),
+                    },
+                    CanvasOp::Text {
+                        x: 10.0,
+                        y: 10.0,
+                        text: "Clamped".into(),
+                        color: Some("text_base".into()),
+                        font_size: Some(99999.0),
+                        font_family: None,
+                        align: TextAlign::Left,
+                    },
+                ],
+            },
+        ],
+    };
+
+    let rt = mount(node, true);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("sl-wild"))
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("nf-wild"))
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("cv-wild"))
+    );
 }
