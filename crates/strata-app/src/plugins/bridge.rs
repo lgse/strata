@@ -8,8 +8,9 @@
 //! bounded one-shot timers.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -446,7 +447,12 @@ fn validate_path_str(path: &str) -> HostResult<()> {
 
 fn read_bounded_bytes_path(path: &Path, offset: u64, len: usize) -> HostResult<Vec<u8>> {
     let limit = len.min(MAX_HOST_READ_BYTES);
-    let mut file = File::open(path).map_err(map_io_error)?;
+    // Open with O_NONBLOCK so FIFOs/named pipes return immediately before the regular-file check.
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(map_io_error)?;
     let meta = file.metadata().map_err(map_io_error)?;
     if !meta.is_file() {
         return Err(HostError::InvalidArgument(format!(

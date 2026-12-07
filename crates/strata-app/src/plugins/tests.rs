@@ -16,6 +16,7 @@ use strata_luau::{HostError, PluginHostBridge, ThemeInfo};
 use strata_plugin_ir::{PluginHealth, PreviewCtx, PreviewFileInfo, PreviewViewportCtx};
 
 use super::bridge::{MAX_CLIPBOARD_BYTES, StrataHostBridge, TimerRegistry};
+use super::images::{ImageDecodeScope, decode_path_image};
 use super::{
     PluginChange, PluginOpenOutcome, PluginService, PluginSessionEvent, is_light_look,
     theme_info_from_look,
@@ -172,6 +173,35 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
         Err(HostError::InvalidArgument(_))
     ));
     assert_eq!(copied.lock().expect("lock").len(), 1);
+
+    // FIFOs (named pipes) must be rejected immediately without blocking on open().
+    let fifo_path = tmp.path().join("pipe.fifo");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo_path)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo should create FIFO");
+    let fifo_str = fifo_path.to_str().expect("utf8 fifo path");
+    bridge.set_active_file("test.plugin", Some(&fifo_path));
+    assert!(matches!(
+        bridge.file_read_text("test.plugin", fifo_str, 16),
+        Err(HostError::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        bridge.fs_read_bytes("test.plugin", fifo_str, 0, 16),
+        Err(HostError::InvalidArgument(_))
+    ));
+    assert!(
+        decode_path_image(
+            fifo_str,
+            &ImageDecodeScope {
+                has_fs_cap: true,
+                active_file: None,
+                plugin_dir: None,
+            },
+        )
+        .is_none()
+    );
 
     let dark_look = Look::fallback(true);
     let light_look = Look::fallback(false);

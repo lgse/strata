@@ -6,8 +6,9 @@
 //! open-FD file-type checks (closing stat-to-open TOCTOU), and strict byte/dimension/pixel caps.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use strata_components::luau_view::state::{
@@ -168,7 +169,12 @@ pub(crate) fn decode_path_image(
         );
         return None;
     }
-    let file = fs::File::open(&canonical).ok()?;
+    // Open with O_NONBLOCK so FIFOs/named pipes do not hang before the regular-file check.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&canonical)
+        .ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_IMAGE_ENCODED_BYTES as u64 {
         return None;
