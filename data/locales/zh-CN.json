@@ -1615,5 +1615,13 @@
   "Sorted descending": "按降序排序",
   "Another operation is active": "另一项操作正在进行",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "重试删除前，请先完成该操作或将其最小化。失败的项目尚未删除。",
-  "Open Diagnostics": "打开诊断"
+  "Open Diagnostics": "打开诊断",
+  "Copy traceback": "复制错误堆栈",
+  "Copy value": "复制值",
+  "Open Settings": "打开设置",
+  "Plugin error": "插件错误",
+  "Plugin preview": "插件预览",
+  "Plugin preview image": "插件预览图像",
+  "Select…": "选择…",
+  "Show built-in preview": "显示内置预览"
 }

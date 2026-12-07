@@ -1615,5 +1615,13 @@
   "Sorted descending": "Ordinato in modo decrescente",
   "Another operation is active": "È in corso un’altra operazione",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Completa o riduci a icona l’operazione prima di riprovare a eliminare. Gli elementi con errori non sono stati eliminati.",
-  "Open Diagnostics": "Apri diagnostica"
+  "Open Diagnostics": "Apri diagnostica",
+  "Copy traceback": "Copia traccia di errore",
+  "Copy value": "Copia valore",
+  "Open Settings": "Apri Impostazioni",
+  "Plugin error": "Errore del plugin",
+  "Plugin preview": "Anteprima del plugin",
+  "Plugin preview image": "Immagine di anteprima del plugin",
+  "Select…": "Seleziona…",
+  "Show built-in preview": "Mostra anteprima integrata"
 }

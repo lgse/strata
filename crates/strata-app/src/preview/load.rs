@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     path::Path,
     rc::{Rc, Weak},
     sync::Arc,
@@ -124,6 +125,9 @@ pub(super) struct Loader {
     next_request: u64,
     pub(super) current_request: Option<PreviewRequestId>,
     active_load: Option<LoadHandle>,
+    pub(super) plugin_load: Option<super::plugin_load::PluginLoadState>,
+    pub(super) tried_plugins: HashSet<String>,
+    skip_plugins_for_request: bool,
     spinner_timer: Rc<RefCell<Option<glib::SourceId>>>,
     pub(super) defer_on_resume: bool,
     pub(super) focus_archive_on_ready: bool,
@@ -151,6 +155,9 @@ impl Loader {
             next_request: 1,
             current_request: None,
             active_load: None,
+            plugin_load: None,
+            tried_plugins: HashSet::new(),
+            skip_plugins_for_request: false,
             spinner_timer: Rc::default(),
             defer_on_resume: false,
             focus_archive_on_ready: false,
@@ -178,17 +185,24 @@ impl Loader {
     }
 
     pub(super) fn is_active(&self) -> bool {
-        self.active_load.is_some()
+        self.active_load.is_some() || self.plugin_load.is_some()
+    }
+
+    pub(super) fn clear_spinner_timer(&mut self) {
+        if let Some(timer) = self.spinner_timer.borrow_mut().take() {
+            timer.remove();
+        }
     }
 
     pub(super) fn cancel(&mut self) {
         self.current_request = None;
         self.active_load = None;
+        self.plugin_load = None;
+        self.tried_plugins.clear();
+        self.skip_plugins_for_request = false;
         self.defer_on_resume = false;
         self.focus_archive_request = None;
-        if let Some(timer) = self.spinner_timer.borrow_mut().take() {
-            timer.remove();
-        }
+        self.clear_spinner_timer();
     }
 
     pub(super) fn take_focus_archive(&mut self, expected: PreviewRequestId) -> bool {
@@ -311,7 +325,17 @@ pub(super) fn start(app: &mut App, entry: FileEntry) {
 pub(super) fn start_with_password(app: &mut App, entry: FileEntry, password: SecretString) {
     app.preview.loader.reset_held_retry();
     let render_document = shell::preferences(app).render_documents_by_default;
-    start_request(app, entry, render_document, Some(password));
+    start_request_with_options(app, entry, render_document, Some(password), true);
+}
+
+/// Reloads the current preview using Strata's built-in previewer, bypassing custom plugins.
+pub(super) fn show_builtin_preview(app: &mut App) {
+    let Some(entry) = app.preview.current.clone() else {
+        return;
+    };
+    app.preview.loader.reset_held_retry();
+    let render_document = app.preview.document_view == DocumentView::Rendered;
+    start_request_with_options(app, entry, render_document, None, true);
 }
 
 pub(super) fn reload_rendered(app: &mut App, entry: FileEntry) {
@@ -337,6 +361,16 @@ fn start_request(
     render_document: bool,
     archive_password: Option<SecretString>,
 ) {
+    start_request_with_options(app, entry, render_document, archive_password, false);
+}
+
+fn start_request_with_options(
+    app: &mut App,
+    entry: FileEntry,
+    render_document: bool,
+    archive_password: Option<SecretString>,
+    skip_plugins: bool,
+) {
     super::ensure_operations_watch(app);
     app.preview.released_from = None;
     app.preview.header_source = Some((entry.clone(), None));
@@ -358,18 +392,42 @@ fn start_request(
     let request_id = PreviewRequestId(app.preview.loader.next_request);
     app.preview.loader.next_request = app.preview.loader.next_request.saturating_add(1);
     app.preview.loader.current_request = Some(request_id);
+    app.preview.loader.skip_plugins_for_request = skip_plugins;
     if focus_archive {
         app.preview.loader.focus_archive_request = Some(request_id);
     }
     schedule_spinner(app, request_id);
 
+    if matches!(app.preview.viewer, Viewer::Decoding(_)) {
+        app.preview.viewer = Viewer::Empty;
+    }
+    if !skip_plugins
+        && super::plugin_load::try_pre_builtin(
+            app,
+            request_id,
+            &entry,
+            render_document,
+            archive_password.clone(),
+        )
+    {
+        return;
+    }
+    start_builtin_for_request(app, request_id, entry, render_document, archive_password);
+}
+
+pub(super) fn start_builtin_for_request(
+    app: &mut App,
+    request_id: PreviewRequestId,
+    entry: FileEntry,
+    render_document: bool,
+    archive_password: Option<SecretString>,
+) {
+    let model_palette = model::palette(&app.look);
+    app.preview.loader.last_model_palette = Some(model_palette);
     let later = app.preview.loader.later.clone();
     let emit = Rc::new(move |event: PreviewEvent| {
         later.then(move |app: &mut App, tx: &mut Tx| on_event(app, request_id, event, tx));
     });
-    if matches!(app.preview.viewer, Viewer::Decoding(_)) {
-        app.preview.viewer = Viewer::Empty;
-    }
     if let Some(frame) = model::opening(app, &entry) {
         app.preview.viewer.stop();
         app.preview.outgoing_audio_art = None;
@@ -515,6 +573,20 @@ pub(super) fn on_event(
         PreviewEvent::Ready(loaded) => {
             app.preview.loader.active_load = None;
             app.preview.loader.current_request = None;
+            if matches!(loaded.content, PreviewContent::Unsupported)
+                && !app.preview.loader.skip_plugins_for_request
+            {
+                let tried = app.preview.loader.tried_plugins.clone();
+                match super::plugin_load::try_post_builtin(app, expected, loaded, &tried) {
+                    None => return false,
+                    Some(fallback_loaded) => {
+                        app.preview.loader.reset_held_retry();
+                        render_ready(app, fallback_loaded, tx);
+                        super::wake_if_focus_handoff(app, tx);
+                        return true;
+                    }
+                }
+            }
             if !defers_secondary_load(&loaded.content) {
                 app.preview.loader.reset_held_retry();
             }
@@ -718,6 +790,10 @@ fn build_archive_viewer(
         tx.focus_when_shown(archive::ARCHIVE_KEY, true);
     }
     Viewer::Archive(Box::new(state))
+}
+
+pub(super) fn reapply_active_find_pub(app: &mut App, tx: &mut Tx) {
+    reapply_active_find(app, tx);
 }
 
 fn reapply_active_find(app: &mut App, tx: &mut Tx) {

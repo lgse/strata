@@ -1615,5 +1615,13 @@
   "Sorted descending": "Csökkenő sorrendbe rendezve",
   "Another operation is active": "Egy másik művelet aktív",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Fejezze be vagy minimalizálja azt a műveletet, mielőtt újrapróbálja a törlést. A sikertelen elemek nem lettek törölve.",
-  "Open Diagnostics": "Diagnosztika megnyitása"
+  "Open Diagnostics": "Diagnosztika megnyitása",
+  "Copy traceback": "Hívási verem másolása",
+  "Copy value": "Érték másolása",
+  "Open Settings": "Beállítások megnyitása",
+  "Plugin error": "Bővítményhiba",
+  "Plugin preview": "Bővítmény-előnézet",
+  "Plugin preview image": "Bővítmény előnézeti képe",
+  "Select…": "Kiválasztás…",
+  "Show built-in preview": "Beépített előnézet megjelenítése"
 }

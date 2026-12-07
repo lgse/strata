@@ -202,11 +202,13 @@ pub(crate) fn run_with(
         // Keeps Rune's display cache live across hotplug/scale changes while no chooser is open.
         .on_displays(|_, _| {})
         .on_quit(|_: &mut Daemon, _: &mut Tx| {
+            crate::plugins::shutdown();
             crate::file_providers::shutdown();
             crate::dnd::shutdown();
             let _ = foreign_parent::shutdown();
         })
         .on_display_close(|| {
+            crate::plugins::shutdown();
             crate::file_providers::shutdown();
             crate::dnd::shutdown();
             let _ = foreign_parent::shutdown();
@@ -321,6 +323,7 @@ fn build_chooser_state(
     completion: Completion,
 ) -> App {
     settings.refresh_from_disk();
+    crate::plugins::reload_from_disk();
     App::new_chooser(
         ui,
         settings.share(),

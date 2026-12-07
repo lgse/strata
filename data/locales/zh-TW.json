@@ -1615,5 +1615,13 @@
   "Sorted descending": "依遞減排序",
   "Another operation is active": "另一個操作正在進行",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "完成或最小化該操作後再重試刪除。失敗的項目尚未被刪除。",
-  "Open Diagnostics": "開啟診斷"
+  "Open Diagnostics": "開啟診斷",
+  "Copy traceback": "複製錯誤堆疊",
+  "Copy value": "複製值",
+  "Open Settings": "開啟設定",
+  "Plugin error": "外掛錯誤",
+  "Plugin preview": "外掛預覽",
+  "Plugin preview image": "外掛預覽影像",
+  "Select…": "選擇…",
+  "Show built-in preview": "顯示內建預覽"
 }

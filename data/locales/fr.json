@@ -1615,5 +1615,13 @@
   "Sorted descending": "Trié par ordre décroissant",
   "Another operation is active": "Une autre opération est en cours",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Terminez ou réduisez cette opération avant de retenter la suppression. Les éléments concernés n’ont pas été supprimés.",
-  "Open Diagnostics": "Ouvrir les diagnostics"
+  "Open Diagnostics": "Ouvrir les diagnostics",
+  "Copy traceback": "Copier la trace d’erreur",
+  "Copy value": "Copier la valeur",
+  "Open Settings": "Ouvrir les paramètres",
+  "Plugin error": "Erreur de greffon",
+  "Plugin preview": "Aperçu du greffon",
+  "Plugin preview image": "Image d’aperçu du greffon",
+  "Select…": "Sélectionner…",
+  "Show built-in preview": "Afficher l’aperçu intégré"
 }

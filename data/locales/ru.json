@@ -1615,5 +1615,13 @@
   "Sorted descending": "Отсортировано по убыванию",
   "Another operation is active": "Выполняется другая операция",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Завершите или сверните эту операцию перед повторной попыткой удаления. Элементы с ошибками не были удалены.",
-  "Open Diagnostics": "Открыть диагностику"
+  "Open Diagnostics": "Открыть диагностику",
+  "Copy traceback": "Копировать трассировку ошибки",
+  "Copy value": "Копировать значение",
+  "Open Settings": "Открыть настройки",
+  "Plugin error": "Ошибка плагина",
+  "Plugin preview": "Предпросмотр плагина",
+  "Plugin preview image": "Изображение предпросмотра плагина",
+  "Select…": "Выбрать…",
+  "Show built-in preview": "Показать встроенный предпросмотр"
 }

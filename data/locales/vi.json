@@ -1615,5 +1615,13 @@
   "Sorted descending": "Đã sắp xếp giảm dần",
   "Another operation is active": "Một thao tác khác đang hoạt động",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Hoàn tất hoặc thu nhỏ thao tác đó trước khi thử xóa lại. Các mục lỗi chưa bị xóa.",
-  "Open Diagnostics": "Mở chẩn đoán"
+  "Open Diagnostics": "Mở chẩn đoán",
+  "Copy traceback": "Sao chép dấu vết lỗi",
+  "Copy value": "Sao chép giá trị",
+  "Open Settings": "Mở Cài đặt",
+  "Plugin error": "Lỗi tiện ích mở rộng",
+  "Plugin preview": "Xem trước tiện ích mở rộng",
+  "Plugin preview image": "Hình ảnh xem trước tiện ích mở rộng",
+  "Select…": "Chọn…",
+  "Show built-in preview": "Hiển thị xem trước tích hợp"
 }

@@ -1615,5 +1615,13 @@
   "Sorted descending": "내림차순으로 정렬됨",
   "Another operation is active": "다른 작업이 진행 중입니다",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "삭제를 다시 시도하기 전에 해당 작업을 완료하거나 최소화하세요. 실패한 항목은 삭제되지 않았습니다.",
-  "Open Diagnostics": "진단 열기"
+  "Open Diagnostics": "진단 열기",
+  "Copy traceback": "오류 추적 복사",
+  "Copy value": "값 복사",
+  "Open Settings": "설정 열기",
+  "Plugin error": "플러그인 오류",
+  "Plugin preview": "플러그인 미리보기",
+  "Plugin preview image": "플러그인 미리보기 이미지",
+  "Select…": "선택…",
+  "Show built-in preview": "기본 미리보기 표시"
 }

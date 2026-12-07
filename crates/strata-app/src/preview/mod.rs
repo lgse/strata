@@ -28,6 +28,8 @@ mod media;
 mod model;
 mod pdf;
 mod pictures;
+mod plugin;
+mod plugin_load;
 mod raw;
 mod route;
 mod session;
@@ -96,6 +98,7 @@ pub(crate) struct Preview {
     /// A file opened externally, held from autoplaying until played by hand or replaced.
     handed_off: Option<Location>,
     dates: crate::list::dates::Dates,
+    last_plugins_enabled: bool,
 }
 
 /// A preview load paused while a file operation holds a release fence.
@@ -334,7 +337,10 @@ pub(crate) fn refresh_header(app: &mut App) -> bool {
     let Some((entry, content_type)) = &app.preview.header_source else {
         return false;
     };
-    let next = load::identity_for(&app.look, entry, content_type.as_deref());
+    let mut next = load::identity_for(&app.look, entry, content_type.as_deref());
+    if let Some(details) = app.preview.viewer.header_details_override() {
+        next.details = details.to_vec();
+    }
     if header_matches(&app.preview.header, &next) {
         return false;
     }
@@ -379,8 +385,26 @@ pub(crate) fn sync_theme(app: &mut App) {
 fn sync_theme_inner(app: &mut App) -> bool {
     app.preview.loader.sync_theme(&app.look);
     let viewer = app.preview.viewer.sync_theme(&app.look);
+    let plugin_theme = crate::plugins::sync_theme(app);
+    let plugin_rerender = if plugin_theme {
+        let look = app.look.clone();
+        match &mut app.preview.viewer {
+            Viewer::Plugin(plugin) => plugin.request_rerender(&look),
+            _ => false,
+        }
+    } else {
+        false
+    };
     let palette = load::sync_palette(app);
-    viewer | palette
+    viewer | plugin_rerender | palette
+}
+
+pub(crate) fn on_plugin_change(
+    app: &mut App,
+    change: &crate::plugins::PluginChange,
+    tx: &mut Tx,
+) -> bool {
+    plugin_load::on_plugin_change(app, change, tx)
 }
 
 pub(crate) fn sync_media_keys(app: &mut App) {
@@ -393,13 +417,21 @@ pub(crate) fn sync_preferences(app: &mut App) -> bool {
     let backend = load::effective_media_backend(prefs);
     let volume = prefs.preview_volume as f32;
     let muted = prefs.preview_muted;
+    let plugins_enabled = prefs.plugins_enabled;
     app.preview.viewer.set_wrap(wrap);
     let audio = app.preview.viewer.sync_audio(volume, muted);
     app.preview.loader.set_media_backend(backend);
+    crate::plugins::service(app).set_globally_enabled(plugins_enabled);
+    let plugins_toggled = if app.preview.last_plugins_enabled != plugins_enabled {
+        app.preview.last_plugins_enabled = plugins_enabled;
+        plugin_load::on_global_plugins_enabled_changed(app, plugins_enabled)
+    } else {
+        false
+    };
     let keys = media::sync_keys(app);
     let header = refresh_header(app);
     let dates_disarmed = !is_relative_header_live(app) && app.preview.dates.disarm();
-    audio | keys | header | dates_disarmed | sync_theme_inner(app)
+    audio | keys | header | dates_disarmed | plugins_toggled | sync_theme_inner(app)
 }
 
 /// Steps a visible media preview to the previous or next sibling media file.
@@ -464,13 +496,18 @@ impl Part for Preview {
             outgoing_audio_art: None,
             handed_off: None,
             dates: crate::list::dates::Dates::default(),
+            last_plugins_enabled: setup.settings.plugins_enabled,
         }
     }
 
     fn keyboard(app: &App) -> Option<Holds> {
+        if app.preview.viewer.is_plugin_dropdown_open() {
+            return Some(Holds::Popover);
+        }
         (app.preview.drawer.is_find_focused()
             || app.preview.viewer.is_prompt_focused()
-            || app.preview.viewer.is_page_input_focused())
+            || app.preview.viewer.is_page_input_focused()
+            || app.preview.viewer.is_plugin_text_focused())
         .then_some(Holds::Field)
     }
 
@@ -590,6 +627,7 @@ pub(crate) fn owns_focus(app: &App) -> bool {
             || app.preview.drawer.is_find_focused()
             || app.preview.viewer.is_prompt_focused()
             || app.preview.viewer.is_page_input_focused()
+            || app.preview.viewer.is_plugin_text_focused()
             || crate::menus::is_preview_text_menu(app))
 }
 
@@ -677,6 +715,8 @@ fn preview_owns_focus(app: &App, tx: &Tx) -> bool {
     if app.preview.drawer.is_find_focused()
         || app.preview.viewer.is_prompt_focused()
         || app.preview.viewer.is_page_input_focused()
+        || app.preview.viewer.is_plugin_text_focused_tx(tx)
+        || app.preview.viewer.owns_plugin_focus(tx.focused())
         || crate::menus::is_preview_text_menu(app)
     {
         return true;
@@ -691,8 +731,9 @@ fn is_drawer_focus_key(key: &str) -> bool {
 fn wrap(app: &App, files: El, frame: &mut Frame<'_, App>) -> El {
     let files_key = shell::view_focus(app).unwrap_or("columns");
     let tenxer = shell::preferences(app).tenxer_mode;
-    let text_focused =
-        app.preview.viewer.is_page_input_focused() || app.preview.viewer.is_prompt_focused();
+    let text_focused = app.preview.viewer.is_page_input_focused()
+        || app.preview.viewer.is_prompt_focused()
+        || app.preview.viewer.is_plugin_text_focused();
     let mut drawer =
         PreviewDrawer::new(&app.preview.drawer, |app: &mut App| &mut app.preview.drawer)
             .arrangement(layout::arrangement(app))
@@ -1032,6 +1073,9 @@ const BODY_KEYS: &[&str] = &[
     media::MEDIA_KEY,
     "preview-media-frame",
     archive::ARCHIVE_KEY,
+    plugin::PLUGIN_SIMPLE_KEY,
+    plugin::PLUGIN_PANEL_KEY,
+    plugin::PLUGIN_ERROR_KEY,
     viewer::MESSAGE_KEY,
     strata_components::preview_drawer::BODY_KEY,
     "preview-loading",
@@ -1388,6 +1432,11 @@ pub(crate) fn entry_supports_quick_preview(entry: &FileEntry) -> bool {
     }
     if native_path.is_some()
         && strata_fs::services::archive_preview_format(&entry.native_name).is_some()
+    {
+        return true;
+    }
+    if native_path.is_some()
+        && crate::plugins::has_matching_preview_plugin(entry, Some(&content_type))
     {
         return true;
     }
