@@ -137,3 +137,84 @@ fn watcher_detects_script_edit_and_reloads_plugin_in_manager() {
     };
     assert_eq!(simple3.header_details, vec!["v3"]);
 }
+
+#[test]
+fn watcher_recovers_initially_broken_manifest_and_ignores_root_manifest() {
+    use std::collections::BTreeMap;
+    use strata_plugin_ir::PluginHealth;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let canonical_root = fs::canonicalize(root.path()).expect("canonical root");
+    // A stray manifest.toml directly inside the watched root must not resolve as a plugin dir.
+    fs::write(root.path().join("manifest.toml"), "id = \"root.stray\"").expect("write root");
+    assert_eq!(
+        super::find_owning_plugin_dir(&canonical_root.join("init.luau"), &[canonical_root]),
+        None
+    );
+
+    let broken_dir = root.path().join("broken-dir");
+    fs::create_dir_all(&broken_dir).expect("mkdir");
+    fs::write(broken_dir.join("manifest.toml"), "id = [broken").expect("write broken");
+    fs::write(
+        broken_dir.join("init.luau"),
+        r#"
+        local M = {}
+        function M.preview(ctx)
+            return ui.simple_preview({ header_details = { "recovered" } })
+        end
+        return M
+        "#,
+    )
+    .expect("write script");
+
+    let mut manager = PluginManager::new(Arc::new(NoopHostBridge));
+    let errs = manager.discover_dirs(
+        &[(root.path().to_path_buf(), PluginSource::User)],
+        &BTreeMap::new(),
+    );
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(
+        manager.descriptor("broken-dir").expect("broken").health,
+        PluginHealth::Error { .. }
+    ));
+
+    let watcher = PluginWatcher::new([root.path().to_path_buf()]).expect("watcher");
+
+    fs::write(
+        broken_dir.join("manifest.toml"),
+        r#"
+        id = "acme.recovered"
+        name = "Recovered"
+        version = "1.0.0"
+        kinds = ["preview"]
+        [preview]
+        extensions = ["demo"]
+        "#,
+    )
+    .expect("fix manifest");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut applied = Vec::new();
+    while Instant::now() < deadline {
+        let res = watcher.apply_pending_reloads(&mut manager);
+        if !res.is_empty() {
+            applied = res;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        applied
+            .iter()
+            .any(|r| matches!(r, Ok(id) if id == "acme.recovered")),
+        "expected acme.recovered reload result, got {applied:?}"
+    );
+    assert!(manager.descriptor("broken-dir").is_none());
+    assert_eq!(
+        manager
+            .descriptor("acme.recovered")
+            .expect("recovered")
+            .health,
+        PluginHealth::Active
+    );
+}

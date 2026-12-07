@@ -85,7 +85,17 @@ pub(crate) fn opt_f64(table: &Table, key: &str, path: &str) -> Result<Option<f64
 }
 
 pub(crate) fn opt_f32(table: &Table, key: &str, path: &str) -> Result<Option<f32>, LuauError> {
-    Ok(opt_f64(table, key, path)?.map(|v| v as f32))
+    let Some(val) = opt_f64(table, key, path)? else {
+        return Ok(None);
+    };
+    let narrowed = val as f32;
+    if !narrowed.is_finite() {
+        return Err(lower_err(
+            &format!("{path}.{key}"),
+            format!("number {val} overflows finite f32 range"),
+        ));
+    }
+    Ok(Some(narrowed))
 }
 
 pub(crate) fn opt_i32(table: &Table, key: &str, path: &str) -> Result<Option<i32>, LuauError> {

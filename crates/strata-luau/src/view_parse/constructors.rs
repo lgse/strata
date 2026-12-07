@@ -78,22 +78,32 @@ fn build_draw_module(lua: &Lua) -> mlua::Result<Table> {
 fn make_container_ctor(lua: &Lua, kind: &'static str) -> mlua::Result<mlua::Function> {
     lua.create_function(move |lua, args: MultiValue| {
         let mut iter = args.into_iter();
-        let first = iter.next();
-        let second = iter.next();
+        let first = iter.next().filter(|v| !matches!(v, Value::Nil));
+        let second = iter.next().filter(|v| !matches!(v, Value::Nil));
 
         let (out, children) = match (first, second) {
-            (None, _) => (lua.create_table()?, None),
+            (None, None) => (lua.create_table()?, None),
+            (None, Some(Value::Table(children))) => (lua.create_table()?, Some(children)),
+            (None, Some(other)) => {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "ui.{kind}() children must be a table, got {}",
+                    other.type_name()
+                )));
+            }
             (Some(Value::Table(t)), None) if is_child_array(&t)? => (lua.create_table()?, Some(t)),
+            (Some(Value::Table(props)), None) => (copy_table_or_new(lua, Some(props))?, None),
             (Some(Value::Table(props)), Some(Value::Table(children))) => {
                 (copy_table_or_new(lua, Some(props))?, Some(children))
             }
-            (Some(Value::Table(props)), None) => (copy_table_or_new(lua, Some(props))?, None),
-            (Some(Value::Nil), Some(Value::Table(children))) => {
-                (lua.create_table()?, Some(children))
+            (Some(Value::Table(_)), Some(other)) => {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "ui.{kind}() children must be a table, got {}",
+                    other.type_name()
+                )));
             }
             (Some(other), _) => {
                 return Err(mlua::Error::RuntimeError(format!(
-                    "ui.{kind}() expects a table, got {}",
+                    "ui.{kind}() props must be a table, got {}",
                     other.type_name()
                 )));
             }

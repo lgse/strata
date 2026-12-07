@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -10,23 +10,12 @@ use thiserror::Error;
 /// Maximum nesting depth permitted for recursive `object_list` settings schemas.
 pub const MAX_SCHEMA_DEPTH: usize = 4;
 
-/// Errors returned while loading or validating a plugin's `manifest.toml`.
+/// Errors returned while parsing or validating a plugin's `manifest.toml`.
 #[derive(Debug, Error)]
 pub enum ManifestError {
-    /// Failed to read `manifest.toml` from disk.
-    #[error("failed to read manifest at {path}: {source}")]
-    Io {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-
     /// Failed to deserialize TOML syntax or types.
-    #[error("invalid manifest TOML{}: {message}", path.as_ref().map(|p| format!(" at {}", p.display())).unwrap_or_default())]
-    Parse {
-        path: Option<PathBuf>,
-        message: String,
-    },
+    #[error("invalid manifest TOML: {message}")]
+    Parse { message: String },
 
     /// Manifest failed semantic validation.
     #[error("invalid manifest for plugin '{plugin_id}': {message}")]
@@ -267,21 +256,6 @@ impl PluginManifest {
     /// Parses and validates a manifest from a TOML string.
     pub fn from_toml_str(src: &str) -> Result<Self, ManifestError> {
         let manifest: Self = toml::from_str(src).map_err(|err| ManifestError::Parse {
-            path: None,
-            message: err.to_string(),
-        })?;
-        manifest.validate()?;
-        Ok(manifest)
-    }
-
-    /// Reads, parses, and validates a `manifest.toml` file from disk.
-    pub fn from_file(path: &Path) -> Result<Self, ManifestError> {
-        let content = std::fs::read_to_string(path).map_err(|source| ManifestError::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let manifest: Self = toml::from_str(&content).map_err(|err| ManifestError::Parse {
-            path: Some(path.to_path_buf()),
             message: err.to_string(),
         })?;
         manifest.validate()?;

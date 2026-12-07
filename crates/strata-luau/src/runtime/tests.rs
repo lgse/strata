@@ -763,3 +763,324 @@ fn assert_text(node: &ViewNode, expected: &str) {
         other => panic!("expected ViewNode::Text({expected:?}), got {other:?}"),
     }
 }
+
+#[test]
+fn pcall_and_xpcall_cannot_trap_interrupt_timeout_or_cancellation() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    // 1. pcall wrapping an infinite loop must still time out.
+    let pcall_dir = tmp.path().join("acme.pcall_spin");
+    write_plugin(
+        &pcall_dir,
+        r#"
+        id = "acme.pcall_spin"
+        name = "Pcall Spin"
+        version = "1.0.0"
+        kinds = ["preview"]
+        [preview]
+        extensions = ["bin"]
+        "#,
+        r#"
+        local M = {}
+        function M.preview(ctx)
+            local ok, err = pcall(function()
+                while true do end
+            end)
+            return ui.simple_preview({ header_details = { tostring(ok), tostring(err) } })
+        end
+        return M
+        "#,
+    );
+
+    // 2. xpcall wrapping an infinite loop must still time out.
+    let xpcall_dir = tmp.path().join("acme.xpcall_spin");
+    write_plugin(
+        &xpcall_dir,
+        r#"
+        id = "acme.xpcall_spin"
+        name = "Xpcall Spin"
+        version = "1.0.0"
+        kinds = ["preview"]
+        [preview]
+        extensions = ["bin"]
+        "#,
+        r#"
+        local M = {}
+        function M.preview(ctx)
+            local ok, err = xpcall(function()
+                while true do end
+            end, function(e)
+                return "swallowed: " .. tostring(e)
+            end)
+            return ui.simple_preview({ header_details = { tostring(ok), tostring(err) } })
+        end
+        return M
+        "#,
+    );
+
+    let mut mgr =
+        PluginManager::new(Arc::new(NoopHostBridge)).with_open_budget(Duration::from_millis(40));
+    mgr.load_plugin_dir(&pcall_dir, PluginSource::User, true, Default::default())
+        .expect("load pcall_spin");
+    mgr.load_plugin_dir(&xpcall_dir, PluginSource::User, true, Default::default())
+        .expect("load xpcall_spin");
+
+    let ctx = PreviewCtx {
+        file: sample_file("a.bin", "application/octet-stream"),
+        ..PreviewCtx::default()
+    };
+    let err1 = mgr
+        .open_preview("acme.pcall_spin", &ctx, Arc::new(AtomicBool::new(false)))
+        .expect_err("pcall must not trap timeout");
+    assert!(
+        matches!(err1, LuauError::InterruptTimeout { .. }),
+        "expected InterruptTimeout, got {err1:?}"
+    );
+
+    let err2 = mgr
+        .open_preview("acme.xpcall_spin", &ctx, Arc::new(AtomicBool::new(false)))
+        .expect_err("xpcall must not trap timeout");
+    assert!(
+        matches!(err2, LuauError::InterruptTimeout { .. }),
+        "expected InterruptTimeout, got {err2:?}"
+    );
+
+    // 3. pcall wrapping a loop must still abort cleanly on cancellation without poisoning health.
+    let cancel_dir = tmp.path().join("acme.pcall_cancel");
+    write_plugin(
+        &cancel_dir,
+        r#"
+        id = "acme.pcall_cancel"
+        name = "Pcall Cancel"
+        version = "1.0.0"
+        kinds = ["preview"]
+        [preview]
+        extensions = ["bin"]
+        "#,
+        r#"
+        local M = {}
+        function M.preview(ctx)
+            local ok, err = pcall(function()
+                local n = 0
+                for i = 1, 100000000 do
+                    n += i
+                end
+            end)
+            return ui.simple_preview({ header_details = { tostring(ok), tostring(err) } })
+        end
+        return M
+        "#,
+    );
+    let mut cancel_mgr =
+        PluginManager::new(Arc::new(NoopHostBridge)).with_open_budget(Duration::from_secs(5));
+    cancel_mgr
+        .load_plugin_dir(&cancel_dir, PluginSource::User, true, Default::default())
+        .expect("load pcall_cancel");
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let trigger = Arc::clone(&cancel);
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(25));
+        trigger.store(true, Ordering::Relaxed);
+    });
+    let err3 = cancel_mgr
+        .open_preview("acme.pcall_cancel", &ctx, cancel)
+        .expect_err("pcall must not trap cancellation");
+    handle.join().expect("join");
+    assert!(
+        matches!(err3, LuauError::Cancelled { .. }),
+        "expected Cancelled, got {err3:?}"
+    );
+    assert_eq!(
+        cancel_mgr
+            .descriptor("acme.pcall_cancel")
+            .expect("desc")
+            .health,
+        PluginHealth::Active
+    );
+}
+
+#[test]
+fn reload_plugin_transitions_in_place_on_broken_manifest_and_recovers_renamed_id() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // Directory name intentionally differs from manifest.id.
+    let plugin_dir = tmp.path().join("custom-dir-name");
+    let valid_manifest = r#"
+        id = "acme.real"
+        name = "Real"
+        version = "1.0.0"
+        kinds = ["preview"]
+        [preview]
+        extensions = ["demo"]
+    "#;
+    write_plugin(
+        &plugin_dir,
+        valid_manifest,
+        "return { preview = function() return ui.simple_preview({ header_details = { 'ok' } }) end }",
+    );
+
+    let mut mgr = PluginManager::new(Arc::new(NoopHostBridge));
+    let overrides = serde_json::Map::from_iter([("k".into(), serde_json::json!("v"))]);
+    mgr.load_plugin_dir(&plugin_dir, PluginSource::User, true, overrides)
+        .expect("load");
+    mgr.set_override_builtin("acme.real", Some(true))
+        .expect("set override");
+
+    // Break manifest.toml and reload -> must update acme.real in place with no duplicate dir entry.
+    fs::write(plugin_dir.join("manifest.toml"), "id = [broken").expect("break manifest");
+    let err = mgr
+        .reload_plugin("acme.real")
+        .expect_err("broken manifest reload must fail");
+    assert!(matches!(err, LuauError::Manifest(_)));
+    assert_eq!(
+        mgr.descriptors().len(),
+        1,
+        "must not insert duplicate entry"
+    );
+
+    let desc = mgr
+        .descriptor("acme.real")
+        .expect("acme.real still tracked");
+    assert!(matches!(desc.health, PluginHealth::Error { .. }));
+    assert!(desc.enabled);
+    assert!(desc.override_builtin);
+    assert_eq!(desc.metrics.reloads, 1);
+    assert_eq!(desc.metrics.errors, 1);
+    assert_eq!(desc.settings.get("k"), Some(&serde_json::json!("v")));
+
+    let ctx = PreviewCtx {
+        file: sample_file("a.demo", "application/octet-stream"),
+        ..PreviewCtx::default()
+    };
+    assert!(
+        mgr.open_preview("acme.real", &ctx, Arc::new(AtomicBool::new(false)))
+            .is_err(),
+        "stale VM must be dropped when manifest reload fails"
+    );
+
+    // Fix manifest.toml -> reload recovers cleanly.
+    fs::write(plugin_dir.join("manifest.toml"), valid_manifest).expect("restore manifest");
+    mgr.reload_plugin("acme.real").expect("recover");
+    let recovered = mgr.descriptor("acme.real").expect("recovered");
+    assert_eq!(recovered.health, PluginHealth::Active);
+    assert_eq!(recovered.metrics.reloads, 2);
+
+    // Initially broken manifest discovered under dir basename -> fixing with real id removes old key.
+    let root = tmp.path().join("discover-root");
+    let broken_dir = root.join("broken-dir");
+    fs::create_dir_all(&broken_dir).expect("mkdir");
+    fs::write(broken_dir.join("manifest.toml"), "id = \"bad id\"").expect("write broken");
+    fs::write(
+        broken_dir.join("init.luau"),
+        "return { preview = function() return ui.simple_preview({ header_details = { 'fixed' } }) end }",
+    )
+    .expect("write script");
+
+    let mut mgr2 = PluginManager::new(Arc::new(NoopHostBridge));
+    let errs = mgr2.discover_dirs(&[(root, PluginSource::User)], &BTreeMap::new());
+    assert_eq!(errs.len(), 1);
+    assert!(mgr2.descriptor("broken-dir").is_some());
+
+    fs::write(
+        broken_dir.join("manifest.toml"),
+        r#"
+        id = "acme.recovered"
+        name = "Recovered"
+        version = "1.0.0"
+        kinds = ["preview"]
+        [preview]
+        extensions = ["demo"]
+        "#,
+    )
+    .expect("fix manifest");
+    mgr2.reload_plugin("broken-dir").expect("reload recovered");
+    assert!(mgr2.descriptor("broken-dir").is_none());
+    let rec = mgr2
+        .descriptor("acme.recovered")
+        .expect("new id registered");
+    assert_eq!(rec.health, PluginHealth::Active);
+    assert_eq!(mgr2.descriptors().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_escapes_blocked_for_entry_and_require() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let outside = tmp.path().join("outside.luau");
+    fs::write(&outside, "return { leaked = true }").expect("write outside");
+
+    // 1. manifest.entry symlink pointing outside plugin dir must be rejected on load.
+    let entry_esc_dir = tmp.path().join("acme.entry_esc");
+    fs::create_dir_all(&entry_esc_dir).expect("mkdir");
+    fs::write(
+        entry_esc_dir.join("manifest.toml"),
+        r#"
+        id = "acme.entry_esc"
+        name = "Entry Escape"
+        version = "1.0.0"
+        entry = "link.luau"
+        kinds = ["preview"]
+        [preview]
+        extensions = ["txt"]
+        "#,
+    )
+    .expect("write manifest");
+    symlink(&outside, entry_esc_dir.join("link.luau")).expect("symlink entry");
+
+    let mut mgr = PluginManager::new(Arc::new(NoopHostBridge));
+    let err = mgr
+        .load_plugin_dir(&entry_esc_dir, PluginSource::User, true, Default::default())
+        .expect_err("entry symlink outside plugin dir must fail");
+    assert!(
+        err.to_string().contains("escapes plugin directory"),
+        "unexpected error: {err}"
+    );
+    assert!(matches!(
+        mgr.descriptor("acme.entry_esc").expect("desc").health,
+        PluginHealth::Error { .. }
+    ));
+
+    // 2. require() targeting a symlink inside the plugin dir that resolves outside must be denied.
+    let req_esc_dir = tmp.path().join("acme.req_esc");
+    write_plugin(
+        &req_esc_dir,
+        r#"
+        id = "acme.req_esc"
+        name = "Require Escape"
+        version = "1.0.0"
+        kinds = ["preview"]
+        [preview]
+        extensions = ["txt"]
+        "#,
+        r#"
+        local M = {}
+        function M.preview(ctx)
+            local ok, err = pcall(require, "./escape_link")
+            assert(not ok, "symlink require must fail")
+            return ui.simple_preview({ header_details = { tostring(err) } })
+        end
+        return M
+        "#,
+    );
+    symlink(&outside, req_esc_dir.join("escape_link.luau")).expect("symlink require");
+
+    mgr.load_plugin_dir(&req_esc_dir, PluginSource::User, true, Default::default())
+        .expect("load req_esc");
+    let ctx = PreviewCtx {
+        file: sample_file("a.txt", "text/plain"),
+        ..PreviewCtx::default()
+    };
+    let out = mgr
+        .open_preview("acme.req_esc", &ctx, Arc::new(AtomicBool::new(false)))
+        .expect("preview runs and asserts require denied");
+    let PluginPreviewOutput::Simple(simple) = out else {
+        panic!("expected Simple");
+    };
+    assert!(
+        simple.header_details[0].contains("symlink escapes"),
+        "got {:?}",
+        simple.header_details
+    );
+}

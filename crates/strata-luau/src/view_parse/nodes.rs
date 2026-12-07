@@ -310,19 +310,13 @@ fn parse_icon_source(table: &Table, path: &str) -> Result<IconSource, LuauError>
 }
 
 pub(crate) fn parse_image_source(table: &Table, path: &str) -> Result<ImageSource, LuauError> {
-    if let Some(src_path) = opt_string(table, "path", path)? {
-        return Ok(ImageSource::Path(src_path));
+    if let Some(img) = parse_image_source_flat(table, path)? {
+        return Ok(img);
     }
-    let png_val = raw_get_value(table, "png_bytes", path)?;
-    if !matches!(png_val, Value::Nil) {
-        let bytes = value_to_bytes(png_val, &format!("{path}.png_bytes"))?;
-        return Ok(ImageSource::PngBytes(bytes));
-    }
-    if let Value::Table(rgba) = raw_get_value(table, "rgba", path)? {
-        return parse_rgba_table(&rgba, &format!("{path}.rgba"));
-    }
-    if let Value::Table(src) = raw_get_value(table, "source", path)? {
-        return parse_image_source(&src, &format!("{path}.source"));
+    if let Value::Table(src) = raw_get_value(table, "source", path)?
+        && let Some(img) = parse_image_source_flat(&src, &format!("{path}.source"))?
+    {
+        return Ok(img);
     }
     Err(lower_err(
         path,
@@ -330,11 +324,32 @@ pub(crate) fn parse_image_source(table: &Table, path: &str) -> Result<ImageSourc
     ))
 }
 
+fn parse_image_source_flat(table: &Table, path: &str) -> Result<Option<ImageSource>, LuauError> {
+    if let Some(src_path) = opt_string(table, "path", path)? {
+        return Ok(Some(ImageSource::Path(src_path)));
+    }
+    let png_val = raw_get_value(table, "png_bytes", path)?;
+    if !matches!(png_val, Value::Nil) {
+        let bytes = value_to_bytes(png_val, &format!("{path}.png_bytes"))?;
+        return Ok(Some(ImageSource::PngBytes(bytes)));
+    }
+    if let Value::Table(rgba) = raw_get_value(table, "rgba", path)? {
+        return parse_rgba_table(&rgba, &format!("{path}.rgba")).map(Some);
+    }
+    Ok(None)
+}
+
 fn parse_rgba_table(table: &Table, path: &str) -> Result<ImageSource, LuauError> {
     let width = opt_u32(table, "width", path)?
         .ok_or_else(|| lower_err(&format!("{path}.width"), "missing required u32 width"))?;
     let height = opt_u32(table, "height", path)?
         .ok_or_else(|| lower_err(&format!("{path}.height"), "missing required u32 height"))?;
+    if width == 0 || height == 0 {
+        return Err(lower_err(
+            path,
+            format!("RGBA image dimensions must be positive, got {width}x{height}"),
+        ));
+    }
     let bytes_val = raw_get_value(table, "bytes", path)?;
     let bytes = value_to_bytes(bytes_val, &format!("{path}.bytes"))?;
     let expected = (width as usize)

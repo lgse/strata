@@ -101,7 +101,14 @@ pub(crate) fn invoke_open_preview(
             wrap: false,
         };
         let panel =
-            invoke_render_panel(lua, budget_tracker, render_budget, &panel_ctx, Some(cancel))?;
+            match invoke_render_panel(lua, budget_tracker, render_budget, &panel_ctx, Some(cancel))
+            {
+                Ok(panel) => panel,
+                Err(err) => {
+                    let _ = lua.set_named_registry_value(SESSION_STATE_KEY, Value::Nil);
+                    return Err(err);
+                }
+            };
         let elapsed_us = started.elapsed().as_micros() as u64;
         return Ok((
             PluginPreviewOutput::Panel(Box::new(panel)),

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-use std::fs;
-
 use super::{
     Capability, EnumOption, MAX_SCHEMA_DEPTH, ManifestError, PluginKind, PluginManifest,
     PreviewMatcher, SettingFieldKind, SettingFieldSchema,
@@ -98,17 +96,9 @@ fn parses_valid_manifest_and_roundtrips_json() {
 }
 
 #[test]
-fn loads_manifest_from_file_and_reports_io_error() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("manifest.toml");
-    fs::write(&path, VALID_MANIFEST).expect("write manifest");
-
-    let loaded = PluginManifest::from_file(&path).expect("load from file");
-    assert_eq!(loaded.id, "acme.font-preview");
-
-    let missing = dir.path().join("missing.toml");
-    let err = PluginManifest::from_file(&missing).expect_err("missing file should fail");
-    assert!(matches!(err, ManifestError::Io { .. }));
+fn reports_parse_error_on_malformed_toml() {
+    let err = PluginManifest::from_toml_str("id = [unclosed").expect_err("malformed toml");
+    assert!(matches!(err, ManifestError::Parse { .. }));
 }
 
 #[test]

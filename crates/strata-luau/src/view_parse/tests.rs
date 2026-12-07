@@ -152,3 +152,96 @@ fn rejects_mismatched_rgba_byte_length() {
     let err = parse_view_node(&table).expect_err("bad rgba length must error");
     assert!(err.to_string().contains("expected 16 RGBA bytes"));
 }
+
+#[test]
+fn rejects_cyclic_image_source_without_stack_overflow() {
+    let lua = lua_with_ui();
+    let table: Table = lua
+        .load(
+            r#"
+            local t = {}
+            t.source = t
+            return ui.image(t)
+            "#,
+        )
+        .eval()
+        .expect("eval cyclic image");
+
+    let err = parse_view_node(&table).expect_err("cyclic image source must return an error");
+    assert!(err.to_string().contains("image requires one of"));
+}
+
+#[test]
+fn container_ctors_accept_nil_args_and_reject_invalid_children() {
+    let lua = lua_with_ui();
+
+    let props_nil: Table = lua
+        .load("return ui.row({ gap = 8 }, nil)")
+        .eval()
+        .expect("(props, nil)");
+    let ViewNode::Row { props, children } =
+        parse_view_node(&props_nil).expect("parse (props, nil)")
+    else {
+        panic!("expected Row");
+    };
+    assert_eq!(props.style.gap, Some(8.0));
+    assert!(children.is_empty());
+
+    let nil_nil: Table = lua
+        .load("return ui.row(nil, nil)")
+        .eval()
+        .expect("(nil, nil)");
+    let ViewNode::Row { children, .. } = parse_view_node(&nil_nil).expect("parse (nil, nil)")
+    else {
+        panic!("expected Row");
+    };
+    assert!(children.is_empty());
+
+    let nil_kids: Table = lua
+        .load(r#"return ui.row(nil, { ui.text("hello") })"#)
+        .eval()
+        .expect("(nil, children)");
+    let ViewNode::Row { children, .. } = parse_view_node(&nil_kids).expect("parse (nil, children)")
+    else {
+        panic!("expected Row");
+    };
+    assert_eq!(children.len(), 1);
+
+    let bad_second: mlua::Result<Table> = lua.load(r#"return ui.row({}, "not-a-table")"#).eval();
+    let err = bad_second.expect_err("non-table second argument must fail");
+    assert!(err.to_string().contains("children must be a table"));
+}
+
+#[test]
+fn rejects_zero_dimension_rgba_pixels_and_f32_overflow() {
+    let lua = lua_with_ui();
+
+    let zero_rgba: Table = lua
+        .load(r#"return ui.image({ rgba = { width = 0, height = 4, bytes = "" } })"#)
+        .eval()
+        .expect("eval zero rgba");
+    let err = parse_view_node(&zero_rgba).expect_err("zero rgba width must fail");
+    assert!(err.to_string().contains("must be positive"));
+
+    let zero_pixels: Table = lua
+        .load(
+            r#"
+            return ui.canvas({
+                width = 10,
+                height = 10,
+                ops = { ui.draw.pixels({ width = 4, height = 0, rgba = "" }) },
+            })
+            "#,
+        )
+        .eval()
+        .expect("eval zero pixels");
+    let err = parse_view_node(&zero_pixels).expect_err("zero pixels height must fail");
+    assert!(err.to_string().contains("must be positive"));
+
+    let huge_f32: Table = lua
+        .load("return ui.box({ width = 1e300 })")
+        .eval()
+        .expect("eval f32 overflow");
+    let err = parse_view_node(&huge_f32).expect_err("1e300 f32 overflow must fail");
+    assert!(err.to_string().contains("overflows finite f32"));
+}

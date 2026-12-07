@@ -217,7 +217,7 @@ impl PluginManager {
                 if !manifest_path.is_file() {
                     continue;
                 }
-                match PluginManifest::from_file(&manifest_path) {
+                match load_manifest_file(&manifest_path) {
                     Ok(manifest) => {
                         let replace = match valid_candidates.get(&manifest.id) {
                             None => true,
@@ -230,8 +230,7 @@ impl PluginManager {
                             valid_candidates.insert(manifest.id, (plugin_dir, *source));
                         }
                     }
-                    Err(err) => {
-                        let luau_err = LuauError::Manifest(err);
+                    Err(luau_err) => {
                         self.record_invalid_manifest(&plugin_dir, *source, &luau_err.to_string());
                         errors.push(luau_err);
                     }
@@ -263,10 +262,42 @@ impl PluginManager {
             config_overrides: prev.config_overrides.clone(),
         };
         let prev_reloads = prev.metrics.reloads;
+        let prev_errors = prev.metrics.errors;
 
-        let res = self.load_plugin_dir_with_options(&dir, source, opts);
-        if let Some(inst) = self.plugins.get_mut(id) {
+        let manifest_path = dir.join("manifest.toml");
+        let manifest = match load_manifest_file(&manifest_path) {
+            Ok(m) => m,
+            Err(err) => {
+                if let Some(inst) = self.plugins.get_mut(id) {
+                    inst.lua = None;
+                    inst.has_active_session = false;
+                    set_active_file(&inst.active_file, None);
+                    inst.health = PluginHealth::Error {
+                        message: err.to_string(),
+                        traceback: String::new(),
+                    };
+                    inst.metrics.reloads = prev_reloads + 1;
+                    inst.metrics.errors = prev_errors + 1;
+                }
+                tracing::warn!(
+                    plugin_id = %id,
+                    path = %manifest_path.display(),
+                    error = %err,
+                    "plugin manifest failed to reload"
+                );
+                return Err(err);
+            }
+        };
+
+        let new_id = manifest.id.clone();
+        if new_id != id {
+            self.plugins.remove(id);
+        }
+
+        let res = self.instantiate_manifest(manifest, &dir, source, opts);
+        if let Some(inst) = self.plugins.get_mut(&new_id) {
             inst.metrics.reloads = prev_reloads + 1;
+            inst.metrics.errors += prev_errors;
         }
         res.map(|_| ())
     }
@@ -703,15 +734,23 @@ impl PluginManager {
         opts: PluginLoadOptions,
     ) -> Result<String, LuauError> {
         let manifest_path = dir.join("manifest.toml");
-        let manifest = match PluginManifest::from_file(&manifest_path) {
+        let manifest = match load_manifest_file(&manifest_path) {
             Ok(m) => m,
-            Err(err) => {
-                let luau_err = LuauError::Manifest(err);
+            Err(luau_err) => {
                 self.record_invalid_manifest(dir, source, &luau_err.to_string());
                 return Err(luau_err);
             }
         };
+        self.instantiate_manifest(manifest, dir, source, opts)
+    }
 
+    fn instantiate_manifest(
+        &mut self,
+        manifest: PluginManifest,
+        dir: &Path,
+        source: PluginSource,
+        opts: PluginLoadOptions,
+    ) -> Result<String, LuauError> {
         let id = manifest.id.clone();
         let enabled = opts.enabled.unwrap_or(matches!(source, PluginSource::User));
         let merged = merge_config(&manifest.defaults, &opts.config_overrides);
@@ -868,6 +907,14 @@ fn merge_panel_ctx(inst: &PluginInstance, ctx: &PanelCtx) -> PanelCtx {
         find_query: ctx.find_query.clone(),
         wrap: ctx.wrap,
     }
+}
+
+pub(crate) fn load_manifest_file(path: &Path) -> Result<PluginManifest, LuauError> {
+    let content = std::fs::read_to_string(path).map_err(|source| LuauError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    PluginManifest::from_toml_str(&content).map_err(LuauError::Manifest)
 }
 
 fn collect_sorted_subdirs(root: &Path) -> Result<Vec<PathBuf>, LuauError> {

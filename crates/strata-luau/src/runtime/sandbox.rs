@@ -128,6 +128,8 @@ pub(crate) fn spawn_plugin_vm(
             .set(blocked, Value::Nil)
             .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
     }
+    wrap_protected_calls(&lua, &globals, interrupt_budget)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
     globals
         .set("ui", ui_table)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
@@ -174,6 +176,63 @@ pub(crate) fn spawn_plugin_vm(
     lua.set_named_registry_value(MODULE_KEY, module)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
     Ok(lua)
+}
+
+/// Wraps `pcall` and `xpcall` so interrupt timeout and cancellation errors cannot be trapped
+/// or swallowed by plugin scripts.
+fn wrap_protected_calls(
+    lua: &Lua,
+    globals: &Table,
+    budget: &Arc<InterruptBudget>,
+) -> mlua::Result<()> {
+    if let Ok(orig_pcall) = globals.get::<Function>("pcall") {
+        let budget_cb = Arc::clone(budget);
+        globals.set(
+            "pcall",
+            lua.create_function(move |_, args: MultiValue| {
+                if let Some(err) = budget_cb.abort_error() {
+                    return Err(err);
+                }
+                let res: MultiValue = orig_pcall.call(args)?;
+                if let Some(err) = budget_cb.abort_error() {
+                    return Err(err);
+                }
+                Ok(res)
+            })?,
+        )?;
+    }
+
+    if let Ok(orig_xpcall) = globals.get::<Function>("xpcall") {
+        let budget_cb = Arc::clone(budget);
+        globals.set(
+            "xpcall",
+            lua.create_function(move |lua, args: MultiValue| {
+                if let Some(err) = budget_cb.abort_error() {
+                    return Err(err);
+                }
+                let mut items: Vec<Value> = args.into_vec();
+                if items.len() >= 2
+                    && let Value::Function(err_fn) = items[1].clone()
+                {
+                    let inner_budget = Arc::clone(&budget_cb);
+                    let guarded_handler = lua.create_function(move |_, h_args: MultiValue| {
+                        if let Some(err) = inner_budget.abort_error() {
+                            return Err(err);
+                        }
+                        err_fn.call::<MultiValue>(h_args)
+                    })?;
+                    items[1] = Value::Function(guarded_handler);
+                }
+                let res: MultiValue = orig_xpcall.call(MultiValue::from_vec(items))?;
+                if let Some(err) = budget_cb.abort_error() {
+                    return Err(err);
+                }
+                Ok(res)
+            })?,
+        )?;
+    }
+
+    Ok(())
 }
 
 fn read_confined_entry(dir: &Path, entry: &str) -> Result<String, VmFailure> {

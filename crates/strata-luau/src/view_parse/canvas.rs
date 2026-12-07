@@ -146,6 +146,12 @@ fn parse_pixels_op(table: &Table, path: &str) -> Result<CanvasOp, LuauError> {
         .ok_or_else(|| lower_err(&format!("{path}.width"), "missing required u32 width"))?;
     let height = opt_u32(table, "height", path)?
         .ok_or_else(|| lower_err(&format!("{path}.height"), "missing required u32 height"))?;
+    if width == 0 || height == 0 {
+        return Err(lower_err(
+            path,
+            format!("pixel dimensions must be positive, got {width}x{height}"),
+        ));
+    }
     let raw_val = match raw_get_value(table, "rgba", path)? {
         Value::Nil => raw_get_value(table, "bytes", path)?,
         val => val,

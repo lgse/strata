@@ -8,10 +8,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use strata_plugin_ir::PluginManifest;
 
 use crate::error::LuauError;
-use crate::runtime::PluginManager;
+use crate::runtime::{PluginManager, load_manifest_file};
 
 /// Notification emitted when a plugin's `manifest.toml` or `.luau` file changes on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +56,7 @@ impl PluginWatcher {
                 let plugin_dir = find_owning_plugin_dir(&path, &roots_cb);
                 let plugin_id = plugin_dir
                     .as_ref()
-                    .and_then(|dir| PluginManifest::from_file(&dir.join("manifest.toml")).ok())
+                    .and_then(|dir| load_manifest_file(&dir.join("manifest.toml")).ok())
                     .map(|m| m.id);
                 let _ = tx.send(ReloadEvent {
                     path,
@@ -133,6 +132,9 @@ impl PluginWatcher {
         for ev in events {
             let plugin_id = ev
                 .plugin_id
+                .as_deref()
+                .filter(|id| manager.descriptor(id).is_some())
+                .map(str::to_owned)
                 .or_else(|| manager.plugin_id_for_path(&ev.path));
             let Some(id) = plugin_id else {
                 continue;
@@ -141,7 +143,10 @@ impl PluginWatcher {
                 continue;
             }
             match manager.reload_plugin(&id) {
-                Ok(()) => results.push(Ok(id)),
+                Ok(()) => {
+                    let effective_id = manager.plugin_id_for_path(&ev.path).unwrap_or(id);
+                    results.push(Ok(effective_id));
+                }
                 Err(err) => results.push(Err(err)),
             }
         }
@@ -171,11 +176,11 @@ fn is_plugin_source_file(path: &Path) -> bool {
 fn find_owning_plugin_dir(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
     let mut cursor = path.parent()?;
     loop {
-        if cursor.join("manifest.toml").is_file() {
-            return Some(cursor.to_path_buf());
-        }
         if roots.iter().any(|r| r == cursor) {
             return None;
+        }
+        if cursor.join("manifest.toml").is_file() {
+            return Some(cursor.to_path_buf());
         }
         cursor = cursor.parent()?;
     }

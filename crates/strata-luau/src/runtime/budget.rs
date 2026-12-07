@@ -13,6 +13,7 @@ struct BudgetState {
     paused_total: Duration,
     pause_depth: usize,
     paused_since: Option<Instant>,
+    aborted: AbortReason,
 }
 
 /// Shared CPU-time interrupt budget for a single Luau VM.
@@ -41,6 +42,7 @@ impl InterruptBudget {
         s.paused_total = Duration::ZERO;
         s.pause_depth = 0;
         s.paused_since = None;
+        s.aborted = AbortReason::None;
     }
 
     pub(crate) fn end_turn(&self) {
@@ -52,6 +54,34 @@ impl InterruptBudget {
         s.paused_total = Duration::ZERO;
         s.pause_depth = 0;
         s.paused_since = None;
+        s.aborted = AbortReason::None;
+    }
+
+    pub(crate) fn mark_aborted(&self, reason: AbortReason) {
+        let mut s = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if s.aborted == AbortReason::None {
+            s.aborted = reason;
+        }
+    }
+
+    pub(crate) fn abort_error(&self) -> Option<mlua::Error> {
+        let s = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match s.aborted {
+            AbortReason::None => None,
+            AbortReason::Cancelled => Some(mlua::Error::RuntimeError(
+                "Luau preview execution cancelled".to_owned(),
+            )),
+            AbortReason::TimedOut => Some(mlua::Error::RuntimeError(format!(
+                "Luau execution exceeded interrupt budget ({}ms)",
+                s.budget.as_millis()
+            ))),
+        }
     }
 
     /// Pauses CPU budget accounting while a synchronous host bridge call runs.
@@ -115,8 +145,9 @@ impl Drop for HostPauseGuard {
 }
 
 /// Outcome flags tracked by [`InterruptGuard`] during a single VM invocation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AbortReason {
+    #[default]
     None,
     TimedOut,
     Cancelled,
@@ -151,12 +182,14 @@ impl<'a> InterruptGuard<'a> {
                 && ext_cancel.load(Ordering::Relaxed)
             {
                 cancel_out.store(true, Ordering::Relaxed);
+                tracker_cb.mark_aborted(AbortReason::Cancelled);
                 return Err(mlua::Error::RuntimeError(
                     "Luau preview execution cancelled".to_owned(),
                 ));
             }
             if tracker_cb.is_exceeded() {
                 timeout_flag.store(true, Ordering::Relaxed);
+                tracker_cb.mark_aborted(AbortReason::TimedOut);
                 return Err(mlua::Error::RuntimeError(format!(
                     "Luau execution exceeded interrupt budget ({budget_ms}ms)"
                 )));
