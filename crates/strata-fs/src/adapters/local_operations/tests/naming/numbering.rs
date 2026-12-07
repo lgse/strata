@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::super::super::{
-    names::{Key, PlanEntry, Planned, plan_names},
+    names::{Key, PlanEntry, Planned, fix::units, plan_names},
     paste_targets, transfer_source_name,
 };
 use super::*;
@@ -240,5 +240,79 @@ fn plan_names_and_paste_targets_number_collisions_and_resolve_trash_uris() {
             got[0].as_ref().map(|p| p.target.as_os_str()),
             Some(OsStr::new(want))
         );
+    }
+}
+
+#[test]
+fn numbered_names_fit_within_tiny_limits() {
+    let byte_lim = |b| NameLimit {
+        bytes: Some(b),
+        ..NameLimit::default()
+    };
+    let unit_lim = |u| NameLimit {
+        units: Some(u),
+        ..NameLimit::default()
+    };
+    assert_eq!(
+        numbered_name(OsStr::new("abc"), 1, OsStr::new(".c"), byte_lim(6), false),
+        "ab (1)"
+    );
+    assert_eq!(
+        numbered_name(OsStr::new("abc"), 1, OsStr::new(".c"), byte_lim(3), false),
+        "(1)"
+    );
+    let limits = [
+        byte_lim(1),
+        byte_lim(2),
+        byte_lim(3),
+        byte_lim(4),
+        byte_lim(6),
+        unit_lim(1),
+        unit_lim(3),
+        NameLimit {
+            bytes: Some(6),
+            units: Some(4),
+            folder_bytes: Some(3),
+        },
+    ];
+    let cases = [
+        ("abc", 1u64, ".c"),
+        ("a", 1, ".c"),
+        ("abc", 100, ".c"),
+        ("a.tar", 1, ".gz"),
+        ("CON", 1, ".txt"),
+        ("NUL", 1, ".txt"),
+        ("LPT1.tar", 1, ".gz"),
+        ("\u{1f600}", 1, ".c"),
+        ("\u{1f600}", 1, ""),
+        (".a", 1, ""),
+        ("..a", 1, ""),
+        ("a", u64::MAX, ".txt"),
+    ];
+    for lim in limits {
+        for dir in [false, true] {
+            let max_bytes = lim
+                .folder_bytes
+                .filter(|_| dir)
+                .into_iter()
+                .chain(lim.bytes)
+                .min()
+                .map(usize::from);
+            let max_units = lim.units.map(usize::from);
+            for (stem, number, ext) in cases {
+                let ext = if dir { "" } else { ext };
+                let out = numbered_name(OsStr::new(stem), number, OsStr::new(ext), lim, dir);
+                let bytes = out.as_encoded_bytes();
+                assert!(!bytes.is_empty() && bytes != b"." && bytes != b"..");
+                assert!(
+                    max_bytes.is_none_or(|b| bytes.len() <= b)
+                        && max_units.is_none_or(|u| units(bytes) <= u),
+                    "{out:?} ({} B, {} U) exceeds ({max_bytes:?} B, {max_units:?} U)",
+                    bytes.len(),
+                    units(bytes)
+                );
+                assert!(out.to_str().is_some(), "non-UTF-8 output {out:?}");
+            }
+        }
     }
 }

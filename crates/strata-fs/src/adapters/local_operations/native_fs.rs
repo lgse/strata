@@ -391,6 +391,7 @@ pub(super) fn open_local_parent_directory(parent_path: &Path) -> Result<OwnedFd,
     })
 }
 
+/// `parent_path` must already be canonical: any symlink below `allowed_root` is refused.
 pub(super) fn open_local_parent_beneath(
     parent_path: &Path,
     allowed_root: &Path,
@@ -426,6 +427,7 @@ pub(super) fn open_local_parent_beneath(
             rustix::fs::Mode::empty(),
             Some(
                 rustix::fs::ResolveFlags::BENEATH
+                    | rustix::fs::ResolveFlags::NO_SYMLINKS
                     | rustix::fs::ResolveFlags::NO_MAGICLINKS
                     | rustix::fs::ResolveFlags::NO_XDEV,
             ),

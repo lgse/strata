@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "文件“%{path}”属于其他用户",
   "The folder association did not change (current value: %{value})": "文件夹的默认打开方式未更改（当前值：%{value}）",
   "The folder check stopped unexpectedly": "文件夹检查意外停止",
+  "The folder is a mount point or a separate volume": "该文件夹是挂载点或独立的卷",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "文件夹已合并，但无法放回原处的原项目位于“%{folder}”：%{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "文件夹已合并，但无法从“%{folder}”中删除被替换的原项目：%{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "inotify 监视上限为 %{limit}，部分文件夹可能无法自动刷新。",
   "The installed package decides the release channel.": "发布渠道由已安装的软件包决定。",

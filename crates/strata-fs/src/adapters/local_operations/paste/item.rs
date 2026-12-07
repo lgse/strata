@@ -201,7 +201,7 @@ impl<'a> Sequential<'a> {
         if transfer.taken == Taken::Fail
             && case_variants::taken_by(&item.target, self.state.variants.earlier(item.index)).await
         {
-            transfer.taken = Taken::Number;
+            transfer.taken = self.state.variants.number_taken();
             transfer.aliased = true;
         }
         if !plan.request.move_sources {
@@ -211,7 +211,7 @@ impl<'a> Sequential<'a> {
             item.source.clone(),
             item.target.clone(),
             Moving::new(
-                transfer.taken,
+                transfer.taken.clone(),
                 plan.cancellable.clone(),
                 plan.copying.clone(),
             ),
@@ -413,7 +413,7 @@ impl Plan {
             item.source.clone(),
             item.target.clone(),
             NewCopy {
-                taken: transfer.taken,
+                taken: transfer.taken.clone(),
                 cancellable: self.cancellable.clone(),
                 progress: Some(self.progress.clone()),
                 names: self.names.clone(),
@@ -475,7 +475,7 @@ impl Plan {
         };
         // Keep Both's numbers go unreported; the engine reports a
         // name the mount refused from the planned one.
-        let saved_as = match (transfer.taken, planned) {
+        let saved_as = match (&transfer.taken, planned) {
             (Taken::Fail, Some(planned)) => self.destination.child(&planned.target),
             _ => target.clone(),
         };

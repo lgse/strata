@@ -128,3 +128,176 @@ fn archive_entry_detection_and_chained_rename_reporting() {
         );
     }
 }
+
+#[test]
+fn follow_renames_preserves_chain_invariants_across_cycles_and_orderings() {
+    let item = |req: &str, saved: &str, cause| RenamedItem {
+        requested: Location::local(format!("/copy/{req}")),
+        saved_as: Location::local(format!("/copy/{saved}")),
+        cause,
+    };
+    let follow = |renamed: Vec<RenamedItem>| {
+        let net_flow = |items: &[RenamedItem]| {
+            let mut flow = std::collections::HashMap::<Location, isize>::new();
+            for chain in items {
+                *flow.entry(chain.requested.clone()).or_default() += 1;
+                *flow.entry(chain.saved_as.clone()).or_default() -= 1;
+            }
+            flow.retain(|_, delta| *delta != 0);
+            flow
+        };
+        let expected_flow = net_flow(&renamed);
+        let mut report = TransferReport {
+            renamed,
+            ..TransferReport::default()
+        };
+        report.follow_renames();
+        let first = report.renamed.clone();
+        assert_eq!(
+            net_flow(&first),
+            expected_flow,
+            "net rename flow must be conserved"
+        );
+        report.follow_renames();
+        assert_eq!(report.renamed, first, "follow_renames must be idempotent");
+        for chain in &first {
+            assert_ne!(
+                chain.requested, chain.saved_as,
+                "self-rename left in output"
+            );
+        }
+        for left in &first {
+            for right in &first {
+                assert_ne!(
+                    left.saved_as, right.requested,
+                    "unchained adjacent pair left in output: {left:?} -> {right:?}"
+                );
+            }
+        }
+        first
+    };
+
+    let cycle_chain = [
+        item("a", "b", RenameCause::Taken),
+        item("b", "a", RenameCause::Alias),
+        item("a", "c", RenameCause::Invalid),
+        item("x", "a", RenameCause::TooLong),
+    ];
+    let expected = [item("x", "c", RenameCause::TooLong)];
+    let mut perm = [0, 1, 2, 3];
+    loop {
+        let input = perm.map(|i| cycle_chain[i].clone()).to_vec();
+        assert_eq!(follow(input), expected, "permutation {perm:?}");
+        if !next_permutation(&mut perm) {
+            break;
+        }
+    }
+
+    assert_eq!(
+        follow(vec![
+            item("a", "b", RenameCause::Taken),
+            item("b", "a", RenameCause::Alias),
+        ]),
+        []
+    );
+    assert_eq!(
+        follow(vec![
+            item("a", "b", RenameCause::Taken),
+            item("b", "c", RenameCause::Alias),
+            item("c", "a", RenameCause::Invalid),
+        ]),
+        []
+    );
+    assert_eq!(follow(vec![item("a", "a", RenameCause::Taken)]), []);
+
+    assert_eq!(
+        follow(vec![
+            item("a", "b", RenameCause::Taken),
+            item("b", "c", RenameCause::Alias),
+            item("c", "a", RenameCause::Invalid),
+            item("a", "d", RenameCause::Taken),
+            item("x", "a", RenameCause::TooLong),
+        ]),
+        [item("x", "d", RenameCause::TooLong)]
+    );
+
+    for order in [[0, 1, 2, 3], [1, 2, 0, 3], [0, 2, 1, 3], [2, 0, 1, 3]] {
+        let nested = [
+            item("a", "b", RenameCause::Taken),
+            item("b", "c", RenameCause::Alias),
+            item("c", "b", RenameCause::Invalid),
+            item("b", "a", RenameCause::TooLong),
+        ];
+        assert_eq!(
+            follow(order.map(|i| nested[i].clone()).to_vec()),
+            [],
+            "nested cycle order {order:?}"
+        );
+    }
+
+    // Self-renames do not hijack the cause of adjacent real renames.
+    assert_eq!(
+        follow(vec![
+            item("a", "a", RenameCause::Taken),
+            item("a", "b", RenameCause::Invalid),
+        ]),
+        [item("a", "b", RenameCause::Invalid)]
+    );
+    assert_eq!(
+        follow(vec![
+            item("a", "b", RenameCause::Invalid),
+            item("a", "a", RenameCause::Taken),
+        ]),
+        [item("a", "b", RenameCause::Invalid)]
+    );
+    assert_eq!(
+        follow(vec![
+            item("x", "a", RenameCause::TooLong),
+            item("a", "a", RenameCause::Taken),
+            item("a", "c", RenameCause::Invalid),
+        ]),
+        [item("x", "c", RenameCause::TooLong)]
+    );
+
+    assert_eq!(
+        follow(vec![
+            item("a", "c", RenameCause::Invalid),
+            item("a", "b", RenameCause::Taken),
+            item("b", "a", RenameCause::Alias),
+        ]),
+        [item("a", "c", RenameCause::Invalid)]
+    );
+    assert_eq!(
+        follow(vec![
+            item("a", "b", RenameCause::Taken),
+            item("x", "b", RenameCause::TooLong),
+            item("b", "a", RenameCause::Alias),
+            item("b", "c", RenameCause::Invalid),
+        ]),
+        [item("x", "c", RenameCause::TooLong)]
+    );
+    assert_eq!(
+        follow(vec![
+            item("a", "b", RenameCause::Invalid),
+            item("a", "b", RenameCause::Taken),
+            item("b", "a", RenameCause::Alias),
+        ]),
+        [item("a", "b", RenameCause::Invalid)]
+    );
+}
+
+fn next_permutation(slice: &mut [usize]) -> bool {
+    let Some(i) = (0..slice.len().saturating_sub(1))
+        .rev()
+        .find(|&i| slice[i] < slice[i + 1])
+    else {
+        return false;
+    };
+    let j = (i + 1..slice.len())
+        .rev()
+        .find(|&j| slice[j] > slice[i])
+        .expect("pivot guarantees larger suffix element");
+    slice.swap(i, j);
+    slice[i + 1..].reverse();
+    true
+}

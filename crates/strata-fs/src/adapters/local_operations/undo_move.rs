@@ -256,6 +256,7 @@ impl UndoMove {
         let copying = Copying {
             progress: Some(self.progress.clone()),
             names: self.names.clone(),
+            unlinks: Some(self.settling.unlinks()),
             ..Copying::default()
         };
         if item.conflict != TransferConflict::ReplaceExisting {

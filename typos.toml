@@ -79,6 +79,8 @@ criticals = "criticals"
 shft = "shft"
 # Yann Collet, named in the bundled zstd notice.
 Collet = "Collet"
+# GLib's `glib::FileError::Acces` (EACCES) enum variant.
+Acces = "Acces"
 
 # Patch files (the QA mutation patches and the toolkit patches): `git diff` writes an `index`
 # line of abbreviated hashes and copies the hunk's enclosing line, cut, after each `@@` header.

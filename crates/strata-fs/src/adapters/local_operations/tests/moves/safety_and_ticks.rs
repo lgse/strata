@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::sync::atomic::AtomicUsize;
+use std::sync::{Condvar, Mutex, atomic::AtomicUsize};
 
 use super::*;
 
@@ -269,7 +269,7 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
             0,
             move || w3.store(fq::autodisable_serverino(&at), Ordering::Release),
         );
-        for name in ["a", "b", "a", "b"] {
+        for name in ["a", "b", "a", "b", "a", "b"] {
             let (d, c, p, probe) = (
                 deleting.clone(),
                 checked.clone(),
@@ -277,7 +277,7 @@ fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn E
                 root.path().join("probe"),
             );
             q = q_before(q, Op::Stat, name, 0, move || {
-                if d.load(Ordering::Acquire) && c.fetch_add(1, Ordering::SeqCst) == 1 {
+                if d.load(Ordering::Acquire) && c.fetch_add(1, Ordering::SeqCst) == 2 {
                     let b = fs::metadata(&p).expect("ok");
                     wait_later_ctime(&probe, &b);
                     fs::write(&p, b"LINKED").expect("ok");
@@ -1227,6 +1227,225 @@ fn coarse_ticks_kernel_ticks_inode_numbers_and_renumbered_copies() -> Result<(),
             "source folder must not be deleted when copy was replaced"
         );
         assert_eq!(reported(&ev).kept, [kept(src, KC::CopyGone)]);
+    }
+    Ok(())
+}
+
+fn wait_for_signal(signal: &(Mutex<bool>, Condvar), case: &str) {
+    let (lock, cvar) = signal;
+    let (done, _) = cvar
+        .wait_timeout_while(lock.lock().expect("lock"), Duration::from_secs(5), |done| {
+            !*done
+        })
+        .expect("wait");
+    assert!(
+        *done,
+        "{case}: Role::First never finished before Role::Later"
+    );
+}
+
+#[test]
+fn hardlink_modified_between_first_and_later_keeps_all_source_links() -> Result<(), Box<dyn Error>>
+{
+    let _serial = serial()?;
+    let hour = an_hour_ago()?;
+    for (case, conflict, restore_mtime, coarse) in [
+        ("modified", TC::FailIfExists, false, false),
+        ("merge modified", TC::Merge, false, false),
+        ("restored mtime", TC::FailIfExists, true, false),
+        ("same coarse tick", TC::FailIfExists, false, true),
+    ] {
+        let tick = SystemTime::now() - Duration::from_secs(1);
+        let _clk = coarse.then(|| ClockGuard::set(tick));
+        let _k = coarse.then(|| KernelGuard::set(Some((6, 12, 0))));
+        let (root, src_dir, dst) = dirs()?;
+        let folder = src_dir.join("folder");
+        fs::create_dir(&folder)?;
+        if conflict == TC::Merge {
+            fs::create_dir(dst.join("folder"))?;
+        }
+        let (link_a, link_b) = (folder.join("link-a"), folder.join("link-b"));
+        fs::write(&link_a, b"old")?;
+        if !coarse {
+            set_times(&link_a, hour, 0)?;
+        }
+        fs::hard_link(&link_a, &link_b)?;
+
+        let first_done = Arc::new((Mutex::new(false), Condvar::new()));
+        let signal = first_done.clone();
+        let dq = q_after(qd(), Op::Close, "link-*", 0, move || {
+            *signal.0.lock().expect("lock") = true;
+            signal.1.notify_all();
+        });
+        let (wait, target, probe) = (first_done, link_a.clone(), root.path().join("probe"));
+        let new_bytes: &[u8] = if restore_mtime || coarse {
+            b"new"
+        } else {
+            b"new-content"
+        };
+        let sq = q_before(
+            Quirks {
+                coarse_clock: coarse.then_some(tick),
+                ..Quirks::ext4()
+            },
+            Op::OpenSource,
+            "link-*",
+            1,
+            move || {
+                wait_for_signal(&wait, case);
+                let before = fs::metadata(&target).expect("before");
+                if restore_mtime {
+                    wait_later_ctime(&probe, &before);
+                }
+                fs::write(&target, new_bytes).expect("rewrite");
+                if restore_mtime {
+                    put_times_back(&target, &before).expect("restore mtime");
+                }
+            },
+        );
+
+        let _m = fq_pair(&src_dir, sq, &dst, dq);
+        let ev = run_move(&dst, &folder, conflict);
+        assert_pasted(&ev, case);
+
+        let moved = dst.join("folder");
+        let (dst_a, dst_b) = (moved.join("link-a"), moved.join("link-b"));
+        assert!(
+            fs::read(&dst_a)? == b"old"
+                && fs::read(&dst_b)? == b"old"
+                && fs::metadata(&dst_a)?.ino() == fs::metadata(&dst_b)?.ino(),
+            "{case}: destination links should hold the copied bytes on one inode"
+        );
+        assert!(
+            link_a.exists()
+                && link_b.exists()
+                && fs::read(&link_a)? == new_bytes
+                && fs::read(&link_b)? == new_bytes,
+            "{case}: both modified source hardlinks must be preserved"
+        );
+        assert_eq!(
+            kept_in_order(reported(&ev).kept),
+            [kept(link_a, KC::Changed), kept(link_b, KC::Changed)],
+            "{case}: both source links must be reported kept as Changed"
+        );
+    }
+    Ok(())
+}
+
+fn evict_staged_on_close(
+    mut quirks: Quirks,
+    copy: &Path,
+    evicted: &Arc<AtomicUsize>,
+    targets: &[(&'static str, &'static [&'static str])],
+) -> Quirks {
+    for &(name, rels) in targets {
+        let (dir, count) = (copy.to_path_buf(), evicted.clone());
+        quirks = q_after(quirks, Op::Close, name, 0, move || {
+            for entry in fs::read_dir(&dir).expect("read destination") {
+                let stage = entry.expect("stage entry").path();
+                if stage.join(rels[0]).exists() {
+                    for rel in rels {
+                        fq::renumbered(&stage.join(rel));
+                    }
+                    count.fetch_add(1, Ordering::AcqRel);
+                    return;
+                }
+            }
+        });
+    }
+    quirks
+}
+
+#[test]
+fn merge_move_on_vfat_preserves_copy_digest() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let epoch = SystemTime::UNIX_EPOCH;
+    let sec = SystemTime::now().duration_since(epoch)?.as_secs() / 2 * 2;
+    let _clk = ClockGuard::set(epoch + Duration::from_secs(sec) + Duration::from_millis(500));
+
+    for (case, evict, overwrite) in [
+        ("direct child overwritten", false, Some(("f", &b"XXXX"[..]))),
+        (
+            "nested child overwritten",
+            false,
+            Some(("sub/g", &b"YYYY"[..])),
+        ),
+        (
+            "evicted direct child overwritten",
+            true,
+            Some(("f", &b"XXXX"[..])),
+        ),
+        (
+            "evicted nested child overwritten",
+            true,
+            Some(("sub/g", &b"YYYY"[..])),
+        ),
+        ("evicted unmodified", true, None),
+        ("unmodified", false, None),
+    ] {
+        let (_r, sources, dst) = dirs()?;
+        let (src, copy) = (sources.join("folder"), dst.join("folder"));
+        write_files(&src, &[("f", "orig"), ("sub/g", "deep")])?;
+        write_files(&copy, &[("stays.txt", "stays")])?;
+        for rel in ["f", "sub/g"] {
+            set_times(&src.join(rel), sec, 0)?;
+        }
+
+        let hooked = Arc::new(AtomicBool::new(false));
+        let h2 = hooked.clone();
+        let target = overwrite.map(|(rel, bytes)| (copy.join(rel), bytes));
+        let mut dq = q_after(Quirks::vfat(), Op::Rename, "sub", 0, move || {
+            if let Some((path, bytes)) = &target {
+                let before = fs::metadata(path).expect("metadata before overwrite");
+                fs::write(path, bytes).expect("overwrite destination copy");
+                put_times_back(path, &before).expect("restore mtime");
+            }
+            h2.store(true, Ordering::Release);
+        });
+        let evicted = Arc::new(AtomicUsize::new(0));
+        if evict {
+            dq = evict_staged_on_close(
+                dq,
+                &copy,
+                &evicted,
+                &[("f", &["f"]), ("g", &["sub/g", "sub"])],
+            );
+        }
+        let _m = fq_pair(&sources, Quirks::ext4(), &dst, dq);
+        let ev = run_move(&dst, &src, TC::Merge);
+        assert_pasted(&ev, case);
+        assert!(hooked.load(Ordering::Acquire), "{case}: rename hook ran");
+        assert_eq!(
+            evicted.load(Ordering::Acquire),
+            if evict { 2 } else { 0 },
+            "{case}: evicted"
+        );
+
+        if let Some((rel, bytes)) = overwrite {
+            assert_eq!(fs::read(copy.join(rel))?, bytes, "{case}: copy overwritten");
+            assert_eq!(fs::read(src.join("f"))?, b"orig", "{case}: src/f kept");
+            assert_eq!(
+                fs::read(src.join("sub/g"))?,
+                b"deep",
+                "{case}: src/sub/g kept"
+            );
+            assert_eq!(
+                reported(&ev).kept,
+                [kept(src, KC::CopyGone)],
+                "{case}: kept as CopyGone"
+            );
+        } else {
+            assert!(!src.exists(), "{case}: unmodified source deleted");
+            assert!(
+                reported(&ev).kept.is_empty(),
+                "{case}: unmodified keeps nothing"
+            );
+            assert_files(
+                &copy,
+                &[("f", "orig"), ("sub/g", "deep"), ("stays.txt", "stays")],
+                case,
+            )?;
+        }
     }
     Ok(())
 }

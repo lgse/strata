@@ -101,9 +101,12 @@ impl VolumeTrash {
         self.0.join("info").join(format!("{n}.trashinfo"))
     }
     fn add_info(&self, n: &str, orig: &str) -> io::Result<()> {
+        self.add_info_at(n, orig, "2026-01-01T00:00:00")
+    }
+    fn add_info_at(&self, n: &str, orig: &str, deletion_date: &str) -> io::Result<()> {
         fs::write(
             self.info(n),
-            format!("[Trash Info]\nPath={orig}\nDeletionDate=2026-01-01T00:00:00\n"),
+            format!("[Trash Info]\nPath={orig}\nDeletionDate={deletion_date}\n"),
         )
     }
 }
