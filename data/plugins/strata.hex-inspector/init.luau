@@ -111,8 +111,7 @@ local function try_parse_hex_pattern(query: string): string?
 	if not string.match(compact, "^[0-9a-fA-F]+$") then
 		return nil
 	end
-	-- Require either 0x prefix, whitespace-separated pairs, or >= 4 hex chars to avoid matching short words like "dead" accidentally?
-	-- Wait: matching both hex bytes and ASCII catches both cleanly; checking space or 0x or >= 2 hex bytes works great.
+	-- Require 0x prefix, whitespace-separated pairs, or >= 2 byte pairs to avoid matching short ASCII tokens.
 	if not explicit_hex and not string.find(trimmed, "%s") and #compact < 4 then
 		return nil
 	end
@@ -365,11 +364,6 @@ function M.open(ctx: PreviewCtx): HexState?
 		find_index = 0,
 	}
 	load_current_page(state)
-	-- Keep file_size consistent with actual bytes read when host mocks report smaller/larger sizes.
-	local actual = buffer.len(state.page_buf)
-	if state.file_size == 0 and actual > 0 then
-		state.file_size = actual
-	end
 	return state
 end
 

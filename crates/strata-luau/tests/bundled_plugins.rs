@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value, json};
 use strata_luau::{
     HostError, HostResult, PluginHostBridge, PluginLoadOptions, PluginManager, ProcessRunOutput,
-    ProcessRunRequest,
+    ProcessRunRequest, ThemeInfo,
 };
 use strata_plugin_ir::{
     BadgeTone, CanvasOp, ImageSource, PanelCtx, PluginFindStatus, PluginHealth,
@@ -51,6 +51,7 @@ struct FixtureHost {
     clipboard: Mutex<Vec<String>>,
     process_calls: Mutex<Vec<ProcessRunRequest>>,
     process_handler: Option<ProcessHandler>,
+    theme: ThemeInfo,
 }
 
 impl FixtureHost {
@@ -60,6 +61,7 @@ impl FixtureHost {
             clipboard: Mutex::new(Vec::new()),
             process_calls: Mutex::new(Vec::new()),
             process_handler: None,
+            theme: ThemeInfo::default(),
         }
     }
 
@@ -68,6 +70,11 @@ impl FixtureHost {
         handler: impl Fn(&ProcessRunRequest) -> HostResult<ProcessRunOutput> + Send + Sync + 'static,
     ) -> Self {
         self.process_handler = Some(Box::new(handler));
+        self
+    }
+
+    fn with_theme(mut self, theme: ThemeInfo) -> Self {
+        self.theme = theme;
         self
     }
 
@@ -130,6 +137,10 @@ impl PluginHostBridge for FixtureHost {
             Some(handler) => handler(&request),
             None => Err(HostError::Unsupported("process_run".to_owned())),
         }
+    }
+
+    fn theme_info(&self) -> ThemeInfo {
+        self.theme.clone()
     }
 }
 
@@ -239,6 +250,25 @@ fn find_dropdown(node: &ViewNode) -> Option<(&str, Vec<&str>)> {
         | ViewNode::Box { children, .. }
         | ViewNode::Scroll { children, .. }
         | ViewNode::Grid { children, .. } => children.iter().find_map(find_dropdown),
+        _ => None,
+    }
+}
+
+fn find_button_disabled(node: &ViewNode, target_label: &str) -> Option<bool> {
+    match node {
+        ViewNode::Button {
+            label: Some(label),
+            disabled,
+            ..
+        } if label == target_label => Some(*disabled),
+        ViewNode::Row { children, .. }
+        | ViewNode::Col { children, .. }
+        | ViewNode::Stack { children, .. }
+        | ViewNode::Box { children, .. }
+        | ViewNode::Scroll { children, .. }
+        | ViewNode::Grid { children, .. } => children
+            .iter()
+            .find_map(|c| find_button_disabled(c, target_label)),
         _ => None,
     }
 }
@@ -1106,4 +1136,270 @@ fn sqlite_preview_rejects_non_sqlite_db_and_falls_back_without_cli() {
     assert!(texts.contains(&"UTF-8"));
     assert!(texts.contains(&"WAL"));
     assert!(texts.contains(&"3.45.1"));
+}
+
+#[test]
+fn sqlite_preview_pagination_exact_boundary_cli_separator_and_utf8_truncation() {
+    let header = build_synthetic_sqlite_header();
+    let db_file = file_info("-dash.sqlite3", "application/vnd.sqlite3", 4096);
+    let long_utf8 = "日本語テスト文字列".repeat(8); // 72 chars (> 40)
+
+    let host = Arc::new(FixtureHost::new(header).with_process(move |req| {
+        // Verify "--" terminates CLI flags before the database path.
+        assert_eq!(req.args.first().map(String::as_str), Some("-readonly"));
+        assert_eq!(req.args.get(1).map(String::as_str), Some("-json"));
+        assert_eq!(req.args.get(2).map(String::as_str), Some("--"));
+        let sql = req.args.get(4).map(String::as_str).unwrap_or("");
+        let stdout = if sql.contains("sqlite_master") {
+            r#"[{"name":"audit\"log","type":"table","sql":"CREATE TABLE \"audit\"\"log\" (note TEXT)"}]"#
+                .to_owned()
+        } else {
+            assert!(
+                sql.contains("\"audit\"\"log\""),
+                "special table name must be double-quote escaped, got: {sql}"
+            );
+            // Return exactly max_rows (10) rows including long multi-byte UTF-8 and an unpaired surrogate.
+            let mut rows = Vec::new();
+            rows.push(format!(r#"{{"note":"{long_utf8}"}}"#));
+            rows.push(r#"{"note":"bad\uD800surrogate"}"#.to_owned());
+            for i in 3..=10 {
+                rows.push(format!(r#"{{"note":"row-{i}"}}"#));
+            }
+            format!("[{}]", rows.join(","))
+        };
+        Ok(ProcessRunOutput {
+            exit_code: 0,
+            stdout,
+            stderr: String::new(),
+            timed_out: false,
+        })
+    }));
+
+    let mut mgr = load_bundled_manager(host);
+    let mut cfg = Map::new();
+    cfg.insert("max_rows".into(), json!(10));
+    let PluginPreviewOutput::Panel(panel) = mgr
+        .open_preview(
+            "strata.sqlite-preview",
+            &preview_ctx(db_file, cfg),
+            no_cancel(),
+        )
+        .expect("sqlite open")
+    else {
+        panic!("expected Panel output");
+    };
+
+    // Exactly max_rows returned (not max_rows + 1) => no next page, Next button disabled.
+    assert_eq!(find_button_disabled(&panel.node, "Next"), Some(true));
+    let (rows_text, _) = first_code_block(&panel.node);
+    assert!(rows_text.contains('…'));
+    assert!(rows_text.contains("bad\u{FFFD}surrogate"));
+}
+
+#[test]
+fn font_preview_utf8_sanitization_head_version_theme_tokens_and_magick_hardening() {
+    // Build a font with:
+    // - no nameID 5 (should preserve head version "2.000")
+    // - long multi-byte UTF-8 license (> 140 chars)
+    // - unpaired UTF-16BE surrogate in family name
+    // - MacRoman raw high byte 0xA9 in subfamily
+    let long_license = "許可ライセンス文言".repeat(25);
+    let mut name_table = Vec::new();
+    let entries_count: u16 = 3;
+    let storage_offset = 6 + entries_count * 12;
+    name_table.extend_from_slice(&0_u16.to_be_bytes());
+    name_table.extend_from_slice(&entries_count.to_be_bytes());
+    name_table.extend_from_slice(&storage_offset.to_be_bytes());
+
+    let mut strings = Vec::new();
+    // 1) Family (nameID 1, Windows UTF-16BE) with an unpaired high surrogate 0xD800
+    let mut family_bytes = Vec::new();
+    for u in [b'A' as u16, 0xD800_u16, b'Z' as u16] {
+        family_bytes.extend_from_slice(&u.to_be_bytes());
+    }
+    let fam_off = strings.len() as u16;
+    strings.extend_from_slice(&family_bytes);
+    for v in [3_u16, 1, 0x0409, 1, family_bytes.len() as u16, fam_off] {
+        name_table.extend_from_slice(&v.to_be_bytes());
+    }
+
+    // 2) Subfamily (nameID 2, MacRoman platform 1) containing high byte 0xA9
+    let mac_bytes = b"Reg\xA9ular";
+    let mac_off = strings.len() as u16;
+    strings.extend_from_slice(mac_bytes);
+    for v in [1_u16, 0, 0, 2, mac_bytes.len() as u16, mac_off] {
+        name_table.extend_from_slice(&v.to_be_bytes());
+    }
+
+    // 3) License (nameID 13, Windows UTF-16BE) with > 140 multi-byte characters
+    let lic_bytes: Vec<u8> = long_license
+        .encode_utf16()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let lic_off = strings.len() as u16;
+    strings.extend_from_slice(&lic_bytes);
+    for v in [3_u16, 1, 0x0409, 13, lic_bytes.len() as u16, lic_off] {
+        name_table.extend_from_slice(&v.to_be_bytes());
+    }
+    name_table.extend_from_slice(&strings);
+
+    let tables: [(&[u8; 4], Vec<u8>); 2] = [
+        (b"head", build_head_table(1000, 0, -200, 800, 800)),
+        (b"name", name_table),
+    ];
+    let mut ttf = Vec::new();
+    ttf.extend_from_slice(&0x0001_0000_u32.to_be_bytes());
+    ttf.extend_from_slice(&(tables.len() as u16).to_be_bytes());
+    ttf.extend_from_slice(&32_u16.to_be_bytes());
+    ttf.extend_from_slice(&1_u16.to_be_bytes());
+    ttf.extend_from_slice(&0_u16.to_be_bytes());
+    let mut off = (12 + tables.len() * 16) as u32;
+    for (tag, data) in &tables {
+        ttf.extend_from_slice(*tag);
+        ttf.extend_from_slice(&0_u32.to_be_bytes());
+        ttf.extend_from_slice(&off.to_be_bytes());
+        ttf.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        off += data.len() as u32;
+    }
+    for (_, data) in &tables {
+        ttf.extend_from_slice(data);
+    }
+
+    let custom_theme = ThemeInfo {
+        is_light: false,
+        name: "custom".to_owned(),
+        tokens: BTreeMap::from([
+            ("surface".to_owned(), "#123456".to_owned()),
+            ("text_base".to_owned(), "#abcdef".to_owned()),
+            ("accent".to_owned(), "#fedcba".to_owned()),
+        ]),
+    };
+
+    let host = Arc::new(
+        FixtureHost::new(ttf.clone())
+            .with_theme(custom_theme.clone())
+            .with_process(|req| {
+                // Verify ImageMagick hardening & theme token colors
+                assert!(req.args.iter().any(|a| a == "#123456"));
+                assert!(req.args.iter().any(|a| a == "#abcdef"));
+                assert!(req.args.iter().any(|a| a == "./-evil.ttf"));
+                assert!(req.args.iter().any(|a| a == "label:\\@secret %%d"));
+                Err(HostError::Unsupported("force fallback rgba".to_owned()))
+            }),
+    );
+    let mut mgr = load_bundled_manager(host);
+    let mut file = file_info("-evil.ttf", "font/ttf", ttf.len() as u64);
+    file.path = "-evil.ttf".to_owned();
+    let mut cfg = Map::new();
+    cfg.insert("sample_text".into(), json!("@secret %d"));
+
+    let simple = expect_simple(
+        mgr.open_preview("strata.font-preview", &preview_ctx(file, cfg), no_cancel())
+            .expect("font preview"),
+    );
+
+    assert!(
+        simple
+            .info
+            .iter()
+            .any(|r| r.label == "FAMILY" && r.value == "A\u{FFFD}Z")
+    );
+    assert!(
+        simple
+            .info
+            .iter()
+            .any(|r| r.label == "STYLE" && r.value == "Reg\u{FFFD}ular")
+    );
+    assert!(
+        simple
+            .info
+            .iter()
+            .any(|r| r.label == "VERSION" && r.value == "2.000")
+    );
+    let lic_row = simple
+        .info
+        .iter()
+        .find(|r| r.label == "LICENSE")
+        .expect("license row");
+    assert!(lic_row.value.ends_with('…'));
+    assert_eq!(lic_row.value.chars().count(), 141);
+
+    // Verify RGBA fallback pixel banner used the custom theme tokens (#fedcba top bar, #123456 bg)
+    match simple.image.expect("rgba fallback").source {
+        ImageSource::Rgba { width, bytes, .. } => {
+            assert_eq!(&bytes[0..4], &[0xFE, 0xDC, 0xBA, 0xFF]);
+            let bg_pixel = (10 * width as usize + 10) * 4;
+            assert_eq!(&bytes[bg_pixel..bg_pixel + 4], &[0x12, 0x34, 0x56, 0xFF]);
+        }
+        other => panic!("expected Rgba fallback, got {other:?}"),
+    }
+}
+
+#[test]
+fn cert_preview_rejects_zero_prefixed_plain_text_and_hardens_dash_paths() {
+    // Plain text starting with '0' (0x30) + valid single-byte length (e.g. '0\x05hello' or all '0's)
+    // must NOT be misclassified as ASN.1 DER X.509.
+    for payload in [
+        b"0\x05hello world".as_slice(),
+        b"0000000000000000000000000000000000000000000000000000".as_slice(),
+    ] {
+        let mut mgr = load_bundled_manager(Arc::new(FixtureHost::new(payload.to_vec())));
+        let out = mgr
+            .open_preview(
+                "strata.cert-preview",
+                &preview_ctx(
+                    file_info(
+                        "zeros.der",
+                        "application/octet-stream",
+                        payload.len() as u64,
+                    ),
+                    Map::new(),
+                ),
+                no_cancel(),
+            )
+            .expect("plain text fallback");
+        assert_eq!(out, PluginPreviewOutput::Fallback);
+    }
+
+    // Relative path starting with "-" must be prefixed with "./" before passing to openssl -in.
+    let pem_bytes = build_synthetic_pem_cert();
+    let host = Arc::new(FixtureHost::new(pem_bytes.clone()).with_process(|req| {
+        assert_eq!(req.program, "openssl");
+        let in_idx = req
+            .args
+            .iter()
+            .position(|a| a == "-in")
+            .expect("-in flag expected");
+        assert_eq!(
+            req.args.get(in_idx + 1).map(String::as_str),
+            Some("./-cert.pem")
+        );
+        Ok(ProcessRunOutput {
+            exit_code: 0,
+            stdout: "subject=CN = dash.example\nSHA256 Fingerprint=DE:AD\n".to_owned(),
+            stderr: String::new(),
+            timed_out: false,
+        })
+    }));
+    let mut mgr = load_bundled_manager(host);
+    let mut file = file_info(
+        "-cert.pem",
+        "application/x-x509-ca-cert",
+        pem_bytes.len() as u64,
+    );
+    file.path = "-cert.pem".to_owned();
+    let simple = expect_simple(
+        mgr.open_preview(
+            "strata.cert-preview",
+            &preview_ctx(file, Map::new()),
+            no_cancel(),
+        )
+        .expect("dash path cert preview"),
+    );
+    assert!(
+        simple
+            .info
+            .iter()
+            .any(|r| r.label == "SUBJECT" && r.value == "CN = dash.example")
+    );
 }

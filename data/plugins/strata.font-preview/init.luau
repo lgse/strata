@@ -112,7 +112,7 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 	end
 
 	if meta.license then
-		table.insert(info, { label = "LICENSE", value = string.sub(meta.license, 1, 140) })
+		table.insert(info, { label = "LICENSE", value = specimen.truncate_utf8(meta.license, 140, "…") })
 	end
 
 	local notices: { string } = {}

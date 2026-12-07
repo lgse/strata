@@ -179,16 +179,121 @@ local function draw_text(
 	end
 end
 
+local function truncate_utf8(text: string, max_chars: number, suffix: string?): string
+	local char_len = utf8.len(text)
+	if char_len then
+		if char_len <= max_chars then
+			return text
+		end
+		local cut = utf8.offset(text, max_chars + 1)
+		if cut then
+			return string.sub(text, 1, cut - 1) .. (suffix or "")
+		end
+		return text
+	end
+	if #text <= max_chars then
+		return text
+	end
+	local cut = max_chars
+	while cut > 0 do
+		local b = string.byte(text, cut + 1)
+		if not b or b < 0x80 or b >= 0xC0 then
+			break
+		end
+		cut -= 1
+	end
+	return string.sub(text, 1, cut) .. (suffix or "")
+end
+
+M.truncate_utf8 = truncate_utf8
+
+local function read_theme_tokens(): { [string]: string }?
+	local ok, tokens = pcall(strata.theme.tokens)
+	if ok and type(tokens) == "table" then
+		for _, _ in tokens do
+			return tokens
+		end
+	end
+	return nil
+end
+
+local function parse_hex_rgb(hex: string?): (number?, number?, number?)
+	if type(hex) ~= "string" then
+		return nil, nil, nil
+	end
+	local clean = string.match(hex, "^#?([0-9a-fA-F]+)$")
+	if not clean then
+		return nil, nil, nil
+	end
+	if #clean == 6 or #clean == 8 then
+		local r = tonumber(string.sub(clean, 1, 2), 16)
+		local g = tonumber(string.sub(clean, 3, 4), 16)
+		local b = tonumber(string.sub(clean, 5, 6), 16)
+		return r, g, b
+	elseif #clean == 3 then
+		local r = tonumber(string.sub(clean, 1, 1), 16)
+		local g = tonumber(string.sub(clean, 2, 2), 16)
+		local b = tonumber(string.sub(clean, 3, 3), 16)
+		if r and g and b then
+			return r * 17, g * 17, b * 17
+		end
+	end
+	return nil, nil, nil
+end
+
+local function resolve_rgb(
+	tokens: { [string]: string }?,
+	key: string,
+	dr: number,
+	dg: number,
+	db: number
+): (number, number, number)
+	if tokens then
+		local r, g, b = parse_hex_rgb(tokens[key])
+		if r and g and b then
+			return r, g, b
+		end
+	end
+	return dr, dg, db
+end
+
+local function resolve_hex(tokens: { [string]: string }?, key: string, default_hex: string): string
+	if tokens then
+		local r, g, b = parse_hex_rgb(tokens[key])
+		if r and g and b then
+			return string.format("#%02x%02x%02x", r, g, b)
+		end
+	end
+	return default_hex
+end
+
+local function safe_magick_path(path: string): string
+	if string.sub(path, 1, 1) == "-" or string.sub(path, 1, 1) == "@" then
+		return "./" .. path
+	end
+	return path
+end
+
+local function sanitize_magick_label(text: string): string
+	local escaped = string.gsub(text, "%%", "%%%%")
+	if string.sub(escaped, 1, 1) == "@" then
+		escaped = "\\" .. escaped
+	end
+	return escaped
+end
+
 function M.try_render_magick(
 	file_path: string,
 	sample_text: string,
 	font_size: number,
 	is_light: boolean
 ): buffer?
-	local bg = if is_light then "#f6f7f9" else "#181a1f"
-	local fg = if is_light then "#1c2026" else "#e6e9ef"
+	local tokens = read_theme_tokens()
+	local bg = resolve_hex(tokens, "surface", if is_light then "#f6f7f9" else "#181a1f")
+	local fg = resolve_hex(tokens, "text_base", if is_light then "#1c2026" else "#e6e9ef")
 	local clamped_size = math.max(12, math.min(72, math.floor(font_size)))
-	local text = string.sub(sample_text, 1, 160)
+	local text = sanitize_magick_label(truncate_utf8(sample_text, 160))
+	local safe_path = safe_magick_path(file_path)
 	local candidates = { "magick", "convert" }
 
 	for _, prog in candidates do
@@ -200,7 +305,7 @@ function M.try_render_magick(
 				"-fill",
 				fg,
 				"-font",
-				file_path,
+				safe_path,
 				"-pointsize",
 				tostring(clamped_size),
 				"-bordercolor",
@@ -237,19 +342,26 @@ function M.render_fallback_rgba(
 	local height = 132
 	local buf = buffer.create(width * height * 4)
 
-	local bg_r, bg_g, bg_b = 26, 29, 36
-	local fg_r, fg_g, fg_b = 232, 236, 244
-	local muted_r, muted_g, muted_b = 138, 148, 166
-	local accent_r, accent_g, accent_b = 96, 165, 250
-	local rule_r, rule_g, rule_b = 58, 66, 82
+	local def_bg_r, def_bg_g, def_bg_b = 26, 29, 36
+	local def_fg_r, def_fg_g, def_fg_b = 232, 236, 244
+	local def_muted_r, def_muted_g, def_muted_b = 138, 148, 166
+	local def_accent_r, def_accent_g, def_accent_b = 96, 165, 250
+	local def_rule_r, def_rule_g, def_rule_b = 58, 66, 82
 
 	if is_light then
-		bg_r, bg_g, bg_b = 244, 246, 250
-		fg_r, fg_g, fg_b = 26, 32, 44
-		muted_r, muted_g, muted_b = 100, 112, 130
-		accent_r, accent_g, accent_b = 37, 99, 235
-		rule_r, rule_g, rule_b = 210, 218, 228
+		def_bg_r, def_bg_g, def_bg_b = 244, 246, 250
+		def_fg_r, def_fg_g, def_fg_b = 26, 32, 44
+		def_muted_r, def_muted_g, def_muted_b = 100, 112, 130
+		def_accent_r, def_accent_g, def_accent_b = 37, 99, 235
+		def_rule_r, def_rule_g, def_rule_b = 210, 218, 228
 	end
+
+	local tokens = read_theme_tokens()
+	local bg_r, bg_g, bg_b = resolve_rgb(tokens, "surface", def_bg_r, def_bg_g, def_bg_b)
+	local fg_r, fg_g, fg_b = resolve_rgb(tokens, "text_base", def_fg_r, def_fg_g, def_fg_b)
+	local muted_r, muted_g, muted_b = resolve_rgb(tokens, "text_muted", def_muted_r, def_muted_g, def_muted_b)
+	local accent_r, accent_g, accent_b = resolve_rgb(tokens, "accent", def_accent_r, def_accent_g, def_accent_b)
+	local rule_r, rule_g, rule_b = resolve_rgb(tokens, "border_muted", def_rule_r, def_rule_g, def_rule_b)
 
 	fill_rect(buf, width, height, 0, 0, width, height, bg_r, bg_g, bg_b, 255)
 	fill_rect(buf, width, height, 0, 0, width, 4, accent_r, accent_g, accent_b, 255)

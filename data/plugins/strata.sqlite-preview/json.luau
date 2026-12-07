@@ -6,8 +6,12 @@ local M = {}
 -- Distinct sentinel table representing JSON `null` so SQL NULL cells stay distinguishable.
 M.NULL = table.freeze({ __strata_json_null = true })
 
+local UTF8_REPLACEMENT = string.char(0xEF, 0xBF, 0xBD)
+
 local function encode_utf8(cp: number): string
-	if cp < 0x80 then
+	if cp < 0 or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF) then
+		return UTF8_REPLACEMENT
+	elseif cp < 0x80 then
 		return string.char(cp)
 	elseif cp < 0x800 then
 		return string.char(0xC0 + math.floor(cp / 64), 0x80 + (cp % 64))

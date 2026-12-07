@@ -110,8 +110,8 @@ local function inspect_asn1_cert(der: buffer): (boolean, string?)
 	end
 
 	local tbs_tag, tbs_off, tbs_len = read_der_tlv(der, outer_off)
-	if tbs_tag ~= 0x30 or not tbs_off or not tbs_len then
-		return true, nil
+	if tbs_tag ~= 0x30 or not tbs_off or not tbs_len or (tbs_off + tbs_len) > (outer_off + outer_len) then
+		return false, nil
 	end
 
 	local first_tag, first_off, first_len = read_der_tlv(der, tbs_off)

@@ -61,6 +61,30 @@ local function trim_control(s: string): string
 	return cleaned
 end
 
+local UTF8_REPLACEMENT = string.char(0xEF, 0xBF, 0xBD)
+
+local function encode_utf8_cp(cp: number): string
+	if cp < 0 or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF) then
+		return UTF8_REPLACEMENT
+	elseif cp < 0x80 then
+		return string.char(cp)
+	elseif cp < 0x800 then
+		return string.char(0xC0 + math.floor(cp / 64), 0x80 + (cp % 64))
+	elseif cp < 0x10000 then
+		return string.char(
+			0xE0 + math.floor(cp / 4096),
+			0x80 + (math.floor(cp / 64) % 64),
+			0x80 + (cp % 64)
+		)
+	end
+	return string.char(
+		0xF0 + math.floor(cp / 262144),
+		0x80 + (math.floor(cp / 4096) % 64),
+		0x80 + (math.floor(cp / 64) % 64),
+		0x80 + (cp % 64)
+	)
+end
+
 local function decode_utf16_be(buf: buffer, start_off: number, byte_len: number): string
 	local parts: { string } = {}
 	local limit = start_off + byte_len
@@ -79,36 +103,7 @@ local function decode_utf16_be(buf: buffer, start_off: number, byte_len: number)
 			end
 		end
 		if cp > 0 then
-			if cp < 0x80 then
-				table.insert(parts, string.char(cp))
-			elseif cp < 0x800 then
-				table.insert(
-					parts,
-					string.char(
-						0xC0 + math.floor(cp / 64),
-						0x80 + (cp % 64)
-					)
-				)
-			elseif cp < 0x10000 then
-				table.insert(
-					parts,
-					string.char(
-						0xE0 + math.floor(cp / 4096),
-						0x80 + (math.floor(cp / 64) % 64),
-						0x80 + (cp % 64)
-					)
-				)
-			else
-				table.insert(
-					parts,
-					string.char(
-						0xF0 + math.floor(cp / 262144),
-						0x80 + (math.floor(cp / 4096) % 64),
-						0x80 + (math.floor(cp / 64) % 64),
-						0x80 + (cp % 64)
-					)
-				)
-			end
+			table.insert(parts, encode_utf8_cp(cp))
 		end
 	end
 	return trim_control(table.concat(parts))
@@ -120,7 +115,18 @@ local function decode_ascii(buf: buffer, start_off: number, byte_len: number): s
 		return ""
 	end
 	local count = math.min(byte_len, avail)
-	return trim_control(buffer.readstring(buf, start_off, count))
+	local parts: { string } = {}
+	for i = 0, count - 1 do
+		local b = buffer.readu8(buf, start_off + i)
+		if b == 0 then
+			continue
+		elseif b < 0x80 then
+			table.insert(parts, string.char(b))
+		else
+			table.insert(parts, UTF8_REPLACEMENT)
+		end
+	end
+	return trim_control(table.concat(parts))
 end
 
 local function name_priority(platform_id: number, encoding_id: number, language_id: number): number
@@ -181,7 +187,7 @@ local function parse_name_table(buf: buffer, meta: FontMetadata)
 	meta.family = best_val[16] or best_val[1]
 	meta.subfamily = best_val[17] or best_val[2]
 	meta.full_name = best_val[4]
-	meta.version = best_val[5]
+	meta.version = best_val[5] or meta.version
 	meta.copyright = best_val[0]
 	meta.license = best_val[13]
 end
@@ -278,8 +284,8 @@ local function populate_tables(records: { [string]: TableRecord }, meta: FontMet
 end
 
 local function parse_sfnt_at(sfnt_offset: number, collection: boolean): FontMetadata?
-	local header = strata.file.read_bytes(sfnt_offset, 12)
-	if buffer.len(header) < 12 then
+	local ok_hdr, header = pcall(strata.file.read_bytes, sfnt_offset, 12)
+	if not ok_hdr or not header or buffer.len(header) < 12 then
 		return nil
 	end
 	local sfnt_magic = read_u32_be(header, 0)
@@ -294,7 +300,10 @@ local function parse_sfnt_at(sfnt_offset: number, collection: boolean): FontMeta
 	end
 
 	local dir_bytes = num_tables * 16
-	local dir_buf = strata.file.read_bytes(sfnt_offset + 12, dir_bytes)
+	local ok_dir, dir_buf = pcall(strata.file.read_bytes, sfnt_offset + 12, dir_bytes)
+	if not ok_dir or not dir_buf then
+		return nil
+	end
 	local records: { [string]: TableRecord } = {}
 	local available = math.floor(buffer.len(dir_buf) / 16)
 
@@ -334,24 +343,26 @@ local function parse_woff(header: buffer): FontMetadata?
 	local records: { [string]: TableRecord } = {}
 	local any_compressed = false
 	if num_tables > 0 and num_tables <= 512 then
-		local dir_buf = strata.file.read_bytes(44, num_tables * 20)
-		local available = math.floor(buffer.len(dir_buf) / 20)
-		for i = 0, available - 1 do
-			local off = i * 20
-			local tag = buffer.readstring(dir_buf, off, 4)
-			local tbl_offset = read_u32_be(dir_buf, off + 4)
-			local comp_len = read_u32_be(dir_buf, off + 8)
-			local orig_len = read_u32_be(dir_buf, off + 12)
-			local is_comp = comp_len ~= orig_len
-			if is_comp then
-				any_compressed = true
+		local ok_dir, dir_buf = pcall(strata.file.read_bytes, 44, num_tables * 20)
+		if ok_dir and dir_buf then
+			local available = math.floor(buffer.len(dir_buf) / 20)
+			for i = 0, available - 1 do
+				local off = i * 20
+				local tag = buffer.readstring(dir_buf, off, 4)
+				local tbl_offset = read_u32_be(dir_buf, off + 4)
+				local comp_len = read_u32_be(dir_buf, off + 8)
+				local orig_len = read_u32_be(dir_buf, off + 12)
+				local is_comp = comp_len ~= orig_len
+				if is_comp then
+					any_compressed = true
+				end
+				records[tag] = {
+					tag = tag,
+					offset = tbl_offset,
+					length = orig_len,
+					compressed = is_comp,
+				}
 			end
-			records[tag] = {
-				tag = tag,
-				offset = tbl_offset,
-				length = orig_len,
-				compressed = is_comp,
-			}
 		end
 	end
 

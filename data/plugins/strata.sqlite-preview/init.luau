@@ -143,7 +143,7 @@ end
 local function run_sqlite_json(file_path: string, sql: string): ({ any }?, boolean, string?)
 	local ok, out = pcall(strata.process.run, {
 		program = "sqlite3",
-		args = { "-readonly", "-json", file_path, sql },
+		args = { "-readonly", "-json", "--", file_path, sql },
 		timeout_ms = 4000,
 	})
 	if not ok or not out then
@@ -249,19 +249,43 @@ local function load_table_rows(state: SqliteState)
 		end
 	end
 
-	if #rows > state.max_rows then
-		state.has_more = true
-		while #rows > state.max_rows do
-			table.remove(rows)
-		end
-	elseif #rows == state.max_rows then
-		state.has_more = true
-	else
-		state.has_more = false
+	state.has_more = #rows > state.max_rows
+	while #rows > state.max_rows do
+		table.remove(rows)
 	end
 
 	state.rows = rows
 	state.columns = collect_columns(rows, state.show_rowids)
+end
+
+local function utf8_char_len(text: string): number
+	return utf8.len(text) or #text
+end
+
+local function truncate_utf8(text: string, max_chars: number, suffix: string): string
+	local char_len = utf8.len(text)
+	if char_len then
+		if char_len <= max_chars then
+			return text
+		end
+		local cut = utf8.offset(text, max_chars + 1)
+		if cut then
+			return string.sub(text, 1, cut - 1) .. suffix
+		end
+		return text
+	end
+	if #text <= max_chars then
+		return text
+	end
+	local cut = max_chars
+	while cut > 0 do
+		local b = string.byte(text, cut + 1)
+		if not b or b < 0x80 or b >= 0xC0 then
+			break
+		end
+		cut -= 1
+	end
+	return string.sub(text, 1, cut) .. suffix
 end
 
 local function format_cell(val: any, null_display: string): string
@@ -270,14 +294,14 @@ local function format_cell(val: any, null_display: string): string
 	end
 	local s = tostring(val)
 	s = string.gsub(s, "[\r\n\t]+", " ")
-	if #s > 40 then
-		return string.sub(s, 1, 39) .. "…"
+	if utf8_char_len(s) > 40 then
+		return truncate_utf8(s, 39, "…")
 	end
 	return s
 end
 
 local function pad_right(text: string, width: number): string
-	local pad = width - #text
+	local pad = width - utf8_char_len(text)
 	if pad <= 0 then
 		return text
 	end
@@ -295,7 +319,7 @@ local function format_rows_table(state: SqliteState): string
 
 	local widths: { number } = {}
 	for i, col in cols do
-		widths[i] = math.min(40, math.max(3, #col))
+		widths[i] = math.min(40, math.max(3, utf8_char_len(col)))
 	end
 
 	local formatted_rows: { { string } } = {}
@@ -303,8 +327,9 @@ local function format_rows_table(state: SqliteState): string
 		local cells: { string } = {}
 		for i, col in cols do
 			local text = format_cell(row[col], state.null_display)
-			if #text > widths[i] then
-				widths[i] = math.min(40, #text)
+			local char_w = utf8_char_len(text)
+			if char_w > widths[i] then
+				widths[i] = math.min(40, char_w)
 			end
 			table.insert(cells, text)
 		end

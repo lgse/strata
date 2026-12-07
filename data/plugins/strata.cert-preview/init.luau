@@ -152,6 +152,13 @@ local function parse_openssl_output(stdout: string): OpenSslDetails
 	return details
 end
 
+local function safe_cli_path(path: string): string
+	if string.sub(path, 1, 1) == "-" then
+		return "./" .. path
+	end
+	return path
+end
+
 local function run_openssl(
 	file_path: string,
 	inform: string,
@@ -164,7 +171,7 @@ local function run_openssl(
 		"-inform",
 		inform,
 		"-in",
-		file_path,
+		safe_cli_path(file_path),
 		"-noout",
 		"-subject",
 		"-issuer",
