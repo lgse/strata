@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "O arquivo “%{path}” pertence a outro usuário",
   "The folder association did not change (current value: %{value})": "A associação de pastas não foi alterada (valor atual: %{value})",
   "The folder check stopped unexpectedly": "A verificação da pasta parou inesperadamente",
+  "The folder is a mount point or a separate volume": "A pasta é um ponto de montagem ou um volume separado",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "As pastas foram mescladas, mas os originais que não puderam ser devolvidos ao lugar estão em “%{folder}”: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "As pastas foram mescladas, mas não foi possível remover os originais substituídos de “%{folder}”: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "O limite de monitoramento do inotify é %{limit}, então algumas pastas podem não ser atualizadas automaticamente.",
   "The installed package decides the release channel.": "O pacote instalado determina o canal de versões.",
@@ -937,6 +939,7 @@
   "package repository returned an invalid version": "o repositório de pacotes retornou uma versão inválida",
   "package repository version has no matching stable release": "a versão do repositório de pacotes não tem uma versão estável correspondente",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "O prlimit não foi encontrado em %{path}, então não é possível mostrar miniaturas nem prévias.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "O caminho de runtime do sandbox de pré-visualização não foi encontrado em %{path}. Verifique STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "o marcador de empacotamento do AUR contém um nome de pacote inválido",
   "the AUR packaging marker does not name a package": "o marcador de empacotamento do AUR não indica um pacote",
   "the AUR response exceeded the size limit": "a resposta do AUR excedeu o limite de tamanho",
@@ -1171,5 +1174,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}” não está mais lá, então a movimentação não pôde ser desfeita. O original substituído ainda está na Lixeira.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” não está mais lá, então a movimentação não pôde ser refeita. O original substituído ainda está na Lixeira.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Os itens movidos não estão mais lá, então a movimentação não pôde ser desfeita. Os originais substituídos ainda estão na Lixeira.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Os itens movidos não estão mais lá, então a movimentação não pôde ser refeita. Os originais substituídos ainda estão na Lixeira."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Os itens movidos não estão mais lá, então a movimentação não pôde ser refeita. Os originais substituídos ainda estão na Lixeira.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Abra Configurações → Diagnóstico para verificar o sandbox de pré-visualização."
 }

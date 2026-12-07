@@ -10,26 +10,10 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/lgse/strata"
 license=('MIT' 'LicenseRef-UnRAR')
 depends=(
-  'bubblewrap'
-  'fontconfig'
-  'glibc>=2.39'
-  'gstreamer>=1.20'
-  'gst-plugins-base'
-  'gtk4>=4.12'
-  'gtksourceview5'
-  'gvfs'
-  'poppler-glib'
+@DEPENDS@
 )
 optdepends=(
-  'ffmpeg: video previews'
-  'ffmpegthumbnailer: video thumbnails'
-  'gst-libav: additional media format playback'
-  'gst-plugins-good: media playback in previews'
-  'gvfs-smb: SMB network locations'
-  'imagemagick: RAW image previews'
-  'libraw: RAW image previews when ImageMagick is unavailable'
-  'squashfs-tools: AppImage icon thumbnails'
-  'xdg-terminal-exec: preferred Open in Terminal launcher (AUR)'
+@OPTDEPENDS@
 )
 provides=("strata=${pkgver}")
 conflicts=('strata' '@ALTERNATE@')

@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "Le fichier « %{path} » appartient à un autre utilisateur",
   "The folder association did not change (current value: %{value})": "L’association des dossiers n’a pas changé (valeur actuelle : %{value})",
   "The folder check stopped unexpectedly": "La vérification du dossier s’est arrêtée de manière inattendue",
+  "The folder is a mount point or a separate volume": "Le dossier est un point de montage ou un volume distinct",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "Les dossiers ont été fusionnés, mais les originaux qui n’ont pas pu être remis en place se trouvent dans « %{folder} » : %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "Les dossiers ont été fusionnés, mais les originaux remplacés n’ont pas pu être supprimés de « %{folder} » : %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "La limite de surveillance inotify est de %{limit}, donc certains dossiers peuvent ne pas s’actualiser automatiquement.",
   "The installed package decides the release channel.": "Le paquet installé détermine le canal de publication.",
@@ -937,6 +939,7 @@
   "package repository returned an invalid version": "le dépôt de paquets a renvoyé une version non valide",
   "package repository version has no matching stable release": "la version du dépôt de paquets n’a pas de version stable correspondante",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "prlimit est introuvable à l’emplacement %{path}, donc aucune miniature ni aucun aperçu ne peut s’afficher.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "Le chemin d’exécution du bac à sable d’aperçu est introuvable à l’emplacement %{path}. Vérifiez STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "le marqueur de paquet AUR contient un nom de paquet non valide",
   "the AUR packaging marker does not name a package": "le marqueur de paquet AUR ne nomme aucun paquet",
   "the AUR response exceeded the size limit": "la réponse de l’AUR dépasse la taille maximale",
@@ -1171,5 +1174,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "« %{name} » ne s’y trouve plus, le déplacement n’a donc pas pu être annulé. L’original remplacé est toujours dans la corbeille.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "« %{name} » ne s’y trouve plus, le déplacement n’a donc pas pu être rétabli. L’original remplacé est toujours dans la corbeille.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être annulé. Leurs originaux remplacés sont toujours dans la corbeille.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être rétabli. Leurs originaux remplacés sont toujours dans la corbeille."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être rétabli. Leurs originaux remplacés sont toujours dans la corbeille.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Ouvrez Réglages → Diagnostics pour vérifier le bac à sable d’aperçu."
 }

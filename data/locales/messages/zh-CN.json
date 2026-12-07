@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "文件“%{path}”属于其他用户",
   "The folder association did not change (current value: %{value})": "文件夹的默认打开方式未更改（当前值：%{value}）",
   "The folder check stopped unexpectedly": "文件夹检查意外停止",
+  "The folder is a mount point or a separate volume": "该文件夹是挂载点或独立的卷",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "文件夹已合并，但无法放回原处的原项目位于“%{folder}”：%{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "文件夹已合并，但无法从“%{folder}”中删除被替换的原项目：%{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "inotify 监视上限为 %{limit}，部分文件夹可能无法自动刷新。",
   "The installed package decides the release channel.": "发布渠道由已安装的软件包决定。",
@@ -937,6 +939,7 @@
   "package repository returned an invalid version": "软件源返回的版本无效",
   "package repository version has no matching stable release": "软件源中的版本没有对应的稳定版",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "在 %{path} 找不到 prlimit，无法显示缩略图和预览。",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "未在 %{path} 找到预览沙盒的运行时路径。请检查 STRATA_SANDBOX_ROOT。",
   "the AUR packaging marker contains an invalid package name": "AUR 打包标记中的软件包名无效",
   "the AUR packaging marker does not name a package": "AUR 打包标记未指明软件包",
   "the AUR response exceeded the size limit": "AUR 响应超出大小上限",
@@ -1171,5 +1174,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "“%{name}”已不在原位置，因此无法撤销移动。被替换的原项目仍在回收站中。",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}”已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法撤销移动。被替换的原项目仍在回收站中。",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。"
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移动的项目已不在原位置，因此无法重做移动。被替换的原项目仍在回收站中。",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 请打开“设置”→“诊断”检查预览沙盒。"
 }

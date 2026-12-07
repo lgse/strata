@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: MIT
 
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-};
+use std::{ffi::OsString, path::PathBuf};
 
 use rune::Tx;
 use strata_core::{
     i18n::tr,
     model::{FileEntry, Location},
 };
-use strata_fs::{
-    adapters::query_file_entry,
-    services::{remote_file_url, validate_basename},
-};
+use strata_fs::services::validate_basename;
 
 use super::{
     ChooserPrompt, NAME_KEY, download,
+    path_input::{
+        NameInput, SavePathOutcome, active_local_folder, classify_name_input, inspect_open_path,
+        inspect_save_path,
+    },
     state::{
         ActiveChooser, PendingValidation, active_folder, chosen_entries, has_fill,
         update_selected_filename,
@@ -167,34 +165,45 @@ fn accept_destination_host(app: &mut App, validation: PendingValidation) {
 }
 
 fn accept_open_name(app: &mut App, name: &str, tx: &mut Tx) {
-    if let Some(url) = remote_file_url(name) {
-        download::open_remote(app, &url, tx);
-        return;
+    let base = active_local_folder(app);
+    match classify_name_input(name, base.as_deref()) {
+        Ok(NameInput::RemoteUrl(url)) => download::open_remote(app, &url, tx),
+        Ok(NameInput::Basename) => accept_open_basename(app, name),
+        Ok(NameInput::LocalPath {
+            path,
+            trailing_slash,
+        }) => accept_open_path(app, path, trailing_slash),
+        Err(message) => app.chooser.show_error(message),
     }
+}
+
+fn accept_open_basename(app: &mut App, name: &str) {
     if let Err(message) = validate_basename(name) {
         app.chooser.show_error(tr(message));
         return;
     }
-    let folder = app
-        .browser
-        .active_location()
-        .and_then(|loc| loc.native_path().map(Path::to_path_buf))
-        .or_else(|| active_folder(app).ok());
+    let folder = active_local_folder(app).or_else(|| active_folder(app).ok());
     let Some(folder) = folder else {
         app.chooser
             .show_error(tr("Choose an accessible local folder"));
         return;
     };
-    let location = Location::local(folder.join(name));
+    accept_open_path(app, folder.join(name), false);
+}
+
+fn accept_open_path(app: &mut App, path: PathBuf, trailing_slash: bool) {
     let later = app.chooser.later.clone();
+    let root_limit = app.browser.confined_to();
     let Some(active) = app.chooser.active.as_mut() else {
         return;
     };
-    active.destination_check = true;
+    if std::mem::replace(&mut active.destination_check, true) {
+        return;
+    }
     active.accept_sensitive = false;
     let generation = active.accept_generation;
     glib::MainContext::default().spawn_local(async move {
-        let result = query_file_entry(location).await;
+        let result = inspect_open_path(path, trailing_slash, root_limit).await;
         later.then(move |app: &mut App, tx: &mut Tx| {
             finish_open_named_entry(app, generation, result, tx)
         });
@@ -204,7 +213,7 @@ fn accept_open_name(app: &mut App, name: &str, tx: &mut Tx) {
 fn finish_open_named_entry(
     app: &mut App,
     generation: u64,
-    result: Result<FileEntry, glib::Error>,
+    result: Result<FileEntry, String>,
     tx: &mut Tx,
 ) -> bool {
     if !app.chooser.end_check(generation) {
@@ -212,9 +221,7 @@ fn finish_open_named_entry(
     }
     match result {
         Ok(entry) => open_named_entry(app, entry, tx),
-        Err(_) => app
-            .chooser
-            .show_error(tr("Choose an existing, accessible file")),
+        Err(message) => app.chooser.show_error(message),
     }
     true
 }
@@ -241,6 +248,15 @@ fn open_named_entry(app: &mut App, entry: FileEntry, tx: &mut Tx) {
     }
 }
 
+fn fail_save_name(app: &mut App, message: String, tx: &mut Tx) {
+    if let Some(active) = app.chooser.active.as_mut() {
+        active.name_error = Some(message.clone());
+        active.show_error(message);
+        active.name.focused = true;
+    }
+    tx.focus(NAME_KEY, true);
+}
+
 fn accept_save_file(app: &mut App, tx: &mut Tx) {
     let Some(name) = app
         .chooser
@@ -250,14 +266,32 @@ fn accept_save_file(app: &mut App, tx: &mut Tx) {
     else {
         return;
     };
-    if let Err(message) = validate_basename(&name) {
-        let translated = tr(message);
-        if let Some(active) = app.chooser.active.as_mut() {
-            active.name_error = Some(translated.clone());
-            active.show_error(translated);
-            active.name.focused = true;
+    let base = active_local_folder(app);
+    match classify_name_input(&name, base.as_deref()) {
+        Ok(NameInput::RemoteUrl(_)) => {
+            fail_save_name(
+                app,
+                tr("Remote links are only supported when opening files"),
+                tx,
+            );
         }
-        tx.focus(NAME_KEY, true);
+        Ok(NameInput::Basename) => accept_save_basename(app, &name, tx),
+        Ok(NameInput::LocalPath {
+            path,
+            trailing_slash,
+        }) => {
+            if let Some(active) = app.chooser.active.as_mut() {
+                active.name_error = None;
+            }
+            accept_save_path(app, path, trailing_slash);
+        }
+        Err(message) => fail_save_name(app, message, tx),
+    }
+}
+
+fn accept_save_basename(app: &mut App, name: &str, tx: &mut Tx) {
+    if let Err(message) = validate_basename(name) {
+        fail_save_name(app, tr(message), tx);
         return;
     }
     if let Some(active) = app.chooser.active.as_mut() {
@@ -274,11 +308,56 @@ fn accept_save_file(app: &mut App, tx: &mut Tx) {
         .chooser
         .active
         .as_ref()
-        .map(|active| active.save_destination_name(&name))
+        .map(|active| active.save_destination_name(name))
     else {
         return;
     };
     accept_destinations(app, folder, vec![destination_name]);
+}
+
+fn accept_save_path(app: &mut App, path: PathBuf, trailing_slash: bool) {
+    let later = app.chooser.later.clone();
+    let root_limit = app.browser.confined_to();
+    let Some(active) = app.chooser.active.as_mut() else {
+        return;
+    };
+    if std::mem::replace(&mut active.destination_check, true) {
+        return;
+    }
+    active.accept_sensitive = false;
+    let generation = active.accept_generation;
+    glib::MainContext::default().spawn_local(async move {
+        let outcome = inspect_save_path(path, trailing_slash, root_limit).await;
+        later
+            .then(move |app: &mut App, tx: &mut Tx| finish_save_path(app, generation, outcome, tx));
+    });
+}
+
+fn finish_save_path(app: &mut App, generation: u64, outcome: SavePathOutcome, tx: &mut Tx) -> bool {
+    if !app.chooser.end_check(generation) {
+        return false;
+    }
+    match outcome {
+        SavePathOutcome::NavigateDirectory(path) => navigate_save_directory(app, path, tx),
+        SavePathOutcome::InvalidName(message) => fail_save_name(app, message, tx),
+        SavePathOutcome::Destinations(result) => apply_destination_check(app, result, tx),
+    }
+    true
+}
+
+fn navigate_save_directory(app: &mut App, path: PathBuf, tx: &mut Tx) {
+    let tenxer = shell::preferences(app).tenxer_mode;
+    app.browser.navigate(Location::local(path));
+    if let Some(active) = app.chooser.active.as_mut() {
+        active.name_error = None;
+        active.clear_filename();
+        if !tenxer {
+            active.name.focused = true;
+        }
+    }
+    if !tenxer {
+        tx.focus(NAME_KEY, true);
+    }
 }
 
 pub(crate) fn accept_destinations(app: &mut App, folder: PathBuf, names: Vec<OsString>) {
@@ -308,11 +387,16 @@ fn finish_destination_check(
     if !app.chooser.end_check(generation) {
         return false;
     }
+    apply_destination_check(app, result, tx);
+    true
+}
+
+fn apply_destination_check(app: &mut App, result: Result<DestinationCheck, String>, tx: &mut Tx) {
     let destinations = match result {
         Ok(destinations) => destinations,
         Err(message) => {
             app.chooser.show_error(message);
-            return true;
+            return;
         }
     };
     if destinations.existing.is_empty() {
@@ -321,7 +405,6 @@ fn finish_destination_check(
         app.chooser_dialog
             .open(ChooserPrompt::Overwrite(destinations));
     }
-    true
 }
 
 pub(crate) fn confirm_file(app: &mut App, entry: &FileEntry, tx: &mut Tx) {

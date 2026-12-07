@@ -10,6 +10,7 @@ pub(in crate::adapters::local_operations) struct Copying {
     pub(in crate::adapters::local_operations) progress: Option<Rc<TransferProgressTracker>>,
     pub(in crate::adapters::local_operations) names: NamePolicy,
     pub(in crate::adapters::local_operations) placed_entries: Arc<AtomicUsize>,
+    pub(in crate::adapters::local_operations) unlinks: Option<Arc<copy_engine::Unlinks>>,
 }
 
 impl Default for Copying {
@@ -18,6 +19,7 @@ impl Default for Copying {
             progress: None,
             names: NamePolicy::default(),
             placed_entries: copy_engine::placed_budget(),
+            unlinks: None,
         }
     }
 }
@@ -26,6 +28,7 @@ pub(in crate::adapters::local_operations) struct StagedReplacement {
     pub(in crate::adapters::local_operations) original: ReplacedOriginal,
     pub(in crate::adapters::local_operations) displaced: Option<DisplacedOriginal>,
     pub(in crate::adapters::local_operations) placed: Option<PlacedSnapshot>,
+    pub(in crate::adapters::local_operations) stage_error: Option<glib::Error>,
 }
 
 #[derive(Clone, Copy)]
@@ -60,7 +63,7 @@ pub(in crate::adapters::local_operations) async fn set_aside_and_publish(
     };
     let parent = staged.parent.clone();
     // Publication finishes regardless of cancellation once the original is aside.
-    let ownership = match publish_staged_without_replace(
+    let published = match publish_staged_live(
         staged,
         target_path.to_path_buf(),
         durable,
@@ -68,7 +71,7 @@ pub(in crate::adapters::local_operations) async fn set_aside_and_publish(
     )
     .await
     {
-        Ok(ownership) => ownership,
+        Ok(published) => published,
         Err(error) => {
             let detail = crate::services::gio_error_detail(&error);
             let kept = aside.kept();
@@ -89,8 +92,9 @@ pub(in crate::adapters::local_operations) async fn set_aside_and_publish(
             original: ReplacedOriginal::Deleted,
             displaced: Some(DisplacedOriginal::aside(parent, aside)),
             placed: None,
+            stage_error: published.stage_error,
         },
-        ownership,
+        published.ownership,
     ))
 }
 
@@ -104,17 +108,41 @@ pub(in crate::adapters::local_operations) struct ReplaceTarget<'a> {
 type Stage = (StagedSibling, OffMain<Arc<OwnedFd>>);
 type Replaced = (StagedReplacement, StagedCopy);
 
+pub(in crate::adapters::local_operations) struct StageFailure {
+    pub(in crate::adapters::local_operations) trashed: Option<Box<Option<ItemIdentity>>>,
+    pub(in crate::adapters::local_operations) error: glib::Error,
+}
+
+impl StageFailure {
+    fn after_trash(trashed: Option<ItemIdentity>, error: glib::Error) -> Self {
+        Self {
+            trashed: Some(Box::new(trashed)),
+            error,
+        }
+    }
+}
+
+impl From<glib::Error> for StageFailure {
+    fn from(error: glib::Error) -> Self {
+        Self {
+            trashed: None,
+            error,
+        }
+    }
+}
+
 /// Every failure discards the stage.
 pub(in crate::adapters::local_operations) async fn replace_through_stage(
     target: ReplaceTarget<'_>,
     mut removal: Removal,
     (source_path, moving): (&Path, bool),
     (copying, durability): (Copying, Durability),
-) -> Result<Replaced, glib::Error> {
+) -> Result<Replaced, StageFailure> {
     let options = copy_engine::Options {
         names: copying.names,
         manifest: moving,
         durable: durability.durable,
+        unlinks: copying.unlinks,
         ..copy_engine::Options::default()
     };
     let (staged, mut sources, report) = copy_engine::copy_to_stage(
@@ -125,7 +153,7 @@ pub(in crate::adapters::local_operations) async fn replace_through_stage(
         target.cancellable,
     )
     .await
-    .map_err(|error| in_trash(error, removal))?;
+    .map_err(|error| stage_failure(error, removal))?;
     let staged_ownership = copy_engine::staged_ownership(&staged);
     let copied = (sources.take(), report);
     let mut stage = StageReplace {
@@ -143,7 +171,10 @@ pub(in crate::adapters::local_operations) async fn replace_through_stage(
                     .await;
             }
             Removal::Without(Displacement::SetAside) => {
-                return stage.publish_aside((staged, parent), copied).await;
+                return stage
+                    .publish_aside((staged, parent), copied)
+                    .await
+                    .map_err(StageFailure::from);
             }
             Removal::Trash => stage.trash_original(parent).await,
             Removal::Without(Displacement::Exchange) => match stage.exchange(&staged, parent).await
@@ -159,16 +190,21 @@ pub(in crate::adapters::local_operations) async fn replace_through_stage(
             Ok(next) => removal = next,
             Err(error) => {
                 let cleanup = discard_incomplete_staged(staged).await;
-                return Err(copy_failure_after_cleanup(error, cleanup));
+                return Err(StageFailure::from(copy_failure_after_cleanup(
+                    error, cleanup,
+                )));
             }
         }
     }
 }
 
-fn in_trash(error: glib::Error, removal: Removal) -> glib::Error {
+fn stage_failure(error: glib::Error, removal: Removal) -> StageFailure {
     match removal {
-        Removal::Trashed(_) => original_in_trash(&crate::services::gio_error_detail(&error)),
-        _ => error,
+        Removal::Trashed(trashed) => StageFailure::after_trash(
+            trashed,
+            original_in_trash(&crate::services::gio_error_detail(&error)),
+        ),
+        _ => StageFailure::from(error),
     }
 }
 
@@ -186,20 +222,21 @@ impl StageReplace<'_> {
         (staged, parent): Stage,
         trashed: Option<ItemIdentity>,
         mut copied: StagedCopy,
-    ) -> Result<Replaced, glib::Error> {
+    ) -> Result<Replaced, StageFailure> {
         let ReplaceTarget {
             plan,
             target_path,
             cancellable,
         } = &self.target;
-        let ownership =
+        let published =
             publish_staged_replacement(staged, target_path.to_path_buf(), self.durability.durable)
-                .await?;
+                .await
+                .map_err(|error| StageFailure::after_trash(trashed, error))?;
         if let Some(sources) = &mut copied.0 {
             sources.copied_to(copy_engine::published(
                 parent.into_inner(),
                 plan.target_name.clone(),
-                ownership.clone(),
+                published.ownership.clone(),
             ));
         }
         let placed = if self.moving {
@@ -207,7 +244,7 @@ impl StageReplace<'_> {
         } else {
             copy_engine::placed_proven(
                 target_path.to_path_buf(),
-                ownership,
+                published.ownership,
                 self.placed_entries.clone(),
                 cancellable,
             )
@@ -217,6 +254,7 @@ impl StageReplace<'_> {
             original: ReplacedOriginal::Trashed(trashed),
             displaced: None,
             placed,
+            stage_error: published.stage_error,
         };
         Ok((replaced, copied))
     }
@@ -286,6 +324,7 @@ impl StageReplace<'_> {
                 identity: original,
             }),
             placed: None,
+            stage_error: None,
         };
         (replaced, copied)
     }
@@ -345,7 +384,7 @@ fn exchange_with_stage(
     let name = plan.target_display();
     let stage = Entry::new(parent, stage_name);
     match placement::exchange_through(fs(), stage, target, copy.identity, copy.attributes) {
-        Ok(Exchanged::Swapped(originals)) => Ok(Ok((originals, Recorded::across_rename(&current)))),
+        Ok(Exchanged::Swapped(originals)) => Ok(Ok((originals, Recorded::of(&current)))),
         Ok(Exchanged::Refused) => displacement_or_refusal(
             placement::set_aside_if_safe(fs(), parent.as_fd(), plan.directory()),
             &name,

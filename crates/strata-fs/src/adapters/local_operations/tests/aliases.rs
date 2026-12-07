@@ -537,3 +537,220 @@ fn top_level_case_aliases_smb_posix_and_identical_names() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+fn case_insensitive_ntfs() -> Quirks {
+    Quirks {
+        case_insensitive: true,
+        ..Quirks::ntfs3()
+    }
+}
+
+#[test]
+fn case_variant_unit_reserves_all_siblings_and_folds_unicode() {
+    use super::super::CaseVariants;
+    use crate::adapters::volume::NameLimit;
+
+    let limit = NameLimit::default();
+    let cases: &[(&[&str], usize, bool, &str)] = &[
+        (&["foo", "FOO", "foo (1)"], 1, false, "FOO (2)"),
+        (
+            &["foo", "FOO", "Foo", "foo (1)", "FOO (2)"],
+            1,
+            false,
+            "FOO (3)",
+        ),
+        (&["a.txt", "A.txt", "a (1).txt"], 1, false, "A (2).txt"),
+        (&["dir.v1", "DIR.v1", "dir.v1 (1)"], 1, true, "DIR.v1 (2)"),
+        (&["foo", "FOO", "foo (1)", "FOO (1)"], 1, false, "FOO (2)"),
+        (&["foo", "FOO", "foo (1)", "FOO (1)"], 3, false, "FOO (2)"),
+        (&["café", "CAFÉ", "café (1)"], 1, false, "CAFÉ (2)"),
+        (
+            &["Straße", "STRASSE", "strasse (1)"],
+            1,
+            false,
+            "STRASSE (2)",
+        ),
+        (
+            &["e\u{0301}", "\u{00e9}", "E\u{0301} (1)"],
+            1,
+            false,
+            "\u{00e9} (2)",
+        ),
+    ];
+    for &(batch, index, is_dir, expected) in cases {
+        let variants = CaseVariants::new(
+            batch
+                .iter()
+                .enumerate()
+                .map(|(i, name)| (i, OsString::from(name))),
+        );
+        assert!(variants.follows(index, index - 1), "batch={batch:?}");
+        let taken = variants.number_taken();
+        let next = taken
+            .names(OsStr::new(batch[index]), is_dir, || limit)
+            .next();
+        assert_eq!(next, Some(OsString::from(expected)), "batch={batch:?}");
+    }
+}
+
+#[test]
+fn case_variant_numbering_preserves_numbered_siblings() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let padding: Vec<String> = (0..8).map(|i| format!("pad {i}")).collect();
+    for (dq, parallel, moving) in [
+        (case_insensitive_ntfs(), false, false),
+        (casefolded_ext4(), false, false),
+        (case_insensitive_ntfs(), true, false),
+        (casefolded_ext4(), true, false),
+        (casefolded_ext4(), false, true),
+        (casefolded_ext4(), true, true),
+    ] {
+        let (_r, src, dst) = dirs()?;
+        let mut items = vec!["foo", "FOO", "foo (1)"];
+        if parallel {
+            items.extend(padding.iter().map(String::as_str));
+        }
+        write_items(&src, &items, "\0")?;
+        let _m = fq_pair(&src, Quirks::ext4(), &dst, dq);
+        let ev = paste_settled(paste_of(&src, &dst, &items, moving));
+        assert!(
+            matches!(terminal_transfer(&ev), Some(OperationEvent::Pasted { .. })),
+            "expected Pasted (parallel={parallel}, moving={moving}), got {:?}",
+            terminal_transfer(&ev),
+        );
+        assert_eq!(
+            renamed_beneath(&dst, &followed_report(&ev)),
+            vec![("FOO".into(), "FOO (2)".into(), RenameCause::Alias)],
+        );
+        assert_eq!(fs::read_to_string(dst.join("foo"))?, "foo");
+        assert_eq!(fs::read_to_string(dst.join("foo (1)"))?, "foo (1)");
+        assert_eq!(fs::read_to_string(dst.join("FOO (2)"))?, "FOO");
+        assert_eq!(names(&dst)?.len(), items.len());
+        assert_eq!(names(&src)?.is_empty(), moving);
+    }
+
+    for (dq, expected_held, expected_renames) in [
+        (
+            Quirks::vfat(),
+            &[("FOO", "FOO"), ("foo (1)", "foo (1)"), ("foo (2)", "foo")][..],
+            &[("foo", "foo (2)", RenameCause::Alias)][..],
+        ),
+        (
+            Quirks::ext4(),
+            &[("FOO", "FOO"), ("foo", "foo"), ("foo (1)", "foo (1)")][..],
+            &[][..],
+        ),
+    ] {
+        let (_r, src, dst) = dirs()?;
+        let items = ["foo", "FOO", "foo (1)"];
+        write_items(&src, &items, "\0")?;
+        let _m = fq_pair(&src, Quirks::ext4(), &dst, dq);
+        let ev = run_paste(paste_of(&src, &dst, &items, false));
+        let want_ren: Vec<_> = expected_renames
+            .iter()
+            .map(|&(a, b, c)| (a.to_owned(), b.to_owned(), c))
+            .collect();
+        assert_eq!(renamed_beneath(&dst, &followed_report(&ev)), want_ren);
+        assert_eq!(held(&dst)?, pairs(expected_held));
+    }
+    Ok(())
+}
+
+#[test]
+fn case_variant_numbering_handles_multiple_collisions_extensions_dirs_and_existing()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let padding: Vec<String> = (0..8).map(|i| format!("pad {i}")).collect();
+    struct AliasCase {
+        items: &'static [&'static str],
+        preexisting: &'static [(&'static str, &'static str)],
+        expected: &'static [(&'static str, &'static str)],
+    }
+    let cases = [
+        AliasCase {
+            items: &["foo", "FOO", "Foo", "foo (1)", "FOO (2)"],
+            preexisting: &[],
+            expected: &[
+                ("FOO (2)", "FOO (2)"),
+                ("FOO (3)", "FOO"),
+                ("Foo (4)", "Foo"),
+                ("foo", "foo"),
+                ("foo (1)", "foo (1)"),
+            ],
+        },
+        AliasCase {
+            items: &["a.txt", "A.txt", "a (1).txt"],
+            preexisting: &[],
+            expected: &[
+                ("A (2).txt", "A.txt"),
+                ("a (1).txt", "a (1).txt"),
+                ("a.txt", "a.txt"),
+            ],
+        },
+        AliasCase {
+            items: &["foo", "FOO", "foo (1)", "FOO (1)"],
+            preexisting: &[],
+            expected: &[
+                ("FOO (2)", "FOO"),
+                ("FOO (3)", "FOO (1)"),
+                ("foo", "foo"),
+                ("foo (1)", "foo (1)"),
+            ],
+        },
+        AliasCase {
+            items: &["foo", "FOO", "foo (1)", "foo (3)"],
+            preexisting: &[("FOO (2)", "existing")],
+            expected: &[
+                ("FOO (2)", "existing"),
+                ("FOO (4)", "FOO"),
+                ("foo", "foo"),
+                ("foo (1)", "foo (1)"),
+                ("foo (3)", "foo (3)"),
+            ],
+        },
+    ];
+    for case in &cases {
+        for parallel in [false, true] {
+            let (_r, src, dst) = dirs()?;
+            let mut batch: Vec<&str> = case.items.to_vec();
+            if parallel {
+                batch.extend(padding.iter().map(String::as_str));
+            }
+            write_items(&src, &batch, "\0")?;
+            for &(name, body) in case.preexisting {
+                fs::write(dst.join(name), body)?;
+            }
+            let _m = fq_pair(&src, Quirks::ext4(), &dst, case_insensitive_ntfs());
+            let ev = paste_settled(paste_of(&src, &dst, &batch, false));
+            assert!(
+                matches!(terminal_transfer(&ev), Some(OperationEvent::Pasted { .. })),
+                "expected Pasted for {:?} (parallel={parallel}), got {:?}",
+                case.items,
+                terminal_transfer(&ev),
+            );
+            let mut expected_held = pairs(case.expected);
+            if parallel {
+                expected_held.extend(padding.iter().map(|p| (p.clone(), p.clone())));
+            }
+            expected_held.sort();
+            assert_eq!(held(&dst)?, expected_held);
+        }
+    }
+
+    let (_r, src, dst) = dirs()?;
+    let folders = ["dir.v1", "DIR.v1", "dir.v1 (1)"];
+    for folder in folders {
+        fs::create_dir_all(src.join(folder))?;
+        fs::write(src.join(folder).join("inside"), folder)?;
+    }
+    let _m = fq_pair(&src, Quirks::ext4(), &dst, case_insensitive_ntfs());
+    let ev = run_paste(paste_of(&src, &dst, &folders, false));
+    assert_eq!(
+        renamed_beneath(&dst, &followed_report(&ev)),
+        vec![("DIR.v1".into(), "DIR.v1 (2)".into(), RenameCause::Alias)],
+    );
+    assert_eq!(read_item(&dst.join("dir.v1"), true)?, "dir.v1");
+    assert_eq!(read_item(&dst.join("dir.v1 (1)"), true)?, "dir.v1 (1)");
+    assert_eq!(read_item(&dst.join("DIR.v1 (2)"), true)?, "DIR.v1");
+    Ok(())
+}

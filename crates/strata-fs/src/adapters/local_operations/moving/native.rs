@@ -111,7 +111,7 @@ impl MovePaths {
             from,
             target_parent: &target_parent,
             paths: self,
-            taken,
+            taken: &taken,
             stopped,
         };
         Ok(match local.run() {
@@ -136,7 +136,7 @@ struct LocalMove<'a> {
     from: Entry<'a>,
     target_parent: &'a OwnedFd,
     paths: &'a MovePaths,
-    taken: Taken,
+    taken: &'a Taken,
     stopped: &'a gio::Cancellable,
 }
 
@@ -161,7 +161,7 @@ impl LocalMove<'_> {
                 |error| matches!(error, PlaceError::Io(rustix::io::Errno::ACCESS)),
                 || placement::place(fs(), self.from, to, None),
             )?;
-            if self.taken == Taken::Number && matches!(placed, Err(PlaceError::Exists)) {
+            if self.taken.numbers() && matches!(placed, Err(PlaceError::Exists)) {
                 continue;
             }
             return Ok(match placed {
@@ -176,13 +176,12 @@ impl LocalMove<'_> {
     }
 
     fn is_directory(&self) -> Result<bool, PlaceError> {
-        match self.taken {
-            Taken::Fail => Ok(false),
-            Taken::Number => fs()
-                .stat(self.from, false)
-                .map(|stat| stat.is_directory())
-                .map_err(PlaceError::Io),
+        if !self.taken.numbers() {
+            return Ok(false);
         }
+        fs().stat(self.from, false)
+            .map(|stat| stat.is_directory())
+            .map_err(PlaceError::Io)
     }
 
     fn copy_instead(&self, to: Entry<'_>) -> Result<Moved, PlaceError> {

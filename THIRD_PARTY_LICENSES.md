@@ -85,18 +85,6 @@ copy's source revision and what the build changes.
 
 The icon picker in `strata-components` reads this data.
 
-## GTK and GStreamer media-runtime patch kit
-
-- Projects: <https://gitlab.gnome.org/GNOME/gtk> and <https://gitlab.freedesktop.org/gstreamer/gstreamer>
-- Source versions: GTK 4.22.4 and gst-plugins-bad 1.28.6
-- License of the patched source files: LGPL-2.0-or-later (GTK's project license is LGPL-2.1-or-later)
-- Included material: source-context patches under `packaging/media-runtime/patches/`
-- Full licenses: [GTK](packaging/media-runtime/licenses/GTK-COPYING) and [GStreamer](packaging/media-runtime/licenses/GSTREAMER-COPYING)
-
-The experimental patch kit preserves upstream source notices and identifies pinned
-source archives. It does not bundle toolkit binaries or alter Strata's release
-artifacts. See its [build and redistribution requirements](packaging/media-runtime/README.md).
-
 ## UnRAR
 
 - Project: <https://www.rarlab.com/rar_add.htm>
@@ -302,6 +290,17 @@ bundled themes. Individual syntax definitions retain their upstream licenses; th
 full per-syntax attribution list for this version is published at
 <https://codeberg.org/CosmicHarper/two-face/src/tag/v0.5.2+bat-0.26.1/generated/acknowledgements_full.md>
 and is also accessible programmatically through `two_face::acknowledgement::listing()`.
+
+### Luau syntax definition (`luau-goodies`)
+
+- Project: <https://github.com/vivainio/luau-goodies>
+- Revision: `134815413568f5149a1828d4ea0dd2e9053ac6a3`
+- Copyright: 2026 vivainio (derived from `sublimehq/Packages` Lua syntax)
+- Licenses: MIT (`luau-goodies`) and permissive `sublimehq/Packages` license
+- Included asset: `crates/strata-components/src/code_view/highlight/syntaxes/Luau.sublime-syntax`
+- Full licenses: [`data/licenses/Luau-Goodies-MIT.txt`](data/licenses/Luau-Goodies-MIT.txt) and [`data/licenses/Luau-Goodies-SublimeHQ-Packages.txt`](data/licenses/Luau-Goodies-SublimeHQ-Packages.txt)
+
+The syntax definition is distributed unmodified and loaded alongside `two-face`'s bundled definitions in `strata-components`.
 
 ## Rust dependencies
 

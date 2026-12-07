@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "ファイル「%{path}」は別のユーザーが所有しています",
   "The folder association did not change (current value: %{value})": "フォルダーの関連付けは変更されませんでした（現在の値: %{value}）",
   "The folder check stopped unexpectedly": "フォルダーの確認が予期せず停止しました",
+  "The folder is a mount point or a separate volume": "フォルダーはマウントポイントまたは別のボリュームです",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "フォルダーは統合されましたが、元に戻せなかった元の項目は「%{folder}」にあります: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "フォルダーは統合されましたが、置き換えた元の項目を「%{folder}」から削除できませんでした: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "inotify の監視上限が %{limit} のため、一部のフォルダーが自動的に更新されない場合があります。",
   "The installed package decides the release channel.": "インストールされたパッケージによってリリースチャンネルが決まります。",
@@ -937,6 +939,7 @@
   "package repository returned an invalid version": "パッケージリポジトリが無効なバージョンを返しました",
   "package repository version has no matching stable release": "パッケージリポジトリのバージョンに対応する安定版リリースがありません",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "%{path} に prlimit が見つからないため、サムネイルやプレビューを表示できません。",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "プレビューサンドボックスのランタイムパスが %{path} に見つかりません。STRATA_SANDBOX_ROOT を確認してください。",
   "the AUR packaging marker contains an invalid package name": "AUR パッケージマーカーのパッケージ名が無効です",
   "the AUR packaging marker does not name a package": "AUR パッケージマーカーにパッケージ名がありません",
   "the AUR response exceeded the size limit": "AUR の応答がサイズ制限を超えました",
@@ -1171,5 +1174,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "「%{name}」はすでにそこにないため、移動を元に戻せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "「%{name}」はすでにそこにないため、移動をやり直せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "移動した項目はすでにそこにないため、移動を元に戻せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "移動した項目はすでにそこにないため、移動をやり直せませんでした。置き換えられた元の項目はゴミ箱に残っています。"
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "移動した項目はすでにそこにないため、移動をやり直せませんでした。置き換えられた元の項目はゴミ箱に残っています。",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 設定 → 診断 でプレビューのサンドボックスを確認してください。"
 }

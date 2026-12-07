@@ -78,7 +78,7 @@ pub(crate) fn video<S: 'static>(
         let controls = if st.clip().kind == MediaKind::Animation {
             super::transport::play(st, access, emit, key, look)
         } else {
-            super::transport::plain_bar(st, access, emit, key, look)
+            super::transport::plain_bar(st, access, emit, key, look, cx)
         };
         return layout::section_with_slot(
             key.to_owned(),
@@ -128,6 +128,7 @@ pub(crate) fn video<S: 'static>(
                 key,
                 false,
                 look,
+                cx,
             )),
             controls: super::transport::transport(st, access, emit, key, look),
         },
@@ -219,6 +220,9 @@ fn frame<S: 'static>(
         MediaKind::Audio | MediaKind::Plain | MediaKind::Animation => String::new(),
     };
     let frame_key = format!("{key}-frame");
+    if let Some(size) = cx.layout_size(&frame_key) {
+        st.set_frame_box(size);
+    }
     let mut frame = el()
         .key(frame_key.clone())
         .label(name)
@@ -230,11 +234,6 @@ fn frame<S: 'static>(
         .focusable(true)
         .no_focus_ring()
         .child_exit(rune::Transition::none())
-        .on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
-            if !access(s).set_frame_box([r[2], r[3]]) {
-                tx.live_only();
-            }
-        })
         .on_press_tx({
             let emit = emit.clone();
             move |s: &mut S, tx: &mut Tx| {

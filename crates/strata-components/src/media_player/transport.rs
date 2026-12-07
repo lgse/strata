@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cursor, Drag, El, KeyEvent, Phase, Tx, col, el, row, text};
+use rune::{Cursor, Cx, Drag, El, KeyEvent, Phase, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -171,6 +171,7 @@ pub(crate) fn plain_bar<S: 'static>(
     emit: Emit<S>,
     key: &str,
     look: &Look,
+    cx: &Cx<S>,
 ) -> El {
     let (elapsed, total) = times(st);
     row()
@@ -192,6 +193,7 @@ pub(crate) fn plain_bar<S: 'static>(
             key,
             true,
             look,
+            cx,
         )))
         .child(volume(st, access, emit, key, look))
 }

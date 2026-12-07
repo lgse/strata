@@ -372,7 +372,7 @@ impl Publication {
                     parent: OffMain::new(stage.parent.clone()),
                     originals,
                     name: OsString::from(&self.name),
-                    identity: Recorded::across_rename(current),
+                    identity: Recorded::of(current),
                 })))
             }
             Ok(Exchanged::Refused) => match set_aside_if_safe(fs(), stage.parent.as_fd(), false) {
@@ -663,6 +663,7 @@ fn open_archive_source<Fd: AsFd>(parent: &Fd, name: &OsStr) -> Result<ArchiveSou
             .map(std::fs::File::from)
             .map(ArchiveSource::Directory),
         rustix::fs::FileType::RegularFile => {
+            // NONBLOCK prevents blocking if the entry is swapped for a FIFO before open.
             let file = fs()
                 .open_at(
                     Entry::new(parent, name),
@@ -681,6 +682,10 @@ fn open_archive_source<Fd: AsFd>(parent: &Fd, name: &OsStr) -> Result<ArchiveSou
             if !file.metadata().map_err(|error| io_text(&error))?.is_file() {
                 return Err(crate::i18n::tr("The file type changed during compression"));
             }
+            // Some FUSE daemons pass O_NONBLOCK through to reads and return EAGAIN.
+            let flags = rustix::fs::fcntl_getfl(&file).map_err(errno_text)?;
+            rustix::fs::fcntl_setfl(&file, flags.difference(rustix::fs::OFlags::NONBLOCK))
+                .map_err(errno_text)?;
             Ok(ArchiveSource::File(file))
         }
         _ => Err(crate::i18n::tr(

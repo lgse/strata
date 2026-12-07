@@ -20,8 +20,7 @@ test-support = [
     "strata-preview/test-support",
 ]
 # The key library that asks libxkbcommon for what `keys::Table` does not answer. Only the
-# Rune interface enables it, and the GTK application's tests, which hold it to GDK. Never
-# in the GTK application itself, which asks GDK.
+# Rune interface enables it.
 xkb-keys = ["dep:xkbcommon"]
 
 [dependencies]

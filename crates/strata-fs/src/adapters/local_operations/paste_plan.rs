@@ -21,26 +21,74 @@ pub(super) fn transfer_is_noop(
     source.equal(target)
         || source.equal(destination)
         || destination.has_prefix(source)
+        || same_entry(source, target)
         || target_is_within_source(source, target) == Some(true)
 }
 
-pub(super) fn target_is_within_source(source: &gio::File, target: &gio::File) -> Option<bool> {
+fn file_identity(metadata: &std::fs::Metadata) -> (u64, u64) {
     use std::os::unix::fs::MetadataExt;
+    (metadata.dev(), metadata.ino())
+}
 
+fn same_directory(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (std::fs::metadata(left), std::fs::metadata(right)),
+            (Ok(left), Ok(right))
+                if left.is_dir() && right.is_dir() && file_identity(&left) == file_identity(&right)
+        )
+}
+
+fn same_entry(source: &gio::File, target: &gio::File) -> bool {
+    fs_ops::assert_off_main_thread();
+    let (Some(source_path), Some(target_path)) = (source.path(), target.path()) else {
+        return false;
+    };
+    let (Some(source_parent), Some(source_name)) = (source_path.parent(), source_path.file_name())
+    else {
+        return false;
+    };
+    let (Some(target_parent), Some(target_name)) = (target_path.parent(), target_path.file_name())
+    else {
+        return false;
+    };
+    if !same_directory(source_parent, target_parent) {
+        return false;
+    }
+    if source_name == target_name {
+        return matches!(
+            (std::fs::symlink_metadata(&source_path), std::fs::symlink_metadata(&target_path)),
+            (Ok(source), Ok(target)) if file_identity(&source) == file_identity(&target)
+        );
+    }
+    let Ok(dir) = open_local_parent_directory(target_parent) else {
+        return false;
+    };
+    placement::same_alias(
+        fs(),
+        Entry::new(&dir, source_name),
+        Entry::new(&dir, target_name),
+    )
+}
+
+pub(super) fn target_is_within_source(source: &gio::File, target: &gio::File) -> Option<bool> {
     fs_ops::assert_off_main_thread();
     let (Some(source_path), Some(target_path)) = (source.path(), target.path()) else {
         return Some(false);
     };
-    let identity = |metadata: &std::fs::Metadata| (metadata.dev(), metadata.ino());
-    let source_identity = identity(&std::fs::symlink_metadata(source_path).ok()?);
+    let source_metadata = std::fs::symlink_metadata(&source_path).ok()?;
+    if !source_metadata.is_dir() {
+        return Some(false);
+    }
+    let source_identity = file_identity(&source_metadata);
     if std::fs::symlink_metadata(&target_path)
-        .is_ok_and(|metadata| identity(&metadata) == source_identity)
+        .is_ok_and(|metadata| metadata.is_dir() && file_identity(&metadata) == source_identity)
     {
         return Some(true);
     }
     for ancestor in target_path.ancestors().skip(1) {
         match std::fs::metadata(ancestor) {
-            Ok(metadata) if identity(&metadata) == source_identity => return Some(true),
+            Ok(metadata) if file_identity(&metadata) == source_identity => return Some(true),
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return None,
@@ -180,14 +228,14 @@ pub(super) async fn first_free_target<T, F: Future<Output = Result<T, glib::Erro
     cancellable: &gio::Cancellable,
     mut attempt: impl FnMut(gio::File) -> F,
 ) -> Result<(gio::File, T), glib::Error> {
-    if taken == Taken::Fail {
+    if !taken.numbers() {
         return attempt(target.clone())
             .await
             .map(|value| (target.clone(), value));
     }
     if let (Some(parent), Some(name)) = (target.parent(), target.basename()) {
         let limit = mount_profile::folder_name_limit(&parent).await;
-        for name in numbered_names(name.as_os_str(), is_directory, limit) {
+        for name in taken.names(name.as_os_str(), is_directory, || limit) {
             cancellable.set_error_if_cancelled()?;
             let candidate = parent.child(&name);
             if let Some(result) = try_free_target(candidate, cancellable, &mut attempt).await {

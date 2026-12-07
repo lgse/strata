@@ -14,6 +14,7 @@ use crate::{
 };
 use std::sync::{Barrier, Mutex, atomic::Ordering, mpsc};
 
+mod mounts;
 mod open_files;
 mod pins;
 mod reporting;

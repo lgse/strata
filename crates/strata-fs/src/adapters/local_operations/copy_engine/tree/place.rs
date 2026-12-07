@@ -25,18 +25,19 @@ impl Place {
     fn place(self, tree: &Tree) -> Result<(), Failure> {
         let copy = &tree.copy;
         let fs = copy.fs;
+        let created = tree.take_created(self.scope).unwrap_or_default();
         tree.links.make(
             self.scope,
             copy,
             self.stage.as_fd(),
             &self.path,
             &self.mount,
-            None,
+            Some(&created),
         )?;
         let mut children = fs.list(self.stage.as_fd())?;
         children.sort_by(|(left, _), (right, _)| left.cmp(right));
         let mut restrictive = tree.take_restrictive(self.scope);
-        let (placed, result) = self.place_children(tree, &children, &mut restrictive);
+        let (placed, result) = self.place_children(tree, &created, &children, &mut restrictive);
         self.record_placed(tree, &placed);
         let placed = placed.into_iter().map(|(path, _)| path).collect::<Vec<_>>();
         let tightened = self.tighten(fs, restrictive, &placed);
@@ -50,13 +51,14 @@ impl Place {
     fn place_children(
         &self,
         tree: &Tree,
+        created: &Created,
         children: &[(OsString, FileType)],
         restrictive: &mut [Restrictive],
     ) -> (Vec<PlacedChild>, Result<(), Failure>) {
         let copy = &tree.copy;
         let mut placed = Vec::new();
         for (name, kind) in children {
-            match self.place_child(copy, name, *kind == FileType::Directory) {
+            match self.place_child(copy, created, name, *kind == FileType::Directory) {
                 Ok((path, ownership)) => {
                     self.relocated(copy, (name, &path), restrictive);
                     placed.push((path, ownership));
@@ -142,6 +144,7 @@ impl Place {
     fn place_child(
         &self,
         copy: &Arc<Copy>,
+        created: &Created,
         name: &OsStr,
         is_directory: bool,
     ) -> Result<PlacedChild, Failure> {
@@ -149,7 +152,10 @@ impl Place {
         let fs = copy.fs;
         let staged = Entry::new(&*self.stage, name);
         let identity = fs.stat(staged, false)?.identity;
-        let ownership = manifest::Ownership::capture(fs, staged, identity)?;
+        let ownership = match created.child(&self.path, name, identity) {
+            Some((recorded, descendants)) => copy.created_ownership(recorded, descendants),
+            None => manifest::Ownership::unproven(),
+        };
         let link = (identity.kind == FileType::Symlink)
             .then(|| read_link(fs, staged))
             .transpose()?;

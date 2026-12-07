@@ -4,7 +4,6 @@ use std::{
     cell::OnceCell,
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
-    ops::ControlFlow,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::{Path, PathBuf},
     rc::Rc,
@@ -29,7 +28,7 @@ use super::{
     holders, item_error,
     mount_profile::{known_mount, name_limit},
     names::numbered_names,
-    native_fs::{LocalFileIdentity, open_local_parent_directory, os_error_detail},
+    native_fs::{open_local_parent_directory, os_error_detail},
     operation_error_summary, operation_handle,
     placement::{self, AsideFs, OpsFs, PlaceEntry, PlaceError, PlacementFs},
     placement_reason,
@@ -43,7 +42,7 @@ use crate::{
     },
     model::{
         Location,
-        hidden_names::{ForeignLeftover, Leftover, classify, foreign_leftover},
+        hidden_names::{Leftover, classify, foreign_leftover},
     },
     services::{
         Holder, InodeNumbers, KeptCause, KeptItem, LeftoverInside, LoadHandle, OperationEvent,
@@ -56,13 +55,13 @@ const PROBES_STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 const REVIEWED_ENTRIES: usize = 1_000;
 
 #[derive(Clone, Copy)]
-enum SweepProbeOutcome {
+pub(super) enum SweepProbeOutcome {
     Done,
     Young { stale_at: SystemTime },
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum ProbeSlot {
+enum ProbeSlot {
     #[default]
     Fresh,
     InFlight,
@@ -71,7 +70,7 @@ pub(super) enum ProbeSlot {
 }
 
 impl ProbeSlot {
-    pub(super) fn claim(&mut self, now: SystemTime) -> Option<Self> {
+    fn claim(&mut self, now: SystemTime) -> Option<Self> {
         let previous = *self;
         match previous {
             Self::Fresh => {
@@ -96,33 +95,6 @@ impl ProbeSlot {
 
 static SWEPT: LazyLock<Mutex<HashMap<(PathBuf, OsString), ProbeSlot>>> =
     LazyLock::new(Mutex::default);
-
-trait LeftoversFs: AsideFs {
-    fn visit_entry_names(
-        &self,
-        at: PlaceEntry<'_, Self::Dir<'_>>,
-        visit: &mut dyn FnMut(&OsStr) -> ControlFlow<()>,
-    ) -> Result<(), Errno>;
-}
-
-impl LeftoversFs for OpsFs<'_> {
-    fn visit_entry_names(
-        &self,
-        at: PlaceEntry<'_, BorrowedFd<'_>>,
-        visit: &mut dyn FnMut(&OsStr) -> ControlFlow<()>,
-    ) -> Result<(), Errno> {
-        let names = self.0.names(Entry {
-            dir: at.dir,
-            name: at.name,
-        })?;
-        for name in &names {
-            if visit(name).is_break() {
-                break;
-            }
-        }
-        Ok(())
-    }
-}
 
 #[derive(Clone, Default)]
 pub(crate) struct Deadline {
@@ -170,15 +142,6 @@ pub(super) fn remove_folder(
     stopped: &dyn Fn() -> bool,
     unchanged: &dyn Fn() -> bool,
 ) -> Result<(), Refused> {
-    remove_folder_with(&OpsFs(fs), at.into(), (deadline, stopped), unchanged)
-}
-
-fn remove_folder_with<F: LeftoversFs>(
-    fs: &F,
-    at: PlaceEntry<'_, F::Dir<'_>>,
-    (deadline, stopped): (&Deadline, &dyn Fn() -> bool),
-    unchanged: &dyn Fn() -> bool,
-) -> Result<(), Refused> {
     if stopped() {
         return Err(Refused::Stopped(Errno::CANCELED));
     }
@@ -189,7 +152,7 @@ fn remove_folder_with<F: LeftoversFs>(
             Ok(()) => return Ok(()),
             Err(errno) => errno,
         };
-        let Some(held) = held_only_with(fs, at, errno) else {
+        let Some(held) = held_only(fs, at, errno) else {
             return Err(Refused::Os(errno));
         };
         at_once = held.emptied && !at_once;
@@ -218,26 +181,14 @@ pub(super) fn remove_held_folder(
     deadline: &Deadline,
     stopped: &dyn Fn() -> bool,
 ) -> Result<(), Refused> {
-    remove_held_folder_with(&OpsFs(fs), at.into(), held, (deadline, stopped))
-}
-
-fn remove_held_folder_with<F: LeftoversFs>(
-    fs: &F,
-    at: PlaceEntry<'_, F::Dir<'_>>,
-    held: F::Dir<'_>,
-    (deadline, stopped): (&Deadline, &dyn Fn() -> bool),
-) -> Result<(), Refused> {
-    if stopped() {
-        return Err(Refused::Stopped(Errno::CANCELED));
-    }
-    let unchanged = || match (fs.stat(at, false), fs.stat_dir(held)) {
+    let unchanged = || match (fs.stat(at, false), fs.stat_fd(held)) {
         (Ok(named), Ok(held)) => named.identity == held.identity,
         _ => false,
     };
     if !unchanged() {
         return Err(Refused::Changed(Errno::NOENT));
     }
-    remove_folder_with(fs, at, (deadline, stopped), &unchanged)
+    remove_folder(fs, at, deadline, stopped, &unchanged)
 }
 
 pub(super) fn kept_open(fs: &dyn FsOps, folder: Entry<'_>, errno: Errno) -> KeptCause {
@@ -273,49 +224,24 @@ struct Held {
     budget: Duration,
 }
 
-fn held_only_with<F: LeftoversFs>(
-    fs: &F,
-    at: PlaceEntry<'_, F::Dir<'_>>,
-    errno: Errno,
-) -> Option<Held> {
+fn held_only(fs: &dyn FsOps, at: Entry<'_>, errno: Errno) -> Option<Held> {
     if !matches!(errno, Errno::NOTEMPTY | Errno::EXIST | Errno::ACCESS) {
         return None;
     }
-    let mut empty = true;
-    let mut non_leftover = false;
-    let mut only_family: Option<ForeignLeftover> = None;
-    let mut mixed_families = false;
-    fs.visit_entry_names(at, &mut |name| {
-        empty = false;
-        match foreign_leftover(name) {
-            None => {
-                non_leftover = true;
-                ControlFlow::Break(())
-            }
-            Some(family) => {
-                match only_family {
-                    None => only_family = Some(family),
-                    Some(prev) if prev == family => {}
-                    Some(_) => mixed_families = true,
-                }
-                ControlFlow::Continue(())
-            }
-        }
-    })
-    .ok()?;
-    if non_leftover {
+    let names = fs.names(at).ok()?;
+    if names.iter().any(|name| foreign_leftover(name).is_none()) {
         return None;
     }
-    let capabilities = fs.known_mount(at.dir, fs.mount_id(at.dir));
+    let (_, capabilities) = known_mount(fs, at.dir);
     let only_leftovers = match (capabilities.silly_names?, errno) {
-        (SillyNames::Renamed(family), Errno::NOTEMPTY | Errno::EXIST) => {
-            !mixed_families && only_family.is_none_or(|found| found == family)
-        }
-        (SillyNames::Unlisted, Errno::NOTEMPTY | Errno::EXIST | Errno::ACCESS) => empty,
+        (SillyNames::Renamed(family), Errno::NOTEMPTY | Errno::EXIST) => names
+            .iter()
+            .all(|name| foreign_leftover(name) == Some(family)),
+        (SillyNames::Unlisted, Errno::NOTEMPTY | Errno::EXIST | Errno::ACCESS) => names.is_empty(),
         _ => false,
     };
     only_leftovers.then(|| Held {
-        emptied: empty && errno != Errno::ACCESS,
+        emptied: names.is_empty() && errno != Errno::ACCESS,
         budget: capabilities
             .deferred_close
             .map_or(LINGERS, deferred_close::closing),
@@ -438,7 +364,7 @@ pub(super) fn put_item_with<F: AsideFs, N: AsRef<OsStr>>(
     };
     match place(to.name) {
         Ok(_) => return PutOutcome::Restored,
-        Err(PlaceError::Exists) if same_inode_with(fs, source.entry, to, source.stat.identity) => {
+        Err(PlaceError::Exists) if same_inode_with(fs, source.entry, to) => {
             return match fs.unlink(source.entry, AtFlags::empty()) {
                 Ok(()) | Err(Errno::NOENT) => PutOutcome::Restored,
                 Err(error) => PutOutcome::Failed(PlaceError::Io(error)),
@@ -645,9 +571,13 @@ impl Recovery<'_> {
             Ok(()) | Err(Refused::Os(Errno::NOENT)) => return true,
             Err(Refused::Os(Errno::NOTEMPTY | Errno::EXIST) | Refused::Changed(_)) => return false,
             Err(Refused::Stopped(_)) => {
-                self.recovered
-                    .not_attempted
-                    .push(Location::local(self.inside(relative)));
+                // What was left inside is reported already; the folder counts only when the
+                // stop came after it was emptied.
+                if self.reported() == reported {
+                    self.recovered
+                        .not_attempted
+                        .push(Location::local(self.inside(relative)));
+                }
                 return false;
             }
             Err(refused) => refused,
@@ -736,7 +666,6 @@ fn same_inode_with<F: PlacementFs>(
     fs: &F,
     aside: PlaceEntry<'_, F::Dir<'_>>,
     named: PlaceEntry<'_, F::Dir<'_>>,
-    expected: LocalFileIdentity,
 ) -> bool {
     let traits = fs.identity_at(named.dir);
     if traits.numbers != InodeNumbers::Kept || traits.made_up_births {
@@ -747,7 +676,6 @@ fn same_inode_with<F: PlacementFs>(
     };
     !aside.is_directory()
         && aside.nlink > 1
-        && aside.identity == expected
         && aside.identity == named.identity
         && (aside.nlink, aside.size, aside.mtime, aside.ctime)
             == (named.nlink, named.size, named.mtime, named.ctime)
@@ -791,22 +719,7 @@ pub(super) fn start_sweep(folder: &Location, names: &[OsString]) {
     ));
 }
 
-#[cfg(test)]
-pub(super) fn sweep_probe_with<F: PlacementFs>(
-    fs: &F,
-    entry: PlaceEntry<'_, F::Dir<'_>>,
-    now: SystemTime,
-    slot: &mut ProbeSlot,
-    mut on_answer: impl FnMut(&Result<(), Errno>),
-) {
-    if classify(entry.name) != Some(Leftover::Probe) || slot.claim(now).is_none() {
-        return;
-    }
-    let outcome = sweep_claimed_probe_with(fs, entry, now, &mut on_answer);
-    slot.finish(outcome);
-}
-
-fn sweep_claimed_probe_with<F: PlacementFs>(
+pub(super) fn sweep_claimed_probe_with<F: PlacementFs>(
     fs: &F,
     entry: PlaceEntry<'_, F::Dir<'_>>,
     now: SystemTime,

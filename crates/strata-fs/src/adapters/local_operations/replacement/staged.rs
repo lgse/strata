@@ -105,12 +105,25 @@ pub(in crate::adapters::local_operations) fn placement_error(error: PlaceError) 
     glib::Error::new(placement_error_kind(error), &placement_reason(error))
 }
 
-pub(in crate::adapters::local_operations) async fn publish_staged_without_replace(
+#[derive(Debug)]
+pub(in crate::adapters::local_operations) struct PublishedStage {
+    pub(in crate::adapters::local_operations) ownership: copy_engine::Ownership,
+    pub(in crate::adapters::local_operations) stage_error: Option<glib::Error>,
+}
+
+fn stage_cleanup_error(error: &glib::Error) -> glib::Error {
+    io_error(rust_i18n::t!(
+        "The item was copied, but its staging copy could not be removed: %{error}",
+        error = crate::services::gio_error_detail(error)
+    ))
+}
+
+pub(in crate::adapters::local_operations) async fn publish_staged_live(
     staged: StagedSibling,
     target_path: PathBuf,
     durable: bool,
     cancellable: gio::Cancellable,
-) -> Result<copy_engine::Ownership, glib::Error> {
+) -> Result<PublishedStage, glib::Error> {
     let ownership = copy_engine::staged_ownership(&staged);
     let Some(target_name) = target_path.file_name().map(OsStr::to_os_string) else {
         let cleanup = discard_incomplete_staged(staged).await;
@@ -138,7 +151,12 @@ pub(in crate::adapters::local_operations) async fn publish_staged_without_replac
         }
     };
     let result = match placed {
-        Ok(_) => return Ok(ownership),
+        Ok(_) => {
+            return Ok(PublishedStage {
+                ownership,
+                stage_error: None,
+            });
+        }
         // Where the ladder cannot place the stage, publication falls back to
         // exclusive creation, even though it exposes partial copies.
         Err(PlaceError::Unsupported) => {
@@ -150,13 +168,25 @@ pub(in crate::adapters::local_operations) async fn publish_staged_without_replac
     };
     let cleanup = discard_incomplete_staged(staged.into_inner()).await;
     match result {
-        Ok(ownership) => cleanup.map(|()| ownership).map_err(|error| {
-            io_error(rust_i18n::t!(
-                "The item was copied, but its staging copy could not be removed: %{error}",
-                error = crate::services::gio_error_detail(&error)
-            ))
+        Ok(ownership) => Ok(PublishedStage {
+            ownership,
+            stage_error: cleanup.err().map(|error| stage_cleanup_error(&error)),
         }),
         Err(error) => Err(copy_failure_after_cleanup(error, cleanup)),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::adapters::local_operations) async fn publish_staged_without_replace(
+    staged: StagedSibling,
+    target_path: PathBuf,
+    durable: bool,
+    cancellable: gio::Cancellable,
+) -> Result<copy_engine::Ownership, glib::Error> {
+    let published = publish_staged_live(staged, target_path, durable, cancellable).await?;
+    match published.stage_error {
+        Some(error) => Err(error),
+        None => Ok(published.ownership),
     }
 }
 
@@ -164,8 +194,8 @@ pub(in crate::adapters::local_operations) async fn publish_staged_replacement(
     staged: StagedSibling,
     target_path: PathBuf,
     durable: bool,
-) -> Result<copy_engine::Ownership, glib::Error> {
-    publish_staged_without_replace(staged, target_path, durable, gio::Cancellable::new())
+) -> Result<PublishedStage, glib::Error> {
+    publish_staged_live(staged, target_path, durable, gio::Cancellable::new())
         .await
         .map_err(|error| original_in_trash(&crate::services::gio_error_detail(&error)))
 }

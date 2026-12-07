@@ -228,7 +228,7 @@ fn spans_math_grammars_find_folding_and_selection() {
         ("Area \\pi r^2 m.", "$\\pi r^2$".into())
     );
 
-    let set = two_face::syntax::extra_newlines();
+    let set = crate::code_view::highlight::syntaxes().expect("grammars");
     assert_eq!(
         lang::STRATA_IDS
             .iter()

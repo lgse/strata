@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::{
-    super::{compress_7z, compress_tar, compress_zip},
+    super::{ArchiveSource, compress_7z, compress_tar, compress_zip, open_archive_source},
     *,
 };
 
@@ -377,5 +377,79 @@ fn compression_symlinks_non_utf8_policies_7z_methods_and_zip_timestamps()
     drop(e);
     let e = z.by_name("over-dos.txt")?;
     assert!(e.last_modified().map(parts) == Some((2107, 12, 31, 23, 59, 58)) && ut(&e).is_none());
+    Ok(())
+}
+
+#[test]
+fn open_archive_source_clears_nonblock_on_regular_files_and_rejects_fifos_without_blocking()
+-> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let regular = root.path().join("regular.txt");
+    fs::write(&regular, b"hello")?;
+    let parent = fs::File::open(root.path())?;
+
+    let source = open_archive_source(&parent, std::ffi::OsStr::new("regular.txt"))?;
+    let ArchiveSource::File(mut file) = source else {
+        panic!("expected regular file source");
+    };
+    let flags = rustix::fs::fcntl_getfl(&file)?;
+    assert!(
+        !flags.contains(rustix::fs::OFlags::NONBLOCK),
+        "regular archive source must not leave O_NONBLOCK set: {flags:?}"
+    );
+    let mut contents = Vec::new();
+    file.read_to_end(&mut contents)?;
+    assert_eq!(contents, b"hello");
+
+    rustix::fs::mkfifoat(
+        &parent,
+        "direct.fifo",
+        rustix::fs::Mode::from_bits_truncate(0o600),
+    )?;
+    let direct_err = open_archive_source(&parent, std::ffi::OsStr::new("direct.fifo"))
+        .err()
+        .expect("direct FIFO must be rejected");
+    assert_eq!(
+        direct_err,
+        "Compression supports only regular files, folders, and symbolic links"
+    );
+
+    let swapped = root.path().join("swapped.txt");
+    fs::write(&swapped, b"before")?;
+    let swap_path = swapped.clone();
+    let _quirks = FsQuirks::install(
+        root.path(),
+        Quirks {
+            before: vec![(
+                Op::OpenAt,
+                "swapped.txt",
+                0,
+                Box::new(move || {
+                    fs::remove_file(&swap_path).expect("remove regular file");
+                    rustix::fs::mkfifoat(
+                        rustix::fs::CWD,
+                        &swap_path,
+                        rustix::fs::Mode::from_bits_truncate(0o600),
+                    )
+                    .expect("create replacement fifo");
+                }),
+            )],
+            ..Quirks::default()
+        },
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dir_path = root.path().to_path_buf();
+    let worker = std::thread::spawn(move || {
+        let dir = fs::File::open(&dir_path).expect("open parent");
+        let _ = tx.send(open_archive_source(&dir, std::ffi::OsStr::new("swapped.txt")).map(|_| ()));
+    });
+    let raced = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("open_archive_source blocked on swapped-in FIFO");
+    worker.join().expect("worker join");
+    assert_eq!(
+        raced.expect_err("swapped-in FIFO must be rejected"),
+        "The file type changed during compression"
+    );
     Ok(())
 }

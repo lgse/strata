@@ -32,7 +32,7 @@ pub(super) fn publish_folder(
     copy: &Arc<Copy>,
     staged: StagedSibling,
     name: &OsStr,
-    taken: Taken,
+    taken: &Taken,
     workers: usize,
 ) -> Result<(OsString, Ownership), Failure> {
     let ownership = staged
@@ -158,11 +158,44 @@ pub(super) fn fill(
 }
 
 #[derive(Default)]
-pub(super) struct Created(pub(super) Mutex<Vec<(PathBuf, LocalFileIdentity)>>);
+pub(super) struct Created(pub(super) Mutex<BTreeMap<PathBuf, LocalFileIdentity>>);
 
 impl Created {
     pub(super) fn add(&self, path: PathBuf, identity: LocalFileIdentity) {
-        lock(&self.0).push((path, identity));
+        lock(&self.0).insert(path, identity);
+    }
+
+    pub(super) fn remove_path(&self, path: &Path) {
+        lock(&self.0).remove(path);
+    }
+
+    pub(super) fn child(
+        &self,
+        parent: &Path,
+        name: &OsStr,
+        current: LocalFileIdentity,
+    ) -> Option<(LocalFileIdentity, Vec<(PathBuf, LocalFileIdentity)>)> {
+        let made = lock(&self.0);
+        let requested = parent.join(name);
+        let (root_path, identity) = match made.get(&requested) {
+            Some(&identity) => (requested.as_path(), identity),
+            None => made
+                .iter()
+                .find(|(path, id)| **id == current && path.parent() == Some(parent))
+                .map(|(path, id)| (path.as_path(), *id))?,
+        };
+        // Paths order by component, so everything beneath a folder follows it directly.
+        let descendants = if identity.kind == FileType::Directory {
+            made.range::<Path, _>((Bound::Excluded(root_path), Bound::Unbounded))
+                .map_while(|(path, id)| {
+                    let relative = path.strip_prefix(root_path).ok()?;
+                    Some((relative.to_path_buf(), *id))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some((identity, descendants))
     }
 
     pub(super) fn remove(
@@ -184,7 +217,9 @@ impl Created {
         if !mount.may_be(root.identity, &opened) {
             return Err(placement_error(PlaceError::Changed));
         }
-        let mut made = std::mem::take(&mut *lock(&self.0));
+        let mut made = std::mem::take(&mut *lock(&self.0))
+            .into_iter()
+            .collect::<Vec<_>>();
         made.sort_by(|(left, _), (right, _)| {
             let depth = |path: &Path| path.components().count();
             depth(right)

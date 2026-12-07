@@ -147,6 +147,7 @@ pub(super) enum Deletion {
     Source(gio::File, Vec<gio::File>),
     Displaced(DisplacedOriginal, PathBuf),
     Aside(MergeAside),
+    StageError(glib::Error),
 }
 
 impl Deletion {
@@ -204,12 +205,13 @@ impl Deletion {
                 Ok(())
             }
             Self::Aside(aside) => aside.remove(progress, unlinks.leftovers()).await,
+            Self::StageError(error) => Err(error),
         }
     }
 
     fn kept(&self, flush: &str) -> String {
         match self {
-            Self::Sources(..) | Self::Source(..) => flush.to_owned(),
+            Self::Sources(..) | Self::Source(..) | Self::StageError(..) => flush.to_owned(),
             Self::Displaced(original, target) => original_not_removed(
                 &target.file_name().unwrap_or_default().to_string_lossy(),
                 original.kept_in(),
@@ -232,16 +234,6 @@ struct OwedCore<B, D> {
     pub barrier: Option<B>,
     pub nested: Vec<B>,
     deletions: D,
-}
-
-impl<B, D: Default> Default for OwedCore<B, D> {
-    fn default() -> Self {
-        Self {
-            barrier: None,
-            nested: Vec::new(),
-            deletions: D::default(),
-        }
-    }
 }
 
 impl Owed {
@@ -420,11 +412,18 @@ impl<T> Batch<T> {
 
     /// A failed flush deletes nothing.
     async fn close(
-        self,
+        mut self,
         progress: Option<&TransferProgressTracker>,
         unlinks: &Arc<Unlinks>,
         cancellable: &gio::Cancellable,
     ) -> Vec<(T, Result<(), glib::Error>)> {
+        for (_, deletions) in &mut self.entries {
+            for deletion in deletions {
+                if let Deletion::Sources(_, manifest) = deletion {
+                    unlinks.register_manifest(manifest);
+                }
+            }
+        }
         let mut flushing = self.into_flushing();
         while let Some(barrier) = flushing.next_barrier() {
             if let Err(error) = flush(barrier).await {
@@ -578,10 +577,19 @@ impl Settling {
         self.completed.push(done.index);
     }
 
-    pub(super) async fn owe(&mut self, done: Done, owed: Owed, copied: u64, last: bool) {
+    pub(super) fn unlinks(&self) -> Arc<Unlinks> {
+        self.unlinks.clone()
+    }
+
+    pub(super) async fn owe(&mut self, done: Done, mut owed: Owed, copied: u64, last: bool) {
         if owed.deletions.is_empty() {
             self.done(done);
             return;
+        }
+        for deletion in &mut owed.deletions {
+            if let Deletion::Sources(_, manifest) = deletion {
+                self.unlinks.register_manifest(manifest);
+            }
         }
         self.batches.add(done, owed.into_core(), copied, now());
         if !last {

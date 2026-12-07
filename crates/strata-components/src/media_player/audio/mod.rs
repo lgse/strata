@@ -3,7 +3,7 @@
 pub mod layout;
 pub mod spectrum;
 
-use rune::{El, LoopSpec, Shape, Span, SurfaceFit, Tx, canvas, col, el, icon, row, text};
+use rune::{Cx, El, LoopSpec, Shape, Span, SurfaceFit, Tx, canvas, col, el, icon, row, text};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::slots::media as slot;
@@ -12,7 +12,7 @@ use super::data::{Art, AudioTags};
 use super::state::MediaState;
 use super::time;
 use super::{Emit, commit_after};
-use layout::{ART_ASPECT, PANEL_MAX, plan};
+use layout::{ART_ASPECT, PANEL_MAX};
 
 /// The record turns once in this long while playing (`SECONDS_PER_TURN`).
 const SECONDS_PER_TURN: f64 = 2.4;
@@ -51,7 +51,6 @@ fn fixed_height(look: &Look) -> f32 {
         + slot::waveform_height(look)
         + 32.0
         + 4.0 * look.space.sm
-        + 2.0 * look.space.xl
 }
 
 pub(crate) fn audio<S: 'static>(
@@ -60,12 +59,18 @@ pub(crate) fn audio<S: 'static>(
     emit: Emit<S>,
     key: &str,
     look: &Look,
+    cx: &Cx<S>,
 ) -> El {
     let k = &look.kit;
-    let p = st.plan();
     let keys_emit = emit.clone();
     let fixed = fixed_height(look);
     let gap = look.space.lg;
+    let pad = look.space.xl;
+    // Plan inside the padding so the art never reaches the pane's edges.
+    let inner = cx
+        .layout_size(key)
+        .map(|[w, h]| [w - 2.0 * pad, h - 2.0 * pad]);
+    let p = st.audio_plan(inner, fixed, gap);
     let tags = st.tags();
     let title = tags
         .title
@@ -102,7 +107,7 @@ pub(crate) fn audio<S: 'static>(
         .gap(look.space.sm)
         .child(header);
     if let Some(h) = p.spectrum {
-        panel = panel.child(spectrum_el(st, access, emit.clone(), key, h, look));
+        panel = panel.child(spectrum_el(st, access, emit.clone(), key, h, look, cx));
     }
     panel = panel
         .child(super::timeline::timeline(
@@ -112,6 +117,7 @@ pub(crate) fn audio<S: 'static>(
             key,
             false,
             look,
+            cx,
         ))
         .child(super::transport::transport(
             st,
@@ -159,15 +165,8 @@ pub(crate) fn audio<S: 'static>(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .padding(look.space.xl)
+        .padding(pad)
         .center()
-        .on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
-            let st = access(s);
-            let next = plan(r[2], r[3], fixed, gap, st.was_wide());
-            if !st.set_audio_box(next) {
-                tx.live_only();
-            }
-        })
         .child(body)
 }
 
@@ -370,6 +369,7 @@ fn spectrum_el<S: 'static>(
     key: &str,
     h: f32,
     look: &Look,
+    cx: &Cx<S>,
 ) -> El {
     let (base, bright) = (slot::spectrum_base(look), slot::spectrum_bright(look));
     let bar_w = slot::spectrum_bar(look);
@@ -378,24 +378,23 @@ fn spectrum_el<S: 'static>(
     let reflection = slot::spectrum_reflection(look);
     let clear = look.kit.alpha(reflection, 0.0);
     let base_live = rune::Live::new(base);
+    let spectrum_key = format!("{key}-spectrum");
     st.spectrum.set_colors(base, bright);
+    if let Some(size) = cx.layout_size(&spectrum_key) {
+        st.spectrum.set_size(size, bar_w, gap);
+    }
     let mut e = el()
-        .key(format!("{key}-spectrum"))
+        .key(spectrum_key)
         .role("image")
         .label(st.labels().spectrum.clone())
         .w_full()
         .h(h)
-        .on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
-            let st = access(s);
-            if !st.spectrum.set_size([r[2], r[3]], bar_w, gap) {
-                tx.live_only();
-            }
-        })
         .on_press_tx(move |s: &mut S, tx: &mut Tx| {
             access(s).toggle();
             commit_after(s, access, &emit, tx);
         });
-    for (i, b) in st.spectrum.bars.iter().enumerate() {
+    let bars = st.spectrum.bars();
+    for (i, b) in bars.iter().enumerate() {
         let at = |e: El| e.pin(Some(0.0), Some(0.0), None, None).a11y_hidden();
         e = e
             .child(at(el()

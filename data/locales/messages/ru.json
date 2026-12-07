@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "Файл «%{path}» принадлежит другому пользователю",
   "The folder association did not change (current value: %{value})": "Связь с папками не изменилась (текущее значение: %{value})",
   "The folder check stopped unexpectedly": "Проверка папки неожиданно прервалась",
+  "The folder is a mount point or a separate volume": "Папка является точкой монтирования или отдельным томом",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "Папки объединены, но оригиналы, которые не удалось вернуть на место, находятся в «%{folder}»: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "Папки объединены, но не удалось удалить заменённые оригиналы из «%{folder}»: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "Лимит отслеживания inotify равен %{limit}, поэтому некоторые папки могут не обновляться автоматически.",
   "The installed package decides the release channel.": "Установленный пакет определяет канал выпуска.",
@@ -937,6 +939,7 @@
   "package repository returned an invalid version": "репозиторий пакетов вернул недопустимую версию",
   "package repository version has no matching stable release": "для версии из репозитория пакетов нет соответствующего стабильного выпуска",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "prlimit не найден по пути %{path}, поэтому миниатюры и предпросмотр недоступны.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "Путь среды выполнения песочницы предпросмотра не найден: %{path}. Проверьте STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "маркер пакета AUR содержит недопустимое имя пакета",
   "the AUR packaging marker does not name a package": "в маркере пакета AUR не указан пакет",
   "the AUR response exceeded the size limit": "ответ AUR превысил допустимый размер",
@@ -1171,5 +1174,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "Элемента «%{name}» там больше нет, поэтому отменить перемещение не удалось. Заменённый оригинал всё ещё в корзине.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "Элемента «%{name}» там больше нет, поэтому повторить перемещение не удалось. Заменённый оригинал всё ещё в корзине.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Перемещённых элементов там больше нет, поэтому отменить перемещение не удалось. Их заменённые оригиналы всё ещё в корзине.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Перемещённых элементов там больше нет, поэтому повторить перемещение не удалось. Их заменённые оригиналы всё ещё в корзине."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Перемещённых элементов там больше нет, поэтому повторить перемещение не удалось. Их заменённые оригиналы всё ещё в корзине.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Откройте «Настройки» → «Диагностика», чтобы проверить песочницу предпросмотра."
 }

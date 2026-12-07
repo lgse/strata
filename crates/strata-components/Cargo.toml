@@ -23,7 +23,7 @@ strata-kit.workspace = true
 unicode-segmentation.workspace = true
 
 # C10a highlighter: syntect and two-face, on S4's onig backend
-syntect = { workspace = true, features = ["parsing", "regex-onig"] }
+syntect = { workspace = true, features = ["parsing", "regex-onig", "yaml-load"] }
 two-face.workspace = true
 
 # C10b CodeView: drawn widths of wide characters

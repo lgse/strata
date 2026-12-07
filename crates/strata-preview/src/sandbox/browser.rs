@@ -1123,7 +1123,14 @@ impl ProcessWorker {
                 return Ok(Startup::NamespacesRestricted);
             }
             Err(error) => {
+                let namespace_reported = child.namespace_reported();
                 super::terminate(&mut child);
+                if let Some(error) = super::runtime_configuration_error(false) {
+                    return Err(io::Error::other(error));
+                }
+                if !namespace_reported {
+                    return Err(io::Error::other(super::sandbox_could_not_start()));
+                }
                 return Err(io::Error::new(
                     error.kind(),
                     format!("Browser sandbox failed to start: {error}"),

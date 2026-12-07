@@ -157,7 +157,7 @@ pub(in crate::adapters::local_operations::copy_engine) fn make_numbered<T>(
             let (saved, made) = names.number(name, is_directory, make)?;
             (saved, made, cause)
         }
-        Err(refused) if refused.refuses_name() => {
+        Err(refused) if copy.names.mode == NameMode::Fix && refused.refuses_name() => {
             let target = (name, is_directory);
             retry_refused(copy, &names.rules, target, refused, |stricter| {
                 names.stricter((name, stricter), is_directory, &mut make)

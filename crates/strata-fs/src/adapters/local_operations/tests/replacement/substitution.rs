@@ -182,9 +182,16 @@ fn a_target_is_replaced_only_while_its_mount_still_knows_it() -> Result<(), Box<
 }
 
 #[test]
-fn exchange_lost_reply_commits_instead_of_stranding_original() -> Result<(), Box<dyn Error>> {
+fn an_exchange_that_took_effect_despite_its_error_keeps_the_original() -> Result<(), Box<dyn Error>>
+{
     let _serial = serial()?;
-    for dir in [false, true] {
+    for (errno, dir) in [
+        (Errno::IO, false),
+        (Errno::IO, true),
+        (Errno::ACCESS, false),
+        (Errno::ACCESS, true),
+    ] {
+        let row = format!("{errno:?}, folder {dir}");
         let root = tempfile::tempdir()?;
         let (src, tgt) = setup_pair(root.path(), dir)?;
         let _q = FsQuirks::install(
@@ -192,19 +199,25 @@ fn exchange_lost_reply_commits_instead_of_stranding_original() -> Result<(), Box
             without_trash(
                 TMPFS_MAGIC,
                 Quirks {
-                    lost_reply: vec![(Op::Exchange, "target", Errno::IO)],
+                    lost_reply: vec![(Op::Exchange, "target", errno)],
                     ..Quirks::default()
                 },
             ),
         );
         let (res, rep) = replace_reporting(&src, &tgt, false);
-        assert!(
-            res.is_ok(),
-            "lost reply on committed RENAME_EXCHANGE should succeed, got {res:?}"
-        );
-        assert_eq!(rep, [ReplacedOriginal::Deleted]);
-        assert_eq!(read_item(&tgt, dir)?, b"new");
-        assert_eq!(names(root.path())?, ["source", "target"]);
+        assert_eq!(read_item(&tgt, dir)?, b"new", "{row}");
+        if errno == Errno::IO {
+            assert!(res.is_ok(), "{row}: {res:?}");
+            assert_eq!(rep, [ReplacedOriginal::Deleted], "{row}");
+            assert_eq!(names(root.path())?, ["source", "target"], "{row}");
+        } else {
+            // A refusal names no lost reply, so the swap goes unnoticed and what lies aside
+            // is not the copy: it stays for recovery.
+            assert!(res.is_err() && rep.is_empty(), "{row}: {res:?}");
+            let aside = originals_folder(root.path())?.ok_or("the original stays aside")?;
+            let original = root.path().join(aside).join("target");
+            assert_eq!(read_item(&original, dir)?, b"old", "{row}");
+        }
     }
     Ok(())
 }

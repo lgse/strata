@@ -8,7 +8,7 @@ mod case_variants;
 mod names;
 mod native_fs;
 use case_variants::CaseVariants;
-use names::{Key, PlanEntry, Planned, Taken, fix::fix_name, numbered_names, plan_names};
+use names::{Key, PlanEntry, Planned, Taken, fix::fix_name, plan_names};
 #[cfg(test)]
 use native_fs::LocalFileIdentity;
 use native_fs::Recorded;
@@ -52,6 +52,8 @@ use replacement::MergePlan;
 #[cfg(test)]
 use replacement::StageOverwrite;
 use replacement::can_trash;
+#[cfg(test)]
+use replacement::gio_merge_copy;
 #[cfg(test)]
 use replacement::merge_copy;
 #[cfg(test)]

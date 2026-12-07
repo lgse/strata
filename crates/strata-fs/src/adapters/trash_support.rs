@@ -392,8 +392,10 @@ fn error_class(error: &glib::Error) -> ErrorClass {
         Some(File::Nospc) => ErrorClass::Settled(TrashFailure::NoSpace),
         Some(File::Noent) => ErrorClass::Settled(TrashFailure::NotFound),
         Some(File::Rofs) => ErrorClass::Settled(TrashFailure::ReadOnly),
-        Some(File::Nametoolong) | None => ErrorClass::Other,
-        Some(_) => ErrorClass::Refusal,
+        Some(File::Acces | File::Perm | File::Inval | File::Nosys | File::Failed) => {
+            ErrorClass::Refusal
+        }
+        _ => ErrorClass::Other,
     }
 }
 

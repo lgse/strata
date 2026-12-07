@@ -70,6 +70,14 @@ pub fn own_device(path: &Path) -> Option<u64> {
         .map(|scope| u64::from(u32::MAX) - scope.id)
 }
 
+/// A subvolume reports its own device to a parent folder outside the scope too.
+pub fn own_device_at(dir: BorrowedFd<'_>, name: &OsStr) -> Option<u64> {
+    if !scopes().iter().any(|scope| scope.own_device) {
+        return None;
+    }
+    own_device(&path_of(dir)?.join(name))
+}
+
 pub fn gio_device(file: &gio::File, device: Option<u64>) -> Option<u64> {
     file.path()
         .and_then(|path| own_device(&path.canonicalize().unwrap_or(path)))

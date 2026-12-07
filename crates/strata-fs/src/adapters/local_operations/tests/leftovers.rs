@@ -544,10 +544,8 @@ fn recover_probe_sweep_and_leftover_review() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Delegates every real-FS `PlacementFs`/`AsideFs` operation to `OpsFs(fs())`,
-/// with an optional `stat` hook to simulate mount-specific server metadata quirks
-/// (synthetic inode collisions on `Renewed` mounts or stale un-synced caches)
-/// while all real mutations happen on disk inside `tempfile::tempdir()`.
+/// `OpsFs` with its `stat` answers passed through a hook, for a made-up inode number or a
+/// stale cached answer that `FsQuirks` cannot give for one name.
 struct StatHookFs<'a, S> {
     inner: super::super::placement::OpsFs<'a>,
     stat_hook: S,
@@ -732,7 +730,6 @@ fn deferred_close_wait_checks_cancel_before_sleep_and_handles_backwards_clock()
     let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
     let _clock = ClockGuard::set(t0);
 
-    // Already cancelled with remaining budget must return Cancelled without sleeping.
     let mut wait = Wait::since(t0, Duration::from_secs(1));
     assert_eq!(wait.pause(&|| true), Pause::Cancelled);
     assert_eq!(
@@ -741,11 +738,10 @@ fn deferred_close_wait_checks_cancel_before_sleep_and_handles_backwards_clock()
         "already-cancelled Wait::pause must not sleep"
     );
 
-    // Already cancelled with zero budget must still return Cancelled, not Spent.
+    // A spent budget does not hide the cancel.
     let mut zero_wait = Wait::since(t0, Duration::ZERO);
     assert_eq!(zero_wait.pause(&|| true), Pause::Cancelled);
 
-    // retry_folder_rename on a real directory must not sleep when already cancelled.
     let root = tempfile::tempdir()?;
     let dir = root.path().join("folder");
     fs::create_dir(&dir)?;
@@ -771,7 +767,7 @@ fn deferred_close_wait_checks_cancel_before_sleep_and_handles_backwards_clock()
         "already-cancelled retry_folder_rename must not sleep"
     );
 
-    // Backwards wall-clock jump (NTP step) must not abort Wait::pause prematurely.
+    // A clock set back five seconds, as by an NTP step.
     let mut bw_wait = Wait::since(t0, Duration::from_millis(100));
     let jumped = t0 - Duration::from_secs(5);
     super::super::copy_engine::set_clock_for_test(Some(jumped));
@@ -994,60 +990,68 @@ fn pump_cancel_on_gate(
 }
 
 #[test]
-fn recovery_cancelled_before_container_removal_reports_cancelled() -> Result<(), Box<dyn Error>> {
+fn a_cancelled_recovery_reports_what_it_left() -> Result<(), Box<dyn Error>> {
     use std::sync::{Condvar, Mutex};
 
     let _serial = serial()?;
-    let root = tempfile::tempdir()?;
-    let container = root.path().join(HiddenName::Originals.fresh());
-    fs::create_dir(&container)?;
-    fs::write(container.join("song.flac"), b"old")?;
+    // The cancel arrives right after the first item is restored: with a second item still
+    // inside, and with the container emptied but not yet removed.
+    for (id, left_inside) in [(1591, Some("b.flac")), (1592, None)] {
+        let root = tempfile::tempdir()?;
+        let container = root.path().join(HiddenName::Originals.fresh());
+        fs::create_dir(&container)?;
+        fs::write(container.join("a.flac"), b"old")?;
+        if let Some(left) = left_inside {
+            fs::write(container.join(left), b"left")?;
+        }
 
-    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
-    let worker_gate = Arc::clone(&gate);
-    let _scope = FsQuirks::install(
-        root.path(),
-        Quirks {
-            after: vec![(
-                Op::Rename,
-                "song.flac",
-                0,
-                Box::new(move || {
-                    let mut state = worker_gate.0.lock().expect("lock");
-                    state.0 = true;
-                    worker_gate.1.notify_all();
-                    while !state.1 {
-                        state = worker_gate.1.wait(state).expect("wait");
-                    }
-                }),
-            )],
-            ..Quirks::ext4()
-        },
-    );
+        let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+        let worker_gate = Arc::clone(&gate);
+        let _scope = FsQuirks::install(
+            root.path(),
+            Quirks {
+                after: vec![(
+                    Op::Rename,
+                    "a.flac",
+                    0,
+                    Box::new(move || {
+                        let mut state = worker_gate.0.lock().expect("lock");
+                        state.0 = true;
+                        worker_gate.1.notify_all();
+                        while !state.1 {
+                            state = worker_gate.1.wait(state).expect("wait");
+                        }
+                    }),
+                )],
+                ..Quirks::ext4()
+            },
+        );
 
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let em = events.clone();
-    let handle = LocalOperationProvider.recover(
-        RecoverRequest {
-            id: OperationRequestId(1591),
-            container: Location::local(&container),
-        },
-        Rc::new(move |e| em.borrow_mut().push(e)),
-    );
-    pump_cancel_on_gate(&gate, &events, Some(handle));
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let em = events.clone();
+        let handle = LocalOperationProvider.recover(
+            RecoverRequest {
+                id: OperationRequestId(id),
+                container: Location::local(&container),
+            },
+            Rc::new(move |e| em.borrow_mut().push(e)),
+        );
+        pump_cancel_on_gate(&gate, &events, Some(handle));
 
-    let ev = events.take();
-    assert!(
-        matches!(
-            ev.last(),
-            Some(OperationEvent::Cancelled { result, .. })
-                if result.completed == [Location::local(root.path().join("song.flac"))]
-                    && result.not_attempted == [Location::local(&container)]
-        ),
-        "expected Cancelled event when stopped before removing container, got: {ev:?}"
-    );
-    assert!(container.exists());
-    assert_eq!(fs::read(root.path().join("song.flac"))?, b"old");
+        let ev = events.take();
+        let not_attempted = left_inside.map_or(container.clone(), |left| container.join(left));
+        assert!(
+            matches!(
+                ev.last(),
+                Some(OperationEvent::Cancelled { result, .. })
+                    if result.completed == [Location::local(root.path().join("a.flac"))]
+                        && result.not_attempted == [Location::local(&not_attempted)]
+            ),
+            "{left_inside:?}: {ev:?}"
+        );
+        assert!(not_attempted.exists(), "{left_inside:?}");
+        assert_eq!(fs::read(root.path().join("a.flac"))?, b"old");
+    }
     Ok(())
 }
 
@@ -1089,7 +1093,7 @@ fn sweep_probes_rechecks_young_probes_after_aging() -> Result<(), Box<dyn Error>
 
 #[test]
 fn sweep_probes_revalidates_before_unlink() -> Result<(), Box<dyn Error>> {
-    use super::super::leftovers::{ProbeSlot, sweep_probe_with};
+    use super::super::leftovers::sweep_claimed_probe_with;
     use super::super::placement::{OpsFs, PlaceEntry, PlacementFs};
 
     let _serial = serial()?;
@@ -1118,13 +1122,11 @@ fn sweep_probes_revalidates_before_unlink() -> Result<(), Box<dyn Error>> {
             inner.stat(at, force_sync)
         },
     };
-    let mut slot = ProbeSlot::default();
-    sweep_probe_with(
+    sweep_claimed_probe_with(
         &hook_fs,
         PlaceEntry::new(root_fd.as_fd(), &name),
         t0,
-        &mut slot,
-        |_| {},
+        &mut |_| {},
     );
     assert!(
         probe.exists(),
@@ -1155,7 +1157,7 @@ fn sweep_probes_restores_slot_after_transient_open_failure() -> Result<(), Box<d
     fs::File::open(&aged_probe)?.set_modified(t0)?;
 
     let _scope = FsQuirks::install(root.path(), Quirks::ext4());
-    // Sweep `aged_name` while young so its slot transitions to `YoungUntil(t0 + 1h)`.
+    // `aged_name` is first seen while young.
     sweep_probes(
         fs(),
         &sub,
@@ -1164,7 +1166,7 @@ fn sweep_probes_restores_slot_after_transient_open_failure() -> Result<(), Box<d
     );
     assert!(aged_probe.exists());
 
-    // Advance past 1h and make `open_local_parent_directory(&sub)` fail transiently.
+    // An hour on, the folder cannot be opened for one sweep.
     super::super::copy_engine::set_clock_for_test(Some(t0 + 2 * hour));
     fs::rename(&sub, &away)?;
     let both = [fresh_name, aged_name];
@@ -1172,7 +1174,6 @@ fn sweep_probes_restores_slot_after_transient_open_failure() -> Result<(), Box<d
     fs::rename(&away, &sub)?;
     assert!(fresh_probe.exists() && aged_probe.exists());
 
-    // Subsequent sweep must not leave either entry wedged in InFlight.
     sweep_probes(fs(), &sub, &both, &Progress::unlaned());
     assert!(
         !fresh_probe.exists(),

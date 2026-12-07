@@ -335,14 +335,19 @@ fn build_name_state(kind: &ChooserKind) -> (bool, TextEdit, String, Option<OsStr
                 edit.replace_text(text);
                 edit.set_selection(start, end);
             }
-            (true, edit, tr("Enter a filename"), current_name.clone())
+            (
+                true,
+                edit,
+                tr("Enter a filename or path"),
+                current_name.clone(),
+            )
         }
         ChooserKind::Open {
             directory: false, ..
         } => (
             true,
             TextEdit::new(String::new()),
-            tr("Enter a filename or https:// URL"),
+            tr("Enter a filename, path, or https:// URL"),
             None,
         ),
         ChooserKind::Open {

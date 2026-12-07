@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+mod deletion;
+
 use std::{
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
@@ -8,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -16,7 +18,7 @@ use std::{
 
 use ring::digest;
 use rustix::{
-    fs::{AtFlags, FileType},
+    fs::{AtFlags, FileType, Mode, OFlags, ResolveFlags},
     io::Errno,
 };
 
@@ -38,15 +40,136 @@ use crate::{
     services::{Attributes, IdentityTraits, InodeNumbers, KeptCause, Proof},
 };
 
+pub(in crate::adapters::local_operations) use deletion::Removed;
+pub(super) use deletion::{compare, delete, remove_placed};
+
+static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
+
+fn next_owner() -> u64 {
+    NEXT_OWNER.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Default)]
 pub(in crate::adapters::local_operations) struct Unlinks {
-    unlinked: Mutex<HashMap<(u64, u64), Unlinked>>,
+    state: Mutex<UnlinkState>,
     leftovers: Deadline,
+}
+
+#[derive(Default)]
+struct UnlinkState {
+    unlinked: HashMap<(u64, u64), Unlinked>,
+    linked: HashMap<(u64, u64), Vec<LinkedName>>,
+    registered: HashSet<u64>,
+}
+
+struct LinkedName {
+    owner: u64,
+    root: OffMain<Arc<OwnedFd>>,
+    path: PathBuf,
+}
+
+impl UnlinkState {
+    fn push_link(&mut self, key: (u64, u64), owner: u64, root: &Arc<OwnedFd>, path: PathBuf) {
+        let entries = self.linked.entry(key).or_default();
+        if !entries
+            .iter()
+            .any(|entry| entry.owner == owner && entry.path == path)
+        {
+            entries.push(LinkedName {
+                owner,
+                root: OffMain::new(root.clone()),
+                path,
+            });
+        }
+    }
+}
+
+pub(in crate::adapters::local_operations) struct OwnerGuard {
+    unlinks: Option<Arc<Unlinks>>,
+    owner: u64,
+}
+
+impl OwnerGuard {
+    fn is_for(&self, unlinks: &Arc<Unlinks>, owner: u64) -> bool {
+        self.owner == owner
+            && self
+                .unlinks
+                .as_ref()
+                .is_some_and(|held| Arc::ptr_eq(held, unlinks))
+    }
+
+    pub(super) fn disarm(&mut self) {
+        self.unlinks = None;
+    }
+}
+
+impl Drop for OwnerGuard {
+    fn drop(&mut self) {
+        if let Some(unlinks) = self.unlinks.take() {
+            unlinks.unregister(self.owner);
+        }
+    }
 }
 
 impl Unlinks {
     pub(in crate::adapters::local_operations) fn leftovers(&self) -> &Deadline {
         &self.leftovers
+    }
+
+    pub(super) fn guard(self: &Arc<Self>, owner: u64) -> OwnerGuard {
+        OwnerGuard {
+            unlinks: Some(self.clone()),
+            owner,
+        }
+    }
+
+    pub(in crate::adapters::local_operations) fn register_manifest(
+        self: &Arc<Self>,
+        manifest: &mut Manifest,
+    ) {
+        let owner = manifest.root.owner;
+        if self.register_folder(owner, &manifest.parent, &manifest.root) {
+            manifest.attach_guard(self);
+        }
+    }
+
+    pub(super) fn register_folder(&self, owner: u64, parent: &Arc<OwnedFd>, root: &Folder) -> bool {
+        let mut names = HashMap::new();
+        linked_names(root, Path::new(""), &mut names);
+        if names.is_empty() {
+            return false;
+        }
+        let mut state = lock(&self.state);
+        if !state.registered.insert(owner) {
+            return false;
+        }
+        for (key, paths) in names {
+            for path in paths {
+                state.push_link(key, owner, parent, path);
+            }
+        }
+        true
+    }
+
+    fn note_link(&self, owner: u64, root: &Arc<OwnedFd>, key: (u64, u64), path: PathBuf) {
+        let mut state = lock(&self.state);
+        if !state.registered.contains(&owner) {
+            state.push_link(key, owner, root, path);
+        }
+    }
+
+    pub(super) fn unregister(&self, owner: u64) {
+        let mut state = lock(&self.state);
+        state.registered.remove(&owner);
+        state.linked.retain(|_, entries| {
+            entries.retain(|entry| entry.owner != owner);
+            !entries.is_empty()
+        });
+    }
+
+    #[cfg(test)]
+    pub(in crate::adapters::local_operations) fn linked_entries_for_test(&self) -> usize {
+        lock(&self.state).linked.values().map(Vec::len).sum()
     }
 }
 
@@ -174,10 +297,16 @@ pub(super) struct Read {
     pub copied: Option<digest::Digest>,
 }
 
+impl Read {
+    pub(super) fn snapshot(&self) -> SourceSnapshot {
+        SourceSnapshot::of(&self.stat, self.contents.clone())
+    }
+}
+
 const MIB: usize = 1 << 20;
 
 #[derive(Clone)]
-struct SourceSnapshot {
+pub(super) struct SourceSnapshot {
     identity: LocalFileIdentity,
     nlink: u64,
     size: u64,
@@ -198,6 +327,16 @@ impl SourceSnapshot {
         }
     }
 
+    fn same_entry(&self, current: &EntryStat, traits: IdentityTraits) -> bool {
+        let recorded = Attributes {
+            size: self.size,
+            mtime: self.mtime,
+            ctime: None,
+        };
+        native_fs::compare(traits, self.identity, Some(recorded), current) == Proof::Same
+            && (current.size, current.mtime) == (self.size, self.mtime)
+    }
+
     /// Removing a name changes the ctime and link count of the others.
     fn holds(
         &self,
@@ -205,14 +344,7 @@ impl SourceSnapshot {
         traits: IdentityTraits,
         (unlinked, left): (u64, Option<(i64, u32)>),
     ) -> bool {
-        let recorded = Attributes {
-            size: self.size,
-            mtime: self.mtime,
-            ctime: None,
-        };
-        let same = native_fs::compare(traits, self.identity, Some(recorded), current)
-            == Proof::Same
-            && (current.size, current.mtime) == (self.size, self.mtime);
+        let same = self.same_entry(current, traits);
         if !counts_links(traits) {
             // Nothing tells which names of a file this deletion removed. Where
             // times are as coarse as FAT's, only a birth time tells a file put
@@ -224,8 +356,7 @@ impl SourceSnapshot {
         same && current.nlink.checked_add(unlinked) == Some(self.nlink)
             && match unlinked {
                 0 => current.ctime == self.ctime,
-                _ if traits.numbers == InodeNumbers::Renewed => left == Some(current.ctime),
-                _ => left.is_none_or(|left| current.ctime == left),
+                _ => left == Some(current.ctime),
             }
     }
 }
@@ -238,9 +369,43 @@ pub(super) fn changed(before: &EntryStat, after: &EntryStat) -> bool {
     before.size != after.size || before.mtime != after.mtime || before.ctime != after.ctime
 }
 
+struct LinkedSink {
+    unlinks: Arc<Unlinks>,
+    owner: u64,
+    root: OffMain<Arc<OwnedFd>>,
+    noted: Arc<AtomicBool>,
+    path: PathBuf,
+}
+
+impl LinkedSink {
+    fn child(&self, name: &OsStr) -> Self {
+        Self {
+            unlinks: self.unlinks.clone(),
+            owner: self.owner,
+            root: OffMain::new((*self.root).clone()),
+            noted: self.noted.clone(),
+            path: self.path.join(name),
+        }
+    }
+
+    fn note(&self, name: &OsStr, identity: LocalFileIdentity, nlink: u64) {
+        if nlink > 1 {
+            self.noted.store(true, Ordering::Release);
+            self.unlinks.note_link(
+                self.owner,
+                &self.root,
+                (identity.device, identity.inode),
+                self.path.join(name),
+            );
+        }
+    }
+}
+
 pub(super) struct Folder {
     /// `None` for the folder holding the moved item, which stays.
     identity: Option<LocalFileIdentity>,
+    owner: u64,
+    sink: Option<LinkedSink>,
     children: Mutex<Vec<(OsString, Node)>>,
 }
 
@@ -251,11 +416,23 @@ enum Node {
 }
 
 impl Node {
+    fn has_hardlinks(&self) -> bool {
+        match self {
+            Self::Entry(snapshot) => snapshot.nlink > 1,
+            Self::Folder(folder) => lock(&folder.children)
+                .iter()
+                .any(|(_, node)| node.has_hardlinks()),
+            Self::Kept(_) => false,
+        }
+    }
+
     fn copied(&self) -> Self {
         match self {
             Self::Entry(snapshot) => Self::Entry(snapshot.clone()),
             Self::Folder(folder) => Self::Folder(Arc::new(Folder {
                 identity: folder.identity,
+                owner: folder.owner,
+                sink: None,
                 children: Mutex::new(
                     lock(&folder.children)
                         .iter()
@@ -270,15 +447,56 @@ impl Node {
 
 impl Folder {
     pub(super) fn root() -> Arc<Self> {
+        Self::with_owner(next_owner())
+    }
+
+    fn with_owner(owner: u64) -> Arc<Self> {
         Arc::new(Self {
             identity: None,
+            owner,
+            sink: None,
             children: Mutex::default(),
         })
+    }
+
+    pub(super) fn root_in(parent: Arc<OwnedFd>, unlinks: Option<Arc<Unlinks>>) -> Arc<Self> {
+        let owner = next_owner();
+        let sink = unlinks.map(|unlinks| LinkedSink {
+            unlinks,
+            owner,
+            root: OffMain::new(parent),
+            noted: Arc::new(AtomicBool::new(false)),
+            path: PathBuf::new(),
+        });
+        Arc::new(Self {
+            identity: None,
+            owner,
+            sink,
+            children: Mutex::default(),
+        })
+    }
+
+    pub(super) fn owner(&self) -> u64 {
+        self.owner
+    }
+
+    pub(super) fn noted_links(&self) -> bool {
+        self.sink
+            .as_ref()
+            .is_some_and(|sink| sink.noted.load(Ordering::Acquire))
+    }
+
+    pub(super) fn note_link(&self, name: &OsStr, stat: &EntryStat) {
+        if let Some(sink) = &self.sink {
+            sink.note(name, stat.identity, stat.nlink);
+        }
     }
 
     pub(super) fn folder(&self, name: &OsStr, identity: LocalFileIdentity) -> Arc<Self> {
         let folder = Arc::new(Self {
             identity: Some(identity),
+            owner: self.owner,
+            sink: self.sink.as_ref().map(|sink| sink.child(name)),
             children: Mutex::default(),
         });
         self.add(name, Node::Folder(folder.clone()));
@@ -301,6 +519,9 @@ impl Folder {
     }
 
     fn add(&self, name: &OsStr, node: Node) {
+        if let (Some(sink), Node::Entry(snapshot)) = (&self.sink, &node) {
+            sink.note(name, snapshot.identity, snapshot.nlink);
+        }
         lock(&self.children).push((name.to_os_string(), node));
     }
 
@@ -312,27 +533,25 @@ impl Folder {
 pub(super) struct Pending {
     folder: Arc<Folder>,
     name: OsString,
-    snapshot: SourceSnapshot,
     /// Whether the deletion may open this name to compare its contents.
     openable: bool,
 }
 
 impl Pending {
-    pub(super) fn new(folder: Arc<Folder>, name: &OsStr, stat: &EntryStat, openable: bool) -> Self {
+    pub(super) fn new(folder: Arc<Folder>, name: &OsStr, openable: bool) -> Self {
         Self {
             folder,
             name: name.to_os_string(),
-            snapshot: SourceSnapshot::of(stat, None),
             openable,
         }
     }
 
-    pub(super) fn made(mut self, contents: Option<Contents>) {
-        if contents.is_some() && !self.openable {
+    /// Recorded with the snapshot `Role::First` copied, so a link changed since that copy stays.
+    pub(super) fn made(self, snapshot: SourceSnapshot) {
+        if snapshot.contents.is_some() && !self.openable {
             return self.keep(KeptCause::Changed);
         }
-        self.snapshot.contents = contents.map(Box::new);
-        self.folder.add(&self.name, Node::Entry(self.snapshot));
+        self.folder.add(&self.name, Node::Entry(snapshot));
     }
 
     pub(super) fn keep(self, cause: KeptCause) {
@@ -344,9 +563,17 @@ pub(in crate::adapters::local_operations) struct Manifest {
     pub(super) parent: OffMain<Arc<OwnedFd>>,
     pub(super) root: Arc<Folder>,
     copies: Vec<Published>,
+    guards: Vec<OffMain<OwnerGuard>>,
 }
 
 impl Manifest {
+    fn attach_guard(&mut self, unlinks: &Arc<Unlinks>) {
+        let owner = self.root.owner;
+        if !self.guards.iter().any(|guard| guard.is_for(unlinks, owner)) {
+            self.guards.push(OffMain::new(unlinks.guard(owner)));
+        }
+    }
+
     pub(in crate::adapters::local_operations) fn copied_to(&mut self, copy: Published) {
         self.copies.push(copy);
     }
@@ -462,11 +689,24 @@ impl Ownership {
         }
     }
 
-    pub(super) fn with_states(
+    pub(super) fn with_written(
         mut self,
-        states: impl IntoIterator<Item = (PathBuf, State)>,
+        written: &HashMap<(u64, u64), (LocalFileIdentity, State)>,
     ) -> Self {
-        self.states.extend(states);
+        let lookup = |identity: LocalFileIdentity| {
+            let (known, state) = written.get(&(identity.device, identity.inode))?;
+            (*known == identity).then_some(*state)
+        };
+        if let Some(identity) = self.identity
+            && let Some(state) = lookup(identity)
+        {
+            self.states.insert(PathBuf::new(), state);
+        }
+        for (path, &identity) in &self.descendants {
+            if let Some(state) = lookup(identity) {
+                self.states.insert(path.clone(), state);
+            }
+        }
         self
     }
 
@@ -480,51 +720,6 @@ impl Ownership {
             owned.states.insert(PathBuf::new(), State::of(stat));
         }
         owned
-    }
-
-    pub(super) fn capture(
-        fs: &dyn FsOps,
-        at: Entry<'_>,
-        identity: LocalFileIdentity,
-    ) -> Result<Self, Failure> {
-        let stat = fs.stat(at, false)?;
-        if stat.identity != identity {
-            return Err(Failure::Changed);
-        }
-        let mut ownership = Self::of(&stat);
-        if identity.kind == FileType::Directory {
-            let dir = fs.open_dir(at)?;
-            if fs.stat_fd(dir.as_fd())?.identity != identity {
-                return Err(Failure::Changed);
-            }
-            ownership.read_children(fs, dir.as_fd(), Path::new(""))?;
-        }
-        Ok(ownership)
-    }
-
-    fn read_children(
-        &mut self,
-        fs: &dyn FsOps,
-        dir: BorrowedFd<'_>,
-        path: &Path,
-    ) -> Result<(), Failure> {
-        for (name, _) in fs.list(dir)? {
-            let at = Entry { dir, name: &name };
-            let stat = fs.stat(at, false)?;
-            let path = path.join(&name);
-            self.descendants.insert(path.clone(), stat.identity);
-            if has_state(stat.kind) {
-                self.states.insert(path.clone(), State::of(&stat));
-            }
-            if stat.is_directory() {
-                let child = fs.open_dir(at)?;
-                if fs.stat_fd(child.as_fd())?.identity != stat.identity {
-                    return Err(Failure::Changed);
-                }
-                self.read_children(fs, child.as_fd(), &path)?;
-            }
-        }
-        Ok(())
     }
 
     /// An entry the operation renamed afterwards keeps its identity under its new name.
@@ -708,18 +903,28 @@ pub(super) fn snapshot(
         parent: OffMain::new(parent),
         root,
         copies: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
 pub(in crate::adapters::local_operations) struct Placed {
+    owner: u64,
     name: OsString,
     node: Node,
 }
 
 impl Placed {
+    pub(super) fn owner(&self) -> u64 {
+        self.owner
+    }
+
+    pub(super) fn has_hardlinks(&self) -> bool {
+        self.node.has_hardlinks()
+    }
+
     /// A fresh record to delete by, as deleting takes what it deletes.
     pub(super) fn root(&self) -> Arc<Folder> {
-        let root = Folder::root();
+        let root = Folder::with_owner(self.owner);
         root.add(&self.name, self.node.copied());
         root
     }
@@ -759,7 +964,11 @@ pub(super) fn placed(
     let recorded = record(fs, listing, name, &root, cancelled, Some(&budget), None)
         .and_then(|()| root.take().pop().ok_or(Failure::Changed));
     match recorded {
-        Ok((name, node)) => Ok(Placed { name, node }),
+        Ok((name, node)) => Ok(Placed {
+            owner: next_owner(),
+            name,
+            node,
+        }),
         Err(failure) => {
             left.fetch_add(budget.taken.into_inner(), Ordering::AcqRel);
             Err(failure)
@@ -790,7 +999,11 @@ pub(super) fn placed_proven(
     )
     .and_then(|()| root.take().pop().ok_or(Failure::Changed));
     match recorded {
-        Ok((name, node)) => Ok(Placed { name, node }),
+        Ok((name, node)) => Ok(Placed {
+            owner: next_owner(),
+            name,
+            node,
+        }),
         Err(failure) => {
             left.fetch_add(budget.taken.into_inner(), Ordering::AcqRel);
             Err(failure)
@@ -803,11 +1016,12 @@ struct Budget<'a> {
     taken: AtomicUsize,
 }
 
-pub(super) fn of(parent: Arc<OwnedFd>, root: Arc<Folder>) -> Manifest {
+pub(super) fn of(parent: Arc<OwnedFd>, root: Arc<Folder>, guard: Option<OwnerGuard>) -> Manifest {
     Manifest {
         parent: OffMain::new(parent),
         root,
         copies: Vec::new(),
+        guards: guard.into_iter().map(OffMain::new).collect(),
     }
 }
 
@@ -966,128 +1180,6 @@ fn digest_of(
     Ok((digest.finish(), None))
 }
 
-pub(super) fn delete(
-    fs: &'static dyn FsOps,
-    manifest: Manifest,
-    unlinks: Arc<Unlinks>,
-    cancelled: Arc<AtomicBool>,
-) -> (Vec<(PathBuf, KeptCause)>, Result<(), glib::Error>) {
-    let Manifest {
-        parent,
-        root,
-        copies,
-    } = manifest;
-    // Deleting what only a copy that is gone held would lose it.
-    if copies.iter().any(|copy| !copy.stays(fs)) {
-        let kept = root
-            .take()
-            .into_iter()
-            .map(|(name, _)| (PathBuf::from(name), KeptCause::CopyGone))
-            .collect();
-        return (kept, Ok(()));
-    }
-    let removed = remove(fs, parent.into_inner(), &root, unlinks, cancelled);
-    (removed.kept, removed.result)
-}
-
-pub(in crate::adapters::local_operations) struct Removed {
-    pub kept: Vec<(PathBuf, KeptCause)>,
-    pub removed: bool,
-    pub result: Result<(), glib::Error>,
-}
-
-pub(super) fn remove(
-    fs: &'static dyn FsOps,
-    parent: Arc<OwnedFd>,
-    root: &Folder,
-    unlinks: Arc<Unlinks>,
-    cancelled: Arc<AtomicBool>,
-) -> Removed {
-    walk(fs, parent, root, unlinks, cancelled, false, false)
-}
-
-pub(super) fn remove_placed(
-    fs: &'static dyn FsOps,
-    parent: Arc<OwnedFd>,
-    root: &Folder,
-    unlinks: Arc<Unlinks>,
-    cancelled: Arc<AtomicBool>,
-) -> Removed {
-    walk(fs, parent, root, unlinks, cancelled, false, true)
-}
-
-pub(super) fn compare(
-    fs: &'static dyn FsOps,
-    parent: Arc<OwnedFd>,
-    root: &Folder,
-    unlinks: Arc<Unlinks>,
-    cancelled: Arc<AtomicBool>,
-) -> Removed {
-    walk(fs, parent, root, unlinks, cancelled, true, false)
-}
-
-fn walk(
-    fs: &'static dyn FsOps,
-    parent: Arc<OwnedFd>,
-    root: &Folder,
-    unlinks: Arc<Unlinks>,
-    cancelled: Arc<AtomicBool>,
-    compare_only: bool,
-    own_folders: bool,
-) -> Removed {
-    let mount = Mount::new(fs, parent.as_fd());
-    let identity = mount.identity_now(fs, parent.as_fd());
-    let mut linked = HashMap::new();
-    if counts_links(identity) && !compare_only {
-        linked_names(root, Path::new(""), &mut linked);
-    }
-    let deletion = Arc::new(Deletion {
-        fs,
-        identity,
-        root: parent.clone(),
-        linked: Mutex::new(linked),
-        unlinks,
-        kept: Mutex::default(),
-        removed: AtomicBool::new(false),
-        compare_only,
-        own_folders: own_folders.then_some(mount.family),
-    });
-    let steps = deletion.steps(root, Path::new(""));
-    let workers = match steps.as_slice() {
-        // A moved file has no folder to share out.
-        [(_, _, Step::Entry(_))] => 1,
-        _ => {
-            let available = thread::available_parallelism()
-                .map(usize::from)
-                .unwrap_or(1);
-            let rotational = fs.rotational(parent.as_fd()) == Some(true);
-            bounded_local_worker_count(available, rotational)
-        }
-    };
-    let queue = Arc::new(WorkQueue::new(cancelled));
-    for (name, path, step) in steps {
-        let at = At {
-            deletion: deletion.clone(),
-            parent: parent.clone(),
-            name,
-            path,
-        };
-        queue.enqueue(Removal {
-            at,
-            step,
-            completion: None,
-        });
-    }
-    work_queue::run_workers(&queue, workers, Some(10), |work| {
-        thread::Builder::new().spawn(work)
-    });
-    Removed {
-        kept: std::mem::take(&mut *lock(&deletion.kept)),
-        removed: deletion.removed.load(Ordering::Acquire),
-        result: queue.result(),
-    }
-}
-
 fn linked_names(folder: &Folder, path: &Path, names: &mut HashMap<(u64, u64), Vec<PathBuf>>) {
     for (name, node) in lock(&folder.children).iter() {
         match node {
@@ -1097,397 +1189,6 @@ fn linked_names(folder: &Folder, path: &Path, names: &mut HashMap<(u64, u64), Ve
                 .push(path.join(name)),
             Node::Folder(folder) => linked_names(folder, &path.join(name), names),
             Node::Entry(_) | Node::Kept(_) => {}
-        }
-    }
-}
-
-struct Deletion {
-    fs: &'static dyn FsOps,
-    identity: IdentityTraits,
-    root: Arc<OwnedFd>,
-    linked: Mutex<HashMap<(u64, u64), Vec<PathBuf>>>,
-    unlinks: Arc<Unlinks>,
-    kept: Mutex<Vec<(PathBuf, KeptCause)>>,
-    removed: AtomicBool,
-    compare_only: bool,
-    own_folders: Option<Family>,
-}
-
-impl Deletion {
-    fn keep(&self, path: PathBuf, cause: KeptCause) {
-        lock(&self.kept).push((path, cause));
-    }
-
-    fn holds_others(&self, at: Entry<'_>, path: &Path) -> bool {
-        let kept: HashSet<OsString> = lock(&self.kept)
-            .iter()
-            .filter_map(|(kept, _)| kept.strip_prefix(path).ok()?.iter().next())
-            .map(OsStr::to_os_string)
-            .collect();
-        self.fs
-            .open_dir(at)
-            .and_then(|opened| self.fs.list(opened.as_fd()))
-            .map_or(true, |entries| {
-                entries.iter().any(|(name, _)| !kept.contains(name))
-            })
-    }
-
-    fn added_to(&self, opened: BorrowedFd<'_>, folder: &Folder) -> Result<bool, Errno> {
-        let recorded: HashSet<OsString> = lock(&folder.children)
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect();
-        Ok(self
-            .fs
-            .list(opened)?
-            .iter()
-            .any(|(name, _)| !recorded.contains(name)))
-    }
-
-    fn failed(&self, path: PathBuf, error: Errno) {
-        match error {
-            // The copy holds it, and its source is gone, as a move leaves it.
-            Errno::NOENT => {
-                tracing::debug!(?path, "a moved source was gone before it was deleted");
-            }
-            error => self.keep(path, KeptCause::Undeletable(error.raw_os_error())),
-        }
-    }
-
-    fn steps(&self, folder: &Folder, path: &Path) -> Vec<(OsString, PathBuf, Step)> {
-        let mut steps = Vec::new();
-        for (name, node) in folder.take() {
-            let path = path.join(&name);
-            let step = match node {
-                Node::Kept(cause) => {
-                    self.keep(path, cause);
-                    continue;
-                }
-                Node::Entry(snapshot) => Step::Entry(snapshot),
-                Node::Folder(folder) => Step::Folder(folder),
-            };
-            steps.push((name, path, step));
-        }
-        steps
-    }
-
-    fn same(&self, current: &EntryStat, identity: Option<LocalFileIdentity>) -> bool {
-        identity.is_some_and(|identity| {
-            native_fs::compare(self.identity, identity, None, current) != Proof::Different
-        })
-    }
-
-    fn left_after_removing(
-        &self,
-        (key, path): ((u64, u64), &Path),
-        identity: LocalFileIdentity,
-    ) -> Option<(i64, u32)> {
-        let mut linked = lock(&self.linked);
-        let names = linked.get_mut(&key)?;
-        names.retain(|name| name != path);
-        names.iter().find_map(|name| {
-            let other = Entry {
-                dir: self.root.as_fd(),
-                name: name.as_os_str(),
-            };
-            let stat = self.fs.stat(other, true).ok()?;
-            self.same(&stat, Some(identity)).then_some(stat.ctime)
-        })
-    }
-
-    fn loosen(&self, at: Entry<'_>, fd: &Arc<OwnedFd>, mode: u32) -> Option<Loosened> {
-        let family = self.own_folders.filter(|_| !self.compare_only)?;
-        (mode & 0o700 != 0o700 && restrictive::open_to_owner(self.fs, at, fd.as_fd(), mode, family))
-            .then(|| Loosened {
-                fs: self.fs,
-                fd: fd.clone(),
-                mode: Some(mode),
-            })
-    }
-}
-
-struct Loosened {
-    fs: &'static dyn FsOps,
-    fd: Arc<OwnedFd>,
-    mode: Option<u32>,
-}
-
-impl Loosened {
-    fn into_mode(mut self) -> Option<u32> {
-        self.mode.take()
-    }
-}
-
-impl Drop for Loosened {
-    fn drop(&mut self) {
-        if let Some(mode) = self.mode {
-            let _ = self.fs.chmod_fd(self.fd.as_fd(), mode);
-        }
-    }
-}
-
-struct At {
-    deletion: Arc<Deletion>,
-    parent: Arc<OwnedFd>,
-    name: OsString,
-    path: PathBuf,
-}
-
-struct Removal {
-    at: At,
-    step: Step,
-    completion: Option<Arc<Group<Removal>>>,
-}
-
-enum Step {
-    Folder(Arc<Folder>),
-    Entry(SourceSnapshot),
-    Rmdir(Arc<OwnedFd>, Option<Loosened>),
-}
-
-impl Job for Removal {
-    type Error = glib::Error;
-
-    fn run(self, queue: &WorkQueue<Self>) {
-        if queue.is_stopped() {
-            return;
-        }
-        let Self {
-            at,
-            step,
-            completion,
-        } = self;
-        match step {
-            Step::Folder(folder) => at.folder(&folder, completion, queue),
-            Step::Entry(snapshot) => {
-                at.entry(&snapshot, &|| queue.is_stopped());
-                queue.complete(completion);
-            }
-            Step::Rmdir(opened, loosened) => {
-                at.rmdir(opened, loosened, &|| queue.is_stopped());
-                queue.complete(completion);
-            }
-        }
-    }
-
-    fn cancelled() -> glib::Error {
-        cancelled_local_operation()
-    }
-
-    fn panicked() -> glib::Error {
-        translated_io_error("The deletion stopped unexpectedly")
-    }
-
-    fn not_started(error: io::Error) -> glib::Error {
-        io_error(rust_i18n::t!(
-            "Could not start the deletion: %{error}",
-            error = error
-        ))
-    }
-}
-
-impl At {
-    fn entry_at(&self) -> Entry<'_> {
-        Entry::new(&*self.parent, &self.name)
-    }
-
-    fn folder(
-        self,
-        folder: &Folder,
-        completion: Option<Arc<Group<Removal>>>,
-        queue: &WorkQueue<Removal>,
-    ) {
-        let deletion = self.deletion.clone();
-        let fs = deletion.fs;
-        let opened = fs
-            .open_dir(self.entry_at())
-            .and_then(|fd| fs.stat_fd(fd.as_fd()).map(|stat| (fd, stat)))
-            .and_then(|(fd, stat)| {
-                let added = deletion.compare_only && deletion.added_to(fd.as_fd(), folder)?;
-                Ok((fd, stat, added))
-            });
-        let (fd, mode) = match opened {
-            Ok((fd, current, false)) if deletion.same(&current, folder.identity) => {
-                (Arc::new(fd), current.mode)
-            }
-            Ok(_) | Err(Errno::NOTDIR | Errno::LOOP) => {
-                deletion.keep(self.path, KeptCause::Changed);
-                queue.complete(completion);
-                return;
-            }
-            Err(error) => {
-                deletion.failed(self.path, error);
-                queue.complete(completion);
-                return;
-            }
-        };
-        let loosened = deletion.loosen(self.entry_at(), &fd, mode);
-        let steps = deletion.steps(folder, &self.path);
-        let rmdir = Removal {
-            at: self,
-            step: Step::Rmdir(fd.clone(), loosened),
-            completion,
-        };
-        if steps.is_empty() {
-            rmdir.run(queue);
-            return;
-        }
-        let group = Group::new(steps.len(), rmdir);
-        for (name, path, step) in steps {
-            let at = Self {
-                deletion: deletion.clone(),
-                parent: fd.clone(),
-                name,
-                path,
-            };
-            queue.enqueue(Removal {
-                at,
-                step,
-                completion: Some(group.clone()),
-            });
-        }
-    }
-
-    fn entry(&self, snapshot: &SourceSnapshot, stopped: &dyn Fn() -> bool) {
-        let deletion = &self.deletion;
-        let fs = deletion.fs;
-        let ahead = snapshot
-            .contents
-            .as_ref()
-            .and_then(|contents| contents.unsettled.ahead)
-            .filter(|&modified| now() < modified);
-        // Compared before the stat below, which sees any later rewrite.
-        let compared = match &snapshot.contents {
-            Some(contents) if ahead.is_none() => {
-                match self.same_contents(contents, snapshot.size, stopped) {
-                    None => return,
-                    Some(Ok(Some(file))) => Some(file),
-                    Some(Ok(None)) => return deletion.keep(self.path.clone(), KeptCause::Changed),
-                    Some(Err(error)) => return deletion.failed(self.path.clone(), error),
-                }
-            }
-            _ => None,
-        };
-        let key = (snapshot.identity.device, snapshot.identity.inode);
-        // Checking, removing and counting a name of a file with several
-        // names must not interleave with another name's check.
-        let mut unlinks = (snapshot.nlink > 1).then(|| lock(&deletion.unlinks.unlinked));
-        let since = unlinks
-            .as_ref()
-            .and_then(|unlinks| unlinks.get(&key))
-            .map_or((0, None), |unlinked| unlinked.since(snapshot.nlink));
-        let current = fs.stat(self.entry_at(), true);
-        // Only the file compared may go, not one renamed over its name since;
-        // its open descriptor keeps its inode number. Closed before the
-        // unlink, as FUSE and NFS rename a file unlinked while open aside.
-        let compared_here = compared.is_none_or(|file| {
-            let opened = fs.stat_fd(file.as_fd());
-            matches!((&current, opened), (Ok(current), Ok(opened)) if opened.identity == current.identity)
-        });
-        // Left uncompared only while the clock has not reached its time.
-        let still_ahead = ahead.is_none_or(|modified| now() < modified);
-        let unchanged = compared_here
-            && still_ahead
-            && current
-                .as_ref()
-                .is_ok_and(|current| snapshot.holds(current, deletion.identity, since));
-        match current {
-            Ok(_) if unchanged && deletion.compare_only => {}
-            Ok(current) if unchanged => match fs.unlink(self.entry_at(), AtFlags::empty()) {
-                Ok(()) => {
-                    deletion.removed.store(true, Ordering::Release);
-                    if let Some(unlinks) = &mut unlinks {
-                        let left =
-                            deletion.left_after_removing((key, &self.path), snapshot.identity);
-                        let unlinked = unlinks.entry(key).or_default();
-                        unlinked.counts.push(current.nlink);
-                        unlinked.left = left;
-                    }
-                }
-                Err(error) => deletion.failed(self.path.clone(), error),
-            },
-            Ok(_) => deletion.keep(self.path.clone(), KeptCause::Changed),
-            Err(error) => deletion.failed(self.path.clone(), error),
-        }
-    }
-
-    fn same_contents(
-        &self,
-        contents: &Contents,
-        size: u64,
-        stopped: &dyn Fn() -> bool,
-    ) -> Option<Result<Option<OwnedFd>, Errno>> {
-        match wait_until(contents.unsettled, stopped) {
-            Waited::Settled => {}
-            Waited::Stopped => return None,
-            Waited::SetBack => return Some(Ok(None)),
-        }
-        let fs = self.deletion.fs;
-        let file = match fs.open_source(self.entry_at(), false) {
-            Ok(Some((file, _))) => file,
-            Ok(None) => return Some(Ok(None)),
-            Err(error) => return Some(Err(error)),
-        };
-        // A byte past what the copy holds tells a file that grew.
-        let end = contents.prefix.unwrap_or(size.saturating_add(1));
-        match digest_of(fs, file.as_fd(), end, stopped) {
-            Ok((_, Some(_))) => None,
-            Ok((digest, None)) => Some(Ok(
-                (digest.as_ref() == contents.digest.as_ref()).then_some(file)
-            )),
-            Err(error) => Some(Err(error)),
-        }
-    }
-
-    fn rmdir(&self, opened: Arc<OwnedFd>, loosened: Option<Loosened>, stopped: &dyn Fn() -> bool) {
-        let deletion = &self.deletion;
-        if deletion.compare_only {
-            return;
-        }
-        let fs = deletion.fs;
-        // An open folder keeps its inode number even where numbers change
-        // between the copy and the deletion, so the name must report it.
-        let named = fs
-            .stat(self.entry_at(), false)
-            .and_then(|named| Ok((named, fs.stat_fd(opened.as_fd())?)));
-        let identity = match named {
-            Ok((named, opened)) if named.identity == opened.identity => opened.identity,
-            Ok(_) => return deletion.keep(self.path.clone(), KeptCause::Changed),
-            Err(error) => return deletion.failed(self.path.clone(), error),
-        };
-        let mode = loosened.and_then(Loosened::into_mode);
-        drop(opened);
-        let leftovers = &deletion.unlinks.leftovers;
-        let unchanged = || {
-            fs.stat(self.entry_at(), false)
-                .is_ok_and(|current| deletion.same(&current, Some(identity)))
-        };
-        match leftovers::remove_folder(fs, self.entry_at(), leftovers, stopped, &unchanged) {
-            Ok(()) => return deletion.removed.store(true, Ordering::Release),
-            Err(Refused::Os(Errno::NOENT)) => return,
-            Err(Refused::Changed(_)) => {
-                return deletion.keep(self.path.clone(), KeptCause::Changed);
-            }
-            Err(Refused::Stopped(_)) => {}
-            Err(Refused::StillOpen(errno)) => match leftovers::holder(fs, self.entry_at()) {
-                None if errno == Errno::ACCESS => deletion.failed(self.path.clone(), errno),
-                holder => deletion.keep(self.path.clone(), KeptCause::StillOpen(holder)),
-            },
-            // Entries added meanwhile stay, and so does their folder.
-            Err(Refused::Os(Errno::NOTEMPTY | Errno::EXIST)) => {
-                if deletion.holds_others(self.entry_at(), &self.path) {
-                    deletion.keep(self.path.clone(), KeptCause::Changed);
-                }
-            }
-            Err(refused) => deletion.failed(self.path.clone(), refused.errno()),
-        }
-        if let Some(mode) = mode
-            && let Ok(folder) = fs.open_dir(self.entry_at())
-            && fs
-                .stat_fd(folder.as_fd())
-                .is_ok_and(|current| deletion.same(&current, Some(identity)))
-        {
-            let _ = fs.chmod_fd(folder.as_fd(), mode);
         }
     }
 }

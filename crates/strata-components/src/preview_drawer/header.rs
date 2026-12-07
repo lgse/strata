@@ -270,7 +270,7 @@ fn header_handle<S: 'static>(
     let icon_slot = look.icon_size.md + look.space.sm;
     let has_text = !info.title.is_empty() || !info.details.is_empty();
     let icon_threshold = if has_text {
-        icon_slot + measure_text("00…", k.ty.ui_medium)
+        icon_slot + measure_text("00…", title_style(look))
     } else {
         look.icon_size.md
     };
@@ -293,7 +293,7 @@ fn header_handle<S: 'static>(
             text(info.title.clone())
                 .key("preview-title")
                 .w_full()
-                .font(k.ty.ui_medium)
+                .font(title_style(look))
                 .color(k.c.text_base)
                 .truncate(),
         );
@@ -315,6 +315,13 @@ fn header_handle<S: 'static>(
         handle = dnd.drag_source_keyed(handle, "preview-handle", source.clone());
     }
     handle
+}
+
+/// A step below the UI text on a compact line, so the details sit close under it.
+fn title_style(look: &Look) -> TextStyle {
+    let ty = &look.kit.ty;
+    ty.text_xsmall_medium
+        .lh(strata_kit::typography::line_of(ty.ui_compact))
 }
 
 fn measure_text(s: &str, style: TextStyle) -> f32 {

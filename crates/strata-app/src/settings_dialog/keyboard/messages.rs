@@ -76,7 +76,7 @@ fn plain_message(kind: Kind) -> &'static str {
         Kind::TextFieldLimit(FieldLimit::FieldKey) => {
             "Text fields use %{keys} for editing, so there it usually edits text instead."
         }
-        Kind::ReservedByGtk => {
+        Kind::ReservedByFileList => {
             "File lists use %{keys} to change the selection, which stops working where this key acts."
         }
         Kind::InputMethodKey => {

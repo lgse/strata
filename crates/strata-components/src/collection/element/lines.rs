@@ -313,22 +313,29 @@ impl LineMap {
         Some(self.line_key(source, line))
     }
 
+    /// Effective top padding above the first line: `0.0` when grouped so the first
+    /// section header sits flush with the top of the viewport, or when packed across
+    /// multiple columns (`per > 1`).
+    pub fn top_pad(&self, pad: f32) -> f32 {
+        match self {
+            Self::Packed(1) => pad,
+            Self::Packed(_) | Self::Grouped(_) => 0.0,
+        }
+    }
+
     /// How far down from content y `offset` the stuck header covers the content: 0 ungrouped.
     pub fn stuck_extent(&self, offset: f32, h: f32) -> f32 {
         self.groups().map_or(0.0, |g| g.stuck_extent(offset, h))
     }
 
-    /// Where group `shown`'s stuck header sits below the viewport's top at scroll `offset`,
-    /// `top` being the blank space above the first line: pushed up by the next header and
-    /// down while that space shows.
-    pub fn stuck_shift(&self, offset: f32, top: f32, h: f32, shown: usize) -> f32 {
-        let content = offset - top;
-        let dy = if self.top_group(content, h) == Some(shown) {
-            self.stuck_extent(content, h) - h
+    /// Where group `shown`'s stuck header sits below the viewport's top at scroll `offset`:
+    /// flush at the top, pushed up by the next header, and carried down on negative overscroll.
+    pub fn stuck_shift(&self, offset: f32, h: f32, shown: usize) -> f32 {
+        if self.top_group(offset, h) == Some(shown) {
+            (self.stuck_extent(offset, h) - h).max(-offset)
         } else {
             -h
-        };
-        dy.max(-content)
+        }
     }
 
     /// The group line `line` is in, when grouped.

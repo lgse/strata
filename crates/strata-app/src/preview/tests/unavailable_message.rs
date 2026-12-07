@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 
 use strata_core::model::Location;
-use strata_preview::{sandbox::PDF_PASSWORD_PROTECTED, sandbox_helper};
+use strata_preview::{
+    sandbox::{self, PDF_PASSWORD_PROTECTED},
+    sandbox_helper,
+};
 
-use super::*;
+use super::{super::viewer, *};
 use crate::test_support::view;
 
 fn message_labels(t: &serde_json::Value) -> Vec<String> {
@@ -17,6 +20,7 @@ fn message_labels(t: &serde_json::Value) -> Vec<String> {
 hosted_test!(
     unavailable_messages_deduplicate_blank_or_heading_and_verify_corrupt_image_helper,
     |h| {
+        let no_sandbox = sandbox::sandbox_unavailable("bwrap was not found");
         let cases = [
             ("a.bin", "Preview unavailable", None, false),
             ("b.bin", "  preview unavailable  ", None, false),
@@ -33,6 +37,7 @@ hosted_test!(
                 Some(PDF_PASSWORD_PROTECTED),
                 true,
             ),
+            ("f.pdf", &no_sandbox, Some(&no_sandbox), false),
         ];
         let files: Vec<_> = cases.iter().map(|&(n, _, _, _)| (n, "\x00\x01")).collect();
         let dir = listed_with(&mut h, &files);
@@ -88,6 +93,15 @@ hosted_test!(
                 ),
                 (1, exp)
             );
+            assert_eq!(
+                has_element_key(&h, viewer::DIAGNOSTICS_KEY),
+                msg == no_sandbox
+            );
         }
+
+        focus_key(&mut h, viewer::DIAGNOSTICS_KEY);
+        key(&mut h, Key::Enter);
+        wait_until(&mut h, |h| has_element_key(h, "settings-diagnostics-run"));
+        assert_eq!(focused_key(&h).as_deref(), Some("settings-nav-diagnostics"));
     }
 );

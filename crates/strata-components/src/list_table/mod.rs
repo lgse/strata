@@ -37,7 +37,7 @@ use resolve::{Inputs, Resolved, resolve};
 
 /// The blank above and below each row: GTK's 1 px row margins.
 pub const ROW_GAP_Y: f32 = 1.0;
-/// The blank above the first line: GTK's list padding.
+/// The blank above the first row when ungrouped: GTK's list padding.
 const TOP_PAD: f32 = 7.0;
 
 /// The words of the columns menu, its button, and sort-direction descriptions, which the host translates; the defaults are English.

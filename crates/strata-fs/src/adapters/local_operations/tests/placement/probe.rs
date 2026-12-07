@@ -250,7 +250,7 @@ fn can_set_aside_matches_place_on_sftp_without_posix_rename_rclone_and_ntfs_3g()
         1,
         Errno::PERM,
     );
-    let _s = FsQuirks::install(r.path(), q);
+    let scope = FsQuirks::install(r.path(), q);
     let parent = open_local_parent_directory(r.path())?;
     let feasibility = can_set_aside(fs(), parent.as_fd(), false).expect("ok");
     assert_eq!(feasibility, Feasibility::No);
@@ -258,6 +258,14 @@ fn can_set_aside_matches_place_on_sftp_without_posix_rename_rclone_and_ntfs_3g()
     let orig = identity(&r.path().join("source"));
     let placed = place_in(r.path(), "source", "target", Some(orig));
     assert_eq!(placed, Err(PlaceError::Unsupported));
+    let reserved = scope
+        .calls()
+        .iter()
+        .any(|call| call.op == Op::Create && call.names.iter().any(|name| name == "target"));
+    assert!(
+        !reserved,
+        "the refusal is known, so the name is not reserved"
+    );
 
     for folder in [false, true] {
         let r = tempfile::tempdir()?;

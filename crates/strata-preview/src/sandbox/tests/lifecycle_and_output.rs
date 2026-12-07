@@ -69,6 +69,7 @@ fn lifecycle_snapshots_preflight_process_tree_kill_and_namespace_init_wait() {
         ])
         .arg(&marker);
         let mut child = spawn_renderer(&mut cmd).expect("spawn");
+        assert!(!child.namespace_reported());
         for _ in 0..50 {
             if fs::metadata(&marker).is_ok_and(|m| m.len() > 0) {
                 break;
@@ -112,6 +113,7 @@ fn lifecycle_snapshots_preflight_process_tree_kill_and_namespace_init_wait() {
             "setsid sleep 0.4 </dev/null >/dev/null 2>&1 &\ninit=$!\nuntil [ \"$(cut -d' ' -f6 /proc/$init/stat 2>/dev/null)\" = \"$init\" ]; do :; done\nprintf '{{\"child-pid\": %s, \"net-namespace\": 1}}\\n' \"$init\" >&2\n{ends}"
         );
         let mut r = spawn_renderer(Command::new("sh").args(["-c", &script])).expect("spawn");
+        assert!(r.namespace_reported());
         let init = r.init.take().expect("init");
         let watched = rustix::io::dup(&init).expect("dup");
         r.init = Some(init);
@@ -285,4 +287,23 @@ fn private_outputs_secrets_orphan_sweep_and_validation_enforce_safety() {
             (b"\0\0\0\x18ftypisom", false),
         ],
     );
+}
+
+#[test]
+fn unavailable_reasons_point_to_diagnostics() {
+    for reason in [
+        super::super::sandbox_could_not_start(),
+        super::super::sandbox_unavailable("system directories"),
+    ] {
+        assert!(super::super::points_to_diagnostics(&reason), "{reason}");
+    }
+    assert!(!super::super::points_to_diagnostics("The renderer failed"));
+    for locale in rust_i18n::available_locales!() {
+        let pointed = rust_i18n::t!(
+            super::super::DIAGNOSTICS_POINTER,
+            locale = locale,
+            reason = "\u{1}"
+        );
+        assert!(pointed.starts_with('\u{1}'), "{locale}: {pointed}");
+    }
 }

@@ -289,3 +289,53 @@ fn directory_metadata_restore_merge_failure_and_password_cleanup() -> Result<(),
     assert_eq!(fs::read(kept.join("file.txt"))?, b"file");
     Ok(())
 }
+
+#[test]
+fn nul_member_names_fail_without_leaking_into_skipped_report() -> Result<(), Box<dyn Error>> {
+    for preset in [Quirks::ext4 as fn() -> Quirks, Quirks::vfat] {
+        for (name, member) in [
+            (&b"a\0b"[..], Link(b"target")),
+            (&b"\0"[..], Link(b"target")),
+            (&b"dir/\0link"[..], Link(b"target")),
+            (&b"dir\0/link"[..], Link(b"target")),
+            (&b"a\0b"[..], File),
+            (&b"dir\0"[..], Folder),
+        ] {
+            let root = tempfile::tempdir()?;
+            let _q = FsQuirks::install(root.path(), preset());
+            let ex = extract_members(root.path(), ARCHIVE, &[(name, member)], Ok(()));
+            assert!(
+                matches!(&ex.outcome, Err(ArchiveError::Failed(msg)) if msg.contains("Refusing unsafe archive path")),
+                "expected unsafe archive path rejection for {name:?}, got {:?}",
+                ex.outcome
+            );
+            assert!(
+                ex.report.skipped.is_empty(),
+                "NUL path leaked into TransferReport.skipped: {:?}",
+                ex.report.skipped
+            );
+            assert!(
+                root.path().read_dir()?.next().is_none(),
+                "rejected NUL member left destination artifacts"
+            );
+        }
+    }
+
+    for member in [Link(b"ok.txt"), Hard("ok.txt")] {
+        let root = tempfile::tempdir()?;
+        let _q = FsQuirks::install(root.path(), Quirks::ext4());
+        let ex = extract_members(
+            root.path(),
+            ARCHIVE,
+            &[(b"ok.txt", File), (b"a\0b", member)],
+            Ok(()),
+        );
+        assert!(
+            matches!(&ex.outcome, Err(ArchiveError::Failed(msg)) if msg.contains("Refusing unsafe archive path")),
+            "got {:?}",
+            ex.outcome
+        );
+        assert!(ex.report.skipped.is_empty());
+    }
+    Ok(())
+}

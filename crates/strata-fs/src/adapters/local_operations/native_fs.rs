@@ -18,17 +18,14 @@ pub(super) struct LocalFileIdentity {
     pub(super) handle: Option<u64>,
 }
 
-fn reported_birth(birth: Option<(i64, u32)>) -> Option<(i64, u32)> {
-    birth.filter(|&birth| birth != (0, 0))
-}
-
 impl PartialEq for LocalFileIdentity {
     fn eq(&self, other: &Self) -> bool {
         self.device == other.device
             && self.inode == other.inode
             && self.kind == other.kind
-            && reported_birth(self.birth)
-                .zip(reported_birth(other.birth))
+            && self
+                .birth
+                .zip(other.birth)
                 .is_none_or(|(left, right)| left == right)
             && self
                 .handle
@@ -70,13 +67,6 @@ impl Recorded {
     pub(super) fn of(stat: &EntryStat) -> Self {
         Self {
             identity: stat.identity,
-            attributes: stat.file_attributes(),
-        }
-    }
-
-    pub(super) fn across_rename(stat: &EntryStat) -> Self {
-        Self {
-            identity: stat.identity,
             attributes: stat.kept_attributes(),
         }
     }
@@ -87,12 +77,11 @@ pub(super) fn beside_birth(
     recorded: LocalFileIdentity,
     attributes: Option<Attributes>,
 ) -> Option<Attributes> {
-    attributes.filter(|_| reported_birth(recorded.birth).is_some())
+    attributes.filter(|_| recorded.birth.is_some_and(|birth| birth != (0, 0)))
 }
 
-/// Attributes usable to confirm a placed or set-aside entry: always usable
-/// alongside an exact identity match, and across a renewed inode only when
-/// paired with a reported birth time.
+/// What may vouch for an entry that was set aside or placed: its size and time beside the exact
+/// identity, and across a renumbering only beside a reported birth time.
 pub(super) fn checked_attributes(
     recorded: LocalFileIdentity,
     attributes: Option<Attributes>,
@@ -121,7 +110,9 @@ pub(super) fn removable(
     if exact && !traits.made_up_births {
         return true;
     }
-    let checked = if exact && traits.made_up_births {
+    // Beside a made-up birth an equal number proves nothing, so the recorded size and time
+    // decide even where no birth is reported.
+    let checked = if exact {
         recorded.attributes
     } else {
         attributes
@@ -231,6 +222,7 @@ pub(super) fn birth_reset_folder(
     recorded: LocalFileIdentity,
     current: &EntryStat,
 ) -> bool {
+    let reported = |birth: Option<(i64, u32)>| birth.is_some_and(|birth| birth != (0, 0));
     !traits.folder_births
         && recorded.kind == rustix::fs::FileType::Directory
         && current.identity.kind == recorded.kind
@@ -240,8 +232,8 @@ pub(super) fn birth_reset_folder(
             .handle
             .zip(current.identity.handle)
             .is_none_or(|(left, right)| left == right)
-        && reported_birth(recorded.birth).is_some()
-        && reported_birth(current.identity.birth).is_some()
+        && reported(recorded.birth)
+        && reported(current.identity.birth)
 }
 
 pub(super) fn trashed_identity(stat: &EntryStat, traits: IdentityTraits) -> ItemIdentity {
@@ -399,6 +391,7 @@ pub(super) fn open_local_parent_directory(parent_path: &Path) -> Result<OwnedFd,
     })
 }
 
+/// `parent_path` must already be canonical: any symlink below `allowed_root` is refused.
 pub(super) fn open_local_parent_beneath(
     parent_path: &Path,
     allowed_root: &Path,
@@ -434,6 +427,7 @@ pub(super) fn open_local_parent_beneath(
             rustix::fs::Mode::empty(),
             Some(
                 rustix::fs::ResolveFlags::BENEATH
+                    | rustix::fs::ResolveFlags::NO_SYMLINKS
                     | rustix::fs::ResolveFlags::NO_MAGICLINKS
                     | rustix::fs::ResolveFlags::NO_XDEV,
             ),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::adapters::local_operations::native_fs;
 
 #[test]
 fn restore_placement_moves_collisions_pinning_and_symlink_escape() -> Result<(), Box<dyn Error>> {
@@ -86,5 +87,64 @@ fn restore_placement_moves_collisions_pinning_and_symlink_escape() -> Result<(),
     symlink(outside.path(), allowed.path().join("parent"))?;
     assert!(restore_path(&src, &allowed.path().join("parent/report"), allowed.path()).is_err());
     assert!(fs::read(&src)? == b"original" && !outside.path().join("report").exists());
+    Ok(())
+}
+
+#[test]
+fn restore_rejects_intra_volume_relative_parent_symlinks() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let allowed = tempfile::tempdir()?;
+    let sensitive = allowed.path().join("sensitive");
+    fs::create_dir_all(sensitive.join("sub"))?;
+    let real_parent = allowed.path().join("docs/sub");
+    fs::create_dir_all(&real_parent)?;
+    symlink("sensitive", allowed.path().join("parent"))?;
+
+    let src = allowed.path().join("source");
+    fs::write(&src, b"original")?;
+
+    for (dest, target_check) in [
+        (
+            allowed.path().join("parent/report"),
+            sensitive.join("report"),
+        ),
+        (
+            allowed.path().join("parent/sub/report"),
+            sensitive.join("sub/report"),
+        ),
+    ] {
+        let parent = dest.parent().expect("parent").to_path_buf();
+        let root = allowed.path().to_path_buf();
+        let opened = thread::spawn(move || native_fs::open_local_parent_beneath(&parent, &root))
+            .join()
+            .expect("join");
+        assert!(
+            opened.is_err(),
+            "expected symlinked parent rejection for {dest:?}"
+        );
+
+        assert!(
+            restore_path(&src, &dest, allowed.path()).is_err(),
+            "expected move_restore_path rejection for {dest:?}"
+        );
+        assert!(
+            fs::read(&src)? == b"original" && !target_check.exists(),
+            "expected source intact and {target_check:?} unwritten"
+        );
+    }
+
+    let legit_parent = real_parent.clone();
+    let root = allowed.path().to_path_buf();
+    let opened = thread::spawn(move || native_fs::open_local_parent_beneath(&legit_parent, &root))
+        .join()
+        .expect("join");
+    assert!(
+        opened.is_ok(),
+        "expected real parent beneath allowed_root to open"
+    );
+
+    let legit_dest = real_parent.join("report");
+    restore_path(&src, &legit_dest, allowed.path())?;
+    assert!(!src.exists() && fs::read(&legit_dest)? == b"original");
     Ok(())
 }

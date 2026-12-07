@@ -761,6 +761,8 @@
   "The file “%{path}” belongs to another user": "El archivo «%{path}» pertenece a otro usuario",
   "The folder association did not change (current value: %{value})": "La asociación de carpetas no cambió (valor actual: %{value})",
   "The folder check stopped unexpectedly": "La comprobación de la carpeta se detuvo de forma inesperada",
+  "The folder is a mount point or a separate volume": "La carpeta es un punto de montaje o un volumen independiente",
+  "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "Las carpetas se combinaron, pero los originales que no se pudieron devolver a su sitio están en «%{folder}»: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "Las carpetas se combinaron, pero no se pudieron eliminar los originales reemplazados de «%{folder}»: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "El límite de vigilancia de inotify es %{limit}, así que es posible que algunas carpetas no se actualicen automáticamente.",
   "The installed package decides the release channel.": "El paquete instalado determina el canal de versiones.",
@@ -937,6 +939,7 @@
   "package repository returned an invalid version": "el repositorio de paquetes devolvió una versión no válida",
   "package repository version has no matching stable release": "la versión del repositorio de paquetes no tiene una versión estable correspondiente",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "No se encontró prlimit en %{path}, así que no se pueden mostrar miniaturas ni vistas previas.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "No se encontró la ruta de ejecución del entorno aislado de vista previa en %{path}. Compruebe STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "el marcador de empaquetado de AUR contiene un nombre de paquete no válido",
   "the AUR packaging marker does not name a package": "el marcador de empaquetado de AUR no indica ningún paquete",
   "the AUR response exceeded the size limit": "la respuesta de AUR superó el límite de tamaño",
@@ -1171,5 +1174,6 @@
   "“%{name}” is no longer there, so the move could not be undone. The replaced original is still in Trash.": "«%{name}» ya no está ahí, así que no se pudo deshacer el movimiento. El original reemplazado sigue en la papelera.",
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "«%{name}» ya no está ahí, así que no se pudo rehacer el movimiento. El original reemplazado sigue en la papelera.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Los elementos movidos ya no están ahí, así que no se pudo deshacer el movimiento. Sus originales reemplazados siguen en la papelera.",
-  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Los elementos movidos ya no están ahí, así que no se pudo rehacer el movimiento. Sus originales reemplazados siguen en la papelera."
+  "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Los elementos movidos ya no están ahí, así que no se pudo rehacer el movimiento. Sus originales reemplazados siguen en la papelera.",
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Abre Ajustes → Diagnóstico para comprobar el entorno aislado de vista previa."
 }

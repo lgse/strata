@@ -532,6 +532,7 @@ fn code_language(hint: &str) -> Option<&'static str> {
         "jsx" => Some("jsx"),
         "kotlin" | "kt" => Some("kotlin"),
         "lua" => Some("lua"),
+        "luau" => Some("luau"),
         "make" | "makefile" => Some("makefile"),
         "markdown" | "md" => Some("markdown"),
         "mermaid" => Some("mermaid"),

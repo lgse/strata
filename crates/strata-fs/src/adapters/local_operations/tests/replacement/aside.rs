@@ -233,6 +233,35 @@ fn set_aside_rejects_modified_file_with_cached_cifs_noserverino_identity()
 }
 
 #[test]
+fn set_aside_rejects_a_lookalike_where_no_birth_time_proves_a_renumbered_file()
+-> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let (target, theirs) = (root.path().join("target"), root.path().join("theirs"));
+    fs::write(&target, b"old")?;
+    let modified = fs::metadata(&target)?.modified()?;
+    let _scope = FsQuirks::install(root.path(), Quirks::exfat_fuse());
+    let parent = open_local_parent_directory(root.path())?;
+    let recorded = fs().stat(Entry::new(&parent, OsStr::new("target")), false)?;
+    fs::write(&theirs, b"new")?;
+    fs::File::options()
+        .write(true)
+        .open(&theirs)?
+        .set_modified(modified)?;
+    fs::rename(&theirs, &target)?;
+    let res = set_aside(
+        fs(),
+        Entry::new(&parent, OsStr::new("target")),
+        recorded.identity,
+        recorded.kept_attributes(),
+    )
+    .map(drop);
+    assert_eq!(res, Err(RenameFailure::Place(PlaceError::Changed)));
+    assert_eq!(fs::read(&target)?, b"new");
+    assert_eq!(names(root.path())?, ["target"]);
+    Ok(())
+}
+
+#[test]
 fn set_aside_and_put_back_succeed_when_rename_renews_inode_number() -> Result<(), Box<dyn Error>> {
     for (preset, dir, renumber_put_back) in [
         (Quirks::vfat as Preset, false, false),
