@@ -147,6 +147,7 @@ impl PluginHostBridge for FixtureHost {
 fn enable_all_options() -> BTreeMap<String, PluginLoadOptions> {
     [
         "strata.font-preview",
+        "strata.farbfeld-preview",
         "strata.cert-preview",
         "strata.hex-inspector",
         "strata.sqlite-preview",
@@ -222,6 +223,29 @@ fn collect_texts<'a>(node: &'a ViewNode, out: &mut Vec<&'a str>) {
             }
         }
         _ => {}
+    }
+}
+
+fn find_selectable_text_by_key<'a>(
+    node: &'a ViewNode,
+    target_key: &str,
+) -> Option<(&'a str, bool)> {
+    match node {
+        ViewNode::Text {
+            props,
+            text,
+            selectable,
+            ..
+        } if props.events.key.as_deref() == Some(target_key) => Some((text.as_str(), *selectable)),
+        ViewNode::Row { children, .. }
+        | ViewNode::Col { children, .. }
+        | ViewNode::Stack { children, .. }
+        | ViewNode::Box { children, .. }
+        | ViewNode::Scroll { children, .. }
+        | ViewNode::Grid { children, .. } => children
+            .iter()
+            .find_map(|child| find_selectable_text_by_key(child, target_key)),
+        _ => None,
     }
 }
 
@@ -448,7 +472,7 @@ fn mock_sqlite_host(header: Vec<u8>) -> Arc<FixtureHost> {
 }
 
 #[test]
-fn discovers_and_validates_all_four_bundled_plugins() {
+fn discovers_and_validates_all_bundled_plugins() {
     let host = Arc::new(FixtureHost::new(Vec::new()));
     let mut default_mgr = PluginManager::new(Arc::clone(&host) as Arc<dyn PluginHostBridge>);
     let errs = default_mgr.discover_dirs(
@@ -457,7 +481,7 @@ fn discovers_and_validates_all_four_bundled_plugins() {
     );
     assert!(errs.is_empty(), "unexpected manifest errors: {errs:?}");
     let default_descs = default_mgr.descriptors();
-    assert_eq!(default_descs.len(), 4);
+    assert_eq!(default_descs.len(), 5);
     for desc in &default_descs {
         assert_eq!(desc.source, PluginSource::Bundled);
         assert_eq!(desc.health, PluginHealth::Disabled);
@@ -486,10 +510,16 @@ fn discovers_and_validates_all_four_bundled_plugins() {
         loaded_ids,
         [
             "strata.cert-preview",
+            "strata.farbfeld-preview",
             "strata.font-preview",
             "strata.hex-inspector",
             "strata.sqlite-preview",
         ]
+    );
+
+    assert_eq!(
+        active_mgr.matching_plugins(&file_info("sprite.ff", "image/x-farbfeld", 1024)),
+        vec!["strata.farbfeld-preview"]
     );
 
     assert_eq!(
@@ -824,7 +854,20 @@ fn hex_inspector_pages_and_switches_views_and_handles_empty_files() {
             .count()
             >= 16
     );
-    assert!(first_code_block(&panel.node).0.contains("STRATA_MAGIC"));
+    let (offsets_col, offsets_sel) =
+        find_selectable_text_by_key(&panel.node, "hex-col-offset-text").expect("offset column");
+    let (hex_col, hex_sel) =
+        find_selectable_text_by_key(&panel.node, "hex-col-hex-text").expect("hex column");
+    let (ascii_col, ascii_sel) =
+        find_selectable_text_by_key(&panel.node, "hex-col-ascii-text").expect("ascii column");
+    assert!(offsets_sel && hex_sel && ascii_sel);
+    assert!(offsets_col.contains("00000010"));
+    assert!(hex_col.contains("53 54 52 41"));
+    assert!(!hex_col.contains("STRATA_MAGIC"));
+    assert!(!hex_col.contains("00000010"));
+    assert!(ascii_col.contains("STRATA_MAGIC"));
+    assert!(!ascii_col.contains("00000010"));
+    assert!(!ascii_col.contains('|'));
 
     let page2 = mgr
         .on_action(
@@ -836,7 +879,9 @@ fn hex_inspector_pages_and_switches_views_and_handles_empty_files() {
         .expect("next_page")
         .expect("render");
     assert!(page2.header_details.iter().any(|d| d == "Page 2/2"));
-    assert!(first_code_block(&page2.node).0.contains("PAGE_TWO!!"));
+    let (page2_ascii, _) =
+        find_selectable_text_by_key(&page2.node, "hex-col-ascii-text").expect("page 2 ascii");
+    assert!(page2_ascii.contains("PAGE_TWO!!"));
 
     let back_start = mgr
         .on_action(
@@ -858,7 +903,8 @@ fn hex_inspector_pages_and_switches_views_and_handles_empty_files() {
         )
         .expect("set_view hex")
         .expect("render");
-    assert!(!first_code_block(&hex_only.node).0.contains('|'));
+    assert!(find_selectable_text_by_key(&hex_only.node, "hex-col-hex-text").is_some());
+    assert!(find_selectable_text_by_key(&hex_only.node, "hex-col-ascii-text").is_none());
 
     let ascii_only = mgr
         .on_action(
@@ -869,7 +915,10 @@ fn hex_inspector_pages_and_switches_views_and_handles_empty_files() {
         )
         .expect("set_view ascii")
         .expect("render");
-    assert!(first_code_block(&ascii_only.node).0.contains("|"));
+    assert!(find_selectable_text_by_key(&ascii_only.node, "hex-col-hex-text").is_none());
+    let (ascii_only_text, _) =
+        find_selectable_text_by_key(&ascii_only.node, "hex-col-ascii-text").expect("ascii only");
+    assert!(ascii_only_text.contains("STRATA_MAGIC"));
 
     // Empty file renders gracefully with clear notice
     let mut empty_mgr = load_bundled_manager(Arc::new(FixtureHost::new(Vec::new())));
@@ -962,6 +1011,7 @@ fn hex_inspector_find_and_live_config_change() {
     cfg.insert("show_histogram".into(), json!(false));
     cfg.insert("uppercase_hex".into(), json!(false));
     cfg.insert("bytes_per_row".into(), json!("8"));
+    cfg.insert("extra_column".into(), json!("binary"));
     mgr.update_config("strata.hex-inspector", cfg)
         .expect("update_config");
     let updated = mgr
@@ -969,8 +1019,16 @@ fn hex_inspector_find_and_live_config_change() {
         .expect("render after config change");
     assert!(find_canvas(&updated.node).is_none());
     assert!(updated.header_details.iter().any(|d| d == "8 B/row"));
-    assert!(first_code_block(&updated.node).0.contains("00000010"));
-    assert!(first_code_block(&updated.node).0.contains("53 54"));
+    let (offsets_col, _) =
+        find_selectable_text_by_key(&updated.node, "hex-col-offset-text").expect("offset column");
+    let (hex_col, _) =
+        find_selectable_text_by_key(&updated.node, "hex-col-hex-text").expect("hex column");
+    let (bin_col, bin_sel) =
+        find_selectable_text_by_key(&updated.node, "hex-col-extra-text").expect("binary column");
+    assert!(bin_sel);
+    assert!(offsets_col.contains("00000010"));
+    assert!(hex_col.contains("53 54"));
+    assert!(bin_col.contains("01010011")); // 'S' = 0x53
 }
 
 #[test]

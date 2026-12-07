@@ -32,6 +32,7 @@ script (default `init.luau`), and any local helper modules:
 | ID | Tier | Capabilities | File types |
 | --- | --- | --- | --- |
 | `strata.font-preview` | Simple preview | `process` *(optional `magick`/`convert`, pure-Luau RGBA fallback)* | `.ttf`, `.otf`, `.woff`, `.woff2`, `font/*` |
+| `strata.farbfeld-preview` | Simple preview | *(none — pure Luau)* | `.ff`, `image/x-farbfeld` |
 | `strata.cert-preview` | Simple preview | `process`, `clipboard` *(optional `openssl`, pure-Luau PEM/DER fallback)* | `.pem`, `.crt`, `.cer`, `.der`, X.509 MIME types |
 | `strata.hex-inspector` | Interactive panel | *(none — pure Luau)* | `.bin`, `.elf`, `.o`, `.wasm`, `.rom`, `.img`, `.dat` |
 | `strata.sqlite-preview` | Interactive panel | `process`, `clipboard` *(optional `sqlite3`, pure-Luau header fallback)* | `.sqlite`, `.sqlite3`, `.db`, SQLite MIME types |

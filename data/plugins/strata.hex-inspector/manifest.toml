@@ -17,6 +17,7 @@ override_builtin = false
 bytes_per_row = "16"
 rows_per_page = 32
 uppercase_hex = true
+extra_column = "none"
 show_histogram = true
 
 [[settings_schema]]
@@ -48,6 +49,19 @@ label = "Uppercase hexadecimal"
 description = "Format offsets and byte values using uppercase A–F digits"
 section = "Formatting"
 type = "bool"
+
+[[settings_schema]]
+key = "extra_column"
+label = "Additional representation column"
+description = "Display an extra independently selectable byte representation column beside hex and ASCII"
+section = "Formatting"
+type = "enum"
+options = [
+    { value = "none", label = "None" },
+    { value = "decimal", label = "Decimal" },
+    { value = "octal", label = "Octal" },
+    { value = "binary", label = "Binary" },
+]
 
 [[settings_schema]]
 key = "show_histogram"

@@ -2,6 +2,7 @@
 -- Bundled Strata Hex Inspector plugin (Tier 2 Interactive Panel Preview).
 
 type ViewMode = "hex" | "ascii" | "both"
+type ExtraColumn = "none" | "decimal" | "octal" | "binary"
 
 type HexState = {
 	file_size: number,
@@ -10,12 +11,21 @@ type HexState = {
 	bytes_per_row: number,
 	rows_per_page: number,
 	uppercase_hex: boolean,
+	extra_column: ExtraColumn,
 	show_histogram: boolean,
 	view_mode: ViewMode,
 	page_buf: buffer,
 	find_query: string?,
 	find_matches: { number },
 	find_index: number,
+}
+
+type DumpColumns = {
+	offsets: string,
+	hex: string,
+	extra: string?,
+	extra_label: string?,
+	ascii: string,
 }
 
 local M = {}
@@ -44,6 +54,14 @@ local function parse_bool(cfg: JsonObject, key: string, default: boolean): boole
 		return raw
 	end
 	return default
+end
+
+local function parse_extra_column(cfg: JsonObject): ExtraColumn
+	local raw = cfg["extra_column"]
+	if raw == "decimal" or raw == "octal" or raw == "binary" or raw == "none" then
+		return raw
+	end
+	return "none"
 end
 
 local function page_byte_count(state: HexState): number
@@ -287,10 +305,43 @@ local function build_histogram_view(buf: buffer): ViewNode
 	})
 end
 
-local function format_dump(state: HexState): string
+local function format_binary_byte(b: number): string
+	local bits = table.create(8, "0")
+	local v = b
+	for i = 8, 1, -1 do
+		if (v % 2) == 1 then
+			bits[i] = "1"
+		end
+		v = math.floor(v / 2)
+	end
+	return table.concat(bits)
+end
+
+local function format_extra_byte(b: number, kind: ExtraColumn): string
+	if kind == "decimal" then
+		return string.format("%3d", b)
+	elseif kind == "octal" then
+		return string.format("%03o", b)
+	else
+		return format_binary_byte(b)
+	end
+end
+
+local function extra_column_label(kind: ExtraColumn): string?
+	if kind == "decimal" then
+		return "DECIMAL"
+	elseif kind == "octal" then
+		return "OCTAL"
+	elseif kind == "binary" then
+		return "BINARY"
+	end
+	return nil
+end
+
+local function format_columns(state: HexState): DumpColumns?
 	local len = buffer.len(state.page_buf)
 	if len == 0 then
-		return "(no bytes in page)"
+		return nil
 	end
 
 	local bpr = state.bytes_per_row
@@ -300,16 +351,22 @@ local function format_dump(state: HexState): string
 		then state.find_matches[state.find_index]
 		else nil
 
-	local lines: { string } = {}
+	local offset_lines: { string } = {}
+	local hex_lines: { string } = {}
+	local extra_lines: { string } = {}
+	local ascii_lines: { string } = {}
+	local want_extra = state.extra_column ~= "none"
+
 	local row_start = 0
 	while row_start < len do
 		local row_end = math.min(len, row_start + bpr)
 		local marker = if active_match and active_match >= row_start and active_match < row_end
 			then ">"
 			else " "
-		local addr = string.format(addr_fmt, state.offset + row_start)
+		table.insert(offset_lines, marker .. string.format(addr_fmt, state.offset + row_start))
 
 		local hex_parts: { string } = {}
+		local extra_parts: { string } = {}
 		local ascii_parts: { string } = {}
 
 		for col = 0, bpr - 1 do
@@ -320,6 +377,9 @@ local function format_dump(state: HexState): string
 			if idx < row_end then
 				local b = buffer.readu8(state.page_buf, idx)
 				table.insert(hex_parts, string.format(byte_fmt, b))
+				if want_extra then
+					table.insert(extra_parts, format_extra_byte(b, state.extra_column))
+				end
 				if b >= 32 and b <= 126 then
 					table.insert(ascii_parts, string.char(b))
 				else
@@ -331,21 +391,78 @@ local function format_dump(state: HexState): string
 			end
 		end
 
-		local hex_str = table.concat(hex_parts, " ")
-		local ascii_str = table.concat(ascii_parts)
-
-		if state.view_mode == "hex" then
-			table.insert(lines, string.format("%s%s  %s", marker, addr, hex_str))
-		elseif state.view_mode == "ascii" then
-			table.insert(lines, string.format("%s%s  |%s|", marker, addr, ascii_str))
-		else
-			table.insert(lines, string.format("%s%s  %s  |%s|", marker, addr, hex_str, ascii_str))
+		table.insert(hex_lines, table.concat(hex_parts, " "))
+		if want_extra then
+			table.insert(extra_lines, table.concat(extra_parts, " "))
 		end
+		table.insert(ascii_lines, table.concat(ascii_parts))
 
 		row_start += bpr
 	end
 
-	return table.concat(lines, "\n")
+	return {
+		offsets = table.concat(offset_lines, "\n"),
+		hex = table.concat(hex_lines, "\n"),
+		extra = if want_extra then table.concat(extra_lines, "\n") else nil,
+		extra_label = extra_column_label(state.extra_column),
+		ascii = table.concat(ascii_lines, "\n"),
+	}
+end
+
+local function build_dump_column(key: string, heading: string, content: string, color: string): ViewNode
+	return ui.col({ key = key, gap = 6, align = "start" }, {
+		ui.text(heading, {
+			color = "text_muted",
+			font_size = 11,
+			font_weight = "semibold",
+			monospace = true,
+			wrap = false,
+		}),
+		ui.text(content, {
+			key = key .. "-text",
+			color = color,
+			monospace = true,
+			selectable = true,
+			wrap = false,
+		}),
+	})
+end
+
+local function build_split_dump(state: HexState): ViewNode
+	local cols = format_columns(state)
+	if not cols then
+		return ui.text("(no bytes in page)", { color = "text_muted", monospace = true, padding = 12 })
+	end
+
+	local row_children: { ViewNode } = {
+		build_dump_column("hex-col-offset", " OFFSET", cols.offsets, "text_muted"),
+	}
+
+	if state.view_mode == "hex" or state.view_mode == "both" then
+		table.insert(row_children, ui.separator({ vertical = true }))
+		table.insert(row_children, build_dump_column("hex-col-hex", "HEX", cols.hex, "text_base"))
+	end
+
+	if cols.extra and cols.extra_label then
+		table.insert(row_children, ui.separator({ vertical = true }))
+		table.insert(row_children, build_dump_column("hex-col-extra", cols.extra_label, cols.extra, "text_base"))
+	end
+
+	if state.view_mode == "ascii" or state.view_mode == "both" then
+		table.insert(row_children, ui.separator({ vertical = true }))
+		table.insert(row_children, build_dump_column("hex-col-ascii", "ASCII", cols.ascii, "text_base"))
+	end
+
+	return ui.row({
+		key = "hex-columns",
+		gap = 12,
+		padding = 10,
+		align = "stretch",
+		bg = "surface",
+		border_color = "border_muted",
+		border_width = 1,
+		radius = 8,
+	}, row_children)
 end
 
 function M.open(ctx: PreviewCtx): HexState?
@@ -356,6 +473,7 @@ function M.open(ctx: PreviewCtx): HexState?
 		bytes_per_row = parse_bytes_per_row(ctx.config),
 		rows_per_page = parse_rows_per_page(ctx.config),
 		uppercase_hex = parse_bool(ctx.config, "uppercase_hex", true),
+		extra_column = parse_extra_column(ctx.config),
 		show_histogram = parse_bool(ctx.config, "show_histogram", true),
 		view_mode = "both",
 		page_buf = buffer.create(0),
@@ -445,11 +563,7 @@ function M.render(state: HexState, _panel_ctx: PanelCtx): PanelResult
 		table.insert(
 			body_children,
 			ui.scroll({ axis = "both", flex = 1 }, {
-				ui.code_block(format_dump(state), {
-					language = "text",
-					wrap = false,
-					monospace = true,
-				}),
+				build_split_dump(state),
 			})
 		)
 	end
@@ -517,6 +631,7 @@ function M.on_config_change(state: HexState, config: JsonObject)
 	state.bytes_per_row = parse_bytes_per_row(config)
 	state.rows_per_page = parse_rows_per_page(config)
 	state.uppercase_hex = parse_bool(config, "uppercase_hex", true)
+	state.extra_column = parse_extra_column(config)
 	state.show_histogram = parse_bool(config, "show_histogram", true)
 	if state.bytes_per_row ~= prev_bpr or state.rows_per_page ~= prev_rpp then
 		load_current_page(state)
