@@ -1620,7 +1620,7 @@
   "Auto": "Automatico",
   "Uses $TERMINAL, or finds an installed terminal": "Usa $TERMINAL, oppure trova un terminale installato",
   "Custom command": "Comando personalizzato",
-  "The terminal emulator for opening folders and running commands.": "L'emulatore di terminale per aprire cartelle ed eseguire comandi.",
+  "The terminal emulator for opening folders and running commands.": "L’emulatore di terminale per aprire cartelle ed eseguire comandi.",
   "The command line to start the terminal, including any arguments.": "La riga di comando per avviare il terminale, inclusi gli argomenti.",
   "e.g. st -f mono": "ad es. st -f mono",
   "settings_keywords.terminal": "terminale emulatore console shell comando prompt personalizzato automatico rilevamento"
