@@ -10,6 +10,7 @@ use crate::{
     commands::{On, Outcome, run},
     error_dialog,
     host::offscreen::Offscreen,
+    shell,
     test_support::{
         PATIENCE, folder_of, hosted_with_env,
         view::{all, idle, press},
@@ -153,21 +154,31 @@ fn test_errors(mut host: Offscreen) {
         .is_empty()
     };
 
-    for target in [broken, script] {
-        host.app().browser().open_location(target);
-        wait_run_focused(&mut host);
-        press(&mut host, Key::Enter, plain);
+    let failure = |host: &mut Offscreen, target: &Location| {
+        host.app().browser().open_location(target.clone());
+        wait_run_focused(host);
+        press(host, Key::Enter, plain);
         assert!(host.run_until(PATIENCE, has_err));
-        if !folder.path().join("ran").exists()
-            && error_dialog::shown_details(host.app())
-                .unwrap()
-                .4
-                .contains("No terminal emulator")
-        {
-            return;
-        }
-        press(&mut host, Key::Escape, plain);
+        let detail = error_dialog::shown_details(host.app())
+            .unwrap()
+            .4
+            .to_owned();
+        press(host, Key::Escape, plain);
         assert!(host.run_until(PATIENCE, |h| !has_err(h)));
-    }
-    panic!("expected missing terminal emulator error");
+        detail
+    };
+
+    failure(&mut host, &broken);
+    let detail = failure(&mut host, &script);
+    assert!(detail.contains("No terminal emulator"), "{detail}");
+
+    host.runtime().update(|app, _| {
+        shell::saved(app).change(|prefs| {
+            prefs.terminal = "custom".to_owned();
+            prefs.terminal_custom_command = "no-such-term".to_owned();
+        });
+    });
+    let detail = failure(&mut host, &script);
+    assert!(detail.contains("no-such-term"), "{detail}");
+    assert!(!folder.path().join("ran").exists());
 }

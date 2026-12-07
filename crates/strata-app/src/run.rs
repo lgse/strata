@@ -126,14 +126,21 @@ fn start(path: PathBuf, later: Later<App>, preferred: Option<std::ffi::OsString>
     crate::terminal::spawn_reaped(
         later,
         move || {
-            program_command(&path, || {
-                crate::terminal::Emulator::resolve(preferred.as_deref())
-            })
-            .and_then(|mut command| command.spawn())
-            .map_err(|error| {
-                tracing::warn!(%error, "unable to run program");
-                error.to_string()
-            })
+            let terminal = if is_shell_script(&path) {
+                let resolved = crate::terminal::Emulator::resolve(preferred.as_deref());
+                Some(resolved.ok_or_else(crate::terminal::no_terminal_message)?)
+            } else {
+                None
+            };
+            program_command(&path, terminal.as_ref())
+                .spawn()
+                .map_err(|error| {
+                    tracing::warn!(%error, "unable to run program");
+                    match &terminal {
+                        Some(terminal) => terminal.launch_failure(&error),
+                        None => error.to_string(),
+                    }
+                })
         },
         failed,
     );
@@ -143,18 +150,9 @@ fn is_shell_script(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "sh")
 }
 
-fn program_command(
-    path: &Path,
-    resolve_terminal: impl FnOnce() -> Option<crate::terminal::Emulator>,
-) -> std::io::Result<Command> {
+fn program_command(path: &Path, terminal: Option<&crate::terminal::Emulator>) -> Command {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    if is_shell_script(path) {
-        let terminal = resolve_terminal().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                crate::terminal::no_terminal_message(),
-            )
-        })?;
+    if let Some(terminal) = terminal {
         // Pass the path as data, preserving the script's shebang and avoiding shell injection.
         let prompt = exit_prompt_format();
         let mut command = terminal.exec_command(&[
@@ -169,7 +167,7 @@ fn program_command(
             OsStr::new(&prompt),
         ]);
         command.current_dir(parent);
-        return Ok(command);
+        return command;
     }
     let mut command = Command::new(path);
     command
@@ -178,7 +176,7 @@ fn program_command(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     strata_fs::child_environment::restore_command(&mut command);
-    Ok(command)
+    command
 }
 
 /// A printf format whose only conversion is the exit status.
