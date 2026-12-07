@@ -11,6 +11,7 @@ use strata_kit::slots::collection::{
 
 use super::super::*;
 use crate::collection::element::{DropOver, Slot};
+use crate::collection::pointer::{ClickCount, ClickModes, PointerSettings};
 use crate::collection::selection::Listing;
 use crate::contract::{EntryId, EntryKind, EntrySource, ListEntry, ListSource, Point};
 use crate::scroll::Autoscroll;
@@ -50,6 +51,7 @@ struct Host {
     width: f32,
     height: f32,
     on_other_press: Option<fn(&mut Host, &mut Tx)>,
+    pointer: PointerSettings,
 }
 
 fn listing(depth: u64) -> ListSource {
@@ -79,6 +81,7 @@ fn view_of(built: Rc<Cell<usize>>) -> ColumnsView<Host> {
             look: &s.look,
         },
     )
+    .pointer_settings(|s: &Host| s.pointer)
     .collection(move |_, _, c| {
         let built = built.clone();
         c.before_keys(|s: &mut Host, _, _| s.takes_keys)
@@ -106,6 +109,7 @@ fn make_rt(
         width,
         height: H,
         on_other_press: None,
+        pointer: PointerSettings::default(),
     };
     let mut tx = Tx::default();
     for d in 0..cols {
@@ -631,4 +635,48 @@ fn pending_reveal_and_inflight_glide_preserve_layout_timing() {
     }
     set_strip_width(&mut rt, 600.0);
     assert_eq!(rt.state.columns.strip_offset(), 600.0);
+}
+
+#[test]
+fn single_click_folder_press_keeps_active_column_and_strip_still() {
+    // A plain press on a folder row in a non-active column only arms the open for release:
+    // the pressed column never takes the active or targeted markers (or the scroll offset
+    // they pull with them) — the column the click opens keeps them until activation lands.
+    let mut rt = make_rt(3, 500.0, Look::fallback(false), Some(2), false);
+    rt.update(|s, _| {
+        s.pointer =
+            PointerSettings::default().modes(ClickModes::new(ClickCount::One, ClickCount::One));
+    });
+    rt.frame(0.6);
+    let markers = |rt: &Runtime<Host>| {
+        (
+            rt.state.columns.active(),
+            rt.state.columns.targeted(),
+            rt.state.columns.strip_offset(),
+        )
+    };
+    assert_eq!(markers(&rt), (2, 2, 400.0));
+    let col1 = rt.state.columns.column_key(1).unwrap();
+    // The open child re-clicked, then a sibling folder: the press changes nothing the eye sees.
+    for id in [EntryId::new(101), EntryId::new(102)] {
+        let row = row_in_col(&rt, &col1, id).unwrap().rect;
+        let (x, y) = (row[0] + row[2] * 0.5, row[1] + row[3] * 0.5);
+        rt.pointer_move(x, y);
+        rt.frame(DT);
+        rt.pointer_down(x, y);
+        rt.frame(DT);
+        assert_eq!(
+            markers(&rt),
+            (2, 2, 400.0),
+            "press on {id:?} moved the strip"
+        );
+        rt.pointer_up(x, y);
+        rt.frame(DT);
+        settle(&mut rt);
+        assert_eq!(
+            markers(&rt),
+            (2, 2, 400.0),
+            "release on {id:?} moved the strip"
+        );
+    }
 }
