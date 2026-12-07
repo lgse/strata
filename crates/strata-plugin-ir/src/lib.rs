@@ -13,8 +13,9 @@ pub mod view_node;
 
 pub use health::{PluginDescriptor, PluginHealth, PluginMetrics};
 pub use manifest::{
-    Capability, EnumOption, MAX_SCHEMA_DEPTH, ManifestError, PluginKind, PluginManifest,
-    PluginSource, PreviewMatcher, SettingFieldKind, SettingFieldSchema,
+    CURRENT_PLUGIN_API_VERSION, Capability, EnumOption, MAX_SCHEMA_DEPTH,
+    MIN_SUPPORTED_PLUGIN_API_VERSION, ManifestError, PluginKind, PluginManifest, PluginSource,
+    PreviewMatcher, SettingFieldKind, SettingFieldSchema,
 };
 pub use preview::{
     InfoEntry, PanelCtx, PanelPreview, PluginFindStatus, PluginKeyEvent, PluginPreviewOutput,

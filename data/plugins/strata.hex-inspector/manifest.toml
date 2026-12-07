@@ -1,6 +1,7 @@
 id = "strata.hex-inspector"
 name = "Hex Inspector"
 version = "1.0.0"
+api_version = 1
 description = "Interactive paged hexadecimal and ASCII binary viewer with byte-frequency histogram and Ctrl+F search."
 entry = "init.luau"
 kinds = ["preview"]

@@ -42,6 +42,7 @@ script (default `init.luau`), and any local helper modules:
 id = "acme.asset-preview"
 name = "Asset Preview"
 version = "1.0.0"
+api_version = 1              # required; Strata plugin API version (currently 1)
 description = "Inspects custom binary asset headers and thumbnails."
 entry = "init.luau"          # relative POSIX path inside the plugin directory
 kinds = ["preview"]
@@ -91,6 +92,10 @@ options = [
 ### Manifest validation rules
 
 - `id`: non-empty ASCII matching `[A-Za-z0-9._-]` (cannot be `.` or `..`).
+- `api_version`: required positive integer declaring the Strata plugin API
+  version the plugin targets (currently `1`). Missing or unsupported values
+  isolate only that plugin into `Error` health with a compatibility message
+  listing the supported version range.
 - `entry`: relative POSIX path staying inside the plugin directory (no `..`,
   absolute paths, or symlinks escaping the plugin directory).
 - `[preview]`: required when `"preview"` is in `kinds`; at least one matcher
@@ -109,6 +114,13 @@ options = [
 User overrides are stored separately from `settings.toml` in
 `$XDG_CONFIG_HOME/strata/plugins.toml` and merged over `[defaults]` before
 reaching `ctx.config` and `strata.config.get()`.
+
+### API version compatibility
+
+`api_version` versions both the `manifest.toml` schema and the `strata.*` /
+`ui.*` host contract. Strata currently supports `api_version = 1` and exposes
+the runtime's current integer version as `strata.api_version` so plugins can
+feature-detect host capabilities cleanly when future API revisions are added.
 
 ## Authoring preview plugins
 
@@ -255,6 +267,7 @@ plugin to `Error` health with its traceback without crashing Strata.
 
 | Namespace | Capability | Operations |
 | --- | --- | --- |
+| `strata.api_version` | *(none)* | Current host plugin API version integer (`1`) for feature detection |
 | `strata.log` | *(none)* | `debug`, `info`, `warn`, `error` |
 | `strata.config` | *(none)* | `get(key?)` — merged defaults + user settings |
 | `strata.theme` | *(none)* | `is_light()`, `name()`, `tokens()` |

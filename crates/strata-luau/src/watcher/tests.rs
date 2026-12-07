@@ -23,6 +23,7 @@ fn watcher_detects_script_edit_and_reloads_plugin_in_manager() {
         id = "acme.live"
         name = "Live"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["demo"]
@@ -186,6 +187,7 @@ fn watcher_recovers_initially_broken_manifest_and_ignores_root_manifest() {
         id = "acme.recovered"
         name = "Recovered"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["demo"]

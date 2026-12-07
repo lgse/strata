@@ -461,6 +461,7 @@ fn discovers_and_validates_all_four_bundled_plugins() {
     for desc in &default_descs {
         assert_eq!(desc.source, PluginSource::Bundled);
         assert_eq!(desc.health, PluginHealth::Disabled);
+        assert_eq!(desc.manifest.api_version, 1);
         assert!(!desc.enabled);
         assert!(!desc.override_builtin);
         assert!(!desc.manifest.settings_schema.is_empty());

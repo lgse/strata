@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use mlua::{Lua, LuaSerdeExt, SerializeOptions, Table, Value};
 use serde::Serialize;
-use strata_plugin_ir::{Capability, PreviewFileInfo};
+use strata_plugin_ir::{CURRENT_PLUGIN_API_VERSION, Capability, PreviewFileInfo};
 
 use crate::error::HostError;
 use crate::host_bridge::{PluginHostBridge, ProcessRunRequest};
@@ -86,6 +86,7 @@ pub fn merge_config(
 /// Registers the `strata` global table on `lua`.
 pub(crate) fn register_strata_module(lua: &Lua, ctx: ApiContext) -> mlua::Result<Table> {
     let strata = lua.create_table()?;
+    strata.set("api_version", CURRENT_PLUGIN_API_VERSION)?;
     strata.set("log", build_log_table(lua, &ctx)?)?;
     strata.set("config", build_config_table(lua, &ctx)?)?;
     strata.set("theme", build_theme_table(lua, &ctx)?)?;

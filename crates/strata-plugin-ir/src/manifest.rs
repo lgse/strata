@@ -7,6 +7,12 @@ use std::path::{Component, Path};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Minimum plugin manifest `api_version` supported by this version of Strata.
+pub const MIN_SUPPORTED_PLUGIN_API_VERSION: u32 = 1;
+
+/// Current plugin manifest `api_version` exposed by Strata's Luau runtime.
+pub const CURRENT_PLUGIN_API_VERSION: u32 = 1;
+
 /// Maximum nesting depth permitted for recursive `object_list` settings schemas.
 pub const MAX_SCHEMA_DEPTH: usize = 4;
 
@@ -229,6 +235,8 @@ pub struct PluginManifest {
     pub name: String,
     /// Semantic or display version string.
     pub version: String,
+    /// Required Strata plugin API version targeted by this manifest.
+    pub api_version: u32,
     /// Short summary shown in Settings → Plugins.
     #[serde(default)]
     pub description: String,
@@ -262,7 +270,8 @@ impl PluginManifest {
         Ok(manifest)
     }
 
-    /// Validates identifier syntax, entry path safety, preview matchers, and settings schema.
+    /// Validates identifier syntax, API version compatibility, entry path safety,
+    /// preview matchers, and settings schema.
     pub fn validate(&self) -> Result<(), ManifestError> {
         validate_id(&self.id)?;
         if self.name.trim().is_empty() {
@@ -270,6 +279,17 @@ impl PluginManifest {
         }
         if self.version.trim().is_empty() {
             return Err(validation_err(&self.id, "'version' must not be empty"));
+        }
+        if !(MIN_SUPPORTED_PLUGIN_API_VERSION..=CURRENT_PLUGIN_API_VERSION)
+            .contains(&self.api_version)
+        {
+            return Err(validation_err(
+                &self.id,
+                format!(
+                    "manifest 'api_version' {} is not supported (supported: {MIN_SUPPORTED_PLUGIN_API_VERSION}..={CURRENT_PLUGIN_API_VERSION})",
+                    self.api_version
+                ),
+            ));
         }
         validate_entry_path(&self.id, &self.entry)?;
         if self.kinds.is_empty() {

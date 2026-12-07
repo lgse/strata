@@ -1,6 +1,7 @@
 id = "strata.sqlite-preview"
 name = "SQLite Database Preview"
 version = "1.0.0"
+api_version = 1
 description = "Inspects SQLite 3 database headers, table schemas, and paginated query rows inside a sandbox."
 entry = "init.luau"
 kinds = ["preview"]

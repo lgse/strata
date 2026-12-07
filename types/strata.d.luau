@@ -551,6 +551,8 @@ export type ProcessRunOutput = {
 }
 
 export type StrataModule = {
+	--- Host plugin API version supported by this Strata runtime (currently `1`).
+	api_version: number,
 	log: {
 		debug: (msg: string) -> (),
 		info: (msg: string) -> (),

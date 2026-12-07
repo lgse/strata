@@ -139,6 +139,7 @@ fn sandbox_blocks_dangerous_globals_and_path_traversal_but_allows_local_require(
         id = "acme.sandbox"
         name = "Sandbox Test"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["txt"]
@@ -188,6 +189,7 @@ fn enforces_memory_limit_and_records_error_health() {
         id = "acme.oom"
         name = "OOM"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["bin"]
@@ -235,6 +237,7 @@ fn enforces_interrupt_timeout_on_infinite_loop() {
         id = "acme.spin"
         name = "Spinner"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["bin"]
@@ -283,6 +286,7 @@ fn cancellation_aborts_preview_without_poisoning_plugin_health() {
         id = "acme.cancel"
         name = "Cancel"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["bin"]
@@ -344,6 +348,7 @@ fn enforces_capabilities_and_allows_scoped_file_without_fs() {
         id = "acme.nocaps"
         name = "No Caps"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["elf"]
@@ -378,6 +383,7 @@ fn enforces_capabilities_and_allows_scoped_file_without_fs() {
         id = "acme.withcaps"
         name = "With Caps"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         capabilities = ["clipboard", "fs", "process", "timer"]
         [preview]
@@ -457,6 +463,7 @@ fn interactive_panel_supports_actions_keys_find_config_change_and_close() {
         id = "acme.panel"
         name = "Panel"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["hex"]
@@ -615,6 +622,7 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         id = "acme.shared"
         name = "Bundled Shared"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["dat"]
@@ -628,6 +636,7 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         id = "acme.shared"
         name = "User Shared"
         version = "2.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["dat"]
@@ -643,6 +652,7 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         id = "acme.override"
         name = "Override"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["dat"]
@@ -659,6 +669,7 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         id = "acme.high"
         name = "High"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["dat"]
@@ -679,6 +690,7 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         id = "acme.crasher"
         name = "Crasher"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["dat"]
@@ -776,6 +788,7 @@ fn pcall_and_xpcall_cannot_trap_interrupt_timeout_or_cancellation() {
         id = "acme.pcall_spin"
         name = "Pcall Spin"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["bin"]
@@ -800,6 +813,7 @@ fn pcall_and_xpcall_cannot_trap_interrupt_timeout_or_cancellation() {
         id = "acme.xpcall_spin"
         name = "Xpcall Spin"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["bin"]
@@ -853,6 +867,7 @@ fn pcall_and_xpcall_cannot_trap_interrupt_timeout_or_cancellation() {
         id = "acme.pcall_cancel"
         name = "Pcall Cancel"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["bin"]
@@ -909,6 +924,7 @@ fn reload_plugin_transitions_in_place_on_broken_manifest_and_recovers_renamed_id
         id = "acme.real"
         name = "Real"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["demo"]
@@ -987,6 +1003,7 @@ fn reload_plugin_transitions_in_place_on_broken_manifest_and_recovers_renamed_id
         id = "acme.recovered"
         name = "Recovered"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["demo"]
@@ -1020,6 +1037,7 @@ fn symlink_escapes_blocked_for_entry_and_require() {
         id = "acme.entry_esc"
         name = "Entry Escape"
         version = "1.0.0"
+        api_version = 1
         entry = "link.luau"
         kinds = ["preview"]
         [preview]
@@ -1050,6 +1068,7 @@ fn symlink_escapes_blocked_for_entry_and_require() {
         id = "acme.req_esc"
         name = "Require Escape"
         version = "1.0.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["txt"]
@@ -1083,4 +1102,85 @@ fn symlink_escapes_blocked_for_entry_and_require() {
         "got {:?}",
         simple.header_details
     );
+}
+
+#[test]
+fn unsupported_api_version_isolates_plugin_and_luau_exposes_api_version() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("plugins");
+
+    write_plugin(
+        &root.join("acme.future"),
+        r#"
+        id = "acme.future"
+        name = "Future Plugin"
+        version = "1.0.0"
+        api_version = 99
+        kinds = ["preview"]
+        [preview]
+        extensions = ["txt"]
+        "#,
+        "return { preview = function() return ui.simple_preview({}) end }",
+    );
+
+    write_plugin(
+        &root.join("acme.current"),
+        r#"
+        id = "acme.current"
+        name = "Current Plugin"
+        version = "1.0.0"
+        api_version = 1
+        kinds = ["preview"]
+        [preview]
+        extensions = ["txt"]
+        "#,
+        r#"
+        local M = {}
+        function M.preview(ctx)
+            assert(type(strata.api_version) == "number", "api_version must be a number")
+            assert(strata.api_version == 1, "expected strata.api_version == 1")
+            return ui.simple_preview({
+                header_details = { "api=" .. tostring(strata.api_version) },
+            })
+        end
+        return M
+        "#,
+    );
+
+    let mut mgr = PluginManager::new(Arc::new(NoopHostBridge));
+    let errs = mgr.discover_dirs(&[(root, PluginSource::User)], &BTreeMap::new());
+    assert_eq!(
+        errs.len(),
+        1,
+        "only unsupported api_version plugin should error"
+    );
+
+    let future_desc = mgr
+        .descriptor("acme.future")
+        .expect("future plugin recorded in error state");
+    let PluginHealth::Error { message, .. } = future_desc.health else {
+        panic!("expected Error health for unsupported api_version");
+    };
+    assert!(
+        message.contains("api_version") && message.contains("99"),
+        "expected api_version error message, got: {message}"
+    );
+
+    let current_desc = mgr
+        .descriptor("acme.current")
+        .expect("valid sibling plugin loaded");
+    assert_eq!(current_desc.health, PluginHealth::Active);
+    assert_eq!(current_desc.manifest.api_version, 1);
+
+    let ctx = PreviewCtx {
+        file: sample_file("note.txt", "text/plain"),
+        ..PreviewCtx::default()
+    };
+    let out = mgr
+        .open_preview("acme.current", &ctx, Arc::new(AtomicBool::new(false)))
+        .expect("current plugin preview");
+    let PluginPreviewOutput::Simple(simple) = out else {
+        panic!("expected Simple preview");
+    };
+    assert_eq!(simple.header_details, vec!["api=1"]);
 }

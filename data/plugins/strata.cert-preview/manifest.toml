@@ -1,6 +1,7 @@
 id = "strata.cert-preview"
 name = "Certificate Preview"
 version = "1.0.0"
+api_version = 1
 description = "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints."
 entry = "init.luau"
 kinds = ["preview"]

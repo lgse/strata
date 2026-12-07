@@ -830,6 +830,7 @@ impl PluginManager {
             id: fallback_id.clone(),
             name: fallback_id.clone(),
             version: "0.0.0".to_owned(),
+            api_version: 0,
             description: String::new(),
             entry: "init.luau".to_owned(),
             kinds: Vec::new(),

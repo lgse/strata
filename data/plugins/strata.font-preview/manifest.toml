@@ -1,6 +1,7 @@
 id = "strata.font-preview"
 name = "Font Preview"
 version = "1.0.0"
+api_version = 1
 description = "Inspects TrueType, OpenType, WOFF, and WOFF2 font metadata and renders a specimen preview."
 entry = "init.luau"
 kinds = ["preview"]

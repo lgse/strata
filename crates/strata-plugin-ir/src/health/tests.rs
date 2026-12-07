@@ -13,6 +13,7 @@ fn plugin_descriptor_roundtrips_json_across_health_states() {
         id = "acme.inspector"
         name = "Inspector"
         version = "0.1.0"
+        api_version = 1
         kinds = ["preview"]
         [preview]
         extensions = ["bin"]
