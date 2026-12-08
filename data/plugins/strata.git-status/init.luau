@@ -15,6 +15,7 @@ type StateSpec = {
 	tone: AnnotationTone,
 	icon: string?,
 	label_key: string,
+	label_fallback: string?,
 	a11y_key: string,
 	dimmed: boolean,
 	muted_cell: boolean,
@@ -40,6 +41,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 		tone = "warning",
 		icon = "strata-pencil",
 		label_key = "git_status.modified",
+		label_fallback = "Modified",
 		a11y_key = "Git: Modified",
 		dimmed = false,
 		muted_cell = false,
@@ -260,8 +262,13 @@ local function build_state_annotation(
 		return nil
 	end
 
+	local label = strata.i18n.tr(spec.label_key)
+	if spec.label_fallback and label == spec.label_key then
+		label = spec.label_fallback
+	end
+
 	local cell: ColumnCell = {
-		text = strata.i18n.tr(spec.label_key),
+		text = label,
 		tone = spec.tone,
 		muted = spec.muted_cell,
 		sort_rank = rank,
