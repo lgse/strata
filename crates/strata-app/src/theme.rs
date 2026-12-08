@@ -16,7 +16,7 @@ use strata_kit::{
     transparency::TransparencyParams,
 };
 
-use crate::{App, settings::Saved, slots::Later};
+use crate::{App, interface_font, settings::Saved, slots::Later};
 
 pub(crate) mod custom;
 mod omarchy;
@@ -443,7 +443,10 @@ impl ThemeEngine {
             content_density: crate::appearance::density::CONTENT.saved(saved),
             text_size,
             text_scale: sanitize_text_scale(ctx.text_scale),
-            font: saved.interface_font.clone(),
+            font: saved
+                .interface_font
+                .clone()
+                .filter(|family| interface_font::usable(family)),
             element_glow: saved.element_glow,
             animations: self
                 .animations_override()

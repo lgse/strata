@@ -58,6 +58,7 @@ mod file_providers;
 mod filter;
 mod footer;
 mod icons;
+mod interface_font;
 mod leftovers;
 mod list;
 mod location;

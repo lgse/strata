@@ -4646,6 +4646,7 @@ dependencies = [
 name = "strata-app"
 version = "0.0.1"
 dependencies = [
+ "fontique",
  "futures-lite",
  "gio",
  "gio-unix",
