@@ -1,31 +1,27 @@
 // SPDX-License-Identifier: MIT
 
-//! User token overrides (`$XDG_CONFIG_HOME/strata/overrides.toml`): one-time legacy `style.css`
-//! migration, off-UI-thread reads with warning diagnostics, and a 75 ms debounced watcher that
-//! tracks missing config ancestors and multi-hop or dangling symlink targets.
+//! User token overrides (`$XDG_CONFIG_HOME/strata/overrides.toml`): off-UI-thread reads with
+//! warning diagnostics, and a 75 ms debounced watcher that tracks missing config ancestors and
+//! multi-hop or dangling symlink targets.
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
-    fs::{self, OpenOptions},
-    io::{self, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs, io,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{
-        Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use gio::prelude::*;
 use rune::Tx;
+use strata_components::progress_dock::Notice;
 use strata_core::{
+    i18n::tr,
     model::{LoadHandle, Location},
     storage,
 };
 use strata_fs::adapters::{Watched, watch};
-use strata_kit::overrides::{Overrides, migrate_css};
+use strata_kit::overrides::Overrides;
 
 use super::watch::{DEBOUNCE, nearest_missing_step, parent_directories};
 use crate::{App, slots::WeakLater};
@@ -35,18 +31,50 @@ mod tests;
 
 pub(super) const OVERRIDES_FILE: &str = "overrides.toml";
 const LEGACY_STYLESHEET_FILE: &str = "style.css";
+const LEGACY_STYLESHEET_NOTICE_SECONDS: f64 = 10.0;
 const MAX_SYMLINK_HOPS: usize = 40;
 
-static NEXT_MIGRATION_TEMP: AtomicU64 = AtomicU64::new(0);
+static LEGACY_STYLESHEET_NOTICE_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Queues the leftover-`style.css` notice for a starting window; shown at most once per process.
+pub(crate) fn schedule_legacy_stylesheet_notice(app: &App) {
+    crate::shell::window_later(app).then(|app, tx| {
+        show_legacy_stylesheet_notice(
+            app,
+            tx,
+            &storage::config_directory(),
+            &LEGACY_STYLESHEET_NOTICE_SHOWN,
+        )
+    });
+}
+
+/// Shows the leftover-`style.css` notice when the file is in `config_dir`, unless `shown`
+/// is already set. The file is only inspected, never modified or deleted.
+pub(super) fn show_legacy_stylesheet_notice(
+    app: &mut App,
+    tx: &mut Tx,
+    config_dir: &Path,
+    shown: &AtomicBool,
+) -> bool {
+    if !config_dir.join(LEGACY_STYLESHEET_FILE).exists() {
+        return false;
+    }
+    if shown.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    let notice = Notice::new(tr(
+        "Strata no longer reads style.css. Move your changes to overrides.toml, then delete style.css.",
+    ))
+    .heading(tr("Custom stylesheet no longer used"))
+    .warning()
+    .shown_for(LEGACY_STYLESHEET_NOTICE_SECONDS);
+    crate::transfer::show_notice(app, notice, tx);
+    true
+}
 
 #[cfg(test)]
 pub(crate) fn overrides_path() -> PathBuf {
     storage::config_directory().join(OVERRIDES_FILE)
-}
-
-#[cfg(test)]
-pub(crate) fn legacy_stylesheet_path() -> PathBuf {
-    storage::config_directory().join(LEGACY_STYLESHEET_FILE)
 }
 
 /// One disk read of `overrides.toml`: parsed overrides plus an optional I/O read failure.
@@ -54,171 +82,6 @@ pub(crate) struct OverridesSnapshot {
     pub(super) path: PathBuf,
     pub(super) overrides: Overrides,
     pub(super) read_error: Option<io::Error>,
-}
-
-/// Runs the one-time `style.css` → `overrides.toml` migration at most once per config directory
-/// in this process so sibling windows do not race or re-migrate after deletion.
-pub(super) fn migrate_legacy_stylesheet_once(config_dir: &Path) {
-    static ATTEMPTED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-    let seen = ATTEMPTED.get_or_init(|| Mutex::new(HashSet::new()));
-    let first = {
-        let mut guard = seen.lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(config_dir.to_path_buf())
-    };
-    if first {
-        migrate_legacy_stylesheet_in(config_dir);
-    }
-}
-
-pub(super) fn migrate_legacy_stylesheet_in(config_dir: &Path) {
-    let overrides = config_dir.join(OVERRIDES_FILE);
-    if !overrides_absent(&overrides) {
-        return;
-    }
-    let legacy = config_dir.join(LEGACY_STYLESHEET_FILE);
-    let Some(css) = read_legacy_stylesheet(&legacy) else {
-        return;
-    };
-    let migration = migrate_css(&css);
-    for item in &migration.unconverted {
-        tracing::warn!(
-            path = %legacy.display(),
-            detail = %item,
-            "could not migrate legacy style.css rule"
-        );
-    }
-    if migration.converted == 0 || migration.toml.is_empty() {
-        return;
-    }
-    match write_new_file_atomically(&overrides, migration.toml.as_bytes()) {
-        Ok(true) => tracing::info!(
-            converted = migration.converted,
-            unconverted = migration.unconverted.len(),
-            path = %overrides.display(),
-            "migrated legacy style.css to overrides.toml"
-        ),
-        Ok(false) => {}
-        Err(error) => tracing::warn!(
-            %error,
-            path = %overrides.display(),
-            "cannot write migrated overrides.toml"
-        ),
-    }
-}
-
-fn overrides_absent(path: &Path) -> bool {
-    match fs::symlink_metadata(path) {
-        Ok(_) => false,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                path = %path.display(),
-                "cannot inspect overrides.toml before migration"
-            );
-            false
-        }
-    }
-}
-
-fn read_legacy_stylesheet(path: &Path) -> Option<String> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                path = %path.display(),
-                "cannot read legacy style.css for migration"
-            );
-            return None;
-        }
-    };
-    match String::from_utf8(bytes) {
-        Ok(css) => Some(css),
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                path = %path.display(),
-                "cannot migrate legacy style.css: file is not UTF-8"
-            );
-            None
-        }
-    }
-}
-
-/// Atomically creates `path` with `contents` only if nothing (including a dangling symlink)
-/// exists at `path`. Returns `Ok(true)` when created, `Ok(false)` when `path` already existed.
-fn write_new_file_atomically(path: &Path, contents: &[u8]) -> io::Result<bool> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
-    let (temp_path, mut file) = create_temp_file(parent)?;
-    let written = (|| -> io::Result<()> {
-        file.write_all(contents)?;
-        file.flush()?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    drop(file);
-    if let Err(error) = written {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-    let linked = fs::hard_link(&temp_path, path);
-    let _ = fs::remove_file(&temp_path);
-    match linked {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        Err(error) if is_hard_link_unsupported(&error) => create_new_fallback(path, contents),
-        Err(error) => Err(error),
-    }
-}
-
-fn create_temp_file(parent: &Path) -> io::Result<(PathBuf, fs::File)> {
-    loop {
-        let candidate = parent.join(format!(
-            ".overrides-migrate-{}-{}.tmp",
-            std::process::id(),
-            NEXT_MIGRATION_TEMP.fetch_add(1, Ordering::Relaxed)
-        ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&candidate)
-        {
-            Ok(file) => return Ok((candidate, file)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-fn is_hard_link_unsupported(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::Unsupported
-            | io::ErrorKind::PermissionDenied
-            | io::ErrorKind::CrossesDevices
-    )
-}
-
-fn create_new_fallback(path: &Path, contents: &[u8]) -> io::Result<bool> {
-    let mut file = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    file.write_all(contents)?;
-    file.flush()?;
-    file.sync_all()?;
-    Ok(true)
 }
 
 pub(super) fn read_overrides(path: &Path) -> OverridesSnapshot {

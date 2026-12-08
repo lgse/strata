@@ -286,6 +286,8 @@ pub struct Notice {
     pub heading: Option<String>,
     pub text: String,
     pub check: bool,
+    /// The check's place shows a warning instead.
+    pub warning: bool,
     pub joins: bool,
     /// Seconds it shows.
     pub shown_for: f64,
@@ -298,6 +300,7 @@ impl Notice {
             heading: None,
             text: text.into(),
             check: true,
+            warning: false,
             joins: false,
             shown_for: NOTICE_FOR,
         }
@@ -311,6 +314,13 @@ impl Notice {
     /// A status notice: no check and no minimum width.
     pub fn status(mut self) -> Self {
         self.check = false;
+        self
+    }
+
+    /// A notice with a warning sign in place of the check.
+    pub fn warning(mut self) -> Self {
+        self.check = true;
+        self.warning = true;
         self
     }
 

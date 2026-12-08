@@ -523,6 +523,7 @@ impl App {
             }
         }
         crate::settings_dialog::schedule_startup_update_check(self);
+        crate::theme::schedule_legacy_stylesheet_notice(self);
     }
 
     pub(crate) fn retitle(&mut self, tx: &mut Tx) -> bool {
