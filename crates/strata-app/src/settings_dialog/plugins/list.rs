@@ -8,7 +8,9 @@ use rune::{Color, Cursor, El, Tx, col, row, text};
 use strata_components::controls::switch::Switch;
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look};
-use strata_plugin_ir::{Capability, PluginDescriptor, PluginHealth, PluginSource};
+use strata_plugin_ir::{
+    Capability, PluginDescriptor, PluginHealth, PluginKind, PluginSource, ProcessScope,
+};
 
 use super::super::{
     controls::{
@@ -19,7 +21,8 @@ use super::super::{
 };
 use super::fields::{BadgeTone, IconActionSpec, badge_pill, icon_action_button};
 use super::{
-    GLOBAL_ENABLE_KEY, PLUGINS_FOLDER_KEY, open_plugins_folder, plugin_target_id, select_plugin,
+    GLOBAL_ENABLE_KEY, PLUGINS_FOLDER_KEY, manifest_text, open_plugins_folder, plugin_target_id,
+    select_plugin,
 };
 use crate::{App, buttons, shell};
 
@@ -63,7 +66,7 @@ pub(super) fn build_global_section(ctx: PageCtx<'_>) -> Vec<El> {
             RowSpec::new(
                 GLOBAL_ENABLE_KEY,
                 "Enable plugins",
-                "Run custom Luau preview plugins for supported file types.",
+                "Run custom Luau plugins for file previews and folder annotations.",
             ),
             prefs.plugins_enabled,
             |app, on, tx| {
@@ -192,10 +195,10 @@ fn plugin_list_row(ctx: PageCtx<'_>, desc: &PluginDescriptor, selected: bool) ->
     let kit = &look.kit;
     let c = &kit.c;
     let id = &desc.manifest.id;
-    let name = &desc.manifest.name;
+    let name = manifest_text(desc.source, &desc.manifest.name);
 
-    let info_btn = plugin_info_button(ctx, desc);
-    let controls = plugin_row_controls(look, id, name, desc.enabled);
+    let info_btn = plugin_info_button(ctx, desc, &name);
+    let controls = plugin_row_controls(look, id, &name, desc.enabled);
     let fill = if selected {
         kit.alpha(c.bg_accent, 0.08)
     } else {
@@ -228,11 +231,10 @@ fn plugin_list_row(ctx: PageCtx<'_>, desc: &PluginDescriptor, selected: bool) ->
     }
 }
 
-fn plugin_info_button(ctx: PageCtx<'_>, desc: &PluginDescriptor) -> El {
+fn plugin_info_button(ctx: PageCtx<'_>, desc: &PluginDescriptor, name: &str) -> El {
     let look = &ctx.app.look;
     let c = &look.kit.c;
     let id = desc.manifest.id.clone();
-    let name = &desc.manifest.name;
     let id_for_press = id.clone();
 
     let header = row()
@@ -260,7 +262,7 @@ fn plugin_info_button(ctx: PageCtx<'_>, desc: &PluginDescriptor) -> El {
     let desc_line = if desc.manifest.description.is_empty() {
         desc.manifest.id.clone()
     } else {
-        desc.manifest.description.clone()
+        manifest_text(desc.source, &desc.manifest.description)
     };
 
     let chips = plugin_chips_row(look, desc);
@@ -336,29 +338,11 @@ fn health_badge(look: &Look, health: &PluginHealth) -> El {
 
 fn plugin_chips_row(look: &Look, desc: &PluginDescriptor) -> Option<El> {
     let mut chips = Vec::new();
-    if let Some(matcher) = &desc.manifest.preview {
-        for ext in &matcher.extensions {
-            let trimmed = ext.trim().trim_start_matches('.');
-            if !trimmed.is_empty() {
-                chips.push(badge_pill(look, format!(".{trimmed}"), BadgeTone::Muted));
-            }
-        }
-        for mime in &matcher.mime_types {
-            let trimmed = mime.trim();
-            if !trimmed.is_empty() {
-                chips.push(badge_pill(look, trimmed.to_owned(), BadgeTone::Muted));
-            }
-        }
-        for glob in &matcher.filename_globs {
-            if !glob.is_empty() {
-                chips.push(badge_pill(look, glob.clone(), BadgeTone::Muted));
-            }
-        }
-    }
-    for cap in &desc.manifest.capabilities {
-        let (label, tone) = capability_chip(*cap);
-        chips.push(badge_pill(look, label, tone));
-    }
+    push_kind_chips(look, desc, &mut chips);
+    push_preview_chips(look, desc, &mut chips);
+    push_annotation_chips(look, desc, &mut chips);
+    push_capability_chips(look, desc, &mut chips);
+    push_process_chips(look, desc, &mut chips);
     if chips.is_empty() {
         return None;
     }
@@ -370,6 +354,81 @@ fn plugin_chips_row(look: &Look, desc: &PluginDescriptor) -> Option<El> {
             .items_center()
             .children(chips),
     )
+}
+
+fn push_kind_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
+    if desc.manifest.has_kind(PluginKind::Preview) {
+        chips.push(badge_pill(look, tr("Preview"), BadgeTone::Muted));
+    }
+    if desc.manifest.has_kind(PluginKind::Annotations) {
+        chips.push(badge_pill(look, tr("Annotations"), BadgeTone::Muted));
+    }
+}
+
+fn push_preview_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
+    let Some(matcher) = &desc.manifest.preview else {
+        return;
+    };
+    for ext in &matcher.extensions {
+        let trimmed = ext.trim().trim_start_matches('.');
+        if !trimmed.is_empty() {
+            chips.push(badge_pill(look, format!(".{trimmed}"), BadgeTone::Muted));
+        }
+    }
+    for mime in &matcher.mime_types {
+        let trimmed = mime.trim();
+        if !trimmed.is_empty() {
+            chips.push(badge_pill(look, trimmed.to_owned(), BadgeTone::Muted));
+        }
+    }
+    for glob in &matcher.filename_globs {
+        if !glob.is_empty() {
+            chips.push(badge_pill(look, glob.clone(), BadgeTone::Muted));
+        }
+    }
+}
+
+fn push_annotation_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
+    let Some(annotations) = &desc.manifest.annotations else {
+        return;
+    };
+    for col in &annotations.columns {
+        let title = manifest_text(desc.source, &col.title);
+        if !title.is_empty() {
+            chips.push(badge_pill(look, title, BadgeTone::Muted));
+        }
+    }
+}
+
+fn push_capability_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
+    for cap in &desc.manifest.capabilities {
+        let (label, tone) = capability_chip(*cap);
+        chips.push(badge_pill(look, label, tone));
+    }
+}
+
+fn push_process_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
+    let Some(policy) = &desc.manifest.process else {
+        return;
+    };
+    let programs: Vec<&str> = policy
+        .allowed_programs
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|prog| !prog.is_empty())
+        .collect();
+    if !programs.is_empty() {
+        chips.push(badge_pill(look, programs.join(", "), BadgeTone::Warning));
+    }
+    let scope_label = match policy.scope {
+        ProcessScope::ActiveFile => None,
+        ProcessScope::Directory => Some("directory"),
+        ProcessScope::AncestorRoot => Some("ancestor_root"),
+    };
+    if let Some(scope) = scope_label {
+        chips.push(badge_pill(look, scope.to_owned(), BadgeTone::Muted));
+    }
 }
 
 fn capability_chip(cap: Capability) -> (String, BadgeTone) {

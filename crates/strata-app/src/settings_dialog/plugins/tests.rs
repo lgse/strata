@@ -1307,3 +1307,144 @@ type = "bool"
         },
     );
 }
+
+const GIT_STATUS_MANIFEST: &str =
+    include_str!("../../../../../data/plugins/strata.git-status/manifest.toml");
+
+fn has_label(tree: &serde_json::Value, expected: &str) -> bool {
+    !view::all(tree, &|n| view::text(n, "name") == expected).is_empty()
+}
+
+#[test]
+fn annotations_only_bundled_plugin_metadata_controls_and_reset_preserving_columns() {
+    hosted(
+        MODULE,
+        "annotations_only_bundled_plugin_metadata_controls_and_reset_preserving_columns",
+        |mut host| {
+            let env = mount_plugins(&mut host, |bundled, user| {
+                write_plugin(
+                    bundled,
+                    "strata.git-status",
+                    GIT_STATUS_MANIFEST,
+                    "local M = {}\nfunction M.annotate_directory(_ctx) return nil end\nreturn M\n",
+                );
+                // Pre-seed a saved List column override to verify Reset to defaults preserves it.
+                let cfg = user.parent().expect("temp root").join("plugins.toml");
+                fs::write(
+                    cfg,
+                    r#"[plugins."strata.git-status".columns.status]
+visible = false
+width = 140
+after = "size"
+"#,
+                )
+                .expect("write initial plugins.toml");
+            });
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-plugins");
+
+            let tree = host.tree();
+            assert!(has_label(
+                &tree,
+                "Run custom Luau plugins for file previews and folder annotations.",
+            ));
+            assert!(is_mounted(&host, "settings-plugin-row-strata.git-status"));
+            assert!(has_label(&tree, "Annotations"));
+            assert!(!has_label(&tree, "Preview"));
+            assert!(has_label(&tree, "Git status"));
+            assert!(has_label(&tree, "process (sandboxed)"));
+            assert!(has_label(&tree, "git"));
+            assert!(has_label(&tree, "ancestor_root"));
+            let enabled_sw = view::all(&tree, &|n| {
+                n["key"] == "settings-plugin-enabled-strata.git-status"
+            });
+            assert!(has_state(enabled_sw[0], "checked"));
+
+            // Annotations-only plugin must not render the preview override toggle.
+            click(&mut host, "settings-plugin-select-strata.git-status");
+            assert!(!is_mounted(
+                &host,
+                "settings-plugin-override-strata.git-status"
+            ));
+
+            // All 6 strata.git-status settings controls mount cleanly.
+            for key in [
+                "settings-plugin-field-strata.git-status-chip_style-0",
+                "settings-plugin-field-strata.git-status-chip_style-1",
+                "settings-plugin-field-strata.git-status-show_ignored",
+                "settings-plugin-field-strata.git-status-show_branch_pill",
+                "settings-plugin-field-strata.git-status-show_clean_repo_badges",
+                "settings-plugin-field-strata.git-status-exclude_paths-draft",
+                "settings-plugin-field-strata.git-status-exclude_paths-add",
+                "settings-plugin-field-strata.git-status-timeout_ms",
+                "settings-plugin-field-strata.git-status-timeout_ms-increase",
+            ] {
+                assert!(is_mounted(&host, key), "expected control mounted: {key}");
+            }
+
+            // Exercise segmented enum, switch, string_list, and numeric stepper controls.
+            click_element(
+                &mut host,
+                "settings-plugin-field-strata.git-status-chip_style-1",
+            );
+            click_element(
+                &mut host,
+                "settings-plugin-field-strata.git-status-show_ignored",
+            );
+            set_input_text(
+                &mut host,
+                "settings-plugin-field-strata.git-status-exclude_paths-draft",
+                "~/scratch",
+            );
+            click_element(
+                &mut host,
+                "settings-plugin-field-strata.git-status-exclude_paths-add",
+            );
+            click_element(
+                &mut host,
+                "settings-plugin-field-strata.git-status-timeout_ms-increase",
+            );
+
+            assert!(host.run_until(PATIENCE, |_| {
+                descriptor_setting(&env.service, "strata.git-status", "chip_style")
+                    == Some(json!("dots"))
+                    && descriptor_setting(&env.service, "strata.git-status", "show_ignored")
+                        == Some(Value::Bool(false))
+                    && descriptor_setting(&env.service, "strata.git-status", "exclude_paths")
+                        == Some(json!(["~/scratch"]))
+                    && descriptor_setting(&env.service, "strata.git-status", "timeout_ms")
+                        == Some(json!(4500))
+            }));
+
+            // Reset to defaults restores all settings while preserving saved column overrides.
+            click_element(&mut host, "settings-plugin-reset-strata.git-status");
+            assert!(host.run_until(PATIENCE, |_| {
+                !env.service.has_setting_overrides("strata.git-status")
+                    && descriptor_setting(&env.service, "strata.git-status", "chip_style")
+                        == Some(json!("icons"))
+                    && descriptor_setting(&env.service, "strata.git-status", "show_ignored")
+                        == Some(Value::Bool(true))
+                    && descriptor_setting(&env.service, "strata.git-status", "exclude_paths")
+                        == Some(json!([]))
+                    && descriptor_setting(&env.service, "strata.git-status", "timeout_ms")
+                        == Some(json!(4000))
+            }));
+
+            strata_core::storage::writer::settle();
+            let saved = load_plugins_config(&env.cfg_path).expect("load plugins.toml");
+            let entry = saved
+                .plugins
+                .get("strata.git-status")
+                .expect("entry preserved for column overrides");
+            assert!(entry.settings.is_empty());
+            let col = entry
+                .columns
+                .get("status")
+                .expect("status column override preserved");
+            assert_eq!(col.visible, Some(false));
+            assert_eq!(col.width, Some(140));
+            assert_eq!(col.after.as_deref(), Some("size"));
+        },
+    );
+}

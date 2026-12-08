@@ -12,7 +12,8 @@ use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::ENTER;
 use strata_kit::{icons::IconName, look::Look};
 use strata_plugin_ir::{
-    EnumOption, PluginDescriptor, PluginHealth, PluginKind, SettingFieldKind, SettingFieldSchema,
+    EnumOption, PluginDescriptor, PluginHealth, PluginKind, PluginSource, SettingFieldKind,
+    SettingFieldSchema,
 };
 
 use super::super::{
@@ -29,7 +30,7 @@ use super::fields::{
     field_state_key, icon_action_button, keyed_choice_menu, keyed_number_field, keyed_slider_field,
     keyed_text_input, mutate_array_at_path, numeric_control_kind,
 };
-use super::{NumericCommitFn, setting_target_id};
+use super::{NumericCommitFn, manifest_text, setting_target_id};
 use crate::{
     App, buttons,
     commands::{self, Situation},
@@ -54,10 +55,11 @@ pub(super) fn build_selected_plugin(
     let searching = ctx.app.settings_dialog.search.searching();
 
     if let PluginHealth::Error { message, traceback } = &desc.health {
+        let name = manifest_text(desc.source, &desc.manifest.name);
         out.push(build_error_diagnostics_card(
             ctx,
             &desc.manifest.id,
-            &desc.manifest.name,
+            &name,
             message,
             traceback,
         ));
@@ -336,6 +338,7 @@ fn build_schema_sections(
             let row_el = render_schema_field_row(
                 ctx,
                 FieldRenderSpec {
+                    source: desc.source,
                     path,
                     state_key: &state_key,
                     element_prefix: &el_prefix,
@@ -349,7 +352,8 @@ fn build_schema_sections(
             rows.push(ctx.search.row(ctx.app, look, &target, row_el));
         }
         if let Some(card) = group_card(look, rows) {
-            let heading = section_key.map_or_else(|| tr("SETTINGS"), str::to_owned);
+            let heading =
+                section_key.map_or_else(|| tr("SETTINGS"), |sec| manifest_text(desc.source, sec));
             out.push(section_title_text(look, heading, 24.0));
             out.push(card);
         }
@@ -386,6 +390,7 @@ fn section_title_text(look: &Look, heading: String, top_pad: f32) -> El {
 }
 
 struct FieldRenderSpec<'a> {
+    source: PluginSource,
     path: SettingPath,
     state_key: &'a str,
     element_prefix: &'a str,
@@ -426,17 +431,19 @@ fn render_inline_control(
 ) -> El {
     let app = ctx.app;
     let look = &app.look;
+    let label = manifest_text(spec.source, &spec.field.label);
     match &spec.field.kind {
         SettingFieldKind::Bool => {
             let checked = spec.current.and_then(Value::as_bool).unwrap_or(false);
             let commit = Rc::clone(&spec.commit);
-            let mut sw = Switch::new(checked)
-                .label(spec.field.label.clone())
-                .on_toggle_tx(move |app: &mut App, _: &mut Tx| {
-                    commit(app, Value::Bool(!checked));
-                });
+            let mut sw =
+                Switch::new(checked)
+                    .label(label)
+                    .on_toggle_tx(move |app: &mut App, _: &mut Tx| {
+                        commit(app, Value::Bool(!checked));
+                    });
             if let Some(desc) = spec.field.description.as_deref().filter(|s| !s.is_empty()) {
-                sw = sw.description(desc.to_owned());
+                sw = sw.description(manifest_text(spec.source, desc));
             }
             sw.build(look).key(spec.element_prefix.to_owned())
         }
@@ -449,13 +456,16 @@ fn render_inline_control(
         } => {
             let commit = Rc::clone(&spec.commit);
             let width = (!ctx.layout.compact_content).then_some(220.0);
+            let placeholder = placeholder
+                .as_deref()
+                .map(|p| manifest_text(spec.source, p));
             keyed_text_input(
                 app,
                 KeyedTextSpec {
                     state_key: spec.state_key.to_owned(),
                     element_key: spec.element_prefix.to_owned(),
-                    label: spec.field.label.clone(),
-                    placeholder: placeholder.clone(),
+                    label,
+                    placeholder,
                     secret: *secret,
                     width,
                     on_change: Rc::new(move |app, val| commit(app, Value::String(val))),
@@ -476,6 +486,7 @@ fn render_numeric_control(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>, is_int: 
             commit(app, json!(v));
         }
     });
+    let label = manifest_text(spec.source, &spec.field.label);
     match numeric_control_kind(&spec.field.kind) {
         NumericControlKind::Slider => keyed_slider_field(
             ctx.app,
@@ -483,7 +494,7 @@ fn render_numeric_control(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>, is_int: 
             KeyedSliderSpec {
                 state_key: spec.state_key.to_owned(),
                 element_key: spec.element_prefix.to_owned(),
-                label: spec.field.label.clone(),
+                label,
                 on_change,
             },
         ),
@@ -492,7 +503,7 @@ fn render_numeric_control(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>, is_int: 
             KeyedNumberSpec {
                 state_key: spec.state_key.to_owned(),
                 element_key: spec.element_prefix.to_owned(),
-                label: spec.field.label.clone(),
+                label,
                 on_change,
             },
         ),
@@ -506,15 +517,17 @@ fn render_enum_control(
     menu_layer: &mut Vec<El>,
 ) -> El {
     let current = spec.current.and_then(Value::as_str).unwrap_or("");
+    let field_label = manifest_text(spec.source, &spec.field.label);
     if options.len() <= 3 {
         let segments: Vec<NamedSegment> = options
             .iter()
             .map(|opt| {
                 let val = opt.value.clone();
                 let commit = Rc::clone(&spec.commit);
+                let opt_label = manifest_text(spec.source, &opt.label);
                 NamedSegment {
-                    visible: opt.label.clone(),
-                    accessible: opt.label.clone(),
+                    visible: opt_label.clone(),
+                    accessible: opt_label,
                     active: opt.value == current,
                     on_pick: Rc::new(move |app, _| commit(app, Value::String(val.clone()))),
                 }
@@ -523,7 +536,7 @@ fn render_enum_control(
         return segmented_toggles_named(
             &ctx.app.look,
             spec.element_prefix,
-            Some(spec.field.label.clone()),
+            Some(field_label),
             segments,
         );
     }
@@ -532,21 +545,24 @@ fn render_enum_control(
         || {
             options
                 .first()
-                .map_or_else(String::new, |o| o.label.clone())
+                .map_or_else(String::new, |o| manifest_text(spec.source, &o.label))
         },
-        |o| o.label.clone(),
+        |o| manifest_text(spec.source, &o.label),
     );
     let choice_options: Vec<ChoiceOption> = options
         .iter()
         .map(|opt| {
             let val = opt.value.clone();
             let commit = Rc::clone(&spec.commit);
-            let mut item =
-                ChoiceOption::new(opt.label.clone(), opt.value == current, move |app, _| {
+            let mut item = ChoiceOption::new(
+                manifest_text(spec.source, &opt.label),
+                opt.value == current,
+                move |app, _| {
                     commit(app, Value::String(val.clone()));
-                });
+                },
+            );
             if let Some(desc) = opt.description.as_deref().filter(|s| !s.is_empty()) {
-                item = item.subtitle(desc);
+                item = item.subtitle(manifest_text(spec.source, desc));
             }
             item
         })
@@ -555,7 +571,7 @@ fn render_enum_control(
         ctx,
         KeyedChoiceSpec {
             id: spec.state_key.to_owned(),
-            title: spec.field.label.clone(),
+            title: field_label,
             current: current_label,
             options: choice_options,
         },
@@ -601,7 +617,7 @@ fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>) -> El {
     let add_on_enter = Rc::clone(&add_handler);
     let dk_edit = draft_key;
     let input = TextInput::new(draft_edit)
-        .label(spec.field.label.clone())
+        .label(manifest_text(spec.source, &spec.field.label))
         .placeholder(tr("Add item…"))
         .width(None)
         .on_edit(move |app: &mut App| {
@@ -878,6 +894,7 @@ fn build_object_sub_field(
         commit_setting_path(app, &path_for_commit, val);
     });
     let sub_spec = FieldRenderSpec {
+        source: spec.source,
         path: sub_path,
         state_key: &sub_state_key,
         element_prefix: &sub_el_prefix,
@@ -893,13 +910,19 @@ fn build_object_sub_field(
         } => render_object_list_row(ctx, &sub_spec, nested, menu_layer),
         _ => {
             let control = render_inline_control(ctx, &sub_spec, menu_layer);
-            sub_field_row(&ctx.app.look, sub, control, ctx.layout.compact_content)
+            let sub_label = manifest_text(spec.source, &sub.label);
+            sub_field_row(
+                &ctx.app.look,
+                sub_label,
+                control,
+                ctx.layout.compact_content,
+            )
         }
     }
 }
 
-fn sub_field_row(look: &Look, field: &SettingFieldSchema, control: El, compact: bool) -> El {
-    let label = text(field.label.clone())
+fn sub_field_row(look: &Look, label: String, control: El, compact: bool) -> El {
+    let label = text(label)
         .font(fonts::text(look))
         .color(look.kit.c.text_base);
     if compact {
@@ -940,18 +963,18 @@ fn prune_object_list_prefix(state: &mut super::PluginsPageState, prefix: &str) {
 
 fn build_field_header(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>) -> El {
     let look = &ctx.app.look;
+    let label = manifest_text(spec.source, &spec.field.label);
     let title = if spec.highlight_title {
-        ctx.search
-            .title(ctx.app, look, &spec.field.label, fonts::title(look))
+        ctx.search.title(ctx.app, look, &label, fonts::title(look))
     } else {
-        text(spec.field.label.clone())
+        text(label)
             .font(fonts::title(look))
             .color(look.kit.c.text_base)
     };
     let mut header = col().w_full().min_w(0.0).gap(2.0).child(title);
     if let Some(desc) = spec.field.description.as_deref().filter(|s| !s.is_empty()) {
         header = header.child(
-            text(desc.to_owned())
+            text(manifest_text(spec.source, desc))
                 .font(fonts::description(look))
                 .color(look.kit.c.text_muted)
                 .wrap(),
@@ -967,11 +990,11 @@ fn field_option_row(
     stacked: bool,
 ) -> El {
     let look = &ctx.app.look;
+    let label = manifest_text(spec.source, &spec.field.label);
     let title = if spec.highlight_title {
-        ctx.search
-            .title(ctx.app, look, &spec.field.label, fonts::title(look))
+        ctx.search.title(ctx.app, look, &label, fonts::title(look))
     } else {
-        text(spec.field.label.clone())
+        text(label)
             .font(fonts::title(look))
             .color(look.kit.c.text_base)
     };
@@ -983,7 +1006,7 @@ fn field_option_row(
     .child(title);
     if let Some(desc) = spec.field.description.as_deref().filter(|s| !s.is_empty()) {
         copy = copy.child(
-            text(desc.to_owned())
+            text(manifest_text(spec.source, desc))
                 .font(fonts::description(look))
                 .color(look.kit.c.text_muted)
                 .wrap(),
