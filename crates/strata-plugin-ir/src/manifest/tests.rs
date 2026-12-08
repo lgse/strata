@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 use super::{
-    CURRENT_PLUGIN_API_VERSION, Capability, EnumOption, MAX_SCHEMA_DEPTH,
-    MIN_SUPPORTED_PLUGIN_API_VERSION, ManifestError, PluginKind, PluginManifest, PreviewMatcher,
-    SettingFieldKind, SettingFieldSchema,
+    CURRENT_PLUGIN_API_VERSION, Capability, ColumnAlign, ColumnSortDir, EnumOption,
+    MAX_SCHEMA_DEPTH, MIN_SUPPORTED_PLUGIN_API_VERSION, ManifestError, PluginKind, PluginManifest,
+    PreviewMatcher, ProcessScope, SettingFieldKind, SettingFieldSchema,
 };
 
 const VALID_MANIFEST: &str = r#"
@@ -87,7 +87,8 @@ item_fields = [
 fn parses_valid_manifest_and_roundtrips_json() {
     let manifest = PluginManifest::from_toml_str(VALID_MANIFEST).expect("valid manifest");
     assert_eq!(manifest.id, "acme.font-preview");
-    assert_eq!(manifest.api_version, CURRENT_PLUGIN_API_VERSION);
+    assert_eq!(manifest.api_version, MIN_SUPPORTED_PLUGIN_API_VERSION);
+    assert!(!manifest.default_enabled);
     assert!(manifest.has_kind(PluginKind::Preview));
     assert!(manifest.has_capability(Capability::Clipboard));
     assert!(!manifest.has_capability(Capability::Process));
@@ -374,4 +375,320 @@ fn rejects_invalid_settings_schema_bounds_duplicates_and_depth() {
         too_deep.validate(),
         Err(ManifestError::Validation { .. })
     ));
+}
+
+#[test]
+fn parses_annotations_manifest_with_columns_and_process_policy() {
+    let src = r#"
+id = "strata.git-status"
+name = "Git Status"
+version = "1.0.0"
+api_version = 2
+default_enabled = true
+description = "Shows Git branch and status badges."
+entry = "init.luau"
+kinds = ["annotations"]
+capabilities = ["process"]
+
+[annotations]
+priority = 100
+ancestor_markers = [".git"]
+child_markers = [".git"]
+exclude_paths_setting = "exclude_paths"
+watch_root_paths = [".git/HEAD", ".git/index", ".git/refs/heads"]
+
+[[annotations.columns]]
+id = "status"
+title = "Git status"
+width = 110
+min_width = 72
+align = "start"
+sortable = true
+default_sort_dir = "desc"
+default_sort_rank = 20
+auto_show = true
+default_after = "name"
+
+[process]
+scope = "ancestor_root"
+allowed_programs = ["git"]
+
+[[settings_schema]]
+key = "exclude_paths"
+label = "Exclude paths"
+type = "string_list"
+"#;
+
+    let manifest = PluginManifest::from_toml_str(src).expect("valid annotations manifest");
+    assert_eq!(manifest.api_version, 2);
+    assert!(manifest.default_enabled);
+    assert!(manifest.has_kind(PluginKind::Annotations));
+
+    let ann = manifest.annotations.as_ref().expect("annotations table");
+    assert_eq!(ann.priority, 100);
+    assert_eq!(ann.ancestor_markers, vec![".git"]);
+    assert_eq!(ann.child_markers, vec![".git"]);
+    assert_eq!(ann.exclude_paths_setting.as_deref(), Some("exclude_paths"));
+    assert_eq!(ann.columns.len(), 1);
+    let col = &ann.columns[0];
+    assert_eq!(col.id, "status");
+    assert_eq!(col.width, 110);
+    assert_eq!(col.min_width, 72);
+    assert_eq!(col.align, ColumnAlign::Start);
+    assert!(col.sortable);
+    assert_eq!(col.default_sort_dir, ColumnSortDir::Desc);
+    assert_eq!(col.default_sort_rank, Some(20.0));
+    assert!(col.auto_show);
+    assert_eq!(col.effective_default_after(), "name");
+
+    let proc_policy = manifest.process.as_ref().expect("process table");
+    assert_eq!(proc_policy.scope, ProcessScope::AncestorRoot);
+    assert_eq!(proc_policy.allowed_programs, vec!["git"]);
+
+    // Alias "Annotations" and default column values also parse cleanly.
+    let alias_src = r#"
+id = "acme.dual"
+name = "Dual"
+version = "1.0.0"
+api_version = 2
+kinds = ["Preview", "Annotations"]
+[preview]
+extensions = ["txt"]
+[annotations]
+[[annotations.columns]]
+id = "tag_1"
+title = "Tag"
+"#;
+    let dual = PluginManifest::from_toml_str(alias_src).expect("dual-kind manifest");
+    assert!(dual.has_kind(PluginKind::Preview));
+    assert!(dual.has_kind(PluginKind::Annotations));
+    let default_col = &dual.annotations.as_ref().expect("ann").columns[0];
+    assert_eq!(default_col.width, 120);
+    assert_eq!(default_col.min_width, 48);
+    assert_eq!(default_col.align, ColumnAlign::Start);
+    assert!(!default_col.sortable);
+    assert_eq!(default_col.default_sort_dir, ColumnSortDir::Asc);
+    assert!(default_col.auto_show);
+    assert_eq!(default_col.effective_default_after(), "name");
+}
+
+#[test]
+fn rejects_invalid_annotations_and_process_manifests() {
+    let cases = [
+        (
+            "annotations with api_version 1",
+            r#"
+            id = "a.v1"
+            name = "V1"
+            version = "1.0.0"
+            api_version = 1
+            kinds = ["annotations"]
+            "#,
+        ),
+        (
+            "ancestor_markers traversal",
+            r#"
+            id = "a.m"
+            name = "M"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            ancestor_markers = ["../.git"]
+            "#,
+        ),
+        (
+            "ancestor_markers absolute",
+            r#"
+            id = "a.m"
+            name = "M"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            ancestor_markers = ["/.git"]
+            "#,
+        ),
+        (
+            "child_markers with slash",
+            r#"
+            id = "a.m"
+            name = "M"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            child_markers = ["a/b"]
+            "#,
+        ),
+        (
+            "watch_root_paths traversal",
+            r#"
+            id = "a.w"
+            name = "W"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            watch_root_paths = [".git/../HEAD"]
+            "#,
+        ),
+        (
+            "exclude_paths_setting missing from schema",
+            r#"
+            id = "a.e"
+            name = "E"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            exclude_paths_setting = "missing_key"
+            "#,
+        ),
+        (
+            "exclude_paths_setting wrong schema type",
+            r#"
+            id = "a.e"
+            name = "E"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            exclude_paths_setting = "flag"
+            [[settings_schema]]
+            key = "flag"
+            label = "Flag"
+            type = "bool"
+            "#,
+        ),
+        (
+            "too many columns",
+            r#"
+            id = "a.c"
+            name = "C"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            columns = [
+                { id = "c1", title = "1" },
+                { id = "c2", title = "2" },
+                { id = "c3", title = "3" },
+                { id = "c4", title = "4" },
+                { id = "c5", title = "5" },
+            ]
+            "#,
+        ),
+        (
+            "duplicate column id",
+            r#"
+            id = "a.c"
+            name = "C"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            columns = [
+                { id = "dup", title = "One" },
+                { id = "dup", title = "Two" },
+            ]
+            "#,
+        ),
+        (
+            "uppercase column id",
+            r#"
+            id = "a.c"
+            name = "C"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            columns = [{ id = "Status", title = "Status" }]
+            "#,
+        ),
+        (
+            "width out of range",
+            r#"
+            id = "a.c"
+            name = "C"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            columns = [{ id = "c1", title = "One", width = 30 }]
+            "#,
+        ),
+        (
+            "min_width exceeds width",
+            r#"
+            id = "a.c"
+            name = "C"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            columns = [{ id = "c1", title = "One", width = 80, min_width = 90 }]
+            "#,
+        ),
+        (
+            "non-finite default_sort_rank",
+            r#"
+            id = "a.c"
+            name = "C"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            columns = [{ id = "c1", title = "One", default_sort_rank = nan }]
+            "#,
+        ),
+        (
+            "process section without process capability",
+            r#"
+            id = "a.p"
+            name = "P"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [process]
+            scope = "directory"
+            "#,
+        ),
+        (
+            "ancestor_root scope without ancestor_markers",
+            r#"
+            id = "a.p"
+            name = "P"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            capabilities = ["process"]
+            [process]
+            scope = "ancestor_root"
+            "#,
+        ),
+        (
+            "allowed_programs path separator rejected",
+            r#"
+            id = "a.p"
+            name = "P"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            capabilities = ["process"]
+            [process]
+            scope = "directory"
+            allowed_programs = ["/usr/bin/git"]
+            "#,
+        ),
+    ];
+
+    for (label, src) in cases {
+        let err = PluginManifest::from_toml_str(src)
+            .expect_err(&format!("case '{label}' must be rejected"));
+        assert!(
+            matches!(err, ManifestError::Validation { .. }),
+            "expected validation error for '{label}', got: {err}"
+        );
+    }
 }

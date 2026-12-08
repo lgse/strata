@@ -47,6 +47,9 @@ pub struct ProcessRunRequest {
     pub binary: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// Optional relative POSIX working directory inside `/workspace` (ignored in `ActiveFile` mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_file: Option<String>,
 }
@@ -165,6 +168,13 @@ pub trait PluginHostBridge: Send + Sync {
     /// Returns current semantic theme metadata.
     fn theme_info(&self) -> ThemeInfo {
         ThemeInfo::default()
+    }
+
+    // --- Localization (bundled plugins only; enforced in `api.rs`) ---
+
+    /// Translates `key` using the host's active locale catalog, falling back to `key` verbatim.
+    fn i18n_tr(&self, key: &str) -> String {
+        key.to_owned()
     }
 
     // --- Timers (requires `Capability::Timer`) ---

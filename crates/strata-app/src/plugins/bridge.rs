@@ -23,7 +23,7 @@ use strata_luau::{
 use strata_preview::sandbox::Cancellation;
 use strata_preview::sandbox::plugin_process::{
     DEFAULT_PLUGIN_OUTPUT_BYTES, DEFAULT_PLUGIN_PROCESS_TIMEOUT, PluginProcessError,
-    PluginProcessRequest, run_sandboxed,
+    PluginProcessRequest, ProcessMountScope, run_sandboxed,
 };
 
 /// Hard upper bound per host read operation (16 MiB).
@@ -385,16 +385,21 @@ impl PluginHostBridge for StrataHostBridge {
             .filter(|&ms| ms > 0)
             .map_or(DEFAULT_PLUGIN_PROCESS_TIMEOUT, Duration::from_millis);
         let binary = request.binary;
+        let mount_scope = match request.active_file {
+            Some(path) => ProcessMountScope::ActiveFile(PathBuf::from(path)),
+            None => ProcessMountScope::None,
+        };
         let sandbox_req = PluginProcessRequest {
             program: request.program,
             args: request.args,
-            active_file: request.active_file.map(PathBuf::from),
+            mount_scope,
             stdin: request
                 .stdin_bytes
                 .or_else(|| request.stdin.map(String::into_bytes)),
             timeout,
             max_output_bytes: DEFAULT_PLUGIN_OUTPUT_BYTES,
             env: BTreeMap::new(),
+            host_env: Vec::new(),
         };
         let cancel = self.current_cancel();
         match run_sandboxed(&sandbox_req, &cancel) {
@@ -424,9 +429,7 @@ impl PluginHostBridge for StrataHostBridge {
             | Err(PluginProcessError::InvalidInputFile(reason)) => {
                 Err(HostError::InvalidArgument(reason))
             }
-            Err(PluginProcessError::Cancelled) => {
-                Err(HostError::OperationFailed("cancelled".to_owned()))
-            }
+            Err(PluginProcessError::Cancelled) => Err(HostError::Cancelled),
             Err(PluginProcessError::Io(err)) => Err(map_io_error(err)),
         }
     }

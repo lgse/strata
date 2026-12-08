@@ -4,36 +4,138 @@
 //! and capability-gated `clipboard`, `fs`, `process`, `timer`).
 
 use std::collections::HashSet;
+use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
 use mlua::{Lua, LuaSerdeExt, SerializeOptions, Table, Value};
 use serde::Serialize;
-use strata_plugin_ir::{CURRENT_PLUGIN_API_VERSION, Capability, PreviewFileInfo};
+use strata_plugin_ir::{CURRENT_PLUGIN_API_VERSION, Capability, PluginSource, PreviewFileInfo};
 
-use crate::error::HostError;
+use crate::error::{HostError, HostResult};
 use crate::host_bridge::{PluginHostBridge, ProcessRunRequest};
 use crate::runtime::InterruptBudget;
+use crate::runtime::budget::AbortReason;
+
+/// Maximum `strata.process.run` invocations permitted within a single `annotate_directory` call.
+pub const MAX_PROCESS_RUNS_PER_ANNOTATE: usize = strata_plugin_ir::MAX_PROCESS_RUNS_PER_ANNOTATE;
 
 const DEFAULT_TEXT_LIMIT: usize = 1024 * 1024;
 const HARD_BYTE_LIMIT: usize = 4 * 1024 * 1024;
 const DEFAULT_READ_BYTES: usize = 65_536;
 const DEFAULT_MAX_LINES: usize = 1_000;
 
+/// Per-invocation counter enforcing `MAX_PROCESS_RUNS_PER_ANNOTATE` during `annotate_directory`.
+#[derive(Debug, Default)]
+pub(crate) struct ProcessRunLimiter {
+    state: Mutex<Option<(usize, usize)>>,
+}
+
+impl ProcessRunLimiter {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub(crate) fn enter(self: &Arc<Self>, max_runs: usize) -> ProcessRunLimitGuard {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some((0, max_runs));
+        ProcessRunLimitGuard {
+            limiter: Arc::clone(self),
+        }
+    }
+
+    fn try_consume(&self) -> HostResult<()> {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((used, limit)) = guard.as_mut() else {
+            return Ok(());
+        };
+        if *used >= *limit {
+            return Err(HostError::Denied(format!(
+                "exceeded maximum process runs per annotate ({limit})"
+            )));
+        }
+        *used += 1;
+        Ok(())
+    }
+}
+
+pub(crate) struct ProcessRunLimitGuard {
+    limiter: Arc<ProcessRunLimiter>,
+}
+
+impl Drop for ProcessRunLimitGuard {
+    fn drop(&mut self) {
+        let mut guard = self
+            .limiter
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = None;
+    }
+}
+
 /// Shared context captured by `strata.*` Luau closures inside a single plugin VM.
 #[derive(Clone)]
 pub(crate) struct ApiContext {
     pub plugin_id: Arc<str>,
+    pub source: PluginSource,
     pub capabilities: Arc<HashSet<Capability>>,
     pub config: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
     pub active_file: Arc<Mutex<Option<PreviewFileInfo>>>,
+    pub process_run_limit: Arc<ProcessRunLimiter>,
     pub host: Arc<dyn PluginHostBridge>,
     pub interrupt_budget: Arc<InterruptBudget>,
 }
 
 impl ApiContext {
-    fn with_host_io<T>(&self, f: impl FnOnce() -> T) -> T {
-        let _pause = self.interrupt_budget.pause();
-        f()
+    fn check_wall_clock(&self) -> mlua::Result<()> {
+        if let Some(err) = self.interrupt_budget.abort_error() {
+            return Err(err);
+        }
+        if self.interrupt_budget.is_wall_clock_exceeded() {
+            self.interrupt_budget.mark_aborted(AbortReason::TimedOut);
+            return Err(self.interrupt_budget.abort_error().unwrap_or_else(|| {
+                mlua::Error::RuntimeError("wall-clock budget exceeded".into())
+            }));
+        }
+        Ok(())
+    }
+
+    fn with_host_io<T>(&self, f: impl FnOnce() -> T) -> mlua::Result<T> {
+        self.check_wall_clock()?;
+        let out = {
+            let _pause = self.interrupt_budget.pause();
+            f()
+        };
+        self.check_wall_clock()?;
+        Ok(out)
+    }
+
+    fn call_host<T>(&self, f: impl FnOnce() -> HostResult<T>) -> mlua::Result<T> {
+        self.check_wall_clock()?;
+        let res = {
+            let _pause = self.interrupt_budget.pause();
+            f()
+        };
+        match res {
+            Ok(val) => {
+                self.check_wall_clock()?;
+                Ok(val)
+            }
+            Err(HostError::Cancelled) => {
+                self.interrupt_budget.mark_aborted(AbortReason::Cancelled);
+                Err(host_err(HostError::Cancelled))
+            }
+            Err(err) => {
+                self.check_wall_clock()?;
+                Err(host_err(err))
+            }
+        }
     }
 
     fn require_cap(&self, cap: Capability, api: &str) -> mlua::Result<()> {
@@ -90,6 +192,7 @@ pub(crate) fn register_strata_module(lua: &Lua, ctx: ApiContext) -> mlua::Result
     strata.set("log", build_log_table(lua, &ctx)?)?;
     strata.set("config", build_config_table(lua, &ctx)?)?;
     strata.set("theme", build_theme_table(lua, &ctx)?)?;
+    strata.set("i18n", build_i18n_table(lua, &ctx)?)?;
     strata.set("file", build_file_table(lua, &ctx)?)?;
     strata.set("clipboard", build_clipboard_table(lua, &ctx)?)?;
     strata.set("fs", build_fs_table(lua, &ctx)?)?;
@@ -175,24 +278,40 @@ fn build_theme_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
     let c = ctx.clone();
     tbl.set(
         "is_light",
-        lua.create_function(move |_, ()| Ok(c.with_host_io(|| c.host.theme_info()).is_light))?,
+        lua.create_function(move |_, ()| Ok(c.with_host_io(|| c.host.theme_info())?.is_light))?,
     )?;
 
     let c = ctx.clone();
     tbl.set(
         "name",
-        lua.create_function(move |_, ()| Ok(c.with_host_io(|| c.host.theme_info()).name))?,
+        lua.create_function(move |_, ()| Ok(c.with_host_io(|| c.host.theme_info())?.name))?,
     )?;
 
     let c = ctx.clone();
     tbl.set(
         "tokens",
         lua.create_function(move |lua, ()| {
-            let info = c.with_host_io(|| c.host.theme_info());
+            let info = c.with_host_io(|| c.host.theme_info())?;
             to_lua_value(lua, &info.tokens)
         })?,
     )?;
 
+    Ok(tbl)
+}
+
+fn build_i18n_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
+    let tbl = lua.create_table()?;
+    let c = ctx.clone();
+    tbl.set(
+        "tr",
+        lua.create_function(move |_, key: String| {
+            if c.source == PluginSource::Bundled {
+                c.with_host_io(|| c.host.i18n_tr(&key))
+            } else {
+                Ok(key)
+            }
+        })?,
+    )?;
     Ok(tbl)
 }
 
@@ -214,8 +333,7 @@ fn build_file_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         lua.create_function(move |_, max_bytes: Option<usize>| {
             let file = c.current_file()?;
             let limit = clamp_bytes(max_bytes, DEFAULT_TEXT_LIMIT);
-            c.with_host_io(|| c.host.file_read_text(&c.plugin_id, &file.path, limit))
-                .map_err(host_err)
+            c.call_host(|| c.host.file_read_text(&c.plugin_id, &file.path, limit))
         })?,
     )?;
 
@@ -226,9 +344,8 @@ fn build_file_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
             let file = c.current_file()?;
             let off = offset.unwrap_or(0);
             let count = clamp_bytes(len, DEFAULT_READ_BYTES);
-            let bytes = c
-                .with_host_io(|| c.host.file_read_bytes(&c.plugin_id, &file.path, off, count))
-                .map_err(host_err)?;
+            let bytes =
+                c.call_host(|| c.host.file_read_bytes(&c.plugin_id, &file.path, off, count))?;
             lua.create_buffer(&bytes)
         })?,
     )?;
@@ -241,9 +358,8 @@ fn build_file_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
                 let file = c.current_file()?;
                 let limit = clamp_bytes(max_bytes, DEFAULT_TEXT_LIMIT);
                 let line_cap = max_lines.unwrap_or(DEFAULT_MAX_LINES);
-                let text = c
-                    .with_host_io(|| c.host.file_read_text(&c.plugin_id, &file.path, limit))
-                    .map_err(host_err)?;
+                let text =
+                    c.call_host(|| c.host.file_read_text(&c.plugin_id, &file.path, limit))?;
                 let out = lua.create_table()?;
                 for (idx, line) in text.lines().take(line_cap).enumerate() {
                     out.raw_set(idx + 1, line)?;
@@ -263,8 +379,7 @@ fn build_clipboard_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         "copy",
         lua.create_function(move |_, text: String| {
             c.require_cap(Capability::Clipboard, "strata.clipboard.copy")?;
-            c.with_host_io(|| c.host.clipboard_copy(&c.plugin_id, &text))
-                .map_err(host_err)
+            c.call_host(|| c.host.clipboard_copy(&c.plugin_id, &text))
         })?,
     )?;
     Ok(tbl)
@@ -278,8 +393,7 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         "exists",
         lua.create_function(move |_, path: String| {
             c.require_cap(Capability::Fs, "strata.fs.exists")?;
-            c.with_host_io(|| c.host.fs_exists(&c.plugin_id, &path))
-                .map_err(host_err)
+            c.call_host(|| c.host.fs_exists(&c.plugin_id, &path))
         })?,
     )?;
 
@@ -289,8 +403,7 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         lua.create_function(move |_, (path, max_bytes): (String, Option<usize>)| {
             c.require_cap(Capability::Fs, "strata.fs.read_text")?;
             let limit = clamp_bytes(max_bytes, DEFAULT_TEXT_LIMIT);
-            c.with_host_io(|| c.host.fs_read_text(&c.plugin_id, &path, limit))
-                .map_err(host_err)
+            c.call_host(|| c.host.fs_read_text(&c.plugin_id, &path, limit))
         })?,
     )?;
 
@@ -302,9 +415,8 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
                 c.require_cap(Capability::Fs, "strata.fs.read_bytes")?;
                 let off = offset.unwrap_or(0);
                 let count = clamp_bytes(len, DEFAULT_READ_BYTES);
-                let bytes = c
-                    .with_host_io(|| c.host.fs_read_bytes(&c.plugin_id, &path, off, count))
-                    .map_err(host_err)?;
+                let bytes =
+                    c.call_host(|| c.host.fs_read_bytes(&c.plugin_id, &path, off, count))?;
                 lua.create_buffer(&bytes)
             },
         )?,
@@ -315,9 +427,7 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         "list_dir",
         lua.create_function(move |lua, path: String| {
             c.require_cap(Capability::Fs, "strata.fs.list_dir")?;
-            let entries = c
-                .with_host_io(|| c.host.fs_list_dir(&c.plugin_id, &path))
-                .map_err(host_err)?;
+            let entries = c.call_host(|| c.host.fs_list_dir(&c.plugin_id, &path))?;
             to_lua_value(lua, &entries)
         })?,
     )?;
@@ -327,14 +437,31 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         "stat",
         lua.create_function(move |lua, path: String| {
             c.require_cap(Capability::Fs, "strata.fs.stat")?;
-            let stat = c
-                .with_host_io(|| c.host.fs_stat(&c.plugin_id, &path))
-                .map_err(host_err)?;
+            let stat = c.call_host(|| c.host.fs_stat(&c.plugin_id, &path))?;
             to_lua_value(lua, &stat)
         })?,
     )?;
 
     Ok(tbl)
+}
+
+fn validate_process_cwd(cwd: &str) -> mlua::Result<()> {
+    if cwd.contains('\0') || cwd.contains('\\') || cwd.starts_with('/') {
+        return Err(mlua::Error::RuntimeError(format!(
+            "strata.process.run: invalid cwd '{cwd}'"
+        )));
+    }
+    for comp in Path::new(cwd).components() {
+        if matches!(
+            comp,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
+            return Err(mlua::Error::RuntimeError(format!(
+                "strata.process.run: cwd '{cwd}' must stay inside workspace"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn build_process_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
@@ -359,6 +486,11 @@ fn build_process_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
             };
             let binary: bool = spec.get::<Option<bool>>("binary")?.unwrap_or(false);
             let timeout_ms: Option<u64> = spec.get("timeout_ms")?;
+            let cwd: Option<String> = spec.get("cwd")?;
+            if let Some(ref rel_cwd) = cwd {
+                validate_process_cwd(rel_cwd)?;
+            }
+            c.process_run_limit.try_consume().map_err(host_err)?;
             let active_file = c
                 .active_file
                 .lock()
@@ -372,11 +504,10 @@ fn build_process_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
                 stdin_bytes,
                 binary,
                 timeout_ms,
+                cwd,
                 active_file,
             };
-            let out = c
-                .with_host_io(|| c.host.process_run(&c.plugin_id, req))
-                .map_err(host_err)?;
+            let out = c.call_host(|| c.host.process_run(&c.plugin_id, req))?;
             let res = lua.create_table()?;
             res.set("exit_code", out.exit_code)?;
             res.set("stdout", out.stdout)?;
@@ -399,8 +530,7 @@ fn build_timer_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         "after_ms",
         lua.create_function(move |_, (delay_ms, action_id): (u64, String)| {
             c.require_cap(Capability::Timer, "strata.timer.after_ms")?;
-            c.with_host_io(|| c.host.timer_after_ms(&c.plugin_id, delay_ms, &action_id))
-                .map_err(host_err)
+            c.call_host(|| c.host.timer_after_ms(&c.plugin_id, delay_ms, &action_id))
         })?,
     )?;
 
@@ -409,8 +539,7 @@ fn build_timer_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         "cancel",
         lua.create_function(move |_, timer_id: u64| {
             c.require_cap(Capability::Timer, "strata.timer.cancel")?;
-            c.with_host_io(|| c.host.timer_cancel(&c.plugin_id, timer_id))
-                .map_err(host_err)
+            c.call_host(|| c.host.timer_cancel(&c.plugin_id, timer_id))
         })?,
     )?;
 

@@ -27,10 +27,31 @@ const DEFAULT_XDG_DATA_DIRS: &str = "/usr/local/share:/usr/share";
 const PLUGINS_LOCK_WAIT: Duration = Duration::from_millis(500);
 const MAX_EXE_ANCESTORS: usize = 4;
 
+/// Persisted user override for a plugin-provided List view column under
+/// `[plugins.<id>.columns.<col_id>]` in `plugins.toml`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginColumnOverride {
+    /// Explicit visibility override (`None` follows manifest `auto_show`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    /// Explicit width override in points (`None` follows manifest `width`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i32>,
+    /// Explicit anchor column ID (`Some("")` = before first column, `None` = manifest `default_after`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+impl PluginColumnOverride {
+    pub fn is_empty(&self) -> bool {
+        self.visible.is_none() && self.width.is_none() && self.after.is_none()
+    }
+}
+
 /// Per-plugin persisted user overrides stored under `[plugins.<id>]` in `plugins.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PluginStoredConfig {
-    /// Explicit enable override; `None` follows source default (`false` for bundled, `true` for user).
+    /// Explicit enable override; `None` follows source & manifest `default_enabled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// Explicit preview precedence override; `None` follows the plugin manifest default.
@@ -39,11 +60,17 @@ pub struct PluginStoredConfig {
     /// User setting overrides merged on top of the plugin manifest's `[defaults]`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, serde_json::Value>,
+    /// User List view column layout/width/visibility overrides keyed by column ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub columns: BTreeMap<String, PluginColumnOverride>,
 }
 
 impl PluginStoredConfig {
     pub fn is_empty(&self) -> bool {
-        self.enabled.is_none() && self.override_builtin.is_none() && self.settings.is_empty()
+        self.enabled.is_none()
+            && self.override_builtin.is_none()
+            && self.settings.is_empty()
+            && self.columns.is_empty()
     }
 }
 
@@ -57,13 +84,22 @@ pub struct PluginsConfig {
 impl PluginsConfig {
     /// Returns whether plugin `id` is effectively enabled.
     ///
-    /// When no explicit choice is stored, bundled plugins default to disabled (`false`)
+    /// When no explicit choice is stored, bundled plugins follow `manifest_default_enabled`
     /// and user-installed plugins default to enabled (`true`).
-    pub fn effective_enabled(&self, id: &str, is_bundled: bool) -> bool {
+    pub fn effective_enabled(
+        &self,
+        id: &str,
+        is_bundled: bool,
+        manifest_default_enabled: bool,
+    ) -> bool {
         self.plugins
             .get(id)
             .and_then(|entry| entry.enabled)
-            .unwrap_or(!is_bundled)
+            .unwrap_or(if is_bundled {
+                manifest_default_enabled
+            } else {
+                true
+            })
     }
 
     /// Returns whether plugin `id` overrides built-in previews, falling back to `manifest_default`.
@@ -99,6 +135,49 @@ impl PluginsConfig {
             if entry.is_empty() {
                 self.plugins.remove(id);
             }
+        }
+    }
+
+    pub fn column_override(&self, id: &str, col_id: &str) -> Option<&PluginColumnOverride> {
+        self.plugins.get(id)?.columns.get(col_id)
+    }
+
+    pub fn set_column_override(
+        &mut self,
+        id: &str,
+        col_id: impl Into<String>,
+        override_val: PluginColumnOverride,
+    ) {
+        let col_id = col_id.into();
+        if override_val.is_empty() {
+            if let Some(entry) = self.plugins.get_mut(id) {
+                entry.columns.remove(&col_id);
+                if entry.is_empty() {
+                    self.plugins.remove(id);
+                }
+            }
+            return;
+        }
+        self.plugins
+            .entry(id.to_owned())
+            .or_default()
+            .columns
+            .insert(col_id, override_val);
+    }
+
+    pub fn clear_column_overrides(&mut self, id: &str) {
+        if let Some(entry) = self.plugins.get_mut(id) {
+            entry.columns.clear();
+            if entry.is_empty() {
+                self.plugins.remove(id);
+            }
+        }
+    }
+
+    pub fn clear_all_column_overrides(&mut self) {
+        let ids: Vec<String> = self.plugins.keys().cloned().collect();
+        for id in ids {
+            self.clear_column_overrides(&id);
         }
     }
 
@@ -251,10 +330,80 @@ fn parse_plugin_entry(id: &str, table: &toml::Table) -> PluginStoredConfig {
         .get("override_builtin")
         .and_then(|value| parse_optional_bool(id, "override_builtin", value));
     let settings = parse_plugin_settings(id, table.get("settings"));
+    let columns = parse_plugin_columns(id, table.get("columns"));
     PluginStoredConfig {
         enabled,
         override_builtin,
         settings,
+        columns,
+    }
+}
+
+fn parse_plugin_columns(
+    id: &str,
+    raw_columns: Option<&toml::Value>,
+) -> BTreeMap<String, PluginColumnOverride> {
+    let mut columns = BTreeMap::new();
+    let Some(raw_columns) = raw_columns else {
+        return columns;
+    };
+    let Some(columns_table) = raw_columns.as_table() else {
+        tracing::warn!(
+            plugin_id = %id,
+            "ignoring non-table columns section in plugins.toml"
+        );
+        return columns;
+    };
+    for (col_id, value) in columns_table {
+        let Some(col_table) = value.as_table() else {
+            tracing::warn!(
+                plugin_id = %id,
+                column_id = %col_id,
+                "ignoring non-table column override in plugins.toml"
+            );
+            continue;
+        };
+        let entry = parse_column_override(id, col_id, col_table);
+        if !entry.is_empty() {
+            columns.insert(col_id.clone(), entry);
+        }
+    }
+    columns
+}
+
+fn parse_column_override(id: &str, col_id: &str, table: &toml::Table) -> PluginColumnOverride {
+    let visible = table
+        .get("visible")
+        .and_then(|value| parse_optional_bool(id, "columns.visible", value));
+    let width = table.get("width").and_then(|value| {
+        value
+            .as_integer()
+            .and_then(|n| i32::try_from(n).ok())
+            .filter(|&w| w > 0)
+            .or_else(|| {
+                tracing::warn!(
+                    plugin_id = %id,
+                    column_id = %col_id,
+                    "ignoring invalid column width in plugins.toml"
+                );
+                None
+            })
+    });
+    let after = table.get("after").and_then(|value| match value.as_str() {
+        Some(text) => Some(text.to_owned()),
+        None => {
+            tracing::warn!(
+                plugin_id = %id,
+                column_id = %col_id,
+                "ignoring invalid column after anchor in plugins.toml"
+            );
+            None
+        }
+    });
+    PluginColumnOverride {
+        visible,
+        width,
+        after,
     }
 }
 
@@ -369,11 +518,35 @@ fn plugins_to_toml_table(config: &PluginsConfig) -> toml::Table {
         if !settings_table.is_empty() {
             entry_table.insert("settings".to_owned(), toml::Value::Table(settings_table));
         }
+        let columns_table = columns_to_toml_table(&entry.columns);
+        if !columns_table.is_empty() {
+            entry_table.insert("columns".to_owned(), toml::Value::Table(columns_table));
+        }
         if !entry_table.is_empty() {
             plugins.insert(id.clone(), toml::Value::Table(entry_table));
         }
     }
     plugins
+}
+
+fn columns_to_toml_table(columns: &BTreeMap<String, PluginColumnOverride>) -> toml::Table {
+    let mut table = toml::Table::new();
+    for (col_id, col_override) in columns {
+        let mut col_table = toml::Table::new();
+        if let Some(visible) = col_override.visible {
+            col_table.insert("visible".to_owned(), toml::Value::Boolean(visible));
+        }
+        if let Some(width) = col_override.width {
+            col_table.insert("width".to_owned(), toml::Value::Integer(i64::from(width)));
+        }
+        if let Some(ref after) = col_override.after {
+            col_table.insert("after".to_owned(), toml::Value::String(after.clone()));
+        }
+        if !col_table.is_empty() {
+            table.insert(col_id.clone(), toml::Value::Table(col_table));
+        }
+    }
+    table
 }
 
 fn merged_plugins_toml_locked(

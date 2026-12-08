@@ -27,6 +27,8 @@ use super::{
 
 /// Fixed read-only mount directory inside the sandbox where the active preview file is bound.
 pub const SANDBOX_INPUT_DIR: &str = "/input";
+/// Fixed read-only mount directory inside the sandbox where a workspace directory is bound.
+pub const SANDBOX_WORKSPACE_DIR: &str = "/workspace";
 /// Default wall-clock timeout applied when a request does not specify one.
 pub const DEFAULT_PLUGIN_PROCESS_TIMEOUT: Duration = Duration::from_secs(5);
 /// Hard upper bound on wall-clock execution time for any plugin subprocess.
@@ -53,7 +55,28 @@ const PLUGIN_SYSTEM_BINDS: &[&str] = &[
     "/var/cache/fontconfig",
 ];
 
-const BLOCKED_ENV_PREFIXES: &[&str] = &["LD_", "DYLD_", "GLIBC_", "BASH_FUNC_", "XDG_", "MALLOC_"];
+const BLOCKED_ENV_PREFIXES: &[&str] = &[
+    "LD_",
+    "DYLD_",
+    "GLIBC_",
+    "BASH_FUNC_",
+    "XDG_",
+    "MALLOC_",
+    "GIT_",
+];
+
+const RESERVED_SANDBOX_PREFIXES: &[&str] = &[
+    "/proc",
+    "/dev",
+    "/tmp",
+    "/etc",
+    "/lib",
+    "/lib64",
+    "/bin",
+    "/usr",
+    SANDBOX_INPUT_DIR,
+    SANDBOX_WORKSPACE_DIR,
+];
 
 const BLOCKED_ENV_NAMES: &[&str] = &[
     "PATH",
@@ -85,16 +108,38 @@ const BLOCKED_ENV_NAMES: &[&str] = &[
     "GDK_PIXBUF_MODULE_FILE",
 ];
 
+/// Read-only host mount scope exposed inside the `bwrap` sandbox.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ProcessMountScope {
+    /// No host files or workspace directories are mounted.
+    #[default]
+    None,
+    /// Mounts a single canonical preview file read-only at `/input/<sanitized_name>`.
+    ActiveFile(PathBuf),
+    /// Mounts a canonical host directory read-only at `/workspace`, sets `--chdir`,
+    /// and optionally binds additional host-validated read-only paths.
+    WorkspaceDir {
+        /// Canonical host directory mounted read-only at `/workspace`.
+        root: PathBuf,
+        /// Validated relative path inside `root` passed to `bwrap --chdir`.
+        cwd_rel: PathBuf,
+        /// Additional host-validated read-only binds `(canonical_host_path, sandbox_abs_path)`.
+        extra_ro_binds: Vec<(PathBuf, PathBuf)>,
+    },
+}
+
 /// Request describing one sandboxed subprocess invocation from a plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginProcessRequest {
     pub program: String,
     pub args: Vec<String>,
-    pub active_file: Option<PathBuf>,
+    pub mount_scope: ProcessMountScope,
     pub stdin: Option<Vec<u8>>,
     pub timeout: Duration,
     pub max_output_bytes: usize,
     pub env: BTreeMap<String, String>,
+    /// Host-injected environment variables applied AFTER untrusted `env` filtering.
+    pub host_env: Vec<(String, String)>,
 }
 
 impl PluginProcessRequest {
@@ -103,11 +148,12 @@ impl PluginProcessRequest {
         Self {
             program: program.into(),
             args,
-            active_file: None,
+            mount_scope: ProcessMountScope::None,
             stdin: None,
             timeout: DEFAULT_PLUGIN_PROCESS_TIMEOUT,
             max_output_bytes: DEFAULT_PLUGIN_OUTPUT_BYTES,
             env: BTreeMap::new(),
+            host_env: Vec::new(),
         }
     }
 
@@ -183,6 +229,21 @@ struct BoundInputFile {
     original: PathBuf,
     canonical: PathBuf,
     sandbox_path: PathBuf,
+}
+
+struct BoundWorkspaceDir {
+    original_root: PathBuf,
+    canonical_root: PathBuf,
+    original_dir: PathBuf,
+    canonical_dir: PathBuf,
+    sandbox_chdir: PathBuf,
+    extra_ro_binds: Vec<(PathBuf, PathBuf)>,
+}
+
+enum ResolvedMountScope {
+    None,
+    ActiveFile(BoundInputFile),
+    WorkspaceDir(BoundWorkspaceDir),
 }
 
 /// Computes the deterministic, sanitized read-only mount path inside the sandbox for `host_file`.
@@ -299,15 +360,188 @@ fn resolve_input_file(path: &Path) -> Result<BoundInputFile, PluginProcessError>
     })
 }
 
-fn is_safe_env_var(key: &str, value: &str) -> bool {
-    if key.is_empty() || value.len() > MAX_ENV_VALUE_BYTES || value.contains('\0') {
-        return false;
+fn resolve_mount_scope(
+    scope: &ProcessMountScope,
+) -> Result<ResolvedMountScope, PluginProcessError> {
+    match scope {
+        ProcessMountScope::None => Ok(ResolvedMountScope::None),
+        ProcessMountScope::ActiveFile(path) => {
+            Ok(ResolvedMountScope::ActiveFile(resolve_input_file(path)?))
+        }
+        ProcessMountScope::WorkspaceDir {
+            root,
+            cwd_rel,
+            extra_ro_binds,
+        } => Ok(ResolvedMountScope::WorkspaceDir(resolve_workspace_dir(
+            root,
+            cwd_rel,
+            extra_ro_binds,
+        )?)),
     }
+}
+
+fn resolve_workspace_dir(
+    root: &Path,
+    cwd_rel: &Path,
+    extra_ro_binds: &[(PathBuf, PathBuf)],
+) -> Result<BoundWorkspaceDir, PluginProcessError> {
+    if root.as_os_str().is_empty() || root.to_string_lossy().contains('\0') {
+        return Err(PluginProcessError::InvalidInputFile(
+            "workspace root path is empty or contains NUL".to_owned(),
+        ));
+    }
+    let canonical_root = fs::canonicalize(root).map_err(|error| {
+        PluginProcessError::InvalidInputFile(format!(
+            "cannot resolve workspace root `{}`: {error}",
+            root.display()
+        ))
+    })?;
+    let root_meta = fs::metadata(&canonical_root).map_err(|error| {
+        PluginProcessError::InvalidInputFile(format!(
+            "cannot stat workspace root `{}`: {error}",
+            canonical_root.display()
+        ))
+    })?;
+    if !root_meta.is_dir() {
+        return Err(PluginProcessError::InvalidInputFile(format!(
+            "workspace root `{}` is not a directory",
+            root.display()
+        )));
+    }
+
+    let (original_dir, canonical_dir, sandbox_chdir) =
+        resolve_workspace_cwd(root, &canonical_root, cwd_rel)?;
+
+    let mut resolved_extra = Vec::with_capacity(extra_ro_binds.len());
+    for (host_path, sandbox_path) in extra_ro_binds {
+        resolved_extra.push(validate_extra_ro_bind(host_path, sandbox_path)?);
+    }
+
+    Ok(BoundWorkspaceDir {
+        original_root: root.to_path_buf(),
+        canonical_root,
+        original_dir,
+        canonical_dir,
+        sandbox_chdir,
+        extra_ro_binds: resolved_extra,
+    })
+}
+
+fn resolve_workspace_cwd(
+    root: &Path,
+    canonical_root: &Path,
+    cwd_rel: &Path,
+) -> Result<(PathBuf, PathBuf, PathBuf), PluginProcessError> {
+    let normalized_rel = validate_cwd_rel(cwd_rel)?;
+    if normalized_rel.as_os_str().is_empty() {
+        return Ok((
+            root.to_path_buf(),
+            canonical_root.to_path_buf(),
+            PathBuf::from(SANDBOX_WORKSPACE_DIR),
+        ));
+    }
+    let joined = canonical_root.join(&normalized_rel);
+    let canon_dir = fs::canonicalize(&joined).map_err(|error| {
+        PluginProcessError::InvalidInputFile(format!(
+            "cannot resolve workspace cwd `{}`: {error}",
+            normalized_rel.display()
+        ))
+    })?;
+    if !canon_dir.starts_with(canonical_root) || !fs::metadata(&canon_dir).is_ok_and(|m| m.is_dir())
+    {
+        return Err(PluginProcessError::InvalidInputFile(format!(
+            "workspace cwd `{}` escapes workspace root or is not a directory",
+            normalized_rel.display()
+        )));
+    }
+    Ok((
+        root.join(&normalized_rel),
+        canon_dir,
+        Path::new(SANDBOX_WORKSPACE_DIR).join(&normalized_rel),
+    ))
+}
+
+fn validate_cwd_rel(cwd_rel: &Path) -> Result<PathBuf, PluginProcessError> {
+    let raw = cwd_rel.to_string_lossy();
+    if raw.contains('\0') || raw.contains('\\') {
+        return Err(PluginProcessError::InvalidInputFile(
+            "workspace cwd cannot contain NUL or backslash".to_owned(),
+        ));
+    }
+    let mut normalized = PathBuf::new();
+    for comp in cwd_rel.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(seg) => normalized.push(seg),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(PluginProcessError::InvalidInputFile(format!(
+                    "workspace cwd `{}` must be relative and stay inside workspace",
+                    cwd_rel.display()
+                )));
+            }
+        }
+    }
+    Ok(normalized)
+}
+
+fn validate_extra_ro_bind(
+    host_path: &Path,
+    sandbox_path: &Path,
+) -> Result<(PathBuf, PathBuf), PluginProcessError> {
+    if host_path.as_os_str().is_empty() || host_path.to_string_lossy().contains('\0') {
+        return Err(PluginProcessError::InvalidInputFile(
+            "extra_ro_bind host path is empty or contains NUL".to_owned(),
+        ));
+    }
+    let sandbox_raw = sandbox_path.to_string_lossy();
+    if !sandbox_path.is_absolute() || sandbox_raw.contains('\0') || sandbox_raw.contains('\\') {
+        return Err(PluginProcessError::InvalidInputFile(format!(
+            "extra_ro_bind sandbox path `{}` must be a clean absolute POSIX path",
+            sandbox_path.display()
+        )));
+    }
+    let mut normal_count = 0usize;
+    for comp in sandbox_path.components() {
+        match comp {
+            Component::RootDir => {}
+            Component::Normal(_) => normal_count += 1,
+            Component::CurDir | Component::ParentDir | Component::Prefix(_) => {
+                return Err(PluginProcessError::InvalidInputFile(format!(
+                    "extra_ro_bind sandbox path `{}` cannot contain relative components",
+                    sandbox_path.display()
+                )));
+            }
+        }
+    }
+    if normal_count == 0
+        || RESERVED_SANDBOX_PREFIXES
+            .iter()
+            .any(|prefix| sandbox_path.starts_with(prefix))
+    {
+        return Err(PluginProcessError::InvalidInputFile(format!(
+            "extra_ro_bind sandbox path `{}` targets a reserved sandbox location",
+            sandbox_path.display()
+        )));
+    }
+    let canonical_host = fs::canonicalize(host_path).map_err(|error| {
+        PluginProcessError::InvalidInputFile(format!(
+            "cannot resolve extra_ro_bind `{}`: {error}",
+            host_path.display()
+        ))
+    })?;
+    Ok((canonical_host, sandbox_path.to_path_buf()))
+}
+
+fn is_valid_env_ident(key: &str) -> bool {
     let mut bytes = key.bytes();
     let valid_first = bytes
         .next()
         .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_');
-    if !valid_first || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+    valid_first && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn is_safe_env_var(key: &str, value: &str) -> bool {
+    if !is_valid_env_ident(key) || value.len() > MAX_ENV_VALUE_BYTES || value.contains('\0') {
         return false;
     }
     let upper = key.to_ascii_uppercase();
@@ -319,9 +553,13 @@ fn is_safe_env_var(key: &str, value: &str) -> bool {
         .any(|prefix| upper.starts_with(prefix))
 }
 
+fn is_valid_host_env_var(key: &str, value: &str) -> bool {
+    is_valid_env_ident(key) && value.len() <= MAX_ENV_VALUE_BYTES && !value.contains('\0')
+}
+
 fn rewrite_args(
     args: &[String],
-    active_file: Option<&BoundInputFile>,
+    mount_scope: &ResolvedMountScope,
 ) -> Result<Vec<String>, PluginProcessError> {
     let mut rewritten = Vec::with_capacity(args.len());
     for arg in args {
@@ -330,30 +568,51 @@ fn rewrite_args(
                 "argument cannot contain NUL bytes".to_owned(),
             ));
         }
-        let mapped = match active_file {
-            Some(bound) => {
-                let sandbox_str = bound.sandbox_path.to_string_lossy();
-                let matches_host = bound.original.to_str().is_some_and(|s| arg == s)
-                    || bound.canonical.to_str().is_some_and(|s| arg == s);
-                if arg == "{file}" || matches_host {
-                    sandbox_str.into_owned()
-                } else if arg.contains("{file}") {
-                    arg.replace("{file}", &sandbox_str)
-                } else {
-                    arg.clone()
-                }
-            }
-            None => arg.clone(),
+        let mapped = match mount_scope {
+            ResolvedMountScope::ActiveFile(bound) => rewrite_active_file_arg(arg, bound),
+            ResolvedMountScope::WorkspaceDir(ws) => rewrite_workspace_arg(arg, ws),
+            ResolvedMountScope::None => arg.clone(),
         };
         rewritten.push(mapped);
     }
     Ok(rewritten)
 }
 
+fn rewrite_active_file_arg(arg: &str, bound: &BoundInputFile) -> String {
+    let sandbox_str = bound.sandbox_path.to_string_lossy();
+    let matches_host = bound.original.to_str().is_some_and(|s| arg == s)
+        || bound.canonical.to_str().is_some_and(|s| arg == s);
+    if arg == "{file}" || matches_host {
+        sandbox_str.into_owned()
+    } else if arg.contains("{file}") {
+        arg.replace("{file}", &sandbox_str)
+    } else {
+        arg.to_owned()
+    }
+}
+
+fn rewrite_workspace_arg(arg: &str, ws: &BoundWorkspaceDir) -> String {
+    let sandbox_dir = ws.sandbox_chdir.to_string_lossy();
+    let matches_dir = ws.original_dir.to_str().is_some_and(|s| arg == s)
+        || ws.canonical_dir.to_str().is_some_and(|s| arg == s);
+    let matches_root = ws.original_root.to_str().is_some_and(|s| arg == s)
+        || ws.canonical_root.to_str().is_some_and(|s| arg == s);
+    if arg == "{dir}" || matches_dir {
+        sandbox_dir.into_owned()
+    } else if arg == "{root}" || matches_root {
+        SANDBOX_WORKSPACE_DIR.to_owned()
+    } else if arg.contains("{dir}") || arg.contains("{root}") {
+        arg.replace("{root}", SANDBOX_WORKSPACE_DIR)
+            .replace("{dir}", &sandbox_dir)
+    } else {
+        arg.to_owned()
+    }
+}
+
 fn append_sandbox_binds(
     command: &mut Command,
     runtime: &Runtime,
-    active_file: Option<&BoundInputFile>,
+    mount_scope: &ResolvedMountScope,
 ) {
     command.args([
         "--proc",
@@ -375,11 +634,24 @@ fn append_sandbox_binds(
     for bind in PLUGIN_SYSTEM_BINDS {
         command.args(["--ro-bind-try", bind, bind]);
     }
-    if let Some(bound) = active_file {
-        command
-            .arg("--ro-bind")
-            .arg(&bound.canonical)
-            .arg(&bound.sandbox_path);
+    match mount_scope {
+        ResolvedMountScope::None => {}
+        ResolvedMountScope::ActiveFile(bound) => {
+            command
+                .arg("--ro-bind")
+                .arg(&bound.canonical)
+                .arg(&bound.sandbox_path);
+        }
+        ResolvedMountScope::WorkspaceDir(ws) => {
+            command
+                .arg("--ro-bind")
+                .arg(&ws.canonical_root)
+                .arg(SANDBOX_WORKSPACE_DIR);
+            for (host_canon, sandbox_abs) in &ws.extra_ro_binds {
+                command.arg("--ro-bind").arg(host_canon).arg(sandbox_abs);
+            }
+            command.arg("--chdir").arg(&ws.sandbox_chdir);
+        }
     }
 }
 
@@ -387,10 +659,10 @@ fn build_bwrap_command(
     bwrap: &Path,
     runtime: &Runtime,
     request: &PluginProcessRequest,
-    active_file: Option<&BoundInputFile>,
+    mount_scope: &ResolvedMountScope,
 ) -> Result<Command, PluginProcessError> {
     validate_program(&request.program, &runtime.root)?;
-    let rewritten_args = rewrite_args(&request.args, active_file)?;
+    let rewritten_args = rewrite_args(&request.args, mount_scope)?;
 
     let mut command = Command::new(bwrap);
     command.args([
@@ -424,7 +696,14 @@ fn build_bwrap_command(
             tracing::debug!(env_key = %key, "dropping disallowed plugin subprocess env var");
         }
     }
-    append_sandbox_binds(&mut command, runtime, active_file);
+    for (key, value) in &request.host_env {
+        if is_valid_host_env_var(key, value) {
+            command.args(["--setenv", key.as_str(), value.as_str()]);
+        } else {
+            tracing::warn!(env_key = %key, "ignoring malformed host_env entry");
+        }
+    }
+    append_sandbox_binds(&mut command, runtime, mount_scope);
     command.arg("--");
     if Path::new(&runtime.prlimit).is_file() {
         command
@@ -474,12 +753,8 @@ fn run_sandboxed_with_bwrap(
         )));
     }
 
-    let bound_input = request
-        .active_file
-        .as_deref()
-        .map(resolve_input_file)
-        .transpose()?;
-    let mut command = build_bwrap_command(bwrap, runtime, request, bound_input.as_ref())?;
+    let resolved_scope = resolve_mount_scope(&request.mount_scope)?;
+    let mut command = build_bwrap_command(bwrap, runtime, request, &resolved_scope)?;
     command.stdin(if request.stdin.is_some() {
         Stdio::piped()
     } else {
