@@ -28,8 +28,8 @@ pub(crate) use omarchy::OmarchyRead;
 use omarchy::{
     OmarchyState, OmarchyWatcher, omarchy_state_dir, omarchy_theme_of, read_omarchy_snapshot,
 };
-pub(crate) use overrides::OverridesSnapshot;
 use overrides::OverridesWatcher;
+pub(crate) use overrides::{OverridesSnapshot, schedule_legacy_stylesheet_notice};
 #[cfg(test)]
 pub(crate) use system_appearance::ColorScheme;
 pub(crate) use system_appearance::{
@@ -157,7 +157,6 @@ pub(crate) struct LookContext<'a> {
 impl ThemeEngine {
     pub(crate) fn load(settings: &mut Saved, later: Later<App>, async_only: bool) -> Self {
         let config_dir = storage::config_directory();
-        overrides::migrate_legacy_stylesheet_once(&config_dir);
         let overrides_file = config_dir.join(overrides::OVERRIDES_FILE);
         let overrides_snapshot = overrides::read_overrides(&overrides_file);
         overrides::emit_warnings(&overrides_snapshot);

@@ -264,6 +264,34 @@ fn portal_daemon_settings_recovery_live_sync_and_inflight_save_protection() {
 }
 
 #[test]
+fn chooser_window_applies_saved_interface_font_to_rune() {
+    in_own_process(
+        "host::portal::tests::chooser_window_applies_saved_interface_font_to_rune",
+        &[],
+        || {
+            replace_settings(
+                "mode = \"theme\"\ntheme = \"nord\"\ninterface_font = \"IBM Plex Sans\"\n",
+            );
+            let ui = UiThread::claim().unwrap();
+            let folder = fixture();
+            let mut daemon = startup::load_settings();
+            let state = build_chooser_state(
+                &ui,
+                &mut daemon,
+                open_req(folder.path().to_path_buf(), "req-font"),
+                Box::new(|_| {}),
+            );
+            let font = state.look.font.clone().expect("saved font in look");
+            state.open(Location::local(folder.path()));
+            let mut host = Offscreen::from_app(ui, state, (1200.0, 800.0));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.runtime_ref().font_families() == (font.ui.as_str(), font.mono.as_str())
+            }));
+        },
+    );
+}
+
+#[test]
 fn portal_host_sizes_chooser_from_compositor_hint_and_display_geometry() {
     let d = |size, scale, primary| rune::Display {
         id: None,

@@ -8,12 +8,10 @@ use std::{
 };
 
 use strata_core::storage;
-use strata_kit::{slots, theme::Rgba8};
+use strata_kit::theme::Rgba8;
 use strata_test_support::{capture_logs, captured_event};
 
-use super::{
-    legacy_stylesheet_path, migrate_legacy_stylesheet_in, overrides_path, resolve_link_targets,
-};
+use super::{overrides_path, resolve_link_targets};
 use crate::{
     App,
     host::offscreen::Offscreen,
@@ -54,46 +52,7 @@ fn write_atomic(path: &Path, contents: &[u8]) {
 }
 
 #[test]
-fn migration_safety_and_resolve_link_targets_unit() {
-    // Existing regular file & dangling symlink are both preserved untouched; zero-rule CSS writes nothing & warns.
-    let d1 = tempfile::tempdir().unwrap();
-    fs::write(d1.path().join("overrides.toml"), "radius.md = 9\n").unwrap();
-    fs::write(
-        d1.path().join("style.css"),
-        ".sidebar-row.active { background: #abcdef; }\n",
-    )
-    .unwrap();
-    migrate_legacy_stylesheet_in(d1.path());
-    assert_eq!(
-        fs::read_to_string(d1.path().join("overrides.toml")).unwrap(),
-        "radius.md = 9\n"
-    );
-
-    let d2 = tempfile::tempdir().unwrap();
-    let link = d2.path().join("overrides.toml");
-    symlink(d2.path().join("missing.toml"), &link).unwrap();
-    fs::write(
-        d2.path().join("style.css"),
-        ".sidebar-row.active { background: #abcdef; }\n",
-    )
-    .unwrap();
-    migrate_legacy_stylesheet_in(d2.path());
-    assert!(
-        fs::symlink_metadata(&link)
-            .unwrap()
-            .file_type()
-            .is_symlink()
-            && !d2.path().join("missing.toml").exists()
-    );
-
-    let d3 = tempfile::tempdir().unwrap();
-    fs::write(d3.path().join("style.css"), "label { color: red; }\n").unwrap();
-    let logs = capture_logs(|| migrate_legacy_stylesheet_in(d3.path()));
-    assert!(
-        !d3.path().join("overrides.toml").exists()
-            && captured_event(&logs, "could not migrate legacy style.css rule").contains("label")
-    );
-
+fn resolve_link_targets_unit() {
     // resolve_link_targets handles missing, regular, multi-hop dangling, and symlink cycles.
     let tmp = tempfile::tempdir().unwrap();
     let (cfg, dot, out) = (
@@ -128,42 +87,16 @@ fn migration_safety_and_resolve_link_targets_unit() {
 }
 
 #[test]
-fn startup_migration_and_overrides_apply_across_theme_modes() {
+fn overrides_apply_across_theme_modes() {
     with_isolated_env(
-        &format!("{MODULE}::startup_migration_and_overrides_apply_across_theme_modes"),
+        &format!("{MODULE}::overrides_apply_across_theme_modes"),
         Some(
             "mode = \"theme\"\ntheme = \"catppuccin-mocha\"\ncorner_roundness = 0\nelement_glow = true\n",
         ),
         &[],
         || {
-            // Legacy style.css migrates once, preserving source & warning on unmigrated rules; sibling never re-migrates.
-            let legacy = ".file-list row { border-radius: 3px; }\n.sidebar-row.active { background-color: #112233; }\n";
-            fs::write(legacy_stylesheet_path(), legacy).unwrap();
             let ui = UiThread::claim().unwrap();
-            let mut first = None;
-            let logs = capture_logs(|| first = Some(Offscreen::new(ui, startup::load_settings())));
-            let mut first = first.unwrap();
-            assert!(
-                overrides_path().is_file()
-                    && fs::read_to_string(legacy_stylesheet_path()).unwrap() == legacy
-            );
-            assert_eq!(
-                slots::sidebar::selected_fill(&first.app().look),
-                rgb(0x11, 0x22, 0x33)
-            );
-            assert!(
-                captured_event(&logs, "could not migrate legacy style.css rule")
-                    .contains(".file-list row")
-            );
-
-            fs::remove_file(overrides_path()).unwrap();
-            let logs2 = capture_logs(|| {
-                let _second = Offscreen::new(ui, shell::share_settings(first.app()));
-            });
-            assert!(
-                !overrides_path().exists()
-                    && !logs2.contains("could not migrate legacy style.css rule")
-            );
+            let mut first = Offscreen::new(ui, startup::load_settings());
 
             // Overrides layer on dark, light, preview, and Omarchy modes.
             let omarchy = crate::launch::home_directory().join(".local/state/omarchy/current");
@@ -439,6 +372,48 @@ fn multi_hop_symlink_rebind_and_missing_config_dir_creation_reload_live() {
                         .watched_overrides_linked_directories()
                         .is_empty()
             });
+        },
+    );
+}
+
+#[test]
+fn legacy_stylesheet_notice_shows_once_per_process_while_the_file_exists() {
+    with_isolated_env(
+        &format!("{MODULE}::legacy_stylesheet_notice_shows_once_per_process_while_the_file_exists"),
+        None,
+        &[],
+        || {
+            let ui = UiThread::claim().unwrap();
+            let start = |settings| {
+                let mut host = Offscreen::new(ui, settings);
+                host.start(crate::launch::Initial::Plain(None));
+                host
+            };
+
+            let mut first = start(startup::load_settings());
+            settle_for(&mut first, Duration::from_millis(300));
+            assert!(crate::transfer::dock_notices(first.app()).is_empty());
+
+            let config = storage::config_directory();
+            fs::create_dir_all(&config).unwrap();
+            let stylesheet = config.join("style.css");
+            fs::write(&stylesheet, "/* mine */\n").unwrap();
+            let mut second = start(shell::share_settings(first.app()));
+            wait(&mut second, |h| {
+                !crate::transfer::dock_notices(h.app()).is_empty()
+            });
+            let notices = crate::transfer::dock_notices(second.app());
+            assert_eq!(notices.len(), 1);
+            assert_eq!(
+                notices[0].heading.as_deref(),
+                Some("Custom stylesheet no longer used")
+            );
+            assert!(notices[0].warning);
+            assert_eq!(fs::read_to_string(&stylesheet).unwrap(), "/* mine */\n");
+
+            let mut third = start(shell::share_settings(first.app()));
+            settle_for(&mut third, Duration::from_millis(300));
+            assert!(crate::transfer::dock_notices(third.app()).is_empty());
         },
     );
 }

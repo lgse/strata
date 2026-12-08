@@ -1,12 +1,14 @@
 # Migration note for Strata's changelog
 
-> **Current status:** `strata-kit` implements the `overrides.toml` parser, token override application (`strata_kit::overrides`), and legacy `style.css` converter (`migrate_css`), and `strata-app` loads, watches, applies `~/.config/strata/overrides.toml`, and runs the one-time `style.css` → `overrides.toml` migration on startup (logging warnings for invalid or unconverted rules). Override diagnostics in **Settings → Appearance** are not yet wired (see [`docs/themes.md`](../../../../docs/themes.md#token-overrides)).
+> **Current status:** `strata-kit` implements the `overrides.toml` parser and token override application (`strata_kit::overrides`), and `strata-app` loads, watches, and applies `~/.config/strata/overrides.toml`. Override diagnostics in **Settings → Appearance** are not yet wired (see [`docs/themes.md`](../../../../docs/themes.md#token-overrides)).
 
 This note describes the user-facing migration from GTK 4 to Rune for the user stylesheet and the two appearance settings that have no Rune equivalent.
 
 ## The user stylesheet becomes `overrides.toml`
 
-Strata no longer reads `~/.config/strata/style.css`. Its replacement is
+Strata no longer reads `~/.config/strata/style.css`, and nothing is converted from it. While a
+`style.css` remains in its config directory, Strata shows a notice at startup saying it is no
+longer used; the file is left unchanged. Its replacement is
 `$XDG_CONFIG_HOME/strata/overrides.toml` (usually `~/.config/strata/overrides.toml`), which
 sets Strata's look tokens by name instead of styling GTK widgets:
 
@@ -37,26 +39,6 @@ color.bg_base = "#101018"
   the stylesheet. An override of `glow.on` wins over the Element glow setting.
 - Component tokens (such as `sidebar.row.height`) are part of Strata's interface: renaming
   one is a breaking change, listed in the changelog.
-
-### Your old stylesheet
-
-On first launch, Strata converts what of an existing `style.css` it can into
-`overrides.toml`, and shows the rules it couldn't convert once. It never changes or deletes
-`style.css`.
-
-A rule converts only where a token stands for exactly what it styled: the current sidebar
-row's fill and icon colour (`.sidebar-row.active` and `.sidebar-row.active image`), from a
-literal colour, one of Strata's `@strata_*` colours or `alpha()` of either (those keep
-following the theme). As in CSS, a later declaration wins: if it can't convert, the earlier
-one is dropped too. Everything else stays in the notice, with its line:
-
-- rules whose replacement would style more than the rule did: the file rows' margins and
-  radius (`.file-list row` styled Miller columns, folder peek and inline search, where the
-  row tokens style every view) and the sidebar's hover fill (`.sidebar-row:hover`; the token
-  also fills the section headings);
-- other selectors (GTK class names were never a stable interface), lengths, `shade()` and
-  `mix()`, `!important`, at-rules, and `@define-color` (to change a theme colour, make a
-  custom theme).
 
 ## Settings that are gone
 

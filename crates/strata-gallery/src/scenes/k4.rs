@@ -6,7 +6,7 @@ use strata_components::sidebar::{
 };
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
-use strata_kit::overrides::{Migration, Overrides, Scope, migrate_css};
+use strata_kit::overrides::{Overrides, Scope};
 use strata_kit::shape::LookParams;
 use strata_kit::slots;
 use strata_kit::theme::{self, bundled_theme};
@@ -43,42 +43,12 @@ row.columns = "28px"
 collection.cut.opacity = 1.5
 "##;
 
-/// The migration scenes' user stylesheet.
-pub const STYLESHEET: &str = "/* ~/.config/strata/style.css */
-.file-list row {
-  margin: 1px 12px;
-  border-radius: 10px;
-}
-
-.sidebar-row:hover,
-.sidebar-device:hover {
-  background: alpha(@strata_accent, 0.15);
-}
-
-.sidebar-row.active {
-  background: #ff9e6440;
-  color: @strata_text;
-}
-
-.sidebar-row.active image {
-  color: #ff9e64;
-}
-
-.sidebar-shell {
-  border-radius: 14px;
-}
-
-@define-color strata_accent #ff9e64;
-";
-
 /// Which file the page shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Shown {
     /// [`FIXTURE`].
     #[default]
     Overrides,
-    /// [`STYLESHEET`], migrated.
-    Migration,
     /// A file from `STRATA_K4_FILE`, read when the scene opens.
     File(String),
 }
@@ -86,11 +56,9 @@ pub enum Shown {
 #[derive(Default)]
 pub struct Demo {
     pub shown: Shown,
-    /// The text on the left: the override file, or the stylesheet that was migrated.
+    /// The text on the left: the override file.
     pub source: String,
     pub overrides: Overrides,
-    /// What the stylesheet became, on a migration scene.
-    pub migration: Option<Migration>,
     /// The overrides are applied; `o` toggles it.
     pub on: bool,
     /// The theme's look before the overrides, which the token list compares against.
@@ -113,12 +81,8 @@ fn base(dark: bool) -> Look {
 
 fn open(g: &mut Gallery, dark: bool, shown: Shown) {
     g.open("k4", dark);
-    let (source, overrides, migration) = match &shown {
-        Shown::Overrides => (FIXTURE.to_owned(), Overrides::parse(FIXTURE), None),
-        Shown::Migration => {
-            let m = migrate_css(STYLESHEET);
-            (STYLESHEET.to_owned(), Overrides::parse(&m.toml), Some(m))
-        }
+    let (source, overrides) = match &shown {
+        Shown::Overrides => (FIXTURE.to_owned(), Overrides::parse(FIXTURE)),
         Shown::File(path) => read(path),
     };
     let base = base(dark);
@@ -128,7 +92,6 @@ fn open(g: &mut Gallery, dark: bool, shown: Shown) {
         shown,
         source,
         overrides,
-        migration,
         on: true,
         base,
         sidebar: SidebarState::new(&g.look),
@@ -144,16 +107,10 @@ fn open(g: &mut Gallery, dark: bool, shown: Shown) {
     };
 }
 
-fn read(path: &str) -> (String, Overrides, Option<Migration>) {
+fn read(path: &str) -> (String, Overrides) {
     let bytes = std::fs::read(path).unwrap_or_default();
-    if path.ends_with(".css") {
-        let css = String::from_utf8_lossy(&bytes).into_owned();
-        let m = migrate_css(&css);
-        (css, Overrides::parse(&m.toml), Some(m))
-    } else {
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        (text, Overrides::from_bytes(&bytes), None)
-    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    (text, Overrides::from_bytes(&bytes))
 }
 
 fn file_scene(g: &mut Gallery, dark: bool) {
@@ -164,8 +121,6 @@ fn file_scene(g: &mut Gallery, dark: bool) {
 pub const SCENES: &[Scene] = &[
     ("k4-overrides-light", |g| open(g, false, Shown::Overrides)),
     ("k4-overrides-dark", |g| open(g, true, Shown::Overrides)),
-    ("k4-migration-light", |g| open(g, false, Shown::Migration)),
-    ("k4-migration-dark", |g| open(g, true, Shown::Migration)),
 ];
 
 pub const REVIEW: &[Scene] = &[
@@ -268,15 +223,9 @@ fn lines(look: &Look, src: &str, marked: &[usize]) -> El {
 /// The file on the left, with each problem's line marked.
 fn source(g: &Gallery, look: &Look) -> El {
     let d = &g.k4;
-    let title = match (&d.shown, &d.migration) {
-        (_, Some(_)) => "style.css",
-        _ => "overrides.toml",
-    };
-    let marked: Vec<usize> = match &d.migration {
-        Some(m) => m.unconverted.iter().map(|u| u.at.line).collect(),
-        None => d.overrides.errors().iter().map(|e| e.at.line).collect(),
-    };
-    panel(look, "k4-source", 250.0, title.to_owned()).child(lines(look, &d.source, &marked))
+    let marked: Vec<usize> = d.overrides.errors().iter().map(|e| e.at.line).collect();
+    panel(look, "k4-source", 250.0, "overrides.toml".to_owned())
+        .child(lines(look, &d.source, &marked))
 }
 
 fn report(g: &Gallery, look: &Look) -> El {
@@ -285,20 +234,7 @@ fn report(g: &Gallery, look: &Look) -> El {
     let message = |s: String, color: Color| text(s).font(kit.ty.small).color(color).wrap().w_full();
     let heading = |s: String| text(s).font(look.ty.heading).color(kit.c.text_muted);
     let state = if d.on { "on" } else { "off (o)" };
-    let mut p = panel(look, "k4-report", 280.0, format!("Overrides {state}"));
-    if let Some(m) = &d.migration {
-        p = p
-            .child(heading(format!("CONVERTED: {}", m.converted)))
-            .child(lines(look, &m.toml, &[]))
-            .child(el().h(look.space.md))
-            .child(heading(format!("NOT CONVERTED: {}", m.unconverted.len())))
-            .children(
-                m.unconverted
-                    .iter()
-                    .map(|u| message(u.to_string(), kit.c.text_base)),
-            )
-            .child(el().h(look.space.md));
-    }
+    let p = panel(look, "k4-report", 280.0, format!("Overrides {state}"));
     let errors = d.overrides.errors();
     p.child(heading(format!(
         "{} ROWS APPLY · {} PROBLEMS",
