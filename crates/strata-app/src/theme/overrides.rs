@@ -34,42 +34,23 @@ const LEGACY_STYLESHEET_FILE: &str = "style.css";
 const LEGACY_STYLESHEET_NOTICE_SECONDS: f64 = 10.0;
 const MAX_SYMLINK_HOPS: usize = 40;
 
-static LEGACY_STYLESHEET_NOTICE_SHOWN: AtomicBool = AtomicBool::new(false);
-
 /// Queues the leftover-`style.css` notice for a starting window; shown at most once per process.
 pub(crate) fn schedule_legacy_stylesheet_notice(app: &App) {
+    static SHOWN: AtomicBool = AtomicBool::new(false);
     crate::shell::window_later(app).then(|app, tx| {
-        show_legacy_stylesheet_notice(
-            app,
-            tx,
-            &storage::config_directory(),
-            &LEGACY_STYLESHEET_NOTICE_SHOWN,
-        )
+        let leftover = storage::config_directory().join(LEGACY_STYLESHEET_FILE);
+        if !leftover.exists() || SHOWN.swap(true, Ordering::Relaxed) {
+            return false;
+        }
+        let notice = Notice::new(tr(
+            "Strata no longer reads style.css. Move your changes to overrides.toml, then delete style.css.",
+        ))
+        .heading(tr("Custom stylesheet no longer used"))
+        .warning()
+        .shown_for(LEGACY_STYLESHEET_NOTICE_SECONDS);
+        crate::transfer::show_notice(app, notice, tx);
+        true
     });
-}
-
-/// Shows the leftover-`style.css` notice when the file is in `config_dir`, unless `shown`
-/// is already set. The file is only inspected, never modified or deleted.
-pub(super) fn show_legacy_stylesheet_notice(
-    app: &mut App,
-    tx: &mut Tx,
-    config_dir: &Path,
-    shown: &AtomicBool,
-) -> bool {
-    if !config_dir.join(LEGACY_STYLESHEET_FILE).exists() {
-        return false;
-    }
-    if shown.swap(true, Ordering::Relaxed) {
-        return false;
-    }
-    let notice = Notice::new(tr(
-        "Strata no longer reads style.css. Move your changes to overrides.toml, then delete style.css.",
-    ))
-    .heading(tr("Custom stylesheet no longer used"))
-    .warning()
-    .shown_for(LEGACY_STYLESHEET_NOTICE_SECONDS);
-    crate::transfer::show_notice(app, notice, tx);
-    true
 }
 
 #[cfg(test)]

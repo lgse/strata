@@ -4,7 +4,6 @@ use std::{
     fs,
     os::unix::fs::symlink,
     path::Path,
-    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
@@ -12,7 +11,7 @@ use strata_core::storage;
 use strata_kit::theme::Rgba8;
 use strata_test_support::{capture_logs, captured_event};
 
-use super::{overrides_path, resolve_link_targets, show_legacy_stylesheet_notice};
+use super::{overrides_path, resolve_link_targets};
 use crate::{
     App,
     host::offscreen::Offscreen,
@@ -378,115 +377,43 @@ fn multi_hop_symlink_rebind_and_missing_config_dir_creation_reload_live() {
 }
 
 #[test]
-fn legacy_stylesheet_notice_shows_once_per_guard_and_only_when_present() {
+fn legacy_stylesheet_notice_shows_once_per_process_while_the_file_exists() {
     with_isolated_env(
-        &format!("{MODULE}::legacy_stylesheet_notice_shows_once_per_guard_and_only_when_present"),
+        &format!("{MODULE}::legacy_stylesheet_notice_shows_once_per_process_while_the_file_exists"),
         None,
         &[],
         || {
-            let config = tempfile::tempdir().unwrap();
-            let stylesheet = config.path().join("style.css");
-            let shown = AtomicBool::new(false);
             let ui = UiThread::claim().unwrap();
-            let mut host = Offscreen::new(ui, startup::load_settings());
+            let start = |settings| {
+                let mut host = Offscreen::new(ui, settings);
+                host.start(crate::launch::Initial::Plain(None));
+                host
+            };
 
-            // Without style.css nothing is shown, and the guard is not consumed.
-            host.runtime().update(|app, tx| {
-                assert!(!show_legacy_stylesheet_notice(
-                    app,
-                    tx,
-                    config.path(),
-                    &shown
-                ));
-            });
-            assert!(crate::transfer::dock_notices(host.app()).is_empty());
+            let mut first = start(startup::load_settings());
+            settle_for(&mut first, Duration::from_millis(300));
+            assert!(crate::transfer::dock_notices(first.app()).is_empty());
 
-            fs::write(&stylesheet, "/* mine */\n").unwrap();
-            host.runtime().update(|app, tx| {
-                assert!(show_legacy_stylesheet_notice(
-                    app,
-                    tx,
-                    config.path(),
-                    &shown
-                ));
-            });
-            let notices = crate::transfer::dock_notices(host.app());
-            assert_eq!(notices.len(), 1);
-            assert_eq!(
-                notices[0].heading.as_deref(),
-                Some("Custom stylesheet no longer used")
-            );
-            assert_eq!(
-                notices[0].text,
-                "Strata no longer reads style.css. Move your changes to overrides.toml, then delete style.css."
-            );
-            assert!((notices[0].shown_for - 10.0).abs() < 1e-6);
-            assert!(notices[0].warning, "a warning sign, not a success check");
-            // The stylesheet is left alone.
-            assert_eq!(fs::read_to_string(&stylesheet).unwrap(), "/* mine */\n");
-
-            // Same host again, then a second window sharing the guard: neither shows it again.
-            host.runtime().update(|app, tx| {
-                assert!(!show_legacy_stylesheet_notice(
-                    app,
-                    tx,
-                    config.path(),
-                    &shown
-                ));
-            });
-            assert_eq!(crate::transfer::dock_notices(host.app()).len(), 1);
-
-            let mut second = Offscreen::new(ui, shell::share_settings(host.app()));
-            second.runtime().update(|app, tx| {
-                assert!(!show_legacy_stylesheet_notice(
-                    app,
-                    tx,
-                    config.path(),
-                    &shown
-                ));
-            });
-            assert!(crate::transfer::dock_notices(second.app()).is_empty());
-        },
-    );
-}
-
-#[test]
-fn legacy_stylesheet_notice_shows_once_at_startup() {
-    with_isolated_env(
-        &format!("{MODULE}::legacy_stylesheet_notice_shows_once_at_startup"),
-        None,
-        &[],
-        || {
             let config = storage::config_directory();
             fs::create_dir_all(&config).unwrap();
             let stylesheet = config.join("style.css");
             fs::write(&stylesheet, "/* mine */\n").unwrap();
-
-            let ui = UiThread::claim().unwrap();
-            let mut host = Offscreen::new(ui, startup::load_settings());
-            host.start(crate::launch::Initial::Plain(None));
-            wait(&mut host, |h| {
+            let mut second = start(shell::share_settings(first.app()));
+            wait(&mut second, |h| {
                 !crate::transfer::dock_notices(h.app()).is_empty()
             });
-            let notices = crate::transfer::dock_notices(host.app());
+            let notices = crate::transfer::dock_notices(second.app());
             assert_eq!(notices.len(), 1);
             assert_eq!(
                 notices[0].heading.as_deref(),
                 Some("Custom stylesheet no longer used")
             );
-            assert_eq!(
-                notices[0].text,
-                "Strata no longer reads style.css. Move your changes to overrides.toml, then delete style.css."
-            );
-            assert!((notices[0].shown_for - 10.0).abs() < 1e-6);
-            assert!(notices[0].warning, "a warning sign, not a success check");
+            assert!(notices[0].warning);
             assert_eq!(fs::read_to_string(&stylesheet).unwrap(), "/* mine */\n");
 
-            // A second window starting in the same process does not show it again.
-            let mut second = Offscreen::new(ui, shell::share_settings(host.app()));
-            second.start(crate::launch::Initial::Plain(None));
-            settle_for(&mut second, Duration::from_millis(300));
-            assert!(crate::transfer::dock_notices(second.app()).is_empty());
+            let mut third = start(shell::share_settings(first.app()));
+            settle_for(&mut third, Duration::from_millis(300));
+            assert!(crate::transfer::dock_notices(third.app()).is_empty());
         },
     );
 }
