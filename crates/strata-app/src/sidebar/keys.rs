@@ -198,7 +198,10 @@ impl super::Sidebar {
         if !self.listed.pins.is_empty() {
             return Some(PINNED_HEADING.to_owned());
         }
-        (!self.devices.shown().is_empty()).then(|| DEVICES_HEADING.to_owned())
+        if !self.devices.shown().is_empty() {
+            return Some(DEVICES_HEADING.to_owned());
+        }
+        self.plugins.first_visible_heading_key(self.local_only)
     }
 }
 

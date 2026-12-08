@@ -770,6 +770,8 @@ fn sample_descriptor(
             preview: None,
             annotations: None,
             process: None,
+            sidebar: None,
+            unix_http: None,
             defaults: serde_json::Map::new(),
             settings_schema: Vec::new(),
         },
@@ -825,9 +827,46 @@ fn dual_worker_descriptor_merge_prioritizes_errors_and_merges_metrics() {
         PluginMetrics::default(),
     );
 
-    let merged = merge_descriptors(&[preview_only, preview_dual], &[ann_dual_err, ann_only]);
+    let sidebar_dual = sample_descriptor(
+        "acme.dual",
+        vec![
+            PluginKind::Preview,
+            PluginKind::Annotations,
+            PluginKind::Sidebar,
+        ],
+        PluginHealth::Active,
+        PluginMetrics {
+            sidebar_refreshes: 4,
+            last_sidebar_us: 320,
+            ..PluginMetrics::default()
+        },
+    );
+    let sidebar_only = sample_descriptor(
+        "acme.m-sidebar",
+        vec![PluginKind::Sidebar],
+        PluginHealth::Active,
+        PluginMetrics {
+            sidebar_refreshes: 2,
+            last_sidebar_us: 110,
+            ..PluginMetrics::default()
+        },
+    );
+
+    let merged = merge_descriptors(
+        &[preview_only, preview_dual],
+        &[ann_dual_err, ann_only],
+        &[sidebar_dual, sidebar_only],
+    );
     let ids: Vec<&str> = merged.iter().map(|d| d.manifest.id.as_str()).collect();
-    assert_eq!(ids, vec!["acme.a-ann", "acme.dual", "acme.z-preview"]);
+    assert_eq!(
+        ids,
+        vec![
+            "acme.a-ann",
+            "acme.dual",
+            "acme.m-sidebar",
+            "acme.z-preview"
+        ]
+    );
 
     let dual = merged
         .iter()
@@ -840,9 +879,11 @@ fn dual_worker_descriptor_merge_prioritizes_errors_and_merges_metrics() {
     assert_eq!(dual.metrics.opens, 3);
     assert_eq!(dual.metrics.renders, 5);
     assert_eq!(dual.metrics.annotations, 7);
+    assert_eq!(dual.metrics.sidebar_refreshes, 4);
     assert_eq!(dual.metrics.errors, 2);
     assert_eq!(dual.metrics.last_open_us, 120);
     assert_eq!(dual.metrics.last_annotate_us, 450);
+    assert_eq!(dual.metrics.last_sidebar_us, 320);
 }
 
 #[test]

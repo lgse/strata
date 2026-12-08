@@ -112,11 +112,12 @@ pub(crate) enum WorkerCmd {
 /// Events sent from the Luau worker thread back to the UI-thread [`super::PluginService`].
 pub(crate) enum WorkerEvent {
     Change(PluginChange),
-    /// Change originated from `PluginWatcher` on disk; `PluginService` forwards reload to annotator.
+    /// Change originated from `PluginWatcher` on disk; `PluginService` forwards reload to
+    /// annotator and sidebar workers.
     WatcherChange(PluginChange),
-    /// File edit under an annotations-only plugin directory; forwarded solely to annotator without
-    /// touching preview sessions or triggering `needs_rediscover`.
-    AnnotationsOnlyReloaded {
+    /// File edit under a non-preview plugin directory (annotations and/or sidebar); forwarded
+    /// without touching preview sessions or triggering `needs_rediscover`.
+    NonPreviewReloaded {
         plugin_id: String,
     },
     OpenFinished {
@@ -1064,7 +1065,7 @@ impl WorkerState {
                         self.reload_preview_from_watcher(&id);
                     }
                 }
-                WatcherEventAction::ReloadAnnotationsOnly(id) => {
+                WatcherEventAction::ReloadNonPreview(id) => {
                     reloaded_annotations_only_ids.insert(id);
                 }
                 WatcherEventAction::Rediscover => {
@@ -1098,8 +1099,8 @@ impl WorkerState {
             };
         }
 
-        match inspect_annotations_only_plugin_dir(&self.user_dir, &ev.path) {
-            Some(ann_id) => WatcherEventAction::ReloadAnnotationsOnly(ann_id),
+        match inspect_non_preview_plugin_dir(&self.user_dir, &ev.path) {
+            Some(id) => WatcherEventAction::ReloadNonPreview(id),
             None => WatcherEventAction::Rediscover,
         }
     }
@@ -1116,7 +1117,7 @@ impl WorkerState {
     fn emit_watcher_reloads(
         &self,
         reloaded_preview_ids: HashSet<String>,
-        reloaded_annotations_only_ids: HashSet<String>,
+        reloaded_non_preview_ids: HashSet<String>,
     ) {
         if !reloaded_preview_ids.is_empty() {
             self.publish_descriptors();
@@ -1126,15 +1127,15 @@ impl WorkerState {
                 }));
             }
         }
-        for plugin_id in reloaded_annotations_only_ids {
-            self.emit(WorkerEvent::AnnotationsOnlyReloaded { plugin_id });
+        for plugin_id in reloaded_non_preview_ids {
+            self.emit(WorkerEvent::NonPreviewReloaded { plugin_id });
         }
     }
 }
 
 enum WatcherEventAction {
     ReloadPreview(String),
-    ReloadAnnotationsOnly(String),
+    ReloadNonPreview(String),
     Rediscover,
 }
 
@@ -1169,11 +1170,11 @@ fn apply_preview_process_policy(bridge: &StrataHostBridge, manifest: &PluginMani
 }
 
 /// Checks whether a watcher event path inside `user_dir` belongs to a valid plugin directory
-/// whose `manifest.toml` declares no `PluginKind::Preview` (annotations-only).
+/// whose `manifest.toml` declares no `PluginKind::Preview` (annotations and/or sidebar only).
 ///
 /// When true, the preview worker skips `rediscover_all()` / `shutdown_all_sessions()` so active
-/// preview sessions stay undisturbed while `strata-luau-annotator` reloads the plugin.
-fn inspect_annotations_only_plugin_dir(user_dir: &Path, event_path: &Path) -> Option<String> {
+/// preview sessions stay undisturbed while annotator and sidebar workers reload the plugin.
+fn inspect_non_preview_plugin_dir(user_dir: &Path, event_path: &Path) -> Option<String> {
     let plugin_dir = direct_plugin_subdir(user_dir, event_path)?;
     let manifest_path = plugin_dir.join("manifest.toml");
     if !manifest_path.is_file() {

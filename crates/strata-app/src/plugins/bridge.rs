@@ -12,13 +12,13 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use strata_luau::{
     FsEntry, FsStat, HostError, HostResult, PluginHostBridge, ProcessRunOutput, ProcessRunRequest,
-    ThemeInfo,
+    ThemeInfo, UnixHttpGetRequest, UnixHttpResponse,
 };
 use strata_plugin_ir::ProcessScope;
 use strata_preview::sandbox::Cancellation;
@@ -197,6 +197,46 @@ impl Drop for ProcessPolicyGuard {
     }
 }
 
+/// Active `[unix_http]` policy bound to a plugin ID for `strata.unix_http.get` enforcement.
+#[derive(Clone, Debug)]
+pub(crate) struct UnixHttpPolicyContext {
+    pub(crate) allowed_sockets: Vec<String>,
+    pub(crate) allowed_paths: Vec<String>,
+}
+
+/// RAII guard restoring a plugin's previous [`UnixHttpPolicyContext`] on drop.
+pub(crate) struct UnixHttpPolicyGuard {
+    map: Arc<Mutex<HashMap<String, UnixHttpPolicyContext>>>,
+    plugin_id: String,
+    prev: Option<UnixHttpPolicyContext>,
+}
+
+impl Drop for UnixHttpPolicyGuard {
+    fn drop(&mut self) {
+        let mut policies = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.prev.take() {
+            Some(prev) => {
+                policies.insert(self.plugin_id.clone(), prev);
+            }
+            None => {
+                policies.remove(&self.plugin_id);
+            }
+        }
+    }
+}
+
+/// RAII guard temporarily permitting `strata.clipboard.copy` during user-initiated sidebar actions.
+pub(crate) struct ClipboardAllowedGuard {
+    flag: Arc<AtomicBool>,
+    prev: bool,
+}
+
+impl Drop for ClipboardAllowedGuard {
+    fn drop(&mut self) {
+        self.flag.store(self.prev, Ordering::Release);
+    }
+}
+
 /// RAII guard restoring the bridge's active preview cancellation handle on drop.
 pub(crate) struct ActiveCancelGuard {
     slot: Arc<Mutex<Option<Cancellation>>>,
@@ -216,6 +256,8 @@ pub(crate) struct StrataHostBridge {
     active_cancel: Arc<Mutex<Option<Cancellation>>>,
     active_files: Mutex<HashMap<String, PathBuf>>,
     process_policies: Arc<Mutex<HashMap<String, ProcessPolicyContext>>>,
+    unix_http_policies: Arc<Mutex<HashMap<String, UnixHttpPolicyContext>>>,
+    clipboard_allowed: Arc<AtomicBool>,
     clipboard_sink: Arc<dyn Fn(String) + Send + Sync>,
     timers: Arc<TimerRegistry>,
 }
@@ -231,8 +273,42 @@ impl StrataHostBridge {
             active_cancel: Arc::new(Mutex::new(None)),
             active_files: Mutex::new(HashMap::new()),
             process_policies: Arc::new(Mutex::new(HashMap::new())),
+            unix_http_policies: Arc::new(Mutex::new(HashMap::new())),
+            clipboard_allowed: Arc::new(AtomicBool::new(true)),
             clipboard_sink,
             timers,
+        }
+    }
+
+    /// Configures whether `strata.clipboard.copy` is permitted by default on this bridge.
+    pub(crate) fn set_clipboard_allowed(&self, allowed: bool) {
+        self.clipboard_allowed.store(allowed, Ordering::Release);
+    }
+
+    /// Temporarily permits `strata.clipboard.copy` until the returned guard is dropped.
+    pub(crate) fn allow_clipboard_scoped(&self) -> ClipboardAllowedGuard {
+        let prev = self.clipboard_allowed.swap(true, Ordering::AcqRel);
+        ClipboardAllowedGuard {
+            flag: Arc::clone(&self.clipboard_allowed),
+            prev,
+        }
+    }
+
+    /// Temporarily binds a `[unix_http]` policy for `plugin_id` until the returned guard drops.
+    pub(crate) fn push_unix_http_policy(
+        &self,
+        plugin_id: &str,
+        policy: UnixHttpPolicyContext,
+    ) -> UnixHttpPolicyGuard {
+        let mut policies = self
+            .unix_http_policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let prev = policies.insert(plugin_id.to_owned(), policy);
+        UnixHttpPolicyGuard {
+            map: Arc::clone(&self.unix_http_policies),
+            plugin_id: plugin_id.to_owned(),
+            prev,
         }
     }
 
@@ -368,6 +444,11 @@ impl PluginHostBridge for StrataHostBridge {
     }
 
     fn clipboard_copy(&self, _plugin_id: &str, text: &str) -> HostResult<()> {
+        if !self.clipboard_allowed.load(Ordering::Acquire) {
+            return Err(HostError::Denied(
+                "clipboard access is only permitted during user-initiated actions".to_owned(),
+            ));
+        }
         if text.len() > MAX_CLIPBOARD_BYTES {
             return Err(HostError::InvalidArgument(format!(
                 "clipboard payload exceeds {MAX_CLIPBOARD_BYTES} byte limit"
@@ -533,6 +614,21 @@ impl PluginHostBridge for StrataHostBridge {
         self.timers.cancel(plugin_id, timer_id);
         Ok(())
     }
+
+    fn unix_http_get(
+        &self,
+        plugin_id: &str,
+        request: UnixHttpGetRequest,
+    ) -> HostResult<UnixHttpResponse> {
+        let policy = self
+            .unix_http_policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(plugin_id)
+            .cloned();
+        let cancel = self.current_cancel();
+        super::unix_http::execute_get(policy.as_ref(), &request, &cancel)
+    }
 }
 
 fn validate_path_str(path: &str) -> HostResult<()> {
@@ -581,13 +677,20 @@ fn read_bounded_text_path(path: &Path, max_bytes: usize) -> HostResult<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn trim_incomplete_utf8_tail(bytes: &mut Vec<u8>) {
-    // At most 3 trailing bytes can form an incomplete UTF-8 scalar value.
-    let tail_start = bytes.len().saturating_sub(4);
-    if let Err(err) = std::str::from_utf8(&bytes[tail_start..])
+pub(super) fn trim_incomplete_utf8_tail(bytes: &mut Vec<u8>) {
+    if bytes.is_empty() {
+        return;
+    }
+    // Scan backward at most 4 bytes for the last UTF-8 leading byte (`(b & 0xC0) != 0x80`).
+    let min_idx = bytes.len().saturating_sub(4);
+    let mut start = bytes.len() - 1;
+    while start > min_idx && (bytes[start] & 0xC0) == 0x80 {
+        start -= 1;
+    }
+    if let Err(err) = std::str::from_utf8(&bytes[start..])
         && err.error_len().is_none()
     {
-        bytes.truncate(tail_start + err.valid_up_to());
+        bytes.truncate(start);
     }
 }
 

@@ -7,7 +7,9 @@ mod bridge;
 mod descriptors;
 pub(crate) mod images;
 mod part;
+pub(crate) mod sidebar;
 mod theme_sync;
+mod unix_http;
 mod worker;
 
 #[cfg(test)]
@@ -34,13 +36,14 @@ use strata_fs::services::{ListenerGuard, Listeners};
 use strata_kit::look::Look;
 use strata_luau::{PluginManager, ThemeInfo};
 use strata_plugin_ir::{
-    PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth, PluginKeyEvent,
-    PluginKind, PluginSource, PreviewCtx, SimplePreview,
+    Capability, PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth,
+    PluginKeyEvent, PluginKind, PluginSource, PreviewCtx, SidebarRefreshTrigger, SimplePreview,
 };
 
 pub(crate) use annotations::{ComposedColumn, ComposedDirectoryAnnotation};
 pub(crate) use images::DecodedPluginImage;
 pub(crate) use part::{Plugins, service, sync_globally_enabled, sync_theme};
+pub(crate) use sidebar::ComposedSidebarSection;
 pub(crate) use theme_sync::{is_light_look, theme_info_from_look};
 
 use annotations::{
@@ -51,6 +54,10 @@ use bridge::{StrataHostBridge, TimerRegistry};
 use descriptors::DescriptorStore;
 #[cfg(test)]
 use descriptors::merge_descriptors;
+use sidebar::{
+    SidebarCancel, SidebarCmd, SidebarEvent, SidebarInit, SidebarPluginStore,
+    build_sidebar_manager, spawn_sidebar_worker,
+};
 use worker::{WorkerCmd, WorkerEvent, WorkerInit, load_options_from_config, spawn_worker};
 
 use crate::{
@@ -181,6 +188,10 @@ pub(crate) struct PluginService {
     annotations: RefCell<AnnotationStore>,
     global_annotation_rev: AtomicU64,
     active_cancel: Arc<ActiveJobCancel>,
+    sidebar_store: RefCell<SidebarPluginStore>,
+    global_sidebar_rev: AtomicU64,
+    sidebar_epoch: Cell<u64>,
+    sidebar_cancel: Arc<SidebarCancel>,
     next_session_id: Cell<u64>,
     pending_opens: RefCell<HashMap<u64, OpenCallback>>,
     sessions: RefCell<HashMap<u64, SessionCallback>>,
@@ -188,6 +199,8 @@ pub(crate) struct PluginService {
     worker_handle: RefCell<Option<JoinHandle<()>>>,
     annotator_tx: Sender<AnnotatorCmd>,
     annotator_handle: RefCell<Option<JoinHandle<()>>>,
+    sidebar_tx: Sender<SidebarCmd>,
+    sidebar_handle: RefCell<Option<JoinHandle<()>>>,
     #[cfg(test)]
     test_clipboard: RefCell<Option<ClipboardSink>>,
 }
@@ -225,7 +238,13 @@ fn discover_initial_managers(
     config: &PluginsConfig,
     preview_bridge: &Arc<StrataHostBridge>,
     annotator_bridge: &Arc<StrataHostBridge>,
-) -> (PluginManager, PluginManager, Arc<DescriptorStore>) {
+    sidebar_bridge: &Arc<StrataHostBridge>,
+) -> (
+    PluginManager,
+    PluginManager,
+    PluginManager,
+    Arc<DescriptorStore>,
+) {
     let roots = paths.roots();
     let load_opts = load_options_from_config(config);
 
@@ -243,20 +262,35 @@ fn discover_initial_managers(
         tracing::warn!(%err, "annotation plugin startup discovery issue");
     }
 
+    let mut sidebar_manager = build_sidebar_manager(sidebar_bridge);
+    for err in sidebar_manager.discover_dirs_for_kind(Some(PluginKind::Sidebar), &roots, &load_opts)
+    {
+        tracing::warn!(%err, "sidebar plugin startup discovery issue");
+    }
+
     let descriptors = Arc::new(DescriptorStore::new(
         preview_manager.descriptors(),
         annotator_manager.descriptors(),
+        sidebar_manager.descriptors(),
     ));
-    (preview_manager, annotator_manager, descriptors)
+    (
+        preview_manager,
+        annotator_manager,
+        sidebar_manager,
+        descriptors,
+    )
 }
 
 struct ServiceWorkers {
     descriptors: Arc<DescriptorStore>,
     active_cancel: Arc<ActiveJobCancel>,
+    sidebar_cancel: Arc<SidebarCancel>,
     worker_tx: Sender<WorkerCmd>,
     worker_handle: Option<JoinHandle<()>>,
     annotator_tx: Sender<AnnotatorCmd>,
     annotator_handle: Option<JoinHandle<()>>,
+    sidebar_tx: Sender<SidebarCmd>,
+    sidebar_handle: Option<JoinHandle<()>>,
 }
 
 fn spawn_service_workers(
@@ -269,9 +303,18 @@ fn spawn_service_workers(
     let preview_bridge = build_host_bridge(service_id, theme, &timers);
     let annotator_timers = Arc::new(TimerRegistry::new());
     let annotator_bridge = build_host_bridge(service_id, theme, &annotator_timers);
+    let sidebar_timers = Arc::new(TimerRegistry::new());
+    let sidebar_bridge = build_host_bridge(service_id, theme, &sidebar_timers);
+    sidebar_bridge.set_clipboard_allowed(false);
 
-    let (preview_manager, annotator_manager, descriptors) =
-        discover_initial_managers(paths, config, &preview_bridge, &annotator_bridge);
+    let (preview_manager, annotator_manager, sidebar_manager, descriptors) =
+        discover_initial_managers(
+            paths,
+            config,
+            &preview_bridge,
+            &annotator_bridge,
+            &sidebar_bridge,
+        );
 
     let (worker_tx, worker_handle) = spawn_worker(WorkerInit {
         service_id,
@@ -307,13 +350,34 @@ fn spawn_service_workers(
         }),
     });
 
+    let sidebar_cancel = Arc::new(SidebarCancel::new(true));
+    let (sidebar_tx, sidebar_handle) = spawn_sidebar_worker(SidebarInit {
+        service_id,
+        manager: sidebar_manager,
+        bridge: sidebar_bridge,
+        descriptors: Arc::clone(&descriptors),
+        cancel: Arc::clone(&sidebar_cancel),
+        roots: paths.roots(),
+        config: config.clone(),
+        globally_enabled: true,
+        initial_epoch: 1,
+        deliver: Arc::new(|target_id, event| {
+            glib::MainContext::default().invoke(move || {
+                dispatch_sidebar_event(target_id, event);
+            });
+        }),
+    });
+
     ServiceWorkers {
         descriptors,
         active_cancel,
+        sidebar_cancel,
         worker_tx,
         worker_handle,
         annotator_tx,
         annotator_handle,
+        sidebar_tx,
+        sidebar_handle,
     }
 }
 
@@ -323,6 +387,10 @@ impl PluginService {
         let config = load_initial_config(&paths.config_path);
         let theme = Arc::new(RwLock::new(ThemeInfo::default()));
         let workers = spawn_service_workers(service_id, &paths, &config, &theme);
+
+        let mut initial_sidebar_store = SidebarPluginStore::default();
+        initial_sidebar_store.recompose(&workers.descriptors.snapshot(), &config, true);
+        let initial_sidebar_rev = initial_sidebar_store.rev();
 
         let service = Rc::new(Self {
             id: service_id,
@@ -338,6 +406,10 @@ impl PluginService {
             annotations: RefCell::new(AnnotationStore::default()),
             global_annotation_rev: AtomicU64::new(0),
             active_cancel: workers.active_cancel,
+            sidebar_store: RefCell::new(initial_sidebar_store),
+            global_sidebar_rev: AtomicU64::new(initial_sidebar_rev),
+            sidebar_epoch: Cell::new(1),
+            sidebar_cancel: workers.sidebar_cancel,
             next_session_id: Cell::new(1),
             pending_opens: RefCell::new(HashMap::new()),
             sessions: RefCell::new(HashMap::new()),
@@ -345,6 +417,8 @@ impl PluginService {
             worker_handle: RefCell::new(workers.worker_handle),
             annotator_tx: workers.annotator_tx,
             annotator_handle: RefCell::new(workers.annotator_handle),
+            sidebar_tx: workers.sidebar_tx,
+            sidebar_handle: RefCell::new(workers.sidebar_handle),
             #[cfg(test)]
             test_clipboard: RefCell::new(None),
         });
@@ -508,31 +582,133 @@ impl PluginService {
         self.listeners.add(cb)
     }
 
+    fn bump_sidebar_epoch(&self) -> u64 {
+        let next = self.sidebar_epoch.get().wrapping_add(1).max(1);
+        self.sidebar_epoch.set(next);
+        next
+    }
+
+    fn recompose_sidebar(&self) -> bool {
+        let descriptors = self.descriptors();
+        let cfg = self.config.borrow();
+        let enabled = self.globally_enabled();
+        let mut store = self.sidebar_store.borrow_mut();
+        let changed = store.recompose(&descriptors, &cfg, enabled);
+        if changed {
+            self.global_sidebar_rev
+                .store(store.rev(), Ordering::Release);
+        }
+        changed
+    }
+
+    fn notify_sidebar_updated(&self) {
+        self.for_each_live_window(|later| {
+            later.then(|app: &mut App, tx: &mut Tx| {
+                crate::sidebar::sync_plugin_sections(app, Some(tx))
+            });
+        });
+    }
+
+    /// Returns the global monotonic revision counter for composed sidebar plugin sections.
+    pub(crate) fn global_sidebar_rev(&self) -> u64 {
+        self.global_sidebar_rev.load(Ordering::Acquire)
+    }
+
+    /// Returns the current ordered, globally capped sidebar plugin sections.
+    pub(crate) fn composed_sidebar_sections(&self) -> Arc<Vec<ComposedSidebarSection>> {
+        if !self.globally_enabled() {
+            return Arc::new(Vec::new());
+        }
+        self.sidebar_store.borrow().sections()
+    }
+
+    /// Persists the collapsed state for a sidebar plugin section and updates all live windows.
+    pub(crate) fn set_sidebar_section_collapsed(
+        &self,
+        plugin_id: &str,
+        section_id: &str,
+        collapsed: bool,
+    ) {
+        {
+            let mut cfg = self.config.borrow_mut();
+            cfg.set_sidebar_section_collapsed(plugin_id, section_id.to_owned(), collapsed);
+        }
+        self.bump_ui_config_revision();
+        self.save_config_async();
+        if self.recompose_sidebar() {
+            self.notify_sidebar_updated();
+            crate::host::queues::wake_pending();
+        }
+    }
+
+    /// Requests an immediate sidebar refresh for `plugin_id`.
+    pub(crate) fn refresh_sidebar_plugin(&self, plugin_id: &str, trigger: SidebarRefreshTrigger) {
+        if !self.globally_enabled() {
+            return;
+        }
+        let _ = self.sidebar_tx.send(SidebarCmd::RefreshPlugin {
+            plugin_id: plugin_id.to_owned(),
+            trigger,
+            epoch: self.sidebar_epoch.get(),
+        });
+    }
+
+    /// Dispatches a user-initiated `M.on_sidebar_action` hook on the sidebar worker.
+    pub(crate) fn invoke_sidebar_action(
+        &self,
+        plugin_id: &str,
+        section_id: &str,
+        item_id: &str,
+        action_id: &str,
+        window_id: u64,
+    ) {
+        if !self.globally_enabled() {
+            return;
+        }
+        let _ = self.sidebar_tx.send(SidebarCmd::InvokeAction {
+            plugin_id: plugin_id.to_owned(),
+            section_id: section_id.to_owned(),
+            item_id: item_id.to_owned(),
+            action_id: action_id.to_owned(),
+            window_id,
+            action_epoch: self.sidebar_epoch.get(),
+        });
+    }
+
     /// Sets the global `Preferences::plugins_enabled` gate mirrored from settings.
     ///
-    /// When toggled `false`, cancels in-flight annotator jobs, clears `AnnotationStore`, drops
-    /// all active `ScopeWatcher` watches, and notifies registered windows. When toggled `true`,
-    /// re-syncs all live windows' visible directories.
+    /// When toggled `false`, cancels in-flight annotator and sidebar jobs, clears cached stores,
+    /// drops active `ScopeWatcher` watches, and notifies registered windows. When toggled `true`,
+    /// re-syncs all live windows' visible directories and sidebar plugins.
     pub(crate) fn set_globally_enabled(&self, enabled: bool) {
         let prev = self.globally_enabled.swap(enabled, Ordering::AcqRel);
         if prev == enabled {
             return;
         }
+        let sidebar_epoch = self.bump_sidebar_epoch();
         self.active_cancel.set_globally_enabled(enabled);
+        self.sidebar_cancel.set_globally_enabled(enabled);
         let _ = self
             .annotator_tx
             .send(AnnotatorCmd::SetGloballyEnabled(enabled));
+        let _ = self.sidebar_tx.send(SidebarCmd::SetGloballyEnabled {
+            enabled,
+            epoch: sidebar_epoch,
+        });
 
         if !enabled {
             if self.annotations.borrow_mut().clear() {
                 self.global_annotation_rev
                     .store(self.annotations.borrow().global_rev(), Ordering::Release);
             }
+            self.sidebar_store.borrow_mut().clear_snapshots();
+            self.recompose_sidebar();
             self.for_each_live_window(|later| {
                 later.then(|app: &mut App, tx: &mut Tx| {
                     app.plugins.clear_local_annotations();
                     crate::sort::clear_all_plugin_sorts(app, tx);
                     crate::list::sync_plugin_columns(app);
+                    crate::sidebar::sync_plugin_sections(app, Some(tx));
                     true
                 });
             });
@@ -543,6 +719,9 @@ impl PluginService {
             let _ = self
                 .annotator_tx
                 .send(AnnotatorCmd::SyncVisibleDirs { targets: union });
+            if self.recompose_sidebar() {
+                self.notify_sidebar_updated();
+            }
             crate::host::queues::wake_pending();
         }
     }
@@ -585,10 +764,14 @@ impl PluginService {
         }
     }
 
-    /// Signals that a Strata window regained focus (1s per-root cooldown on annotator).
+    /// Signals that a Strata window regained focus (1s per-root cooldown on annotator,
+    /// 10s cooldown on sidebar worker).
     pub(crate) fn on_window_focused(&self) {
         if self.globally_enabled() {
             let _ = self.annotator_tx.send(AnnotatorCmd::WindowFocused);
+            let _ = self.sidebar_tx.send(SidebarCmd::WindowFocused {
+                epoch: self.sidebar_epoch.get(),
+            });
         }
     }
 
@@ -623,11 +806,19 @@ impl PluginService {
         self.window_visible_dirs.borrow().len()
     }
 
-    /// Enables or disables plugin `id`, persisting to `plugins.toml` and updating both workers.
+    /// Enables or disables plugin `id`, persisting to `plugins.toml` and updating all workers.
     pub(crate) fn set_enabled(&self, id: &str, enabled: bool) {
         {
             let mut cfg = self.config.borrow_mut();
             cfg.set_enabled(id, enabled);
+        }
+        let sidebar_epoch = self.bump_sidebar_epoch();
+        if !enabled {
+            self.sidebar_cancel.cancel_plugin(id);
+            self.sidebar_store.borrow_mut().remove_plugin(id);
+        }
+        if self.recompose_sidebar() {
+            self.notify_sidebar_updated();
         }
         self.bump_ui_config_revision();
         self.save_config_async();
@@ -638,6 +829,11 @@ impl PluginService {
         let _ = self.annotator_tx.send(AnnotatorCmd::SetEnabled {
             plugin_id: id.to_owned(),
             enabled,
+        });
+        let _ = self.sidebar_tx.send(SidebarCmd::SetEnabled {
+            plugin_id: id.to_owned(),
+            enabled,
+            epoch: sidebar_epoch,
         });
     }
 
@@ -670,7 +866,12 @@ impl PluginService {
         });
         let _ = self.annotator_tx.send(AnnotatorCmd::SetSetting {
             plugin_id: id.to_owned(),
+            overrides: overrides.clone(),
+        });
+        let _ = self.sidebar_tx.send(SidebarCmd::SetSetting {
+            plugin_id: id.to_owned(),
             overrides,
+            epoch: self.sidebar_epoch.get(),
         });
     }
 
@@ -688,31 +889,57 @@ impl PluginService {
         let _ = self.annotator_tx.send(AnnotatorCmd::ResetSettings {
             plugin_id: id.to_owned(),
         });
+        let _ = self.sidebar_tx.send(SidebarCmd::ResetSettings {
+            plugin_id: id.to_owned(),
+            epoch: self.sidebar_epoch.get(),
+        });
     }
 
-    /// Re-discovers all plugins and reloads every enabled VM on both worker threads.
+    /// Re-discovers all plugins and reloads every enabled VM on all worker threads.
     pub(crate) fn reload_all(&self) {
         let cfg = self.config.borrow().clone();
         let roots = self.paths.roots();
+        let sidebar_epoch = self.bump_sidebar_epoch();
+        self.sidebar_cancel.cancel_running();
+        self.sidebar_store.borrow_mut().clear_snapshots();
+        if self.recompose_sidebar() {
+            self.notify_sidebar_updated();
+        }
         let _ = self.worker_tx.send(WorkerCmd::ReloadAll {
             roots: roots.clone(),
             config: cfg.clone(),
             reply: None,
         });
         let _ = self.annotator_tx.send(AnnotatorCmd::ReloadAll {
+            roots: roots.clone(),
+            config: cfg.clone(),
+            reply: None,
+        });
+        let _ = self.sidebar_tx.send(SidebarCmd::ReloadAll {
             roots,
             config: cfg,
+            epoch: sidebar_epoch,
             reply: None,
         });
     }
 
     /// Reloads a single plugin's `manifest.toml` and entry script in a fresh sandboxed VM.
     pub(crate) fn reload_plugin(&self, id: &str) {
+        let sidebar_epoch = self.bump_sidebar_epoch();
+        self.sidebar_cancel.cancel_plugin(id);
+        self.sidebar_store.borrow_mut().remove_plugin(id);
+        if self.recompose_sidebar() {
+            self.notify_sidebar_updated();
+        }
         let _ = self.worker_tx.send(WorkerCmd::ReloadPlugin {
             plugin_id: id.to_owned(),
         });
         let _ = self.annotator_tx.send(AnnotatorCmd::ReloadPlugin {
             plugin_id: id.to_owned(),
+        });
+        let _ = self.sidebar_tx.send(SidebarCmd::ReloadPlugin {
+            plugin_id: id.to_owned(),
+            epoch: sidebar_epoch,
         });
     }
 
@@ -728,9 +955,13 @@ impl PluginService {
         });
         *self.config.borrow_mut() = fresh.clone();
         self.bump_ui_config_revision();
+        let sidebar_epoch = self.bump_sidebar_epoch();
+        self.sidebar_cancel.cancel_running();
+        self.sidebar_store.borrow_mut().clear_snapshots();
         let roots = self.paths.roots();
         let (worker_tx_reply, worker_rx_reply) = mpsc::channel();
         let (ann_tx_reply, ann_rx_reply) = mpsc::channel();
+        let (sidebar_tx_reply, sidebar_rx_reply) = mpsc::channel();
         let worker_sent = self
             .worker_tx
             .send(WorkerCmd::ReloadAll {
@@ -742,9 +973,18 @@ impl PluginService {
         let ann_sent = self
             .annotator_tx
             .send(AnnotatorCmd::ReloadAll {
+                roots: roots.clone(),
+                config: fresh.clone(),
+                reply: Some(ann_tx_reply),
+            })
+            .is_ok();
+        let sidebar_sent = self
+            .sidebar_tx
+            .send(SidebarCmd::ReloadAll {
                 roots,
                 config: fresh,
-                reply: Some(ann_tx_reply),
+                epoch: sidebar_epoch,
+                reply: Some(sidebar_tx_reply),
             })
             .is_ok();
         if worker_sent {
@@ -752,6 +992,12 @@ impl PluginService {
         }
         if ann_sent {
             let _ = ann_rx_reply.recv_timeout(PORTAL_RELOAD_WAIT);
+        }
+        if sidebar_sent {
+            let _ = sidebar_rx_reply.recv_timeout(PORTAL_RELOAD_WAIT);
+        }
+        if self.recompose_sidebar() {
+            self.notify_sidebar_updated();
         }
     }
 
@@ -945,15 +1191,34 @@ impl PluginService {
         });
     }
 
-    fn register_window(&self, window_id: u64, later: WeakLater<App>) {
-        let mut windows = self.windows.borrow_mut();
-        windows.retain(|_, w| w.is_live());
-        windows.insert(window_id, later);
+    pub(super) fn register_window(&self, window_id: u64, later: WeakLater<App>) {
+        let count = {
+            let mut windows = self.windows.borrow_mut();
+            windows.retain(|_, w| w.is_live());
+            windows.insert(window_id, later);
+            windows.len()
+        };
+        self.sidebar_cancel.set_active_windows(count);
+        let _ = self.sidebar_tx.send(SidebarCmd::SetActiveWindows {
+            count,
+            epoch: self.sidebar_epoch.get(),
+        });
     }
 
-    /// Unregisters a closing window so its visible directories no longer pin `ScopeWatcher` watches.
+    /// Unregisters a closing window so its visible directories no longer pin `ScopeWatcher` watches
+    /// and sidebar polling pauses once zero windows remain.
     pub(crate) fn unregister_window(&self, window_id: u64) {
-        self.windows.borrow_mut().remove(&window_id);
+        let count = {
+            let mut windows = self.windows.borrow_mut();
+            windows.remove(&window_id);
+            windows.retain(|_, w| w.is_live());
+            windows.len()
+        };
+        self.sidebar_cancel.set_active_windows(count);
+        let _ = self.sidebar_tx.send(SidebarCmd::SetActiveWindows {
+            count,
+            epoch: self.sidebar_epoch.get(),
+        });
         let removed = self.window_visible_dirs.borrow_mut().remove(&window_id);
         if removed.is_some() {
             let union = self.collect_visible_union();
@@ -1022,25 +1287,47 @@ impl PluginService {
             WorkerEvent::WatcherChange(change) => {
                 match &change {
                     PluginChange::ReloadedAll => {
+                        let roots = self.paths.roots();
+                        let config = self.config.borrow().clone();
+                        let sidebar_epoch = self.bump_sidebar_epoch();
+                        self.sidebar_cancel.cancel_running();
                         let _ = self.annotator_tx.send(AnnotatorCmd::ReloadAll {
-                            roots: self.paths.roots(),
-                            config: self.config.borrow().clone(),
+                            roots: roots.clone(),
+                            config: config.clone(),
+                            reply: None,
+                        });
+                        let _ = self.sidebar_tx.send(SidebarCmd::ReloadAll {
+                            roots,
+                            config,
+                            epoch: sidebar_epoch,
                             reply: None,
                         });
                     }
                     PluginChange::PluginReloaded { plugin_id } => {
+                        let sidebar_epoch = self.bump_sidebar_epoch();
+                        self.sidebar_cancel.cancel_plugin(plugin_id);
                         let _ = self.annotator_tx.send(AnnotatorCmd::ReloadPlugin {
                             plugin_id: plugin_id.clone(),
+                        });
+                        let _ = self.sidebar_tx.send(SidebarCmd::ReloadPlugin {
+                            plugin_id: plugin_id.clone(),
+                            epoch: sidebar_epoch,
                         });
                     }
                     _ => {}
                 }
                 self.listeners.notify(|cb| cb(change.clone()));
             }
-            WorkerEvent::AnnotationsOnlyReloaded { plugin_id } => {
-                let _ = self
-                    .annotator_tx
-                    .send(AnnotatorCmd::ReloadPlugin { plugin_id });
+            WorkerEvent::NonPreviewReloaded { plugin_id } => {
+                let sidebar_epoch = self.bump_sidebar_epoch();
+                self.sidebar_cancel.cancel_plugin(&plugin_id);
+                let _ = self.annotator_tx.send(AnnotatorCmd::ReloadPlugin {
+                    plugin_id: plugin_id.clone(),
+                });
+                let _ = self.sidebar_tx.send(SidebarCmd::ReloadPlugin {
+                    plugin_id,
+                    epoch: sidebar_epoch,
+                });
             }
             WorkerEvent::OpenFinished {
                 session_id,
@@ -1127,6 +1414,143 @@ impl PluginService {
         crate::host::queues::wake_pending();
     }
 
+    fn handle_sidebar_event(&self, event: SidebarEvent) {
+        match event {
+            SidebarEvent::SnapshotUpdated {
+                plugin_id,
+                snapshot,
+                epoch,
+            } => {
+                if epoch != self.sidebar_epoch.get() || !self.globally_enabled() {
+                    return;
+                }
+                if !self.is_sidebar_plugin_effectively_enabled(&plugin_id) {
+                    return;
+                }
+                self.sidebar_store
+                    .borrow_mut()
+                    .upsert_snapshot(plugin_id, snapshot);
+                if self.recompose_sidebar() {
+                    self.notify_sidebar_updated();
+                }
+            }
+            SidebarEvent::PluginCleared { plugin_id, epoch } => {
+                if epoch != self.sidebar_epoch.get() {
+                    return;
+                }
+                self.sidebar_store.borrow_mut().remove_plugin(&plugin_id);
+                if self.recompose_sidebar() {
+                    self.notify_sidebar_updated();
+                }
+            }
+            SidebarEvent::ActionCompleted {
+                plugin_id,
+                action_epoch,
+                window_id,
+                open_uri,
+                copy_text,
+            } => {
+                self.handle_sidebar_action_completed(
+                    &plugin_id,
+                    action_epoch,
+                    window_id,
+                    open_uri,
+                    copy_text,
+                );
+            }
+            SidebarEvent::Change(change) => {
+                if self.recompose_sidebar() {
+                    self.notify_sidebar_updated();
+                }
+                self.listeners.notify(|cb| cb(change.clone()));
+            }
+            SidebarEvent::Wake => {
+                if self.recompose_sidebar() {
+                    self.notify_sidebar_updated();
+                }
+            }
+        }
+        crate::host::queues::wake_pending();
+    }
+
+    fn is_sidebar_plugin_effectively_enabled(&self, plugin_id: &str) -> bool {
+        let descriptors = self.descriptors();
+        let Some(desc) = descriptors.iter().find(|d| d.manifest.id == plugin_id) else {
+            return false;
+        };
+        if !desc.manifest.has_kind(PluginKind::Sidebar)
+            || !matches!(desc.health, PluginHealth::Active)
+        {
+            return false;
+        }
+        let is_bundled = matches!(desc.source, PluginSource::Bundled);
+        self.config
+            .borrow()
+            .effective_enabled(plugin_id, is_bundled, desc.manifest.default_enabled)
+    }
+
+    fn handle_sidebar_action_completed(
+        &self,
+        plugin_id: &str,
+        action_epoch: u64,
+        window_id: u64,
+        open_uri: Option<String>,
+        copy_text: Option<String>,
+    ) {
+        if action_epoch != self.sidebar_epoch.get() || !self.globally_enabled() {
+            return;
+        }
+        let descriptors = self.descriptors();
+        let Some(desc) = descriptors.iter().find(|d| d.manifest.id == plugin_id) else {
+            return;
+        };
+        let is_bundled = matches!(desc.source, PluginSource::Bundled);
+        let enabled = self.config.borrow().effective_enabled(
+            plugin_id,
+            is_bundled,
+            desc.manifest.default_enabled,
+        );
+        if !enabled || !matches!(desc.health, PluginHealth::Active) {
+            return;
+        }
+        let target_later = {
+            let mut windows = self.windows.borrow_mut();
+            windows.retain(|_, w| w.is_live());
+            windows.get(&window_id).and_then(WeakLater::upgrade)
+        };
+        let Some(later) = target_later else {
+            return;
+        };
+        let allowed_copy =
+            copy_text.filter(|_| desc.manifest.has_capability(Capability::Clipboard));
+        #[cfg(test)]
+        let allowed_copy = if let (Some(text), Some(sink)) =
+            (allowed_copy.as_ref(), self.test_clipboard.borrow().as_ref())
+        {
+            sink(text.clone());
+            None
+        } else {
+            allowed_copy
+        };
+        if allowed_copy.is_none() && open_uri.is_none() {
+            return;
+        }
+        later.then(move |app: &mut App, tx: &mut Tx| {
+            if let Some(text) = allowed_copy {
+                app.clipboard.write_text(&text);
+            }
+            if let Some(raw_uri) = open_uri
+                && let Some(loc) =
+                    crate::sidebar::resolve_plugin_uri(&raw_uri, app.browser.is_chooser_mode())
+            {
+                app.browser.navigate_location(loc, false);
+                crate::shell::settle(app, tx);
+                return true;
+            }
+            false
+        });
+    }
+
     fn handle_clipboard_copy(&self, text: String) {
         #[cfg(test)]
         if let Some(sink) = self.test_clipboard.borrow().as_ref().cloned() {
@@ -1151,12 +1575,17 @@ impl PluginService {
 impl Drop for PluginService {
     fn drop(&mut self) {
         self.active_cancel.cancel_all();
+        self.sidebar_cancel.cancel_all();
         let _ = self.worker_tx.send(WorkerCmd::Shutdown);
         let _ = self.annotator_tx.send(AnnotatorCmd::Shutdown);
+        let _ = self.sidebar_tx.send(SidebarCmd::Shutdown);
         if let Some(handle) = self.worker_handle.borrow_mut().take() {
             let _ = handle.join();
         }
         if let Some(handle) = self.annotator_handle.borrow_mut().take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.sidebar_handle.borrow_mut().take() {
             let _ = handle.join();
         }
         let id = self.id;
@@ -1179,6 +1608,13 @@ fn dispatch_annotator_event(service_id: u64, event: AnnotatorEvent) {
     let service = SERVICES.with(|map| map.borrow().get(&service_id).and_then(Weak::upgrade));
     if let Some(service) = service {
         service.handle_annotator_event(event);
+    }
+}
+
+fn dispatch_sidebar_event(service_id: u64, event: SidebarEvent) {
+    let service = SERVICES.with(|map| map.borrow().get(&service_id).and_then(Weak::upgrade));
+    if let Some(service) = service {
+        service.handle_sidebar_event(event);
     }
 }
 

@@ -341,8 +341,10 @@ fn plugin_chips_row(look: &Look, desc: &PluginDescriptor) -> Option<El> {
     push_kind_chips(look, desc, &mut chips);
     push_preview_chips(look, desc, &mut chips);
     push_annotation_chips(look, desc, &mut chips);
+    push_sidebar_chips(look, desc, &mut chips);
     push_capability_chips(look, desc, &mut chips);
     push_process_chips(look, desc, &mut chips);
+    push_unix_http_chips(look, desc, &mut chips);
     if chips.is_empty() {
         return None;
     }
@@ -362,6 +364,9 @@ fn push_kind_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
     }
     if desc.manifest.has_kind(PluginKind::Annotations) {
         chips.push(badge_pill(look, tr("Annotations"), BadgeTone::Muted));
+    }
+    if desc.manifest.has_kind(PluginKind::Sidebar) {
+        chips.push(badge_pill(look, tr("Sidebar"), BadgeTone::Muted));
     }
 }
 
@@ -400,6 +405,18 @@ fn push_annotation_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<E
     }
 }
 
+fn push_sidebar_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
+    let Some(sidebar) = &desc.manifest.sidebar else {
+        return;
+    };
+    for section in &sidebar.sections {
+        let title = manifest_text(desc.source, &section.title);
+        if !title.is_empty() {
+            chips.push(badge_pill(look, title, BadgeTone::Muted));
+        }
+    }
+}
+
 fn push_capability_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
     for cap in &desc.manifest.capabilities {
         let (label, tone) = capability_chip(*cap);
@@ -431,11 +448,46 @@ fn push_process_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>)
     }
 }
 
+fn push_unix_http_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
+    let Some(policy) = &desc.manifest.unix_http else {
+        return;
+    };
+    let mut sockets = Vec::new();
+    for sock in &policy.allowed_sockets {
+        let trimmed = sock.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let label = std::path::Path::new(trimmed)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(trimmed);
+        if !sockets.contains(&label) {
+            sockets.push(label);
+        }
+    }
+    if !sockets.is_empty() {
+        chips.push(badge_pill(look, sockets.join(", "), BadgeTone::Warning));
+    }
+    let paths: Vec<&str> = policy
+        .allowed_paths
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .collect();
+    if !paths.is_empty() {
+        chips.push(badge_pill(look, paths.join(", "), BadgeTone::Muted));
+    }
+}
+
 fn capability_chip(cap: Capability) -> (String, BadgeTone) {
     match cap {
         Capability::Clipboard => (tr("plugin_capability.clipboard"), BadgeTone::Muted),
         Capability::Fs => (tr("plugin_capability.fs"), BadgeTone::Muted),
         Capability::Timer => (tr("plugin_capability.timer"), BadgeTone::Muted),
         Capability::Process => (tr("plugin_capability.process"), BadgeTone::Warning),
+        Capability::UnixHttp => (tr("plugin_capability.unix_http"), BadgeTone::Warning),
     }
 }
