@@ -12,9 +12,11 @@ use serde_json::{Map, Value};
 use crate::{
     DEFAULT_LAYOUT, QA_ENVIRONMENT, REPOSITORY, RUNNER_COMMANDS, RUNNER_OWNED_ENVIRONMENT, STEP_IF,
     STEP_MODES, STEP_UNLESS, STEP_VARIANTS, STEP_WHEN, XDG_DIRECTORIES,
-    fixture::{expand_tree, fixed_fixture_name, manifest},
+    fixture::{GitRepoFixture, expand_tree, fixed_fixture_name, manifest},
     fs_check::FsStep,
-    harness, protocol,
+    harness,
+    plugin_step::PluginStep,
+    protocol,
     run::run_scenario,
     unit_tests::UNIT_TESTS,
     variables::{run_name, runs},
@@ -63,6 +65,10 @@ pub(crate) struct Header {
     pub(crate) variants: Vec<Variant>,
     pub(crate) tree: Option<Value>,
     #[serde(default)]
+    pub(crate) git_repo: Option<GitRepoFixture>,
+    #[serde(default)]
+    pub(crate) git_repos: Vec<GitRepoFixture>,
+    #[serde(default)]
     pub(crate) images: BTreeMap<String, Image>,
     #[serde(default)]
     pub(crate) setup: Vec<Value>,
@@ -87,6 +93,16 @@ impl Header {
     /// Which host `variant` runs on: the variant's override if set, else the scenario's own.
     pub(crate) fn host(&self, variant: &Variant) -> Host {
         variant.host.unwrap_or(self.host)
+    }
+
+    /// All `git_repo` / `git_repos` fixtures declared for this run, header first then variant.
+    pub(crate) fn git_repos_for<'a>(&'a self, variant: &'a Variant) -> Vec<&'a GitRepoFixture> {
+        self.git_repo
+            .iter()
+            .chain(&self.git_repos)
+            .chain(&variant.git_repo)
+            .chain(&variant.git_repos)
+            .collect()
     }
 }
 
@@ -136,6 +152,10 @@ pub(crate) struct Variant {
     #[serde(default)]
     pub(crate) vars: BTreeMap<String, String>,
     pub(crate) tree: Option<Value>,
+    #[serde(default)]
+    pub(crate) git_repo: Option<GitRepoFixture>,
+    #[serde(default)]
+    pub(crate) git_repos: Vec<GitRepoFixture>,
     #[serde(default)]
     pub(crate) setup: Vec<Value>,
     #[serde(default)]
@@ -318,24 +338,14 @@ pub(crate) fn load_scenario(path: &Path) -> Result<Scenario, String> {
     ) {
         expand_tree(tree, &manifest())?;
     }
+    check_git_repos(&header)?;
     for (index, step) in header
         .setup
         .iter()
         .chain(header.variants.iter().flat_map(|variant| &variant.setup))
         .enumerate()
     {
-        let parsed: FsStep = serde_json::from_value(step.clone())
-            .map_err(|error| format!("setup {}: invalid fs step: {error}", index + 1))?;
-        if !parsed.fs.acts()
-            || parsed.timeout_ms.is_some()
-            || parsed.hold_ms.is_some()
-            || parsed.message.is_some()
-        {
-            return Err(format!(
-                "setup {}: setup takes fs actions only, such as write or chmod",
-                index + 1
-            ));
-        }
+        check_setup_step(index + 1, step)?;
     }
     for (index, step) in header
         .teardown
@@ -484,6 +494,49 @@ pub(crate) fn load_scenario(path: &Path) -> Result<Scenario, String> {
 fn check_labels(header: &Header) -> Result<(), String> {
     if let Some(quality) = &header.quality {
         check_quality(quality)?;
+    }
+    Ok(())
+}
+
+fn check_git_repos(header: &Header) -> Result<(), String> {
+    if header.git_repo.is_some() && !header.git_repos.is_empty() {
+        return Err("header uses both git_repo and git_repos; pick one".to_owned());
+    }
+    for repo in header.git_repo.iter().chain(&header.git_repos) {
+        repo.check()?;
+    }
+    for variant in &header.variants {
+        if variant.git_repo.is_some() && !variant.git_repos.is_empty() {
+            return Err(format!(
+                "variant {:?} uses both git_repo and git_repos; pick one",
+                variant.id
+            ));
+        }
+        for repo in variant.git_repo.iter().chain(&variant.git_repos) {
+            repo.check()?;
+        }
+    }
+    Ok(())
+}
+
+fn check_setup_step(number: usize, step: &Value) -> Result<(), String> {
+    if step.get("plugin").is_some() {
+        let parsed: PluginStep = serde_json::from_value(step.clone())
+            .map_err(|error| format!("setup {number}: invalid plugin step: {error}"))?;
+        return parsed
+            .check()
+            .map_err(|error| format!("setup {number}: {error}"));
+    }
+    let parsed: FsStep = serde_json::from_value(step.clone())
+        .map_err(|error| format!("setup {number}: invalid fs step: {error}"))?;
+    if !parsed.fs.acts()
+        || parsed.timeout_ms.is_some()
+        || parsed.hold_ms.is_some()
+        || parsed.message.is_some()
+    {
+        return Err(format!(
+            "setup {number}: setup takes fs actions or plugin steps only"
+        ));
     }
     Ok(())
 }

@@ -12,17 +12,20 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    CONTROLLER_PANIC,
+    CONTROLLER_PANIC, SeedPaths, bundled_plugins_dir,
     drive::{file_failure, wait_for_fs},
-    fixture::{expand_tree, manifest},
+    fixture::{GitRepoFixture, expand_tree, manifest, seed_git_repo},
     fs_check::{FsState, FsStep, contained},
     isobmff::check_brand,
     peers,
+    plugin_step::{PluginPaths, PluginStep},
     process::wait_for_exit,
     run::Outcome,
+    run_uses_plugins,
     runner_steps::ProcStep,
     scenario::{Header, Scenario},
     screen::{DREW_NOTHING, snap_succeeded, step_text, take_last, write_offscreen},
+    seed,
     steps::{check_step, increment, run_steps, unknown_variable},
     variables::{placeholders, runs, substitute_text, unescape, variables},
 };
@@ -126,6 +129,7 @@ pub(crate) fn variables_notes_and_step_schema_validation() {
         r#"{"proc":{"kill":7},"timeout_ms":0}"#,
         r#"{"restart":{"plain":true,"directory":"/tmp/x"}}"#,
         r#"{"restart":{"env":{"DISPLAY":":1"}}}"#,
+        r#"{"restart":{"env":{"STRATA_BUNDLED_PLUGINS_DIR":"/tmp/x"}}}"#,
         r#"{"each":"names","as":"n","step":{"fs":{"path":"a","exists":true}}}"#,
         r#"{"portal_response":{"done":false,"status":0}}"#,
     ] {
@@ -300,4 +304,384 @@ pub(crate) fn heif_brand_process_exit_and_screen_fallback() {
     let closing = dir.path().join("closing.png");
     take_last(None, &closing, false).expect("fallback");
     assert!(!closing.exists() && dir.path().join("closing.txt").is_file());
+}
+
+pub(crate) fn plugin_step_and_seed_isolation() {
+    check_plugin_step_validation();
+    check_plugin_step_execution();
+    check_seed_plugin_defaults();
+}
+
+fn check_plugin_step_validation() {
+    for good in [
+        r#"{"plugin":{"enable":"strata.git-status"}}"#,
+        r#"{"plugin":{"enable":"strata.git-status","settings":{"chip_style":"dots","timeout_ms":2500}}}"#,
+        r#"{"plugin":{"add":"test.custom","files":{"manifest.toml":"id = \"test.custom\"\n","sub/mod.luau":"return {}\n"}}}"#,
+        r#"{"plugin":{"add":"test.custom","files":{"init.luau":"return {}\n"},"enabled":false,"settings":{"flag":true}}}"#,
+        r#"{"plugin":{"disable":"strata.git-status"}}"#,
+    ] {
+        assert!(check_step(&j(good)).is_ok(), "{good}");
+    }
+    for bad in [
+        r#"{"plugin":{}}"#,
+        r#"{"plugin":{"enable":"a","disable":"b"}}"#,
+        r#"{"plugin":{"enable":"../escape"}}"#,
+        r#"{"plugin":{"enable":"a/b"}}"#,
+        r#"{"plugin":{"enable":"a\\b"}}"#,
+        r#"{"plugin":{"enable":"a..b"}}"#,
+        r#"{"plugin":{"enable":"."}}"#,
+        r#"{"plugin":{"enable":""}}"#,
+        r#"{"plugin":{"enable":"ok","files":{"a":"b"}}}"#,
+        r#"{"plugin":{"enable":"ok","enabled":true}}"#,
+        r#"{"plugin":{"enable":"ok","settings":{"bad":null}}}"#,
+        r#"{"plugin":{"add":"ok"}}"#,
+        r#"{"plugin":{"add":"ok","files":{}}}"#,
+        r#"{"plugin":{"add":"ok","files":{"../escape":"x"}}}"#,
+        r#"{"plugin":{"add":"ok","files":{"/abs.luau":"x"}}}"#,
+        r#"{"plugin":{"add":"ok","files":{"sub//a.luau":"x"}}}"#,
+        r#"{"plugin":{"add":"ok","files":{"sub/":"x"}}}"#,
+        r#"{"plugin":{"add":"ok","files":{"a\\b.luau":"x"}}}"#,
+        r#"{"plugin":{"disable":"ok","settings":{"k":1}}}"#,
+        r#"{"plugin":{"disable":"ok","enabled":false}}"#,
+        r#"{"plugin":{"disable":"ok","extra":1}}"#,
+    ] {
+        assert!(check_step(&j(bad)).is_err(), "{bad}");
+    }
+}
+
+fn check_plugin_step_execution() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let home = dir.path().join("home");
+    let bundled_src = dir.path().join("bundled-src");
+    let bundled_dst = bundled_plugins_dir(&home, true);
+    fs::create_dir_all(bundled_src.join("demo.bundled/lib")).expect("src dir");
+    fs::write(
+        bundled_src.join("demo.bundled/manifest.toml"),
+        "id = \"demo.bundled\"\n",
+    )
+    .expect("manifest");
+    fs::write(bundled_src.join("demo.bundled/lib/util.luau"), "return 1\n").expect("util");
+    fs::create_dir_all(bundled_src.join("bad.symlink")).expect("symlink dir");
+    std::os::unix::fs::symlink(
+        bundled_src.join("demo.bundled/manifest.toml"),
+        bundled_src.join("bad.symlink/link.toml"),
+    )
+    .expect("symlink");
+
+    let paths = PluginPaths {
+        home: &home,
+        bundled_dst: &bundled_dst,
+        bundled_src_root: &bundled_src,
+    };
+    for bad in [
+        r#"{"plugin":{"enable":"no.such.plugin"}}"#,
+        r#"{"plugin":{"enable":"bad.symlink"}}"#,
+    ] {
+        let step: PluginStep = serde_json::from_str(bad).expect(bad);
+        assert!(step.run_in(&paths).is_err(), "{bad}");
+    }
+    for ok in [
+        r#"{"plugin":{"enable":"demo.bundled","settings":{"chip_style":"dots","limit":4}}}"#,
+        r#"{"plugin":{"add":"user.plain","files":{"init.luau":"return {}\n"},"enabled":true}}"#,
+        r#"{"plugin":{"add":"user.cfg","files":{"sub/a.luau":"-- a\n"},"enabled":false,"settings":{"mode":"compact"}}}"#,
+        r#"{"plugin":{"disable":"demo.bundled"}}"#,
+    ] {
+        let step: PluginStep = serde_json::from_str(ok).expect(ok);
+        step.run_in(&paths).expect(ok);
+    }
+    assert_eq!(
+        fs::read_to_string(bundled_dst.join("demo.bundled/lib/util.luau")).expect("copied"),
+        "return 1\n"
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("config/strata/plugins/user.plain/init.luau")).expect("user"),
+        "return {}\n"
+    );
+    assert_plugins_toml_state(&home);
+
+    let reenable: PluginStep = serde_json::from_str(
+        r#"{"plugin":{"add":"user.cfg","files":{"sub/a.luau":"-- b\n"},"enabled":true}}"#,
+    )
+    .expect("reenable");
+    reenable.run_in(&paths).expect("run reenable");
+    let parsed: toml::Table =
+        toml::from_str(&fs::read_to_string(home.join("config/strata/plugins.toml")).expect("toml"))
+            .expect("parse");
+    assert_eq!(
+        parsed["plugins"]["user.cfg"]["enabled"].as_bool(),
+        Some(true)
+    );
+
+    let real_enable: PluginStep =
+        serde_json::from_str(r#"{"plugin":{"enable":"strata.hex-inspector"}}"#).expect("real");
+    real_enable
+        .run(&home, &bundled_dst)
+        .expect("real repo bundled plugin");
+    assert!(
+        bundled_dst
+            .join("strata.hex-inspector/manifest.toml")
+            .is_file()
+    );
+}
+
+fn assert_plugins_toml_state(home: &Path) {
+    let toml_text =
+        fs::read_to_string(home.join("config/strata/plugins.toml")).expect("plugins.toml");
+    let parsed: toml::Table = toml::from_str(&toml_text).expect("parse plugins.toml");
+    let plugins = parsed["plugins"].as_table().expect("plugins table");
+    assert!(!plugins.contains_key("user.plain"));
+    assert_eq!(plugins["demo.bundled"]["enabled"].as_bool(), Some(false));
+    assert_eq!(
+        plugins["demo.bundled"]["settings"]["chip_style"].as_str(),
+        Some("dots")
+    );
+    assert_eq!(
+        plugins["demo.bundled"]["settings"]["limit"].as_integer(),
+        Some(4)
+    );
+    assert_eq!(plugins["user.cfg"]["enabled"].as_bool(), Some(false));
+    assert_eq!(
+        plugins["user.cfg"]["settings"]["mode"].as_str(),
+        Some("compact")
+    );
+}
+
+fn check_seed_plugin_defaults() {
+    let m = manifest();
+    let cases = [
+        (
+            r#"{"scenario":"ex","modes":["list"]}"#,
+            vec![],
+            "empty-bundled-plugins",
+            false,
+        ),
+        (
+            r#"{"scenario":"ex","modes":["list"],"setup":[{"plugin":{"enable":"strata.git-status"}}]}"#,
+            vec![],
+            "qa-bundled-plugins",
+            true,
+        ),
+        (
+            r#"{"scenario":"ex","modes":["list"],"setup":[{"plugin":{"add":"u.p","files":{"init.luau":"return {}"}}}]}"#,
+            vec![],
+            "qa-bundled-plugins",
+            true,
+        ),
+        (
+            r#"{"scenario":"ex","modes":["list"],"prefs":{"plugins_enabled":false},"setup":[{"plugin":{"enable":"strata.git-status"}}]}"#,
+            vec![],
+            "qa-bundled-plugins",
+            false,
+        ),
+        (
+            r#"{"scenario":"ex","modes":["list"],"setup":[{"plugin":{"disable":"strata.git-status"}}]}"#,
+            vec![],
+            "qa-bundled-plugins",
+            false,
+        ),
+        (
+            r#"{"scenario":"ex","modes":["list"]}"#,
+            vec![(2, j(r#"{"plugin":{"disable":"strata.git-status"}}"#))],
+            "qa-bundled-plugins",
+            false,
+        ),
+    ];
+    for (hdr_json, steps, expected_dir_name, expected_enabled) in cases {
+        let dir = tempfile::tempdir().expect("tmp");
+        let home = dir.path().join("home");
+        let runtime = dir.path().join("runtime");
+        let fixture = dir.path().join("fixture");
+        fs::create_dir_all(&fixture).expect("fixture");
+        let header: Header = serde_json::from_str(hdr_json).expect("hdr");
+        let run = runs(&header).into_iter().next().expect("run");
+        let scenario = Scenario { header, steps };
+        let bundled =
+            bundled_plugins_dir(&home, run_uses_plugins(&scenario, &run, &scenario.steps));
+        assert_eq!(
+            bundled.file_name().and_then(|n| n.to_str()),
+            Some(expected_dir_name),
+            "{hdr_json}"
+        );
+        let paths = SeedPaths {
+            home: &home,
+            runtime: &runtime,
+            fixture: &fixture,
+            bundled_plugins: &bundled,
+        };
+        seed(&m, &scenario, &run, &paths).expect("seed");
+        assert!(bundled.is_dir());
+        assert_eq!(fs::read_dir(&bundled).expect("list").count(), 0);
+        let settings_text =
+            fs::read_to_string(home.join("config/strata/settings.toml")).expect("settings");
+        let parsed: toml::Table = toml::from_str(&settings_text).expect("parse settings");
+        assert_eq!(
+            parsed["plugins_enabled"].as_bool(),
+            Some(expected_enabled),
+            "{hdr_json}"
+        );
+    }
+}
+
+pub(crate) fn git_repo_fixture_seeding_and_porcelain_v2() {
+    check_full_git_repo_states();
+    check_seed_git_repos_clean_and_root();
+}
+
+fn check_full_git_repo_states() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let spec: GitRepoFixture = serde_json::from_str(
+        r#"{
+            "path": "repos/alpha",
+            "branch": "strata-next",
+            "committed": {
+                "clean.txt": "clean\n",
+                "mod.txt": "before\n",
+                "stage_mod.txt": "v1\n",
+                "old_dir/move_me.txt": "moved\n"
+            },
+            "ignored_patterns": ["*.log", "build/"],
+            "conflicts": {
+                "conflict_a.txt": ["base\n", "ours\n", "theirs\n"],
+                "conflict_b.txt": {"base": "b\n", "ours": "o\n", "theirs": "t\n"}
+            },
+            "renamed": [["old_dir/move_me.txt", "new_dir/moved.txt"]],
+            "staged": {"staged_new.txt": "added\n", "stage_mod.txt": "v2\n"},
+            "modified": {"mod.txt": "after\n"},
+            "untracked": {"new.txt": "untracked\n", "untracked_dir/nested.txt": "nested\n"},
+            "ignored_files": {"debug.log": "ignored\n", "build/out.bin": "ignored\n"}
+        }"#,
+    )
+    .expect("spec");
+
+    seed_git_repo(dir.path(), &spec).expect("seed_git_repo");
+    let repo = dir.path().join("repos/alpha");
+    let entries = git_porcelain_v2(&repo);
+    for (prefix, suffix) in [
+        ("u UU ", " conflict_a.txt"),
+        ("u UU ", " conflict_b.txt"),
+        ("1 A. ", " staged_new.txt"),
+        ("1 M. ", " stage_mod.txt"),
+        ("1 .M ", " mod.txt"),
+    ] {
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.starts_with(prefix) && e.ends_with(suffix)),
+            "missing {prefix}...{suffix} in {entries:?}"
+        );
+    }
+    let rename_pos = entries
+        .iter()
+        .position(|e| e.starts_with("2 R. ") && e.ends_with(" new_dir/moved.txt"))
+        .expect("rename record");
+    assert_eq!(
+        entries.get(rename_pos + 1).map(String::as_str),
+        Some("old_dir/move_me.txt")
+    );
+    for exact in [
+        "# branch.head strata-next",
+        "? new.txt",
+        "? untracked_dir/",
+        "! debug.log",
+        "! build/",
+    ] {
+        assert!(
+            entries.iter().any(|e| e == exact),
+            "missing {exact} in {entries:?}"
+        );
+    }
+    assert!(
+        !entries.iter().any(|e| e.contains("clean.txt")),
+        "{entries:?}"
+    );
+    assert_eq!(
+        git_cmd(&repo, &["log", "-1", "--format=%an|%ae|%at|%ct"]).trim(),
+        "StrataQA|qa@example.com|1700000000|1700000000"
+    );
+}
+
+fn check_seed_git_repos_clean_and_root() {
+    let m = manifest();
+    for (hdr_json, repo_rel, expected_branch) in [
+        (
+            r#"{"scenario":"ex","modes":["list"],"tree":{},"git_repos":[{"path":"clean-repo"}]}"#,
+            "clean-repo",
+            "strata-next",
+        ),
+        (
+            r#"{"scenario":"ex","modes":["list"],"tree":{},"git_repo":{"path":".","branch":"feat/demo","committed":{"README.md":"hi\n"}}}"#,
+            ".",
+            "feat/demo",
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("scenario tmp");
+        let (home, runtime, fixture) = (
+            dir.path().join("home"),
+            dir.path().join("runtime"),
+            dir.path().join("fixture"),
+        );
+        fs::create_dir_all(&fixture).expect("fixture");
+        let header: Header = serde_json::from_str(hdr_json).expect("hdr");
+        let run = runs(&header).into_iter().next().expect("run");
+        let scenario = Scenario {
+            header,
+            steps: vec![],
+        };
+        let bundled = bundled_plugins_dir(&home, false);
+        let paths = SeedPaths {
+            home: &home,
+            runtime: &runtime,
+            fixture: &fixture,
+            bundled_plugins: &bundled,
+        };
+        seed(&m, &scenario, &run, &paths).expect("seed");
+        let repo_dir = if repo_rel == "." {
+            fixture
+        } else {
+            fixture.join(repo_rel)
+        };
+        let entries = git_porcelain_v2(&repo_dir);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e == &format!("# branch.head {expected_branch}")),
+            "{entries:?}"
+        );
+        assert!(entries.iter().all(|e| e.starts_with("# ")), "{entries:?}");
+    }
+}
+
+fn git_cmd(repo: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(repo)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(args)
+        .output()
+        .expect("git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn git_porcelain_v2(repo: &Path) -> Vec<String> {
+    git_cmd(
+        repo,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--ignored=matching",
+            "-z",
+        ],
+    )
+    .split('\0')
+    .filter(|slice| !slice.is_empty())
+    .map(str::to_owned)
+    .collect()
 }

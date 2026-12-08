@@ -182,6 +182,7 @@ pub(crate) fn header_validation_and_known_bug_invariants() {
         r#""modes":["columns"],"env":{"DISPLAY":"x"}"#,
         r#""modes":["columns"],"env":{"HOME":"x"}"#,
         r#""modes":["columns"],"env":{"XDG_CACHE_HOME":"x"}"#,
+        r#""modes":["columns"],"env":{"STRATA_BUNDLED_PLUGINS_DIR":"/tmp/x"}"#,
         r#""modes":["columns","list"],"cost":{"columns":1.0}"#,
         r#""modes":["columns","list"],"cost":{"columns":1.0,"list":0}"#,
     ] {
@@ -199,6 +200,56 @@ pub(crate) fn header_validation_and_known_bug_invariants() {
     assert!(load_jsonl(d, "Bad_1.jsonl", bad_n).is_err());
     let bad_v = "{\"key\":\"Escape\",\"variants\":[\"x\"]}\n";
     assert!(load_ex(d, r#""modes":["columns"],"variants":[{"id":"a"}]"#, bad_v).is_err());
+}
+
+pub(crate) fn plugin_setup_and_git_repo_header_validation() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    let st = "{\"key\":\"Escape\"}\n";
+    let ls = |e: &str| load_ex(d, e, st);
+
+    let m = manifest();
+    let default_plugins_enabled = m
+        .preferences
+        .0
+        .iter()
+        .find(|(k, _)| k == "plugins_enabled")
+        .map(|(_, v)| v.clone());
+    assert_eq!(default_plugins_enabled, Some(serde_json::json!(false)));
+
+    for good in [
+        r#""modes":["list"],"setup":[{"plugin":{"enable":"strata.git-status","settings":{"chip_style":"dots"}}}]"#,
+        r#""modes":["list"],"setup":[{"plugin":{"add":"test.demo","files":{"manifest.toml":"id = \"test.demo\"\n","lib/a.luau":"return {}\n"},"enabled":true}}]"#,
+        r#""modes":["list"],"setup":[{"plugin":{"disable":"strata.git-status"}}]"#,
+        r#""modes":["list"],"variants":[{"id":"v","setup":[{"plugin":{"enable":"strata.hex-inspector"}}]}]"#,
+        r#""modes":["list"],"git_repo":{"path":".","branch":"strata-next","committed":{"a.txt":"1\n"},"conflicts":{"c.txt":["base\n","ours\n","theirs\n"]}}"#,
+        r#""modes":["list"],"git_repos":[{"path":"repo-a"},{"path":"repo-b","branch":"feat/topic"}]"#,
+    ] {
+        assert!(ls(good).is_ok(), "{good}");
+    }
+
+    for bad in [
+        r#""modes":["list"],"setup":[{"plugin":{"enable":"../escape"}}]"#,
+        r#""modes":["list"],"setup":[{"plugin":{"add":"ok","files":{}}}]"#,
+        r#""modes":["list"],"setup":[{"plugin":{"add":"ok","files":{"../a":"x"}}}]"#,
+        r#""modes":["list"],"setup":[{"plugin":{"enable":"a","disable":"b"}}]"#,
+        r#""modes":["list"],"setup":[{"plugin":{"disable":"a","settings":{"k":1}}}]"#,
+        r#""modes":["list"],"teardown":[{"plugin":{"disable":"a"}}]"#,
+        r#""modes":["list"],"git_repo":{"path":"."},"git_repos":[{"path":"sub"}]"#,
+        r#""modes":["list"],"git_repo":{"path":"../out"}"#,
+        r#""modes":["list"],"git_repo":{"path":"/abs"}"#,
+        r#""modes":["list"],"git_repo":{"path":".git/sub"}"#,
+        r#""modes":["list"],"git_repo":{"branch":"bad..branch"}"#,
+        r#""modes":["list"],"git_repo":{"committed":{"../a":"x"}}"#,
+        r#""modes":["list"],"git_repo":{"committed":{".git/HEAD":"x"}}"#,
+        r#""modes":["list"],"git_repo":{"renamed":[["a.txt","a.txt"]]}"#,
+        r#""modes":["list"],"git_repo":{"ignored_patterns":["bad\nline"]}"#,
+        r#""modes":["list"],"git_repo":{"conflicts":{"c.txt":["b","same","same"]}}"#,
+        r#""modes":["list"],"git_repo":{"committed":{"c.txt":"b"},"conflicts":{"c.txt":["b","o","t"]}}"#,
+        r#""modes":["list"],"git_repo":{"unknown":1}"#,
+    ] {
+        assert!(ls(bad).is_err(), "{bad}");
+    }
 }
 
 pub(crate) fn quality_rubric_and_harness_scheduling() {

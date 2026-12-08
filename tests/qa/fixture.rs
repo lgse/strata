@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    process::{Command, Output},
     sync::Mutex,
     time::{Duration, SystemTime},
 };
@@ -226,4 +228,365 @@ pub(crate) fn numbered(name: &str) -> Result<Vec<(String, Option<u32>)>, String>
 
 pub(crate) fn fixture_time(manifest: &Manifest) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(manifest.mtime.unsigned_abs())
+}
+
+const DEFAULT_GIT_BRANCH: &str = "strata-next";
+const GIT_FIXTURE_DATE: &str = "1700000000 +0000";
+const GIT_CONFLICT_BRANCH: &str = "__strata_qa_conflict_theirs";
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GitRepoFixture {
+    #[serde(default = "default_repo_path")]
+    pub(crate) path: String,
+    #[serde(default = "default_repo_branch")]
+    pub(crate) branch: String,
+    #[serde(default)]
+    pub(crate) committed: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) staged: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) modified: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) renamed: Vec<(String, String)>,
+    #[serde(default)]
+    pub(crate) untracked: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) ignored_patterns: Vec<String>,
+    #[serde(default)]
+    pub(crate) ignored_files: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) conflicts: BTreeMap<String, ConflictContent>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub(crate) enum ConflictContent {
+    Tuple(String, String, String),
+    Named(ConflictNamed),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ConflictNamed {
+    pub(crate) base: String,
+    pub(crate) ours: String,
+    pub(crate) theirs: String,
+}
+
+impl ConflictContent {
+    pub(crate) fn parts(&self) -> (&str, &str, &str) {
+        match self {
+            Self::Tuple(base, ours, theirs) => (base, ours, theirs),
+            Self::Named(named) => (&named.base, &named.ours, &named.theirs),
+        }
+    }
+}
+
+fn default_repo_path() -> String {
+    ".".to_owned()
+}
+
+fn default_repo_branch() -> String {
+    DEFAULT_GIT_BRANCH.to_owned()
+}
+
+/// Validates a non-empty relative POSIX path with no traversal, backslashes, or NUL bytes.
+pub(crate) fn validate_relative_path(path: &str) -> Result<(), String> {
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path.contains('\\')
+        || path.contains('\0')
+    {
+        return Err(format!("invalid relative path {path:?}"));
+    }
+    if path
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return Err(format!("invalid relative path {path:?}"));
+    }
+    Ok(())
+}
+
+fn validate_repo_file_path(path: &str) -> Result<(), String> {
+    validate_relative_path(path)?;
+    if path == ".git" || path.starts_with(".git/") {
+        return Err(format!("git_repo file path cannot touch .git: {path:?}"));
+    }
+    Ok(())
+}
+
+fn validate_branch_name(branch: &str) -> Result<(), String> {
+    let invalid = branch.is_empty()
+        || branch.starts_with('-')
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.ends_with(".lock")
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.contains('\\')
+        || branch.contains('\0')
+        || branch.chars().any(|ch| {
+            ch.is_whitespace() || ch.is_control() || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[')
+        });
+    if invalid || branch.split('/').any(str::is_empty) {
+        return Err(format!("invalid git branch name {branch:?}"));
+    }
+    Ok(())
+}
+
+impl GitRepoFixture {
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.path != "." {
+            validate_repo_file_path(&self.path)?;
+        }
+        validate_branch_name(&self.branch)?;
+        for path in self
+            .committed
+            .keys()
+            .chain(self.staged.keys())
+            .chain(self.modified.keys())
+            .chain(self.untracked.keys())
+            .chain(self.ignored_files.keys())
+            .chain(self.conflicts.keys())
+        {
+            validate_repo_file_path(path)?;
+        }
+        for (from, to) in &self.renamed {
+            validate_repo_file_path(from)?;
+            validate_repo_file_path(to)?;
+            if from == to {
+                return Err(format!(
+                    "git_repo renamed source and target match: {from:?}"
+                ));
+            }
+        }
+        for pattern in &self.ignored_patterns {
+            if pattern.contains(['\n', '\r', '\0']) {
+                return Err(format!("invalid gitignore pattern {pattern:?}"));
+            }
+        }
+        for (path, conflict) in &self.conflicts {
+            if self.committed.contains_key(path) {
+                return Err(format!(
+                    "git_repo conflict {path:?} should not also appear in committed"
+                ));
+            }
+            let (base, ours, theirs) = conflict.parts();
+            if ours == theirs || ours == base || theirs == base {
+                return Err(format!(
+                    "git_repo conflict {path:?} needs distinct base, ours, and theirs contents"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn seed_git_repo(fixture_root: &Path, spec: &GitRepoFixture) -> Result<(), String> {
+    spec.check()?;
+    let repo_dir = if spec.path == "." {
+        fixture_root.to_path_buf()
+    } else {
+        fixture_root.join(&spec.path)
+    };
+    fs::create_dir_all(&repo_dir)
+        .map_err(|error| format!("cannot create {}: {error}", repo_dir.display()))?;
+    let default_branch = format!("init.defaultBranch={}", spec.branch);
+    run_git(&repo_dir, &["-c", &default_branch, "init", "--quiet"])?;
+    commit_initial(&repo_dir, spec)?;
+    if !spec.conflicts.is_empty() {
+        seed_conflicts(&repo_dir, &spec.branch, &spec.conflicts)?;
+    }
+    apply_working_tree(&repo_dir, spec)
+}
+
+fn commit_initial(repo_dir: &Path, spec: &GitRepoFixture) -> Result<(), String> {
+    let mut paths = BTreeSet::new();
+    for (path, contents) in &spec.committed {
+        write_fixture_file(&repo_dir.join(path), contents)?;
+        paths.insert(path.clone());
+    }
+    if !spec.ignored_patterns.is_empty() {
+        let mut ignore = spec
+            .committed
+            .get(".gitignore")
+            .cloned()
+            .unwrap_or_default();
+        if !ignore.is_empty() && !ignore.ends_with('\n') {
+            ignore.push('\n');
+        }
+        for pattern in &spec.ignored_patterns {
+            ignore.push_str(pattern);
+            ignore.push('\n');
+        }
+        write_fixture_file(&repo_dir.join(".gitignore"), &ignore)?;
+        paths.insert(".gitignore".to_owned());
+    }
+    for (path, conflict) in &spec.conflicts {
+        write_fixture_file(&repo_dir.join(path), conflict.parts().0)?;
+        paths.insert(path.clone());
+    }
+    if paths.is_empty() {
+        return run_git(
+            repo_dir,
+            &["commit", "--quiet", "--allow-empty", "-m", "Initial commit"],
+        );
+    }
+    let mut args = vec!["add", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    run_git(repo_dir, &args)?;
+    run_git(repo_dir, &["commit", "--quiet", "-m", "Initial commit"])
+}
+
+fn seed_conflicts(
+    repo_dir: &Path,
+    branch: &str,
+    conflicts: &BTreeMap<String, ConflictContent>,
+) -> Result<(), String> {
+    run_git(
+        repo_dir,
+        &["checkout", "--quiet", "-b", GIT_CONFLICT_BRANCH],
+    )?;
+    commit_conflict_side(repo_dir, conflicts, false, "Conflict theirs")?;
+    run_git(repo_dir, &["checkout", "--quiet", branch])?;
+    commit_conflict_side(repo_dir, conflicts, true, "Conflict ours")?;
+    let merge = git_output(repo_dir, &["merge", "--no-edit", GIT_CONFLICT_BRANCH])?;
+    if merge.status.success() {
+        return Err("git_repo conflicts merged cleanly instead of producing UU entries".to_owned());
+    }
+    run_git(repo_dir, &["branch", "-D", "--quiet", GIT_CONFLICT_BRANCH])?;
+    verify_conflicts(repo_dir, conflicts)
+}
+
+fn commit_conflict_side(
+    repo_dir: &Path,
+    conflicts: &BTreeMap<String, ConflictContent>,
+    ours: bool,
+    message: &str,
+) -> Result<(), String> {
+    let mut args = vec!["add", "--"];
+    for (path, conflict) in conflicts {
+        let (_, ours_text, theirs_text) = conflict.parts();
+        let text = if ours { ours_text } else { theirs_text };
+        write_fixture_file(&repo_dir.join(path), text)?;
+        args.push(path.as_str());
+    }
+    run_git(repo_dir, &args)?;
+    run_git(repo_dir, &["commit", "--quiet", "-m", message])
+}
+
+fn verify_conflicts(
+    repo_dir: &Path,
+    conflicts: &BTreeMap<String, ConflictContent>,
+) -> Result<(), String> {
+    let status = git_output(repo_dir, &["status", "--porcelain=v2", "-z"])?;
+    if !status.status.success() {
+        return Err(format!(
+            "git status failed: {}",
+            String::from_utf8_lossy(&status.stderr).trim()
+        ));
+    }
+    let unmerged: BTreeSet<String> = status
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| std::str::from_utf8(entry).ok())
+        .filter(|entry| entry.starts_with("u UU "))
+        .filter_map(|entry| entry.splitn(11, ' ').nth(10))
+        .map(str::to_owned)
+        .collect();
+    for path in conflicts.keys() {
+        if !unmerged.contains(path) {
+            return Err(format!(
+                "git_repo conflict {path:?} did not produce a u UU entry"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn apply_working_tree(repo_dir: &Path, spec: &GitRepoFixture) -> Result<(), String> {
+    for (from, to) in &spec.renamed {
+        let target = repo_dir.join(to);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        }
+        run_git(repo_dir, &["mv", "--", from, to])?;
+    }
+    for (path, contents) in &spec.staged {
+        write_fixture_file(&repo_dir.join(path), contents)?;
+        run_git(repo_dir, &["add", "--", path])?;
+    }
+    for (path, contents) in spec
+        .modified
+        .iter()
+        .chain(&spec.untracked)
+        .chain(&spec.ignored_files)
+    {
+        write_fixture_file(&repo_dir.join(path), contents)?;
+    }
+    Ok(())
+}
+
+fn write_fixture_file(path: &Path, contents: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    fs::write(path, contents)
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o644))
+        .map_err(|error| format!("cannot chmod {}: {error}", path.display()))
+}
+
+fn git_output(repo_dir: &Path, args: &[&str]) -> Result<Output, String> {
+    Command::new("git")
+        .current_dir(repo_dir)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "StrataQA")
+        .env("GIT_AUTHOR_EMAIL", "qa@example.com")
+        .env("GIT_COMMITTER_NAME", "StrataQA")
+        .env("GIT_COMMITTER_EMAIL", "qa@example.com")
+        .env("GIT_AUTHOR_DATE", GIT_FIXTURE_DATE)
+        .env("GIT_COMMITTER_DATE", GIT_FIXTURE_DATE)
+        .args([
+            "-c",
+            "user.name=StrataQA",
+            "-c",
+            "user.email=qa@example.com",
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "merge.conflictStyle=merge",
+        ])
+        .args(args)
+        .output()
+        .map_err(|error| format!("cannot run git {args:?}: {error}"))
+}
+
+fn run_git(repo_dir: &Path, args: &[&str]) -> Result<(), String> {
+    let output = git_output(repo_dir, args)?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Err(format!(
+        "git {args:?} failed ({}): {}{}",
+        output.status,
+        stderr.trim(),
+        if stdout.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" {}", stdout.trim())
+        }
+    ))
 }

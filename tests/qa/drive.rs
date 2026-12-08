@@ -16,6 +16,7 @@ use crate::{
     fixture::Manifest,
     fs_check::{FsState, FsStep},
     peer_steps::{PeerError, Peers, Relaunch, dbus_send, peer_step},
+    plugin_step::PluginStep,
     run::Outcome,
     runner_steps::{EachStep, Kept, LogStep, ProcStep},
     screen,
@@ -313,6 +314,22 @@ pub(crate) fn drive(
                 }
             };
             if let Err(error) = application.pid().and_then(|pid| parsed.run(pid)) {
+                file_failure(&mut outcome, *line, &label, &error);
+                return outcome;
+            }
+            continue;
+        }
+        if object.contains_key("plugin") {
+            let parsed: PluginStep = match serde_json::from_value(step.clone()) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    outcome
+                        .errors
+                        .push(format!("{label}: invalid plugin step: {error}"));
+                    return outcome;
+                }
+            };
+            if let Err(error) = parsed.run(context.launch.home, context.launch.bundled_plugins) {
                 file_failure(&mut outcome, *line, &label, &error);
                 return outcome;
             }

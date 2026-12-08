@@ -49,6 +49,7 @@
     "video_preview_backend": "automatic",
     "preview_muted": true,
     "preview_volume": 1.0,
+    "plugins_enabled": false,
     "sidebar_order": [
       "desktop",
       "documents",
