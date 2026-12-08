@@ -477,16 +477,20 @@ fn mounted_a11y_focus_pause_return_focus_notices_jobs_escape_and_elision() {
     fmt.cancellable = false;
     h2.dock.start(2, fmt, &mut tx);
     h2.dock.notice(Notice::new(long).heading(long), &mut tx);
+    let prose = "Do not unplug the drive until formatting finishes. ".repeat(4);
+    h2.dock
+        .notice(Notice::new(prose).warning().joins(), &mut tx);
     let mut row = JobRow::new(1, long, JobStatus::Succeeded, 0.0);
     row.ended_at = Some(5.0);
     row.folder = format!("~/{long}");
     h2.rows = vec![row];
     let mut rt2 = mount_ui(h2, (360.0, 500.0));
-    let (info, dest, warn, notice) = (
+    let (info, dest, warn, notice, warning_text) = (
         el_info(&rt2, "dock-card-1-info"),
         el_info(&rt2, "dock-card-1-destination"),
         el_info(&rt2, "dock-card-2-info"),
         el_info(&rt2, "dock-notice-1"),
+        el_info(&rt2, "dock-notice-2-text"),
     );
     assert!(
         el_info(&rt2, "dock-card-1").clips
@@ -499,6 +503,7 @@ fn mounted_a11y_focus_pause_return_focus_notices_jobs_escape_and_elision() {
             && !warn.text_cut
             && notice.clips
             && notice.rect[2] <= view::CARD_MAX_WIDTH + 0.5
+            && !warning_text.text_cut
     );
     rt2.update(|s, tx| {
         s.jobs_ui.open(tx);

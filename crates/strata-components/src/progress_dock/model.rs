@@ -317,7 +317,7 @@ impl Notice {
         self
     }
 
-    /// A notice with a warning sign in place of the check.
+    /// A notice with a warning sign in place of the check, and its text shown in full.
     pub fn warning(mut self) -> Self {
         self.check = true;
         self.warning = true;

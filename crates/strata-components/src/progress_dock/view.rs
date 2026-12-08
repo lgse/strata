@@ -606,7 +606,7 @@ fn notice(look: &Look, key: &str, n: &DockNotice) -> El {
         .font(k.ty.ui)
         .color(c.text_base)
         .wrap_anywhere();
-    column = column.child(if notice.check {
+    column = column.child(if notice.check && !notice.warning {
         body.max_lines(3)
     } else {
         body
