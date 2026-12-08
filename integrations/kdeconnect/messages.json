@@ -169,6 +169,23 @@
     "Invalid provider request.": "Richiesta del fornitore non valida.",
     "Unsupported provider method.": "Metodo del fornitore non supportato."
   },
+  "tr": {
+    "Device": "Aygıt",
+    "Select regular files, without folders or symbolic links.": "Klasör ve sembolik bağ içermeyen, yalnızca normal dosyaları seçin.",
+    "KDE Connect did not respond in time.": "KDE Connect zamanında yanıt vermedi.",
+    "Too many devices to fit in Strata's device menu.": "Strata'nın aygıt menüsüne sığmayacak kadar çok aygıt var.",
+    "KDE Connect is unavailable or the device list changed.": "KDE Connect kullanılamıyor ya da aygıt listesi değişti.",
+    "The device is unavailable or file sharing was disabled.": "Aygıt kullanılamıyor ya da dosya paylaşımı devre dışı bırakıldı.",
+    "KDE Connect did not confirm the submission. Check your device before retrying.": "KDE Connect gönderimi onaylamadı. Yeniden denemeden önce aygıtınızı denetleyin.",
+    "This device menu expired. Reopen the right-click menu.": "Bu aygıt menüsünün süresi doldu. Sağ tık menüsünü yeniden açın.",
+    "The selected files changed. Reopen the right-click menu.": "Seçilen dosyalar değişti. Sağ tık menüsünü yeniden açın.",
+    "One or more selected files cannot be read.": "Seçilen dosyalardan biri veya birkaçı okunamıyor.",
+    "The selected device disconnected or file sharing was disabled.": "Seçilen aygıtın bağlantısı kesildi ya da dosya paylaşımı devre dışı bırakıldı.",
+    "The selected files are no longer available.": "Seçilen dosyalar artık kullanılamıyor.",
+    "Files submitted to {device}: {count}. KDE Connect handles transfer progress and results.": "{device} aygıtına gönderilen dosya sayısı: {count}. Aktarım ilerlemesini ve sonuçları KDE Connect yönetir.",
+    "Invalid provider request.": "Geçersiz sağlayıcı isteği.",
+    "Unsupported provider method.": "Desteklenmeyen sağlayıcı yöntemi."
+  },
   "ru": {
     "Device": "Устройство",
     "Select regular files, without folders or symbolic links.": "Выберите обычные файлы без папок и символических ссылок.",

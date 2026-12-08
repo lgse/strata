@@ -7,6 +7,9 @@ fn error_details_continue_in_lower_case_only_where_the_language_does() {
     for (locale, reason, expected) in [
         ("fr", "Délai dépassé", "délai dépassé"),
         ("ru", "Доступ запрещён", "доступ запрещён"),
+        ("tr", "Erişim reddedildi", "erişim reddedildi"),
+        ("tr", "İzin reddedildi", "izin reddedildi"),
+        ("tr", "Isı sınırı aşıldı", "ısı sınırı aşıldı"),
         ("pt-BR", "HTTP 404", "HTTP 404"),
         ("de", "Zugriff verweigert", "Zugriff verweigert"),
         ("en", "Permission denied", "Permission denied"),

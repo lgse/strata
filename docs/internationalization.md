@@ -18,8 +18,8 @@ user-defined names, or the locale environment inherited by other programs.
   shared with the standalone Bash installer. After editing, regenerate its
   embedded catalog with `python3 scripts/installer_messages.py --write`.
 
-Locales are `en`, `fr`, `hu`, `de`, `es`, `ja`, `pt-BR`, `ko`, `vi`, `it`, `ru`,
-`zh-CN`, and `zh-TW`.
+Locales are `en`, `fr`, `hu`, `de`, `es`, `ja`, `pt-BR`, `ko`, `vi`, `it`, `tr`,
+`ru`, `zh-CN`, and `zh-TW`.
 JSON keys normally contain the original English message. Semantic keys are used
 for grammatical count forms and calendar data, and for an English word that needs
 a different translation in one context. Those context keys are prefixed with their
@@ -130,7 +130,7 @@ reason continues a sentence after a colon, as the `%{error}` value of a template
 such as "Could not open “%{path}”: %{error}", use `services::io_error_detail`,
 `services::gio_error_detail`, or `services::error_detail` for an already
 localized reason: they lower-case the first letter in French, Spanish, Italian,
-Brazilian Portuguese, Russian and Vietnamese, and leave acronyms such as "HTTP"
+Brazilian Portuguese, Turkish, Russian and Vietnamese, and leave acronyms such as "HTTP"
 alone. Network failures go through `NetworkError`
 (`crates/strata-fs/src/services/network_error.rs`), which reduces a `ureq` error to
 language-neutral data: an HTTP status, an English catalog reason, or
@@ -151,7 +151,8 @@ Format numbers shown to users with the shared helpers rather than `format!`:
 decimal separator (`count` already groups its number), `i18n::file_size` and
 `i18n::transfer_rate` produce byte sizes and rates with localized unit symbols,
 `i18n::percent` produces whole percentages with the language's spacing (a narrow
-no-break space in French, a no-break space in German), and `i18n::duration`
+no-break space in French, a no-break space in German) and sign position (Turkish
+writes "%42", so its catalog value is `%%{value}`), and `i18n::duration`
 produces compact elapsed times such as "2m 5s". Exact byte counts use the
 `bytes` count message.
 
