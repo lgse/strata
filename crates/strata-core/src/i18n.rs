@@ -240,7 +240,6 @@ pub(crate) fn uppercase_in(locale: &str, text: &str) -> String {
     }
 }
 
-/// The lower-case counterpart of [`uppercase_in`].
 pub(crate) fn lowercase_in(locale: &str, text: &str) -> String {
     if locale == "tr" {
         text.replace('I', "ı").replace('İ', "i").to_lowercase()
