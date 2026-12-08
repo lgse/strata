@@ -667,7 +667,7 @@
     "ko": "선택한 항목 %{count}개",
     "vi": "%{count} mục đã chọn",
     "it": "%{count} elemento selezionato",
-    "tr": "%{count} öğe seçili",
+    "tr": "%{count} seçili öğe",
     "ru": "%{count} выбранного элемента",
     "zh-CN": "%{count} 个所选项目",
     "zh-TW": "%{count} 個所選項目"
@@ -683,7 +683,7 @@
     "ko": "선택한 항목 %{count}개",
     "vi": "%{count} mục đã chọn",
     "it": "%{count} elementi selezionati",
-    "tr": "%{count} öğe seçili",
+    "tr": "%{count} seçili öğe",
     "ru": "%{count} выбранных элементов",
     "zh-CN": "%{count} 个所选项目",
     "zh-TW": "%{count} 個所選項目"
@@ -699,7 +699,7 @@
     "ko": "선택한 항목 %{count}개",
     "vi": "%{count} mục đã chọn",
     "it": "%{count} elementi selezionati",
-    "tr": "%{count} öğe seçili",
+    "tr": "%{count} seçili öğe",
     "ru": "%{count} выбранных элементов",
     "zh-CN": "%{count} 个所选项目",
     "zh-TW": "%{count} 個所選項目"
@@ -715,7 +715,7 @@
     "ko": "선택한 항목 %{count}개",
     "vi": "%{count} mục đã chọn",
     "it": "%{count} elementi selezionati",
-    "tr": "%{count} öğe seçili",
+    "tr": "%{count} seçili öğe",
     "ru": "%{count} выбранных элементов",
     "zh-CN": "%{count} 个所选项目",
     "zh-TW": "%{count} 個所選項目"
