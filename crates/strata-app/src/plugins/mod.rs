@@ -6,6 +6,7 @@ pub(crate) mod annotations;
 mod bridge;
 mod descriptors;
 pub(crate) mod images;
+mod part;
 mod theme_sync;
 mod worker;
 
@@ -23,11 +24,11 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use rune::{El, Tx};
+use rune::Tx;
 use strata_core::model::{FileEntry, Location};
 use strata_desktop::settings::plugins::{
-    PluginsConfig, bundled_plugins_dirs, load_plugins_config, plugins_config_path, plugins_dir,
-    queue_save_plugins_config,
+    PluginColumnOverride, PluginsConfig, bundled_plugins_dirs, load_plugins_config,
+    plugins_config_path, plugins_dir, queue_save_plugins_config,
 };
 use strata_fs::services::{ListenerGuard, Listeners};
 use strata_kit::look::Look;
@@ -39,6 +40,7 @@ use strata_plugin_ir::{
 
 pub(crate) use annotations::{ComposedColumn, ComposedDirectoryAnnotation};
 pub(crate) use images::DecodedPluginImage;
+pub(crate) use part::{Plugins, service, sync_globally_enabled, sync_theme};
 pub(crate) use theme_sync::{is_light_look, theme_info_from_look};
 
 use annotations::{
@@ -53,7 +55,7 @@ use worker::{WorkerCmd, WorkerEvent, WorkerInit, load_options_from_config, spawn
 
 use crate::{
     App,
-    slots::{Frame, Later, Part, Place, Scope, Setup, WeakLater},
+    slots::{Later, WeakLater},
 };
 
 const PORTAL_RELOAD_WAIT: Duration = Duration::from_millis(500);
@@ -438,6 +440,60 @@ impl PluginService {
         self.paths.user_dir.clone()
     }
 
+    /// Returns a snapshot of the UI thread's latest `plugins.toml` configuration.
+    pub(crate) fn plugins_config_snapshot(&self) -> PluginsConfig {
+        self.config.borrow().clone()
+    }
+
+    /// Returns any persisted List column override for `(plugin_id, col_key)`.
+    pub(crate) fn column_override(
+        &self,
+        plugin_id: &str,
+        col_key: &str,
+    ) -> Option<PluginColumnOverride> {
+        self.config
+            .borrow()
+            .column_override(plugin_id, col_key)
+            .cloned()
+    }
+
+    /// Updates a List column override for `(plugin_id, col_key)` in `plugins.toml`.
+    pub(crate) fn set_column_override(
+        &self,
+        plugin_id: &str,
+        col_key: &str,
+        override_val: PluginColumnOverride,
+    ) {
+        {
+            let mut cfg = self.config.borrow_mut();
+            cfg.set_column_override(plugin_id, col_key, override_val);
+        }
+        self.bump_ui_config_revision();
+        self.save_config_async();
+    }
+
+    /// Clears persisted List column overrides for each `(plugin_id, col_key)` pair.
+    pub(crate) fn clear_column_overrides_for(&self, columns: &[(String, String)]) {
+        if columns.is_empty() {
+            return;
+        }
+        let changed = {
+            let mut cfg = self.config.borrow_mut();
+            let mut changed = false;
+            for (plugin_id, col_key) in columns {
+                if cfg.column_override(plugin_id, col_key).is_some() {
+                    cfg.set_column_override(plugin_id, col_key, PluginColumnOverride::default());
+                    changed = true;
+                }
+            }
+            changed
+        };
+        if changed {
+            self.bump_ui_config_revision();
+            self.save_config_async();
+        }
+    }
+
     /// Returns whether plugin `id` has any saved setting overrides in `plugins.toml`.
     pub(crate) fn has_setting_overrides(&self, id: &str) -> bool {
         self.config
@@ -473,8 +529,10 @@ impl PluginService {
                     .store(self.annotations.borrow().global_rev(), Ordering::Release);
             }
             self.for_each_live_window(|later| {
-                later.then(|app: &mut App, _tx: &mut Tx| {
+                later.then(|app: &mut App, tx: &mut Tx| {
                     app.plugins.clear_local_annotations();
+                    crate::sort::clear_all_plugin_sorts(app, tx);
+                    crate::list::sync_plugin_columns(app);
                     true
                 });
             });
@@ -510,10 +568,6 @@ impl PluginService {
     }
 
     /// Reports working-tree mutations in `loc` (debounced 150ms on the annotator thread).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
     pub(crate) fn on_dir_changed(&self, loc: Location) {
         if self.globally_enabled() && loc.native_path().is_some() {
             let _ = self
@@ -523,10 +577,6 @@ impl PluginService {
     }
 
     /// Forces immediate cache invalidation and re-annotation for `loc` (`F5` / manual refresh).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
     pub(crate) fn on_refresh(&self, loc: Location) {
         if self.globally_enabled() && loc.native_path().is_some() {
             let _ = self
@@ -536,10 +586,6 @@ impl PluginService {
     }
 
     /// Signals that a Strata window regained focus (1s per-root cooldown on annotator).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
     pub(crate) fn on_window_focused(&self) {
         if self.globally_enabled() {
             let _ = self.annotator_tx.send(AnnotatorCmd::WindowFocused);
@@ -547,10 +593,7 @@ impl PluginService {
     }
 
     /// Returns a cheap `Arc` snapshot of the composed annotation cached for `loc`, if any.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
+    #[cfg(test)]
     pub(crate) fn annotation_for(
         &self,
         loc: &Location,
@@ -562,10 +605,7 @@ impl PluginService {
     }
 
     /// Returns the per-directory monotonic annotation revision for `loc` (`0` when absent/disabled).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
+    #[cfg(test)]
     pub(crate) fn annotation_rev(&self, loc: &Location) -> u64 {
         if !self.globally_enabled() {
             return 0;
@@ -574,10 +614,6 @@ impl PluginService {
     }
 
     /// Returns the global monotonic annotation revision across all directories.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
     pub(crate) fn global_annotation_rev(&self) -> u64 {
         self.global_annotation_rev.load(Ordering::Acquire)
     }
@@ -1074,8 +1110,10 @@ impl PluginService {
                         let loc = location.clone();
                         let root = scope_root.clone();
                         let ann = Arc::clone(&composed_arc);
-                        later.then(move |app: &mut App, _tx: &mut Tx| {
+                        later.then(move |app: &mut App, tx: &mut Tx| {
                             app.plugins.apply_annotation_ready(loc, root, ann);
+                            crate::list::sync_plugin_columns(app);
+                            crate::sort::sync_plugin_sorts(app, true, tx);
                             true
                         });
                     });
@@ -1197,232 +1235,6 @@ pub(crate) fn shutdown() {
     let _ = PINNED_SERVICE.try_with(|pinned| {
         let _ = pinned.borrow_mut().take();
     });
-}
-
-/// Window-scoped [`Part`] connecting a window to the process-wide [`PluginService`].
-pub(crate) struct Plugins {
-    window_id: u64,
-    service: Rc<PluginService>,
-    store: AnnotationStore,
-    #[cfg(test)]
-    later: Later<App>,
-    _observer: ListenerGuard<ChangeCallback>,
-}
-
-fn nothing(_: &App, _: &mut Frame<'_, App>) -> Option<El> {
-    None
-}
-
-impl Part for Plugins {
-    const SCOPE: Scope = Scope::Window;
-    const PLACE: Place<App> = Place::Overlays(nothing);
-
-    fn new(setup: &Setup<'_>) -> Self {
-        let service = shared();
-        service.set_globally_enabled(setup.settings.plugins_enabled);
-        Self::attach_service(service, setup.later.clone())
-    }
-}
-
-impl Drop for Plugins {
-    fn drop(&mut self) {
-        self.service.unregister_window(self.window_id);
-    }
-}
-
-impl Plugins {
-    fn attach_service(service: Rc<PluginService>, later: Later<App>) -> Self {
-        let window_id = NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed);
-        service.register_window(window_id, later.downgrade());
-        let observer_later = later.clone();
-        let observer = service.observe(Rc::new(move |change| {
-            let change_for_ui = change.clone();
-            observer_later.then(move |app: &mut App, tx: &mut Tx| {
-                crate::preview::on_plugin_change(app, &change_for_ui, tx)
-            });
-        }));
-        let store = if service.globally_enabled() {
-            service.snapshot_annotation_store()
-        } else {
-            AnnotationStore::default()
-        };
-        Self {
-            window_id,
-            service,
-            store,
-            #[cfg(test)]
-            later,
-            _observer: observer,
-        }
-    }
-
-    pub(crate) fn service(&self) -> Rc<PluginService> {
-        Rc::clone(&self.service)
-    }
-
-    /// Syncs this window's visible directory list (1 for List/Icons; all open columns for Columns).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn sync_visible_dirs(&self, targets: Vec<Location>) {
-        self.service
-            .sync_window_visible_dirs(self.window_id, targets);
-    }
-
-    /// Notifies the annotator that working-tree entries changed in `loc` (150ms debounce).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn on_dir_changed(&self, loc: Location) {
-        self.service.on_dir_changed(loc);
-    }
-
-    /// Forces immediate cache invalidation and re-annotation for `loc` (`F5` / manual refresh).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn on_refresh(&self, loc: Location) {
-        self.service.on_refresh(loc);
-    }
-
-    /// Notifies the annotator that this window regained focus (1s per-root cooldown).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn on_window_focused(&self) {
-        self.service.on_window_focused();
-    }
-
-    /// Returns the composed directory annotation for `loc` with zero UI-thread FS I/O.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn annotation_for(&self, loc: &Location) -> Option<&ComposedDirectoryAnnotation> {
-        if !self.service.globally_enabled() {
-            return None;
-        }
-        self.store.get(loc)
-    }
-
-    /// Returns the worker-reported canonical `scope_root` associated with `loc`, if known.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn scope_root_for(&self, loc: &Location) -> Option<&Path> {
-        if !self.service.globally_enabled() {
-            return None;
-        }
-        self.store.scope_root_for(loc)
-    }
-
-    /// Returns the most recently active `scope_root` hint to avoid List column flicker.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn last_active_scope_root(&self) -> Option<&Path> {
-        if !self.service.globally_enabled() {
-            return None;
-        }
-        self.store.last_active_scope_root()
-    }
-
-    /// Returns last-active columns if `scope_root` matches the active scope hint.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn last_active_columns_for_scope(
-        &self,
-        scope_root: &Path,
-    ) -> Option<&[ComposedColumn]> {
-        if !self.service.globally_enabled() {
-            return None;
-        }
-        self.store.last_active_columns_for_scope(scope_root)
-    }
-
-    /// Returns the monotonic revision for `loc` (`0` when absent or globally disabled).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn annotation_rev(&self, loc: &Location) -> u64 {
-        if !self.service.globally_enabled() {
-            return 0;
-        }
-        self.store.rev_for(loc)
-    }
-
-    /// Returns the global monotonic annotation revision across all directories.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn global_annotation_rev(&self) -> u64 {
-        self.service.global_annotation_rev()
-    }
-
-    /// Toggles `Preferences::plugins_enabled` across the service and immediately syncs local state.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Wave 3A UI/shell integration API")
-    )]
-    pub(crate) fn set_globally_enabled(&mut self, enabled: bool) {
-        if !enabled {
-            self.store.clear();
-        }
-        self.service.set_globally_enabled(enabled);
-    }
-
-    fn apply_annotation_ready(
-        &mut self,
-        loc: Location,
-        scope_root: Option<PathBuf>,
-        composed: Arc<ComposedDirectoryAnnotation>,
-    ) {
-        if self.service.globally_enabled() {
-            self.store.upsert(loc, scope_root, composed);
-        }
-    }
-
-    fn clear_local_annotations(&mut self) {
-        self.store.clear();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn swap_service_for_test(&mut self, service: Rc<PluginService>) {
-        let replacement = Self::attach_service(service, self.later.clone());
-        *self = replacement;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_for_test(service: Rc<PluginService>, later: Later<App>) -> Self {
-        Self::attach_service(service, later)
-    }
-}
-
-/// Returns the [`PluginService`] attached to `app`.
-pub(crate) fn service(app: &App) -> Rc<PluginService> {
-    app.plugins.service()
-}
-
-/// Syncs `strata.theme` tokens in the active [`PluginService`] from `app.look`,
-/// returning `true` when the palette or theme identity changed.
-pub(crate) fn sync_theme(app: &App) -> bool {
-    let prefs = crate::shell::preferences(app);
-    let theme_name = if prefs.mode == "omarchy" {
-        "omarchy"
-    } else {
-        prefs.theme.as_str()
-    };
-    app.plugins.service.sync_theme_named(&app.look, theme_name)
 }
 
 #[cfg(test)]

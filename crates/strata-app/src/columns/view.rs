@@ -2,15 +2,18 @@
 
 //! The Columns view over the adapter's listings and state, with Strata's words.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
-use rune::{El, col};
+use rune::{Color, El, col};
 use strata_components::{
     collection::{
-        element::{Collection, RowMarks},
+        element::{Collection, RowCx, RowMarks},
         pointer::PointerSettings,
     },
-    columns::{ColumnsLabels, ColumnsParts, ColumnsPartsMut, ColumnsView},
+    columns::{ColumnsLabels, ColumnsParts, ColumnsPartsMut, ColumnsView, SubtleBadge},
     contract::EntryId,
     skeleton::ColumnsSkeleton,
 };
@@ -133,9 +136,9 @@ pub(crate) fn view(app: &App) -> ColumnsView<App> {
     // The filter field and any listing notices, stacked under the column's header.
     .header_band(|app: &App, cx| header_band(app, cx.depth))
     .marks(row_marks)
-    .extra_description(crate::file_providers::badge_version, |app: &App, id| {
-        crate::file_providers::badge_description(app, id).map(str::to_owned)
-    })
+    .extra_description(extra_description_version, extra_description_text)
+    .name_color(annotation_row_version, row_name_color)
+    .subtle_badge(annotation_row_version, row_subtle_badge)
     .on_intent(intents::heard)
 }
 
@@ -177,7 +180,58 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
         marks
     };
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
-    crate::motion::with_marks(app, id, marks)
+    let mut marks = crate::motion::with_marks(app, id, marks);
+    if let Some(column) = app.columns.annotatable_shown(depth)
+        && let Some(item) = crate::plugins::annotations::ui::item_for_id(app, column, id)
+    {
+        marks.dimmed = item.dimmed;
+    }
+    marks
+}
+
+fn annotation_row_version(app: &App, depth: usize, _rcx: &RowCx<'_>) -> u64 {
+    app.columns
+        .annotatable_shown(depth)
+        .map_or(0, |column| app.plugins.annotation_rev(column.location()))
+}
+
+fn row_name_color(app: &App, depth: usize, rcx: &RowCx<'_>) -> Option<Color> {
+    let column = app.columns.annotatable_shown(depth)?;
+    let item = crate::plugins::annotations::ui::item_at(app, column, rcx.index)?;
+    let tone = item.name_tone?;
+    Some(crate::plugins::annotations::ui::tone_fg(rcx.look, tone))
+}
+
+fn row_subtle_badge(app: &App, depth: usize, rcx: &RowCx<'_>) -> Option<SubtleBadge> {
+    let column = app.columns.annotatable_shown(depth)?;
+    let item = crate::plugins::annotations::ui::item_at(app, column, rcx.index)?;
+    crate::plugins::annotations::ui::resolve_subtle_badge(rcx.look, item)
+}
+
+fn extra_description_version(app: &App, id: EntryId) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    crate::file_providers::badge_version(app, id).hash(&mut hasher);
+    if let Some((loc, _)) = app.columns.listings.location_and_row_for_id(id) {
+        app.plugins.annotation_rev(loc).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn extra_description_text(app: &App, id: EntryId) -> Option<String> {
+    let provider = crate::file_providers::badge_description(app, id);
+    let ann_a11y = app
+        .columns
+        .listings
+        .location_and_row_for_id(id)
+        .and_then(|(loc, row)| {
+            app.plugins
+                .annotation_for(loc)?
+                .items
+                .get(row.native_name())?
+                .a11y_label
+                .as_deref()
+        });
+    crate::plugins::annotations::ui::combine_a11y(None, provider, ann_a11y)
 }
 
 fn column_collection(app: &App, depth: usize, collection: Collection<App>) -> Collection<App> {

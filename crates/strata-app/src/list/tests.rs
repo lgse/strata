@@ -195,6 +195,7 @@ fn grouped_ordering_shift_range_tab_rename_sort_headers_and_thumbnails() {
 }
 
 mod menu;
+mod plugin_columns;
 mod refresh;
 mod saved;
 mod tooltips;

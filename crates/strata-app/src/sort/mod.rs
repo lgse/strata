@@ -3,25 +3,33 @@
 mod controls;
 pub(crate) mod headings;
 mod menu;
+pub(crate) mod plugin;
 
 use rune::{El, Tx};
 use strata_core::{
     i18n::tr,
     model::{Location, SortKey},
 };
+use strata_fs::app::BrowserEvent;
 
 use crate::{
     App,
     commands::Holds,
     popover, shell,
-    slots::{Frame, Part, Place, Setup},
+    slots::{Frame, Listener, Part, Place, Setup},
 };
 
 pub(crate) use controls::{column, direction_and_menu, direction_enabled};
+pub(crate) use plugin::{
+    active_for as active_plugin_sort, clear_all as clear_all_plugin_sorts,
+    clear_plugin as clear_plugin_by_id, flush_deferred as flush_deferred_plugin_sorts,
+    sync_all as sync_plugin_sorts,
+};
 
-/// The sort controls' state: the open menu, if any, and the words.
+/// The sort controls' state: the open menu, if any, per-tab plugin sort state, and the words.
 pub(crate) struct Sort {
     open: Option<Open>,
+    plugin: plugin::PluginSortState,
     labels: Labels,
 }
 
@@ -106,7 +114,7 @@ pub(crate) fn toggle(app: &mut App, opener: Opener, tx: &mut Tx) {
         focusing_surface_at: None,
     });
     if let Some(first) = menu::stops(app).first() {
-        tx.focus_when_shown(*first, tx.by_keys());
+        tx.focus_when_shown(first.as_ref(), tx.by_keys());
     }
 }
 
@@ -126,6 +134,14 @@ impl Sort {
     /// Whether the sort menu currently holds focus.
     pub(crate) fn holds_focus(&self) -> bool {
         self.open.is_some()
+    }
+
+    pub(crate) fn clear_parked_plugin_sorts(&mut self) {
+        self.plugin.clear_all();
+    }
+
+    pub(crate) fn remove_parked_plugin(&mut self, plugin_id: &str) -> bool {
+        self.plugin.remove_plugin(plugin_id)
     }
 }
 
@@ -164,12 +180,54 @@ impl Part for Sort {
     fn new(_: &Setup<'_>) -> Self {
         Self {
             open: None,
+            plugin: plugin::PluginSortState::default(),
             labels: Labels::translated(),
         }
     }
 
+    fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
+        Some(Box::new(|event, _, heard| match event {
+            BrowserEvent::Reset => {
+                heard.then(|app: &mut App, tx: &mut Tx| {
+                    app.sort.plugin.clear_columns();
+                    plugin::sync_all(app, false, tx)
+                });
+            }
+            BrowserEvent::ColumnsTruncated { len, .. } => {
+                let len = *len;
+                heard.then(move |app: &mut App, tx: &mut Tx| {
+                    app.sort.plugin.prune_columns_from(len);
+                    plugin::sync_all(app, false, tx)
+                });
+            }
+            BrowserEvent::ColumnAdded { depth, .. } => {
+                let depth = *depth;
+                heard.then(move |app: &mut App, tx: &mut Tx| {
+                    app.sort.plugin.prune_columns_from(depth);
+                    plugin::sync_all(app, false, tx)
+                });
+            }
+            BrowserEvent::ColumnReloaded { .. }
+            | BrowserEvent::ColumnsRelocated { .. }
+            | BrowserEvent::SortingFinished { .. } => {
+                heard.then(|app: &mut App, tx: &mut Tx| plugin::sync_all(app, true, tx));
+            }
+            _ => {}
+        }))
+    }
+
+    fn switched(app: &mut App, tx: &mut Tx) {
+        plugin::transfer_on_view_switch(app, tx);
+    }
+
+    fn tab_shown(app: &mut App, tx: &mut Tx) {
+        plugin::sync_all(app, false, tx);
+    }
+
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-        follow(app, clock, tx)
+        let followed = follow(app, clock, tx);
+        let flushed = plugin::flush_deferred(app, tx);
+        followed | flushed
     }
 
     fn keyboard(app: &App) -> Option<Holds> {

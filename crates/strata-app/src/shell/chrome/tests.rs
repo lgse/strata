@@ -798,3 +798,96 @@ fn closing_dialog_over_settings_blocks_clicks_until_fade_settles() {
         },
     );
 }
+
+#[test]
+fn header_plugin_pills_render_follow_active_depth_and_copy_with_notice() {
+    use crate::plugins::{ComposedDirectoryAnnotation, annotations::compose::ComposedHeaderBadge};
+    use strata_plugin_ir::{AnnotationTone, HeaderBadge};
+
+    hosted_in(
+        "shell::chrome::tests",
+        "columns",
+        "header_plugin_pills_render_follow_active_depth_and_copy_with_notice",
+        |mut host| {
+            let root = tempfile::tempdir().expect("tempdir");
+            let repo = root.path().join("repo");
+            std::fs::create_dir(&repo).unwrap();
+            std::fs::write(repo.join("README.md"), "hi").unwrap();
+            let root_loc = Location::local(root.path());
+            let repo_loc = Location::local(&repo);
+
+            host.app().open(root_loc.clone());
+            wait_loc(&mut host, &root_loc);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Right,
+                    mods: Mods::default(),
+                },
+            );
+            wait_loc(&mut host, &repo_loc);
+
+            const PILL_KEY: &str = "header-plugin-pill-strata.git-status-branch";
+            host.runtime().update({
+                let repo_loc = repo_loc.clone();
+                let root_path = repo.clone();
+                move |app, _| {
+                    app.plugins.set_globally_enabled(true);
+                    app.plugins.inject_annotation_for_test(
+                        repo_loc,
+                        Some(root_path),
+                        ComposedDirectoryAnnotation {
+                            columns: Vec::new(),
+                            header_badges: vec![ComposedHeaderBadge {
+                                plugin_id: "strata.git-status".into(),
+                                plugin_name: "Git Status".into(),
+                                badge: HeaderBadge {
+                                    id: Some("branch".into()),
+                                    text: "strata-next".into(),
+                                    icon: Some("strata-git-branch".into()),
+                                    tone: AnnotationTone::Neutral,
+                                    copy_text: Some("strata-next".into()),
+                                },
+                            }],
+                            items: Default::default(),
+                        },
+                    );
+                }
+            });
+            idle(&mut host);
+
+            // Pill renders in header when active depth is the annotated repo column,
+            // and header_last() stays unchanged.
+            let has_pill = |h: &Offscreen| {
+                !crate::test_support::view::all(&h.tree(), &|n| n["key"] == PILL_KEY).is_empty()
+            };
+            assert!(has_pill(&host));
+            assert_ne!(super::header_last(host.app()), PILL_KEY);
+
+            // Clicking the interactive pill copies `copy_text` and posts the localized dock notice.
+            let at = center(&mut host, PILL_KEY);
+            click(&mut host, at, PointerButton::Primary);
+            let notices = crate::transfer::dock_notices(host.app());
+            assert!(
+                notices.iter().any(|n| n.text == "Copied “strata-next”"),
+                "expected copy notice, got: {:?}",
+                notices.iter().map(|n| &n.text).collect::<Vec<_>>()
+            );
+
+            // Moving focus left to the non-Git parent column hides the pill immediately.
+            host.runtime().update(|_, tx| {
+                tx.focus(crate::columns::VIEW, false);
+            });
+            idle(&mut host);
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Left,
+                    mods: Mods::default(),
+                },
+            );
+            wait_loc(&mut host, &root_loc);
+            assert!(!has_pill(&host));
+        },
+    );
+}

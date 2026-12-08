@@ -92,3 +92,121 @@ fn hit_details_expose_relative_paths_only_on_filtered_recursive_column() {
     assert!(listings.take_hits().is_some());
     assert!(!listings.has_details(1) && listings.detail(1, 0).is_none());
 }
+
+#[test]
+fn hits_mut_applies_plugin_sort_updates_and_drop_hits_restores_sorted_column() {
+    use crate::listing::PluginSortPlan;
+    use crate::plugins::{
+        ComposedDirectoryAnnotation, annotations::compose::ComposedItemAnnotation,
+    };
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use strata_components::contract::EntrySource;
+    use strata_core::model::{NameComparison, SortDirection};
+    use strata_plugin_ir::ColumnCell;
+
+    let mut listings = Listings::translated(Worn::empty());
+    let mut base = Column::new(Location::local("/tmp/repo"), false, None);
+    base.apply(Edit::Replace(vec![
+        hit_row(EntryId::new(1), "/tmp/repo/a.rs", "a.rs"),
+        hit_row(EntryId::new(2), "/tmp/repo/z.rs", "z.rs"),
+    ]));
+    base.set_load(Load::Listed);
+    listings.columns.push(base);
+
+    let mut hits = Column::new(Location::local("/tmp/repo"), false, None);
+    hits.apply(Edit::Replace(vec![
+        hit_row(EntryId::new(1), "/tmp/repo/a.rs", "a.rs"),
+        hit_row(EntryId::new(2), "/tmp/repo/z.rs", "z.rs"),
+    ]));
+    hits.set_load(Load::Listed);
+    listings.show_hits(0, hits);
+
+    let col_id = "plugin:strata.git-status:status";
+    let mut cells = BTreeMap::new();
+    cells.insert(
+        col_id.to_owned(),
+        ColumnCell {
+            text: "Conflict".into(),
+            tone: None,
+            muted: false,
+            mono: false,
+            sort_rank: Some(70.0),
+            sort_text: None,
+        },
+    );
+    let mut items = BTreeMap::new();
+    items.insert(
+        "z.rs".to_owned(),
+        ComposedItemAnnotation {
+            cells,
+            ..ComposedItemAnnotation::default()
+        },
+    );
+    let plan = PluginSortPlan {
+        column_id: col_id.to_owned(),
+        direction: SortDirection::Descending,
+        default_sort_rank: Some(20.0),
+        folders_first: false,
+        name_comparison: NameComparison::default(),
+        annotation: Some(Arc::new(ComposedDirectoryAnnotation {
+            columns: Vec::new(),
+            header_badges: Vec::new(),
+            items,
+        })),
+    };
+
+    listings.columns[0].set_plugin_sort(Some(plan.clone()));
+    listings
+        .hits_mut(0)
+        .expect("hits")
+        .set_plugin_sort(Some(plan));
+    assert_eq!(listings.shown(0).unwrap().entry(0).name, "z.rs");
+    assert_eq!(listings.shown(0).unwrap().entry(1).name, "a.rs");
+
+    assert_eq!(listings.drop_hits(), Some(0));
+    assert_eq!(listings.shown(0).unwrap().entry(0).name, "z.rs");
+    assert_eq!(listings.shown(0).unwrap().entry(1).name, "a.rs");
+}
+
+#[test]
+fn recursive_hits_suppress_root_annotations_while_non_recursive_preserves_them() {
+    let mut listings = Listings::translated(Worn::empty());
+    let root_loc = Location::local("/tmp/repo");
+    let id_root = EntryId::new(1);
+    let id_nested = EntryId::new(2);
+
+    let mut base = Column::new(root_loc.clone(), false, None);
+    base.apply(Edit::Replace(vec![hit_row(
+        id_root,
+        "/tmp/repo/README.md",
+        "README.md",
+    )]));
+    base.set_load(Load::Listed);
+    listings.columns.push(base);
+
+    let mut hits = Column::new(root_loc.clone(), false, None);
+    hits.apply(Edit::Replace(vec![
+        hit_row(id_root, "/tmp/repo/README.md", "README.md"),
+        hit_row(id_nested, "/tmp/repo/sub/README.md", "README.md"),
+    ]));
+    hits.set_load(Load::Listed);
+
+    // Recursive hits must not resolve against the root column's directory location.
+    listings.describe_hits(HashMap::from([(id_nested, "sub/README.md".into())]), true);
+    listings.show_hits(0, hits);
+    assert!(listings.is_recursive_hits());
+    assert!(listings.hits_are_recursive_at(0));
+    assert!(listings.location_and_row_for_id(id_root).is_none());
+    assert!(listings.location_and_row_for_id(id_nested).is_none());
+
+    // Non-recursive hits remain in the same directory and keep annotation lookup intact.
+    listings.describe_hits(HashMap::new(), false);
+    assert!(!listings.is_recursive_hits());
+    assert!(!listings.hits_are_recursive_at(0));
+    let (loc, row) = listings
+        .location_and_row_for_id(id_root)
+        .expect("non-recursive hit resolves to root directory");
+    assert_eq!(loc, &root_loc);
+    assert_eq!(row.native_name(), "README.md");
+}

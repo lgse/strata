@@ -292,6 +292,42 @@ pub(crate) fn parked_outran(app: &App, key: TabKey) -> bool {
         .is_some_and(|(_, parked)| parked.held.outran())
 }
 
+/// Clears all active and remembered plugin sorts across every parked tab in this window.
+pub(crate) fn clear_parked_plugin_sorts(app: &mut App) {
+    for (_, parked) in &mut app.window.tabs.parked {
+        if let Some(sort) = parked.parts.sort.as_mut() {
+            sort.clear_parked_plugin_sorts();
+        }
+        if let Some(list) = parked.parts.list.as_mut() {
+            list.single.pane.clear_plugin_sorts_parked();
+        }
+        if let Some(icons) = parked.parts.icons.as_mut() {
+            icons.single.pane.clear_plugin_sorts_parked();
+        }
+        if let Some(columns) = parked.parts.columns.as_mut() {
+            columns.clear_plugin_sorts_parked();
+        }
+    }
+}
+
+/// Clears active and remembered plugin sorts belonging to `plugin_id` across every parked tab.
+pub(crate) fn clear_parked_plugin_sort_for(app: &mut App, plugin_id: &str) {
+    for (_, parked) in &mut app.window.tabs.parked {
+        if let Some(sort) = parked.parts.sort.as_mut() {
+            sort.remove_parked_plugin(plugin_id);
+        }
+        if let Some(list) = parked.parts.list.as_mut() {
+            list.single.pane.clear_plugin_sorts_for_parked(plugin_id);
+        }
+        if let Some(icons) = parked.parts.icons.as_mut() {
+            icons.single.pane.clear_plugin_sorts_for_parked(plugin_id);
+        }
+        if let Some(columns) = parked.parts.columns.as_mut() {
+            columns.clear_plugin_sorts_for_parked(plugin_id);
+        }
+    }
+}
+
 /// The tabs, in the strip's order.
 pub(crate) fn tabs(app: &App) -> &[TabKey] {
     &app.window.tabs.order

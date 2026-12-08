@@ -330,3 +330,76 @@ fn remembered_position_reveal_failed_read_fallbacks_and_reload_restore() {
         (Some(c), vec![])
     );
 }
+
+#[test]
+fn plugin_sort_defers_while_gesture_active_and_preserves_cursor_by_entry_id() {
+    use crate::listing::PluginSortPlan;
+    use crate::plugins::{
+        ComposedDirectoryAnnotation, annotations::compose::ComposedItemAnnotation,
+    };
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use strata_core::model::{NameComparison, SortDirection};
+    use strata_plugin_ir::ColumnCell;
+
+    let mut f = Fixture::new();
+    f.grouping = Some(ViewPreferences::default());
+    let folder = loc(0);
+    f.visit(&folder, &["a.txt", "b.png", "c.txt"]);
+    let (a, c) = (f.id(&folder, "a.txt"), f.id(&folder, "c.txt"));
+    f.pane.select_only(0, c);
+    assert!(!f.pane.collection().groups().is_empty());
+
+    let col_id = "plugin:test:rank";
+    let mut items = BTreeMap::new();
+    for (name, rank) in [("a.txt", 10.0), ("b.png", 50.0), ("c.txt", 90.0)] {
+        let mut cells = BTreeMap::new();
+        cells.insert(
+            col_id.to_owned(),
+            ColumnCell {
+                text: String::new(),
+                tone: None,
+                muted: false,
+                mono: false,
+                sort_rank: Some(rank),
+                sort_text: None,
+            },
+        );
+        items.insert(
+            name.to_owned(),
+            ComposedItemAnnotation {
+                cells,
+                ..ComposedItemAnnotation::default()
+            },
+        );
+    }
+    let plan = PluginSortPlan {
+        column_id: col_id.to_owned(),
+        direction: SortDirection::Descending,
+        default_sort_rank: None,
+        folders_first: false,
+        name_comparison: NameComparison::default(),
+        annotation: Some(Arc::new(ComposedDirectoryAnnotation {
+            columns: Vec::new(),
+            header_badges: Vec::new(),
+            items,
+        })),
+    };
+
+    // Deferring (e.g. inline rename or active drag) queues without re-ordering yet.
+    let mut tx = rune::Tx::default();
+    assert!(!f.pane.set_plugin_sort(0, Some(plan), true, &mut tx));
+    assert!(f.pane.has_pending_plugin_sort(0));
+    assert!(!f.pane.collection().groups().is_empty());
+
+    // Flushing once gesture ends applies sort, suppresses grouping, and keeps cursor on `c` (now index 0).
+    assert!(f.pane.flush_pending_plugin_sort(false, &mut tx));
+    assert!(!f.pane.has_pending_plugin_sort(0));
+    assert!(f.pane.collection().groups().is_empty());
+    assert_eq!(f.pane.source().id_at(0), c);
+    assert_eq!(f.pane.source().id_at(2), a);
+    assert_eq!(
+        (f.pane.collection().selection.cursor(), f.selected()),
+        (Some(c), vec![c])
+    );
+}

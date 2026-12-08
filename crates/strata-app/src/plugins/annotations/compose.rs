@@ -41,7 +41,6 @@ pub(crate) struct ComposedItemAnnotation {
 impl ComposedItemAnnotation {
     /// Returns `true` when this item has a plugin badge that takes precedence over external
     /// `file_providers` raster badges (`priority >= 0`).
-    #[cfg_attr(not(test), expect(dead_code, reason = "Wave 3A UI integration API"))]
     #[must_use]
     pub(crate) fn badge_beats_file_providers(&self) -> bool {
         self.badge.is_some() && self.badge_priority >= 0

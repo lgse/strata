@@ -516,3 +516,43 @@ fn chooser_footer_follows_tenxer_mode_and_omits_browser_badges() {
         },
     );
 }
+
+#[test]
+fn sort_indicator_splits_localized_template_across_word_orders() {
+    in_own_process(
+        &format!("{MODULE}::sort_indicator_splits_localized_template_across_word_orders"),
+        &[],
+        || {
+            rust_i18n::set_locale("en");
+            let en = super::build_sort_indicator("Git status");
+            assert_eq!(en.prefix, "Sorted by ");
+            assert_eq!(en.field, "Git status");
+            assert_eq!(en.suffix, "");
+            assert_eq!(en.accessible, "Sorted by Git status");
+
+            rust_i18n::set_locale("ja");
+            let ja = super::build_sort_indicator("Git ステータス");
+            assert_eq!(ja.field, "Git ステータス");
+            assert!(
+                !ja.suffix.is_empty(),
+                "Japanese places verb phrase after column: {ja:?}"
+            );
+            assert_eq!(
+                format!("{}{}{}", ja.prefix, ja.field, ja.suffix),
+                ja.accessible
+            );
+
+            rust_i18n::set_locale("ko");
+            let ko = super::build_sort_indicator("Git 상태");
+            assert_eq!(ko.field, "Git 상태");
+            assert!(
+                !ko.suffix.is_empty(),
+                "Korean places suffix after column: {ko:?}"
+            );
+            assert_eq!(
+                format!("{}{}{}", ko.prefix, ko.field, ko.suffix),
+                ko.accessible
+            );
+        },
+    );
+}

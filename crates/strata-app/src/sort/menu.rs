@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 
+use std::{borrow::Cow, rc::Rc};
+
 use rune::{Cursor, El, Tx, col, el, icon, row, spacer, text};
-use strata_core::model::{FolderSort, NameComparison, SortKey, ViewPreferences};
+use strata_core::model::{FolderSort, NameComparison, SortDirection, SortKey, ViewPreferences};
 use strata_desktop::settings::folder_sort_policy::{self, DefaultSort};
 use strata_kit::{icons::IconName, look::Look, typography};
+use strata_plugin_ir::ColumnSortDir;
 
-use super::{Open, close};
+use super::{Open, close, plugin};
 use crate::{
     App, buttons, folder_views,
+    plugins::ComposedColumn,
     popover::{Kind, Plain},
     shell,
     slots::Frame,
@@ -34,10 +38,16 @@ pub(super) const FIELDS: [(&str, SortKey, &str); 10] = [
     ("Recency", SortKey::Recency, "sort-field-recency"),
 ];
 
+fn plugin_row_key(column_id: &str) -> String {
+    format!("sort-field-{column_id}")
+}
+
 /// What the menu shows for its column: the column's sort, and which rows are live.
 struct Shown {
     prefs: ViewPreferences,
     fields: Vec<(&'static str, SortKey, &'static str)>,
+    plugin_columns: Vec<ComposedColumn>,
+    active_plugin_column: Option<String>,
     is_recent: bool,
     make_default: bool,
     reset: bool,
@@ -46,7 +56,19 @@ struct Shown {
 impl Shown {
     fn of(app: &App, open: &Open) -> Self {
         let browser = &app.browser;
-        let prefs = browser.column_preferences(open.depth).unwrap_or_default();
+        let active_plugin = plugin::active_for(app, open.depth);
+        let mut prefs = if active_plugin.is_some() {
+            browser
+                .requested_column_preferences(open.depth)
+                .unwrap_or_default()
+        } else {
+            browser.column_preferences(open.depth).unwrap_or_default()
+        };
+        if let Some(active) = active_plugin
+            && let Some(comparison) = active.name_comparison
+        {
+            prefs.name_comparison = comparison;
+        }
         let location = browser.location_at(open.depth);
         let is_recent = location.as_ref().is_some_and(|at| at.is_recent_root());
         let fields = FIELDS
@@ -59,13 +81,18 @@ impl Shown {
                 _ => true,
             })
             .collect();
+        let plugin_columns = plugin::sortable_columns_for(app, open.depth);
+        let active_plugin_column = active_plugin.map(|active| active.column_id.as_str().to_owned());
         let folder_sort = browser.folder_sort_at(open.depth);
-        let make_default = folder_sort != FolderSort::Unremembered
+        let make_default = active_plugin_column.is_none()
+            && folder_sort != FolderSort::Unremembered
             && prefs.sort_key.stored_name().is_some()
             && prefs.sort_options() != browser.preferences().sort_options();
         Self {
             prefs,
             fields,
+            plugin_columns,
+            active_plugin_column,
             is_recent,
             make_default,
             reset: matches!(folder_sort, FolderSort::Saved(..)),
@@ -73,33 +100,48 @@ impl Shown {
     }
 
     fn names_live(&self) -> bool {
-        !matches!(
-            self.prefs.sort_key,
-            SortKey::Unsorted | SortKey::DeviceOrder | SortKey::Recency
-        )
+        self.active_plugin_column.is_some()
+            || !matches!(
+                self.prefs.sort_key,
+                SortKey::Unsorted | SortKey::DeviceOrder | SortKey::Recency
+            )
     }
 
     fn folders_live(&self) -> bool {
-        !self.is_recent && self.prefs.sort_key != SortKey::Recency
+        !self.is_recent
+            && (self.active_plugin_column.is_some() || self.prefs.sort_key != SortKey::Recency)
     }
 
     /// The rows the keys move through, in order: the sensitive ones that show.
-    fn stops(&self) -> Vec<&'static str> {
-        let mut stops: Vec<_> = self.fields.iter().map(|(_, _, key)| *key).collect();
+    fn stops(&self) -> Vec<Cow<'static, str>> {
+        let mut stops: Vec<Cow<'static, str>> = self
+            .fields
+            .iter()
+            .map(|(_, _, key)| Cow::Borrowed(*key))
+            .collect();
+        stops.extend(
+            self.plugin_columns
+                .iter()
+                .map(|col| Cow::Owned(plugin_row_key(&col.column_id))),
+        );
         if self.names_live() {
-            stops.extend([NATURAL, ALPHABETICAL, CASE_SENSITIVE]);
+            stops.extend([
+                Cow::Borrowed(NATURAL),
+                Cow::Borrowed(ALPHABETICAL),
+                Cow::Borrowed(CASE_SENSITIVE),
+            ]);
         }
         if self.folders_live() {
-            stops.push(FOLDERS_FIRST);
+            stops.push(Cow::Borrowed(FOLDERS_FIRST));
         }
-        stops.extend(self.make_default.then_some(MAKE_DEFAULT));
-        stops.extend(self.reset.then_some(RESET));
+        stops.extend(self.make_default.then_some(Cow::Borrowed(MAKE_DEFAULT)));
+        stops.extend(self.reset.then_some(Cow::Borrowed(RESET)));
         stops
     }
 }
 
 /// The menu's rows the keys move through, in order; none while it is closed.
-pub(super) fn stops(app: &App) -> Vec<&'static str> {
+pub(super) fn stops(app: &App) -> Vec<Cow<'static, str>> {
     app.sort
         .open
         .as_ref()
@@ -115,6 +157,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
     let look = &app.look;
     let labels = &app.sort.labels;
     let prefs = shown.prefs;
+    let builtin_active = shown.active_plugin_column.is_none();
     let mut body = col()
         .min_w(0.0)
         .items_stretch()
@@ -126,11 +169,19 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
             option(
                 look,
                 Row {
-                    checked: prefs.sort_key == *key,
+                    checked: builtin_active && prefs.sort_key == *key,
                     ..row
                 },
             )
         }));
+    if !shown.plugin_columns.is_empty() {
+        body = body
+            .child(separator(look))
+            .children(shown.plugin_columns.iter().map(|col| {
+                let checked = shown.active_plugin_column.as_deref() == Some(col.column_id.as_str());
+                option(look, plugin_field_row(col, checked))
+            }));
+    }
     body = body
         .child(separator(look))
         .child(heading(look, &labels.name_order))
@@ -139,13 +190,13 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         .child(option(
             look,
             Row {
-                key: FOLDERS_FIRST,
+                key: Cow::Borrowed(FOLDERS_FIRST),
                 role: "menuitemcheckbox",
                 name: labels.folders_first.clone(),
                 description: None,
                 checked: prefs.folders_first,
                 sensitive: shown.folders_live(),
-                press: folders_first,
+                press: Rc::new(folders_first),
             },
         ));
     if shown.make_default || shown.reset {
@@ -170,29 +221,38 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
 }
 
 fn field_row(app: &App, key: SortKey, row_key: &'static str) -> Row {
-    let press: fn(&mut App, &mut Tx) = match key {
-        SortKey::Name => |app, _| field(app, SortKey::Name),
-        SortKey::Size => |app, _| field(app, SortKey::Size),
-        SortKey::Modified => |app, _| field(app, SortKey::Modified),
-        SortKey::Type => |app, _| field(app, SortKey::Type),
-        SortKey::Extension => |app, _| field(app, SortKey::Extension),
-        SortKey::Created => |app, _| field(app, SortKey::Created),
-        SortKey::Duration => |app, _| field(app, SortKey::Duration),
-        SortKey::Dimensions => |app, _| field(app, SortKey::Dimensions),
-        SortKey::DeviceOrder => |app, _| field(app, SortKey::DeviceOrder),
-        SortKey::Recency => |app, _| field(app, SortKey::Recency),
-        SortKey::Unsorted => |_, _| {},
-    };
     let description =
         (key == SortKey::DeviceOrder).then(|| app.sort.labels.device_order_description.clone());
     Row {
-        key: row_key,
+        key: Cow::Borrowed(row_key),
         role: "menuitemradio",
         name: app.sort.labels.field(key).to_owned(),
         description,
         checked: false,
         sensitive: true,
-        press,
+        press: Rc::new(move |app, tx| field(app, key, tx)),
+    }
+}
+
+fn plugin_field_row(col: &ComposedColumn, checked: bool) -> Row {
+    let col_owned = col.clone();
+    Row {
+        key: Cow::Owned(plugin_row_key(&col.column_id)),
+        role: "menuitemradio",
+        name: col.title.clone(),
+        description: None,
+        checked,
+        sensitive: true,
+        press: Rc::new(move |app, tx| {
+            let Some(depth) = depth(app) else {
+                return;
+            };
+            let direction = match col_owned.default_sort_dir {
+                ColumnSortDir::Asc => SortDirection::Ascending,
+                ColumnSortDir::Desc => SortDirection::Descending,
+            };
+            plugin::activate(app, depth, &col_owned, direction, tx);
+        }),
     }
 }
 
@@ -200,14 +260,14 @@ fn name_rows(app: &App, shown: &Shown) -> Vec<El> {
     let labels = &app.sort.labels;
     let comparison = shown.prefs.name_comparison;
     let live = shown.names_live();
-    let row = |key, role, name, checked, press| Row {
-        key,
+    let row = |key: &'static str, role, name, checked, press: fn(&mut App, &mut Tx)| Row {
+        key: Cow::Borrowed(key),
         role,
         name,
         description: None,
         checked,
         sensitive: live,
-        press,
+        press: Rc::new(press),
     };
     vec![
         option(
@@ -217,8 +277,8 @@ fn name_rows(app: &App, shown: &Shown) -> Vec<El> {
                 "menuitemradio",
                 labels.natural.clone(),
                 comparison.natural,
-                |app, _| {
-                    names(app, |comparison| comparison.natural = true);
+                |app, tx| {
+                    names(app, |comparison| comparison.natural = true, tx);
                 },
             ),
         ),
@@ -229,8 +289,8 @@ fn name_rows(app: &App, shown: &Shown) -> Vec<El> {
                 "menuitemradio",
                 labels.alphabetical.clone(),
                 !comparison.natural,
-                |app, _| {
-                    names(app, |comparison| comparison.natural = false);
+                |app, tx| {
+                    names(app, |comparison| comparison.natural = false, tx);
                 },
             ),
         ),
@@ -241,10 +301,12 @@ fn name_rows(app: &App, shown: &Shown) -> Vec<El> {
                 "menuitemcheckbox",
                 labels.case_sensitive.clone(),
                 comparison.case_sensitive,
-                |app, _| {
-                    names(app, |comparison| {
-                        comparison.case_sensitive = !comparison.case_sensitive
-                    });
+                |app, tx| {
+                    names(
+                        app,
+                        |comparison| comparison.case_sensitive = !comparison.case_sensitive,
+                        tx,
+                    );
                 },
             ),
         ),
@@ -253,14 +315,14 @@ fn name_rows(app: &App, shown: &Shown) -> Vec<El> {
 
 fn default_rows(app: &App, shown: &Shown) -> Vec<El> {
     let labels = &app.sort.labels;
-    let row = |key, name, press| Row {
-        key,
+    let row = |key: &'static str, name, press: fn(&mut App, &mut Tx)| Row {
+        key: Cow::Borrowed(key),
         role: "menuitem",
         name,
         description: None,
         checked: false,
         sensitive: true,
-        press,
+        press: Rc::new(press),
     };
     let mut rows = Vec::new();
     if shown.make_default {
@@ -275,15 +337,17 @@ fn default_rows(app: &App, shown: &Shown) -> Vec<El> {
     rows
 }
 
+type PressFn = Rc<dyn Fn(&mut App, &mut Tx)>;
+
 /// A row: a frameless button with its role, its name, and a check at its right while on.
 struct Row {
-    key: &'static str,
+    key: Cow<'static, str>,
     role: &'static str,
     name: String,
     description: Option<String>,
     checked: bool,
     sensitive: bool,
-    press: fn(&mut App, &mut Tx),
+    press: PressFn,
 }
 
 fn option(look: &Look, row_of: Row) -> El {
@@ -340,7 +404,7 @@ fn option(look: &Look, row_of: Row) -> El {
     } else {
         built.disabled(true).layer_opacity(0.5)
     };
-    buttons::on_return(row_of.key, built)
+    buttons::on_return(row_of.key.into_owned(), built)
 }
 
 fn heading(look: &Look, words: &str) -> El {
@@ -367,33 +431,44 @@ fn depth(app: &App) -> Option<usize> {
     app.sort.open.as_ref().map(|open| open.depth)
 }
 
-fn field(app: &mut App, key: SortKey) {
+fn field(app: &mut App, key: SortKey, tx: &mut Tx) {
     let Some(depth) = depth(app) else {
         return;
     };
+    let had_plugin = plugin::active_for(app, depth).is_some();
+    plugin::clear_at(app, depth, tx);
     let browser = app.browser.clone();
-    let active = browser
-        .column_preferences(depth)
-        .is_some_and(|prefs| prefs.sort_key == key);
+    let active = !had_plugin
+        && browser
+            .column_preferences(depth)
+            .is_some_and(|prefs| prefs.sort_key == key);
     browser.set_sort_key(depth, if active { SortKey::Unsorted } else { key });
 }
 
-fn names(app: &mut App, change: fn(&mut NameComparison)) {
+fn names(app: &mut App, change: fn(&mut NameComparison), tx: &mut Tx) {
     let Some(depth) = depth(app) else {
         return;
     };
     let browser = app.browser.clone();
-    let mut comparison = browser
-        .requested_column_preferences(depth)
-        .unwrap_or_default()
-        .name_comparison;
+    let mut comparison = plugin::active_for(app, depth)
+        .and_then(|active| active.name_comparison)
+        .unwrap_or_else(|| {
+            browser
+                .requested_column_preferences(depth)
+                .unwrap_or_default()
+                .name_comparison
+        });
     change(&mut comparison);
     browser.set_name_comparison(depth, comparison);
+    if !plugin::set_name_comparison(app, depth, comparison, tx) {
+        plugin::sync_all(app, false, tx);
+    }
 }
 
-fn folders_first(app: &mut App, _: &mut Tx) {
+fn folders_first(app: &mut App, tx: &mut Tx) {
     if let Some(depth) = depth(app) {
         app.browser.clone().toggle_folders_first(depth);
+        plugin::sync_all(app, false, tx);
     }
 }
 
@@ -428,6 +503,7 @@ fn reset(app: &mut App, tx: &mut Tx) {
     let Some(depth) = depth(app) else {
         return;
     };
+    plugin::clear_at(app, depth, tx);
     let browser = app.browser.clone();
     let Some(location) = browser.location_at(depth) else {
         return;

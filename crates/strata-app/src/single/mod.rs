@@ -299,17 +299,31 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
     .settings(live_pointer::<V>(app))
     .settings(autoscroll_settings(app))
     .describe(Describe::new(
-        |app: &App, row| crate::file_providers::badge_version(app, row.entry.id),
+        |app: &App, row| {
+            use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+            let mut hasher = DefaultHasher::new();
+            crate::file_providers::badge_version(app, row.entry.id).hash(&mut hasher);
+            pane::<V>(app)
+                .listing()
+                .map_or(0, |listing| app.plugins.annotation_rev(listing.location()))
+                .hash(&mut hasher);
+            hasher.finish()
+        },
         |app: &App, row| {
             let single = V::single(app);
-            let base = single
-                .pane
-                .listing()
+            let listing = single.pane.listing();
+            let base = listing
                 .and_then(|listing| listing.description(row.index, &single.words))
                 .map(str::to_owned);
-            crate::file_providers::combine_description(
+            let ann_a11y = listing
+                .and_then(|listing| {
+                    crate::plugins::annotations::ui::item_at(app, listing, row.index)
+                })
+                .and_then(|item| item.a11y_label.as_deref());
+            crate::plugins::annotations::ui::combine_a11y(
                 base,
                 crate::file_providers::badge_description(app, row.entry.id),
+                ann_a11y,
             )
         },
     ))
@@ -788,7 +802,13 @@ pub(crate) fn listing_marks<V: SinglePane>(app: &App, id: EntryId) -> RowMarks {
         marks
     };
     let marks = crate::peek::with_marks(app, V::KEY, id, marks);
-    crate::motion::with_marks(app, id, marks)
+    let mut marks = crate::motion::with_marks(app, id, marks);
+    if let Some(listing) = pane::<V>(app).listing()
+        && let Some(item) = crate::plugins::annotations::ui::item_for_id(app, listing, id)
+    {
+        marks.dimmed = item.dimmed;
+    }
+    marks
 }
 
 pub(crate) fn result_marks(app: &App, id: EntryId) -> RowMarks {

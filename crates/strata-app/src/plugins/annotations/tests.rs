@@ -876,3 +876,104 @@ fn exclude_paths_expands_tilde_and_ancestor_probe_computes_rel_dir() {
         );
     }
 }
+
+#[test]
+fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
+    use super::compose::ComposedItemAnnotation;
+    use super::ui;
+    use strata_components::thumbnails::CornerBadge;
+    use strata_kit::look::Look;
+
+    let look = Look::default();
+    let c = &look.kit.c;
+
+    // 1. Tone foreground, chip fill, and header pill tokens match Look semantic palette.
+    assert_eq!(ui::tone_fg(&look, AnnotationTone::Danger), c.danger.fg);
+    assert_eq!(ui::tone_fg(&look, AnnotationTone::Warning), c.warning.fg);
+    assert_eq!(ui::tone_fg(&look, AnnotationTone::Info), c.info.fg);
+    assert_eq!(ui::tone_fg(&look, AnnotationTone::Success), c.success.fg);
+    assert_eq!(ui::tone_fg(&look, AnnotationTone::Accent), c.text_accent);
+    assert_eq!(ui::tone_fg(&look, AnnotationTone::Neutral), c.text_muted);
+    assert_eq!(ui::tone_fg(&look, AnnotationTone::Muted), c.text_faint);
+
+    assert_eq!(ui::chip_fill(&look, AnnotationTone::Accent), c.bg_accent);
+    assert_eq!(ui::chip_fill(&look, AnnotationTone::Neutral), c.icon_muted);
+    assert_eq!(ui::chip_fill(&look, AnnotationTone::Muted), c.icon_faint);
+
+    let warn_pill = ui::header_pill_style(&look, AnnotationTone::Warning);
+    assert_eq!(warn_pill.fill, c.warning.bg);
+    assert_eq!(warn_pill.border, c.warning.border);
+    assert_eq!(warn_pill.fg, c.warning.fg);
+    let accent_pill = ui::header_pill_style(&look, AnnotationTone::Accent);
+    assert_eq!(accent_pill.fg, c.text_accent);
+    assert_eq!(accent_pill.fill, look.kit.alpha(c.bg_accent, 0.16));
+    assert_eq!(accent_pill.border, look.kit.alpha(c.bg_accent, 0.42));
+
+    // 2. Unknown badge icon degrades gracefully to dot; unknown header icon omits icon.
+    let known = ui::resolve_chip(
+        &look,
+        &ItemBadge {
+            tone: AnnotationTone::Warning,
+            style: ItemBadgeStyle::Icon,
+            icon: Some("strata-pencil".into()),
+            label: None,
+        },
+    );
+    assert!(!known.dot && known.icon.is_some());
+    assert_eq!(known.ink, look.ink_on(known.fill));
+
+    let unknown = ui::resolve_chip(
+        &look,
+        &ItemBadge {
+            tone: AnnotationTone::Warning,
+            style: ItemBadgeStyle::Icon,
+            icon: Some("strata-nonexistent-icon".into()),
+            label: None,
+        },
+    );
+    assert!(unknown.dot && unknown.icon.is_none());
+
+    let hb_unknown = HeaderBadge {
+        id: None,
+        text: "branch".into(),
+        icon: Some("strata-nonexistent-icon".into()),
+        tone: AnnotationTone::Neutral,
+        copy_text: None,
+    };
+    assert!(ui::resolve_header_icon(&look, &hb_unknown).is_none());
+
+    // 3. Subtle badge shows only when badge is present and name_tone is None.
+    let clean_repo = ComposedItemAnnotation {
+        badge: Some(ItemBadge {
+            tone: AnnotationTone::Neutral,
+            style: ItemBadgeStyle::Icon,
+            icon: Some("strata-git-branch".into()),
+            label: None,
+        }),
+        badge_priority: 100,
+        name_tone: None,
+        ..ComposedItemAnnotation::default()
+    };
+    let subtle = ui::resolve_subtle_badge(&look, &clean_repo).expect("subtle badge");
+    assert!(!subtle.dot && subtle.icon.is_some());
+
+    let dirty_item = ComposedItemAnnotation {
+        name_tone: Some(AnnotationTone::Warning),
+        ..clean_repo.clone()
+    };
+    assert!(ui::resolve_subtle_badge(&look, &dirty_item).is_none());
+
+    // 4. Corner badge precedence against file_providers raster pixels.
+    let provider_px = rune::Pixels::new();
+    let high_prio = ui::resolve_corner_badge(&look, Some(&clean_repo), Some(provider_px.clone()));
+    assert!(matches!(high_prio, Some(CornerBadge::Chip(_))));
+
+    let low_prio_item = ComposedItemAnnotation {
+        badge_priority: -10,
+        ..clean_repo
+    };
+    let yielded = ui::resolve_corner_badge(&look, Some(&low_prio_item), Some(provider_px));
+    assert!(matches!(yielded, Some(CornerBadge::Pixels(_))));
+    let fallback = ui::resolve_corner_badge(&look, Some(&low_prio_item), None);
+    assert!(matches!(fallback, Some(CornerBadge::Chip(_))));
+}

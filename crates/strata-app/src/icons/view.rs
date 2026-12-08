@@ -11,6 +11,7 @@ use rune::El;
 use strata_components::{
     collection::element::RowCx,
     icons_grid::{IconsGrid, IconsParts},
+    thumbnails::CornerBadge,
 };
 use strata_core::util::DateFormat;
 
@@ -39,10 +40,7 @@ pub(crate) fn grid() -> IconsGrid<App> {
     })
     .details(details_version, details_text)
     .tooltip(tooltip_version, tooltip_text)
-    .badge(
-        crate::file_providers::badge_version,
-        crate::file_providers::badge_pixels,
-    )
+    .corner_badge(corner_badge_version, corner_badge)
     .on_visible(|app: &mut App, range| {
         // Recorded only: the part asks for the fills once a poll.
         app.icons.fills.see(range);
@@ -89,6 +87,29 @@ fn tooltip_version(app: &App, rcx: &RowCx<'_>) -> u64 {
 
 fn tooltip_text(app: &App, rcx: &RowCx<'_>, truncated: bool) -> Option<String> {
     tooltip_text_for(row(app, rcx), rcx, truncated)
+}
+
+fn corner_badge_version(app: &App, rcx: &RowCx<'_>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    crate::file_providers::badge_version(app, rcx.entry.id).hash(&mut hasher);
+    app.icons
+        .single
+        .pane
+        .listing()
+        .map_or(0, |listing| app.plugins.annotation_rev(listing.location()))
+        .hash(&mut hasher);
+    hasher.finish()
+}
+
+fn corner_badge(app: &App, rcx: &RowCx<'_>) -> Option<CornerBadge> {
+    let item = app
+        .icons
+        .single
+        .pane
+        .listing()
+        .and_then(|listing| crate::plugins::annotations::ui::item_at(app, listing, rcx.index));
+    let provider = crate::file_providers::badge_pixels(app, rcx.entry.id);
+    crate::plugins::annotations::ui::resolve_corner_badge(&app.look, item, provider)
 }
 
 fn hit_row<'a>(app: &'a App, rcx: &RowCx<'_>) -> Option<&'a Row> {

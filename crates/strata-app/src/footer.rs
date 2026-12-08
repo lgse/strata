@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use rune::{El, Tx};
-use strata_components::footer::{Footer as Bar, FooterLabels};
+use strata_components::footer::{Footer as Bar, FooterLabels, SortIndicator};
 use strata_core::i18n::tr;
 use strata_desktop::keys::{
     self, Keys,
@@ -74,9 +74,33 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .jobs(jobs)
         .prompt(prompt)
         .count(count::shown(app))
+        .sort_indicator(sort_indicator(app))
         .labels(labels());
     debug_assert_eq!(footer.shortcuts_key(), SHORTCUTS);
     footer.build(app, &app.look)
+}
+
+fn sort_indicator(app: &App) -> Option<SortIndicator> {
+    let depth = app.browser.active_depth()?;
+    let active = crate::sort::active_plugin_sort(app, depth)?;
+    Some(build_sort_indicator(&active.title))
+}
+
+/// Builds a locale-order-preserving [`SortIndicator`] by splitting `"Sorted by %{column}"`.
+pub(crate) fn build_sort_indicator(column_title: &str) -> SortIndicator {
+    const SENTINEL: &str = "\x1f";
+    let template = rust_i18n::t!("Sorted by %{column}", column = SENTINEL);
+    let accessible = rust_i18n::t!("Sorted by %{column}", column = column_title).into_owned();
+    let (prefix, suffix) = match template.split_once(SENTINEL) {
+        Some((pre, suf)) => (pre.to_owned(), suf.to_owned()),
+        None => (template.into_owned(), String::new()),
+    };
+    SortIndicator {
+        prefix,
+        field: column_title.to_owned(),
+        suffix,
+        accessible,
+    }
 }
 
 fn labels() -> FooterLabels {
