@@ -17,7 +17,6 @@ pub enum ArchiveLayout {
     Zip,
     SevenZ,
     Rar,
-    /// A tarball, compressed as a whole or not at all.
     Tar(ArchiveCompression),
     /// One compressed file that is not a tarball.
     Single(ArchiveCompression),

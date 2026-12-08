@@ -283,7 +283,6 @@ fn single_compressed_files_extract_conflict_corrupt_and_cancel() -> Result<(), B
         assert_eq!(fs::read(dest.join("notes.txt"))?, b"decompressed");
     }
 
-    // Existing output is never overwritten; the normal numbered conflict name is used.
     let conflict_case = tempfile::tempdir()?;
     let archive = conflict_case.path().join("notes.txt.xz");
     fs::write(
@@ -298,7 +297,6 @@ fn single_compressed_files_extract_conflict_corrupt_and_cancel() -> Result<(), B
     assert_eq!(fs::read(dest.join("notes.txt"))?, b"existing");
     assert_eq!(fs::read(dest.join("notes (2).txt"))?, b"new");
 
-    // A damaged stream fails before the single member completes, so no output remains.
     for (index, (suffix, compression)) in [
         ("xz", crate::model::ArchiveCompression::Xz),
         ("zst", crate::model::ArchiveCompression::Zstd),
@@ -326,7 +324,6 @@ fn single_compressed_files_extract_conflict_corrupt_and_cancel() -> Result<(), B
         assert!(entry_names(&corrupt_dest)?.is_empty());
     }
 
-    // Cancelling before the single member completes leaves no partial output.
     let cancel_case = tempfile::tempdir()?;
     let cancel_archive = cancel_case.path().join("cancel.txt.gz");
     fs::write(

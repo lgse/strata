@@ -126,7 +126,6 @@ fn format_listings_seeking_passwords_and_wire_contract() {
         );
     }
 
-    // Concatenated xz streams and zstd frames list as one decompressed tar byte stream.
     let plain = dir.path().join("concat-source.tar");
     write_tar(
         &plain,
