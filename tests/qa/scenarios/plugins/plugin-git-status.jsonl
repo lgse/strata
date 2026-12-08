@@ -1,0 +1,37 @@
+{"scenario":"plugin-git-status","modes":["list","columns"],"tree":{"plain":{"note.txt":"plain\n"},"repo":{}},"git_repo":{"path":"repo","branch":"strata-next","committed":{"Cargo.toml":"[package]\n","README.md":"hello\n","deny.toml":"old\n","CHANGELOG.md":"log\n","crates/lib.rs":"fn main() {}\n"},"conflicts":{"Cargo.lock":["base\n","ours\n","theirs\n"]},"modified":{"README.md":"changed\n","crates/lib.rs":"fn modified() {}\n"},"staged":{"deny.toml":"staged\n"},"renamed":[["CHANGELOG.md","CHANGES.md"]],"untracked":{"plugin.toml":"new\n"},"ignored_patterns":["target/"],"ignored_files":{"target/out.txt":"ignored\n"}},"setup":[{"plugin":{"enable":"strata.git-status"}}]}
+{"wait":{"entries":{"set":["plain","repo"]},"dir":"$root"},"message":"parent directory listed with repo and plain"}
+{"wait":{"description":{"target":{"entry":"repo","dir":"$root"},"text":{"contains":"Git repository"}}},"message":"parent directory annotates child git repo without running git"}
+{"expect":{"absent":{"role":"button","name":"Git status"}},"modes":["list"],"message":"Git status column stays hidden outside a Git repository"}
+{"expect":{"absent":{"role":"button","name":"strata-next · merge"}},"message":"branch pill stays hidden outside a Git repository"}
+{"select":{"entry":"repo","dir":"$root"}}
+{"key":"Return","modes":["list"]}
+{"wait":{"entries":{"contains":["Cargo.lock","README.md","crates","deny.toml","plugin.toml","CHANGES.md","Cargo.toml","target"]},"dir":"repo"},"message":"repo directory listed"}
+{"key":"Right","modes":["columns"]}
+{"wait":{"focused_pane":true},"modes":["columns"],"message":"repo column focused in Columns view"}
+{"wait":{"present":{"role":"button","name":"strata-next · merge"}},"message":"Git branch and merge-state pill appears in header bar"}
+{"wait":{"description":{"target":{"entry":"Cargo.lock","dir":"repo"},"text":{"contains":"Git: Conflict"}}},"message":"Cargo.lock annotated as Conflict"}
+{"expect":[{"description":{"target":{"entry":"README.md","dir":"repo"},"text":{"contains":"Git: Modified"}}},{"description":{"target":{"entry":"crates","dir":"repo"},"text":{"contains":"Git: Modified"}}},{"description":{"target":{"entry":"deny.toml","dir":"repo"},"text":{"contains":"Git: Staged"}}},{"description":{"target":{"entry":"plugin.toml","dir":"repo"},"text":{"contains":"Git: New"}}},{"description":{"target":{"entry":"CHANGES.md","dir":"repo"},"text":{"contains":"Git: Renamed"}}},{"description":{"target":{"entry":"target","dir":"repo"},"text":{"contains":"Git: Ignored"}}}],"message":"all Git status states and folder worst-child roll-up exposed"}
+{"wait":{"present":{"role":"button","name":"Git status"}},"modes":["list"],"message":"Git status column heading appears inside a Git repository"}
+{"click":{"role":"button","name":"Git status"},"modes":["list"]}
+{"click":{"header":"Choose sort field"},"modes":["columns"]}
+{"wait":{"present":{"role":"radio menu item","name":"Git status"}},"modes":["columns"],"message":"Git status appears in Columns sort menu"}
+{"click":{"role":"radio menu item","name":"Git status"},"modes":["columns"]}
+{"wait":{"present":{"role":"status bar","name":"Sorted by Git status"}},"message":"footer shows Sorted by Git status"}
+{"wait":{"entries":{"in_order":["Cargo.lock","crates","README.md","deny.toml","plugin.toml","CHANGES.md","Cargo.toml","target"]},"dir":"repo"},"message":"entries sorted by Git status severity descending"}
+{"key":"alt+Left","modes":["list"]}
+{"wait":{"directory":"$root"},"modes":["list"],"message":"navigated back to non-Git parent directory"}
+{"wait":{"absent":{"role":"button","name":"Git status"}},"modes":["list"],"message":"Git status column hides upon leaving Git repository"}
+{"expect":[{"absent":{"role":"button","name":"strata-next · merge"}},{"absent":{"role":"status bar","name":"Sorted by Git status"}}],"modes":["list"],"message":"branch pill and Sorted by indicator clear outside Git repository"}
+{"key":"alt+Right","modes":["list"]}
+{"wait":{"present":{"role":"status bar","name":"Sorted by Git status"}},"modes":["list"],"message":"returning via Forward restores per-tab Git status sort"}
+{"key":"Escape","modes":["columns"]}
+{"wait":{"menu_items":null},"modes":["columns"],"message":"Columns sort menu closed before opening Settings"}
+{"key":"ctrl+comma"}
+{"wait":{"dialog":"Settings"},"message":"Settings dialog opened"}
+{"click":{"role":"button","name":"Plugins"}}
+{"wait":{"present":{"role":"toggle button","name":"Enable Git Status"}},"message":"Git Status plugin switch visible in Settings"}
+{"click":{"role":"toggle button","name":"Enable Git Status"}}
+{"key":"Escape"}
+{"wait":{"dialog":null},"message":"Settings dialog closed"}
+{"wait":{"absent":{"role":"button","name":"strata-next · merge"}},"message":"disabling Git Status clears header branch pill live"}
+{"expect":{"absent":{"role":"status bar","name":"Sorted by Git status"}},"message":"disabling Git Status clears active Git status sort live"}
