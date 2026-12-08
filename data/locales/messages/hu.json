@@ -761,7 +761,7 @@
   "The file “%{path}” belongs to another user": "A(z) „%{path}” fájl egy másik felhasználóhoz tartozik",
   "The folder association did not change (current value: %{value})": "Nem változott a mappatársítás (jelenlegi érték: %{value})",
   "The folder check stopped unexpectedly": "Nem sikerült ellenőrizni a mappát",
-  "The folder is a mount point or a separate volume": "A mappa csatolási pont vagy külön kötet",
+  "The folder is a mount point or a separate volume": "A mappa egy csatolási pont vagy egy külön kötet",
   "The folders were merged, but originals that could not be put back are in “%{folder}”: %{error}": "A mappák egybe lettek olvasztva, de a vissza nem tehető eredetik itt találhatók: „%{folder}”: %{error}",
   "The folders were merged, but the replaced originals could not be removed from “%{folder}”: %{error}": "A mappák egybe lettek olvasztva, de a cserélt eredetiket nem sikerült eltávolítani innen: „%{folder}”: %{error}",
   "The inotify watch limit is %{limit}, so some folders may not refresh automatically.": "Az inotify megfigyelési korlátja %{limit}, így előfordulhat, hogy egyes mappák nem frissülnek automatikusan.",

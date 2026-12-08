@@ -95,13 +95,15 @@ pub(super) fn command_box(look: &Look, spec: CommandBoxSpec) -> El {
 pub(super) fn run_in_terminal(
     weak: WeakLater<App>,
     command: &str,
+    preferred: Option<std::ffi::OsString>,
     on_done: impl FnOnce(&mut App, Result<(), String>) -> bool + 'static,
 ) {
     let arguments = terminal_install_arguments(command);
     spawn_reaped(
         weak,
         move || {
-            let terminal = Emulator::resolve().ok_or_else(no_terminal_message)?;
+            let terminal =
+                Emulator::resolve(preferred.as_deref()).ok_or_else(no_terminal_message)?;
             terminal
                 .exec_command(&arguments)
                 .spawn()

@@ -1617,5 +1617,13 @@
   "Sorted descending": "依遞減排序",
   "Another operation is active": "另一個操作正在進行",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "完成或最小化該操作後再重試刪除。失敗的項目尚未被刪除。",
-  "Open Diagnostics": "開啟診斷"
+  "Open Diagnostics": "開啟診斷",
+  "TERMINAL": "終端機",
+  "Auto": "自動",
+  "Uses $TERMINAL, or finds an installed terminal": "使用 $TERMINAL，或尋找已安裝的終端機",
+  "Custom command": "自訂指令",
+  "The terminal emulator for opening folders and running commands.": "用於開啟資料夾和執行指令的終端機模擬器。",
+  "The command line to start the terminal, including any arguments.": "啟動終端機的命令列，包括任何引數。",
+  "e.g. st -f mono": "例如：st -f mono",
+  "settings_keywords.terminal": "終端機 模擬器 主控台 shell 指令 提示符 自訂 自動 偵測"
 }

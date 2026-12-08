@@ -8,7 +8,7 @@ use strata_fs::services::{
     DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError,
 };
 
-use super::{MODULE, find, folder_name, hosted, idle, open, text, wait};
+use super::{MODULE, click_pt, find, folder_name, hosted, idle, open, ptr, row_pt, text, wait};
 use crate::{
     host::offscreen::Offscreen,
     shell::{
@@ -18,49 +18,11 @@ use crate::{
     test_support::{fixture, hosted_with_source, send_key},
 };
 
-fn row_pt(host: &mut Offscreen, depth: usize, name: &str, icon: bool) -> (f32, f32) {
-    let seg = format!("/{}/", host.app().columns.column_key(depth).expect("col"));
-    let [x, y, w, h] = host
-        .runtime()
-        .elements()
-        .into_iter()
-        .find(|el| {
-            !el.exiting
-                && el.text.as_deref() == Some(name)
-                && el.path.contains(&seg)
-                && el.path.contains("/viewport/rows/")
-        })
-        .expect("row")
-        .visible;
-    (
-        if icon {
-            (x - 10.0).max(1.0)
-        } else {
-            x + w.min(24.0) / 2.0
-        },
-        y + h / 2.0,
-    )
-}
 fn tab_labels(host: &Offscreen) -> Vec<String> {
     find(&host.tree(), &|n| n["role"] == "tab")
         .into_iter()
         .map(|n| text(n, "name"))
         .collect()
-}
-fn ptr(host: &mut Offscreen, (x, y): (f32, f32), down: bool) {
-    if down {
-        host.runtime().pointer_move(x, y);
-        host.turn();
-        host.runtime().pointer_down(x, y);
-    } else {
-        host.runtime().pointer_up(x, y);
-    }
-    host.turn();
-    idle(host);
-}
-fn click_pt(host: &mut Offscreen, pt: (f32, f32)) {
-    ptr(host, pt, true);
-    ptr(host, pt, false);
 }
 fn esc(host: &mut Offscreen) {
     send_key(

@@ -711,7 +711,11 @@ impl Columns {
     fn activate(&mut self, hands: &mut Hands<'_>) {
         // Follow the browser's live active depth so a queued selection event never
         // snaps focus back to an earlier column and desyncs `published_active`.
-        self.follow_active(hands.browser.active_depth(), hands.look, hands.tx);
+        // While a navigation validates, the browser's depth is the column the
+        // activation left — a transition, not a destination.
+        if hands.browser.pending_navigation_generation().is_none() {
+            self.follow_active(hands.browser.active_depth(), hands.look, hands.tx);
+        }
     }
 
     pub(crate) fn follow_active(&mut self, active: Option<usize>, look: &Look, tx: &mut Tx) {

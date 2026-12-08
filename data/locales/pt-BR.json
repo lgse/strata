@@ -1617,5 +1617,13 @@
   "Sorted descending": "Ordenado em ordem decrescente",
   "Another operation is active": "Há outra operação ativa",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Conclua ou minimize essa operação antes de tentar excluir novamente. Os itens que apresentaram falha não foram excluídos.",
-  "Open Diagnostics": "Abrir diagnóstico"
+  "Open Diagnostics": "Abrir diagnóstico",
+  "TERMINAL": "TERMINAL",
+  "Auto": "Automático",
+  "Uses $TERMINAL, or finds an installed terminal": "Usa $TERMINAL, ou encontra um terminal instalado",
+  "Custom command": "Comando personalizado",
+  "The terminal emulator for opening folders and running commands.": "O emulador de terminal para abrir pastas e executar comandos.",
+  "The command line to start the terminal, including any arguments.": "A linha de comando para iniciar o terminal, incluindo os argumentos.",
+  "e.g. st -f mono": "p. ex. st -f mono",
+  "settings_keywords.terminal": "terminal emulador console shell comando prompt personalizado automático detectar"
 }

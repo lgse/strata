@@ -188,6 +188,25 @@ pub(crate) fn note_click_opening(app: &mut App, depth: usize, position: usize) {
         .map(|folder| super::ClickOpening { depth, folder });
 }
 
+/// Unlike `note_click_opening`, also arms a re-entry of the open child, so the slot it
+/// borrows holds still while the pointer is down.
+pub(crate) fn note_press_opening(app: &mut App, depth: usize, position: usize) {
+    app.preview.click_opening = app
+        .browser
+        .entry_at(depth, position)
+        .filter(FileEntry::is_directory)
+        .map(|entry| super::ClickOpening {
+            depth,
+            folder: entry.location,
+        });
+}
+
+/// Ends a press that no navigation took over (a drag, a cancel, or a re-entered open
+/// child), so its marker does not linger into the next gesture.
+pub(crate) fn clear_press_opening(app: &mut App) {
+    app.preview.click_opening = None;
+}
+
 pub(crate) fn follow_filter_close(app: &mut App) {
     if !app.preview.enabled {
         return;

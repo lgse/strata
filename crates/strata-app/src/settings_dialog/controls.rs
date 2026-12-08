@@ -772,7 +772,7 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
     let on_pick = opt.on_pick;
     let anchor = anchor_key.to_owned();
     let mut copy = col()
-        .grow(1.0)
+        .shrink()
         .min_w(0.0)
         .gap(2.0)
         .child(text(name).font(kit.ty.ui).color(c.text_base));
@@ -781,6 +781,7 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
             text(sub)
                 .font(fonts::description(look))
                 .color(c.text_muted)
+                .wrap()
                 .a11y_hidden(),
         );
     }
@@ -791,6 +792,7 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
         .py(look.space.xs)
         .gap(10.0)
         .items_center()
+        .justify_between()
         .radius(kit.radius.sm);
     let mut item = menu_row_states(look, item)
         .focus_ring(2.0, -2.0, c.border_focus)
