@@ -56,7 +56,19 @@ struct Shown {
 impl Shown {
     fn of(app: &App, open: &Open) -> Self {
         let browser = &app.browser;
-        let prefs = browser.column_preferences(open.depth).unwrap_or_default();
+        let active_plugin = plugin::active_for(app, open.depth);
+        let mut prefs = if active_plugin.is_some() {
+            browser
+                .requested_column_preferences(open.depth)
+                .unwrap_or_default()
+        } else {
+            browser.column_preferences(open.depth).unwrap_or_default()
+        };
+        if let Some(active) = active_plugin
+            && let Some(comparison) = active.name_comparison
+        {
+            prefs.name_comparison = comparison;
+        }
         let location = browser.location_at(open.depth);
         let is_recent = location.as_ref().is_some_and(|at| at.is_recent_root());
         let fields = FIELDS
@@ -70,8 +82,7 @@ impl Shown {
             })
             .collect();
         let plugin_columns = plugin::sortable_columns_for(app, open.depth);
-        let active_plugin_column =
-            plugin::active_for(app, open.depth).map(|active| active.column_id.as_str().to_owned());
+        let active_plugin_column = active_plugin.map(|active| active.column_id.as_str().to_owned());
         let folder_sort = browser.folder_sort_at(open.depth);
         let make_default = active_plugin_column.is_none()
             && folder_sort != FolderSort::Unremembered
@@ -439,13 +450,19 @@ fn names(app: &mut App, change: fn(&mut NameComparison), tx: &mut Tx) {
         return;
     };
     let browser = app.browser.clone();
-    let mut comparison = browser
-        .requested_column_preferences(depth)
-        .unwrap_or_default()
-        .name_comparison;
+    let mut comparison = plugin::active_for(app, depth)
+        .and_then(|active| active.name_comparison)
+        .unwrap_or_else(|| {
+            browser
+                .requested_column_preferences(depth)
+                .unwrap_or_default()
+                .name_comparison
+        });
     change(&mut comparison);
     browser.set_name_comparison(depth, comparison);
-    plugin::sync_all(app, false, tx);
+    if !plugin::set_name_comparison(app, depth, comparison, tx) {
+        plugin::sync_all(app, false, tx);
+    }
 }
 
 fn folders_first(app: &mut App, tx: &mut Tx) {

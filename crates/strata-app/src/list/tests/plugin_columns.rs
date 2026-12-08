@@ -181,6 +181,38 @@ fn keep_layout_widths_reset_and_cell_texts_partition_settings_vs_plugins_toml() 
                 "ghost cells missing plugin column: {ghost_cells:?}"
             );
 
+            // Built-in-only layout and width changes must not write unchanged plugin overrides
+            // or bump `ui_revision` in `PluginService`.
+            let rev_before_builtin = host.app().plugins.service().ui_revision();
+            host.runtime().update(|app, _| {
+                let size_id = ColumnId::new("size");
+                let modified_id = ColumnId::new("modified");
+                let widths = app.list.widths.with(&size_id, 144.0);
+                keep_widths(app, widths);
+                let next_layout = app.list.layout.with_visible(&modified_id, false);
+                keep_layout(
+                    app,
+                    LayoutChange {
+                        layout: next_layout,
+                        why: LayoutWhy::Visibility,
+                    },
+                );
+            });
+            idle(&mut host);
+            assert_eq!(
+                host.app().plugins.service().ui_revision(),
+                rev_before_builtin,
+                "built-in column edits must not bump plugin UI config revision"
+            );
+            assert!(
+                host.app()
+                    .plugins
+                    .service()
+                    .column_override("strata.git-status", "status")
+                    .is_none(),
+                "built-in column edits must not materialize plugin overrides"
+            );
+
             // Resizing and hiding the plugin column saves only to plugins.toml, not settings.toml.
             let plugin_col_id = ColumnId::new(&git_col.column_id);
             host.runtime().update({
@@ -208,6 +240,30 @@ fn keep_layout_widths_reset_and_cell_texts_partition_settings_vs_plugins_toml() 
                 .expect("override stored in plugins.toml");
             assert_eq!(ov.width, Some(172));
             assert_eq!(ov.visible, Some(false));
+            // Built-in-only edits while a plugin override already exists also keep ui_revision stable.
+            let rev_after_plugin_edit = host.app().plugins.service().ui_revision();
+            host.runtime().update(|app, _| {
+                let size_id = ColumnId::new("size");
+                let widths = app.list.widths.with(&size_id, 160.0);
+                keep_widths(app, widths);
+                let next_layout = app
+                    .list
+                    .layout
+                    .with_visible(&ColumnId::new("modified"), true);
+                keep_layout(
+                    app,
+                    LayoutChange {
+                        layout: next_layout,
+                        why: LayoutWhy::Visibility,
+                    },
+                );
+            });
+            idle(&mut host);
+            assert_eq!(
+                host.app().plugins.service().ui_revision(),
+                rev_after_plugin_edit,
+                "built-in edits must not rewrite unchanged existing plugin overrides"
+            );
             // Built-in settings remain free of plugin columns.
             let prefs = shell::preferences(host.app());
             assert_eq!(prefs.list_column_order.len(), ListColumnId::ALL.len());

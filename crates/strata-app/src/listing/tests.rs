@@ -437,3 +437,39 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
     assert!(c.is_grouped());
     assert!(!c.group_runs().is_empty());
 }
+
+#[test]
+fn refill_file_to_folder_resorts_under_plugin_sort_folders_first() {
+    use crate::listing::PluginSortPlan;
+    use strata_core::model::{EntryKind as FsKind, NameComparison, SortDirection};
+
+    let ids = Ids::default();
+    let mut c = col(&ids, &["alpha.txt", "z_target"]);
+    let col_id = "plugin:strata.git-status:status";
+    let plan = PluginSortPlan {
+        column_id: col_id.to_owned(),
+        direction: SortDirection::Descending,
+        default_sort_rank: Some(20.0),
+        folders_first: true,
+        name_comparison: NameComparison::default(),
+        annotation: Some(ranked_annotation(col_id, &[])),
+    };
+    assert!(c.set_plugin_sort(Some(plan)));
+    assert_eq!(shown(&c), vec!["alpha.txt", "z_target"]);
+
+    // Refilling `z_target` from File to Directory with same name and id re-sorts it first.
+    let target_id = ids.of(&entry("z_target").location);
+    let pos = c.position_of(target_id).expect("z_target position");
+    let now_dir = FileEntry {
+        kind: FsKind::Directory,
+        ..entry("z_target")
+    };
+    c.apply(Edit::Refill(vec![(
+        pos,
+        Row::of_with_id(&now_dir, target_id),
+    )]));
+    assert_eq!(shown(&c), vec!["z_target", "alpha.txt"]);
+    for i in 0..c.len() {
+        assert_eq!(c.index_of(c.id_at(i)), Some(i));
+    }
+}

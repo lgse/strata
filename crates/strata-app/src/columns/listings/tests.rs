@@ -168,3 +168,45 @@ fn hits_mut_applies_plugin_sort_updates_and_drop_hits_restores_sorted_column() {
     assert_eq!(listings.shown(0).unwrap().entry(0).name, "z.rs");
     assert_eq!(listings.shown(0).unwrap().entry(1).name, "a.rs");
 }
+
+#[test]
+fn recursive_hits_suppress_root_annotations_while_non_recursive_preserves_them() {
+    let mut listings = Listings::translated(Worn::empty());
+    let root_loc = Location::local("/tmp/repo");
+    let id_root = EntryId::new(1);
+    let id_nested = EntryId::new(2);
+
+    let mut base = Column::new(root_loc.clone(), false, None);
+    base.apply(Edit::Replace(vec![hit_row(
+        id_root,
+        "/tmp/repo/README.md",
+        "README.md",
+    )]));
+    base.set_load(Load::Listed);
+    listings.columns.push(base);
+
+    let mut hits = Column::new(root_loc.clone(), false, None);
+    hits.apply(Edit::Replace(vec![
+        hit_row(id_root, "/tmp/repo/README.md", "README.md"),
+        hit_row(id_nested, "/tmp/repo/sub/README.md", "README.md"),
+    ]));
+    hits.set_load(Load::Listed);
+
+    // Recursive hits must not resolve against the root column's directory location.
+    listings.describe_hits(HashMap::from([(id_nested, "sub/README.md".into())]), true);
+    listings.show_hits(0, hits);
+    assert!(listings.is_recursive_hits());
+    assert!(listings.hits_are_recursive_at(0));
+    assert!(listings.location_and_row_for_id(id_root).is_none());
+    assert!(listings.location_and_row_for_id(id_nested).is_none());
+
+    // Non-recursive hits remain in the same directory and keep annotation lookup intact.
+    listings.describe_hits(HashMap::new(), false);
+    assert!(!listings.is_recursive_hits());
+    assert!(!listings.hits_are_recursive_at(0));
+    let (loc, row) = listings
+        .location_and_row_for_id(id_root)
+        .expect("non-recursive hit resolves to root directory");
+    assert_eq!(loc, &root_loc);
+    assert_eq!(row.native_name(), "README.md");
+}

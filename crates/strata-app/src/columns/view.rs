@@ -181,7 +181,7 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
     };
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
     let mut marks = crate::motion::with_marks(app, id, marks);
-    if let Some(column) = app.columns.shown(depth)
+    if let Some(column) = app.columns.annotatable_shown(depth)
         && let Some(item) = crate::plugins::annotations::ui::item_for_id(app, column, id)
     {
         marks.dimmed = item.dimmed;
@@ -191,19 +191,19 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
 
 fn annotation_row_version(app: &App, depth: usize, _rcx: &RowCx<'_>) -> u64 {
     app.columns
-        .shown(depth)
+        .annotatable_shown(depth)
         .map_or(0, |column| app.plugins.annotation_rev(column.location()))
 }
 
 fn row_name_color(app: &App, depth: usize, rcx: &RowCx<'_>) -> Option<Color> {
-    let column = app.columns.shown(depth)?;
+    let column = app.columns.annotatable_shown(depth)?;
     let item = crate::plugins::annotations::ui::item_at(app, column, rcx.index)?;
     let tone = item.name_tone?;
     Some(crate::plugins::annotations::ui::tone_fg(rcx.look, tone))
 }
 
 fn row_subtle_badge(app: &App, depth: usize, rcx: &RowCx<'_>) -> Option<SubtleBadge> {
-    let column = app.columns.shown(depth)?;
+    let column = app.columns.annotatable_shown(depth)?;
     let item = crate::plugins::annotations::ui::item_at(app, column, rcx.index)?;
     crate::plugins::annotations::ui::resolve_subtle_badge(rcx.look, item)
 }

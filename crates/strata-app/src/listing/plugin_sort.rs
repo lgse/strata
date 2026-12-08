@@ -21,6 +21,16 @@ pub(crate) struct PluginSortPlan {
     pub(crate) annotation: Option<Arc<ComposedDirectoryAnnotation>>,
 }
 
+impl PluginSortPlan {
+    /// Returns whether this sort plan belongs to `plugin_id` (`plugin:<plugin_id>:<col_key>`).
+    pub(crate) fn belongs_to_plugin(&self, plugin_id: &str) -> bool {
+        self.column_id
+            .strip_prefix("plugin:")
+            .and_then(|rest| rest.strip_prefix(plugin_id))
+            .is_some_and(|rest| rest.starts_with(':'))
+    }
+}
+
 impl PartialEq for PluginSortPlan {
     fn eq(&self, other: &Self) -> bool {
         self.column_id == other.column_id

@@ -595,9 +595,10 @@ fn save_plugin_layout_overrides(app: &App, change: &LayoutChange) {
     let order = change.layout.order();
     for col in &app.list.plugin_columns {
         let col_id = ColumnId::new(&col.column_id);
-        let mut ov = service
+        let before = service
             .column_override(&col.plugin_id, &col.col_key)
             .unwrap_or_default();
+        let mut ov = before.clone();
         let is_visible = change.layout.is_visible(&col_id);
         ov.visible = (is_visible != col.auto_show).then_some(is_visible);
         if change.why == LayoutWhy::Reorder
@@ -610,7 +611,9 @@ fn save_plugin_layout_overrides(app: &App, change: &LayoutChange) {
             };
             ov.after = (predecessor != col.default_after).then(|| predecessor.to_owned());
         }
-        service.set_column_override(&col.plugin_id, &col.col_key, ov);
+        if ov != before {
+            service.set_column_override(&col.plugin_id, &col.col_key, ov);
+        }
     }
 }
 
@@ -642,10 +645,13 @@ fn save_plugin_width_overrides(app: &App, widths: &ColumnWidths) {
             continue;
         };
         let rounded = width.round() as i32;
-        let mut ov = service
+        let before = service
             .column_override(&col.plugin_id, &col.col_key)
             .unwrap_or_default();
+        let mut ov = before.clone();
         ov.width = (rounded != col.width).then_some(rounded);
-        service.set_column_override(&col.plugin_id, &col.col_key, ov);
+        if ov != before {
+            service.set_column_override(&col.plugin_id, &col.col_key, ov);
+        }
     }
 }

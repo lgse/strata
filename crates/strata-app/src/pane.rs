@@ -80,6 +80,8 @@ pub(crate) struct Pane {
     restored: Option<Held>,
     /// Deferred plugin-sort updates per depth while an inline rename or drag/marquee is active.
     pending_plugin_sort: BTreeMap<usize, Option<PluginSortPlan>>,
+    /// Set when a parked tab's plugin sort was cleared without a live `Tx` and needs a sync on show.
+    plugin_sort_dirty: bool,
 }
 
 fn groups_of(column: &Column) -> Groups {
@@ -121,6 +123,7 @@ impl Pane {
             restore: Restore::default(),
             restored: None,
             pending_plugin_sort: BTreeMap::new(),
+            plugin_sort_dirty: false,
         }
     }
 
@@ -262,6 +265,7 @@ impl Pane {
             Change::Reset => {
                 self.columns.clear();
                 self.pending_plugin_sort.clear();
+                self.plugin_sort_dirty = false;
                 self.show(None, false, tx);
             }
             Change::Truncated { len, active, .. } => self.truncate(len, active, tx),
@@ -744,6 +748,7 @@ impl Pane {
             return false;
         }
         if self.shown == Some(depth) {
+            self.plugin_sort_dirty = false;
             self.sync(tx);
             if let Some(column) = self.columns.get(depth) {
                 self.collection.note_selection(column);
@@ -768,7 +773,7 @@ impl Pane {
     /// Clears plugin sorting on every column in this pane immediately.
     pub(crate) fn clear_plugin_sorts(&mut self, tx: &mut rune::Tx) -> bool {
         self.pending_plugin_sort.clear();
-        let mut changed = false;
+        let mut changed = std::mem::take(&mut self.plugin_sort_dirty);
         for depth in 0..self.columns.len() {
             if let Some(column) = self.columns.get_mut(depth)
                 && column.set_plugin_sort(None)
@@ -788,9 +793,50 @@ impl Pane {
     /// Clears plugin sorting on a parked tab without requiring a live `Tx`.
     pub(crate) fn clear_plugin_sorts_parked(&mut self) {
         self.pending_plugin_sort.clear();
+        let mut changed = false;
         for column in &mut self.columns {
-            column.set_plugin_sort(None);
+            changed |= column.set_plugin_sort(None);
         }
+        if changed {
+            self.regroup();
+            self.plugin_sort_dirty = true;
+        }
+    }
+
+    /// Clears plugin sorting belonging to `plugin_id` on a parked tab without requiring a live `Tx`.
+    pub(crate) fn clear_plugin_sorts_for_parked(&mut self, plugin_id: &str) {
+        self.pending_plugin_sort.retain(|_, plan| {
+            !plan
+                .as_ref()
+                .is_some_and(|p| p.belongs_to_plugin(plugin_id))
+        });
+        let mut changed = false;
+        for column in &mut self.columns {
+            if column
+                .plugin_sort()
+                .is_some_and(|plan| plan.belongs_to_plugin(plugin_id))
+            {
+                changed |= column.set_plugin_sort(None);
+            }
+        }
+        if changed {
+            self.regroup();
+            self.plugin_sort_dirty = true;
+        }
+    }
+
+    /// Synchronizes `CollectionState` and grouping if a parked plugin-sort clear happened while hidden.
+    pub(crate) fn sync_if_plugin_sort_dirty(&mut self, tx: &mut rune::Tx) -> bool {
+        if !std::mem::take(&mut self.plugin_sort_dirty) {
+            return false;
+        }
+        if let Some(depth) = self.shown {
+            self.sync(tx);
+            if let Some(column) = self.columns.get(depth) {
+                self.collection.note_selection(column);
+            }
+        }
+        true
     }
 
     #[cfg(test)]

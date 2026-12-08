@@ -139,6 +139,10 @@ impl Sort {
     pub(crate) fn clear_parked_plugin_sorts(&mut self) {
         self.plugin.clear_all();
     }
+
+    pub(crate) fn remove_parked_plugin(&mut self, plugin_id: &str) -> bool {
+        self.plugin.remove_plugin(plugin_id)
+    }
 }
 
 pub(super) fn focus_surface(app: &mut App, tx: &mut Tx) {
@@ -203,7 +207,9 @@ impl Part for Sort {
                     plugin::sync_all(app, false, tx)
                 });
             }
-            BrowserEvent::ColumnReloaded { .. } | BrowserEvent::ColumnsRelocated { .. } => {
+            BrowserEvent::ColumnReloaded { .. }
+            | BrowserEvent::ColumnsRelocated { .. }
+            | BrowserEvent::SortingFinished { .. } => {
                 heard.then(|app: &mut App, tx: &mut Tx| plugin::sync_all(app, true, tx));
             }
             _ => {}

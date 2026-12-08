@@ -46,6 +46,14 @@ impl Columns {
         self.listings.shown(depth)
     }
 
+    /// Column `depth`'s shown listing when its entries are direct children of its directory
+    /// (returns `None` for recursive subfolder search hits to avoid basename misattribution).
+    pub(crate) fn annotatable_shown(&self, depth: usize) -> Option<&Column> {
+        (!self.listings.hits_are_recursive_at(depth))
+            .then(|| self.listings.shown(depth))
+            .flatten()
+    }
+
     /// Number of currently open columns.
     pub(crate) fn column_count(&self) -> usize {
         self.listings.columns.len()
@@ -96,7 +104,9 @@ impl Columns {
             return;
         }
         let revealed = self.relocate_hit(depth, &update);
-        if let Some(plan) = self
+        if self.listings.is_recursive_hits() {
+            update.hits.set_plugin_sort(None);
+        } else if let Some(plan) = self
             .listings
             .columns
             .get(depth)

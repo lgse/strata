@@ -477,14 +477,21 @@ impl PluginService {
         if columns.is_empty() {
             return;
         }
-        {
+        let changed = {
             let mut cfg = self.config.borrow_mut();
+            let mut changed = false;
             for (plugin_id, col_key) in columns {
-                cfg.set_column_override(plugin_id, col_key, PluginColumnOverride::default());
+                if cfg.column_override(plugin_id, col_key).is_some() {
+                    cfg.set_column_override(plugin_id, col_key, PluginColumnOverride::default());
+                    changed = true;
+                }
             }
+            changed
+        };
+        if changed {
+            self.bump_ui_config_revision();
+            self.save_config_async();
         }
-        self.bump_ui_config_revision();
-        self.save_config_async();
     }
 
     /// Returns whether plugin `id` has any saved setting overrides in `plugins.toml`.

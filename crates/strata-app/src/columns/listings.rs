@@ -175,6 +175,16 @@ impl Listings {
         self.hits.as_ref().is_some_and(|(at, _)| *at == depth)
     }
 
+    /// Whether the active hit overlay comes from a recursive subfolder search.
+    pub(super) fn is_recursive_hits(&self) -> bool {
+        self.hit_details
+    }
+
+    /// Whether column `depth` currently shows recursive subfolder search hits.
+    pub(super) fn hits_are_recursive_at(&self, depth: usize) -> bool {
+        self.hit_details && self.hits_at(depth)
+    }
+
     /// Mutable access to column `depth`'s filter hits, when active.
     pub(super) fn hits_mut(&mut self, depth: usize) -> Option<&mut Column> {
         self.hits
@@ -183,17 +193,28 @@ impl Listings {
             .map(|(_, hits)| hits)
     }
 
-    /// Finds the directory location and row for entry `id` across open columns and active hits.
+    /// Finds the directory location and row for entry `id` across open columns and non-recursive hits.
+    ///
+    /// Recursive subfolder hits are skipped so entries from nested subdirectories do not inherit
+    /// the searched root directory's annotations by basename collision.
     pub(super) fn location_and_row_for_id(
         &self,
         id: EntryId,
     ) -> Option<(&Location, &crate::listing::Row)> {
-        if let Some((_, hits)) = &self.hits
+        if !self.hit_details
+            && let Some((_, hits)) = &self.hits
             && let Some(row) = hits.row_of(id)
         {
             return Some((hits.location(), row));
         }
-        for col in self.columns.iter().rev() {
+        let skip_depth = self
+            .hit_details
+            .then(|| self.hits.as_ref().map(|(at, _)| *at))
+            .flatten();
+        for (depth, col) in self.columns.iter().enumerate().rev() {
+            if skip_depth == Some(depth) {
+                continue;
+            }
             if let Some(row) = col.row_of(id) {
                 return Some((col.location(), row));
             }

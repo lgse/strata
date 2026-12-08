@@ -653,3 +653,243 @@ fn columns_multi_column_plugin_sort_hits_transfer_and_active_depth_chrome() {
         },
     );
 }
+
+#[test]
+fn plugin_sort_updates_live_for_name_order_and_folders_first_including_unsorted() {
+    const PLUGIN_ROW: &str = "sort-field-plugin:strata.git-status:status";
+    hosted_in(
+        MODULE,
+        "list",
+        "plugin_sort_updates_live_for_name_order_and_folders_first_including_unsorted",
+        |mut host| {
+            let repo = tempfile::tempdir().expect("tempdir");
+            std::fs::create_dir(repo.path().join("z_dir")).unwrap();
+            for name in ["item2.rs", "item10.rs", "A_item.rs", "a_item.rs"] {
+                std::fs::write(repo.path().join(name), name).unwrap();
+            }
+            let repo_loc = Location::local(repo.path());
+            host.app().open(repo_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&repo_loc)
+                    && h.app().list.source().len() == 5
+            }));
+            idle(&mut host);
+
+            // Underlying SortKey::Unsorted + equal plugin rank (default_sort_rank=20.0) so
+            // folders_first and name_comparison govern ordering.
+            host.runtime().update({
+                let repo_loc = repo_loc.clone();
+                let root_path = repo.path().to_path_buf();
+                move |app, tx| {
+                    app.browser.set_sort_key(0, SortKey::Unsorted);
+                    app.plugins.set_globally_enabled(true);
+                    app.plugins.inject_annotation_for_test(
+                        repo_loc,
+                        Some(root_path),
+                        git_status_annotation(&[]),
+                    );
+                    let _ = crate::list::sync_plugin_columns(app);
+                    let _ = super::sync_plugin_sorts(app, false, tx);
+                }
+            });
+            assert!(host.run_until(PATIENCE, |h| sorted_by(h, 0) == Some(SortKey::Unsorted)));
+            idle(&mut host);
+
+            // Activate plugin sort while underlying sort_key is Unsorted.
+            click(&mut host, "list-sort");
+            click(&mut host, PLUGIN_ROW);
+            assert!(is_checked(&host, "sort-folders-first"));
+            assert!(is_checked(&host, "sort-natural"));
+            let names = list_shown_names(&host);
+            assert_eq!(names[0], "z_dir");
+            assert!(
+                names.iter().position(|n| n == "item2.rs")
+                    < names.iter().position(|n| n == "item10.rs")
+            );
+
+            // Toggle Folders first off: checkmark and row order update immediately.
+            click(&mut host, "sort-folders-first");
+            assert!(!is_checked(&host, "sort-folders-first"));
+            assert_eq!(
+                list_shown_names(&host).last().map(String::as_str),
+                Some("z_dir")
+            );
+
+            // Switch Name order to Alphabetical even while underlying sort_key == Unsorted.
+            click(&mut host, "sort-alphabetical");
+            assert!(is_checked(&host, "sort-alphabetical"));
+            let names = list_shown_names(&host);
+            assert!(
+                names.iter().position(|n| n == "item10.rs")
+                    < names.iter().position(|n| n == "item2.rs"),
+                "alphabetical order must put item10.rs before item2.rs: {names:?}"
+            );
+
+            // Enable Case-sensitive names: A_item.rs sorts before a_item.rs immediately.
+            click(&mut host, "sort-case-sensitive");
+            assert!(is_checked(&host, "sort-case-sensitive"));
+            let names = list_shown_names(&host);
+            assert!(
+                names.iter().position(|n| n == "A_item.rs")
+                    < names.iter().position(|n| n == "a_item.rs"),
+                "case-sensitive order must put A_item.rs before a_item.rs: {names:?}"
+            );
+
+            // Toggle Folders first back on and verify SortingFinished preserves it.
+            click(&mut host, "sort-folders-first");
+            assert!(is_checked(&host, "sort-folders-first"));
+            idle(&mut host);
+            assert_eq!(list_shown_names(&host)[0], "z_dir");
+        },
+    );
+}
+
+#[test]
+fn parked_tab_restores_collection_and_list_groups_when_plugins_disabled() {
+    const PLUGIN_ROW: &str = "sort-field-plugin:strata.git-status:status";
+    hosted_in(
+        MODULE,
+        "list",
+        "parked_tab_restores_collection_and_list_groups_when_plugins_disabled",
+        |mut host| {
+            let repo = tempfile::tempdir().expect("tempdir");
+            std::fs::create_dir(repo.path().join("dir_a")).unwrap();
+            std::fs::write(repo.path().join("alpha.txt"), "alpha").unwrap();
+            std::fs::write(repo.path().join("zebra.rs"), "zebra").unwrap();
+            let repo_loc = Location::local(repo.path());
+
+            host.runtime().update(|app, tx| {
+                shell::saved(app).change(|p| p.group_by_type = true);
+                shell::regroup(app, tx);
+            });
+            host.app().open(repo_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&repo_loc)
+                    && h.app().list.source().len() == 3
+                    && h.app()
+                        .list
+                        .single
+                        .pane
+                        .collection()
+                        .groups()
+                        .groups()
+                        .len()
+                        >= 2
+            }));
+            idle(&mut host);
+            assert!(
+                view::all(&host.tree(), &|n| n["role"] == "heading").len() >= 2,
+                "grouped List should render group headings"
+            );
+
+            // Inject Git status ranking `zebra.rs` above everything and activate plugin sort on tab 1.
+            host.runtime().update({
+                let repo_loc = repo_loc.clone();
+                let root_path = repo.path().to_path_buf();
+                move |app, tx| {
+                    app.plugins.set_globally_enabled(true);
+                    app.plugins.inject_annotation_for_test(
+                        repo_loc,
+                        Some(root_path),
+                        git_status_annotation(&[("zebra.rs", 70.0)]),
+                    );
+                    let _ = crate::list::sync_plugin_columns(app);
+                    let _ = super::sync_plugin_sorts(app, false, tx);
+                }
+            });
+            idle(&mut host);
+
+            click(&mut host, "list-sort");
+            click(&mut host, PLUGIN_ROW);
+            press(&mut host, Key::Escape, Mods::default());
+            assert_eq!(list_shown_names(&host)[0], "zebra.rs");
+            assert!(
+                host.app().list.single.pane.collection().groups().is_empty(),
+                "grouping is suspended while plugin sort is active"
+            );
+            assert!(
+                view::all(&host.tree(), &|n| n["role"] == "heading").is_empty(),
+                "group headings are hidden while plugin sort is active"
+            );
+
+            // Part A: park tab 1 by opening tab 2, disable just `strata.git-status`, return to tab 1.
+            host.runtime().update(|app, tx| {
+                let _ = run(app, "tab-new", On::Focus, tx);
+            });
+            assert!(host.run_until(PATIENCE, |h| shell::tabs::tabs(h.app()).len() == 2));
+            idle(&mut host);
+
+            host.runtime().update(|app, tx| {
+                super::clear_plugin_by_id(app, "strata.git-status", tx);
+            });
+            idle(&mut host);
+
+            host.runtime().update(|app, tx| {
+                let _ = run(app, "tab-previous", On::Focus, tx);
+            });
+            idle(&mut host);
+            assert!(super::active_plugin_sort(host.app(), 0).is_none());
+            assert!(host.app().list.single.pane.listing().unwrap().is_grouped());
+            assert!(
+                host.app()
+                    .list
+                    .single
+                    .pane
+                    .collection()
+                    .groups()
+                    .groups()
+                    .len()
+                    >= 2,
+                "List group headers must be restored on returning to parked tab after single-plugin disable"
+            );
+            assert!(
+                view::all(&host.tree(), &|n| n["role"] == "heading").len() >= 2,
+                "rendered List group headings must reappear after single-plugin disable on parked tab"
+            );
+            assert_eq!(list_shown_names(&host)[0], "dir_a");
+
+            // Part B: re-activate plugin sort on tab 1, park it, disable `plugins_enabled = false`, return.
+            click(&mut host, "list-sort");
+            click(&mut host, PLUGIN_ROW);
+            press(&mut host, Key::Escape, Mods::default());
+            assert_eq!(list_shown_names(&host)[0], "zebra.rs");
+            assert!(host.app().list.single.pane.collection().groups().is_empty());
+
+            host.runtime().update(|app, tx| {
+                let _ = run(app, "tab-next", On::Focus, tx);
+            });
+            idle(&mut host);
+
+            host.runtime().update(|app, tx| {
+                shell::saved(app).change(|p| p.plugins_enabled = false);
+                shell::sync_live_preferences(app, tx);
+            });
+            idle(&mut host);
+
+            host.runtime().update(|app, tx| {
+                let _ = run(app, "tab-previous", On::Focus, tx);
+            });
+            idle(&mut host);
+            assert!(super::active_plugin_sort(host.app(), 0).is_none());
+            assert!(host.app().list.single.pane.listing().unwrap().is_grouped());
+            assert!(
+                host.app()
+                    .list
+                    .single
+                    .pane
+                    .collection()
+                    .groups()
+                    .groups()
+                    .len()
+                    >= 2,
+                "List group headers must be restored on returning to parked tab after disabling plugins"
+            );
+            assert!(
+                view::all(&host.tree(), &|n| n["role"] == "heading").len() >= 2,
+                "rendered List group headings must reappear after disabling plugins on parked tab"
+            );
+            assert_eq!(list_shown_names(&host)[0], "dir_a");
+            assert!(!drawn(&host, "footer-sort"));
+        },
+    );
+}

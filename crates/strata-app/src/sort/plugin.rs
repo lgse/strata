@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use rune::Tx;
 use strata_components::list_table::ColumnId;
-use strata_core::model::{Location, SortDirection};
+use strata_core::model::{Location, NameComparison, SortDirection};
 
 use crate::{App, listing::PluginSortPlan, plugins::ComposedColumn, shell};
 
@@ -20,6 +20,9 @@ pub(crate) struct ActivePluginSort {
     pub(crate) col_key: String,
     pub(crate) title: String,
     pub(crate) direction: SortDirection,
+    /// Name tie-breaker override set while this plugin sort is active (including when the
+    /// underlying browser sort key is `SortKey::Unsorted`).
+    pub(crate) name_comparison: Option<NameComparison>,
 }
 
 /// Per-tab plugin-sort tracking (active slots + in-memory per-tab navigation history).
@@ -58,7 +61,7 @@ impl PluginSortState {
         self.history.insert(loc, sort);
     }
 
-    fn remove_plugin(&mut self, plugin_id: &str) -> bool {
+    pub(super) fn remove_plugin(&mut self, plugin_id: &str) -> bool {
         let mut removed = false;
         if self
             .single
@@ -141,6 +144,7 @@ pub(crate) fn activate(
         col_key: col.col_key.clone(),
         title: col.title.clone(),
         direction,
+        name_comparison: None,
     };
     app.sort.plugin.record_history(loc.clone(), active.clone());
     if in_columns_view(app) {
@@ -171,6 +175,37 @@ pub(crate) fn flip_direction(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
         app.sort.plugin.columns.insert(depth, (loc, flipped));
     } else {
         app.sort.plugin.single = Some((loc, flipped));
+    }
+    sync_all(app, false, tx);
+    true
+}
+
+/// Updates the name tie-breaker comparison on an active plugin sort at `depth`.
+///
+/// Stored on [`ActivePluginSort`] so toggling `Name order` works immediately even when the
+/// browser's underlying sort key is `SortKey::Unsorted` (where `Browser::set_name_comparison`
+/// is a no-op).
+pub(crate) fn set_name_comparison(
+    app: &mut App,
+    depth: usize,
+    comparison: NameComparison,
+    tx: &mut Tx,
+) -> bool {
+    let Some(loc) = app.browser.location_at(depth) else {
+        return false;
+    };
+    let Some(current) = active_for(app, depth).cloned() else {
+        return false;
+    };
+    let updated = ActivePluginSort {
+        name_comparison: Some(comparison),
+        ..current
+    };
+    app.sort.plugin.record_history(loc.clone(), updated.clone());
+    if in_columns_view(app) {
+        app.sort.plugin.columns.insert(depth, (loc, updated));
+    } else {
+        app.sort.plugin.single = Some((loc, updated));
     }
     sync_all(app, false, tx);
     true
@@ -213,9 +248,23 @@ pub(crate) fn transfer_on_view_switch(app: &mut App, tx: &mut Tx) {
     sync_all(app, false, tx);
 }
 
-/// Clears any active or remembered plugin sorts belonging to `plugin_id`.
+/// Clears any active or remembered plugin sorts belonging to `plugin_id` across active and parked tabs.
 pub(crate) fn clear_plugin(app: &mut App, plugin_id: &str, tx: &mut Tx) {
-    if app.sort.plugin.remove_plugin(plugin_id) {
+    crate::shell::tabs::clear_parked_plugin_sort_for(app, plugin_id);
+    let mut changed = app.sort.plugin.remove_plugin(plugin_id);
+    app.list
+        .single
+        .pane
+        .clear_plugin_sorts_for_parked(plugin_id);
+    app.icons
+        .single
+        .pane
+        .clear_plugin_sorts_for_parked(plugin_id);
+    app.columns.clear_plugin_sorts_for_parked(plugin_id);
+    changed |= app.list.single.pane.sync_if_plugin_sort_dirty(tx);
+    changed |= app.icons.single.pane.sync_if_plugin_sort_dirty(tx);
+    changed |= app.columns.sync_if_plugin_sort_dirty(tx);
+    if changed {
         sync_all(app, false, tx);
     }
 }
@@ -241,16 +290,19 @@ pub(crate) fn flush_deferred(app: &mut App, tx: &mut Tx) -> bool {
 
 /// Synchronizes all open listings with active (or history-restored) plugin sorts and latest annotations.
 pub(crate) fn sync_all(app: &mut App, allow_defer: bool, tx: &mut Tx) -> bool {
+    let mut changed = app.list.single.pane.sync_if_plugin_sort_dirty(tx);
+    changed |= app.icons.single.pane.sync_if_plugin_sort_dirty(tx);
+    changed |= app.columns.sync_if_plugin_sort_dirty(tx);
     if !app.plugins.service().globally_enabled() {
         let had_active = app.sort.plugin.single.is_some() || !app.sort.plugin.columns.is_empty();
         if had_active {
             clear_all(app, tx);
             return true;
         }
-        return false;
+        return changed;
     }
     let defer = allow_defer && deferral_active(app);
-    let mut changed = flush_deferred(app, tx);
+    changed |= flush_deferred(app, tx);
     if in_columns_view(app) {
         changed |= sync_columns_view(app, defer, tx);
     } else {
@@ -379,13 +431,16 @@ fn build_plan(
         .columns
         .iter()
         .find(|col| col.sortable && col.column_id == active.column_id.as_str())?;
-    let prefs = app.browser.column_preferences(depth).unwrap_or_default();
+    let prefs = app
+        .browser
+        .requested_column_preferences(depth)
+        .unwrap_or_default();
     Some(PluginSortPlan {
         column_id: active.column_id.as_str().to_owned(),
         direction: active.direction,
         default_sort_rank: col.default_sort_rank,
         folders_first: prefs.folders_first,
-        name_comparison: prefs.name_comparison,
+        name_comparison: active.name_comparison.unwrap_or(prefs.name_comparison),
         annotation: Some(ann),
     })
 }

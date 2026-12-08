@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use rune::Tx;
 use strata_components::{
@@ -118,6 +122,8 @@ pub(crate) struct Columns {
     dates: Dates,
     /// Deferred per-depth plugin-sort updates while rename or marquee/drag is active.
     pending_plugin_sort: BTreeMap<usize, Option<PluginSortPlan>>,
+    /// Depths whose plugin sort was cleared while parked and need a `CollectionState` sync on show.
+    plugin_sort_dirty_depths: BTreeSet<usize>,
 }
 
 pub(super) fn live_keys(settings: &Preferences, multiple: bool) -> Option<KeySettings> {
@@ -179,6 +185,7 @@ impl Columns {
             location_hold: None,
             dates: Dates::default(),
             pending_plugin_sort: BTreeMap::new(),
+            plugin_sort_dirty_depths: BTreeSet::new(),
         }
     }
 
@@ -405,6 +412,7 @@ impl Columns {
                 self.held.clear();
                 self.kept.clear();
                 self.pending_plugin_sort.clear();
+                self.plugin_sort_dirty_depths.clear();
             }
             Change::Truncated { len, replacing, .. } => self.truncate(len, replacing, hands),
             Change::Added(added) => self.add(added, hands),
@@ -546,6 +554,7 @@ impl Columns {
         self.held.truncate(len);
         self.kept.truncate(len);
         self.pending_plugin_sort.retain(|&depth, _| depth < len);
+        self.plugin_sort_dirty_depths.retain(|&depth| depth < len);
         // A sibling takes the place of the column at `len` when it is added, with no exit.
         if !replacing {
             if !self.rebuilding.get() && hands.look.animations {
@@ -570,6 +579,7 @@ impl Columns {
         self.held.truncate(depth);
         self.kept.truncate(depth);
         self.pending_plugin_sort.retain(|&d, _| d < depth);
+        self.plugin_sort_dirty_depths.retain(|&d| d < depth);
         // The browser adds columns in order, each after the last.
         if self.listings.columns.len() != depth {
             return;
@@ -763,12 +773,15 @@ impl Columns {
             return false;
         }
         self.pending_plugin_sort.remove(&depth);
-        let mut changed = false;
+        let mut changed = self.plugin_sort_dirty_depths.remove(&depth);
+        let hits_plan = (!self.listings.hits_are_recursive_at(depth))
+            .then(|| plan.clone())
+            .flatten();
         if let Some(column) = self.listings.columns.get_mut(depth) {
-            changed |= column.set_plugin_sort(plan.clone());
+            changed |= column.set_plugin_sort(plan);
         }
         if let Some(hits) = self.listings.hits_mut(depth) {
-            changed |= hits.set_plugin_sort(plan);
+            changed |= hits.set_plugin_sort(hits_plan);
         }
         if changed && depth < self.open() {
             self.sync(depth, tx);
@@ -809,14 +822,17 @@ impl Columns {
         for depth in 0..self.listings.columns.len() {
             changed |= self.sync_plugin_sort(depth, None, false, tx);
         }
+        self.plugin_sort_dirty_depths.clear();
         changed
     }
 
     /// Clears plugin sorting on a parked tab without requiring a live `Tx`.
     pub(crate) fn clear_plugin_sorts_parked(&mut self) {
         self.pending_plugin_sort.clear();
-        for column in &mut self.listings.columns {
-            column.set_plugin_sort(None);
+        for (depth, column) in self.listings.columns.iter_mut().enumerate() {
+            if column.set_plugin_sort(None) {
+                self.plugin_sort_dirty_depths.insert(depth);
+            }
         }
         if let Some(depth) = self
             .listings
@@ -825,9 +841,59 @@ impl Columns {
             .enumerate()
             .find_map(|(d, _)| self.listings.hits_at(d).then_some(d))
             && let Some(hits) = self.listings.hits_mut(depth)
+            && hits.set_plugin_sort(None)
         {
-            hits.set_plugin_sort(None);
+            self.plugin_sort_dirty_depths.insert(depth);
         }
+    }
+
+    /// Clears plugin sorting belonging to `plugin_id` on a parked tab without requiring a live `Tx`.
+    pub(crate) fn clear_plugin_sorts_for_parked(&mut self, plugin_id: &str) {
+        self.pending_plugin_sort.retain(|_, plan| {
+            !plan
+                .as_ref()
+                .is_some_and(|p| p.belongs_to_plugin(plugin_id))
+        });
+        for (depth, column) in self.listings.columns.iter_mut().enumerate() {
+            if column
+                .plugin_sort()
+                .is_some_and(|plan| plan.belongs_to_plugin(plugin_id))
+                && column.set_plugin_sort(None)
+            {
+                self.plugin_sort_dirty_depths.insert(depth);
+            }
+        }
+        if let Some(depth) = self
+            .listings
+            .columns
+            .iter()
+            .enumerate()
+            .find_map(|(d, _)| self.listings.hits_at(d).then_some(d))
+            && let Some(hits) = self.listings.hits_mut(depth)
+            && hits
+                .plugin_sort()
+                .is_some_and(|plan| plan.belongs_to_plugin(plugin_id))
+            && hits.set_plugin_sort(None)
+        {
+            self.plugin_sort_dirty_depths.insert(depth);
+        }
+    }
+
+    /// Synchronizes any column depths whose plugin sort was cleared while this tab was parked.
+    pub(crate) fn sync_if_plugin_sort_dirty(&mut self, tx: &mut Tx) -> bool {
+        if self.plugin_sort_dirty_depths.is_empty() {
+            return false;
+        }
+        let dirty = std::mem::take(&mut self.plugin_sort_dirty_depths);
+        let mut changed = false;
+        for depth in dirty {
+            if depth < self.open() {
+                self.sync(depth, tx);
+                self.note(depth);
+                changed = true;
+            }
+        }
+        changed
     }
 
     #[cfg(test)]

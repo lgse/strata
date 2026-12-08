@@ -715,7 +715,7 @@ impl Column {
         let retyped = name_changed || current.entry_kind != row.entry_kind;
         let regroup = is_grouped && retyped;
         let refilter = has_filter && name_changed;
-        let resort = has_plugin_sort && name_changed;
+        let resort = has_plugin_sort && (name_changed || current.is_folder() != row.is_folder());
         let moved =
             current.id != row.id || current.hidden != row.hidden || regroup || refilter || resort;
         let old_thumb = current.thumbnail;
