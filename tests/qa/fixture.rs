@@ -312,7 +312,7 @@ pub(crate) fn validate_relative_path(path: &str) -> Result<(), String> {
 
 fn validate_repo_file_path(path: &str) -> Result<(), String> {
     validate_relative_path(path)?;
-    if path == ".git" || path.starts_with(".git/") {
+    if path.split('/').any(|segment| segment == ".git") {
         return Err(format!("git_repo file path cannot touch .git: {path:?}"));
     }
     Ok(())
@@ -339,10 +339,27 @@ fn validate_branch_name(branch: &str) -> Result<(), String> {
 
 impl GitRepoFixture {
     pub(crate) fn check(&self) -> Result<(), String> {
+        self.check_location_and_branch()?;
+        self.check_file_paths()?;
+        self.check_renamed()?;
+        self.check_ignored_patterns()?;
+        self.check_conflicts()
+    }
+
+    fn check_location_and_branch(&self) -> Result<(), String> {
         if self.path != "." {
             validate_repo_file_path(&self.path)?;
         }
         validate_branch_name(&self.branch)?;
+        if !self.conflicts.is_empty() && self.branch == GIT_CONFLICT_BRANCH {
+            return Err(format!(
+                "git_repo branch {GIT_CONFLICT_BRANCH:?} is reserved when conflicts are present"
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_file_paths(&self) -> Result<(), String> {
         for path in self
             .committed
             .keys()
@@ -354,6 +371,10 @@ impl GitRepoFixture {
         {
             validate_repo_file_path(path)?;
         }
+        Ok(())
+    }
+
+    fn check_renamed(&self) -> Result<(), String> {
         for (from, to) in &self.renamed {
             validate_repo_file_path(from)?;
             validate_repo_file_path(to)?;
@@ -363,15 +384,37 @@ impl GitRepoFixture {
                 ));
             }
         }
+        Ok(())
+    }
+
+    fn check_ignored_patterns(&self) -> Result<(), String> {
         for pattern in &self.ignored_patterns {
             if pattern.contains(['\n', '\r', '\0']) {
                 return Err(format!("invalid gitignore pattern {pattern:?}"));
             }
         }
+        Ok(())
+    }
+
+    fn check_conflicts(&self) -> Result<(), String> {
+        let other_paths: BTreeSet<&str> = self
+            .committed
+            .keys()
+            .chain(self.staged.keys())
+            .chain(self.modified.keys())
+            .chain(self.untracked.keys())
+            .chain(self.ignored_files.keys())
+            .map(String::as_str)
+            .chain(
+                self.renamed
+                    .iter()
+                    .flat_map(|(from, to)| [from.as_str(), to.as_str()]),
+            )
+            .collect();
         for (path, conflict) in &self.conflicts {
-            if self.committed.contains_key(path) {
+            if other_paths.contains(path.as_str()) {
                 return Err(format!(
-                    "git_repo conflict {path:?} should not also appear in committed"
+                    "git_repo conflict {path:?} overlaps another file entry"
                 ));
             }
             let (base, ours, theirs) = conflict.parts();
@@ -385,7 +428,11 @@ impl GitRepoFixture {
     }
 }
 
-pub(crate) fn seed_git_repo(fixture_root: &Path, spec: &GitRepoFixture) -> Result<(), String> {
+pub(crate) fn seed_git_repo(
+    fixture_root: &Path,
+    spec: &GitRepoFixture,
+    mtime: SystemTime,
+) -> Result<(), String> {
     spec.check()?;
     let repo_dir = if spec.path == "." {
         fixture_root.to_path_buf()
@@ -400,7 +447,12 @@ pub(crate) fn seed_git_repo(fixture_root: &Path, spec: &GitRepoFixture) -> Resul
     if !spec.conflicts.is_empty() {
         seed_conflicts(&repo_dir, &spec.branch, &spec.conflicts)?;
     }
-    apply_working_tree(&repo_dir, spec)
+    apply_working_tree(&repo_dir, spec)?;
+    pin_git_working_tree(&repo_dir, fixture_root, mtime)?;
+    if !spec.conflicts.is_empty() {
+        verify_conflicts(&repo_dir, &spec.conflicts)?;
+    }
+    Ok(())
 }
 
 fn commit_initial(repo_dir: &Path, spec: &GitRepoFixture) -> Result<(), String> {
@@ -457,8 +509,7 @@ fn seed_conflicts(
     if merge.status.success() {
         return Err("git_repo conflicts merged cleanly instead of producing UU entries".to_owned());
     }
-    run_git(repo_dir, &["branch", "-D", "--quiet", GIT_CONFLICT_BRANCH])?;
-    verify_conflicts(repo_dir, conflicts)
+    run_git(repo_dir, &["branch", "-D", "--quiet", GIT_CONFLICT_BRANCH])
 }
 
 fn commit_conflict_side(
@@ -540,6 +591,52 @@ fn write_fixture_file(path: &Path, contents: &str) -> Result<(), String> {
         .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o644))
         .map_err(|error| format!("cannot chmod {}: {error}", path.display()))
+}
+
+fn pin_git_working_tree(
+    repo_dir: &Path,
+    fixture_root: &Path,
+    mtime: SystemTime,
+) -> Result<(), String> {
+    pin_non_git_times(repo_dir, mtime)?;
+    let mut current = repo_dir.parent();
+    while let Some(ancestor) = current {
+        if !ancestor.starts_with(fixture_root) {
+            break;
+        }
+        set_entry_mtime(ancestor, mtime)?;
+        if ancestor == fixture_root {
+            break;
+        }
+        current = ancestor.parent();
+    }
+    Ok(())
+}
+
+fn pin_non_git_times(path: &Path, mtime: SystemTime) -> Result<(), String> {
+    if path.is_dir() {
+        let mut children: Vec<PathBuf> = fs::read_dir(path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        children.sort();
+        for child in children {
+            if child.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
+            pin_non_git_times(&child, mtime)?;
+        }
+    }
+    set_entry_mtime(path, mtime)
+}
+
+fn set_entry_mtime(path: &Path, mtime: SystemTime) -> Result<(), String> {
+    File::open(path)
+        .and_then(|file| {
+            file.set_times(fs::FileTimes::new().set_accessed(mtime).set_modified(mtime))
+        })
+        .map_err(|error| format!("cannot pin mtime for {}: {error}", path.display()))
 }
 
 fn git_output(repo_dir: &Path, args: &[&str]) -> Result<Output, String> {

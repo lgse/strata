@@ -40,10 +40,6 @@ impl PluginStep {
         self.plugin.check()
     }
 
-    pub(crate) fn activates_plugins(&self) -> bool {
-        self.plugin.enable.is_some() || self.plugin.add.is_some()
-    }
-
     pub(crate) fn run(&self, home: &Path, bundled_dst: &Path) -> Result<(), String> {
         let bundled_src_root = Path::new(REPOSITORY).join("data/plugins");
         let paths = PluginPaths {
@@ -75,6 +71,10 @@ impl PluginStep {
 }
 
 impl PluginAction {
+    pub(crate) fn activates_plugins(&self) -> bool {
+        self.enable.is_some() || self.add.is_some()
+    }
+
     pub(crate) fn check(&self) -> Result<(), String> {
         let kinds = [&self.enable, &self.add, &self.disable]
             .into_iter()

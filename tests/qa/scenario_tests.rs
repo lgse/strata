@@ -239,17 +239,36 @@ pub(crate) fn plugin_setup_and_git_repo_header_validation() {
         r#""modes":["list"],"git_repo":{"path":"../out"}"#,
         r#""modes":["list"],"git_repo":{"path":"/abs"}"#,
         r#""modes":["list"],"git_repo":{"path":".git/sub"}"#,
+        r#""modes":["list"],"git_repo":{"path":"sub/.git/config"}"#,
         r#""modes":["list"],"git_repo":{"branch":"bad..branch"}"#,
+        r#""modes":["list"],"git_repo":{"branch":"__strata_qa_conflict_theirs","conflicts":{"c.txt":["b","o","t"]}}"#,
         r#""modes":["list"],"git_repo":{"committed":{"../a":"x"}}"#,
         r#""modes":["list"],"git_repo":{"committed":{".git/HEAD":"x"}}"#,
+        r#""modes":["list"],"git_repo":{"committed":{"sub/.git":"x"}}"#,
         r#""modes":["list"],"git_repo":{"renamed":[["a.txt","a.txt"]]}"#,
         r#""modes":["list"],"git_repo":{"ignored_patterns":["bad\nline"]}"#,
         r#""modes":["list"],"git_repo":{"conflicts":{"c.txt":["b","same","same"]}}"#,
         r#""modes":["list"],"git_repo":{"committed":{"c.txt":"b"},"conflicts":{"c.txt":["b","o","t"]}}"#,
+        r#""modes":["list"],"git_repo":{"staged":{"c.txt":"s"},"conflicts":{"c.txt":["b","o","t"]}}"#,
+        r#""modes":["list"],"git_repo":{"modified":{"c.txt":"m"},"conflicts":{"c.txt":["b","o","t"]}}"#,
+        r#""modes":["list"],"git_repo":{"untracked":{"c.txt":"u"},"conflicts":{"c.txt":["b","o","t"]}}"#,
+        r#""modes":["list"],"git_repo":{"ignored_files":{"c.txt":"i"},"conflicts":{"c.txt":["b","o","t"]}}"#,
+        r#""modes":["list"],"git_repo":{"renamed":[["c.txt","d.txt"]],"conflicts":{"c.txt":["b","o","t"]}}"#,
+        r#""modes":["list"],"git_repo":{"renamed":[["a.txt","c.txt"]],"conflicts":{"c.txt":["b","o","t"]}}"#,
         r#""modes":["list"],"git_repo":{"unknown":1}"#,
     ] {
         assert!(ls(bad).is_err(), "{bad}");
     }
+
+    let kb_plugin = "{\"plugin\":{\"disable\":\"strata.git-status\"}}\n{\"key\":\"Escape\"}\n";
+    assert!(
+        load_ex(
+            d,
+            r#""modes":["list"],"known_bug":"i-1","known_bug_step":2"#,
+            kb_plugin
+        )
+        .is_err()
+    );
 }
 
 pub(crate) fn quality_rubric_and_harness_scheduling() {

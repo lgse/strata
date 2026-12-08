@@ -22,7 +22,7 @@ use crate::{
     variables::{run_name, runs},
 };
 
-const KEEPING_STEPS: [&str; 11] = [
+const KEEPING_STEPS: [&str; 12] = [
     "layout",
     "flag",
     "note",
@@ -34,6 +34,7 @@ const KEEPING_STEPS: [&str; 11] = [
     "restart",
     "http",
     "foreign_stop",
+    "plugin",
 ];
 const MODES: [(&str, &str); 3] = [("columns", "Columns"), ("icons", "Icons"), ("list", "List")];
 /// Set by `./scripts/qa.sh` when scenarios are named, so a `skip` scenario still runs.

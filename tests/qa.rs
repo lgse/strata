@@ -731,6 +731,7 @@ fn execute(scenario: &Scenario, run: &Run, manifest: &Manifest) -> Outcome {
         runtime: &runtime,
         fixture: fixture.path(),
         bundled_plugins: &bundled_plugins,
+        steps: &steps,
     };
     if let Err(error) = seed(manifest, scenario, run, &seed_paths) {
         return failed_setup(format!("setup: {error}"), &mut fs_state);
@@ -918,6 +919,7 @@ pub(crate) struct SeedPaths<'a> {
     pub(crate) runtime: &'a Path,
     pub(crate) fixture: &'a Path,
     pub(crate) bundled_plugins: &'a Path,
+    pub(crate) steps: &'a [(usize, Value)],
 }
 
 pub(crate) fn bundled_plugins_dir(home: &Path, uses_plugins: bool) -> PathBuf {
@@ -939,15 +941,16 @@ pub(crate) fn run_uses_plugins(scenario: &Scenario, run: &Run, steps: &[(usize, 
         || steps.iter().any(|(_, step)| step.get("plugin").is_some())
 }
 
-fn setup_activates_plugins(scenario: &Scenario, run: &Run) -> bool {
+fn run_activates_plugins(scenario: &Scenario, run: &Run, steps: &[(usize, Value)]) -> bool {
     scenario
         .header
         .setup
         .iter()
         .chain(&run.variant.setup)
-        .filter(|step| step.get("plugin").is_some())
-        .any(|step| {
-            serde_json::from_value::<plugin_step::PluginStep>(step.clone())
+        .chain(steps.iter().map(|(_, step)| step))
+        .filter_map(|step| step.get("plugin"))
+        .any(|action| {
+            serde_json::from_value::<plugin_step::PluginAction>(action.clone())
                 .is_ok_and(|parsed| parsed.activates_plugins())
         })
 }
@@ -979,8 +982,7 @@ pub(crate) fn seed(
         .prefs
         .get("plugins_enabled")
         .or_else(|| scenario.header.prefs.get("plugins_enabled"));
-    if setup_activates_plugins(scenario, run) && explicit_plugins_pref != Some(&Value::Bool(false))
-    {
+    if run_activates_plugins(scenario, run, paths.steps) && explicit_plugins_pref.is_none() {
         preferences.update("plugins_enabled", Value::Bool(true));
     }
     preferences.update("browser_mode", Value::String(run.mode.clone()));
@@ -995,14 +997,15 @@ pub(crate) fn seed(
         manifest,
     )?;
     populate(paths.fixture, &tree);
-    pin_times(paths.fixture, fixture_time(manifest));
+    let mtime = fixture_time(manifest);
+    pin_times(paths.fixture, mtime);
     for (path, image) in &scenario.header.images {
         image::RgbImage::from_pixel(image.width, image.height, image::Rgb(image.rgb))
             .save_with_format(paths.fixture.join(path), image::ImageFormat::Png)
             .map_err(|error| format!("cannot write {path}: {error}"))?;
     }
     for repo in scenario.header.git_repos_for(&run.variant) {
-        fixture::seed_git_repo(paths.fixture, repo)?;
+        fixture::seed_git_repo(paths.fixture, repo, mtime)?;
     }
     Ok(())
 }

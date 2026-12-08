@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::{
     CONTROLLER_PANIC, SeedPaths, bundled_plugins_dir,
     drive::{file_failure, wait_for_fs},
-    fixture::{GitRepoFixture, expand_tree, manifest, seed_git_repo},
+    fixture::{GitRepoFixture, expand_tree, fixture_time, manifest, seed_git_repo},
     fs_check::{FsState, FsStep, contained},
     isobmff::check_brand,
     peers,
@@ -381,7 +381,7 @@ fn check_plugin_step_execution() {
         assert!(step.run_in(&paths).is_err(), "{bad}");
     }
     for ok in [
-        r#"{"plugin":{"enable":"demo.bundled","settings":{"chip_style":"dots","limit":4}}}"#,
+        r#"{"plugin":{"enable":"demo.bundled","settings":{"chip_style":"dots","limit":4,"ratio":1.5,"note":"line1\n\"quoted\"\\end","exclude_paths":["~/private","vendor/"],"nested":{"enabled":true,"count":2}}}}"#,
         r#"{"plugin":{"add":"user.plain","files":{"init.luau":"return {}\n"},"enabled":true}}"#,
         r#"{"plugin":{"add":"user.cfg","files":{"sub/a.luau":"-- a\n"},"enabled":false,"settings":{"mode":"compact"}}}"#,
         r#"{"plugin":{"disable":"demo.bundled"}}"#,
@@ -431,14 +431,23 @@ fn assert_plugins_toml_state(home: &Path) {
     let plugins = parsed["plugins"].as_table().expect("plugins table");
     assert!(!plugins.contains_key("user.plain"));
     assert_eq!(plugins["demo.bundled"]["enabled"].as_bool(), Some(false));
-    assert_eq!(
-        plugins["demo.bundled"]["settings"]["chip_style"].as_str(),
-        Some("dots")
-    );
-    assert_eq!(
-        plugins["demo.bundled"]["settings"]["limit"].as_integer(),
-        Some(4)
-    );
+    let demo = plugins["demo.bundled"]["settings"]
+        .as_table()
+        .expect("demo settings");
+    assert_eq!(demo["chip_style"].as_str(), Some("dots"));
+    assert_eq!(demo["limit"].as_integer(), Some(4));
+    assert_eq!(demo["ratio"].as_float(), Some(1.5));
+    assert_eq!(demo["note"].as_str(), Some("line1\n\"quoted\"\\end"));
+    let excludes: Vec<&str> = demo["exclude_paths"]
+        .as_array()
+        .expect("exclude_paths")
+        .iter()
+        .filter_map(toml::Value::as_str)
+        .collect();
+    assert_eq!(excludes, ["~/private", "vendor/"]);
+    let nested = demo["nested"].as_table().expect("nested table");
+    assert_eq!(nested["enabled"].as_bool(), Some(true));
+    assert_eq!(nested["count"].as_integer(), Some(2));
     assert_eq!(plugins["user.cfg"]["enabled"].as_bool(), Some(false));
     assert_eq!(
         plugins["user.cfg"]["settings"]["mode"].as_str(),
@@ -485,6 +494,39 @@ fn check_seed_plugin_defaults() {
             "qa-bundled-plugins",
             false,
         ),
+        (
+            r#"{"scenario":"ex","modes":["list"]}"#,
+            vec![(
+                2,
+                j(r#"{"plugin":{"enable":"strata.git-status"},"when":{"dialog":null}}"#),
+            )],
+            "qa-bundled-plugins",
+            true,
+        ),
+        (
+            r#"{"scenario":"ex","modes":["list"]}"#,
+            vec![(
+                2,
+                j(r#"{"plugin":{"add":"u.rt","files":{"init.luau":"return {}"}},"if":"ready"}"#),
+            )],
+            "qa-bundled-plugins",
+            true,
+        ),
+        (
+            r#"{"scenario":"ex","modes":["list"],"prefs":{"plugins_enabled":false}}"#,
+            vec![(2, j(r#"{"plugin":{"enable":"strata.git-status"}}"#))],
+            "qa-bundled-plugins",
+            false,
+        ),
+        (
+            r#"{"scenario":"ex","modes":["list"],"prefs":{"plugins_enabled":false}}"#,
+            vec![(
+                2,
+                j(r#"{"plugin":{"add":"u.rt","files":{"init.luau":"return {}"}}}"#),
+            )],
+            "qa-bundled-plugins",
+            false,
+        ),
     ];
     for (hdr_json, steps, expected_dir_name, expected_enabled) in cases {
         let dir = tempfile::tempdir().expect("tmp");
@@ -507,6 +549,7 @@ fn check_seed_plugin_defaults() {
             runtime: &runtime,
             fixture: &fixture,
             bundled_plugins: &bundled,
+            steps: &scenario.steps,
         };
         seed(&m, &scenario, &run, &paths).expect("seed");
         assert!(bundled.is_dir());
@@ -553,8 +596,32 @@ fn check_full_git_repo_states() {
     )
     .expect("spec");
 
-    seed_git_repo(dir.path(), &spec).expect("seed_git_repo");
+    let pinned = fixture_time(&manifest());
+    seed_git_repo(dir.path(), &spec, pinned).expect("seed_git_repo");
     let repo = dir.path().join("repos/alpha");
+    for rel in [
+        ".",
+        "repos",
+        "repos/alpha",
+        "repos/alpha/clean.txt",
+        "repos/alpha/mod.txt",
+        "repos/alpha/staged_new.txt",
+        "repos/alpha/new_dir/moved.txt",
+        "repos/alpha/new.txt",
+        "repos/alpha/debug.log",
+        "repos/alpha/conflict_a.txt",
+    ] {
+        let target = if rel == "." {
+            dir.path().to_path_buf()
+        } else {
+            dir.path().join(rel)
+        };
+        let modified = fs::metadata(&target)
+            .expect("metadata")
+            .modified()
+            .expect("mtime");
+        assert_eq!(modified, pinned, "unpinned mtime for {rel}");
+    }
     let entries = git_porcelain_v2(&repo);
     for (prefix, suffix) in [
         ("u UU ", " conflict_a.txt"),
@@ -633,13 +700,28 @@ fn check_seed_git_repos_clean_and_root() {
             runtime: &runtime,
             fixture: &fixture,
             bundled_plugins: &bundled,
+            steps: &scenario.steps,
         };
         seed(&m, &scenario, &run, &paths).expect("seed");
         let repo_dir = if repo_rel == "." {
-            fixture
+            fixture.clone()
         } else {
             fixture.join(repo_rel)
         };
+        assert_eq!(
+            fs::metadata(&repo_dir)
+                .expect("repo meta")
+                .modified()
+                .expect("repo mtime"),
+            fixture_time(&m)
+        );
+        assert_eq!(
+            fs::metadata(&fixture)
+                .expect("fixture meta")
+                .modified()
+                .expect("fixture mtime"),
+            fixture_time(&m)
+        );
         let entries = git_porcelain_v2(&repo_dir);
         assert!(
             entries

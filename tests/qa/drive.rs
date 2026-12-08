@@ -330,7 +330,7 @@ pub(crate) fn drive(
                 }
             };
             if let Err(error) = parsed.run(context.launch.home, context.launch.bundled_plugins) {
-                file_failure(&mut outcome, *line, &label, &error);
+                outcome.errors.push(format!("{label}: {error}"));
                 return outcome;
             }
             continue;
