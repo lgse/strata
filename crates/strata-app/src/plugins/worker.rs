@@ -10,23 +10,23 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use strata_desktop::settings::plugins::PluginsConfig;
 use strata_luau::{LuauError, PluginLoadOptions, PluginManager, PluginWatcher, ReloadEvent};
 use strata_plugin_ir::{
-    Capability, PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginKeyEvent,
-    PluginPreviewOutput, PluginSource, PreviewCtx,
+    Capability, PanelCtx, PanelPreview, PluginFindStatus, PluginKeyEvent, PluginKind,
+    PluginManifest, PluginPreviewOutput, PluginSource, PreviewCtx, ProcessScope,
 };
 use strata_preview::sandbox::Cancellation;
 
-use super::bridge::{StrataHostBridge, TimerRegistry};
+use super::bridge::{ProcessPolicyContext, StrataHostBridge, TimerRegistry};
 use super::images::{ImageDecodeScope, decode_panel_path_images, decode_simple_image};
-use super::{PluginChange, PluginOpenOutcome, PluginSessionEvent};
+use super::{DescriptorStore, PluginChange, PluginOpenOutcome, PluginSessionEvent};
 
 /// Maximum wait before polling the filesystem watcher when no timers are sooner.
 const WATCHER_POLL_INTERVAL: Duration = Duration::from_millis(120);
@@ -112,6 +112,13 @@ pub(crate) enum WorkerCmd {
 /// Events sent from the Luau worker thread back to the UI-thread [`super::PluginService`].
 pub(crate) enum WorkerEvent {
     Change(PluginChange),
+    /// Change originated from `PluginWatcher` on disk; `PluginService` forwards reload to annotator.
+    WatcherChange(PluginChange),
+    /// File edit under an annotations-only plugin directory; forwarded solely to annotator without
+    /// touching preview sessions or triggering `needs_rediscover`.
+    AnnotationsOnlyReloaded {
+        plugin_id: String,
+    },
     OpenFinished {
         session_id: u64,
         plugin_id: String,
@@ -124,12 +131,6 @@ pub(crate) enum WorkerEvent {
         event: PluginSessionEvent,
         health_changed: bool,
     },
-}
-
-/// Shared read-only state mirrored from the worker to the UI thread.
-pub(crate) struct WorkerShared {
-    pub(crate) descriptors: Arc<RwLock<Arc<Vec<PluginDescriptor>>>>,
-    pub(crate) revision: Arc<AtomicU64>,
 }
 
 /// Converts persisted `PluginsConfig` entries into `strata_luau::PluginLoadOptions`.
@@ -159,7 +160,7 @@ pub(crate) struct WorkerInit {
     pub(crate) manager: PluginManager,
     pub(crate) bridge: Arc<StrataHostBridge>,
     pub(crate) timers: Arc<TimerRegistry>,
-    pub(crate) shared: WorkerShared,
+    pub(crate) descriptors: Arc<DescriptorStore>,
     pub(crate) roots: Vec<(PathBuf, PluginSource)>,
     pub(crate) user_dir: PathBuf,
     pub(crate) config: PluginsConfig,
@@ -209,7 +210,7 @@ struct WorkerState {
     manager: PluginManager,
     bridge: Arc<StrataHostBridge>,
     timers: Arc<TimerRegistry>,
-    shared: WorkerShared,
+    descriptors: Arc<DescriptorStore>,
     roots: Vec<(PathBuf, PluginSource)>,
     user_dir: PathBuf,
     config: PluginsConfig,
@@ -229,12 +230,13 @@ impl WorkerState {
         } else {
             (None, None)
         };
+        sync_bridge_process_policies(&init.bridge, &init.manager);
         Self {
             service_id: init.service_id,
             manager: init.manager,
             bridge: init.bridge,
             timers: init.timers,
-            shared: init.shared,
+            descriptors: init.descriptors,
             roots: init.roots,
             user_dir: init.user_dir,
             config: init.config,
@@ -311,16 +313,7 @@ impl WorkerState {
     }
 
     fn publish_descriptors(&self) {
-        let next = Arc::new(self.manager.descriptors());
-        {
-            let mut slot = self
-                .shared
-                .descriptors
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            *slot = next;
-        }
-        self.shared.revision.fetch_add(1, Ordering::Release);
+        self.descriptors.update_preview(self.manager.descriptors());
     }
 
     fn image_scope_for(&self, plugin_id: &str, active_file: Option<&Path>) -> ImageDecodeScope {
@@ -387,7 +380,7 @@ impl WorkerState {
                 overrides,
             } => self.handle_update_config(&plugin_id, overrides),
             WorkerCmd::ResetSettings { plugin_id } => {
-                self.handle_update_config(&plugin_id, serde_json::Map::new());
+                self.handle_reset_settings(&plugin_id);
             }
             _ => {}
         }
@@ -449,11 +442,12 @@ impl WorkerState {
         let mut fresh =
             PluginManager::new(Arc::clone(&self.bridge) as Arc<dyn strata_luau::PluginHostBridge>);
         let opts = load_options_from_config(&self.config);
-        let errs = fresh.discover_dirs(&self.roots, &opts);
+        let errs = fresh.discover_dirs_for_kind(Some(PluginKind::Preview), &self.roots, &opts);
         for err in errs {
             tracing::warn!(%err, "plugin discovery issue");
         }
         self.manager = fresh;
+        sync_bridge_process_policies(&self.bridge, &self.manager);
         self.publish_descriptors();
     }
 
@@ -493,15 +487,20 @@ impl WorkerState {
             self.watcher_dir_id = id;
         }
         self.rediscover_all();
-        self.emit(WorkerEvent::Change(PluginChange::ReloadedAll));
+        self.emit(WorkerEvent::WatcherChange(PluginChange::ReloadedAll));
         true
     }
 
     fn handle_reload_plugin(&mut self, plugin_id: &str) {
         self.clear_plugin_session_state(plugin_id);
-        if let Err(err) = self.manager.reload_plugin(plugin_id) {
-            tracing::warn!(plugin_id = %plugin_id, %err, "plugin reload failed");
+        match self.manager.reload_plugin(plugin_id) {
+            Ok(()) => {}
+            Err(LuauError::PluginNotFound(_)) => return,
+            Err(err) => {
+                tracing::warn!(plugin_id = %plugin_id, %err, "plugin reload failed");
+            }
         }
+        sync_plugin_process_policy(&self.bridge, &self.manager, plugin_id);
         self.publish_descriptors();
         self.emit(WorkerEvent::Change(PluginChange::PluginReloaded {
             plugin_id: plugin_id.to_owned(),
@@ -513,8 +512,12 @@ impl WorkerState {
         if !enabled {
             self.clear_plugin_session_state(plugin_id);
         }
-        if let Err(err) = self.manager.set_enabled(plugin_id, enabled) {
-            tracing::warn!(plugin_id = %plugin_id, enabled, %err, "plugin enable toggle failed");
+        match self.manager.set_enabled(plugin_id, enabled) {
+            Ok(()) => {}
+            Err(LuauError::PluginNotFound(_)) => return,
+            Err(err) => {
+                tracing::warn!(plugin_id = %plugin_id, enabled, %err, "plugin enable toggle failed");
+            }
         }
         self.publish_descriptors();
         self.emit(WorkerEvent::Change(PluginChange::EnabledChanged {
@@ -527,11 +530,15 @@ impl WorkerState {
         if let Some(flag) = override_builtin {
             self.config.set_override_builtin(plugin_id, flag);
         }
-        if let Err(err) = self
+        match self
             .manager
             .set_override_builtin(plugin_id, override_builtin)
         {
-            tracing::warn!(plugin_id = %plugin_id, %err, "plugin override_builtin update failed");
+            Ok(()) => {}
+            Err(LuauError::PluginNotFound(_)) => return,
+            Err(err) => {
+                tracing::warn!(plugin_id = %plugin_id, %err, "plugin override_builtin update failed");
+            }
         }
         let effective = self
             .manager
@@ -554,8 +561,24 @@ impl WorkerState {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        self.apply_config_update(plugin_id, overrides);
+    }
 
-        let err = self.manager.update_config(plugin_id, overrides).err();
+    fn handle_reset_settings(&mut self, plugin_id: &str) {
+        self.config.reset_plugin_settings(plugin_id);
+        self.apply_config_update(plugin_id, serde_json::Map::new());
+    }
+
+    fn apply_config_update(
+        &mut self,
+        plugin_id: &str,
+        overrides: serde_json::Map<String, serde_json::Value>,
+    ) {
+        let err = match self.manager.update_config(plugin_id, overrides) {
+            Ok(()) => None,
+            Err(LuauError::PluginNotFound(_)) => return,
+            Err(err) => Some(err),
+        };
         self.publish_descriptors();
         if let Some(err) = err {
             tracing::warn!(plugin_id = %plugin_id, %err, "plugin on_config_change failed");
@@ -1025,7 +1048,8 @@ impl WorkerState {
         if events.is_empty() {
             return;
         }
-        let mut reloaded_ids = HashSet::new();
+        let mut reloaded_preview_ids = HashSet::new();
+        let mut reloaded_annotations_only_ids = HashSet::new();
         let mut needs_rediscover = false;
 
         for ev in events {
@@ -1046,34 +1070,110 @@ impl WorkerState {
                         needs_rediscover = true;
                         break;
                     }
-                    if reloaded_ids.insert(id.clone()) {
+                    if reloaded_preview_ids.insert(id.clone()) {
                         self.clear_plugin_session_state(&id);
                         if let Err(err) = self.manager.reload_plugin(&id) {
                             tracing::warn!(plugin_id = %id, %err, "auto-reload failed");
                         }
+                        sync_plugin_process_policy(&self.bridge, &self.manager, &id);
                     }
                 }
                 None => {
-                    needs_rediscover = true;
-                    break;
+                    if let Some(ann_id) =
+                        inspect_annotations_only_plugin_dir(&self.user_dir, &ev.path)
+                    {
+                        reloaded_annotations_only_ids.insert(ann_id);
+                    } else {
+                        needs_rediscover = true;
+                        break;
+                    }
                 }
             }
         }
 
         if needs_rediscover {
             self.rediscover_all();
-            self.emit(WorkerEvent::Change(PluginChange::ReloadedAll));
+            self.emit(WorkerEvent::WatcherChange(PluginChange::ReloadedAll));
             return;
         }
 
-        if !reloaded_ids.is_empty() {
+        if !reloaded_preview_ids.is_empty() {
             self.publish_descriptors();
-            for plugin_id in reloaded_ids {
-                self.emit(WorkerEvent::Change(PluginChange::PluginReloaded {
+            for plugin_id in reloaded_preview_ids {
+                self.emit(WorkerEvent::WatcherChange(PluginChange::PluginReloaded {
                     plugin_id,
                 }));
             }
         }
+        for plugin_id in reloaded_annotations_only_ids {
+            self.emit(WorkerEvent::AnnotationsOnlyReloaded { plugin_id });
+        }
+    }
+}
+
+fn sync_bridge_process_policies(bridge: &StrataHostBridge, manager: &PluginManager) {
+    bridge.clear_all_process_policies();
+    for desc in manager.descriptors() {
+        apply_preview_process_policy(bridge, &desc.manifest);
+    }
+}
+
+fn sync_plugin_process_policy(bridge: &StrataHostBridge, manager: &PluginManager, plugin_id: &str) {
+    match manager.descriptor(plugin_id) {
+        Some(desc) => apply_preview_process_policy(bridge, &desc.manifest),
+        None => bridge.set_process_policy(plugin_id, None),
+    }
+}
+
+fn apply_preview_process_policy(bridge: &StrataHostBridge, manifest: &PluginManifest) {
+    let allowed_programs = manifest
+        .process
+        .as_ref()
+        .map(|p| p.allowed_programs.clone())
+        .unwrap_or_default();
+    bridge.set_process_policy(
+        &manifest.id,
+        Some(ProcessPolicyContext {
+            scope: ProcessScope::ActiveFile,
+            allowed_programs,
+            workspace: None,
+        }),
+    );
+}
+
+/// Checks whether a watcher event path inside `user_dir` belongs to a valid plugin directory
+/// whose `manifest.toml` declares no `PluginKind::Preview` (annotations-only).
+///
+/// When true, the preview worker skips `rediscover_all()` / `shutdown_all_sessions()` so active
+/// preview sessions stay undisturbed while `strata-luau-annotator` reloads the plugin.
+fn inspect_annotations_only_plugin_dir(user_dir: &Path, event_path: &Path) -> Option<String> {
+    let plugin_dir = direct_plugin_subdir(user_dir, event_path)?;
+    let manifest_path = plugin_dir.join("manifest.toml");
+    if !manifest_path.is_file() {
+        return None;
+    }
+    let content = std::fs::read_to_string(&manifest_path).ok()?;
+    let manifest = PluginManifest::from_toml_str(&content).ok()?;
+    if manifest.has_kind(PluginKind::Preview) {
+        return None;
+    }
+    Some(manifest.id)
+}
+
+fn direct_plugin_subdir(user_dir: &Path, event_path: &Path) -> Option<PathBuf> {
+    if let Ok(rel) = event_path.strip_prefix(user_dir) {
+        return first_normal_subdir(user_dir, rel);
+    }
+    let user_canon = std::fs::canonicalize(user_dir).ok()?;
+    let ev_canon = std::fs::canonicalize(event_path).ok()?;
+    let canon_rel = ev_canon.strip_prefix(&user_canon).ok()?;
+    first_normal_subdir(user_dir, canon_rel)
+}
+
+fn first_normal_subdir(base: &Path, rel: &Path) -> Option<PathBuf> {
+    match rel.components().next()? {
+        std::path::Component::Normal(folder) => Some(base.join(folder)),
+        _ => None,
     }
 }
 
