@@ -37,9 +37,9 @@ pub use process::run_command_with_timeout;
 use process::{bounded_output, bounded_output_with_timeout, read_limited, stop_child};
 #[cfg(test)]
 use raster::{
-    exceeds_decoded_frame_budget, image_dimensions, imagemagick_input, read_exif_thumbnail,
-    read_png_dimensions, render_camera_raw, render_camera_raw_preview, render_imagemagick,
-    render_raw, scale_embedded_thumbnail,
+    exceeds_decoded_frame_budget, image_dimensions, read_exif_thumbnail, read_png_dimensions,
+    render_camera_raw, render_camera_raw_preview, render_imagemagick, render_raw,
+    scale_embedded_thumbnail,
 };
 
 /// Lists an archive's members without extracting them.

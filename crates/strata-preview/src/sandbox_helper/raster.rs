@@ -336,7 +336,9 @@ pub(super) fn read_exif_thumbnail(path: &Path, size: i32) -> Option<Vec<u8>> {
     scale_embedded_thumbnail(data, size).ok()
 }
 
-pub(super) fn imagemagick_input(path: &Path) -> std::ffi::OsString {
+// `[0]` reads only the first image: an animation's first frame, a PSD's merged composite.
+// It cannot depend on the extension: the browser worker's `/proc/self/fd/N` input has none.
+fn imagemagick_input(path: &Path) -> std::ffi::OsString {
     let mut input = path.as_os_str().to_os_string();
     input.push("[0]");
     input
