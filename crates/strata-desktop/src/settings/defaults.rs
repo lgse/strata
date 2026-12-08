@@ -92,6 +92,8 @@ impl Default for Preferences {
             open_folder_after_drop: false,
             date_format: default_date_format(),
             release_channel: default_release_channel(),
+            terminal: default_terminal(),
+            terminal_custom_command: String::new(),
             default_directory: None,
             restore_tabs: true,
             remember_folder_views: true,
@@ -115,6 +117,11 @@ pub fn default_enabled() -> bool {
 
 pub fn default_release_channel() -> String {
     "stable".to_owned()
+}
+
+/// `"auto"`, `"custom"`, or the program name of a chosen terminal emulator.
+pub fn default_terminal() -> String {
+    "auto".to_owned()
 }
 
 pub fn default_browser_mode() -> String {

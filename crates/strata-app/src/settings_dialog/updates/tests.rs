@@ -512,6 +512,7 @@ fn omarchy_update_launcher_prefers_floating_falls_back_and_integrates_with_ui() 
         let res = install::spawn_omarchy_update_process(
             Some(dir.path().as_os_str()),
             Some(OsStr::new("")),
+            None,
         );
         if has_term {
             assert!(

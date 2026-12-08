@@ -1615,5 +1615,13 @@
   "Sorted descending": "降順で並べ替え済み",
   "Another operation is active": "別の操作を実行中です",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "削除を再試行する前に、その操作を完了または最小化してください。失敗した項目は削除されていません。",
-  "Open Diagnostics": "診断を開く"
+  "Open Diagnostics": "診断を開く",
+  "TERMINAL": "ターミナル",
+  "Auto": "自動",
+  "Uses $TERMINAL, or finds an installed terminal": "$TERMINAL を使うか、インストール済みのターミナルを探します",
+  "Custom command": "カスタムコマンド",
+  "The terminal emulator for opening folders and running commands.": "フォルダーを開いたりコマンドを実行したりするターミナルエミュレーター。",
+  "The command line to start the terminal, including any arguments.": "引数を含む、ターミナルを起動するコマンドライン。",
+  "e.g. st -f mono": "例: st -f mono",
+  "settings_keywords.terminal": "ターミナル エミュレーター コンソール シェル コマンド プロンプト カスタム 自動 検出"
 }

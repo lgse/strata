@@ -1615,5 +1615,13 @@
   "Sorted descending": "Csökkenő sorrendbe rendezve",
   "Another operation is active": "Egy másik művelet aktív",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "Fejezze be vagy minimalizálja azt a műveletet, mielőtt újrapróbálja a törlést. A sikertelen elemek nem lettek törölve.",
-  "Open Diagnostics": "Diagnosztika megnyitása"
+  "Open Diagnostics": "Diagnosztika megnyitása",
+  "TERMINAL": "TERMINÁL",
+  "Auto": "Automatikus",
+  "Uses $TERMINAL, or finds an installed terminal": "A $TERMINAL értékét használja, vagy telepített terminált keres",
+  "Custom command": "Egyéni parancs",
+  "The terminal emulator for opening folders and running commands.": "A mappák megnyitásához és parancsok futtatásához használt terminálemulátor.",
+  "The command line to start the terminal, including any arguments.": "A terminál indítására szolgáló parancssor, az argumentumaival együtt.",
+  "e.g. st -f mono": "pl. st -f mono",
+  "settings_keywords.terminal": "terminál emulátor konzol shell parancs parancssor egyéni automatikus felismerés"
 }

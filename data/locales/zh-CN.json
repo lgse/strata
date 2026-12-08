@@ -1615,5 +1615,13 @@
   "Sorted descending": "按降序排序",
   "Another operation is active": "另一项操作正在进行",
   "Finish or minimize that operation before retrying deletion. The failed items have not been deleted.": "重试删除前，请先完成该操作或将其最小化。失败的项目尚未删除。",
-  "Open Diagnostics": "打开诊断"
+  "Open Diagnostics": "打开诊断",
+  "TERMINAL": "终端",
+  "Auto": "自动",
+  "Uses $TERMINAL, or finds an installed terminal": "使用 $TERMINAL，或查找已安装的终端",
+  "Custom command": "自定义命令",
+  "The terminal emulator for opening folders and running commands.": "用于打开文件夹和运行命令的终端模拟器。",
+  "The command line to start the terminal, including any arguments.": "启动终端的命令行，包括任何参数。",
+  "e.g. st -f mono": "例如：st -f mono",
+  "settings_keywords.terminal": "终端 模拟器 控制台 shell 命令 提示符 自定义 自动 检测"
 }
