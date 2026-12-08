@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
 
+use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mlua::{Function, Lua, Table, Value};
 use strata_plugin_ir::{
-    PanelCtx, PanelPreview, PluginFindStatus, PluginKeyEvent, PluginPreviewOutput, PreviewCtx,
-    PreviewFileInfo,
+    DirectoryAnnotateCtx, DirectoryAnnotation, PanelCtx, PanelPreview, PluginFindStatus,
+    PluginKeyEvent, PluginPreviewOutput, PreviewCtx, PreviewFileInfo,
 };
 
+use crate::annotate_parse::parse_directory_annotation;
 use crate::api::to_lua_value;
 use crate::runtime::budget::{AbortReason, InterruptBudget, InterruptGuard};
 use crate::runtime::sandbox::{MODULE_KEY, SESSION_STATE_KEY, VmFailure, classify_lua_error};
@@ -417,6 +419,53 @@ pub(crate) fn invoke_on_close(
     }
     let _ = lua.set_named_registry_value(SESSION_STATE_KEY, Value::Nil);
     Ok(())
+}
+
+pub(crate) struct AnnotateInvocation<'a> {
+    pub budget_tracker: &'a Arc<InterruptBudget>,
+    pub cpu_budget: Duration,
+    pub wall_clock_budget: Duration,
+    pub ctx: &'a DirectoryAnnotateCtx,
+    pub declared_columns: &'a HashSet<&'a str>,
+    pub cancel: Arc<AtomicBool>,
+}
+
+pub(crate) fn invoke_annotate_directory(
+    lua: &Lua,
+    req: AnnotateInvocation<'_>,
+) -> Result<(Option<DirectoryAnnotation>, u64), VmFailure> {
+    let started = Instant::now();
+    let module: Table = lua
+        .named_registry_value(MODULE_KEY)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
+    let Some(annotate_fn) = module
+        .get::<Option<Function>>("annotate_directory")
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?
+    else {
+        return Ok((None, 0));
+    };
+    let lua_ctx = to_lua_value(lua, req.ctx)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
+
+    let guard = InterruptGuard::new_with_wall_clock(
+        lua,
+        req.budget_tracker,
+        req.cpu_budget,
+        Some(req.wall_clock_budget),
+        Some(req.cancel),
+    );
+    let ret: Value = annotate_fn
+        .call(lua_ctx)
+        .map_err(|e| classify_lua_error(&e, guard.abort_reason(), req.cpu_budget))?;
+    check_guard(&guard, req.cpu_budget)?;
+    drop(guard);
+
+    let parsed =
+        parse_directory_annotation(&ret, req.declared_columns).map_err(|e| VmFailure::Runtime {
+            message: e.to_string(),
+            traceback: String::new(),
+        })?;
+    Ok((parsed, started.elapsed().as_micros() as u64))
 }
 
 fn check_guard(guard: &InterruptGuard<'_>, budget: Duration) -> Result<(), VmFailure> {

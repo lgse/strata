@@ -318,7 +318,11 @@ impl PluginService {
             .map(|desc| {
                 let mut merged = desc.clone();
                 let is_bundled = matches!(merged.source, PluginSource::Bundled);
-                merged.enabled = cfg.effective_enabled(&merged.manifest.id, is_bundled);
+                merged.enabled = cfg.effective_enabled(
+                    &merged.manifest.id,
+                    is_bundled,
+                    merged.manifest.default_enabled,
+                );
                 merged.override_builtin = cfg.effective_override_builtin(
                     &merged.manifest.id,
                     merged

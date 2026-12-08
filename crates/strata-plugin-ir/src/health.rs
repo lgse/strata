@@ -24,10 +24,29 @@ pub struct PluginMetrics {
     pub opens: u64,
     pub renders: u64,
     pub actions: u64,
+    #[serde(default)]
+    pub annotations: u64,
     pub reloads: u64,
     pub errors: u64,
     pub last_open_us: u64,
     pub last_render_us: u64,
+    #[serde(default)]
+    pub last_annotate_us: u64,
+}
+
+impl PluginMetrics {
+    /// Accumulates counters from a sibling worker VM (e.g., dual-kind preview + annotations plugins).
+    pub fn merge_from(&mut self, other: &Self) {
+        self.opens = self.opens.saturating_add(other.opens);
+        self.renders = self.renders.saturating_add(other.renders);
+        self.actions = self.actions.saturating_add(other.actions);
+        self.annotations = self.annotations.saturating_add(other.annotations);
+        self.reloads = self.reloads.saturating_add(other.reloads);
+        self.errors = self.errors.saturating_add(other.errors);
+        self.last_open_us = self.last_open_us.max(other.last_open_us);
+        self.last_render_us = self.last_render_us.max(other.last_render_us);
+        self.last_annotate_us = self.last_annotate_us.max(other.last_annotate_us);
+    }
 }
 
 /// Snapshot describing a discovered plugin for Settings → Plugins and diagnostics.

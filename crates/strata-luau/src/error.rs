@@ -92,6 +92,10 @@ pub enum HostError {
     #[error("not found: {0}")]
     NotFound(String),
 
+    /// Operation was cancelled by the host (must not be swallowed by Luau `pcall`).
+    #[error("cancelled")]
+    Cancelled,
+
     /// Operation failed in the underlying host service.
     #[error("{0}")]
     OperationFailed(String),

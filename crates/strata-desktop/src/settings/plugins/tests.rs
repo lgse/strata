@@ -207,7 +207,7 @@ fn symlink_safe_atomic_and_queued_saves() {
     assert!(
         load_plugins_config(&link_path)
             .expect("reload through link")
-            .effective_enabled("strata.cert-preview", true)
+            .effective_enabled("strata.cert-preview", true, false)
     );
 
     // Dangling symlink must be refused without creating the missing target.
@@ -240,14 +240,18 @@ fn symlink_safe_atomic_and_queued_saves() {
 fn effective_defaults_overrides_merged_settings_and_reset() {
     let mut config = PluginsConfig::default();
 
-    // Bundled plugins default disabled; user plugins default enabled.
-    assert!(!config.effective_enabled("strata.hex-inspector", true));
-    assert!(config.effective_enabled("user.custom", false));
+    // Bundled plugins follow manifest_default_enabled; user plugins default enabled.
+    assert!(!config.effective_enabled("strata.hex-inspector", true, false));
+    assert!(config.effective_enabled("strata.git-status", true, true));
+    assert!(config.effective_enabled("user.custom", false, false));
+    assert!(config.effective_enabled("user.custom", false, true));
 
     config.set_enabled("strata.hex-inspector", true);
+    config.set_enabled("strata.git-status", false);
     config.set_enabled("user.custom", false);
-    assert!(config.effective_enabled("strata.hex-inspector", true));
-    assert!(!config.effective_enabled("user.custom", false));
+    assert!(config.effective_enabled("strata.hex-inspector", true, false));
+    assert!(!config.effective_enabled("strata.git-status", true, true));
+    assert!(!config.effective_enabled("user.custom", false, true));
 
     // override_builtin falls back to manifest default until explicitly set.
     assert!(!config.effective_override_builtin("strata.hex-inspector", false));
@@ -267,7 +271,7 @@ fn effective_defaults_overrides_merged_settings_and_reset() {
 
     // Resetting clears settings while keeping enabled / override_builtin flags.
     config.reset_plugin_settings("strata.hex-inspector");
-    assert!(config.effective_enabled("strata.hex-inspector", true));
+    assert!(config.effective_enabled("strata.hex-inspector", true, false));
     assert!(config.effective_override_builtin("strata.hex-inspector", false));
     assert_eq!(
         config.merged_settings("strata.hex-inspector", &defaults),
@@ -279,6 +283,87 @@ fn effective_defaults_overrides_merged_settings_and_reset() {
     assert!(config.plugins.contains_key("user.only-settings"));
     config.reset_plugin_settings("user.only-settings");
     assert!(!config.plugins.contains_key("user.only-settings"));
+}
+
+#[test]
+fn column_overrides_roundtrip_salvage_and_survive_reset_plugin_settings() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("plugins.toml");
+
+    let mut config = PluginsConfig::default();
+    config.set_setting("strata.git-status", "chip_style".into(), json!("dots"));
+    config.set_column_override(
+        "strata.git-status",
+        "status",
+        PluginColumnOverride {
+            visible: Some(true),
+            width: Some(140),
+            after: Some("name".into()),
+        },
+    );
+    config.set_column_override(
+        "strata.git-status",
+        "branch",
+        PluginColumnOverride {
+            visible: Some(false),
+            width: None,
+            after: Some(String::new()),
+        },
+    );
+
+    // Resetting plugin settings preserves saved column overrides even when no enabled/override flag is set.
+    config.reset_plugin_settings("strata.git-status");
+    assert!(config.plugins.contains_key("strata.git-status"));
+    assert!(
+        config.plugins["strata.git-status"].settings.is_empty(),
+        "settings cleared"
+    );
+    assert_eq!(
+        config.column_override("strata.git-status", "status"),
+        Some(&PluginColumnOverride {
+            visible: Some(true),
+            width: Some(140),
+            after: Some("name".into()),
+        })
+    );
+
+    save_plugins_config(&path, &config).expect("save column overrides");
+    let loaded = load_plugins_config(&path).expect("reload column overrides");
+    assert_eq!(loaded, config);
+
+    // Setting an empty column override removes it; clearing all prunes empty plugin entry.
+    let mut pruned = loaded;
+    pruned.set_column_override(
+        "strata.git-status",
+        "status",
+        PluginColumnOverride::default(),
+    );
+    assert_eq!(pruned.column_override("strata.git-status", "status"), None);
+    pruned.clear_column_overrides("strata.git-status");
+    assert!(!pruned.plugins.contains_key("strata.git-status"));
+
+    // Malformed column fields are salvaged cleanly.
+    let partial = parse_plugins_config(
+        r#"
+        [plugins."acme.ann".columns.status]
+        visible = "yes"
+        width = 135
+        after = 42
+
+        [plugins."acme.ann".columns.bad]
+        width = -10
+        "#,
+    )
+    .expect("salvage partial column override");
+    assert_eq!(
+        partial.column_override("acme.ann", "status"),
+        Some(&PluginColumnOverride {
+            visible: None,
+            width: Some(135),
+            after: None,
+        })
+    );
+    assert_eq!(partial.column_override("acme.ann", "bad"), None);
 }
 
 #[test]

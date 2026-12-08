@@ -15,21 +15,23 @@ use std::time::{Duration, Instant};
 
 use mlua::Lua;
 use strata_plugin_ir::{
-    PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth, PluginKeyEvent,
-    PluginKind, PluginManifest, PluginMetrics, PluginPreviewOutput, PluginSource, PreviewCtx,
-    PreviewFileInfo,
+    DirectoryAnnotateCtx, DirectoryAnnotation, MAX_ANNOTATE_INPUT_ENTRIES, PanelCtx, PanelPreview,
+    PluginDescriptor, PluginFindStatus, PluginHealth, PluginKeyEvent, PluginKind, PluginManifest,
+    PluginMetrics, PluginPreviewOutput, PluginSource, PreviewCtx, PreviewFileInfo,
 };
 
-use crate::api::{ApiContext, merge_config};
+use crate::api::{ApiContext, MAX_PROCESS_RUNS_PER_ANNOTATE, ProcessRunLimiter, merge_config};
 use crate::error::LuauError;
 use crate::host_bridge::PluginHostBridge;
 
-pub use budget::{HostPauseGuard, InterruptBudget};
+pub use budget::{
+    ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, HostPauseGuard, InterruptBudget,
+};
 use sandbox::{VmFailure, spawn_plugin_vm};
 use session::{
-    invoke_can_preview, invoke_on_action, invoke_on_close, invoke_on_config_change, invoke_on_find,
-    invoke_on_find_end, invoke_on_find_step, invoke_on_key, invoke_open_preview,
-    invoke_render_panel, set_active_file,
+    AnnotateInvocation, invoke_annotate_directory, invoke_can_preview, invoke_on_action,
+    invoke_on_close, invoke_on_config_change, invoke_on_find, invoke_on_find_end,
+    invoke_on_find_step, invoke_on_key, invoke_open_preview, invoke_render_panel, set_active_file,
 };
 
 /// Default per-VM Luau memory limit (32 MiB).
@@ -67,6 +69,7 @@ struct PluginInstance {
     config_overrides: serde_json::Map<String, serde_json::Value>,
     shared_config: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
     active_file: Arc<Mutex<Option<PreviewFileInfo>>>,
+    process_run_limit: Arc<ProcessRunLimiter>,
     interrupt_budget: Arc<InterruptBudget>,
     lua: Option<Lua>,
     has_active_session: bool,
@@ -129,6 +132,8 @@ pub struct PluginManager {
     memory_limit: usize,
     render_budget: Duration,
     open_budget: Duration,
+    annotate_budget: Duration,
+    annotate_wall_clock_budget: Duration,
     plugins: BTreeMap<String, PluginInstance>,
 }
 
@@ -141,6 +146,8 @@ impl PluginManager {
             memory_limit: MEMORY_LIMIT_BYTES,
             render_budget: RENDER_INTERRUPT_BUDGET,
             open_budget: OPEN_INTERRUPT_BUDGET,
+            annotate_budget: ANNOTATE_INTERRUPT_BUDGET,
+            annotate_wall_clock_budget: ANNOTATE_WALL_CLOCK_BUDGET,
             plugins: BTreeMap::new(),
         }
     }
@@ -163,6 +170,20 @@ impl PluginManager {
     #[must_use]
     pub fn with_open_budget(mut self, budget: Duration) -> Self {
         self.open_budget = budget;
+        self
+    }
+
+    /// Overrides the `annotate_directory` CPU interrupt budget (defaults to 500ms).
+    #[must_use]
+    pub fn with_annotate_budget(mut self, budget: Duration) -> Self {
+        self.annotate_budget = budget;
+        self
+    }
+
+    /// Overrides the `annotate_directory` hard wall-clock budget (defaults to 10s).
+    #[must_use]
+    pub fn with_annotate_wall_clock_budget(mut self, budget: Duration) -> Self {
+        self.annotate_wall_clock_budget = budget;
         self
     }
 
@@ -198,8 +219,25 @@ impl PluginManager {
         roots: &[(PathBuf, PluginSource)],
         options_by_id: &BTreeMap<String, PluginLoadOptions>,
     ) -> Vec<LuauError> {
+        self.discover_dirs_for_kind(None, roots, options_by_id)
+    }
+
+    /// Discovers plugins matching `kind_filter` across `roots`.
+    ///
+    /// When `kind_filter` is `Some(PluginKind::Annotations)`, invalid manifests are not
+    /// recorded or returned (they remain owned by the unfiltered / Preview worker so broken
+    /// manifests are never double-reported) and VMs are instantiated only for plugins
+    /// declaring that kind.
+    pub fn discover_dirs_for_kind(
+        &mut self,
+        kind_filter: Option<PluginKind>,
+        roots: &[(PathBuf, PluginSource)],
+        options_by_id: &BTreeMap<String, PluginLoadOptions>,
+    ) -> Vec<LuauError> {
+        let record_invalid = kind_filter != Some(PluginKind::Annotations);
         let mut errors = Vec::new();
-        let mut valid_candidates: BTreeMap<String, (PathBuf, PluginSource)> = BTreeMap::new();
+        let mut valid_candidates: BTreeMap<String, (PathBuf, PluginSource, PluginManifest)> =
+            BTreeMap::new();
 
         for (root, source) in roots {
             if !root.is_dir() {
@@ -208,7 +246,9 @@ impl PluginManager {
             let subdirs = match collect_sorted_subdirs(root) {
                 Ok(dirs) => dirs,
                 Err(err) => {
-                    errors.push(err);
+                    if record_invalid {
+                        errors.push(err);
+                    }
                     continue;
                 }
             };
@@ -221,26 +261,38 @@ impl PluginManager {
                     Ok(manifest) => {
                         let replace = match valid_candidates.get(&manifest.id) {
                             None => true,
-                            Some((_, existing_src)) => {
+                            Some((_, existing_src, _)) => {
                                 *source == PluginSource::User
                                     || *existing_src == PluginSource::Bundled
                             }
                         };
                         if replace {
-                            valid_candidates.insert(manifest.id, (plugin_dir, *source));
+                            valid_candidates
+                                .insert(manifest.id.clone(), (plugin_dir, *source, manifest));
                         }
                     }
                     Err(luau_err) => {
-                        self.record_invalid_manifest(&plugin_dir, *source, &luau_err.to_string());
-                        errors.push(luau_err);
+                        if record_invalid {
+                            self.record_invalid_manifest(
+                                &plugin_dir,
+                                *source,
+                                &luau_err.to_string(),
+                            );
+                            errors.push(luau_err);
+                        }
                     }
                 }
             }
         }
 
-        for (id, (dir, source)) in valid_candidates {
+        for (id, (dir, source, manifest)) in valid_candidates {
+            if let Some(required_kind) = kind_filter
+                && !manifest.has_kind(required_kind)
+            {
+                continue;
+            }
             let opts = options_by_id.get(&id).cloned().unwrap_or_default();
-            if let Err(err) = self.load_plugin_dir_with_options(&dir, source, opts) {
+            if let Err(err) = self.instantiate_manifest(manifest, &dir, source, opts) {
                 errors.push(err);
             }
         }
@@ -683,6 +735,90 @@ impl PluginManager {
         }
     }
 
+    /// Invokes `M.annotate_directory(ctx)` on an active [`PluginKind::Annotations`] plugin,
+    /// enforcing CPU (`500ms`), wall-clock (`10s`), and per-call process-spawn (`4`) caps.
+    pub fn annotate_directory(
+        &mut self,
+        id: &str,
+        ctx: &DirectoryAnnotateCtx,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Option<DirectoryAnnotation>, LuauError> {
+        let cpu_budget = self.annotate_budget;
+        let wall_clock_budget = self.annotate_wall_clock_budget;
+        let inst = self.active_instance_mut(id)?;
+        if !inst.manifest.has_kind(PluginKind::Annotations) {
+            return Ok(None);
+        }
+
+        let mut merged_config = inst.merged_settings();
+        for (k, v) in &ctx.config {
+            merged_config.insert(k.clone(), v.clone());
+        }
+        {
+            let mut cfg_guard = inst
+                .shared_config
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *cfg_guard = merged_config.clone();
+        }
+
+        let (entries, entries_truncated) = if ctx.entries.len() > MAX_ANNOTATE_INPUT_ENTRIES {
+            (ctx.entries[..MAX_ANNOTATE_INPUT_ENTRIES].to_vec(), true)
+        } else {
+            (ctx.entries.clone(), ctx.entries_truncated)
+        };
+        let effective_ctx = DirectoryAnnotateCtx {
+            dir: ctx.dir.clone(),
+            scope_root: ctx.scope_root.clone(),
+            rel_dir: ctx.rel_dir.clone(),
+            scope_epoch: ctx.scope_epoch,
+            matched_children: ctx.matched_children.clone(),
+            present_watch_paths: ctx.present_watch_paths.clone(),
+            entries,
+            entries_truncated,
+            config: merged_config,
+            trigger: ctx.trigger,
+        };
+
+        let Some(lua) = inst.lua.as_ref() else {
+            return Ok(None);
+        };
+        let declared_columns: HashSet<&str> = inst
+            .manifest
+            .annotations
+            .as_ref()
+            .map(|a| a.columns.iter().map(|c| c.id.as_str()).collect())
+            .unwrap_or_default();
+
+        let _proc_guard = inst.process_run_limit.enter(MAX_PROCESS_RUNS_PER_ANNOTATE);
+        let outcome = invoke_annotate_directory(
+            lua,
+            AnnotateInvocation {
+                budget_tracker: &inst.interrupt_budget,
+                cpu_budget,
+                wall_clock_budget,
+                ctx: &effective_ctx,
+                declared_columns: &declared_columns,
+                cancel,
+            },
+        );
+        drop(_proc_guard);
+
+        match outcome {
+            Ok((annotation, elapsed_us)) => {
+                inst.metrics.annotations += 1;
+                inst.metrics.last_annotate_us = elapsed_us;
+                Ok(annotation)
+            }
+            Err(failure) => {
+                if !matches!(failure, VmFailure::Cancelled) {
+                    inst.record_failure(&failure);
+                }
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
     /// Closes any active preview session on `id`, invoking `M.on_close(state)` if present.
     pub fn close_preview(&mut self, id: &str) {
         let budget = self.render_budget;
@@ -752,10 +888,14 @@ impl PluginManager {
         opts: PluginLoadOptions,
     ) -> Result<String, LuauError> {
         let id = manifest.id.clone();
-        let enabled = opts.enabled.unwrap_or(matches!(source, PluginSource::User));
+        let enabled = opts.enabled.unwrap_or(match source {
+            PluginSource::Bundled => manifest.default_enabled,
+            PluginSource::User => true,
+        });
         let merged = merge_config(&manifest.defaults, &opts.config_overrides);
         let shared_config = Arc::new(Mutex::new(merged));
         let active_file = Arc::new(Mutex::new(None));
+        let process_run_limit = ProcessRunLimiter::new();
         let interrupt_budget = InterruptBudget::new();
 
         let mut instance = PluginInstance {
@@ -767,6 +907,7 @@ impl PluginManager {
             config_overrides: opts.config_overrides,
             shared_config: Arc::clone(&shared_config),
             active_file: Arc::clone(&active_file),
+            process_run_limit: Arc::clone(&process_run_limit),
             interrupt_budget: Arc::clone(&interrupt_budget),
             lua: None,
             has_active_session: false,
@@ -785,6 +926,7 @@ impl PluginManager {
 
         let api_ctx = ApiContext {
             plugin_id: Arc::from(id.as_str()),
+            source,
             capabilities: Arc::new(
                 manifest
                     .capabilities
@@ -794,6 +936,7 @@ impl PluginManager {
             ),
             config: shared_config,
             active_file,
+            process_run_limit,
             host: Arc::clone(&self.host),
             interrupt_budget: Arc::clone(&interrupt_budget),
         };
@@ -831,11 +974,14 @@ impl PluginManager {
             name: fallback_id.clone(),
             version: "0.0.0".to_owned(),
             api_version: 0,
+            default_enabled: false,
             description: String::new(),
             entry: "init.luau".to_owned(),
             kinds: Vec::new(),
             capabilities: Vec::new(),
             preview: None,
+            annotations: None,
+            process: None,
             defaults: serde_json::Map::new(),
             settings_schema: Vec::new(),
         };
@@ -855,6 +1001,7 @@ impl PluginManager {
                 config_overrides: serde_json::Map::new(),
                 shared_config: Arc::new(Mutex::new(serde_json::Map::new())),
                 active_file: Arc::new(Mutex::new(None)),
+                process_run_limit: ProcessRunLimiter::new(),
                 interrupt_budget: InterruptBudget::new(),
                 lua: None,
                 has_active_session: false,
@@ -934,3 +1081,5 @@ fn collect_sorted_subdirs(root: &Path) -> Result<Vec<PathBuf>, LuauError> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_annotations;

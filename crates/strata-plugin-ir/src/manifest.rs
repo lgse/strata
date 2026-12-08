@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+mod validate_ext;
+
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Component, Path};
@@ -7,11 +9,13 @@ use std::path::{Component, Path};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::annotations::{DEFAULT_COLUMN_WIDTH, MIN_COLUMN_WIDTH};
+
 /// Minimum plugin manifest `api_version` supported by this version of Strata.
 pub const MIN_SUPPORTED_PLUGIN_API_VERSION: u32 = 1;
 
 /// Current plugin manifest `api_version` exposed by Strata's Luau runtime.
-pub const CURRENT_PLUGIN_API_VERSION: u32 = 1;
+pub const CURRENT_PLUGIN_API_VERSION: u32 = 2;
 
 /// Maximum nesting depth permitted for recursive `object_list` settings schemas.
 pub const MAX_SCHEMA_DEPTH: usize = 4;
@@ -45,6 +49,9 @@ pub enum PluginKind {
     /// Custom file previewer rendered in Strata's preview drawer.
     #[serde(alias = "Preview")]
     Preview,
+    /// Directory & item annotation provider (badges, dimming, columns, header pills).
+    #[serde(alias = "Annotations")]
+    Annotations,
 }
 
 /// Host capabilities declared in `manifest.toml` and enforced by `strata-luau`.
@@ -152,6 +159,128 @@ impl PreviewMatcher {
     }
 }
 
+/// Horizontal text alignment for a plugin-contributed List view column.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColumnAlign {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+/// Default sort direction when first clicking a sortable plugin column header.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColumnSortDir {
+    #[default]
+    Asc,
+    Desc,
+}
+
+fn default_column_width() -> i32 {
+    DEFAULT_COLUMN_WIDTH
+}
+
+fn default_column_min_width() -> i32 {
+    MIN_COLUMN_WIDTH
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Declarative List view column definition under `[[annotations.columns]]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColumnDeclaration {
+    /// ASCII identifier (`[a-z0-9_-]`, `1..=32` chars), unique within the plugin.
+    pub id: String,
+    /// Display title shown in column headings and the Columns menu.
+    pub title: String,
+    /// Preferred column width in points (`48..=600`, default `120`).
+    #[serde(default = "default_column_width")]
+    pub width: i32,
+    /// Minimum column width in points (`48..=width`, default `48`).
+    #[serde(default = "default_column_min_width")]
+    pub min_width: i32,
+    /// Horizontal cell alignment.
+    #[serde(default)]
+    pub align: ColumnAlign,
+    /// Whether users can sort the listing by this column.
+    #[serde(default)]
+    pub sortable: bool,
+    /// Initial sort direction when first activating this column sort.
+    #[serde(default)]
+    pub default_sort_dir: ColumnSortDir,
+    /// Optional fallback `sort_rank` assigned to unannotated entries during sort.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_sort_rank: Option<f64>,
+    /// Automatically show this column in active directories when no user override exists.
+    #[serde(default = "default_true")]
+    pub auto_show: bool,
+    /// Optional built-in column ID after which this column anchors by default (`"name"` if omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_after: Option<String>,
+}
+
+impl ColumnDeclaration {
+    /// Returns the effective default anchor column ID (`"name"` when `default_after` is omitted).
+    #[must_use]
+    pub fn effective_default_after(&self) -> &str {
+        self.default_after.as_deref().unwrap_or("name")
+    }
+}
+
+/// Directory matching, invalidation, and column metadata for `[annotations]` manifests.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AnnotationMatcher {
+    /// Conflict tie-breaker across active annotation plugins (higher wins; ties broken by `id ASC`).
+    #[serde(default)]
+    pub priority: i32,
+    /// Relative marker paths probed upward from the directory to find `scope_root`.
+    #[serde(default)]
+    pub ancestor_markers: Vec<String>,
+    /// Single-segment marker names probed in direct subdirectories (`ctx.matched_children`).
+    #[serde(default)]
+    pub child_markers: Vec<String>,
+    /// Relative paths under `scope_root` monitored for invalidation and reported when present.
+    #[serde(default)]
+    pub watch_root_paths: Vec<String>,
+    /// Optional key of a `string_list` field in `[[settings_schema]]` for host-side exclusion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude_paths_setting: Option<String>,
+    /// Declarative List view columns contributed by this plugin (at most 4).
+    #[serde(default)]
+    pub columns: Vec<ColumnDeclaration>,
+}
+
+/// Convenience alias for [`AnnotationMatcher`].
+pub type AnnotationsManifest = AnnotationMatcher;
+
+/// Filesystem mount scope granted to sandboxed `strata.process.run` subprocesses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessScope {
+    /// Mount only the single active preview file at `/input/<name>`.
+    #[default]
+    ActiveFile,
+    /// Mount the active directory read-only at `/workspace`.
+    Directory,
+    /// Mount the matched `scope_root` read-only at `/workspace` (requires `ancestor_markers`).
+    AncestorRoot,
+}
+
+/// Subprocess execution scope and allowlist policy declared under `[process]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessPolicy {
+    /// Sandbox filesystem mount scope for `strata.process.run`.
+    #[serde(default)]
+    pub scope: ProcessScope,
+    /// Optional explicit allowlist of single command names (empty = unrestricted within sandbox).
+    #[serde(default)]
+    pub allowed_programs: Vec<String>,
+}
+
 /// Option entry for [`SettingFieldKind::Enum`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnumOption {
@@ -237,6 +366,9 @@ pub struct PluginManifest {
     pub version: String,
     /// Required Strata plugin API version targeted by this manifest.
     pub api_version: u32,
+    /// Initial enable state for bundled first-party plugins when `plugins.toml` has no override.
+    #[serde(default)]
+    pub default_enabled: bool,
     /// Short summary shown in Settings → Plugins.
     #[serde(default)]
     pub description: String,
@@ -252,6 +384,12 @@ pub struct PluginManifest {
     /// Preview matching rules (required when [`PluginKind::Preview`] is declared).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<PreviewMatcher>,
+    /// Directory & item annotation rules and declarative columns (`[annotations]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<AnnotationMatcher>,
+    /// Subprocess mount scope and command allowlist policy (`[process]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<ProcessPolicy>,
     /// Default configuration table merged beneath user overrides.
     #[serde(default)]
     pub defaults: serde_json::Map<String, serde_json::Value>,
@@ -302,6 +440,7 @@ impl PluginManifest {
             validate_preview_matcher(&self.id, self.preview.as_ref())?;
         }
         validate_schema_fields(&self.id, &self.settings_schema, 0)?;
+        validate_ext::validate_annotations_and_process(self)?;
         Ok(())
     }
 

@@ -49,11 +49,14 @@ fn bwrap_argv_enforces_isolation_binds_rewrites_paths_and_sanitizes_env() {
             "file:{file}?mode=ro".to_owned(),
         ],
     );
-    req.active_file = Some(host_file.clone());
+    req.mount_scope = ProcessMountScope::ActiveFile(host_file.clone());
     req.env.insert("LD_PRELOAD".into(), "/evil.so".into());
     req.env.insert("LD_LIBRARY_PATH".into(), "/evil/lib".into());
     req.env.insert("PATH".into(), "/tmp/hijack".into());
     req.env.insert("HOME".into(), "/root".into());
+    req.env.insert("GIT_DIR".into(), "/tmp/evil-git".into());
+    req.env
+        .insert("GIT_EXEC_PATH".into(), "/tmp/evil-bin".into());
     req.env.insert(
         "GLIBC_TUNABLES".into(),
         "glibc.malloc.tcache_count=0".into(),
@@ -65,8 +68,12 @@ fn bwrap_argv_enforces_isolation_binds_rewrites_paths_and_sanitizes_env() {
     req.env.insert("NUL_VAL".into(), "a\0b".into());
 
     let rt = runtime::current();
-    let command = build_bwrap_command(Path::new("/usr/bin/bwrap"), rt, &req, Some(&bound))
+    let scope = ResolvedMountScope::ActiveFile(bound);
+    let command = build_bwrap_command(Path::new("/usr/bin/bwrap"), rt, &req, &scope)
         .expect("build bwrap command");
+    let ResolvedMountScope::ActiveFile(bound) = scope else {
+        unreachable!();
+    };
     assert_eq!(command.get_program(), Path::new("/usr/bin/bwrap"));
     let args = args_of(&command);
 
@@ -111,6 +118,8 @@ fn bwrap_argv_enforces_isolation_binds_rewrites_paths_and_sanitizes_env() {
         "LD_PRELOAD",
         "LD_LIBRARY_PATH",
         "/tmp/hijack",
+        "GIT_DIR",
+        "GIT_EXEC_PATH",
         "GLIBC_TUNABLES",
         "BASH_ENV",
         "BAD=KEY",
@@ -261,7 +270,7 @@ fn live_bwrap_reads_input_blocks_writes_hides_host_caps_output_and_enforces_time
             secret_sibling.to_string_lossy().into_owned(),
         ],
     );
-    read_req.active_file = Some(input_file.clone());
+    read_req.mount_scope = ProcessMountScope::ActiveFile(input_file.clone());
     let out = run_sandboxed(&read_req, &Cancellation::default()).expect("read active file");
     assert_eq!(out.status, 0);
     assert_eq!(out.stdout, b"hello from sandboxed input\n");
@@ -278,7 +287,7 @@ fn live_bwrap_reads_input_blocks_writes_hides_host_caps_output_and_enforces_time
             "{file}".into(),
         ],
     );
-    write_req.active_file = Some(input_file.clone());
+    write_req.mount_scope = ProcessMountScope::ActiveFile(input_file.clone());
     let write_out = run_sandboxed(&write_req, &Cancellation::default()).expect("write attempt");
     assert_ne!(write_out.status, 0);
     assert_eq!(
@@ -338,15 +347,195 @@ fn live_bwrap_reads_input_blocks_writes_hides_host_caps_output_and_enforces_time
     let cancel_req = PluginProcessRequest {
         program: "sleep".into(),
         args: vec!["10".into()],
-        active_file: None,
+        mount_scope: ProcessMountScope::None,
         stdin: None,
         timeout: Duration::from_secs(5),
         max_output_bytes: DEFAULT_PLUGIN_OUTPUT_BYTES,
         env: BTreeMap::new(),
+        host_env: Vec::new(),
     };
     let cancel_started = Instant::now();
     let cancel_err = run_sandboxed(&cancel_req, &cancel).expect_err("must cancel");
     stopper.join().expect("join stopper");
     assert!(matches!(cancel_err, PluginProcessError::Cancelled));
     assert!(cancel_started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn workspace_dir_scope_binds_chdir_rewrites_args_and_applies_host_env_after_filtering() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo_root = tmp.path().join("repo");
+    let sub_dir = repo_root.join("crates/app");
+    let git_common = tmp.path().join("git-common");
+    fs::create_dir_all(&sub_dir).expect("sub dir");
+    fs::create_dir_all(&git_common).expect("git common");
+
+    let mut req = PluginProcessRequest::new(
+        "git",
+        vec![
+            "status".into(),
+            "{root}".into(),
+            "{dir}".into(),
+            repo_root.to_string_lossy().into_owned(),
+            sub_dir.to_string_lossy().into_owned(),
+            "dir={dir},root={root}".into(),
+        ],
+    );
+    req.mount_scope = ProcessMountScope::WorkspaceDir {
+        root: repo_root.clone(),
+        cwd_rel: PathBuf::from("crates/app"),
+        extra_ro_binds: vec![(git_common.clone(), PathBuf::from("/git-common"))],
+    };
+    // Untrusted GIT_* env must be stripped, while host_env overrides after filtering.
+    req.env.insert("GIT_OPTIONAL_LOCKS".into(), "1".into());
+    req.env.insert("GIT_DIR".into(), "/evil".into());
+    req.env.insert("NO_COLOR".into(), "0".into());
+    req.host_env.push(("GIT_OPTIONAL_LOCKS".into(), "0".into()));
+    req.host_env
+        .push(("GIT_DIR".into(), "/git-common/worktrees/w1".into()));
+    req.host_env.push(("NO_COLOR".into(), "1".into()));
+
+    let resolved = resolve_mount_scope(&req.mount_scope).expect("resolve workspace");
+    let rt = runtime::current();
+    let cmd =
+        build_bwrap_command(Path::new("/usr/bin/bwrap"), rt, &req, &resolved).expect("build cmd");
+    let args = args_of(&cmd);
+
+    let canon_root = fs::canonicalize(&repo_root).expect("canon root");
+    let canon_common = fs::canonicalize(&git_common).expect("canon common");
+    assert!(has_triple(
+        &args,
+        [
+            "--ro-bind",
+            canon_root.to_string_lossy().as_ref(),
+            SANDBOX_WORKSPACE_DIR,
+        ]
+    ));
+    assert!(has_triple(
+        &args,
+        [
+            "--ro-bind",
+            canon_common.to_string_lossy().as_ref(),
+            "/git-common",
+        ]
+    ));
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--chdir", "/workspace/crates/app"])
+    );
+
+    // Host env appears and wins over any untrusted env.
+    assert!(has_triple(&args, ["--setenv", "GIT_OPTIONAL_LOCKS", "0"]));
+    assert!(has_triple(
+        &args,
+        ["--setenv", "GIT_DIR", "/git-common/worktrees/w1"]
+    ));
+    assert!(!args.iter().any(|a| a == "/evil"));
+    let untrusted_no_color = args
+        .windows(3)
+        .position(|w| w == ["--setenv", "NO_COLOR", "0"])
+        .expect("untrusted NO_COLOR");
+    let host_no_color = args
+        .windows(3)
+        .position(|w| w == ["--setenv", "NO_COLOR", "1"])
+        .expect("host NO_COLOR");
+    assert!(host_no_color > untrusted_no_color);
+
+    let prog_pos = args.iter().rposition(|a| a == "git").expect("git in argv");
+    assert_eq!(
+        &args[prog_pos..],
+        &[
+            "git",
+            "status",
+            "/workspace",
+            "/workspace/crates/app",
+            "/workspace",
+            "/workspace/crates/app",
+            "dir=/workspace/crates/app,root=/workspace",
+        ]
+    );
+}
+
+#[test]
+fn rejects_unsafe_workspace_cwd_and_extra_ro_binds() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("repo");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(&root).expect("root");
+    fs::create_dir_all(&outside).expect("outside");
+
+    let bad_scopes = [
+        ProcessMountScope::WorkspaceDir {
+            root: root.clone(),
+            cwd_rel: PathBuf::from("../outside"),
+            extra_ro_binds: Vec::new(),
+        },
+        ProcessMountScope::WorkspaceDir {
+            root: root.clone(),
+            cwd_rel: PathBuf::from("/etc"),
+            extra_ro_binds: Vec::new(),
+        },
+        ProcessMountScope::WorkspaceDir {
+            root: root.clone(),
+            cwd_rel: PathBuf::new(),
+            extra_ro_binds: vec![(outside.clone(), PathBuf::from("relative/mount"))],
+        },
+        ProcessMountScope::WorkspaceDir {
+            root: root.clone(),
+            cwd_rel: PathBuf::new(),
+            extra_ro_binds: vec![(outside.clone(), PathBuf::from("/etc/override"))],
+        },
+        ProcessMountScope::WorkspaceDir {
+            root,
+            cwd_rel: PathBuf::new(),
+            extra_ro_binds: vec![(outside, PathBuf::from("/workspace/nested"))],
+        },
+    ];
+    for scope in &bad_scopes {
+        assert!(
+            matches!(
+                resolve_mount_scope(scope),
+                Err(PluginProcessError::InvalidInputFile(_))
+            ),
+            "expected InvalidInputFile for {scope:?}"
+        );
+    }
+}
+
+#[test]
+fn live_bwrap_workspace_dir_sets_chdir_binds_extra_ro_and_passes_host_env() {
+    if !live_bwrap_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("ws");
+    let sub = root.join("sub");
+    let extra = tmp.path().join("git-common");
+    fs::create_dir_all(&sub).expect("sub");
+    fs::create_dir_all(&extra).expect("extra");
+    fs::write(sub.join("note.txt"), b"workspace-ok").expect("note");
+    fs::write(extra.join("HEAD"), b"ref: refs/heads/main\n").expect("head");
+
+    let mut req = PluginProcessRequest::new(
+        "sh",
+        vec![
+            "-c".into(),
+            "pwd && cat note.txt && echo && cat /git-common/HEAD && echo \"$GIT_OPTIONAL_LOCKS\""
+                .into(),
+        ],
+    );
+    req.mount_scope = ProcessMountScope::WorkspaceDir {
+        root: root.clone(),
+        cwd_rel: PathBuf::from("sub"),
+        extra_ro_binds: vec![(extra, PathBuf::from("/git-common"))],
+    };
+    req.env.insert("GIT_OPTIONAL_LOCKS".into(), "999".into());
+    req.host_env.push(("GIT_OPTIONAL_LOCKS".into(), "0".into()));
+
+    let out = run_sandboxed(&req, &Cancellation::default()).expect("run workspace");
+    assert_eq!(out.status, 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "/workspace/sub\nworkspace-ok\nref: refs/heads/main\n0\n"
+    );
 }

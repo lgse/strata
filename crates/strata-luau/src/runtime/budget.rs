@@ -6,10 +6,16 @@ use std::time::{Duration, Instant};
 
 use mlua::{Lua, VmState};
 
+/// Default CPU interrupt budget for `M.annotate_directory` calls (500ms).
+pub const ANNOTATE_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
+/// Hard wall-clock budget for a single `M.annotate_directory` invocation (10s).
+pub const ANNOTATE_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(10_000);
+
 #[derive(Debug, Default)]
 struct BudgetState {
     started_at: Option<Instant>,
     budget: Duration,
+    wall_clock_budget: Option<Duration>,
     paused_total: Duration,
     pause_depth: usize,
     paused_since: Option<Instant>,
@@ -32,13 +38,18 @@ impl InterruptBudget {
         Arc::new(Self::default())
     }
 
-    pub(crate) fn begin_turn(&self, budget: Duration) {
+    pub(crate) fn begin_turn_with_wall_clock(
+        &self,
+        budget: Duration,
+        wall_clock_budget: Option<Duration>,
+    ) {
         let mut s = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         s.started_at = Some(Instant::now());
         s.budget = budget;
+        s.wall_clock_budget = wall_clock_budget;
         s.paused_total = Duration::ZERO;
         s.pause_depth = 0;
         s.paused_since = None;
@@ -51,6 +62,7 @@ impl InterruptBudget {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         s.started_at = None;
+        s.wall_clock_budget = None;
         s.paused_total = Duration::ZERO;
         s.pause_depth = 0;
         s.paused_since = None;
@@ -67,6 +79,24 @@ impl InterruptBudget {
         }
     }
 
+    pub(crate) fn abort_reason(&self) -> AbortReason {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .aborted
+    }
+
+    pub(crate) fn is_wall_clock_exceeded(&self) -> bool {
+        let s = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (Some(started), Some(wall)) = (s.started_at, s.wall_clock_budget) else {
+            return false;
+        };
+        Instant::now().saturating_duration_since(started) >= wall
+    }
+
     pub(crate) fn abort_error(&self) -> Option<mlua::Error> {
         let s = self
             .state
@@ -75,7 +105,7 @@ impl InterruptBudget {
         match s.aborted {
             AbortReason::None => None,
             AbortReason::Cancelled => Some(mlua::Error::RuntimeError(
-                "Luau preview execution cancelled".to_owned(),
+                "Luau execution cancelled".to_owned(),
             )),
             AbortReason::TimedOut => Some(mlua::Error::RuntimeError(format!(
                 "Luau execution exceeded interrupt budget ({}ms)",
@@ -129,7 +159,9 @@ impl InterruptBudget {
             .paused_since
             .map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
         let paused = s.paused_total.saturating_add(current_pause);
-        elapsed.saturating_sub(paused) >= s.budget
+        let cpu_exceeded = elapsed.saturating_sub(paused) >= s.budget;
+        let wall_exceeded = s.wall_clock_budget.is_some_and(|wall| elapsed >= wall);
+        cpu_exceeded || wall_exceeded
     }
 }
 
@@ -168,7 +200,17 @@ impl<'a> InterruptGuard<'a> {
         budget: Duration,
         cancel_flag: Option<Arc<AtomicBool>>,
     ) -> Self {
-        tracker.begin_turn(budget);
+        Self::new_with_wall_clock(lua, tracker, budget, None, cancel_flag)
+    }
+
+    pub(crate) fn new_with_wall_clock(
+        lua: &'a Lua,
+        tracker: &Arc<InterruptBudget>,
+        budget: Duration,
+        wall_clock_budget: Option<Duration>,
+        cancel_flag: Option<Arc<AtomicBool>>,
+    ) -> Self {
+        tracker.begin_turn_with_wall_clock(budget, wall_clock_budget);
         let timed_out = Arc::new(AtomicBool::new(false));
         let cancelled = Arc::new(AtomicBool::new(false));
 
@@ -184,8 +226,11 @@ impl<'a> InterruptGuard<'a> {
                 cancel_out.store(true, Ordering::Relaxed);
                 tracker_cb.mark_aborted(AbortReason::Cancelled);
                 return Err(mlua::Error::RuntimeError(
-                    "Luau preview execution cancelled".to_owned(),
+                    "Luau execution cancelled".to_owned(),
                 ));
+            }
+            if let Some(err) = tracker_cb.abort_error() {
+                return Err(err);
             }
             if tracker_cb.is_exceeded() {
                 timeout_flag.store(true, Ordering::Relaxed);
@@ -206,6 +251,10 @@ impl<'a> InterruptGuard<'a> {
     }
 
     pub(crate) fn abort_reason(&self) -> AbortReason {
+        let tracker_reason = self.tracker.abort_reason();
+        if tracker_reason != AbortReason::None {
+            return tracker_reason;
+        }
         if self.cancelled.load(Ordering::Relaxed) {
             AbortReason::Cancelled
         } else if self.timed_out.load(Ordering::Relaxed) {
