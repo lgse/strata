@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-//! Dual-worker plugin descriptor snapshots and deterministic merging.
+//! Multi-worker plugin descriptor snapshots and deterministic merging.
 //!
-//! `strata-luau-worker` owns `PluginKind::Preview` descriptors (plus invalid-manifest diagnostics)
-//! while `strata-luau-annotator` owns `PluginKind::Annotations` descriptors. [`DescriptorStore`]
-//! maintains both halves independently and recomputes a deterministically sorted merged snapshot
-//! on every publication.
+//! `strata-luau-worker` owns `PluginKind::Preview` descriptors (plus invalid-manifest diagnostics),
+//! `strata-luau-annotator` owns `PluginKind::Annotations` descriptors, and `strata-luau-sidebar`
+//! owns `PluginKind::Sidebar` descriptors. [`DescriptorStore`] maintains all three slices
+//! independently and recomputes a deterministically sorted merged snapshot on every publication.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,10 +16,12 @@ use strata_plugin_ir::{PluginDescriptor, PluginHealth};
 struct DescriptorSnapshots {
     preview: Vec<PluginDescriptor>,
     annotations: Vec<PluginDescriptor>,
+    sidebar: Vec<PluginDescriptor>,
 }
 
-/// Thread-safe dual-worker descriptor store maintaining separate `preview` and `annotations`
-/// snapshots and recomputing a deterministically sorted merged snapshot on every publication.
+/// Thread-safe multi-worker descriptor store maintaining separate `preview`, `annotations`,
+/// and `sidebar` snapshots and recomputing a deterministically sorted merged snapshot on
+/// every publication.
 pub(crate) struct DescriptorStore {
     inner: Mutex<DescriptorSnapshots>,
     merged: RwLock<Arc<Vec<PluginDescriptor>>>,
@@ -27,12 +29,17 @@ pub(crate) struct DescriptorStore {
 }
 
 impl DescriptorStore {
-    pub(crate) fn new(preview: Vec<PluginDescriptor>, annotations: Vec<PluginDescriptor>) -> Self {
-        let initial = Arc::new(merge_descriptors(&preview, &annotations));
+    pub(crate) fn new(
+        preview: Vec<PluginDescriptor>,
+        annotations: Vec<PluginDescriptor>,
+        sidebar: Vec<PluginDescriptor>,
+    ) -> Self {
+        let initial = Arc::new(merge_descriptors(&preview, &annotations, &sidebar));
         Self {
             inner: Mutex::new(DescriptorSnapshots {
                 preview,
                 annotations,
+                sidebar,
             }),
             merged: RwLock::new(initial),
             revision: AtomicU64::new(1),
@@ -42,15 +49,27 @@ impl DescriptorStore {
     pub(crate) fn update_preview(&self, preview: Vec<PluginDescriptor>) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         guard.preview = preview;
-        let next = Arc::new(merge_descriptors(&guard.preview, &guard.annotations));
-        *self.merged.write().unwrap_or_else(PoisonError::into_inner) = next;
-        self.revision.fetch_add(1, Ordering::Release);
+        self.republish_locked(&guard);
     }
 
     pub(crate) fn update_annotations(&self, annotations: Vec<PluginDescriptor>) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         guard.annotations = annotations;
-        let next = Arc::new(merge_descriptors(&guard.preview, &guard.annotations));
+        self.republish_locked(&guard);
+    }
+
+    pub(crate) fn update_sidebar(&self, sidebar: Vec<PluginDescriptor>) {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.sidebar = sidebar;
+        self.republish_locked(&guard);
+    }
+
+    fn republish_locked(&self, guard: &DescriptorSnapshots) {
+        let next = Arc::new(merge_descriptors(
+            &guard.preview,
+            &guard.annotations,
+            &guard.sidebar,
+        ));
         *self.merged.write().unwrap_or_else(PoisonError::into_inner) = next;
         self.revision.fetch_add(1, Ordering::Release);
     }
@@ -64,26 +83,27 @@ impl DescriptorStore {
     }
 }
 
-/// Deterministically merges `preview` and `annotations` worker descriptors sorted by `id ASC`.
+/// Deterministically merges `preview`, `annotations`, and `sidebar` worker descriptors
+/// sorted by `id ASC`.
 ///
-/// For dual-kind (`["preview", "annotations"]`) plugins: `PluginHealth::Error` wins over
-/// `Active` / `Disabled` and metrics combine via [`strata_plugin_ir::PluginMetrics::merge_from`].
+/// For multi-kind plugins: `PluginHealth::Error` wins over `Active` / `Disabled` and metrics
+/// combine via [`strata_plugin_ir::PluginMetrics::merge_from`].
 pub(crate) fn merge_descriptors(
     preview: &[PluginDescriptor],
     annotations: &[PluginDescriptor],
+    sidebar: &[PluginDescriptor],
 ) -> Vec<PluginDescriptor> {
     let mut by_id: BTreeMap<String, PluginDescriptor> = BTreeMap::new();
-    for desc in preview {
-        by_id.insert(desc.manifest.id.clone(), desc.clone());
-    }
-    for ann in annotations {
-        match by_id.get_mut(&ann.manifest.id) {
-            Some(existing) => {
-                existing.health = merge_health(&existing.health, &ann.health);
-                existing.metrics.merge_from(&ann.metrics);
-            }
-            None => {
-                by_id.insert(ann.manifest.id.clone(), ann.clone());
+    for slice in [preview, annotations, sidebar] {
+        for desc in slice {
+            match by_id.get_mut(&desc.manifest.id) {
+                Some(existing) => {
+                    existing.health = merge_health(&existing.health, &desc.health);
+                    existing.metrics.merge_from(&desc.metrics);
+                }
+                None => {
+                    by_id.insert(desc.manifest.id.clone(), desc.clone());
+                }
             }
         }
     }

@@ -144,6 +144,21 @@ impl Devices {
         &self.rows
     }
 
+    /// Returns `(device_id, mount_root)` for every mounted, disconnectable, non-pending network share.
+    pub(super) fn disconnectable_network_shares(&self) -> Vec<(String, Location)> {
+        self.seen
+            .iter()
+            .flatten()
+            .filter_map(|seen| {
+                if !seen.network || !seen.can_disconnect || release::is_pending(&seen.ids) {
+                    return None;
+                }
+                let root = seen.root.as_ref()?.clone();
+                Some((seen.id.clone(), root))
+            })
+            .collect()
+    }
+
     fn find(&self, id: &str) -> Option<&Seen> {
         self.seen.iter().flatten().find(|seen| seen.id == id)
     }
@@ -277,11 +292,12 @@ pub(super) fn refresh_if_stale(app: &mut App, tx: Option<&mut Tx>) -> bool {
 }
 
 /// Draws the rows again, marks the active location's row, and keeps any open device menu in sync.
-pub(super) fn redress(app: &mut App, tx: Option<&mut Tx>) {
+pub(super) fn redress(app: &mut App, mut tx: Option<&mut Tx>) {
     let labels = shell::preferences(app).device_labels.clone();
     app.sidebar.devices.dress(&labels);
     app.sidebar.follow(&app.browser);
-    super::menu::devices_changed(app, tx);
+    super::menu::devices_changed(app, tx.as_deref_mut());
+    super::menu::custom_changed(app, tx);
 }
 
 struct Watch {

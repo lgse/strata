@@ -413,3 +413,54 @@ type = "bool"
     assert!(s.shows_row(&h_fr_chip, &chip_row));
     assert!(!s.shows_row(&h_fr_chip, &user_chip_row));
 }
+
+#[test]
+fn sidebar_plugin_indexes_kind_sections_and_unix_http_keywords() {
+    crate::startup::install_key_library().unwrap();
+    let sidebar_plugin = descriptor_from_toml(
+        PluginSource::Bundled,
+        r#"
+id = "strata.tailscale-sftp"
+name = "Tailscale SFTP"
+version = "1.0.0"
+api_version = 3
+description = "Browse Tailscale devices in the sidebar and connect over SFTP"
+entry = "init.luau"
+kinds = ["sidebar"]
+capabilities = ["unix_http", "clipboard"]
+
+[sidebar]
+priority = 50
+
+[[sidebar.sections]]
+id = "tailscale"
+title = "TAILSCALE"
+
+[unix_http]
+allowed_sockets = ["/run/tailscale/tailscaled.sock"]
+allowed_paths = ["/localapi/v0/status"]
+"#,
+    );
+    let descriptors = [sidebar_plugin];
+    let keymap = Keymap::defaults();
+    let s = control();
+    let target = plugins::plugin_target_id("strata.tailscale-sftp");
+
+    for (loc, q, plugins_only) in [
+        ("en", "Sidebar", false),
+        ("en", "TAILSCALE", true),
+        ("en", "unix_http", true),
+        ("en", "tailscaled.sock", true),
+        ("en", "/localapi/v0/status", true),
+        ("ja", "サイドバー", false),
+        ("ja", "ローカルソケット", true),
+        ("fr", "Barre latérale", false),
+    ] {
+        let idx = build_index_in(loc, 1, all_avail(), &keymap, None, Some(&descriptors));
+        let (page, h) = query(&idx, q);
+        if plugins_only {
+            assert_eq!(page.as_deref(), Some("plugins"), "{loc}:{q}");
+        }
+        assert!(s.shows_row(&h, &target), "{loc}:{q} -> {target}");
+    }
+}

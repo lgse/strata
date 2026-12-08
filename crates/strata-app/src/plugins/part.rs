@@ -31,6 +31,7 @@ pub(crate) struct Plugins {
     store: AnnotationStore,
     last_synced_dirs: RefCell<Vec<Location>>,
     seen_annotation_rev: u64,
+    seen_sidebar_rev: u64,
     seen_ui_rev: (u64, u64),
     #[cfg(test)]
     later: Later<App>,
@@ -97,6 +98,7 @@ impl Part for Plugins {
     fn poll(app: &mut App, _clock: f64, tx: &mut Tx) -> bool {
         sync_visible_dirs(app);
         let global_rev = app.plugins.global_annotation_rev();
+        let sidebar_rev = app.plugins.service.global_sidebar_rev();
         let ui_rev = app.plugins.service.ui_revision();
         let mut changed = false;
         if global_rev != app.plugins.seen_annotation_rev || ui_rev != app.plugins.seen_ui_rev {
@@ -104,6 +106,10 @@ impl Part for Plugins {
             app.plugins.seen_ui_rev = ui_rev;
             changed |= crate::list::sync_plugin_columns(app);
             changed |= crate::sort::sync_plugin_sorts(app, true, tx);
+        }
+        if sidebar_rev != app.plugins.seen_sidebar_rev {
+            app.plugins.seen_sidebar_rev = sidebar_rev;
+            changed |= crate::sidebar::sync_plugin_sections(app, Some(tx));
         }
         changed | crate::sort::flush_deferred_plugin_sorts(app, tx)
     }
@@ -132,6 +138,7 @@ impl Plugins {
             AnnotationStore::default()
         };
         let seen_annotation_rev = service.global_annotation_rev();
+        let seen_sidebar_rev = service.global_sidebar_rev();
         let seen_ui_rev = service.ui_revision();
         Self {
             window_id,
@@ -139,11 +146,16 @@ impl Plugins {
             store,
             last_synced_dirs: RefCell::new(Vec::new()),
             seen_annotation_rev,
+            seen_sidebar_rev,
             seen_ui_rev,
             #[cfg(test)]
             later,
             _observer: observer,
         }
+    }
+
+    pub(crate) fn window_id(&self) -> u64 {
+        self.window_id
     }
 
     pub(crate) fn service(&self) -> Rc<PluginService> {
@@ -312,6 +324,7 @@ fn handle_plugin_change(app: &mut App, change: &PluginChange, tx: &mut Tx) -> bo
         } => {
             crate::sort::clear_plugin_by_id(app, plugin_id, tx);
             let _ = crate::list::sync_plugin_columns(app);
+            let _ = crate::sidebar::sync_plugin_sections(app, Some(tx));
             changed = true;
         }
         PluginChange::ReloadedAll
@@ -320,8 +333,11 @@ fn handle_plugin_change(app: &mut App, change: &PluginChange, tx: &mut Tx) -> bo
         | PluginChange::ConfigChanged { .. } => {
             changed |= crate::list::sync_plugin_columns(app);
             changed |= crate::sort::sync_plugin_sorts(app, true, tx);
+            changed |= crate::sidebar::sync_plugin_sections(app, Some(tx));
         }
-        PluginChange::OverrideBuiltinChanged { .. } | PluginChange::HealthChanged { .. } => {}
+        PluginChange::OverrideBuiltinChanged { .. } | PluginChange::HealthChanged { .. } => {
+            changed |= crate::sidebar::sync_plugin_sections(app, Some(tx));
+        }
     }
     changed
 }
@@ -374,9 +390,11 @@ pub(crate) fn sync_globally_enabled(app: &mut App, enabled: bool, tx: &mut Tx) -
     if !enabled {
         crate::sort::clear_all_plugin_sorts(app, tx);
         crate::list::sync_plugin_columns(app);
+        crate::sidebar::sync_plugin_sections(app, Some(tx));
     } else {
         app.plugins.last_synced_dirs.borrow_mut().clear();
         sync_visible_dirs(app);
+        crate::sidebar::sync_plugin_sections(app, Some(tx));
     }
     true
 }

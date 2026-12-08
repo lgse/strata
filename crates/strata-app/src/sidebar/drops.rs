@@ -44,6 +44,7 @@ pub(super) fn drop_action(
 ) -> Option<DropAction> {
     match item {
         ItemId::Place(id) if id == "trash" => dnd::trash_action(app, offer),
+        ItemId::Custom { .. } => None,
         _ => {
             let row = app.sidebar.location_of(item)?;
             row.location.native_path()?;
@@ -53,6 +54,9 @@ pub(super) fn drop_action(
 }
 
 pub(super) fn drop_into(app: &mut App, item: &ItemId, dropped: Dropped, tx: &mut Tx) {
+    if matches!(item, ItemId::Custom { .. }) {
+        return;
+    }
     if matches!(item, ItemId::Place(id) if id == "trash") {
         dnd::commit_trash_drop(app, &dropped, tx);
         return;
@@ -230,6 +234,9 @@ fn save_pinned_folders(
 }
 
 pub(super) fn row_drag_start(app: &mut App, item: &ItemId) {
+    if matches!(item, ItemId::Custom { .. }) {
+        return;
+    }
     let Some(location) = app
         .sidebar
         .location_of(item)
@@ -249,6 +256,9 @@ pub(super) fn row_drag_end(app: &mut App, dropped_outside: Option<[f32; 2]>, tx:
 }
 
 pub(crate) fn spring_open(app: &mut App, item: &ItemId, tx: &mut Tx) {
+    if matches!(item, ItemId::Custom { .. }) {
+        return;
+    }
     let Some(row) = app.sidebar.location_of(item).cloned() else {
         return;
     };

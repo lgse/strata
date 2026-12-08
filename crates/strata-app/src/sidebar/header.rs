@@ -90,7 +90,16 @@ impl super::Sidebar {
                     || !self.state.pinned_collapsed
                     || self.current.as_ref() == Some(&row.item)
             }
-            None => key == super::keys::PINNED_HEADING && !self.listed.pins.is_empty(),
+            None => {
+                (key == super::keys::PINNED_HEADING && !self.listed.pins.is_empty())
+                    || (key == super::keys::DEVICES_HEADING && !self.devices.shown().is_empty())
+                    || self.plugins.shows_key(
+                        key,
+                        self.local_only,
+                        &self.state,
+                        self.current.as_ref(),
+                    )
+            }
         }
     }
 }

@@ -60,6 +60,8 @@ fn manifest_with_annotations(
             columns,
         }),
         process: None,
+        sidebar: None,
+        unix_http: None,
         defaults: serde_json::Map::new(),
         settings_schema: Vec::new(),
     }

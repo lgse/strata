@@ -880,7 +880,8 @@ fn build_plugin_row(locale: &str, desc: &PluginDescriptor, shown_name: &str) -> 
     append_plugin_kind_keywords(&mut plugin_row, locale, desc);
     append_plugin_preview_keywords(&mut plugin_row, desc);
     append_plugin_annotation_keywords(&mut plugin_row, locale, desc);
-    append_plugin_capability_keywords(&mut plugin_row, desc);
+    append_plugin_sidebar_keywords(&mut plugin_row, locale, desc);
+    append_plugin_capability_keywords(&mut plugin_row, locale, desc);
     plugin_row
 }
 
@@ -895,6 +896,9 @@ fn append_plugin_kind_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDe
             PluginSource::Bundled,
             "Annotations",
         );
+    }
+    if desc.manifest.has_kind(PluginKind::Sidebar) {
+        push_localized_keyword(&mut row.keywords, locale, PluginSource::Bundled, "Sidebar");
     }
 }
 
@@ -927,13 +931,47 @@ fn append_plugin_annotation_keywords(row: &mut IndexRow, locale: &str, desc: &Pl
     }
 }
 
-fn append_plugin_capability_keywords(row: &mut IndexRow, desc: &PluginDescriptor) {
+fn append_plugin_sidebar_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
+    let Some(sidebar) = &desc.manifest.sidebar else {
+        return;
+    };
+    for sec in &sidebar.sections {
+        push_localized_keyword(&mut row.keywords, locale, desc.source, &sec.title);
+        push_keyword(&mut row.keywords, &sec.id);
+    }
+}
+
+fn append_plugin_capability_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
     for cap in &desc.manifest.capabilities {
         push_keyword(&mut row.keywords, cap.as_str());
+        if *cap == strata_plugin_ir::Capability::UnixHttp {
+            push_localized_keyword(
+                &mut row.keywords,
+                locale,
+                PluginSource::Bundled,
+                "plugin_capability.unix_http",
+            );
+            push_keyword(&mut row.keywords, "socket");
+        }
     }
     if let Some(process) = &desc.manifest.process {
         for prog in &process.allowed_programs {
             push_keyword(&mut row.keywords, prog.trim());
+        }
+    }
+    if let Some(unix_http) = &desc.manifest.unix_http {
+        for sock in &unix_http.allowed_sockets {
+            let trimmed = sock.trim();
+            push_keyword(&mut row.keywords, trimmed);
+            if let Some(leaf) = std::path::Path::new(trimmed)
+                .file_name()
+                .and_then(|n| n.to_str())
+            {
+                push_keyword(&mut row.keywords, leaf);
+            }
+        }
+        for path in &unix_http.allowed_paths {
+            push_keyword(&mut row.keywords, path.trim());
         }
     }
 }
