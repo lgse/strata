@@ -2459,6 +2459,9 @@ name = "lzma-rust2"
 version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c7861572250348d13073a9035c6a83f3e583ec9a76a65ce92f338fe1107d8f5"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "memchr"
@@ -4747,6 +4750,7 @@ dependencies = [
 name = "strata-fs"
 version = "0.0.0"
 dependencies = [
+ "bzip2",
  "cairo-rs",
  "flate2",
  "frizbee",
@@ -4759,6 +4763,7 @@ dependencies = [
  "ignore",
  "image",
  "libc",
+ "lzma-rust2 0.26.0",
  "pango",
  "png 0.18.1",
  "resvg 0.50.0",
@@ -4777,6 +4782,7 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "zip 9.7.3",
+ "zstd",
 ]
 
 [[package]]

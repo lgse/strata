@@ -47,13 +47,25 @@ fn archive_list_helper_lists_unlocks_and_rejects_bad_inputs() {
             (tar::EntryType::Regular, "readme.txt", b"hi"),
             (tar::EntryType::Regular, "src/main.rs", b"fn main(){}"),
         ],
-        false,
+        crate::model::ArchiveCompression::None,
     )
     .expect("tar");
     let plain =
         decode_archive_listing(&run_helper(&dir, &tar, "tar", None).expect("run")).expect("ok");
     assert_eq!(plain.status, ArchiveListingStatus::Open);
     assert_eq!(plain.entries.len(), 2);
+
+    let tar_xz = dir.path().join("docs.tar.xz");
+    write_tar_entries(
+        &tar_xz,
+        &[(tar::EntryType::Regular, "compressed.txt", b"xz")],
+        crate::model::ArchiveCompression::Xz,
+    )
+    .expect("tar.xz");
+    let xz = decode_archive_listing(&run_helper(&dir, &tar_xz, "tar.xz", None).expect("xz"))
+        .expect("xz listing");
+    assert_eq!(xz.status, ArchiveListingStatus::Open);
+    assert_eq!(xz.entries.len(), 1);
 
     // Encrypted zip: NeedsPassword, byte-exact unicode/metachar password unlocks, bad/empty -> WrongPassword.
     let src = dir.path().join("folder");

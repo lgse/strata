@@ -278,7 +278,7 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
             .run(p, d)
     };
     let bad = root.path().join("bad.tar.gz");
-    write_tar_entries(&bad, &two, true)?;
+    write_tar_entries(&bad, &two, crate::model::ArchiveCompression::Gzip)?;
     corrupt_gzip_trailer(&bad, 8)?;
     let d = tempfile::tempdir()?;
     assert_failed_keeping(&run_tgz(&bad, d.path()), "content", "");
@@ -288,7 +288,7 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
     )?;
 
     let cut = root.path().join("cut.tar.gz");
-    write_tar_entries(&cut, &two[..1], true)?;
+    write_tar_entries(&cut, &two[..1], crate::model::ArchiveCompression::Gzip)?;
     let len = fs::metadata(&cut)?.len();
     fs::OpenOptions::new()
         .write(true)
@@ -298,7 +298,7 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
 
     for corrupt_second in [false, true] {
         let a = root.path().join(format!("m-{corrupt_second}.tar.gz"));
-        write_tar_entries(&a, &two, false)?;
+        write_tar_entries(&a, &two, crate::model::ArchiveCompression::None)?;
         split_into_gzip_members(&a, 1024)?;
         if corrupt_second {
             corrupt_gzip_trailer(&a, 8)?;
@@ -312,7 +312,7 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
     }
     for (padding, ok) in [(vec![0, 0, b'x'], false), (vec![0; 10_240], true)] {
         let a = root.path().join(format!("p-{ok}.tar.gz"));
-        write_tar_entries(&a, &two, true)?;
+        write_tar_entries(&a, &two, crate::model::ArchiveCompression::Gzip)?;
         let mut bytes = fs::read(&a)?;
         bytes.extend_from_slice(&padding);
         fs::write(&a, bytes)?;

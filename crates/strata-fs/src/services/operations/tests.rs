@@ -104,6 +104,17 @@ fn archive_entry_detection_and_chained_rename_reporting() {
         assert_eq!(ArchiveFormat::for_entry(&c), exp);
     }
 
+    for (name, expected) in [
+        ("pack.tar.xz", Some(ArchiveFormat::TarXz)),
+        ("pack.tar.zst", Some(ArchiveFormat::TarZst)),
+        ("pack.tbz2", Some(ArchiveFormat::TarBz2)),
+        ("notes.xz", Some(ArchiveFormat::Xz)),
+    ] {
+        let mut compressed = entry(Location::local(format!("/fixture/{name}")));
+        compressed.display_name = name.to_owned();
+        assert_eq!(ArchiveFormat::for_entry(&compressed), expected, "{name}");
+    }
+
     let item = |req: &str, saved: &str, cause| RenamedItem {
         requested: Location::local(format!("/copy/{req}")),
         saved_as: Location::local(format!("/copy/{saved}")),
