@@ -55,17 +55,28 @@ fn archive_list_helper_lists_unlocks_and_rejects_bad_inputs() {
     assert_eq!(plain.status, ArchiveListingStatus::Open);
     assert_eq!(plain.entries.len(), 2);
 
-    let tar_xz = dir.path().join("docs.tar.xz");
-    write_tar_entries(
-        &tar_xz,
-        &[(tar::EntryType::Regular, "compressed.txt", b"xz")],
-        crate::model::ArchiveCompression::Xz,
-    )
-    .expect("tar.xz");
-    let xz = decode_archive_listing(&run_helper(&dir, &tar_xz, "tar.xz", None).expect("xz"))
-        .expect("xz listing");
-    assert_eq!(xz.status, ArchiveListingStatus::Open);
-    assert_eq!(xz.entries.len(), 1);
+    for format in [
+        ArchiveFormat::TarXz,
+        ArchiveFormat::TarZst,
+        ArchiveFormat::TarBz2,
+    ] {
+        let crate::model::ArchiveLayout::Tar(compression) = format.layout() else {
+            unreachable!("{format:?} is a tarball");
+        };
+        let label = format.extension();
+        let compressed = dir.path().join(format!("docs.{label}"));
+        write_tar_entries(
+            &compressed,
+            &[(tar::EntryType::Regular, "compressed.txt", b"hi")],
+            compression,
+        )
+        .expect(label);
+        let listing =
+            decode_archive_listing(&run_helper(&dir, &compressed, label, None).expect(label))
+                .expect(label);
+        assert_eq!(listing.status, ArchiveListingStatus::Open, "{label}");
+        assert_eq!(listing.entries.len(), 1, "{label}");
+    }
 
     // Encrypted zip: NeedsPassword, byte-exact unicode/metachar password unlocks, bad/empty -> WrongPassword.
     let src = dir.path().join("folder");
