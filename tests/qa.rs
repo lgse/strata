@@ -33,6 +33,9 @@ mod main_io;
 #[path = "qa/peer_steps.rs"]
 mod peer_steps;
 
+#[path = "qa/plugin_step.rs"]
+mod plugin_step;
+
 #[path = "qa/process.rs"]
 mod process;
 
@@ -116,7 +119,7 @@ const TERMINATE_GRACE: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const DEFAULT_LAYOUT: &str = "us";
 const CONTROLLER_PANIC: &str = "the QA controller panicked";
-const RUNNER_COMMANDS: [&str; 23] = [
+const RUNNER_COMMANDS: [&str; 24] = [
     "layout",
     "fs",
     "increment",
@@ -129,6 +132,7 @@ const RUNNER_COMMANDS: [&str; 23] = [
     "dbus_send",
     "log",
     "proc",
+    "plugin",
     "each",
     "launch",
     "portal_open",
@@ -172,7 +176,8 @@ const XDG_DIRECTORIES: [(&str, &str); 5] = [
     ("XDG_CACHE_HOME", "cache"),
     ("XDG_STATE_HOME", "state"),
 ];
-const RUNNER_OWNED_ENVIRONMENT: [&str; 7] = [
+const BUNDLED_PLUGINS_VARIABLE: &str = "STRATA_BUNDLED_PLUGINS_DIR";
+const RUNNER_OWNED_ENVIRONMENT: [&str; 8] = [
     "DISPLAY",
     "WAYLAND_DISPLAY",
     wayland::SWAY_SOCKET_VARIABLE,
@@ -180,6 +185,7 @@ const RUNNER_OWNED_ENVIRONMENT: [&str; 7] = [
     "XDG_RUNTIME_DIR",
     "STRATA_INPUT_LOG",
     SHADER_CACHE_VARIABLE,
+    BUNDLED_PLUGINS_VARIABLE,
 ];
 /// No AT-SPI: the process reads its own widget tree.
 const QA_ENVIRONMENT: [(&str, &str); 1] = [("NO_AT_BRIDGE", "1")];
@@ -349,6 +355,7 @@ impl Display {
 struct Launch<'a> {
     manifest: &'a Manifest,
     home: &'a Path,
+    bundled_plugins: &'a Path,
     fixture: &'a Path,
     display: &'a Display,
     runtime: &'a Path,
@@ -391,6 +398,10 @@ impl Launch<'_> {
         variables.push((
             "XDG_RUNTIME_DIR".to_owned(),
             self.runtime.display().to_string(),
+        ));
+        variables.push((
+            BUNDLED_PLUGINS_VARIABLE.to_owned(),
+            self.bundled_plugins.display().to_string(),
         ));
         if let Some(bus) = self.bus {
             variables.push(("DBUS_SESSION_BUS_ADDRESS".to_owned(), bus.to_owned()));
@@ -462,6 +473,7 @@ impl Application {
             .env("XDG_RUNTIME_DIR", launch.runtime)
             .env("STRATA_INPUT_LOG", launch.input_log)
             .env(SHADER_CACHE_VARIABLE, shader_cache()?)
+            .env(BUNDLED_PLUGINS_VARIABLE, launch.bundled_plugins)
             .env(
                 "DBUS_SESSION_BUS_ADDRESS",
                 launch.bus.map_or_else(
@@ -713,14 +725,25 @@ fn execute(scenario: &Scenario, run: &Run, manifest: &Manifest) -> Outcome {
         outcome.errors.extend(teardown(fs_state));
         outcome
     };
-    if let Err(error) = seed(manifest, scenario, run, &home, &runtime, fixture.path()) {
+    let bundled_plugins = bundled_plugins_dir(&home, run_uses_plugins(scenario, run, &steps));
+    let seed_paths = SeedPaths {
+        home: &home,
+        runtime: &runtime,
+        fixture: fixture.path(),
+        bundled_plugins: &bundled_plugins,
+        steps: &steps,
+    };
+    if let Err(error) = seed(manifest, scenario, run, &seed_paths) {
         return failed_setup(format!("setup: {error}"), &mut fs_state);
     }
     for step in scenario.header.setup.iter().chain(&run.variant.setup) {
         let step = unescape(&substitute(step, &variables(run, &places)));
-        if let Err(error) =
+        let result = if step.get("plugin").is_some() {
+            plugin_step::run_setup(&step, &home, &bundled_plugins)
+        } else {
             wait_for_fs(&step, fixture.path(), fixture_time(manifest), &mut fs_state)
-        {
+        };
+        if let Err(error) = result {
             return failed_setup(format!("setup: {error}"), &mut fs_state);
         }
     }
@@ -755,6 +778,7 @@ fn execute(scenario: &Scenario, run: &Run, manifest: &Manifest) -> Outcome {
     let launch = Launch {
         manifest,
         home: &home,
+        bundled_plugins: &bundled_plugins,
         fixture: fixture.path(),
         display: &display,
         runtime: &runtime,
@@ -890,21 +914,61 @@ fn execute(scenario: &Scenario, run: &Run, manifest: &Manifest) -> Outcome {
     outcome
 }
 
-fn seed(
+pub(crate) struct SeedPaths<'a> {
+    pub(crate) home: &'a Path,
+    pub(crate) runtime: &'a Path,
+    pub(crate) fixture: &'a Path,
+    pub(crate) bundled_plugins: &'a Path,
+    pub(crate) steps: &'a [(usize, Value)],
+}
+
+pub(crate) fn bundled_plugins_dir(home: &Path, uses_plugins: bool) -> PathBuf {
+    let folder = if uses_plugins {
+        "data/strata/qa-bundled-plugins"
+    } else {
+        "data/strata/empty-bundled-plugins"
+    };
+    home.join(folder)
+}
+
+pub(crate) fn run_uses_plugins(scenario: &Scenario, run: &Run, steps: &[(usize, Value)]) -> bool {
+    scenario
+        .header
+        .setup
+        .iter()
+        .chain(&run.variant.setup)
+        .any(|step| step.get("plugin").is_some())
+        || steps.iter().any(|(_, step)| step.get("plugin").is_some())
+}
+
+fn run_activates_plugins(scenario: &Scenario, run: &Run, steps: &[(usize, Value)]) -> bool {
+    scenario
+        .header
+        .setup
+        .iter()
+        .chain(&run.variant.setup)
+        .chain(steps.iter().map(|(_, step)| step))
+        .filter_map(|step| step.get("plugin"))
+        .any(|action| {
+            serde_json::from_value::<plugin_step::PluginAction>(action.clone())
+                .is_ok_and(|parsed| parsed.activates_plugins())
+        })
+}
+
+pub(crate) fn seed(
     manifest: &Manifest,
     scenario: &Scenario,
     run: &Run,
-    home: &Path,
-    runtime: &Path,
-    fixture: &Path,
+    paths: &SeedPaths<'_>,
 ) -> Result<(), String> {
     let io = |error: std::io::Error| error.to_string();
     for (_, directory) in XDG_DIRECTORIES {
-        fs::create_dir_all(home.join(directory)).map_err(io)?;
+        fs::create_dir_all(paths.home.join(directory)).map_err(io)?;
     }
-    fs::create_dir_all(runtime).map_err(io)?;
-    fs::set_permissions(runtime, fs::Permissions::from_mode(0o700)).map_err(io)?;
-    let strata = home.join("config/strata");
+    fs::create_dir_all(paths.bundled_plugins).map_err(io)?;
+    fs::create_dir_all(paths.runtime).map_err(io)?;
+    fs::set_permissions(paths.runtime, fs::Permissions::from_mode(0o700)).map_err(io)?;
+    let strata = paths.home.join("config/strata");
     fs::create_dir_all(&strata).map_err(io)?;
     // Pre-answers the first-run portal offer, which would cover every scenario.
     fs::write(strata.join(&manifest.portal_offer_marker), "1\n").map_err(io)?;
@@ -912,6 +976,14 @@ fn seed(
     let mut preferences = manifest.preferences.clone();
     for (key, value) in scenario.header.prefs.iter().chain(run.variant.prefs.iter()) {
         preferences.update(key, value.clone());
+    }
+    let explicit_plugins_pref = run
+        .variant
+        .prefs
+        .get("plugins_enabled")
+        .or_else(|| scenario.header.prefs.get("plugins_enabled"));
+    if run_activates_plugins(scenario, run, paths.steps) && explicit_plugins_pref.is_none() {
+        preferences.update("plugins_enabled", Value::Bool(true));
     }
     preferences.update("browser_mode", Value::String(run.mode.clone()));
     fs::write(strata.join("settings.toml"), render_toml(&preferences)).map_err(io)?;
@@ -924,12 +996,16 @@ fn seed(
             .unwrap_or(&Value::String(DEFAULT_TREE.to_owned())),
         manifest,
     )?;
-    populate(fixture, &tree);
-    pin_times(fixture, fixture_time(manifest));
+    populate(paths.fixture, &tree);
+    let mtime = fixture_time(manifest);
+    pin_times(paths.fixture, mtime);
     for (path, image) in &scenario.header.images {
         image::RgbImage::from_pixel(image.width, image.height, image::Rgb(image.rgb))
-            .save_with_format(fixture.join(path), image::ImageFormat::Png)
+            .save_with_format(paths.fixture.join(path), image::ImageFormat::Png)
             .map_err(|error| format!("cannot write {path}: {error}"))?;
+    }
+    for repo in scenario.header.git_repos_for(&run.variant) {
+        fixture::seed_git_repo(paths.fixture, repo, mtime)?;
     }
     Ok(())
 }
