@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rune_kit::shell::PaneState;
 use strata_kit::look::Look;
@@ -187,6 +187,9 @@ pub struct SidebarState {
     pub width: Width,
     pub pinned_collapsed: bool,
     pub devices_collapsed: bool,
+    pub custom_collapsed: BTreeMap<String, bool>,
+    /// Each custom section heading's laid-out box, in window points: where a menu the keyboard opens on it goes.
+    pub heading_boxes: HashMap<String, [f32; 4]>,
     /// The drag that reorders the built-in places.
     pub places_reorder: RowDrag,
     /// The drag that reorders the pins.
@@ -219,6 +222,8 @@ impl Default for SidebarState {
             width: Width::default(),
             pinned_collapsed: false,
             devices_collapsed: false,
+            custom_collapsed: BTreeMap::new(),
+            heading_boxes: HashMap::new(),
             places_reorder: RowDrag::default(),
             pins_reorder: RowDrag::default(),
             pin_check: PinCheck::default(),
@@ -253,6 +258,10 @@ impl SidebarState {
         self.boxes.get(item).copied()
     }
 
+    pub fn heading_box(&self, section_id: &str) -> Option<[f32; 4]> {
+        self.heading_boxes.get(section_id).copied()
+    }
+
     /// Where a drag is over the sidebar, and whether that site takes it.
     pub fn drop_over(&self) -> Option<&(DropSite, DropHover)> {
         self.drop.as_ref()
@@ -263,20 +272,35 @@ impl SidebarState {
     }
 
     /// Whether `section` is folded.
-    pub fn collapsed(&self, section: super::Section) -> bool {
+    pub fn is_collapsed(&self, section: &super::Section) -> bool {
         match section {
             super::Section::Pinned => self.pinned_collapsed,
             super::Section::Devices => self.devices_collapsed,
+            super::Section::Custom(id) => self.custom_collapsed.get(id).copied().unwrap_or(false),
         }
     }
 
-    pub(crate) fn toggle(&mut self, section: super::Section) -> bool {
-        let c = match section {
-            super::Section::Pinned => &mut self.pinned_collapsed,
-            super::Section::Devices => &mut self.devices_collapsed,
-        };
-        *c = !*c;
-        *c
+    /// Sets the folded state for a custom section.
+    pub fn set_custom_collapsed(&mut self, section_id: impl Into<String>, collapsed: bool) {
+        self.custom_collapsed.insert(section_id.into(), collapsed);
+    }
+
+    pub(crate) fn toggle(&mut self, section: &super::Section) -> bool {
+        match section {
+            super::Section::Pinned => {
+                self.pinned_collapsed = !self.pinned_collapsed;
+                self.pinned_collapsed
+            }
+            super::Section::Devices => {
+                self.devices_collapsed = !self.devices_collapsed;
+                self.devices_collapsed
+            }
+            super::Section::Custom(id) => {
+                let c = self.custom_collapsed.entry(id.clone()).or_insert(false);
+                *c = !*c;
+                *c
+            }
+        }
     }
 
     pub fn set_drop_hover(&mut self, site: DropSite, hover: DropHover) {
