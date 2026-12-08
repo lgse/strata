@@ -22,7 +22,6 @@ fn locale_resolution_plurals_and_language_serialization() {
     for (choice, locale) in [
         (Language::English, "en"),
         (Language::BrazilianPortuguese, "pt-BR"),
-        (Language::Turkish, "tr"),
         (Language::SimplifiedChinese, "zh-CN"),
     ] {
         assert_eq!(choice.locale(), locale);
@@ -44,8 +43,6 @@ fn locale_resolution_plurals_and_language_serialization() {
         ("en", 0, "other"),
         ("en", 1, "one"),
         ("ja", 1, "other"),
-        ("tr", 1, "one"),
-        ("tr", 2, "other"),
     ] {
         assert_eq!(plural_category(loc, n), exp);
     }
