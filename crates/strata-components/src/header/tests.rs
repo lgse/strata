@@ -345,3 +345,88 @@ fn breadcrumb_alignment_matches_edit_entry_and_trailing_button_balances_edge_ins
         );
     }
 }
+
+#[test]
+fn header_pill_press_consumes_window_drag_activates_on_return_and_only_tips_when_truncated() {
+    use strata_kit::icons::IconName;
+
+    struct PillHost {
+        look: Look,
+        label: String,
+        clicks: usize,
+    }
+    let host = PillHost {
+        look: Look::fallback(false),
+        label: "strata-next".into(),
+        clicks: 0,
+    };
+    let mut rt = Runtime::new(
+        host,
+        |h: &PillHost, _: &mut Cx<PillHost>| {
+            let pill = super::header_pill(&h.look, "branch-pill", h.label.clone())
+                .icon(Some(h.look.icon(IconName::GitBranch)))
+                .build_interactive(|h: &mut PillHost, _| h.clicks += 1);
+            Header::new("hdr", &h.look).center(pill).build()
+        },
+        (500.0, 80.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    let pill = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("branch-pill"))
+        .expect("branch-pill");
+    let (x, y) = (
+        pill.rect[0] + pill.rect[2] * 0.5,
+        pill.rect[1] + pill.rect[3] * 0.5,
+    );
+
+    // Hovering an untruncated pill produces NO always-on tooltip.
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(2.0);
+    assert_eq!(rt.help_tooltip(), None);
+
+    // Primary click invokes on_press and does NOT initiate a window drag.
+    rt.pointer_down(x, y);
+    assert_eq!(rt.take_titlebar_action(), None);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.clicks, 1);
+
+    // Keyboard Return activates the focused pill.
+    rt.update(|_, tx| tx.focus("branch-pill", true));
+    rt.frame(0.0);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.clicks, 2);
+
+    // Long label truncates at max_w(180.0) and shows full text on hover.
+    let long_branch =
+        "feat/very-long-git-branch-name-that-exceeds-the-header-pill-max-width".to_owned();
+    rt.update({
+        let long_branch = long_branch.clone();
+        move |h, _| h.label = long_branch
+    });
+    rt.frame(1.0 / 60.0);
+    let pill = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("branch-pill"))
+        .expect("branch-pill");
+    rt.pointer_move(
+        pill.rect[0] + pill.rect[2] * 0.5,
+        pill.rect[1] + pill.rect[3] * 0.5,
+    );
+    rt.frame(1.0 / 60.0);
+    rt.frame(2.0);
+    assert_eq!(
+        rt.help_tooltip().map(|(t, _)| t),
+        Some(long_branch.as_str())
+    );
+}

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use rune::{Cx, Drag, El, Key, KeyEvent, Mods, Phase, PointerButton, Tx, col, row};
 use strata_kit::look::Look;
 
+use super::badge::SubtleBadge;
 use super::column;
 use super::drag_scroll::{ColumnGeometry, Scroll, StripGeometry};
 use super::fit;
@@ -14,7 +15,8 @@ use super::pointer::{BackgroundClick, FolderPressEnded, PeekClick, PeekGate};
 use super::sources::ColumnSources;
 use super::state::{ColumnState, ColumnsState, HeaderPeek};
 use crate::collection::element::{
-    Activation, Collection, Intent, KeyTaken, PointerInput, RowMarks, viewport_path,
+    Activation, Collection, Intent, KeyTaken, NameColorSlot, PointerInput, RowCx, RowMarks,
+    viewport_path,
 };
 use crate::collection::keyboard::{KeySettings, Rested};
 use crate::collection::pointer::{ClickCount, ClickModes, PointerSettings};
@@ -112,6 +114,14 @@ type ExtraDescriptionFn<S> = (
     Rc<dyn Fn(&S, EntryId) -> u64>,
     Rc<dyn Fn(&S, EntryId) -> Option<String>>,
 );
+type NameColorFn<S> = (
+    Rc<dyn Fn(&S, usize, &RowCx<'_>) -> u64>,
+    Rc<dyn Fn(&S, usize, &RowCx<'_>) -> Option<rune::Color>>,
+);
+type SubtleBadgeFn<S> = (
+    Rc<dyn Fn(&S, usize, &RowCx<'_>) -> u64>,
+    Rc<dyn Fn(&S, usize, &RowCx<'_>) -> Option<SubtleBadge>>,
+);
 
 /// What the view was built with, shared by its parts' handlers.
 pub(super) struct Shared<S> {
@@ -122,6 +132,8 @@ pub(super) struct Shared<S> {
     pub(super) band: Option<ActionsFn<S>>,
     marks: Option<MarksFn<S>>,
     pub(super) extra_description: Option<ExtraDescriptionFn<S>>,
+    name_color: Option<NameColorFn<S>>,
+    pub(super) subtle_badge: Option<SubtleBadgeFn<S>>,
     pointer: PointerFn<S>,
     escape_closes: FlagFn<S>,
     pub(super) close_buttons: FlagFn<S>,
@@ -145,6 +157,8 @@ impl<S> Clone for Shared<S> {
             band: self.band.clone(),
             marks: self.marks.clone(),
             extra_description: self.extra_description.clone(),
+            name_color: self.name_color.clone(),
+            subtle_badge: self.subtle_badge.clone(),
             pointer: self.pointer.clone(),
             escape_closes: self.escape_closes.clone(),
             close_buttons: self.close_buttons.clone(),
@@ -216,6 +230,8 @@ impl<S: 'static> ColumnsView<S> {
                 band: None,
                 marks: None,
                 extra_description: None,
+                name_color: None,
+                subtle_badge: None,
                 pointer: Rc::new(|_| PointerSettings::default()),
                 escape_closes: Rc::new(|_| true),
                 close_buttons: Rc::new(|_| true),
@@ -272,6 +288,25 @@ impl<S: 'static> ColumnsView<S> {
         text: impl Fn(&S, EntryId) -> Option<String> + 'static,
     ) -> Self {
         self.with(|sh| sh.extra_description = Some((Rc::new(version), Rc::new(text))))
+    }
+
+    /// Optional semantic foreground colour for unselected item names in column `depth`.
+    pub fn name_color(
+        self,
+        version: impl Fn(&S, usize, &RowCx<'_>) -> u64 + 'static,
+        color: impl Fn(&S, usize, &RowCx<'_>) -> Option<rune::Color> + 'static,
+    ) -> Self {
+        self.with(|sh| sh.name_color = Some((Rc::new(version), Rc::new(color))))
+    }
+
+    /// Optional subtle trailing monochrome indicator drawn immediately before a folder's chevron
+    /// in column `depth` (hidden during inline rename).
+    pub fn subtle_badge(
+        self,
+        version: impl Fn(&S, usize, &RowCx<'_>) -> u64 + 'static,
+        badge: impl Fn(&S, usize, &RowCx<'_>) -> Option<SubtleBadge> + 'static,
+    ) -> Self {
+        self.with(|sh| sh.subtle_badge = Some((Rc::new(version), Rc::new(badge))))
     }
 
     /// Whether Escape with nothing selected in the active column closes the deepest one: on by default.
@@ -543,6 +578,15 @@ pub(super) fn collection<S: 'static>(sh: &Rc<Shared<S>>, s: &S, serial: u64) -> 
         .describe(super::badge::describe(sh, serial))
         .viewport_bottom_pad(strip_bottom_pad(p.state, look))
         .vertical_bar_clearance(BarLook::column(look));
+    let c = if let Some((ver, color)) = sh.name_color.clone() {
+        let (v_sh, c_sh) = (sh.clone(), sh.clone());
+        c.name_color(NameColorSlot::new(
+            move |s: &S, rcx: &RowCx<'_>| depth_of(&v_sh, s, serial).map_or(0, |d| ver(s, d, rcx)),
+            move |s: &S, rcx: &RowCx<'_>| depth_of(&c_sh, s, serial).and_then(|d| color(s, d, rcx)),
+        ))
+    } else {
+        c
+    };
     let c = attach_column_dnd(sh, serial, c);
     attach_column_scroll(sh, column, &key, c)
 }

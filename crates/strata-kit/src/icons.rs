@@ -271,6 +271,8 @@ icon_names! {
     // Status.
     Info = "info" => line!(r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 7.5V11"/><circle cx="8" cy="5.2" r="0.7" fill="currentColor" stroke="none"/>"#),
     Warning = "warning" => line!(r#"<path d="M8 2.5L14 13H2z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.3" r="0.7" fill="currentColor" stroke="none"/>"#),
+    /// Standalone exclamation mark for conflict and alert chips.
+    Exclamation = "exclamation" => line!(r#"<path d="M8 3.5v6"/><circle cx="8" cy="12.5" r="0.7" fill="currentColor" stroke="none"/>"#),
     Error = "error" => kit!(CIRCLE_X),
     Success = "success" => line!(r#"<circle cx="8" cy="8" r="5.5"/><path d="M5.5 8.2l1.8 1.8 3.2-3.8"/>"#),
     ListChecks = "list_checks" => line!(r#"<path d="M8 4h5.5M8 8h5.5M8 12h5.5M2.5 4.5l1 1 2-2M2.5 12.5l1 1 2-2"/>"#),

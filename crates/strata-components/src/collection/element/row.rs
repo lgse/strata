@@ -39,6 +39,8 @@ pub struct RowMarks {
     pub name_matches: NameMatches,
     /// Gone from view while its entry stays listed.
     pub vanished: bool,
+    /// Dimmed by an annotation (for example, an ignored entry): drawn faded (`collection.dimmed.opacity`).
+    pub dimmed: bool,
 }
 
 /// What a row draws from: its entry's place in the selection, and the host's marks.
@@ -83,6 +85,7 @@ type BuildFn<S> = Rc<dyn Fn(&S, &RowCx<'_>) -> El>;
 type ContentFn<S> = Rc<dyn Fn(&S, &RowCx<'_>, El, El) -> El>;
 type VersionFn<S> = Rc<dyn Fn(&S, &RowCx<'_>) -> u64>;
 type DescribeFn<S> = Rc<dyn Fn(&S, &RowCx<'_>) -> Option<String>>;
+type NameColorFn<S> = Rc<dyn Fn(&S, &RowCx<'_>) -> Option<rune::Color>>;
 
 /// A row part the host or the view builds: an icon or thumbnail, a label (matched text), or a rename editor.
 pub struct Slot<S> {
@@ -187,6 +190,42 @@ impl<S: 'static> Describe<S> {
     pub fn pure(build: impl Fn(&S, &RowCx<'_>) -> Option<String> + 'static) -> Self {
         Self {
             build: Rc::new(build),
+            version: None,
+        }
+    }
+}
+
+/// Optional semantic foreground colour for a row's default label when unselected.
+pub struct NameColorSlot<S> {
+    pub(super) build: NameColorFn<S>,
+    pub(super) version: Option<VersionFn<S>>,
+}
+
+impl<S> Clone for NameColorSlot<S> {
+    fn clone(&self) -> Self {
+        Self {
+            build: self.build.clone(),
+            version: self.version.clone(),
+        }
+    }
+}
+
+impl<S: 'static> NameColorSlot<S> {
+    /// A semantic name colour from `color`, rebuilt whenever `version` changes.
+    pub fn new(
+        version: impl Fn(&S, &RowCx<'_>) -> u64 + 'static,
+        color: impl Fn(&S, &RowCx<'_>) -> Option<rune::Color> + 'static,
+    ) -> Self {
+        Self {
+            build: Rc::new(color),
+            version: Some(Rc::new(version)),
+        }
+    }
+
+    /// A semantic name colour derived from [`RowCx`] alone.
+    pub fn pure(color: impl Fn(&S, &RowCx<'_>) -> Option<rune::Color> + 'static) -> Self {
+        Self {
+            build: Rc::new(color),
             version: None,
         }
     }
@@ -365,6 +404,7 @@ pub(super) fn look_key(look: &Look) -> u64 {
         tokens::cut_opacity(look),
         tokens::drag_opacity(look),
         tokens::hidden_opacity(look),
+        tokens::dimmed_opacity(look),
     ] {
         v.to_bits().hash(&mut h);
     }
@@ -392,6 +432,9 @@ pub(super) fn config_key<S>(cfg: &Config<S>) -> u64 {
     }
     if cfg.rest.is_some() {
         "rest".hash(&mut h);
+    }
+    if cfg.name_color.is_some() {
+        "name_color".hash(&mut h);
     }
     h.finish()
 }
@@ -479,6 +522,10 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
             .and_then(|v| v.version.as_ref())
             .map(|f| f(s, &rcx)),
         cfg.describe
+            .as_ref()
+            .and_then(|v| v.version.as_ref())
+            .map(|f| f(s, &rcx)),
+        cfg.name_color
             .as_ref()
             .and_then(|v| v.version.as_ref())
             .map(|f| f(s, &rcx)),
@@ -606,7 +653,16 @@ fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) 
     let label_el = match (&cfg.rename, &cfg.label) {
         (Some((_, slot)), _) if state.renaming => (slot.build)(s, rcx),
         (_, Some(slot)) => (slot.build)(s, rcx),
-        _ => default_label(rcx),
+        _ => {
+            let color = if !state.selected && !state.drop_target && !state.marks.active_path {
+                cfg.name_color
+                    .as_ref()
+                    .and_then(|slot| (slot.build)(s, rcx))
+            } else {
+                None
+            };
+            default_label(rcx, color)
+        }
     };
     let content = match &cfg.content {
         Some(slot) => (slot.build)(s, rcx, icon_el, label_el),
@@ -801,12 +857,22 @@ pub(super) fn header_body(style: &GroupStyle, h: f32, label: El) -> El {
     el
 }
 
-/// Applies `collection.hidden.opacity` to a content element of a hidden entry.
-pub fn dim_hidden(el: El, rcx: &RowCx<'_>) -> El {
-    if !rcx.entry.hidden {
-        return el;
+/// Effective dimming opacity for a row's content, combining hidden-entry and annotation dimming
+/// without multiplying them together.
+pub fn entry_dim_opacity(rcx: &RowCx<'_>) -> f32 {
+    match (rcx.entry.hidden, rcx.state.marks.dimmed) {
+        (false, false) => 1.0,
+        (true, false) => tokens::hidden_opacity(rcx.look),
+        (false, true) => tokens::dimmed_opacity(rcx.look),
+        (true, true) => tokens::hidden_opacity(rcx.look)
+            .min(tokens::dimmed_opacity(rcx.look))
+            .max(0.45),
     }
-    let opacity = tokens::hidden_opacity(rcx.look);
+}
+
+/// Applies [`entry_dim_opacity`] to a content element of a hidden or dimmed entry.
+pub fn dim_hidden(el: El, rcx: &RowCx<'_>) -> El {
+    let opacity = entry_dim_opacity(rcx);
     if opacity < 1.0 {
         el.opacity(opacity)
     } else {
@@ -833,7 +899,7 @@ fn default_icon(rcx: &RowCx<'_>) -> El {
 }
 
 /// The entry's name, middle-ellipsized so the extension stays visible.
-fn default_label(rcx: &RowCx<'_>) -> El {
+fn default_label(rcx: &RowCx<'_>, color_override: Option<rune::Color>) -> El {
     let kit = &rcx.look.kit;
     let spans = rcx.state.marks.name_matches.spans(rcx.look);
     let label = text(rcx.entry.shown_name().to_owned())
@@ -841,7 +907,7 @@ fn default_label(rcx: &RowCx<'_>) -> El {
         .key(LABEL)
         .a11y_hidden()
         .font(kit.ty.ui_compact)
-        .color(kit.c.text_base)
+        .color(color_override.unwrap_or(kit.c.text_base))
         .truncate_middle()
         .shrink()
         .min_w(0.0);

@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use rune::{El, Tx, el, icon, row};
+use rune::{Color, Cursor, El, Icon, Tx, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonMetrics, IconButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -146,6 +146,133 @@ pub fn action(look: &Look, icon: IconName, label: &str) -> IconButton {
         .variant(IconButtonVariant::Ghost)
         .control_size(control_size(look))
         .help(label.to_owned())
+}
+
+const HEADER_PILL_ICON_SIZE: f32 = 14.0;
+const HEADER_PILL_MAX_LABEL_W: f32 = 180.0;
+
+/// Style tokens for a [`HeaderPill`] (resolved from `strata_kit::Look` by the host).
+#[derive(Clone, Copy, Debug)]
+pub struct HeaderPillStyle {
+    /// Pill background fill.
+    pub fill: Color,
+    /// Pill 1 px border colour.
+    pub border: Color,
+    /// Label and optional leading icon foreground colour.
+    pub fg: Color,
+}
+
+impl HeaderPillStyle {
+    /// Neutral header pill style (`layer_01` fill, `border_base` border, `text_muted` foreground).
+    pub fn neutral(look: &Look) -> Self {
+        let c = &look.kit.c;
+        Self {
+            fill: c.layer_01,
+            border: c.border_base,
+            fg: c.text_muted,
+        }
+    }
+}
+
+/// Builder for a compact indicator pill in the window header bar (for example, an active Git branch).
+pub struct HeaderPill<'a> {
+    look: &'a Look,
+    key: String,
+    text: String,
+    icon: Option<&'static Icon>,
+    style: HeaderPillStyle,
+    accessible: Option<String>,
+}
+
+/// Starts building a compact indicator pill for [`Header`].
+pub fn header_pill<'a>(
+    look: &'a Look,
+    key: impl Into<String>,
+    text: impl Into<String>,
+) -> HeaderPill<'a> {
+    HeaderPill {
+        look,
+        key: key.into(),
+        text: text.into(),
+        icon: None,
+        style: HeaderPillStyle::neutral(look),
+        accessible: None,
+    }
+}
+
+impl<'a> HeaderPill<'a> {
+    /// Optional leading `14pt` vector icon.
+    pub fn icon(mut self, icon: Option<&'static Icon>) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    /// Semantic fill, border, and foreground colours.
+    pub fn style(mut self, style: HeaderPillStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// Custom accessible label read by assistive technology (defaults to the visible pill text).
+    pub fn accessible(mut self, label: impl Into<String>) -> Self {
+        self.accessible = Some(label.into());
+        self
+    }
+
+    fn build_base(self) -> El {
+        let look = self.look;
+        let k = &look.kit;
+        let accessible = self.accessible.unwrap_or_else(|| self.text.clone());
+        let label = text(self.text.clone())
+            .font(k.ty.ui_compact)
+            .color(self.style.fg)
+            .max_w(HEADER_PILL_MAX_LABEL_W)
+            .truncate()
+            .shrink()
+            .min_w(0.0)
+            .help_when_truncated(self.text)
+            .a11y_hidden();
+        let mut pill = row()
+            .key(self.key)
+            .label(accessible)
+            .min_h(look.frame.control)
+            .px(look.space.sm)
+            .gap(look.space.xs)
+            .items_center()
+            .shrink()
+            .min_w(0.0)
+            .radius(look.round(k.radius.md))
+            .fill(self.style.fill)
+            .border(1.0, self.style.border);
+        if let Some(art) = self.icon {
+            pill = pill.child(
+                icon(art, HEADER_PILL_ICON_SIZE)
+                    .color(self.style.fg)
+                    .a11y_hidden(),
+            );
+        }
+        pill.child(label)
+    }
+
+    /// Builds a non-interactive status pill.
+    pub fn build(self) -> El {
+        self.build_base().role("status")
+    }
+
+    /// Builds an interactive button pill whose primary press invokes `on_press` and consumes
+    /// window drag inside [`Header`].
+    pub fn build_interactive<S: 'static>(self, on_press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+        let k = &self.look.kit;
+        self.build_base()
+            .role("button")
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .hover(k.c.hover)
+            .press(k.c.pressed)
+            .focus_ring(2.0, -2.0, k.c.border_focus)
+            .press_on_return()
+            .on_press_tx(on_press)
+    }
 }
 
 /// Non-interactive warning icon for a pane or column header (e.g. partial listing).

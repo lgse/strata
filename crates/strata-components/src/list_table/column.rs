@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use rune::{Align, Color, El};
 
+use super::sort::SortDir;
 use crate::collection::element::RowCx;
 
 /// A column's id: what the layout, the widths, the sort and a sort intent name it by.
@@ -42,10 +43,16 @@ impl From<&str> for ColumnId {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CellColor {
+    Fixed(Color),
+    Semantic(Color),
+}
+
 /// What a cell shows: text that truncates at its end, or any element.
 pub struct Cell {
     pub(super) content: CellContent,
-    pub(super) color: Option<Color>,
+    pub(super) color: Option<CellColor>,
     pub(super) mono: bool,
     pub(super) muted: bool,
 }
@@ -88,9 +95,16 @@ impl Cell {
         self
     }
 
-    /// Another colour (a Kit token).
+    /// Another colour (a Kit token), kept even when the row is selected.
     pub fn color(mut self, c: Color) -> Self {
-        self.color = Some(c);
+        self.color = Some(CellColor::Fixed(c));
+        self
+    }
+
+    /// A semantic colour (a Kit token) used on unselected rows; falls back to the base text
+    /// colour on selected and drop-target rows for contrast.
+    pub fn semantic_color(mut self, c: Color) -> Self {
+        self.color = Some(CellColor::Semantic(c));
         self
     }
 
@@ -118,6 +132,7 @@ pub struct Column<S> {
     pub(super) fill: bool,
     pub(super) align: Align,
     pub(super) sortable: bool,
+    pub(super) default_sort_dir: SortDir,
     pub(super) cell: Option<CellFn<S>>,
 }
 
@@ -132,6 +147,7 @@ impl<S> Clone for Column<S> {
             fill: self.fill,
             align: self.align,
             sortable: self.sortable,
+            default_sort_dir: self.default_sort_dir,
             cell: self.cell.clone(),
         }
     }
@@ -149,6 +165,7 @@ impl<S: 'static> Column<S> {
             fill: true,
             align: Align::Start,
             sortable: false,
+            default_sort_dir: SortDir::Ascending,
             cell: None,
         }
     }
@@ -168,6 +185,7 @@ impl<S: 'static> Column<S> {
             fill: false,
             align: Align::Start,
             sortable: false,
+            default_sort_dir: SortDir::Ascending,
             cell: Some(Rc::new(cell)),
         }
     }
@@ -207,6 +225,12 @@ impl<S> Column<S> {
     /// A heading click asks the host to sort by it.
     pub fn sortable(mut self) -> Self {
         self.sortable = true;
+        self
+    }
+
+    /// The direction a first click on this column's heading asks for (default: [`SortDir::Ascending`]).
+    pub fn default_sort_dir(mut self, dir: SortDir) -> Self {
+        self.default_sort_dir = dir;
         self
     }
 

@@ -10,7 +10,7 @@ use super::Shared;
 use super::column::Column;
 use super::layout::{LayoutChange, LayoutWhy};
 use super::resolve::{Placed, Resolved};
-use super::sort::{SortDir, SortIntent, next_direction};
+use super::sort::{SortDir, SortIntent, next_direction_with};
 use super::state::{HeadingDrag, MenuAt, Resize};
 use crate::collection::element::RowCx;
 use crate::collection::element::RowState;
@@ -152,12 +152,17 @@ fn heading<S: 'static>(shared: &Rc<Shared<S>>, resolved: &Rc<Resolved>, s: &S, p
     if column.sortable {
         let sort_shared = shared.clone();
         let sort_id = id.clone();
+        let default_dir = column.default_sort_dir;
         h = h
             .hover_group()
             .hover(kit.c.hover)
             .press(kit.c.pressed)
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                let dir = next_direction((sort_shared.parts)(s).sort.as_ref(), &sort_id);
+                let dir = next_direction_with(
+                    (sort_shared.parts)(s).sort.as_ref(),
+                    &sort_id,
+                    default_dir,
+                );
                 if let Some(f) = &sort_shared.on_sort {
                     f(
                         s,

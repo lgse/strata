@@ -3,7 +3,7 @@
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use rune::{El, Pixels, SurfaceFit, TextStyle, el, icon, row, text};
+use rune::{Color, El, Icon, Pixels, SurfaceFit, TextStyle, el, icon, row, text};
 use strata_kit::{
     icons::{IconName, IconStrokeContext, stroke_scale},
     look::Look,
@@ -12,10 +12,67 @@ use strata_kit::{
 use super::step::Step;
 use super::store::{Thumb, ThumbnailStore};
 use crate::{
-    collection::element::{ICON, RowCx, Slot, dim_hidden},
+    collection::element::{ICON, RowCx, Slot, dim_hidden, entry_dim_opacity},
     contract::{Entry, EntryGlyph, EntryId, EntryKind},
     controls::icon_picker::drawn_emoji,
 };
+
+/// A resolved annotation chip or dot painted over a row icon or tile frame.
+#[derive(Clone, Copy, Debug)]
+pub struct ResolvedChip {
+    /// Semantic fill colour for the circular chip or dot.
+    pub fill: Color,
+    /// Inner glyph ink colour (typically `look.ink_on(fill)`).
+    pub ink: Color,
+    /// Optional vector glyph inside the chip; when `None` or `dot` is true, renders a solid dot.
+    pub icon: Option<&'static Icon>,
+    /// Forces the compact solid-dot style even when `icon` is present.
+    pub dot: bool,
+    /// Optional explicit cutout ring colour; when `None`, the view computes it from row state.
+    pub cutout: Option<Color>,
+}
+
+impl PartialEq for ResolvedChip {
+    fn eq(&self, other: &Self) -> bool {
+        self.fill == other.fill
+            && self.ink == other.ink
+            && self.dot == other.dot
+            && self.cutout == other.cutout
+            && self.icon.map(|i| i.name) == other.icon.map(|i| i.name)
+    }
+}
+
+/// Bottom-right corner badge on an entry icon or tile: raster [`Pixels`] or a vector [`ResolvedChip`].
+#[derive(Clone, Debug)]
+pub enum CornerBadge {
+    /// A raster corner emblem (for example, from an external file provider).
+    Pixels(Pixels),
+    /// A semantic vector chip or dot (for example, from an annotation plugin).
+    Chip(ResolvedChip),
+}
+
+impl From<Pixels> for CornerBadge {
+    fn from(pixels: Pixels) -> Self {
+        Self::Pixels(pixels)
+    }
+}
+
+/// Composites straight-alpha foreground `fg` over background `bg` (Porter-Duff src-over).
+pub fn src_over(fg: Color, bg: Color) -> Color {
+    let fa = fg.a.clamp(0.0, 1.0);
+    let ba = bg.a.clamp(0.0, 1.0);
+    let inv = 1.0 - fa;
+    let out_a = fa + ba * inv;
+    if out_a <= 0.0 {
+        return Color::TRANSPARENT;
+    }
+    Color {
+        r: (fg.r * fa + bg.r * ba * inv) / out_a,
+        g: (fg.g * fa + bg.g * ba * inv) / out_a,
+        b: (fg.b * fa + bg.b * ba * inv) / out_a,
+        a: out_a,
+    }
+}
 
 /// The key of a part's image, under the part ([`ICON`] in a row).
 pub const THUMB: &str = "thumb";
@@ -58,7 +115,81 @@ pub(crate) fn overlay_badge(
     el.child(node)
 }
 
-type BadgeAccess<S> = (fn(&S, EntryId) -> u64, fn(&S, EntryId) -> Option<Pixels>);
+const LIST_CHIP_DIAMETER: f32 = 11.0;
+const LIST_CHIP_GLYPH: f32 = 7.0;
+const LIST_DOT_DIAMETER: f32 = 7.0;
+const LIST_CHIP_RING: f32 = 1.0;
+
+pub(crate) struct ChipSpec {
+    pub container: f32,
+    pub diameter: f32,
+    pub ring: f32,
+    pub glyph: f32,
+    pub cutout: Color,
+}
+
+/// Overlays a semantic vector chip or dot in the bottom-right corner of a square container.
+pub(crate) fn overlay_chip(el: El, chip: ResolvedChip, spec: ChipSpec) -> El {
+    let edge = (spec.container - spec.diameter).max(0.0);
+    let mut pill = row()
+        .key(BADGE)
+        .absolute(edge, edge)
+        .w(spec.diameter)
+        .h(spec.diameter)
+        .center()
+        .radius(spec.diameter * 0.5)
+        .fill(chip.fill)
+        .border(spec.ring, spec.cutout)
+        .a11y_hidden();
+    if !chip.dot
+        && let Some(art) = chip.icon
+    {
+        pill = pill.child(
+            icon(art, spec.glyph)
+                .icon_stroke_scale(stroke_scale(art, spec.glyph, IconStrokeContext::Interface))
+                .color(chip.ink)
+                .a11y_hidden(),
+        );
+    }
+    el.child(pill)
+}
+
+fn row_chip_cutout(rcx: &RowCx<'_>) -> Color {
+    let look = rcx.look;
+    let bg = look.kit.c.bg_base;
+    if rcx.state.marks.active_path {
+        let fill = if rcx.state.marks.active_parent {
+            strata_kit::slots::collection::active_parent_fill(look)
+        } else {
+            strata_kit::slots::collection::active_path_fill(look)
+        };
+        src_over(fill, bg)
+    } else if rcx.state.selected || rcx.state.drop_target {
+        src_over(rune_kit::TableStyle::from_kit(&look.kit).selected, bg)
+    } else {
+        bg
+    }
+}
+
+fn list_chip_spec(points: f32, rcx: &RowCx<'_>, chip: ResolvedChip) -> ChipSpec {
+    let is_icon = !chip.dot && chip.icon.is_some();
+    ChipSpec {
+        container: points,
+        diameter: if is_icon {
+            LIST_CHIP_DIAMETER
+        } else {
+            LIST_DOT_DIAMETER
+        },
+        ring: LIST_CHIP_RING,
+        glyph: if is_icon { LIST_CHIP_GLYPH } else { 0.0 },
+        cutout: chip.cutout.unwrap_or_else(|| row_chip_cutout(rcx)),
+    }
+}
+
+type BadgeAccess<S> = (
+    Rc<dyn Fn(&S, &RowCx<'_>) -> u64>,
+    Rc<dyn Fn(&S, &RowCx<'_>) -> Option<CornerBadge>>,
+);
 type DragPredicate<S> = Rc<dyn Fn(&S) -> bool>;
 
 /// `thumb` over `icon` in a `w × h` box: the icon centred underneath.
@@ -122,7 +253,22 @@ impl<S: 'static> IconSlot<S> {
         version: fn(&S, EntryId) -> u64,
         pixels: fn(&S, EntryId) -> Option<Pixels>,
     ) -> Self {
-        self.badge = Some((version, pixels));
+        self.badge = Some((
+            Rc::new(move |s: &S, rcx: &RowCx<'_>| version(s, rcx.entry.id)),
+            Rc::new(move |s: &S, rcx: &RowCx<'_>| pixels(s, rcx.entry.id).map(CornerBadge::Pixels)),
+        ));
+        self
+    }
+
+    /// Overlays an optional [`CornerBadge`] (raster pixels or vector chip/dot) in the bottom-right
+    /// corner of the slot. Vector chips paint outside row dimming so badges stay vivid on hidden
+    /// or dimmed entries.
+    pub fn corner_badge(
+        mut self,
+        version: impl Fn(&S, &RowCx<'_>) -> u64 + 'static,
+        badge: impl Fn(&S, &RowCx<'_>) -> Option<CornerBadge> + 'static,
+    ) -> Self {
+        self.badge = Some((Rc::new(version), Rc::new(badge)));
         self
     }
 
@@ -144,6 +290,8 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
             dragging,
         } = slot;
         let version_dragging = dragging.clone();
+        let version_badge = badge.as_ref().map(|(ver, _)| ver.clone());
+        let build_badge = badge.map(|(_, f)| f);
         Slot::new(
             move |s: &S, rcx: &RowCx<'_>| {
                 let mut h = std::hash::DefaultHasher::new();
@@ -163,8 +311,9 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                     };
                     ver.hash(&mut h);
                 }
-                badge
-                    .map_or(0, |(ver, _)| ver(s, rcx.entry.id))
+                version_badge
+                    .as_ref()
+                    .map_or(0, |ver| ver(s, rcx))
                     .hash(&mut h);
                 h.finish()
             },
@@ -181,17 +330,30 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                         }
                     });
                 let built = match thumb {
-                    Some(thumb) => picture(&thumb, glyph, points, points).key(ICON),
+                    Some(thumb) => picture(&thumb, glyph, points, points),
                     None => row()
-                        .key(ICON)
                         .w(points)
                         .h(points)
                         .center()
                         .a11y_hidden()
                         .child(glyph),
                 };
-                let px = badge.and_then(|(_, px_fn)| px_fn(s, rcx.entry.id));
-                dim_hidden(overlay_badge(built, px, (0.0, points), 1.0), rcx)
+                match build_badge.as_ref().and_then(|f| f(s, rcx)) {
+                    Some(CornerBadge::Chip(chip)) => {
+                        let container = el()
+                            .key(ICON)
+                            .w(points)
+                            .h(points)
+                            .a11y_hidden()
+                            .child(dim_hidden(built, rcx));
+                        overlay_chip(container, chip, list_chip_spec(points, rcx, chip))
+                    }
+                    Some(CornerBadge::Pixels(px)) => dim_hidden(
+                        overlay_badge(built.key(ICON), Some(px), (0.0, points), 1.0),
+                        rcx,
+                    ),
+                    None => dim_hidden(built.key(ICON), rcx),
+                }
             },
         )
     }
@@ -207,16 +369,16 @@ pub(crate) fn mark_icon(marks: crate::collection::element::RowMarks) -> Option<I
     }
 }
 
-/// The opacity of an entry's placeholder icon (before any hidden-entry dimming on the slot).
+/// The opacity of an entry's placeholder icon (before any hidden/dimmed opacity on the slot).
 pub fn icon_opacity(rcx: &RowCx<'_>, dim_files: bool) -> f32 {
     let marked = mark_icon(rcx.state.marks).is_some();
     let base = file_icon_opacity(rcx.look, rcx.entry.kind, marked, dim_files);
-    if !rcx.entry.hidden {
+    let dim = entry_dim_opacity(rcx);
+    if dim >= 1.0 {
         return base;
     }
-    let hidden = strata_kit::slots::collection::hidden_opacity(rcx.look);
-    if hidden > base && hidden > 0.0 {
-        base / hidden
+    if dim > base && dim > 0.0 {
+        base / dim
     } else {
         1.0
     }

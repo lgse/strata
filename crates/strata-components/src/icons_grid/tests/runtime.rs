@@ -643,3 +643,102 @@ fn hidden_tiles_dim_content_while_keeping_selection_frame_opaque() {
     assert!((opacity_of(&rt, 2, crate::thumbnails::GLYPH) - file_dim).abs() < 1e-3);
     assert!((opacity_of(&rt, 3, crate::thumbnails::GLYPH) - 1.0).abs() < 1e-3);
 }
+
+#[test]
+fn icons_grid_corner_badge_chip_stays_vivid_while_hidden_and_dimmed_tiles_dim_non_multiplicatively()
+{
+    use crate::collection::element::RowMarks;
+    use crate::thumbnails::{BADGE, CornerBadge, ResolvedChip};
+    use strata_kit::icons::IconName;
+
+    struct ChipHost {
+        src: ListSource,
+        coll: CollectionState,
+        grid: IconsGridState,
+        look: Look,
+        size: f32,
+    }
+    let host = ChipHost {
+        src: ListSource::new(vec![
+            ListEntry::new(EntryId::new(1), "ignored.tmp", EntryKind::File, ""),
+            {
+                let mut e = ListEntry::new(EntryId::new(2), ".env", EntryKind::File, "");
+                e.hidden = true;
+                e
+            },
+        ]),
+        coll: CollectionState::new(),
+        grid: IconsGridState::new(),
+        look: Look::fallback(false),
+        size: 96.0,
+    };
+    let mut rt = Runtime::new(
+        host,
+        |s: &ChipHost, _: &mut Cx<ChipHost>| {
+            IconsGrid::new(
+                "grid",
+                |_s: &ChipHost| {
+                    Collection::new(
+                        "grid",
+                        |s: &ChipHost| (&s.src, &s.coll),
+                        |s: &mut ChipHost| (&s.src, &mut s.coll),
+                        |s: &ChipHost| &s.look,
+                        |_: &ChipHost| 1,
+                    )
+                    .marks(|_: &ChipHost, id| RowMarks {
+                        dimmed: id.get() == 1 || id.get() == 2,
+                        ..RowMarks::default()
+                    })
+                },
+                |s: &ChipHost| IconsParts {
+                    source: &s.src,
+                    collection: &s.coll,
+                    grid: &s.grid,
+                    size: s.size,
+                    listing: 1,
+                    look: &s.look,
+                    thumbs: None,
+                },
+                |s: &mut ChipHost| &mut s.grid,
+            )
+            .corner_badge(
+                |_: &ChipHost, _| 1,
+                |_: &ChipHost, rcx| {
+                    (rcx.entry.id.get() == 2).then(|| {
+                        CornerBadge::Chip(ResolvedChip {
+                            fill: rcx.look.kit.c.warning.fg,
+                            ink: rcx.look.ink_on(rcx.look.kit.c.warning.fg),
+                            icon: Some(rcx.look.icon(IconName::Rename)),
+                            dot: false,
+                            cutout: None,
+                        })
+                    })
+                },
+            )
+            .build(s)
+        },
+        (500.0, 400.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+
+    let opacity_of = |rt: &Runtime<ChipHost>, row_id: u64, key: &str| {
+        let needle = format!("/row-{row_id}/");
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.contains(&needle) && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key} in {needle}"))
+            .opacity
+    };
+    let hidden = strata_kit::slots::collection::hidden_opacity(&rt.state.look);
+    let dimmed = strata_kit::slots::collection::dimmed_opacity(&rt.state.look);
+    let both = hidden.min(dimmed).max(0.45);
+
+    assert!((opacity_of(&rt, 1, crate::thumbnails::GLYPH) - dimmed).abs() < 1e-4);
+    assert!((opacity_of(&rt, 2, crate::thumbnails::GLYPH) - both).abs() < 1e-4);
+    assert!((opacity_of(&rt, 2, crate::collection::element::LABEL) - both).abs() < 1e-4);
+    assert!((opacity_of(&rt, 2, BADGE) - 1.0).abs() < 1e-4);
+}
