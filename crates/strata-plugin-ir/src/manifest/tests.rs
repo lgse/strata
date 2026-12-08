@@ -631,6 +631,18 @@ fn rejects_invalid_annotations_and_process_manifests() {
             "#,
         ),
         (
+            "non-finite default_sort_rank",
+            r#"
+            id = "a.c"
+            name = "C"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            [annotations]
+            columns = [{ id = "c1", title = "One", default_sort_rank = nan }]
+            "#,
+        ),
+        (
             "process section without process capability",
             r#"
             id = "a.p"

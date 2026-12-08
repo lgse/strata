@@ -409,35 +409,8 @@ fn resolve_workspace_dir(
         )));
     }
 
-    let normalized_rel = validate_cwd_rel(cwd_rel)?;
-    let (original_dir, canonical_dir, sandbox_chdir) = if normalized_rel.as_os_str().is_empty() {
-        (
-            root.to_path_buf(),
-            canonical_root.clone(),
-            PathBuf::from(SANDBOX_WORKSPACE_DIR),
-        )
-    } else {
-        let joined = canonical_root.join(&normalized_rel);
-        let canon_dir = fs::canonicalize(&joined).map_err(|error| {
-            PluginProcessError::InvalidInputFile(format!(
-                "cannot resolve workspace cwd `{}`: {error}",
-                normalized_rel.display()
-            ))
-        })?;
-        if !canon_dir.starts_with(&canonical_root)
-            || !fs::metadata(&canon_dir).is_ok_and(|m| m.is_dir())
-        {
-            return Err(PluginProcessError::InvalidInputFile(format!(
-                "workspace cwd `{}` escapes workspace root or is not a directory",
-                normalized_rel.display()
-            )));
-        }
-        (
-            root.join(&normalized_rel),
-            canon_dir,
-            Path::new(SANDBOX_WORKSPACE_DIR).join(&normalized_rel),
-        )
-    };
+    let (original_dir, canonical_dir, sandbox_chdir) =
+        resolve_workspace_cwd(root, &canonical_root, cwd_rel)?;
 
     let mut resolved_extra = Vec::with_capacity(extra_ro_binds.len());
     for (host_path, sandbox_path) in extra_ro_binds {
@@ -452,6 +425,40 @@ fn resolve_workspace_dir(
         sandbox_chdir,
         extra_ro_binds: resolved_extra,
     })
+}
+
+fn resolve_workspace_cwd(
+    root: &Path,
+    canonical_root: &Path,
+    cwd_rel: &Path,
+) -> Result<(PathBuf, PathBuf, PathBuf), PluginProcessError> {
+    let normalized_rel = validate_cwd_rel(cwd_rel)?;
+    if normalized_rel.as_os_str().is_empty() {
+        return Ok((
+            root.to_path_buf(),
+            canonical_root.to_path_buf(),
+            PathBuf::from(SANDBOX_WORKSPACE_DIR),
+        ));
+    }
+    let joined = canonical_root.join(&normalized_rel);
+    let canon_dir = fs::canonicalize(&joined).map_err(|error| {
+        PluginProcessError::InvalidInputFile(format!(
+            "cannot resolve workspace cwd `{}`: {error}",
+            normalized_rel.display()
+        ))
+    })?;
+    if !canon_dir.starts_with(canonical_root) || !fs::metadata(&canon_dir).is_ok_and(|m| m.is_dir())
+    {
+        return Err(PluginProcessError::InvalidInputFile(format!(
+            "workspace cwd `{}` escapes workspace root or is not a directory",
+            normalized_rel.display()
+        )));
+    }
+    Ok((
+        root.join(&normalized_rel),
+        canon_dir,
+        Path::new(SANDBOX_WORKSPACE_DIR).join(&normalized_rel),
+    ))
 }
 
 fn validate_cwd_rel(cwd_rel: &Path) -> Result<PathBuf, PluginProcessError> {
@@ -595,8 +602,8 @@ fn rewrite_workspace_arg(arg: &str, ws: &BoundWorkspaceDir) -> String {
     } else if arg == "{root}" || matches_root {
         SANDBOX_WORKSPACE_DIR.to_owned()
     } else if arg.contains("{dir}") || arg.contains("{root}") {
-        arg.replace("{dir}", &sandbox_dir)
-            .replace("{root}", SANDBOX_WORKSPACE_DIR)
+        arg.replace("{root}", SANDBOX_WORKSPACE_DIR)
+            .replace("{dir}", &sandbox_dir)
     } else {
         arg.to_owned()
     }

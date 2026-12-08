@@ -175,7 +175,7 @@ impl ScopeWatcher {
         let scope_root = spec.scope_root.clone();
         let mut watched_non_recursive = HashSet::new();
         for dir in &spec.non_recursive_dirs {
-            if dir.is_dir() && self.acquire_dir_watch(dir) {
+            if !watched_non_recursive.contains(dir) && dir.is_dir() && self.acquire_dir_watch(dir) {
                 watched_non_recursive.insert(dir.clone());
             }
         }
@@ -187,7 +187,7 @@ impl ScopeWatcher {
             self.note_recursive_cap(&scope_root, max_rec);
         }
         for dir in rec_dirs.dirs {
-            if self.acquire_dir_watch(&dir) {
+            if !watched_recursive.contains(&dir) && self.acquire_dir_watch(&dir) {
                 watched_recursive.insert(dir);
             }
         }
@@ -496,39 +496,59 @@ fn handle_notify_event(
     let mut woke = false;
 
     for path in &event.paths {
-        if is_transient_lock_file(path) && !is_rename {
-            continue;
-        }
-        let is_dir = path.is_dir();
-        for (scope_root, matcher) in guard.iter() {
-            let matched = matcher
-                .match_paths
-                .iter()
-                .any(|target| path == target || path.starts_with(target));
-            let new_recursive_dir = is_dir
-                .then(|| {
-                    matcher
-                        .recursive_dirs
-                        .iter()
-                        .any(|r| path.starts_with(r))
-                        .then(|| path.clone())
-                })
-                .flatten();
-            if matched || new_recursive_dir.is_some() {
-                let _ = raw_tx.send(RawScopeSignal {
-                    scope_root: scope_root.clone(),
-                    dirty: matched,
-                    new_recursive_dir,
-                });
-                if matched && !woke {
-                    woke = true;
-                    if let Some(cb) = wake {
-                        cb();
-                    }
-                }
+        if dispatch_path_event(path, is_rename, &guard, raw_tx) && !woke {
+            woke = true;
+            if let Some(cb) = wake {
+                cb();
             }
         }
     }
+}
+
+fn dispatch_path_event(
+    path: &Path,
+    is_rename: bool,
+    matchers: &HashMap<PathBuf, ScopeMatcher>,
+    raw_tx: &Sender<RawScopeSignal>,
+) -> bool {
+    let is_non_rename_lock = is_transient_lock_file(path) && !is_rename;
+    let is_dir = path.is_dir();
+    let mut sent = false;
+
+    for (scope_root, matcher) in matchers {
+        let matched = matches_scope_path(path, &matcher.match_paths, is_non_rename_lock);
+        let new_recursive_dir = is_dir
+            .then(|| {
+                matcher
+                    .recursive_dirs
+                    .iter()
+                    .any(|root| path.starts_with(root))
+                    .then(|| path.to_path_buf())
+            })
+            .flatten();
+        if !matched && new_recursive_dir.is_none() {
+            continue;
+        }
+        let _ = raw_tx.send(RawScopeSignal {
+            scope_root: scope_root.clone(),
+            dirty: matched,
+            new_recursive_dir,
+        });
+        sent = true;
+    }
+    sent
+}
+
+fn matches_scope_path(path: &Path, match_paths: &[PathBuf], is_non_rename_lock: bool) -> bool {
+    match_paths.iter().any(|target| {
+        if path == target {
+            true
+        } else if is_non_rename_lock {
+            false
+        } else {
+            path.starts_with(target)
+        }
+    })
 }
 
 fn is_transient_lock_file(path: &Path) -> bool {

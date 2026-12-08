@@ -457,6 +457,57 @@ fn workspace_dir_scope_binds_chdir_rewrites_args_and_applies_host_env_after_filt
 }
 
 #[test]
+fn workspace_arg_rewriting_preserves_literal_root_subdir_and_sibling_prefix_args() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo_root = tmp.path().join("repo");
+    let literal_root_sub = repo_root.join("{root}");
+    let normal_sub = repo_root.join("crates/app");
+    fs::create_dir_all(&literal_root_sub).expect("create {root} subdir");
+    fs::create_dir_all(&normal_sub).expect("create normal subdir");
+
+    let literal_scope = ProcessMountScope::WorkspaceDir {
+        root: repo_root.clone(),
+        cwd_rel: PathBuf::from("{root}"),
+        extra_ro_binds: Vec::new(),
+    };
+    let resolved_literal = resolve_mount_scope(&literal_scope).expect("resolve {root} workspace");
+    let rewritten_literal = rewrite_args(
+        &[
+            "dir={dir},root={root}".into(),
+            "{dir}".into(),
+            "{root}".into(),
+            literal_root_sub.to_string_lossy().into_owned(),
+        ],
+        &resolved_literal,
+    )
+    .expect("rewrite literal {root} args");
+    assert_eq!(
+        rewritten_literal,
+        vec![
+            "dir=/workspace/{root},root=/workspace",
+            "/workspace/{root}",
+            "/workspace",
+            "/workspace/{root}",
+        ]
+    );
+
+    let root_sibling = format!("{}-sibling", repo_root.display());
+    let dir_sibling = format!("{}-sibling", normal_sub.display());
+    let normal_scope = ProcessMountScope::WorkspaceDir {
+        root: repo_root,
+        cwd_rel: PathBuf::from("crates/app"),
+        extra_ro_binds: Vec::new(),
+    };
+    let resolved_normal = resolve_mount_scope(&normal_scope).expect("resolve normal workspace");
+    let rewritten_normal = rewrite_args(
+        &[root_sibling.clone(), dir_sibling.clone()],
+        &resolved_normal,
+    )
+    .expect("rewrite sibling prefix args");
+    assert_eq!(rewritten_normal, vec![root_sibling, dir_sibling]);
+}
+
+#[test]
 fn rejects_unsafe_workspace_cwd_and_extra_ro_binds() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().join("repo");

@@ -44,7 +44,7 @@ pub const OPEN_INTERRUPT_BUDGET: Duration = Duration::from_millis(2_000);
 /// Saved user overrides supplied when discovering or loading plugins.
 #[derive(Debug, Clone, Default)]
 pub struct PluginLoadOptions {
-    /// Explicit enabled toggle (when `None`, defaults to `false` for `Bundled`, `true` for `User`).
+    /// Explicit enabled toggle (when `None`, follows `manifest.default_enabled` for `Bundled`, `true` for `User`).
     pub enabled: Option<bool>,
     /// Explicit `override_builtin` toggle (when `None`, falls back to manifest setting).
     pub override_builtin: Option<bool>,
@@ -234,58 +234,12 @@ impl PluginManager {
         roots: &[(PathBuf, PluginSource)],
         options_by_id: &BTreeMap<String, PluginLoadOptions>,
     ) -> Vec<LuauError> {
-        let record_invalid = kind_filter != Some(PluginKind::Annotations);
-        let mut errors = Vec::new();
-        let mut valid_candidates: BTreeMap<String, (PathBuf, PluginSource, PluginManifest)> =
-            BTreeMap::new();
-
+        let mut state = DiscoveryState::new(kind_filter != Some(PluginKind::Annotations));
         for (root, source) in roots {
-            if !root.is_dir() {
-                continue;
-            }
-            let subdirs = match collect_sorted_subdirs(root) {
-                Ok(dirs) => dirs,
-                Err(err) => {
-                    if record_invalid {
-                        errors.push(err);
-                    }
-                    continue;
-                }
-            };
-            for plugin_dir in subdirs {
-                let manifest_path = plugin_dir.join("manifest.toml");
-                if !manifest_path.is_file() {
-                    continue;
-                }
-                match load_manifest_file(&manifest_path) {
-                    Ok(manifest) => {
-                        let replace = match valid_candidates.get(&manifest.id) {
-                            None => true,
-                            Some((_, existing_src, _)) => {
-                                *source == PluginSource::User
-                                    || *existing_src == PluginSource::Bundled
-                            }
-                        };
-                        if replace {
-                            valid_candidates
-                                .insert(manifest.id.clone(), (plugin_dir, *source, manifest));
-                        }
-                    }
-                    Err(luau_err) => {
-                        if record_invalid {
-                            self.record_invalid_manifest(
-                                &plugin_dir,
-                                *source,
-                                &luau_err.to_string(),
-                            );
-                            errors.push(luau_err);
-                        }
-                    }
-                }
-            }
+            self.scan_discovery_root(root, *source, &mut state);
         }
 
-        for (id, (dir, source, manifest)) in valid_candidates {
+        for (id, (dir, source, manifest)) in state.valid_candidates {
             if let Some(required_kind) = kind_filter
                 && !manifest.has_kind(required_kind)
             {
@@ -293,11 +247,45 @@ impl PluginManager {
             }
             let opts = options_by_id.get(&id).cloned().unwrap_or_default();
             if let Err(err) = self.instantiate_manifest(manifest, &dir, source, opts) {
-                errors.push(err);
+                state.errors.push(err);
             }
         }
 
-        errors
+        state.errors
+    }
+
+    fn scan_discovery_root(
+        &mut self,
+        root: &Path,
+        source: PluginSource,
+        state: &mut DiscoveryState,
+    ) {
+        if !root.is_dir() {
+            return;
+        }
+        let subdirs = match collect_sorted_subdirs(root) {
+            Ok(dirs) => dirs,
+            Err(err) => {
+                if state.record_invalid {
+                    state.errors.push(err);
+                }
+                return;
+            }
+        };
+        for plugin_dir in subdirs {
+            let manifest_path = plugin_dir.join("manifest.toml");
+            if !manifest_path.is_file() {
+                continue;
+            }
+            match load_manifest_file(&manifest_path) {
+                Ok(manifest) => state.insert_candidate(plugin_dir, source, manifest),
+                Err(luau_err) if state.record_invalid => {
+                    self.record_invalid_manifest(&plugin_dir, source, &luau_err.to_string());
+                    state.errors.push(luau_err);
+                }
+                Err(_) => {}
+            }
+        }
     }
 
     /// Reloads a plugin's `manifest.toml` and entry script in a fresh sandboxed VM.
@@ -750,36 +738,7 @@ impl PluginManager {
             return Ok(None);
         }
 
-        let mut merged_config = inst.merged_settings();
-        for (k, v) in &ctx.config {
-            merged_config.insert(k.clone(), v.clone());
-        }
-        {
-            let mut cfg_guard = inst
-                .shared_config
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *cfg_guard = merged_config.clone();
-        }
-
-        let (entries, entries_truncated) = if ctx.entries.len() > MAX_ANNOTATE_INPUT_ENTRIES {
-            (ctx.entries[..MAX_ANNOTATE_INPUT_ENTRIES].to_vec(), true)
-        } else {
-            (ctx.entries.clone(), ctx.entries_truncated)
-        };
-        let effective_ctx = DirectoryAnnotateCtx {
-            dir: ctx.dir.clone(),
-            scope_root: ctx.scope_root.clone(),
-            rel_dir: ctx.rel_dir.clone(),
-            scope_epoch: ctx.scope_epoch,
-            matched_children: ctx.matched_children.clone(),
-            present_watch_paths: ctx.present_watch_paths.clone(),
-            entries,
-            entries_truncated,
-            config: merged_config,
-            trigger: ctx.trigger,
-        };
-
+        let effective_ctx = build_annotate_ctx(inst, ctx);
         let Some(lua) = inst.lua.as_ref() else {
             return Ok(None);
         };
@@ -1044,6 +1003,35 @@ impl PluginManager {
     }
 }
 
+struct DiscoveryState {
+    record_invalid: bool,
+    valid_candidates: BTreeMap<String, (PathBuf, PluginSource, PluginManifest)>,
+    errors: Vec<LuauError>,
+}
+
+impl DiscoveryState {
+    fn new(record_invalid: bool) -> Self {
+        Self {
+            record_invalid,
+            valid_candidates: BTreeMap::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    fn insert_candidate(&mut self, dir: PathBuf, source: PluginSource, manifest: PluginManifest) {
+        let replace = self
+            .valid_candidates
+            .get(&manifest.id)
+            .is_none_or(|(_, existing_src, _)| {
+                source == PluginSource::User || *existing_src == PluginSource::Bundled
+            });
+        if replace {
+            self.valid_candidates
+                .insert(manifest.id.clone(), (dir, source, manifest));
+        }
+    }
+}
+
 fn merge_panel_ctx(inst: &PluginInstance, ctx: &PanelCtx) -> PanelCtx {
     let mut merged = inst.merged_settings();
     for (k, v) in &ctx.config {
@@ -1054,6 +1042,37 @@ fn merge_panel_ctx(inst: &PluginInstance, ctx: &PanelCtx) -> PanelCtx {
         config: merged,
         find_query: ctx.find_query.clone(),
         wrap: ctx.wrap,
+    }
+}
+
+fn build_annotate_ctx(inst: &PluginInstance, ctx: &DirectoryAnnotateCtx) -> DirectoryAnnotateCtx {
+    let mut merged_config = inst.merged_settings();
+    for (k, v) in &ctx.config {
+        merged_config.insert(k.clone(), v.clone());
+    }
+    {
+        let mut cfg_guard = inst
+            .shared_config
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *cfg_guard = merged_config.clone();
+    }
+    let (entries, entries_truncated) = if ctx.entries.len() > MAX_ANNOTATE_INPUT_ENTRIES {
+        (ctx.entries[..MAX_ANNOTATE_INPUT_ENTRIES].to_vec(), true)
+    } else {
+        (ctx.entries.clone(), ctx.entries_truncated)
+    };
+    DirectoryAnnotateCtx {
+        dir: ctx.dir.clone(),
+        scope_root: ctx.scope_root.clone(),
+        rel_dir: ctx.rel_dir.clone(),
+        scope_epoch: ctx.scope_epoch,
+        matched_children: ctx.matched_children.clone(),
+        present_watch_paths: ctx.present_watch_paths.clone(),
+        entries,
+        entries_truncated,
+        config: merged_config,
+        trigger: ctx.trigger,
     }
 }
 

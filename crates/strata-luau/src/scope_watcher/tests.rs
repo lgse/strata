@@ -159,3 +159,60 @@ fn enforces_lru_root_cap_recursive_dir_cap_and_shared_dir_refcounting() {
     capped.sync_scopes(Vec::new());
     assert_eq!(capped.active_scope_count(), 0);
 }
+
+#[test]
+fn duplicate_non_recursive_dirs_do_not_leak_watch_refcounts() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("repo");
+    let meta_dir = root.join("meta");
+    fs::create_dir_all(&meta_dir).expect("create dirs");
+
+    let mut watcher =
+        ScopeWatcher::with_config(Duration::from_millis(30), 4, None).expect("watcher");
+    watcher.watch_scope(ScopeWatchSpec {
+        scope_root: root.clone(),
+        non_recursive_dirs: vec![meta_dir.clone(), meta_dir.clone()],
+        recursive_dirs: Vec::new(),
+        match_paths: vec![meta_dir.join("HEAD")],
+        max_recursive_dirs: 8,
+    });
+    assert_eq!(watcher.dir_refcounts.get(&meta_dir), Some(&1));
+
+    watcher.unwatch_scope(&root);
+    assert!(
+        watcher.dir_refcounts.is_empty(),
+        "unwatch_scope must release all refcounts without leaking duplicates"
+    );
+}
+
+#[test]
+fn explicit_lock_match_path_triggers_while_prefix_sibling_lock_files_stay_ignored() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("repo");
+    let watched_dir = root.join("watched");
+    let exact_lock = root.join("Cargo.lock");
+    fs::create_dir_all(&watched_dir).expect("create watched dir");
+
+    let mut watcher =
+        ScopeWatcher::with_config(Duration::from_millis(40), 4, None).expect("watcher");
+    watcher.watch_scope(ScopeWatchSpec {
+        scope_root: root.clone(),
+        non_recursive_dirs: vec![root.clone(), watched_dir.clone()],
+        recursive_dirs: Vec::new(),
+        match_paths: vec![exact_lock.clone(), watched_dir.clone()],
+        max_recursive_dirs: 8,
+    });
+
+    // Transient sibling .lock file matched only via directory prefix must be ignored.
+    fs::write(watched_dir.join("temp.lock"), b"tmp").expect("write transient lock");
+    thread::sleep(Duration::from_millis(90));
+    assert!(
+        watcher.drain_ready().is_empty(),
+        "prefix-matched transient .lock file must remain ignored"
+    );
+
+    // Explicit exact .lock path in match_paths must trigger on direct write.
+    fs::write(&exact_lock, b"version = 4\n").expect("write Cargo.lock");
+    let ready = wait_for_ready(&mut watcher, Duration::from_secs(2));
+    assert_eq!(ready, vec![root]);
+}
