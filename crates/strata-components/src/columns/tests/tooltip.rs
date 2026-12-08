@@ -514,8 +514,8 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
     rt.frame(1.0 / 60.0);
     assert!(find_in(&rt, 1, super::super::keys::SUBTLE_BADGE).is_some());
 
-    // ColumnsView::name_color tints unselected row 1 via depth-bridging while selected row 3
-    // falls back to text_base; bumping tint_ver invalidates the row memo and restores text_base.
+    // ColumnsView::name_color tints both unselected row 1 and selected row 3 via depth-bridging;
+    // bumping tint_ver invalidates the row memo and restores text_base.
     let to_srgb = |c: f32| {
         if c <= 0.003_130_8 {
             c * 12.92
@@ -552,10 +552,8 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
     );
     let row3_selected = glyph_colors_in(&rt, 3);
     assert!(
-        !row3_selected.is_empty()
-            && row3_selected.iter().all(|&c| matches_color(c, base))
-            && !row3_selected.iter().any(|&c| matches_color(c, warn)),
-        "selected row 3 must suppress semantic name_color and fall back to text_base"
+        !row3_selected.is_empty() && row3_selected.iter().all(|&c| matches_color(c, warn)),
+        "selected row 3 must preserve semantic ColumnsView::name_color tint"
     );
 
     rt.update(|s, tx| {

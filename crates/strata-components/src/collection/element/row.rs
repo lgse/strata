@@ -890,10 +890,6 @@ fn default_icon(rcx: &RowCx<'_>) -> El {
 }
 
 fn resolve_name_color<S>(cfg: &Config<S>, s: &S, rcx: &RowCx<'_>) -> Option<rune::Color> {
-    let state = rcx.state;
-    if state.selected || state.drop_target || state.marks.active_path {
-        return None;
-    }
     cfg.name_color
         .as_ref()
         .and_then(|slot| (slot.build)(s, rcx))

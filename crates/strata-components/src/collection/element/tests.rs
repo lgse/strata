@@ -859,8 +859,7 @@ fn entry_dim_opacity_combines_hidden_and_dimmed_without_multiplying_and_respects
 }
 
 #[test]
-fn name_color_tints_unselected_labels_preserves_matches_and_suppresses_on_selected_or_active_path()
-{
+fn name_color_tints_labels_across_selection_and_active_path_and_preserves_matches() {
     use crate::contract::{EntryKind, ListEntry, ListSource};
 
     struct TintHost {
@@ -963,13 +962,14 @@ fn name_color_tints_unselected_labels_preserves_matches_and_suppresses_on_select
             && c1.iter().any(|&c| matches_color(c, match_ink)),
         "unselected row must preserve match highlight alongside semantic name tint; got={c1:?} warn={warn:?} match_ink={match_ink:?}"
     );
-    // Selected row 2 and active_path row 3: suppress warning tint, fall back to text_base.
+    // Selected row 2 and active_path row 3: keep semantic warning tint on Strata's translucent
+    // selection wash alongside match highlights.
     for row_id in [2, 3] {
         let cs = glyph_colors_in(&rt, row_id);
         assert!(
-            cs.iter().any(|&c| matches_color(c, base))
-                && !cs.iter().any(|&c| matches_color(c, warn)),
-            "row {row_id} must suppress semantic name tint for contrast"
+            cs.iter().any(|&c| matches_color(c, warn))
+                && cs.iter().any(|&c| matches_color(c, match_ink)),
+            "row {row_id} must preserve semantic name tint alongside match highlight; got={cs:?}"
         );
     }
 

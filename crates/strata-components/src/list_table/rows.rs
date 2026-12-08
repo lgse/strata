@@ -172,14 +172,11 @@ fn cells<S: 'static>(
 pub(super) fn resolve_cell_color(
     color: Option<CellColor>,
     muted: bool,
-    rcx: &RowCx<'_>,
+    _rcx: &RowCx<'_>,
     fonts: &Fonts,
 ) -> Color {
-    let selected = rcx.state.selected || rcx.state.drop_target;
     match color {
-        Some(CellColor::Fixed(c)) => c,
-        Some(CellColor::Semantic(_)) if selected => fonts.base,
-        Some(CellColor::Semantic(c)) => c,
+        Some(CellColor::Fixed(c) | CellColor::Semantic(c)) => c,
         None if muted => fonts.muted,
         None => fonts.base,
     }

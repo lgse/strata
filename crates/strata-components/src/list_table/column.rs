@@ -101,8 +101,7 @@ impl Cell {
         self
     }
 
-    /// A semantic colour (a Kit token) used on unselected rows; falls back to the base text
-    /// colour on selected and drop-target rows for contrast.
+    /// A semantic colour (a Kit token) preserved across unselected and selected rows.
     pub fn semantic_color(mut self, c: Color) -> Self {
         self.color = Some(CellColor::Semantic(c));
         self

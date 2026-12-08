@@ -260,11 +260,11 @@ fn default_sort_dir_and_semantic_cell_color_contrast_behavior() {
     );
     assert_eq!(
         rows::resolve_cell_color(semantic.color, semantic.muted, &sel, &fonts),
-        base
+        warn
     );
     assert_eq!(
         rows::resolve_cell_color(semantic.color, semantic.muted, &drop, &fonts),
-        base
+        warn
     );
     assert_eq!(
         rows::resolve_cell_color(fixed.color, fixed.muted, &sel, &fonts),
@@ -274,4 +274,5 @@ fn default_sort_dir_and_semantic_cell_color_contrast_behavior() {
         rows::resolve_cell_color(muted_cell.color, muted_cell.muted, &unsel, &fonts),
         muted
     );
+    assert_eq!(rows::resolve_cell_color(None, false, &unsel, &fonts), base);
 }

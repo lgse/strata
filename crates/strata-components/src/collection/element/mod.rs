@@ -336,7 +336,7 @@ impl<S: 'static> Collection<S> {
         self
     }
 
-    /// Optional semantic foreground colour for the default label when unselected.
+    /// Optional semantic foreground colour for the default label.
     pub fn name_color(mut self, slot: NameColorSlot<S>) -> Self {
         self.cfg.name_color = Some(slot);
         self
