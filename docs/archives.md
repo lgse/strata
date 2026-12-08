@@ -90,13 +90,14 @@ retry never merges into it. An archive with several top-level entries is
 extracted into the next numbered folder; a single entry lands in the
 destination under its own name, as usual.
 
-`.tar.gz` archives are read to the end of the gzip stream, including every
-gzip member that parallel compressors such as pigz write, so each member's
-CRC32 and length trailer is verified. A mismatch or a truncated trailer is
-reported as a damaged archive. Zero bytes after the last member, as tape
-blocking or `dd` leave them, are padding rather than damage; any other
-trailing bytes are reported as a damaged archive. Members already written are
-kept as described above, but their contents are unverified.
+Compressed tar archives (`.tar.gz`, `.tar.xz`, `.tar.zst`, `.tar.bz2` and
+their aliases) are read to the end of the compressed stream, including
+concatenated gzip members, xz streams, zstd frames and bzip2 streams, so end
+markers and any checksums the format carries are verified. A mismatch,
+truncation or trailing garbage is reported as a damaged archive. Zero bytes
+after the last gzip member, as tape blocking or `dd` leave them, are padding
+rather than damage. Members already written are kept as described above, but
+damage after them cannot be rolled back.
 
 ## Links, permissions and times
 
@@ -140,10 +141,15 @@ such as sshfs apply it to the target.
 **Extract here** and **Extract to…** in the item context menu, the 10xer `; e`
 and `; E` chords, and extraction on Enter or double-click apply only to a
 regular file, or a symlink to one, with a local path and a recognised archive
-extension. A folder named `photos.zip` opens like any other folder and offers
-no Extract actions. FIFOs, sockets, devices, and broken links named like
-archives are not extracted either; activation opens them externally and the
-chords report "Not an archive".
+extension. Recognised archives are ZIP (including `.skill`), 7z, RAR, TAR,
+compressed TAR (`.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, and
+`.tar.bz2`/`.tbz`/`.tbz2`), and single compressed files (`.gz`, `.xz`, `.zst`,
+and `.bz2`). A single compressed file extracts to the same name without that
+compression suffix, using the conflict and cleanup rules above. A compound
+TAR name remains a TAR archive. A folder named `photos.zip` opens like any
+other folder and offers no Extract actions. FIFOs, sockets, devices, and
+broken links named like archives are not extracted either; activation opens
+them externally and the chords report "Not an archive".
 
 ### Several archives at once
 

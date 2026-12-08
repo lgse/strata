@@ -88,7 +88,10 @@ pub fn error_detail(text: String) -> String {
 }
 
 fn error_detail_in(locale: &str, text: String) -> String {
-    if !matches!(locale, "fr" | "es" | "it" | "pt-BR" | "hu" | "ru" | "vi") {
+    if !matches!(
+        locale,
+        "fr" | "es" | "it" | "pt-BR" | "hu" | "tr" | "ru" | "vi"
+    ) {
         return text;
     }
     let mut chars = text.chars();
@@ -97,7 +100,8 @@ fn error_detail_in(locale: &str, text: String) -> String {
         (Some(first), second)
             if first.is_uppercase() && !second.is_some_and(char::is_uppercase) =>
         {
-            first.to_lowercase().chain(text.chars().skip(1)).collect()
+            crate::i18n::lowercase_in(locale, first.encode_utf8(&mut [0; 4]))
+                + &text[first.len_utf8()..]
         }
         _ => text,
     }

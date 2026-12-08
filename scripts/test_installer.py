@@ -1011,6 +1011,7 @@ exit 23
             ("ko", "C.UTF-8", f"설치 위치: {path}"),
             ("vi", "C.UTF-8", f"Cài đặt vào {path}"),
             ("it", "C.UTF-8", f"Installa in {path}"),
+            ("tr_TR.UTF-8", "C.UTF-8", f"Kurulacak konum: {path}"),
             ("ru", "C.UTF-8", f"Установить в {path}"),
             ("zh_CN", "C.UTF-8", f"安装到 {path}"),
             ("zh_TW", "C.UTF-8", f"安裝到 {path}"),

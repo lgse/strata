@@ -49,6 +49,8 @@ pub struct ReferenceLabels {
     pub matches: Rc<dyn Fn(usize) -> String>,
     /// The note at the bottom, hint by hint; it wraps only between hints, after a "·".
     pub note: Vec<String>,
+    /// A section title as its heading, in capitals: "Files" → "FILES".
+    pub heading: Rc<dyn Fn(&str) -> String>,
 }
 
 impl fmt::Debug for ReferenceLabels {
@@ -84,6 +86,7 @@ impl Default for ReferenceLabels {
                 }
             }),
             note: note(&ReferenceKeys::default(), chord_label),
+            heading: Rc::new(str::to_uppercase),
         }
     }
 }

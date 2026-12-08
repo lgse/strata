@@ -237,8 +237,17 @@ fn spans_math_grammars_find_folding_and_selection() {
             .collect::<Vec<_>>(),
         ["vala"]
     );
-    let fold = "aİb ẞtraße ÉCLAT";
-    for (q, want) in [("ßtraße", "ẞtraße"), ("ai", "aİ"), ("éclat", "ÉCLAT")] {
+    let fold = "aİb ẞtraße ÉCLAT kapalı";
+    for (q, want) in [
+        ("ßtraße", "ẞtraße"),
+        ("ai", "aİ"),
+        ("aİ", "aİ"),
+        ("ib", "İb"),
+        ("éclat", "ÉCLAT"),
+        ("kapalı", "kapalı"),
+        ("KAPALI", "kapalı"),
+        ("kapali", "kapalı"),
+    ] {
         assert_eq!(
             match_ranges(fold, q)
                 .into_iter()

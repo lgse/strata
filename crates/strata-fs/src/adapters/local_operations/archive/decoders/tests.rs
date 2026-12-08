@@ -28,7 +28,7 @@ use super::{
     extract_zip_from_archive,
 };
 use crate::{
-    model::Location,
+    model::{ArchiveLayout, Location},
     services::{ArchiveFormat, TransferReport},
 };
 
@@ -84,8 +84,8 @@ impl<'a> Decoder<'a> {
             .or_else(|| archive.file_name().and_then(OsStr::to_str))
             .unwrap_or("archive");
         let mut report = TransferReport::default();
-        match self.format {
-            ArchiveFormat::Zip => {
+        match self.format.layout() {
+            ArchiveLayout::Zip => {
                 let mut z =
                     zip::ZipArchive::new(fs::File::open(archive).map_err(super::archive_failed)?)
                         .map_err(super::zip_error)?;
@@ -99,7 +99,7 @@ impl<'a> Decoder<'a> {
                     &mut report,
                 )
             }
-            ArchiveFormat::SevenZ => extract_7z_from_reader(
+            ArchiveLayout::SevenZ => extract_7z_from_reader(
                 fs::File::open(archive).map_err(super::archive_failed)?,
                 destination,
                 name,
@@ -110,16 +110,16 @@ impl<'a> Decoder<'a> {
                 &self.cancelled,
                 &mut report,
             ),
-            ArchiveFormat::Tar | ArchiveFormat::TarGz => extract_tar(
+            ArchiveLayout::Tar(compression) => extract_tar(
                 archive,
                 destination,
                 name,
-                self.format == ArchiveFormat::TarGz,
+                compression,
                 &self.progress,
                 &self.cancelled,
                 &mut report,
             ),
-            ArchiveFormat::Rar => unreachable!(),
+            ArchiveLayout::Rar | ArchiveLayout::Single(_) => unreachable!(),
         }
     }
 
@@ -137,17 +137,17 @@ fn write_files(
     format: ArchiveFormat,
     entries: &[(&str, &[u8])],
 ) -> Result<(), Box<dyn Error>> {
-    match format {
-        ArchiveFormat::Zip => write_zip(archive, entries),
-        ArchiveFormat::SevenZ => write_7z_entries(archive, entries),
-        ArchiveFormat::Tar | ArchiveFormat::TarGz => {
+    match format.layout() {
+        ArchiveLayout::Zip => write_zip(archive, entries),
+        ArchiveLayout::SevenZ => write_7z_entries(archive, entries),
+        ArchiveLayout::Tar(compression) => {
             let entries: Vec<_> = entries
                 .iter()
                 .map(|(n, c)| (tar::EntryType::Regular, *n, *c))
                 .collect();
-            write_tar_entries(archive, &entries, format == ArchiveFormat::TarGz)
+            write_tar_entries(archive, &entries, compression)
         }
-        ArchiveFormat::Rar => unreachable!(),
+        ArchiveLayout::Rar | ArchiveLayout::Single(_) => unreachable!(),
     }
 }
 
