@@ -1180,5 +1180,7 @@
   "API v%{version}": "API v%{version}",
   "Select %{name}": "Выбрать %{name}",
   "Reload %{name}": "Перезагрузить %{name}",
-  "Entry %{index}": "Запись %{index}"
+  "Entry %{index}": "Запись %{index}",
+  "Sorted by %{column}": "Сортировка: %{column}",
+  "Copied “%{text}”": "Скопировано «%{text}»"
 }

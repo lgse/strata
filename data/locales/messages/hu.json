@@ -1180,5 +1180,7 @@
   "API v%{version}": "API v%{version}",
   "Select %{name}": "%{name} kiválasztása",
   "Reload %{name}": "%{name} újratöltése",
-  "Entry %{index}": "%{index}. bejegyzés"
+  "Entry %{index}": "%{index}. bejegyzés",
+  "Sorted by %{column}": "%{column} szerint rendezve",
+  "Copied “%{text}”": "„%{text}” másolva"
 }

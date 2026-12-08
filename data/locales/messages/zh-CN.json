@@ -1180,5 +1180,7 @@
   "API v%{version}": "API v%{version}",
   "Select %{name}": "选择 %{name}",
   "Reload %{name}": "重新加载 %{name}",
-  "Entry %{index}": "条目 %{index}"
+  "Entry %{index}": "条目 %{index}",
+  "Sorted by %{column}": "按 %{column} 排序",
+  "Copied “%{text}”": "已复制“%{text}”"
 }
