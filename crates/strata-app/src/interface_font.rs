@@ -6,6 +6,10 @@
 //! with no Latin letters at all (a Thai or emoji font) leaves them to the bundled font. A
 //! family that maps only some of them breaks every word: Omarchy's logo font maps seven
 //! lowercase letters to blank glyphs, and an interface set in it loses exactly those.
+//!
+//! Rune's `installed_families` does not report what a family maps, so this builds a second
+//! font index beside Rune's. Replace it with Rune's own query once
+//! <https://github.com/anomalyco/rune/issues/4538> provides one.
 
 use std::{
     collections::HashMap,

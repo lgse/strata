@@ -29,6 +29,7 @@ docx-rs = { version = "0.4.22", default-features = false }
 fitparser = "0.12.0"
 flate2 = "1.1.10"
 # The font index Rune reads installed families from, with the features Rune builds it with.
+# Direct only until Rune reports a family's coverage (anomalyco/rune#4538).
 fontique = { version = "0.12", default-features = false, features = ["std", "system", "fontconfig-dlopen"] }
 frizbee = "0.13"
 futures-channel = "0.3.31"
