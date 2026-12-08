@@ -80,12 +80,12 @@ and opens them over Strata's native GIO/GVfs SFTP pipeline:
 id = "acme.asset-preview"
 name = "Asset Preview"
 version = "1.0.0"
-api_version = 2              # required; Strata plugin API version (1 or 2; annotations require 2)
+api_version = 3              # required; Strata plugin API version (1..=3; annotations >= 2, sidebar/unix_http >= 3)
 default_enabled = false      # optional; bundled-only default enable state (default false)
 description = "Inspects custom binary asset headers and thumbnails."
 entry = "init.luau"          # relative POSIX path inside the plugin directory
-kinds = ["preview"]          # "preview", "annotations", or both
-capabilities = ["clipboard"] # optional: "clipboard", "fs", "process", "timer"
+kinds = ["preview"]          # "preview", "annotations", "sidebar", or any combination
+capabilities = ["clipboard"] # optional: "clipboard", "fs", "process", "timer", "unix_http"
 
 [preview]
 # At least one of extensions, mime_types, or filename_globs is required.
@@ -132,10 +132,11 @@ options = [
 
 - `id`: non-empty ASCII matching `[A-Za-z0-9._-]` (cannot be `.` or `..`).
 - `api_version`: required positive integer declaring the Strata plugin API
-  version the plugin targets (currently `1..=2`; `"annotations"` plugins require
-  `api_version >= 2`). Missing or unsupported values isolate only that plugin
-  into `Error` health with a compatibility message listing the supported version
-  range.
+  version the plugin targets (currently `1..=3`; `"annotations"` plugins require
+  `api_version >= 2`, and `"sidebar"` plugins or the `"unix_http"` capability
+  require `api_version >= 3`). Missing or unsupported values isolate only that
+  plugin into `Error` health with a compatibility message listing the supported
+  version range.
 - `default_enabled`: optional boolean honored only for bundled first-party
   plugins when `plugins.toml` has no explicit override (default `false`).
 - `entry`: relative POSIX path staying inside the plugin directory (no `..`,
@@ -148,6 +149,12 @@ options = [
   `watch_root_paths`, `exclude_paths_setting`), up to 4 sortable List view
   columns (`[[annotations.columns]]`), and sandboxed subprocess mount scoping
   (`scope = "active_file" | "directory" | "ancestor_root"`, `allowed_programs`).
+- `[sidebar]` & `[unix_http]`: `api_version = 3` sections required when
+  `"sidebar"` is in `kinds` (`priority`, optional `refresh_interval_ms` in
+  `5,000..=3,600,000` ms, and `1..=4` `[[sidebar.sections]]` declarations) and
+  when `"unix_http"` is in `capabilities` (`1..=8` allowlisted absolute Unix
+  socket paths in `allowed_sockets` and `1..=16` exact GET paths in
+  `allowed_paths`).
 - `[[settings_schema]]`: generates per-plugin controls in **Settings → Plugins**
   and indexes them in Settings Search. Supported `type` values:
   - `bool` — toggle switch
@@ -348,8 +355,11 @@ return M
 
 Every plugin runs in a dedicated Luau VM configured with `StdLib::ALL_SAFE` and
 `sandbox(true)` (no `io`, `debug`, `package`, `dofile`, or `loadfile`), a
-**32 MiB** memory cap, and wall-clock CPU interrupt budgets (**2,000 ms** for
-`preview`/`open` and **50 ms** for `render`/`on_action`/`on_key`/`on_config_change`).
+**32 MiB** memory cap, and per-hook CPU / wall-clock interrupt budgets
+(**2,000 ms** for `preview`/`open`, **50 ms** for
+`render`/`on_action`/`on_key`/`on_config_change`, **500 ms** CPU /
+**10,000 ms** wall-clock for `annotate_directory`, and **500 ms** CPU /
+**8,000 ms** wall-clock for `sidebar_items`/`on_sidebar_action`).
 Unhandled errors, memory limits, or timeouts transition only the offending
 plugin to `Error` health with its traceback without crashing Strata.
 

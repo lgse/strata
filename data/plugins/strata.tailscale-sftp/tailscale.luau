@@ -38,6 +38,7 @@ type SortableItem = {
 
 local DEFAULT_PORT = 22
 local MAX_ITEM_ID_BYTES = 64
+local MAX_SIDEBAR_URI_BYTES = 1024
 
 local function trim(raw: string): string
 	return (string.match(raw, "^%s*(.-)%s*$") or "")
@@ -174,22 +175,74 @@ local function is_valid_ipv4(ip: string): boolean
 	if not a or not b or not c or not d then
 		return false
 	end
-	local na, nb, nc, nd = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
-	return na ~= nil
-		and nb ~= nil
-		and nc ~= nil
-		and nd ~= nil
-		and na <= 255
-		and nb <= 255
-		and nc <= 255
-		and nd <= 255
+	for _, oct in { a, b, c, d } do
+		if #oct > 1 and string.sub(oct, 1, 1) == "0" then
+			return false
+		end
+		local n = tonumber(oct)
+		if n == nil or n > 255 then
+			return false
+		end
+	end
+	return true
+end
+
+local function count_ipv6_groups(part: string, allow_ipv4_tail: boolean): number?
+	if #part == 0 then
+		return 0
+	end
+	if string.sub(part, 1, 1) == ":" or string.sub(part, -1) == ":" then
+		return nil
+	end
+	local tokens: { string } = {}
+	local start_idx = 1
+	while true do
+		local colon = string.find(part, ":", start_idx, true)
+		if colon then
+			table.insert(tokens, string.sub(part, start_idx, colon - 1))
+			start_idx = colon + 1
+		else
+			table.insert(tokens, string.sub(part, start_idx))
+			break
+		end
+	end
+	local groups = 0
+	for i, tok in tokens do
+		if allow_ipv4_tail and i == #tokens and string.find(tok, ".", 1, true) ~= nil then
+			if not is_valid_ipv4(tok) then
+				return nil
+			end
+			groups += 2
+		else
+			if #tok < 1 or #tok > 4 or string.match(tok, "^%x+$") == nil then
+				return nil
+			end
+			groups += 1
+		end
+	end
+	return groups
 end
 
 local function is_valid_ipv6(ip: string): boolean
 	if #ip < 2 or string.find(ip, ":", 1, true) == nil then
 		return false
 	end
-	return string.match(ip, "^[0-9A-Fa-f:%.]+$") ~= nil
+	if string.match(ip, "^[0-9A-Fa-f:%.]+$") == nil or string.find(ip, ":::", 1, true) ~= nil then
+		return false
+	end
+	local dbl_start, dbl_end = string.find(ip, "::", 1, true)
+	if dbl_start and dbl_end then
+		if string.find(ip, "::", dbl_end + 1, true) ~= nil then
+			return false
+		end
+		local left = string.sub(ip, 1, dbl_start - 1)
+		local right = string.sub(ip, dbl_end + 1)
+		local left_groups = count_ipv6_groups(left, false)
+		local right_groups = count_ipv6_groups(right, true)
+		return left_groups ~= nil and right_groups ~= nil and (left_groups + right_groups) < 8
+	end
+	local total = count_ipv6_groups(ip, true)
+	return total == 8
 end
 
 local function is_valid_dns_host(host: string): boolean
@@ -248,8 +301,9 @@ local function encode_username(raw: string?): string?
 	if #trimmed == 0 or string.sub(trimmed, 1, 1) == "-" then
 		return nil
 	end
-	-- Reject control characters or NUL in usernames.
-	if string.match(trimmed, "[%z\1-\31\127]") ~= nil then
+	-- Reject control characters, NUL, and userinfo delimiters forbidden by
+	-- Strata's URI validator (prevents inline password/auth_params smuggling).
+	if string.match(trimmed, "[%z\1-\31\127:;/@]") ~= nil then
 		return nil
 	end
 	return percent_encode_unreserved(trimmed)
@@ -326,10 +380,13 @@ function M.build_sftp_uri(spec: SftpUriSpec): string?
 	local port_suffix = if port and port ~= DEFAULT_PORT then ":" .. tostring(port) else ""
 	local path = M.normalize_remote_path(spec.path)
 
-	if userinfo then
-		return "sftp://" .. userinfo .. "@" .. authority_host .. port_suffix .. path
+	local uri = if userinfo
+		then "sftp://" .. userinfo .. "@" .. authority_host .. port_suffix .. path
+		else "sftp://" .. authority_host .. port_suffix .. path
+	if #uri > MAX_SIDEBAR_URI_BYTES then
+		return nil
 	end
-	return "sftp://" .. authority_host .. port_suffix .. path
+	return uri
 end
 
 function M.os_icon(raw_os: any): string

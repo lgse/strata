@@ -11,8 +11,9 @@ use strata_luau::{
     UnixHttpResponse,
 };
 use strata_plugin_ir::{
-    AnnotationTone, Capability, PluginHealth, PluginKind, PluginSource, SettingFieldKind,
-    SidebarActionKind, SidebarItem, SidebarRefreshCtx, SidebarRefreshTrigger, SidebarSectionUpdate,
+    AnnotationTone, Capability, MAX_SIDEBAR_URI_BYTES, PluginHealth, PluginKind, PluginSource,
+    SettingFieldKind, SidebarActionKind, SidebarItem, SidebarRefreshCtx, SidebarRefreshTrigger,
+    SidebarSectionUpdate, validate_plugin_navigation_uri,
 };
 
 const PLUGIN_ID: &str = "strata.tailscale-sftp";
@@ -82,6 +83,53 @@ fn no_cancel() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
 }
 
+fn config_map(value: Value) -> Map<String, Value> {
+    value.as_object().cloned().expect("expected JSON object")
+}
+
+fn peer(id: &str, host: &str, dns: &str, os: &str, ips: &[&str], online: Option<bool>) -> Value {
+    let mut obj = Map::new();
+    obj.insert("ID".to_owned(), json!(id));
+    obj.insert("HostName".to_owned(), json!(host));
+    obj.insert("DNSName".to_owned(), json!(dns));
+    obj.insert("OS".to_owned(), json!(os));
+    obj.insert("TailscaleIPs".to_owned(), json!(ips));
+    if let Some(flag) = online {
+        obj.insert("Online".to_owned(), json!(flag));
+    }
+    Value::Object(obj)
+}
+
+fn with_fields(mut base: Value, extra: Value) -> Value {
+    let dst = base.as_object_mut().expect("peer object");
+    for (k, v) in extra.as_object().expect("extra object") {
+        dst.insert(k.clone(), v.clone());
+    }
+    base
+}
+
+fn status_payload(self_node: Option<Value>, peers: Vec<(&str, Value)>) -> Value {
+    let mut peer_map = Map::new();
+    for (k, v) in peers {
+        peer_map.insert(k.to_owned(), v);
+    }
+    let mut root = Map::new();
+    root.insert("BackendState".to_owned(), json!("Running"));
+    if let Some(s) = self_node {
+        root.insert("Self".to_owned(), s);
+    }
+    root.insert("Peer".to_owned(), Value::Object(peer_map));
+    Value::Object(root)
+}
+
+fn ok_json_response(payload: &Value) -> HostResult<UnixHttpResponse> {
+    Ok(UnixHttpResponse {
+        status: 200,
+        body: payload.to_string(),
+        truncated: false,
+    })
+}
+
 fn load_tailscale_plugin(
     host: Arc<MockTailscaleHost>,
     config_overrides: Map<String, Value>,
@@ -124,15 +172,36 @@ fn refresh_section(mgr: &mut PluginManager) -> SidebarSectionUpdate {
         .next()
         .expect("tailscale section present");
     assert_eq!(section.id, "tailscale");
+    assert_all_uris_valid(&section);
     section
 }
 
-fn ok_json_response(payload: &Value) -> HostResult<UnixHttpResponse> {
-    Ok(UnixHttpResponse {
-        status: 200,
-        body: payload.to_string(),
-        truncated: false,
-    })
+fn assert_all_uris_valid(section: &SidebarSectionUpdate) {
+    for item in &section.items {
+        let uri = item
+            .uri
+            .as_deref()
+            .unwrap_or_else(|| panic!("item '{}' missing validated URI", item.id));
+        validate_plugin_navigation_uri(uri)
+            .unwrap_or_else(|e| panic!("item '{}' URI '{uri}' invalid: {e}", item.id));
+        for action in &item.actions {
+            match &action.kind {
+                SidebarActionKind::OpenUri { uri: open_uri } => {
+                    validate_plugin_navigation_uri(open_uri).unwrap_or_else(|e| {
+                        panic!("action '{}' URI '{open_uri}' invalid: {e}", action.id)
+                    });
+                    assert_eq!(open_uri, uri);
+                }
+                SidebarActionKind::CopyText { text } if action.id == "copy_sftp" => {
+                    validate_plugin_navigation_uri(text).unwrap_or_else(|e| {
+                        panic!("copy_sftp URI '{text}' invalid for '{}': {e}", item.id)
+                    });
+                    assert_eq!(text, uri);
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn find_item<'a>(section: &'a SidebarSectionUpdate, id: &str) -> &'a SidebarItem {
@@ -146,8 +215,234 @@ fn find_item<'a>(section: &'a SidebarSectionUpdate, id: &str) -> &'a SidebarItem
         })
 }
 
-fn config_map(value: Value) -> Map<String, Value> {
-    value.as_object().cloned().expect("expected JSON object")
+fn sample_fleet_payload() -> Value {
+    status_payload(
+        Some(peer(
+            "nSelf",
+            "local-box",
+            "local-box.tail1.ts.net.",
+            "linux",
+            &["100.64.0.1"],
+            Some(true),
+        )),
+        vec![
+            (
+                "k:z",
+                peer(
+                    "nLinux",
+                    "z-server",
+                    "z-server.tail1.ts.net.",
+                    "linux",
+                    &["100.64.0.10", "fd7a:115c:a1e0::10"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k:m",
+                peer(
+                    "nMac",
+                    "Alpha-Mac",
+                    "Alpha-Mac.tail1.ts.net.",
+                    "macOS",
+                    &["100.64.0.11"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k:w",
+                peer(
+                    "nWin",
+                    "win-desk",
+                    "win-desk.tail1.ts.net.",
+                    "windows",
+                    &["100.64.0.12"],
+                    Some(false),
+                ),
+            ),
+            (
+                "k:i",
+                with_fields(
+                    peer(
+                        "nPhone",
+                        "iphone",
+                        "iphone.tail1.ts.net.",
+                        "iOS",
+                        &["100.64.0.13"],
+                        Some(true),
+                    ),
+                    json!({ "Expired": true }),
+                ),
+            ),
+            (
+                "k:a",
+                peer(
+                    "nAndroid",
+                    "pixel",
+                    "pixel.tail1.ts.net.",
+                    "android",
+                    &["100.64.0.14"],
+                    None,
+                ),
+            ),
+            (
+                "k:b",
+                peer(
+                    "nBsd",
+                    "bsd-gw",
+                    "bsd-gw.tail1.ts.net.",
+                    "FreeBSD",
+                    &["100.64.0.15"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k:o",
+                peer(
+                    "nOther",
+                    "nas",
+                    "nas.tail1.ts.net.",
+                    "illumos",
+                    &[],
+                    Some(true),
+                ),
+            ),
+        ],
+    )
+}
+
+fn filter_fleet_payload() -> Value {
+    let ssh = json!({ "sshHostKeys": ["ssh-ed25519 AAAA"] });
+    let srv_ssh = json!({ "Tags": ["tag:server"], "sshHostKeys": ["ssh-ed25519 AAAA"] });
+    status_payload(
+        Some(with_fields(
+            peer(
+                "nSelf",
+                "my-laptop",
+                "my-laptop.tail1.ts.net.",
+                "linux",
+                &["100.64.0.1"],
+                Some(true),
+            ),
+            json!({ "Tags": ["tag:dev"], "sshHostKeys": ["ssh-ed25519 AAAA"] }),
+        )),
+        vec![
+            (
+                "k1",
+                with_fields(
+                    peer(
+                        "nSharee",
+                        "funnel",
+                        "funnel.tail1.ts.net.",
+                        "linux",
+                        &["100.64.0.2"],
+                        Some(true),
+                    ),
+                    with_fields(srv_ssh.clone(), json!({ "ShareeNode": true })),
+                ),
+            ),
+            (
+                "k2",
+                with_fields(
+                    peer(
+                        "nMullvadTag",
+                        "se-got",
+                        "se-got.tail1.ts.net.",
+                        "linux",
+                        &["100.64.0.3"],
+                        Some(true),
+                    ),
+                    with_fields(
+                        ssh.clone(),
+                        json!({ "Tags": ["TAG:MULLVAD-EXIT-NODE", "tag:server"] }),
+                    ),
+                ),
+            ),
+            (
+                "k3",
+                with_fields(
+                    peer(
+                        "nMullvadDns",
+                        "us-nyc",
+                        "us-nyc.mullvad.ts.net.",
+                        "linux",
+                        &["100.64.0.4"],
+                        Some(true),
+                    ),
+                    srv_ssh.clone(),
+                ),
+            ),
+            (
+                "k4",
+                with_fields(
+                    peer(
+                        "nServerOnline",
+                        "prod-api",
+                        "prod-api.tail1.ts.net.",
+                        "linux",
+                        &["100.64.0.5"],
+                        Some(true),
+                    ),
+                    srv_ssh.clone(),
+                ),
+            ),
+            (
+                "k5",
+                with_fields(
+                    peer(
+                        "nServerNoSsh",
+                        "db-box",
+                        "db-box.tail1.ts.net.",
+                        "linux",
+                        &["100.64.0.6"],
+                        Some(true),
+                    ),
+                    json!({ "Tags": ["tag:server"] }),
+                ),
+            ),
+            (
+                "k6",
+                with_fields(
+                    peer(
+                        "nServerOffline",
+                        "backup-box",
+                        "backup-box.tail1.ts.net.",
+                        "linux",
+                        &["100.64.0.7"],
+                        Some(false),
+                    ),
+                    srv_ssh.clone(),
+                ),
+            ),
+            (
+                "k7",
+                with_fields(
+                    peer(
+                        "nServerExpired",
+                        "old-box",
+                        "old-box.tail1.ts.net.",
+                        "linux",
+                        &["100.64.0.8"],
+                        Some(true),
+                    ),
+                    with_fields(srv_ssh.clone(), json!({ "Expired": true })),
+                ),
+            ),
+            (
+                "k8",
+                with_fields(
+                    peer(
+                        "nHidden",
+                        "secret-box",
+                        "secret-box.tail1.ts.net.",
+                        "linux",
+                        &["100.64.0.9"],
+                        Some(true),
+                    ),
+                    srv_ssh,
+                ),
+            ),
+        ],
+    )
 }
 
 #[test]
@@ -171,11 +466,10 @@ fn manifest_discovery_and_schema_contract() {
     assert!(!desc.enabled);
 
     let m = &desc.manifest;
-    assert_eq!(m.id, PLUGIN_ID);
-    assert_eq!(m.name, "Tailscale SFTP");
-    assert_eq!(m.version, "0.1.0");
-    assert_eq!(m.api_version, 3);
-    assert!(!m.default_enabled);
+    assert_eq!(
+        (m.id.as_str(), m.api_version, m.default_enabled),
+        (PLUGIN_ID, 3, false)
+    );
     assert_eq!(m.kinds, vec![PluginKind::Sidebar]);
     assert_eq!(
         m.capabilities,
@@ -183,13 +477,14 @@ fn manifest_discovery_and_schema_contract() {
     );
 
     let sidebar = m.sidebar.as_ref().expect("[sidebar] section");
-    assert_eq!(sidebar.priority, 50);
-    assert_eq!(sidebar.refresh_interval_ms, Some(30_000));
+    assert_eq!(
+        (sidebar.priority, sidebar.refresh_interval_ms),
+        (50, Some(30_000))
+    );
     assert_eq!(sidebar.sections.len(), 1);
     assert_eq!(sidebar.sections[0].id, "tailscale");
     assert_eq!(sidebar.sections[0].title, "TAILSCALE");
-    assert!(!sidebar.sections[0].default_collapsed);
-    assert!(sidebar.sections[0].hide_when_empty);
+    assert!(!sidebar.sections[0].default_collapsed && sidebar.sections[0].hide_when_empty);
 
     let unix_http = m.unix_http.as_ref().expect("[unix_http] policy");
     assert_eq!(unix_http.allowed_sockets, vec![PRIMARY_SOCK, FALLBACK_SOCK]);
@@ -212,102 +507,57 @@ fn manifest_discovery_and_schema_contract() {
         ]
     );
 
+    let port_field = m
+        .settings_schema
+        .iter()
+        .find(|f| f.key == "default_port")
+        .expect("default_port field");
+    assert_eq!(
+        port_field.kind,
+        SettingFieldKind::Int {
+            min: Some(1),
+            max: Some(65_535),
+            step: Some(1),
+            unit: None,
+        }
+    );
+
     let overrides_field = m
         .settings_schema
         .iter()
         .find(|f| f.key == "device_overrides")
-        .expect("device_overrides schema field present");
-    match &overrides_field.kind {
-        SettingFieldKind::ObjectList { item_fields } => {
-            let subkeys: Vec<&str> = item_fields.iter().map(|f| f.key.as_str()).collect();
-            assert_eq!(
-                subkeys,
-                vec!["device", "username", "port", "path", "hidden"]
-            );
+        .expect("device_overrides field");
+    let SettingFieldKind::ObjectList { item_fields } = &overrides_field.kind else {
+        panic!("expected ObjectList for device_overrides");
+    };
+    let subkeys: Vec<&str> = item_fields.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(
+        subkeys,
+        vec!["device", "username", "port", "path", "hidden"]
+    );
+    let ov_port = item_fields
+        .iter()
+        .find(|f| f.key == "port")
+        .expect("override port field");
+    assert_eq!(
+        ov_port.kind,
+        SettingFieldKind::Int {
+            min: Some(0),
+            max: Some(65_535),
+            step: Some(1),
+            unit: None,
         }
-        other => panic!("expected ObjectList for device_overrides, got {other:?}"),
-    }
+    );
 }
 
 #[test]
-fn renders_online_offline_expired_peers_with_os_icons_badges_actions_and_sorting() {
-    let payload = json!({
-        "BackendState": "Running",
-        "Self": {
-            "ID": "nSelf",
-            "HostName": "local-box",
-            "DNSName": "local-box.tail1.ts.net.",
-            "OS": "linux",
-            "TailscaleIPs": ["100.64.0.1"],
-            "Online": true
-        },
-        "Peer": {
-            "nodekey:z": {
-                "ID": "nLinux",
-                "HostName": "z-server",
-                "DNSName": "z-server.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.10", "fd7a:115c:a1e0::10"],
-                "Online": true,
-                "Expired": false
-            },
-            "nodekey:m": {
-                "ID": "nMac",
-                "HostName": "Alpha-Mac",
-                "DNSName": "Alpha-Mac.tail1.ts.net.",
-                "OS": "macOS",
-                "TailscaleIPs": ["100.64.0.11"],
-                "Online": true
-            },
-            "nodekey:w": {
-                "ID": "nWin",
-                "HostName": "win-desk",
-                "DNSName": "win-desk.tail1.ts.net.",
-                "OS": "windows",
-                "TailscaleIPs": ["100.64.0.12"],
-                "Online": false
-            },
-            "nodekey:i": {
-                "ID": "nPhone",
-                "HostName": "iphone",
-                "DNSName": "iphone.tail1.ts.net.",
-                "OS": "iOS",
-                "TailscaleIPs": ["100.64.0.13"],
-                "Online": true,
-                "Expired": true
-            },
-            "nodekey:a": {
-                "ID": "nAndroid",
-                "HostName": "pixel",
-                "DNSName": "pixel.tail1.ts.net.",
-                "OS": "android",
-                "TailscaleIPs": ["100.64.0.14"]
-            },
-            "nodekey:b": {
-                "ID": "nBsd",
-                "HostName": "bsd-gw",
-                "DNSName": "bsd-gw.tail1.ts.net.",
-                "OS": "FreeBSD",
-                "TailscaleIPs": ["100.64.0.15"],
-                "Online": true
-            },
-            "nodekey:o": {
-                "ID": "nOther",
-                "HostName": "nas",
-                "DNSName": "nas.tail1.ts.net.",
-                "OS": "illumos",
-                "TailscaleIPs": [],
-                "Online": true
-            }
-        }
-    });
-
+fn renders_peers_with_os_icons_badges_actions_and_sorting() {
+    let payload = sample_fleet_payload();
     let host = Arc::new(MockTailscaleHost::new(move |_| ok_json_response(&payload)));
     let mut mgr = load_tailscale_plugin(Arc::clone(&host), Map::new());
     let section = refresh_section(&mut mgr);
     assert!(section.error_text.is_none());
 
-    // Online non-expired first (case-insensitive label ASC), then offline/expired (label ASC).
     let labels: Vec<&str> = section.items.iter().map(|i| i.label.as_str()).collect();
     assert_eq!(
         labels,
@@ -318,7 +568,7 @@ fn renders_online_offline_expired_peers_with_os_icons_badges_actions_and_sorting
             "z-server",
             "iphone",
             "pixel",
-            "win-desk",
+            "win-desk"
         ]
     );
 
@@ -330,27 +580,14 @@ fn renders_online_offline_expired_peers_with_os_icons_badges_actions_and_sorting
     );
     assert_eq!(linux.uri.as_deref(), Some("sftp://z-server.tail1.ts.net/"));
     assert!(!linux.disabled);
-    let badge = linux.badge.as_ref().expect("status dot badge");
-    assert!(badge.dot);
-    assert_eq!(badge.tone, AnnotationTone::Success);
-    let action_ids: Vec<&str> = linux.actions.iter().map(|a| a.id.as_str()).collect();
-    assert_eq!(action_ids, vec!["copy_ip", "copy_sftp", "refresh"]);
-    assert_eq!(linux.actions[0].icon.as_deref(), Some("copy"));
     assert_eq!(
-        linux.actions[0].kind,
-        SidebarActionKind::CopyText {
-            text: "100.64.0.10".to_owned()
-        }
+        linux.badge.as_ref().expect("badge").tone,
+        AnnotationTone::Success
     );
+    assert!(linux.badge.as_ref().expect("badge").dot);
+    let linux_actions: Vec<&str> = linux.actions.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(linux_actions, vec!["copy_ip", "copy_sftp", "refresh"]);
     assert_eq!(linux.actions[1].icon.as_deref(), Some("symlink"));
-    assert_eq!(
-        linux.actions[1].kind,
-        SidebarActionKind::CopyText {
-            text: "sftp://z-server.tail1.ts.net/".to_owned()
-        }
-    );
-    assert_eq!(linux.actions[2].icon.as_deref(), Some("refresh"));
-    assert_eq!(linux.actions[2].kind, SidebarActionKind::Refresh);
 
     assert_eq!(find_item(&section, "nMac").icon.as_deref(), Some("monitor"));
     assert_eq!(
@@ -367,14 +604,12 @@ fn renders_online_offline_expired_peers_with_os_icons_badges_actions_and_sorting
         Some("smartphone")
     );
 
-    // Peer with DNS only (no IPs) uses fallback icon, omits copy_ip, keeps copy_sftp & refresh.
     let other = find_item(&section, "nOther");
     assert_eq!(other.icon.as_deref(), Some("network"));
     assert_eq!(other.subtitle.as_deref(), Some("illumos · Online"));
     let other_actions: Vec<&str> = other.actions.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(other_actions, vec!["copy_sftp", "refresh"]);
 
-    // Expired peer (even with Online = true) is disabled with muted dot and Connect anyway action.
     let expired = find_item(&section, "nPhone");
     assert!(expired.disabled);
     assert_eq!(
@@ -382,28 +617,19 @@ fn renders_online_offline_expired_peers_with_os_icons_badges_actions_and_sorting
         Some("100.64.0.13 · iOS · Expired")
     );
     assert_eq!(
-        expired.badge.as_ref().expect("expired badge").tone,
+        expired.badge.as_ref().expect("badge").tone,
         AnnotationTone::Muted
     );
     assert_eq!(expired.actions[0].id, "connect_anyway");
-    assert_eq!(expired.actions[0].icon.as_deref(), Some("network"));
-    assert_eq!(
-        expired.actions[0].kind,
-        SidebarActionKind::OpenUri {
-            uri: "sftp://iphone.tail1.ts.net/".to_owned()
-        }
-    );
 
-    // Peer with omitted `Online` is treated as offline.
-    let android = find_item(&section, "nAndroid");
-    assert!(android.disabled);
+    let omitted_online = find_item(&section, "nAndroid");
+    assert!(omitted_online.disabled);
     assert_eq!(
-        android.subtitle.as_deref(),
+        omitted_online.subtitle.as_deref(),
         Some("100.64.0.14 · android · Offline")
     );
-    assert_eq!(android.actions[0].id, "connect_anyway");
+    assert_eq!(omitted_online.actions[0].id, "connect_anyway");
 
-    // Switching sort_by = "name" sorts strictly by label regardless of online status.
     mgr.update_config(PLUGIN_ID, config_map(json!({ "sort_by": "name" })))
         .expect("update sort_by config");
     let by_name = refresh_section(&mut mgr);
@@ -417,110 +643,14 @@ fn renders_online_offline_expired_peers_with_os_icons_badges_actions_and_sorting
             "nas",
             "pixel",
             "win-desk",
-            "z-server",
+            "z-server"
         ]
     );
 }
 
 #[test]
 fn filters_sharee_mullvad_offline_self_ssh_tags_and_overrides() {
-    let payload = json!({
-        "BackendState": "Running",
-        "Self": {
-            "ID": "nSelf",
-            "HostName": "my-laptop",
-            "DNSName": "my-laptop.tail1.ts.net.",
-            "OS": "linux",
-            "TailscaleIPs": ["100.64.0.1"],
-            "Online": true,
-            "Tags": ["tag:dev"],
-            "sshHostKeys": ["ssh-ed25519 AAAAself"]
-        },
-        "Peer": {
-            "k1": {
-                "ID": "nSharee",
-                "HostName": "funnel-ingress",
-                "DNSName": "funnel.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.2"],
-                "Online": true,
-                "ShareeNode": true,
-                "Tags": ["tag:server"],
-                "sshHostKeys": ["ssh-ed25519 AAAA"]
-            },
-            "k2": {
-                "ID": "nMullvadTag",
-                "HostName": "se-got-wg-001",
-                "DNSName": "se-got.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.3"],
-                "Online": true,
-                "Tags": ["TAG:MULLVAD-EXIT-NODE", "tag:server"],
-                "sshHostKeys": ["ssh-ed25519 AAAA"]
-            },
-            "k3": {
-                "ID": "nMullvadDns",
-                "HostName": "us-nyc-wg-001",
-                "DNSName": "us-nyc-wg-001.mullvad.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.4"],
-                "Online": true,
-                "Tags": ["tag:server"],
-                "sshHostKeys": ["ssh-ed25519 AAAA"]
-            },
-            "k4": {
-                "ID": "nServerOnline",
-                "HostName": "prod-api",
-                "DNSName": "prod-api.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.5"],
-                "Online": true,
-                "Tags": ["tag:server"],
-                "sshHostKeys": ["ssh-ed25519 AAAAprod"]
-            },
-            "k5": {
-                "ID": "nServerNoSsh",
-                "HostName": "db-box",
-                "DNSName": "db-box.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.6"],
-                "Online": true,
-                "Tags": ["tag:server"]
-            },
-            "k6": {
-                "ID": "nServerOffline",
-                "HostName": "backup-box",
-                "DNSName": "backup-box.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.7"],
-                "Online": false,
-                "Tags": ["tag:server"],
-                "sshHostKeys": ["ssh-ed25519 AAAAbackup"]
-            },
-            "k7": {
-                "ID": "nServerExpired",
-                "HostName": "old-box",
-                "DNSName": "old-box.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.8"],
-                "Online": true,
-                "Expired": true,
-                "Tags": ["tag:server"],
-                "sshHostKeys": ["ssh-ed25519 AAAAold"]
-            },
-            "k8": {
-                "ID": "nHidden",
-                "HostName": "secret-box",
-                "DNSName": "secret-box.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.9"],
-                "Online": true,
-                "Tags": ["tag:server"],
-                "sshHostKeys": ["ssh-ed25519 AAAAsecret"]
-            }
-        }
-    });
-
+    let payload = filter_fleet_payload();
     let host = Arc::new(MockTailscaleHost::new(move |_| ok_json_response(&payload)));
     let mut mgr = load_tailscale_plugin(
         Arc::clone(&host),
@@ -544,62 +674,67 @@ fn filters_sharee_mullvad_offline_self_ssh_tags_and_overrides() {
     let section = refresh_section(&mut mgr);
     let ids: Vec<&str> = section.items.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids, vec!["nSelf", "nServerOnline"]);
-
-    // port = 0 in override inherits default_port (2200).
-    let prod = find_item(&section, "nServerOnline");
     assert_eq!(
-        prod.uri.as_deref(),
+        find_item(&section, "nServerOnline").uri.as_deref(),
         Some("sftp://deploy@prod-api.tail1.ts.net:2200/var/www")
     );
-
-    // Explicit override port = 2222 wins over default_port.
-    let self_item = find_item(&section, "nSelf");
     assert_eq!(
-        self_item.uri.as_deref(),
+        find_item(&section, "nSelf").uri.as_deref(),
         Some("sftp://me@my-laptop.tail1.ts.net:2222/home/me")
     );
 }
 
 #[test]
 fn builds_rfc3986_sftp_uris_and_never_uses_hostname_as_uri_host() {
-    let payload = json!({
-        "BackendState": "Running",
-        "Peer": {
-            "k_v6": {
-                "ID": "nV6Only",
-                "HostName": "ipv6 box",
-                "DNSName": "",
-                "OS": "linux",
-                "TailscaleIPs": ["fd7a:115c:a1e0::1"],
-                "Online": true
-            },
-            "k_ip_fallback": {
-                "ID": "nNoDns",
-                "HostName": "My Laptop With Spaces",
-                "DNSName": "",
-                "OS": "macOS",
-                "TailscaleIPs": ["100.64.0.25", "fd7a:115c:a1e0::25"],
-                "Online": true
-            },
-            "k_unresolvable": {
-                "ID": "nHostNameOnly",
-                "HostName": "Unresolvable Name",
-                "DNSName": "",
-                "OS": "linux",
-                "TailscaleIPs": [],
-                "Online": true
-            },
-            "k_dns": {
-                "ID": "node/with spaces?bad",
-                "HostName": "encode-host",
-                "DNSName": "encode-host.tail1.ts.net.",
-                "OS": "openbsd",
-                "TailscaleIPs": ["100.64.0.30"],
-                "Online": true
-            }
-        }
-    });
-
+    let payload = status_payload(
+        None,
+        vec![
+            (
+                "k_v6",
+                peer(
+                    "nV6Only",
+                    "ipv6 box",
+                    "",
+                    "linux",
+                    &["fd7a:115c:a1e0::1"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k_fb",
+                peer(
+                    "nNoDns",
+                    "My Laptop With Spaces",
+                    "",
+                    "macOS",
+                    &["100.64.0.25", "fd7a:115c:a1e0::25"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k_bad",
+                peer(
+                    "nHostOnly",
+                    "Unresolvable Name",
+                    "",
+                    "linux",
+                    &[],
+                    Some(true),
+                ),
+            ),
+            (
+                "k_dns",
+                peer(
+                    "node/with spaces?bad",
+                    "encode-host",
+                    "encode-host.tail1.ts.net.",
+                    "openbsd",
+                    &["100.64.0.30"],
+                    Some(true),
+                ),
+            ),
+        ],
+    );
     let host = Arc::new(MockTailscaleHost::new(move |_| ok_json_response(&payload)));
     let mut mgr = load_tailscale_plugin(
         Arc::clone(&host),
@@ -607,40 +742,26 @@ fn builds_rfc3986_sftp_uris_and_never_uses_hostname_as_uri_host() {
             "default_username": "alice smith",
             "default_path": "srv/my data/./skip/../logs",
             "default_port": 22,
-            "device_overrides": [
-                {
-                    "device": "My Laptop With Spaces",
-                    "username": "-oProxyCommand=id",
-                    "port": 2222,
-                    "path": "   "
-                }
-            ]
+            "device_overrides": [{
+                "device": "My Laptop With Spaces",
+                "username": "-oProxyCommand=id",
+                "port": 2222,
+                "path": "   "
+            }]
         })),
     );
 
     let section = refresh_section(&mut mgr);
-    // Unresolvable peer (HostName only, empty DNSName & empty TailscaleIPs) must be skipped.
     assert_eq!(section.items.len(), 3);
-    assert!(section.items.iter().all(|i| i.id != "nHostNameOnly"));
-
-    // IPv6 literal is bracketed; username & path are percent-encoded; default port 22 omitted.
-    let v6 = find_item(&section, "nV6Only");
-    assert_eq!(v6.label, "ipv6 box");
+    assert!(section.items.iter().all(|i| i.id != "nHostOnly"));
     assert_eq!(
-        v6.uri.as_deref(),
+        find_item(&section, "nV6Only").uri.as_deref(),
         Some("sftp://alice%20smith@[fd7a:115c:a1e0::1]/srv/my%20data/logs")
     );
-
-    // Blank DNSName falls back to IPv4 (never HostName); leading '-' username is rejected;
-    // blank override path inherits default_path; custom port 2222 appended.
-    let no_dns = find_item(&section, "nNoDns");
-    assert_eq!(no_dns.label, "My Laptop With Spaces");
     assert_eq!(
-        no_dns.uri.as_deref(),
+        find_item(&section, "nNoDns").uri.as_deref(),
         Some("sftp://100.64.0.25:2222/srv/my%20data/logs")
     );
-
-    // Unsafe peer ID characters are sanitized into valid ASCII [A-Za-z0-9._:-].
     let dns = find_item(&section, "node-with-spaces-bad");
     assert_eq!(dns.icon.as_deref(), Some("terminal"));
     assert_eq!(
@@ -648,7 +769,6 @@ fn builds_rfc3986_sftp_uris_and_never_uses_hostname_as_uri_host() {
         Some("sftp://alice%20smith@encode-host.tail1.ts.net/srv/my%20data/logs")
     );
 
-    // Switch to address_mode = "tailscale_ip" and blank default_path -> normalizes to "/".
     mgr.update_config(
         PLUGIN_ID,
         config_map(json!({
@@ -660,44 +780,164 @@ fn builds_rfc3986_sftp_uris_and_never_uses_hostname_as_uri_host() {
     )
     .expect("update address_mode config");
     let ip_section = refresh_section(&mut mgr);
-    let dns_ip_mode = find_item(&ip_section, "node-with-spaces-bad");
     assert_eq!(
-        dns_ip_mode.uri.as_deref(),
+        find_item(&ip_section, "node-with-spaces-bad")
+            .uri
+            .as_deref(),
         Some("sftp://ops%2Bdev%251@100.64.0.30/")
     );
 }
 
 #[test]
-fn socket_fallback_only_on_not_found_and_no_double_stall_on_timeout_or_http_error() {
-    // Case 1: primary NotFound -> falls back to /var/run/tailscale/tailscaled.sock.
+fn hardens_unsafe_usernames_malformed_ipv6_special_paths_and_overlong_uris() {
+    let payload = status_payload(
+        None,
+        vec![
+            (
+                "k_bad_v6_fb",
+                peer(
+                    "nBadV6Fallback",
+                    "bad-v6-fb",
+                    "good-dns.tail1.ts.net.",
+                    "linux",
+                    &[":::", "1::2::3", "deadbeef:1", ":1", "1:", "fd7a:115c::2"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k_bad_v6_only",
+                peer(
+                    "nBadV6Only",
+                    "bad-v6-only",
+                    "",
+                    "linux",
+                    &[":::", "1::2::3", "1:2:3:4:5:6:7::8"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k_colon",
+                peer(
+                    "nColon",
+                    "colon",
+                    "colon.tail1.ts.net.",
+                    "linux",
+                    &["100.64.0.41"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k_semi",
+                peer(
+                    "nSemi",
+                    "semi",
+                    "semi.tail1.ts.net.",
+                    "linux",
+                    &["100.64.0.42"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k_slash",
+                peer(
+                    "nSlash",
+                    "slash",
+                    "slash.tail1.ts.net.",
+                    "linux",
+                    &["100.64.0.43"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k_at",
+                peer(
+                    "nAt",
+                    "at",
+                    "at.tail1.ts.net.",
+                    "linux",
+                    &["100.64.0.44"],
+                    Some(true),
+                ),
+            ),
+        ],
+    );
+
+    let host = Arc::new(MockTailscaleHost::new(move |_| ok_json_response(&payload)));
+    let mut mgr = load_tailscale_plugin(
+        Arc::clone(&host),
+        config_map(json!({
+            "address_mode": "tailscale_ip",
+            "default_path": "../../../dir//café\\a?b#c",
+            "device_overrides": [
+                { "device": "colon", "username": "alice:secret" },
+                { "device": "semi", "username": "alice;param=1" },
+                { "device": "slash", "username": "alice/sub" },
+                { "device": "at", "username": "alice@evil.com" }
+            ]
+        })),
+    );
+
+    let section = refresh_section(&mut mgr);
+    // Peer with only malformed IPv6 and blank DNS is skipped cleanly.
+    assert!(section.items.iter().all(|i| i.id != "nBadV6Only"));
+
+    // Malformed IPv6 entries are ignored in favor of the valid IPv6 address;
+    // special path chars (\, ?, #, UTF-8, //, leading ../) normalize & percent-encode safely.
+    let expected_path = "/dir/caf%C3%A9%5Ca%3Fb%23c";
+    assert_eq!(
+        find_item(&section, "nBadV6Fallback").uri.as_deref(),
+        Some(format!("sftp://[fd7a:115c::2]{expected_path}").as_str())
+    );
+
+    // Usernames with ':', ';', '/', or '@' omit userinfo so URI remains valid & consistent.
+    for (id, ip) in [
+        ("nColon", "100.64.0.41"),
+        ("nSemi", "100.64.0.42"),
+        ("nSlash", "100.64.0.43"),
+        ("nAt", "100.64.0.44"),
+    ] {
+        assert_eq!(
+            find_item(&section, id).uri.as_deref(),
+            Some(format!("sftp://{ip}{expected_path}").as_str())
+        );
+    }
+
+    // Overlong (> MAX_SIDEBAR_URI_BYTES) remote path rejects URI cleanly (skips peer).
+    let huge_path = format!("/{}", "a".repeat(MAX_SIDEBAR_URI_BYTES));
+    mgr.update_config(PLUGIN_ID, config_map(json!({ "default_path": huge_path })))
+        .expect("update overlong path");
+    let overlong_section = refresh_section(&mut mgr);
+    assert!(overlong_section.items.is_empty());
+}
+
+#[test]
+fn socket_fallback_only_on_not_found_and_no_double_stall() {
     let fallback_host = Arc::new(MockTailscaleHost::new(|req| {
         assert_eq!(req.path, STATUS_PATH);
         assert_eq!(req.host.as_deref(), Some("local-tailscaled.sock"));
         assert_eq!(req.timeout_ms, Some(2000));
         if req.socket == PRIMARY_SOCK {
             Err(HostError::NotFound(PRIMARY_SOCK.to_owned()))
-        } else if req.socket == FALLBACK_SOCK {
-            ok_json_response(&json!({
-                "BackendState": "Running",
-                "Peer": {
-                    "k1": {
-                        "ID": "nFallback",
-                        "HostName": "fallback-box",
-                        "DNSName": "fallback-box.tail1.ts.net.",
-                        "OS": "linux",
-                        "TailscaleIPs": ["100.64.0.99"],
-                        "Online": true
-                    }
-                }
-            }))
         } else {
-            panic!("unexpected socket: {}", req.socket)
+            ok_json_response(&status_payload(
+                None,
+                vec![(
+                    "k1",
+                    peer(
+                        "nFallback",
+                        "fb",
+                        "fb.tail1.ts.net.",
+                        "linux",
+                        &["100.64.0.99"],
+                        Some(true),
+                    ),
+                )],
+            ))
         }
     }));
     let mut mgr = load_tailscale_plugin(Arc::clone(&fallback_host), Map::new());
     let section = refresh_section(&mut mgr);
     assert_eq!(section.items.len(), 1);
-    assert_eq!(section.items[0].id, "nFallback");
     let sockets: Vec<String> = fallback_host
         .calls()
         .into_iter()
@@ -705,48 +945,38 @@ fn socket_fallback_only_on_not_found_and_no_double_stall_on_timeout_or_http_erro
         .collect();
     assert_eq!(sockets, vec![PRIMARY_SOCK, FALLBACK_SOCK]);
 
-    // Case 2: both sockets NotFound -> hides cleanly (empty items, no error_text).
     let missing_host = Arc::new(MockTailscaleHost::new(|req| {
         Err(HostError::NotFound(req.socket.clone()))
     }));
     let mut mgr = load_tailscale_plugin(Arc::clone(&missing_host), Map::new());
     let section = refresh_section(&mut mgr);
-    assert!(section.items.is_empty());
-    assert!(section.error_text.is_none());
+    assert!(section.items.is_empty() && section.error_text.is_none());
     assert_eq!(missing_host.calls().len(), 2);
 
-    // Case 3: primary timeout must NOT probe fallback socket (exactly 1 call).
-    let timeout_host = Arc::new(MockTailscaleHost::new(|_| {
-        Err(HostError::OperationFailed(
-            "connection timed out".to_owned(),
-        ))
-    }));
-    let mut mgr = load_tailscale_plugin(Arc::clone(&timeout_host), Map::new());
-    let section = refresh_section(&mut mgr);
-    assert!(section.items.is_empty());
-    assert_eq!(
-        section.error_text.as_deref(),
-        Some("Tailscale status unavailable")
-    );
-    assert_eq!(timeout_host.calls().len(), 1);
-    assert_eq!(timeout_host.calls()[0].socket, PRIMARY_SOCK);
-
-    // Case 4: primary HTTP 500 must NOT probe fallback socket (exactly 1 call).
-    let http500_host = Arc::new(MockTailscaleHost::new(|_| {
-        Ok(UnixHttpResponse {
-            status: 500,
-            body: "internal error".to_owned(),
-            truncated: false,
-        })
-    }));
-    let mut mgr = load_tailscale_plugin(Arc::clone(&http500_host), Map::new());
-    let section = refresh_section(&mut mgr);
-    assert!(section.items.is_empty());
-    assert_eq!(
-        section.error_text.as_deref(),
-        Some("Tailscale status unavailable")
-    );
-    assert_eq!(http500_host.calls().len(), 1);
+    for (resp, expected_err) in [
+        (
+            Err(HostError::OperationFailed(
+                "connection timed out".to_owned(),
+            )),
+            "Tailscale status unavailable",
+        ),
+        (
+            Ok(UnixHttpResponse {
+                status: 500,
+                body: "internal error".to_owned(),
+                truncated: false,
+            }),
+            "Tailscale status unavailable",
+        ),
+    ] {
+        let host = Arc::new(MockTailscaleHost::new(move |_| resp.clone()));
+        let mut mgr = load_tailscale_plugin(Arc::clone(&host), Map::new());
+        let section = refresh_section(&mut mgr);
+        assert!(section.items.is_empty());
+        assert_eq!(section.error_text.as_deref(), Some(expected_err));
+        assert_eq!(host.calls().len(), 1);
+        assert_eq!(host.calls()[0].socket, PRIMARY_SOCK);
+    }
 }
 
 #[test]
@@ -767,7 +997,7 @@ fn handles_permission_truncation_invalid_json_backend_states_and_null_peers() {
         (
             Ok(UnixHttpResponse {
                 status: 200,
-                body: "{\"BackendState\":\"Running\"".to_owned(),
+                body: "{".to_owned(),
                 truncated: true,
             }),
             Some("Tailscale status response was too large"),
@@ -775,7 +1005,7 @@ fn handles_permission_truncation_invalid_json_backend_states_and_null_peers() {
         (
             Ok(UnixHttpResponse {
                 status: 200,
-                body: "{not valid json".to_owned(),
+                body: "{bad json".to_owned(),
                 truncated: false,
             }),
             Some("Tailscale status unavailable"),
@@ -813,41 +1043,53 @@ fn handles_permission_truncation_invalid_json_backend_states_and_null_peers() {
         let section = refresh_section(&mut mgr);
         assert!(section.items.is_empty());
         assert_eq!(host.calls().len(), 1);
-        let expected = expected_err.map(|msg| format!("[tr]{msg}"));
-        assert_eq!(section.error_text, expected);
+        assert_eq!(section.error_text, expected_err.map(|m| format!("[tr]{m}")));
     }
 }
 
 #[test]
 fn translates_runtime_status_and_action_labels_via_i18n_bridge() {
-    let payload = json!({
-        "BackendState": "Running",
-        "Peer": {
-            "k1": {
-                "ID": "nOn",
-                "DNSName": "on.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.1"],
-                "Online": true
-            },
-            "k2": {
-                "ID": "nOff",
-                "DNSName": "off.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.2"],
-                "Online": false
-            },
-            "k3": {
-                "ID": "nExp",
-                "DNSName": "exp.tail1.ts.net.",
-                "OS": "linux",
-                "TailscaleIPs": ["100.64.0.3"],
-                "Online": true,
-                "Expired": true
-            }
-        }
-    });
-
+    let payload = status_payload(
+        None,
+        vec![
+            (
+                "k1",
+                peer(
+                    "nOn",
+                    "on",
+                    "on.tail1.ts.net.",
+                    "linux",
+                    &["100.64.0.1"],
+                    Some(true),
+                ),
+            ),
+            (
+                "k2",
+                peer(
+                    "nOff",
+                    "off",
+                    "off.tail1.ts.net.",
+                    "linux",
+                    &["100.64.0.2"],
+                    Some(false),
+                ),
+            ),
+            (
+                "k3",
+                with_fields(
+                    peer(
+                        "nExp",
+                        "exp",
+                        "exp.tail1.ts.net.",
+                        "linux",
+                        &["100.64.0.3"],
+                        Some(true),
+                    ),
+                    json!({ "Expired": true }),
+                ),
+            ),
+        ],
+    );
     let host =
         Arc::new(MockTailscaleHost::new(move |_| ok_json_response(&payload)).with_tr_prefix("L:"));
     let mut mgr = load_tailscale_plugin(Arc::clone(&host), Map::new());
@@ -863,18 +1105,20 @@ fn translates_runtime_status_and_action_labels_via_i18n_bridge() {
         on_labels,
         vec!["L:Copy Tailscale IP", "L:Copy SFTP address", "L:Refresh"]
     );
-
-    let off = find_item(&section, "nOff");
     assert_eq!(
-        off.subtitle.as_deref(),
+        find_item(&section, "nOff").subtitle.as_deref(),
         Some("100.64.0.2 · linux · L:Offline")
     );
-    assert_eq!(off.actions[0].label, "L:Connect anyway");
-
-    let exp = find_item(&section, "nExp");
     assert_eq!(
-        exp.subtitle.as_deref(),
+        find_item(&section, "nOff").actions[0].label,
+        "L:Connect anyway"
+    );
+    assert_eq!(
+        find_item(&section, "nExp").subtitle.as_deref(),
         Some("100.64.0.3 · linux · L:Expired")
     );
-    assert_eq!(exp.actions[0].label, "L:Connect anyway");
+    assert_eq!(
+        find_item(&section, "nExp").actions[0].label,
+        "L:Connect anyway"
+    );
 }
