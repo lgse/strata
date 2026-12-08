@@ -218,6 +218,8 @@ pub(crate) fn show_archive_tree_for_test(
     tx: &mut Tx,
 ) {
     let (_, _, entry) = app.browser.focused_item().expect("selected archive");
+    // The real sandboxed load of the selected file must not land on the injected tree.
+    app.preview.loader.cancel();
     app.preview.current = Some(entry.clone());
     app.preview.current_depth = Some(0);
     app.preview.enabled = true;

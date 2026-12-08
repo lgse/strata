@@ -18,8 +18,8 @@ use rustix::io::Errno;
 use super::{
     ArchiveError, copy_with_big_buf,
     fixtures::{
-        COMPRESSION_STAGE, FixtureMember, HomeTrashGuard, stages, tempdir_on_home_device,
-        test_file_entry, write_members, write_zip_stored,
+        COMPRESSION_STAGE, FixtureMember, HomeTrashGuard, compress_bytes, stages,
+        tempdir_on_home_device, test_file_entry, write_members, write_zip_stored,
     },
 };
 use crate::{

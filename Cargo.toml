@@ -19,6 +19,7 @@ repository = "https://github.com/LGSE/strata"
 
 # Versions shared by the root package and the crates under crates/.
 [workspace.dependencies]
+bzip2 = "0.6.1"
 cairo-rs = { version = "0.22.9", features = ["pdf", "png"] }
 calamine = { version = "0.39.0", features = ["chrono"] }
 cfb = "0.16.0"
@@ -43,6 +44,7 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "gif
 kamadak-exif = "0.6.1"
 landlock = "0.4.7"
 libc = "0.2"
+lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "xz"] }
 mermaid-svg = "0.7.0"
 pango = "0.22.9"
 poppler = { package = "poppler-rs", version = "0.26.0" }

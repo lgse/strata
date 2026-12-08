@@ -79,6 +79,11 @@ fn classification_normalization_viewport_and_archive_tree() {
     assert!(has_plain_text_extension(OsStr::new("script.luau")));
     assert!(has_plain_text_extension(OsStr::new("CLIENT.LUAU")));
     assert!(!has_plain_text_extension(OsStr::new("archive.bin")));
+    assert_eq!(
+        archive_preview_format(OsStr::new("pack.tar.xz")),
+        Some(ArchiveFormat::TarXz)
+    );
+    assert_eq!(archive_preview_format(OsStr::new("notes.xz")), None);
 
     let sorted = archive_preview_tree(vec![
         entry("B/f", false, 1),

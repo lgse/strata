@@ -32,7 +32,7 @@ use super::{
     release::ActiveOperation,
 };
 use crate::{
-    model::Location,
+    model::{ArchiveLayout, Location},
     services::{
         ArchiveFormat, CancelledOperation, CompressRequest, ExtractRequest, LoadHandle,
         OperationEvent, OperationRequestId, PasswordFailure, TransferConflict, TransferReport,
@@ -44,7 +44,7 @@ use compression::{
 };
 #[cfg(feature = "rar")]
 use decoders::extract_rar;
-use decoders::{extract_7z_from_reader, extract_tar, extract_zip_from_archive};
+use decoders::{extract_7z_from_reader, extract_single, extract_tar, extract_zip_from_archive};
 use extraction::ArchiveOutcome;
 use gio::prelude::*;
 use rustix::{
@@ -162,6 +162,15 @@ pub(super) fn compress(request: CompressRequest, emit: Rc<dyn Fn(OperationEvent)
                     ArchiveFormat::Rar => Err(ArchiveError::Failed(crate::i18n::tr(
                         "RAR compression is not supported",
                     ))),
+                    ArchiveFormat::TarXz
+                    | ArchiveFormat::TarZst
+                    | ArchiveFormat::TarBz2
+                    | ArchiveFormat::Gz
+                    | ArchiveFormat::Xz
+                    | ArchiveFormat::Zst
+                    | ArchiveFormat::Bz2 => Err(ArchiveError::Failed(crate::i18n::tr(
+                        "This archive uses a compression method or feature that Strata does not support.",
+                    ))),
                 }
             },
         )
@@ -255,8 +264,8 @@ pub(super) fn extract(request: ExtractRequest, emit: Rc<dyn Fn(OperationEvent)>)
                 .into_owned());
             }
             let mut created = CreatedFolder(created.then_some(dest_dir.as_path()));
-            let extracted = (|| match format {
-                Some(ArchiveFormat::Zip) => {
+            let extracted = (|| match format.map(ArchiveFormat::layout) {
+                Some(ArchiveLayout::Zip) => {
                     let file = std::fs::File::open(&archive_path)
                         .map_err(|e| crate::services::io_error_message(&e))?;
                     let mut archive = zip::ZipArchive::new(file).map_err(decoders::zip_error)?;
@@ -271,7 +280,7 @@ pub(super) fn extract(request: ExtractRequest, emit: Rc<dyn Fn(OperationEvent)>)
                         &mut report,
                     )
                 }
-                Some(ArchiveFormat::SevenZ) => {
+                Some(ArchiveLayout::SevenZ) => {
                     let pw = password
                         .as_deref()
                         .map(sevenz_rust2::Password::from)
@@ -288,30 +297,30 @@ pub(super) fn extract(request: ExtractRequest, emit: Rc<dyn Fn(OperationEvent)>)
                         &mut report,
                     )
                 }
-                Some(ArchiveFormat::TarGz) => extract_tar(
+                Some(ArchiveLayout::Tar(compression)) => extract_tar(
                     &archive_path,
                     &dest_dir,
                     &display_name,
-                    true,
+                    compression,
                     &work_progress,
                     &work_cancelled,
                     &mut report,
                 ),
-                Some(ArchiveFormat::Tar) => extract_tar(
+                Some(ArchiveLayout::Single(compression)) => extract_single(
                     &archive_path,
                     &dest_dir,
                     &display_name,
-                    false,
+                    compression,
                     &work_progress,
                     &work_cancelled,
                     &mut report,
                 ),
                 #[cfg(not(feature = "rar"))]
-                Some(ArchiveFormat::Rar) => Err(archive_failed(crate::i18n::tr(
+                Some(ArchiveLayout::Rar) => Err(archive_failed(crate::i18n::tr(
                     "RAR support is disabled in this build.",
                 ))),
                 #[cfg(feature = "rar")]
-                Some(ArchiveFormat::Rar) => extract_rar(
+                Some(ArchiveLayout::Rar) => extract_rar(
                     &archive_path,
                     &dest_dir,
                     &display_name,

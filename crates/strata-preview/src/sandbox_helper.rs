@@ -161,6 +161,9 @@ fn run_archive_list(
         "7z" => ArchiveFormat::SevenZ,
         "tar" => ArchiveFormat::Tar,
         "tar.gz" => ArchiveFormat::TarGz,
+        "tar.xz" => ArchiveFormat::TarXz,
+        "tar.zst" => ArchiveFormat::TarZst,
+        "tar.bz2" => ArchiveFormat::TarBz2,
         _ => return Err("Unknown archive format for preview.".to_owned()),
     };
     let password = secret_fd.map(read_password).transpose()?;

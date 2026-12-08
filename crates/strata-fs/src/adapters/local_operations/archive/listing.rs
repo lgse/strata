@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
 
+use super::decoders::compressed_input;
 pub use crate::sandbox::archive_listing::{
     ARCHIVE_TOO_LARGE_MESSAGE, ARCHIVE_UNSUPPORTED_MESSAGE, ArchiveListing, ArchiveListingStatus,
     INVALID_ARCHIVE, MAX_ARCHIVE_ENTRIES, decode_archive_listing,
 };
 use crate::sandbox::archive_listing::{MemberNameBudget, invalid_archive};
-use crate::services::{ArchiveFileEntry, ArchiveFormat};
+use crate::{
+    model::{ArchiveCompression, ArchiveLayout},
+    services::{ArchiveFileEntry, ArchiveFormat},
+};
 use std::{
     cell::Cell,
     fs::File,
@@ -18,8 +22,8 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-pub const MAX_TAR_GZ_COMPRESSED_BYTES: u64 = 1024 * 1024 * 1024;
-pub const MAX_TAR_GZ_DECOMPRESSED_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_TAR_COMPRESSED_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_TAR_DECOMPRESSED_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Parses untrusted input with ambient authority; production callers must run inside the sandbox.
 pub fn list_archive_entries_direct(
@@ -28,12 +32,13 @@ pub fn list_archive_entries_direct(
     password: Option<&str>,
     cancelled: &AtomicBool,
 ) -> Result<ArchiveListing, String> {
-    match format {
-        ArchiveFormat::Zip => list_zip(archive_path, password, cancelled),
-        ArchiveFormat::SevenZ => list_7z(archive_path, password, cancelled),
-        ArchiveFormat::Tar => list_tar(archive_path, false, cancelled),
-        ArchiveFormat::TarGz => list_tar(archive_path, true, cancelled),
-        ArchiveFormat::Rar => Err(ARCHIVE_UNSUPPORTED_MESSAGE.to_owned()),
+    match format.layout() {
+        ArchiveLayout::Zip => list_zip(archive_path, password, cancelled),
+        ArchiveLayout::SevenZ => list_7z(archive_path, password, cancelled),
+        ArchiveLayout::Tar(compression) => list_tar(archive_path, compression, cancelled),
+        ArchiveLayout::Rar | ArchiveLayout::Single(_) => {
+            Err(ARCHIVE_UNSUPPORTED_MESSAGE.to_owned())
+        }
     }
 }
 
@@ -230,20 +235,19 @@ fn list_7z(
 
 fn list_tar(
     archive_path: &Path,
-    gzip: bool,
+    compression: ArchiveCompression,
     cancelled: &AtomicBool,
 ) -> Result<ArchiveListing, String> {
     let file =
         File::open(archive_path).map_err(|error| crate::services::io_error_message(&error))?;
-    if gzip {
-        if file.metadata().map(|metadata| metadata.len()).unwrap_or(0) > MAX_TAR_GZ_COMPRESSED_BYTES
-        {
+    if compression != ArchiveCompression::None {
+        if file.metadata().map(|metadata| metadata.len()).unwrap_or(0) > MAX_TAR_COMPRESSED_BYTES {
             return Err(ARCHIVE_TOO_LARGE_MESSAGE.to_owned());
         }
-        let decoder = flate2::read::GzDecoder::new(file);
+        let compressed = compressed_input(file, compression).map_err(|_| invalid_archive())?;
         let reader = BudgetReader {
-            inner: decoder,
-            remaining: MAX_TAR_GZ_DECOMPRESSED_BYTES,
+            inner: compressed,
+            remaining: MAX_TAR_DECOMPRESSED_BYTES,
             cancelled,
         };
         let mut archive = tar::Archive::new(reader);
