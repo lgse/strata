@@ -10,7 +10,6 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -24,9 +23,8 @@ use strata_luau::{
     ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, LuauError, PluginManager, ScopeWatcher,
 };
 use strata_plugin_ir::{
-    AnnotateTrigger, DirectoryAnnotateCtx, DirectoryAnnotation, DirectoryEntryInfo,
-    MAX_ANNOTATE_INPUT_ENTRIES, MAX_CHILD_MARKER_PROBES, PluginDescriptor, PluginHealth,
-    PluginKind, PluginManifest, PluginSource, ProcessScope,
+    AnnotateTrigger, DirectoryAnnotateCtx, DirectoryAnnotation, PluginDescriptor, PluginHealth,
+    PluginKind, PluginManifest, PluginSource,
 };
 use strata_preview::sandbox::Cancellation;
 
@@ -34,11 +32,12 @@ use super::cache::{AnnotationCache, CacheLookup, CachedAnnotation, ScopeEpochTab
 use super::compose::{
     ComposedDirectoryAnnotation, PluginAnnotationInput, compose_directory_annotations,
 };
-use super::git_scope::{
-    ResolvedGitScope, build_scope_watch_spec, merge_watch_root_paths, resolve_git_scope,
-    resolve_watch_root_path,
+use super::git_scope::{build_scope_watch_spec, merge_watch_root_paths, resolve_git_scope};
+use super::probe::{
+    DirSnapshot, MatchedPluginScope, build_process_policy_context, collect_present_watch_paths,
+    manifest_exists_for_annotations, probe_plugin_match, read_directory_snapshot,
 };
-use crate::plugins::bridge::{ProcessPolicyContext, StrataHostBridge, WorkspaceProcessContext};
+use crate::plugins::bridge::StrataHostBridge;
 use crate::plugins::worker::load_options_from_config;
 use crate::plugins::{DescriptorStore, PluginChange};
 
@@ -50,8 +49,6 @@ const DIR_CHANGE_DEBOUNCE: Duration = Duration::from_millis(150);
 const FOCUS_COOLDOWN: Duration = Duration::from_secs(1);
 /// Maximum worker sleep interval while idle.
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
-/// Maximum parent directories walked when probing `[annotations].ancestor_markers`.
-const MAX_ANCESTOR_DEPTH: usize = 64;
 
 /// Shared lock-protected cancellation state allowing the UI thread to immediately abort an
 /// in-flight annotation job whose directory leaves all live windows' visible sets or when
@@ -98,9 +95,10 @@ impl ActiveJobCancel {
         }
     }
 
-    /// Immediately cancels any running job (used on service shutdown).
+    /// Immediately cancels any running job and blocks new jobs from starting (used on shutdown).
     pub(crate) fn cancel_all(&self) {
-        let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.globally_enabled = false;
         if let Some((_, ref flag)) = guard.running {
             flag.store(true, Ordering::Release);
         }
@@ -237,24 +235,12 @@ struct PendingJob {
     trigger: AnnotateTrigger,
 }
 
-struct DirSnapshot {
-    entries: Vec<DirectoryEntryInfo>,
-    entries_truncated: bool,
-    direct_subdirs: Vec<String>,
-}
-
 struct DirJobCtx<'a> {
     location: &'a Location,
     canonical_dir: &'a Path,
     snapshot: &'a DirSnapshot,
     trigger: AnnotateTrigger,
     job_guard: &'a JobCancelGuard,
-}
-
-struct MatchedPluginScope {
-    scope_root: Option<PathBuf>,
-    rel_dir: Option<String>,
-    matched_children: Vec<String>,
 }
 
 struct AnnotatorWorker {
@@ -459,34 +445,51 @@ impl AnnotatorWorker {
         let now = Instant::now();
         let mut touched_keys = HashSet::new();
         let targets = self.visible_targets.clone();
-
         for loc in targets {
-            let Some(canon) = self.resolve_cached_canonical(&loc) else {
-                continue;
-            };
-            let roots = self
-                .dir_scope_roots
-                .get(&canon)
-                .cloned()
-                .unwrap_or_default();
-            if roots.is_empty() {
-                if self.allow_focus_key(&canon, now, &mut touched_keys) {
-                    self.cache.invalidate_dir(&canon);
-                    self.schedule_immediate(loc, now, AnnotateTrigger::Focus);
-                }
-                continue;
-            }
-            let mut any_bumped = false;
-            for root in &roots {
-                if self.allow_focus_key(root, now, &mut touched_keys) {
-                    self.epochs.bump(root);
-                    any_bumped = true;
-                }
-            }
-            if any_bumped {
+            self.focus_visible_dir(loc, now, &mut touched_keys);
+        }
+    }
+
+    fn focus_visible_dir(
+        &mut self,
+        loc: Location,
+        now: Instant,
+        touched_keys: &mut HashSet<PathBuf>,
+    ) {
+        let Some(canon) = self.resolve_cached_canonical(&loc) else {
+            return;
+        };
+        let roots = self
+            .dir_scope_roots
+            .get(&canon)
+            .cloned()
+            .unwrap_or_default();
+        if roots.is_empty() {
+            if self.allow_focus_key(&canon, now, touched_keys) {
+                self.cache.invalidate_dir(&canon);
                 self.schedule_immediate(loc, now, AnnotateTrigger::Focus);
             }
+            return;
         }
+        if self.bump_cooled_roots(&roots, now, touched_keys) {
+            self.schedule_immediate(loc, now, AnnotateTrigger::Focus);
+        }
+    }
+
+    fn bump_cooled_roots(
+        &mut self,
+        roots: &[PathBuf],
+        now: Instant,
+        touched_keys: &mut HashSet<PathBuf>,
+    ) -> bool {
+        let mut any_bumped = false;
+        for root in roots {
+            if self.allow_focus_key(root, now, touched_keys) {
+                self.epochs.bump(root);
+                any_bumped = true;
+            }
+        }
+        any_bumped
     }
 
     fn allow_focus_key(
@@ -559,6 +562,7 @@ impl AnnotatorWorker {
     }
 
     fn handle_reload_plugin(&mut self, plugin_id: &str) {
+        self.bridge.set_process_policy(plugin_id, None);
         match self.manager.reload_plugin(plugin_id) {
             Ok(()) => {
                 self.config_rev = self.config_rev.wrapping_add(1);
@@ -888,50 +892,55 @@ impl AnnotatorWorker {
     }
 
     fn run_plugins_for_dir(&mut self, job: &DirJobCtx<'_>, active_plugins: &[PluginDescriptor]) {
-        let mut scope_roots_for_dir: Vec<PathBuf> = Vec::new();
-        let mut primary_scope_root: Option<PathBuf> = None;
-        let mut results: Vec<(PluginManifest, PluginSource, DirectoryAnnotation)> = Vec::new();
-        let mut any_metrics_updated = false;
-
+        let mut acc = DirRunAccumulator::default();
         for desc in active_plugins {
             if job.job_guard.is_cancelled() || !self.globally_enabled {
                 return;
             }
-            let Some(matched) =
-                probe_plugin_match(job.canonical_dir, &job.snapshot.direct_subdirs, desc)
-            else {
-                continue;
-            };
-            if let Some(ref root) = matched.scope_root {
-                if primary_scope_root.is_none() {
-                    primary_scope_root = Some(root.clone());
-                }
-                if !scope_roots_for_dir.contains(root) {
-                    scope_roots_for_dir.push(root.clone());
-                }
-            }
-            match self.evaluate_plugin(desc, job, &matched) {
-                PluginEvalOutcome::Produced { annotation, ran_vm } => {
-                    any_metrics_updated |= ran_vm;
-                    if let Some(ann) = annotation {
-                        results.push((desc.manifest.clone(), desc.source, ann));
-                    }
-                }
-                PluginEvalOutcome::Cancelled => return,
-                PluginEvalOutcome::Failed => {}
+            if !self.run_single_plugin_for_dir(desc, job, &mut acc) {
+                return;
             }
         }
-
         if job.job_guard.is_cancelled() || !self.globally_enabled {
             return;
         }
+        self.finish_dir_run(job, acc);
+    }
+
+    fn run_single_plugin_for_dir(
+        &mut self,
+        desc: &PluginDescriptor,
+        job: &DirJobCtx<'_>,
+        acc: &mut DirRunAccumulator,
+    ) -> bool {
+        let Some(matched) =
+            probe_plugin_match(job.canonical_dir, &job.snapshot.direct_subdirs, desc)
+        else {
+            return true;
+        };
+        acc.record_scope_root(matched.scope_root.as_deref());
+        match self.evaluate_plugin(desc, job, &matched) {
+            PluginEvalOutcome::Produced { annotation, ran_vm } => {
+                acc.any_metrics_updated |= ran_vm;
+                if let Some(ann) = annotation {
+                    acc.results.push((desc.manifest.clone(), desc.source, ann));
+                }
+                true
+            }
+            PluginEvalOutcome::Cancelled => false,
+            PluginEvalOutcome::Failed => true,
+        }
+    }
+
+    fn finish_dir_run(&mut self, job: &DirJobCtx<'_>, acc: DirRunAccumulator) {
         self.dir_scope_roots
-            .insert(job.canonical_dir.to_path_buf(), scope_roots_for_dir);
+            .insert(job.canonical_dir.to_path_buf(), acc.scope_roots);
         self.sync_scope_watcher();
-        if any_metrics_updated {
+        if acc.any_metrics_updated {
             self.publish_descriptors();
         }
-        let inputs: Vec<PluginAnnotationInput<'_>> = results
+        let inputs: Vec<PluginAnnotationInput<'_>> = acc
+            .results
             .iter()
             .map(|(manifest, source, annotation)| PluginAnnotationInput {
                 manifest,
@@ -942,7 +951,7 @@ impl AnnotatorWorker {
         let composed = compose_directory_annotations(&inputs);
         self.emit(AnnotatorEvent::AnnotationReady {
             location: job.location.clone(),
-            scope_root: primary_scope_root,
+            scope_root: acc.primary_scope_root,
             composed,
         });
     }
@@ -953,58 +962,91 @@ impl AnnotatorWorker {
         job: &DirJobCtx<'_>,
         matched: &MatchedPluginScope,
     ) -> PluginEvalOutcome {
-        let plugin_id = desc.manifest.id.as_str();
         let scope_epoch = matched
             .scope_root
             .as_deref()
             .map_or(0, |root| self.epochs.epoch(root));
-        let now = Instant::now();
-
-        if let Some(cached) = self.cache.get(&CacheLookup {
-            plugin_id,
-            canonical_dir: job.canonical_dir,
-            scope_root: matched.scope_root.as_deref(),
+        let eval = PluginEvalCtx {
+            plugin_id: desc.manifest.id.as_str(),
+            job,
+            matched,
             scope_epoch,
-            config_rev: self.config_rev,
-            now,
-        }) {
+        };
+        if let Some(cached) = self.lookup_cached_annotation(&eval) {
             return PluginEvalOutcome::Produced {
                 annotation: cached,
                 ran_vm: false,
             };
         }
+        let outcome = self.invoke_plugin_vm(desc, &eval);
+        self.handle_annotate_outcome(&eval, outcome)
+    }
 
-        let git_scope = matched.scope_root.as_deref().and_then(resolve_git_scope);
-        let present_watch_paths =
-            collect_present_watch_paths(desc, matched.scope_root.as_deref(), git_scope.as_ref());
-        let ctx = build_directory_ctx(job, matched, scope_epoch, present_watch_paths);
+    fn lookup_cached_annotation(
+        &mut self,
+        eval: &PluginEvalCtx<'_>,
+    ) -> Option<Option<DirectoryAnnotation>> {
+        self.cache.get(&CacheLookup {
+            plugin_id: eval.plugin_id,
+            canonical_dir: eval.job.canonical_dir,
+            scope_root: eval.matched.scope_root.as_deref(),
+            scope_epoch: eval.scope_epoch,
+            config_rev: self.config_rev,
+            now: Instant::now(),
+        })
+    }
 
-        let policy = build_process_policy_context(
+    fn invoke_plugin_vm(
+        &mut self,
+        desc: &PluginDescriptor,
+        eval: &PluginEvalCtx<'_>,
+    ) -> Result<Option<DirectoryAnnotation>, LuauError> {
+        let git_scope = eval
+            .matched
+            .scope_root
+            .as_deref()
+            .and_then(resolve_git_scope);
+        let present_watch_paths = collect_present_watch_paths(
             desc,
-            job.canonical_dir,
-            matched.scope_root.as_deref(),
+            eval.matched.scope_root.as_deref(),
             git_scope.as_ref(),
         );
-        let _policy_guard = self.bridge.push_process_policy(plugin_id, policy);
+        let ctx = build_directory_ctx(
+            eval.job,
+            eval.matched,
+            eval.scope_epoch,
+            present_watch_paths,
+        );
+        let policy = build_process_policy_context(
+            desc,
+            eval.job.canonical_dir,
+            eval.matched.scope_root.as_deref(),
+            git_scope.as_ref(),
+        );
+        let _policy_guard = self.bridge.push_process_policy(eval.plugin_id, policy);
         let _cancel_guard = self
             .bridge
-            .push_cancel(Cancellation::from(job.job_guard.flag()));
+            .push_cancel(Cancellation::from(eval.job.job_guard.flag()));
+        self.manager
+            .annotate_directory(eval.plugin_id, &ctx, eval.job.job_guard.flag())
+    }
 
-        let outcome = self
-            .manager
-            .annotate_directory(plugin_id, &ctx, job.job_guard.flag());
-
+    fn handle_annotate_outcome(
+        &mut self,
+        eval: &PluginEvalCtx<'_>,
+        outcome: Result<Option<DirectoryAnnotation>, LuauError>,
+    ) -> PluginEvalOutcome {
         match outcome {
             Ok(annotation) => {
-                if job.job_guard.is_cancelled() {
+                if eval.job.job_guard.is_cancelled() {
                     return PluginEvalOutcome::Cancelled;
                 }
                 self.cache.insert(
-                    plugin_id.to_owned(),
-                    job.canonical_dir.to_path_buf(),
+                    eval.plugin_id.to_owned(),
+                    eval.job.canonical_dir.to_path_buf(),
                     CachedAnnotation {
-                        scope_root: matched.scope_root.clone(),
-                        scope_epoch,
+                        scope_root: eval.matched.scope_root.clone(),
+                        scope_epoch: eval.scope_epoch,
                         config_rev: self.config_rev,
                         result: annotation.clone(),
                         computed_at: Instant::now(),
@@ -1019,7 +1061,7 @@ impl AnnotatorWorker {
             Err(_) => {
                 self.publish_descriptors();
                 self.emit(AnnotatorEvent::Change(PluginChange::HealthChanged {
-                    plugin_id: plugin_id.to_owned(),
+                    plugin_id: eval.plugin_id.to_owned(),
                 }));
                 PluginEvalOutcome::Failed
             }
@@ -1083,6 +1125,35 @@ impl AnnotatorWorker {
     }
 }
 
+struct PluginEvalCtx<'a> {
+    plugin_id: &'a str,
+    job: &'a DirJobCtx<'a>,
+    matched: &'a MatchedPluginScope,
+    scope_epoch: u64,
+}
+
+#[derive(Default)]
+struct DirRunAccumulator {
+    scope_roots: Vec<PathBuf>,
+    primary_scope_root: Option<PathBuf>,
+    results: Vec<(PluginManifest, PluginSource, DirectoryAnnotation)>,
+    any_metrics_updated: bool,
+}
+
+impl DirRunAccumulator {
+    fn record_scope_root(&mut self, scope_root: Option<&Path>) {
+        let Some(root) = scope_root else {
+            return;
+        };
+        if self.primary_scope_root.is_none() {
+            self.primary_scope_root = Some(root.to_path_buf());
+        }
+        if !self.scope_roots.iter().any(|existing| existing == root) {
+            self.scope_roots.push(root.to_path_buf());
+        }
+    }
+}
+
 enum PluginEvalOutcome {
     Produced {
         annotation: Option<DirectoryAnnotation>,
@@ -1097,231 +1168,6 @@ pub(crate) fn build_annotation_manager(bridge: &Arc<StrataHostBridge>) -> Plugin
     PluginManager::new(Arc::clone(bridge) as Arc<dyn strata_luau::PluginHostBridge>)
         .with_annotate_budget(ANNOTATE_INTERRUPT_BUDGET)
         .with_annotate_wall_clock_budget(ANNOTATE_WALL_CLOCK_BUDGET)
-}
-
-fn read_directory_snapshot(canonical_dir: &Path) -> Option<DirSnapshot> {
-    let read_dir = fs::read_dir(canonical_dir).ok()?;
-    let mut entries = Vec::new();
-    let mut entries_truncated = false;
-    let mut direct_subdirs = Vec::new();
-
-    for item in read_dir {
-        let Ok(entry) = item else {
-            continue;
-        };
-        if entries.len() >= MAX_ANNOTATE_INPUT_ENTRIES {
-            entries_truncated = true;
-            break;
-        }
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let is_hidden = name.starts_with('.');
-        let sym_meta = fs::symlink_metadata(&path).ok();
-        let is_symlink = sym_meta
-            .as_ref()
-            .is_some_and(|m| m.file_type().is_symlink());
-        let is_dir = if is_symlink {
-            fs::metadata(&path).is_ok_and(|m| m.is_dir())
-        } else {
-            sym_meta.as_ref().is_some_and(fs::Metadata::is_dir)
-        };
-        if is_dir {
-            direct_subdirs.push(name.clone());
-        }
-        entries.push(DirectoryEntryInfo {
-            name,
-            is_dir,
-            is_symlink,
-            is_hidden,
-        });
-    }
-
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
-    direct_subdirs.sort();
-    direct_subdirs.truncate(MAX_CHILD_MARKER_PROBES);
-    Some(DirSnapshot {
-        entries,
-        entries_truncated,
-        direct_subdirs,
-    })
-}
-
-fn probe_plugin_match(
-    canonical_dir: &Path,
-    direct_subdirs: &[String],
-    desc: &PluginDescriptor,
-) -> Option<MatchedPluginScope> {
-    let matcher = desc.manifest.annotations.as_ref()?;
-    let (scope_root, rel_dir) = find_ancestor_scope_root(canonical_dir, &matcher.ancestor_markers);
-    if is_path_excluded(desc, canonical_dir, scope_root.as_deref()) {
-        return None;
-    }
-    let matched_children =
-        probe_child_markers(canonical_dir, direct_subdirs, &matcher.child_markers);
-    let has_markers = !matcher.ancestor_markers.is_empty() || !matcher.child_markers.is_empty();
-    if has_markers && scope_root.is_none() && matched_children.is_empty() {
-        return None;
-    }
-    Some(MatchedPluginScope {
-        scope_root,
-        rel_dir,
-        matched_children,
-    })
-}
-
-/// Walks upward from `canonical_dir` (stopping at filesystem mount boundaries or `MAX_ANCESTOR_DEPTH`
-/// levels) to locate the nearest ancestor containing any marker in `ancestor_markers`.
-pub(crate) fn find_ancestor_scope_root(
-    canonical_dir: &Path,
-    ancestor_markers: &[String],
-) -> (Option<PathBuf>, Option<String>) {
-    if ancestor_markers.is_empty() {
-        return (None, None);
-    }
-    let Ok(start_dev) = fs::metadata(canonical_dir).map(|m| m.dev()) else {
-        return (None, None);
-    };
-    let mut cur = canonical_dir;
-    for _ in 0..=MAX_ANCESTOR_DEPTH {
-        let Ok(cur_dev) = fs::metadata(cur).map(|m| m.dev()) else {
-            break;
-        };
-        if cur_dev != start_dev {
-            break;
-        }
-        if ancestor_markers
-            .iter()
-            .any(|marker| fs::symlink_metadata(cur.join(marker)).is_ok())
-        {
-            let rel = canonical_dir
-                .strip_prefix(cur)
-                .ok()
-                .map(path_to_posix_string)
-                .unwrap_or_default();
-            return (Some(cur.to_path_buf()), Some(rel));
-        }
-        let Some(parent) = cur.parent() else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    (None, None)
-}
-
-fn path_to_posix_string(rel: &Path) -> String {
-    let parts: Vec<String> = rel
-        .components()
-        .filter_map(|c| match c {
-            std::path::Component::Normal(seg) => Some(seg.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
-    parts.join("/")
-}
-
-fn probe_child_markers(
-    canonical_dir: &Path,
-    direct_subdirs: &[String],
-    child_markers: &[String],
-) -> Vec<String> {
-    if child_markers.is_empty() || direct_subdirs.is_empty() {
-        return Vec::new();
-    }
-    let mut matched = Vec::new();
-    for subdir in direct_subdirs.iter().take(MAX_CHILD_MARKER_PROBES) {
-        let dir_path = canonical_dir.join(subdir);
-        if child_markers
-            .iter()
-            .any(|marker| fs::symlink_metadata(dir_path.join(marker)).is_ok())
-        {
-            matched.push(subdir.clone());
-        }
-    }
-    matched
-}
-
-/// Host-side `exclude_paths_setting` check with `~/` expansion (without exposing `$HOME` to Luau).
-pub(crate) fn is_path_excluded(
-    desc: &PluginDescriptor,
-    canonical_dir: &Path,
-    scope_root: Option<&Path>,
-) -> bool {
-    let Some(setting_key) = desc
-        .manifest
-        .annotations
-        .as_ref()
-        .and_then(|a| a.exclude_paths_setting.as_deref())
-    else {
-        return false;
-    };
-    let Some(serde_json::Value::Array(items)) = desc.settings.get(setting_key) else {
-        return false;
-    };
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    items.iter().any(|val| {
-        let Some(raw) = val.as_str() else {
-            return false;
-        };
-        matches_excluded_prefix(raw, home.as_deref(), canonical_dir, scope_root)
-    })
-}
-
-pub(crate) fn matches_excluded_prefix(
-    raw: &str,
-    home: Option<&Path>,
-    canonical_dir: &Path,
-    scope_root: Option<&Path>,
-) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let expanded = expand_tilde(trimmed, home);
-    let Some(expanded) = expanded else {
-        return false;
-    };
-    let candidate_canon = fs::canonicalize(&expanded).ok();
-    let matches_path = |target: &Path| {
-        target.starts_with(&expanded)
-            || candidate_canon
-                .as_deref()
-                .is_some_and(|c| target.starts_with(c))
-    };
-    matches_path(canonical_dir) || scope_root.is_some_and(matches_path)
-}
-
-fn expand_tilde(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
-    if raw == "~" {
-        return home.map(Path::to_path_buf);
-    }
-    if let Some(rest) = raw.strip_prefix("~/") {
-        return home.map(|h| h.join(rest));
-    }
-    Some(PathBuf::from(raw))
-}
-
-fn collect_present_watch_paths(
-    desc: &PluginDescriptor,
-    scope_root: Option<&Path>,
-    git_scope: Option<&ResolvedGitScope>,
-) -> Vec<String> {
-    let Some(root) = scope_root else {
-        return Vec::new();
-    };
-    let Some(matcher) = desc.manifest.annotations.as_ref() else {
-        return Vec::new();
-    };
-    let mut present = Vec::new();
-    for rel in &matcher.watch_root_paths {
-        let resolved = resolve_watch_root_path(root, git_scope, rel);
-        if fs::symlink_metadata(&resolved).is_ok() {
-            present.push(rel.clone());
-        }
-    }
-    present
 }
 
 fn build_directory_ctx(
@@ -1345,72 +1191,4 @@ fn build_directory_ctx(
         config: serde_json::Map::new(),
         trigger: job.trigger,
     }
-}
-
-fn build_process_policy_context(
-    desc: &PluginDescriptor,
-    canonical_dir: &Path,
-    scope_root: Option<&Path>,
-    git_scope: Option<&ResolvedGitScope>,
-) -> ProcessPolicyContext {
-    let policy = desc.manifest.process.as_ref();
-    let scope = policy.map_or(ProcessScope::ActiveFile, |p| p.scope);
-    let allowed_programs = policy
-        .map(|p| p.allowed_programs.clone())
-        .unwrap_or_default();
-
-    let workspace = match scope {
-        ProcessScope::ActiveFile => None,
-        ProcessScope::Directory => Some(WorkspaceProcessContext {
-            root: canonical_dir.to_path_buf(),
-            default_cwd_rel: PathBuf::new(),
-            extra_ro_binds: Vec::new(),
-            host_env: Vec::new(),
-            git_scope_active: false,
-        }),
-        ProcessScope::AncestorRoot => scope_root.map(|root| {
-            let default_cwd_rel = canonical_dir
-                .strip_prefix(root)
-                .unwrap_or_else(|_| Path::new(""))
-                .to_path_buf();
-            let (extra_ro_binds, host_env, git_scope_active) = match git_scope {
-                Some(gs) => (gs.extra_ro_binds.clone(), gs.host_env.clone(), true),
-                None => (Vec::new(), Vec::new(), false),
-            };
-            WorkspaceProcessContext {
-                root: root.to_path_buf(),
-                default_cwd_rel,
-                extra_ro_binds,
-                host_env,
-                git_scope_active,
-            }
-        }),
-    };
-
-    ProcessPolicyContext {
-        scope,
-        allowed_programs,
-        workspace,
-    }
-}
-
-fn manifest_exists_for_annotations(roots: &[(PathBuf, PluginSource)], plugin_id: &str) -> bool {
-    for (root, _) in roots {
-        let Ok(entries) = fs::read_dir(root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let manifest_path = entry.path().join("manifest.toml");
-            let Ok(content) = fs::read_to_string(&manifest_path) else {
-                continue;
-            };
-            if let Ok(manifest) = PluginManifest::from_toml_str(&content)
-                && manifest.id == plugin_id
-                && manifest.has_kind(PluginKind::Annotations)
-            {
-                return true;
-            }
-        }
-    }
-    false
 }

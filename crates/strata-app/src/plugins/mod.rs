@@ -248,58 +248,85 @@ fn discover_initial_managers(
     (preview_manager, annotator_manager, descriptors)
 }
 
+struct ServiceWorkers {
+    descriptors: Arc<DescriptorStore>,
+    active_cancel: Arc<ActiveJobCancel>,
+    worker_tx: Sender<WorkerCmd>,
+    worker_handle: Option<JoinHandle<()>>,
+    annotator_tx: Sender<AnnotatorCmd>,
+    annotator_handle: Option<JoinHandle<()>>,
+}
+
+fn spawn_service_workers(
+    service_id: u64,
+    paths: &ServicePaths,
+    config: &PluginsConfig,
+    theme: &Arc<RwLock<ThemeInfo>>,
+) -> ServiceWorkers {
+    let timers = Arc::new(TimerRegistry::new());
+    let preview_bridge = build_host_bridge(service_id, theme, &timers);
+    let annotator_timers = Arc::new(TimerRegistry::new());
+    let annotator_bridge = build_host_bridge(service_id, theme, &annotator_timers);
+
+    let (preview_manager, annotator_manager, descriptors) =
+        discover_initial_managers(paths, config, &preview_bridge, &annotator_bridge);
+
+    let (worker_tx, worker_handle) = spawn_worker(WorkerInit {
+        service_id,
+        manager: preview_manager,
+        bridge: preview_bridge,
+        timers,
+        descriptors: Arc::clone(&descriptors),
+        roots: paths.roots(),
+        user_dir: paths.user_dir.clone(),
+        config: config.clone(),
+        enable_watcher: paths.enable_watcher,
+        deliver: Arc::new(|target_id, event| {
+            glib::MainContext::default().invoke(move || {
+                dispatch_worker_event(target_id, event);
+            });
+        }),
+    });
+
+    let active_cancel = Arc::new(ActiveJobCancel::new(true));
+    let (annotator_tx, annotator_handle) = spawn_annotator(AnnotatorInit {
+        service_id,
+        manager: annotator_manager,
+        bridge: annotator_bridge,
+        descriptors: Arc::clone(&descriptors),
+        active_cancel: Arc::clone(&active_cancel),
+        roots: paths.roots(),
+        config: config.clone(),
+        globally_enabled: true,
+        deliver: Arc::new(|target_id, event| {
+            glib::MainContext::default().invoke(move || {
+                dispatch_annotator_event(target_id, event);
+            });
+        }),
+    });
+
+    ServiceWorkers {
+        descriptors,
+        active_cancel,
+        worker_tx,
+        worker_handle,
+        annotator_tx,
+        annotator_handle,
+    }
+}
+
 impl PluginService {
     fn new(paths: ServicePaths) -> Rc<Self> {
         let service_id = NEXT_SERVICE_ID.fetch_add(1, Ordering::Relaxed);
         let config = load_initial_config(&paths.config_path);
         let theme = Arc::new(RwLock::new(ThemeInfo::default()));
-        let timers = Arc::new(TimerRegistry::new());
-        let preview_bridge = build_host_bridge(service_id, &theme, &timers);
-        let annotator_timers = Arc::new(TimerRegistry::new());
-        let annotator_bridge = build_host_bridge(service_id, &theme, &annotator_timers);
-
-        let (preview_manager, annotator_manager, descriptors) =
-            discover_initial_managers(&paths, &config, &preview_bridge, &annotator_bridge);
-
-        let (worker_tx, worker_handle) = spawn_worker(WorkerInit {
-            service_id,
-            manager: preview_manager,
-            bridge: preview_bridge,
-            timers,
-            descriptors: Arc::clone(&descriptors),
-            roots: paths.roots(),
-            user_dir: paths.user_dir.clone(),
-            config: config.clone(),
-            enable_watcher: paths.enable_watcher,
-            deliver: Arc::new(|target_id, event| {
-                glib::MainContext::default().invoke(move || {
-                    dispatch_worker_event(target_id, event);
-                });
-            }),
-        });
-
-        let active_cancel = Arc::new(ActiveJobCancel::new(true));
-        let (annotator_tx, annotator_handle) = spawn_annotator(AnnotatorInit {
-            service_id,
-            manager: annotator_manager,
-            bridge: annotator_bridge,
-            descriptors: Arc::clone(&descriptors),
-            active_cancel: Arc::clone(&active_cancel),
-            roots: paths.roots(),
-            config: config.clone(),
-            globally_enabled: true,
-            deliver: Arc::new(|target_id, event| {
-                glib::MainContext::default().invoke(move || {
-                    dispatch_annotator_event(target_id, event);
-                });
-            }),
-        });
+        let workers = spawn_service_workers(service_id, &paths, &config, &theme);
 
         let service = Rc::new(Self {
             id: service_id,
             paths,
             config: RefCell::new(config),
-            descriptors,
+            descriptors: workers.descriptors,
             ui_config_revision: Cell::new(0),
             theme,
             globally_enabled: AtomicBool::new(true),
@@ -308,14 +335,14 @@ impl PluginService {
             window_visible_dirs: RefCell::new(HashMap::new()),
             annotations: RefCell::new(AnnotationStore::default()),
             global_annotation_rev: AtomicU64::new(0),
-            active_cancel,
+            active_cancel: workers.active_cancel,
             next_session_id: Cell::new(1),
             pending_opens: RefCell::new(HashMap::new()),
             sessions: RefCell::new(HashMap::new()),
-            worker_tx,
-            worker_handle: RefCell::new(worker_handle),
-            annotator_tx,
-            annotator_handle: RefCell::new(annotator_handle),
+            worker_tx: workers.worker_tx,
+            worker_handle: RefCell::new(workers.worker_handle),
+            annotator_tx: workers.annotator_tx,
+            annotator_handle: RefCell::new(workers.annotator_handle),
             #[cfg(test)]
             test_clipboard: RefCell::new(None),
         });

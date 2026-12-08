@@ -58,34 +58,40 @@ pub(crate) fn resolve_git_scope(root_canon: &Path) -> Option<ResolvedGitScope> {
     resolve_gitfile_scope(root_canon, &dot_git)
 }
 
+/// Returns `true` when a manifest `watch_root_paths` entry targets `.git` or a path inside `.git/`.
+pub(crate) fn is_git_watch_path(rel_entry: &str) -> bool {
+    rel_entry == ".git" || rel_entry.starts_with(".git/")
+}
+
 /// Resolves a manifest `watch_root_paths` relative entry against `scope_root` and an optional
 /// [`ResolvedGitScope`].
 ///
 /// Used identically for both `ScopeWatchSpec::match_paths` and `ctx.present_watch_paths` probing:
 /// for `.git/<rel>`, resolves against `<gitdir>/<rel>` first and falls back to `<commondir>/<rel>`
-/// for shared `packed-refs` and `refs/*` metadata.
+/// for shared `packed-refs` and `refs/*` metadata. Returns `None` for `.git` / `.git/*` entries
+/// whenever `git_scope` is `None` (fail-closed so rejected `.git` symlinks/gitfiles are never
+/// watched or probed).
 pub(crate) fn resolve_watch_root_path(
     scope_root: &Path,
     git_scope: Option<&ResolvedGitScope>,
     rel_entry: &str,
-) -> PathBuf {
-    let Some(gs) = git_scope else {
-        return scope_root.join(rel_entry);
-    };
-    if rel_entry == ".git" {
-        return gs.gitdir.clone();
+) -> Option<PathBuf> {
+    if !is_git_watch_path(rel_entry) {
+        return Some(scope_root.join(rel_entry));
     }
-    let Some(sub) = rel_entry.strip_prefix(".git/") else {
-        return scope_root.join(rel_entry);
-    };
+    let gs = git_scope?;
+    if rel_entry == ".git" {
+        return Some(gs.gitdir.clone());
+    }
+    let sub = rel_entry.strip_prefix(".git/")?;
     let primary = gs.gitdir.join(sub);
     if gs.gitdir == gs.commondir || fs::symlink_metadata(&primary).is_ok() {
-        return primary;
+        return Some(primary);
     }
     if is_commondir_shared_path(sub) {
-        return gs.commondir.join(sub);
+        return Some(gs.commondir.join(sub));
     }
-    primary
+    Some(primary)
 }
 
 /// Builds a generic [`ScopeWatchSpec`] for `scope_root` given optional [`ResolvedGitScope`]
@@ -95,42 +101,69 @@ pub(crate) fn build_scope_watch_spec(
     git_scope: Option<&ResolvedGitScope>,
     watch_root_paths: &[String],
 ) -> ScopeWatchSpec {
-    let mut non_recursive_dirs = Vec::new();
-    let mut recursive_dirs = Vec::new();
-    let mut match_paths = Vec::new();
-
+    let mut builder = WatchSpecBuilder::default();
     if let Some(gs) = git_scope {
-        push_unique(&mut non_recursive_dirs, gs.gitdir.clone());
+        builder.add_git_scope_dirs(gs);
+    }
+    for rel in watch_root_paths {
+        builder.add_watch_entry(scope_root, git_scope, rel);
+    }
+    builder.finish(scope_root)
+}
+
+#[derive(Default)]
+struct WatchSpecBuilder {
+    non_recursive_dirs: Vec<PathBuf>,
+    recursive_dirs: Vec<PathBuf>,
+    match_paths: Vec<PathBuf>,
+}
+
+impl WatchSpecBuilder {
+    fn add_git_scope_dirs(&mut self, gs: &ResolvedGitScope) {
+        push_unique(&mut self.non_recursive_dirs, gs.gitdir.clone());
         if gs.commondir != gs.gitdir {
-            push_unique(&mut non_recursive_dirs, gs.commondir.clone());
+            push_unique(&mut self.non_recursive_dirs, gs.commondir.clone());
         }
         let refs_heads = gs.commondir.join("refs/heads");
         if is_real_dir(&refs_heads) {
-            push_unique(&mut recursive_dirs, refs_heads);
+            push_unique(&mut self.recursive_dirs, refs_heads);
         }
     }
 
-    for rel in watch_root_paths {
-        let resolved = resolve_watch_root_path(scope_root, git_scope, rel);
-        if git_scope.is_none() || (!rel.starts_with(".git/") && rel != ".git") {
-            if let Some(parent) = resolved.parent()
-                && parent.is_dir()
-            {
-                push_unique(&mut non_recursive_dirs, parent.to_path_buf());
-            }
-            if resolved.is_dir() {
-                push_unique(&mut non_recursive_dirs, resolved.clone());
-            }
+    fn add_watch_entry(
+        &mut self,
+        scope_root: &Path,
+        git_scope: Option<&ResolvedGitScope>,
+        rel: &str,
+    ) {
+        let Some(resolved) = resolve_watch_root_path(scope_root, git_scope, rel) else {
+            return;
+        };
+        if !is_git_watch_path(rel) {
+            self.add_non_git_watch_dirs(&resolved);
         }
-        push_unique(&mut match_paths, resolved);
+        push_unique(&mut self.match_paths, resolved);
     }
 
-    ScopeWatchSpec {
-        scope_root: scope_root.to_path_buf(),
-        non_recursive_dirs,
-        recursive_dirs,
-        match_paths,
-        max_recursive_dirs: DEFAULT_MAX_RECURSIVE_DIRS,
+    fn add_non_git_watch_dirs(&mut self, resolved: &Path) {
+        if let Some(parent) = resolved.parent()
+            && is_real_dir(parent)
+        {
+            push_unique(&mut self.non_recursive_dirs, parent.to_path_buf());
+        }
+        if is_real_dir(resolved) {
+            push_unique(&mut self.non_recursive_dirs, resolved.to_path_buf());
+        }
+    }
+
+    fn finish(self, scope_root: &Path) -> ScopeWatchSpec {
+        ScopeWatchSpec {
+            scope_root: scope_root.to_path_buf(),
+            non_recursive_dirs: self.non_recursive_dirs,
+            recursive_dirs: self.recursive_dirs,
+            match_paths: self.match_paths,
+            max_recursive_dirs: DEFAULT_MAX_RECURSIVE_DIRS,
+        }
     }
 }
 

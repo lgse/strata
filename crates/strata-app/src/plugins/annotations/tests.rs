@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use strata_core::model::Location;
 use strata_plugin_ir::{
     AnnotationMatcher, AnnotationTone, ColumnAlign, ColumnCell, ColumnDeclaration, ColumnSortDir,
-    DirectoryAnnotation, HeaderBadge, ItemAnnotation, ItemBadge, ItemBadgeStyle, PluginKind,
-    PluginManifest, PluginSource,
+    DirectoryAnnotation, HeaderBadge, ItemAnnotation, ItemBadge, ItemBadgeStyle, PluginDescriptor,
+    PluginHealth, PluginKind, PluginManifest, PluginMetrics, PluginSource,
 };
 
 use super::cache::{AnnotationCache, AnnotationStore, CacheLookup, CachedAnnotation};
@@ -19,7 +19,9 @@ use super::compose::{
     MAX_COMPOSED_A11Y_BYTES, PluginAnnotationInput, compose_directory_annotations, plugin_column_id,
 };
 use super::git_scope::{build_scope_watch_spec, resolve_git_scope, resolve_watch_root_path};
-use super::worker::{find_ancestor_scope_root, matches_excluded_prefix};
+use super::probe::{
+    collect_present_watch_paths, find_ancestor_scope_root, matches_excluded_prefix,
+};
 
 fn create_full_git_dir(dir: &Path) {
     fs::create_dir_all(dir.join("objects")).expect("mkdir objects");
@@ -159,20 +161,20 @@ fn git_scope_resolves_worktree_commondir_and_watch_path_mapping() {
     // Worktree-local paths resolve on gitdir; shared packed-refs & refs/heads fall back to commondir.
     assert_eq!(
         resolve_watch_root_path(&wt_canon, Some(&resolved), ".git/HEAD"),
-        wt_gitdir_canon.join("HEAD")
+        Some(wt_gitdir_canon.join("HEAD"))
     );
     // MERGE_HEAD in main repo must NOT leak into worktree's resolution!
     assert_eq!(
         resolve_watch_root_path(&wt_canon, Some(&resolved), ".git/MERGE_HEAD"),
-        wt_gitdir_canon.join("MERGE_HEAD")
+        Some(wt_gitdir_canon.join("MERGE_HEAD"))
     );
     assert_eq!(
         resolve_watch_root_path(&wt_canon, Some(&resolved), ".git/packed-refs"),
-        main_git_canon.join("packed-refs")
+        Some(main_git_canon.join("packed-refs"))
     );
     assert_eq!(
         resolve_watch_root_path(&wt_canon, Some(&resolved), ".git/refs/heads"),
-        main_git_canon.join("refs/heads")
+        Some(main_git_canon.join("refs/heads"))
     );
 
     let spec = build_scope_watch_spec(
@@ -259,15 +261,46 @@ fn git_scope_resolves_external_gitdir_case2_and_standalone_submodule() {
 fn git_scope_rejects_malicious_symlinks_denied_roots_partial_commondir_and_bad_subpaths() {
     let tmp = tempfile::tempdir().expect("tempdir");
 
-    // 1. Malicious symlink .git -> real gitdir (must fail O_NOFOLLOW).
+    // 1. Malicious symlink .git -> real gitdir (must fail O_NOFOLLOW) and must NOT be watched/probed.
     let target_git = tmp.path().join("real-git");
     create_full_git_dir(&target_git);
     let sym_repo = tmp.path().join("sym-repo");
     fs::create_dir_all(&sym_repo).expect("mkdir sym-repo");
     symlink(&target_git, sym_repo.join(".git")).expect("symlink .git");
+    let sym_repo_canon = fs::canonicalize(&sym_repo).unwrap();
+    let sym_git_scope = resolve_git_scope(&sym_repo_canon);
+    assert!(sym_git_scope.is_none(), "symlink .git must be rejected");
+
+    let git_watch_paths = vec![
+        ".git".to_owned(),
+        ".git/HEAD".to_owned(),
+        ".git/index".to_owned(),
+        ".git/refs/heads".to_owned(),
+    ];
+    let sym_spec =
+        build_scope_watch_spec(&sym_repo_canon, sym_git_scope.as_ref(), &git_watch_paths);
     assert!(
-        resolve_git_scope(&fs::canonicalize(&sym_repo).unwrap()).is_none(),
-        "symlink .git must be rejected"
+        sym_spec.non_recursive_dirs.is_empty()
+            && sym_spec.recursive_dirs.is_empty()
+            && sym_spec.match_paths.is_empty(),
+        "rejected symlink .git must produce zero watches or match_paths"
+    );
+    let mut git_manifest = manifest_with_annotations("test.git", "Git", 10, Vec::new());
+    git_manifest.annotations.as_mut().unwrap().watch_root_paths = git_watch_paths;
+    let git_desc = PluginDescriptor {
+        manifest: git_manifest,
+        source: PluginSource::User,
+        dir: sym_repo_canon.clone(),
+        health: PluginHealth::Active,
+        metrics: PluginMetrics::default(),
+        settings: serde_json::Map::new(),
+        enabled: true,
+        override_builtin: false,
+    };
+    assert!(
+        collect_present_watch_paths(&git_desc, Some(&sym_repo_canon), sym_git_scope.as_ref())
+            .is_empty(),
+        "rejected symlink .git must not report present_watch_paths"
     );
 
     // 2. Malicious symlink commondir inside gitdir.
@@ -835,4 +868,11 @@ fn exclude_paths_expands_tilde_and_ancestor_probe_computes_rel_dir() {
         &canon_nested,
         Some(&canon_repo)
     ));
+    // Relative exclude_paths entries must be rejected (never resolved against process CWD).
+    for rel in [".", "crates", "crates/app", "../huge/monorepo"] {
+        assert!(
+            !matches_excluded_prefix(rel, Some(&home), &canon_nested, Some(&canon_repo)),
+            "relative exclude path '{rel}' must be ignored"
+        );
+    }
 }

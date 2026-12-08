@@ -5,6 +5,7 @@
 pub(crate) mod cache;
 pub(crate) mod compose;
 pub(crate) mod git_scope;
+pub(crate) mod probe;
 pub(crate) mod worker;
 
 #[cfg(test)]

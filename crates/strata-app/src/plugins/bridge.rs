@@ -149,8 +149,8 @@ impl TimerRegistry {
     }
 }
 
-/// Hardened `GIT_*` environment variables injected by the host after untrusted env filtering
-/// whenever a plugin invokes `git` or runs inside a validated Git scope.
+/// Hardened `GIT_*` environment variables unconditionally injected by the host after untrusted
+/// env filtering so neither direct `git` calls nor wrapper binaries/interpreters can bypass them.
 pub(crate) const HARDENED_GIT_ENV: &[(&str, &str)] = &[
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -166,7 +166,6 @@ pub(crate) struct WorkspaceProcessContext {
     pub(crate) default_cwd_rel: PathBuf,
     pub(crate) extra_ro_binds: Vec<(PathBuf, PathBuf)>,
     pub(crate) host_env: Vec<(String, String)>,
-    pub(crate) git_scope_active: bool,
 }
 
 /// Active `[process]` policy bound to a plugin ID for `strata.process.run` enforcement.
@@ -600,14 +599,22 @@ fn map_io_error(err: std::io::Error) -> HostError {
     }
 }
 
-/// Validates `[process]` allowlist/scope policy and constructs the hardened `bwrap` request.
+/// Validates `[process]` allowlist/scope policy (failing closed when no policy is bound)
+/// and constructs the hardened `bwrap` request.
 pub(crate) fn build_sandbox_process_request(
     policy: Option<&ProcessPolicyContext>,
     request: ProcessRunRequest,
 ) -> HostResult<PluginProcessRequest> {
-    if let Some(p) = policy
-        && !p.allowed_programs.is_empty()
-        && !p.allowed_programs.iter().any(|a| a == &request.program)
+    let Some(policy) = policy else {
+        return Err(HostError::Denied(
+            "no active [process] policy bound for plugin".to_owned(),
+        ));
+    };
+    if !policy.allowed_programs.is_empty()
+        && !policy
+            .allowed_programs
+            .iter()
+            .any(|a| a == &request.program)
     {
         return Err(HostError::Denied(format!(
             "program '{}' is not permitted by manifest [process].allowed_programs",
@@ -621,10 +628,8 @@ pub(crate) fn build_sandbox_process_request(
         .map_or(DEFAULT_PLUGIN_PROCESS_TIMEOUT, Duration::from_millis);
     let mut resolved = resolve_process_mount_and_env(policy, request.active_file, request.cwd)?;
 
-    if is_git_program(&request.program) || resolved.git_scope_active {
-        for &(key, val) in HARDENED_GIT_ENV {
-            resolved.host_env.push((key.to_owned(), val.to_owned()));
-        }
+    for &(key, val) in HARDENED_GIT_ENV {
+        resolved.host_env.push((key.to_owned(), val.to_owned()));
     }
 
     Ok(PluginProcessRequest {
@@ -644,16 +649,14 @@ pub(crate) fn build_sandbox_process_request(
 struct ResolvedProcessScope {
     mount_scope: ProcessMountScope,
     host_env: Vec<(String, String)>,
-    git_scope_active: bool,
 }
 
 fn resolve_process_mount_and_env(
-    policy: Option<&ProcessPolicyContext>,
+    policy: &ProcessPolicyContext,
     active_file: Option<String>,
     cwd: Option<String>,
 ) -> HostResult<ResolvedProcessScope> {
-    let scope = policy.map_or(ProcessScope::ActiveFile, |p| p.scope);
-    match scope {
+    match policy.scope {
         ProcessScope::ActiveFile => {
             let mount_scope = match active_file {
                 Some(path) => ProcessMountScope::ActiveFile(PathBuf::from(path)),
@@ -662,11 +665,10 @@ fn resolve_process_mount_and_env(
             Ok(ResolvedProcessScope {
                 mount_scope,
                 host_env: Vec::new(),
-                git_scope_active: false,
             })
         }
         ProcessScope::Directory | ProcessScope::AncestorRoot => {
-            let Some(ws) = policy.and_then(|p| p.workspace.as_ref()) else {
+            let Some(ws) = policy.workspace.as_ref() else {
                 return Err(HostError::Denied(
                     "process workspace scope is not active for this directory".to_owned(),
                 ));
@@ -683,16 +685,7 @@ fn resolve_process_mount_and_env(
             Ok(ResolvedProcessScope {
                 mount_scope,
                 host_env: ws.host_env.clone(),
-                git_scope_active: ws.git_scope_active,
             })
         }
     }
-}
-
-fn is_git_program(program: &str) -> bool {
-    program == "git"
-        || Path::new(program)
-            .file_name()
-            .and_then(|name| name.to_str())
-            == Some("git")
 }

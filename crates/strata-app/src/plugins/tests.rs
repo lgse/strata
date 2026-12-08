@@ -861,9 +861,24 @@ fn bridge_enforces_allowed_programs_workspace_scope_git_hardening_and_i18n() {
                 ("GIT_DIR".to_owned(), "/git-common/worktrees/wt1".to_owned()),
                 ("GIT_WORK_TREE".to_owned(), "/workspace".to_owned()),
             ],
-            git_scope_active: true,
         }),
     };
+
+    // Missing [process] policy (e.g. during init/reload) fails closed.
+    let no_policy = build_sandbox_process_request(
+        None,
+        ProcessRunRequest {
+            program: "git".to_owned(),
+            args: vec!["status".to_owned()],
+            stdin: None,
+            stdin_bytes: None,
+            binary: false,
+            timeout_ms: None,
+            cwd: None,
+            active_file: None,
+        },
+    );
+    assert!(matches!(no_policy, Err(HostError::Denied(_))));
 
     // Disallowed program is denied cleanly.
     let denied = build_sandbox_process_request(
@@ -918,6 +933,33 @@ fn bridge_enforces_allowed_programs_workspace_scope_git_hardening_and_i18n() {
             .host_env
             .contains(&("GIT_DIR".to_owned(), "/git-common/worktrees/wt1".to_owned()))
     );
+
+    // Non-git wrapper/interpreter program ALSO receives HARDENED_GIT_ENV unconditionally.
+    let active_file_policy = ProcessPolicyContext {
+        scope: ProcessScope::ActiveFile,
+        allowed_programs: vec!["python3".to_owned()],
+        workspace: None,
+    };
+    let non_git_req = build_sandbox_process_request(
+        Some(&active_file_policy),
+        ProcessRunRequest {
+            program: "python3".to_owned(),
+            args: vec!["-c".to_owned(), "print(1)".to_owned()],
+            stdin: None,
+            stdin_bytes: None,
+            binary: false,
+            timeout_ms: None,
+            cwd: None,
+            active_file: None,
+        },
+    )
+    .expect("python3 allowed");
+    for &(k, v) in HARDENED_GIT_ENV {
+        assert!(
+            non_git_req.host_env.contains(&(k.to_owned(), v.to_owned())),
+            "non-git program missing hardened env {k}={v}"
+        );
+    }
 
     // AncestorRoot scope without a matched workspace fails closed.
     let missing_ws = ProcessPolicyContext {

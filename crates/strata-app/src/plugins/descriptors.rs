@@ -40,21 +40,17 @@ impl DescriptorStore {
     }
 
     pub(crate) fn update_preview(&self, preview: Vec<PluginDescriptor>) {
-        let next = {
-            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.preview = preview;
-            Arc::new(merge_descriptors(&guard.preview, &guard.annotations))
-        };
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.preview = preview;
+        let next = Arc::new(merge_descriptors(&guard.preview, &guard.annotations));
         *self.merged.write().unwrap_or_else(PoisonError::into_inner) = next;
         self.revision.fetch_add(1, Ordering::Release);
     }
 
     pub(crate) fn update_annotations(&self, annotations: Vec<PluginDescriptor>) {
-        let next = {
-            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.annotations = annotations;
-            Arc::new(merge_descriptors(&guard.preview, &guard.annotations))
-        };
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.annotations = annotations;
+        let next = Arc::new(merge_descriptors(&guard.preview, &guard.annotations));
         *self.merged.write().unwrap_or_else(PoisonError::into_inner) = next;
         self.revision.fetch_add(1, Ordering::Release);
     }

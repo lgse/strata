@@ -439,6 +439,7 @@ impl WorkerState {
 
     fn rediscover_all(&mut self) {
         self.shutdown_all_sessions();
+        self.bridge.clear_all_process_policies();
         let mut fresh =
             PluginManager::new(Arc::clone(&self.bridge) as Arc<dyn strata_luau::PluginHostBridge>);
         let opts = load_options_from_config(&self.config);
@@ -493,6 +494,7 @@ impl WorkerState {
 
     fn handle_reload_plugin(&mut self, plugin_id: &str) {
         self.clear_plugin_session_state(plugin_id);
+        self.bridge.set_process_policy(plugin_id, None);
         match self.manager.reload_plugin(plugin_id) {
             Ok(()) => {}
             Err(LuauError::PluginNotFound(_)) => return,
@@ -512,12 +514,16 @@ impl WorkerState {
         if !enabled {
             self.clear_plugin_session_state(plugin_id);
         }
+        self.bridge.set_process_policy(plugin_id, None);
         match self.manager.set_enabled(plugin_id, enabled) {
             Ok(()) => {}
             Err(LuauError::PluginNotFound(_)) => return,
             Err(err) => {
                 tracing::warn!(plugin_id = %plugin_id, enabled, %err, "plugin enable toggle failed");
             }
+        }
+        if enabled {
+            sync_plugin_process_policy(&self.bridge, &self.manager, plugin_id);
         }
         self.publish_descriptors();
         self.emit(WorkerEvent::Change(PluginChange::EnabledChanged {
@@ -1050,53 +1056,68 @@ impl WorkerState {
         }
         let mut reloaded_preview_ids = HashSet::new();
         let mut reloaded_annotations_only_ids = HashSet::new();
-        let mut needs_rediscover = false;
 
         for ev in events {
-            let existing_id = ev
-                .plugin_id
-                .as_deref()
-                .filter(|id| self.manager.descriptor(id).is_some())
-                .map(str::to_owned)
-                .or_else(|| self.manager.plugin_id_for_path(&ev.path));
-
-            match existing_id {
-                Some(id) => {
-                    let manifest_gone = self
-                        .manager
-                        .descriptor(&id)
-                        .is_some_and(|d| !d.dir.join("manifest.toml").is_file());
-                    if manifest_gone {
-                        needs_rediscover = true;
-                        break;
-                    }
+            match self.classify_watcher_event(&ev) {
+                WatcherEventAction::ReloadPreview(id) => {
                     if reloaded_preview_ids.insert(id.clone()) {
-                        self.clear_plugin_session_state(&id);
-                        if let Err(err) = self.manager.reload_plugin(&id) {
-                            tracing::warn!(plugin_id = %id, %err, "auto-reload failed");
-                        }
-                        sync_plugin_process_policy(&self.bridge, &self.manager, &id);
+                        self.reload_preview_from_watcher(&id);
                     }
                 }
-                None => {
-                    if let Some(ann_id) =
-                        inspect_annotations_only_plugin_dir(&self.user_dir, &ev.path)
-                    {
-                        reloaded_annotations_only_ids.insert(ann_id);
-                    } else {
-                        needs_rediscover = true;
-                        break;
-                    }
+                WatcherEventAction::ReloadAnnotationsOnly(id) => {
+                    reloaded_annotations_only_ids.insert(id);
+                }
+                WatcherEventAction::Rediscover => {
+                    self.rediscover_all();
+                    self.emit(WorkerEvent::WatcherChange(PluginChange::ReloadedAll));
+                    return;
                 }
             }
         }
 
-        if needs_rediscover {
-            self.rediscover_all();
-            self.emit(WorkerEvent::WatcherChange(PluginChange::ReloadedAll));
-            return;
+        self.emit_watcher_reloads(reloaded_preview_ids, reloaded_annotations_only_ids);
+    }
+
+    fn classify_watcher_event(&self, ev: &ReloadEvent) -> WatcherEventAction {
+        let existing_id = ev
+            .plugin_id
+            .as_deref()
+            .filter(|id| self.manager.descriptor(id).is_some())
+            .map(str::to_owned)
+            .or_else(|| self.manager.plugin_id_for_path(&ev.path));
+
+        if let Some(id) = existing_id {
+            let manifest_gone = self
+                .manager
+                .descriptor(&id)
+                .is_some_and(|d| !d.dir.join("manifest.toml").is_file());
+            return if manifest_gone {
+                WatcherEventAction::Rediscover
+            } else {
+                WatcherEventAction::ReloadPreview(id)
+            };
         }
 
+        match inspect_annotations_only_plugin_dir(&self.user_dir, &ev.path) {
+            Some(ann_id) => WatcherEventAction::ReloadAnnotationsOnly(ann_id),
+            None => WatcherEventAction::Rediscover,
+        }
+    }
+
+    fn reload_preview_from_watcher(&mut self, plugin_id: &str) {
+        self.clear_plugin_session_state(plugin_id);
+        self.bridge.set_process_policy(plugin_id, None);
+        if let Err(err) = self.manager.reload_plugin(plugin_id) {
+            tracing::warn!(plugin_id = %plugin_id, %err, "auto-reload failed");
+        }
+        sync_plugin_process_policy(&self.bridge, &self.manager, plugin_id);
+    }
+
+    fn emit_watcher_reloads(
+        &self,
+        reloaded_preview_ids: HashSet<String>,
+        reloaded_annotations_only_ids: HashSet<String>,
+    ) {
         if !reloaded_preview_ids.is_empty() {
             self.publish_descriptors();
             for plugin_id in reloaded_preview_ids {
@@ -1109,6 +1130,12 @@ impl WorkerState {
             self.emit(WorkerEvent::AnnotationsOnlyReloaded { plugin_id });
         }
     }
+}
+
+enum WatcherEventAction {
+    ReloadPreview(String),
+    ReloadAnnotationsOnly(String),
+    Rediscover,
 }
 
 fn sync_bridge_process_policies(bridge: &StrataHostBridge, manager: &PluginManager) {
