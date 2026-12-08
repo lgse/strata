@@ -1,9 +1,11 @@
-# Preview plugins
+# Plugins
 
-Strata supports sandboxed Luau (`.luau`) preview plugins that extend the
-preview drawer with custom metadata cards, rendered images, and interactive
-inspection panels. Each plugin runs in an isolated Luau VM with strict memory,
-time, and capability limits.
+Strata supports sandboxed Luau (`.luau`) plugins for both **file previews**
+(extending the preview drawer with custom metadata cards, rendered images, and
+interactive panels) and **directory & item annotations** (`api_version = 2`:
+status badges/dots, dimming, Columns-view semantic name tinting, sortable List
+view columns, and header indicator pills). Each plugin runs in an isolated Luau
+VM with strict memory, time, and capability limits.
 
 > For the complete, code-verified contract covering every manifest rule,
 > lifecycle hook, `ViewNode` primitive, `ui.draw.*` op, semantic color token,
@@ -14,10 +16,12 @@ time, and capability limits.
 
 Strata discovers plugins from two locations:
 
-- **Bundled optional plugins** (`data/plugins/` in the repository, installed
-  under `$XDG_DATA_DIRS/strata/plugins/`): first-party plugins shipped with
-  Strata. They are **disabled by default** and can be opted into individually
-  from **Settings → Plugins**.
+- **Bundled first-party plugins** (`data/plugins/` in the repository, installed
+  under `$XDG_DATA_DIRS/strata/plugins/`): shipped with Strata. Bundled preview
+  plugins are **disabled by default** and can be opted into individually from
+  **Settings → Plugins**; bundled plugins declaring `default_enabled = true`
+  (such as `strata.git-status`) are enabled out of the box and can be disabled
+  or customized in **Settings → Plugins**.
 - **User plugins** (`$XDG_CONFIG_HOME/strata/plugins/`, typically
   `~/.config/strata/plugins/`): enabled by default once installed. A user
   plugin with the same `id` overrides a bundled plugin.
@@ -34,13 +38,14 @@ script (default `init.luau`), and any local helper modules:
 
 ### Bundled first-party plugins
 
-| ID | Tier | Capabilities | File types |
-| --- | --- | --- | --- |
-| `strata.font-preview` | Simple preview | `process` *(optional `magick`/`convert`, pure-Luau RGBA fallback)* | `.ttf`, `.otf`, `.woff`, `.woff2`, `font/*` |
-| `strata.farbfeld-preview` | Simple preview | `process` *(ImageMagick `magick`/`convert` or `ff2png` inside `bwrap`, metadata fallback)* | `.ff`, `image/x-farbfeld` |
-| `strata.cert-preview` | Simple preview | `process`, `clipboard` *(optional `openssl`, pure-Luau PEM/DER fallback)* | `.pem`, `.crt`, `.cer`, `.der`, X.509 MIME types |
-| `strata.hex-inspector` | Interactive panel | *(none — pure Luau)* | `.bin`, `.elf`, `.o`, `.wasm`, `.rom`, `.img`, `.dat` |
-| `strata.sqlite-preview` | Interactive panel | `process`, `clipboard` *(optional `sqlite3`, pure-Luau header fallback)* | `.sqlite`, `.sqlite3`, `.db`, SQLite MIME types |
+| ID | Kind / Tier | Default | Capabilities | Scope / File types |
+| --- | --- | --- | --- | --- |
+| `strata.git-status` | Annotations (`api_version = 2`) | Enabled | `process` *(sandboxed `git`, `scope = "ancestor_root"`, no `fs`)* | Git repositories (branch pill, status chips/dots, ignored dimming, sortable `Git status` column, clean repo badges in parent folders) |
+| `strata.font-preview` | Simple preview | Disabled | `process` *(optional `magick`/`convert`, pure-Luau RGBA fallback)* | `.ttf`, `.otf`, `.woff`, `.woff2`, `font/*` |
+| `strata.farbfeld-preview` | Simple preview | Disabled | `process` *(ImageMagick `magick`/`convert` or `ff2png` inside `bwrap`, metadata fallback)* | `.ff`, `image/x-farbfeld` |
+| `strata.cert-preview` | Simple preview | Disabled | `process`, `clipboard` *(optional `openssl`, pure-Luau PEM/DER fallback)* | `.pem`, `.crt`, `.cer`, `.der`, X.509 MIME types |
+| `strata.hex-inspector` | Interactive panel | Disabled | *(none — pure Luau)* | `.bin`, `.elf`, `.o`, `.wasm`, `.rom`, `.img`, `.dat` |
+| `strata.sqlite-preview` | Interactive panel | Disabled | `process`, `clipboard` *(optional `sqlite3`, pure-Luau header fallback)* | `.sqlite`, `.sqlite3`, `.db`, SQLite MIME types |
 
 ## `manifest.toml` reference
 
@@ -48,10 +53,11 @@ script (default `init.luau`), and any local helper modules:
 id = "acme.asset-preview"
 name = "Asset Preview"
 version = "1.0.0"
-api_version = 1              # required; Strata plugin API version (currently 1)
+api_version = 2              # required; Strata plugin API version (1 or 2; annotations require 2)
+default_enabled = false      # optional; bundled-only default enable state (default false)
 description = "Inspects custom binary asset headers and thumbnails."
 entry = "init.luau"          # relative POSIX path inside the plugin directory
-kinds = ["preview"]
+kinds = ["preview"]          # "preview", "annotations", or both
 capabilities = ["clipboard"] # optional: "clipboard", "fs", "process", "timer"
 
 [preview]
@@ -99,14 +105,22 @@ options = [
 
 - `id`: non-empty ASCII matching `[A-Za-z0-9._-]` (cannot be `.` or `..`).
 - `api_version`: required positive integer declaring the Strata plugin API
-  version the plugin targets (currently `1`). Missing or unsupported values
-  isolate only that plugin into `Error` health with a compatibility message
-  listing the supported version range.
+  version the plugin targets (currently `1..=2`; `"annotations"` plugins require
+  `api_version >= 2`). Missing or unsupported values isolate only that plugin
+  into `Error` health with a compatibility message listing the supported version
+  range.
+- `default_enabled`: optional boolean honored only for bundled first-party
+  plugins when `plugins.toml` has no explicit override (default `false`).
 - `entry`: relative POSIX path staying inside the plugin directory (no `..`,
   absolute paths, or symlinks escaping the plugin directory).
 - `[preview]`: required when `"preview"` is in `kinds`; at least one matcher
   entry must be non-empty. Candidate resolution orders matching plugins by
   `(override_builtin desc, priority desc, id asc)`.
+- `[annotations]` & `[process]`: optional `api_version = 2` sections declaring
+  directory marker matching (`ancestor_markers`, `child_markers`,
+  `watch_root_paths`, `exclude_paths_setting`), up to 4 sortable List view
+  columns (`[[annotations.columns]]`), and sandboxed subprocess mount scoping
+  (`scope = "active_file" | "directory" | "ancestor_root"`, `allowed_programs`).
 - `[[settings_schema]]`: generates per-plugin controls in **Settings → Plugins**
   and indexes them in Settings Search. Supported `type` values:
   - `bool` — toggle switch
@@ -124,9 +138,50 @@ reaching `ctx.config` and `strata.config.get()`.
 ### API version compatibility
 
 `api_version` versions both the `manifest.toml` schema and the `strata.*` /
-`ui.*` host contract. Strata currently supports `api_version = 1` and exposes
-the runtime's current integer version as `strata.api_version` so plugins can
-feature-detect host capabilities cleanly when future API revisions are added.
+`ui.*` host contract. Strata currently supports `api_version = 1..=2` and
+exposes the runtime's current integer version as `strata.api_version` (`2`) so
+plugins can feature-detect host capabilities cleanly across API revisions.
+
+## Authoring directory annotation plugins (`api_version = 2`)
+
+Plugins declaring `kinds = ["annotations"]` (with `api_version = 2`) implement
+`M.annotate_directory(ctx: DirectoryAnnotateCtx): DirectoryAnnotation?` and run
+on a dedicated background worker (`strata-luau-annotator`) so directory scans
+never stall interactive file previews or the UI thread.
+
+```lua
+--!strict
+local M = {}
+
+function M.annotate_directory(ctx: DirectoryAnnotateCtx): DirectoryAnnotation?
+    if not ctx.scope_root then
+        return { active = false, items = {} }
+    end
+
+    local items: { [string]: ItemAnnotation } = {}
+    for _, entry in ctx.entries do
+        if string.sub(entry.name, -4) == ".bak" then
+            items[entry.name] = {
+                dimmed = true,
+                cells = { status = { text = "Backup", tone = "muted", muted = true, sort_rank = 10 } },
+                a11y_label = "Backup file",
+            }
+        end
+    end
+    return {
+        active = true,
+        header_badges = { { id = "scope", text = "Workspace", tone = "neutral" } },
+        items = items,
+    }
+end
+
+return M
+```
+
+See [`data/plugins/strata.git-status/`](../data/plugins/strata.git-status/) for a
+complete production example using `[annotations]`, `[process]`
+(`scope = "ancestor_root"`, `allowed_programs = ["git"]`), `scope_epoch` LRU
+caching, `present_watch_paths`, and `strata.i18n.tr`.
 
 ## Authoring preview plugins
 
@@ -273,14 +328,15 @@ plugin to `Error` health with its traceback without crashing Strata.
 
 | Namespace | Capability | Operations |
 | --- | --- | --- |
-| `strata.api_version` | *(none)* | Current host plugin API version integer (`1`) for feature detection |
+| `strata.api_version` | *(none)* | Current host plugin API version integer (`2`) for feature detection |
 | `strata.log` | *(none)* | `debug`, `info`, `warn`, `error` |
 | `strata.config` | *(none)* | `get(key?)` — merged defaults + user settings |
 | `strata.theme` | *(none)* | `is_light()`, `name()`, `tokens()` |
+| `strata.i18n` | *(none)* | `tr(key)` — translates catalog keys for bundled plugins; returns `key` unchanged for user plugins |
 | `strata.file` | *(none — scoped to active file)* | `info()`, `read_text(max_bytes?)`, `read_bytes(offset?, len?)`, `lines(max_lines?, max_bytes?)` |
 | `strata.clipboard` | `"clipboard"` | `copy(text)` |
 | `strata.fs` | `"fs"` | Read-only `exists`, `read_text`, `read_bytes`, `list_dir`, `stat` |
-| `strata.process` | `"process"` | `run({ program, args?, stdin?, binary?, timeout_ms? })` (`binary = true` returns raw bytes in `stdout_bytes`) |
+| `strata.process` | `"process"` | `run({ program, args?, stdin?, binary?, timeout_ms?, cwd? })` (`binary = true` returns raw bytes in `stdout_bytes`) |
 | `strata.timer` | `"timer"` | `after_ms(delay_ms, action_id)`, `cancel(timer_id)` |
 
 ### `bwrap` sandboxing for `strata.process`
@@ -292,8 +348,10 @@ Subprocesses invoked through `strata.process.run` are **always jailed inside
   `--die-with-parent`.
 - Read-only runtime system root (`/usr`, `/nix/store`, or `/gnu/store`) with a
   private ephemeral `/tmp`.
-- Read-only bind of the **single active preview file** only — no access to the
-  user's home directory, other files, or session D-Bus.
+- Read-only bind of the **single active preview file** (`scope = "active_file"`)
+  or the validated **workspace / ancestor root** at `/workspace`
+  (`scope = "directory"` / `"ancestor_root"`) only — no access to the user's
+  home directory, other host files, or session D-Bus.
 - Strict stdout/stderr byte caps and wall-clock timeout (default 5 seconds).
 - **Fails closed:** If `bwrap` is unavailable, `strata.process.run` returns an
   error and never falls back to unsandboxed host execution. Wrap calls in
@@ -329,4 +387,5 @@ From the command line:
 
 ```bash
 luau-analyze --defs=types/strata.d.luau data/plugins/strata.hex-inspector/init.luau
+luau-analyze --defs=types/strata.d.luau data/plugins/strata.git-status/init.luau
 ```

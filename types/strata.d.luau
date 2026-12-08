@@ -526,6 +526,80 @@ export type KeyEvent = {
 }
 
 --------------------------------------------------------------------------------
+-- Directory & Item Annotations Types (`api_version = 2`)
+--------------------------------------------------------------------------------
+
+export type AnnotationTone = "neutral" | "muted" | "accent" | "info" | "success" | "warning" | "danger"
+export type ItemBadgeStyle = "icon" | "dot"
+export type AnnotateTrigger = "load" | "fs_change" | "config_change" | "manual" | "focus"
+
+export type DirectoryEntryInfo = {
+	name: string,
+	is_dir: boolean,
+	is_symlink: boolean,
+	is_hidden: boolean,
+}
+
+export type DirectoryAnnotateCtx = {
+	dir: string,
+	scope_root: string?,
+	rel_dir: string?,
+	scope_epoch: number,
+	matched_children: { string },
+	--- Subset of manifest `watch_root_paths` that currently exist (resolved across
+	--- `.git` worktree/submodule `gitdir` & `commondir`), allowing merge/rebase state
+	--- detection without requiring `Capability::Fs`.
+	present_watch_paths: { string },
+	entries: { DirectoryEntryInfo },
+	entries_truncated: boolean,
+	config: JsonObject,
+	trigger: AnnotateTrigger,
+}
+
+export type ItemBadge = {
+	tone: AnnotationTone,
+	style: ItemBadgeStyle?,
+	icon: string?,
+	label: string?,
+}
+
+export type ColumnCell = {
+	text: string,
+	tone: AnnotationTone?,
+	muted: boolean?,
+	mono: boolean?,
+	sort_rank: number?,
+	sort_text: string?,
+}
+
+export type ItemAnnotation = {
+	badge: ItemBadge?,
+	dimmed: boolean?,
+	name_tone: AnnotationTone?,
+	cells: { [string]: ColumnCell }?,
+	a11y_label: string?,
+}
+
+export type HeaderBadge = {
+	id: string?,
+	text: string,
+	icon: string?,
+	tone: AnnotationTone?,
+	copy_text: string?,
+}
+
+export type DirectoryAnnotation = {
+	active: boolean?,
+	header_badges: { HeaderBadge }?,
+	items: { [string]: ItemAnnotation }?,
+	ttl_ms: number?,
+}
+
+export type AnnotationsPlugin = {
+	annotate_directory: (ctx: DirectoryAnnotateCtx) -> DirectoryAnnotation?,
+}
+
+--------------------------------------------------------------------------------
 -- Host `strata.*` API Types
 --------------------------------------------------------------------------------
 
@@ -553,6 +627,8 @@ export type ProcessRunRequest = {
 	stdin: (string | buffer)?,
 	binary: boolean?,
 	timeout_ms: number?,
+	--- Optional relative POSIX working directory inside `/workspace` (ignored in `active_file` mode).
+	cwd: string?,
 }
 
 export type ProcessRunOutput = {
@@ -564,7 +640,7 @@ export type ProcessRunOutput = {
 }
 
 export type StrataModule = {
-	--- Host plugin API version supported by this Strata runtime (currently `1`).
+	--- Host plugin API version supported by this Strata runtime (currently `2`).
 	api_version: number,
 	log: {
 		debug: (msg: string) -> (),
@@ -579,6 +655,11 @@ export type StrataModule = {
 		is_light: () -> boolean,
 		name: () -> string,
 		tokens: () -> { [string]: string },
+	},
+	--- Localization bridge (no capability required; bundled plugins resolve via Strata's
+	--- locale catalog, while user plugins receive `key` unchanged).
+	i18n: {
+		tr: (key: string) -> string,
 	},
 	--- Scoped to the active preview file; requires NO `fs` capability.
 	file: {
