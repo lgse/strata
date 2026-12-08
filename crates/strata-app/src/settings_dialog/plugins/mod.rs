@@ -19,7 +19,7 @@ use strata_components::scroll::Bar;
 use strata_core::i18n::tr;
 use strata_core::model::Location;
 use strata_fs::services::{ListenerGuard, io_error_message};
-use strata_plugin_ir::PluginDescriptor;
+use strata_plugin_ir::{PluginDescriptor, PluginSource};
 
 use super::controls::{PageCtx, settings_bar};
 use super::slider_field::SliderFieldState;
@@ -35,6 +35,16 @@ pub(super) const PLUGINS_FOLDER_KEY: &str = "plugins-folder";
 
 type PluginChangeCallback = Rc<dyn Fn(PluginChange)>;
 pub(super) type NumericCommitFn = Rc<dyn Fn(&mut App, f64)>;
+
+pub(super) fn manifest_text(source: PluginSource, raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    match source {
+        PluginSource::Bundled => tr(raw),
+        PluginSource::User => raw.to_owned(),
+    }
+}
 
 pub(super) fn plugin_target_id(id: &str) -> String {
     format!("plugin:{id}")
