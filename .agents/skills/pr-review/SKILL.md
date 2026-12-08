@@ -125,7 +125,7 @@ one:
   and run `cargo check --workspace --all-targets --all-features` so Cargo
   re-resolves anything the PR added. Never hand-edit it.
 - `data/locales/` (`*.json` and `messages/*.json`): a key must end up present in
-  all thirteen catalogs with the same placeholders. After resolving, run
+  all fourteen catalogs with the same placeholders. After resolving, run
   `mise run test i18n::`.
 - Generated files (anything whose header says it is generated): take the base
   branch's version and rerun the generator.
@@ -171,7 +171,7 @@ handling (live application before Settings opens, settings pages that only edit
 preferences).
 
 **Repository rules.** Check the diff against `AGENTS.md`: every new
-user-facing string in all thirteen `data/locales/` catalogs; shortcuts only
+user-facing string in all fourteen `data/locales/` catalogs; shortcuts only
 through `strata_desktop::keys`; tooltips only on icon-only buttons; no static
 colors; no inline test modules; no narrating comments; Conventional Commit PR
 title and no AI-agent commit attribution (checked by

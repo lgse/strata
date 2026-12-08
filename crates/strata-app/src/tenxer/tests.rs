@@ -537,7 +537,10 @@ fn tenxer_numbered_actions_extract_and_void_keys() {
         move |mut h| {
             h.runtime()
                 .update(|a, _| shell::saved(a).change(|s| s.tenxer_mode = true));
-            let folder = open_names_and_focus(&mut h, &["a.zip", "b.zip", "alpha.txt", "beta.txt"]);
+            let folder = open_names_and_focus(
+                &mut h,
+                &["a.zip", "b.zip", "c.tar.xz", "alpha.txt", "beta.txt"],
+            );
             let sel = |h: &mut Offscreen, names: &[&str]| {
                 assert!(h.app().browser().select_entries_by_name_at(
                     0,
@@ -553,7 +556,7 @@ fn tenxer_numbered_actions_extract_and_void_keys() {
             k(&mut h, ";");
             k(&mut h, "e");
             assert_eq!(flash(&h).as_deref(), Some("Can’t extract these items"));
-            sel(&mut h, &["a.zip", "b.zip"]);
+            sel(&mut h, &["a.zip", "c.tar.xz"]);
             k(&mut h, ";");
             tap(&mut h, char_key("E"), mods(false, true));
             assert_eq!(flash(&h).as_deref(), Some("Extract one archive at a time"));

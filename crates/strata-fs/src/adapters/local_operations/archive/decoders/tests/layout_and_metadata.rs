@@ -76,7 +76,7 @@ fn decoders_nesting_root_markers_traversal_links_modes_and_timestamps() -> Resul
             (tar::EntryType::Directory, "./folder/", b""),
             (tar::EntryType::Regular, "./folder/item.txt", b"ok"),
         ],
-        false,
+        crate::model::ArchiveCompression::None,
     )?;
     let d = tempfile::tempdir()?;
     let dec = Decoder::new(ArchiveFormat::Tar).named("archive");
@@ -215,7 +215,7 @@ fn decoders_nesting_root_markers_traversal_links_modes_and_timestamps() -> Resul
             Some(t) => write_tar_entries(
                 &a,
                 &[(tar::EntryType::Regular, "ok.txt", b"ok"), (t, name, b"")],
-                false,
+                crate::model::ArchiveCompression::None,
             )?,
             None => write_members(
                 &a,

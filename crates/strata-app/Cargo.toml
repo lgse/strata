@@ -57,6 +57,7 @@ strata-fs.workspace = true
 strata-kit.workspace = true
 strata-platform = { workspace = true, features = ["clipboard", "dnd", "foreign-parent", "glib-loop", "single-instance"] }
 strata-preview.workspace = true
+fontique.workspace = true
 futures-lite.workspace = true
 gio.workspace = true
 gio-unix.workspace = true

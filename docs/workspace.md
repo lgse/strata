@@ -19,7 +19,7 @@ stack live in layered crates under `crates/`.
 | `strata-components` | Pure, accessor-driven file-manager UI components: collections, views (Columns, Icons, List), chrome, previews, dialogs, and controls | `strata-kit` | `rune`, `rune-kit`, `syntect` |
 | `strata-gallery` | Component showcase scenes and integration demos | `strata-kit`, `strata-components` (`strata-platform`, `strata-test-peer` dev) | `rune`, `rune-kit` |
 | `strata-test-peer` | Second process for compositor session tests (`crates/strata-platform/tests/support/strata-test-peer`) | none | `wayland-client`, `x11rb`, `xkbcommon` |
-| `strata-app` | The Strata application on Rune: shell, slots, parts, startup, settings UI, file chooser portal, sandboxed thumbnail worker (`--browser-worker`), windowed/offscreen hosts, and (behind `qa`) the `strata-qa` backend | `strata-platform`, `strata-kit`, `strata-components`, `strata-core`, `strata-preview`, `strata-fs`, `strata-desktop`, optional `strata-qa` (`strata-test-support` dev) | `rune`, `rune-kit`, `rune-fx`, `gio`, `glib`, `wgpu`, `xkbcommon` |
+| `strata-app` | The Strata application on Rune: shell, slots, parts, startup, settings UI, file chooser portal, sandboxed thumbnail worker (`--browser-worker`), windowed/offscreen hosts, and (behind `qa`) the `strata-qa` backend | `strata-platform`, `strata-kit`, `strata-components`, `strata-core`, `strata-preview`, `strata-fs`, `strata-desktop`, optional `strata-qa` (`strata-test-support` dev) | `rune`, `rune-kit`, `rune-fx`, `fontique`, `gio`, `glib`, `wgpu`, `xkbcommon` |
 | `strata` (root) | The `strata` binary (`src/main.rs`), integration QA runner (`tests/qa.rs`), and windowed session tests (`tests/window.rs`) | `strata-app` (`strata-qa`, `strata-test-peer` dev) | — |
 
 `cargo deny --workspace check` (`deny.toml`) enforces the layering, restricts `gdk-pixbuf` to
@@ -93,7 +93,7 @@ feature exposes `strata_core::logging::criticals` so QA replies can report GLib 
 
 ## Translations
 
-`strata-core` embeds all thirteen locale catalogs from `data/locales/`. Every crate that
+`strata-core` embeds all fourteen locale catalogs from `data/locales/`. Every crate that
 calls `t!` declares `rust_i18n::i18n!` with `strata_core::i18n::Catalogs::compiled()` as its
 backend so all crates share the same translation tables.
 

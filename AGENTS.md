@@ -176,10 +176,10 @@ three groups:
   tests (serialization-only tests are insufficient).
 - **i18n (`docs/internationalization.md`):** Localize every new/changed
   application-owned user-facing string (including accessible names/descriptions)
-  with `rust-i18n` in **all 13 languages** under `data/locales/` in the same
-  change (en, fr, hu, de, es, ja, pt-BR, ko, vi, it, ru, zh-CN, zh-TW). Never
-  copy English as a placeholder or translate paths/filenames/external labels.
-  Run `mise run test i18n::` when touching text or catalogs.
+  with `rust-i18n` in **all 14 languages** under `data/locales/` in the same
+  change (en, fr, hu, de, es, ja, pt-BR, ko, vi, it, tr, ru, zh-CN, zh-TW).
+  Never copy English as a placeholder or translate paths/filenames/external
+  labels. Run `mise run test i18n::` when touching text or catalogs.
 - **Shortcuts (`docs/keyboard-shortcuts.md`):** Define all shortcuts in
   `strata_desktop::keys` (`key_constants.rs` for missing keys), match via
   `KeyPress::is(…)` / `KeyPress::digit_in(…)`, and render labels with

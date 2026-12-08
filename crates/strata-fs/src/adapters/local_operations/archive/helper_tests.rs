@@ -47,13 +47,36 @@ fn archive_list_helper_lists_unlocks_and_rejects_bad_inputs() {
             (tar::EntryType::Regular, "readme.txt", b"hi"),
             (tar::EntryType::Regular, "src/main.rs", b"fn main(){}"),
         ],
-        false,
+        crate::model::ArchiveCompression::None,
     )
     .expect("tar");
     let plain =
         decode_archive_listing(&run_helper(&dir, &tar, "tar", None).expect("run")).expect("ok");
     assert_eq!(plain.status, ArchiveListingStatus::Open);
     assert_eq!(plain.entries.len(), 2);
+
+    for format in [
+        ArchiveFormat::TarXz,
+        ArchiveFormat::TarZst,
+        ArchiveFormat::TarBz2,
+    ] {
+        let crate::model::ArchiveLayout::Tar(compression) = format.layout() else {
+            unreachable!("{format:?} is a tarball");
+        };
+        let label = format.extension();
+        let compressed = dir.path().join(format!("docs.{label}"));
+        write_tar_entries(
+            &compressed,
+            &[(tar::EntryType::Regular, "compressed.txt", b"hi")],
+            compression,
+        )
+        .expect(label);
+        let listing =
+            decode_archive_listing(&run_helper(&dir, &compressed, label, None).expect(label))
+                .expect(label);
+        assert_eq!(listing.status, ArchiveListingStatus::Open, "{label}");
+        assert_eq!(listing.entries.len(), 1, "{label}");
+    }
 
     // Encrypted zip: NeedsPassword, byte-exact unicode/metachar password unlocks, bad/empty -> WrongPassword.
     let src = dir.path().join("folder");

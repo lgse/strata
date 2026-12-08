@@ -262,3 +262,169 @@ fn provider_extraction_layouts_passwords_vfat_reports_cancel_and_cleanup()
     assert!(existing.join("kept.txt").exists() && !caller_made.exists());
     Ok(())
 }
+
+#[test]
+fn single_compressed_files_extract_conflict_corrupt_and_cancel() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+
+    for (suffix, compression) in [
+        ("gz", crate::model::ArchiveCompression::Gzip),
+        ("xz", crate::model::ArchiveCompression::Xz),
+        ("zst", crate::model::ArchiveCompression::Zstd),
+        ("bz2", crate::model::ArchiveCompression::Bzip2),
+    ] {
+        let case = tempfile::tempdir()?;
+        let archive = case.path().join(format!("notes.txt.{suffix}"));
+        fs::write(&archive, compress_bytes(b"decompressed", compression)?)?;
+        let dest = case.path().join("out");
+        fs::create_dir(&dest)?;
+        let events = run_extraction(extract_request(30, &archive, &dest));
+        expect_extracted_as(&events, "notes.txt");
+        assert_eq!(fs::read(dest.join("notes.txt"))?, b"decompressed");
+    }
+
+    let conflict_case = tempfile::tempdir()?;
+    let archive = conflict_case.path().join("notes.txt.xz");
+    fs::write(
+        &archive,
+        compress_bytes(b"new", crate::model::ArchiveCompression::Xz)?,
+    )?;
+    let dest = conflict_case.path().join("out");
+    fs::create_dir(&dest)?;
+    fs::write(dest.join("notes.txt"), b"existing")?;
+    let events = run_extraction(extract_request(31, &archive, &dest));
+    expect_extracted_as(&events, "notes (2).txt");
+    assert_eq!(fs::read(dest.join("notes.txt"))?, b"existing");
+    assert_eq!(fs::read(dest.join("notes (2).txt"))?, b"new");
+
+    for (index, (suffix, compression)) in [
+        ("xz", crate::model::ArchiveCompression::Xz),
+        ("zst", crate::model::ArchiveCompression::Zstd),
+        ("bz2", crate::model::ArchiveCompression::Bzip2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let corrupt_case = tempfile::tempdir()?;
+        let corrupt = corrupt_case.path().join(format!("broken.txt.{suffix}"));
+        let mut bytes = compress_bytes(b"partial payload", compression)?;
+        bytes[0] ^= 0xff;
+        fs::write(&corrupt, bytes)?;
+        let corrupt_dest = corrupt_case.path().join("out");
+        fs::create_dir(&corrupt_dest)?;
+        let events = run_extraction(extract_request(32 + index as u64, &corrupt, &corrupt_dest));
+        assert!(
+            matches!(
+                events.last(),
+                Some(OperationEvent::Failed { message, .. })
+                    if message.contains("not a valid archive or is damaged")
+            ),
+            "{suffix}: {events:?}"
+        );
+        assert!(entry_names(&corrupt_dest)?.is_empty());
+    }
+
+    let cancel_case = tempfile::tempdir()?;
+    let cancel_archive = cancel_case.path().join("cancel.txt.gz");
+    fs::write(
+        &cancel_archive,
+        compress_bytes(b"cancelled", crate::model::ArchiveCompression::Gzip)?,
+    )?;
+    let cancel_dest = cancel_case.path().join("out");
+    fs::create_dir(&cancel_dest)?;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let emitted = events.clone();
+    let slot: Rc<RefCell<Option<LoadHandle>>> = Rc::default();
+    let cancel_slot = slot.clone();
+    slot.replace(Some(LocalOperationProvider.extract(
+        extract_request(33, &cancel_archive, &cancel_dest),
+        Rc::new(move |event| {
+            if matches!(event, OperationEvent::ArchiveStarted { .. }) {
+                drop(cancel_slot.borrow_mut().take().expect("handle"));
+            }
+            emitted.borrow_mut().push(event);
+        }),
+    )));
+    while !events.borrow().iter().any(|event| {
+        matches!(
+            event,
+            OperationEvent::Cancelled { .. }
+                | OperationEvent::Extracted { .. }
+                | OperationEvent::Failed { .. }
+        )
+    }) {
+        glib::MainContext::default().iteration(true);
+    }
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, OperationEvent::Cancelled { .. })),
+        "{events:?}"
+    );
+    assert!(entry_names(&cancel_dest)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn compressed_tar_variants_extract_including_concatenated_streams() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for (extension, format) in [
+        ("tar.xz", ArchiveFormat::TarXz),
+        ("tar.zst", ArchiveFormat::TarZst),
+        ("tar.bz2", ArchiveFormat::TarBz2),
+    ] {
+        let case = tempfile::tempdir()?;
+        let archive = case.path().join(format!("sample.{extension}"));
+        write_members(
+            &archive,
+            format,
+            &[FixtureMember::File {
+                name: "member.txt",
+                contents: b"compressed tar",
+                mode: None,
+                modified: None,
+            }],
+        )?;
+        let dest = case.path().join("out");
+        fs::create_dir(&dest)?;
+        expect_extracted_as(
+            &run_extraction(extract_request(40, &archive, &dest)),
+            "member.txt",
+        );
+        assert_eq!(fs::read(dest.join("member.txt"))?, b"compressed tar");
+    }
+
+    for (extension, compression) in [
+        ("tar.xz", crate::model::ArchiveCompression::Xz),
+        ("tar.zst", crate::model::ArchiveCompression::Zstd),
+        ("tar.bz2", crate::model::ArchiveCompression::Bzip2),
+    ] {
+        let case = tempfile::tempdir()?;
+        let plain = case.path().join("plain.tar");
+        write_members(
+            &plain,
+            ArchiveFormat::Tar,
+            &[FixtureMember::File {
+                name: "joined.txt",
+                contents: b"joined streams",
+                mode: None,
+                modified: None,
+            }],
+        )?;
+        let tar = fs::read(&plain)?;
+        let split = tar.len() / 2;
+        let mut concatenated = compress_bytes(&tar[..split], compression)?;
+        concatenated.extend(compress_bytes(&tar[split..], compression)?);
+        let archive = case.path().join(format!("concatenated.{extension}"));
+        fs::write(&archive, concatenated)?;
+        let dest = case.path().join("out");
+        fs::create_dir(&dest)?;
+        expect_extracted_as(
+            &run_extraction(extract_request(41, &archive, &dest)),
+            "joined.txt",
+        );
+        assert_eq!(fs::read(dest.join("joined.txt"))?, b"joined streams");
+    }
+    Ok(())
+}

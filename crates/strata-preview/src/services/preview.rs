@@ -897,6 +897,9 @@ pub fn archive_preview_format(name: &OsStr) -> Option<ArchiveFormat> {
             format @ (ArchiveFormat::Zip
             | ArchiveFormat::SevenZ
             | ArchiveFormat::TarGz
+            | ArchiveFormat::TarXz
+            | ArchiveFormat::TarZst
+            | ArchiveFormat::TarBz2
             | ArchiveFormat::Tar),
         ) => Some(format),
         _ => None,

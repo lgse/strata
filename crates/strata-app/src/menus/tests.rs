@@ -207,7 +207,13 @@ fn entry_folder_archive_selection_pin_hints_and_trash_models() {
         sections(&entry(&one(&prog, true)))[2],
         ["Open", "Open With…", "Quick preview", "Run"]
     );
-    let archs = [arch, file("b.tar.gz")];
+    let archs = [
+        arch,
+        file("b.tar.gz"),
+        file("c.tar.xz"),
+        file("e.tar.zst"),
+        file("d.xz"),
+    ];
     for (extra, exp) in [
         (None, vec!["Open With…", "Extract here"]),
         (Some(file("n.txt")), vec!["Open With…"]),

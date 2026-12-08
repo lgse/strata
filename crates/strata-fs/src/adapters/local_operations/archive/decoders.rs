@@ -14,7 +14,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::services::{INCORRECT_ARCHIVE_PASSWORD, TransferReport};
+use crate::{
+    model::ArchiveCompression,
+    services::{ArchiveFormat, INCORRECT_ARCHIVE_PASSWORD, TransferReport},
+};
 
 use super::{
     ArchiveError, MAYBE_BAD_PASSWORD, PASSWORD_REQUIRED, archive_failed, archive_io_failed,
@@ -33,6 +36,8 @@ pub(super) use rar::extract_rar;
 mod tests;
 
 const INVALID_ARCHIVE: &str = "This file is not a valid archive or is damaged.";
+/// Four times the largest dictionary xz's standard presets use, in KiB.
+const XZ_DECODER_MEMORY_LIMIT_KIB: u32 = 256 * 1024;
 const UNSUPPORTED_ARCHIVE: &str =
     "This archive uses a compression method or feature that Strata does not support.";
 
@@ -245,7 +250,7 @@ impl<R: Read> Read for ArchiveReader<R> {
 const GZIP_MAGIC: u8 = 0x1f;
 
 /// Unlike MultiGzDecoder, accepts zero padding after the final member.
-struct GzipMembers<R> {
+pub(super) struct GzipMembers<R> {
     /// Always `Some` outside a transition in [`Read::read`].
     state: Option<GzipState<R>>,
 }
@@ -391,17 +396,80 @@ pub(super) fn extract_zip_from_archive(
     })
 }
 
-enum TarInput {
+pub(super) enum CompressedInput {
     Plain(std::fs::File),
     Gzip(GzipMembers<BufReader<std::fs::File>>),
+    Xz(Box<lzma_rust2::XzReader<BufReader<std::fs::File>>>),
+    Zstd(zstd::stream::read::Decoder<'static, BufReader<std::fs::File>>),
+    Bzip2(bzip2::read::MultiBzDecoder<std::fs::File>),
 }
 
-impl Read for TarInput {
+impl Read for CompressedInput {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         match self {
             Self::Plain(file) => file.read(buffer),
             Self::Gzip(members) => members.read(buffer),
+            Self::Xz(reader) => reader.read(buffer).map_err(compressed_stream_error),
+            Self::Zstd(reader) => reader.read(buffer).map_err(compressed_stream_error),
+            Self::Bzip2(reader) => reader.read(buffer).map_err(compressed_stream_error),
         }
+    }
+}
+
+/// Decoders report damage under several kinds, `Other` for zstd and for xz payloads; only a
+/// failed read of the file itself carries an OS error code.
+fn compressed_stream_error(error: std::io::Error) -> std::io::Error {
+    let damaged = error.raw_os_error().is_none()
+        && matches!(
+            error.kind(),
+            std::io::ErrorKind::InvalidInput
+                | std::io::ErrorKind::InvalidData
+                | std::io::ErrorKind::UnexpectedEof
+                | std::io::ErrorKind::Other
+        );
+    if damaged {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, error)
+    } else {
+        error
+    }
+}
+
+pub(super) fn compressed_input(
+    file: std::fs::File,
+    compression: ArchiveCompression,
+) -> Result<CompressedInput, ArchiveError> {
+    Ok(match compression {
+        ArchiveCompression::None => CompressedInput::Plain(file),
+        ArchiveCompression::Gzip => {
+            CompressedInput::Gzip(GzipMembers::new(BufReader::with_capacity(32 * 1024, file)))
+        }
+        ArchiveCompression::Xz => {
+            CompressedInput::Xz(Box::new(lzma_rust2::XzReader::new_mem_limit(
+                BufReader::with_capacity(32 * 1024, file),
+                true,
+                XZ_DECODER_MEMORY_LIMIT_KIB,
+            )))
+        }
+        ArchiveCompression::Zstd => CompressedInput::Zstd(
+            zstd::stream::read::Decoder::new(file).map_err(|error| archive_io_failed(&error))?,
+        ),
+        ArchiveCompression::Bzip2 => CompressedInput::Bzip2(bzip2::read::MultiBzDecoder::new(file)),
+    })
+}
+
+fn verify_compressed_tail(
+    input: CompressedInput,
+    cancelled: &AtomicBool,
+) -> Result<(), ArchiveError> {
+    match input {
+        CompressedInput::Plain(_) => Ok(()),
+        CompressedInput::Gzip(members) => verify_gzip_trailer(members, cancelled),
+        mut compressed => copy_with_big_buf(
+            ArchiveReader::new(&mut compressed),
+            &mut std::io::sink(),
+            cancelled,
+        )
+        .map(|_| ()),
     }
 }
 
@@ -410,7 +478,7 @@ pub(super) fn extract_tar(
     archive_path: &Path,
     dest_dir: &Path,
     archive_name: &str,
-    gzip: bool,
+    compression: ArchiveCompression,
     progress: &Arc<AtomicUsize>,
     cancelled: &AtomicBool,
     report: &mut TransferReport,
@@ -418,11 +486,7 @@ pub(super) fn extract_tar(
     let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
     session.record_hard_link_targets();
     let file = std::fs::File::open(archive_path).map_err(|error| archive_io_failed(&error))?;
-    let reader = if gzip {
-        TarInput::Gzip(GzipMembers::new(BufReader::with_capacity(32 * 1024, file)))
-    } else {
-        TarInput::Plain(file)
-    };
+    let reader = compressed_input(file, compression)?;
     let mut archive = tar::Archive::new(reader);
     let mut remaining = None;
     let result = (|| {
@@ -497,11 +561,30 @@ pub(super) fn extract_tar(
         }
         Ok(())
     })();
-    let result = result.and_then(|()| match archive.into_inner() {
-        TarInput::Gzip(members) => verify_gzip_trailer(members, cancelled),
-        TarInput::Plain(_) => Ok(()),
-    });
+    let result = result.and_then(|()| verify_compressed_tail(archive.into_inner(), cancelled));
     session.finish(result, || remaining.into_iter().collect())
+}
+
+pub(super) fn extract_single(
+    archive_path: &Path,
+    dest_dir: &Path,
+    archive_name: &str,
+    compression: ArchiveCompression,
+    progress: &Arc<AtomicUsize>,
+    cancelled: &AtomicBool,
+    report: &mut TransferReport,
+) -> Result<ArchiveOutcome<Option<String>>, ArchiveError> {
+    let file = std::fs::File::open(archive_path).map_err(|error| archive_io_failed(&error))?;
+    let input = compressed_input(file, compression)?;
+    let mut reader = ArchiveReader::new(input);
+    let output_name = ArchiveFormat::stem(archive_name).to_owned();
+    let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
+    let result = session.extract_member(
+        &output_name,
+        MemberContent::File(&mut reader, None),
+        MemberMetadata::NONE,
+    );
+    session.finish(result, Vec::new)
 }
 
 fn encrypted_7z_members(archive: &sevenz_rust2::Archive) -> Vec<bool> {
