@@ -1,8 +1,8 @@
 # Strata Plugin API Reference
 
-This document is the normative reference for authoring Strata Luau preview
-plugins (`api_version = 1`). For a quick-start guide and overview of bundled
-first-party plugins, see [Preview plugins](plugins.md).
+This document is the normative reference for authoring Strata Luau preview and
+directory-annotation plugins (`api_version = 1..=2`). For a quick-start guide
+and overview of bundled first-party plugins, see [Strata plugins](plugins.md).
 
 ## Contents
 
@@ -24,25 +24,28 @@ first-party plugins, see [Preview plugins](plugins.md).
 | Constant / Symbol | Value | Purpose |
 | --- | --- | --- |
 | `MIN_SUPPORTED_PLUGIN_API_VERSION` | `1` | Lowest `manifest.toml` `api_version` accepted by Strata |
-| `CURRENT_PLUGIN_API_VERSION` | `1` | Current `manifest.toml` `api_version` and runtime contract |
-| `strata.api_version` | `1` | Integer exposed at runtime for Luau feature detection |
+| `CURRENT_PLUGIN_API_VERSION` | `2` | Current `manifest.toml` `api_version` and runtime contract |
+| `strata.api_version` | `2` | Integer exposed at runtime for Luau feature detection |
 
 Every `manifest.toml` **must** declare `api_version` as a positive integer
 within `MIN_SUPPORTED_PLUGIN_API_VERSION..=CURRENT_PLUGIN_API_VERSION`
-(currently `1..=1`). `api_version` versions both the `manifest.toml` schema and
-the `strata.*` / `ui.*` runtime contract.
+(currently `1..=2`). `api_version` versions both the `manifest.toml` schema and
+the `strata.*` / `ui.*` runtime contract. Existing `api_version = 1` preview
+plugins continue to load unchanged; plugins declaring `"annotations"` in
+`kinds` **must** declare `api_version >= 2`.
 
 - **Compatibility & error isolation:** A missing `api_version` fails TOML
   parsing; an unsupported integer fails semantic validation with the supported
-  range (`1..=1`). Only the offending plugin transitions to `Error` health
+  range (`1..=2`). Only the offending plugin transitions to `Error` health
   (recorded under its directory name with `version = "0.0.0"`, `api_version = 0`)
   so it remains visible for inspection in **Settings → Plugins** without
   blocking other plugins.
-- **Forward feature detection:** Plugins targeting future revisions can inspect
+- **Forward feature detection:** Plugins targeting newer revisions can inspect
   `strata.api_version` at runtime before calling newly introduced host APIs.
 - **Global plugin switch:** `Preferences::plugins_enabled` in `settings.toml`
   (default `true`, controlled by **Settings → Plugins → Enable plugins**)
-  globally enables or disables all preview plugins live across all windows.
+  globally enables or disables all preview and annotation plugins live across
+  all windows.
 
 ### Discovery paths & override precedence
 
@@ -51,7 +54,7 @@ across two tiers:
 
 | Source | Default Enabled | Search Order / Locations |
 | --- | --- | --- |
-| **Bundled** (`PluginSource::Bundled`) | `false` (opt-in via Settings or `plugins.toml`) | 1. `STRATA_BUNDLED_PLUGINS_DIR` (colon-separated path list, if set)<br>2. Executable-relative `../share/strata/plugins` and up to 4 ancestor directories containing `data/plugins`<br>3. `$XDG_DATA_DIRS/strata/plugins` (defaults `XDG_DATA_DIRS` to `/usr/local/share:/usr/share`) |
+| **Bundled** (`PluginSource::Bundled`) | `manifest.default_enabled` (default `false`; `true` for `strata.git-status`) | 1. `STRATA_BUNDLED_PLUGINS_DIR` (colon-separated path list, if set)<br>2. Executable-relative `../share/strata/plugins` and up to 4 ancestor directories containing `data/plugins`<br>3. `$XDG_DATA_DIRS/strata/plugins` (defaults `XDG_DATA_DIRS` to `/usr/local/share:/usr/share`) |
 | **User** (`PluginSource::User`) | `true` | `$XDG_CONFIG_HOME/strata/plugins` (typically `~/.config/strata/plugins`) |
 
 Within each root directory, subdirectories are scanned in lexicographical
@@ -109,12 +112,15 @@ filesystem watcher (`notify`) on the **user plugins directory**
 | `id` | `string` | Yes | — | Non-empty ASCII matching `[A-Za-z0-9._-]`; cannot be `"."` or `".."`. |
 | `name` | `string` | Yes | — | Non-empty after trimming whitespace. Displayed in Settings and error cards. |
 | `version` | `string` | Yes | — | Non-empty after trimming whitespace. |
-| `api_version` | `integer` (`u32`) | Yes | — | Must be in `1..=1`. |
+| `api_version` | `integer` (`u32`) | Yes | — | Must be in `1..=2`. `"annotations"` plugins require `api_version >= 2`. |
+| `default_enabled` | `boolean` | No | `false` | Initial enabled state for **Bundled** plugins when `plugins.toml` has no explicit override (ignored for user plugins). |
 | `description` | `string` | No | `""` | Short summary shown in Settings → Plugins (falls back to `id` if empty). |
 | `entry` | `string` | No | `"init.luau"` | Non-empty relative POSIX path inside the plugin directory. Rejects NUL bytes, `\`, absolute paths, `..`, paths without a normal component, and symlinks escaping the plugin directory. |
-| `kinds` | `string[]` | Yes | — | Must be non-empty. Supported values: `"preview"` (also accepts `"Preview"`). |
+| `kinds` | `string[]` | Yes | — | Must be non-empty. Supported values: `"preview"` (alias `"Preview"`) and `"annotations"` (alias `"Annotations"`). A plugin may declare both. |
 | `capabilities` | `string[]` | No | `[]` | Requested host capabilities (see table below). |
 | `[preview]` | `table` | If `"preview"` in `kinds` | `none` | File matching rules and precedence metadata. |
+| `[annotations]` | `table` | No | `none` | Directory marker matching, watch paths, exclusion setting, and declarative List view columns (`api_version >= 2`). |
+| `[process]` | `table` | No | `none` | Subprocess mount scope and command allowlist (requires `"process"` in `capabilities`). |
 | `[defaults]` | `table` | No | `{}` | Default configuration values merged beneath user overrides in `plugins.toml`. |
 | `[[settings_schema]]` | `table[]` | No | `[]` | Declarative Settings UI schema fields. |
 
@@ -150,6 +156,48 @@ are ranked by `(effective_override_builtin DESC, priority DESC, id ASC)`.
 Within the app, candidates are partitioned into pre-builtin
 (`override_builtin == true`) and post-builtin (`override_builtin == false`),
 each sorted by `(priority DESC, id ASC)`.
+
+### `[annotations]` & `[[annotations.columns]]` (`api_version = 2`)
+
+Optional configuration for `"annotations"` plugins. When at least one
+`ancestor_markers` or `child_markers` entry is declared, Strata invokes
+`M.annotate_directory` **only** when a marker matches (and the directory is not
+excluded by `exclude_paths_setting`). Non-local/virtual locations never invoke
+annotation plugins.
+
+| Field | Type | Default | Validation & Semantics |
+| --- | --- | --- | --- |
+| `priority` | `integer` (`i32`) | `0` | Tie-breaker across active annotation plugins for icon chips and `name_tone` (higher wins; ties broken by `id ASC`). |
+| `ancestor_markers` | `string[]` | `[]` | Up to `8` relative POSIX paths (no `..` or leading `/`). Host walks up from `dir` to find the nearest ancestor containing any marker, populating `ctx.scope_root` and `ctx.rel_dir`. |
+| `child_markers` | `string[]` | `[]` | Up to `8` single-segment names (no `/`, `..`, or `.`). Host probes direct subdirectories (capped at `MAX_CHILD_MARKER_PROBES = 128`) and passes matching names in `ctx.matched_children`. |
+| `watch_root_paths` | `string[]` | `[]` | Up to `16` relative POSIX paths under `scope_root` monitored for invalidation and reported in `ctx.present_watch_paths` when present. |
+| `exclude_paths_setting` | `string?` | `none` | Key of a `string_list` field in `[[settings_schema]]`. The Rust host expands `~/` prefixes and skips the plugin when `dir` or `scope_root` falls under an excluded prefix without exposing `$HOME` to Luau. |
+| `[[annotations.columns]]` | `ColumnDeclaration[]` | `[]` | Up to `4` declarative List view columns per plugin (at most `8` active globally). |
+
+#### `[[annotations.columns]]` fields
+
+| Field | Type | Default | Validation & Semantics |
+| --- | --- | --- | --- |
+| `id` | `string` | *(required)* | `1..=32` ASCII chars matching `[a-z0-9_-]`, unique within the plugin. Exposed in List view as `plugin:<plugin_id>:<col_id>`. |
+| `title` | `string` | *(required)* | Non-empty trimmed display title, `<= 48` bytes. |
+| `width` | `integer` (`i32`) | `120` | Preferred width in points (`48..=600`). |
+| `min_width` | `integer` (`i32`) | `48` | Minimum width in points (`48..=width`). |
+| `align` | `"start" \| "center" \| "end"` | `"start"` | Horizontal cell alignment. |
+| `sortable` | `boolean` | `false` | Allows sorting listings by this column across List, Icons, and Columns views. |
+| `default_sort_dir` | `"asc" \| "desc"` | `"asc"` | Initial sort direction when first activating this column sort. |
+| `default_sort_rank` | `number?` | `none` | Finite `f64` assigned to unannotated entries during sort (enables O(dirty) plugins). |
+| `auto_show` | `boolean` | `true` | Automatically shows the column in directories where `annotate_directory` returns `active = true`. |
+| `default_after` | `string?` | `"name"` | Built-in column ID after which this column anchors by default. |
+
+### `[process]` policy (`api_version = 2`)
+
+Requires `"process"` in `capabilities`. Controls the read-only `bwrap` mount
+scope and optional program allowlist for `strata.process.run`.
+
+| Field | Type | Default | Validation & Semantics |
+| --- | --- | --- | --- |
+| `scope` | `"active_file" \| "directory" \| "ancestor_root"` | `"active_file"` | `"active_file"` binds only the previewed file at `/input/<name>`; `"directory"` binds the active directory read-only at `/workspace`; `"ancestor_root"` binds `scope_root` read-only at `/workspace` (requires non-empty `[annotations].ancestor_markers`). |
+| `allowed_programs` | `string[]` | `[]` | Up to `8` single command names matching `[A-Za-z0-9._+-]`. When non-empty, `strata.process.run` rejects any program not listed. |
 
 ### `[[settings_schema]]` & `plugins.toml` storage
 
@@ -192,12 +240,18 @@ override_builtin = true
 [plugins."acme.asset-preview".settings]
 show_checksum = false
 max_entries = 100
+
+[plugins."strata.git-status".columns.status]
+visible = true
+width = 110
+after = "name"
 ```
 
 At runtime, `[plugins.<id>.settings]` is shallow-merged on top of the
 manifest's `[defaults]` table before being exposed via `ctx.config`,
 `panel_ctx.config`, and `strata.config.get()`. Clicking **Reset to defaults**
-in Settings clears `[plugins.<id>.settings]`.
+in Settings clears `[plugins.<id>.settings]` while preserving per-column layout
+overrides under `[plugins.<id>.columns.<col_id>]`.
 
 ---
 
@@ -330,6 +384,63 @@ All Rust `None` and JSON `null` values serialize to Luau `nil`.
 | `M.on_find_end` | `(state: State)` | 50 ms | Called when the find bar closes. Clears highlight state, then automatically re-renders. |
 | `M.on_config_change` | `(state: State, config: JsonObject)` | 50 ms | Called live when plugin settings change in Settings while a session is open (`strata.config.get()` is already updated). Tier 2 panels immediately re-render; Tier 1 previews reload (`M.preview`). |
 | `M.on_close` | `(state: State)` | 50 ms | Cleanup hook called when switching files, closing the drawer, reloading/disabling the plugin, or exiting. Session state and pending timers are cleared afterward. |
+| `M.annotate_directory` | `(ctx: DirectoryAnnotateCtx) -> DirectoryAnnotation?` | 500 ms CPU / 10,000 ms wall *(cancellable)* | Annotation hook (`kinds = ["annotations"]`, `api_version = 2`). Runs on the dedicated `strata-luau-annotator` worker thread. Return a `DirectoryAnnotation` table or `nil` to contribute no annotations. |
+
+### Directory annotations contract (`M.annotate_directory`)
+
+Annotation plugins receive a `DirectoryAnnotateCtx` table:
+
+```lua
+{
+    dir: string,                         -- active directory path
+    scope_root: string?,                 -- nearest ancestor matching ancestor_markers, or nil
+    rel_dir: string?,                    -- directory path relative to scope_root, or nil
+    scope_epoch: number,                 -- monotonic counter bumped on repo/scope invalidation
+    matched_children: { string },        -- direct subdirs matching child_markers (max 128 probed)
+    present_watch_paths: { string },     -- subset of manifest watch_root_paths currently present
+    entries: { DirectoryEntryInfo },     -- up to 10,000 { name, is_dir, is_symlink, is_hidden }
+    entries_truncated: boolean,          -- true when entries exceeded MAX_ANNOTATE_INPUT_ENTRIES
+    config: { [string]: JsonValue },     -- merged manifest [defaults] + plugins.toml overrides
+    trigger: "load" | "fs_change" | "config_change" | "manual" | "focus",
+}
+```
+
+And return `nil` or a `DirectoryAnnotation` table:
+
+```lua
+{
+    active: boolean?,                    -- default true; false hides auto_show columns & header pills
+    header_badges: {                     -- max 2 per plugin, 3 globally
+        { id: string?, text: string, icon: string?, tone: AnnotationTone?, copy_text: string? }
+    }?,
+    items: {                             -- keyed by direct child filename (lossy UTF-8); max 10,000
+        [string]: {
+            badge: { tone: AnnotationTone, style: ("icon" | "dot")?, icon: string?, label: string? }?,
+            dimmed: boolean?,            -- unified non-multiplicative dimming across views
+            name_tone: AnnotationTone?,  -- Columns view semantic name tint (suppressed when selected)
+            cells: {                     -- unknown column keys dropped silently
+                [string]: {
+                    text: string,
+                    tone: AnnotationTone?,
+                    muted: boolean?,
+                    mono: boolean?,
+                    sort_rank: number?,  -- finite number; NaN/Inf rejected
+                    sort_text: string?,
+                }
+            }?,
+            a11y_label: string?,
+        }
+    }?,
+    ttl_ms: number?,                     -- clamped to 500..=60,000 ms
+}
+```
+
+Closed `AnnotationTone` values: `"neutral"`, `"muted"`, `"accent"`, `"info"`,
+`"success"`, `"warning"`, `"danger"`. Display strings are sanitized (control
+chars stripped, `\n`/`\r`/`\t` mapped to space) and UTF-8 truncated to hard caps
+(`cell.text`: 64 B, `sort_text`: 128 B, `header.text`: 80 B, `a11y_label`:
+128 B, `copy_text`: 256 B rejecting NUL). Each `annotate_directory` call is
+capped at **4** `strata.process.run` invocations (`MAX_PROCESS_RUNS_PER_ANNOTATE`).
 
 #### `PanelResult` return table (`M.render`)
 
@@ -655,7 +766,7 @@ Missing capabilities raise a Luau runtime error:
 
 ### `strata.api_version`
 
-- **Type:** `number` (`1`)
+- **Type:** `number` (`2`)
 - **Capability:** None
 - Exposes `CURRENT_PLUGIN_API_VERSION`.
 
@@ -685,6 +796,17 @@ Missing capabilities raise a Luau runtime error:
   mode is active, otherwise the selected Strata theme name).
 - `strata.theme.tokens() -> { [string]: string }`: map of 33 semantic token
   names to `#rrggbb` (opaque) or `#rrggbbaa` (translucent) hex strings.
+
+### `strata.i18n`
+
+- **Capability:** None
+- `strata.i18n.tr(key: string) -> string`:
+  - For **Bundled** first-party plugins (`PluginSource::Bundled`), resolves
+    `key` against Strata's active locale catalog (falling back to `key`
+    verbatim if not found).
+  - For **User** plugins (`PluginSource::User`), returns `key` unchanged without
+    calling the host catalog, preventing accidental key collisions with Strata's
+    internal translations.
 
 ### `strata.file` (active-file scoped)
 
@@ -754,11 +876,18 @@ Missing capabilities raise a Luau runtime error:
 
 | Field | Type | Required | Default / Rules |
 | --- | --- | --- | --- |
-| `program` | `string` | Yes | Either a single command name (no `/`, resolved on sandbox `PATH`) or a plain absolute path under the sandbox runtime root (`/usr`, `/nix/store`, `/gnu/store`) or `/bin`. No `..`, relative paths, or NUL bytes. |
-| `args` | `string[]` | No | `[]`. No NUL bytes. **Active-file rewriting:** when a preview file is active, any argument equal to `"{file}"` or equal to the host/canonical active file path is rewritten to `/input/<sanitized_name>`, and any embedded `"{file}"` substring (e.g. `"--in={file}"`) is replaced with `/input/<sanitized_name>`. |
+| `program` | `string` | Yes | Either a single command name (no `/`, resolved on sandbox `PATH`) or a plain absolute path under the sandbox runtime root (`/usr`, `/nix/store`, `/gnu/store`) or `/bin`. No `..`, relative paths, or NUL bytes. When `[process].allowed_programs` is non-empty, `program` must be in that allowlist. |
+| `args` | `string[]` | No | `[]`. No NUL bytes. **Placeholder rewriting:** in `active_file` scope, `"{file}"` and the active file path rewrite to `/input/<sanitized_name>`. In `directory` / `ancestor_root` scope, `"{root}"` and `scope_root` rewrite to `/workspace`, and `"{dir}"` and the active directory rewrite to `/workspace` or `/workspace/<rel_dir>`. |
 | `stdin` | `string \| buffer` | No | `nil` (connects `/dev/null`). Passing a `string` pipes UTF-8 bytes; passing a `buffer` pipes raw binary bytes. Any other type raises an error. |
 | `binary` | `boolean` | No | `false`. When `true`, raw stdout bytes are returned in `stdout_bytes: buffer` and `stdout` is `""`. When `false`, stdout is lossy-decoded into `stdout: string` and `stdout_bytes` is `nil`. |
 | `timeout_ms` | `number` | No | Default `5,000 ms` (also when `0`); hard-capped at `10,000 ms` (`10s`). |
+| `cwd` | `string` | No | Optional relative POSIX path inside `/workspace` (passed to `bwrap --chdir` in `directory` / `ancestor_root` scope; rejects leading `/`, `..`, `\`, and NUL bytes; ignored in `active_file` mode). |
+
+Subprocesses cannot supply arbitrary environment variables. During
+`M.annotate_directory`, each call may invoke `strata.process.run` at most **4**
+times (`MAX_PROCESS_RUNS_PER_ANNOTATE`), and cancellation returns
+`HostError::Cancelled` which propagates cleanly out of `pcall` / `xpcall`
+without poisoning plugin health or caches.
 
 **Return table (`ProcessRunOutput`):**
 
@@ -831,7 +960,8 @@ end
 ## 7. Luau Sandbox, Security & Resource Budgets
 
 Every enabled plugin runs in its own dedicated Luau VM on Strata's background
-`strata-luau-worker` thread:
+`strata-luau-worker` (preview plugins) or `strata-luau-annotator` (annotation
+plugins) thread:
 
 | Mechanism | Exact Rule / Limit |
 | --- | --- |
@@ -840,7 +970,7 @@ Every enabled plugin runs in its own dedicated Luau VM on Strata's background
 | **VM sandbox freeze** | `lua.sandbox(true)` freezes global and standard library tables before plugin code executes. |
 | **Sandboxed `require()`** | Relative-only inside the plugin's canonical directory. Accepts `"./mod"`, `"mod"`, `"mod.luau"`, `"sub/mod"`, or dot-separated `"sub.mod"` (resolved to `<rel>.luau` or `<rel>/init.luau`). Rejects NUL bytes, leading `/` or `\`, any `\` or `..`, and any symlink escaping the plugin directory. Caches module exports per VM with circular-require recursion protection. |
 | **Memory cap** | **32 MiB** (`MEMORY_LIMIT_BYTES = 33,554,432`) per plugin VM. Exceeding isolates only that plugin into `PluginHealth::Error`. |
-| **CPU interrupt budgets** | **2,000 ms** (`OPEN_INTERRUPT_BUDGET`) for module load, `M.preview`, and `M.open`.<br>**50 ms** (`RENDER_INTERRUPT_BUDGET`) for `M.can_preview`, `M.render`, `M.on_action`, `M.on_key`, `M.on_find`, `M.on_find_step`, `M.on_find_end`, `M.on_config_change`, and `M.on_close`.<br>Paused during synchronous host bridge I/O calls. |
+| **CPU & wall-clock budgets** | **2,000 ms** (`OPEN_INTERRUPT_BUDGET`) for module load, `M.preview`, and `M.open`.<br>**50 ms** (`RENDER_INTERRUPT_BUDGET`) for `M.can_preview`, `M.render`, `M.on_action`, `M.on_key`, `M.on_find`, `M.on_find_step`, `M.on_find_end`, `M.on_config_change`, and `M.on_close`.<br>**500 ms** CPU (`ANNOTATE_INTERRUPT_BUDGET`) + **10,000 ms** hard wall clock (`ANNOTATE_WALL_CLOCK_BUDGET`) + max **4** process spawns (`MAX_PROCESS_RUNS_PER_ANNOTATE`) for `M.annotate_directory`.<br>CPU budgets pause during synchronous host bridge I/O calls; the wall-clock cap does not. |
 | **`pcall` / `xpcall` abort propagation** | Both `pcall` and `xpcall` (including `xpcall`'s error handler) are wrapped so interrupt timeout and cancellation errors **cannot be caught or swallowed** by plugin code. |
 | **Nesting depth caps** | `ViewNode` tree: `MAX_NODE_DEPTH = 64` (errors when `depth > 64`).<br>`ActionRef.payload` JSON: `MAX_JSON_DEPTH = 32` (errors when `depth > 32`).<br>`object_list` settings schema: `MAX_SCHEMA_DEPTH = 4` (allows `object_list` at depths `0..=2`). |
 | **Cancellation** | Navigating away or closing the preview sets an atomic cancellation flag checked by both the Luau interrupt hook and any running `bwrap` subprocess. Cancelled invocations clean up silently **without** marking the plugin as `Error`. |
@@ -853,7 +983,8 @@ Every enabled plugin runs in its own dedicated Luau VM on Strata's background
 
 Strata ships complete Luau type definitions at
 [`types/strata.d.luau`](../types/strata.d.luau) covering `ui`, `ui.draw`,
-`strata`, `ViewNode`, `SimplePreview`, `PanelResult`, and `PreviewPlugin<State>`.
+`strata`, `ViewNode`, `SimplePreview`, `PanelResult`, `PreviewPlugin<State>`,
+`DirectoryAnnotateCtx`, `DirectoryAnnotation`, and `AnnotationsPlugin`.
 
 1. Begin every plugin file with `--!strict`.
 2. Configure `luau-lsp` (VS Code, Neovim, Helix, etc.) to load the definition

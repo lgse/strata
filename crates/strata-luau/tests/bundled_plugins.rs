@@ -11,8 +11,9 @@ use strata_luau::{
     ProcessRunRequest, ThemeInfo,
 };
 use strata_plugin_ir::{
-    BadgeTone, CanvasOp, ImageSource, PanelCtx, PluginFindStatus, PluginHealth,
-    PluginPreviewOutput, PluginSource, PreviewCtx, PreviewFileInfo, SimplePreview, ViewNode,
+    BadgeTone, CanvasOp, Capability, ImageSource, PanelCtx, PluginFindStatus, PluginHealth,
+    PluginKind, PluginPreviewOutput, PluginSource, PreviewCtx, PreviewFileInfo, SimplePreview,
+    ViewNode,
 };
 
 fn bundled_plugins_root() -> PathBuf {
@@ -149,6 +150,7 @@ fn enable_all_options() -> BTreeMap<String, PluginLoadOptions> {
         "strata.font-preview",
         "strata.farbfeld-preview",
         "strata.cert-preview",
+        "strata.git-status",
         "strata.hex-inspector",
         "strata.sqlite-preview",
     ]
@@ -482,14 +484,25 @@ fn discovers_and_validates_all_bundled_plugins() {
     );
     assert!(errs.is_empty(), "unexpected manifest errors: {errs:?}");
     let default_descs = default_mgr.descriptors();
-    assert_eq!(default_descs.len(), 5);
+    assert_eq!(default_descs.len(), 6);
     for desc in &default_descs {
         assert_eq!(desc.source, PluginSource::Bundled);
-        assert_eq!(desc.health, PluginHealth::Disabled);
-        assert_eq!(desc.manifest.api_version, 1);
-        assert!(!desc.enabled);
         assert!(!desc.override_builtin);
         assert!(!desc.manifest.settings_schema.is_empty());
+        if desc.manifest.id == "strata.git-status" {
+            assert_eq!(desc.health, PluginHealth::Active);
+            assert_eq!(desc.manifest.api_version, 2);
+            assert!(desc.manifest.default_enabled);
+            assert!(desc.enabled);
+            assert_eq!(desc.manifest.kinds, vec![PluginKind::Annotations]);
+            assert_eq!(desc.manifest.capabilities, vec![Capability::Process]);
+        } else {
+            assert_eq!(desc.health, PluginHealth::Disabled);
+            assert_eq!(desc.manifest.api_version, 1);
+            assert!(!desc.manifest.default_enabled);
+            assert!(!desc.enabled);
+            assert_eq!(desc.manifest.kinds, vec![PluginKind::Preview]);
+        }
     }
 
     let active_mgr = load_bundled_manager(host);
@@ -513,6 +526,7 @@ fn discovers_and_validates_all_bundled_plugins() {
             "strata.cert-preview",
             "strata.farbfeld-preview",
             "strata.font-preview",
+            "strata.git-status",
             "strata.hex-inspector",
             "strata.sqlite-preview",
         ]

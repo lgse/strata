@@ -1,0 +1,101 @@
+id = "strata.git-status"
+name = "Git Status"
+version = "1.0.0"
+api_version = 2
+default_enabled = true
+description = "Shows Git branch, status badges, ignored dimming, and a sortable Git status column."
+entry = "init.luau"
+kinds = ["annotations"]
+capabilities = ["process"]
+
+[annotations]
+priority = 100
+ancestor_markers = [".git"]
+child_markers = [".git"]
+exclude_paths_setting = "exclude_paths"
+watch_root_paths = [
+    ".git/HEAD",
+    ".git/index",
+    ".git/MERGE_HEAD",
+    ".git/REBASE_HEAD",
+    ".git/CHERRY_PICK_HEAD",
+    ".git/REVERT_HEAD",
+    ".git/rebase-merge",
+    ".git/rebase-apply",
+    ".git/packed-refs",
+    ".git/refs/heads",
+]
+
+[[annotations.columns]]
+id = "status"
+title = "Git status"
+width = 110
+min_width = 72
+align = "start"
+sortable = true
+default_sort_dir = "desc"
+default_sort_rank = 20
+auto_show = true
+default_after = "name"
+
+[process]
+scope = "ancestor_root"
+allowed_programs = ["git"]
+
+[defaults]
+chip_style = "icons"
+show_ignored = true
+show_branch_pill = true
+show_clean_repo_badges = true
+exclude_paths = []
+timeout_ms = 4000
+
+[[settings_schema]]
+key = "chip_style"
+label = "Chip style"
+description = "Show status icons or minimal dots on files and folders."
+section = "Display"
+type = "enum"
+options = [
+    { value = "icons", label = "Icons" },
+    { value = "dots", label = "Dots" },
+]
+
+[[settings_schema]]
+key = "show_ignored"
+label = "Show ignored files"
+description = "Dim gitignored files and folders and label them in the Git status column."
+section = "Display"
+type = "bool"
+
+[[settings_schema]]
+key = "show_branch_pill"
+label = "Show branch pill"
+description = "Show the current Git branch in the header bar."
+section = "Display"
+type = "bool"
+
+[[settings_schema]]
+key = "show_clean_repo_badges"
+label = "Show clean repository badges"
+description = "Show a subtle repository indicator on clean Git repositories in parent folders."
+section = "Display"
+type = "bool"
+
+[[settings_schema]]
+key = "exclude_paths"
+label = "Excluded paths"
+description = "Directories where Git status should not run (supports ~/ prefixes)."
+section = "Performance"
+type = "string_list"
+
+[[settings_schema]]
+key = "timeout_ms"
+label = "Git timeout"
+description = "Maximum time to wait for git status before skipping a repository."
+section = "Performance"
+type = "int"
+min = 500
+max = 10000
+step = 500
+unit = "ms"
