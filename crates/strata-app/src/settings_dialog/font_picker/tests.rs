@@ -18,6 +18,7 @@ use super::*;
 use crate::{
     commands::Holds,
     host::offscreen::Offscreen,
+    interface_font,
     settings_dialog::{
         SettingsDialog,
         tests::{click, click_at, has_state, press, type_text},
@@ -202,10 +203,26 @@ fn keyboard_selection_preserves_monospace_removes_default_from_toml_and_syncs_wi
         || {
             let path = settings_path();
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, "mode = \"theme\"\ntheme = \"azure-glow\"\n").unwrap();
+            fs::write(
+                &path,
+                "mode = \"theme\"\ntheme = \"azure-glow\"\ninterface_font = \"Glyphs Only\"\n",
+            )
+            .unwrap();
+            interface_font::set_usable("Glyphs Only", false);
             let ui = UiThread::claim().unwrap();
             let mut first = Offscreen::new(ui, startup::load_settings());
             let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+
+            // A saved family that cannot draw text stays saved but never replaces the bundled font.
+            for host in [&first, &second] {
+                assert_eq!(
+                    (
+                        shell::preferences(host.app()).interface_font.as_deref(),
+                        host.app().look.font.as_ref()
+                    ),
+                    (Some("Glyphs Only"), None)
+                );
+            }
             first.runtime().update(|app, _| {
                 app.settings_dialog.font_picker.set_loader(Arc::new(|| {
                     [
