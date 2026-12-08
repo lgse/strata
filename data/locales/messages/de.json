@@ -1180,5 +1180,7 @@
   "API v%{version}": "API v%{version}",
   "Select %{name}": "%{name} auswählen",
   "Reload %{name}": "%{name} neu laden",
-  "Entry %{index}": "Eintrag %{index}"
+  "Entry %{index}": "Eintrag %{index}",
+  "Sorted by %{column}": "Sortiert nach %{column}",
+  "Copied “%{text}”": "„%{text}“ kopiert"
 }

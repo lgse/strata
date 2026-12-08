@@ -1180,5 +1180,7 @@
   "API v%{version}": "API v%{version}",
   "Select %{name}": "%{name} 선택",
   "Reload %{name}": "%{name} 새로 고침",
-  "Entry %{index}": "항목 %{index}"
+  "Entry %{index}": "항목 %{index}",
+  "Sorted by %{column}": "%{column} 기준 정렬",
+  "Copied “%{text}”": "“%{text}” 복사됨"
 }

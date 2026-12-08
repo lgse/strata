@@ -1180,5 +1180,7 @@
   "API v%{version}": "API v%{version}",
   "Select %{name}": "%{name} を選択",
   "Reload %{name}": "%{name} を再読み込み",
-  "Entry %{index}": "エントリ %{index}"
+  "Entry %{index}": "エントリ %{index}",
+  "Sorted by %{column}": "%{column}で並べ替え",
+  "Copied “%{text}”": "「%{text}」をコピーしました"
 }

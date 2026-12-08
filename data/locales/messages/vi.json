@@ -1180,5 +1180,7 @@
   "API v%{version}": "API v%{version}",
   "Select %{name}": "Chọn %{name}",
   "Reload %{name}": "Tải lại %{name}",
-  "Entry %{index}": "Bản ghi %{index}"
+  "Entry %{index}": "Bản ghi %{index}",
+  "Sorted by %{column}": "Đã sắp xếp theo %{column}",
+  "Copied “%{text}”": "Đã sao chép “%{text}”"
 }
