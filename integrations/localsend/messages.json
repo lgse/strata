@@ -119,6 +119,18 @@
     "Invalid provider request.": "Richiesta del fornitore non valida.",
     "Unsupported provider method.": "Metodo del fornitore non supportato."
   },
+  "tr": {
+    "LocalSend could not be started.": "LocalSend başlatılamadı.",
+    "LocalSend closed before it opened the selection.": "LocalSend, seçimi açmadan kapandı.",
+    "This LocalSend menu expired. Reopen the right-click menu.": "Bu LocalSend menüsünün süresi doldu. Sağ tık menüsünü yeniden açın.",
+    "The selected items changed. Reopen the right-click menu.": "Seçilen öğeler değişti. Sağ tık menüsünü yeniden açın.",
+    "One or more selected items cannot be read.": "Seçilen öğelerden biri veya birkaçı okunamıyor.",
+    "LocalSend is not installed in a system directory.": "LocalSend bir sistem dizinine kurulu değil.",
+    "The selected items are no longer available.": "Seçilen öğeler artık kullanılamıyor.",
+    "Items opened in LocalSend: {count}. Choose a device there to send them.": "LocalSend'de açılan öğe sayısı: {count}. Göndermek için orada bir aygıt seçin.",
+    "Invalid provider request.": "Geçersiz sağlayıcı isteği.",
+    "Unsupported provider method.": "Desteklenmeyen sağlayıcı yöntemi."
+  },
   "ru": {
     "LocalSend could not be started.": "Не удалось запустить LocalSend.",
     "LocalSend closed before it opened the selection.": "LocalSend закрылся, не открыв выбранные элементы.",

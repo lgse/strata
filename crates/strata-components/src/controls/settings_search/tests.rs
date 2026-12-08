@@ -127,6 +127,7 @@ fn strata_queries_matching_typos_cjk_unicode_and_title_ranges() {
             &["language"],
             &[],
         ),
+        (&["Türkçe", "Turkish"], Some("general"), &["language"], &[]),
         (
             &["nfs", "smb"],
             Some("general"),

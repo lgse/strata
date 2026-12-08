@@ -88,7 +88,7 @@ pub fn error_detail(text: String) -> String {
 }
 
 fn error_detail_in(locale: &str, text: String) -> String {
-    if !matches!(locale, "fr" | "es" | "it" | "pt-BR" | "hu" | "ru" | "vi") {
+    if !matches!(locale, "fr" | "es" | "it" | "pt-BR" | "hu" | "tr" | "ru" | "vi") {
         return text;
     }
     let mut chars = text.chars();

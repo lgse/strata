@@ -27,6 +27,8 @@ pub enum Language {
     Vietnamese,
     #[serde(rename = "it")]
     Italian,
+    #[serde(rename = "tr")]
+    Turkish,
     #[serde(rename = "ru")]
     Russian,
     #[serde(rename = "zh-CN")]
@@ -39,7 +41,7 @@ pub enum Language {
 }
 
 impl Language {
-    pub const CHOICES: [(&'static str, Self); 14] = [
+    pub const CHOICES: [(&'static str, Self); 15] = [
         ("Auto-detect", Self::Auto),
         ("English", Self::English),
         ("Français", Self::French),
@@ -51,6 +53,7 @@ impl Language {
         ("한국어", Self::Korean),
         ("Tiếng Việt", Self::Vietnamese),
         ("Italiano", Self::Italian),
+        ("Türkçe", Self::Turkish),
         ("Русский", Self::Russian),
         ("简体中文", Self::SimplifiedChinese),
         ("正體中文", Self::TraditionalChinese),
@@ -69,6 +72,7 @@ impl Language {
             Self::Korean => "ko",
             Self::Vietnamese => "vi",
             Self::Italian => "it",
+            Self::Turkish => "tr",
             Self::Russian => "ru",
             Self::SimplifiedChinese => "zh-CN",
             Self::TraditionalChinese => "zh-TW",
@@ -94,6 +98,7 @@ fn supported_locale(value: &str) -> Option<&'static str> {
         "ko" => Some("ko"),
         "vi" => Some("vi"),
         "it" => Some("it"),
+        "tr" => Some("tr"),
         "ru" => Some("ru"),
         "zh" => match value.split('-').nth(1) {
             Some("hant" | "tw" | "hk" | "mo") => Some("zh-TW"),

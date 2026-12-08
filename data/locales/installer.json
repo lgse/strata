@@ -11,6 +11,7 @@
     "ko": "대화형 설치 프로그램",
     "vi": "Trình cài đặt tương tác",
     "it": "Programma di installazione interattivo",
+    "tr": "Etkileşimli kurulum programı",
     "ru": "Интерактивная установка",
     "zh-CN": "交互式安装程序",
     "zh-TW": "互動式安裝程式"
@@ -26,6 +27,7 @@
     "ko": "모든 계층을 탐색하세요.",
     "vi": "Duyệt qua mọi lớp.",
     "it": "Naviga in ogni livello.",
+    "tr": "Her katmanda gezinin.",
     "ru": "Перемещайтесь по всем уровням.",
     "zh-CN": "穿梭每一层文件夹。",
     "zh-TW": "穿梭每一層資料夾。"
@@ -41,6 +43,7 @@
     "ko": "Strata는 설치되었지만 설정이 완료되지 않았습니다.",
     "vi": "Strata đã được cài đặt nhưng chưa hoàn tất thiết lập.",
     "it": "Strata è installato, ma la configurazione non è stata completata.",
+    "tr": "Strata kuruldu ancak yapılandırma tamamlanmadı.",
     "ru": "Strata установлена, но настройка не завершена.",
     "zh-CN": "Strata 已安装，但设置尚未完成。",
     "zh-TW": "Strata 已安裝，但設定尚未完成。"
@@ -56,6 +59,7 @@
     "ko": "설치가 완료되지 않았습니다.",
     "vi": "Chưa hoàn tất cài đặt.",
     "it": "L’installazione non è stata completata.",
+    "tr": "Kurulum tamamlanmadı.",
     "ru": "Установка не завершена.",
     "zh-CN": "安装尚未完成。",
     "zh-TW": "安裝尚未完成。"
@@ -71,6 +75,7 @@
     "ko": "상세 로그: %{path}",
     "vi": "Nhật ký chi tiết: %{path}",
     "it": "Registro dettagliato: %{path}",
+    "tr": "Ayrıntılı çıktı: %{path}",
     "ru": "Подробный журнал: %{path}",
     "zh-CN": "详细日志：%{path}",
     "zh-TW": "詳細輸出：%{path}"
@@ -86,6 +91,7 @@
     "ko": "설치를 취소했습니다. 변경 사항이 없습니다.",
     "vi": "Đã hủy cài đặt. Không có thay đổi nào.",
     "it": "Installazione annullata. Nessuna modifica effettuata.",
+    "tr": "Kurulum iptal edildi. Hiçbir değişiklik yapılmadı.",
     "ru": "Установка отменена. Изменений нет.",
     "zh-CN": "已取消安装，未做任何更改。",
     "zh-TW": "已取消安裝，未做任何變更。"
@@ -101,6 +107,7 @@
     "ko": "실패: %{task}",
     "vi": "Thất bại: %{task}",
     "it": "Operazione non riuscita: %{task}",
+    "tr": "Başarısız: %{task}",
     "ru": "Ошибка: %{task}",
     "zh-CN": "失败：%{task}",
     "zh-TW": "失敗：%{task}"
@@ -116,6 +123,7 @@
     "ko": "선택 항목을 읽을 수 없습니다.",
     "vi": "Không thể đọc lựa chọn của bạn.",
     "it": "Impossibile leggere la selezione.",
+    "tr": "Seçiminiz okunamadı.",
     "ru": "Не удалось прочитать ваш выбор.",
     "zh-CN": "无法读取所选项。",
     "zh-TW": "無法讀取你的選擇。"
@@ -131,6 +139,7 @@
     "ko": "↑/↓ 이동 · Space 선택 · Enter 설치 · Esc 취소",
     "vi": "↑/↓ di chuyển · Space chọn · Enter cài đặt · Esc hủy",
     "it": "↑/↓ sposta · Spazio seleziona · Invio installa · Esc annulla",
+    "tr": "↑/↓ gezin · Boşluk aç/kapat · Enter kur · Esc iptal",
     "ru": "↑/↓ переход · Пробел выбор · Enter установка · Esc отмена",
     "zh-CN": "↑/↓ 移动 · 空格切换 · Enter 安装 · Esc 取消",
     "zh-TW": "↑/↓ 移動 · 空白鍵切換 · Enter 安裝 · Esc 取消"
@@ -146,6 +155,7 @@
     "ko": "↑/↓ 선택 · Enter 계속 · Esc 취소",
     "vi": "↑/↓ chọn · Enter tiếp tục · Esc hủy",
     "it": "↑/↓ scegli · Invio continua · Esc annulla",
+    "tr": "↑/↓ seç · Enter devam · Esc iptal",
     "ru": "↑/↓ выбор · Enter продолжить · Esc отмена",
     "zh-CN": "↑/↓ 选择 · Enter 继续 · Esc 取消",
     "zh-TW": "↑/↓ 選擇 · Enter 繼續 · Esc 取消"
@@ -161,6 +171,7 @@
     "ko": "번호로 선택, Enter로 설치, q로 취소:",
     "vi": "Chọn theo số; Enter để cài đặt, q để hủy:",
     "it": "Seleziona per numero; Invio per installare, q per annullare:",
+    "tr": "Bir seçeneği açıp kapatmak için numarasını yazın; kurmak için Enter'a basın, iptal için q yazın:",
     "ru": "Выбор по номеру; Enter для установки, q для отмены:",
     "zh-CN": "输入编号切换选项，按 Enter 安装，输入 q 取消：",
     "zh-TW": "輸入編號切換選項，按 Enter 安裝，輸入 q 取消："
@@ -176,6 +187,7 @@
     "ko": "선택 [1], q로 취소:",
     "vi": "Chọn [1], hoặc q để hủy:",
     "it": "Scegli [1], oppure q per annullare:",
+    "tr": "[1] seçin ya da iptal için q yazın:",
     "ru": "Выберите [1] или q для отмены:",
     "zh-CN": "选择 [1]，或输入 q 取消：",
     "zh-TW": "選擇 [1]，或輸入 q 取消："
@@ -191,6 +203,7 @@
     "ko": "목록에서 항목을 선택하세요.",
     "vi": "Hãy chọn một trong các mục được liệt kê.",
     "it": "Scegli una delle opzioni elencate.",
+    "tr": "Listelenen seçeneklerden birini seçin.",
     "ru": "Выберите один из предложенных вариантов.",
     "zh-CN": "请选择列表中的选项。",
     "zh-TW": "請選擇列出的其中一個選項。"
@@ -206,6 +219,7 @@
     "ko": "Strata 설치 (권장)",
     "vi": "Cài đặt Strata (đề xuất)",
     "it": "Installa Strata (consigliato)",
+    "tr": "Strata'yı kur (önerilen)",
     "ru": "Установить Strata (рекомендуется)",
     "zh-CN": "安装 Strata（推荐）",
     "zh-TW": "安裝 Strata（建議）"
@@ -221,6 +235,7 @@
     "ko": "설치 사용자 지정",
     "vi": "Tùy chỉnh cài đặt",
     "it": "Personalizza l’installazione",
+    "tr": "Kurulumu özelleştir",
     "ru": "Настроить установку",
     "zh-CN": "自定义安装",
     "zh-TW": "自訂安裝"
@@ -236,6 +251,7 @@
     "ko": "이 시스템이 지원하는 모든 항목: 런처, 폴더, 파일 선택기, 선택적 통합.",
     "vi": "Mọi thứ hệ thống này hỗ trợ: trình khởi chạy, thư mục, hộp thoại chọn tệp và các tích hợp tùy chọn.",
     "it": "Tutto ciò che questo sistema supporta: launcher, cartelle, selettore di file e integrazioni opzionali.",
+    "tr": "Bu sistemin desteklediği her şey: başlatıcı, klasörler, dosya seçici ve isteğe bağlı bütünleştirmeler.",
     "ru": "Всё, что поддерживает эта система: ярлык запуска, папки, диалог выбора файлов и дополнительные интеграции.",
     "zh-CN": "此系统支持的全部内容：启动器、文件夹、文件选择器和可选集成。",
     "zh-TW": "此系統支援的全部內容：啟動器、資料夾、檔案選擇器和選用整合。"
@@ -251,6 +267,7 @@
     "ko": "데스크톱 통합과 추가 지원을 선택합니다.",
     "vi": "Chọn tích hợp môi trường làm việc và các tính năng bổ sung.",
     "it": "Scegli le integrazioni desktop e le funzionalità opzionali.",
+    "tr": "Masaüstü bütünleştirmelerini ve isteğe bağlı desteği seçin.",
     "ru": "Выберите интеграцию с рабочим столом и дополнительные возможности.",
     "zh-CN": "选择桌面集成和可选功能。",
     "zh-TW": "選擇桌面整合與選用支援。"
@@ -266,6 +283,7 @@
     "ko": "설치 방식 선택",
     "vi": "Chọn cách cài đặt",
     "it": "Scegli la configurazione",
+    "tr": "Kurulum türünü seçin",
     "ru": "Выберите вариант установки",
     "zh-CN": "选择安装方式",
     "zh-TW": "選擇安裝方式"
@@ -281,6 +299,7 @@
     "ko": "앱 실행 아이콘",
     "vi": "Biểu tượng khởi chạy",
     "it": "Lanciatore dell’applicazione",
+    "tr": "Uygulama başlatıcı",
     "ru": "Ярлык запуска",
     "zh-CN": "应用启动图标",
     "zh-TW": "應用程式啟動器"
@@ -296,6 +315,7 @@
     "ko": "기본 파일 관리자",
     "vi": "Trình quản lý tệp mặc định",
     "it": "Gestore di file predefinito",
+    "tr": "Varsayılan dosya yöneticisi",
     "ru": "Файловый менеджер по умолчанию",
     "zh-CN": "默认文件管理器",
     "zh-TW": "預設檔案管理員"
@@ -311,6 +331,7 @@
     "ko": "파일 위치 열기",
     "vi": "Mở vị trí tệp",
     "it": "Apri percorso del file",
+    "tr": "Dosya konumunu aç",
     "ru": "Открытие расположения файла",
     "zh-CN": "打开文件位置",
     "zh-TW": "開啟檔案位置"
@@ -326,6 +347,7 @@
     "ko": "열기 및 저장 대화상자",
     "vi": "Hộp thoại mở và lưu",
     "it": "Finestre Apri e Salva",
+    "tr": "Aç ve Kaydet pencereleri",
     "ru": "Диалоги открытия и сохранения",
     "zh-CN": "打开和保存对话框",
     "zh-TW": "開啟與儲存對話框"
@@ -341,6 +363,7 @@
     "ko": "앱 메뉴에 Strata를 추가합니다.",
     "vi": "Thêm Strata vào menu ứng dụng.",
     "it": "Aggiungi Strata al menu delle applicazioni.",
+    "tr": "Strata'yı uygulama menünüze ekler.",
     "ru": "Добавить Strata в меню приложений.",
     "zh-CN": "将 Strata 添加到应用菜单。",
     "zh-TW": "將 Strata 加入應用程式選單。"
@@ -356,6 +379,7 @@
     "ko": "폴더와 파일 위치를 Strata로 엽니다. 실행 아이콘도 추가합니다.",
     "vi": "Dùng Strata để mở thư mục và vị trí tệp. Bao gồm biểu tượng khởi chạy.",
     "it": "Usa Strata per cartelle e percorsi dei file. Include il lanciatore.",
+    "tr": "Klasörler ile “Dosya konumunu aç” istekleri için Strata'yı kullanır. Başlatıcıyı da içerir.",
     "ru": "Открывать папки и расположение файлов в Strata. Включает ярлык запуска.",
     "zh-CN": "使用 Strata 打开文件夹和文件位置，并添加启动图标。",
     "zh-TW": "使用 Strata 開啟資料夾與檔案位置，並包含啟動器。"
@@ -371,6 +395,7 @@
     "ko": "폴더 기본 설정을 바꾸지 않고 다른 앱에서 파일 위치를 표시합니다.",
     "vi": "Hiện tệp từ ứng dụng khác mà không đổi ứng dụng mở thư mục mặc định.",
     "it": "Mostra file da altre applicazioni senza cambiare il gestore predefinito delle cartelle.",
+    "tr": "Klasörler için varsayılan uygulamayı değiştirmeden, öteki uygulamalardan istenen dosyaları gösterir.",
     "ru": "Показывать файлы из других приложений, не меняя обработчик папок.",
     "zh-CN": "显示其他应用中的文件位置，不更改默认文件夹处理程序。",
     "zh-TW": "從其他應用程式顯示檔案位置，不變更資料夾的預設應用程式。"
@@ -386,6 +411,7 @@
     "ko": "이제 Strata가 \"파일 위치 열기\" 요청을 처리합니다.",
     "vi": "Strata giờ xử lý các yêu cầu “Mở vị trí tệp”.",
     "it": "Strata ora gestisce le richieste «Apri percorso del file».",
+    "tr": "Strata artık “Dosya konumunu aç” isteklerini karşılıyor.",
     "ru": "Теперь Strata обрабатывает запросы «Открытие расположения файла».",
     "zh-CN": "Strata 现在会处理“打开文件位置”请求。",
     "zh-TW": "Strata 現在會處理“開啟檔案位置”要求。"
@@ -401,6 +427,7 @@
     "ko": "FileManager1 서비스를 설치했지만 세션 버스를 다시 불러오지 못했습니다. \"파일 위치 열기\" 요청에 Strata를 사용하려면 로그아웃한 후 다시 로그인하세요.",
     "vi": "Đã cài dịch vụ FileManager1 nhưng không thể tải lại bus phiên. Hãy đăng xuất rồi đăng nhập lại để dùng Strata cho các yêu cầu “Mở vị trí tệp”.",
     "it": "Il servizio FileManager1 è stato installato, ma non è stato possibile ricaricare il bus di sessione. Esci e accedi di nuovo per usare Strata con le richieste «Apri percorso del file».",
+    "tr": "FileManager1 hizmeti kuruldu ancak oturum veri yolu yeniden yüklenemedi. “Dosya konumunu aç” istekleri için Strata'yı kullanmak üzere oturumu kapatıp yeniden açın.",
     "ru": "Служба FileManager1 установлена, но перезагрузить сеансовую шину не удалось. Выйдите из системы и войдите снова, чтобы Strata обрабатывала запросы «Открытие расположения файла».",
     "zh-CN": "已安装 FileManager1 服务，但无法重新加载会话总线。请注销并重新登录，以便使用 Strata 处理“打开文件位置”请求。",
     "zh-TW": "已安裝 FileManager1 服務，但無法重新載入工作階段匯流排。請登出並重新登入，以便使用 Strata 處理“開啟檔案位置”要求。"
@@ -416,6 +443,7 @@
     "ko": "포털 대화상자에 Strata를 사용합니다. 포털 서비스가 재시작되므로 파일 대화상자를 먼저 닫으세요.",
     "vi": "Dùng Strata cho hộp thoại portal. Sẽ khởi động lại dịch vụ; hãy đóng các hộp thoại tệp trước.",
     "it": "Usa Strata per le finestre del portale. Riavvia il servizio; chiudi prima le finestre dei file.",
+    "tr": "Portal pencereleri için Strata'yı kullanır. Portal hizmetini yeniden başlatır; önce dosya pencerelerini kapatın.",
     "ru": "Использовать Strata для диалогов портала. Служба будет перезапущена; сначала закройте файловые диалоги.",
     "zh-CN": "使用 Strata 的门户对话框。此操作会重启门户服务，请先关闭文件对话框。",
     "zh-TW": "使用 Strata 作為入口對話框。這會重新啟動入口服務，請先關閉檔案對話框。"
@@ -431,6 +459,7 @@
     "ko": "Windows 네트워크 공유",
     "vi": "Thư mục chia sẻ trên mạng Windows",
     "it": "Condivisioni di rete Windows",
+    "tr": "Windows ağ paylaşımları",
     "ru": "Сетевые ресурсы Windows",
     "zh-CN": "Windows 网络共享",
     "zh-TW": "Windows 網路共享"
@@ -446,6 +475,7 @@
     "ko": "네트워크 공유 탐색을 위한 SMB 지원을 추가합니다.",
     "vi": "Cài hỗ trợ SMB tùy chọn để duyệt các thư mục chia sẻ mạng.",
     "it": "Installa il supporto SMB opzionale per esplorare le condivisioni di rete.",
+    "tr": "Ağ paylaşımlarına göz atmak için isteğe bağlı SMB desteğini kurar.",
     "ru": "Установить поддержку SMB для просмотра сетевых ресурсов.",
     "zh-CN": "安装可选的 SMB 支持，以浏览网络共享。",
     "zh-TW": "安裝選用的 SMB 支援，以瀏覽網路共享。"
@@ -461,6 +491,7 @@
     "ko": "카메라 RAW 지원",
     "vi": "Hỗ trợ ảnh RAW",
     "it": "Supporto foto RAW",
+    "tr": "Kamera RAW desteği",
     "ru": "Поддержка фотографий RAW",
     "zh-CN": "相机 RAW 格式支持",
     "zh-TW": "相機 RAW 支援"
@@ -476,6 +507,7 @@
     "ko": "더 많은 이미지 미리보기를 위해 추가 디코더를 설치합니다.",
     "vi": "Cài thêm bộ giải mã hình ảnh để xem trước nhiều định dạng hơn.",
     "it": "Installa decodificatori opzionali per visualizzare più formati di immagini.",
+    "tr": "Daha geniş önizleme desteği için isteğe bağlı görüntü çözücüleri kurar.",
     "ru": "Установить дополнительные декодеры для предпросмотра изображений.",
     "zh-CN": "安装可选的图像解码器，以预览更多格式。",
     "zh-TW": "安裝選用的影像解碼器，以預覽更多格式。"
@@ -491,6 +523,7 @@
     "ko": "Omarchy 파일 관리자 단축키",
     "vi": "Phím tắt trình quản lý tệp Omarchy",
     "it": "Scorciatoie del gestore di file Omarchy",
+    "tr": "Omarchy dosya yöneticisi kısayolları",
     "ru": "Горячие клавиши файлового менеджера Omarchy",
     "zh-CN": "Omarchy 文件管理器快捷键",
     "zh-TW": "Omarchy 檔案管理員快捷鍵"
@@ -506,6 +539,7 @@
     "ko": "파일 관리자 단축키를 바꿉니다. 백업은 보관됩니다.",
     "vi": "Thay phím tắt trình quản lý tệp. Giữ lại bản sao lưu.",
     "it": "Sostituisci le scorciatoie del gestore di file. Viene conservata una copia di backup.",
+    "tr": "Dosya yöneticisi kısayollarını değiştirir. Yedek saklanır.",
     "ru": "Заменить горячие клавиши файлового менеджера. Резервная копия сохранится.",
     "zh-CN": "替换文件管理器快捷键，并保留备份。",
     "zh-TW": "取代檔案管理員快捷鍵，並保留備份。"
@@ -521,6 +555,7 @@
     "ko": "암호화 드라이브 잠금 해제",
     "vi": "Mở khóa ổ đĩa mã hóa",
     "it": "Sblocco delle unità cifrate",
+    "tr": "Şifreli sürücülerin kilidini açma",
     "ru": "Разблокировка зашифрованных дисков",
     "zh-CN": "加密驱动器解锁",
     "zh-TW": "加密磁碟機解鎖"
@@ -536,6 +571,7 @@
     "ko": "udiskie 설정을 바꾸고 LUKS 자동 마운트를 끈 뒤 재시작합니다. strata --uninstall-udiskie-unlock으로 복원합니다.",
     "vi": "Đổi thiết lập udiskie, tắt tự động gắn LUKS rồi khởi động lại udiskie. Khôi phục bằng strata --uninstall-udiskie-unlock.",
     "it": "Configura udiskie, disattiva il montaggio automatico LUKS e riavvia udiskie. Ripristina con strata --uninstall-udiskie-unlock.",
+    "tr": "udiskie ayarlarını düzenler, LUKS otomatik bağlamayı devre dışı bırakır ve udiskie'yi yeniden başlatır. Eski haline getirmek için strata --uninstall-udiskie-unlock komutunu çalıştırın.",
     "ru": "Изменить настройки udiskie, отключить автомонтирование LUKS и перезапустить udiskie. Восстановление: strata --uninstall-udiskie-unlock.",
     "zh-CN": "修改 udiskie 设置、关闭 LUKS 自动挂载并重启 udiskie。可运行 strata --uninstall-udiskie-unlock 恢复。",
     "zh-TW": "編輯 udiskie 設定、停用 LUKS 自動掛載並重新啟動 udiskie。可執行 strata --uninstall-udiskie-unlock 還原。"
@@ -551,6 +587,7 @@
     "ko": "나만의 Strata 설정",
     "vi": "Thiết lập Strata theo ý bạn",
     "it": "Configura Strata a modo tuo",
+    "tr": "Strata'yı özelleştirin",
     "ru": "Настройте Strata под себя",
     "zh-CN": "按你的需要设置 Strata",
     "zh-TW": "打造你的 Strata"
@@ -566,6 +603,7 @@
     "ko": "설치 계획",
     "vi": "Kế hoạch cài đặt",
     "it": "Piano di installazione",
+    "tr": "Kurulum planı",
     "ru": "План установки",
     "zh-CN": "安装计划",
     "zh-TW": "安裝計畫"
@@ -581,6 +619,7 @@
     "ko": "설치 위치: %{path}",
     "vi": "Cài đặt vào %{path}",
     "it": "Installa in %{path}",
+    "tr": "Kurulacak konum: %{path}",
     "ru": "Установить в %{path}",
     "zh-CN": "安装到 %{path}",
     "zh-TW": "安裝到 %{path}"
@@ -596,6 +635,7 @@
     "ko": "기본 앱과 단축키는 변경하지 않습니다.",
     "vi": "Giữ nguyên ứng dụng mặc định và phím tắt của bạn.",
     "it": "Le applicazioni predefinite e le scorciatoie resteranno invariate.",
+    "tr": "Varsayılan uygulamalarınız ve kısayollarınız değişmeden kalacak.",
     "ru": "Приложения по умолчанию и горячие клавиши не изменятся.",
     "zh-CN": "保留当前默认应用和快捷键。",
     "zh-TW": "你的預設應用程式與快捷鍵將保持不變。"
@@ -611,6 +651,7 @@
     "ko": "선택한 실행 패키지가 모두 이미 설치되어 있습니다.",
     "vi": "Tất cả gói chạy đã chọn đều được cài đặt sẵn.",
     "it": "Tutti i pacchetti di esecuzione selezionati sono già installati.",
+    "tr": "Seçilen tüm çalışma zamanı paketleri zaten kurulu.",
     "ru": "Все выбранные пакеты для работы уже установлены.",
     "zh-CN": "所选运行时软件包均已安装。",
     "zh-TW": "所有選取的執行階段套件皆已安裝。"
@@ -626,6 +667,7 @@
     "ko": "의존 패키지 설치",
     "vi": "Cài các gói phụ thuộc",
     "it": "Installa le dipendenze",
+    "tr": "Bağımlılıkları kur",
     "ru": "Установка зависимостей",
     "zh-CN": "安装依赖项",
     "zh-TW": "安裝相依套件"
@@ -641,6 +683,7 @@
     "ko": "설치할 패키지: %{packages}",
     "vi": "Các gói sẽ cài đặt: %{packages}",
     "it": "Pacchetti da installare: %{packages}",
+    "tr": "Kurulacak paketler: %{packages}",
     "ru": "Пакеты для установки: %{packages}",
     "zh-CN": "将安装的软件包：%{packages}",
     "zh-TW": "要安裝的套件：%{packages}"
@@ -656,6 +699,7 @@
     "ko": "%{path} 파일을 교체합니다. 저장된 설정은 유지됩니다.",
     "vi": "Sẽ thay thế %{path}. Giữ lại các thiết lập đã lưu.",
     "it": "%{path} verrà sostituito. Le impostazioni salvate saranno conservate.",
+    "tr": "%{path} yenisiyle değiştirilecek. Kayıtlı ayarlarınız korunur.",
     "ru": "%{path} будет заменён. Сохранённые настройки останутся.",
     "zh-CN": "将替换 %{path}，保留已保存的设置。",
     "zh-TW": "這會取代 %{path}，並保留你已儲存的設定。"
@@ -671,6 +715,7 @@
     "ko": "Strata 설치 중",
     "vi": "Đang cài đặt Strata",
     "it": "Installazione di Strata",
+    "tr": "Strata kuruluyor",
     "ru": "Установка Strata",
     "zh-CN": "正在安装 Strata",
     "zh-TW": "正在安裝 Strata"
@@ -686,6 +731,7 @@
     "ko": "Strata %{version} 다운로드",
     "vi": "Tải Strata %{version}",
     "it": "Scarica Strata %{version}",
+    "tr": "Strata %{version} sürümünü indir",
     "ru": "Загрузка Strata %{version}",
     "zh-CN": "下载 Strata %{version}",
     "zh-TW": "下載 Strata %{version}"
@@ -701,6 +747,7 @@
     "ko": "서명된 릴리스 매니페스트 다운로드",
     "vi": "Tải tệp kê khai bản phát hành đã ký",
     "it": "Scarica il manifesto firmato della versione",
+    "tr": "İmzalı sürüm manifestini indir",
     "ru": "Загрузка подписанного манифеста выпуска",
     "zh-CN": "下载已签名的发行版清单",
     "zh-TW": "下載已簽署的發行版本清單"
@@ -716,6 +763,7 @@
     "ko": "릴리스 서명 다운로드",
     "vi": "Tải chữ ký của bản phát hành",
     "it": "Scarica le firme della versione",
+    "tr": "Sürüm imzalarını indir",
     "ru": "Загрузка подписей выпуска",
     "zh-CN": "下载发行版签名",
     "zh-TW": "下載發行版本簽章"
@@ -731,6 +779,7 @@
     "ko": "릴리스 서명 검증",
     "vi": "Xác minh chữ ký của bản phát hành",
     "it": "Verifica della firma della versione",
+    "tr": "Sürüm imzasını doğrula",
     "ru": "Проверка подписи выпуска",
     "zh-CN": "验证发行版签名",
     "zh-TW": "驗證發行版本簽章"
@@ -746,6 +795,7 @@
     "ko": "서명된 SHA-256 다이제스트 검증",
     "vi": "Xác minh mã băm SHA-256 đã ký",
     "it": "Verifica del digest SHA-256 firmato",
+    "tr": "İmzalı SHA-256 özetini doğrula",
     "ru": "Проверка подписанной контрольной суммы SHA-256",
     "zh-CN": "验证已签名的 SHA-256 摘要",
     "zh-TW": "驗證已簽署的 SHA-256 摘要"
@@ -761,6 +811,7 @@
     "ko": "검증된 릴리스 압축 풀기",
     "vi": "Giải nén bản phát hành đã xác minh",
     "it": "Estrai la versione verificata",
+    "tr": "Doğrulanmış sürümü ayıkla",
     "ru": "Распаковка проверенного выпуска",
     "zh-CN": "解压已验证的发行版",
     "zh-TW": "解壓縮已驗證的發行版本"
@@ -776,6 +827,7 @@
     "ko": "앱 설치",
     "vi": "Cài đặt ứng dụng",
     "it": "Installa l’applicazione",
+    "tr": "Uygulamayı kur",
     "ru": "Установка приложения",
     "zh-CN": "安装应用",
     "zh-TW": "安裝應用程式"
@@ -791,6 +843,7 @@
     "ko": "탐색할 준비가 되었습니다",
     "vi": "Sẵn sàng khám phá",
     "it": "Pronto per esplorare",
+    "tr": "Keşfetmeye hazır",
     "ru": "Всё готово к работе",
     "zh-CN": "开始探索吧",
     "zh-TW": "開始探索吧"
@@ -806,6 +859,7 @@
     "ko": "설치됨 — 설정 세부 정보를 확인하세요",
     "vi": "Đã cài đặt — hãy xem chi tiết thiết lập",
     "it": "Installato — controlla i dettagli della configurazione",
+    "tr": "Kuruldu — yapılandırma ayrıntılarını gözden geçirin",
     "ru": "Установлено — проверьте сведения о настройке",
     "zh-CN": "已安装，请查看设置详情",
     "zh-TW": "已安裝，請查看設定詳細資訊"
@@ -821,6 +875,7 @@
     "ko": "경고와 함께 설치됨",
     "vi": "Đã cài đặt với cảnh báo",
     "it": "Installazione completata con avvisi",
+    "tr": "Uyarılarla kuruldu",
     "ru": "Установлено с предупреждениями",
     "zh-CN": "已安装，但有警告",
     "zh-TW": "已安裝，但有警告"
@@ -836,6 +891,7 @@
     "ko": "Strata %{version} 설치가 완료되었습니다.",
     "vi": "Đã cài đặt Strata %{version}.",
     "it": "Strata %{version} è installato.",
+    "tr": "Strata %{version} sürümü kuruldu.",
     "ru": "Strata %{version} установлена.",
     "zh-CN": "已安装 Strata %{version}。",
     "zh-TW": "已安裝 Strata %{version}。"
@@ -851,6 +907,7 @@
     "ko": "%{command} 명령으로 시작하세요.",
     "vi": "Chạy %{command} để bắt đầu.",
     "it": "Esegui %{command} per iniziare.",
+    "tr": "Başlamak için %{command} komutunu çalıştırın.",
     "ru": "Для начала работы выполните %{command}.",
     "zh-CN": "运行 %{command} 开始使用。",
     "zh-TW": "執行 %{command} 開始使用。"
@@ -866,6 +923,7 @@
     "ko": "옵션 없이 실행하면 권장 설치 또는 데스크톱 통합 사용자 지정을 선택합니다.",
     "vi": "Khi không có tùy chọn, chọn cài đặt đề xuất hoặc tùy chỉnh tích hợp môi trường làm việc.",
     "it": "Senza opzioni, scegli l’installazione consigliata o personalizza l’integrazione desktop.",
+    "tr": "Seçenek vermeden çalıştırırsanız önerilen kurulumu seçebilir ya da masaüstü bütünleştirmesini özelleştirebilirsiniz.",
     "ru": "Без параметров выберите рекомендуемую установку или настройте интеграцию с рабочим столом.",
     "zh-CN": "不带选项运行时，可选择推荐安装或自定义桌面集成。",
     "zh-TW": "不帶選項執行時，可選擇建議的安裝方式或自訂桌面整合。"
@@ -881,6 +939,7 @@
     "ko": "다운로드 및 검증 상세 출력 표시",
     "vi": "Hiện chi tiết tải xuống và xác minh",
     "it": "Mostra i dettagli di download e verifica",
+    "tr": "Ayrıntılı indirme ve doğrulama çıktısını göster",
     "ru": "Показать подробности загрузки и проверки",
     "zh-CN": "显示下载和验证的详细输出",
     "zh-TW": "顯示詳細的下載與驗證輸出"
@@ -896,6 +955,7 @@
     "ko": "--with-udiskie-unlock에는 PATH에 udiskie가 있는 Arch 기반 시스템이 필요합니다.",
     "vi": "--with-udiskie-unlock yêu cầu hệ thống dựa trên Arch có udiskie trong PATH.",
     "it": "--with-udiskie-unlock richiede un sistema basato su Arch con udiskie nel PATH.",
+    "tr": "--with-udiskie-unlock, PATH içinde udiskie bulunan Arch tabanlı bir sistem gerektirir.",
     "ru": "--with-udiskie-unlock требует систему на базе Arch с udiskie в PATH.",
     "zh-CN": "--with-udiskie-unlock 需要基于 Arch 的系统，且 PATH 中包含 udiskie。",
     "zh-TW": "--with-udiskie-unlock 需要以 Arch 為基礎、且 PATH 中有 udiskie 的系統。"
@@ -911,6 +971,7 @@
     "ko": "%{percent}%",
     "vi": "%{percent}%",
     "it": "%{percent}%",
+    "tr": "%%{percent}",
     "ru": "%{percent} %",
     "zh-CN": "%{percent}%",
     "zh-TW": "%{percent}%"

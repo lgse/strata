@@ -14,6 +14,7 @@ fn locale_resolution_plurals_and_language_serialization() {
         ("", "", "", "pt-PT", "pt-BR"),
         ("", "zh_HK.UTF-8", "", "en_US", "zh-TW"),
         ("zh-Hans", "", "", "en_US.UTF-8", "zh-CN"),
+        ("", "", "", "tr_TR.UTF-8", "tr"),
         ("", "", "", "unsupported", "en"),
     ] {
         assert_eq!(resolve_locale(lang_env, all, msg, lang), exp);
@@ -21,6 +22,7 @@ fn locale_resolution_plurals_and_language_serialization() {
     for (choice, locale) in [
         (Language::English, "en"),
         (Language::BrazilianPortuguese, "pt-BR"),
+        (Language::Turkish, "tr"),
         (Language::SimplifiedChinese, "zh-CN"),
     ] {
         assert_eq!(choice.locale(), locale);
@@ -42,6 +44,8 @@ fn locale_resolution_plurals_and_language_serialization() {
         ("en", 0, "other"),
         ("en", 1, "one"),
         ("ja", 1, "other"),
+        ("tr", 1, "one"),
+        ("tr", 2, "other"),
     ] {
         assert_eq!(plural_category(loc, n), exp);
     }
@@ -94,6 +98,7 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
         ("fr", 6, "6 o"),
         ("fr", 30_800_000_000, "30,8 Go"),
         ("ru", 12_300_000, "12,3 МБ"),
+        ("tr", 1_500, "1,5 kB"),
     ] {
         assert_eq!(file_size_in(loc, b), exp);
     }
@@ -107,12 +112,14 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
         ("es", 60_000, "60.000 archivos"),
         ("fr", 60_000, "60\u{202f}000 fichiers"),
         ("hu", 3_000, "3\u{a0}000 fájl"),
+        ("tr", 3_000, "3.000 dosya"),
     ] {
         assert_eq!(count_in(loc, "files", n), exp);
     }
     assert_eq!(decimal_in("de", 1_234_567.3, 1), "1.234.567,3");
     assert_eq!(percent_in("fr", 100), "100\u{202f}%");
     assert_eq!(percent_in("de", 7), "7\u{a0}%");
+    assert_eq!(percent_in("tr", 42), "%42");
 
     for (loc, s, exp) in [
         ("en", 0, "0s"),
@@ -123,6 +130,7 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
         ("ja", 3_725, "1時間2分"),
         ("zh-CN", 125, "2分5秒"),
         ("hu", 125, "2 p 5 mp"),
+        ("tr", 125, "2 dk 5 sn"),
     ] {
         assert_eq!(duration_in(loc, s), exp);
     }
