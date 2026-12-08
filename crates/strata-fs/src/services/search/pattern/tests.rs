@@ -41,6 +41,10 @@ fn pattern_matching_handles_typos_multi_word_wildcards_and_unicode() {
         ("RE\u{301}SUME\u{301}.TXT", "rés*.txt", true),
         ("旅行写真.jpg", "旅*写真.*", true),
         ("旅行写真.jpg", "旅*文書.*", false),
+        ("İzmir.txt", "izmir*", true),
+        ("izmir.txt", "İZMİR*", true),
+        ("ILIK.txt", "ılık*", true),
+        ("kapalı.txt", "kapali*", true),
     ] {
         assert_eq!(
             filter_name_matches(&fold_for_search(name), &fold_for_search(query)),

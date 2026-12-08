@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::index::SearchIndex;
+use crate::contract::{search_fold, search_lowercase};
 
 /// Strata's `normalized`: lowercase, words split at non-alphanumerics, joined by one space.
 pub fn normalized(text: &str) -> String {
-    text.to_lowercase()
+    search_fold(text)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
@@ -343,12 +344,12 @@ impl Word {
 }
 
 fn words(title: &str) -> Vec<Word> {
-    let lower = title.to_lowercase();
+    let lower = search_fold(title);
     let mut out = Vec::new();
     let mut current: Option<Word> = None;
     let mut from = 0;
     for (at, c) in title.char_indices() {
-        let len: usize = c.to_lowercase().map(char::len_utf8).sum();
+        let len: usize = search_lowercase(c).map(char::len_utf8).sum();
         for l in lower[from..from + len].chars() {
             if l.is_alphanumeric() {
                 let w = current.get_or_insert_with(Word::default);
