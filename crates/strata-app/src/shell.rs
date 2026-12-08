@@ -432,6 +432,8 @@ impl App {
         let mut app = Self::over_browser(PARTS, settings, (browser, title));
         let _ = ui;
         crate::chooser::mount_request(&mut app, request, source, (destination_host, completion));
+        // Choosers never run `start`, which queues this for browser windows.
+        app.queue_saved_font();
         app
     }
 
@@ -489,8 +491,10 @@ impl App {
         self.browser.navigate(location);
     }
 
-    pub(crate) fn start(&mut self, initial: launch::Initial) {
-        // Rune starts in the bundled families; the saved font needs a transaction.
+    /// Queues the saved interface font as a families transaction: Rune starts every
+    /// window in the bundled families, and a window whose `Look` already holds the
+    /// font sees no change for `Theme::apply_tx` to pick up.
+    pub(crate) fn queue_saved_font(&self) {
         self.window.events.later().then(|app, tx| {
             let Some(font) = &app.look.font else {
                 return false;
@@ -498,6 +502,10 @@ impl App {
             tx.set_font_families(font.ui.clone(), font.mono.clone());
             true
         });
+    }
+
+    pub(crate) fn start(&mut self, initial: launch::Initial) {
+        self.queue_saved_font();
         match initial {
             launch::Initial::Explicit(location) => self.open(location),
             launch::Initial::Plain(restored) => tabs::session::queue_plain_start(self, restored),
