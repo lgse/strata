@@ -416,18 +416,18 @@ impl Read for CompressedInput {
     }
 }
 
+/// Decoders report damage under several kinds, `Other` for zstd and for xz payloads; only a
+/// failed read of the file itself carries an OS error code.
 fn compressed_stream_error(error: std::io::Error) -> std::io::Error {
-    let zstd_error = error
-        .get_ref()
-        .is_some_and(|inner| inner.downcast_ref::<zstd::Error>().is_some());
-    if zstd_error
-        || matches!(
+    let damaged = error.raw_os_error().is_none()
+        && matches!(
             error.kind(),
             std::io::ErrorKind::InvalidInput
                 | std::io::ErrorKind::InvalidData
                 | std::io::ErrorKind::UnexpectedEof
-        )
-    {
+                | std::io::ErrorKind::Other
+        );
+    if damaged {
         std::io::Error::new(std::io::ErrorKind::InvalidData, error)
     } else {
         error
