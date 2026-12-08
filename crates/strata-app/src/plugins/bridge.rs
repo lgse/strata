@@ -20,6 +20,7 @@ use strata_luau::{
     FsEntry, FsStat, HostError, HostResult, PluginHostBridge, ProcessRunOutput, ProcessRunRequest,
     ThemeInfo,
 };
+use strata_plugin_ir::ProcessScope;
 use strata_preview::sandbox::Cancellation;
 use strata_preview::sandbox::plugin_process::{
     DEFAULT_PLUGIN_OUTPUT_BYTES, DEFAULT_PLUGIN_PROCESS_TIMEOUT, PluginProcessError,
@@ -148,6 +149,54 @@ impl TimerRegistry {
     }
 }
 
+/// Hardened `GIT_*` environment variables unconditionally injected by the host after untrusted
+/// env filtering so neither direct `git` calls nor wrapper binaries/interpreters can bypass them.
+pub(crate) const HARDENED_GIT_ENV: &[(&str, &str)] = &[
+    ("GIT_OPTIONAL_LOCKS", "0"),
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ("GIT_ATTR_NOSYSTEM", "1"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+];
+
+/// Workspace mount and Git scope binding supplied by the annotator worker for `WorkspaceDir` runs.
+#[derive(Clone, Debug)]
+pub(crate) struct WorkspaceProcessContext {
+    pub(crate) root: PathBuf,
+    pub(crate) default_cwd_rel: PathBuf,
+    pub(crate) extra_ro_binds: Vec<(PathBuf, PathBuf)>,
+    pub(crate) host_env: Vec<(String, String)>,
+}
+
+/// Active `[process]` policy bound to a plugin ID for `strata.process.run` enforcement.
+#[derive(Clone, Debug)]
+pub(crate) struct ProcessPolicyContext {
+    pub(crate) scope: ProcessScope,
+    pub(crate) allowed_programs: Vec<String>,
+    pub(crate) workspace: Option<WorkspaceProcessContext>,
+}
+
+/// RAII guard restoring a plugin's previous [`ProcessPolicyContext`] on drop.
+pub(crate) struct ProcessPolicyGuard {
+    map: Arc<Mutex<HashMap<String, ProcessPolicyContext>>>,
+    plugin_id: String,
+    prev: Option<ProcessPolicyContext>,
+}
+
+impl Drop for ProcessPolicyGuard {
+    fn drop(&mut self) {
+        let mut policies = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.prev.take() {
+            Some(prev) => {
+                policies.insert(self.plugin_id.clone(), prev);
+            }
+            None => {
+                policies.remove(&self.plugin_id);
+            }
+        }
+    }
+}
+
 /// RAII guard restoring the bridge's active preview cancellation handle on drop.
 pub(crate) struct ActiveCancelGuard {
     slot: Arc<Mutex<Option<Cancellation>>>,
@@ -166,6 +215,7 @@ pub(crate) struct StrataHostBridge {
     theme: Arc<RwLock<ThemeInfo>>,
     active_cancel: Arc<Mutex<Option<Cancellation>>>,
     active_files: Mutex<HashMap<String, PathBuf>>,
+    process_policies: Arc<Mutex<HashMap<String, ProcessPolicyContext>>>,
     clipboard_sink: Arc<dyn Fn(String) + Send + Sync>,
     timers: Arc<TimerRegistry>,
 }
@@ -180,8 +230,51 @@ impl StrataHostBridge {
             theme,
             active_cancel: Arc::new(Mutex::new(None)),
             active_files: Mutex::new(HashMap::new()),
+            process_policies: Arc::new(Mutex::new(HashMap::new())),
             clipboard_sink,
             timers,
+        }
+    }
+
+    /// Sets or clears the persistent `[process]` policy for `plugin_id`.
+    pub(crate) fn set_process_policy(&self, plugin_id: &str, policy: Option<ProcessPolicyContext>) {
+        let mut policies = self
+            .process_policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match policy {
+            Some(p) => {
+                policies.insert(plugin_id.to_owned(), p);
+            }
+            None => {
+                policies.remove(plugin_id);
+            }
+        }
+    }
+
+    /// Clears all bound `[process]` policies across plugins.
+    pub(crate) fn clear_all_process_policies(&self) {
+        self.process_policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Temporarily binds a `[process]` policy for `plugin_id` until the returned guard drops.
+    pub(crate) fn push_process_policy(
+        &self,
+        plugin_id: &str,
+        policy: ProcessPolicyContext,
+    ) -> ProcessPolicyGuard {
+        let mut policies = self
+            .process_policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let prev = policies.insert(plugin_id.to_owned(), policy);
+        ProcessPolicyGuard {
+            map: Arc::clone(&self.process_policies),
+            plugin_id: plugin_id.to_owned(),
+            prev,
         }
     }
 
@@ -377,30 +470,17 @@ impl PluginHostBridge for StrataHostBridge {
 
     fn process_run(
         &self,
-        _plugin_id: &str,
+        plugin_id: &str,
         request: ProcessRunRequest,
     ) -> HostResult<ProcessRunOutput> {
-        let timeout = request
-            .timeout_ms
-            .filter(|&ms| ms > 0)
-            .map_or(DEFAULT_PLUGIN_PROCESS_TIMEOUT, Duration::from_millis);
+        let policy = self
+            .process_policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(plugin_id)
+            .cloned();
         let binary = request.binary;
-        let mount_scope = match request.active_file {
-            Some(path) => ProcessMountScope::ActiveFile(PathBuf::from(path)),
-            None => ProcessMountScope::None,
-        };
-        let sandbox_req = PluginProcessRequest {
-            program: request.program,
-            args: request.args,
-            mount_scope,
-            stdin: request
-                .stdin_bytes
-                .or_else(|| request.stdin.map(String::into_bytes)),
-            timeout,
-            max_output_bytes: DEFAULT_PLUGIN_OUTPUT_BYTES,
-            env: BTreeMap::new(),
-            host_env: Vec::new(),
-        };
+        let sandbox_req = build_sandbox_process_request(policy.as_ref(), request)?;
         let cancel = self.current_cancel();
         match run_sandboxed(&sandbox_req, &cancel) {
             Ok(out) => {
@@ -439,6 +519,10 @@ impl PluginHostBridge for StrataHostBridge {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn i18n_tr(&self, key: &str) -> String {
+        strata_core::i18n::tr(key)
     }
 
     fn timer_after_ms(&self, plugin_id: &str, delay_ms: u64, action_id: &str) -> HostResult<u64> {
@@ -512,5 +596,96 @@ fn map_io_error(err: std::io::Error) -> HostError {
         std::io::ErrorKind::NotFound => HostError::NotFound(err.to_string()),
         std::io::ErrorKind::PermissionDenied => HostError::Denied(err.to_string()),
         _ => HostError::OperationFailed(err.to_string()),
+    }
+}
+
+/// Validates `[process]` allowlist/scope policy (failing closed when no policy is bound)
+/// and constructs the hardened `bwrap` request.
+pub(crate) fn build_sandbox_process_request(
+    policy: Option<&ProcessPolicyContext>,
+    request: ProcessRunRequest,
+) -> HostResult<PluginProcessRequest> {
+    let Some(policy) = policy else {
+        return Err(HostError::Denied(
+            "no active [process] policy bound for plugin".to_owned(),
+        ));
+    };
+    if !policy.allowed_programs.is_empty()
+        && !policy
+            .allowed_programs
+            .iter()
+            .any(|a| a == &request.program)
+    {
+        return Err(HostError::Denied(format!(
+            "program '{}' is not permitted by manifest [process].allowed_programs",
+            request.program
+        )));
+    }
+
+    let timeout = request
+        .timeout_ms
+        .filter(|&ms| ms > 0)
+        .map_or(DEFAULT_PLUGIN_PROCESS_TIMEOUT, Duration::from_millis);
+    let mut resolved = resolve_process_mount_and_env(policy, request.active_file, request.cwd)?;
+
+    for &(key, val) in HARDENED_GIT_ENV {
+        resolved.host_env.push((key.to_owned(), val.to_owned()));
+    }
+
+    Ok(PluginProcessRequest {
+        program: request.program,
+        args: request.args,
+        mount_scope: resolved.mount_scope,
+        stdin: request
+            .stdin_bytes
+            .or_else(|| request.stdin.map(String::into_bytes)),
+        timeout,
+        max_output_bytes: DEFAULT_PLUGIN_OUTPUT_BYTES,
+        env: BTreeMap::new(),
+        host_env: resolved.host_env,
+    })
+}
+
+struct ResolvedProcessScope {
+    mount_scope: ProcessMountScope,
+    host_env: Vec<(String, String)>,
+}
+
+fn resolve_process_mount_and_env(
+    policy: &ProcessPolicyContext,
+    active_file: Option<String>,
+    cwd: Option<String>,
+) -> HostResult<ResolvedProcessScope> {
+    match policy.scope {
+        ProcessScope::ActiveFile => {
+            let mount_scope = match active_file {
+                Some(path) => ProcessMountScope::ActiveFile(PathBuf::from(path)),
+                None => ProcessMountScope::None,
+            };
+            Ok(ResolvedProcessScope {
+                mount_scope,
+                host_env: Vec::new(),
+            })
+        }
+        ProcessScope::Directory | ProcessScope::AncestorRoot => {
+            let Some(ws) = policy.workspace.as_ref() else {
+                return Err(HostError::Denied(
+                    "process workspace scope is not active for this directory".to_owned(),
+                ));
+            };
+            let cwd_rel = match cwd {
+                Some(rel) => PathBuf::from(rel),
+                None => ws.default_cwd_rel.clone(),
+            };
+            let mount_scope = ProcessMountScope::WorkspaceDir {
+                root: ws.root.clone(),
+                cwd_rel,
+                extra_ro_binds: ws.extra_ro_binds.clone(),
+            };
+            Ok(ResolvedProcessScope {
+                mount_scope,
+                host_env: ws.host_env.clone(),
+            })
+        }
     }
 }

@@ -2,7 +2,9 @@
 
 //! Process-wide Luau plugin service, off-UI-thread worker, and window `Part`.
 
+pub(crate) mod annotations;
 mod bridge;
+mod descriptors;
 pub(crate) mod images;
 mod theme_sync;
 mod worker;
@@ -12,7 +14,7 @@ mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -22,7 +24,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use rune::{El, Tx};
-use strata_core::model::FileEntry;
+use strata_core::model::{FileEntry, Location};
 use strata_desktop::settings::plugins::{
     PluginsConfig, bundled_plugins_dirs, load_plugins_config, plugins_config_path, plugins_dir,
     queue_save_plugins_config,
@@ -35,13 +37,19 @@ use strata_plugin_ir::{
     PluginKind, PluginSource, PreviewCtx, SimplePreview,
 };
 
+pub(crate) use annotations::{ComposedColumn, ComposedDirectoryAnnotation};
 pub(crate) use images::DecodedPluginImage;
 pub(crate) use theme_sync::{is_light_look, theme_info_from_look};
 
-use bridge::{StrataHostBridge, TimerRegistry};
-use worker::{
-    WorkerCmd, WorkerEvent, WorkerInit, WorkerShared, load_options_from_config, spawn_worker,
+use annotations::{
+    ActiveJobCancel, AnnotationStore, AnnotatorCmd, AnnotatorEvent, AnnotatorInit,
+    build_annotation_manager, spawn_annotator,
 };
+use bridge::{StrataHostBridge, TimerRegistry};
+use descriptors::DescriptorStore;
+#[cfg(test)]
+use descriptors::merge_descriptors;
+use worker::{WorkerCmd, WorkerEvent, WorkerInit, load_options_from_config, spawn_worker};
 
 use crate::{
     App,
@@ -51,6 +59,7 @@ use crate::{
 const PORTAL_RELOAD_WAIT: Duration = Duration::from_millis(500);
 
 static NEXT_SERVICE_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 
 thread_local! {
     /// Process-wide shared `PluginService` on the UI thread.
@@ -160,18 +169,23 @@ pub(crate) struct PluginService {
     id: u64,
     paths: ServicePaths,
     config: RefCell<PluginsConfig>,
-    descriptors: Arc<RwLock<Arc<Vec<PluginDescriptor>>>>,
-    revision: Arc<AtomicU64>,
+    descriptors: Arc<DescriptorStore>,
     ui_config_revision: Cell<u64>,
     theme: Arc<RwLock<ThemeInfo>>,
     globally_enabled: AtomicBool,
     listeners: Rc<Listeners<ChangeCallback>>,
-    windows: RefCell<Vec<WeakLater<App>>>,
+    windows: RefCell<HashMap<u64, WeakLater<App>>>,
+    window_visible_dirs: RefCell<HashMap<u64, Vec<Location>>>,
+    annotations: RefCell<AnnotationStore>,
+    global_annotation_rev: AtomicU64,
+    active_cancel: Arc<ActiveJobCancel>,
     next_session_id: Cell<u64>,
     pending_opens: RefCell<HashMap<u64, OpenCallback>>,
     sessions: RefCell<HashMap<u64, SessionCallback>>,
     worker_tx: Sender<WorkerCmd>,
     worker_handle: RefCell<Option<JoinHandle<()>>>,
+    annotator_tx: Sender<AnnotatorCmd>,
+    annotator_handle: RefCell<Option<JoinHandle<()>>>,
     #[cfg(test)]
     test_clipboard: RefCell<Option<ClipboardSink>>,
 }
@@ -204,20 +218,101 @@ fn build_host_bridge(
     ))
 }
 
-fn discover_initial_manager(
+fn discover_initial_managers(
     paths: &ServicePaths,
     config: &PluginsConfig,
-    bridge: &Arc<StrataHostBridge>,
-) -> (PluginManager, Arc<RwLock<Arc<Vec<PluginDescriptor>>>>) {
+    preview_bridge: &Arc<StrataHostBridge>,
+    annotator_bridge: &Arc<StrataHostBridge>,
+) -> (PluginManager, PluginManager, Arc<DescriptorStore>) {
     let roots = paths.roots();
-    let mut manager =
-        PluginManager::new(Arc::clone(bridge) as Arc<dyn strata_luau::PluginHostBridge>);
     let load_opts = load_options_from_config(config);
-    for err in manager.discover_dirs(&roots, &load_opts) {
+
+    let mut preview_manager =
+        PluginManager::new(Arc::clone(preview_bridge) as Arc<dyn strata_luau::PluginHostBridge>);
+    for err in preview_manager.discover_dirs_for_kind(Some(PluginKind::Preview), &roots, &load_opts)
+    {
         tracing::warn!(%err, "plugin startup discovery issue");
     }
-    let initial = Arc::new(manager.descriptors());
-    (manager, Arc::new(RwLock::new(initial)))
+
+    let mut annotator_manager = build_annotation_manager(annotator_bridge);
+    for err in
+        annotator_manager.discover_dirs_for_kind(Some(PluginKind::Annotations), &roots, &load_opts)
+    {
+        tracing::warn!(%err, "annotation plugin startup discovery issue");
+    }
+
+    let descriptors = Arc::new(DescriptorStore::new(
+        preview_manager.descriptors(),
+        annotator_manager.descriptors(),
+    ));
+    (preview_manager, annotator_manager, descriptors)
+}
+
+struct ServiceWorkers {
+    descriptors: Arc<DescriptorStore>,
+    active_cancel: Arc<ActiveJobCancel>,
+    worker_tx: Sender<WorkerCmd>,
+    worker_handle: Option<JoinHandle<()>>,
+    annotator_tx: Sender<AnnotatorCmd>,
+    annotator_handle: Option<JoinHandle<()>>,
+}
+
+fn spawn_service_workers(
+    service_id: u64,
+    paths: &ServicePaths,
+    config: &PluginsConfig,
+    theme: &Arc<RwLock<ThemeInfo>>,
+) -> ServiceWorkers {
+    let timers = Arc::new(TimerRegistry::new());
+    let preview_bridge = build_host_bridge(service_id, theme, &timers);
+    let annotator_timers = Arc::new(TimerRegistry::new());
+    let annotator_bridge = build_host_bridge(service_id, theme, &annotator_timers);
+
+    let (preview_manager, annotator_manager, descriptors) =
+        discover_initial_managers(paths, config, &preview_bridge, &annotator_bridge);
+
+    let (worker_tx, worker_handle) = spawn_worker(WorkerInit {
+        service_id,
+        manager: preview_manager,
+        bridge: preview_bridge,
+        timers,
+        descriptors: Arc::clone(&descriptors),
+        roots: paths.roots(),
+        user_dir: paths.user_dir.clone(),
+        config: config.clone(),
+        enable_watcher: paths.enable_watcher,
+        deliver: Arc::new(|target_id, event| {
+            glib::MainContext::default().invoke(move || {
+                dispatch_worker_event(target_id, event);
+            });
+        }),
+    });
+
+    let active_cancel = Arc::new(ActiveJobCancel::new(true));
+    let (annotator_tx, annotator_handle) = spawn_annotator(AnnotatorInit {
+        service_id,
+        manager: annotator_manager,
+        bridge: annotator_bridge,
+        descriptors: Arc::clone(&descriptors),
+        active_cancel: Arc::clone(&active_cancel),
+        roots: paths.roots(),
+        config: config.clone(),
+        globally_enabled: true,
+        deliver: Arc::new(|target_id, event| {
+            glib::MainContext::default().invoke(move || {
+                dispatch_annotator_event(target_id, event);
+            });
+        }),
+    });
+
+    ServiceWorkers {
+        descriptors,
+        active_cancel,
+        worker_tx,
+        worker_handle,
+        annotator_tx,
+        annotator_handle,
+    }
 }
 
 impl PluginService {
@@ -225,45 +320,29 @@ impl PluginService {
         let service_id = NEXT_SERVICE_ID.fetch_add(1, Ordering::Relaxed);
         let config = load_initial_config(&paths.config_path);
         let theme = Arc::new(RwLock::new(ThemeInfo::default()));
-        let timers = Arc::new(TimerRegistry::new());
-        let bridge = build_host_bridge(service_id, &theme, &timers);
-        let (manager, descriptors) = discover_initial_manager(&paths, &config, &bridge);
-        let revision = Arc::new(AtomicU64::new(1));
-        let (worker_tx, worker_handle) = spawn_worker(WorkerInit {
-            service_id,
-            manager,
-            bridge,
-            timers,
-            shared: WorkerShared {
-                descriptors: Arc::clone(&descriptors),
-                revision: Arc::clone(&revision),
-            },
-            roots: paths.roots(),
-            user_dir: paths.user_dir.clone(),
-            config: config.clone(),
-            enable_watcher: paths.enable_watcher,
-            deliver: Arc::new(|target_id, event| {
-                glib::MainContext::default().invoke(move || {
-                    dispatch_worker_event(target_id, event);
-                });
-            }),
-        });
+        let workers = spawn_service_workers(service_id, &paths, &config, &theme);
+
         let service = Rc::new(Self {
             id: service_id,
             paths,
             config: RefCell::new(config),
-            descriptors,
-            revision,
+            descriptors: workers.descriptors,
             ui_config_revision: Cell::new(0),
             theme,
             globally_enabled: AtomicBool::new(true),
             listeners: Rc::new(Listeners::new()),
-            windows: RefCell::new(Vec::new()),
+            windows: RefCell::new(HashMap::new()),
+            window_visible_dirs: RefCell::new(HashMap::new()),
+            annotations: RefCell::new(AnnotationStore::default()),
+            global_annotation_rev: AtomicU64::new(0),
+            active_cancel: workers.active_cancel,
             next_session_id: Cell::new(1),
             pending_opens: RefCell::new(HashMap::new()),
             sessions: RefCell::new(HashMap::new()),
-            worker_tx,
-            worker_handle: RefCell::new(worker_handle),
+            worker_tx: workers.worker_tx,
+            worker_handle: RefCell::new(workers.worker_handle),
+            annotator_tx: workers.annotator_tx,
+            annotator_handle: RefCell::new(workers.annotator_handle),
             #[cfg(test)]
             test_clipboard: RefCell::new(None),
         });
@@ -300,12 +379,7 @@ impl PluginService {
 
     /// Snapshot of all discovered plugins (active, disabled, and errored).
     pub(crate) fn descriptors(&self) -> Arc<Vec<PluginDescriptor>> {
-        Arc::clone(
-            &self
-                .descriptors
-                .read()
-                .unwrap_or_else(PoisonError::into_inner),
-        )
+        self.descriptors.snapshot()
     }
 
     /// Snapshot of discovered plugins overlaid with the UI thread's latest saved `plugins.toml`
@@ -345,7 +419,7 @@ impl PluginService {
 
     /// Monotonic revision counter bumped on every discovery, reload, health, or config change.
     pub(crate) fn revision(&self) -> u64 {
-        self.revision.load(Ordering::Acquire)
+        self.descriptors.revision()
     }
 
     /// Combined `(worker_revision, ui_config_revision)` tracking both worker publishes and
@@ -379,8 +453,40 @@ impl PluginService {
     }
 
     /// Sets the global `Preferences::plugins_enabled` gate mirrored from settings.
+    ///
+    /// When toggled `false`, cancels in-flight annotator jobs, clears `AnnotationStore`, drops
+    /// all active `ScopeWatcher` watches, and notifies registered windows. When toggled `true`,
+    /// re-syncs all live windows' visible directories.
     pub(crate) fn set_globally_enabled(&self, enabled: bool) {
-        self.globally_enabled.store(enabled, Ordering::Release);
+        let prev = self.globally_enabled.swap(enabled, Ordering::AcqRel);
+        if prev == enabled {
+            return;
+        }
+        self.active_cancel.set_globally_enabled(enabled);
+        let _ = self
+            .annotator_tx
+            .send(AnnotatorCmd::SetGloballyEnabled(enabled));
+
+        if !enabled {
+            if self.annotations.borrow_mut().clear() {
+                self.global_annotation_rev
+                    .store(self.annotations.borrow().global_rev(), Ordering::Release);
+            }
+            self.for_each_live_window(|later| {
+                later.then(|app: &mut App, _tx: &mut Tx| {
+                    app.plugins.clear_local_annotations();
+                    true
+                });
+            });
+            crate::host::queues::wake_pending();
+        } else {
+            let union = self.collect_visible_union();
+            self.active_cancel.set_visible(&union);
+            let _ = self
+                .annotator_tx
+                .send(AnnotatorCmd::SyncVisibleDirs { targets: union });
+            crate::host::queues::wake_pending();
+        }
     }
 
     /// Returns whether plugins are globally enabled.
@@ -388,7 +494,100 @@ impl PluginService {
         self.globally_enabled.load(Ordering::Acquire)
     }
 
-    /// Enables or disables plugin `id`, persisting to `plugins.toml` and updating the worker.
+    /// Updates the visible directories tracked for `window_id` and syncs the deduplicated union
+    /// to `strata-luau-annotator` (cancelling any in-flight job that left all live windows).
+    pub(crate) fn sync_window_visible_dirs(&self, window_id: u64, targets: Vec<Location>) {
+        self.window_visible_dirs
+            .borrow_mut()
+            .insert(window_id, targets);
+        let union = self.collect_visible_union();
+        self.active_cancel.set_visible(&union);
+        if self.globally_enabled() {
+            let _ = self
+                .annotator_tx
+                .send(AnnotatorCmd::SyncVisibleDirs { targets: union });
+        }
+    }
+
+    /// Reports working-tree mutations in `loc` (debounced 150ms on the annotator thread).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn on_dir_changed(&self, loc: Location) {
+        if self.globally_enabled() && loc.native_path().is_some() {
+            let _ = self
+                .annotator_tx
+                .send(AnnotatorCmd::DirChanged { location: loc });
+        }
+    }
+
+    /// Forces immediate cache invalidation and re-annotation for `loc` (`F5` / manual refresh).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn on_refresh(&self, loc: Location) {
+        if self.globally_enabled() && loc.native_path().is_some() {
+            let _ = self
+                .annotator_tx
+                .send(AnnotatorCmd::RefreshDir { location: loc });
+        }
+    }
+
+    /// Signals that a Strata window regained focus (1s per-root cooldown on annotator).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn on_window_focused(&self) {
+        if self.globally_enabled() {
+            let _ = self.annotator_tx.send(AnnotatorCmd::WindowFocused);
+        }
+    }
+
+    /// Returns a cheap `Arc` snapshot of the composed annotation cached for `loc`, if any.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn annotation_for(
+        &self,
+        loc: &Location,
+    ) -> Option<Arc<ComposedDirectoryAnnotation>> {
+        if !self.globally_enabled() {
+            return None;
+        }
+        self.annotations.borrow().get_arc(loc)
+    }
+
+    /// Returns the per-directory monotonic annotation revision for `loc` (`0` when absent/disabled).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn annotation_rev(&self, loc: &Location) -> u64 {
+        if !self.globally_enabled() {
+            return 0;
+        }
+        self.annotations.borrow().rev_for(loc)
+    }
+
+    /// Returns the global monotonic annotation revision across all directories.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn global_annotation_rev(&self) -> u64 {
+        self.global_annotation_rev.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracked_window_count(&self) -> usize {
+        self.window_visible_dirs.borrow().len()
+    }
+
+    /// Enables or disables plugin `id`, persisting to `plugins.toml` and updating both workers.
     pub(crate) fn set_enabled(&self, id: &str, enabled: bool) {
         {
             let mut cfg = self.config.borrow_mut();
@@ -397,6 +596,10 @@ impl PluginService {
         self.bump_ui_config_revision();
         self.save_config_async();
         let _ = self.worker_tx.send(WorkerCmd::SetEnabled {
+            plugin_id: id.to_owned(),
+            enabled,
+        });
+        let _ = self.annotator_tx.send(AnnotatorCmd::SetEnabled {
             plugin_id: id.to_owned(),
             enabled,
         });
@@ -427,6 +630,10 @@ impl PluginService {
         self.save_config_async();
         let _ = self.worker_tx.send(WorkerCmd::SetSetting {
             plugin_id: id.to_owned(),
+            overrides: overrides.clone(),
+        });
+        let _ = self.annotator_tx.send(AnnotatorCmd::SetSetting {
+            plugin_id: id.to_owned(),
             overrides,
         });
     }
@@ -442,13 +649,22 @@ impl PluginService {
         let _ = self.worker_tx.send(WorkerCmd::ResetSettings {
             plugin_id: id.to_owned(),
         });
+        let _ = self.annotator_tx.send(AnnotatorCmd::ResetSettings {
+            plugin_id: id.to_owned(),
+        });
     }
 
-    /// Re-discovers all plugins and reloads every enabled VM on the worker thread.
+    /// Re-discovers all plugins and reloads every enabled VM on both worker threads.
     pub(crate) fn reload_all(&self) {
         let cfg = self.config.borrow().clone();
+        let roots = self.paths.roots();
         let _ = self.worker_tx.send(WorkerCmd::ReloadAll {
-            roots: self.paths.roots(),
+            roots: roots.clone(),
+            config: cfg.clone(),
+            reply: None,
+        });
+        let _ = self.annotator_tx.send(AnnotatorCmd::ReloadAll {
+            roots,
             config: cfg,
             reply: None,
         });
@@ -457,6 +673,9 @@ impl PluginService {
     /// Reloads a single plugin's `manifest.toml` and entry script in a fresh sandboxed VM.
     pub(crate) fn reload_plugin(&self, id: &str) {
         let _ = self.worker_tx.send(WorkerCmd::ReloadPlugin {
+            plugin_id: id.to_owned(),
+        });
+        let _ = self.annotator_tx.send(AnnotatorCmd::ReloadPlugin {
             plugin_id: id.to_owned(),
         });
     }
@@ -473,17 +692,30 @@ impl PluginService {
         });
         *self.config.borrow_mut() = fresh.clone();
         self.bump_ui_config_revision();
-        let (reply_tx, reply_rx) = mpsc::channel();
-        if self
+        let roots = self.paths.roots();
+        let (worker_tx_reply, worker_rx_reply) = mpsc::channel();
+        let (ann_tx_reply, ann_rx_reply) = mpsc::channel();
+        let worker_sent = self
             .worker_tx
             .send(WorkerCmd::ReloadAll {
-                roots: self.paths.roots(),
-                config: fresh,
-                reply: Some(reply_tx),
+                roots: roots.clone(),
+                config: fresh.clone(),
+                reply: Some(worker_tx_reply),
             })
-            .is_ok()
-        {
-            let _ = reply_rx.recv_timeout(PORTAL_RELOAD_WAIT);
+            .is_ok();
+        let ann_sent = self
+            .annotator_tx
+            .send(AnnotatorCmd::ReloadAll {
+                roots,
+                config: fresh,
+                reply: Some(ann_tx_reply),
+            })
+            .is_ok();
+        if worker_sent {
+            let _ = worker_rx_reply.recv_timeout(PORTAL_RELOAD_WAIT);
+        }
+        if ann_sent {
+            let _ = ann_rx_reply.recv_timeout(PORTAL_RELOAD_WAIT);
         }
     }
 
@@ -677,10 +909,51 @@ impl PluginService {
         });
     }
 
-    fn register_window(&self, later: WeakLater<App>) {
+    fn register_window(&self, window_id: u64, later: WeakLater<App>) {
         let mut windows = self.windows.borrow_mut();
-        windows.retain(WeakLater::is_live);
-        windows.push(later);
+        windows.retain(|_, w| w.is_live());
+        windows.insert(window_id, later);
+    }
+
+    /// Unregisters a closing window so its visible directories no longer pin `ScopeWatcher` watches.
+    pub(crate) fn unregister_window(&self, window_id: u64) {
+        self.windows.borrow_mut().remove(&window_id);
+        let removed = self.window_visible_dirs.borrow_mut().remove(&window_id);
+        if removed.is_some() {
+            let union = self.collect_visible_union();
+            self.active_cancel.set_visible(&union);
+            let _ = self
+                .annotator_tx
+                .send(AnnotatorCmd::SyncVisibleDirs { targets: union });
+        }
+    }
+
+    fn collect_visible_union(&self) -> Vec<Location> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for dirs in self.window_visible_dirs.borrow().values() {
+            for loc in dirs {
+                if seen.insert(loc.clone()) {
+                    out.push(loc.clone());
+                }
+            }
+        }
+        out
+    }
+
+    fn for_each_live_window(&self, mut f: impl FnMut(&Later<App>)) {
+        let live: Vec<Later<App>> = {
+            let mut windows = self.windows.borrow_mut();
+            windows.retain(|_, w| w.is_live());
+            windows.values().filter_map(WeakLater::upgrade).collect()
+        };
+        for later in &live {
+            f(later);
+        }
+    }
+
+    fn snapshot_annotation_store(&self) -> AnnotationStore {
+        self.annotations.borrow().clone()
     }
 
     fn json_overrides_for(
@@ -709,6 +982,29 @@ impl PluginService {
         match event {
             WorkerEvent::Change(change) => {
                 self.listeners.notify(|cb| cb(change.clone()));
+            }
+            WorkerEvent::WatcherChange(change) => {
+                match &change {
+                    PluginChange::ReloadedAll => {
+                        let _ = self.annotator_tx.send(AnnotatorCmd::ReloadAll {
+                            roots: self.paths.roots(),
+                            config: self.config.borrow().clone(),
+                            reply: None,
+                        });
+                    }
+                    PluginChange::PluginReloaded { plugin_id } => {
+                        let _ = self.annotator_tx.send(AnnotatorCmd::ReloadPlugin {
+                            plugin_id: plugin_id.clone(),
+                        });
+                    }
+                    _ => {}
+                }
+                self.listeners.notify(|cb| cb(change.clone()));
+            }
+            WorkerEvent::AnnotationsOnlyReloaded { plugin_id } => {
+                let _ = self
+                    .annotator_tx
+                    .send(AnnotatorCmd::ReloadPlugin { plugin_id });
             }
             WorkerEvent::OpenFinished {
                 session_id,
@@ -749,6 +1045,50 @@ impl PluginService {
         crate::host::queues::wake_pending();
     }
 
+    fn handle_annotator_event(&self, event: AnnotatorEvent) {
+        match event {
+            AnnotatorEvent::AnnotationReady {
+                location,
+                scope_root,
+                composed,
+            } => {
+                if !self.globally_enabled() {
+                    return;
+                }
+                let composed_arc = Arc::new(composed);
+                let changed = {
+                    let mut store = self.annotations.borrow_mut();
+                    let changed = store.upsert(
+                        location.clone(),
+                        scope_root.clone(),
+                        Arc::clone(&composed_arc),
+                    );
+                    if changed {
+                        self.global_annotation_rev
+                            .store(store.global_rev(), Ordering::Release);
+                    }
+                    changed
+                };
+                if changed {
+                    self.for_each_live_window(|later| {
+                        let loc = location.clone();
+                        let root = scope_root.clone();
+                        let ann = Arc::clone(&composed_arc);
+                        later.then(move |app: &mut App, _tx: &mut Tx| {
+                            app.plugins.apply_annotation_ready(loc, root, ann);
+                            true
+                        });
+                    });
+                }
+            }
+            AnnotatorEvent::Change(change) => {
+                self.listeners.notify(|cb| cb(change.clone()));
+            }
+            AnnotatorEvent::Wake => {}
+        }
+        crate::host::queues::wake_pending();
+    }
+
     fn handle_clipboard_copy(&self, text: String) {
         #[cfg(test)]
         if let Some(sink) = self.test_clipboard.borrow().as_ref().cloned() {
@@ -757,8 +1097,8 @@ impl PluginService {
         }
         let target = {
             let mut windows = self.windows.borrow_mut();
-            windows.retain(WeakLater::is_live);
-            windows.iter().find_map(WeakLater::upgrade)
+            windows.retain(|_, w| w.is_live());
+            windows.values().find_map(WeakLater::upgrade)
         };
         if let Some(later) = target {
             later.then(move |app: &mut App, _: &mut Tx| {
@@ -772,8 +1112,13 @@ impl PluginService {
 
 impl Drop for PluginService {
     fn drop(&mut self) {
+        self.active_cancel.cancel_all();
         let _ = self.worker_tx.send(WorkerCmd::Shutdown);
+        let _ = self.annotator_tx.send(AnnotatorCmd::Shutdown);
         if let Some(handle) = self.worker_handle.borrow_mut().take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.annotator_handle.borrow_mut().take() {
             let _ = handle.join();
         }
         let id = self.id;
@@ -789,6 +1134,13 @@ fn dispatch_worker_event(service_id: u64, event: WorkerEvent) {
     let service = SERVICES.with(|map| map.borrow().get(&service_id).and_then(Weak::upgrade));
     if let Some(service) = service {
         service.handle_worker_event(event);
+    }
+}
+
+fn dispatch_annotator_event(service_id: u64, event: AnnotatorEvent) {
+    let service = SERVICES.with(|map| map.borrow().get(&service_id).and_then(Weak::upgrade));
+    if let Some(service) = service {
+        service.handle_annotator_event(event);
     }
 }
 
@@ -849,7 +1201,9 @@ pub(crate) fn shutdown() {
 
 /// Window-scoped [`Part`] connecting a window to the process-wide [`PluginService`].
 pub(crate) struct Plugins {
+    window_id: u64,
     service: Rc<PluginService>,
+    store: AnnotationStore,
     #[cfg(test)]
     later: Later<App>,
     _observer: ListenerGuard<ChangeCallback>,
@@ -870,9 +1224,16 @@ impl Part for Plugins {
     }
 }
 
+impl Drop for Plugins {
+    fn drop(&mut self) {
+        self.service.unregister_window(self.window_id);
+    }
+}
+
 impl Plugins {
     fn attach_service(service: Rc<PluginService>, later: Later<App>) -> Self {
-        service.register_window(later.downgrade());
+        let window_id = NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed);
+        service.register_window(window_id, later.downgrade());
         let observer_later = later.clone();
         let observer = service.observe(Rc::new(move |change| {
             let change_for_ui = change.clone();
@@ -880,8 +1241,15 @@ impl Plugins {
                 crate::preview::on_plugin_change(app, &change_for_ui, tx)
             });
         }));
+        let store = if service.globally_enabled() {
+            service.snapshot_annotation_store()
+        } else {
+            AnnotationStore::default()
+        };
         Self {
+            window_id,
             service,
+            store,
             #[cfg(test)]
             later,
             _observer: observer,
@@ -892,10 +1260,151 @@ impl Plugins {
         Rc::clone(&self.service)
     }
 
+    /// Syncs this window's visible directory list (1 for List/Icons; all open columns for Columns).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn sync_visible_dirs(&self, targets: Vec<Location>) {
+        self.service
+            .sync_window_visible_dirs(self.window_id, targets);
+    }
+
+    /// Notifies the annotator that working-tree entries changed in `loc` (150ms debounce).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn on_dir_changed(&self, loc: Location) {
+        self.service.on_dir_changed(loc);
+    }
+
+    /// Forces immediate cache invalidation and re-annotation for `loc` (`F5` / manual refresh).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn on_refresh(&self, loc: Location) {
+        self.service.on_refresh(loc);
+    }
+
+    /// Notifies the annotator that this window regained focus (1s per-root cooldown).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn on_window_focused(&self) {
+        self.service.on_window_focused();
+    }
+
+    /// Returns the composed directory annotation for `loc` with zero UI-thread FS I/O.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn annotation_for(&self, loc: &Location) -> Option<&ComposedDirectoryAnnotation> {
+        if !self.service.globally_enabled() {
+            return None;
+        }
+        self.store.get(loc)
+    }
+
+    /// Returns the worker-reported canonical `scope_root` associated with `loc`, if known.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn scope_root_for(&self, loc: &Location) -> Option<&Path> {
+        if !self.service.globally_enabled() {
+            return None;
+        }
+        self.store.scope_root_for(loc)
+    }
+
+    /// Returns the most recently active `scope_root` hint to avoid List column flicker.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn last_active_scope_root(&self) -> Option<&Path> {
+        if !self.service.globally_enabled() {
+            return None;
+        }
+        self.store.last_active_scope_root()
+    }
+
+    /// Returns last-active columns if `scope_root` matches the active scope hint.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn last_active_columns_for_scope(
+        &self,
+        scope_root: &Path,
+    ) -> Option<&[ComposedColumn]> {
+        if !self.service.globally_enabled() {
+            return None;
+        }
+        self.store.last_active_columns_for_scope(scope_root)
+    }
+
+    /// Returns the monotonic revision for `loc` (`0` when absent or globally disabled).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn annotation_rev(&self, loc: &Location) -> u64 {
+        if !self.service.globally_enabled() {
+            return 0;
+        }
+        self.store.rev_for(loc)
+    }
+
+    /// Returns the global monotonic annotation revision across all directories.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn global_annotation_rev(&self) -> u64 {
+        self.service.global_annotation_rev()
+    }
+
+    /// Toggles `Preferences::plugins_enabled` across the service and immediately syncs local state.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Wave 3A UI/shell integration API")
+    )]
+    pub(crate) fn set_globally_enabled(&mut self, enabled: bool) {
+        if !enabled {
+            self.store.clear();
+        }
+        self.service.set_globally_enabled(enabled);
+    }
+
+    fn apply_annotation_ready(
+        &mut self,
+        loc: Location,
+        scope_root: Option<PathBuf>,
+        composed: Arc<ComposedDirectoryAnnotation>,
+    ) {
+        if self.service.globally_enabled() {
+            self.store.upsert(loc, scope_root, composed);
+        }
+    }
+
+    fn clear_local_annotations(&mut self) {
+        self.store.clear();
+    }
+
     #[cfg(test)]
     pub(crate) fn swap_service_for_test(&mut self, service: Rc<PluginService>) {
         let replacement = Self::attach_service(service, self.later.clone());
         *self = replacement;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(service: Rc<PluginService>, later: Later<App>) -> Self {
+        Self::attach_service(service, later)
     }
 }
 

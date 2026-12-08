@@ -12,14 +12,22 @@ use std::time::{Duration, Instant};
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 use strata_desktop::settings::plugins::{PluginsConfig, save_plugins_config};
 use strata_kit::look::Look;
-use strata_luau::{HostError, PluginHostBridge, ThemeInfo};
-use strata_plugin_ir::{PluginHealth, PreviewCtx, PreviewFileInfo, PreviewViewportCtx};
+use strata_luau::{HostError, PluginHostBridge, ProcessRunRequest, ThemeInfo};
+use strata_plugin_ir::{
+    PluginDescriptor, PluginHealth, PluginKind, PluginManifest, PluginMetrics, PluginSource,
+    PreviewCtx, PreviewFileInfo, PreviewViewportCtx, ProcessScope,
+};
+use strata_preview::sandbox::plugin_process::ProcessMountScope;
 
-use super::bridge::{MAX_CLIPBOARD_BYTES, StrataHostBridge, TimerRegistry};
+use super::annotations::plugin_column_id;
+use super::bridge::{
+    HARDENED_GIT_ENV, MAX_CLIPBOARD_BYTES, ProcessPolicyContext, StrataHostBridge, TimerRegistry,
+    WorkspaceProcessContext, build_sandbox_process_request,
+};
 use super::images::{ImageDecodeScope, decode_path_image};
 use super::{
-    PluginChange, PluginOpenOutcome, PluginService, PluginSessionEvent, is_light_look,
-    theme_info_from_look,
+    PluginChange, PluginOpenOutcome, PluginService, PluginSessionEvent, Plugins, is_light_look,
+    merge_descriptors, theme_info_from_look,
 };
 
 fn pump_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
@@ -740,4 +748,516 @@ extensions = ["reborn"]
             .iter()
             .any(|id| id == "acme.reborn")
     }));
+}
+
+fn sample_descriptor(
+    id: &str,
+    kinds: Vec<PluginKind>,
+    health: PluginHealth,
+    metrics: PluginMetrics,
+) -> PluginDescriptor {
+    PluginDescriptor {
+        manifest: PluginManifest {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            version: "1.0.0".to_owned(),
+            api_version: 2,
+            default_enabled: false,
+            description: String::new(),
+            entry: "init.luau".to_owned(),
+            kinds,
+            capabilities: Vec::new(),
+            preview: None,
+            annotations: None,
+            process: None,
+            defaults: serde_json::Map::new(),
+            settings_schema: Vec::new(),
+        },
+        source: PluginSource::User,
+        dir: Path::new("/tmp/plugin").to_path_buf(),
+        health,
+        metrics,
+        settings: serde_json::Map::new(),
+        enabled: true,
+        override_builtin: false,
+    }
+}
+
+#[test]
+fn dual_worker_descriptor_merge_prioritizes_errors_and_merges_metrics() {
+    let preview_dual = sample_descriptor(
+        "acme.dual",
+        vec![PluginKind::Preview, PluginKind::Annotations],
+        PluginHealth::Active,
+        PluginMetrics {
+            opens: 3,
+            renders: 5,
+            reloads: 1,
+            errors: 0,
+            last_open_us: 120,
+            ..PluginMetrics::default()
+        },
+    );
+    let ann_dual_err = sample_descriptor(
+        "acme.dual",
+        vec![PluginKind::Preview, PluginKind::Annotations],
+        PluginHealth::Error {
+            message: "annotator crashed".to_owned(),
+            traceback: "stack".to_owned(),
+        },
+        PluginMetrics {
+            annotations: 7,
+            errors: 2,
+            last_annotate_us: 450,
+            ..PluginMetrics::default()
+        },
+    );
+    let preview_only = sample_descriptor(
+        "acme.z-preview",
+        vec![PluginKind::Preview],
+        PluginHealth::Active,
+        PluginMetrics::default(),
+    );
+    let ann_only = sample_descriptor(
+        "acme.a-ann",
+        vec![PluginKind::Annotations],
+        PluginHealth::Active,
+        PluginMetrics::default(),
+    );
+
+    let merged = merge_descriptors(&[preview_only, preview_dual], &[ann_dual_err, ann_only]);
+    let ids: Vec<&str> = merged.iter().map(|d| d.manifest.id.as_str()).collect();
+    assert_eq!(ids, vec!["acme.a-ann", "acme.dual", "acme.z-preview"]);
+
+    let dual = merged
+        .iter()
+        .find(|d| d.manifest.id == "acme.dual")
+        .expect("dual present");
+    assert!(matches!(
+        &dual.health,
+        PluginHealth::Error { message, .. } if message == "annotator crashed"
+    ));
+    assert_eq!(dual.metrics.opens, 3);
+    assert_eq!(dual.metrics.renders, 5);
+    assert_eq!(dual.metrics.annotations, 7);
+    assert_eq!(dual.metrics.errors, 2);
+    assert_eq!(dual.metrics.last_open_us, 120);
+    assert_eq!(dual.metrics.last_annotate_us, 450);
+}
+
+#[test]
+fn bridge_enforces_allowed_programs_workspace_scope_git_hardening_and_i18n() {
+    let policy = ProcessPolicyContext {
+        scope: ProcessScope::AncestorRoot,
+        allowed_programs: vec!["git".to_owned()],
+        workspace: Some(WorkspaceProcessContext {
+            root: Path::new("/tmp/repo").to_path_buf(),
+            default_cwd_rel: Path::new("crates").to_path_buf(),
+            extra_ro_binds: vec![(
+                Path::new("/tmp/main/.git").to_path_buf(),
+                Path::new("/git-common").to_path_buf(),
+            )],
+            host_env: vec![
+                ("GIT_DIR".to_owned(), "/git-common/worktrees/wt1".to_owned()),
+                ("GIT_WORK_TREE".to_owned(), "/workspace".to_owned()),
+            ],
+        }),
+    };
+
+    // Missing [process] policy (e.g. during init/reload) fails closed.
+    let no_policy = build_sandbox_process_request(
+        None,
+        ProcessRunRequest {
+            program: "git".to_owned(),
+            args: vec!["status".to_owned()],
+            stdin: None,
+            stdin_bytes: None,
+            binary: false,
+            timeout_ms: None,
+            cwd: None,
+            active_file: None,
+        },
+    );
+    assert!(matches!(no_policy, Err(HostError::Denied(_))));
+
+    // Disallowed program is denied cleanly.
+    let denied = build_sandbox_process_request(
+        Some(&policy),
+        ProcessRunRequest {
+            program: "sh".to_owned(),
+            args: vec!["-c".to_owned(), "id".to_owned()],
+            stdin: None,
+            stdin_bytes: None,
+            binary: false,
+            timeout_ms: None,
+            cwd: None,
+            active_file: None,
+        },
+    );
+    assert!(matches!(denied, Err(HostError::Denied(_))));
+
+    // Allowed `git` receives WorkspaceDir + extra_ro_binds + hardened GIT_* host_env.
+    let ok_req = build_sandbox_process_request(
+        Some(&policy),
+        ProcessRunRequest {
+            program: "git".to_owned(),
+            args: vec!["status".to_owned()],
+            stdin: None,
+            stdin_bytes: None,
+            binary: false,
+            timeout_ms: Some(2500),
+            cwd: Some(".".to_owned()),
+            active_file: None,
+        },
+    )
+    .expect("git allowed");
+    assert_eq!(
+        ok_req.mount_scope,
+        ProcessMountScope::WorkspaceDir {
+            root: Path::new("/tmp/repo").to_path_buf(),
+            cwd_rel: Path::new(".").to_path_buf(),
+            extra_ro_binds: vec![(
+                Path::new("/tmp/main/.git").to_path_buf(),
+                Path::new("/git-common").to_path_buf(),
+            )],
+        }
+    );
+    for &(k, v) in HARDENED_GIT_ENV {
+        assert!(
+            ok_req.host_env.contains(&(k.to_owned(), v.to_owned())),
+            "missing hardened env {k}={v}"
+        );
+    }
+    assert!(
+        ok_req
+            .host_env
+            .contains(&("GIT_DIR".to_owned(), "/git-common/worktrees/wt1".to_owned()))
+    );
+
+    // Non-git wrapper/interpreter program ALSO receives HARDENED_GIT_ENV unconditionally.
+    let active_file_policy = ProcessPolicyContext {
+        scope: ProcessScope::ActiveFile,
+        allowed_programs: vec!["python3".to_owned()],
+        workspace: None,
+    };
+    let non_git_req = build_sandbox_process_request(
+        Some(&active_file_policy),
+        ProcessRunRequest {
+            program: "python3".to_owned(),
+            args: vec!["-c".to_owned(), "print(1)".to_owned()],
+            stdin: None,
+            stdin_bytes: None,
+            binary: false,
+            timeout_ms: None,
+            cwd: None,
+            active_file: None,
+        },
+    )
+    .expect("python3 allowed");
+    for &(k, v) in HARDENED_GIT_ENV {
+        assert!(
+            non_git_req.host_env.contains(&(k.to_owned(), v.to_owned())),
+            "non-git program missing hardened env {k}={v}"
+        );
+    }
+
+    // AncestorRoot scope without a matched workspace fails closed.
+    let missing_ws = ProcessPolicyContext {
+        scope: ProcessScope::AncestorRoot,
+        allowed_programs: vec!["git".to_owned()],
+        workspace: None,
+    };
+    assert!(matches!(
+        build_sandbox_process_request(
+            Some(&missing_ws),
+            ProcessRunRequest {
+                program: "git".to_owned(),
+                args: Vec::new(),
+                stdin: None,
+                stdin_bytes: None,
+                binary: false,
+                timeout_ms: None,
+                cwd: None,
+                active_file: None,
+            },
+        ),
+        Err(HostError::Denied(_))
+    ));
+
+    // StrataHostBridge::i18n_tr resolves via strata_core::i18n::tr (falling back verbatim).
+    let bridge = StrataHostBridge::new(
+        Arc::new(RwLock::new(ThemeInfo::default())),
+        Arc::new(TimerRegistry::new()),
+        Arc::new(|_| {}),
+    );
+    assert_eq!(bridge.i18n_tr("UnmappedKey123"), "UnmappedKey123");
+}
+
+#[test]
+fn annotations_hot_reload_preserves_preview_session_and_handles_global_toggle_and_drop() {
+    crate::test_support::in_own_process(
+        "plugins::tests::annotations_hot_reload_preserves_preview_session_and_handles_global_toggle_and_drop",
+        &[],
+        || {
+            let _ui = crate::startup::UiThread::claim().expect("claim ui");
+            annotations_hot_reload_preserves_preview_session_inner();
+        },
+    );
+}
+
+fn annotations_hot_reload_preserves_preview_session_inner() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let user_dir = tmp.path().join("plugins");
+    let cfg_path = tmp.path().join("plugins.toml");
+    let workspace = tmp.path().join("workspace");
+    fs::create_dir_all(&workspace).expect("mkdir workspace");
+    fs::write(workspace.join("alpha.txt"), "hello").expect("write alpha");
+    let target_file = workspace.join("sample.prv");
+    fs::write(&target_file, "preview-body").expect("write sample");
+
+    write_plugin(
+        &user_dir,
+        "acme.preview",
+        r#"
+api_version = 1
+id = "acme.preview"
+name = "Preview"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["prv"]
+"#,
+        r#"
+local M = {}
+function M.open(ctx)
+    return { clicks = 0 }
+end
+function M.render(state, panel_ctx)
+    return { node = ui.text("clicks:" .. tostring(state.clicks)) }
+end
+function M.on_action(state, action_id, payload)
+    if action_id == "inc" then
+        state.clicks += 1
+    end
+end
+return M
+"#,
+    );
+
+    write_plugin(
+        &user_dir,
+        "acme.ann",
+        r#"
+api_version = 2
+id = "acme.ann"
+name = "Ann"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["annotations"]
+[annotations]
+priority = 50
+[[annotations.columns]]
+id = "tag"
+title = "Tag"
+sortable = true
+"#,
+        r#"
+local M = {}
+function M.annotate_directory(ctx)
+    return {
+        active = true,
+        header_badges = { { text = "v1-badge", tone = "info" } },
+        items = {
+            ["alpha.txt"] = {
+                badge = { tone = "warning", style = "dot" },
+                dimmed = true,
+                cells = { tag = { text = "v1-tag", sort_rank = 10 } },
+                a11y_label = "Annotated v1",
+            },
+        },
+    }
+end
+return M
+"#,
+    );
+
+    let svc = PluginService::new_for_test(user_dir.clone(), Vec::new(), cfg_path, true);
+    let descs = svc.descriptors();
+    assert!(descs.iter().any(|d| d.manifest.id == "acme.preview"));
+    assert!(descs.iter().any(|d| d.manifest.id == "acme.ann"));
+
+    // 1. Open an interactive preview session on `acme.preview`.
+    let opened = Rc::new(RefCell::new(false));
+    let opened_cb = Rc::clone(&opened);
+    let updates = Rc::new(RefCell::new(Vec::<String>::new()));
+    let updates_cb = Rc::clone(&updates);
+    let ctx = PreviewCtx {
+        file: PreviewFileInfo {
+            path: target_file.to_string_lossy().into_owned(),
+            name: "sample.prv".to_owned(),
+            stem: "sample".to_owned(),
+            extension: Some("prv".to_owned()),
+            mime: "application/octet-stream".to_owned(),
+            size: 12,
+            modified_unix: None,
+            is_symlink: false,
+        },
+        config: serde_json::Map::new(),
+        viewport: PreviewViewportCtx::default(),
+    };
+    let sid = svc.start_preview(
+        "acme.preview",
+        ctx,
+        Arc::new(AtomicBool::new(false)),
+        move |outcome| {
+            if matches!(outcome, PluginOpenOutcome::Panel { .. }) {
+                *opened_cb.borrow_mut() = true;
+            }
+        },
+    );
+    svc.attach_session(
+        sid,
+        Rc::new(move |ev| {
+            if let PluginSessionEvent::PanelUpdated { panel, .. } = ev {
+                updates_cb.borrow_mut().push(format!("{:?}", panel.node));
+            }
+        }),
+    );
+    assert!(pump_until(Duration::from_secs(3), || *opened.borrow()));
+
+    // Increment preview session state to clicks:1.
+    let panel_ctx = strata_plugin_ir::PanelCtx {
+        viewport: PreviewViewportCtx::default(),
+        config: serde_json::Map::new(),
+        find_query: None,
+        wrap: false,
+    };
+    svc.send_action(
+        "acme.preview",
+        sid,
+        "inc".to_owned(),
+        serde_json::json!({}),
+        panel_ctx.clone(),
+    );
+    assert!(pump_until(Duration::from_secs(3), || {
+        updates.borrow().iter().any(|s| s.contains("clicks:1"))
+    }));
+
+    // 2. Sync a visible directory via `Plugins` part & verify annotations populate.
+    let loc = Location::local(workspace.clone());
+    let inbox = crate::slots::Inbox::<crate::App>::new();
+    let mut part = Plugins::new_for_test(Rc::clone(&svc), inbox.later());
+    part.sync_visible_dirs(vec![loc.clone()]);
+    assert_eq!(svc.tracked_window_count(), 1);
+
+    assert!(pump_until(Duration::from_secs(3), || {
+        svc.annotation_for(&loc).is_some_and(|a| {
+            a.header_badges
+                .first()
+                .is_some_and(|b| b.badge.text == "v1-badge")
+        })
+    }));
+    let ann_v1 = svc.annotation_for(&loc).expect("v1 annotation");
+    let alpha = ann_v1.items.get("alpha.txt").expect("alpha item");
+    assert!(alpha.dimmed);
+    assert_eq!(
+        alpha
+            .cells
+            .get(&plugin_column_id("acme.ann", "tag"))
+            .map(|c| c.text.as_str()),
+        Some("v1-tag")
+    );
+
+    // 3. Edit the annotations-only plugin on disk: must hot-reload `acme.ann` WITHOUT disrupting
+    // the open `acme.preview` session!
+    let reloaded = Rc::new(RefCell::new(false));
+    let reloaded_cb = Rc::clone(&reloaded);
+    let _obs = svc.observe(Rc::new(move |ch| {
+        if matches!(ch, PluginChange::PluginReloaded { ref plugin_id } if plugin_id == "acme.ann") {
+            *reloaded_cb.borrow_mut() = true;
+        }
+    }));
+    fs::write(
+        user_dir.join("acme.ann/init.luau"),
+        r#"
+local M = {}
+local calls = 0
+function M.annotate_directory(ctx)
+    calls += 1
+    return {
+        active = true,
+        header_badges = { { text = "v2-badge:" .. tostring(calls), tone = "success" } },
+        items = {},
+    }
+end
+return M
+"#,
+    )
+    .expect("overwrite ann script");
+
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        *reloaded.borrow()
+            && svc.annotation_for(&loc).is_some_and(|a| {
+                a.header_badges
+                    .first()
+                    .is_some_and(|b| b.badge.text.starts_with("v2-badge:"))
+            })
+    }));
+
+    // Verify manual refresh (`on_refresh`), `on_dir_changed`, and `on_window_focused` re-run and
+    // bump revisions through the `Plugins` part API.
+    let rev_before_refresh = part.global_annotation_rev();
+    part.on_refresh(loc.clone());
+    assert!(pump_until(Duration::from_secs(3), || {
+        part.global_annotation_rev() > rev_before_refresh
+    }));
+    let rev_after_refresh = part.global_annotation_rev();
+    part.on_dir_changed(loc.clone());
+    assert!(pump_until(Duration::from_secs(3), || {
+        part.global_annotation_rev() > rev_after_refresh
+    }));
+    let rev_after_dir_change = part.global_annotation_rev();
+    part.on_window_focused();
+    assert!(pump_until(Duration::from_secs(3), || {
+        part.global_annotation_rev() > rev_after_dir_change
+    }));
+    // Exercise Plugins read helpers (zero UI-thread FS I/O).
+    let _ = part.annotation_for(&loc);
+    let _ = part.scope_root_for(&loc);
+    let _ = part.last_active_scope_root();
+    let _ = part.last_active_columns_for_scope(&workspace);
+    let _ = part.annotation_rev(&loc);
+
+    // Verify `acme.preview` session was NOT closed or reset: next `inc` produces clicks:2!
+    svc.send_action(
+        "acme.preview",
+        sid,
+        "inc".to_owned(),
+        serde_json::json!({}),
+        panel_ctx,
+    );
+    assert!(pump_until(Duration::from_secs(3), || {
+        updates.borrow().iter().any(|s| s.contains("clicks:2"))
+    }));
+
+    // 4. Toggle `plugins_enabled` off -> clears AnnotationStore immediately; toggle on -> re-syncs.
+    part.set_globally_enabled(false);
+    assert!(!svc.globally_enabled());
+    assert!(svc.annotation_for(&loc).is_none());
+    assert_eq!(svc.annotation_rev(&loc), 0);
+
+    part.set_globally_enabled(true);
+    assert!(pump_until(Duration::from_secs(3), || {
+        svc.annotation_for(&loc).is_some_and(|a| {
+            a.header_badges
+                .first()
+                .is_some_and(|b| b.badge.text.starts_with("v2-badge:"))
+        })
+    }));
+
+    // 5. Dropping `Plugins` unregisters the window's visible directories cleanly.
+    drop(part);
+    assert_eq!(svc.tracked_window_count(), 0);
 }
