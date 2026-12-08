@@ -80,7 +80,7 @@ impl Folded {
         if query.is_empty() {
             return Vec::new();
         }
-        let needle: String = query.chars().flat_map(char::to_lowercase).collect();
+        let needle: String = query.chars().flat_map(search_lowercase).collect();
         self.folded
             .match_indices(needle.as_str())
             .map(|(start, m)| self.back(start)..self.back_end(start + m.len()))

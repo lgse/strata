@@ -158,11 +158,14 @@ impl PathMatcher {
 // Unlike scoring, this preserves source spans without NFC composition.
 fn fold_with_spans(text: &str) -> (String, Vec<Range<usize>>) {
     let mut folded = String::with_capacity(text.len());
-    let mut spans = Vec::with_capacity(text.len());
+    let mut spans: Vec<Range<usize>> = Vec::with_capacity(text.len());
     for (start, character) in text.char_indices() {
         let span = start..start + character.len_utf8();
         for lower in fold_char(character) {
             if lower == '\u{307}' && folded.ends_with('i') {
+                if let Some(dotted) = spans.last_mut() {
+                    dotted.end = span.end;
+                }
                 continue;
             }
             folded.push(lower);
