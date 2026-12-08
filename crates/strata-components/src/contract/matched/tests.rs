@@ -72,15 +72,7 @@ fn matched_ranges_fuzzy_ranking_and_plain_a11y() {
     clippy::single_range_in_vec_init,
     reason = "comparing single-range slice expectations"
 )]
-fn search_folding_pairs_dotted_and_dotless_i() {
-    for (text, folded) in [
-        ("İlk bölmede", "ilk bölmede"),
-        ("KAPALI", "kapali"),
-        ("kapalı", "kapali"),
-        ("Größe", "größe"),
-    ] {
-        assert_eq!(search_fold(text), folded, "{text:?}");
-    }
+fn fuzzy_pairs_dotted_and_dotless_i() {
     assert_eq!(fuzzy("ilk", "İlk bölmede").unwrap().ranges, [0..4]);
     assert_eq!(fuzzy("ILIK", "ılık").unwrap().ranges, [0..6]);
     assert_eq!(fuzzy("sıra", "SIRALAMA ÖLÇÜTÜ").unwrap().ranges, [0..4]);

@@ -133,7 +133,8 @@ fn match_ranges_and_reach_clamping() {
         ("aaaa", "aa", &[(0, 2), (2, 4)]),
         ("aaa", "aa", &[(0, 2)]),
         ("Écran-écran", "écr", &[(0, 4), (7, 11)]),
-        ("İstanbul", "i̇s", &[(0, 3)]),
+        ("İstanbul", "is", &[(0, 3)]),
+        ("SIRALAMA", "sıra", &[(0, 4)]),
         ("beta", "", &[]),
     ] {
         let got: Vec<Pair> = match_ranges(name, q)

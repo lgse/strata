@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use strata_components::contract::search_fold;
 use strata_core::i18n::tr;
 use strata_desktop::keys::{self, Command, Keymap, Keys, Map, bindings::*};
 use strata_fs::services::ActionCatalog;
@@ -69,7 +70,7 @@ pub(super) fn slot_action(command: Command, catalog: Option<&ActionCatalog>) -> 
 pub(super) fn search_names(command: Command, catalog: Option<&ActionCatalog>) -> String {
     let mut names = vec![title(command), title_in(command, "en")];
     names.extend(slot_action(command, catalog));
-    names.join("\n").to_lowercase()
+    search_fold(&names.join("\n"))
 }
 
 pub(super) fn name(command: Command) -> &'static str {

@@ -5,6 +5,7 @@ pub mod fonts;
 pub mod icons;
 pub mod look;
 pub mod overrides;
+pub mod search;
 pub mod shape;
 pub mod slots;
 pub mod theme;

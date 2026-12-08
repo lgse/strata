@@ -6,7 +6,7 @@ use std::rc::Rc;
 use rune::{
     Align, Color, Cursor, El, LiveRegion, ScrollSpec, TextStyle, Tx, col, el, icon, row, text,
 };
-use strata_components::controls::number_field::NumberField;
+use strata_components::{contract::search_fold, controls::number_field::NumberField};
 use strata_core::i18n::tr;
 use strata_desktop::{
     keys::{
@@ -299,7 +299,7 @@ fn theme_library_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<E
     let themes = shell::themes(app);
     let follows_omarchy = themes.omarchy_available() && prefs.mode == "omarchy";
     let effective_id = themes.resolved_theme(prefs).id;
-    let query = app.settings_dialog.theme_query.text.trim().to_lowercase();
+    let query = search_fold(app.settings_dialog.theme_query.text.trim());
     let filter = app.settings_dialog.theme_filter;
 
     let look = &app.look;
@@ -564,7 +564,7 @@ fn theme_matches(theme: &Theme, filter: ThemeFilter, query: &str) -> bool {
         ThemeFilter::Light => light,
         ThemeFilter::Dark => !light,
     };
-    let name_ok = query.is_empty() || theme.name.to_lowercase().contains(query);
+    let name_ok = query.is_empty() || search_fold(&theme.name).contains(query);
     mode_ok && name_ok
 }
 
