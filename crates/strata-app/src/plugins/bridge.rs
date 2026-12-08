@@ -205,10 +205,6 @@ pub(crate) struct UnixHttpPolicyContext {
 }
 
 /// RAII guard restoring a plugin's previous [`UnixHttpPolicyContext`] on drop.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "RAII scoped policy guard for hooks and tests")
-)]
 pub(crate) struct UnixHttpPolicyGuard {
     map: Arc<Mutex<HashMap<String, UnixHttpPolicyContext>>>,
     plugin_id: String,
@@ -298,31 +294,7 @@ impl StrataHostBridge {
         }
     }
 
-    /// Sets or clears the persistent `[unix_http]` policy for `plugin_id`.
-    pub(crate) fn set_unix_http_policy(
-        &self,
-        plugin_id: &str,
-        policy: Option<UnixHttpPolicyContext>,
-    ) {
-        let mut policies = self
-            .unix_http_policies
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        match policy {
-            Some(p) => {
-                policies.insert(plugin_id.to_owned(), p);
-            }
-            None => {
-                policies.remove(plugin_id);
-            }
-        }
-    }
-
     /// Temporarily binds a `[unix_http]` policy for `plugin_id` until the returned guard drops.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "RAII scoped policy helper for hooks and tests")
-    )]
     pub(crate) fn push_unix_http_policy(
         &self,
         plugin_id: &str,
@@ -338,14 +310,6 @@ impl StrataHostBridge {
             plugin_id: plugin_id.to_owned(),
             prev,
         }
-    }
-
-    /// Clears all bound `[unix_http]` policies across plugins.
-    pub(crate) fn clear_all_unix_http_policies(&self) {
-        self.unix_http_policies
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
     }
 
     /// Sets or clears the persistent `[process]` policy for `plugin_id`.
@@ -714,12 +678,19 @@ fn read_bounded_text_path(path: &Path, max_bytes: usize) -> HostResult<String> {
 }
 
 pub(super) fn trim_incomplete_utf8_tail(bytes: &mut Vec<u8>) {
-    // At most 3 trailing bytes can form an incomplete UTF-8 scalar value.
-    let tail_start = bytes.len().saturating_sub(4);
-    if let Err(err) = std::str::from_utf8(&bytes[tail_start..])
+    if bytes.is_empty() {
+        return;
+    }
+    // Scan backward at most 4 bytes for the last UTF-8 leading byte (`(b & 0xC0) != 0x80`).
+    let min_idx = bytes.len().saturating_sub(4);
+    let mut start = bytes.len() - 1;
+    while start > min_idx && (bytes[start] & 0xC0) == 0x80 {
+        start -= 1;
+    }
+    if let Err(err) = std::str::from_utf8(&bytes[start..])
         && err.error_len().is_none()
     {
-        bytes.truncate(tail_start + err.valid_up_to());
+        bytes.truncate(start);
     }
 }
 

@@ -172,6 +172,20 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
         Some(section_heading_key("strata.tailscale-sftp:tailscale").as_str())
     );
 
+    let peer_key = ItemId::Custom {
+        section: "strata.tailscale-sftp:tailscale".to_owned(),
+        id: "peer1".to_owned(),
+    }
+    .key(crate::sidebar::KEY);
+    let heading_key = section_heading_key("strata.tailscale-sftp:tailscale");
+    assert!(sections.shows_key(&heading_key, false, &state));
+    assert!(sections.shows_key(&peer_key, false, &state));
+
+    // When collapsed, custom rows are unmounted so shows_key must return false even if current.
+    state.set_custom_collapsed("strata.tailscale-sftp:tailscale", true);
+    assert!(sections.shows_key(&heading_key, false, &state));
+    assert!(!sections.shows_key(&peer_key, false, &state));
+
     // Local-only chooser mode: remote sftp items filtered out -> hide_when_empty hides section.
     assert!(sections.sync(composed, true, &mut state));
     assert!(sections.rows().is_empty());

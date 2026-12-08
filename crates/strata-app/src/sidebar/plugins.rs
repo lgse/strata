@@ -85,13 +85,7 @@ impl PluginSections {
     }
 
     /// Returns whether `key` refers to a currently visible custom heading or custom row.
-    pub(super) fn shows_key(
-        &self,
-        key: &str,
-        local_only: bool,
-        state: &SidebarState,
-        current: Option<&ItemId>,
-    ) -> bool {
+    pub(super) fn shows_key(&self, key: &str, local_only: bool, state: &SidebarState) -> bool {
         for sec in self.composed.iter() {
             if !is_section_visible(sec, local_only) {
                 continue;
@@ -110,7 +104,7 @@ impl PluginSections {
                     id: item.id.clone(),
                 };
                 if item_id.key(super::KEY) == key {
-                    return !collapsed || current == Some(&item_id);
+                    return !collapsed;
                 }
             }
         }

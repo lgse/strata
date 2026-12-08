@@ -329,6 +329,49 @@ fn body_truncation_at_4_mib_trims_incomplete_utf8_tail() {
 }
 
 #[test]
+fn body_truncation_preserves_multibyte_char_preceding_truncated_utf8_tail() {
+    // Place valid 4-byte '🚀' (F0 9F 9A 80) immediately before a 3-byte '€' (E2 82 AC)
+    // whose final byte AC crosses the 4 MiB cap: [4 MiB - 6 .. 4 MiB - 2] = '🚀',
+    // [4 MiB - 2 .. 4 MiB] = E2 82. Trimming must drop only E2 82 and keep '🚀' intact.
+    let ascii_prefix = MAX_UNIX_HTTP_BODY_BYTES - 6;
+    let total_len = ascii_prefix + 4 + 3 + 8;
+    let dir = make_temp_dir();
+    let sock = dir.path().join("utf8-adj.sock");
+    let listener = UnixListener::bind(&sock).expect("bind socket");
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut req_buf = [0u8; 512];
+        let _ = stream.read(&mut req_buf);
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {total_len}\r\n\r\n");
+        let _ = stream.write_all(head.as_bytes());
+        let block = vec![b'a'; 64 * 1024];
+        let mut remaining = ascii_prefix;
+        while remaining > 0 {
+            let chunk = remaining.min(block.len());
+            if stream.write_all(&block[..chunk]).is_err() {
+                return;
+            }
+            remaining -= chunk;
+        }
+        let _ = stream.write_all("🚀€".as_bytes());
+        let _ = stream.write_all(&[b'z'; 8]);
+    });
+
+    let resp = execute_get(
+        Some(&policy_for(&sock, "/utf8")),
+        &request_for(&sock, "/utf8"),
+        &Cancellation::default(),
+    )
+    .expect("truncated 200");
+    assert_eq!(resp.status, 200);
+    assert!(resp.truncated);
+    assert_eq!(resp.body.len(), ascii_prefix + 4);
+    assert!(resp.body.ends_with('🚀'));
+    assert!(!resp.body.contains('\u{FFFD}'));
+    let _ = server.join();
+}
+
+#[test]
 fn slowloris_enforces_single_monotonic_deadline() {
     let dir = make_temp_dir();
     let sock = dir.path().join("slow.sock");

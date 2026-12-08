@@ -29,7 +29,6 @@ use super::bridge::{UnixHttpPolicyContext, trim_incomplete_utf8_tail};
 mod tests;
 
 pub(crate) const DEFAULT_UNIX_HTTP_TIMEOUT_MS: u64 = 2_000;
-pub(crate) const MIN_UNIX_HTTP_TIMEOUT_MS: u64 = 100;
 pub(crate) const MAX_UNIX_HTTP_TIMEOUT_MS: u64 = 5_000;
 pub(crate) const MAX_UNIX_HTTP_HEADER_BYTES: usize = 32 * 1024;
 pub(crate) const MAX_UNIX_HTTP_HEADERS: usize = 64;
@@ -52,7 +51,7 @@ pub(crate) fn execute_get(
     let timeout_ms = req
         .timeout_ms
         .unwrap_or(DEFAULT_UNIX_HTTP_TIMEOUT_MS)
-        .clamp(MIN_UNIX_HTTP_TIMEOUT_MS, MAX_UNIX_HTTP_TIMEOUT_MS);
+        .clamp(1, MAX_UNIX_HTTP_TIMEOUT_MS);
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
 
     let sock = connect_unix_socket(&req.socket, deadline, cancel)?;
@@ -257,24 +256,42 @@ fn connect_via_proc_fd(
     let addr_len =
         (offset_of!(libc::sockaddr_un, sun_path) + path_bytes.len() + 1) as libc::socklen_t;
 
-    // SAFETY: `sock_fd` is a valid AF_UNIX socket, `addr` is properly initialized for `addr_len`
-    // bytes, and `leaf_fd` remains open for the entire duration of `connect`.
-    let rc = unsafe {
-        libc::connect(
-            sock_fd.as_raw_fd(),
-            (&raw const addr).cast::<libc::sockaddr>(),
-            addr_len,
-        )
-    };
-    if rc == 0 {
-        return Ok(());
-    }
-    let err = last_errno();
-    if err != libc::EINPROGRESS && err != libc::EAGAIN {
+    loop {
+        if cancel.is_cancelled() {
+            return Err(HostError::Cancelled);
+        }
+        // SAFETY: `sock_fd` is a valid AF_UNIX socket, `addr` is properly initialized for `addr_len`
+        // bytes, and `leaf_fd` remains open for the entire duration of `connect`.
+        let rc = unsafe {
+            libc::connect(
+                sock_fd.as_raw_fd(),
+                (&raw const addr).cast::<libc::sockaddr>(),
+                addr_len,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = last_errno();
+        if err == libc::EINTR {
+            continue;
+        }
+        if err == libc::EAGAIN {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(HostError::OperationFailed(
+                    "unix_http connect timed out".to_owned(),
+                ));
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(5)));
+            continue;
+        }
+        if err == libc::EINPROGRESS {
+            poll_fd(sock_fd.as_raw_fd(), libc::POLLOUT, deadline, cancel)?;
+            return check_socket_error(sock_fd.as_raw_fd());
+        }
         return Err(map_errno(err, "connecting to Unix socket"));
     }
-    poll_fd(sock_fd.as_raw_fd(), libc::POLLOUT, deadline, cancel)?;
-    check_socket_error(sock_fd.as_raw_fd())
 }
 
 #[expect(

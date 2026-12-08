@@ -56,7 +56,7 @@ use descriptors::DescriptorStore;
 use descriptors::merge_descriptors;
 use sidebar::{
     SidebarCancel, SidebarCmd, SidebarEvent, SidebarInit, SidebarPluginStore,
-    build_sidebar_manager, spawn_sidebar_worker, sync_bridge_unix_http_policies,
+    build_sidebar_manager, spawn_sidebar_worker,
 };
 use worker::{WorkerCmd, WorkerEvent, WorkerInit, load_options_from_config, spawn_worker};
 
@@ -267,7 +267,6 @@ fn discover_initial_managers(
     {
         tracing::warn!(%err, "sidebar plugin startup discovery issue");
     }
-    sync_bridge_unix_http_policies(sidebar_bridge, &sidebar_manager);
 
     let descriptors = Arc::new(DescriptorStore::new(
         preview_manager.descriptors(),
@@ -1192,7 +1191,7 @@ impl PluginService {
         });
     }
 
-    fn register_window(&self, window_id: u64, later: WeakLater<App>) {
+    pub(super) fn register_window(&self, window_id: u64, later: WeakLater<App>) {
         let count = {
             let mut windows = self.windows.borrow_mut();
             windows.retain(|_, w| w.is_live());

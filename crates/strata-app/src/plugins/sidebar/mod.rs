@@ -11,5 +11,5 @@ mod tests;
 pub(crate) use store::{ComposedSidebarSection, SidebarPluginStore};
 pub(crate) use worker::{
     SidebarCancel, SidebarCmd, SidebarEvent, SidebarInit, build_sidebar_manager,
-    spawn_sidebar_worker, sync_bridge_unix_http_policies,
+    spawn_sidebar_worker,
 };

@@ -255,41 +255,6 @@ pub(crate) fn build_sidebar_manager(bridge: &Arc<StrataHostBridge>) -> PluginMan
         .with_sidebar_wall_clock_budget(SIDEBAR_WALL_CLOCK_BUDGET)
 }
 
-/// Binds `[unix_http]` policies on `bridge` for every discovered plugin in `manager`.
-pub(crate) fn sync_bridge_unix_http_policies(bridge: &StrataHostBridge, manager: &PluginManager) {
-    bridge.clear_all_unix_http_policies();
-    for desc in manager.descriptors() {
-        apply_unix_http_policy(bridge, &desc.manifest);
-    }
-}
-
-fn sync_plugin_unix_http_policy(
-    bridge: &StrataHostBridge,
-    manager: &PluginManager,
-    plugin_id: &str,
-) {
-    match manager.descriptor(plugin_id) {
-        Some(desc) => apply_unix_http_policy(bridge, &desc.manifest),
-        None => bridge.set_unix_http_policy(plugin_id, None),
-    }
-}
-
-fn apply_unix_http_policy(bridge: &StrataHostBridge, manifest: &PluginManifest) {
-    if manifest.has_capability(Capability::UnixHttp)
-        && let Some(policy) = &manifest.unix_http
-    {
-        bridge.set_unix_http_policy(
-            &manifest.id,
-            Some(UnixHttpPolicyContext {
-                allowed_sockets: policy.allowed_sockets.clone(),
-                allowed_paths: policy.allowed_paths.clone(),
-            }),
-        );
-    } else {
-        bridge.set_unix_http_policy(&manifest.id, None);
-    }
-}
-
 #[derive(Clone, Debug)]
 struct PluginSchedule {
     interval: Option<Duration>,
@@ -333,7 +298,6 @@ struct SidebarWorker {
 impl SidebarWorker {
     fn new(init: SidebarInit) -> Self {
         init.bridge.set_clipboard_allowed(false);
-        sync_bridge_unix_http_policies(&init.bridge, &init.manager);
         let mut worker = Self {
             service_id: init.service_id,
             manager: init.manager,
@@ -571,13 +535,11 @@ impl SidebarWorker {
     }
 
     fn rediscover_all(&mut self) {
-        self.bridge.clear_all_unix_http_policies();
         let mut fresh = build_sidebar_manager(&self.bridge);
         let opts = load_options_from_config(&self.config);
         for err in fresh.discover_dirs_for_kind(Some(PluginKind::Sidebar), &self.roots, &opts) {
             tracing::warn!(%err, "sidebar plugin discovery issue");
         }
-        sync_bridge_unix_http_policies(&self.bridge, &fresh);
         self.manager = fresh;
         self.queue.clear();
         self.rebuild_schedules(true);
@@ -589,10 +551,8 @@ impl SidebarWorker {
 
     fn handle_reload_plugin(&mut self, plugin_id: &str) {
         let prev_sidebar_only = self.is_sidebar_only_plugin(plugin_id);
-        self.bridge.set_unix_http_policy(plugin_id, None);
         match self.manager.reload_plugin(plugin_id) {
             Ok(()) => {
-                sync_plugin_unix_http_policy(&self.bridge, &self.manager, plugin_id);
                 self.rebuild_schedules(false);
                 if let Some(sched) = self.schedules.get_mut(plugin_id) {
                     sched.last_refreshed = None;
@@ -651,7 +611,6 @@ impl SidebarWorker {
         let sidebar_only = self.is_sidebar_only_plugin(plugin_id);
         match self.manager.set_enabled(plugin_id, enabled) {
             Ok(()) => {
-                sync_plugin_unix_http_policy(&self.bridge, &self.manager, plugin_id);
                 self.rebuild_schedules(false);
                 self.publish_descriptors();
                 if enabled {
@@ -770,6 +729,9 @@ impl SidebarWorker {
             item_id: req.item_id,
             action_id: req.action_id,
         };
+        let _http_policy_guard = self
+            .unix_http_policy_for(&req.plugin_id)
+            .map(|policy| self.bridge.push_unix_http_policy(&req.plugin_id, policy));
         let _cancel_guard = self
             .bridge
             .push_cancel(Cancellation::from(job_guard.flag()));
@@ -779,6 +741,7 @@ impl SidebarWorker {
             .on_sidebar_action(&req.plugin_id, &ctx, job_guard.flag());
         drop(_clip_guard);
         drop(_cancel_guard);
+        drop(_http_policy_guard);
 
         match outcome {
             Ok(result) => {
@@ -828,6 +791,9 @@ impl SidebarWorker {
         let ctx = SidebarRefreshCtx {
             trigger: job.trigger,
         };
+        let _http_policy_guard = self
+            .unix_http_policy_for(&job.plugin_id)
+            .map(|policy| self.bridge.push_unix_http_policy(&job.plugin_id, policy));
         let _cancel_guard = self
             .bridge
             .push_cancel(Cancellation::from(job_guard.flag()));
@@ -835,6 +801,7 @@ impl SidebarWorker {
             .manager
             .sidebar_items(&job.plugin_id, &ctx, job_guard.flag());
         drop(_cancel_guard);
+        drop(_http_policy_guard);
 
         let now = Instant::now();
         match outcome {
@@ -968,6 +935,18 @@ impl SidebarWorker {
             );
         }
         self.schedules = next;
+    }
+
+    fn unix_http_policy_for(&self, plugin_id: &str) -> Option<UnixHttpPolicyContext> {
+        let desc = self.manager.descriptor(plugin_id)?;
+        if !desc.manifest.has_capability(Capability::UnixHttp) {
+            return None;
+        }
+        let policy = desc.manifest.unix_http.as_ref()?;
+        Some(UnixHttpPolicyContext {
+            allowed_sockets: policy.allowed_sockets.clone(),
+            allowed_paths: policy.allowed_paths.clone(),
+        })
     }
 
     fn active_sidebar_plugins(&self) -> Vec<PluginDescriptor> {
