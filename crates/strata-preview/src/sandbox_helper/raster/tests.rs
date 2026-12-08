@@ -39,43 +39,42 @@ fn png_dim(b: &[u8]) -> Option<(i32, i32)> {
     read_png_dimensions(&mut Cursor::new(b))
 }
 
+// A striped first frame scales differently in every renderer, so the output bytes identify which
+// one ran. Only that frame has a saturated red channel.
 fn animated_gif(w: u32, h: u32) -> Vec<u8> {
+    let stripes = [Rgba([255, 0, 0, 255]), Rgba([255, 255, 0, 255])];
+    let mut frames = vec![RgbaImage::from_fn(w, h, |x, _| stripes[(x % 2) as usize])];
+    frames
+        .extend([[0, 255, 0, 255], [0, 0, 255, 255]].map(|c| RgbaImage::from_pixel(w, h, Rgba(c))));
     let mut b = Vec::new();
-    {
-        let mut e = GifEncoder::new(&mut b);
-        for c in [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]] {
-            e.encode_frame(image::Frame::new(RgbaImage::from_pixel(w, h, Rgba(c))))
-                .expect("frame");
-        }
-    }
+    GifEncoder::new(&mut b)
+        .encode_frames(frames.into_iter().map(image::Frame::new))
+        .expect("frames");
     b
 }
 
 #[test]
-fn extensionless_animated_gif_renders_one_bounded_png() {
-    const PNG_END: &[u8] = b"IEND";
-
+fn extensionless_animated_gif_renders_its_first_frame_with_the_bundled_decoder() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("animated");
     std::fs::write(&path, animated_gif(268, 444)).expect("w");
 
-    let builtin = render_gif(&path, 256).expect("built-in GIF decode");
     let response = browser_render(&path, Operation::Image);
     assert!(
-        response.png == builtin,
+        response.png == render_gif(&path, 256).expect("built-in GIF decode"),
         "browser rendering uses the bundled GIF decoder"
     );
-    assert!(!response.png.is_empty(), "extensionless GIF renders");
-    let (width, height) = png_dim(&response.png).expect("png dimensions");
-    assert!(width.max(height) <= 256, "{width}x{height}");
-    assert_eq!(
-        response
-            .png
-            .windows(PNG_END.len())
-            .filter(|window| *window == PNG_END)
-            .count(),
-        1
+    let thumbnail = image::load_from_memory_with_format(&response.png, ImageFormat::Png)
+        .expect("png")
+        .to_rgba8();
+    assert!(
+        thumbnail.width().max(thumbnail.height()) <= 256,
+        "{}x{}",
+        thumbnail.width(),
+        thumbnail.height()
     );
+    let Rgba([red, _, blue, alpha]) = *thumbnail.get_pixel(0, 0);
+    assert_eq!((red, blue, alpha), (255, 0, 255), "first frame");
 }
 
 #[test]
