@@ -516,3 +516,35 @@ fn cancellation_backoff_toggle_relocate_upgrades_pruning_and_recovery() {
     assert_eq!(part::badge_size(59.0), 24.0);
     assert_eq!(part::badge_size(256.0), 24.0);
 }
+
+#[test]
+fn src_over_composites_translucent_selection_fills_over_opaque_background() {
+    use rune::Color;
+
+    let bg = Color {
+        r: 0.1,
+        g: 0.2,
+        b: 0.3,
+        a: 1.0,
+    };
+    let fg = Color {
+        r: 0.9,
+        g: 0.4,
+        b: 0.5,
+        a: 0.25,
+    };
+    let blended = src_over(fg, bg);
+    assert!((blended.a - 1.0).abs() < 1e-6);
+    assert!((blended.r - (0.9 * 0.25 + 0.1 * 0.75)).abs() < 1e-6);
+    assert!((blended.g - (0.4 * 0.25 + 0.2 * 0.75)).abs() < 1e-6);
+    assert!((blended.b - (0.5 * 0.25 + 0.3 * 0.75)).abs() < 1e-6);
+
+    // Opaque fg wins outright; transparent fg preserves bg; zero-alpha inputs avoid NaN.
+    let opaque_fg = Color { a: 1.0, ..fg };
+    assert_eq!(src_over(opaque_fg, bg), opaque_fg);
+    assert_eq!(src_over(Color::TRANSPARENT, bg), bg);
+    assert_eq!(
+        src_over(Color::TRANSPARENT, Color::TRANSPARENT),
+        Color::TRANSPARENT
+    );
+}

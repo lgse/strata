@@ -9,8 +9,13 @@ use strata_kit::slots::icons as tokens;
 use super::Shared;
 use super::caption::{Cut, DrawnCut};
 use super::metrics::TileMetrics;
-use crate::collection::element::{ContentSlot, ICON, LABEL, RowCx, Slot, dim_hidden};
-use crate::thumbnails::{Step, THUMB, entry_glyph_in, file_icon_opacity};
+use crate::collection::element::{
+    ContentSlot, ICON, LABEL, RowCx, Slot, dim_hidden, entry_dim_opacity,
+};
+use crate::thumbnails::{
+    ChipSpec, CornerBadge, Step, THUMB, entry_glyph_in, file_icon_opacity, overlay_badge,
+    overlay_chip, src_over,
+};
 
 /// The key of a tile's details line, under its cell (`row-{id}/details`).
 pub const DETAILS: &str = "details";
@@ -102,11 +107,7 @@ pub(super) fn name_look(rcx: &RowCx<'_>) -> (Option<Color>, Color, Option<Color>
 fn placeholder_opacity(rcx: &RowCx<'_>) -> f32 {
     let marked = crate::thumbnails::mark_icon(rcx.state.marks).is_some();
     let base = file_icon_opacity(rcx.look, rcx.entry.kind, marked, true);
-    if rcx.entry.hidden {
-        base.min(strata_kit::slots::collection::hidden_opacity(rcx.look))
-    } else {
-        base
-    }
+    base.min(entry_dim_opacity(rcx))
 }
 
 fn placeholder(rcx: &RowCx<'_>, points: f32) -> El {
@@ -159,18 +160,70 @@ fn tile_icon_version<S>(shared: &Shared<S>, key: u64, s: &S, rcx: &RowCx<'_>) ->
     shared
         .badge
         .as_ref()
-        .map_or(0, |(ver, _)| ver(s, rcx.entry.id))
+        .map_or(0, |(ver, _)| ver(s, rcx))
         .hash(&mut h);
     h.finish()
 }
 
-fn attach_tile_media<S>(
+const CARD_CHIP_RING: f32 = 1.5;
+
+struct TileFrameCtx<'a> {
+    m: &'a TileMetrics,
+    fill: Option<Color>,
+}
+
+fn attach_tile_badge<S>(
     shared: &Shared<S>,
-    s: &S,
-    rcx: &RowCx<'_>,
-    m: &TileMetrics,
+    (s, rcx): (&S, &RowCx<'_>),
+    ctx: TileFrameCtx<'_>,
     frame: El,
 ) -> El {
+    let m = ctx.m;
+    match shared.badge.as_ref().and_then(|(_, f)| f(s, rcx)) {
+        Some(CornerBadge::Pixels(px)) => overlay_badge(
+            frame,
+            Some(px),
+            (m.frame_pad, m.slot),
+            entry_dim_opacity(rcx),
+        ),
+        Some(CornerBadge::Chip(chip)) => {
+            let is_icon = !chip.dot && chip.icon.is_some();
+            let diameter = if is_icon {
+                (m.frame * 0.24).clamp(14.0, 22.0)
+            } else {
+                (m.frame * 0.14).clamp(8.0, 12.0)
+            };
+            let cutout = chip.cutout.unwrap_or_else(|| match ctx.fill {
+                Some(fill) => src_over(fill, rcx.look.kit.c.bg_base),
+                None => rcx.look.kit.c.bg_base,
+            });
+            overlay_chip(
+                frame,
+                chip,
+                ChipSpec {
+                    container: m.frame,
+                    diameter,
+                    ring: CARD_CHIP_RING,
+                    glyph: if is_icon {
+                        (diameter * 0.60).round()
+                    } else {
+                        0.0
+                    },
+                    cutout,
+                },
+            )
+        }
+        None => frame,
+    }
+}
+
+fn attach_tile_media<S>(
+    shared: &Shared<S>,
+    (s, rcx): (&S, &RowCx<'_>),
+    ctx: TileFrameCtx<'_>,
+    frame: El,
+) -> El {
+    let m = ctx.m;
     let marked = crate::thumbnails::mark_icon(rcx.state.marks).is_some();
     let glyph = placeholder(rcx, m.slot);
     let parts = (shared.parts)(s);
@@ -206,13 +259,7 @@ fn attach_tile_media<S>(
             )),
         None => frame.child(glyph),
     };
-    let px = shared.badge.as_ref().and_then(|(_, f)| f(s, rcx.entry.id));
-    let badge_opacity = if rcx.entry.hidden {
-        strata_kit::slots::collection::hidden_opacity(rcx.look)
-    } else {
-        1.0
-    };
-    crate::thumbnails::overlay_badge(frame, px, (m.frame_pad, m.slot), badge_opacity)
+    attach_tile_badge(shared, (s, rcx), ctx, frame)
 }
 
 pub(super) fn icon_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Slot<S> {
@@ -231,7 +278,8 @@ pub(super) fn icon_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Slot<S>
                 .center()
                 .radius(tokens::frame_radius(look))
                 .a11y_hidden();
-            let mut frame = attach_tile_media(&build_shared, s, rcx, m, frame);
+            let mut frame =
+                attach_tile_media(&build_shared, (s, rcx), TileFrameCtx { m, fill }, frame);
             if let Some(fill) = fill {
                 frame = frame.fill(fill);
             }

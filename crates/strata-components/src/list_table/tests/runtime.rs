@@ -757,3 +757,116 @@ fn grouped_first_section_header_is_flush_with_column_header_at_top() {
         [EntryId::new(1)]
     );
 }
+
+#[test]
+fn column_default_sort_dir_activates_descending_on_first_heading_click_then_flips() {
+    struct StatusHost {
+        listing: ListSource,
+        coll: CollectionState,
+        table: ListTableState,
+        layout: ColumnLayout,
+        widths: ColumnWidths,
+        look: Look,
+        sort: Option<SortShown>,
+        intents: Vec<SortIntent>,
+    }
+
+    fn status_columns() -> Vec<Column<StatusHost>> {
+        vec![
+            Column::primary("name", "Name").width(180.0).sortable(),
+            Column::new("status", "Git status", |_: &StatusHost, rcx| {
+                Cell::text("Modified").semantic_color(rcx.look.kit.c.warning.fg)
+            })
+            .width(120.0)
+            .sortable()
+            .default_sort_dir(SortDir::Descending),
+        ]
+    }
+    let cols = status_columns();
+    let layout = ColumnLayout::new(cols.iter().map(|c| c.id().clone()));
+    let host = StatusHost {
+        listing: ListSource::new(vec![ListEntry::new(
+            EntryId::new(1),
+            "README.md",
+            EntryKind::File,
+            "",
+        )]),
+        coll: CollectionState::new(),
+        table: ListTableState::new(),
+        layout,
+        widths: ColumnWidths::new(),
+        look: Look::fallback(false),
+        sort: Some(SortShown {
+            column: ColumnId::new("name"),
+            dir: SortDir::Ascending,
+        }),
+        intents: Vec::new(),
+    };
+    let mut rt = Runtime::new(
+        host,
+        |s: &StatusHost, _: &mut Cx<StatusHost>| {
+            let base = Collection::new(
+                "st",
+                |s: &StatusHost| (&s.listing, &s.coll),
+                |s: &mut StatusHost| (&s.listing, &mut s.coll),
+                |s: &StatusHost| &s.look,
+                |_: &StatusHost| 1,
+            );
+            let mut layer = Vec::new();
+            let el = ListTable::new(
+                "st",
+                status_columns(),
+                |s: &StatusHost| ListParts {
+                    source: &s.listing,
+                    collection: &s.coll,
+                    table: &s.table,
+                    layout: &s.layout,
+                    widths: &s.widths,
+                    sort: s.sort.clone(),
+                    look: &s.look,
+                },
+                |s: &mut StatusHost| &mut s.table,
+            )
+            .on_sort(|s: &mut StatusHost, intent, _| {
+                s.sort = Some(SortShown {
+                    column: intent.column.clone(),
+                    dir: intent.dir,
+                });
+                s.intents.push(intent);
+            })
+            .build(s, base, &mut layer);
+            rune_kit::root(col().size(600.0, 300.0).child(el), layer)
+        },
+        (600.0, 300.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(DT);
+
+    let head = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(heading_key("status").as_str()))
+        .expect("status heading")
+        .rect;
+    let (x, y) = (head[0] + head[2] * 0.5, head[1] + head[3] * 0.5);
+    for _ in 0..2 {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(DT);
+    }
+    assert_eq!(
+        rt.state.intents,
+        [
+            SortIntent {
+                column: ColumnId::new("status"),
+                dir: SortDir::Descending,
+            },
+            SortIntent {
+                column: ColumnId::new("status"),
+                dir: SortDir::Ascending,
+            },
+        ]
+    );
+}

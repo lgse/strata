@@ -105,6 +105,7 @@ pub(super) const fn index(name: IconName) -> usize {
         // Status.
         IconName::Info => i::STRATA_INFO,
         IconName::Warning => i::STRATA_TRIANGLE_ALERT,
+        IconName::Exclamation => i::STRATA_KIT_EXCLAMATION,
         IconName::Error => i::STRATA_X,
         IconName::Success => i::STRATA_CIRCLE_CHECK,
         IconName::ListChecks => i::STRATA_LIST_CHECKS,

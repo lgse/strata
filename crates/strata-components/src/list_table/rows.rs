@@ -8,7 +8,7 @@ use strata_kit::look::Look;
 use strata_kit::slots::list as tokens;
 
 use super::Shared;
-use super::column::CellContent;
+use super::column::{CellColor, CellContent};
 use super::resolve::Resolved;
 use crate::collection::element::{ContentSlot, Region, RowCx, dim_hidden};
 use crate::contract::Point;
@@ -132,9 +132,7 @@ fn cells<S: 'static>(
                 let cell = f(s, rcx);
                 match cell.content {
                     CellContent::Text(t) => {
-                        let color =
-                            cell.color
-                                .unwrap_or(if cell.muted { fonts.muted } else { fonts.base });
+                        let color = resolve_cell_color(cell.color, cell.muted, rcx, fonts);
                         let font = if cell.mono { fonts.mono } else { fonts.text };
                         dim_hidden(
                             text(t)
@@ -169,6 +167,22 @@ fn cells<S: 'static>(
         out = out.child(cell);
     }
     out
+}
+
+pub(super) fn resolve_cell_color(
+    color: Option<CellColor>,
+    muted: bool,
+    rcx: &RowCx<'_>,
+    fonts: &Fonts,
+) -> Color {
+    let selected = rcx.state.selected || rcx.state.drop_target;
+    match color {
+        Some(CellColor::Fixed(c)) => c,
+        Some(CellColor::Semantic(_)) if selected => fonts.base,
+        Some(CellColor::Semantic(c)) => c,
+        None if muted => fonts.muted,
+        None => fonts.base,
+    }
 }
 
 fn justify(e: El, a: Align) -> El {

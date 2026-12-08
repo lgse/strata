@@ -37,7 +37,8 @@ pub use lines::{Group, GroupStyle, GroupedRows, Groups, Lines, OnePerLine};
 pub use matches::NameMatches;
 pub(crate) use route::KeyTaken;
 pub use row::{
-    ContentSlot, Describe, Rest, RestReport, RestView, RowCx, RowMarks, RowState, Slot, dim_hidden,
+    ContentSlot, Describe, NameColorSlot, Rest, RestReport, RestView, RowCx, RowMarks, RowState,
+    Slot, dim_hidden, entry_dim_opacity,
 };
 pub use seam::{
     Activation, Controllers, Ctx, Effect, Flow, Hit, Intent, KeyController, KeyInput,
@@ -104,6 +105,7 @@ pub(crate) struct Config<S> {
     on_drop: Option<row::DropFn<S>>,
     icon: Option<Slot<S>>,
     label: Option<Slot<S>>,
+    name_color: Option<NameColorSlot<S>>,
     content: Option<ContentSlot<S>>,
     describe: Option<Describe<S>>,
     rename: Option<RenameFn<S>>,
@@ -194,6 +196,7 @@ impl<S: 'static> Collection<S> {
                 on_drop: None,
                 icon: None,
                 label: None,
+                name_color: None,
                 content: None,
                 describe: None,
                 rename: None,
@@ -330,6 +333,12 @@ impl<S: 'static> Collection<S> {
     /// The label part (matched text, say). By default, the name in `ty.ui_compact`, middle-ellipsized.
     pub fn label(mut self, slot: Slot<S>) -> Self {
         self.cfg.label = Some(slot);
+        self
+    }
+
+    /// Optional semantic foreground colour for the default label when unselected.
+    pub fn name_color(mut self, slot: NameColorSlot<S>) -> Self {
+        self.cfg.name_color = Some(slot);
         self
     }
 

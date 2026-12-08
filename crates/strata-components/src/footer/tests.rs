@@ -191,7 +191,7 @@ mod bar_layout {
         self, Flash,
         chord::{self, ChordMap, ChordOption, ChordState},
     };
-    use crate::footer::{Count, FilterMark, Footer, FooterLabels, ReferenceState};
+    use crate::footer::{Count, FilterMark, Footer, FooterLabels, ReferenceState, SortIndicator};
     use crate::progress_dock::jobs::{JobRow, JobStatus, Jobs, JobsState};
 
     struct BarScene {
@@ -202,6 +202,7 @@ mod bar_layout {
         mark: Option<FilterMark>,
         hit: Option<String>,
         count: Option<Count>,
+        sort_indicator: Option<SortIndicator>,
         flash: Flash,
         chord: ChordState<()>,
         jobs_state: JobsState,
@@ -233,6 +234,7 @@ mod bar_layout {
                     suffix: None,
                     description: "2 of 5 items selected".into(),
                 }),
+                sort_indicator: None,
                 flash: Flash::new(),
                 chord,
                 jobs_state: JobsState::default(),
@@ -265,6 +267,7 @@ mod bar_layout {
                 .chord(chord::pill(&s.look, "footer-chord", &s.chord))
                 .jobs(jobs)
                 .count(s.count.clone())
+                .sort_indicator(s.sort_indicator.clone())
                 .labels(FooterLabels::default())
                 .build(s, &s.look);
             rune_kit::root(
@@ -435,5 +438,70 @@ mod bar_layout {
             find(&cr, "footer-count-suffix").visible,
         );
         assert!(c[0] + c[2] <= f[0] + f[2] + 0.5 && cs[0] + cs[2] <= c[0] + c[2] + 0.5);
+    }
+
+    #[test]
+    fn footer_sort_indicator_renders_sibling_across_word_orders_without_changing_count() {
+        for (indicator, expect_prefix, expect_suffix) in [
+            (
+                SortIndicator {
+                    prefix: "Sorted by ".into(),
+                    field: "Git status".into(),
+                    suffix: String::new(),
+                    accessible: "Sorted by Git status".into(),
+                },
+                true,
+                false,
+            ),
+            (
+                SortIndicator {
+                    prefix: String::new(),
+                    field: "Git ステータス".into(),
+                    suffix: "で並べ替え".into(),
+                    accessible: "Git ステータスで並べ替え".into(),
+                },
+                false,
+                true,
+            ),
+        ] {
+            let mut s = BarScene::new(13, false);
+            s.sort_indicator = Some(indicator.clone());
+            let rt = mount(s, (800.0, 320.0));
+
+            // Sibling footer-count stays intact alongside footer-sort.
+            assert_eq!(
+                find(&rt, "footer-count").label.as_deref(),
+                Some("2 folders selected")
+            );
+            let has_key = |k: &str| {
+                rt.elements()
+                    .iter()
+                    .any(|e| !e.exiting && e.key.as_deref() == Some(k))
+            };
+            assert!(has_key("footer-sort"));
+            assert_eq!(has_key("footer-sort-prefix"), expect_prefix);
+            assert!(has_key("footer-sort-field"));
+            assert_eq!(has_key("footer-sort-suffix"), expect_suffix);
+            assert_eq!(
+                find(&rt, "footer-sort-field").text.as_deref(),
+                Some(indicator.field.as_str())
+            );
+
+            let a11y = rt.accessibility_tree();
+            let node = &a11y
+                .nodes
+                .iter()
+                .find(|(_, n)| n.author_id() == Some("footer-sort"))
+                .expect("footer-sort a11y node")
+                .1;
+            assert_eq!(
+                (node.role(), node.label(), node.children().is_empty()),
+                (
+                    rune::accesskit::Role::Status,
+                    Some(indicator.accessible.as_str()),
+                    true
+                )
+            );
+        }
     }
 }

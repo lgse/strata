@@ -193,3 +193,85 @@ fn groups_from_runs_splits_returning_keys_with_unique_ids() {
         assert_eq!(ks.len(), n);
     }
 }
+
+#[test]
+fn default_sort_dir_and_semantic_cell_color_contrast_behavior() {
+    let shown_other = SortShown {
+        column: id("name"),
+        dir: SortDir::Ascending,
+    };
+    let shown_desc = SortShown {
+        column: id("status"),
+        dir: SortDir::Descending,
+    };
+    let shown_asc = SortShown {
+        column: id("status"),
+        dir: SortDir::Ascending,
+    };
+    for (shown, default, want) in [
+        (None, SortDir::Descending, SortDir::Descending),
+        (Some(&shown_other), SortDir::Descending, SortDir::Descending),
+        (Some(&shown_desc), SortDir::Descending, SortDir::Ascending),
+        (Some(&shown_asc), SortDir::Descending, SortDir::Descending),
+        (None, SortDir::Ascending, SortDir::Ascending),
+    ] {
+        assert_eq!(next_direction_with(shown, &id("status"), default), want);
+    }
+
+    let look = Look::fallback(false);
+    let fonts = rows::Fonts::of(&look);
+    let warn = look.kit.c.warning.fg;
+    let base = look.kit.c.text_base;
+    let muted = look.kit.c.text_muted;
+    let rcx_for = |selected: bool, drop_target: bool| RowCx {
+        index: 0,
+        entry: crate::contract::Entry {
+            id: crate::contract::EntryId::new(1),
+            name: "README.md",
+            display_name: None,
+            kind: crate::contract::EntryKind::File,
+            icon: "",
+            thumbnail: None,
+            glyph: None,
+            color: None,
+            hidden: false,
+        },
+        state: crate::collection::element::RowState {
+            selected,
+            drop_target,
+            ..crate::collection::element::RowState::default()
+        },
+        look: &look,
+        scope: "t",
+        hover_live: false,
+    };
+
+    let semantic = Cell::text("Modified").semantic_color(warn);
+    let fixed = Cell::text("Pinned").color(warn);
+    let muted_cell = Cell::text("Ignored").muted();
+
+    let unsel = rcx_for(false, false);
+    let sel = rcx_for(true, false);
+    let drop = rcx_for(false, true);
+
+    assert_eq!(
+        rows::resolve_cell_color(semantic.color, semantic.muted, &unsel, &fonts),
+        warn
+    );
+    assert_eq!(
+        rows::resolve_cell_color(semantic.color, semantic.muted, &sel, &fonts),
+        base
+    );
+    assert_eq!(
+        rows::resolve_cell_color(semantic.color, semantic.muted, &drop, &fonts),
+        base
+    );
+    assert_eq!(
+        rows::resolve_cell_color(fixed.color, fixed.muted, &sel, &fonts),
+        warn
+    );
+    assert_eq!(
+        rows::resolve_cell_color(muted_cell.color, muted_cell.muted, &unsel, &fonts),
+        muted
+    );
+}

@@ -26,7 +26,7 @@ pub use groups::groups_from_runs;
 pub use header::{REORDER_THRESHOLD, RESIZE_EDGE, heading_key};
 pub use layout::{ColumnLayout, ColumnWidths, DropSite, LayoutChange, LayoutWhy};
 pub use rows::cell_key;
-pub use sort::{SortDir, SortIntent, SortShown, next_direction};
+pub use sort::{SortDir, SortIntent, SortShown, next_direction, next_direction_with};
 pub use state::{ListTableState, MenuAt};
 
 use crate::collection::element::{Collection, CollectionState, Roles, RowCx, Slot, viewport_path};

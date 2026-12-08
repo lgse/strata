@@ -4,14 +4,42 @@ use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use rune::{Align, Anim, Curve, Easing, El, col, el, icon, row, text};
+use rune::{Align, Anim, Curve, Easing, El, Icon, col, el, icon, row, text};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::slots::columns as tokens;
 
-use super::keys::{BADGE, DETAIL};
+use super::keys::{BADGE, DETAIL, SUBTLE_BADGE};
 use super::view::{ColumnsParts, Shared};
-use crate::collection::element::{ContentSlot, Describe, LABEL, RowCx, dim_hidden};
+use crate::collection::element::{
+    ContentSlot, Describe, LABEL, RowCx, dim_hidden, entry_dim_opacity,
+};
+
+/// Subtle trailing monochrome indicator shown immediately before a folder's chevron in Columns view.
+#[derive(Clone, Copy, Debug)]
+pub struct SubtleBadge {
+    /// Monochrome vector glyph drawn at `look.icon_size.sm`; when `None` or `dot` is true, draws a 5 pt dot.
+    pub icon: Option<&'static Icon>,
+    /// Forces the compact 5 pt dot style even when `icon` is present.
+    pub dot: bool,
+}
+
+impl PartialEq for SubtleBadge {
+    fn eq(&self, other: &Self) -> bool {
+        self.dot == other.dot && self.icon.map(|i| i.name) == other.icon.map(|i| i.name)
+    }
+}
+
+impl Eq for SubtleBadge {}
+
+impl Hash for SubtleBadge {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.dot.hash(state);
+        self.icon.map(|i| i.name).hash(state);
+    }
+}
+
+const SUBTLE_DOT_SIZE: f32 = 5.0;
 
 /// The hover's fade in: Strata's `transition: opacity 120ms ease-out`.
 const FADE_IN: Anim = Anim::new(Curve::tween(0.12, Easing::EASE_OUT));
@@ -141,7 +169,12 @@ fn column_trailing_inset(p: &ColumnsParts<'_>, depth: Option<usize>) -> f32 {
     )
 }
 
-fn name_truncated(col_w: f32, trailing_inset: f32, rcx: &RowCx<'_>) -> bool {
+fn name_truncated(
+    col_w: f32,
+    trailing_inset: f32,
+    has_subtle_badge: bool,
+    rcx: &RowCx<'_>,
+) -> bool {
     let look = rcx.look;
     let row_chrome = strata_kit::slots::collection::row_inset(look)
         + trailing_inset
@@ -153,8 +186,38 @@ fn name_truncated(col_w: f32, trailing_inset: f32, rcx: &RowCx<'_>) -> bool {
     } else {
         0.0
     };
-    let room = (col_w - row_chrome - chevron).max(0.0);
+    let subtle = if has_subtle_badge {
+        look.icon_size.sm + look.space.xs
+    } else {
+        0.0
+    };
+    let room = (col_w - row_chrome - chevron - subtle).max(0.0);
     rune::text::advance(rcx.entry.shown_name(), look.kit.ty.ui_compact) > room + 0.5
+}
+
+fn subtle_badge_version_in<S>(sh: &Shared<S>, s: &S, depth: Option<usize>, rcx: &RowCx<'_>) -> u64 {
+    if rcx.state.renaming {
+        return 0;
+    }
+    let Some(depth) = depth else {
+        return 0;
+    };
+    sh.subtle_badge
+        .as_ref()
+        .map_or(0, |(ver, _)| ver(s, depth, rcx))
+}
+
+fn subtle_badge_in<S>(
+    sh: &Shared<S>,
+    s: &S,
+    depth: Option<usize>,
+    rcx: &RowCx<'_>,
+) -> Option<SubtleBadge> {
+    if rcx.state.renaming {
+        return None;
+    }
+    let depth = depth?;
+    sh.subtle_badge.as_ref().and_then(|(_, f)| f(s, depth, rcx))
 }
 
 /// Column `serial`'s hover tooltip text for `rcx`: the source's tooltip (for example
@@ -163,6 +226,7 @@ fn name_truncated(col_w: f32, trailing_inset: f32, rcx: &RowCx<'_>) -> bool {
 fn row_tooltip_in<'s>(
     p: &ColumnsParts<'s>,
     depth: Option<usize>,
+    has_subtle_badge: bool,
     rcx: &RowCx<'_>,
 ) -> Option<Cow<'s, str>> {
     if !shows_tooltip(rcx) {
@@ -178,7 +242,8 @@ fn row_tooltip_in<'s>(
     }
     let col_w = column_width_in(p, Some(depth))?;
     let trailing = column_trailing_inset(p, Some(depth));
-    name_truncated(col_w, trailing, rcx).then(|| Cow::Owned(rcx.entry.shown_name().to_owned()))
+    name_truncated(col_w, trailing, has_subtle_badge, rcx)
+        .then(|| Cow::Owned(rcx.entry.shown_name().to_owned()))
 }
 
 pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlot<S> {
@@ -191,6 +256,8 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             detail_text_in(&p, depth, rcx).hash(&mut h);
             tooltip_version_in(&p, depth, rcx).hash(&mut h);
             column_width_in(&p, depth).map(f32::to_bits).hash(&mut h);
+            subtle_badge_version_in(&v, s, depth, rcx).hash(&mut h);
+            subtle_badge_in(&v, s, depth, rcx).hash(&mut h);
             rune::text::font_epoch().hash(&mut h);
             h.finish()
                 ^ version_of(
@@ -202,7 +269,8 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             let look = rcx.look;
             let p = (b.parts)(s);
             let depth = depth_in(&p, serial);
-            let tooltip = row_tooltip_in(&p, depth, rcx);
+            let subtle = subtle_badge_in(&b, s, depth, rcx);
+            let tooltip = row_tooltip_in(&p, depth, subtle.is_some(), rcx);
             let label = with_detail(label, detail_text_in(&p, depth, rcx).as_deref(), rcx);
             let mut middle = row().grow(1.0).h_full().min_w(0.0).center_y().child(label);
             let shown = shown_text_in(&p, depth, rcx, (b.show_sizes)(s));
@@ -217,9 +285,7 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
                 .center_y()
                 .child(row_icon.ml(1.0))
                 .child(middle);
-            if rcx.entry.kind.is_folder_like() {
-                content = content.child(folder_chevron(look, rcx));
-            }
+            content = append_trailing(content, look, subtle, rcx);
             if let Some(tip) = tooltip {
                 content = content
                     .help(crate::tooltip::wrappable(&tip).into_owned())
@@ -245,16 +311,60 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
     )
 }
 
+fn append_trailing(content: El, look: &Look, subtle: Option<SubtleBadge>, rcx: &RowCx<'_>) -> El {
+    match (subtle, rcx.entry.kind.is_folder_like()) {
+        (Some(badge), true) => content.child(
+            row()
+                .gap(look.space.xs)
+                .center_y()
+                .child(subtle_badge_el(look, badge, rcx))
+                .child(folder_chevron(look, rcx)),
+        ),
+        (Some(badge), false) => content.child(subtle_badge_el(look, badge, rcx)),
+        (None, true) => content.child(folder_chevron(look, rcx)),
+        (None, false) => content,
+    }
+}
+
+fn subtle_badge_el(look: &Look, badge: SubtleBadge, rcx: &RowCx<'_>) -> El {
+    let selected = rcx.state.selected || rcx.state.marks.active_path;
+    let (color, base_opacity) = if selected {
+        (look.kit.c.text_base, 0.75_f32)
+    } else {
+        (look.kit.c.icon_faint, 1.0_f32)
+    };
+    let opacity = base_opacity * entry_dim_opacity(rcx);
+    let size = look.icon_size.sm;
+    let glyph = match (badge.dot, badge.icon) {
+        (false, Some(art)) => icon(art, size).color(color).a11y_hidden(),
+        _ => el()
+            .w(SUBTLE_DOT_SIZE)
+            .h(SUBTLE_DOT_SIZE)
+            .radius(SUBTLE_DOT_SIZE * 0.5)
+            .fill(color)
+            .a11y_hidden(),
+    };
+    let mut slot = row()
+        .key(SUBTLE_BADGE)
+        .w(size)
+        .h(size)
+        .center()
+        .a11y_hidden()
+        .child(glyph);
+    if opacity < 1.0 {
+        slot = slot.opacity(opacity);
+    }
+    slot
+}
+
 /// Trailing disclosure chevron on folder rows (Strata's `.file-chevron`).
 fn folder_chevron(look: &Look, rcx: &RowCx<'_>) -> El {
-    let mut opacity = if rcx.state.selected || rcx.state.marks.active_path {
+    let base = if rcx.state.selected || rcx.state.marks.active_path {
         1.0
     } else {
         0.55
     };
-    if rcx.entry.hidden {
-        opacity *= strata_kit::slots::collection::hidden_opacity(look);
-    }
+    let opacity = base * entry_dim_opacity(rcx);
     let chevron = icon(look.icon(IconName::ChevronRight), look.icon_size.sm)
         .key("chevron")
         .color(look.kit.c.icon_accent)

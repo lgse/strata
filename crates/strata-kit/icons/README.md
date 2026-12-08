@@ -11,7 +11,7 @@ to these catalogs.
 | `lucide/` | 110 Lucide interface and generic file-type icons, `strata-*.svg` | [Lucide](https://github.com/lucide-icons/lucide) 1.35.0 (with Strata's curation and edits). |
 | `catppuccin/` | 354 Catppuccin file-type icons for code, language and config files, `strata-ctp-*.svg` | [catppuccin/vscode-icons](https://github.com/catppuccin/vscode-icons) `b6915da9f6889b683a110aa747de96c2820a537d` (v1.26.0), `icons/css-variables/`. |
 | `lucide-extra/` | 12 additional Lucide icons, `strata-kit-<lucide name>.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/1.35.0/icons/<name>.svg` (tag `1.35.0`), byte for byte apart from the filename. SHA-256 below. |
-| `own/` | `strata-kit-chevron-left` and `-up` (Strata's Lucide chevron-right and -down turned half a turn), `strata-kit-folder-filled` (Strata's Lucide folder filled at 92 % for badged folders), and `strata-logo` (Strata's monochrome brand mark) | This repository |
+| `own/` | `strata-kit-chevron-left` and `-up` (Strata's Lucide chevron-right and -down turned half a turn), `strata-kit-exclamation` (standalone exclamation mark matching Lucide's 2px stroke language), `strata-kit-folder-filled` (Strata's Lucide folder filled at 92 % for badged folders), and `strata-logo` (Strata's monochrome brand mark) | This repository |
 
 ### `lucide-extra/` files
 
