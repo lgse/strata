@@ -312,6 +312,7 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
         subtle_dot: bool,
         dimmed: Vec<u64>,
         tint_ver: u64,
+        tint_active: bool,
     }
 
     let look = Look::fallback(false);
@@ -384,6 +385,7 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
         subtle_dot: false,
         dimmed: vec![2],
         tint_ver: 1,
+        tint_active: true,
     };
     let mut rt = Runtime::new(
         host,
@@ -405,9 +407,12 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
                 ..RowMarks::default()
             })
             .name_color(
-                |s: &AnnHost, _, _| s.tint_ver,
-                |_: &AnnHost, _, rcx| {
-                    (rcx.entry.id.get() == 3).then_some(rcx.look.kit.c.warning.fg)
+                |s: &AnnHost, depth, _| {
+                    if depth == 0 { s.tint_ver } else { 0 }
+                },
+                |s: &AnnHost, depth, rcx| {
+                    (s.tint_active && depth == 0 && matches!(rcx.entry.id.get(), 1 | 3))
+                        .then_some(rcx.look.kit.c.warning.fg)
                 },
             )
             .subtle_badge(
@@ -508,4 +513,62 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
     });
     rt.frame(1.0 / 60.0);
     assert!(find_in(&rt, 1, super::super::keys::SUBTLE_BADGE).is_some());
+
+    // ColumnsView::name_color tints unselected row 1 via depth-bridging while selected row 3
+    // falls back to text_base; bumping tint_ver invalidates the row memo and restores text_base.
+    let to_srgb = |c: f32| {
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let matches_color = |got: [f32; 4], want: rune::Color| {
+        (got[0] - to_srgb(want.r)).abs() < 0.02
+            && (got[1] - to_srgb(want.g)).abs() < 0.02
+            && (got[2] - to_srgb(want.b)).abs() < 0.02
+    };
+    let glyph_colors_in = |rt: &Runtime<AnnHost>, row_id: u64| -> Vec<[f32; 4]> {
+        let [x, y, w, h] = find_in(rt, row_id, LABEL).expect("label").rect;
+        rt.instances
+            .iter()
+            .filter(|i| {
+                i.params[1] == rune::render::KIND_GLYPH
+                    && i.rect[0] >= x - 1.0
+                    && i.rect[0] <= x + w + 1.0
+                    && i.rect[1] >= y - 1.0
+                    && i.rect[1] <= y + h + 1.0
+            })
+            .map(|i| i.fill)
+            .collect()
+    };
+    let warn = rt.state.look.kit.c.warning.fg;
+    let base = rt.state.look.kit.c.text_base;
+
+    let row1_tinted = glyph_colors_in(&rt, 1);
+    assert!(
+        !row1_tinted.is_empty() && row1_tinted.iter().all(|&c| matches_color(c, warn)),
+        "unselected row 1 must render with ColumnsView::name_color tint"
+    );
+    let row3_selected = glyph_colors_in(&rt, 3);
+    assert!(
+        !row3_selected.is_empty()
+            && row3_selected.iter().all(|&c| matches_color(c, base))
+            && !row3_selected.iter().any(|&c| matches_color(c, warn)),
+        "selected row 3 must suppress semantic name_color and fall back to text_base"
+    );
+
+    rt.update(|s, tx| {
+        tx.instant();
+        s.tint_active = false;
+        s.tint_ver += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    let row1_cleared = glyph_colors_in(&rt, 1);
+    assert!(
+        !row1_cleared.is_empty()
+            && row1_cleared.iter().all(|&c| matches_color(c, base))
+            && !row1_cleared.iter().any(|&c| matches_color(c, warn)),
+        "bumping tint_ver must invalidate row memo and restore text_base"
+    );
 }

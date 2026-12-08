@@ -653,16 +653,7 @@ fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) 
     let label_el = match (&cfg.rename, &cfg.label) {
         (Some((_, slot)), _) if state.renaming => (slot.build)(s, rcx),
         (_, Some(slot)) => (slot.build)(s, rcx),
-        _ => {
-            let color = if !state.selected && !state.drop_target && !state.marks.active_path {
-                cfg.name_color
-                    .as_ref()
-                    .and_then(|slot| (slot.build)(s, rcx))
-            } else {
-                None
-            };
-            default_label(rcx, color)
-        }
+        _ => default_label(rcx, resolve_name_color(cfg, s, rcx)),
     };
     let content = match &cfg.content {
         Some(slot) => (slot.build)(s, rcx, icon_el, label_el),
@@ -896,6 +887,16 @@ fn default_icon(rcx: &RowCx<'_>) -> El {
         .key(ICON),
     };
     dim_hidden(icon, rcx)
+}
+
+fn resolve_name_color<S>(cfg: &Config<S>, s: &S, rcx: &RowCx<'_>) -> Option<rune::Color> {
+    let state = rcx.state;
+    if state.selected || state.drop_target || state.marks.active_path {
+        return None;
+    }
+    cfg.name_color
+        .as_ref()
+        .and_then(|slot| (slot.build)(s, rcx))
 }
 
 /// The entry's name, middle-ellipsized so the extension stays visible.

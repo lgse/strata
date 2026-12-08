@@ -285,24 +285,7 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
                 .center_y()
                 .child(row_icon.ml(1.0))
                 .child(middle);
-            match (subtle, rcx.entry.kind.is_folder_like()) {
-                (Some(badge), true) => {
-                    content = content.child(
-                        row()
-                            .gap(look.space.xs)
-                            .center_y()
-                            .child(subtle_badge_el(look, badge, rcx))
-                            .child(folder_chevron(look, rcx)),
-                    );
-                }
-                (Some(badge), false) => {
-                    content = content.child(subtle_badge_el(look, badge, rcx));
-                }
-                (None, true) => {
-                    content = content.child(folder_chevron(look, rcx));
-                }
-                (None, false) => {}
-            }
+            content = append_trailing(content, look, subtle, rcx);
             if let Some(tip) = tooltip {
                 content = content
                     .help(crate::tooltip::wrappable(&tip).into_owned())
@@ -326,6 +309,21 @@ pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlo
             content
         },
     )
+}
+
+fn append_trailing(content: El, look: &Look, subtle: Option<SubtleBadge>, rcx: &RowCx<'_>) -> El {
+    match (subtle, rcx.entry.kind.is_folder_like()) {
+        (Some(badge), true) => content.child(
+            row()
+                .gap(look.space.xs)
+                .center_y()
+                .child(subtle_badge_el(look, badge, rcx))
+                .child(folder_chevron(look, rcx)),
+        ),
+        (Some(badge), false) => content.child(subtle_badge_el(look, badge, rcx)),
+        (None, true) => content.child(folder_chevron(look, rcx)),
+        (None, false) => content,
+    }
 }
 
 fn subtle_badge_el(look: &Look, badge: SubtleBadge, rcx: &RowCx<'_>) -> El {

@@ -338,24 +338,29 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                         .a11y_hidden()
                         .child(glyph),
                 };
-                match build_badge.as_ref().and_then(|f| f(s, rcx)) {
-                    Some(CornerBadge::Chip(chip)) => {
-                        let container = el()
-                            .key(ICON)
-                            .w(points)
-                            .h(points)
-                            .a11y_hidden()
-                            .child(dim_hidden(built, rcx));
-                        overlay_chip(container, chip, list_chip_spec(points, rcx, chip))
-                    }
-                    Some(CornerBadge::Pixels(px)) => dim_hidden(
-                        overlay_badge(built.key(ICON), Some(px), (0.0, points), 1.0),
-                        rcx,
-                    ),
-                    None => dim_hidden(built.key(ICON), rcx),
-                }
+                let badge = build_badge.as_ref().and_then(|f| f(s, rcx));
+                attach_list_badge(built, badge, points, rcx)
             },
         )
+    }
+}
+
+fn attach_list_badge(built: El, badge: Option<CornerBadge>, points: f32, rcx: &RowCx<'_>) -> El {
+    match badge {
+        Some(CornerBadge::Chip(chip)) => {
+            let container = el()
+                .key(ICON)
+                .w(points)
+                .h(points)
+                .a11y_hidden()
+                .child(dim_hidden(built, rcx));
+            overlay_chip(container, chip, list_chip_spec(points, rcx, chip))
+        }
+        Some(CornerBadge::Pixels(px)) => dim_hidden(
+            overlay_badge(built.key(ICON), Some(px), (0.0, points), 1.0),
+            rcx,
+        ),
+        None => dim_hidden(built.key(ICON), rcx),
     }
 }
 
