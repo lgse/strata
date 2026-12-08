@@ -120,6 +120,7 @@ pub(super) fn labels() -> ReferenceLabels {
         count: std::rc::Rc::new(|n| count("shortcuts", n)),
         matches: std::rc::Rc::new(|n| count("matching_shortcuts", n)),
         note: note(),
+        heading: std::rc::Rc::new(strata_core::i18n::uppercase),
     }
 }
 

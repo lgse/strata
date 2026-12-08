@@ -213,10 +213,39 @@ fn join_sentences_in(locale: &str, first: &str, second: &str) -> String {
 
 /// Uppercases the first character, for lower-case list fragments that start a sentence.
 pub fn capitalize_first(text: String) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) if !first.is_uppercase() => first.to_uppercase().chain(chars).collect(),
+    capitalize_first_in(&rust_i18n::locale(), text)
+}
+
+fn capitalize_first_in(locale: &str, text: String) -> String {
+    match text.chars().next() {
+        Some(first) if !first.is_uppercase() => {
+            let rest = &text[first.len_utf8()..];
+            uppercase_in(locale, first.encode_utf8(&mut [0; 4])) + rest
+        }
         _ => text,
+    }
+}
+
+/// Uppercases `text` in the interface language, for headings shown in capitals.
+pub fn uppercase(text: &str) -> String {
+    uppercase_in(&rust_i18n::locale(), text)
+}
+
+/// Turkish pairs dotted i with İ and dotless ı with I.
+pub(crate) fn uppercase_in(locale: &str, text: &str) -> String {
+    if locale == "tr" {
+        text.replace('i', "İ").to_uppercase()
+    } else {
+        text.to_uppercase()
+    }
+}
+
+/// The lower-case counterpart of [`uppercase_in`].
+pub(crate) fn lowercase_in(locale: &str, text: &str) -> String {
+    if locale == "tr" {
+        text.replace('I', "ı").replace('İ', "i").to_lowercase()
+    } else {
+        text.to_lowercase()
     }
 }
 

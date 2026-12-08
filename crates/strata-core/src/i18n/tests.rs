@@ -83,6 +83,14 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
     assert_eq!(capitalize_first("с ошибкой".into()), "С ошибкой");
     assert_eq!(capitalize_first("0 件".into()), "0 件");
     assert_eq!(
+        capitalize_first_in("tr", "işlenmeyen 2 öğe".into()),
+        "İşlenmeyen 2 öğe"
+    );
+    assert_eq!(capitalize_first_in("en", "items".into()), "Items");
+    assert_eq!(uppercase_in("tr", "Dosya işlemleri"), "DOSYA İŞLEMLERİ");
+    assert_eq!(uppercase_in("en", "Editing"), "EDITING");
+    assert_eq!(lowercase_in("tr", "IŞIK İzni"), "ışık izni");
+    assert_eq!(
         join_sentences_in("zh-CN", "复制失败。", "请重试。"),
         "复制失败。请重试。"
     );
