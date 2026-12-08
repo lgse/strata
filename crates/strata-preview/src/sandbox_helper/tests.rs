@@ -68,21 +68,11 @@ fn has_im() -> bool {
 }
 
 #[test]
-fn layered_photoshop_files_read_only_their_first_frame() {
-    for name in ["/art/layered.psd", "/art/LAYERED.PSB"] {
-        assert_eq!(
-            imagemagick_input(Path::new(name)),
-            OsStr::new(&format!("{name}[0]")),
-            "{name} selects the merged composite"
-        );
-    }
-    for name in ["/art/photo.png", "/art/no-ext"] {
-        assert_eq!(
-            imagemagick_input(Path::new(name)),
-            OsStr::new(name),
-            "{name} keeps its whole-file read"
-        );
-    }
+fn imagemagick_input_selects_first_frame_for_extensionless_input() {
+    assert_eq!(
+        imagemagick_input(Path::new("/proc/1/fd/0")),
+        OsStr::new("/proc/1/fd/0[0]")
+    );
 }
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";

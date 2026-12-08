@@ -3,10 +3,11 @@
 use std::io::Cursor;
 
 use image::{
-    ExtendedColorType, ImageEncoder as _, ImageFormat, RgbImage, codecs::webp::WebPEncoder,
+    ExtendedColorType, ImageEncoder as _, ImageFormat, RgbImage, Rgba, RgbaImage,
+    codecs::{gif::GifEncoder, webp::WebPEncoder},
 };
 
-use super::{image_dimensions, read_png_dimensions, read_webp_dimensions, render_webp};
+use super::{image_dimensions, read_png_dimensions, read_webp_dimensions, render_gif, render_webp};
 use crate::{
     sandbox::{browser::wire::Operation, metadata::MediaMetadata},
     sandbox_helper::{browser_render, run},
@@ -36,6 +37,45 @@ fn webp(w: u32, h: u32, exif: Option<Vec<u8>>) -> Vec<u8> {
 
 fn png_dim(b: &[u8]) -> Option<(i32, i32)> {
     read_png_dimensions(&mut Cursor::new(b))
+}
+
+fn animated_gif(w: u32, h: u32) -> Vec<u8> {
+    let mut b = Vec::new();
+    {
+        let mut e = GifEncoder::new(&mut b);
+        for c in [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]] {
+            e.encode_frame(image::Frame::new(RgbaImage::from_pixel(w, h, Rgba(c))))
+                .expect("frame");
+        }
+    }
+    b
+}
+
+#[test]
+fn extensionless_animated_gif_renders_one_bounded_png() {
+    const PNG_END: &[u8] = b"IEND";
+
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("animated");
+    std::fs::write(&path, animated_gif(268, 444)).expect("w");
+
+    let builtin = render_gif(&path, 256).expect("built-in GIF decode");
+    let response = browser_render(&path, Operation::Image);
+    assert!(
+        response.png == builtin,
+        "browser rendering uses the bundled GIF decoder"
+    );
+    assert!(!response.png.is_empty(), "extensionless GIF renders");
+    let (width, height) = png_dim(&response.png).expect("png dimensions");
+    assert!(width.max(height) <= 256, "{width}x{height}");
+    assert_eq!(
+        response
+            .png
+            .windows(PNG_END.len())
+            .filter(|window| *window == PNG_END)
+            .count(),
+        1
+    );
 }
 
 #[test]
