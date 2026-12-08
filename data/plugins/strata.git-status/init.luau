@@ -13,7 +13,7 @@ local MAX_TIMEOUT_MS = 10000
 
 type StateSpec = {
 	tone: AnnotationTone,
-	tone_key: string?,
+	color_key: string?,
 	icon: string?,
 	label_key: string,
 	label_fallback: string?,
@@ -24,18 +24,8 @@ type StateSpec = {
 
 type RenderStyle = {
 	badge_style: ItemBadgeStyle,
-	tones: { [number]: AnnotationTone },
-	clean_repo_tone: AnnotationTone,
-}
-
-local VALID_TONES: { [string]: AnnotationTone } = {
-	neutral = "neutral",
-	muted = "muted",
-	accent = "accent",
-	info = "info",
-	success = "success",
-	warning = "warning",
-	danger = "danger",
+	colors: { [number]: string },
+	clean_repo_color: string?,
 }
 
 type CacheEntry = {
@@ -48,7 +38,7 @@ type CacheEntry = {
 local STATE_SPECS: { [number]: StateSpec } = {
 	[porcelain.RANK_CONFLICT] = {
 		tone = "danger",
-		tone_key = "conflict_tone",
+		color_key = "conflict_color",
 		icon = "strata-kit-exclamation",
 		label_key = "Conflict",
 		a11y_key = "Git: Conflict",
@@ -57,7 +47,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_MODIFIED] = {
 		tone = "warning",
-		tone_key = "modified_tone",
+		color_key = "modified_color",
 		icon = "strata-pencil",
 		label_key = "git_status.modified",
 		label_fallback = "Modified",
@@ -67,7 +57,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_STAGED] = {
 		tone = "info",
-		tone_key = "staged_tone",
+		color_key = "staged_color",
 		icon = "strata-check",
 		label_key = "Staged",
 		a11y_key = "Git: Staged",
@@ -76,7 +66,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_NEW] = {
 		tone = "success",
-		tone_key = "new_tone",
+		color_key = "new_color",
 		icon = "strata-plus",
 		label_key = "New",
 		a11y_key = "Git: New",
@@ -85,7 +75,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_RENAMED] = {
 		tone = "info",
-		tone_key = "renamed_tone",
+		color_key = "renamed_color",
 		icon = "strata-arrow-right",
 		label_key = "Renamed",
 		a11y_key = "Git: Renamed",
@@ -94,7 +84,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_IGNORED] = {
 		tone = "muted",
-		tone_key = nil,
+		color_key = nil,
 		icon = nil,
 		label_key = "Ignored",
 		a11y_key = "Git: Ignored",
@@ -122,32 +112,34 @@ local function cfg_string(cfg: JsonObject, key: string, default: string): string
 	return default
 end
 
-local function cfg_tone(cfg: JsonObject, key: string, default: AnnotationTone): AnnotationTone
+local function cfg_hex_color(cfg: JsonObject, key: string): string?
 	local v = cfg[key]
-	if type(v) == "string" then
-		local valid = VALID_TONES[v]
-		if valid then
-			return valid
-		end
+	if type(v) ~= "string" then
+		return nil
 	end
-	return default
+	local trimmed = string.match(v, "^%s*(.-)%s*$")
+	if trimmed and (string.match(trimmed, "^#%x%x%x%x%x%x$") or string.match(trimmed, "^#%x%x%x%x%x%x%x%x$")) then
+		return string.lower(trimmed)
+	end
+	return nil
 end
 
 local function build_render_style(cfg: JsonObject): RenderStyle
 	local chip_style = cfg_string(cfg, "chip_style", "icons")
 	local badge_style: ItemBadgeStyle = if chip_style == "dots" then "dot" else "icon"
-	local tones: { [number]: AnnotationTone } = {}
+	local colors: { [number]: string } = {}
 	for rank, spec in STATE_SPECS do
-		if spec.tone_key then
-			tones[rank] = cfg_tone(cfg, spec.tone_key, spec.tone)
-		else
-			tones[rank] = spec.tone
+		if spec.color_key then
+			local custom = cfg_hex_color(cfg, spec.color_key)
+			if custom then
+				colors[rank] = custom
+			end
 		end
 	end
 	return {
 		badge_style = badge_style,
-		tones = tones,
-		clean_repo_tone = cfg_tone(cfg, "clean_repo_tone", "neutral"),
+		colors = colors,
+		clean_repo_color = cfg_hex_color(cfg, "clean_repo_color"),
 	}
 end
 
@@ -296,7 +288,8 @@ end
 local function build_clean_repo_annotation(style: RenderStyle, repo_a11y: string): ItemAnnotation
 	return {
 		badge = {
-			tone = style.clean_repo_tone,
+			tone = "neutral",
+			color = style.clean_repo_color,
 			style = style.badge_style,
 			icon = "strata-git-branch",
 		},
@@ -314,7 +307,8 @@ local function build_state_annotation(
 		return nil
 	end
 
-	local tone: AnnotationTone = style.tones[rank] or spec.tone
+	local tone = spec.tone
+	local custom_color = style.colors[rank]
 	local label = strata.i18n.tr(spec.label_key)
 	if spec.label_fallback and label == spec.label_key then
 		label = spec.label_fallback
@@ -323,6 +317,7 @@ local function build_state_annotation(
 	local cell: ColumnCell = {
 		text = label,
 		tone = tone,
+		color = custom_color,
 		muted = spec.muted_cell,
 		sort_rank = rank,
 	}
@@ -339,11 +334,13 @@ local function build_state_annotation(
 	if is_rollup then
 		badge = {
 			tone = tone,
+			color = custom_color,
 			style = "dot",
 		}
 	else
 		badge = {
 			tone = tone,
+			color = custom_color,
 			style = style.badge_style,
 			icon = spec.icon,
 		}
@@ -352,6 +349,7 @@ local function build_state_annotation(
 	return {
 		badge = badge,
 		name_tone = tone,
+		name_color = custom_color,
 		cells = { status = cell },
 		a11y_label = strata.i18n.tr(spec.a11y_key),
 	}

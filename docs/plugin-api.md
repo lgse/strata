@@ -212,7 +212,7 @@ Each `[[settings_schema]]` entry defines a setting control rendered in
 | `label` | `string` | Yes | Non-empty after trimming. Displayed as control title and search target. |
 | `description` | `string` | No | Helper text rendered below the label. |
 | `section` | `string` | No | Groups fields sharing the same trimmed section name under one card heading (in order of first appearance; omitted fields group under `"SETTINGS"`). |
-| `type` | `string` | Yes | One of `bool`, `int`, `float`, `enum`, `string`, `string_list`, `object_list`. |
+| `type` | `string` | Yes | One of `bool`, `int`, `float`, `enum`, `string`, `color`, `string_list`, `object_list`. |
 
 #### Supported `type` variants & native Settings UI mapping
 
@@ -223,6 +223,7 @@ Each `[[settings_schema]]` entry defines a setting control rendered in
 | `"float"` | `min?: f64`, `max?: f64`, `step?: f64`, `unit?: string` | `min`/`max`/`step` must be finite; `min <= max`; `step > 0.0`. | **Slider + paired numeric field** when both finite `min` and `max` are set, `max > min`, `(max - min)` is finite, and `|min|, |max| <= 1e12`; otherwise **NumberField stepper**. Default step: `0.05` (span `<= 1`), `0.1` (span `<= 10`), else `1.0` (clamped to `1e-6..=1e12`). New `object_list` default: finite `min` or `0.0`. |
 | `"enum"` | `options: { value, label, description? }[]` | Non-empty `options`; every `value` and `label` non-empty after trim; unique `value`s. | **Segmented control** when `1..=3` options; anchored **Choice popover dropdown** (with `description` subtitles) when `> 3` options. Stores selected `value` string. New `object_list` default: first option's `value`. |
 | `"string"` | `placeholder?: string`, `secret?: bool` (default `false`) | — | Single-line `TextInput`. When `secret = true`, masks input with a trailing **Show / Hide secret** toggle button. New `object_list` default: `""`. |
+| `"color"` | `alpha?: bool` (default `false`), `default_tone?: AnnotationTone` | Default value in `[defaults]` (if set) must be `""` (follow theme default) or a valid `#RRGGBB` (or `#RRGGBBAA` when `alpha = true`) hex string. | Native **ColorPicker** swatch button with HSV/hex popover, current-theme semantic swatches, recent colors, and a per-field **Reset** button when a custom hex override is set. Stores `""` (follow active theme) or lowercase `#rrggbb` (`#rrggbbaa` when `alpha = true` and translucent). New `object_list` default: `""`. |
 | `"string_list"` | *(none)* | — | Draft text input (`Enter` or **Add** button; trims whitespace, ignores empty) + bordered list with per-item **Remove** buttons. Stores `string[]`. New `object_list` default: `[]`. |
 | `"object_list"` | `item_fields: SettingFieldSchema[]` | Non-empty `item_fields`; recursive nesting strictly bounded by `MAX_SCHEMA_DEPTH = 4` (depths `0`, `1`, `2` may contain `object_list`; an `object_list` at depth `3` fails validation). | Numbered cards (`Entry 1`, `Entry 2`, …) with recursive sub-controls, per-card **Remove entry**, and an **Add entry** button populating field defaults. Stores `object[]`. New `object_list` default: `[]`. |
 
@@ -411,17 +412,32 @@ And return `nil` or a `DirectoryAnnotation` table:
 {
     active: boolean?,                    -- default true; false hides auto_show columns & header pills
     header_badges: {                     -- max 2 per plugin, 3 globally
-        { id: string?, text: string, icon: string?, tone: AnnotationTone?, copy_text: string? }
+        {
+            id: string?,
+            text: string,
+            icon: string?,
+            tone: AnnotationTone?,
+            color: string?,              -- optional #RRGGBB / #RRGGBBAA override (falls back to tone)
+            copy_text: string?,
+        }
     }?,
     items: {                             -- keyed by direct child filename (lossy UTF-8); max 10,000
         [string]: {
-            badge: { tone: AnnotationTone, style: ("icon" | "dot")?, icon: string?, label: string? }?,
+            badge: {
+                tone: AnnotationTone,
+                color: string?,          -- optional #RRGGBB / #RRGGBBAA override (falls back to tone)
+                style: ("icon" | "dot")?,
+                icon: string?,
+                label: string?,
+            }?,
             dimmed: boolean?,            -- unified non-multiplicative dimming across views
-            name_tone: AnnotationTone?,  -- Columns view semantic name tint (suppressed when selected)
+            name_tone: AnnotationTone?,  -- Columns view semantic name tint
+            name_color: string?,         -- optional #RRGGBB / #RRGGBBAA name override (falls back to name_tone)
             cells: {                     -- unknown column keys dropped silently
                 [string]: {
                     text: string,
                     tone: AnnotationTone?,
+                    color: string?,      -- optional #RRGGBB / #RRGGBBAA override (falls back to tone)
                     muted: boolean?,
                     mono: boolean?,
                     sort_rank: number?,  -- finite number; NaN/Inf rejected

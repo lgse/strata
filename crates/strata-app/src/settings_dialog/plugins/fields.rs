@@ -28,6 +28,7 @@ use super::super::{
     fonts,
     slider_field::SliderFieldState,
 };
+use super::color_field::{ColorSyncSpec, sync_color_entry};
 use super::{NumericCommitFn, PluginsPageState};
 use crate::{
     App, buttons,
@@ -198,6 +199,17 @@ impl SettingPath {
             steps,
         }
     }
+
+    pub(super) fn element_prefix(&self) -> String {
+        let mut key = format!("settings-plugin-field-{}-{}", self.plugin_id, self.root_key);
+        for step in &self.steps {
+            match step {
+                SettingPathStep::Index(idx) => key.push_str(&format!("-item-{idx}")),
+                SettingPathStep::Key(k) => key.push_str(&format!("-{k}")),
+            }
+        }
+        key
+    }
 }
 
 fn get_at_path<'a>(mut cursor: &'a Value, steps: &[SettingPathStep]) -> Option<&'a Value> {
@@ -304,7 +316,9 @@ pub(super) fn default_object_for_fields(item_fields: &[SettingFieldSchema]) -> M
                     .first()
                     .map_or_else(String::new, |o| o.value.clone()),
             ),
-            SettingFieldKind::String { .. } => Value::String(String::new()),
+            SettingFieldKind::String { .. } | SettingFieldKind::Color { .. } => {
+                Value::String(String::new())
+            }
             SettingFieldKind::StringList | SettingFieldKind::ObjectList { .. } => {
                 Value::Array(Vec::new())
             }
@@ -320,6 +334,7 @@ struct SyncTracker {
     texts: HashSet<String>,
     drafts: HashSet<String>,
     choices: HashSet<String>,
+    colors: HashSet<String>,
 }
 
 impl SyncTracker {
@@ -330,19 +345,29 @@ impl SyncTracker {
             texts: HashSet::new(),
             drafts: HashSet::new(),
             choices: HashSet::new(),
+            colors: HashSet::new(),
         }
     }
 }
 
 /// Keeps all dynamic field states aligned with `desc.settings` while preserving focused edits.
-pub(super) fn sync_schema_fields(state: &mut PluginsPageState, desc: &PluginDescriptor) {
+pub(super) fn sync_schema_fields(
+    state: &mut PluginsPageState,
+    look: &Look,
+    desc: &PluginDescriptor,
+) {
     let mut active = SyncTracker::new();
     let plugin_id = desc.manifest.id.as_str();
     for field in &desc.manifest.settings_schema {
         let current = desc.settings.get(&field.key);
         let state_key = field_state_key(plugin_id, &field.key);
         let path = SettingPath::root(plugin_id, &field.key);
-        sync_single_field(state, &mut active, (&state_key, &path, field, current));
+        sync_single_field(
+            state,
+            &mut active,
+            look,
+            (&state_key, &path, field, current),
+        );
     }
     prune_inactive_fields(state, &active);
 }
@@ -350,6 +375,7 @@ pub(super) fn sync_schema_fields(state: &mut PluginsPageState, desc: &PluginDesc
 fn sync_single_field(
     state: &mut PluginsPageState,
     active: &mut SyncTracker,
+    look: &Look,
     (state_key, path, field, current): (&str, &SettingPath, &SettingFieldSchema, Option<&Value>),
 ) {
     match &field.kind {
@@ -374,6 +400,29 @@ fn sync_single_field(
                 edit.replace_text(value);
             }
         }
+        SettingFieldKind::Color {
+            alpha,
+            default_tone,
+        } => {
+            let raw = current.and_then(Value::as_str).unwrap_or("");
+            let path_owned = path.clone();
+            let commit: TextChangeFn = Rc::new(move |app, val| {
+                commit_setting_path(app, &path_owned, Value::String(val));
+            });
+            sync_color_entry(
+                state,
+                &mut active.colors,
+                look,
+                ColorSyncSpec {
+                    state_key,
+                    element_key: path.element_prefix(),
+                    raw,
+                    alpha: *alpha,
+                    default_tone: *default_tone,
+                    commit,
+                },
+            );
+        }
         SettingFieldKind::StringList => {
             active.drafts.insert(state_key.to_owned());
             state
@@ -383,7 +432,7 @@ fn sync_single_field(
         }
         SettingFieldKind::ObjectList { item_fields } => {
             if let Some(items) = current.and_then(Value::as_array) {
-                sync_object_list_items(state, active, (state_key, path, item_fields, items));
+                sync_object_list_items(state, active, look, (state_key, path, item_fields, items));
             }
         }
         SettingFieldKind::Bool | SettingFieldKind::Enum { .. } => {}
@@ -443,6 +492,7 @@ fn sync_numeric_field(
 fn sync_object_list_items(
     state: &mut PluginsPageState,
     active: &mut SyncTracker,
+    look: &Look,
     (list_state_key, list_path, item_fields, items): (
         &str,
         &SettingPath,
@@ -456,7 +506,7 @@ fn sync_object_list_items(
             let sub_key = format!("{list_state_key}:{idx}:{}", sub.key);
             let sub_path = list_path.child_object_field(idx, &sub.key);
             let sub_val = obj.and_then(|map| map.get(&sub.key));
-            sync_single_field(state, active, (&sub_key, &sub_path, sub, sub_val));
+            sync_single_field(state, active, look, (&sub_key, &sub_path, sub, sub_val));
         }
     }
 }
@@ -518,6 +568,7 @@ fn prune_inactive_fields(state: &mut PluginsPageState, active: &SyncTracker) {
     state
         .numeric_commits
         .retain(|k, _| active.sliders.contains(k) || active.numbers.contains(k));
+    state.color_pickers.retain(|k, _| active.colors.contains(k));
     state.revealed_secrets.retain(|k| active.texts.contains(k));
     if state
         .open_choice_key
@@ -822,6 +873,7 @@ fn open_choice_popup(app: &mut App, id: &str, first_opt_key: &str, show_ring: bo
     app.settings_dialog.open_choice = None;
     app.settings_dialog.font_picker.close();
     app.settings_dialog.updates.close_release_picker();
+    app.settings_dialog.plugins.close_color_popovers();
     app.settings_dialog.plugins.choice_bar.release();
     app.settings_dialog.plugins.open_choice_key = Some(id.to_owned());
     if !first_opt_key.is_empty() {

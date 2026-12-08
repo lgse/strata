@@ -450,17 +450,20 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
         ItemAnnotation {
             badge: Some(ItemBadge {
                 tone: AnnotationTone::Danger,
+                color: Some("#ff5555".to_owned()),
                 style: ItemBadgeStyle::Icon,
                 icon: Some("strata-kit-exclamation".to_owned()),
                 label: Some("Conflict".to_owned()),
             }),
             dimmed: false,
             name_tone: Some(AnnotationTone::Danger),
+            name_color: Some("#ff5555".to_owned()),
             cells: BTreeMap::from([(
                 "c1".to_owned(),
                 ColumnCell {
                     text: "Conflict".to_owned(),
                     tone: Some(AnnotationTone::Danger),
+                    color: Some("#ff5555".to_owned()),
                     muted: false,
                     mono: false,
                     sort_rank: Some(70.0),
@@ -477,17 +480,20 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
         ItemAnnotation {
             badge: Some(ItemBadge {
                 tone: AnnotationTone::Info,
+                color: None,
                 style: ItemBadgeStyle::Dot,
                 icon: None,
                 label: None,
             }),
             dimmed: true,
             name_tone: Some(AnnotationTone::Info),
+            name_color: None,
             cells: BTreeMap::from([(
                 "m1".to_owned(),
                 ColumnCell {
                     text: "Synced".to_owned(),
                     tone: None,
+                    color: None,
                     muted: false,
                     mono: false,
                     sort_rank: None,
@@ -504,12 +510,14 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
         ItemAnnotation {
             badge: Some(ItemBadge {
                 tone: AnnotationTone::Neutral,
+                color: None,
                 style: ItemBadgeStyle::Dot,
                 icon: None,
                 label: None,
             }),
             dimmed: false,
             name_tone: None,
+            name_color: None,
             cells: BTreeMap::new(),
             a11y_label: Some("é".repeat(200)), // 400 bytes -> capped safely at <= 256 bytes
         },
@@ -520,6 +528,7 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
             badge: None,
             dimmed: false,
             name_tone: None,
+            name_color: None,
             cells: BTreeMap::new(),
             a11y_label: Some("Extra label".to_owned()),
         },
@@ -531,6 +540,7 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
         ItemAnnotation {
             badge: Some(ItemBadge {
                 tone: AnnotationTone::Neutral,
+                color: None,
                 style: ItemBadgeStyle::Icon,
                 icon: Some("strata-git-branch".to_owned()),
                 label: None,
@@ -547,6 +557,7 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
                 text: "h1".to_owned(),
                 icon: None,
                 tone: AnnotationTone::Neutral,
+                color: None,
                 copy_text: None,
             },
             HeaderBadge {
@@ -554,6 +565,7 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
                 text: "h2".to_owned(),
                 icon: None,
                 tone: AnnotationTone::Neutral,
+                color: None,
                 copy_text: None,
             },
             HeaderBadge {
@@ -561,6 +573,7 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
                 text: "h3-dropped".to_owned(),
                 icon: None,
                 tone: AnnotationTone::Neutral,
+                color: None,
                 copy_text: None,
             },
         ],
@@ -575,6 +588,7 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
                 text: "m1".to_owned(),
                 icon: None,
                 tone: AnnotationTone::Info,
+                color: None,
                 copy_text: None,
             },
             HeaderBadge {
@@ -582,6 +596,7 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
                 text: "m2-dropped-global".to_owned(),
                 icon: None,
                 tone: AnnotationTone::Info,
+                color: None,
                 copy_text: None,
             },
         ],
@@ -601,6 +616,7 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
             text: "suppressed".to_owned(),
             icon: None,
             tone: AnnotationTone::Warning,
+            color: None,
             copy_text: None,
         }],
         items: inactive_items,
@@ -668,6 +684,7 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
     assert!(a.badge_beats_file_providers());
     assert!(a.dimmed);
     assert_eq!(a.name_tone, Some(AnnotationTone::Danger));
+    assert_eq!(a.name_color.as_deref(), Some("#ff5555"));
     assert!(a.cells.contains_key(&plugin_column_id("acme.high", "c1")));
     assert!(a.cells.contains_key(&plugin_column_id("acme.mid", "m1")));
     assert_eq!(a.a11y_label.as_deref(), Some("Conflict, Extra label"));
@@ -909,11 +926,13 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
     assert_eq!(accent_pill.fill, look.kit.alpha(c.bg_accent, 0.16));
     assert_eq!(accent_pill.border, look.kit.alpha(c.bg_accent, 0.42));
 
-    // 2. Unknown badge icon degrades gracefully to dot; unknown header icon omits icon.
+    // 2. Unknown badge icon degrades gracefully to dot; unknown header icon omits icon;
+    // explicit hex colour overrides semantic tone.
     let known = ui::resolve_chip(
         &look,
         &ItemBadge {
             tone: AnnotationTone::Warning,
+            color: None,
             style: ItemBadgeStyle::Icon,
             icon: Some("strata-pencil".into()),
             label: None,
@@ -922,10 +941,33 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
     assert!(!known.dot && known.icon.is_some());
     assert_eq!(known.ink, look.ink_on(known.fill));
 
+    let custom_hex = ui::parse_hex_color("#ff6600").expect("valid hex");
+    let custom_chip = ui::resolve_chip(
+        &look,
+        &ItemBadge {
+            tone: AnnotationTone::Warning,
+            color: Some("#ff6600".into()),
+            style: ItemBadgeStyle::Icon,
+            icon: Some("strata-pencil".into()),
+            label: None,
+        },
+    );
+    assert_eq!(custom_chip.fill, custom_hex);
+    assert_eq!(custom_chip.ink, look.ink_on(custom_hex));
+    assert_eq!(
+        ui::resolve_tone_or_color(&look, Some("#ff6600"), Some(AnnotationTone::Warning)),
+        Some(custom_hex)
+    );
+    assert_eq!(
+        ui::resolve_tone_or_color(&look, Some("invalid"), Some(AnnotationTone::Warning)),
+        Some(c.warning.fg)
+    );
+
     let unknown = ui::resolve_chip(
         &look,
         &ItemBadge {
             tone: AnnotationTone::Warning,
+            color: None,
             style: ItemBadgeStyle::Icon,
             icon: Some("strata-nonexistent-icon".into()),
             label: None,
@@ -938,14 +980,19 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
         text: "branch".into(),
         icon: Some("strata-nonexistent-icon".into()),
         tone: AnnotationTone::Neutral,
+        color: Some("#ff6600".into()),
         copy_text: None,
     };
     assert!(ui::resolve_header_icon(&look, &hb_unknown).is_none());
+    let custom_pill = ui::header_pill_style_for(&look, &hb_unknown);
+    assert_eq!(custom_pill.fg, custom_hex);
+    assert_eq!(custom_pill.fill, look.kit.alpha(custom_hex, 0.16));
 
-    // 3. Subtle badge shows only when badge is present and name_tone is None.
+    // 3. Subtle badge shows only when badge is present and name_tone/name_color are None.
     let clean_repo = ComposedItemAnnotation {
         badge: Some(ItemBadge {
             tone: AnnotationTone::Neutral,
+            color: Some("#ff6600".into()),
             style: ItemBadgeStyle::Icon,
             icon: Some("strata-git-branch".into()),
             label: None,
@@ -956,6 +1003,7 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
     };
     let subtle = ui::resolve_subtle_badge(&look, &clean_repo).expect("subtle badge");
     assert!(!subtle.dot && subtle.icon.is_some());
+    assert_eq!(subtle.color, Some(custom_hex));
 
     let dirty_item = ComposedItemAnnotation {
         name_tone: Some(AnnotationTone::Warning),

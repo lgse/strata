@@ -198,8 +198,11 @@ fn annotation_row_version(app: &App, depth: usize, _rcx: &RowCx<'_>) -> u64 {
 fn row_name_color(app: &App, depth: usize, rcx: &RowCx<'_>) -> Option<Color> {
     let column = app.columns.annotatable_shown(depth)?;
     let item = crate::plugins::annotations::ui::item_at(app, column, rcx.index)?;
-    let tone = item.name_tone?;
-    Some(crate::plugins::annotations::ui::tone_fg(rcx.look, tone))
+    crate::plugins::annotations::ui::resolve_tone_or_color(
+        rcx.look,
+        item.name_color.as_deref(),
+        item.name_tone,
+    )
 }
 
 fn row_subtle_badge(app: &App, depth: usize, rcx: &RowCx<'_>) -> Option<SubtleBadge> {

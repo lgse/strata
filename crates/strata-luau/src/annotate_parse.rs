@@ -11,7 +11,7 @@ use strata_plugin_ir::{
     ItemBadgeStyle, MAX_A11Y_LABEL_BYTES, MAX_ANNOTATED_ITEMS, MAX_ANNOTATION_TTL_MS,
     MAX_BADGE_ICON_BYTES, MAX_BADGE_LABEL_BYTES, MAX_CELL_TEXT_BYTES, MAX_COPY_TEXT_BYTES,
     MAX_HEADER_BADGES_PER_PLUGIN, MAX_HEADER_ID_BYTES, MAX_HEADER_TEXT_BYTES, MAX_SORT_TEXT_BYTES,
-    MIN_ANNOTATION_TTL_MS,
+    MIN_ANNOTATION_TTL_MS, normalize_hex_color,
 };
 
 use crate::error::LuauError;
@@ -102,6 +102,7 @@ fn parse_header_badge(table: &Table, path: &str) -> Result<Option<HeaderBadge>, 
         .map(|s| sanitize_display_text(&s, MAX_BADGE_ICON_BYTES))
         .filter(|s| !s.trim().is_empty());
     let tone = parse_opt_tone(table, "tone", path)?.unwrap_or(AnnotationTone::Neutral);
+    let color = parse_opt_hex_color(table, "color", path)?;
     let copy_text = opt_string(table, "copy_text", path)?
         .and_then(|s| sanitize_copy_text(&s, MAX_COPY_TEXT_BYTES));
 
@@ -110,6 +111,7 @@ fn parse_header_badge(table: &Table, path: &str) -> Result<Option<HeaderBadge>, 
         text,
         icon,
         tone,
+        color,
         copy_text,
     }))
 }
@@ -181,6 +183,7 @@ fn parse_item_annotation(
     };
     let dimmed = opt_bool(table, "dimmed", path)?.unwrap_or(false);
     let name_tone = parse_opt_tone(table, "name_tone", path)?;
+    let name_color = parse_opt_hex_color(table, "name_color", path)?;
     let cells = parse_cells(table, declared_columns, path)?;
     let a11y_label = opt_string(table, "a11y_label", path)?
         .map(|s| sanitize_display_text(&s, MAX_A11Y_LABEL_BYTES))
@@ -190,6 +193,7 @@ fn parse_item_annotation(
         badge,
         dimmed,
         name_tone,
+        name_color,
         cells,
         a11y_label,
     })
@@ -202,6 +206,7 @@ fn parse_item_badge(table: &Table, path: &str) -> Result<ItemBadge, LuauError> {
             "badge requires a valid 'tone' string",
         )
     })?;
+    let color = parse_opt_hex_color(table, "color", path)?;
     let style = match opt_string(table, "style", path)? {
         None => ItemBadgeStyle::Icon,
         Some(raw) => ItemBadgeStyle::from_name(&raw).ok_or_else(|| {
@@ -220,6 +225,7 @@ fn parse_item_badge(table: &Table, path: &str) -> Result<ItemBadge, LuauError> {
 
     Ok(ItemBadge {
         tone,
+        color,
         style,
         icon,
         label,
@@ -277,6 +283,7 @@ fn parse_column_cell(table: &Table, path: &str) -> Result<ColumnCell, LuauError>
     let raw_text = req_string(table, "text", path)?;
     let text = sanitize_display_text(&raw_text, MAX_CELL_TEXT_BYTES);
     let tone = parse_opt_tone(table, "tone", path)?;
+    let color = parse_opt_hex_color(table, "color", path)?;
     let muted = opt_bool(table, "muted", path)?.unwrap_or(false);
     let mono = opt_bool(table, "mono", path)?.unwrap_or(false);
     let sort_rank = parse_opt_finite_f64(table, "sort_rank", path)?;
@@ -287,6 +294,7 @@ fn parse_column_cell(table: &Table, path: &str) -> Result<ColumnCell, LuauError>
     Ok(ColumnCell {
         text,
         tone,
+        color,
         muted,
         mono,
         sort_rank,
@@ -315,6 +323,13 @@ fn parse_ttl_ms(table: &Table, path: &str) -> Result<Option<u64>, LuauError> {
     Ok(Some(
         raw.clamp(MIN_ANNOTATION_TTL_MS, MAX_ANNOTATION_TTL_MS),
     ))
+}
+
+fn parse_opt_hex_color(table: &Table, key: &str, path: &str) -> Result<Option<String>, LuauError> {
+    let Some(raw) = opt_string(table, key, path)? else {
+        return Ok(None);
+    };
+    Ok(normalize_hex_color(&raw, true))
 }
 
 fn parse_opt_tone(

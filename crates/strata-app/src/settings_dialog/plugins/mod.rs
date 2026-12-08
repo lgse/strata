@@ -3,6 +3,7 @@
 //! Settings → Plugins page: global toggle, discovered plugin list, error diagnostics,
 //! and schema-driven generated settings controls.
 
+mod color_field;
 mod fields;
 mod list;
 mod schema_form;
@@ -14,7 +15,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use rune::{El, TextEdit, Tx};
-use strata_components::controls::number_field::{NumberFieldState, Range};
+use strata_components::controls::{
+    color_picker::Srgba,
+    number_field::{NumberFieldState, Range},
+};
 use strata_components::scroll::Bar;
 use strata_core::i18n::tr;
 use strata_core::model::Location;
@@ -77,6 +81,8 @@ pub(super) struct PluginsPageState {
     pub(super) slider_fields: HashMap<String, SliderFieldState>,
     pub(super) number_fields: HashMap<String, NumberFieldState>,
     pub(super) numeric_commits: HashMap<String, NumericCommitFn>,
+    color_pickers: HashMap<String, color_field::PluginColorState>,
+    pub(super) recent_colors: Vec<Srgba>,
     pub(super) revealed_secrets: HashSet<String>,
     pub(super) open_choice_key: Option<String>,
     pub(super) choice_bar: Bar,
@@ -84,6 +90,7 @@ pub(super) struct PluginsPageState {
     pub(super) fallback_slider: SliderFieldState,
     pub(super) fallback_number: NumberFieldState,
     pub(super) fallback_text: TextEdit,
+    fallback_color: color_field::PluginColorState,
 }
 
 impl PluginsPageState {
@@ -100,6 +107,8 @@ impl PluginsPageState {
             slider_fields: HashMap::new(),
             number_fields: HashMap::new(),
             numeric_commits: HashMap::new(),
+            color_pickers: HashMap::new(),
+            recent_colors: Vec::new(),
             revealed_secrets: HashSet::new(),
             open_choice_key: None,
             choice_bar: settings_bar(),
@@ -107,6 +116,7 @@ impl PluginsPageState {
             fallback_slider: SliderFieldState::new(0.0, fallback_range, ""),
             fallback_number: NumberFieldState::new(0.0, fallback_range),
             fallback_text: TextEdit::default(),
+            fallback_color: color_field::PluginColorState::fallback(),
         }
     }
 
@@ -115,7 +125,7 @@ impl PluginsPageState {
     }
 
     pub(super) fn popover_open(&self) -> bool {
-        self.open_choice_key.is_some()
+        self.open_choice_key.is_some() || self.color_pickers.values().any(|c| c.picker.is_open())
     }
 
     pub(super) fn has_focused_field(&self) -> bool {
@@ -123,6 +133,10 @@ impl PluginsPageState {
             || self.string_list_drafts.values().any(|edit| edit.focused)
             || self.slider_fields.values().any(SliderFieldState::focused)
             || self.number_fields.values().any(|nf| nf.edit().focused)
+            || self
+                .color_pickers
+                .values()
+                .any(|color| color.picker.edit().focused)
     }
 
     pub(super) fn hold_fields(&mut self, held: bool) {
@@ -132,6 +146,9 @@ impl PluginsPageState {
         for field in self.number_fields.values_mut() {
             field.hold(held);
         }
+        for color in self.color_pickers.values_mut() {
+            color.picker.hold(held);
+        }
     }
 
     pub(super) fn release_bars(&self) {
@@ -139,9 +156,17 @@ impl PluginsPageState {
         self.traceback_bar.release();
     }
 
+    pub(super) fn close_color_popovers(&mut self) {
+        for color in self.color_pickers.values_mut() {
+            color.picker.dismiss();
+            color.opening_raw = None;
+        }
+    }
+
     pub(super) fn close_popovers(&mut self) {
         self.open_choice_key = None;
         self.choice_bar.release();
+        self.close_color_popovers();
     }
 
     pub(super) fn prune_transient_fields(&mut self) {
@@ -150,6 +175,7 @@ impl PluginsPageState {
         self.slider_fields.clear();
         self.number_fields.clear();
         self.numeric_commits.clear();
+        self.color_pickers.clear();
         self.revealed_secrets.clear();
         self.synced_plugin_id = None;
         self.close_popovers();
@@ -195,6 +221,9 @@ pub(super) fn select_plugin(app: &mut App, plugin_id: &str) {
 }
 
 pub(super) fn close_open_popover(app: &mut App, restore_focus: bool, tx: &mut Tx) -> bool {
+    if color_field::close_open_picker(app, restore_focus, tx) {
+        return true;
+    }
     let Some(id) = app.settings_dialog.plugins.open_choice_key.take() else {
         return false;
     };
@@ -205,7 +234,7 @@ pub(super) fn close_open_popover(app: &mut App, restore_focus: bool, tx: &mut Tx
     true
 }
 
-pub(super) fn poll(app: &mut App, _tx: &mut Tx) -> bool {
+pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = false;
     let mut commits: Vec<(NumericCommitFn, f64)> = Vec::new();
     {
@@ -234,6 +263,7 @@ pub(super) fn poll(app: &mut App, _tx: &mut Tx) -> bool {
     for (commit, value) in commits {
         commit(app, value);
     }
+    changed |= color_field::poll_pickers(app, tx);
     if app.settings_dialog.page == super::PageId::Plugins {
         changed |= sync_selected_plugin_state(app);
     }
@@ -270,7 +300,7 @@ pub(super) fn sync_selected_plugin_state(app: &mut App) -> bool {
     }
     app.settings_dialog.plugins.synced_revision = rev;
     match active {
-        Some(desc) => fields::sync_schema_fields(&mut app.settings_dialog.plugins, desc),
+        Some(desc) => fields::sync_schema_fields(&mut app.settings_dialog.plugins, &app.look, desc),
         None => app.settings_dialog.plugins.prune_transient_fields(),
     }
     true

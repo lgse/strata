@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use super::{
     AnnotateTrigger, AnnotationTone, ColumnCell, DirectoryAnnotateCtx, DirectoryAnnotation,
-    DirectoryEntryInfo, HeaderBadge, ItemAnnotation, ItemBadge, ItemBadgeStyle,
+    DirectoryEntryInfo, HeaderBadge, ItemAnnotation, ItemBadge, ItemBadgeStyle, is_valid_hex_color,
+    normalize_hex_color,
 };
 
 #[test]
@@ -16,6 +17,7 @@ fn directory_annotation_and_context_roundtrip_json() {
             text: "strata-next".into(),
             icon: Some("strata-git-branch".into()),
             tone: AnnotationTone::Neutral,
+            color: Some("#7aa2f7".into()),
             copy_text: Some("strata-next".into()),
         }],
         items: BTreeMap::from([(
@@ -23,17 +25,20 @@ fn directory_annotation_and_context_roundtrip_json() {
             ItemAnnotation {
                 badge: Some(ItemBadge {
                     tone: AnnotationTone::Warning,
+                    color: Some("#e0af68".into()),
                     style: ItemBadgeStyle::Icon,
                     icon: Some("strata-pencil".into()),
                     label: Some("M".into()),
                 }),
                 dimmed: false,
                 name_tone: Some(AnnotationTone::Warning),
+                name_color: Some("#e0af68".into()),
                 cells: BTreeMap::from([(
                     "status".to_owned(),
                     ColumnCell {
                         text: "Modified".into(),
                         tone: Some(AnnotationTone::Warning),
+                        color: Some("#e0af68".into()),
                         muted: false,
                         mono: false,
                         sort_rank: Some(60.0),
@@ -113,4 +118,21 @@ fn tone_and_style_name_parsers_cover_all_variants_and_reject_unknown() {
     );
     assert_eq!(ItemBadgeStyle::from_name("dot"), Some(ItemBadgeStyle::Dot));
     assert_eq!(ItemBadgeStyle::from_name("pill"), None);
+}
+
+#[test]
+fn hex_color_validation_normalizes_and_enforces_alpha_flag() {
+    assert_eq!(
+        normalize_hex_color(" #AAbbCC ", false),
+        Some("#aabbcc".to_owned())
+    );
+    assert_eq!(normalize_hex_color("#aabbcc80", false), None);
+    assert_eq!(
+        normalize_hex_color("#AABBCC80", true),
+        Some("#aabbcc80".to_owned())
+    );
+    assert!(!is_valid_hex_color("", true));
+    assert!(!is_valid_hex_color("aabbcc", true));
+    assert!(!is_valid_hex_color("#abc", true));
+    assert!(!is_valid_hex_color("#gggggg", true));
 }

@@ -9,6 +9,7 @@ use rune::{Color, Icon, Pixels};
 use strata_components::{
     columns::SubtleBadge,
     contract::EntryId,
+    controls::color_picker::Srgba,
     header::HeaderPillStyle,
     thumbnails::{CornerBadge, ResolvedChip},
 };
@@ -48,12 +49,34 @@ pub(crate) fn chip_fill(look: &Look, tone: AnnotationTone) -> Color {
     }
 }
 
+/// Parses an explicit `#RRGGBB` / `#RRGGBBAA` plugin colour override into a linear [`Color`].
+#[must_use]
+pub(crate) fn parse_hex_color(raw: &str) -> Option<Color> {
+    Srgba::parse_hex(raw).map(Srgba::to_color)
+}
+
+/// Resolves an explicit custom hex override when present, falling back to the semantic `tone` token.
+#[must_use]
+pub(crate) fn resolve_tone_or_color(
+    look: &Look,
+    color: Option<&str>,
+    tone: Option<AnnotationTone>,
+) -> Option<Color> {
+    color
+        .and_then(parse_hex_color)
+        .or_else(|| tone.map(|t| tone_fg(look, t)))
+}
+
 /// Resolves an [`ItemBadge`] into a component-ready [`ResolvedChip`].
 ///
 /// Unknown icon keys gracefully degrade to dot style so third-party plugins never break rendering.
 #[must_use]
 pub(crate) fn resolve_chip(look: &Look, badge: &ItemBadge) -> ResolvedChip {
-    let fill = chip_fill(look, badge.tone);
+    let fill = badge
+        .color
+        .as_deref()
+        .and_then(parse_hex_color)
+        .unwrap_or_else(|| chip_fill(look, badge.tone));
     let ink = look.ink_on(fill);
     let icon = badge.icon.as_deref().and_then(|key| look.icon_named(key));
     let dot = badge.style == ItemBadgeStyle::Dot || icon.is_none();
@@ -64,6 +87,19 @@ pub(crate) fn resolve_chip(look: &Look, badge: &ItemBadge) -> ResolvedChip {
         dot,
         cutout: None,
     }
+}
+
+/// Resolves header pill styling for `badge`, honoring an explicit hex `color` override if present.
+#[must_use]
+pub(crate) fn header_pill_style_for(look: &Look, badge: &HeaderBadge) -> HeaderPillStyle {
+    if let Some(custom) = badge.color.as_deref().and_then(parse_hex_color) {
+        return HeaderPillStyle {
+            fill: look.kit.alpha(custom, 0.16),
+            border: look.kit.alpha(custom, 0.42),
+            fg: custom,
+        };
+    }
+    header_pill_style(look, badge.tone)
 }
 
 /// Resolves semantic fill, border, and foreground tokens for a header pill.
@@ -123,13 +159,14 @@ pub(crate) fn resolve_subtle_badge(
     look: &Look,
     item: &ComposedItemAnnotation,
 ) -> Option<SubtleBadge> {
-    if item.name_tone.is_some() {
+    if item.name_tone.is_some() || item.name_color.is_some() {
         return None;
     }
     let badge = item.badge.as_ref()?;
     let icon = badge.icon.as_deref().and_then(|key| look.icon_named(key));
     let dot = badge.style == ItemBadgeStyle::Dot || icon.is_none();
-    Some(SubtleBadge { icon, dot })
+    let color = badge.color.as_deref().and_then(parse_hex_color);
+    Some(SubtleBadge { icon, dot, color })
 }
 
 /// Composes a plugin item badge against an external `file_providers` raster badge.

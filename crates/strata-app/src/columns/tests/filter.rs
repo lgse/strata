@@ -275,6 +275,7 @@ fn recursive_filter_hits_do_not_inherit_root_plugin_sort_or_annotations() {
                 ColumnCell {
                     text: "Ignored".into(),
                     tone: Some(AnnotationTone::Muted),
+                    color: None,
                     muted: true,
                     mono: false,
                     sort_rank: Some(90.0),

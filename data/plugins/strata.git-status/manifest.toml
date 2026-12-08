@@ -47,12 +47,12 @@ chip_style = "icons"
 show_ignored = true
 show_branch_pill = true
 show_clean_repo_badges = true
-conflict_tone = "danger"
-modified_tone = "warning"
-staged_tone = "info"
-new_tone = "success"
-renamed_tone = "info"
-clean_repo_tone = "neutral"
+conflict_color = ""
+modified_color = ""
+staged_color = ""
+new_color = ""
+renamed_color = ""
+clean_repo_color = ""
 exclude_paths = []
 timeout_ms = 4000
 
@@ -89,94 +89,46 @@ section = "Display"
 type = "bool"
 
 [[settings_schema]]
-key = "conflict_tone"
+key = "conflict_color"
 label = "Conflict color"
 section = "Colors"
-type = "enum"
-options = [
-    { value = "danger", label = "Danger" },
-    { value = "warning", label = "Warning" },
-    { value = "info", label = "Info" },
-    { value = "success", label = "Success" },
-    { value = "accent", label = "Accent" },
-    { value = "neutral", label = "Neutral" },
-    { value = "muted", label = "Muted" },
-]
+type = "color"
+default_tone = "danger"
 
 [[settings_schema]]
-key = "modified_tone"
+key = "modified_color"
 label = "Modified color"
 section = "Colors"
-type = "enum"
-options = [
-    { value = "danger", label = "Danger" },
-    { value = "warning", label = "Warning" },
-    { value = "info", label = "Info" },
-    { value = "success", label = "Success" },
-    { value = "accent", label = "Accent" },
-    { value = "neutral", label = "Neutral" },
-    { value = "muted", label = "Muted" },
-]
+type = "color"
+default_tone = "warning"
 
 [[settings_schema]]
-key = "staged_tone"
+key = "staged_color"
 label = "Staged color"
 section = "Colors"
-type = "enum"
-options = [
-    { value = "danger", label = "Danger" },
-    { value = "warning", label = "Warning" },
-    { value = "info", label = "Info" },
-    { value = "success", label = "Success" },
-    { value = "accent", label = "Accent" },
-    { value = "neutral", label = "Neutral" },
-    { value = "muted", label = "Muted" },
-]
+type = "color"
+default_tone = "info"
 
 [[settings_schema]]
-key = "new_tone"
+key = "new_color"
 label = "New color"
 section = "Colors"
-type = "enum"
-options = [
-    { value = "danger", label = "Danger" },
-    { value = "warning", label = "Warning" },
-    { value = "info", label = "Info" },
-    { value = "success", label = "Success" },
-    { value = "accent", label = "Accent" },
-    { value = "neutral", label = "Neutral" },
-    { value = "muted", label = "Muted" },
-]
+type = "color"
+default_tone = "success"
 
 [[settings_schema]]
-key = "renamed_tone"
+key = "renamed_color"
 label = "Renamed color"
 section = "Colors"
-type = "enum"
-options = [
-    { value = "danger", label = "Danger" },
-    { value = "warning", label = "Warning" },
-    { value = "info", label = "Info" },
-    { value = "success", label = "Success" },
-    { value = "accent", label = "Accent" },
-    { value = "neutral", label = "Neutral" },
-    { value = "muted", label = "Muted" },
-]
+type = "color"
+default_tone = "info"
 
 [[settings_schema]]
-key = "clean_repo_tone"
+key = "clean_repo_color"
 label = "Clean repository color"
 section = "Colors"
-type = "enum"
-options = [
-    { value = "danger", label = "Danger" },
-    { value = "warning", label = "Warning" },
-    { value = "info", label = "Info" },
-    { value = "success", label = "Success" },
-    { value = "accent", label = "Accent" },
-    { value = "neutral", label = "Neutral" },
-    { value = "muted", label = "Muted" },
-]
+type = "color"
+default_tone = "neutral"
 
 [[settings_schema]]
 key = "exclude_paths"

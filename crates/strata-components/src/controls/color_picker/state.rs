@@ -139,6 +139,15 @@ impl ColorPickerState {
         self.held = held;
     }
 
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
+    /// Closes an open popover without firing `ColorPicker` callbacks.
+    pub fn dismiss(&mut self) {
+        self.close(false);
+    }
+
     /// While the popover is open ([`super::ColorPicker::button`]).
     pub fn is_open(&self) -> bool {
         self.opened.is_some()

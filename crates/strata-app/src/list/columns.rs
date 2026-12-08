@@ -296,8 +296,12 @@ fn plugin_cell(app: &App, rcx: &RowCx<'_>, col_id: &str) -> Cell {
     if data.muted {
         cell = cell.muted();
     }
-    if let Some(tone) = data.tone {
-        cell = cell.semantic_color(crate::plugins::annotations::ui::tone_fg(&app.look, tone));
+    if let Some(color) = crate::plugins::annotations::ui::resolve_tone_or_color(
+        &app.look,
+        data.color.as_deref(),
+        data.tone,
+    ) {
+        cell = cell.semantic_color(color);
     }
     cell
 }

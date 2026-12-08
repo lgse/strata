@@ -399,6 +399,7 @@ fn git_status_annotation(ranks: &[(&str, f64)]) -> crate::plugins::ComposedDirec
             ColumnCell {
                 text: format!("rank-{rank}"),
                 tone: Some(AnnotationTone::Warning),
+                color: None,
                 muted: false,
                 mono: false,
                 sort_rank: Some(rank),

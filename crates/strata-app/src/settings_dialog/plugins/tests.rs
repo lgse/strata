@@ -1368,13 +1368,19 @@ after = "size"
                 "settings-plugin-override-strata.git-status"
             ));
 
-            // All 6 strata.git-status settings controls mount cleanly.
+            // All strata.git-status settings controls (including native color pickers) mount cleanly.
             for key in [
                 "settings-plugin-field-strata.git-status-chip_style-0",
                 "settings-plugin-field-strata.git-status-chip_style-1",
                 "settings-plugin-field-strata.git-status-show_ignored",
                 "settings-plugin-field-strata.git-status-show_branch_pill",
                 "settings-plugin-field-strata.git-status-show_clean_repo_badges",
+                "settings-plugin-field-strata.git-status-conflict_color-button",
+                "settings-plugin-field-strata.git-status-modified_color-button",
+                "settings-plugin-field-strata.git-status-staged_color-button",
+                "settings-plugin-field-strata.git-status-new_color-button",
+                "settings-plugin-field-strata.git-status-renamed_color-button",
+                "settings-plugin-field-strata.git-status-clean_repo_color-button",
                 "settings-plugin-field-strata.git-status-exclude_paths-draft",
                 "settings-plugin-field-strata.git-status-exclude_paths-add",
                 "settings-plugin-field-strata.git-status-timeout_ms",
@@ -1382,6 +1388,45 @@ after = "size"
             ] {
                 assert!(is_mounted(&host, key), "expected control mounted: {key}");
             }
+
+            // Exercise native color picker: open popover, type custom hex + Enter, verify saved,
+            // then reset back to theme default ("") via per-field reset button.
+            click_element(
+                &mut host,
+                "settings-plugin-field-strata.git-status-modified_color-button",
+            );
+            assert!(host.app().settings_dialog.plugins.popover_open());
+            assert!(is_mounted(
+                &host,
+                "settings-plugin-field-strata.git-status-modified_color-hex"
+            ));
+            set_input_text(
+                &mut host,
+                "settings-plugin-field-strata.git-status-modified_color-hex",
+                "#ff5500",
+            );
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(!host.app().settings_dialog.plugins.popover_open());
+            assert!(host.run_until(PATIENCE, |_| {
+                descriptor_setting(&env.service, "strata.git-status", "modified_color")
+                    == Some(json!("#ff5500"))
+            }));
+            assert!(is_mounted(
+                &host,
+                "settings-plugin-field-strata.git-status-modified_color-reset"
+            ));
+            click_element(
+                &mut host,
+                "settings-plugin-field-strata.git-status-modified_color-reset",
+            );
+            assert!(host.run_until(PATIENCE, |_| {
+                descriptor_setting(&env.service, "strata.git-status", "modified_color")
+                    == Some(json!(""))
+            }));
+            assert!(!is_mounted(
+                &host,
+                "settings-plugin-field-strata.git-status-modified_color-reset"
+            ));
 
             // Exercise segmented enum, switch, string_list, and numeric stepper controls.
             click_element(

@@ -846,6 +846,7 @@ fn header_plugin_pills_render_follow_active_depth_and_copy_with_notice() {
                                     text: "strata-next".into(),
                                     icon: Some("strata-git-branch".into()),
                                     tone: AnnotationTone::Neutral,
+                                    color: None,
                                     copy_text: Some("strata-next".into()),
                                 },
                             }],

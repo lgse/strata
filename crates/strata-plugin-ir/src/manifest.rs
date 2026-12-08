@@ -9,7 +9,9 @@ use std::path::{Component, Path};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::annotations::{DEFAULT_COLUMN_WIDTH, MIN_COLUMN_WIDTH};
+use crate::annotations::{
+    AnnotationTone, DEFAULT_COLUMN_WIDTH, MIN_COLUMN_WIDTH, is_valid_hex_color,
+};
 
 /// Minimum plugin manifest `api_version` supported by this version of Strata.
 pub const MIN_SUPPORTED_PLUGIN_API_VERSION: u32 = 1;
@@ -327,6 +329,12 @@ pub enum SettingFieldKind {
         #[serde(default)]
         secret: bool,
     },
+    Color {
+        #[serde(default)]
+        alpha: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default_tone: Option<AnnotationTone>,
+    },
     StringList,
     ObjectList {
         item_fields: Vec<SettingFieldSchema>,
@@ -440,6 +448,7 @@ impl PluginManifest {
             validate_preview_matcher(&self.id, self.preview.as_ref())?;
         }
         validate_schema_fields(&self.id, &self.settings_schema, 0)?;
+        validate_schema_defaults(&self.id, &self.settings_schema, &self.defaults)?;
         validate_ext::validate_annotations_and_process(self)?;
         Ok(())
     }
@@ -616,10 +625,50 @@ fn validate_field_kind(
         SettingFieldKind::ObjectList { item_fields } => {
             validate_object_list(plugin_id, key, item_fields, depth)
         }
-        SettingFieldKind::Bool | SettingFieldKind::String { .. } | SettingFieldKind::StringList => {
-            Ok(())
+        SettingFieldKind::Bool
+        | SettingFieldKind::String { .. }
+        | SettingFieldKind::Color { .. }
+        | SettingFieldKind::StringList => Ok(()),
+    }
+}
+
+fn validate_schema_defaults(
+    plugin_id: &str,
+    fields: &[SettingFieldSchema],
+    defaults: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), ManifestError> {
+    for field in fields {
+        let SettingFieldKind::Color { alpha, .. } = field.kind else {
+            continue;
+        };
+        let Some(default_val) = defaults.get(&field.key) else {
+            continue;
+        };
+        let Some(raw) = default_val.as_str() else {
+            return Err(validation_err(
+                plugin_id,
+                format!(
+                    "default for color setting '{}' must be a hex string or empty string",
+                    field.key
+                ),
+            ));
+        };
+        if !raw.is_empty() && !is_valid_hex_color(raw, alpha) {
+            let expected = if alpha {
+                "#RRGGBB or #RRGGBBAA"
+            } else {
+                "#RRGGBB"
+            };
+            return Err(validation_err(
+                plugin_id,
+                format!(
+                    "default '{}' for color setting '{}' must be empty or a valid {expected} hex color",
+                    raw, field.key
+                ),
+            ));
         }
     }
+    Ok(())
 }
 
 fn validate_int_bounds(

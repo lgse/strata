@@ -1140,7 +1140,7 @@ fn all_i18n_keys_and_manifest_strings_exist_in_en_locale() {
 }
 
 #[test]
-fn custom_status_tones_override_defaults_and_reject_invalid_values() {
+fn custom_status_colors_override_defaults_and_ignore_invalid_hex() {
     let dir = TempDir::new().expect("tempdir");
     let repo = dir.path().join("repo");
     init_repo(&repo, "main");
@@ -1160,12 +1160,11 @@ fn custom_status_tones_override_defaults_and_reject_invalid_values() {
     let mut mgr = load_git_manager(host);
 
     let mut cfg = Map::new();
-    cfg.insert("modified_tone".to_owned(), json!("accent"));
-    cfg.insert("staged_tone".to_owned(), json!("success"));
-    cfg.insert("new_tone".to_owned(), json!("info"));
-    cfg.insert("renamed_tone".to_owned(), json!("warning"));
-    cfg.insert("clean_repo_tone".to_owned(), json!("accent"));
-    cfg.insert("conflict_tone".to_owned(), json!("not-a-valid-tone"));
+    cfg.insert("modified_color".to_owned(), json!("#FFAA33"));
+    cfg.insert("staged_color".to_owned(), json!("#33ccff"));
+    cfg.insert("new_color".to_owned(), json!(""));
+    cfg.insert("renamed_color".to_owned(), json!("not-a-hex-color"));
+    cfg.insert("clean_repo_color".to_owned(), json!("#8899aa"));
 
     let mut ctx = repo_ctx(
         &repo,
@@ -1186,26 +1185,41 @@ fn custom_status_tones_override_defaults_and_reject_invalid_values() {
         .expect("annotate ok")
         .expect("annotation present");
 
-    assert_eq!(ann.items["mod.txt"].name_tone, Some(AnnotationTone::Accent));
     assert_eq!(
-        ann.items["mod.txt"].badge.as_ref().map(|b| b.tone),
-        Some(AnnotationTone::Accent)
-    );
-    assert_eq!(
-        ann.items["mod.txt"].cells["status"].tone,
-        Some(AnnotationTone::Accent)
-    );
-    assert_eq!(
-        ann.items["staged.txt"].name_tone,
-        Some(AnnotationTone::Success)
-    );
-    assert_eq!(ann.items["new.txt"].name_tone, Some(AnnotationTone::Info));
-    assert_eq!(
-        ann.items["renamed.txt"].name_tone,
+        ann.items["mod.txt"].name_tone,
         Some(AnnotationTone::Warning)
     );
+    assert_eq!(ann.items["mod.txt"].name_color.as_deref(), Some("#ffaa33"));
     assert_eq!(
-        ann.items["child_repo"].badge.as_ref().map(|b| b.tone),
-        Some(AnnotationTone::Accent)
+        ann.items["mod.txt"]
+            .badge
+            .as_ref()
+            .and_then(|b| b.color.as_deref()),
+        Some("#ffaa33")
+    );
+    assert_eq!(
+        ann.items["mod.txt"].cells["status"].color.as_deref(),
+        Some("#ffaa33")
+    );
+    assert_eq!(
+        ann.items["staged.txt"].name_color.as_deref(),
+        Some("#33ccff")
+    );
+    assert_eq!(ann.items["new.txt"].name_color, None);
+    assert_eq!(
+        ann.items["new.txt"].name_tone,
+        Some(AnnotationTone::Success)
+    );
+    assert_eq!(ann.items["renamed.txt"].name_color, None);
+    assert_eq!(
+        ann.items["renamed.txt"].name_tone,
+        Some(AnnotationTone::Info)
+    );
+    assert_eq!(
+        ann.items["child_repo"]
+            .badge
+            .as_ref()
+            .and_then(|b| b.color.as_deref()),
+        Some("#8899aa")
     );
 }

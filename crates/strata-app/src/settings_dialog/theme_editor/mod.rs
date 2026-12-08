@@ -35,7 +35,7 @@ use super::{
 pub(super) use view::{ADD_THEME_KEY, CANCEL_KEY, DELETE_CONFIRM_KEY, SAVE_KEY};
 pub(super) use view::{
     EDITOR_HEADING_KEY, EDITOR_PANEL_KEY, NAME_KEY, build_delete_dialog, custom_card_actions,
-    editor, library_footer,
+    editor, library_footer, picker_words,
 };
 
 type PickerGet = fn(&App) -> &ColorPickerState;

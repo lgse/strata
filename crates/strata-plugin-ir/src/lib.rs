@@ -22,7 +22,7 @@ pub use annotations::{
     MAX_COLUMNS_PER_PLUGIN, MAX_COPY_TEXT_BYTES, MAX_HEADER_BADGES_GLOBAL,
     MAX_HEADER_BADGES_PER_PLUGIN, MAX_HEADER_ID_BYTES, MAX_HEADER_TEXT_BYTES,
     MAX_PROCESS_RUNS_PER_ANNOTATE, MAX_SORT_TEXT_BYTES, MAX_WATCH_ROOT_PATHS,
-    MIN_ANNOTATION_TTL_MS, MIN_COLUMN_WIDTH,
+    MIN_ANNOTATION_TTL_MS, MIN_COLUMN_WIDTH, is_valid_hex_color, normalize_hex_color,
 };
 pub use health::{PluginDescriptor, PluginHealth, PluginMetrics};
 pub use manifest::{

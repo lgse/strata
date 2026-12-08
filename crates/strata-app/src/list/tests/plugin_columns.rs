@@ -130,6 +130,7 @@ fn keep_layout_widths_reset_and_cell_texts_partition_settings_vs_plugins_toml() 
                 ColumnCell {
                     text: "Modified".into(),
                     tone: Some(strata_plugin_ir::AnnotationTone::Warning),
+                    color: None,
                     muted: false,
                     mono: false,
                     sort_rank: Some(60.0),

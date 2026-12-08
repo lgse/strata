@@ -558,6 +558,8 @@ export type DirectoryAnnotateCtx = {
 
 export type ItemBadge = {
 	tone: AnnotationTone,
+	--- Optional explicit `#RRGGBB` or `#RRGGBBAA` override (falls back to `tone`).
+	color: string?,
 	style: ItemBadgeStyle?,
 	icon: string?,
 	label: string?,
@@ -566,6 +568,8 @@ export type ItemBadge = {
 export type ColumnCell = {
 	text: string,
 	tone: AnnotationTone?,
+	--- Optional explicit `#RRGGBB` or `#RRGGBBAA` override (falls back to `tone`).
+	color: string?,
 	muted: boolean?,
 	mono: boolean?,
 	sort_rank: number?,
@@ -576,6 +580,8 @@ export type ItemAnnotation = {
 	badge: ItemBadge?,
 	dimmed: boolean?,
 	name_tone: AnnotationTone?,
+	--- Optional explicit `#RRGGBB` or `#RRGGBBAA` name colour override (falls back to `name_tone`).
+	name_color: string?,
 	cells: { [string]: ColumnCell }?,
 	a11y_label: string?,
 }
@@ -585,6 +591,8 @@ export type HeaderBadge = {
 	text: string,
 	icon: string?,
 	tone: AnnotationTone?,
+	--- Optional explicit `#RRGGBB` or `#RRGGBBAA` pill accent override (falls back to `tone`).
+	color: string?,
 	copy_text: string?,
 }
 

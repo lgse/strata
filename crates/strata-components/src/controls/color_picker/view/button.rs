@@ -26,18 +26,19 @@ impl<S: 'static> ColorPicker<S> {
             [TRIGGER_W - 2.0, TRIGGER_H - 2.0],
             look.round(TRIGGER_RADIUS - 1.0),
         );
-        let get = self.get;
-        let get_mut = self.get_mut;
+        let get = self.get.clone();
+        let get_mut_press = self.get_mut.clone();
+        let get_mut_key = self.get_mut.clone();
         let w = self.wire();
         let button = Button::new(label)
             .variant(ButtonVariant::Ghost)
             .label_with(move |_, _| swatch)
             .disabled(self.disabled)
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                if get_mut(s).is_open() {
+                if get_mut_press(s).is_open() {
                     w.close(s, false, tx);
                 } else {
-                    get_mut(s).open();
+                    get_mut_press(s).open();
                 }
             })
             .build(&look.kit)
@@ -54,7 +55,7 @@ impl<S: 'static> ColorPicker<S> {
                 return false;
             }
             if !tx.key_repeat() {
-                get_mut(s).open();
+                get_mut_key(s).open();
             }
             true
         })
@@ -67,7 +68,7 @@ impl<S: 'static> ColorPicker<S> {
         let value = st.value();
         let open = st.is_open() && !self.disabled;
         let label = self.label.clone().unwrap_or_else(|| value.hex());
-        let get_mut = self.get_mut;
+        let get_mut = self.get_mut.clone();
         let w = self.wire();
         let dismiss = w.clone();
         let confirm = w;

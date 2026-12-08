@@ -276,6 +276,7 @@ fn ranked_annotation(
             ColumnCell {
                 text: sort_text.unwrap_or("").to_owned(),
                 tone: None,
+                color: None,
                 muted: false,
                 mono: false,
                 sort_rank: rank,

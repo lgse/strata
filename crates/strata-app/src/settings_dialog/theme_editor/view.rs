@@ -447,7 +447,7 @@ pub(in crate::settings_dialog) fn build_delete_dialog(app: &App, frame: &mut Fra
     .build(&app.look, frame.layer);
 }
 
-pub(super) fn picker_words() -> PickerWords {
+pub(in crate::settings_dialog) fn picker_words() -> PickerWords {
     PickerWords {
         plane: tr("Saturation and value").into(),
         hue: tr("Hue").into(),

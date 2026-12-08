@@ -32,6 +32,7 @@ pub(crate) struct ComposedItemAnnotation {
     pub(crate) badge_priority: i32,
     pub(crate) dimmed: bool,
     pub(crate) name_tone: Option<AnnotationTone>,
+    pub(crate) name_color: Option<String>,
     /// Merged cells keyed by namespaced column ID (`"plugin:<plugin_id>:<col_id>"`).
     pub(crate) cells: BTreeMap<String, ColumnCell>,
     /// Additive deduplicated accessible label, capped at 256 bytes.
@@ -232,6 +233,7 @@ struct ItemBuilder {
     badge: Option<(ItemBadge, i32)>,
     dimmed: bool,
     name_tone: Option<AnnotationTone>,
+    name_color: Option<String>,
     cells: BTreeMap<String, ColumnCell>,
     a11y_parts: Vec<String>,
 }
@@ -250,8 +252,9 @@ impl ItemBuilder {
             self.badge = Some((badge.clone(), priority));
         }
         self.dimmed |= item.dimmed;
-        if self.name_tone.is_none() {
+        if self.name_tone.is_none() && self.name_color.is_none() {
             self.name_tone = item.name_tone;
+            self.name_color = item.name_color.clone();
         }
         for (col_key, cell) in &item.cells {
             if active_col_keys.contains(col_key) {
@@ -278,6 +281,7 @@ impl ItemBuilder {
             badge_priority,
             dimmed: self.dimmed,
             name_tone: self.name_tone,
+            name_color: self.name_color,
             cells: self.cells,
             a11y_label,
         }

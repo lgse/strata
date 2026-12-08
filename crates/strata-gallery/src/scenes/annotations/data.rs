@@ -536,6 +536,7 @@ pub fn resolve_subtle_badge(
             spec.icon.map(|name| look.icon(name))
         },
         dot,
+        color: None,
     })
 }
 

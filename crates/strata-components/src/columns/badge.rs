@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use rune::{Align, Anim, Curve, Easing, El, Icon, col, el, icon, row, text};
+use rune::{Align, Anim, Color, Curve, Easing, El, Icon, col, el, icon, row, text};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::slots::columns as tokens;
@@ -22,11 +22,19 @@ pub struct SubtleBadge {
     pub icon: Option<&'static Icon>,
     /// Forces the compact 5 pt dot style even when `icon` is present.
     pub dot: bool,
+    /// Optional explicit colour override; when `None`, follows the active theme's subtle icon token.
+    pub color: Option<Color>,
+}
+
+fn color_bits(color: Option<Color>) -> Option<[u32; 4]> {
+    color.map(|c| [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()])
 }
 
 impl PartialEq for SubtleBadge {
     fn eq(&self, other: &Self) -> bool {
-        self.dot == other.dot && self.icon.map(|i| i.name) == other.icon.map(|i| i.name)
+        self.dot == other.dot
+            && self.icon.map(|i| i.name) == other.icon.map(|i| i.name)
+            && color_bits(self.color) == color_bits(other.color)
     }
 }
 
@@ -36,6 +44,7 @@ impl Hash for SubtleBadge {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.dot.hash(state);
         self.icon.map(|i| i.name).hash(state);
+        color_bits(self.color).hash(state);
     }
 }
 
@@ -328,10 +337,10 @@ fn append_trailing(content: El, look: &Look, subtle: Option<SubtleBadge>, rcx: &
 
 fn subtle_badge_el(look: &Look, badge: SubtleBadge, rcx: &RowCx<'_>) -> El {
     let selected = rcx.state.selected || rcx.state.marks.active_path;
-    let (color, base_opacity) = if selected {
-        (look.kit.c.text_base, 0.75_f32)
-    } else {
-        (look.kit.c.icon_faint, 1.0_f32)
+    let (color, base_opacity) = match badge.color {
+        Some(custom) => (custom, 1.0_f32),
+        None if selected => (look.kit.c.text_base, 0.75_f32),
+        None => (look.kit.c.icon_faint, 1.0_f32),
     };
     let opacity = base_opacity * entry_dim_opacity(rcx);
     let size = look.icon_size.sm;

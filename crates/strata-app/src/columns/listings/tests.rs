@@ -129,6 +129,7 @@ fn hits_mut_applies_plugin_sort_updates_and_drop_hits_restores_sorted_column() {
         ColumnCell {
             text: "Conflict".into(),
             tone: None,
+            color: None,
             muted: false,
             mono: false,
             sort_rank: Some(70.0),

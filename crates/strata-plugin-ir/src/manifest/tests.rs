@@ -378,6 +378,68 @@ fn rejects_invalid_settings_schema_bounds_duplicates_and_depth() {
 }
 
 #[test]
+fn color_schema_parses_and_validates_default_hex_values() {
+    let valid_toml = r##"
+id = "acme.colors"
+name = "Colors"
+version = "1.0.0"
+api_version = 2
+kinds = ["annotations"]
+
+[defaults]
+primary = ""
+accent = "#FF8800"
+translucent = "#11223380"
+
+[[settings_schema]]
+key = "primary"
+label = "Primary color"
+type = "color"
+default_tone = "warning"
+
+[[settings_schema]]
+key = "accent"
+label = "Accent color"
+type = "color"
+
+[[settings_schema]]
+key = "translucent"
+label = "Translucent color"
+type = "color"
+alpha = true
+"##;
+    let parsed = PluginManifest::from_toml_str(valid_toml).expect("valid color schema");
+    assert_eq!(
+        parsed.settings_schema[0].kind,
+        SettingFieldKind::Color {
+            alpha: false,
+            default_tone: Some(crate::AnnotationTone::Warning),
+        }
+    );
+    assert_eq!(
+        parsed.settings_schema[2].kind,
+        SettingFieldKind::Color {
+            alpha: true,
+            default_tone: None,
+        }
+    );
+
+    // Rejects invalid hex default.
+    let bad_hex = valid_toml.replace("#FF8800", "not-a-color");
+    assert!(matches!(
+        PluginManifest::from_toml_str(&bad_hex),
+        Err(ManifestError::Validation { .. })
+    ));
+
+    // Rejects 8-digit RGBA default when alpha = false.
+    let bad_alpha = valid_toml.replace("#FF8800", "#FF880080");
+    assert!(matches!(
+        PluginManifest::from_toml_str(&bad_alpha),
+        Err(ManifestError::Validation { .. })
+    ));
+}
+
+#[test]
 fn parses_annotations_manifest_with_columns_and_process_policy() {
     let src = r#"
 id = "strata.git-status"

@@ -126,10 +126,32 @@ impl ItemBadgeStyle {
     }
 }
 
+/// Validates and normalizes an explicit `#RRGGBB` (or `#RRGGBBAA` when `allow_alpha` is `true`)
+/// hex colour string into canonical lowercase form.
+#[must_use]
+pub fn normalize_hex_color(raw: &str, allow_alpha: bool) -> Option<String> {
+    let trimmed = raw.trim();
+    let hex = trimmed.strip_prefix('#')?;
+    let valid_len = hex.len() == 6 || (allow_alpha && hex.len() == 8);
+    if !valid_len || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(trimmed.to_ascii_lowercase())
+}
+
+/// Returns `true` when `raw` is a valid `#RRGGBB` (or `#RRGGBBAA` when `allow_alpha` is `true`)
+/// hex colour string.
+#[must_use]
+pub fn is_valid_hex_color(raw: &str, allow_alpha: bool) -> bool {
+    normalize_hex_color(raw, allow_alpha).is_some()
+}
+
 /// Per-item corner chip or dot overlay.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ItemBadge {
     pub tone: AnnotationTone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(default)]
     pub style: ItemBadgeStyle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +166,8 @@ pub struct ColumnCell {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<AnnotationTone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
@@ -163,6 +187,8 @@ pub struct ItemAnnotation {
     pub dimmed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_tone: Option<AnnotationTone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_color: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cells: BTreeMap<String, ColumnCell>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,6 +209,8 @@ pub struct HeaderBadge {
     pub icon: Option<String>,
     #[serde(default = "default_neutral")]
     pub tone: AnnotationTone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_text: Option<String>,
 }

@@ -435,7 +435,7 @@ fn build_header_pills(app: &App) -> Vec<El> {
                 .map_or_else(|| idx.to_string(), str::to_owned);
             let key = format!("header-plugin-pill-{}-{suffix}", composed.plugin_id);
             let style =
-                crate::plugins::annotations::ui::header_pill_style(look, composed.badge.tone);
+                crate::plugins::annotations::ui::header_pill_style_for(look, &composed.badge);
             let icon = crate::plugins::annotations::ui::resolve_header_icon(look, &composed.badge);
             let pill = header_pill(look, key, &composed.badge.text)
                 .icon(icon)

@@ -359,6 +359,7 @@ fn plugin_sort_defers_while_gesture_active_and_preserves_cursor_by_entry_id() {
             ColumnCell {
                 text: String::new(),
                 tone: None,
+                color: None,
                 muted: false,
                 mono: false,
                 sort_rank: Some(rank),

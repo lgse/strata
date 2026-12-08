@@ -20,20 +20,21 @@ fn eval_lua(script: &str) -> (Lua, Value) {
 #[test]
 fn lowers_valid_directory_annotation_and_drops_undeclared_columns() {
     let (_lua, val) = eval_lua(
-        r#"
+        r##"
         return {
             header_badges = {
-                { id = "branch", text = "strata-next", icon = "strata-git-branch", copy_text = "strata-next" },
-                { text = "dirty", tone = "warning" },
+                { id = "branch", text = "strata-next", icon = "strata-git-branch", color = "#7AA2F7", copy_text = "strata-next" },
+                { text = "dirty", tone = "warning", color = "not-a-color" },
                 { text = "third-truncated", tone = "info" },
             },
             items = {
                 ["README.md"] = {
-                    badge = { tone = "warning", style = "icon", icon = "strata-pencil", label = "M" },
+                    badge = { tone = "warning", color = "#E0AF68", style = "icon", icon = "strata-pencil", label = "M" },
                     dimmed = false,
                     name_tone = "warning",
+                    name_color = "#E0AF68",
                     cells = {
-                        status = { text = "Modified", tone = "warning", sort_rank = 60, sort_text = "Modified" },
+                        status = { text = "Modified", tone = "warning", color = "#E0AF6880", sort_rank = 60, sort_text = "Modified" },
                         undeclared = { text = "Should be dropped" },
                     },
                     a11y_label = "Git: Modified",
@@ -47,7 +48,7 @@ fn lowers_valid_directory_annotation_and_drops_undeclared_columns() {
             },
             ttl_ms = 5000,
         }
-        "#,
+        "##,
     );
 
     let declared = HashSet::from(["status"]);
@@ -60,21 +61,29 @@ fn lowers_valid_directory_annotation_and_drops_undeclared_columns() {
     assert_eq!(ann.header_badges.len(), MAX_HEADER_BADGES_PER_PLUGIN);
     assert_eq!(ann.header_badges[0].text, "strata-next");
     assert_eq!(ann.header_badges[0].tone, AnnotationTone::Neutral);
+    assert_eq!(ann.header_badges[0].color.as_deref(), Some("#7aa2f7"));
     assert_eq!(
         ann.header_badges[0].copy_text.as_deref(),
         Some("strata-next")
     );
     assert_eq!(ann.header_badges[1].tone, AnnotationTone::Warning);
+    assert_eq!(ann.header_badges[1].color, None);
 
     let readme = &ann.items["README.md"];
     assert_eq!(
         readme.badge.as_ref().expect("badge").style,
         ItemBadgeStyle::Icon
     );
+    assert_eq!(
+        readme.badge.as_ref().expect("badge").color.as_deref(),
+        Some("#e0af68")
+    );
     assert_eq!(readme.name_tone, Some(AnnotationTone::Warning));
+    assert_eq!(readme.name_color.as_deref(), Some("#e0af68"));
     assert_eq!(readme.cells.len(), 1);
     assert!(readme.cells.contains_key("status"));
     assert!(!readme.cells.contains_key("undeclared"));
+    assert_eq!(readme.cells["status"].color.as_deref(), Some("#e0af6880"));
     assert_eq!(readme.cells["status"].sort_rank, Some(60.0));
     assert_eq!(readme.a11y_label.as_deref(), Some("Git: Modified"));
 

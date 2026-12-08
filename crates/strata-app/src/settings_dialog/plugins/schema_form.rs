@@ -24,6 +24,7 @@ use super::super::{
     },
     fonts,
 };
+use super::color_field::{ColorControlSpec, keyed_color_picker};
 use super::fields::{
     IconActionSpec, KeyedChoiceSpec, KeyedNumberSpec, KeyedSliderSpec, KeyedTextSpec,
     NumericControlKind, SettingPath, commit_setting_path, default_object_for_fields,
@@ -412,7 +413,7 @@ fn render_schema_field_row(
         }
         _ => {
             let stacked = match &spec.field.kind {
-                SettingFieldKind::Bool => false,
+                SettingFieldKind::Bool | SettingFieldKind::Color { .. } => false,
                 SettingFieldKind::Int { .. } | SettingFieldKind::Float { .. } => {
                     ctx.layout.narrow_controls
                 }
@@ -470,6 +471,30 @@ fn render_inline_control(
                     width,
                     on_change: Rc::new(move |app, val| commit(app, Value::String(val))),
                 },
+            )
+        }
+        SettingFieldKind::Color {
+            alpha,
+            default_tone,
+        } => {
+            let commit = Rc::clone(&spec.commit);
+            let raw = spec
+                .current
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            keyed_color_picker(
+                app,
+                ColorControlSpec {
+                    state_key: spec.state_key.to_owned(),
+                    element_key: spec.element_prefix.to_owned(),
+                    label,
+                    raw,
+                    alpha: *alpha,
+                    default_tone: *default_tone,
+                    on_change: Rc::new(move |app, val| commit(app, Value::String(val))),
+                },
+                menu_layer,
             )
         }
         SettingFieldKind::StringList | SettingFieldKind::ObjectList { .. } => el(),
@@ -951,6 +976,7 @@ fn prune_object_list_prefix(state: &mut super::PluginsPageState, prefix: &str) {
         .string_list_drafts
         .retain(|k, _| !k.starts_with(prefix));
     state.numeric_commits.retain(|k, _| !k.starts_with(prefix));
+    state.color_pickers.retain(|k, _| !k.starts_with(prefix));
     state.revealed_secrets.retain(|k| !k.starts_with(prefix));
     if state
         .open_choice_key

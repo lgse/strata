@@ -421,6 +421,7 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
                     s.show_subtle.then(|| SubtleBadge {
                         icon: Some(rcx.look.icon(IconName::GitBranch)),
                         dot: s.subtle_dot,
+                        color: None,
                     })
                 },
             )
