@@ -1695,5 +1695,15 @@
   "Excluded paths": "Đường dẫn loại trừ",
   "Directories where Git status should not run (supports ~/ prefixes).": "Các thư mục không chạy trạng thái Git (hỗ trợ tiền tố ~/).",
   "Git timeout": "Thời gian chờ Git",
-  "Maximum time to wait for git status before skipping a repository.": "Thời gian tối đa chờ git status trước khi bỏ qua một kho lưu trữ."
+  "Maximum time to wait for git status before skipping a repository.": "Thời gian tối đa chờ git status trước khi bỏ qua một kho lưu trữ.",
+  "Colors": "Màu sắc",
+  "Info": "Thông tin",
+  "Success": "Thành công",
+  "Neutral": "Trung tính",
+  "Conflict color": "Màu xung đột",
+  "Modified color": "Màu đã sửa đổi",
+  "Staged color": "Màu đã dàn dựng",
+  "New color": "Màu mới",
+  "Renamed color": "Màu đã đổi tên",
+  "Clean repository color": "Màu kho lưu trữ sạch"
 }

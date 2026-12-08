@@ -1695,5 +1695,15 @@
   "Excluded paths": "Исключённые пути",
   "Directories where Git status should not run (supports ~/ prefixes).": "Каталоги, в которых не нужно запускать состояние Git (поддерживаются префиксы ~/).",
   "Git timeout": "Тайм-аут Git",
-  "Maximum time to wait for git status before skipping a repository.": "Максимальное время ожидания git status перед пропуском репозитория."
+  "Maximum time to wait for git status before skipping a repository.": "Максимальное время ожидания git status перед пропуском репозитория.",
+  "Colors": "Цвета",
+  "Info": "Информация",
+  "Success": "Успех",
+  "Neutral": "Нейтральный",
+  "Conflict color": "Цвет конфликта",
+  "Modified color": "Цвет изменённых",
+  "Staged color": "Цвет проиндексированных",
+  "New color": "Цвет новых",
+  "Renamed color": "Цвет переименованных",
+  "Clean repository color": "Цвет чистого репозитория"
 }

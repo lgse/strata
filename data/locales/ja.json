@@ -1695,5 +1695,15 @@
   "Excluded paths": "除外パス",
   "Directories where Git status should not run (supports ~/ prefixes).": "Git ステータスを実行しないディレクトリ（~/ プレフィックス対応）。",
   "Git timeout": "Git タイムアウト",
-  "Maximum time to wait for git status before skipping a repository.": "リポジトリをスキップするまでに git status を待機する最大時間。"
+  "Maximum time to wait for git status before skipping a repository.": "リポジトリをスキップするまでに git status を待機する最大時間。",
+  "Colors": "色",
+  "Info": "情報",
+  "Success": "成功",
+  "Neutral": "ニュートラル",
+  "Conflict color": "競合の色",
+  "Modified color": "変更済みの色",
+  "Staged color": "ステージ済みの色",
+  "New color": "新規の色",
+  "Renamed color": "名前変更の色",
+  "Clean repository color": "クリーンなリポジトリの色"
 }

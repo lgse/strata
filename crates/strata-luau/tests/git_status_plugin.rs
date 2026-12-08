@@ -1138,3 +1138,74 @@ fn all_i18n_keys_and_manifest_strings_exist_in_en_locale() {
         "keys missing from data/locales/en.json: {missing:?}"
     );
 }
+
+#[test]
+fn custom_status_tones_override_defaults_and_reject_invalid_values() {
+    let dir = TempDir::new().expect("tempdir");
+    let repo = dir.path().join("repo");
+    init_repo(&repo, "main");
+    write_text(&repo.join("mod.txt"), "v1\n");
+    write_text(&repo.join("staged.txt"), "v1\n");
+    write_text(&repo.join("old.txt"), "v1\n");
+    git_ok(&repo, &["add", "-A"]);
+    git_ok(&repo, &["commit", "-m", "init"]);
+
+    write_text(&repo.join("mod.txt"), "v2\n");
+    write_text(&repo.join("staged.txt"), "v2\n");
+    git_ok(&repo, &["add", "staged.txt"]);
+    git_ok(&repo, &["mv", "old.txt", "renamed.txt"]);
+    write_text(&repo.join("new.txt"), "untracked\n");
+
+    let host = Arc::new(GitTestHost::real_git(repo.clone()));
+    let mut mgr = load_git_manager(host);
+
+    let mut cfg = Map::new();
+    cfg.insert("modified_tone".to_owned(), json!("accent"));
+    cfg.insert("staged_tone".to_owned(), json!("success"));
+    cfg.insert("new_tone".to_owned(), json!("info"));
+    cfg.insert("renamed_tone".to_owned(), json!("warning"));
+    cfg.insert("clean_repo_tone".to_owned(), json!("accent"));
+    cfg.insert("conflict_tone".to_owned(), json!("not-a-valid-tone"));
+
+    let mut ctx = repo_ctx(
+        &repo,
+        "",
+        1,
+        vec![
+            entry_file("mod.txt"),
+            entry_file("staged.txt"),
+            entry_file("renamed.txt"),
+            entry_file("new.txt"),
+        ],
+    );
+    ctx.matched_children = vec!["child_repo".to_owned()];
+    ctx.config = cfg;
+
+    let ann = mgr
+        .annotate_directory(PLUGIN_ID, &ctx, no_cancel())
+        .expect("annotate ok")
+        .expect("annotation present");
+
+    assert_eq!(ann.items["mod.txt"].name_tone, Some(AnnotationTone::Accent));
+    assert_eq!(
+        ann.items["mod.txt"].badge.as_ref().map(|b| b.tone),
+        Some(AnnotationTone::Accent)
+    );
+    assert_eq!(
+        ann.items["mod.txt"].cells["status"].tone,
+        Some(AnnotationTone::Accent)
+    );
+    assert_eq!(
+        ann.items["staged.txt"].name_tone,
+        Some(AnnotationTone::Success)
+    );
+    assert_eq!(ann.items["new.txt"].name_tone, Some(AnnotationTone::Info));
+    assert_eq!(
+        ann.items["renamed.txt"].name_tone,
+        Some(AnnotationTone::Warning)
+    );
+    assert_eq!(
+        ann.items["child_repo"].badge.as_ref().map(|b| b.tone),
+        Some(AnnotationTone::Accent)
+    );
+}

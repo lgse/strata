@@ -1695,5 +1695,15 @@
   "Excluded paths": "Percorsi esclusi",
   "Directories where Git status should not run (supports ~/ prefixes).": "Cartelle in cui non eseguire lo stato Git (supporta i prefissi ~/).",
   "Git timeout": "Timeout di Git",
-  "Maximum time to wait for git status before skipping a repository.": "Tempo massimo di attesa per git status prima di saltare un repository."
+  "Maximum time to wait for git status before skipping a repository.": "Tempo massimo di attesa per git status prima di saltare un repository.",
+  "Colors": "Colori",
+  "Info": "Informazioni",
+  "Success": "Successo",
+  "Neutral": "Neutro",
+  "Conflict color": "Colore conflitto",
+  "Modified color": "Colore modificato",
+  "Staged color": "Colore preparato",
+  "New color": "Colore nuovo",
+  "Renamed color": "Colore rinominato",
+  "Clean repository color": "Colore repository pulito"
 }

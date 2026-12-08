@@ -47,6 +47,12 @@ chip_style = "icons"
 show_ignored = true
 show_branch_pill = true
 show_clean_repo_badges = true
+conflict_tone = "danger"
+modified_tone = "warning"
+staged_tone = "info"
+new_tone = "success"
+renamed_tone = "info"
+clean_repo_tone = "neutral"
 exclude_paths = []
 timeout_ms = 4000
 
@@ -81,6 +87,96 @@ label = "Show clean repository badges"
 description = "Show a subtle repository indicator on clean Git repositories in parent folders."
 section = "Display"
 type = "bool"
+
+[[settings_schema]]
+key = "conflict_tone"
+label = "Conflict color"
+section = "Colors"
+type = "enum"
+options = [
+    { value = "danger", label = "Danger" },
+    { value = "warning", label = "Warning" },
+    { value = "info", label = "Info" },
+    { value = "success", label = "Success" },
+    { value = "accent", label = "Accent" },
+    { value = "neutral", label = "Neutral" },
+    { value = "muted", label = "Muted" },
+]
+
+[[settings_schema]]
+key = "modified_tone"
+label = "Modified color"
+section = "Colors"
+type = "enum"
+options = [
+    { value = "danger", label = "Danger" },
+    { value = "warning", label = "Warning" },
+    { value = "info", label = "Info" },
+    { value = "success", label = "Success" },
+    { value = "accent", label = "Accent" },
+    { value = "neutral", label = "Neutral" },
+    { value = "muted", label = "Muted" },
+]
+
+[[settings_schema]]
+key = "staged_tone"
+label = "Staged color"
+section = "Colors"
+type = "enum"
+options = [
+    { value = "danger", label = "Danger" },
+    { value = "warning", label = "Warning" },
+    { value = "info", label = "Info" },
+    { value = "success", label = "Success" },
+    { value = "accent", label = "Accent" },
+    { value = "neutral", label = "Neutral" },
+    { value = "muted", label = "Muted" },
+]
+
+[[settings_schema]]
+key = "new_tone"
+label = "New color"
+section = "Colors"
+type = "enum"
+options = [
+    { value = "danger", label = "Danger" },
+    { value = "warning", label = "Warning" },
+    { value = "info", label = "Info" },
+    { value = "success", label = "Success" },
+    { value = "accent", label = "Accent" },
+    { value = "neutral", label = "Neutral" },
+    { value = "muted", label = "Muted" },
+]
+
+[[settings_schema]]
+key = "renamed_tone"
+label = "Renamed color"
+section = "Colors"
+type = "enum"
+options = [
+    { value = "danger", label = "Danger" },
+    { value = "warning", label = "Warning" },
+    { value = "info", label = "Info" },
+    { value = "success", label = "Success" },
+    { value = "accent", label = "Accent" },
+    { value = "neutral", label = "Neutral" },
+    { value = "muted", label = "Muted" },
+]
+
+[[settings_schema]]
+key = "clean_repo_tone"
+label = "Clean repository color"
+section = "Colors"
+type = "enum"
+options = [
+    { value = "danger", label = "Danger" },
+    { value = "warning", label = "Warning" },
+    { value = "info", label = "Info" },
+    { value = "success", label = "Success" },
+    { value = "accent", label = "Accent" },
+    { value = "neutral", label = "Neutral" },
+    { value = "muted", label = "Muted" },
+]
 
 [[settings_schema]]
 key = "exclude_paths"

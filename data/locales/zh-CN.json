@@ -1695,5 +1695,15 @@
   "Excluded paths": "排除路径",
   "Directories where Git status should not run (supports ~/ prefixes).": "不运行 Git 状态的目录（支持 ~/ 前缀）。",
   "Git timeout": "Git 超时",
-  "Maximum time to wait for git status before skipping a repository.": "跳过仓库前等待 git status 的最长时间。"
+  "Maximum time to wait for git status before skipping a repository.": "跳过仓库前等待 git status 的最长时间。",
+  "Colors": "颜色",
+  "Info": "信息",
+  "Success": "成功",
+  "Neutral": "中性",
+  "Conflict color": "冲突颜色",
+  "Modified color": "已修改颜色",
+  "Staged color": "已暂存颜色",
+  "New color": "新建颜色",
+  "Renamed color": "已重命名颜色",
+  "Clean repository color": "干净仓库颜色"
 }

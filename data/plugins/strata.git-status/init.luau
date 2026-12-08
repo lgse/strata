@@ -13,12 +13,29 @@ local MAX_TIMEOUT_MS = 10000
 
 type StateSpec = {
 	tone: AnnotationTone,
+	tone_key: string?,
 	icon: string?,
 	label_key: string,
 	label_fallback: string?,
 	a11y_key: string,
 	dimmed: boolean,
 	muted_cell: boolean,
+}
+
+type RenderStyle = {
+	badge_style: ItemBadgeStyle,
+	tones: { [number]: AnnotationTone },
+	clean_repo_tone: AnnotationTone,
+}
+
+local VALID_TONES: { [string]: AnnotationTone } = {
+	neutral = "neutral",
+	muted = "muted",
+	accent = "accent",
+	info = "info",
+	success = "success",
+	warning = "warning",
+	danger = "danger",
 }
 
 type CacheEntry = {
@@ -31,6 +48,7 @@ type CacheEntry = {
 local STATE_SPECS: { [number]: StateSpec } = {
 	[porcelain.RANK_CONFLICT] = {
 		tone = "danger",
+		tone_key = "conflict_tone",
 		icon = "strata-kit-exclamation",
 		label_key = "Conflict",
 		a11y_key = "Git: Conflict",
@@ -39,6 +57,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_MODIFIED] = {
 		tone = "warning",
+		tone_key = "modified_tone",
 		icon = "strata-pencil",
 		label_key = "git_status.modified",
 		label_fallback = "Modified",
@@ -48,6 +67,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_STAGED] = {
 		tone = "info",
+		tone_key = "staged_tone",
 		icon = "strata-check",
 		label_key = "Staged",
 		a11y_key = "Git: Staged",
@@ -56,6 +76,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_NEW] = {
 		tone = "success",
+		tone_key = "new_tone",
 		icon = "strata-plus",
 		label_key = "New",
 		a11y_key = "Git: New",
@@ -64,6 +85,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_RENAMED] = {
 		tone = "info",
+		tone_key = "renamed_tone",
 		icon = "strata-arrow-right",
 		label_key = "Renamed",
 		a11y_key = "Git: Renamed",
@@ -72,6 +94,7 @@ local STATE_SPECS: { [number]: StateSpec } = {
 	},
 	[porcelain.RANK_IGNORED] = {
 		tone = "muted",
+		tone_key = nil,
 		icon = nil,
 		label_key = "Ignored",
 		a11y_key = "Git: Ignored",
@@ -97,6 +120,35 @@ local function cfg_string(cfg: JsonObject, key: string, default: string): string
 		return v
 	end
 	return default
+end
+
+local function cfg_tone(cfg: JsonObject, key: string, default: AnnotationTone): AnnotationTone
+	local v = cfg[key]
+	if type(v) == "string" then
+		local valid = VALID_TONES[v]
+		if valid then
+			return valid
+		end
+	end
+	return default
+end
+
+local function build_render_style(cfg: JsonObject): RenderStyle
+	local chip_style = cfg_string(cfg, "chip_style", "icons")
+	local badge_style: ItemBadgeStyle = if chip_style == "dots" then "dot" else "icon"
+	local tones: { [number]: AnnotationTone } = {}
+	for rank, spec in STATE_SPECS do
+		if spec.tone_key then
+			tones[rank] = cfg_tone(cfg, spec.tone_key, spec.tone)
+		else
+			tones[rank] = spec.tone
+		end
+	end
+	return {
+		badge_style = badge_style,
+		tones = tones,
+		clean_repo_tone = cfg_tone(cfg, "clean_repo_tone", "neutral"),
+	}
 end
 
 local function cfg_timeout_ms(cfg: JsonObject): number
@@ -241,11 +293,11 @@ local function build_header_badges(
 	}
 end
 
-local function build_clean_repo_annotation(badge_style: ItemBadgeStyle, repo_a11y: string): ItemAnnotation
+local function build_clean_repo_annotation(style: RenderStyle, repo_a11y: string): ItemAnnotation
 	return {
 		badge = {
-			tone = "neutral",
-			style = badge_style,
+			tone = style.clean_repo_tone,
+			style = style.badge_style,
 			icon = "strata-git-branch",
 		},
 		a11y_label = repo_a11y,
@@ -255,13 +307,14 @@ end
 local function build_state_annotation(
 	rank: number,
 	is_rollup: boolean,
-	badge_style: ItemBadgeStyle
+	style: RenderStyle
 ): ItemAnnotation?
 	local spec = STATE_SPECS[rank]
 	if not spec then
 		return nil
 	end
 
+	local tone: AnnotationTone = style.tones[rank] or spec.tone
 	local label = strata.i18n.tr(spec.label_key)
 	if spec.label_fallback and label == spec.label_key then
 		label = spec.label_fallback
@@ -269,7 +322,7 @@ local function build_state_annotation(
 
 	local cell: ColumnCell = {
 		text = label,
-		tone = spec.tone,
+		tone = tone,
 		muted = spec.muted_cell,
 		sort_rank = rank,
 	}
@@ -285,20 +338,20 @@ local function build_state_annotation(
 	local badge: ItemBadge
 	if is_rollup then
 		badge = {
-			tone = spec.tone,
+			tone = tone,
 			style = "dot",
 		}
 	else
 		badge = {
-			tone = spec.tone,
-			style = badge_style,
+			tone = tone,
+			style = style.badge_style,
 			icon = spec.icon,
 		}
 	end
 
 	return {
 		badge = badge,
-		name_tone = spec.tone,
+		name_tone = tone,
 		cells = { status = cell },
 		a11y_label = strata.i18n.tr(spec.a11y_key),
 	}
@@ -307,7 +360,7 @@ end
 local function add_clean_repo_badges(
 	items: { [string]: ItemAnnotation },
 	matched_children: { string },
-	badge_style: ItemBadgeStyle
+	style: RenderStyle
 )
 	if #matched_children == 0 then
 		return
@@ -315,7 +368,7 @@ local function add_clean_repo_badges(
 	local repo_a11y = strata.i18n.tr("Git repository")
 	for _, child_name in matched_children do
 		if items[child_name] == nil then
-			items[child_name] = build_clean_repo_annotation(badge_style, repo_a11y)
+			items[child_name] = build_clean_repo_annotation(style, repo_a11y)
 		end
 	end
 end
@@ -324,7 +377,7 @@ local function populate_dir_items(
 	status: porcelain.RepoStatus,
 	ctx: DirectoryAnnotateCtx,
 	show_ignored: boolean,
-	badge_style: ItemBadgeStyle
+	style: RenderStyle
 ): { [string]: ItemAnnotation }
 	local rel_dir = porcelain.normalize_rel_dir(ctx.rel_dir)
 	local items: { [string]: ItemAnnotation } = {}
@@ -333,7 +386,7 @@ local function populate_dir_items(
 	local dir_map = status.by_dir[rel_dir]
 	if dir_map then
 		for name, entry_status in dir_map do
-			local ann = build_state_annotation(entry_status.rank, entry_status.is_rollup, badge_style)
+			local ann = build_state_annotation(entry_status.rank, entry_status.is_rollup, style)
 			if ann then
 				items[name] = ann
 			end
@@ -351,7 +404,7 @@ local function populate_dir_items(
 	if inherited_rank then
 		for _, entry in ctx.entries do
 			if items[entry.name] == nil then
-				local ann = build_state_annotation(inherited_rank, false, badge_style)
+				local ann = build_state_annotation(inherited_rank, false, style)
 				if ann then
 					items[entry.name] = ann
 				end
@@ -363,8 +416,7 @@ local function populate_dir_items(
 end
 
 function M.annotate_directory(ctx: DirectoryAnnotateCtx): DirectoryAnnotation?
-	local chip_style = cfg_string(ctx.config, "chip_style", "icons")
-	local badge_style: ItemBadgeStyle = if chip_style == "dots" then "dot" else "icon"
+	local style = build_render_style(ctx.config)
 	local show_ignored = cfg_bool(ctx.config, "show_ignored", true)
 	local show_branch_pill = cfg_bool(ctx.config, "show_branch_pill", true)
 	local show_clean_repo_badges = cfg_bool(ctx.config, "show_clean_repo_badges", true)
@@ -374,7 +426,7 @@ function M.annotate_directory(ctx: DirectoryAnnotateCtx): DirectoryAnnotation?
 	if not ctx.scope_root then
 		local items: { [string]: ItemAnnotation } = {}
 		if show_clean_repo_badges then
-			add_clean_repo_badges(items, ctx.matched_children, badge_style)
+			add_clean_repo_badges(items, ctx.matched_children, style)
 		end
 		return {
 			active = false,
@@ -394,11 +446,11 @@ function M.annotate_directory(ctx: DirectoryAnnotateCtx): DirectoryAnnotation?
 		cache_put(scope_root, ctx.scope_epoch, show_ignored, status)
 	end
 
-	local items = populate_dir_items(status, ctx, show_ignored, badge_style)
+	local items = populate_dir_items(status, ctx, show_ignored, style)
 
 	-- Clean nested repos / submodules inside this directory still receive subtle repo chips.
 	if show_clean_repo_badges then
-		add_clean_repo_badges(items, ctx.matched_children, badge_style)
+		add_clean_repo_badges(items, ctx.matched_children, style)
 	end
 
 	local header_badges: { HeaderBadge } = if show_branch_pill

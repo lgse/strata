@@ -1695,5 +1695,15 @@
   "Excluded paths": "제외된 경로",
   "Directories where Git status should not run (supports ~/ prefixes).": "Git 상태를 실행하지 않을 디렉터리입니다(~/ 접두사 지원).",
   "Git timeout": "Git 시간 제한",
-  "Maximum time to wait for git status before skipping a repository.": "저장소를 건너뛰기 전에 git status를 기다리는 최대 시간입니다."
+  "Maximum time to wait for git status before skipping a repository.": "저장소를 건너뛰기 전에 git status를 기다리는 최대 시간입니다.",
+  "Colors": "색상",
+  "Info": "정보",
+  "Success": "성공",
+  "Neutral": "중립",
+  "Conflict color": "충돌 색상",
+  "Modified color": "수정됨 색상",
+  "Staged color": "스테이지됨 색상",
+  "New color": "새 항목 색상",
+  "Renamed color": "이름 변경됨 색상",
+  "Clean repository color": "깨끗한 저장소 색상"
 }
