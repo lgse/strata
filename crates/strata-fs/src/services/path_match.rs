@@ -8,7 +8,7 @@ use std::{
 
 use frizbee::{CaseMatching, Config, Matcher, Pattern};
 
-use super::search::fold_for_search;
+use super::search::{fold_char, fold_for_search};
 
 // Name matches must outrank path-only matches regardless of frecency.
 const NAME_TERM_TIER: i64 = 1 << 32;
@@ -161,7 +161,10 @@ fn fold_with_spans(text: &str) -> (String, Vec<Range<usize>>) {
     let mut spans = Vec::with_capacity(text.len());
     for (start, character) in text.char_indices() {
         let span = start..start + character.len_utf8();
-        for lower in character.to_lowercase() {
+        for lower in fold_char(character) {
+            if lower == '\u{307}' && folded.ends_with('i') {
+                continue;
+            }
             folded.push(lower);
             spans.extend(std::iter::repeat_n(span.clone(), lower.len_utf8()));
         }

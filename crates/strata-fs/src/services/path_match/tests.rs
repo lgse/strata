@@ -86,6 +86,7 @@ fn path_matching_ranks_terms_operators_and_unicode_highlights() {
     assert_eq!(highlighted("lib !test", "src/lib.rs"), ["lib"]);
     assert!(highlighted("zzz", "src/lib.rs").is_empty());
     assert_eq!(highlighted("über ä", "Über/Ärger.txt"), ["Über", "Ä"]);
+    assert_eq!(highlighted("ilk", "Belgeler/İlk taslak.txt"), ["İlk"]);
     assert_eq!(highlighted("i̇stanbul", "İstanbul.txt"), ["İstanbul"]);
 
     let mut m = PathMatcher::new(&PathQuery::parse("trading read"));

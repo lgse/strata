@@ -137,6 +137,26 @@ pub fn char_ranges(text: &str, char_indices: impl IntoIterator<Item = usize>) ->
     normalize_ranges(text, ranges)
 }
 
+/// `c` lowercased for search. `İ` and `ı` fold to `i`, so either spelling matches.
+pub fn search_lowercase(c: char) -> std::char::ToLowercase {
+    undotted(c).to_lowercase()
+}
+
+/// `text` lowercased for search, folded as [`search_lowercase`] folds each character.
+pub fn search_fold(text: &str) -> String {
+    text.chars()
+        .map(undotted)
+        .collect::<String>()
+        .to_lowercase()
+}
+
+fn undotted(c: char) -> char {
+    match c {
+        'İ' | 'ı' => 'i',
+        c => c,
+    }
+}
+
 /// A `fuzzy` match: its rank, and the matched byte ranges, normalised.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FuzzyMatch {
@@ -148,7 +168,7 @@ pub struct FuzzyMatch {
 
 /// Matches `query` against `text` as rune-kit's Combobox ranks its options, and says which characters matched.
 pub fn fuzzy(query: &str, text: &str) -> Option<FuzzyMatch> {
-    let needle: Vec<char> = query.trim().to_lowercase().chars().collect();
+    let needle: Vec<char> = search_fold(query.trim()).chars().collect();
     if needle.is_empty() {
         return Some(FuzzyMatch {
             score: 0,
@@ -159,7 +179,7 @@ pub fn fuzzy(query: &str, text: &str) -> Option<FuzzyMatch> {
     let (mut previous, mut boundary) = (false, true);
     let mut ranges = Vec::new();
     for (at, original) in text.char_indices() {
-        for c in original.to_lowercase() {
+        for c in search_lowercase(original) {
             if n < needle.len() && c == needle[n] {
                 score += 10 + if previous { 12 } else { 0 } + if boundary { 8 } else { 0 };
                 previous = true;

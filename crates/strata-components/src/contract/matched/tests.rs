@@ -66,3 +66,22 @@ fn matched_ranges_fuzzy_ranking_and_plain_a11y() {
         node["role"] == "label" && node["name"] == "Café déjà vu" && node.get("children").is_none()
     );
 }
+
+#[test]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "comparing single-range slice expectations"
+)]
+fn search_folding_pairs_dotted_and_dotless_i() {
+    for (text, folded) in [
+        ("İlk bölmede", "ilk bölmede"),
+        ("KAPALI", "kapali"),
+        ("kapalı", "kapali"),
+        ("Größe", "größe"),
+    ] {
+        assert_eq!(search_fold(text), folded, "{text:?}");
+    }
+    assert_eq!(fuzzy("ilk", "İlk bölmede").unwrap().ranges, [0..4]);
+    assert_eq!(fuzzy("ILIK", "ılık").unwrap().ranges, [0..6]);
+    assert_eq!(fuzzy("sıra", "SIRALAMA ÖLÇÜTÜ").unwrap().ranges, [0..4]);
+}

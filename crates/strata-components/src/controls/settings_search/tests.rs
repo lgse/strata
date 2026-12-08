@@ -238,6 +238,23 @@ fn strata_queries_matching_typos_cjk_unicode_and_title_ranges() {
     for q in ["Miniaturansichten", "show thumbnails", "fotos", "allgemein"] {
         assert_eq!(find(&de, q).1, ["show-thumbnails"]);
     }
+    let tr = translated(vec![
+        IndexRow::new(
+            "sidebar-focus",
+            "general",
+            "İlk bölmede kenar çubuğuna odaklan",
+        ),
+        IndexRow::new("sort", "general", "Sıralama ölçütü").keywords("KISAYOL"),
+    ]);
+    for (q, want) in [
+        ("ilk bölme", "sidebar-focus"),
+        ("İLK", "sidebar-focus"),
+        ("siralama", "sort"),
+        ("SIRALAMA", "sort"),
+        ("kısayol", "sort"),
+    ] {
+        assert_eq!(find(&tr, q).1, [want], "q={q:?}");
+    }
     let cjk = translated(vec![
         IndexRow::new("video", "general", "硬件加速视频预览"),
         IndexRow::new("default-directory", "general", "デフォルトのディレクトリ"),
@@ -263,6 +280,8 @@ fn strata_queries_matching_typos_cjk_unicode_and_title_ranges() {
         ("Οδός ΟΔΟΣ", "οδος", &[9..17]),
         ("İstanbul", "istanbul", &[0..9]),
         ("İstanbul", "istan", &[0..6]),
+        ("İlk bölmede", "ilk", &[0..4]),
+        ("SIRALAMA", "sıra", &[0..4]),
         ("Thumbnail size", "thumbnails", &[0..9, 10..11]),
     ] {
         let q = normalized(query);

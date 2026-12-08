@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use crate::contract::search_lowercase;
+
 /// A point in the document: a unit and a byte offset into its shown text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Point {
@@ -34,7 +36,7 @@ impl Folded {
                 folded.push(ch.to_ascii_lowercase());
                 continue;
             }
-            folded.extend(ch.to_lowercase());
+            folded.extend(search_lowercase(ch));
             if folded.len() - before != ch.len_utf8() {
                 marks.push((before, b));
                 marks.push((folded.len(), b + ch.len_utf8()));
