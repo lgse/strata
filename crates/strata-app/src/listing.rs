@@ -20,9 +20,11 @@ use strata_fs::services::{PathMatcher, PathQuery, filter_name_matches, fold_for_
 use crate::slots::{Ids, Worn};
 
 mod groups;
+mod plugin_sort;
 mod type_group;
 
 use groups::GroupedBuckets;
+pub(crate) use plugin_sort::PluginSortPlan;
 pub(crate) use type_group::{TypeGroup, entry_type_of};
 
 /// Fast non-cryptographic hasher for in-process sequential [`EntryId`] keys.
@@ -188,6 +190,7 @@ pub(crate) fn known<T: Copy>(value: &MetadataValue<T>) -> Option<T> {
 pub(crate) struct Row {
     id: EntryId,
     name: String,
+    pub(crate) native_name: Box<str>,
     kind: EntryKind,
     icon: &'static str,
     described: Described,
@@ -224,9 +227,15 @@ impl Row {
         let (kind, described) = kinds(entry);
         let (thumbnail, rendered_model) = crate::thumbnails::classify(entry);
         let facts = Facts::of(entry);
+        let native_name = entry
+            .native_name
+            .to_string_lossy()
+            .into_owned()
+            .into_boxed_str();
         Self {
             id,
             name: entry.display_name.clone(),
+            native_name,
             kind,
             icon: crate::entry_icon::entry_icon(entry),
             described,
@@ -254,6 +263,10 @@ impl Row {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    pub(crate) fn native_name(&self) -> &str {
+        &self.native_name
     }
 
     /// The browser's kind of entry, which with the name says its file type.
@@ -398,6 +411,7 @@ pub(crate) struct Column {
     /// The row of the column before this one whose folder this is.
     from: Option<EntryId>,
     grouping: Option<ViewPreferences>,
+    plugin_sort: Option<PluginSortPlan>,
     /// The window's saved item colours and icons, indexed by [`EntryId`].
     worn: Rc<Worn>,
     /// Optimistic label override for an in-flight or awaiting-refresh plain rename.
@@ -425,6 +439,7 @@ impl Column {
             busy: false,
             from,
             grouping: None,
+            plugin_sort: None,
             worn: Worn::empty(),
             pending_rename: None,
         }
@@ -474,8 +489,9 @@ impl Column {
         &self.location
     }
 
-    pub(crate) fn grouping(&self) -> Option<ViewPreferences> {
-        self.grouping
+    /// Whether type grouping is actively applied (suppressed while a plugin sort is active).
+    pub(crate) fn is_grouped(&self) -> bool {
+        self.grouping.is_some() && self.plugin_sort.is_none()
     }
 
     pub(crate) fn set_grouping(&mut self, grouping: Option<ViewPreferences>) -> bool {
@@ -483,6 +499,19 @@ impl Column {
             return false;
         }
         self.grouping = grouping;
+        self.index();
+        true
+    }
+
+    pub(crate) fn plugin_sort(&self) -> Option<&PluginSortPlan> {
+        self.plugin_sort.as_ref()
+    }
+
+    pub(crate) fn set_plugin_sort(&mut self, plan: Option<PluginSortPlan>) -> bool {
+        if self.plugin_sort == plan {
+            return false;
+        }
+        self.plugin_sort = plan;
         self.index();
         true
     }
@@ -603,7 +632,14 @@ impl Column {
     }
 
     fn append(&mut self, rows: Vec<Row>) {
-        if let Some(preferences) = self.grouping {
+        if self.plugin_sort.is_some() {
+            self.rows.extend(rows);
+            self.index();
+            return;
+        }
+        if self.is_grouped()
+            && let Some(preferences) = self.grouping
+        {
             self.append_grouped(rows, preferences);
             return;
         }
@@ -668,15 +704,20 @@ impl Column {
     }
 
     fn refill(&mut self, position: usize, row: Row) {
+        let is_grouped = self.is_grouped();
+        let has_filter = self.filter.is_some();
+        let has_plugin_sort = self.plugin_sort.is_some();
         let Some(current) = self.rows.get_mut(position) else {
             return;
         };
-        // A row that changed its name or its kind may have changed its type or filter match.
-        let name_changed = current.name != row.name;
+        // A row that changed its name or its kind may have changed its type, filter, or sort order.
+        let name_changed = current.name != row.name || current.native_name != row.native_name;
         let retyped = name_changed || current.entry_kind != row.entry_kind;
-        let regroup = self.grouping.is_some() && retyped;
-        let refilter = self.filter.is_some() && name_changed;
-        let moved = current.id != row.id || current.hidden != row.hidden || regroup || refilter;
+        let regroup = is_grouped && retyped;
+        let refilter = has_filter && name_changed;
+        let resort = has_plugin_sort && name_changed;
+        let moved =
+            current.id != row.id || current.hidden != row.hidden || regroup || refilter || resort;
         let old_thumb = current.thumbnail;
         let old_model = current.rendered_model;
         let group = current.group.filter(|_| !retyped);
@@ -721,7 +762,12 @@ impl Column {
 
     fn group(&mut self) {
         self.back.clear();
-        let Some(preferences) = self.grouping else {
+        if let Some(plan) = self.plugin_sort.as_ref() {
+            self.grouped.clear();
+            plugin_sort::sort_shown(&self.rows, &mut self.shown, &mut self.back, plan);
+            return;
+        }
+        let Some(preferences) = self.grouping.filter(|_| self.is_grouped()) else {
             self.grouped.clear();
             return;
         };
@@ -848,7 +894,7 @@ impl EntrySource for Column {
 
     fn index_of(&self, id: EntryId) -> Option<usize> {
         let position = *self.positions.get(&id)?;
-        if self.grouping.is_some() {
+        if self.is_grouped() || self.plugin_sort.is_some() {
             return self
                 .back
                 .get(position)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
 use rune::Tx;
 use strata_components::{
@@ -24,7 +24,7 @@ use crate::{
     events::{Added, Change, Marks, Moved},
     handover::{self, Held, Kept, Moving},
     list::dates::Dates,
-    listing::{Column, Edit, Load, PendingName, Row},
+    listing::{Column, Edit, Load, PendingName, PluginSortPlan, Row},
     slots::{Ids, Setup, Worn},
     surface::{Page, Surface},
 };
@@ -116,6 +116,8 @@ pub(crate) struct Columns {
     pub(super) location_hold: Option<crate::shell::tab_location::HoldId>,
     /// When relative modified dates in hover tooltips read the clock again.
     dates: Dates,
+    /// Deferred per-depth plugin-sort updates while rename or marquee/drag is active.
+    pending_plugin_sort: BTreeMap<usize, Option<PluginSortPlan>>,
 }
 
 pub(super) fn live_keys(settings: &Preferences, multiple: bool) -> Option<KeySettings> {
@@ -176,6 +178,7 @@ impl Columns {
             strip_hover: StripHover::Idle,
             location_hold: None,
             dates: Dates::default(),
+            pending_plugin_sort: BTreeMap::new(),
         }
     }
 
@@ -401,6 +404,7 @@ impl Columns {
                 self.listings.columns.clear();
                 self.held.clear();
                 self.kept.clear();
+                self.pending_plugin_sort.clear();
             }
             Change::Truncated { len, replacing, .. } => self.truncate(len, replacing, hands),
             Change::Added(added) => self.add(added, hands),
@@ -541,6 +545,7 @@ impl Columns {
         self.listings.columns.truncate(len);
         self.held.truncate(len);
         self.kept.truncate(len);
+        self.pending_plugin_sort.retain(|&depth, _| depth < len);
         // A sibling takes the place of the column at `len` when it is added, with no exit.
         if !replacing {
             if !self.rebuilding.get() && hands.look.animations {
@@ -564,6 +569,7 @@ impl Columns {
         self.listings.columns.truncate(depth);
         self.held.truncate(depth);
         self.kept.truncate(depth);
+        self.pending_plugin_sort.retain(|&d, _| d < depth);
         // The browser adds columns in order, each after the last.
         if self.listings.columns.len() != depth {
             return;
@@ -735,6 +741,98 @@ impl Columns {
         if let Some(index) = state.collection.selection.cursor_index(column) {
             state.collection.reveal(&key, column, index, tx);
         }
+    }
+
+    /// Applies or defers a [`PluginSortPlan`] on column `depth` (and its active `hits` overlay,
+    /// if filtered), preserving cursor and selection by `EntryId` without resetting scroll.
+    pub(crate) fn sync_plugin_sort(
+        &mut self,
+        depth: usize,
+        plan: Option<PluginSortPlan>,
+        defer: bool,
+        tx: &mut Tx,
+    ) -> bool {
+        let depth_in_band = self
+            .state
+            .column(depth)
+            .is_some_and(|column| column.collection.selection.in_band());
+        if defer || depth_in_band {
+            if self.listings.columns.get(depth).is_some() {
+                self.pending_plugin_sort.insert(depth, plan);
+            }
+            return false;
+        }
+        self.pending_plugin_sort.remove(&depth);
+        let mut changed = false;
+        if let Some(column) = self.listings.columns.get_mut(depth) {
+            changed |= column.set_plugin_sort(plan.clone());
+        }
+        if let Some(hits) = self.listings.hits_mut(depth) {
+            changed |= hits.set_plugin_sort(plan);
+        }
+        if changed && depth < self.open() {
+            self.sync(depth, tx);
+            self.note(depth);
+        }
+        changed
+    }
+
+    /// Flushes any deferred per-depth plugin-sort updates once rename, drag, and band end.
+    pub(crate) fn flush_pending_plugin_sort(&mut self, defer: bool, tx: &mut Tx) -> bool {
+        if defer || self.pending_plugin_sort.is_empty() {
+            return false;
+        }
+        let ready: Vec<usize> = self
+            .pending_plugin_sort
+            .keys()
+            .copied()
+            .filter(|&depth| {
+                !self
+                    .state
+                    .column(depth)
+                    .is_some_and(|col| col.collection.selection.in_band())
+            })
+            .collect();
+        let mut changed = false;
+        for depth in ready {
+            if let Some(plan) = self.pending_plugin_sort.remove(&depth) {
+                changed |= self.sync_plugin_sort(depth, plan, false, tx);
+            }
+        }
+        changed
+    }
+
+    /// Clears plugin sorting on every open column (and active hits) immediately.
+    pub(crate) fn clear_plugin_sorts(&mut self, tx: &mut Tx) -> bool {
+        self.pending_plugin_sort.clear();
+        let mut changed = false;
+        for depth in 0..self.listings.columns.len() {
+            changed |= self.sync_plugin_sort(depth, None, false, tx);
+        }
+        changed
+    }
+
+    /// Clears plugin sorting on a parked tab without requiring a live `Tx`.
+    pub(crate) fn clear_plugin_sorts_parked(&mut self) {
+        self.pending_plugin_sort.clear();
+        for column in &mut self.listings.columns {
+            column.set_plugin_sort(None);
+        }
+        if let Some(depth) = self
+            .listings
+            .columns
+            .iter()
+            .enumerate()
+            .find_map(|(d, _)| self.listings.hits_at(d).then_some(d))
+            && let Some(hits) = self.listings.hits_mut(depth)
+        {
+            hits.set_plugin_sort(None);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_plugin_sort(&self, depth: usize) -> bool {
+        self.pending_plugin_sort.contains_key(&depth)
     }
 }
 

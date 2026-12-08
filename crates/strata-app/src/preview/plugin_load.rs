@@ -540,11 +540,9 @@ pub(super) fn sync_theme(app: &mut App) -> bool {
     }
 }
 
-/// Syncs the global `plugins_enabled` preference to the window's `PluginService` and reloads
-/// an open preview when the toggle changes.
+/// Reloads an open preview when the global `plugins_enabled` preference toggles.
 pub(super) fn sync_preferences(app: &mut App) -> bool {
     let plugins_enabled = shell::preferences(app).plugins_enabled;
-    crate::plugins::service(app).set_globally_enabled(plugins_enabled);
     if app.preview.last_plugins_enabled == plugins_enabled {
         return false;
     }

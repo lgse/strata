@@ -201,7 +201,11 @@ fn nested_popover_keeps_parent_on_child_focus_and_closes_both_on_outside_click()
             kind: Kind::Dialog,
             label: key.into(),
             min_width: 0.0,
-            stops: stops.to_vec(),
+            stops: stops
+                .iter()
+                .copied()
+                .map(std::borrow::Cow::Borrowed)
+                .collect(),
             own_arrows: &[],
             listing: None,
             viewports: Vec::new(),

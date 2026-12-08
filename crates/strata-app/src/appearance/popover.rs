@@ -203,7 +203,10 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         kind: Kind::Dialog,
         label: state.labels.appearance.clone(),
         min_width: 260.0,
-        stops: stops(app),
+        stops: stops(app)
+            .into_iter()
+            .map(std::borrow::Cow::Borrowed)
+            .collect(),
         own_arrows: &[FRAME.keys[0], CONTENT.keys[0]],
         listing: shell::view_focus(app),
         viewports: shell::listing_viewports(app),

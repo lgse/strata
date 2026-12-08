@@ -13,6 +13,7 @@ use strata_desktop::settings::Preferences;
 use crate::{
     App,
     fills::Fills,
+    plugins::ComposedColumn,
     single::{Made, Single},
     slots::Setup,
 };
@@ -38,17 +39,56 @@ pub(crate) fn origin_drag(app: &mut App, d: &mut rune::Drag, clears: bool, tx: &
 }
 
 pub(crate) fn use_chooser_widths(app: &mut App) {
-    app.list.widths = columns::chooser_widths(crate::shell::preferences(app));
+    let settings = crate::shell::preferences(app);
+    let plugins_config = app.plugins.service().plugins_config_snapshot();
+    app.list.widths =
+        columns::effective_widths(settings, true, &app.list.plugin_columns, &plugins_config);
+}
+
+/// Refreshes active plugin columns, effective layout, and effective widths for the List view.
+pub(crate) fn sync_plugin_columns(app: &mut App) -> bool {
+    let loc = app
+        .list
+        .single
+        .pane
+        .listing()
+        .map(|listing| listing.location().clone())
+        .or_else(|| app.browser.active_location());
+    let next_cols = loc
+        .as_ref()
+        .map(|loc| app.plugins.columns_for_location(loc))
+        .unwrap_or_default();
+    let settings = crate::shell::preferences(app);
+    let chooser = app.browser.is_chooser_mode();
+    let plugins_config = app.plugins.service().plugins_config_snapshot();
+    let next_layout = columns::effective_layout(settings, &next_cols, &plugins_config);
+    let next_widths = columns::effective_widths(settings, chooser, &next_cols, &plugins_config);
+    if app.list.plugin_columns == next_cols
+        && app.list.layout == next_layout
+        && app.list.widths == next_widths
+    {
+        return false;
+    }
+    app.list.plugin_columns = next_cols;
+    app.list.layout = next_layout;
+    app.list.widths = next_widths;
+    app.list
+        .fills
+        .set_details(columns::fill_details(&app.list.layout));
+    true
 }
 
 pub(crate) struct List {
     pub(crate) single: Single,
     table: ListTableState,
     autoscroll: Autoscroll,
-    /// The columns shown, in order: the saved `list_column_order` and `list_hidden_columns`.
+    /// The columns shown, in order: the saved `list_column_order` and `list_hidden_columns`,
+    /// merged with currently active plugin columns and `plugins.toml` overrides.
     layout: ColumnLayout,
-    /// The column widths set by hand: the saved `browser_list_columns`.
+    /// The column widths set by hand: the saved `browser_list_columns`, merged with plugin widths.
     widths: ColumnWidths,
+    /// Currently active plugin columns for the shown directory (or last-active same-scope hint).
+    plugin_columns: Vec<ComposedColumn>,
     headings: columns::Headings,
     /// The columns menu's and its button's words (`column_options.rs`, `list_pane.rs`).
     menu_labels: ListTableLabels,
@@ -97,6 +137,7 @@ impl List {
             autoscroll,
             layout,
             widths: columns::widths(settings),
+            plugin_columns: Vec::new(),
             headings: columns::Headings::translated(),
             menu_labels: columns::menu_labels(),
             fills,
@@ -115,14 +156,16 @@ impl List {
         self.table.viewport()
     }
 
+    #[cfg(test)]
     pub(crate) fn sync_columns(&mut self, settings: &Preferences, chooser: bool) {
-        self.layout = columns::layout(settings);
-        self.widths = if chooser {
-            columns::chooser_widths(settings)
-        } else {
-            columns::widths(settings)
-        };
+        let empty = strata_desktop::settings::plugins::PluginsConfig::default();
+        self.layout = columns::effective_layout(settings, &self.plugin_columns, &empty);
+        self.widths = columns::effective_widths(settings, chooser, &self.plugin_columns, &empty);
         self.fills.set_details(columns::fill_details(&self.layout));
+    }
+
+    pub(crate) fn plugin_columns(&self) -> &[ComposedColumn] {
+        &self.plugin_columns
     }
 
     pub(crate) fn sync_date_format(&mut self, format: DateFormat) {

@@ -248,7 +248,9 @@ fn test_recent(mut host: Offscreen) {
         }
         assert!(
             is_disabled(&host, FOLDERS_FIRST)
-                && !super::menu::stops(host.app()).contains(&FOLDERS_FIRST)
+                && !super::menu::stops(host.app())
+                    .iter()
+                    .any(|stop| stop.as_ref() == FOLDERS_FIRST)
         );
     }
     press(&mut host, Key::End, Mods::default());
@@ -364,6 +366,290 @@ fn sort_menu_focus_ring_follows_pointer_vs_keyboard_across_views() {
                     expected: SortKey::Size,
                 },
             );
+        },
+    );
+}
+
+fn git_status_annotation(ranks: &[(&str, f64)]) -> crate::plugins::ComposedDirectoryAnnotation {
+    use crate::plugins::{ComposedColumn, annotations::compose::ComposedItemAnnotation};
+    use std::collections::BTreeMap;
+    use strata_plugin_ir::{AnnotationTone, ColumnAlign, ColumnCell, ColumnSortDir};
+
+    let col_id = "plugin:strata.git-status:status".to_owned();
+    let col = ComposedColumn {
+        column_id: col_id.clone(),
+        plugin_id: "strata.git-status".into(),
+        col_key: "status".into(),
+        title: "Git status".into(),
+        width: 110,
+        min_width: 72,
+        align: ColumnAlign::Start,
+        sortable: true,
+        default_sort_dir: ColumnSortDir::Desc,
+        default_sort_rank: Some(20.0),
+        auto_show: true,
+        default_after: "name".into(),
+        plugin_priority: 100,
+    };
+    let mut items = BTreeMap::new();
+    for &(name, rank) in ranks {
+        let mut cells = BTreeMap::new();
+        cells.insert(
+            col_id.clone(),
+            ColumnCell {
+                text: format!("rank-{rank}"),
+                tone: Some(AnnotationTone::Warning),
+                muted: false,
+                mono: false,
+                sort_rank: Some(rank),
+                sort_text: None,
+            },
+        );
+        items.insert(
+            name.to_owned(),
+            ComposedItemAnnotation {
+                cells,
+                ..ComposedItemAnnotation::default()
+            },
+        );
+    }
+    crate::plugins::ComposedDirectoryAnnotation {
+        columns: vec![col],
+        header_badges: Vec::new(),
+        items,
+    }
+}
+
+fn is_checked(host: &Offscreen, key: &str) -> bool {
+    node(&host.tree(), key)
+        .and_then(|n| n["states"].as_array())
+        .is_some_and(|s| s.iter().any(|st| st == "checked"))
+}
+
+fn list_shown_names(host: &Offscreen) -> Vec<String> {
+    let src = host.app().list.source();
+    (0..src.len())
+        .map(|i| src.entry(i).name.to_owned())
+        .collect()
+}
+
+#[test]
+fn plugin_sort_menu_controls_footer_history_and_global_toggle() {
+    const PLUGIN_ROW: &str = "sort-field-plugin:strata.git-status:status";
+    hosted_in(
+        MODULE,
+        "list",
+        "plugin_sort_menu_controls_footer_history_and_global_toggle",
+        |mut host| {
+            let root = tempfile::tempdir().expect("tempdir");
+            let repo = root.path().join("repo");
+            let plain = root.path().join("plain");
+            std::fs::create_dir(&repo).unwrap();
+            std::fs::create_dir(&plain).unwrap();
+            for name in ["clean.rs", "modified.rs", "conflict.rs"] {
+                std::fs::write(repo.join(name), name).unwrap();
+            }
+            std::fs::write(plain.join("note.txt"), "note").unwrap();
+
+            let repo_loc = Location::local(&repo);
+            let plain_loc = Location::local(&plain);
+            host.app().open(repo_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&repo_loc)
+                    && h.app().list.source().len() == 3
+            }));
+            idle(&mut host);
+
+            // Set underlying browser sort to Unsorted, inject Git status annotation.
+            host.runtime().update({
+                let repo_loc = repo_loc.clone();
+                let root_path = repo.clone();
+                move |app, tx| {
+                    app.browser.set_sort_key(0, SortKey::Unsorted);
+                    app.plugins.set_globally_enabled(true);
+                    app.plugins.inject_annotation_for_test(
+                        repo_loc,
+                        Some(root_path),
+                        git_status_annotation(&[("conflict.rs", 70.0), ("modified.rs", 60.0)]),
+                    );
+                    let _ = crate::list::sync_plugin_columns(app);
+                    let _ = super::sync_plugin_sorts(app, false, tx);
+                }
+            });
+            assert!(host.run_until(PATIENCE, |h| sorted_by(h, 0) == Some(SortKey::Unsorted)));
+            idle(&mut host);
+            assert!(!super::direction_enabled(host.app(), 0));
+            assert!(!drawn(&host, "footer-sort"));
+
+            // Open Sort menu and activate the plugin sort row.
+            click(&mut host, "list-sort");
+            assert!(drawn(&host, PLUGIN_ROW));
+            assert!(
+                super::menu::stops(host.app())
+                    .iter()
+                    .any(|s| s.as_ref() == PLUGIN_ROW)
+            );
+            click(&mut host, PLUGIN_ROW);
+            assert!(super::active_plugin_sort(host.app(), 0).is_some());
+            assert!(
+                super::direction_enabled(host.app(), 0),
+                "direction button must be enabled for ActivePluginSort even when browser is Unsorted"
+            );
+            assert_eq!(
+                list_shown_names(&host),
+                vec!["conflict.rs", "modified.rs", "clean.rs"]
+            );
+            assert!(drawn(&host, "footer-sort"));
+            assert!(is_checked(&host, PLUGIN_ROW));
+            assert!(!is_checked(&host, NAME));
+            assert!(!drawn(&host, "sort-make-default"));
+
+            // Close menu, flip direction via sort direction control -> Ascending.
+            press(&mut host, Key::Escape, Mods::default());
+            click(&mut host, "list-sort-direction");
+            assert_eq!(
+                super::active_plugin_sort(host.app(), 0).map(|a| a.direction),
+                Some(SortDirection::Ascending)
+            );
+            assert_eq!(
+                list_shown_names(&host),
+                vec!["clean.rs", "modified.rs", "conflict.rs"]
+            );
+
+            // Navigate to plain (non-Git) directory: plugin sort suspends.
+            host.app().open(plain_loc.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&plain_loc)
+                    && h.app().list.source().len() == 1
+            }));
+            idle(&mut host);
+            assert!(super::active_plugin_sort(host.app(), 0).is_none());
+            assert!(!drawn(&host, "footer-sort"));
+
+            // Navigate Back: per-tab history restores ActivePluginSort (still Ascending).
+            host.runtime().update(|app, tx| {
+                let _ = run(app, "history-back", On::Focus, tx);
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&repo_loc)
+                    && h.app().list.source().len() == 3
+            }));
+            idle(&mut host);
+            assert_eq!(
+                super::active_plugin_sort(host.app(), 0).map(|a| a.direction),
+                Some(SortDirection::Ascending)
+            );
+            assert!(drawn(&host, "footer-sort"));
+
+            // Toggling plugins_enabled = false clears ActivePluginSort live.
+            host.runtime().update(|app, tx| {
+                shell::saved(app).change(|p| p.plugins_enabled = false);
+                shell::sync_live_preferences(app, tx);
+            });
+            idle(&mut host);
+            assert!(super::active_plugin_sort(host.app(), 0).is_none());
+            assert!(!drawn(&host, "footer-sort"));
+        },
+    );
+}
+
+#[test]
+fn columns_multi_column_plugin_sort_hits_transfer_and_active_depth_chrome() {
+    use strata_components::contract::EntrySource;
+    const PLUGIN_ROW: &str = "sort-field-plugin:strata.git-status:status";
+    hosted_in(
+        MODULE,
+        "columns",
+        "columns_multi_column_plugin_sort_hits_transfer_and_active_depth_chrome",
+        |mut host| {
+            let root = tempfile::tempdir().expect("tempdir");
+            let repo = root.path().join("repo");
+            std::fs::create_dir(&repo).unwrap();
+            for name in ["a_clean.rs", "z_conflict.rs"] {
+                std::fs::write(repo.join(name), name).unwrap();
+            }
+            let repo_loc = Location::local(&repo);
+
+            host.app().open(Location::local(root.path()));
+            assert!(host.run_until(PATIENCE, |h| view::drawn(h).contains(&"repo".into())));
+            idle(&mut host);
+            press(&mut host, Key::Right, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_depth() == Some(1) && h.app().columns.rows_shown(1) == 2
+            }));
+            idle(&mut host);
+
+            host.runtime().update({
+                let repo_loc = repo_loc.clone();
+                let root_path = repo.clone();
+                move |app, tx| {
+                    app.plugins.set_globally_enabled(true);
+                    app.plugins.inject_annotation_for_test(
+                        repo_loc,
+                        Some(root_path),
+                        git_status_annotation(&[("z_conflict.rs", 70.0)]),
+                    );
+                    let _ = super::sync_plugin_sorts(app, false, tx);
+                }
+            });
+            idle(&mut host);
+
+            // Activate plugin sort on column depth 1 via its Sort menu.
+            click(&mut host, "columns-sort-1");
+            assert!(drawn(&host, PLUGIN_ROW));
+            click(&mut host, PLUGIN_ROW);
+            press(&mut host, Key::Escape, Mods::default());
+
+            let col1_names = |h: &Offscreen| -> Vec<String> {
+                let col = h.app().columns.shown(1).expect("col 1");
+                (0..col.len())
+                    .map(|i| col.entry(i).name.to_owned())
+                    .collect()
+            };
+            assert_eq!(col1_names(&host), vec!["z_conflict.rs", "a_clean.rs"]);
+            assert!(drawn(&host, "footer-sort"));
+
+            // Deferral on Columns::sync_plugin_sort queues and flushes cleanly.
+            host.runtime().update(|app, tx| {
+                let plan = app
+                    .columns
+                    .listing(1)
+                    .and_then(|c| c.plugin_sort())
+                    .cloned();
+                assert!(!app.columns.sync_plugin_sort(1, plan, true, tx));
+                assert!(app.columns.has_pending_plugin_sort(1));
+                let _ = app.columns.flush_pending_plugin_sort(false, tx);
+                assert!(!app.columns.has_pending_plugin_sort(1));
+            });
+
+            // Moving focus left to non-Git parent column 0 hides footer-sort immediately,
+            // while column 1 stays sorted by Git status.
+            host.runtime().update(|_, tx| {
+                tx.focus(crate::columns::VIEW, false);
+            });
+            idle(&mut host);
+            press(&mut host, Key::Left, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| h.app().browser().active_depth() == Some(0)));
+            idle(&mut host);
+            assert!(super::active_plugin_sort(host.app(), 0).is_none());
+            assert!(!drawn(&host, "footer-sort"));
+            assert!(super::active_plugin_sort(host.app(), 1).is_some());
+
+            // Focus back on column 1: footer-sort reappears; view switch transfers ActivePluginSort to List!
+            press(&mut host, Key::Right, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| h.app().browser().active_depth() == Some(1)));
+            idle(&mut host);
+            assert!(drawn(&host, "footer-sort"));
+
+            switch_view(&mut host, "view-list");
+            assert!(host.run_until(PATIENCE, |h| {
+                shell::view_focus(h.app()) == Some(crate::list::VIEW)
+            }));
+            idle(&mut host);
+            let list_depth = host.app().browser().active_depth().unwrap();
+            assert!(super::active_plugin_sort(host.app(), list_depth).is_some());
+            assert_eq!(list_shown_names(&host), vec!["z_conflict.rs", "a_clean.rs"]);
+            assert!(drawn(&host, "footer-sort"));
         },
     );
 }

@@ -175,6 +175,32 @@ impl Listings {
         self.hits.as_ref().is_some_and(|(at, _)| *at == depth)
     }
 
+    /// Mutable access to column `depth`'s filter hits, when active.
+    pub(super) fn hits_mut(&mut self, depth: usize) -> Option<&mut Column> {
+        self.hits
+            .as_mut()
+            .filter(|(at, _)| *at == depth)
+            .map(|(_, hits)| hits)
+    }
+
+    /// Finds the directory location and row for entry `id` across open columns and active hits.
+    pub(super) fn location_and_row_for_id(
+        &self,
+        id: EntryId,
+    ) -> Option<(&Location, &crate::listing::Row)> {
+        if let Some((_, hits)) = &self.hits
+            && let Some(row) = hits.row_of(id)
+        {
+            return Some((hits.location(), row));
+        }
+        for col in self.columns.iter().rev() {
+            if let Some(row) = col.row_of(id) {
+                return Some((col.location(), row));
+            }
+        }
+        None
+    }
+
     pub(super) fn thumb_version(&self, depth: usize) -> u64 {
         let version = self.shown(depth).map_or(0, Column::thumb_version);
         let hits = u64::from(self.hits_at(depth)) << 63;

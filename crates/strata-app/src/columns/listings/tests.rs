@@ -92,3 +92,79 @@ fn hit_details_expose_relative_paths_only_on_filtered_recursive_column() {
     assert!(listings.take_hits().is_some());
     assert!(!listings.has_details(1) && listings.detail(1, 0).is_none());
 }
+
+#[test]
+fn hits_mut_applies_plugin_sort_updates_and_drop_hits_restores_sorted_column() {
+    use crate::listing::PluginSortPlan;
+    use crate::plugins::{
+        ComposedDirectoryAnnotation, annotations::compose::ComposedItemAnnotation,
+    };
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use strata_components::contract::EntrySource;
+    use strata_core::model::{NameComparison, SortDirection};
+    use strata_plugin_ir::ColumnCell;
+
+    let mut listings = Listings::translated(Worn::empty());
+    let mut base = Column::new(Location::local("/tmp/repo"), false, None);
+    base.apply(Edit::Replace(vec![
+        hit_row(EntryId::new(1), "/tmp/repo/a.rs", "a.rs"),
+        hit_row(EntryId::new(2), "/tmp/repo/z.rs", "z.rs"),
+    ]));
+    base.set_load(Load::Listed);
+    listings.columns.push(base);
+
+    let mut hits = Column::new(Location::local("/tmp/repo"), false, None);
+    hits.apply(Edit::Replace(vec![
+        hit_row(EntryId::new(1), "/tmp/repo/a.rs", "a.rs"),
+        hit_row(EntryId::new(2), "/tmp/repo/z.rs", "z.rs"),
+    ]));
+    hits.set_load(Load::Listed);
+    listings.show_hits(0, hits);
+
+    let col_id = "plugin:strata.git-status:status";
+    let mut cells = BTreeMap::new();
+    cells.insert(
+        col_id.to_owned(),
+        ColumnCell {
+            text: "Conflict".into(),
+            tone: None,
+            muted: false,
+            mono: false,
+            sort_rank: Some(70.0),
+            sort_text: None,
+        },
+    );
+    let mut items = BTreeMap::new();
+    items.insert(
+        "z.rs".to_owned(),
+        ComposedItemAnnotation {
+            cells,
+            ..ComposedItemAnnotation::default()
+        },
+    );
+    let plan = PluginSortPlan {
+        column_id: col_id.to_owned(),
+        direction: SortDirection::Descending,
+        default_sort_rank: Some(20.0),
+        folders_first: false,
+        name_comparison: NameComparison::default(),
+        annotation: Some(Arc::new(ComposedDirectoryAnnotation {
+            columns: Vec::new(),
+            header_badges: Vec::new(),
+            items,
+        })),
+    };
+
+    listings.columns[0].set_plugin_sort(Some(plan.clone()));
+    listings
+        .hits_mut(0)
+        .expect("hits")
+        .set_plugin_sort(Some(plan));
+    assert_eq!(listings.shown(0).unwrap().entry(0).name, "z.rs");
+    assert_eq!(listings.shown(0).unwrap().entry(1).name, "a.rs");
+
+    assert_eq!(listings.drop_hits(), Some(0));
+    assert_eq!(listings.shown(0).unwrap().entry(0).name, "z.rs");
+    assert_eq!(listings.shown(0).unwrap().entry(1).name, "a.rs");
+}

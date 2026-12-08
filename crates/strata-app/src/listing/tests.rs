@@ -260,3 +260,180 @@ fn thumbnail_keys_versions_and_not_responding() {
     c.set_not_responding(true);
     assert!(c.not_responding());
 }
+
+fn ranked_annotation(
+    col_id: &str,
+    entries: &[(&str, Option<f64>, Option<&str>)],
+) -> std::sync::Arc<crate::plugins::ComposedDirectoryAnnotation> {
+    use crate::plugins::annotations::compose::ComposedItemAnnotation;
+    use std::collections::BTreeMap;
+    use strata_plugin_ir::ColumnCell;
+    let mut items = BTreeMap::new();
+    for &(name, rank, sort_text) in entries {
+        let mut cells = BTreeMap::new();
+        cells.insert(
+            col_id.to_owned(),
+            ColumnCell {
+                text: sort_text.unwrap_or("").to_owned(),
+                tone: None,
+                muted: false,
+                mono: false,
+                sort_rank: rank,
+                sort_text: sort_text.map(str::to_owned),
+            },
+        );
+        items.insert(
+            name.to_owned(),
+            ComposedItemAnnotation {
+                cells,
+                ..ComposedItemAnnotation::default()
+            },
+        );
+    }
+    std::sync::Arc::new(crate::plugins::ComposedDirectoryAnnotation {
+        columns: Vec::new(),
+        header_badges: Vec::new(),
+        items,
+    })
+}
+
+#[test]
+fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_append_refill() {
+    use super::PluginSortPlan;
+    use strata_core::model::{NameComparison, SortDirection};
+
+    let ids = Ids::default();
+    let col_id = "plugin:strata.git-status:status";
+    let mut c = col(
+        &ids,
+        &[
+            "clean.rs",
+            "ignored.log",
+            "conflict.rs",
+            "modified.rs",
+            "dir_clean/",
+        ],
+    );
+    let prefs = ViewPreferences {
+        folders_first: true,
+        ..ViewPreferences::default()
+    };
+    assert!(c.set_grouping(Some(prefs)) && c.is_grouped());
+
+    let ann = ranked_annotation(
+        col_id,
+        &[
+            ("conflict.rs", Some(70.0), None),
+            ("modified.rs", Some(60.0), None),
+            ("ignored.log", Some(10.0), None),
+        ],
+    );
+    let plan = PluginSortPlan {
+        column_id: col_id.to_owned(),
+        direction: SortDirection::Descending,
+        default_sort_rank: Some(20.0),
+        folders_first: true,
+        name_comparison: NameComparison::default(),
+        annotation: Some(ann.clone()),
+    };
+    assert!(c.set_plugin_sort(Some(plan.clone())));
+    assert!(!c.is_grouped(), "plugin sort suppresses type grouping");
+    assert!(c.group_runs().is_empty());
+    // Descending: Conflict(70) > Modified(60) > Clean(default=20, folders_first) > Ignored(10).
+    assert_eq!(
+        shown(&c),
+        vec![
+            "conflict.rs",
+            "modified.rs",
+            "dir_clean",
+            "clean.rs",
+            "ignored.log"
+        ]
+    );
+    for i in 0..c.len() {
+        assert_eq!(c.index_of(c.id_at(i)), Some(i));
+    }
+
+    // Appending new rows maintains sorted order and valid reverse index.
+    let ann_with_staged = ranked_annotation(
+        col_id,
+        &[
+            ("conflict.rs", Some(70.0), None),
+            ("modified.rs", Some(60.0), None),
+            ("staged.rs", Some(50.0), None),
+            ("ignored.log", Some(10.0), None),
+        ],
+    );
+    assert!(c.set_plugin_sort(Some(PluginSortPlan {
+        annotation: Some(ann_with_staged.clone()),
+        ..plan.clone()
+    })));
+    c.apply(Edit::Insert(vec![(
+        c.rows.len(),
+        rows(&ids, &["staged.rs"]),
+    )]));
+    assert_eq!(
+        shown(&c),
+        vec![
+            "conflict.rs",
+            "modified.rs",
+            "staged.rs",
+            "dir_clean",
+            "clean.rs",
+            "ignored.log"
+        ]
+    );
+    for i in 0..c.len() {
+        assert_eq!(c.index_of(c.id_at(i)), Some(i));
+    }
+
+    // Refill updating native_name (even with same display_name) re-indexes into its new rank slot.
+    let clean_pos = c.position_of(ids.of(&entry("clean.rs").location)).unwrap();
+    let renamed_native = FileEntry {
+        native_name: "conflict.rs".into(),
+        display_name: "clean.rs".to_owned(),
+        ..entry("clean.rs")
+    };
+    c.apply(Edit::Refill(vec![(
+        clean_pos,
+        Row::of_with_id(&renamed_native, ids.of(&entry("clean.rs").location)),
+    )]));
+    assert_eq!(c.rows[clean_pos].native_name(), "conflict.rs");
+    assert_eq!(shown(&c)[0], "clean.rs");
+    assert_eq!(shown(&c)[1], "conflict.rs");
+
+    // Unranked (None) items always sort after ranked items in both Ascending and Descending.
+    let mut unranked = col(&ids, &["unranked.txt", "b.txt", "a.txt"]);
+    let sparse_ann = ranked_annotation(
+        col_id,
+        &[
+            ("a.txt", Some(1.0), Some("item2")),
+            ("b.txt", Some(2.0), Some("item10")),
+        ],
+    );
+    for (dir, expected) in [
+        (
+            SortDirection::Ascending,
+            vec!["a.txt", "b.txt", "unranked.txt"],
+        ),
+        (
+            SortDirection::Descending,
+            vec!["b.txt", "a.txt", "unranked.txt"],
+        ),
+    ] {
+        unranked.set_plugin_sort(Some(PluginSortPlan {
+            column_id: col_id.to_owned(),
+            direction: dir,
+            default_sort_rank: None,
+            folders_first: false,
+            name_comparison: NameComparison::default(),
+            annotation: Some(sparse_ann.clone()),
+        }));
+        assert_eq!(shown(&unranked), expected, "{dir:?}");
+    }
+
+    // Clearing plugin sort restores grouping immediately.
+    assert!(c.set_plugin_sort(None));
+    assert!(c.is_grouped());
+    assert!(!c.group_runs().is_empty());
+}

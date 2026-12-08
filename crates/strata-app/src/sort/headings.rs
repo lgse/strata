@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
+use rune::Tx;
 use strata_components::list_table::{ColumnId, SortDir, SortIntent, SortShown};
 use strata_core::model::{SortDirection, SortKey};
 
+use super::plugin;
 use crate::App;
 
 /// The headings that sort, by their column ids (`ListColumnId`'s serde names), and their keys.
@@ -23,6 +25,15 @@ pub(crate) fn sortable(id: &str) -> bool {
 
 pub(crate) fn shown(app: &App) -> Option<SortShown> {
     let depth = app.browser.active_depth()?;
+    if let Some(active) = plugin::active_for(app, depth) {
+        return Some(SortShown {
+            column: active.column_id.clone(),
+            dir: match active.direction {
+                SortDirection::Ascending => SortDir::Ascending,
+                SortDirection::Descending => SortDir::Descending,
+            },
+        });
+    }
     let prefs = app.browser.column_preferences(depth)?;
     let (column, _) = SORTED_BY.iter().find(|(_, key)| *key == prefs.sort_key)?;
     let dir = match prefs.sort_direction {
@@ -35,20 +46,38 @@ pub(crate) fn shown(app: &App) -> Option<SortShown> {
     })
 }
 
-/// A heading's click: the browser sorts the column by its field, in the direction asked.
-pub(crate) fn pressed(app: &mut App, intent: SortIntent) {
+/// A heading's click: activates/flips a plugin column sort or sorts the browser by a built-in field.
+pub(crate) fn pressed(app: &mut App, intent: SortIntent, tx: &mut Tx) {
     let Some(depth) = app.browser.active_depth() else {
-        return;
-    };
-    let Some((_, key)) = SORTED_BY
-        .iter()
-        .find(|(column, _)| *column == intent.column.as_str())
-    else {
         return;
     };
     let direction = match intent.dir {
         SortDir::Ascending => SortDirection::Ascending,
         SortDir::Descending => SortDirection::Descending,
     };
+    if intent.column.as_str().starts_with("plugin:") {
+        let target = app
+            .list
+            .plugin_columns()
+            .iter()
+            .find(|col| col.sortable && col.column_id == intent.column.as_str())
+            .cloned()
+            .or_else(|| {
+                plugin::sortable_columns_for(app, depth)
+                    .into_iter()
+                    .find(|col| col.column_id == intent.column.as_str())
+            });
+        if let Some(col) = target {
+            plugin::activate(app, depth, &col, direction, tx);
+        }
+        return;
+    }
+    let Some((_, key)) = SORTED_BY
+        .iter()
+        .find(|(column, _)| *column == intent.column.as_str())
+    else {
+        return;
+    };
+    plugin::clear_at(app, depth, tx);
     app.browser.clone().set_sort(depth, *key, direction);
 }

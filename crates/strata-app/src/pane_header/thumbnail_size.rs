@@ -152,7 +152,10 @@ pub(crate) fn build(app: &App, frame: &mut Frame<'_, App>) {
         kind: Kind::Dialog,
         label: labels.title.clone(),
         min_width: 220.0 + 2.0 * look.space.lg,
-        stops: stops(app),
+        stops: stops(app)
+            .into_iter()
+            .map(std::borrow::Cow::Borrowed)
+            .collect(),
         own_arrows: &[SLIDER],
         listing: shell::view_focus(app),
         viewports: shell::listing_viewports(app),

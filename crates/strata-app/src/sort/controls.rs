@@ -8,10 +8,13 @@ use strata_core::{
 };
 use strata_kit::icons::IconName;
 
-use super::{Opener, open_at, toggle};
+use super::{Opener, active_plugin_sort, open_at, plugin, toggle};
 use crate::{App, buttons};
 
 pub(crate) fn direction_enabled(app: &App, depth: usize) -> bool {
+    if active_plugin_sort(app, depth).is_some() {
+        return true;
+    }
     let prefs = app.browser.column_preferences(depth).unwrap_or_default();
     !matches!(prefs.sort_key, SortKey::DeviceOrder | SortKey::Unsorted)
 }
@@ -61,30 +64,44 @@ fn menu_button(app: &App, depth: usize, anchor: &str) -> El {
 
 fn direction_button(app: &App, depth: usize) -> El {
     let look = &app.look;
-    let prefs = app.browser.column_preferences(depth).unwrap_or_default();
-    let descending = prefs.sort_direction == SortDirection::Descending;
+    let (descending, fixed, name) = if let Some(active) = active_plugin_sort(app, depth) {
+        let descending = active.direction == SortDirection::Descending;
+        let label = tr(if descending {
+            "Descending — click to reverse"
+        } else {
+            "Ascending — click to reverse"
+        });
+        (descending, false, label)
+    } else {
+        let prefs = app.browser.column_preferences(depth).unwrap_or_default();
+        let descending = prefs.sort_direction == SortDirection::Descending;
+        let fixed = matches!(prefs.sort_key, SortKey::DeviceOrder | SortKey::Unsorted);
+        let label = tr(if prefs.sort_key == SortKey::Unsorted {
+            "Unsorted"
+        } else if fixed {
+            "Device order follows discovery; choose a sort field to reverse its direction"
+        } else if descending {
+            "Descending — click to reverse"
+        } else {
+            "Ascending — click to reverse"
+        });
+        (descending, fixed, label)
+    };
     let icon = if descending {
         IconName::SortDescending
     } else {
         IconName::SortAscending
     };
-    let fixed = matches!(prefs.sort_key, SortKey::DeviceOrder | SortKey::Unsorted);
-    let name = tr(if prefs.sort_key == SortKey::Unsorted {
-        "Unsorted"
-    } else if fixed {
-        "Device order follows discovery; choose a sort field to reverse its direction"
-    } else if descending {
-        "Descending — click to reverse"
-    } else {
-        "Ascending — click to reverse"
-    });
     header::action(look, icon, &name)
         .disabled(fixed)
-        .on_press_tx(move |app: &mut App, _: &mut Tx| reverse(app, depth))
+        .on_press_tx(move |app: &mut App, tx: &mut Tx| reverse(app, depth, tx))
         .build(&look.accent_icon_kit())
 }
 
-fn reverse(app: &mut App, depth: usize) {
+fn reverse(app: &mut App, depth: usize, tx: &mut Tx) {
+    if plugin::flip_direction(app, depth, tx) {
+        return;
+    }
     let browser = app.browser.clone();
     let prefs = browser.column_preferences(depth).unwrap_or_default();
     if prefs.sort_key == SortKey::DeviceOrder {

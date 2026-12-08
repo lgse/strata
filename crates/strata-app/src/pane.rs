@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 use strata_components::{
     collection::{
@@ -15,7 +15,7 @@ use strata_fs::app::Browser;
 use crate::{
     events::{Added, Change, Marks, Moved},
     handover::{self, Held, Kept, Moving, Shown},
-    listing::{Column, Edit, Load, PendingName, RowFilter},
+    listing::{Column, Edit, Load, PendingName, PluginSortPlan, RowFilter},
     slots::Worn,
 };
 
@@ -78,6 +78,8 @@ pub(crate) struct Pane {
     /// Where each folder was left, for when it shows again.
     restore: Restore,
     restored: Option<Held>,
+    /// Deferred plugin-sort updates per depth while an inline rename or drag/marquee is active.
+    pending_plugin_sort: BTreeMap<usize, Option<PluginSortPlan>>,
 }
 
 fn groups_of(column: &Column) -> Groups {
@@ -118,6 +120,7 @@ impl Pane {
             grouped: false,
             restore: Restore::default(),
             restored: None,
+            pending_plugin_sort: BTreeMap::new(),
         }
     }
 
@@ -258,6 +261,7 @@ impl Pane {
         match change {
             Change::Reset => {
                 self.columns.clear();
+                self.pending_plugin_sort.clear();
                 self.show(None, false, tx);
             }
             Change::Truncated { len, active, .. } => self.truncate(len, active, tx),
@@ -286,7 +290,7 @@ impl Pane {
 
     fn regroup(&mut self) {
         let column = self.shown.and_then(|depth| self.columns.get(depth));
-        match column.filter(|column| column.grouping().is_some()) {
+        match column.filter(|column| column.is_grouped()) {
             Some(column) => {
                 self.collection.set_groups(groups_of(column));
                 self.grouped = true;
@@ -362,6 +366,7 @@ impl Pane {
 
     fn truncate(&mut self, len: usize, active: Option<usize>, tx: &mut rune::Tx) {
         self.columns.truncate(len);
+        self.pending_plugin_sort.retain(|&depth, _| depth < len);
         match active.filter(|active| *active < len) {
             Some(active) if self.shown != Some(active) => self.show(Some(active), false, tx),
             Some(_) => {}
@@ -381,6 +386,7 @@ impl Pane {
             not_responding,
         } = added;
         self.columns.truncate(depth);
+        self.pending_plugin_sort.retain(|&d, _| d < depth);
         // The browser adds columns in order, each after the last.
         if self.columns.len() != depth {
             return;
@@ -713,6 +719,83 @@ impl Pane {
 
     pub(crate) fn cancel_restore(&mut self) {
         self.collection.cancel_restore();
+    }
+
+    /// Applies or defers a [`PluginSortPlan`] on column `depth`, preserving selection and cursor
+    /// by `EntryId` without resetting scroll position.
+    pub(crate) fn set_plugin_sort(
+        &mut self,
+        depth: usize,
+        plan: Option<PluginSortPlan>,
+        defer: bool,
+        tx: &mut rune::Tx,
+    ) -> bool {
+        if defer || self.collection.selection.in_band() {
+            if self.columns.get(depth).is_some() {
+                self.pending_plugin_sort.insert(depth, plan);
+            }
+            return false;
+        }
+        self.pending_plugin_sort.remove(&depth);
+        let Some(column) = self.columns.get_mut(depth) else {
+            return false;
+        };
+        if !column.set_plugin_sort(plan) {
+            return false;
+        }
+        if self.shown == Some(depth) {
+            self.sync(tx);
+            if let Some(column) = self.columns.get(depth) {
+                self.collection.note_selection(column);
+            }
+        }
+        true
+    }
+
+    /// Flushes any deferred plugin-sort updates once rename, drag, and marquee gestures end.
+    pub(crate) fn flush_pending_plugin_sort(&mut self, defer: bool, tx: &mut rune::Tx) -> bool {
+        if defer || self.collection.selection.in_band() || self.pending_plugin_sort.is_empty() {
+            return false;
+        }
+        let pending = std::mem::take(&mut self.pending_plugin_sort);
+        let mut changed = false;
+        for (depth, plan) in pending {
+            changed |= self.set_plugin_sort(depth, plan, false, tx);
+        }
+        changed
+    }
+
+    /// Clears plugin sorting on every column in this pane immediately.
+    pub(crate) fn clear_plugin_sorts(&mut self, tx: &mut rune::Tx) -> bool {
+        self.pending_plugin_sort.clear();
+        let mut changed = false;
+        for depth in 0..self.columns.len() {
+            if let Some(column) = self.columns.get_mut(depth)
+                && column.set_plugin_sort(None)
+            {
+                changed = true;
+            }
+        }
+        if changed && let Some(depth) = self.shown {
+            self.sync(tx);
+            if let Some(column) = self.columns.get(depth) {
+                self.collection.note_selection(column);
+            }
+        }
+        changed
+    }
+
+    /// Clears plugin sorting on a parked tab without requiring a live `Tx`.
+    pub(crate) fn clear_plugin_sorts_parked(&mut self) {
+        self.pending_plugin_sort.clear();
+        for column in &mut self.columns {
+            column.set_plugin_sort(None);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_plugin_sort(&self, depth: usize) -> bool {
+        self.pending_plugin_sort.contains_key(&depth)
     }
 }
 

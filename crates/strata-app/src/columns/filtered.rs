@@ -91,11 +91,20 @@ impl Columns {
         self.listings.describe_hits(paths, details);
     }
 
-    pub(crate) fn show_hits(&mut self, depth: usize, update: HitsUpdate, tx: &mut Tx) {
+    pub(crate) fn show_hits(&mut self, depth: usize, mut update: HitsUpdate, tx: &mut Tx) {
         if depth >= self.open() {
             return;
         }
         let revealed = self.relocate_hit(depth, &update);
+        if let Some(plan) = self
+            .listings
+            .columns
+            .get(depth)
+            .and_then(Column::plugin_sort)
+            .cloned()
+        {
+            update.hits.set_plugin_sort(Some(plan));
+        }
         self.listings.show_hits(depth, update.hits);
         if let Some(state) = self.state.column_mut(depth) {
             state.collection.cancel_restore();
@@ -237,7 +246,7 @@ impl Columns {
         Some(&self.state.column(depth)?.collection)
     }
 
-    fn note(&mut self, depth: usize) {
+    pub(super) fn note(&mut self, depth: usize) {
         if let (Some(shown), Some(state)) =
             (self.listings.shown(depth), self.state.column_mut(depth))
         {
