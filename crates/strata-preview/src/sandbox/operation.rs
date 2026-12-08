@@ -83,6 +83,30 @@ impl PdfRenderSize {
     }
 }
 
+/// The box a zoomed still-image preview renders into, in pixels a side.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ImageRenderEdge(u32);
+
+impl ImageRenderEdge {
+    /// The edge of the default still-image preview.
+    pub const DEFAULT: u32 = 800;
+    /// Large enough to inspect detail, small enough that a render stays within
+    /// `MAX_OUTPUT_BYTES` even stored uncompressed.
+    pub const MAX: u32 = 2_560;
+
+    pub fn new(edge: u32) -> Self {
+        Self(edge.clamp(Self::DEFAULT, Self::MAX))
+    }
+
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+const _: () = assert!(
+    (ImageRenderEdge::MAX as u64) * (ImageRenderEdge::MAX as u64) * 4 < super::MAX_OUTPUT_BYTES
+);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CoverFormat {
     Cbz,
@@ -158,6 +182,8 @@ pub enum ParseOperation {
     ThumbnailCover(CoverFormat),
     PreviewCover(CoverFormat),
     PreviewImage,
+    /// A still image rendered sharper than [`Self::PreviewImage`], for a zoomed preview.
+    PreviewImageAt(ImageRenderEdge),
     PreviewRaw,
     InspectImage,
     ConvertImage,
@@ -200,6 +226,7 @@ impl ParseOperation {
             Self::ThumbnailCover(_) => "thumbnail-cover",
             Self::PreviewCover(_) => "preview-cover",
             Self::PreviewImage => "preview-image",
+            Self::PreviewImageAt(_) => "preview-image-at",
             Self::PreviewRaw => "preview-raw",
             Self::InspectImage => "inspect-image",
             Self::ConvertImage => "convert-image",
@@ -292,6 +319,10 @@ impl ParseOperation {
             | Self::DocumentMermaid
             | Self::DocumentMath { .. } => Some((800, 800, 800 * 800)),
             Self::PreviewPdf(size) => Some(size.image_limits()),
+            Self::PreviewImageAt(edge) => {
+                let edge = edge.get();
+                Some((edge, edge, u64::from(edge) * u64::from(edge)))
+            }
             Self::PreviewModel(render) => {
                 let size = MediaPreviewSize::new(render.size.width, render.size.height);
                 Some((size.width as u32, size.height as u32, 1280 * 1280))
@@ -318,6 +349,7 @@ impl ParseOperation {
             | Self::ThumbnailRaw
             | Self::ThumbnailPdf
             | Self::PreviewImage
+            | Self::PreviewImageAt(_)
             | Self::PreviewRaw
             | Self::RawMetadata
             | Self::PreviewPdf(_)

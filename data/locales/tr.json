@@ -1464,6 +1464,7 @@
   "PDF document": "PDF belgesi",
   "Page %{page} of %{pages}": "Sayfa %{page} / %{pages}",
   "Page %{page} of %{pages}, %{zoom}%": "Sayfa %{page} / %{pages}, %%{zoom}",
+  "%{zoom}%": "%%{zoom}",
   "Page navigation": "Sayfa gezinmesi",
   "Page %{input} / %{pages}": "Sayfa %{input} / %{pages}",
   "Go to page": "Sayfaya git",

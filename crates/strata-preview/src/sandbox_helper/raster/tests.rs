@@ -131,21 +131,34 @@ fn webp_orientations_and_preview_image_report_oriented_source_dimensions() {
                 .dimensions,
             Some(exp_src)
         );
-        if oneshot {
+        if !oneshot {
+            continue;
+        }
+        // A zoomed render asks for an edge, held between the default preview and the cap.
+        for (operation, value, exp_png) in [
+            ("preview-image", "0", exp_png),
+            ("preview-image-at", "1", exp_png),
+            ("preview-image-at", "1600", (1600, 133)),
+            ("preview-image-at", "99999", (2400, 200)),
+        ] {
             let od = tempfile::tempdir().expect("od");
             let out = od.path().join("result.png");
             let args: Vec<String> = [
-                "preview-image",
+                operation,
                 &p.to_string_lossy(),
                 &out.to_string_lossy(),
-                "0",
+                value,
                 "software",
             ]
             .into_iter()
             .map(str::to_owned)
             .collect();
             run(&args).expect("run");
-            assert_eq!(png_dim(&std::fs::read(&out).expect("png")), Some(exp_png));
+            assert_eq!(
+                png_dim(&std::fs::read(&out).expect("png")),
+                Some(exp_png),
+                "{operation} {value}"
+            );
             assert_eq!(
                 std::fs::read_to_string(od.path().join("result.meta")).expect("m"),
                 format!("{} {}", exp_src.0, exp_src.1)

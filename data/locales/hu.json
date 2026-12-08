@@ -1464,6 +1464,7 @@
   "PDF document": "PDF-dokumentum",
   "Page %{page} of %{pages}": "%{page}. oldal / %{pages}",
   "Page %{page} of %{pages}, %{zoom}%": "%{page}. oldal / %{pages}, %{zoom}%",
+  "%{zoom}%": "%{zoom}%",
   "Page navigation": "Oldalnavigáció",
   "Page %{input} / %{pages}": "%{input} / %{pages}. oldal",
   "Go to page": "Ugrás oldalra",

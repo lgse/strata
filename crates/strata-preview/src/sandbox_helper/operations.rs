@@ -8,7 +8,9 @@ use super::{
     raster::{render_camera_raw, render_camera_raw_preview, render_raw},
     raw_metadata, render_media, route, run_archive_list, write_media_metadata,
 };
-use crate::sandbox::{CoverFormat, DocumentFormat, MAX_OUTPUT_BYTES, MediaPreviewBackend};
+use crate::sandbox::{
+    CoverFormat, DocumentFormat, ImageRenderEdge, MAX_OUTPUT_BYTES, MediaPreviewBackend,
+};
 
 /// One parsed `[operation, input, output, value, media_backend]` invocation.
 pub(super) struct Request<'a> {
@@ -215,6 +217,7 @@ const RENDERS: &[(&[&str], Render)] = &[
         Ok(archive_cover::render(request.input, request.cover_format()?, 800)?.into())
     }),
     (&["preview-image", "document-image"], preview_image),
+    (&["preview-image-at"], preview_image_at),
     (&["document-mermaid"], |request| {
         Ok(document_media::mermaid(request.input)?.into())
     }),
@@ -239,7 +242,19 @@ fn size_metadata(size: Option<(i32, i32)>) -> Option<String> {
 }
 
 fn preview_image(request: &Request<'_>) -> Result<Rendered, String> {
-    let rendered = document_media::image_with_size(request.input, 800)?;
+    image_preview(request, ImageRenderEdge::DEFAULT)
+}
+
+fn preview_image_at(request: &Request<'_>) -> Result<Rendered, String> {
+    let edge = request
+        .value
+        .parse::<u32>()
+        .map_err(|_| "Invalid preview helper size or page".to_owned())?;
+    image_preview(request, ImageRenderEdge::new(edge).get())
+}
+
+fn image_preview(request: &Request<'_>, edge: u32) -> Result<Rendered, String> {
+    let rendered = document_media::image_with_size(request.input, edge)?;
     Ok(Rendered {
         png: rendered.png,
         metadata: size_metadata(rendered.source_size),

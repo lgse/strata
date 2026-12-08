@@ -1464,6 +1464,7 @@
   "PDF document": "PDF 文書",
   "Page %{page} of %{pages}": "%{page} / %{pages} ページ",
   "Page %{page} of %{pages}, %{zoom}%": "%{page} / %{pages} ページ、%{zoom}%",
+  "%{zoom}%": "%{zoom}%",
   "Page navigation": "ページ移動",
   "Page %{input} / %{pages}": "%{input} / %{pages} ページ",
   "Go to page": "指定ページへ移動",
