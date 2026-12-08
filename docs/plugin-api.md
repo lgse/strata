@@ -1,8 +1,9 @@
 # Strata Plugin API Reference
 
-This document is the normative reference for authoring Strata Luau preview and
-directory-annotation plugins (`api_version = 1..=2`). For a quick-start guide
-and overview of bundled first-party plugins, see [Strata plugins](plugins.md).
+This document is the normative reference for authoring Strata Luau preview,
+directory-annotation, and sidebar plugins (`api_version = 1..=3`). For a
+quick-start guide and overview of bundled first-party plugins, see
+[Strata plugins](plugins.md).
 
 ## Contents
 
@@ -24,19 +25,21 @@ and overview of bundled first-party plugins, see [Strata plugins](plugins.md).
 | Constant / Symbol | Value | Purpose |
 | --- | --- | --- |
 | `MIN_SUPPORTED_PLUGIN_API_VERSION` | `1` | Lowest `manifest.toml` `api_version` accepted by Strata |
-| `CURRENT_PLUGIN_API_VERSION` | `2` | Current `manifest.toml` `api_version` and runtime contract |
-| `strata.api_version` | `2` | Integer exposed at runtime for Luau feature detection |
+| `CURRENT_PLUGIN_API_VERSION` | `3` | Current `manifest.toml` `api_version` and runtime contract |
+| `strata.api_version` | `3` | Integer exposed at runtime for Luau feature detection |
 
 Every `manifest.toml` **must** declare `api_version` as a positive integer
 within `MIN_SUPPORTED_PLUGIN_API_VERSION..=CURRENT_PLUGIN_API_VERSION`
-(currently `1..=2`). `api_version` versions both the `manifest.toml` schema and
+(currently `1..=3`). `api_version` versions both the `manifest.toml` schema and
 the `strata.*` / `ui.*` runtime contract. Existing `api_version = 1` preview
-plugins continue to load unchanged; plugins declaring `"annotations"` in
-`kinds` **must** declare `api_version >= 2`.
+and `api_version = 2` annotation plugins continue to load unchanged; plugins
+declaring `"annotations"` in `kinds` **must** declare `api_version >= 2`, and
+plugins declaring `"sidebar"` in `kinds` or `"unix_http"` in `capabilities`
+**must** declare `api_version >= 3`.
 
 - **Compatibility & error isolation:** A missing `api_version` fails TOML
   parsing; an unsupported integer fails semantic validation with the supported
-  range (`1..=2`). Only the offending plugin transitions to `Error` health
+  range (`1..=3`). Only the offending plugin transitions to `Error` health
   (recorded under its directory name with `version = "0.0.0"`, `api_version = 0`)
   so it remains visible for inspection in **Settings → Plugins** without
   blocking other plugins.
@@ -112,15 +115,17 @@ filesystem watcher (`notify`) on the **user plugins directory**
 | `id` | `string` | Yes | — | Non-empty ASCII matching `[A-Za-z0-9._-]`; cannot be `"."` or `".."`. |
 | `name` | `string` | Yes | — | Non-empty after trimming whitespace. Displayed in Settings and error cards. |
 | `version` | `string` | Yes | — | Non-empty after trimming whitespace. |
-| `api_version` | `integer` (`u32`) | Yes | — | Must be in `1..=2`. `"annotations"` plugins require `api_version >= 2`. |
+| `api_version` | `integer` (`u32`) | Yes | — | Must be in `1..=3`. `"annotations"` requires `api_version >= 2`; `"sidebar"` and `"unix_http"` require `api_version >= 3`. |
 | `default_enabled` | `boolean` | No | `false` | Initial enabled state for **Bundled** plugins when `plugins.toml` has no explicit override (ignored for user plugins). |
 | `description` | `string` | No | `""` | Short summary shown in Settings → Plugins (falls back to `id` if empty). |
 | `entry` | `string` | No | `"init.luau"` | Non-empty relative POSIX path inside the plugin directory. Rejects NUL bytes, `\`, absolute paths, `..`, paths without a normal component, and symlinks escaping the plugin directory. |
-| `kinds` | `string[]` | Yes | — | Must be non-empty. Supported values: `"preview"` (alias `"Preview"`) and `"annotations"` (alias `"Annotations"`). A plugin may declare both. |
+| `kinds` | `string[]` | Yes | — | Must be non-empty. Supported values: `"preview"` (alias `"Preview"`), `"annotations"` (alias `"Annotations"`), and `"sidebar"` (alias `"Sidebar"`). A plugin may declare multiple kinds. |
 | `capabilities` | `string[]` | No | `[]` | Requested host capabilities (see table below). |
 | `[preview]` | `table` | If `"preview"` in `kinds` | `none` | File matching rules and precedence metadata. |
 | `[annotations]` | `table` | No | `none` | Directory marker matching, watch paths, exclusion setting, and declarative List view columns (`api_version >= 2`). |
 | `[process]` | `table` | No | `none` | Subprocess mount scope and command allowlist (requires `"process"` in `capabilities`). |
+| `[sidebar]` | `table` | If `"sidebar"` in `kinds` | `none` | Sidebar section declarations, ordering priority, and optional polling interval (`api_version >= 3`; rejected if `"sidebar"` is not in `kinds`). |
+| `[unix_http]` | `table` | If `"unix_http"` in `capabilities` | `none` | Allowlisted Unix domain sockets and HTTP GET paths (`api_version >= 3`; rejected if `"unix_http"` is not in `capabilities`). |
 | `[defaults]` | `table` | No | `{}` | Default configuration values merged beneath user overrides in `plugins.toml`. |
 | `[[settings_schema]]` | `table[]` | No | `[]` | Declarative Settings UI schema fields. |
 
@@ -131,10 +136,11 @@ scoped to the active file and requires **no** capability.
 
 | Capability | Accepted Alias | Unlocks |
 | --- | --- | --- |
-| `"clipboard"` | `"Clipboard"` | `strata.clipboard.copy` |
+| `"clipboard"` | `"Clipboard"` | `strata.clipboard.copy`, sidebar `copy_text` actions and `SidebarActionResult.copy_text` |
 | `"fs"` | `"Fs"` | Read-only `strata.fs.*` and unrestricted `ImageSource::Path` decoding |
 | `"process"` | `"Process"` | `strata.process.run` (always jailed inside `bwrap`) |
 | `"timer"` | `"Timer"` | `strata.timer.after_ms`, `strata.timer.cancel` |
+| `"unix_http"` | `"UnixHttp"` | Read-only `strata.unix_http.get` over `[unix_http]` allowlisted local sockets (`api_version >= 3`) |
 
 ### `[preview]` matcher semantics
 
@@ -199,6 +205,36 @@ scope and optional program allowlist for `strata.process.run`.
 | `scope` | `"active_file" \| "directory" \| "ancestor_root"` | `"active_file"` | `"active_file"` binds only the previewed file at `/input/<name>`; `"directory"` binds the active directory read-only at `/workspace`; `"ancestor_root"` binds `scope_root` read-only at `/workspace` (requires non-empty `[annotations].ancestor_markers`). |
 | `allowed_programs` | `string[]` | `[]` | Up to `8` single command names matching `[A-Za-z0-9._+-]`. When non-empty, `strata.process.run` rejects any program not listed. |
 
+### `[sidebar]` & `[[sidebar.sections]]` (`api_version = 3`)
+
+Required whenever `"sidebar"` is declared in `kinds` (and rejected otherwise).
+Requires `api_version >= 3`.
+
+| Field | Type | Default | Validation & Semantics |
+| --- | --- | --- | --- |
+| `priority` | `integer` (`i32`) | `0` | Ordering across sidebar plugins (higher appears earlier; ties broken by `plugin_id ASC`, then `section_id ASC`). At most `8` sections compose globally (`MAX_SIDEBAR_SECTIONS_GLOBAL`). |
+| `refresh_interval_ms` | `integer?` (`u64`) | `none` | Optional periodic background polling interval in `5,000..=3,600,000` ms (`MIN_SIDEBAR_REFRESH_INTERVAL_MS..=MAX_SIDEBAR_REFRESH_INTERVAL_MS`). When omitted, refreshes only on startup, config change, focus, manual refresh, or action result. |
+| `[[sidebar.sections]]` | `SidebarSectionDeclaration[]` | *(required)* | Between `1` and `4` sections per plugin (`MAX_SIDEBAR_SECTIONS_PER_PLUGIN`). |
+
+#### `[[sidebar.sections]]` fields
+
+| Field | Type | Default | Validation & Semantics |
+| --- | --- | --- | --- |
+| `id` | `string` | *(required)* | `1..=32` ASCII chars matching `[a-z0-9_-]` (forbids `/` and `:`), unique within the plugin. |
+| `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated via `tr()` for bundled plugins. |
+| `default_collapsed` | `boolean` | `false` | Initial collapse state when no override is stored in `plugins.toml`. |
+| `hide_when_empty` | `boolean` | `true` | Hides the section **only** when `items` is empty **and** `error_text` is `nil`. |
+
+### `[unix_http]` policy (`api_version = 3`)
+
+Required whenever `"unix_http"` is declared in `capabilities` (and rejected
+otherwise). Requires `api_version >= 3`.
+
+| Field | Type | Validation & Semantics |
+| --- | --- | --- |
+| `allowed_sockets` | `string[]` | `1..=8` (`MAX_ALLOWED_UNIX_SOCKETS`) clean absolute POSIX socket paths, each `<= 107` bytes (`sockaddr_un.sun_path` limit minus NUL). Rejects leading `@` (abstract sockets), NUL, whitespace, control chars, `\`, `.` / `..`, `//`, trailing `/`, reserved system prefixes (`/proc`, `/dev`, `/sys`, `/etc`, `/usr`, `/bin`, `/lib`, `/lib64`, `/boot`, `/root`), and sensitive desktop/session IPC components (`bus`, `wayland-*`, `pipewire-*`, `pulse`, `gnupg`, `keyring`, `ssh-agent*`, `gcr`, `at-spi*`). |
+| `allowed_paths` | `string[]` | `1..=16` (`MAX_ALLOWED_UNIX_HTTP_PATHS`) exact HTTP GET request paths, each starting with `/`, `<= 256` bytes, printable ASCII without whitespace, NUL, CR, LF, `?`, `#`, `%`, `\`, `//`, `/./`, or `/../` / trailing `/..`. |
+
 ### `[[settings_schema]]` & `plugins.toml` storage
 
 Each `[[settings_schema]]` entry defines a setting control rendered in
@@ -246,13 +282,17 @@ max_entries = 100
 visible = true
 width = 110
 after = "name"
+
+[plugins."strata.tailscale-sftp".sidebar_sections]
+tailscale = false
 ```
 
 At runtime, `[plugins.<id>.settings]` is shallow-merged on top of the
 manifest's `[defaults]` table before being exposed via `ctx.config`,
 `panel_ctx.config`, and `strata.config.get()`. Clicking **Reset to defaults**
 in Settings clears `[plugins.<id>.settings]` while preserving per-column layout
-overrides under `[plugins.<id>.columns.<col_id>]`.
+overrides under `[plugins.<id>.columns.<col_id>]` and sidebar collapse state
+under `[plugins.<id>.sidebar_sections]`.
 
 ---
 
@@ -386,6 +426,8 @@ All Rust `None` and JSON `null` values serialize to Luau `nil`.
 | `M.on_config_change` | `(state: State, config: JsonObject)` | 50 ms | Called live when plugin settings change in Settings while a session is open (`strata.config.get()` is already updated). Tier 2 panels immediately re-render; Tier 1 previews reload (`M.preview`). |
 | `M.on_close` | `(state: State)` | 50 ms | Cleanup hook called when switching files, closing the drawer, reloading/disabling the plugin, or exiting. Session state and pending timers are cleared afterward. |
 | `M.annotate_directory` | `(ctx: DirectoryAnnotateCtx) -> DirectoryAnnotation?` | 500 ms CPU / 10,000 ms wall *(cancellable)* | Annotation hook (`kinds = ["annotations"]`, `api_version = 2`). Runs on the dedicated `strata-luau-annotator` worker thread. Return a `DirectoryAnnotation` table or `nil` to contribute no annotations. |
+| `M.sidebar_items` | `(ctx: SidebarRefreshCtx) -> SidebarSnapshot?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Sidebar refresh hook (`kinds = ["sidebar"]`, `api_version = 3`). Runs on the dedicated `strata-luau-sidebar` worker thread. Read plugin settings via `strata.config.get()`. Return a `SidebarSnapshot` table or `nil`. |
+| `M.on_sidebar_action` | `(ctx: SidebarActionCtx) -> SidebarActionResult?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Optional sidebar context-menu callback invoked for actions with `kind = "callback"`. Return `{ refresh?, copy_text?, open_uri? }` or `nil`. |
 
 ### Directory annotations contract (`M.annotate_directory`)
 
@@ -457,6 +499,55 @@ chars stripped, `\n`/`\r`/`\t` mapped to space) and UTF-8 truncated to hard caps
 (`cell.text`: 64 B, `sort_text`: 128 B, `header.text`: 80 B, `a11y_label`:
 128 B, `copy_text`: 256 B rejecting NUL). Each `annotate_directory` call is
 capped at **4** `strata.process.run` invocations (`MAX_PROCESS_RUNS_PER_ANNOTATE`).
+
+### Sidebar plugin contract (`M.sidebar_items` & `M.on_sidebar_action`, `api_version = 3`)
+
+Sidebar plugins receive `SidebarRefreshCtx` (`{ trigger: "startup" | "interval" | "manual" | "config_change" | "focus" | "action" }`)
+and return `nil` or a `SidebarSnapshot`:
+
+```lua
+{
+    sections = {
+        {
+            id = "tailscale",            -- must match [[sidebar.sections]]; undeclared dropped
+            empty_text = "No peers",     -- optional, <= 96 B
+            error_text = nil,            -- optional, <= 96 B (suppresses hide_when_empty)
+            items = {                    -- max 64 per section; duplicate IDs keep first
+                {
+                    id = "peer:1",       -- 1..=64 ASCII [A-Za-z0-9._:-] (forbids '/')
+                    label = "build-box", -- <= 64 B
+                    subtitle = "100.64.0.1", -- optional, <= 128 B (a11y description / rail help)
+                    icon = "terminal",   -- optional Lucide/Catppuccin icon name
+                    uri = "sftp://build-box.ts.net/", -- optional validated URI (<= 1024 B)
+                    badge = { tone = "success", color = nil, text = "SSH", dot = true },
+                    disabled = false,    -- dims row & disables primary click; keeps context menu
+                    actions = {          -- max 8 per item; id 1..=32 ASCII [A-Za-z0-9._-]
+                        { id = "open", label = "Connect", icon = "network", kind = "open_uri", uri = "sftp://..." },
+                        { id = "copy", label = "Copy IP", icon = "copy", kind = "copy_text", text = "100.64.0.1" },
+                        { id = "ref",  label = "Refresh", icon = "refresh", kind = "refresh" },
+                        { id = "cb",   label = "Inspect", icon = "terminal", kind = "callback" },
+                    },
+                },
+            },
+        },
+    },
+}
+```
+
+- **Navigation URI allowlist (`validate_plugin_navigation_uri`):** Only `sftp`,
+  `smb`, `ftp`, `ftps`, `dav`, `davs`, and `file` schemes are permitted
+  (`admin`, `nfs`, `afp`, `http`, `https`, `javascript`, `data`, and unknown
+  schemes are stripped/rejected). Rejects control chars, NUL, whitespace, `\`,
+  `?`, `#`, malformed `%XX`, `%00`, length `> 1,024` B, SSH leading-`-`
+  userinfo, `:`/`;`/`%3a`/`%3b`/`%2f`/`%40` in userinfo, multiple `@`,
+  unbracketed IPv6, invalid ports, and `file://` path traversal (`..`, `%2e%2e`,
+  `%5c`, non-local hosts).
+- **Clipboard anti-hijacking:** Declarative `copy_text` actions and
+  `SidebarActionResult.copy_text` require `"clipboard"` in `capabilities` and
+  are capped at `2,048` B (rejecting NUL and stripping control chars other than
+  `\t` and `\n`). Background `M.sidebar_items` calls cannot invoke
+  `strata.clipboard.copy`; clipboard writes are permitted only during
+  user-initiated `M.on_sidebar_action` callbacks.
 
 #### `PanelResult` return table (`M.render`)
 
@@ -773,16 +864,19 @@ Strata enforces its icon-only tooltip policy in `LuauView`:
 ## 6. Host Runtime API (`strata.*`)
 
 Synchronous host bridge calls (`strata.file.*`, `strata.fs.*`,
-`strata.process.run`, `strata.theme.*`, `strata.clipboard.copy`,
-`strata.timer.*`) **pause** the Luau VM's CPU interrupt budget while host I/O
-is in flight so I/O latency does not consume Luau's 50 ms / 2,000 ms CPU time.
+`strata.process.run`, `strata.unix_http.get`, `strata.theme.*`,
+`strata.clipboard.copy`, `strata.timer.*`) **pause** the Luau VM's CPU
+interrupt budget while host I/O is in flight so I/O latency does not consume
+Luau's CPU time. Hard wall-clock caps (`ANNOTATE_WALL_CLOCK_BUDGET`,
+`SIDEBAR_WALL_CLOCK_BUDGET`) continue counting during paused I/O. Pure compute
+helpers such as `strata.json.decode` do **not** pause the CPU budget.
 
 Missing capabilities raise a Luau runtime error:
 `capability denied: plugin '<id>' is missing required capability '<cap>' for <api>`.
 
 ### `strata.api_version`
 
-- **Type:** `number` (`2`)
+- **Type:** `number` (`3`)
 - **Capability:** None
 - Exposes `CURRENT_PLUGIN_API_VERSION`.
 
@@ -971,13 +1065,56 @@ end
   reloading, disabling, or encountering a runtime error cancels all pending
   timers for that plugin automatically.
 
+### `strata.unix_http` (`api_version = 3`)
+
+- **Capability:** `"unix_http"` (requires `[unix_http]` policy in `manifest.toml`).
+- Performs a strictly read-only HTTP/1.1 `GET` request over a manifest-allowlisted
+  local Unix domain socket (`MAX_UNIX_HTTP_CALLS_PER_HOOK = 4` calls per sidebar
+  hook invocation).
+
+#### `strata.unix_http.get(request) -> UnixHttpResponse`
+
+**Request table (`UnixHttpGetRequest`):**
+
+| Field | Type | Required | Default / Rules |
+| --- | --- | --- | --- |
+| `socket` | `string` | Yes | Exact match against `[unix_http].allowed_sockets`. |
+| `path` | `string` | Yes | Exact match against `[unix_http].allowed_paths`. |
+| `host` | `string` | No | Optional HTTP `Host` header (`hostname[:port]`, `1..=128` B, `[A-Za-z0-9._-]+`, port `1..=65535`; host defaults to `"localhost"`). |
+| `timeout_ms` | `number` | No | Default `2,000` ms, clamped to `100..=5,000` ms and further clamped to the active hook's remaining wall-clock budget. |
+
+**Return table (`UnixHttpResponse`):**
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `status` | `number` | HTTP status code (e.g. `200`, `403`, `404`). Redirects (`3xx`) are never followed. |
+| `body` | `string` | Lossy UTF-8 response body capped at `MAX_UNIX_HTTP_BODY_BYTES = 4 MiB` (trimmed on a valid UTF-8 boundary when truncated). |
+| `truncated` | `boolean` | `true` if the response body exceeded the 4 MiB cap. |
+
+### `strata.json` (`api_version = 3`)
+
+- **Capability:** None.
+- `strata.json.decode(text: string) -> JsonValue`:
+  - Streams JSON directly into Luau values without constructing an intermediate
+    Rust DOM heap allocation.
+  - Does **not** pause `InterruptBudget`; checks CPU/wall-clock/cancellation
+    budgets every `1,024` decoded values.
+  - Hard limits (raising catchable Luau errors on violation):
+    - `MAX_JSON_INPUT_BYTES = 4 MiB` (`4,194,304` bytes)
+    - `MAX_JSON_DEPTH = 32` container nesting levels
+    - `MAX_JSON_VALUES = 200,000` decoded values per call
+  - Semantics: `null` decodes to `nil` (arrays containing `null` produce sparse
+    1-indexed Luau tables), duplicate object keys use last-wins (including
+    overwriting with `null`), integers convert to Luau `number` (`f64`, exact
+    up to $2^{53}$), and trailing non-whitespace characters are rejected.
+
 ---
 
 ## 7. Luau Sandbox, Security & Resource Budgets
 
 Every enabled plugin runs in its own dedicated Luau VM on Strata's background
-`strata-luau-worker` (preview plugins) or `strata-luau-annotator` (annotation
-plugins) thread:
+`strata-luau-worker` (preview plugins), `strata-luau-annotator` (annotation
+plugins), or `strata-luau-sidebar` (sidebar plugins) thread:
 
 | Mechanism | Exact Rule / Limit |
 | --- | --- |
@@ -986,7 +1123,7 @@ plugins) thread:
 | **VM sandbox freeze** | `lua.sandbox(true)` freezes global and standard library tables before plugin code executes. |
 | **Sandboxed `require()`** | Relative-only inside the plugin's canonical directory. Accepts `"./mod"`, `"mod"`, `"mod.luau"`, `"sub/mod"`, or dot-separated `"sub.mod"` (resolved to `<rel>.luau` or `<rel>/init.luau`). Rejects NUL bytes, leading `/` or `\`, any `\` or `..`, and any symlink escaping the plugin directory. Caches module exports per VM with circular-require recursion protection. |
 | **Memory cap** | **32 MiB** (`MEMORY_LIMIT_BYTES = 33,554,432`) per plugin VM. Exceeding isolates only that plugin into `PluginHealth::Error`. |
-| **CPU & wall-clock budgets** | **2,000 ms** (`OPEN_INTERRUPT_BUDGET`) for module load, `M.preview`, and `M.open`.<br>**50 ms** (`RENDER_INTERRUPT_BUDGET`) for `M.can_preview`, `M.render`, `M.on_action`, `M.on_key`, `M.on_find`, `M.on_find_step`, `M.on_find_end`, `M.on_config_change`, and `M.on_close`.<br>**500 ms** CPU (`ANNOTATE_INTERRUPT_BUDGET`) + **10,000 ms** hard wall clock (`ANNOTATE_WALL_CLOCK_BUDGET`) + max **4** process spawns (`MAX_PROCESS_RUNS_PER_ANNOTATE`) for `M.annotate_directory`.<br>CPU budgets pause during synchronous host bridge I/O calls; the wall-clock cap does not. |
+| **CPU & wall-clock budgets** | **2,000 ms** (`OPEN_INTERRUPT_BUDGET`) for module load, `M.preview`, and `M.open`.<br>**50 ms** (`RENDER_INTERRUPT_BUDGET`) for `M.can_preview`, `M.render`, `M.on_action`, `M.on_key`, `M.on_find`, `M.on_find_step`, `M.on_find_end`, `M.on_config_change`, and `M.on_close`.<br>**500 ms** CPU (`ANNOTATE_INTERRUPT_BUDGET`) + **10,000 ms** hard wall clock (`ANNOTATE_WALL_CLOCK_BUDGET`) + max **4** process spawns (`MAX_PROCESS_RUNS_PER_ANNOTATE`) for `M.annotate_directory`.<br>**500 ms** CPU (`SIDEBAR_INTERRUPT_BUDGET`) + **8,000 ms** hard wall clock (`SIDEBAR_WALL_CLOCK_BUDGET`) + max **4** Unix HTTP GET calls (`MAX_UNIX_HTTP_CALLS_PER_HOOK`) for `M.sidebar_items` and `M.on_sidebar_action`.<br>CPU budgets pause during synchronous host bridge I/O calls; wall-clock caps and `strata.json.decode` do not. |
 | **`pcall` / `xpcall` abort propagation** | Both `pcall` and `xpcall` (including `xpcall`'s error handler) are wrapped so interrupt timeout and cancellation errors **cannot be caught or swallowed** by plugin code. |
 | **Nesting depth caps** | `ViewNode` tree: `MAX_NODE_DEPTH = 64` (errors when `depth > 64`).<br>`ActionRef.payload` JSON: `MAX_JSON_DEPTH = 32` (errors when `depth > 32`).<br>`object_list` settings schema: `MAX_SCHEMA_DEPTH = 4` (allows `object_list` at depths `0..=2`). |
 | **Cancellation** | Navigating away or closing the preview sets an atomic cancellation flag checked by both the Luau interrupt hook and any running `bwrap` subprocess. Cancelled invocations clean up silently **without** marking the plugin as `Error`. |
@@ -1000,7 +1137,10 @@ plugins) thread:
 Strata ships complete Luau type definitions at
 [`types/strata.d.luau`](../types/strata.d.luau) covering `ui`, `ui.draw`,
 `strata`, `ViewNode`, `SimplePreview`, `PanelResult`, `PreviewPlugin<State>`,
-`DirectoryAnnotateCtx`, `DirectoryAnnotation`, and `AnnotationsPlugin`.
+`DirectoryAnnotateCtx`, `DirectoryAnnotation`, `AnnotationsPlugin`,
+`SidebarRefreshCtx`, `SidebarSnapshot`, `SidebarActionCtx`,
+`SidebarActionResult`, `SidebarPlugin`, `UnixHttpGetRequest`, and
+`UnixHttpResponse`.
 
 1. Begin every plugin file with `--!strict`.
 2. Configure `luau-lsp` (VS Code, Neovim, Helix, etc.) to load the definition

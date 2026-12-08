@@ -65,6 +65,26 @@ pub struct ProcessRunOutput {
     pub timed_out: bool,
 }
 
+/// Request payload passed to [`PluginHostBridge::unix_http_get`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnixHttpGetRequest {
+    pub socket: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+/// Output returned by [`PluginHostBridge::unix_http_get`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnixHttpResponse {
+    pub status: u16,
+    pub body: String,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
 /// Read-only theme palette snapshot exposed through `strata.theme`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemeInfo {
@@ -192,6 +212,17 @@ pub trait PluginHostBridge: Send + Sync {
     /// Cancels a previously scheduled timer by ID.
     fn timer_cancel(&self, _plugin_id: &str, _timer_id: u64) -> HostResult<()> {
         Err(HostError::Unsupported("timer_cancel".to_owned()))
+    }
+
+    // --- Read-only local Unix-socket HTTP GET (requires `Capability::UnixHttp`) ---
+
+    /// Performs a read-only HTTP/1.1 GET request over a manifest-allowlisted Unix domain socket.
+    fn unix_http_get(
+        &self,
+        _plugin_id: &str,
+        _request: UnixHttpGetRequest,
+    ) -> HostResult<UnixHttpResponse> {
+        Err(HostError::Unsupported("unix_http_get".to_owned()))
     }
 }
 

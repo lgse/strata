@@ -367,6 +367,69 @@ fn column_overrides_roundtrip_salvage_and_survive_reset_plugin_settings() {
 }
 
 #[test]
+fn sidebar_sections_roundtrip_fallback_and_salvage_malformed_fields() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("plugins.toml");
+
+    let mut config = PluginsConfig::default();
+    // Unsaved section falls back to manifest default_collapsed.
+    assert!(!config.sidebar_section_collapsed("strata.tailscale-sftp", "tailscale", false));
+    assert!(config.sidebar_section_collapsed("strata.tailscale-sftp", "tailscale", true));
+
+    config.set_setting("strata.tailscale-sftp", "default_port".into(), json!(2222));
+    config.set_sidebar_section_collapsed("strata.tailscale-sftp", "tailscale".into(), true);
+    config.set_sidebar_section_collapsed("strata.tailscale-sftp", "exit_nodes".into(), false);
+
+    assert!(config.sidebar_section_collapsed("strata.tailscale-sftp", "tailscale", false));
+    assert!(!config.sidebar_section_collapsed("strata.tailscale-sftp", "exit_nodes", true));
+
+    // Resetting plugin settings preserves saved sidebar_sections even when no other fields remain.
+    config.reset_plugin_settings("strata.tailscale-sftp");
+    assert!(config.plugins.contains_key("strata.tailscale-sftp"));
+    assert!(config.plugins["strata.tailscale-sftp"].settings.is_empty());
+    assert!(config.sidebar_section_collapsed("strata.tailscale-sftp", "tailscale", false));
+
+    save_plugins_config(&path, &config).expect("save sidebar_sections");
+    let loaded = load_plugins_config(&path).expect("reload sidebar_sections");
+    assert_eq!(loaded, config);
+    assert!(loaded.sidebar_section_collapsed("strata.tailscale-sftp", "tailscale", false));
+    assert!(!loaded.sidebar_section_collapsed("strata.tailscale-sftp", "exit_nodes", true));
+
+    // Malformed sidebar_sections table or non-bool entries are salvaged without dropping siblings.
+    let salvaged = parse_plugins_config(
+        r#"
+        [plugins."acme.good"]
+        enabled = true
+
+        [plugins."acme.good".sidebar_sections]
+        tailscale = true
+        broken_val = "yes"
+        other = false
+
+        [plugins."acme.bad_table"]
+        enabled = false
+        sidebar_sections = "not-a-table"
+        "#,
+    )
+    .expect("salvage malformed sidebar_sections");
+
+    assert!(salvaged.sidebar_section_collapsed("acme.good", "tailscale", false));
+    assert!(!salvaged.sidebar_section_collapsed("acme.good", "other", true));
+    assert_eq!(
+        salvaged.plugins["acme.good"]
+            .sidebar_sections
+            .get("broken_val"),
+        None
+    );
+    assert_eq!(salvaged.plugins["acme.bad_table"].enabled, Some(false));
+    assert!(
+        salvaged.plugins["acme.bad_table"]
+            .sidebar_sections
+            .is_empty()
+    );
+}
+
+#[test]
 fn paths_and_bundled_discovery_order() {
     let settings_parent = settings_path()
         .parent()
