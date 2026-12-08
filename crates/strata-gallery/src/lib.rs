@@ -70,6 +70,7 @@ pub struct Gallery {
     pub c25: scenes::c25::Demo,
     pub c26: scenes::c26::Demo,
     pub plugins: scenes::plugins::Demo,
+    pub annotations: scenes::annotations::Demo,
     pub x1: scenes::x1::Demo,
 }
 

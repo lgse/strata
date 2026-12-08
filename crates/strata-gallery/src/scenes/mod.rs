@@ -2,6 +2,7 @@
 
 use crate::{Gallery, KeyHook, PollHook, Scene, View};
 
+pub mod annotations;
 pub mod c1;
 pub mod c10;
 pub mod c10a;
@@ -308,6 +309,18 @@ pub const PAGES: &[Page] = &[
         view: plugins::view,
         on_key: plugins::on_key,
         poll: plugins::poll,
+    },
+    Page {
+        id: "annotations",
+        wp: "P2",
+        name: "Item annotations",
+        lane: Lane::Collection,
+        doc: None,
+        scenes: annotations::SCENES,
+        review: annotations::REVIEW,
+        view: annotations::view,
+        on_key: annotations::on_key,
+        poll: annotations::poll,
     },
     page!(
         c15,
