@@ -236,12 +236,13 @@ impl Demo {
                 format!("Lock {id}")
             }
             SidebarIntent::SectionToggled { section, collapsed } => {
+                let name = match &section {
+                    Section::Pinned => LABELS.pinned,
+                    Section::Devices => LABELS.devices,
+                    Section::Custom(id) => id.as_str(),
+                };
                 format!(
-                    "{} {}",
-                    match section {
-                        Section::Pinned => LABELS.pinned,
-                        Section::Devices => LABELS.devices,
-                    },
+                    "{name} {}",
                     if collapsed { "collapsed" } else { "expanded" }
                 )
             }

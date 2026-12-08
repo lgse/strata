@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::borrow::Cow;
+
 use rune::PointerPress;
 
 use super::data::ItemId;
@@ -14,17 +16,19 @@ pub enum Via {
 }
 
 /// A collapsible section.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Section {
     Pinned,
     Devices,
+    Custom(String),
 }
 
 impl Section {
-    pub(crate) fn id(self) -> &'static str {
+    pub(crate) fn id(&self) -> Cow<'_, str> {
         match self {
-            Section::Pinned => "pinned",
-            Section::Devices => "devices",
+            Section::Pinned => Cow::Borrowed("pinned"),
+            Section::Devices => Cow::Borrowed("devices"),
+            Section::Custom(id) => Cow::Owned(format!("custom-{id}")),
         }
     }
 }
@@ -101,6 +105,10 @@ pub enum SidebarIntent {
     SectionToggled {
         section: Section,
         collapsed: bool,
+    },
+    SectionContextMenu {
+        section: Section,
+        point: PointerPress,
     },
     /// The width stepped (the toggle, or [`super::Width::advance`] through the toggle).
     Stepped(Step),

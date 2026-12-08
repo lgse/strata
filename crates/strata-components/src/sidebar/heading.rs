@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, KeyEvent, Side, TextStyle, Tx, el, icon, row, text};
+use rune::{El, KeyEvent, PointerPress, Side, TextStyle, Tx, el, icon, row, text};
 use strata_kit::icons::IconName;
 use strata_kit::slots::sidebar as slot;
 
@@ -18,6 +18,7 @@ pub(crate) fn shows_count(collapsed: bool, rows: usize) -> bool {
 pub(crate) fn heading<S: 'static>(
     ctx: &Ctx<'_, S>,
     section: Section,
+    title: &str,
     rows: usize,
     collapsed: bool,
 ) -> El {
@@ -25,7 +26,7 @@ pub(crate) fn heading<S: 'static>(
     let h = row()
         .key(format!("{}-heading-{}", ctx.key, section.id()))
         .role("button")
-        .label(ctx.labels.heading(section))
+        .label(title)
         .description((ctx.labels.rows)(rows))
         .expanded(!collapsed)
         .w_full()
@@ -39,35 +40,64 @@ pub(crate) fn heading<S: 'static>(
         } else {
             slot::hover_fill(look)
         });
-    let h = heading_body(ctx, h, section, (rows, collapsed));
+    let h = heading_body(ctx, h, title, (rows, collapsed));
+    attach_heading_handlers(ctx, h, section)
+}
+
+fn attach_heading_handlers<S: 'static>(ctx: &Ctx<'_, S>, h: El, section: Section) -> El {
     let access = ctx.access;
-    let toggle = move |s: &mut S, tx: &mut Tx, emit: &super::Emit<S>| {
-        let collapsed = access(s).toggle(section);
+    let toggle = move |s: &mut S, tx: &mut Tx, sec: &Section, emit: &super::Emit<S>| {
+        let collapsed = access(s).toggle(sec);
         // A section opens and closes at once: its rows neither fade nor slide.
         tx.instant();
-        emit(s, SidebarIntent::SectionToggled { section, collapsed }, tx);
+        emit(
+            s,
+            SidebarIntent::SectionToggled {
+                section: sec.clone(),
+                collapsed,
+            },
+            tx,
+        );
     };
     let press_emit = ctx.emit.clone();
-    let mut h = h.on_press_tx(move |s: &mut S, tx: &mut Tx| toggle(s, tx, &press_emit));
+    let press_section = section.clone();
+    let mut h =
+        h.on_press_tx(move |s: &mut S, tx: &mut Tx| toggle(s, tx, &press_section, &press_emit));
     if ctx.tenxer {
         let key_emit = ctx.emit.clone();
+        let key_section = section.clone();
         h = h.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
             let activate = |s: &mut S, tx: &mut Tx| {
-                toggle(s, tx, &key_emit);
+                toggle(s, tx, &key_section, &key_emit);
                 true
             };
             tenxer_key(s, ev, tx, &key_emit, activate)
         });
     }
+    if let Section::Custom(ref id) = section {
+        let laid_out = id.clone();
+        let menu_emit = ctx.emit.clone();
+        let menu_section = section.clone();
+        h = h
+            .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
+                access(s).heading_boxes.insert(laid_out.clone(), rect);
+                tx.live_only();
+            })
+            .on_secondary_press(move |s: &mut S, point: PointerPress, tx: &mut Tx| {
+                menu_emit(
+                    s,
+                    SidebarIntent::SectionContextMenu {
+                        section: menu_section.clone(),
+                        point,
+                    },
+                    tx,
+                );
+            });
+    }
     h
 }
 
-fn heading_body<S>(
-    ctx: &Ctx<'_, S>,
-    h: El,
-    section: Section,
-    (rows, collapsed): (usize, bool),
-) -> El {
+fn heading_body<S>(ctx: &Ctx<'_, S>, h: El, title: &str, (rows, collapsed): (usize, bool)) -> El {
     let look = ctx.look;
     let c = &look.kit.c;
     let chevron_name = if collapsed {
@@ -83,11 +113,7 @@ fn heading_body<S>(
         .opacity(0.65)
         .a11y_hidden();
     if ctx.rail {
-        return h
-            .center()
-            .child(chevron)
-            .help(ctx.labels.heading(section))
-            .help_side(Side::Right);
+        return h.center().child(chevron).help(title).help_side(Side::Right);
     }
     // GTK set the title over the row icons and ended the chevron 2 px inside the row.
     let font = TextStyle {
@@ -106,7 +132,7 @@ fn heading_body<S>(
     let mut h = h
         .pl(((slot::icon_box(look) - slot::icon_glyph(look)) / 2.0).floor())
         .child(
-            text(ctx.labels.heading(section))
+            text(title)
                 .key("title")
                 .font(font)
                 .color(c.text_muted)
