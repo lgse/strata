@@ -275,6 +275,7 @@ pub fn chord_label(chord: &Chord) -> String {
                 ChordMod::Alt => "Alt",
                 ChordMod::Shift => "Shift",
                 ChordMod::Super => "Super",
+                ChordMod::Hyper => "Hyper",
             }
             .to_owned()
         })
