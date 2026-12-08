@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use strata_components::{
     collection::element::{NameMatches, RowMarks},
-    contract::EntryId,
+    contract::{EntryId, search_lowercase},
 };
 
 use crate::App;
@@ -79,7 +79,7 @@ fn within_reach(name: &str, ranges: Vec<Range<usize>>) -> NameMatches {
 }
 
 pub(crate) fn match_ranges(name: &str, query: &str) -> Vec<Range<usize>> {
-    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let needle: Vec<char> = query.chars().flat_map(search_lowercase).collect();
     if needle.is_empty() {
         return Vec::new();
     }
@@ -87,9 +87,7 @@ pub(crate) fn match_ranges(name: &str, query: &str) -> Vec<Range<usize>> {
         .char_indices()
         .flat_map(|(start, character)| {
             let span = start..start + character.len_utf8();
-            character
-                .to_lowercase()
-                .map(move |lower| (span.clone(), lower))
+            search_lowercase(character).map(move |lower| (span.clone(), lower))
         })
         .collect();
     let mut ranges = Vec::new();

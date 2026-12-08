@@ -72,4 +72,5 @@ fn typography_scaling_quoting_and_font_picker() {
     );
     assert_eq!(filter_fonts(&choices, "SANS"), ["DejaVu Sans", "Noto Sans"]);
     assert!(font_label_matches("Default", "FAULT") && !font_label_matches("Default", "sans"));
+    assert!(font_label_matches("Varsayılan", "VARSAYILAN") && font_label_matches("İnce", "ince"));
 }

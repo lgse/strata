@@ -6,6 +6,7 @@ use rune::TextStyle;
 use rune_kit::{Kit, Type};
 
 use crate::look::{Families, IconSizes, Look, Ramp};
+use crate::search::search_fold;
 use crate::shape::Steps;
 
 mod gtk;
@@ -153,7 +154,7 @@ pub fn font_choices(installed: impl IntoIterator<Item = String>) -> Vec<String> 
 }
 
 pub fn font_label_matches(label: &str, query: &str) -> bool {
-    label.to_lowercase().contains(&query.trim().to_lowercase())
+    search_fold(label).contains(&search_fold(query.trim()))
 }
 
 /// The choices that [`font_label_matches`] `query`. An empty query keeps them all.

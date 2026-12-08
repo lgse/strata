@@ -4,7 +4,7 @@ use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{El, TextEdit, Tx, col, row, text};
-use strata_components::controls::settings_search::SettingsSearch;
+use strata_components::{contract::search_fold, controls::settings_search::SettingsSearch};
 use strata_core::i18n::tr;
 use strata_desktop::keys::{Active, Command, Keymap, Map, conflicts::Policy};
 use strata_fs::services::ActionCatalog;
@@ -115,13 +115,7 @@ impl<'a> Page<'a> {
             keymap: shell::live_keys(app).keymap(),
             policy: policy(app),
             catalog: app.custom_actions.catalog(),
-            query: app
-                .settings_dialog
-                .keyboard
-                .query
-                .text
-                .trim()
-                .to_lowercase(),
+            query: search_fold(app.settings_dialog.keyboard.query.text.trim()),
         }
     }
 

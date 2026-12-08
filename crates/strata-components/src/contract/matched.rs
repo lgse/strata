@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use rune::{Color, El, Span, TextStyle};
 use rune_kit::Kit;
+pub use strata_kit::search::{search_fold, search_lowercase};
 
 #[cfg(test)]
 mod tests;
@@ -135,26 +136,6 @@ pub fn char_ranges(text: &str, char_indices: impl IntoIterator<Item = usize>) ->
         .into_iter()
         .filter_map(|i| starts.get(i).map(|&(at, c)| at..at + c.len_utf8()));
     normalize_ranges(text, ranges)
-}
-
-/// `c` lowercased for search. `İ` and `ı` fold to `i`, so either spelling matches.
-pub fn search_lowercase(c: char) -> std::char::ToLowercase {
-    undotted(c).to_lowercase()
-}
-
-/// `text` lowercased for search, folded as [`search_lowercase`] folds each character.
-pub fn search_fold(text: &str) -> String {
-    text.chars()
-        .map(undotted)
-        .collect::<String>()
-        .to_lowercase()
-}
-
-fn undotted(c: char) -> char {
-    match c {
-        'İ' | 'ı' => 'i',
-        c => c,
-    }
 }
 
 /// A `fuzzy` match: its rank, and the matched byte ranges, normalised.
