@@ -608,6 +608,91 @@ export type AnnotationsPlugin = {
 }
 
 --------------------------------------------------------------------------------
+-- Sidebar Plugin Types (`api_version = 3`)
+--------------------------------------------------------------------------------
+
+export type SidebarRefreshTrigger = "startup" | "interval" | "manual" | "config_change" | "focus" | "action"
+
+export type SidebarRefreshCtx = {
+	trigger: SidebarRefreshTrigger,
+}
+
+export type SidebarActionCtx = {
+	section_id: string,
+	item_id: string,
+	action_id: string,
+}
+
+export type SidebarBadge = {
+	tone: AnnotationTone?,
+	--- Optional explicit `#RRGGBB` or `#RRGGBBAA` override (falls back to `tone`).
+	color: string?,
+	text: string?,
+	dot: boolean?,
+}
+
+export type SidebarItemAction =
+	{
+		id: string,
+		label: string,
+		icon: string?,
+		kind: "open_uri",
+		uri: string,
+	}
+	| {
+		id: string,
+		label: string,
+		icon: string?,
+		kind: "copy_text",
+		text: string,
+	}
+	| {
+		id: string,
+		label: string,
+		icon: string?,
+		kind: "refresh",
+	}
+	| {
+		id: string,
+		label: string,
+		icon: string?,
+		kind: "callback",
+	}
+
+export type SidebarItem = {
+	id: string,
+	label: string,
+	subtitle: string?,
+	icon: string?,
+	uri: string?,
+	badge: SidebarBadge?,
+	disabled: boolean?,
+	actions: { SidebarItemAction }?,
+}
+
+export type SidebarSectionUpdate = {
+	id: string,
+	items: { SidebarItem }?,
+	empty_text: string?,
+	error_text: string?,
+}
+
+export type SidebarSnapshot = {
+	sections: { SidebarSectionUpdate }?,
+}
+
+export type SidebarActionResult = {
+	refresh: boolean?,
+	copy_text: string?,
+	open_uri: string?,
+}
+
+export type SidebarPlugin = {
+	sidebar_items: (ctx: SidebarRefreshCtx) -> SidebarSnapshot?,
+	on_sidebar_action: ((ctx: SidebarActionCtx) -> SidebarActionResult?)?,
+}
+
+--------------------------------------------------------------------------------
 -- Host `strata.*` API Types
 --------------------------------------------------------------------------------
 
@@ -647,8 +732,21 @@ export type ProcessRunOutput = {
 	timed_out: boolean,
 }
 
+export type UnixHttpGetRequest = {
+	socket: string,
+	path: string,
+	host: string?,
+	timeout_ms: number?,
+}
+
+export type UnixHttpResponse = {
+	status: number,
+	body: string,
+	truncated: boolean,
+}
+
 export type StrataModule = {
-	--- Host plugin API version supported by this Strata runtime (currently `2`).
+	--- Host plugin API version supported by this Strata runtime (currently `3`).
 	api_version: number,
 	log: {
 		debug: (msg: string) -> (),
@@ -696,6 +794,15 @@ export type StrataModule = {
 	timer: {
 		after_ms: (delay_ms: number, action_id: string) -> number,
 		cancel: (timer_id: number) -> (),
+	},
+	--- Requires capability `"unix_http"` (`api_version >= 3`; read-only HTTP/1.1 GET over
+	--- manifest-allowlisted local Unix domain sockets).
+	unix_http: {
+		get: (request: UnixHttpGetRequest) -> UnixHttpResponse,
+	},
+	--- Streaming, bounded native JSON decoder (no capability required; `api_version >= 3`).
+	json: {
+		decode: (text: string) -> JsonValue,
 	},
 }
 

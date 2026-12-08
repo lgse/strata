@@ -2,6 +2,10 @@
 
 mod validate_ext;
 
+pub use validate_ext::{
+    validate_unix_http_host, validate_unix_http_path, validate_unix_http_socket_path,
+};
+
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Component, Path};
@@ -17,7 +21,7 @@ use crate::annotations::{
 pub const MIN_SUPPORTED_PLUGIN_API_VERSION: u32 = 1;
 
 /// Current plugin manifest `api_version` exposed by Strata's Luau runtime.
-pub const CURRENT_PLUGIN_API_VERSION: u32 = 2;
+pub const CURRENT_PLUGIN_API_VERSION: u32 = 3;
 
 /// Maximum nesting depth permitted for recursive `object_list` settings schemas.
 pub const MAX_SCHEMA_DEPTH: usize = 4;
@@ -54,6 +58,9 @@ pub enum PluginKind {
     /// Directory & item annotation provider (badges, dimming, columns, header pills).
     #[serde(alias = "Annotations")]
     Annotations,
+    /// Sidebar section and navigable item provider (`api_version >= 3`).
+    #[serde(alias = "Sidebar")]
+    Sidebar,
 }
 
 /// Host capabilities declared in `manifest.toml` and enforced by `strata-luau`.
@@ -75,6 +82,9 @@ pub enum Capability {
     /// Schedule deferred action callbacks (`strata.timer`).
     #[serde(alias = "Timer")]
     Timer,
+    /// Read-only HTTP/1.1 GET over manifest-allowlisted Unix domain sockets (`strata.unix_http`).
+    #[serde(rename = "unix_http", alias = "UnixHttp")]
+    UnixHttp,
 }
 
 impl Capability {
@@ -86,6 +96,7 @@ impl Capability {
             Self::Fs => "fs",
             Self::Process => "process",
             Self::Timer => "timer",
+            Self::UnixHttp => "unix_http",
         }
     }
 }
@@ -283,6 +294,46 @@ pub struct ProcessPolicy {
     pub allowed_programs: Vec<String>,
 }
 
+/// Declarative sidebar section definition under `[[sidebar.sections]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidebarSectionDeclaration {
+    /// ASCII identifier (`[a-z0-9_-]`, `1..=32` bytes), unique within the plugin.
+    pub id: String,
+    /// Display title shown in the sidebar heading (`<= 48` bytes).
+    pub title: String,
+    /// Whether the section starts collapsed when no saved state exists in `plugins.toml`.
+    #[serde(default)]
+    pub default_collapsed: bool,
+    /// When `true`, hides the section while `items` is empty and `error_text` is `None`.
+    #[serde(default = "default_true")]
+    pub hide_when_empty: bool,
+}
+
+/// Configuration and section declarations for `[sidebar]` manifests (`api_version >= 3`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidebarManifest {
+    /// Ordering priority across sidebar plugins (higher appears earlier; tie-break: `plugin_id ASC`).
+    #[serde(default)]
+    pub priority: i32,
+    /// Optional background polling interval in milliseconds (`5_000..=3_600_000`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_interval_ms: Option<u64>,
+    /// Declarative sidebar sections contributed by this plugin (`1..=4`).
+    #[serde(default)]
+    pub sections: Vec<SidebarSectionDeclaration>,
+}
+
+/// Read-only local Unix-socket HTTP GET allowlist declared under `[unix_http]` (`api_version >= 3`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnixHttpPolicy {
+    /// Exact absolute Unix domain socket paths this plugin may query (`1..=8`).
+    #[serde(default)]
+    pub allowed_sockets: Vec<String>,
+    /// Exact HTTP request paths this plugin may GET (`1..=16`).
+    #[serde(default)]
+    pub allowed_paths: Vec<String>,
+}
+
 /// Option entry for [`SettingFieldKind::Enum`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnumOption {
@@ -398,6 +449,12 @@ pub struct PluginManifest {
     /// Subprocess mount scope and command allowlist policy (`[process]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<ProcessPolicy>,
+    /// Sidebar section declarations and refresh metadata (`[sidebar]`, `api_version >= 3`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<SidebarManifest>,
+    /// Local Unix-socket HTTP GET allowlist policy (`[unix_http]`, `api_version >= 3`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix_http: Option<UnixHttpPolicy>,
     /// Default configuration table merged beneath user overrides.
     #[serde(default)]
     pub defaults: serde_json::Map<String, serde_json::Value>,
@@ -450,6 +507,7 @@ impl PluginManifest {
         validate_schema_fields(&self.id, &self.settings_schema, 0)?;
         validate_schema_defaults(&self.id, &self.settings_schema, &self.defaults)?;
         validate_ext::validate_annotations_and_process(self)?;
+        validate_ext::validate_sidebar_and_unix_http(self)?;
         Ok(())
     }
 

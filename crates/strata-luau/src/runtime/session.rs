@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 use mlua::{Function, Lua, Table, Value};
 use strata_plugin_ir::{
     DirectoryAnnotateCtx, DirectoryAnnotation, PanelCtx, PanelPreview, PluginFindStatus,
-    PluginKeyEvent, PluginPreviewOutput, PreviewCtx, PreviewFileInfo,
+    PluginKeyEvent, PluginPreviewOutput, PreviewCtx, PreviewFileInfo, SidebarActionCtx,
+    SidebarActionResult, SidebarRefreshCtx, SidebarSnapshot,
 };
 
 use crate::annotate_parse::parse_directory_annotation;
 use crate::api::to_lua_value;
 use crate::runtime::budget::{AbortReason, InterruptBudget, InterruptGuard};
 use crate::runtime::sandbox::{MODULE_KEY, SESSION_STATE_KEY, VmFailure, classify_lua_error};
+use crate::sidebar_parse::{parse_sidebar_action_result, parse_sidebar_snapshot};
 use crate::view_parse::{parse_panel_output, parse_simple_preview};
 
 pub(crate) fn set_active_file(
@@ -466,6 +468,98 @@ pub(crate) fn invoke_annotate_directory(
             traceback: String::new(),
         })?;
     Ok((parsed, started.elapsed().as_micros() as u64))
+}
+
+pub(crate) struct SidebarItemsInvocation<'a> {
+    pub budget_tracker: &'a Arc<InterruptBudget>,
+    pub cpu_budget: Duration,
+    pub wall_clock_budget: Duration,
+    pub ctx: &'a SidebarRefreshCtx,
+    pub declared_sections: &'a HashSet<&'a str>,
+    pub has_clipboard_cap: bool,
+    pub cancel: Arc<AtomicBool>,
+}
+
+pub(crate) fn invoke_sidebar_items(
+    lua: &Lua,
+    req: SidebarItemsInvocation<'_>,
+) -> Result<(Option<SidebarSnapshot>, u64), VmFailure> {
+    let started = Instant::now();
+    let module: Table = lua
+        .named_registry_value(MODULE_KEY)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
+    let Some(items_fn) = module
+        .get::<Option<Function>>("sidebar_items")
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?
+    else {
+        return Ok((None, 0));
+    };
+    let lua_ctx = to_lua_value(lua, req.ctx)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
+
+    let guard = InterruptGuard::new_with_wall_clock(
+        lua,
+        req.budget_tracker,
+        req.cpu_budget,
+        Some(req.wall_clock_budget),
+        Some(req.cancel),
+    );
+    let ret: Value = items_fn
+        .call(lua_ctx)
+        .map_err(|e| classify_lua_error(&e, guard.abort_reason(), req.cpu_budget))?;
+    check_guard(&guard, req.cpu_budget)?;
+    drop(guard);
+
+    let parsed = parse_sidebar_snapshot(&ret, req.declared_sections, req.has_clipboard_cap)
+        .map_err(|e| VmFailure::Runtime {
+            message: e.to_string(),
+            traceback: String::new(),
+        })?;
+    Ok((parsed, started.elapsed().as_micros() as u64))
+}
+
+pub(crate) struct SidebarActionInvocation<'a> {
+    pub budget_tracker: &'a Arc<InterruptBudget>,
+    pub cpu_budget: Duration,
+    pub wall_clock_budget: Duration,
+    pub ctx: &'a SidebarActionCtx,
+    pub has_clipboard_cap: bool,
+    pub cancel: Arc<AtomicBool>,
+}
+
+pub(crate) fn invoke_on_sidebar_action(
+    lua: &Lua,
+    req: SidebarActionInvocation<'_>,
+) -> Result<Option<SidebarActionResult>, VmFailure> {
+    let module: Table = lua
+        .named_registry_value(MODULE_KEY)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
+    let Some(action_fn) = module
+        .get::<Option<Function>>("on_sidebar_action")
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?
+    else {
+        return Ok(None);
+    };
+    let lua_ctx = to_lua_value(lua, req.ctx)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
+
+    let guard = InterruptGuard::new_with_wall_clock(
+        lua,
+        req.budget_tracker,
+        req.cpu_budget,
+        Some(req.wall_clock_budget),
+        Some(req.cancel),
+    );
+    let ret: Value = action_fn
+        .call(lua_ctx)
+        .map_err(|e| classify_lua_error(&e, guard.abort_reason(), req.cpu_budget))?;
+    check_guard(&guard, req.cpu_budget)?;
+    drop(guard);
+
+    parse_sidebar_action_result(&ret, req.has_clipboard_cap).map_err(|e| VmFailure::Runtime {
+        message: e.to_string(),
+        traceback: String::new(),
+    })
 }
 
 fn check_guard(guard: &InterruptGuard<'_>, budget: Duration) -> Result<(), VmFailure> {

@@ -754,3 +754,279 @@ fn rejects_invalid_annotations_and_process_manifests() {
         );
     }
 }
+
+#[test]
+fn parses_valid_v3_sidebar_and_unix_http_manifest_with_aliases() {
+    let manifest = PluginManifest::from_toml_str(
+        r#"
+        id = "strata.tailscale-sftp"
+        name = "Tailscale"
+        version = "1.0.0"
+        api_version = 3
+        kinds = ["Sidebar"]
+        capabilities = ["UnixHttp", "clipboard"]
+
+        [sidebar]
+        priority = 50
+        refresh_interval_ms = 30000
+
+        [[sidebar.sections]]
+        id = "tailscale"
+        title = "TAILSCALE"
+
+        [unix_http]
+        allowed_sockets = [
+            "/run/tailscale/tailscaled.sock",
+            "/var/run/tailscale/tailscaled.sock",
+        ]
+        allowed_paths = ["/localapi/v0/status"]
+        "#,
+    )
+    .expect("valid v3 sidebar manifest");
+
+    assert_eq!(manifest.api_version, 3);
+    assert!(manifest.has_kind(PluginKind::Sidebar));
+    assert!(manifest.has_capability(Capability::UnixHttp));
+    assert_eq!(Capability::UnixHttp.as_str(), "unix_http");
+
+    let sidebar = manifest.sidebar.as_ref().expect("sidebar manifest");
+    assert_eq!(sidebar.priority, 50);
+    assert_eq!(sidebar.refresh_interval_ms, Some(30_000));
+    assert_eq!(sidebar.sections.len(), 1);
+    assert_eq!(sidebar.sections[0].id, "tailscale");
+    assert!(!sidebar.sections[0].default_collapsed);
+    assert!(sidebar.sections[0].hide_when_empty);
+
+    let json = serde_json::to_string(&manifest).expect("serialize");
+    assert!(json.contains("\"unix_http\""));
+    let decoded: PluginManifest = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(decoded, manifest);
+}
+
+#[test]
+fn rejects_invalid_v3_sidebar_and_unix_http_manifests() {
+    let cases = [
+        (
+            "sidebar kind requires api_version >= 3",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["sidebar"]
+            [sidebar]
+            [[sidebar.sections]]
+            id = "main"
+            title = "MAIN"
+            "#,
+        ),
+        (
+            "sidebar kind without [sidebar] table",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["sidebar"]
+            "#,
+        ),
+        (
+            "[sidebar] table without sidebar kind",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["annotations"]
+            [sidebar]
+            [[sidebar.sections]]
+            id = "main"
+            title = "MAIN"
+            "#,
+        ),
+        (
+            "sidebar empty sections",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["sidebar"]
+            [sidebar]
+            sections = []
+            "#,
+        ),
+        (
+            "sidebar too many sections",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["sidebar"]
+            [sidebar]
+            sections = [
+                { id = "s1", title = "1" },
+                { id = "s2", title = "2" },
+                { id = "s3", title = "3" },
+                { id = "s4", title = "4" },
+                { id = "s5", title = "5" },
+            ]
+            "#,
+        ),
+        (
+            "sidebar duplicate section id",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["sidebar"]
+            [sidebar]
+            sections = [
+                { id = "dup", title = "One" },
+                { id = "dup", title = "Two" },
+            ]
+            "#,
+        ),
+        (
+            "sidebar invalid section id chars",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["sidebar"]
+            [sidebar]
+            sections = [{ id = "bad:id", title = "One" }]
+            "#,
+        ),
+        (
+            "sidebar section title control char",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["sidebar"]
+            [sidebar]
+            sections = [{ id = "sec", title = "Line1\nLine2" }]
+            "#,
+        ),
+        (
+            "sidebar refresh_interval_ms below minimum",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["sidebar"]
+            [sidebar]
+            refresh_interval_ms = 4999
+            sections = [{ id = "sec", title = "One" }]
+            "#,
+        ),
+        (
+            "sidebar refresh_interval_ms above maximum",
+            r#"
+            id = "a.s"
+            name = "S"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["sidebar"]
+            [sidebar]
+            refresh_interval_ms = 3600001
+            sections = [{ id = "sec", title = "One" }]
+            "#,
+        ),
+        (
+            "unix_http capability requires api_version >= 3",
+            r#"
+            id = "a.u"
+            name = "U"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            capabilities = ["unix_http"]
+            [unix_http]
+            allowed_sockets = ["/run/demo/daemon.sock"]
+            allowed_paths = ["/status"]
+            "#,
+        ),
+        (
+            "unix_http capability without [unix_http] table",
+            r#"
+            id = "a.u"
+            name = "U"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["annotations"]
+            capabilities = ["unix_http"]
+            "#,
+        ),
+        (
+            "[unix_http] table without unix_http capability",
+            r#"
+            id = "a.u"
+            name = "U"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["annotations"]
+            [unix_http]
+            allowed_sockets = ["/run/demo/daemon.sock"]
+            allowed_paths = ["/status"]
+            "#,
+        ),
+        (
+            "unix_http empty allowed_sockets",
+            r#"
+            id = "a.u"
+            name = "U"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["annotations"]
+            capabilities = ["unix_http"]
+            [unix_http]
+            allowed_sockets = []
+            allowed_paths = ["/status"]
+            "#,
+        ),
+        (
+            "unix_http sensitive session bus socket rejected",
+            r#"
+            id = "a.u"
+            name = "U"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["annotations"]
+            capabilities = ["unix_http"]
+            [unix_http]
+            allowed_sockets = ["/run/user/1000/bus"]
+            allowed_paths = ["/status"]
+            "#,
+        ),
+        (
+            "unix_http path with query rejected",
+            r#"
+            id = "a.u"
+            name = "U"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["annotations"]
+            capabilities = ["unix_http"]
+            [unix_http]
+            allowed_sockets = ["/run/demo/daemon.sock"]
+            allowed_paths = ["/status?full=1"]
+            "#,
+        ),
+    ];
+
+    for (label, src) in cases {
+        let err = PluginManifest::from_toml_str(src)
+            .expect_err(&format!("case '{label}' must be rejected"));
+        assert!(
+            matches!(err, ManifestError::Validation { .. }),
+            "expected validation error for '{label}', got: {err}"
+        );
+    }
+}

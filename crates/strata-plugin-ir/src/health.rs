@@ -26,12 +26,16 @@ pub struct PluginMetrics {
     pub actions: u64,
     #[serde(default)]
     pub annotations: u64,
+    #[serde(default)]
+    pub sidebar_refreshes: u64,
     pub reloads: u64,
     pub errors: u64,
     pub last_open_us: u64,
     pub last_render_us: u64,
     #[serde(default)]
     pub last_annotate_us: u64,
+    #[serde(default)]
+    pub last_sidebar_us: u64,
 }
 
 impl PluginMetrics {
@@ -41,11 +45,15 @@ impl PluginMetrics {
         self.renders = self.renders.saturating_add(other.renders);
         self.actions = self.actions.saturating_add(other.actions);
         self.annotations = self.annotations.saturating_add(other.annotations);
+        self.sidebar_refreshes = self
+            .sidebar_refreshes
+            .saturating_add(other.sidebar_refreshes);
         self.reloads = self.reloads.saturating_add(other.reloads);
         self.errors = self.errors.saturating_add(other.errors);
         self.last_open_us = self.last_open_us.max(other.last_open_us);
         self.last_render_us = self.last_render_us.max(other.last_render_us);
         self.last_annotate_us = self.last_annotate_us.max(other.last_annotate_us);
+        self.last_sidebar_us = self.last_sidebar_us.max(other.last_sidebar_us);
     }
 }
 

@@ -63,6 +63,9 @@ pub struct PluginStoredConfig {
     /// User List view column layout/width/visibility overrides keyed by column ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub columns: BTreeMap<String, PluginColumnOverride>,
+    /// User collapse state overrides for sidebar plugin sections keyed by section ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sidebar_sections: BTreeMap<String, bool>,
 }
 
 impl PluginStoredConfig {
@@ -71,6 +74,7 @@ impl PluginStoredConfig {
             && self.override_builtin.is_none()
             && self.settings.is_empty()
             && self.columns.is_empty()
+            && self.sidebar_sections.is_empty()
     }
 }
 
@@ -179,6 +183,30 @@ impl PluginsConfig {
         for id in ids {
             self.clear_column_overrides(&id);
         }
+    }
+
+    /// Returns whether sidebar section `section_id` of plugin `id` is collapsed,
+    /// falling back to `default_collapsed` when no explicit state is stored.
+    pub fn sidebar_section_collapsed(
+        &self,
+        id: &str,
+        section_id: &str,
+        default_collapsed: bool,
+    ) -> bool {
+        self.plugins
+            .get(id)
+            .and_then(|entry| entry.sidebar_sections.get(section_id))
+            .copied()
+            .unwrap_or(default_collapsed)
+    }
+
+    /// Persists the collapsed state for sidebar section `section_id` of plugin `id`.
+    pub fn set_sidebar_section_collapsed(&mut self, id: &str, section_id: String, collapsed: bool) {
+        self.plugins
+            .entry(id.to_owned())
+            .or_default()
+            .sidebar_sections
+            .insert(section_id, collapsed);
     }
 
     /// Merges saved setting overrides on top of `defaults` for plugin `id`.
@@ -331,12 +359,34 @@ fn parse_plugin_entry(id: &str, table: &toml::Table) -> PluginStoredConfig {
         .and_then(|value| parse_optional_bool(id, "override_builtin", value));
     let settings = parse_plugin_settings(id, table.get("settings"));
     let columns = parse_plugin_columns(id, table.get("columns"));
+    let sidebar_sections = parse_sidebar_sections(id, table.get("sidebar_sections"));
     PluginStoredConfig {
         enabled,
         override_builtin,
         settings,
         columns,
+        sidebar_sections,
     }
+}
+
+fn parse_sidebar_sections(id: &str, raw_sections: Option<&toml::Value>) -> BTreeMap<String, bool> {
+    let mut sections = BTreeMap::new();
+    let Some(raw_sections) = raw_sections else {
+        return sections;
+    };
+    let Some(sections_table) = raw_sections.as_table() else {
+        tracing::warn!(
+            plugin_id = %id,
+            "ignoring non-table sidebar_sections section in plugins.toml"
+        );
+        return sections;
+    };
+    for (section_id, value) in sections_table {
+        if let Some(collapsed) = parse_optional_bool(id, "sidebar_sections", value) {
+            sections.insert(section_id.clone(), collapsed);
+        }
+    }
+    sections
 }
 
 fn parse_plugin_columns(
@@ -522,11 +572,26 @@ fn plugins_to_toml_table(config: &PluginsConfig) -> toml::Table {
         if !columns_table.is_empty() {
             entry_table.insert("columns".to_owned(), toml::Value::Table(columns_table));
         }
+        let sidebar_sections_table = sidebar_sections_to_toml_table(&entry.sidebar_sections);
+        if !sidebar_sections_table.is_empty() {
+            entry_table.insert(
+                "sidebar_sections".to_owned(),
+                toml::Value::Table(sidebar_sections_table),
+            );
+        }
         if !entry_table.is_empty() {
             plugins.insert(id.clone(), toml::Value::Table(entry_table));
         }
     }
     plugins
+}
+
+fn sidebar_sections_to_toml_table(sections: &BTreeMap<String, bool>) -> toml::Table {
+    let mut table = toml::Table::new();
+    for (section_id, &collapsed) in sections {
+        table.insert(section_id.clone(), toml::Value::Boolean(collapsed));
+    }
+    table
 }
 
 fn columns_to_toml_table(columns: &BTreeMap<String, PluginColumnOverride>) -> toml::Table {

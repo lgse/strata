@@ -15,23 +15,29 @@ use std::time::{Duration, Instant};
 
 use mlua::Lua;
 use strata_plugin_ir::{
-    DirectoryAnnotateCtx, DirectoryAnnotation, MAX_ANNOTATE_INPUT_ENTRIES, PanelCtx, PanelPreview,
-    PluginDescriptor, PluginFindStatus, PluginHealth, PluginKeyEvent, PluginKind, PluginManifest,
-    PluginMetrics, PluginPreviewOutput, PluginSource, PreviewCtx, PreviewFileInfo,
+    Capability, DirectoryAnnotateCtx, DirectoryAnnotation, MAX_ANNOTATE_INPUT_ENTRIES, PanelCtx,
+    PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth, PluginKeyEvent, PluginKind,
+    PluginManifest, PluginMetrics, PluginPreviewOutput, PluginSource, PreviewCtx, PreviewFileInfo,
+    SidebarActionCtx, SidebarActionResult, SidebarRefreshCtx, SidebarSnapshot,
 };
 
-use crate::api::{ApiContext, MAX_PROCESS_RUNS_PER_ANNOTATE, ProcessRunLimiter, merge_config};
+use crate::api::{
+    ApiContext, MAX_PROCESS_RUNS_PER_ANNOTATE, MAX_UNIX_HTTP_CALLS_PER_HOOK, ProcessRunLimiter,
+    UnixHttpLimiter, merge_config,
+};
 use crate::error::LuauError;
 use crate::host_bridge::PluginHostBridge;
 
 pub use budget::{
     ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, HostPauseGuard, InterruptBudget,
+    SIDEBAR_INTERRUPT_BUDGET, SIDEBAR_WALL_CLOCK_BUDGET,
 };
 use sandbox::{VmFailure, spawn_plugin_vm};
 use session::{
-    AnnotateInvocation, invoke_annotate_directory, invoke_can_preview, invoke_on_action,
-    invoke_on_close, invoke_on_config_change, invoke_on_find, invoke_on_find_end,
-    invoke_on_find_step, invoke_on_key, invoke_open_preview, invoke_render_panel, set_active_file,
+    AnnotateInvocation, SidebarActionInvocation, SidebarItemsInvocation, invoke_annotate_directory,
+    invoke_can_preview, invoke_on_action, invoke_on_close, invoke_on_config_change, invoke_on_find,
+    invoke_on_find_end, invoke_on_find_step, invoke_on_key, invoke_on_sidebar_action,
+    invoke_open_preview, invoke_render_panel, invoke_sidebar_items, set_active_file,
 };
 
 /// Default per-VM Luau memory limit (32 MiB).
@@ -70,6 +76,7 @@ struct PluginInstance {
     shared_config: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
     active_file: Arc<Mutex<Option<PreviewFileInfo>>>,
     process_run_limit: Arc<ProcessRunLimiter>,
+    unix_http_limit: Arc<UnixHttpLimiter>,
     interrupt_budget: Arc<InterruptBudget>,
     lua: Option<Lua>,
     has_active_session: bool,
@@ -134,6 +141,8 @@ pub struct PluginManager {
     open_budget: Duration,
     annotate_budget: Duration,
     annotate_wall_clock_budget: Duration,
+    sidebar_budget: Duration,
+    sidebar_wall_clock_budget: Duration,
     plugins: BTreeMap<String, PluginInstance>,
 }
 
@@ -148,6 +157,8 @@ impl PluginManager {
             open_budget: OPEN_INTERRUPT_BUDGET,
             annotate_budget: ANNOTATE_INTERRUPT_BUDGET,
             annotate_wall_clock_budget: ANNOTATE_WALL_CLOCK_BUDGET,
+            sidebar_budget: SIDEBAR_INTERRUPT_BUDGET,
+            sidebar_wall_clock_budget: SIDEBAR_WALL_CLOCK_BUDGET,
             plugins: BTreeMap::new(),
         }
     }
@@ -184,6 +195,20 @@ impl PluginManager {
     #[must_use]
     pub fn with_annotate_wall_clock_budget(mut self, budget: Duration) -> Self {
         self.annotate_wall_clock_budget = budget;
+        self
+    }
+
+    /// Overrides the sidebar hook CPU interrupt budget (defaults to 500ms).
+    #[must_use]
+    pub fn with_sidebar_budget(mut self, budget: Duration) -> Self {
+        self.sidebar_budget = budget;
+        self
+    }
+
+    /// Overrides the sidebar hook hard wall-clock budget (defaults to 8s).
+    #[must_use]
+    pub fn with_sidebar_wall_clock_budget(mut self, budget: Duration) -> Self {
+        self.sidebar_wall_clock_budget = budget;
         self
     }
 
@@ -224,17 +249,18 @@ impl PluginManager {
 
     /// Discovers plugins matching `kind_filter` across `roots`.
     ///
-    /// When `kind_filter` is `Some(PluginKind::Annotations)`, invalid manifests are not
-    /// recorded or returned (they remain owned by the unfiltered / Preview worker so broken
-    /// manifests are never double-reported) and VMs are instantiated only for plugins
-    /// declaring that kind.
+    /// Invalid manifests are recorded and returned only when `kind_filter` is `None` or
+    /// `Some(PluginKind::Preview)` so sibling annotator/sidebar workers never duplicate
+    /// broken-manifest diagnostics already owned by the primary worker. VMs are
+    /// instantiated only for plugins declaring `kind_filter` when specified.
     pub fn discover_dirs_for_kind(
         &mut self,
         kind_filter: Option<PluginKind>,
         roots: &[(PathBuf, PluginSource)],
         options_by_id: &BTreeMap<String, PluginLoadOptions>,
     ) -> Vec<LuauError> {
-        let mut state = DiscoveryState::new(kind_filter != Some(PluginKind::Annotations));
+        let mut state =
+            DiscoveryState::new(matches!(kind_filter, None | Some(PluginKind::Preview)));
         for (root, source) in roots {
             self.scan_discovery_root(root, *source, &mut state);
         }
@@ -778,6 +804,110 @@ impl PluginManager {
         }
     }
 
+    /// Invokes `M.sidebar_items(ctx)` on an active [`PluginKind::Sidebar`] plugin,
+    /// enforcing CPU (`500ms`), wall-clock (`8s`), and per-hook `unix_http` (`4`) caps.
+    pub fn sidebar_items(
+        &mut self,
+        id: &str,
+        ctx: &SidebarRefreshCtx,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Option<SidebarSnapshot>, LuauError> {
+        let cpu_budget = self.sidebar_budget;
+        let wall_clock_budget = self.sidebar_wall_clock_budget;
+        let inst = self.active_instance_mut(id)?;
+        if !inst.manifest.has_kind(PluginKind::Sidebar) {
+            return Ok(None);
+        }
+
+        let Some(lua) = inst.lua.as_ref() else {
+            return Ok(None);
+        };
+        let declared_sections: HashSet<&str> = inst
+            .manifest
+            .sidebar
+            .as_ref()
+            .map(|s| s.sections.iter().map(|sec| sec.id.as_str()).collect())
+            .unwrap_or_default();
+        let has_clipboard_cap = inst.manifest.has_capability(Capability::Clipboard);
+
+        let _http_guard = inst.unix_http_limit.enter(MAX_UNIX_HTTP_CALLS_PER_HOOK);
+        let outcome = invoke_sidebar_items(
+            lua,
+            SidebarItemsInvocation {
+                budget_tracker: &inst.interrupt_budget,
+                cpu_budget,
+                wall_clock_budget,
+                ctx,
+                declared_sections: &declared_sections,
+                has_clipboard_cap,
+                cancel,
+            },
+        );
+        drop(_http_guard);
+
+        match outcome {
+            Ok((snapshot, elapsed_us)) => {
+                inst.metrics.sidebar_refreshes += 1;
+                inst.metrics.last_sidebar_us = elapsed_us;
+                Ok(snapshot)
+            }
+            Err(failure) => {
+                if !matches!(failure, VmFailure::Cancelled) {
+                    inst.record_failure(&failure);
+                }
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
+    /// Invokes `M.on_sidebar_action(ctx)` on an active [`PluginKind::Sidebar`] plugin,
+    /// enforcing CPU (`500ms`), wall-clock (`8s`), and per-hook `unix_http` (`4`) caps.
+    pub fn on_sidebar_action(
+        &mut self,
+        id: &str,
+        ctx: &SidebarActionCtx,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Option<SidebarActionResult>, LuauError> {
+        let cpu_budget = self.sidebar_budget;
+        let wall_clock_budget = self.sidebar_wall_clock_budget;
+        let inst = self.active_instance_mut(id)?;
+        if !inst.manifest.has_kind(PluginKind::Sidebar) {
+            return Ok(None);
+        }
+
+        let Some(lua) = inst.lua.as_ref() else {
+            return Ok(None);
+        };
+        let has_clipboard_cap = inst.manifest.has_capability(Capability::Clipboard);
+
+        let _http_guard = inst.unix_http_limit.enter(MAX_UNIX_HTTP_CALLS_PER_HOOK);
+        let outcome = invoke_on_sidebar_action(
+            lua,
+            SidebarActionInvocation {
+                budget_tracker: &inst.interrupt_budget,
+                cpu_budget,
+                wall_clock_budget,
+                ctx,
+                has_clipboard_cap,
+                cancel,
+            },
+        );
+        drop(_http_guard);
+
+        match outcome {
+            Ok(result) => {
+                inst.metrics.actions += 1;
+                Ok(result)
+            }
+            Err(failure) => {
+                if !matches!(failure, VmFailure::Cancelled) {
+                    inst.record_failure(&failure);
+                }
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
     /// Closes any active preview session on `id`, invoking `M.on_close(state)` if present.
     pub fn close_preview(&mut self, id: &str) {
         let budget = self.render_budget;
@@ -855,6 +985,7 @@ impl PluginManager {
         let shared_config = Arc::new(Mutex::new(merged));
         let active_file = Arc::new(Mutex::new(None));
         let process_run_limit = ProcessRunLimiter::new();
+        let unix_http_limit = UnixHttpLimiter::new();
         let interrupt_budget = InterruptBudget::new();
 
         let mut instance = PluginInstance {
@@ -867,6 +998,7 @@ impl PluginManager {
             shared_config: Arc::clone(&shared_config),
             active_file: Arc::clone(&active_file),
             process_run_limit: Arc::clone(&process_run_limit),
+            unix_http_limit: Arc::clone(&unix_http_limit),
             interrupt_budget: Arc::clone(&interrupt_budget),
             lua: None,
             has_active_session: false,
@@ -896,6 +1028,7 @@ impl PluginManager {
             config: shared_config,
             active_file,
             process_run_limit,
+            unix_http_limit,
             host: Arc::clone(&self.host),
             interrupt_budget: Arc::clone(&interrupt_budget),
         };
@@ -941,6 +1074,8 @@ impl PluginManager {
             preview: None,
             annotations: None,
             process: None,
+            sidebar: None,
+            unix_http: None,
             defaults: serde_json::Map::new(),
             settings_schema: Vec::new(),
         };
@@ -961,6 +1096,7 @@ impl PluginManager {
                 shared_config: Arc::new(Mutex::new(serde_json::Map::new())),
                 active_file: Arc::new(Mutex::new(None)),
                 process_run_limit: ProcessRunLimiter::new(),
+                unix_http_limit: UnixHttpLimiter::new(),
                 interrupt_budget: InterruptBudget::new(),
                 lua: None,
                 has_active_session: false,
@@ -1102,3 +1238,5 @@ fn collect_sorted_subdirs(root: &Path) -> Result<Vec<PathBuf>, LuauError> {
 mod tests;
 #[cfg(test)]
 mod tests_annotations;
+#[cfg(test)]
+mod tests_sidebar;

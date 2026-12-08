@@ -10,12 +10,17 @@ use mlua::{Lua, VmState};
 pub const ANNOTATE_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
 /// Hard wall-clock budget for a single `M.annotate_directory` invocation (10s).
 pub const ANNOTATE_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(10_000);
+/// Default CPU interrupt budget for `M.sidebar_items` and `M.on_sidebar_action` calls (500ms).
+pub const SIDEBAR_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
+/// Hard wall-clock budget for a single sidebar hook invocation (8s).
+pub const SIDEBAR_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(8_000);
 
 #[derive(Debug, Default)]
 struct BudgetState {
     started_at: Option<Instant>,
     budget: Duration,
     wall_clock_budget: Option<Duration>,
+    cancel_flag: Option<Arc<AtomicBool>>,
     paused_total: Duration,
     pause_depth: usize,
     paused_since: Option<Instant>,
@@ -42,6 +47,7 @@ impl InterruptBudget {
         &self,
         budget: Duration,
         wall_clock_budget: Option<Duration>,
+        cancel_flag: Option<Arc<AtomicBool>>,
     ) {
         let mut s = self
             .state
@@ -50,6 +56,7 @@ impl InterruptBudget {
         s.started_at = Some(Instant::now());
         s.budget = budget;
         s.wall_clock_budget = wall_clock_budget;
+        s.cancel_flag = cancel_flag;
         s.paused_total = Duration::ZERO;
         s.pause_depth = 0;
         s.paused_since = None;
@@ -63,6 +70,7 @@ impl InterruptBudget {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         s.started_at = None;
         s.wall_clock_budget = None;
+        s.cancel_flag = None;
         s.paused_total = Duration::ZERO;
         s.pause_depth = 0;
         s.paused_since = None;
@@ -95,6 +103,46 @@ impl InterruptBudget {
             return false;
         };
         Instant::now().saturating_duration_since(started) >= wall
+    }
+
+    /// Returns the remaining wall-clock budget for the active turn, or `None` if no
+    /// wall-clock cap is configured.
+    #[must_use]
+    pub fn remaining_wall_clock(&self) -> Option<Duration> {
+        let s = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (started, wall) = (s.started_at?, s.wall_clock_budget?);
+        let elapsed = Instant::now().saturating_duration_since(started);
+        Some(wall.saturating_sub(elapsed))
+    }
+
+    /// Checks external cancellation, prior aborts, and CPU/wall-clock budget exhaustion,
+    /// marking the budget aborted and returning the uncatchable abort error if triggered.
+    pub(crate) fn check_abort(&self) -> mlua::Result<()> {
+        let cancelled = {
+            let s = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            s.cancel_flag
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        };
+        if cancelled {
+            self.mark_aborted(AbortReason::Cancelled);
+        }
+        if let Some(err) = self.abort_error() {
+            return Err(err);
+        }
+        if self.is_exceeded() {
+            self.mark_aborted(AbortReason::TimedOut);
+            return Err(self.abort_error().unwrap_or_else(|| {
+                mlua::Error::RuntimeError("Luau execution exceeded interrupt budget".to_owned())
+            }));
+        }
+        Ok(())
     }
 
     pub(crate) fn abort_error(&self) -> Option<mlua::Error> {
@@ -145,7 +193,7 @@ impl InterruptBudget {
         }
     }
 
-    fn is_exceeded(&self) -> bool {
+    pub(crate) fn is_exceeded(&self) -> bool {
         let s = self
             .state
             .lock()
@@ -210,7 +258,7 @@ impl<'a> InterruptGuard<'a> {
         wall_clock_budget: Option<Duration>,
         cancel_flag: Option<Arc<AtomicBool>>,
     ) -> Self {
-        tracker.begin_turn_with_wall_clock(budget, wall_clock_budget);
+        tracker.begin_turn_with_wall_clock(budget, wall_clock_budget, cancel_flag.clone());
         let timed_out = Arc::new(AtomicBool::new(false));
         let cancelled = Arc::new(AtomicBool::new(false));
 

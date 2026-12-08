@@ -10,6 +10,7 @@ pub mod annotations;
 pub mod health;
 pub mod manifest;
 pub mod preview;
+pub mod sidebar;
 pub mod view_node;
 
 pub use annotations::{
@@ -30,11 +31,27 @@ pub use manifest::{
     ColumnDeclaration, ColumnSortDir, EnumOption, MAX_SCHEMA_DEPTH,
     MIN_SUPPORTED_PLUGIN_API_VERSION, ManifestError, PluginKind, PluginManifest, PluginSource,
     PreviewMatcher, ProcessPolicy, ProcessScope, SettingFieldKind, SettingFieldSchema,
+    SidebarManifest, SidebarSectionDeclaration, UnixHttpPolicy, validate_unix_http_host,
+    validate_unix_http_path, validate_unix_http_socket_path,
 };
 pub use preview::{
     InfoEntry, PanelCtx, PanelPreview, PluginFindStatus, PluginKeyEvent, PluginPreviewOutput,
     PreviewBadge, PreviewCtx, PreviewFileInfo, PreviewViewportCtx, SimpleAction, SimpleImage,
     SimplePreview,
+};
+pub use sidebar::{
+    MAX_ALLOWED_UNIX_HTTP_PATHS, MAX_ALLOWED_UNIX_SOCKETS, MAX_SIDEBAR_ACTION_ID_BYTES,
+    MAX_SIDEBAR_ACTION_LABEL_BYTES, MAX_SIDEBAR_ACTIONS_PER_ITEM, MAX_SIDEBAR_BADGE_TEXT_BYTES,
+    MAX_SIDEBAR_COPY_TEXT_BYTES, MAX_SIDEBAR_ITEM_ID_BYTES, MAX_SIDEBAR_ITEMS_PER_SECTION,
+    MAX_SIDEBAR_LABEL_BYTES, MAX_SIDEBAR_REFRESH_INTERVAL_MS, MAX_SIDEBAR_SECTION_ID_BYTES,
+    MAX_SIDEBAR_SECTION_TITLE_BYTES, MAX_SIDEBAR_SECTIONS_GLOBAL, MAX_SIDEBAR_SECTIONS_PER_PLUGIN,
+    MAX_SIDEBAR_STATUS_TEXT_BYTES, MAX_SIDEBAR_SUBTITLE_BYTES, MAX_SIDEBAR_URI_BYTES,
+    MAX_UNIX_HTTP_BODY_BYTES, MAX_UNIX_HTTP_CALLS_PER_HOOK, MAX_UNIX_HTTP_HOST_BYTES,
+    MAX_UNIX_HTTP_PATH_BYTES, MAX_UNIX_HTTP_SOCKET_BYTES, MIN_SIDEBAR_REFRESH_INTERVAL_MS,
+    SidebarActionCtx, SidebarActionKind, SidebarActionResult, SidebarBadge, SidebarItem,
+    SidebarItemAction, SidebarRefreshCtx, SidebarRefreshTrigger, SidebarSectionUpdate,
+    SidebarSnapshot, is_valid_sidebar_action_id, is_valid_sidebar_item_id,
+    validate_plugin_navigation_uri,
 };
 pub use view_node::{
     ActionBinding, ActionRef, Align, BadgeTone, ButtonVariant, CanvasOp, CanvasPoint, ChoiceOption,

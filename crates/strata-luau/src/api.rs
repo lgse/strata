@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Registers the `strata` global Luau API (`log`, `config`, `theme`, scoped `file`,
-//! and capability-gated `clipboard`, `fs`, `process`, `timer`).
+//! Registers the `strata` global Luau API (`log`, `config`, `theme`, `json`, scoped `file`,
+//! and capability-gated `clipboard`, `fs`, `process`, `timer`, `unix_http`).
 
 use std::collections::HashSet;
 use std::path::{Component, Path};
@@ -9,20 +9,28 @@ use std::sync::{Arc, Mutex};
 
 use mlua::{Lua, LuaSerdeExt, SerializeOptions, Table, Value};
 use serde::Serialize;
-use strata_plugin_ir::{CURRENT_PLUGIN_API_VERSION, Capability, PluginSource, PreviewFileInfo};
+use strata_plugin_ir::{
+    CURRENT_PLUGIN_API_VERSION, Capability, PluginSource, PreviewFileInfo, validate_unix_http_host,
+};
 
 use crate::error::{HostError, HostResult};
-use crate::host_bridge::{PluginHostBridge, ProcessRunRequest};
+use crate::host_bridge::{PluginHostBridge, ProcessRunRequest, UnixHttpGetRequest};
+use crate::json_decode::{MAX_JSON_INPUT_BYTES, decode_json_to_lua};
 use crate::runtime::InterruptBudget;
 use crate::runtime::budget::AbortReason;
 
 /// Maximum `strata.process.run` invocations permitted within a single `annotate_directory` call.
 pub const MAX_PROCESS_RUNS_PER_ANNOTATE: usize = strata_plugin_ir::MAX_PROCESS_RUNS_PER_ANNOTATE;
+/// Maximum `strata.unix_http.get` invocations permitted within a single sidebar hook call.
+pub const MAX_UNIX_HTTP_CALLS_PER_HOOK: usize = strata_plugin_ir::MAX_UNIX_HTTP_CALLS_PER_HOOK;
 
 const DEFAULT_TEXT_LIMIT: usize = 1024 * 1024;
 const HARD_BYTE_LIMIT: usize = 4 * 1024 * 1024;
 const DEFAULT_READ_BYTES: usize = 65_536;
 const DEFAULT_MAX_LINES: usize = 1_000;
+const DEFAULT_UNIX_HTTP_TIMEOUT_MS: u64 = 2_000;
+const MIN_UNIX_HTTP_TIMEOUT_MS: u64 = 100;
+const MAX_UNIX_HTTP_TIMEOUT_MS: u64 = 5_000;
 
 /// Per-invocation counter enforcing `MAX_PROCESS_RUNS_PER_ANNOTATE` during `annotate_directory`.
 #[derive(Debug, Default)]
@@ -79,6 +87,61 @@ impl Drop for ProcessRunLimitGuard {
     }
 }
 
+/// Per-invocation counter enforcing `MAX_UNIX_HTTP_CALLS_PER_HOOK` during sidebar hooks.
+#[derive(Debug, Default)]
+pub(crate) struct UnixHttpLimiter {
+    state: Mutex<Option<(usize, usize)>>,
+}
+
+impl UnixHttpLimiter {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub(crate) fn enter(self: &Arc<Self>, max_calls: usize) -> UnixHttpLimitGuard {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some((0, max_calls));
+        UnixHttpLimitGuard {
+            limiter: Arc::clone(self),
+        }
+    }
+
+    fn try_consume(&self) -> HostResult<()> {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((used, limit)) = guard.as_mut() else {
+            return Ok(());
+        };
+        if *used >= *limit {
+            return Err(HostError::Denied(format!(
+                "exceeded maximum unix_http calls per hook ({limit})"
+            )));
+        }
+        *used += 1;
+        Ok(())
+    }
+}
+
+pub(crate) struct UnixHttpLimitGuard {
+    limiter: Arc<UnixHttpLimiter>,
+}
+
+impl Drop for UnixHttpLimitGuard {
+    fn drop(&mut self) {
+        let mut guard = self
+            .limiter
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = None;
+    }
+}
+
 /// Shared context captured by `strata.*` Luau closures inside a single plugin VM.
 #[derive(Clone)]
 pub(crate) struct ApiContext {
@@ -88,6 +151,7 @@ pub(crate) struct ApiContext {
     pub config: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
     pub active_file: Arc<Mutex<Option<PreviewFileInfo>>>,
     pub process_run_limit: Arc<ProcessRunLimiter>,
+    pub unix_http_limit: Arc<UnixHttpLimiter>,
     pub host: Arc<dyn PluginHostBridge>,
     pub interrupt_budget: Arc<InterruptBudget>,
 }
@@ -198,6 +262,8 @@ pub(crate) fn register_strata_module(lua: &Lua, ctx: ApiContext) -> mlua::Result
     strata.set("fs", build_fs_table(lua, &ctx)?)?;
     strata.set("process", build_process_table(lua, &ctx)?)?;
     strata.set("timer", build_timer_table(lua, &ctx)?)?;
+    strata.set("unix_http", build_unix_http_table(lua, &ctx)?)?;
+    strata.set("json", build_json_table(lua, &ctx)?)?;
     Ok(strata)
 }
 
@@ -543,5 +609,91 @@ fn build_timer_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         })?,
     )?;
 
+    Ok(tbl)
+}
+
+fn parse_unix_http_timeout(spec: &Table) -> mlua::Result<u64> {
+    let raw = match spec.get::<Value>("timeout_ms")? {
+        Value::Nil => DEFAULT_UNIX_HTTP_TIMEOUT_MS,
+        Value::Integer(i) => i.max(0) as u64,
+        Value::Number(n) if n.is_finite() => n.clamp(0.0, MAX_UNIX_HTTP_TIMEOUT_MS as f64) as u64,
+        other => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "strata.unix_http.get: timeout_ms must be a finite number, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    Ok(raw.clamp(MIN_UNIX_HTTP_TIMEOUT_MS, MAX_UNIX_HTTP_TIMEOUT_MS))
+}
+
+fn build_unix_http_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
+    let tbl = lua.create_table()?;
+    let c = ctx.clone();
+    tbl.set(
+        "get",
+        lua.create_function(move |lua, spec: Table| {
+            c.require_cap(Capability::UnixHttp, "strata.unix_http.get")?;
+            let socket: String = spec.get("socket")?;
+            let path: String = spec.get("path")?;
+            let host: Option<String> = spec.get("host")?;
+            if let Some(ref h) = host
+                && let Err(reason) = validate_unix_http_host(h)
+            {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "strata.unix_http.get: {reason}"
+                )));
+            }
+
+            let mut timeout_ms = parse_unix_http_timeout(&spec)?;
+            c.check_wall_clock()?;
+            if let Some(remaining) = c.interrupt_budget.remaining_wall_clock() {
+                if remaining.is_zero() {
+                    c.interrupt_budget.mark_aborted(AbortReason::TimedOut);
+                    return Err(c.interrupt_budget.abort_error().unwrap_or_else(|| {
+                        mlua::Error::RuntimeError("wall-clock budget exceeded".into())
+                    }));
+                }
+                let remaining_ms = u64::try_from(remaining.as_millis())
+                    .unwrap_or(u64::MAX)
+                    .max(1);
+                timeout_ms = timeout_ms.min(remaining_ms);
+            }
+
+            c.unix_http_limit.try_consume().map_err(host_err)?;
+            let req = UnixHttpGetRequest {
+                socket,
+                path,
+                host,
+                timeout_ms: Some(timeout_ms),
+            };
+            let resp = c.call_host(|| c.host.unix_http_get(&c.plugin_id, req))?;
+            let out = lua.create_table()?;
+            out.set("status", resp.status)?;
+            out.set("body", resp.body)?;
+            out.set("truncated", resp.truncated)?;
+            Ok(Value::Table(out))
+        })?,
+    )?;
+    Ok(tbl)
+}
+
+fn build_json_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
+    let tbl = lua.create_table()?;
+    let budget = Arc::clone(&ctx.interrupt_budget);
+    tbl.set(
+        "decode",
+        lua.create_function(move |lua, raw: mlua::String| {
+            if raw.as_bytes().len() > MAX_JSON_INPUT_BYTES {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "strata.json.decode: input exceeds maximum size ({MAX_JSON_INPUT_BYTES} bytes)"
+                )));
+            }
+            let text = raw.to_str().map_err(|e| {
+                mlua::Error::RuntimeError(format!("strata.json.decode: invalid UTF-8: {e}"))
+            })?;
+            decode_json_to_lua(lua, &text, &budget)
+        })?,
+    )?;
     Ok(tbl)
 }
