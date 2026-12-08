@@ -1,11 +1,13 @@
 # Plugins
 
-Strata supports sandboxed Luau (`.luau`) plugins for both **file previews**
+Strata supports sandboxed Luau (`.luau`) plugins for **file previews**
 (extending the preview drawer with custom metadata cards, rendered images, and
-interactive panels) and **directory & item annotations** (`api_version = 2`:
+interactive panels), **directory & item annotations** (`api_version = 2`:
 status badges/dots, dimming, Columns-view semantic name tinting, sortable List
-view columns, and header indicator pills). Each plugin runs in an isolated Luau
-VM with strict memory, time, and capability limits.
+view columns, and header indicator pills), and **sidebar sections**
+(`api_version = 3`: collapsible sidebar lists with navigable URIs, status dots,
+and context-menu actions). Each plugin runs in an isolated Luau VM with strict
+memory, time, and capability limits.
 
 > For the complete, code-verified contract covering every manifest rule,
 > lifecycle hook, `ViewNode` primitive, `ui.draw.*` op, semantic color token,
@@ -41,11 +43,36 @@ script (default `init.luau`), and any local helper modules:
 | ID | Kind / Tier | Default | Capabilities | Scope / File types |
 | --- | --- | --- | --- | --- |
 | `strata.git-status` | Annotations (`api_version = 2`) | Enabled | `process` *(sandboxed `git`, `scope = "ancestor_root"`, no `fs`)* | Git repositories (branch pill, status chips/dots, ignored dimming, sortable `Git status` column, clean repo badges in parent folders) |
+| `strata.tailscale-sftp` | Sidebar (`api_version = 3`) | Disabled | `unix_http`, `clipboard` *(read-only Tailscale LocalAPI GET)* | Tailscale devices in a collapsible `TAILSCALE` sidebar section with OS icons, online/offline badges, and native SFTP auto-mount |
 | `strata.font-preview` | Simple preview | Disabled | `process` *(optional `magick`/`convert`, pure-Luau RGBA fallback)* | `.ttf`, `.otf`, `.woff`, `.woff2`, `font/*` |
 | `strata.farbfeld-preview` | Simple preview | Disabled | `process` *(ImageMagick `magick`/`convert` or `ff2png` inside `bwrap`, metadata fallback)* | `.ff`, `image/x-farbfeld` |
 | `strata.cert-preview` | Simple preview | Disabled | `process`, `clipboard` *(optional `openssl`, pure-Luau PEM/DER fallback)* | `.pem`, `.crt`, `.cer`, `.der`, X.509 MIME types |
 | `strata.hex-inspector` | Interactive panel | Disabled | *(none — pure Luau)* | `.bin`, `.elf`, `.o`, `.wasm`, `.rom`, `.img`, `.dat` |
 | `strata.sqlite-preview` | Interactive panel | Disabled | `process`, `clipboard` *(optional `sqlite3`, pure-Luau header fallback)* | `.sqlite`, `.sqlite3`, `.db`, SQLite MIME types |
+
+### Bundled Tailscale SFTP sidebar plugin (`strata.tailscale-sftp`)
+
+`strata.tailscale-sftp` is an opt-in bundled sidebar plugin (`default_enabled = false`)
+that lists devices on your tailnet under a collapsible **TAILSCALE** sidebar section
+and opens them over Strata's native GIO/GVfs SFTP pipeline:
+
+- **Enable:** Open **Settings → Plugins**, enable **Tailscale SFTP**, and Strata
+  immediately queries `tailscaled` over its read-only LocalAPI Unix socket
+  (`/run/tailscale/tailscaled.sock`, falling back to
+  `/var/run/tailscale/tailscaled.sock` only when the primary socket does not exist).
+  When `tailscaled` is not installed, the section hides cleanly.
+- **SFTP auto-mount:** Clicking an online peer opens `sftp://...` through Strata's
+  validated remote location flow, preserving OpenSSH host-key verification,
+  `~/.ssh/config` defaults, credential prompts, mount tracking, and **Disconnect**.
+  Offline and expired devices appear dimmed with a **Connect anyway** context-menu
+  action alongside **Copy Tailscale IP**, **Copy SFTP address**, and **Refresh**.
+- **Configuration & per-device overrides:** Configure default SSH username, port,
+  remote starting path, MagicDNS vs. Tailscale IP addressing, offline/self/Tailscale
+  SSH visibility, ACL tag filters, and sort order in **Settings → Plugins → Tailscale
+  SFTP**. Add **Per-device overrides** matching a device's short DNS label, full
+  MagicDNS name, hostname, or Tailscale IP (case-insensitively) to customize
+  username, port (`0` inherits the default port), remote path, or hide individual
+  devices.
 
 ## `manifest.toml` reference
 
@@ -138,8 +165,8 @@ reaching `ctx.config` and `strata.config.get()`.
 ### API version compatibility
 
 `api_version` versions both the `manifest.toml` schema and the `strata.*` /
-`ui.*` host contract. Strata currently supports `api_version = 1..=2` and
-exposes the runtime's current integer version as `strata.api_version` (`2`) so
+`ui.*` host contract. Strata currently supports `api_version = 1..=3` and
+exposes the runtime's current integer version as `strata.api_version` (`3`) so
 plugins can feature-detect host capabilities cleanly across API revisions.
 
 ## Authoring directory annotation plugins (`api_version = 2`)
@@ -328,7 +355,7 @@ plugin to `Error` health with its traceback without crashing Strata.
 
 | Namespace | Capability | Operations |
 | --- | --- | --- |
-| `strata.api_version` | *(none)* | Current host plugin API version integer (`2`) for feature detection |
+| `strata.api_version` | *(none)* | Current host plugin API version integer (`3`) for feature detection |
 | `strata.log` | *(none)* | `debug`, `info`, `warn`, `error` |
 | `strata.config` | *(none)* | `get(key?)` — merged defaults + user settings |
 | `strata.theme` | *(none)* | `is_light()`, `name()`, `tokens()` |
@@ -338,6 +365,8 @@ plugin to `Error` health with its traceback without crashing Strata.
 | `strata.fs` | `"fs"` | Read-only `exists`, `read_text`, `read_bytes`, `list_dir`, `stat` |
 | `strata.process` | `"process"` | `run({ program, args?, stdin?, binary?, timeout_ms?, cwd? })` (`binary = true` returns raw bytes in `stdout_bytes`) |
 | `strata.timer` | `"timer"` | `after_ms(delay_ms, action_id)`, `cancel(timer_id)` |
+| `strata.unix_http` | `"unix_http"` | Read-only `get({ socket, path, host?, timeout_ms? })` over `[unix_http]` allowlisted local Unix sockets (`api_version >= 3`) |
+| `strata.json` | *(none)* | Streaming bounded `decode(text)` into Luau values (`api_version >= 3`) |
 
 ### `bwrap` sandboxing for `strata.process`
 

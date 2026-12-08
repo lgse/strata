@@ -1,0 +1,118 @@
+id = "strata.tailscale-sftp"
+name = "Tailscale SFTP"
+version = "0.1.0"
+api_version = 3
+default_enabled = false
+description = "Browse Tailscale devices in the sidebar and connect over SFTP"
+entry = "init.luau"
+kinds = ["sidebar"]
+capabilities = ["unix_http", "clipboard"]
+
+[sidebar]
+priority = 50
+refresh_interval_ms = 30000
+
+[[sidebar.sections]]
+id = "tailscale"
+title = "TAILSCALE"
+default_collapsed = false
+hide_when_empty = true
+
+[unix_http]
+allowed_sockets = [
+    "/run/tailscale/tailscaled.sock",
+    "/var/run/tailscale/tailscaled.sock",
+]
+allowed_paths = ["/localapi/v0/status"]
+
+[defaults]
+default_username = ""
+default_path = "/"
+default_port = 22
+address_mode = "magic_dns"
+show_offline = true
+show_self = false
+ssh_only = false
+tag_filter = []
+sort_by = "online_then_name"
+device_overrides = []
+
+[[settings_schema]]
+key = "default_username"
+label = "Default username"
+description = "SSH/SFTP username applied unless overridden per device (leave blank to use SSH config or local user)"
+type = "string"
+placeholder = "e.g. ubuntu"
+
+[[settings_schema]]
+key = "default_path"
+label = "Default remote path"
+description = "Starting directory on remote Tailscale devices"
+type = "string"
+placeholder = "/"
+
+[[settings_schema]]
+key = "default_port"
+label = "Default SSH port"
+description = "SSH/SFTP port used unless overridden per device"
+type = "int"
+min = 1
+max = 65535
+step = 1
+
+[[settings_schema]]
+key = "address_mode"
+label = "Host address"
+description = "Address format used in SFTP links"
+type = "enum"
+options = [
+    { value = "magic_dns", label = "MagicDNS name" },
+    { value = "tailscale_ip", label = "Tailscale IP" },
+]
+
+[[settings_schema]]
+key = "show_offline"
+label = "Show offline devices"
+description = "Display offline and expired Tailscale peers dimmed in the sidebar"
+type = "bool"
+
+[[settings_schema]]
+key = "show_self"
+label = "Include this device"
+description = "Include the local machine in the Tailscale sidebar list"
+type = "bool"
+
+[[settings_schema]]
+key = "ssh_only"
+label = "Tailscale SSH devices only"
+description = "Only list peers advertising Tailscale SSH host keys"
+type = "bool"
+
+[[settings_schema]]
+key = "tag_filter"
+label = "Filter by tags"
+description = "Only show devices carrying at least one of these ACL tags (for example tag:server)"
+type = "string_list"
+
+[[settings_schema]]
+key = "sort_by"
+label = "Sort devices by"
+description = "Order of Tailscale devices in the sidebar"
+type = "enum"
+options = [
+    { value = "online_then_name", label = "Online first, then name" },
+    { value = "name", label = "Name" },
+]
+
+[[settings_schema]]
+key = "device_overrides"
+label = "Per-device overrides"
+description = "Customize username, port, starting path, or visibility for specific devices"
+type = "object_list"
+item_fields = [
+    { key = "device", label = "Device", type = "string", placeholder = "Hostname, MagicDNS name, or IP" },
+    { key = "username", label = "Username", type = "string" },
+    { key = "port", label = "Port (0 = default)", type = "int", min = 0, max = 65535, step = 1 },
+    { key = "path", label = "Remote path", type = "string", placeholder = "/" },
+    { key = "hidden", label = "Hide device", type = "bool" },
+]
