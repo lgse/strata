@@ -118,10 +118,20 @@ fn webp_orientations_and_preview_image_report_oriented_source_dimensions() {
     let svg = dir.path().join("l.svg");
     std::fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="400"><rect width="1600" height="400"/></svg>"#).expect("svg");
 
-    for (p, exp_png, exp_src, oneshot) in [
-        (&wide, (800, 67), (2400, 200), true),
-        (&rot, (67, 800), (200, 2400), false),
-        (&svg, (800, 200), (1600, 400), false),
+    for (p, exp_png, exp_src, zoomed) in [
+        (
+            &wide,
+            (800, 67),
+            (2400, 200),
+            Some([(1600, 133), (2400, 200)]),
+        ),
+        (&rot, (67, 800), (200, 2400), None),
+        (
+            &svg,
+            (800, 200),
+            (1600, 400),
+            Some([(1600, 400), (1600, 400)]),
+        ),
     ] {
         let r = browser_render(p, Operation::PreviewImage);
         assert_eq!(png_dim(&r.png), Some(exp_png));
@@ -131,15 +141,14 @@ fn webp_orientations_and_preview_image_report_oriented_source_dimensions() {
                 .dimensions,
             Some(exp_src)
         );
-        if !oneshot {
+        let Some([at_1600, at_most]) = zoomed else {
             continue;
-        }
-        // A zoomed render asks for an edge, held between the default preview and the cap.
+        };
         for (operation, value, exp_png) in [
             ("preview-image", "0", exp_png),
             ("preview-image-at", "1", exp_png),
-            ("preview-image-at", "1600", (1600, 133)),
-            ("preview-image-at", "99999", (2400, 200)),
+            ("preview-image-at", "1600", at_1600),
+            ("preview-image-at", "99999", at_most),
         ] {
             let od = tempfile::tempdir().expect("od");
             let out = od.path().join("result.png");
