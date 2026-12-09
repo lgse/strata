@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT
+
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+use super::*;
+use crate::{
+    sandbox::{Cancellation, DocumentFormat},
+    services::DocumentBlock,
+};
+
+const CONTAINER: &str = r#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+
+const CHAPTER_ONE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Hidden chapter title</title><style>p { color: red }</style></head>
+<body><h1>Chapter One</h1><p>Hello <em>world</em> &amp; friends.</p><script>alert(1)</script></body></html>"#;
+
+const CHAPTER_TWO: &str = r#"<html><body><h2>Chapter Two</h2><p>Second <strong>chapter</strong>.</p><img src="x.png"/></body></html>"#;
+
+fn pkg(dir: &Path, parts: &[(&str, &[u8])]) -> PathBuf {
+    let path = dir.join("book.epub");
+    let mut archive = ZipWriter::new(File::create(&path).expect("zip"));
+    for (name, bytes) in parts {
+        archive
+            .start_file(*name, SimpleFileOptions::default())
+            .expect("member");
+        archive.write_all(bytes).expect("write");
+    }
+    archive.finish().expect("finish");
+    path
+}
+
+fn book(dir: &Path, package: &str, chapters: &[(&str, &str)]) -> PathBuf {
+    let mut parts: Vec<(&str, &[u8])> = vec![
+        ("META-INF/container.xml", CONTAINER.as_bytes()),
+        ("OEBPS/package.opf", package.as_bytes()),
+    ];
+    parts.extend(
+        chapters
+            .iter()
+            .map(|(name, source)| (*name, source.as_bytes())),
+    );
+    pkg(dir, &parts)
+}
+
+#[test]
+fn epub_routing_spine_order_metadata_and_safe_markup() {
+    assert_eq!(
+        DocumentFormat::for_file("application/octet-stream", OsStr::new("novel.EPUB")),
+        Some(DocumentFormat::Epub)
+    );
+    assert_eq!(
+        DocumentFormat::for_file("application/epub+zip", OsStr::new("novel.bin")),
+        Some(DocumentFormat::Epub)
+    );
+    assert_eq!(
+        DocumentFormat::for_file("application/zip", OsStr::new("novel.zip")),
+        None
+    );
+    assert_eq!(DocumentFormat::Epub.argument(), "epub");
+    assert_eq!(
+        DocumentFormat::from_argument("epub"),
+        Some(DocumentFormat::Epub)
+    );
+
+    let package = r#"<?xml version="1.0"?>
+<!DOCTYPE package>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>A &amp; B</dc:title><dc:creator>Jane Doe</dc:creator></metadata>
+<manifest>
+<item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/>
+<item id="one" href="text/one.xhtml" media-type="application/xhtml+xml"/>
+<item id="cover" href="cover.png" media-type="image/png"/>
+</manifest>
+<spine><itemref idref="one"/><itemref idref="two"/></spine>
+</package>"#;
+    let dir = tempfile::tempdir().expect("dir");
+    let path = book(
+        dir.path(),
+        package,
+        &[
+            ("OEBPS/text/one.xhtml", CHAPTER_ONE),
+            ("OEBPS/text/two.xhtml", CHAPTER_TWO),
+        ],
+    );
+    let data = read_document(&path).expect("epub");
+    assert!(!data.truncated);
+    assert!(data.html.starts_with("<h1>A &amp; B</h1><p>Jane Doe</p>"));
+    assert!(data.html.contains("<h1>Chapter One</h1>"));
+    assert!(
+        data.html
+            .contains("<p>Hello <i>world</i> &amp; friends.</p>")
+    );
+    assert!(data.html.contains("<h2>Chapter Two</h2>"));
+    assert!(data.html.find("Chapter One") < data.html.find("Chapter Two"));
+    for omitted in ["Hidden chapter title", "alert(1)", "color: red"] {
+        assert!(!data.html.contains(omitted), "kept {omitted}");
+    }
+
+    let parsed = data.into_document(&Cancellation::default()).expect("doc");
+    assert!(matches!(
+        parsed.document.blocks.first(),
+        Some(DocumentBlock::Heading { level: 1, markup }) if markup == "A &amp; B"
+    ));
+    assert!(parsed.document.blocks.iter().any(|block| matches!(
+        block,
+        DocumentBlock::Paragraph(markup) if markup.contains("Second <b>chapter</b>.")
+    )));
+    assert!(parsed.warnings.is_empty());
+}
+
+#[test]
+fn epub_budget_missing_chapters_and_invalid_packages() {
+    const COUNT: usize = 24;
+    let filler = "x".repeat(64 * 1024);
+    let manifest: String = (0..COUNT)
+        .map(|index| {
+            format!(
+                r#"<item id="c{index}" href="c{index}.xhtml" media-type="application/xhtml+xml"/>"#
+            )
+        })
+        .collect();
+    let spine: String = (0..COUNT)
+        .map(|index| format!(r#"<itemref idref="c{index}"/>"#))
+        .collect();
+    let package = format!(
+        r#"<package><metadata/><manifest>{manifest}</manifest><spine>{spine}</spine></package>"#
+    );
+    let chapters: Vec<(String, String)> = (0..COUNT)
+        .map(|index| {
+            (
+                format!("OEBPS/c{index}.xhtml"),
+                format!("<html><body><p>{filler}</p></body></html>"),
+            )
+        })
+        .collect();
+    let chapters: Vec<(&str, &str)> = chapters
+        .iter()
+        .map(|(name, source)| (name.as_str(), source.as_str()))
+        .collect();
+    let dir = tempfile::tempdir().expect("dir");
+    let data = read_document(&book(dir.path(), &package, &chapters)).expect("budget");
+    assert!(data.truncated && data.html.len() <= DOCUMENT_INPUT_LIMIT);
+    assert!(
+        data.into_document(&Cancellation::default())
+            .expect("doc")
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("size budget"))
+    );
+
+    let missing = r#"<package><manifest><item id="gone" href="gone.xhtml" media-type="application/xhtml+xml"/><item id="kept" href="kept.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="gone"/><itemref idref="kept"/></spine></package>"#;
+    let data = read_document(&book(
+        dir.path(),
+        missing,
+        &[("OEBPS/kept.xhtml", "<html><body><p>Kept</p></body></html>")],
+    ))
+    .expect("missing");
+    assert!(!data.truncated && data.html.contains("<p>Kept</p>"));
+
+    let bad = dir.path().join("bad.epub");
+    std::fs::write(&bad, b"not a zip").expect("write");
+    assert!(read_document(&bad).is_err());
+    let no_spine = r#"<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest></package>"#;
+    let escape = r#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="../package.opf"/></rootfiles></container>"#;
+    for parts in [
+        vec![("META-INF/container.xml", CONTAINER.as_bytes())],
+        vec![("META-INF/container.xml", escape.as_bytes())],
+        vec![
+            ("META-INF/container.xml", CONTAINER.as_bytes()),
+            ("OEBPS/package.opf", no_spine.as_bytes()),
+        ],
+    ] {
+        assert!(read_document(&pkg(dir.path(), &parts)).is_err());
+    }
+}

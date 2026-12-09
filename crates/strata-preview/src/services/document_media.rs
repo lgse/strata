@@ -24,6 +24,22 @@ pub fn render(
     if cancellation.is_cancelled() {
         return Err("Preview cancelled".into());
     }
+    if let DocumentMedia::EmbeddedImage { cover, index } = source {
+        let document = document_path.ok_or("Embedded images require a local document")?;
+        let operation = if *cover {
+            ParseOperation::PreviewCover(crate::sandbox::CoverFormat::Epub)
+        } else {
+            ParseOperation::DocumentEpubImage
+        };
+        return sandbox::parse(
+            document,
+            operation,
+            (*index).min(i32::MAX as usize) as i32,
+            MediaPreviewBackend::Software,
+            cancellation,
+        )
+        .map(|output| output.data);
+    }
     let (bytes, suffix, operation) = match source {
         DocumentMedia::Image(destination) => {
             let parent = document_path
@@ -32,6 +48,7 @@ pub fn render(
             let (bytes, suffix) = read_image(parent, destination)?;
             (bytes, suffix, ParseOperation::DocumentImage)
         }
+        DocumentMedia::EmbeddedImage { .. } => unreachable!("embedded images returned above"),
         DocumentMedia::Math { source, display } => {
             if source.len() > MATH_INPUT_LIMIT {
                 return Err("Equation exceeds the 4 KB preview limit".into());

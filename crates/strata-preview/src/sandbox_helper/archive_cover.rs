@@ -206,7 +206,7 @@ fn cover_href(xml: &[u8]) -> Result<String, String> {
         .ok_or("EPUB has no cover image".into())
 }
 
-fn epub_cover(archive: &mut zip::ZipArchive<fs::File>) -> Result<String, String> {
+pub(crate) fn epub_cover(archive: &mut zip::ZipArchive<fs::File>) -> Result<String, String> {
     let container = read_member(archive, "META-INF/container.xml", MAX_XML_BYTES)?;
     let package_path = rootfile(&container)?;
     let package_path = normalize_path("", &package_path).ok_or("Invalid EPUB package path")?;
