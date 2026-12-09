@@ -216,9 +216,11 @@ unwrap_used = "warn"
 
 # Patches Rune's root Cargo.toml carries ("Depending on Rune" in crates/rune/README.md).
 # Cargo does not inherit a dependency's [patch] table; move these revs with `rune` above.
+# Rune's `sctk-adwaita` patch is left out: only `wayland-csd-frame` and `wayland-csd-title` build
+# that crate, and an unused patch breaks offline builds from vendored sources (the source RPM).
+# Add it back with either feature.
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
 naga = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
