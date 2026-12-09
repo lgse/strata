@@ -105,7 +105,7 @@ The source distribution retains this notice for builds that enable RAR support.
 ## Rune
 
 - Project: <https://github.com/anomalyco/rune>
-- Revision: `657ec3e90ec15812630dc2107ba9dc0866eae9e1` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
+- Revision: `6d488408af517569e0aaabf7e122e61d09cba4ec` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
 - Copyright: 2026 Anomaly
 - License: MIT
 
@@ -151,9 +151,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Because Cargo does not inherit `[patch.crates-io]` from a dependency, Strata's root
 `Cargo.toml` mirrors Rune's `[patch.crates-io]` table at the same pinned revision
-(and `rune-text` depends on Rune's vendored `rune-tiny-skia-path`). Each vendored
-crate starts from the published upstream version and applies the matching patch under
-`vendor/` in Rune:
+(and `rune-text` depends on Rune's vendored `rune-tiny-skia-path`). Rune's `sctk-adwaita`
+patch is left out because Strata builds Rune without Wayland client-side frames, so
+`sctk-adwaita` is not part of Strata. Each vendored crate starts from the published
+upstream version and applies the matching patch under `vendor/` in Rune:
 
 - **`winit` 0.30.13** (<https://github.com/rust-windowing/winit>, Apache-2.0):
   skips redundant Windows taskbar COM initialization, creates positioned windows at
@@ -161,11 +162,6 @@ crate starts from the published upstream version and applies the matching patch 
   `LOAD_LIBRARY_SEARCH_SYSTEM32`, adds `WindowExtWayland::content_corner_radius`, and
   starts Wayland CSD system configuration reads with the event loop
   (`sctk_adwaita::read_system_config_early`).
-- **`sctk-adwaita` 0.10.1** (<https://github.com/PolyMeilex/sctk-adwaita>, Copyright
-  2022 Bartłomiej Maryńczak, MIT): rounds the 1 pt Wayland client-side frame border
-  around bottom corners, exposes `AdwaitaFrame::content_corner_radius`, and runs
-  initial system configuration reads (`read_system_config_early`) on background
-  threads.
 - **`parley_engine` 0.12.0** (<https://github.com/linebender/parley>, Copyright 2025
   the Parley Authors, Apache-2.0 OR MIT): implements UAX #9 rule L1 for trailing
   whitespace and isolates, reuses ICU segmenters across analyses, and caches font

@@ -430,6 +430,9 @@ fn run_remote_connect(mut host: Offscreen, test_source: RemoteFileSource) {
             .contains("topsecret")
             && is_pinned(&expected)
     }));
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().sidebar.visible_pins().contains(&expected)
+    }));
 
     let file = pinned_places_path();
     let _ = std::fs::remove_file(&file);
