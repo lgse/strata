@@ -17,6 +17,9 @@ const HTML_LIMIT: usize = DOCUMENT_INPUT_LIMIT - 4096;
 
 mod namespaces;
 
+pub const EMBEDDED_MEDIA_LIMIT: usize = 64;
+pub const EMBEDDED_ALT_LIMIT: usize = 1024;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EmbeddedMediaKind {
@@ -62,8 +65,11 @@ impl RichTextData {
     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
         let data: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
         if data.html.len() > DOCUMENT_INPUT_LIMIT
-            || data.media.len() > 64
-            || data.media.iter().any(|media| media.alt.len() > 1024)
+            || data.media.len() > EMBEDDED_MEDIA_LIMIT
+            || data
+                .media
+                .iter()
+                .any(|media| media.alt.len() > EMBEDDED_ALT_LIMIT)
         {
             return Err("Document preview budget exceeded".into());
         }

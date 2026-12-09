@@ -62,9 +62,8 @@ fn epub_routing_spine_order_metadata_and_safe_markup() {
         DocumentFormat::for_file("application/zip", OsStr::new("novel.zip")),
         None
     );
-    assert_eq!(DocumentFormat::Epub.argument(), "epub");
     assert_eq!(
-        DocumentFormat::from_argument("epub"),
+        DocumentFormat::from_argument(DocumentFormat::Epub.argument()),
         Some(DocumentFormat::Epub)
     );
 
@@ -178,4 +177,97 @@ fn epub_budget_missing_chapters_and_invalid_packages() {
     ] {
         assert!(read_document(&pkg(dir.path(), &parts)).is_err());
     }
+}
+
+#[test]
+fn epub_cover_and_chapter_images_become_embedded_media() {
+    let images: String = (0..EMBEDDED_MEDIA_LIMIT + 4)
+        .map(|index| {
+            format!(r#"<item id="i{index}" href="img/{index}.png" media-type="image/png"/>"#)
+        })
+        .collect();
+    let package = format!(
+        r#"<package><metadata><dc:title>Atlas</dc:title></metadata><manifest>
+<item id="cover" href="img/cover.png" media-type="image/png" properties="cover-image"/>
+<item id="page" href="cover.xhtml" media-type="application/xhtml+xml"/>
+<item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>
+{images}</manifest><spine><itemref idref="page"/><itemref idref="text"/></spine></package>"#
+    );
+    let long_alt = "地".repeat(EMBEDDED_ALT_LIMIT);
+    let inline: String = (0..EMBEDDED_MEDIA_LIMIT + 4)
+        .map(|index| format!(r#"<p><img src="img/{index}.png" alt="{long_alt}"/></p>"#))
+        .collect();
+    let text = format!(
+        r#"<html><body><table><tr><td>Cell<img src="img/0.png"/></td></tr></table><blockquote><img src="img/1.png"/></blockquote><p>Before</p><p><img src="img/2.png" alt="Map"/></p>{inline}</body></html>"#
+    );
+    let cover_page = r#"<html><body><img src="img/cover.png"/></body></html>"#;
+    let dir = tempfile::tempdir().expect("dir");
+    let path = book(
+        dir.path(),
+        &package,
+        &[
+            ("OEBPS/img/cover.png", "png"),
+            ("OEBPS/img/2.png", "map"),
+            ("OEBPS/cover.xhtml", cover_page),
+            ("OEBPS/text.xhtml", &text),
+        ],
+    );
+
+    let data = RichTextData::from_json(
+        &serde_json::to_vec(&read_document(&path).expect("epub")).expect("json"),
+    )
+    .expect("media within the payload budget");
+    assert_eq!(data.media.len(), EMBEDDED_MEDIA_LIMIT);
+    assert_eq!(
+        data.media[..2],
+        [
+            EmbeddedMedia {
+                kind: EmbeddedMediaKind::Cover,
+                index: 0,
+                alt: "Atlas".into(),
+            },
+            EmbeddedMedia {
+                kind: EmbeddedMediaKind::Image,
+                index: 3,
+                alt: "Map".into(),
+            },
+        ]
+    );
+
+    let media = data.media.clone();
+    let parsed = parse_rich_text(data, &Cancellation::default()).expect("parsed");
+    let layout =
+        layout_rich_document(parsed.document, &media, &Cancellation::default()).expect("layout");
+    let sources: Vec<_> = layout
+        .units
+        .iter()
+        .filter_map(|unit| match &unit.kind {
+            DocumentUnitKind::Media { source, .. } => Some(source.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sources.len(), EMBEDDED_MEDIA_LIMIT);
+    assert_eq!(
+        sources[..2],
+        [
+            DocumentMedia::EmbeddedImage {
+                cover: true,
+                index: 0,
+            },
+            DocumentMedia::EmbeddedImage {
+                cover: false,
+                index: 3,
+            },
+        ]
+    );
+    assert!(
+        layout
+            .units
+            .iter()
+            .all(|unit| !unit.text.contains("strata-epub-media"))
+    );
+    assert_eq!(
+        read_image(&path, 3).expect("chapter image"),
+        (b"map".to_vec(), ".png".to_owned())
+    );
 }

@@ -10,7 +10,7 @@ use quick_xml::{
 use crate::sandbox::CoverFormat;
 
 use crate::sandbox::MAX_ARCHIVE_COVER_INPUT_BYTES as MAX_INPUT_BYTES;
-pub(super) const MAX_ENTRIES: usize = 4096;
+pub(crate) const MAX_ENTRIES: usize = 4096;
 pub(super) const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_XML_BYTES: u64 = 256 * 1024;
 
@@ -133,7 +133,7 @@ fn read_member(
     Ok(bytes)
 }
 
-fn attribute(tag: &BytesStart<'_>, key: &[u8]) -> Option<String> {
+pub(crate) fn attribute(tag: &BytesStart<'_>, key: &[u8]) -> Option<String> {
     tag.attributes()
         .flatten()
         .find(|attr| attr.key.local_name().as_ref() == key)
@@ -144,7 +144,7 @@ fn attribute(tag: &BytesStart<'_>, key: &[u8]) -> Option<String> {
         })
 }
 
-fn rootfile(xml: &[u8]) -> Result<String, String> {
+pub(crate) fn rootfile(xml: &[u8]) -> Result<String, String> {
     let mut reader = Reader::from_reader(xml);
     loop {
         match reader.read_event().map_err(|_| "Invalid EPUB container")? {
@@ -230,7 +230,7 @@ pub(crate) fn epub_cover(archive: &mut zip::ZipArchive<fs::File>) -> Result<Stri
         .ok_or("EPUB cover is missing".into())
 }
 
-fn normalize_path(base: &str, href: &str) -> Option<String> {
+pub(crate) fn normalize_path(base: &str, href: &str) -> Option<String> {
     let href = glib::uri_unescape_string(href.split(['?', '#']).next()?, None::<&str>)?;
     let href = href.as_str();
     if href.starts_with('/') || href.contains('\\') {

@@ -18,7 +18,12 @@ use super::{
         DOCUMENT_INPUT_LIMIT, Document, DocumentBlock, DocumentKind, DocumentLayout, DocumentMedia,
         DocumentUnitKind, ParsedDocument, has_web_scheme, layout_document, parse_document,
     },
-    docx::{EmbeddedMedia, EmbeddedMediaKind, RichTextData},
+    docx::{
+        EMBEDDED_ALT_LIMIT, EMBEDDED_MEDIA_LIMIT, EmbeddedMedia, EmbeddedMediaKind, RichTextData,
+    },
+};
+use crate::sandbox_helper::archive_cover::{
+    MAX_ENTRIES, attribute, epub_cover, normalize_path, rootfile,
 };
 
 pub const EPUB_BYTE_LIMIT: u64 = 20 * 1024 * 1024;
@@ -62,27 +67,25 @@ pub fn is_document(content_type: &str, name: &OsStr) -> bool {
 // Called only by the resource-limited sandbox helper: reading an EPUB
 // decompresses each spine part into memory before any output budget applies.
 pub fn read_document(path: &Path) -> Result<RichTextData, String> {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    if file.metadata().map_err(|e| e.to_string())?.len() > EPUB_BYTE_LIMIT {
-        return Err("Document is too large to preview safely".into());
-    }
-    let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
-    let container = read_part(&mut archive, "META-INF/container.xml")?;
-    let package_path = rootfile(&container)?;
-    let package = Package::parse(&read_part(&mut archive, &package_path)?)?;
-    let base = package_path.rsplit_once('/').map_or("", |(base, _)| base);
-    let image_index: HashMap<String, usize> = package
+    let Book {
+        mut archive,
+        base,
+        package,
+    } = Book::open(path)?;
+    let mut image_index: HashMap<String, usize> = package
         .images
         .iter()
         .enumerate()
-        .filter_map(|(index, href)| normalize_path(base, href).map(|path| (path, index)))
+        .filter_map(|(index, href)| normalize_path(&base, href).map(|path| (path, index)))
         .collect();
     let mut body = Body::default();
-    if crate::sandbox_helper::archive_cover::epub_cover(&mut archive).is_ok() {
+    if let Ok(cover) = epub_cover(&mut archive) {
+        // The cover page usually shows the same image again.
+        image_index.remove(&cover);
         body.push_media(
             EmbeddedMediaKind::Cover,
             0,
-            package.title.clone().unwrap_or_default(),
+            package.title.as_deref().unwrap_or_default(),
         );
     }
     if let Some(title) = &package.title {
@@ -103,7 +106,7 @@ pub fn read_document(path: &Path) -> Result<RichTextData, String> {
         body.html.push_str("</p>");
     }
     for href in package.spine.iter().filter_map(|id| package.items.get(id)) {
-        let Some(part) = normalize_path(base, href) else {
+        let Some(part) = normalize_path(&base, href) else {
             continue;
         };
         let Ok(chapter) = read_part(&mut archive, &part) else {
@@ -116,6 +119,38 @@ pub fn read_document(path: &Path) -> Result<RichTextData, String> {
         }
     }
     Ok(body.finish())
+}
+
+struct Book {
+    archive: ZipArchive<File>,
+    base: String,
+    package: Package,
+}
+
+impl Book {
+    fn open(path: &Path) -> Result<Self, String> {
+        let file = File::open(path).map_err(|e| e.to_string())?;
+        if file.metadata().map_err(|e| e.to_string())?.len() > EPUB_BYTE_LIMIT {
+            return Err("Document is too large to preview safely".into());
+        }
+        let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
+        if archive.len() > MAX_ENTRIES {
+            return Err("Document is too large to preview safely".into());
+        }
+        let container = read_part(&mut archive, "META-INF/container.xml")?;
+        let package_path =
+            normalize_path("", &rootfile(&container)?).ok_or("Invalid EPUB package path")?;
+        let package = Package::parse(&read_part(&mut archive, &package_path)?)?;
+        let base = package_path
+            .rsplit_once('/')
+            .map_or("", |(base, _)| base)
+            .to_owned();
+        Ok(Self {
+            archive,
+            base,
+            package,
+        })
+    }
 }
 
 fn read_part(archive: &mut ZipArchive<File>, name: &str) -> Result<Vec<u8>, String> {
@@ -260,55 +295,6 @@ impl Field {
     }
 }
 
-fn rootfile(xml: &[u8]) -> Result<String, String> {
-    let mut reader = Reader::from_reader(xml);
-    loop {
-        match reader.read_event().map_err(|e| e.to_string())? {
-            Event::Start(element) | Event::Empty(element)
-                if element.local_name().as_ref() == b"rootfile" =>
-            {
-                let path = attribute(&element, b"full-path").ok_or("EPUB has no rootfile")?;
-                return normalize_path("", &path).ok_or("Invalid EPUB package path".into());
-            }
-            Event::Eof => return Err("EPUB has no rootfile".into()),
-            _ => {}
-        }
-    }
-}
-
-fn attribute(element: &BytesStart<'_>, key: &[u8]) -> Option<String> {
-    element
-        .attributes()
-        .flatten()
-        .find(|attribute| attribute.key.local_name().as_ref() == key)
-        .and_then(|attribute| {
-            attribute
-                .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, element.decoder())
-                .ok()
-                .map(|value| value.into_owned())
-        })
-}
-
-/// Resolves a manifest href against the package directory without leaving the archive.
-fn normalize_path(base: &str, href: &str) -> Option<String> {
-    let href = glib::uri_unescape_string(href.split(['?', '#']).next()?, None::<&str>)?;
-    let href = href.as_str();
-    if href.starts_with('/') || href.contains('\\') {
-        return None;
-    }
-    let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
-    for part in href.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            _ => parts.push(part),
-        }
-    }
-    (!parts.is_empty()).then(|| parts.join("/"))
-}
-
 fn supported_image(href: &str, media: Option<&str>) -> bool {
     let extension = href
         .split(['?', '#'])
@@ -408,23 +394,16 @@ pub fn layout_rich_document(
 
 /// Extracts one manifest image inside the helper for the document-media renderer.
 pub fn read_image(path: &Path, index: usize) -> Result<(Vec<u8>, String), String> {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    if file.metadata().map_err(|e| e.to_string())?.len() > EPUB_BYTE_LIMIT {
-        return Err("Document is too large to preview safely".into());
-    }
-    let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
-    if archive.len() > 4096 {
-        return Err("Document is too large to preview safely".into());
-    }
-    let container = read_part(&mut archive, "META-INF/container.xml")?;
-    let package_path = rootfile(&container)?;
-    let package = Package::parse(&read_part(&mut archive, &package_path)?)?;
-    let base = package_path.rsplit_once('/').map_or("", |(base, _)| base);
+    let Book {
+        mut archive,
+        base,
+        package,
+    } = Book::open(path)?;
     let href = package
         .images
         .get(index)
         .ok_or_else(|| "EPUB image is missing".to_owned())?;
-    let part = normalize_path(base, href).ok_or("Invalid EPUB image path")?;
+    let part = normalize_path(&base, href).ok_or("Invalid EPUB image path")?;
     let bytes = read_part_limited(
         &mut archive,
         &part,
@@ -553,7 +532,14 @@ impl Body {
     }
 
     fn image(&mut self, element: &BytesStart<'_>, base: &str, images: &HashMap<String, usize>) {
-        if self.truncated {
+        // The rendered parser flattens table cells, quotes and links to text,
+        // where an image marker would show as literal text.
+        if self.truncated
+            || self
+                .open
+                .iter()
+                .any(|tag| matches!(*tag, "td" | "th" | "blockquote" | "a"))
+        {
             return;
         }
         let Some(src) = attribute(element, b"src") else {
@@ -568,16 +554,15 @@ impl Body {
         let Some(index) = images.get(&path).copied() else {
             return;
         };
-        let alt = attribute(element, b"alt")
-            .unwrap_or_default()
-            .chars()
-            .take(512)
-            .collect();
-        self.push_media(EmbeddedMediaKind::Image, index, alt);
+        let alt = attribute(element, b"alt").unwrap_or_default();
+        self.push_media(EmbeddedMediaKind::Image, index, &alt);
     }
 
-    fn push_media(&mut self, kind: EmbeddedMediaKind, index: usize, alt: String) {
+    fn push_media(&mut self, kind: EmbeddedMediaKind, index: usize, alt: &str) {
         let position = self.media.len();
+        if position >= EMBEDDED_MEDIA_LIMIT {
+            return;
+        }
         let marker = media_marker(position);
         let cost = marker.len() + "<p></p>".len();
         if self.html.len() + cost > HTML_LIMIT {
@@ -588,7 +573,15 @@ impl Body {
         self.html.push_str("<p>");
         self.html.push_str(&marker);
         self.html.push_str("</p>");
-        self.media.push(EmbeddedMedia { kind, index, alt });
+        let mut end = alt.len().min(EMBEDDED_ALT_LIMIT);
+        while !alt.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.media.push(EmbeddedMedia {
+            kind,
+            index,
+            alt: alt[..end].to_owned(),
+        });
     }
 
     /// Ends a paragraph the way HTML closes `p` before a block-level element.
@@ -664,8 +657,8 @@ impl Body {
     }
 }
 
-/// The preview's document markup mirrored from chapter XHTML (`a` only escapes
-/// through `start` so a safe `href` is attached).
+/// Chapter XHTML elements mapped onto the preview's markup. `a` is listed only
+/// so `end` closes it; `start` opens it only for a safe `href`.
 fn mirrored(name: &[u8]) -> Option<&'static str> {
     Some(match name {
         b"p" | b"dt" | b"dd" => "p",
@@ -712,7 +705,6 @@ fn is_skipped(name: &[u8]) -> bool {
             | b"frameset"
             | b"object"
             | b"embed"
-            | b"img"
             | b"picture"
             | b"audio"
             | b"video"
