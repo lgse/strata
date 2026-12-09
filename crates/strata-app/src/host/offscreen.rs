@@ -260,7 +260,9 @@ impl Offscreen {
             .runtime
             .wake_deadline()
             .is_some_and(|deadline| deadline <= self.runtime.clock);
-        yielded || queued || left || due || (animating && !self.only_loops_move())
+        // Reports Rune queued during the frame (a drawn layout, a scroll) reach handlers next frame.
+        let reports = self.runtime.has_pending_input();
+        yielded || queued || left || due || reports || (animating && !self.only_loops_move())
     }
 
     /// Whether every element in motion is a loop or inside one, and one is. Rune animates every
