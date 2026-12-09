@@ -17,10 +17,29 @@ const HTML_LIMIT: usize = DOCUMENT_INPUT_LIMIT - 4096;
 
 mod namespaces;
 
+pub const EMBEDDED_MEDIA_LIMIT: usize = 64;
+pub const EMBEDDED_ALT_LIMIT: usize = 1024;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbeddedMediaKind {
+    Cover,
+    Image,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct EmbeddedMedia {
+    pub kind: EmbeddedMediaKind,
+    pub index: usize,
+    pub alt: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RichTextData {
     pub html: String,
     pub truncated: bool,
+    #[serde(default)]
+    pub media: Vec<EmbeddedMedia>,
 }
 
 pub fn is_document(content_type: &str, name: &OsStr) -> bool {
@@ -45,7 +64,13 @@ impl RichTextData {
 
     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
         let data: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        if data.html.len() > DOCUMENT_INPUT_LIMIT {
+        if data.html.len() > DOCUMENT_INPUT_LIMIT
+            || data.media.len() > EMBEDDED_MEDIA_LIMIT
+            || data
+                .media
+                .iter()
+                .any(|media| media.alt.len() > EMBEDDED_ALT_LIMIT)
+        {
             return Err("Document preview budget exceeded".into());
         }
         Ok(data)
@@ -180,6 +205,7 @@ impl Body {
         RichTextData {
             html: self.html,
             truncated: self.truncated,
+            media: Vec::new(),
         }
     }
 }
