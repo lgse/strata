@@ -916,6 +916,31 @@ fn icon_pixels(image: &DragImage) -> (u16, u16, Vec<u8>) {
     (w as u16, h as u16, pixels)
 }
 
+/// The icon's mostly opaque pixels as one rectangle per run in each row. Its soft shadow is left
+/// out: without a compositor it can't blend and would show as a dark halo.
+fn opaque_runs(w: u16, pixels: &[u8]) -> Vec<Rectangle> {
+    let mut out = Vec::new();
+    for (y, row) in pixels.chunks(usize::from(w) * 4).enumerate() {
+        let mut start = None;
+        for x in 0..=row.len() / 4 {
+            match (start, row.get(x * 4 + 3).is_some_and(|a| *a >= 128)) {
+                (None, true) => start = Some(x),
+                (Some(s), false) => {
+                    out.push(Rectangle {
+                        x: s as i16,
+                        y: y as i16,
+                        width: (x - s) as u16,
+                        height: 1,
+                    });
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 fn icon_window(cx: &mut HookCx<'_>, a: &Atoms, image: &DragImage) -> Result<IconWin, String> {
     let err = |e: &dyn std::fmt::Display| e.to_string();
     let conn = cx.conn();
@@ -965,6 +990,16 @@ fn icon_window(cx: &mut HookCx<'_>, a: &Atoms, image: &DragImage) -> Result<Icon
         0,
         0,
         &[] as &[Rectangle],
+    );
+    // Without a compositor (dwm, i3, plain X) transparent ARGB pixels show black: clip to the icon.
+    let _ = conn.shape_rectangles(
+        shape::SO::SET,
+        shape::SK::BOUNDING,
+        x11rb::protocol::xproto::ClipOrdering::UNSORTED,
+        win,
+        0,
+        0,
+        &opaque_runs(w, &pixels),
     );
     let _ = conn.change_property32(
         PropMode::REPLACE,
