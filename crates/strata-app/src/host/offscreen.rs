@@ -245,6 +245,8 @@ impl Offscreen {
         false
     }
 
+    /// Runs one frame of real time. True while there is more to do: GLib or Rune work, or motion
+    /// that ends. Loops that never end, such as a spinner's, are not more to do.
     pub(crate) fn turn(&mut self) -> bool {
         shell::publish(&mut self.runtime.state);
         let yielded = self.dispatch_ready();
@@ -258,7 +260,25 @@ impl Offscreen {
             .runtime
             .wake_deadline()
             .is_some_and(|deadline| deadline <= self.runtime.clock);
-        yielded || queued || animating || left || due
+        yielded || queued || left || due || (animating && !self.only_loops_move())
+    }
+
+    /// Whether every element in motion is a loop or inside one, and one is. Rune animates every
+    /// frame a spinner shows, so a frame still animating may have nothing left to finish.
+    fn only_loops_move(&self) -> bool {
+        let elements = self.runtime.elements();
+        let mut in_loop: Vec<bool> = Vec::with_capacity(elements.len());
+        for element in &elements {
+            let inherited = element
+                .parent
+                .is_some_and(|parent| in_loop.get(parent).copied().unwrap_or(false));
+            in_loop.push(element.loop_phase.is_some() || inherited);
+        }
+        in_loop.contains(&true)
+            && elements
+                .iter()
+                .zip(&in_loop)
+                .all(|(element, &looping)| looping || !element.moving)
     }
 
     /// Blocks until GLib has work or Rune's next timer is due, and for `limit` at most.
