@@ -352,3 +352,23 @@ fn entry_mapping_recent_trash_thumbnails_validation_and_log_privacy() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn entry_gio_could_not_stat_maps_without_criticals() {
+    let mut entry = None;
+    let criticals = gio_criticals(|| {
+        entry = Some(entry_from_info(
+            Location::local("/locked/inside.txt"),
+            unstatted_info("inside.txt"),
+        ));
+    });
+    let entry = entry.expect("entry");
+    assert_eq!(
+        (entry.kind, entry.size, criticals),
+        (
+            EntryKind::Other,
+            MetadataValue::Unknown,
+            Vec::<String>::new()
+        )
+    );
+}
