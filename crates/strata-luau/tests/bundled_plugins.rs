@@ -498,10 +498,10 @@ fn discovers_and_validates_all_bundled_plugins() {
             assert_eq!(desc.manifest.kinds, vec![PluginKind::Annotations]);
             assert_eq!(desc.manifest.capabilities, vec![Capability::Process]);
         } else if desc.manifest.id == "strata.tailscale-sftp" {
-            assert_eq!(desc.health, PluginHealth::Disabled);
+            assert_eq!(desc.health, PluginHealth::Active);
             assert_eq!(desc.manifest.api_version, 3);
-            assert!(!desc.manifest.default_enabled);
-            assert!(!desc.enabled);
+            assert!(desc.manifest.default_enabled);
+            assert!(desc.enabled);
             assert_eq!(desc.manifest.kinds, vec![PluginKind::Sidebar]);
             assert_eq!(
                 desc.manifest.capabilities,

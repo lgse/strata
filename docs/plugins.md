@@ -22,8 +22,8 @@ Strata discovers plugins from two locations:
   under `$XDG_DATA_DIRS/strata/plugins/`): shipped with Strata. Bundled preview
   plugins are **disabled by default** and can be opted into individually from
   **Settings → Plugins**; bundled plugins declaring `default_enabled = true`
-  (such as `strata.git-status`) are enabled out of the box and can be disabled
-  or customized in **Settings → Plugins**.
+  (such as `strata.git-status` and `strata.tailscale-sftp`) are enabled out of
+  the box and can be disabled or customized in **Settings → Plugins**.
 - **User plugins** (`$XDG_CONFIG_HOME/strata/plugins/`, typically
   `~/.config/strata/plugins/`): enabled by default once installed. A user
   plugin with the same `id` overrides a bundled plugin.
@@ -43,7 +43,7 @@ script (default `init.luau`), and any local helper modules:
 | ID | Kind / Tier | Default | Capabilities | Scope / File types |
 | --- | --- | --- | --- | --- |
 | `strata.git-status` | Annotations (`api_version = 2`) | Enabled | `process` *(sandboxed `git`, `scope = "ancestor_root"`, no `fs`)* | Git repositories (branch pill, status chips/dots, ignored dimming, sortable `Git status` column, clean repo badges in parent folders) |
-| `strata.tailscale-sftp` | Sidebar (`api_version = 3`) | Disabled | `unix_http`, `clipboard` *(read-only Tailscale LocalAPI GET)* | Tailscale devices in a collapsible `TAILSCALE` sidebar section with OS icons, online/offline badges, and native SFTP auto-mount |
+| `strata.tailscale-sftp` | Sidebar (`api_version = 3`) | Enabled | `unix_http`, `clipboard` *(read-only Tailscale LocalAPI GET)* | Tailscale devices in a collapsible `TAILSCALE` sidebar section with OS icons, online/offline badges, and native SFTP auto-mount |
 | `strata.font-preview` | Simple preview | Disabled | `process` *(optional `magick`/`convert`, pure-Luau RGBA fallback)* | `.ttf`, `.otf`, `.woff`, `.woff2`, `font/*` |
 | `strata.farbfeld-preview` | Simple preview | Disabled | `process` *(ImageMagick `magick`/`convert` or `ff2png` inside `bwrap`, metadata fallback)* | `.ff`, `image/x-farbfeld` |
 | `strata.cert-preview` | Simple preview | Disabled | `process`, `clipboard` *(optional `openssl`, pure-Luau PEM/DER fallback)* | `.pem`, `.crt`, `.cer`, `.der`, X.509 MIME types |
@@ -52,15 +52,16 @@ script (default `init.luau`), and any local helper modules:
 
 ### Bundled Tailscale SFTP sidebar plugin (`strata.tailscale-sftp`)
 
-`strata.tailscale-sftp` is an opt-in bundled sidebar plugin (`default_enabled = false`)
-that lists devices on your tailnet under a collapsible **TAILSCALE** sidebar section
-and opens them over Strata's native GIO/GVfs SFTP pipeline:
+`strata.tailscale-sftp` is a bundled first-party sidebar plugin
+(`default_enabled = true`) that lists devices on your tailnet under a
+collapsible **TAILSCALE** sidebar section and opens them over Strata's native
+GIO/GVfs SFTP pipeline:
 
-- **Enable:** Open **Settings → Plugins**, enable **Tailscale SFTP**, and Strata
-  immediately queries `tailscaled` over its read-only LocalAPI Unix socket
-  (`/run/tailscale/tailscaled.sock`, falling back to
-  `/var/run/tailscale/tailscaled.sock` only when the primary socket does not exist).
-  When `tailscaled` is not installed, the section hides cleanly.
+- **Automatic availability:** Enabled out of the box (and toggleable in
+  **Settings → Plugins → Tailscale SFTP**), Strata queries `tailscaled` over
+  its read-only LocalAPI Unix socket (`/run/tailscale/tailscaled.sock`, falling
+  back to `/var/run/tailscale/tailscaled.sock` only when the primary socket does
+  not exist). When `tailscaled` is not installed, the section hides cleanly.
 - **SFTP auto-mount:** Clicking an online peer opens `sftp://...` through Strata's
   validated remote location flow, preserving OpenSSH host-key verification,
   `~/.ssh/config` defaults, credential prompts, mount tracking, and **Disconnect**.

@@ -462,13 +462,13 @@ fn manifest_discovery_and_schema_contract() {
         .descriptor(PLUGIN_ID)
         .expect("tailscale manifest discovered");
     assert_eq!(desc.source, PluginSource::Bundled);
-    assert_eq!(desc.health, PluginHealth::Disabled);
-    assert!(!desc.enabled);
+    assert_eq!(desc.health, PluginHealth::Active);
+    assert!(desc.enabled);
 
     let m = &desc.manifest;
     assert_eq!(
         (m.id.as_str(), m.api_version, m.default_enabled),
-        (PLUGIN_ID, 3, false)
+        (PLUGIN_ID, 3, true)
     );
     assert_eq!(m.kinds, vec![PluginKind::Sidebar]);
     assert_eq!(

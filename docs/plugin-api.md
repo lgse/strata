@@ -57,7 +57,7 @@ across two tiers:
 
 | Source | Default Enabled | Search Order / Locations |
 | --- | --- | --- |
-| **Bundled** (`PluginSource::Bundled`) | `manifest.default_enabled` (default `false`; `true` for `strata.git-status`) | 1. `STRATA_BUNDLED_PLUGINS_DIR` (colon-separated path list, if set)<br>2. Executable-relative `../share/strata/plugins` and up to 4 ancestor directories containing `data/plugins`<br>3. `$XDG_DATA_DIRS/strata/plugins` (defaults `XDG_DATA_DIRS` to `/usr/local/share:/usr/share`) |
+| **Bundled** (`PluginSource::Bundled`) | `manifest.default_enabled` (default `false`; `true` for `strata.git-status` and `strata.tailscale-sftp`) | 1. `STRATA_BUNDLED_PLUGINS_DIR` (colon-separated path list, if set)<br>2. Executable-relative `../share/strata/plugins` and up to 4 ancestor directories containing `data/plugins`<br>3. `$XDG_DATA_DIRS/strata/plugins` (defaults `XDG_DATA_DIRS` to `/usr/local/share:/usr/share`) |
 | **User** (`PluginSource::User`) | `true` | `$XDG_CONFIG_HOME/strata/plugins` (typically `~/.config/strata/plugins`) |
 
 Within each root directory, subdirectories are scanned in lexicographical

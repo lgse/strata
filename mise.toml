@@ -150,7 +150,7 @@ description = "Build the release binary"
 run = "cargo build --release"
 
 [tasks.install-local]
-description = "Install a per-user binary, icon, and desktop entry"
+description = "Install a per-user binary, bundled plugins, icon, and desktop entry"
 depends = ["build"]
 run = '''
 #!/usr/bin/env bash
@@ -158,6 +158,9 @@ set -euo pipefail
 data_home="${DATA_HOME:-$HOME/.local/share}"
 bin_dir="${BIN_DIR:-$HOME/.local/bin}"
 install -Dm755 target/release/strata "$bin_dir/strata"
+rm -rf "$data_home/strata/plugins"
+install -d "$data_home/strata/plugins"
+cp -R data/plugins/. "$data_home/strata/plugins/"
 install -Dm644 data/icons/scalable/apps/io.github.lgse.Strata.svg \
   "$data_home/icons/hicolor/scalable/apps/io.github.lgse.Strata.svg"
 install -d "$data_home/applications"
@@ -197,13 +200,14 @@ rm -f "$data_home/dbus-1/services/io.github.lgse.Strata.FileManager1.service"
 '''
 
 [tasks.uninstall-local]
-description = "Remove the per-user binary, icon, and desktop entry"
+description = "Remove the per-user binary, bundled plugins, icon, and desktop entry"
 depends = ["uninstall-file-manager"]
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 data_home="${DATA_HOME:-$HOME/.local/share}"
 bin_dir="${BIN_DIR:-$HOME/.local/bin}"
+rm -rf "$data_home/strata/plugins"
 rm -f "$bin_dir/strata" \
   "$data_home/applications/io.github.lgse.Strata.desktop" \
   "$data_home/icons/hicolor/scalable/apps/io.github.lgse.Strata.svg"
