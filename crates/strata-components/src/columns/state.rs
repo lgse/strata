@@ -155,6 +155,10 @@ pub struct ColumnsState {
     cap: Option<f32>,
     pub(super) drag: DragScroll,
     pub(super) resize: Option<Resize>,
+    /// Extra scrollable space beyond the last column while it preserves a resize's scroll offset.
+    pub(super) resize_pad: f32,
+    /// The layout after a resize's release is its own width change, not the user shrinking the strip.
+    pub(super) skip_shrink_once: bool,
     /// The column whose edge the pointer rests on, past the caption's delay.
     pub(super) edge_hover: Option<usize>,
     pub(super) edge_lit: Option<usize>,
@@ -282,6 +286,8 @@ impl ColumnsState {
             cap: None,
             drag: DragScroll::new(),
             resize: None,
+            resize_pad: 0.0,
+            skip_shrink_once: false,
             edge_hover: None,
             edge_lit: None,
             edge_press: None,
@@ -885,6 +891,37 @@ impl ColumnsState {
         }
     }
 
+    fn resize_pad_needed(&self, look: &Look, offset: f32) -> f32 {
+        let page = self.strip.w;
+        if !offset.is_finite() || offset <= 0.0 || page <= 0.0 {
+            return 0.0;
+        }
+        let total = self.spans(look).last().map_or(0.0, |s| s.1);
+        if offset <= (total - page).max(0.0) {
+            return 0.0;
+        }
+        // Rune clamps the offset to the content's end; trailing space is what keeps it valid.
+        (page + offset - total).max(0.0)
+    }
+
+    /// Keeps the strip's current offset valid while a resize narrows the columns.
+    pub(super) fn keep_resize_offset(&mut self, look: &Look, offset: f32) {
+        self.resize_pad = self.resize_pad_needed(look, offset);
+    }
+
+    /// Releases overscroll space a resize no longer needs as the strip scrolls back.
+    pub(super) fn shrink_resize_pad(&mut self, look: &Look) -> bool {
+        if self.resize_pad <= 0.0 || self.resize.is_some() {
+            return false;
+        }
+        let next = self.resize_pad_needed(look, self.strip_offset());
+        if next < self.resize_pad {
+            self.resize_pad = next;
+            return true;
+        }
+        false
+    }
+
     /// Column `depth` at `base` points, not narrowed (an autofit).
     pub(super) fn set_column_width(&mut self, depth: usize, base: f32) {
         if let Some(c) = self.columns.get_mut(depth) {
@@ -915,7 +952,7 @@ impl ColumnsState {
 
     pub(super) fn tick_widths(&mut self, look: &Look, tx: &mut Tx) -> bool {
         let scale = width::scale(look);
-        let mut changed = false;
+        let mut changed = self.shrink_resize_pad(look);
         if self
             .scale
             .is_some_and(|was| (was - scale).abs() > f32::EPSILON)
@@ -938,6 +975,7 @@ impl ColumnsState {
 
     pub(super) fn on_strip_layout(&mut self, rect: Rect, look: &Look, tx: &mut Tx) {
         self.strip = rect;
+        let skip_shrink = std::mem::take(&mut self.skip_shrink_once);
         let shrank = self.record_strip_shrink(rect.w);
         let clipped_changed = self.sync_clipped(look);
         let overflow_changed = self.sync_strip_overflow(look);
@@ -945,7 +983,7 @@ impl ColumnsState {
             self.reveal(look, tx);
             return;
         }
-        if shrank && self.can_follow_shrink() && self.follow_shrink(look, tx) {
+        if shrank && !skip_shrink && self.can_follow_shrink() && self.follow_shrink(look, tx) {
             return;
         }
         if !clipped_changed && !overflow_changed {
@@ -1166,7 +1204,7 @@ impl ColumnsState {
         if page < bar.min_length {
             return false;
         }
-        let total = self.spans(look).last().map_or(0.0, |s| s.1);
+        let total = self.spans(look).last().map_or(0.0, |s| s.1) + self.resize_pad;
         if total - page > 0.5 {
             return true;
         }

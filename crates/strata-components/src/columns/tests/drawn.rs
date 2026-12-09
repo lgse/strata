@@ -236,6 +236,41 @@ fn click_empty(rt: &mut Runtime<Host>, depth: usize) {
     rt.frame(DT);
 }
 
+fn edge_line_x(rt: &Runtime<Host>, key: &str) -> f32 {
+    let r = rect_of(rt, key);
+    r[0] + r[2] * 0.5
+}
+
+fn drag_column_edge(
+    rt: &mut Runtime<Host>,
+    column: &str,
+    dx: f32,
+    release_width: Option<f32>,
+) -> (f32, f32, f32) {
+    let key = keys::edge_line(column);
+    let r = rect_of(rt, &key);
+    let (x, y) = (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+    rt.pointer_move(x, y);
+    rt.frame(DT);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    for step in 1..=5 {
+        rt.pointer_move(x + dx * step as f32 / 5.0, y);
+        rt.frame(DT);
+    }
+    let held = edge_line_x(rt, &key);
+    rt.pointer_up(x + dx, y);
+    if let Some(width) = release_width {
+        rt.update(move |s, tx| {
+            tx.instant();
+            s.width = width;
+        });
+    }
+    rt.frame(DT);
+    settle(rt);
+    (x + dx, held, edge_line_x(rt, &key))
+}
+
 #[test]
 fn drop_targets_reveal_and_host_key_hook() {
     // Drop target follows drawn width spring & highlights only Background drop.
@@ -494,6 +529,36 @@ fn open_path_and_parent_row_fills_hover_and_context_menu() {
     rt.pointer_move(r0[0] + r0[2] * 0.5 + 2.0, r0[1] + r0[3] * 0.5);
     settle(&mut rt);
     assert!((painted_alpha(&rt) - generic.a).abs() < 1e-3);
+}
+
+#[test]
+fn dragged_edge_stays_at_pointer_in_overflowing_strip() {
+    let mut look = Look::fallback(false);
+    look.animations = false;
+    let mut rt = make_rt(2, 760.0, look, Some(1), false);
+    let col0 = rt.state.columns.column_key(0).unwrap();
+
+    let (release, held, after) = drag_column_edge(&mut rt, &col0, 200.0, None);
+    assert!(
+        (held - release).abs() < 0.6,
+        "dragging right put the edge at {held}, not the pointer at {release}"
+    );
+    assert!(
+        (after - release).abs() < 0.6,
+        "releasing a right drag put the edge at {after}, not the pointer at {release}"
+    );
+
+    rt.update(|_, tx| tx.scroll_to_instant(keys::strip("t"), 10_000.0, 0.0));
+    rt.frame(DT);
+    let (release, held, after) = drag_column_edge(&mut rt, &col0, -200.0, Some(600.0));
+    assert!(
+        (held - release).abs() < 0.6,
+        "dragging left put the edge at {held}, not the pointer at {release}"
+    );
+    assert!(
+        (after - release).abs() < 0.6,
+        "releasing a left drag put the edge at {after}, not the pointer at {release}"
+    );
 }
 
 fn set_strip_width(rt: &mut Runtime<Host>, width: f32) {
