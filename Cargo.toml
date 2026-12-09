@@ -111,7 +111,7 @@ png = "0.18"
 swash = "0.2.10"
 syntect = { version = "5.3.0", default-features = false }
 tokio = { version = "1", default-features = false }
-two-face = { version = "0.5.2", default-features = false, features = ["syntect-onig"] }
+two-face = { version = "0.5.2", default-features = false }
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 wayland-backend = "0.3"
