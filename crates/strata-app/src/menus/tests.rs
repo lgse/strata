@@ -268,7 +268,7 @@ fn entry_folder_archive_selection_pin_hints_and_trash_models() {
         sections(&pane)[1],
         vec!["Open With…", "Open in Terminal", "Open in New Tab"]
     );
-    assert_eq!(hint(&pane, "Open in New Tab"), Some("Ctrl+Enter"));
+    assert_eq!(hint(&pane, "Open in New Tab"), None);
     assert!(
         !item_of(&empty, "Select All").enabled
             && !item_of(&empty, "Open in Terminal").enabled

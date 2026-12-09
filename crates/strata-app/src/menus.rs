@@ -750,10 +750,8 @@ pub(crate) const TERMINAL: Row = row("terminal", "Open in Terminal", IconName::T
 pub(crate) const OPEN_IN: Row = row("open-in", "Open in…", IconName::Open);
 pub(crate) const NEW_TAB: Row =
     row("open-in-tab", "New Tab", IconName::Plus).hint(key::OPEN_IN_NEW_TAB.shown());
-pub(crate) const FOLDER_NEW_TAB: Row = Row {
-    label: "Open in New Tab",
-    ..NEW_TAB
-};
+/// No hint: Ctrl+Enter opens the focused entry, not the pane's folder.
+pub(crate) const FOLDER_NEW_TAB: Row = row("open-in-tab", "Open in New Tab", IconName::Plus);
 pub(crate) const NEW_WINDOW: Row =
     row("open-in-window", "New Window", IconName::AppWindow).hint(key::OPEN_IN_NEW_WINDOW.shown());
 pub(crate) const RESTORE: Row =
