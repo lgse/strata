@@ -828,6 +828,7 @@ impl Parser {
         RichTextData {
             html: self.body.html,
             truncated: self.body.truncated,
+            media: Vec::new(),
         }
     }
 }
