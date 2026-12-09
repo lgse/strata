@@ -474,7 +474,7 @@ fn mark_media_unavailable(update: &mut MetadataUpdate) {
 }
 
 fn needs_media_metadata(info: &gio::FileInfo, path: &Path) -> bool {
-    if info.file_type() != gio::FileType::Regular {
+    if info_file_type(info) != gio::FileType::Regular {
         return false;
     }
     let media = is_image_path(path) || is_media_path(path);
@@ -517,7 +517,7 @@ impl DetailProbe<'_> {
     }
 
     fn child_count(&self, update: &mut MetadataUpdate, info: &gio::FileInfo) -> ControlFlow<bool> {
-        if info.file_type() != gio::FileType::Directory {
+        if info_file_type(info) != gio::FileType::Directory {
             update.child_count = MetadataValue::Unavailable;
             return ControlFlow::Continue(());
         }
@@ -648,16 +648,21 @@ pub(super) fn count_children(
     })
 }
 
+/// The metadata `info` holds. GIO answers a stat refused for permission with an info that has
+/// no stat attributes at all, so each one is read only when it is there.
 pub(super) fn update_from_info(
     info: &gio::FileInfo,
     location: &Location,
 ) -> (MetadataUpdate, bool) {
-    let size = if info.file_type() == gio::FileType::Directory {
+    let directory = info_file_type(info) == gio::FileType::Directory;
+    let size = if directory {
         MetadataValue::Unknown
-    } else {
+    } else if info.has_attribute(gio::FILE_ATTRIBUTE_STANDARD_SIZE) {
         u64::try_from(info.size())
             .map(MetadataValue::Known)
             .unwrap_or(MetadataValue::Unavailable)
+    } else {
+        MetadataValue::Unavailable
     };
     let modified_unix_seconds = info
         .modification_date_time()
@@ -665,7 +670,7 @@ pub(super) fn update_from_info(
         .unwrap_or(MetadataValue::Unavailable);
     let mode = info_mode(info);
     let listable = match location.native_path() {
-        Some(path) => folder_listable(path, info.file_type() == gio::FileType::Directory),
+        Some(path) => folder_listable(path, directory),
         None => MetadataValue::Unknown,
     };
     let ok = size != MetadataValue::Unknown

@@ -132,6 +132,12 @@ isolation, resource limits, or the other narrow optional runtime mounts.
 - Local ODT and OTT previews stream `content.xml` and `styles.xml` through
   `quick-xml` in the same helper under the same 20 MiB input limit, and return the
   same validated HTML payload as DOCX.
+- Local EPUB previews resolve `META-INF/container.xml` and the OPF spine in the
+  same helper under the same 20 MiB input limit, streaming each chapter's XHTML
+  through `quick-xml` and returning the same validated HTML payload as DOCX.
+  Each displayed chapter image or cover is extracted from the EPUB and rendered
+  to bounded PNG by a separate helper run (`document-epub-image` or the EPUB
+  cover operation), so image bytes never reach the application process.
 - Local [Markdown, bounded HTML, RTF, CSV, and TSV previews](document-previews.md) are parsed
   in-process by pure-Rust parsers that receive only the bounded source string and
   cannot initiate filesystem access, network access, JavaScript execution, or

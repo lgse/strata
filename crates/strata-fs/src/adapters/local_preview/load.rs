@@ -453,13 +453,36 @@ impl PreviewLoad {
         let backend = self.backend;
         let result = gio::spawn_blocking(move || {
             let is_workbook = matches!(operation, ParseOperation::PreviewWorkbook);
+            let is_epub = matches!(
+                operation,
+                ParseOperation::PreviewDocument(DocumentFormat::Epub)
+            );
             let output = render(&path, operation, 0, backend, &cancellation)?;
-            let parsed = if is_workbook {
-                crate::services::table::TableData::from_json(&output.data)?.into_document()
-            } else {
-                crate::services::docx::RichTextData::from_json(&output.data)?
-                    .into_document(&cancellation)?
-            };
+            if is_workbook {
+                let parsed =
+                    crate::services::table::TableData::from_json(&output.data)?.into_document();
+                return layout_document(parsed.document, &cancellation).map(|document| {
+                    PreviewContent::Rendered {
+                        document,
+                        warnings: parsed.warnings,
+                    }
+                });
+            }
+            let data = crate::services::docx::RichTextData::from_json(&output.data)?;
+            if is_epub {
+                let media = data.media.clone();
+                let parsed = crate::services::epub::parse_rich_text(data, &cancellation)?;
+                return crate::services::epub::layout_rich_document(
+                    parsed.document,
+                    &media,
+                    &cancellation,
+                )
+                .map(|document| PreviewContent::Rendered {
+                    document,
+                    warnings: parsed.warnings,
+                });
+            }
+            let parsed = data.into_document(&cancellation)?;
             layout_document(parsed.document, &cancellation).map(|document| {
                 PreviewContent::Rendered {
                     document,

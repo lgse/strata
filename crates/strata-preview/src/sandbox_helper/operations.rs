@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The helper's file-producing operations, looked up by their argument name.
 
-use std::{fs, os::fd::RawFd, path::Path};
+use std::{fs, io::Write as _, os::fd::RawFd, path::Path};
 
 use super::{
     appimage, archive_cover, document_media, image_conversion, media, model, pdf,
@@ -141,6 +141,7 @@ fn preview_document(request: &Request<'_>) -> Result<(), String> {
         match DocumentFormat::from_argument(request.value).ok_or("Invalid document format")? {
             DocumentFormat::Docx => crate::services::docx::read_document(request.input)?,
             DocumentFormat::Odt => crate::services::odt::read_document(request.input)?,
+            DocumentFormat::Epub => crate::services::epub::read_document(request.input)?,
         };
     write_bounded_json(request.output, &document, "Document output budget exceeded")
 }
@@ -218,6 +219,7 @@ const RENDERS: &[(&[&str], Render)] = &[
     }),
     (&["preview-image", "document-image"], preview_image),
     (&["preview-image-at"], preview_image_at),
+    (&["document-epub-image"], preview_epub_image),
     (&["document-mermaid"], |request| {
         Ok(document_media::mermaid(request.input)?.into())
     }),
@@ -255,6 +257,26 @@ fn preview_image_at(request: &Request<'_>) -> Result<Rendered, String> {
 
 fn image_preview(request: &Request<'_>, edge: u32) -> Result<Rendered, String> {
     let rendered = document_media::image_with_size(request.input, edge)?;
+    Ok(Rendered {
+        png: rendered.png,
+        metadata: size_metadata(rendered.source_size),
+        text_layer: None,
+    })
+}
+
+fn preview_epub_image(request: &Request<'_>) -> Result<Rendered, String> {
+    let index = request
+        .value
+        .parse::<usize>()
+        .map_err(|_| "Invalid EPUB image index".to_owned())?;
+    let (bytes, extension) = crate::services::epub::read_image(request.input, index)?;
+    let mut input = tempfile::Builder::new()
+        .prefix("strata-epub-image-")
+        .suffix(&extension)
+        .tempfile()
+        .map_err(|error| error.to_string())?;
+    input.write_all(&bytes).map_err(|error| error.to_string())?;
+    let rendered = document_media::image_with_size(input.path(), 800)?;
     Ok(Rendered {
         png: rendered.png,
         metadata: size_metadata(rendered.source_size),

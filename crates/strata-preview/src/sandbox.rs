@@ -265,6 +265,7 @@ fn spawn_sandboxed(request: &ParseRequest<'_>, output: &PrivateOutput) -> Result
 fn renderer_timeout(operation: &ParseOperation) -> Duration {
     match operation {
         ParseOperation::DocumentImage
+        | ParseOperation::DocumentEpubImage
         | ParseOperation::DocumentMermaid
         | ParseOperation::DocumentMath { .. } => Duration::from_secs(3),
         _ => WALL_TIME_LIMIT,
@@ -392,6 +393,7 @@ fn read_source_size(operation: &ParseOperation, output: &Path) -> Option<(u32, u
             | ParseOperation::PreviewImageAt(_)
             | ParseOperation::PreviewRaw
             | ParseOperation::DocumentImage
+            | ParseOperation::DocumentEpubImage
     ) {
         return None;
     }

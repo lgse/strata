@@ -147,6 +147,7 @@ pub enum DocumentUnitKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DocumentMedia {
     Image(String),
+    EmbeddedImage { cover: bool, index: usize },
     Mermaid(String),
     Math { source: String, display: bool },
 }
