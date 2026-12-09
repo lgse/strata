@@ -71,8 +71,12 @@ fn opened(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
             }
         }
         On::Focus => return open_focused(app, tx),
-        // A folder's own menu has no row for it.
-        On::Column(_) => return Outcome::Declined,
+        On::Column(depth) => {
+            let Some(location) = app.browser.location_at(*depth) else {
+                return Outcome::Declined;
+            };
+            open_in_new_tab(app, location, tx);
+        }
     }
     Outcome::Ran
 }

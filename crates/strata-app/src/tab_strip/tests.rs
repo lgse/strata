@@ -226,11 +226,26 @@ fn open_in_tab_menu_ctrl_enter_and_tenxer_ctrl_shift_enter() {
             );
             assert_eq!(
                 located(&mut host, 3),
-                [Some(first), Some(at("documents")), Some(at("pictures"))]
+                [
+                    Some(first.clone()),
+                    Some(at("documents")),
+                    Some(at("pictures"))
+                ]
             );
             assert_eq!(Some(&shown_tab(host.app())), tabs(host.app()).last());
 
             let (root_tab, view) = (tabs(host.app())[0], shell::view_focus(host.app()).unwrap());
+            assert!(act(&mut host, |app, tx| select(app, root_tab, tx)));
+            assert_eq!(
+                act(&mut host, |app, tx| run(
+                    app,
+                    "open-in-tab",
+                    On::Column(0),
+                    tx
+                )),
+                Outcome::Ran
+            );
+            assert_eq!(located(&mut host, 4)[3], Some(first));
             assert!(act(&mut host, |app, tx| select(app, root_tab, tx)));
             act(&mut host, |app, tx| {
                 shell::saved(app).change(|s| s.tenxer_mode = true);
@@ -241,10 +256,10 @@ fn open_in_tab_menu_ctrl_enter_and_tenxer_ctrl_shift_enter() {
             press(&mut host, Key::Enter, cs);
             assert_eq!(
                 (tabs(host.app()).len(), shown_tab(host.app())),
-                (3, root_tab)
+                (4, root_tab)
             );
             press(&mut host, Key::Enter, ctrl());
-            assert_eq!(located(&mut host, 4)[3], Some(at("archive")));
+            assert_eq!(located(&mut host, 5)[4], Some(at("archive")));
         },
     );
 }

@@ -63,8 +63,10 @@ window-close controls move into it and return to the normal header when only
 one tab remains. Scroll the strip horizontally (or use the wheel) when it
 outgrows the window; selecting a tab brings it into view without a scrollbar.
 Drag a tab label to reorder tabs; an accent-colored insertion line shows where
-it will land. Sidebar locations offer **Open in New Tab** in their context menu
-and open in a new tab on middle-click, as do the folders in the path bar.
+it will land. The folder background menu offers **Open in New Tab** for the
+folder shown there. Sidebar locations offer **Open in New Tab** in their
+context menu and open in a new tab on middle-click, as do the folders in the
+path bar.
 Dragging a sidebar location marks on the strip where a new tab will open;
 drop there to create a tab at that position. Folders dragged from a file view
 open in new tabs when dropped onto unused tab-bar space or **+**, not onto an

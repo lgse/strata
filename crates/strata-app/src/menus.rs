@@ -750,6 +750,10 @@ pub(crate) const TERMINAL: Row = row("terminal", "Open in Terminal", IconName::T
 pub(crate) const OPEN_IN: Row = row("open-in", "Open in…", IconName::Open);
 pub(crate) const NEW_TAB: Row =
     row("open-in-tab", "New Tab", IconName::Plus).hint(key::OPEN_IN_NEW_TAB.shown());
+pub(crate) const FOLDER_NEW_TAB: Row = Row {
+    label: "Open in New Tab",
+    ..NEW_TAB
+};
 pub(crate) const NEW_WINDOW: Row =
     row("open-in-window", "New Window", IconName::AppWindow).hint(key::OPEN_IN_NEW_WINDOW.shown());
 pub(crate) const RESTORE: Row =
@@ -830,6 +834,7 @@ const ROWS: &[Row] = &[
     TERMINAL,
     OPEN_IN,
     NEW_TAB,
+    FOLDER_NEW_TAB,
     NEW_WINDOW,
     RESTORE,
     RESTORE_ITEMS,
@@ -1214,6 +1219,7 @@ pub(crate) fn folder(target: &FolderTarget<'_>) -> MenuModel {
             items.push(OPEN_WITH.item(typing));
         }
         items.push(TERMINAL.item(typing).enabled(target.can_open_terminal));
+        items.push(FOLDER_NEW_TAB.item(typing));
         Section::new(items)
     } else {
         Section::default()
