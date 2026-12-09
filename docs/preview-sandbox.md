@@ -911,11 +911,13 @@ page render with verified page count.
 A still image zoomed past its 800-pixel preview asks for a sharper render once the
 zoom has rested for 150 ms: the one-shot `preview-image-at` operation renders the
 local file into a box between 800 and 2,560 pixels a side, sized to the zoomed
-picture and never larger than the source. 2,560² RGBA stays within the 32 MiB output
-limit even uncompressed. These renders take a heavy-preview permit, bypass the
-preview cache and never replace the shared thumbnail; the viewer drops one that is
-superseded by a closer zoom, and does not ask again after one fails. Camera RAW,
-cover and model previews, and remote files, keep their single render. File-list thumbnail storage/reuse is unchanged.
+picture and never larger than the source (an SVG's own size). 2,560² RGBA stays
+within the 32 MiB output limit even uncompressed. These renders take a
+heavy-preview permit, bypass the preview cache and never replace the shared
+thumbnail; the viewer drops one that is superseded by a closer zoom, and does not
+ask again after one fails or comes back no sharper than what it shows. Camera RAW,
+cover and model previews, and remote files, keep their single render. File-list
+thumbnail storage/reuse is unchanged.
 
 ## Scheduling and deadlines
 

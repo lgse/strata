@@ -180,14 +180,27 @@ hosted_test!(
         wait_until(&mut h, |h| texture(h) == (2048, 1536));
         assert_eq!(image(&h).viewport.content(), Some([800.0, 600.0]));
 
-        // A render that fails is not asked for again, however far the zoom goes.
-        let _failing = show_image(&mut h, Some((6000, 4500)));
-        let asked = p.count();
-        ctrl_wheel_in(&mut h, 4);
-        p.wait_for(&mut h, asked);
-        p.fail(asked, "Preview unavailable");
-        ctrl_wheel_in(&mut h, 6);
-        assert!(!h.run_until(QUIET, |_| p.count() > asked + 1));
-        assert_eq!(texture(&h), (800, 600));
+        // A render that fails, or comes back no sharper, is not asked for again, however far
+        // the zoom goes.
+        for no_sharper in [None, Some(png(800, 600))] {
+            let _unhelped = show_image(&mut h, Some((1600, 1200)));
+            let asked = p.count();
+            ctrl_wheel_in(&mut h, 4);
+            p.wait_for(&mut h, asked);
+            match no_sharper {
+                Some(png) => p.answer(
+                    asked,
+                    PreviewContent::Rasterized {
+                        png,
+                        source_size: Some((1600, 1200)),
+                    },
+                ),
+                None => p.fail(asked, "Preview unavailable"),
+            }
+            h.run_until(QUIET, |_| false);
+            ctrl_wheel_in(&mut h, 6);
+            assert!(!h.run_until(QUIET, |_| p.count() > asked + 1));
+            assert_eq!(texture(&h), (800, 600));
+        }
     }
 );

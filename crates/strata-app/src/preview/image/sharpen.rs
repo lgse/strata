@@ -215,13 +215,18 @@ fn rendered(app: &mut App, id: u64, serial: u64, event: PreviewEvent) -> bool {
 
 fn show(app: &mut App, id: u64, serial: u64, rgba: image::RgbaImage) -> bool {
     let cache = app.window.image_cache().cloned();
-    if awaiting(app, id, serial).is_none() {
+    let Some(shown_edge) = awaiting(app, id, serial).map(|sharpen| sharpen.shown_edge) else {
         return false;
+    };
+    let (width, height) = rgba.dimensions();
+    let edge = width.max(height);
+    // The renderer has no more detail than what shows: asking again would repeat this render.
+    if edge <= shown_edge {
+        return give_up(app, id, serial);
     }
     let Some(img) = image_mut(app) else {
         return false;
     };
-    let (width, height) = rgba.dimensions();
     shell::upload_rgba(
         cache.as_deref(),
         &img.pixels,
@@ -231,7 +236,7 @@ fn show(app: &mut App, id: u64, serial: u64, rgba: image::RgbaImage) -> bool {
     );
     if let Some(sharpen) = img.sharpen.as_mut() {
         sharpen.busy = None;
-        sharpen.shown_edge = sharpen.shown_edge.max(width.max(height));
+        sharpen.shown_edge = edge;
     }
     true
 }
