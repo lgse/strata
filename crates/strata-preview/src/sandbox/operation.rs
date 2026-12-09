@@ -88,7 +88,6 @@ impl PdfRenderSize {
 pub struct ImageRenderEdge(u32);
 
 impl ImageRenderEdge {
-    /// The edge of the default still-image preview.
     pub const DEFAULT: u32 = 800;
     /// Large enough to inspect detail, small enough that a render stays within
     /// `MAX_OUTPUT_BYTES` even stored uncompressed.

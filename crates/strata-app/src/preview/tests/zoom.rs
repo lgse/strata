@@ -21,7 +21,6 @@ use crate::{host::offscreen::Offscreen, preview::pdf, test_support::hosted_after
 const QUIET: Duration = Duration::from_millis(400);
 const PICTURE: &str = "preview-image-picture";
 
-/// A preview that zooms: how to show it, zoom it in, and tell whether it is zoomed.
 struct Zoomable {
     test: &'static str,
     show: fn(&mut Offscreen) -> tempfile::TempDir,
@@ -123,7 +122,6 @@ fn the_image_zoom_reset_follows_the_key_map_ahead_of_the_text_size() {
     zoom_reset_follows_the_key_map(IMAGE);
 }
 
-/// Ctrl+wheel over the picture, `turns` notches toward zooming in.
 fn ctrl_wheel_in(h: &mut Offscreen, turns: usize) {
     let (x, y) = element_center(h, PICTURE);
     for _ in 0..turns {

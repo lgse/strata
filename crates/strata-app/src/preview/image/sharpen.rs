@@ -105,7 +105,6 @@ fn image_mut(app: &mut App) -> Option<&mut ImageViewer> {
     }
 }
 
-/// The viewport's level changed: a sharper render is wanted once it settles.
 pub(super) fn zoomed(app: &mut App, report: ZoomReport, tx: &mut Tx) {
     let Some(sharpen) = image_mut(app).and_then(|img| img.sharpen.as_mut()) else {
         return;
@@ -118,7 +117,6 @@ pub(super) fn zoomed(app: &mut App, report: ZoomReport, tx: &mut Tx) {
     }
 }
 
-/// From the preview's poll: asks for the wanted render once the zoom has settled.
 pub(in crate::preview) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let Some(sharpen) = image_mut(app).and_then(|img| img.sharpen.as_mut()) else {
         return false;
