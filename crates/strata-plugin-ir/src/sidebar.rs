@@ -17,6 +17,8 @@ pub const MAX_SIDEBAR_SECTIONS_GLOBAL: usize = 8;
 pub const MAX_SIDEBAR_ITEMS_PER_SECTION: usize = 64;
 /// Maximum context-menu actions retained per sidebar item.
 pub const MAX_SIDEBAR_ACTIONS_PER_ITEM: usize = 8;
+/// Maximum alternate network URIs retained per sidebar item for mounted-share matching.
+pub const MAX_SIDEBAR_MATCH_URIS_PER_ITEM: usize = 4;
 /// Maximum byte length for a declarative sidebar section `id`.
 pub const MAX_SIDEBAR_SECTION_ID_BYTES: usize = 32;
 /// Maximum byte length for a declarative sidebar section `title`.
@@ -148,6 +150,10 @@ pub struct SidebarItem {
     /// Optional validated navigation URI opened on primary click.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
+    /// Optional alternate validated network URIs representing the same remote target (at most 4),
+    /// used for mounted-share deduplication (`claim_mounted_shares`), `Disconnect`, and active-row matching.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub match_uris: Vec<String>,
     /// Optional trailing status dot or badge pill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<SidebarBadge>,
@@ -157,6 +163,16 @@ pub struct SidebarItem {
     /// Context-menu actions attached to this row (at most 8).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<SidebarItemAction>,
+}
+
+impl SidebarItem {
+    /// Iterates over the primary `uri` (if any) followed by all `match_uris`.
+    pub fn all_uris(&self) -> impl Iterator<Item = &str> {
+        self.uri
+            .as_deref()
+            .into_iter()
+            .chain(self.match_uris.iter().map(String::as_str))
+    }
 }
 
 /// Snapshot update for a single manifest-declared sidebar section.

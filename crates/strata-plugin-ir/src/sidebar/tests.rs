@@ -24,6 +24,7 @@ fn sidebar_ir_roundtrips_json() {
                 subtitle: Some("100.64.0.1".into()),
                 icon: Some("terminal".into()),
                 uri: Some("sftp://alice@build-box.ts.net/home/alice".into()),
+                match_uris: vec!["sftp://alice@100.64.0.1/home/alice".into()],
                 badge: Some(SidebarBadge {
                     tone: AnnotationTone::Success,
                     color: None,

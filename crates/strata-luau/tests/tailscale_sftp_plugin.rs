@@ -184,6 +184,11 @@ fn assert_all_uris_valid(section: &SidebarSectionUpdate) {
             .unwrap_or_else(|| panic!("item '{}' missing validated URI", item.id));
         validate_plugin_navigation_uri(uri)
             .unwrap_or_else(|e| panic!("item '{}' URI '{uri}' invalid: {e}", item.id));
+        for alt in &item.match_uris {
+            validate_plugin_navigation_uri(alt)
+                .unwrap_or_else(|e| panic!("item '{}' match_uri '{alt}' invalid: {e}", item.id));
+            assert_ne!(alt, uri, "match_uris must not duplicate primary uri");
+        }
         for action in &item.actions {
             match &action.kind {
                 SidebarActionKind::OpenUri { uri: open_uri } => {
@@ -483,6 +488,7 @@ fn manifest_discovery_and_schema_contract() {
     );
     assert_eq!(sidebar.sections.len(), 1);
     assert_eq!(sidebar.sections[0].id, "tailscale");
+    assert!(sidebar.sections[0].claim_mounted_shares);
     assert_eq!(sidebar.sections[0].title, "TAILSCALE");
     assert!(!sidebar.sections[0].default_collapsed && sidebar.sections[0].hide_when_empty);
 
@@ -579,6 +585,10 @@ fn renders_peers_with_os_icons_badges_actions_and_sorting() {
         Some("100.64.0.10 · linux · Online")
     );
     assert_eq!(linux.uri.as_deref(), Some("sftp://z-server.tail1.ts.net/"));
+    assert_eq!(
+        linux.match_uris,
+        vec!["sftp://100.64.0.10/", "sftp://[fd7a:115c:a1e0::10]/"]
+    );
     assert!(!linux.disabled);
     assert_eq!(
         linux.badge.as_ref().expect("badge").tone,

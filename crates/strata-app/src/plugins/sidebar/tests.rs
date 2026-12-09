@@ -78,6 +78,7 @@ fn decl_section(id: &str, title: &str, default_collapsed: bool) -> SidebarSectio
         title: title.to_owned(),
         default_collapsed,
         hide_when_empty: true,
+        claim_mounted_shares: false,
     }
 }
 
@@ -139,6 +140,7 @@ fn store_applies_snapshot_and_clears_disabled_plugin() {
                     subtitle: None,
                     icon: None,
                     uri: Some("sftp://host1/".to_owned()),
+                    match_uris: Vec::new(),
                     badge: None,
                     disabled: false,
                     actions: Vec::new(),

@@ -18,7 +18,7 @@ use super::{
     devices::{self, DeviceMenuInfo, MediaRelease},
     places::Row,
     plugins::{
-        find_mounted_share_for_uri, resolve_action_icon, resolve_plugin_uri, section_heading_key,
+        find_mounted_share_for_item, resolve_action_icon, resolve_plugin_uri, section_heading_key,
     },
     relist,
     trash::{self, Contents},
@@ -251,10 +251,7 @@ fn custom_item_menu(app: &App, section_key: &str, item_id: &str) -> Option<(Menu
         has_any = true;
     }
 
-    if !chooser
-        && let Some(raw_uri) = item.uri.as_deref()
-        && find_mounted_share_for_uri(app, raw_uri).is_some()
-    {
+    if !chooser && find_mounted_share_for_item(app, item).is_some() {
         model = model.section(Section::new([DISCONNECT.item()]));
         has_any = true;
     }
@@ -856,10 +853,7 @@ fn chosen_custom_item(
     }
 
     if action == DISCONNECT.id {
-        if !chooser
-            && let Some(raw_uri) = item.uri.as_deref()
-            && let Some(device_id) = find_mounted_share_for_uri(app, raw_uri)
-        {
+        if !chooser && let Some(device_id) = find_mounted_share_for_item(app, &item) {
             devices::disconnect(app, &device_id, tx);
         }
         return;

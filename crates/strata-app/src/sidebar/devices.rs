@@ -180,21 +180,32 @@ impl Devices {
         })
     }
 
-    pub(super) fn dress(&mut self, labels: &Labels) {
+    pub(super) fn dress(&mut self, labels: &Labels, is_claimed: impl Fn(&Location) -> bool) {
         let mut live_ids = Vec::new();
         let mut shown = Vec::new();
+        let mut rows = Vec::new();
         let mut has_live_group = false;
         for group in &self.seen {
             if group.is_empty() {
                 continue;
             }
-            for (index, seen) in group.iter().enumerate() {
+            let mut emitted_in_group = false;
+            for seen in group {
                 live_ids.push(seen.ids.clone());
+                if seen.network && seen.root.as_ref().is_some_and(&is_claimed) {
+                    continue;
+                }
                 let row = device(seen, labels, release::is_pending(&seen.ids))
-                    .divider_before(has_live_group && index == 0);
+                    .divider_before(has_live_group && !emitted_in_group);
                 shown.push(row);
+                if let Some(place) = place_row(seen) {
+                    rows.push(place);
+                }
+                emitted_in_group = true;
             }
-            has_live_group = true;
+            if emitted_in_group {
+                has_live_group = true;
+            }
         }
         shown.extend(
             unmatched_pending(&live_ids)
@@ -212,7 +223,7 @@ impl Devices {
                 }),
         );
         self.shown = shown;
-        self.rows = self.seen.iter().flatten().filter_map(place_row).collect();
+        self.rows = rows;
     }
 }
 
@@ -294,7 +305,11 @@ pub(super) fn refresh_if_stale(app: &mut App, tx: Option<&mut Tx>) -> bool {
 /// Draws the rows again, marks the active location's row, and keeps any open device menu in sync.
 pub(super) fn redress(app: &mut App, mut tx: Option<&mut Tx>) {
     let labels = shell::preferences(app).device_labels.clone();
-    app.sidebar.devices.dress(&labels);
+    let local_only = app.browser.is_chooser_mode();
+    let plugins = &app.sidebar.plugins;
+    app.sidebar.devices.dress(&labels, |root| {
+        plugins.claims_network_share(root, local_only)
+    });
     app.sidebar.follow(&app.browser);
     super::menu::devices_changed(app, tx.as_deref_mut());
     super::menu::custom_changed(app, tx);

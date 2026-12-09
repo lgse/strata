@@ -39,6 +39,7 @@ type SortableItem = {
 local DEFAULT_PORT = 22
 local MAX_ITEM_ID_BYTES = 64
 local MAX_SIDEBAR_URI_BYTES = 1024
+local MAX_MATCH_URIS = 4
 
 local function trim(raw: string): string
 	return (string.match(raw, "^%s*(.-)%s*$") or "")
@@ -344,6 +345,23 @@ export type SftpUriSpec = {
 	path: string?,
 }
 
+local function format_sftp_uri(
+	host: string,
+	is_v6: boolean,
+	userinfo: string?,
+	port_suffix: string,
+	path: string
+): string?
+	local authority_host = if is_v6 then "[" .. host .. "]" else host
+	local uri = if userinfo
+		then "sftp://" .. userinfo .. "@" .. authority_host .. port_suffix .. path
+		else "sftp://" .. authority_host .. port_suffix .. path
+	if #uri > MAX_SIDEBAR_URI_BYTES then
+		return nil
+	end
+	return uri
+end
+
 function M.build_sftp_uri(spec: SftpUriSpec): string?
 	local dns_host = strip_dns_name(spec.dns_name)
 	local ipv4, ipv6 = extract_ips(spec.tailscale_ips)
@@ -374,19 +392,52 @@ function M.build_sftp_uri(spec: SftpUriSpec): string?
 		return nil
 	end
 
-	local authority_host = if is_v6 then "[" .. host .. "]" else host
+	local userinfo = encode_username(spec.username)
+	local port = valid_port(spec.port)
+	local port_suffix = if port and port ~= DEFAULT_PORT then ":" .. tostring(port) else ""
+	local path = M.normalize_remote_path(spec.path)
+	return format_sftp_uri(host, is_v6, userinfo, port_suffix, path)
+end
+
+local function build_match_uris(
+	primary_uri: string,
+	dns_host: string?,
+	ipv4: string?,
+	ipv6: string?,
+	spec: SftpUriSpec
+): { string }?
 	local userinfo = encode_username(spec.username)
 	local port = valid_port(spec.port)
 	local port_suffix = if port and port ~= DEFAULT_PORT then ":" .. tostring(port) else ""
 	local path = M.normalize_remote_path(spec.path)
 
-	local uri = if userinfo
-		then "sftp://" .. userinfo .. "@" .. authority_host .. port_suffix .. path
-		else "sftp://" .. authority_host .. port_suffix .. path
-	if #uri > MAX_SIDEBAR_URI_BYTES then
+	local candidates: { { host: string, is_v6: boolean } } = {}
+	if dns_host then
+		table.insert(candidates, { host = dns_host, is_v6 = false })
+	end
+	if ipv4 then
+		table.insert(candidates, { host = ipv4, is_v6 = false })
+	end
+	if ipv6 then
+		table.insert(candidates, { host = ipv6, is_v6 = true })
+	end
+
+	local matches: { string } = {}
+	local seen: { [string]: boolean } = { [primary_uri] = true }
+	for _, entry in candidates do
+		if #matches >= MAX_MATCH_URIS then
+			break
+		end
+		local alt = format_sftp_uri(entry.host, entry.is_v6, userinfo, port_suffix, path)
+		if alt and not seen[alt] then
+			seen[alt] = true
+			table.insert(matches, alt)
+		end
+	end
+	if #matches == 0 then
 		return nil
 	end
-	return uri
+	return matches
 end
 
 function M.os_icon(raw_os: any): string
@@ -585,17 +636,19 @@ local function build_peer_item(
 		return nil
 	end
 
-	local sftp_uri = M.build_sftp_uri({
+	local uri_spec: SftpUriSpec = {
 		dns_name = peer.DNSName,
 		tailscale_ips = all_ips,
 		address_mode = cfg.address_mode,
 		username = if ov and ov.username then ov.username else cfg.default_username,
 		port = if ov and ov.port then ov.port else cfg.default_port,
 		path = if ov and ov.path then ov.path else cfg.default_path,
-	})
+	}
+	local sftp_uri = M.build_sftp_uri(uri_spec)
 	if not sftp_uri then
 		return nil
 	end
+	local match_uris = build_match_uris(sftp_uri, dns_host, ipv4, ipv6, uri_spec)
 
 	local item_id = sanitize_item_id(peer.ID)
 		or sanitize_item_id(map_key)
@@ -616,6 +669,7 @@ local function build_peer_item(
 		subtitle = build_subtitle(primary_ip, peer.OS, status_text),
 		icon = M.os_icon(peer.OS),
 		uri = sftp_uri,
+		match_uris = match_uris,
 		badge = {
 			dot = true,
 			tone = if is_online then "success" else "muted",

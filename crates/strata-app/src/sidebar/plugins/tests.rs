@@ -130,6 +130,7 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
         default_collapsed: false,
         collapsed: false,
         hide_when_empty: true,
+        claim_mounted_shares: true,
         has_clipboard_cap: true,
         items: vec![
             SidebarItem {
@@ -138,6 +139,10 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
                 subtitle: None,
                 icon: Some("terminal".to_owned()),
                 uri: Some("sftp://peer1.ts.net/".to_owned()),
+                match_uris: vec![
+                    "sftp://100.64.0.10/".to_owned(),
+                    "sftp://[fd7a:115c:a1e0::10]/".to_owned(),
+                ],
                 badge: None,
                 disabled: false,
                 actions: Vec::new(),
@@ -148,6 +153,7 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
                 subtitle: None,
                 icon: None,
                 uri: Some("sftp://offline.ts.net/".to_owned()),
+                match_uris: Vec::new(),
                 badge: None,
                 disabled: true,
                 actions: Vec::new(),
@@ -190,4 +196,74 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
     assert!(sections.sync(composed, true, &mut state));
     assert!(sections.rows().is_empty());
     assert!(sections.first_visible_heading_key(true).is_none());
+}
+
+#[test]
+fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser() {
+    let mut sections = PluginSections::default();
+    let mut state = SidebarState::default();
+    let make_composed = |claim: bool| {
+        Arc::new(vec![ComposedSidebarSection {
+            key: "strata.tailscale-sftp:tailscale".to_owned(),
+            plugin_id: "strata.tailscale-sftp".to_owned(),
+            section_id: "tailscale".to_owned(),
+            title: "TAILSCALE".to_owned(),
+            priority: 50,
+            default_collapsed: false,
+            collapsed: false,
+            hide_when_empty: true,
+            claim_mounted_shares: claim,
+            has_clipboard_cap: true,
+            items: vec![SidebarItem {
+                id: "peer1".to_owned(),
+                label: "peer1".to_owned(),
+                subtitle: None,
+                icon: Some("terminal".to_owned()),
+                uri: Some("sftp://peer1.ts.net/".to_owned()),
+                match_uris: vec![
+                    "sftp://100.64.0.10/".to_owned(),
+                    "sftp://[fd7a:115c:a1e0::10]/".to_owned(),
+                ],
+                badge: None,
+                disabled: false,
+                actions: Vec::new(),
+            }],
+            empty_text: None,
+            error_text: None,
+        }])
+    };
+
+    // With claim_mounted_shares = false, nothing is claimed.
+    sections.sync(make_composed(false), false, &mut state);
+    assert!(!sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), false));
+    assert_eq!(
+        sections.match_claimed_location(&Location::uri("sftp://alice@peer1.ts.net/"), false),
+        None
+    );
+
+    // With claim_mounted_shares = true, primary MagicDNS, IPv4, IPv6, and user@ mounts are claimed.
+    sections.sync(make_composed(true), false, &mut state);
+    assert!(sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), false));
+    assert!(sections.claims_network_share(&Location::uri("sftp://alice@peer1.ts.net/"), false));
+    assert!(sections.claims_network_share(&Location::uri("sftp://100.64.0.10/"), false));
+    assert!(sections.claims_network_share(&Location::uri("sftp://[fd7a:115c:a1e0::10]/"), false));
+    assert!(!sections.claims_network_share(&Location::uri("sftp://other.ts.net/"), false));
+    assert!(!sections.claims_network_share(&Location::local("/mnt/usb"), false));
+
+    // Active-location fallback highlights the custom row for user@ or alias IP roots, not deep paths.
+    let expected = Some(ItemId::Custom {
+        section: "strata.tailscale-sftp:tailscale".to_owned(),
+        id: "peer1".to_owned(),
+    });
+    assert_eq!(
+        sections.match_claimed_location(&Location::uri("sftp://alice@100.64.0.10/"), false),
+        expected
+    );
+    assert_eq!(
+        sections.match_claimed_location(&Location::uri("sftp://alice@100.64.0.10/var/log"), false),
+        None
+    );
+
+    // Local-only chooser filters remote items out so nothing is claimed.
+    assert!(!sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), true));
 }

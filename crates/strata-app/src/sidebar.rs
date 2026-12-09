@@ -302,7 +302,7 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
 }
 
 /// Syncs plugin-contributed custom sidebar sections and collapse state from [`crate::plugins::PluginService`].
-pub(crate) fn sync_plugin_sections(app: &mut App, tx: Option<&mut Tx>) -> bool {
+pub(crate) fn sync_plugin_sections(app: &mut App, mut tx: Option<&mut Tx>) -> bool {
     let local_only = app.browser.is_chooser_mode();
     app.sidebar.local_only = local_only;
     let sections = app.plugins.service().composed_sidebar_sections();
@@ -310,9 +310,13 @@ pub(crate) fn sync_plugin_sections(app: &mut App, tx: Option<&mut Tx>) -> bool {
         .sidebar
         .plugins
         .sync(sections, local_only, &mut app.sidebar.state);
+    if changed {
+        devices::redress(app, tx.as_deref_mut());
+        return true;
+    }
     let followed = app.sidebar.follow(&app.browser);
     menu::custom_changed(app, tx);
-    changed || followed
+    followed
 }
 
 /// Refreshes sidebar device display names (e.g. after updating Strata device labels).
@@ -609,7 +613,12 @@ impl Sidebar {
             .filter(|row| at(row));
         let current = kept
             .or_else(|| self.rows().find(|row| at(row)))
-            .map(|row| row.item.clone());
+            .map(|row| row.item.clone())
+            .or_else(|| {
+                active
+                    .as_ref()
+                    .and_then(|loc| self.plugins.match_claimed_location(loc, self.local_only))
+            });
         if current == self.current {
             return false;
         }

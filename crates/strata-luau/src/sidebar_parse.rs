@@ -10,10 +10,11 @@ use mlua::{Table, Value};
 use strata_plugin_ir::{
     AnnotationTone, MAX_BADGE_ICON_BYTES, MAX_SIDEBAR_ACTION_LABEL_BYTES,
     MAX_SIDEBAR_ACTIONS_PER_ITEM, MAX_SIDEBAR_BADGE_TEXT_BYTES, MAX_SIDEBAR_COPY_TEXT_BYTES,
-    MAX_SIDEBAR_ITEMS_PER_SECTION, MAX_SIDEBAR_LABEL_BYTES, MAX_SIDEBAR_STATUS_TEXT_BYTES,
-    MAX_SIDEBAR_SUBTITLE_BYTES, SidebarActionKind, SidebarActionResult, SidebarBadge, SidebarItem,
-    SidebarItemAction, SidebarSectionUpdate, SidebarSnapshot, is_valid_sidebar_action_id,
-    is_valid_sidebar_item_id, normalize_hex_color, validate_plugin_navigation_uri,
+    MAX_SIDEBAR_ITEMS_PER_SECTION, MAX_SIDEBAR_LABEL_BYTES, MAX_SIDEBAR_MATCH_URIS_PER_ITEM,
+    MAX_SIDEBAR_STATUS_TEXT_BYTES, MAX_SIDEBAR_SUBTITLE_BYTES, SidebarActionKind,
+    SidebarActionResult, SidebarBadge, SidebarItem, SidebarItemAction, SidebarSectionUpdate,
+    SidebarSnapshot, is_valid_sidebar_action_id, is_valid_sidebar_item_id, normalize_hex_color,
+    validate_plugin_navigation_uri,
 };
 
 use crate::error::LuauError;
@@ -219,6 +220,7 @@ fn parse_sidebar_item(
         .filter(|s| !s.trim().is_empty());
     let uri =
         opt_string(table, "uri", path)?.filter(|raw| validate_plugin_navigation_uri(raw).is_ok());
+    let match_uris = parse_match_uris(table, uri.as_deref(), path)?;
     let badge = match raw_get(table, "badge", path)? {
         Value::Nil => None,
         Value::Table(badge_tbl) => parse_sidebar_badge(&badge_tbl, &format!("{path}.badge"))?,
@@ -238,10 +240,57 @@ fn parse_sidebar_item(
         subtitle,
         icon,
         uri,
+        match_uris,
         badge,
         disabled,
         actions,
     }))
+}
+
+fn parse_match_uris(
+    table: &Table,
+    primary_uri: Option<&str>,
+    path: &str,
+) -> Result<Vec<String>, LuauError> {
+    let field_path = format!("{path}.match_uris");
+    let raw = raw_get(table, "match_uris", &field_path)?;
+    if matches!(raw, Value::Nil) {
+        return Ok(Vec::new());
+    }
+    let Value::Table(uris_tbl) = raw else {
+        return Err(lower_err(
+            &field_path,
+            format!("expected match_uris array, got {}", raw.type_name()),
+        ));
+    };
+    let len = uris_tbl
+        .raw_len()
+        .min(MAX_SIDEBAR_MATCH_URIS_PER_ITEM.saturating_mul(2));
+    let mut out = Vec::new();
+    for idx in 1..=len {
+        if out.len() >= MAX_SIDEBAR_MATCH_URIS_PER_ITEM {
+            break;
+        }
+        let val = uris_tbl
+            .raw_get::<Value>(idx)
+            .map_err(|e| lower_err(&format!("{field_path}[{idx}]"), e.to_string()))?;
+        let Value::String(s) = val else {
+            continue;
+        };
+        let raw_uri = s
+            .to_str()
+            .map_err(|e| lower_err(&format!("{field_path}[{idx}]"), e.to_string()))?
+            .to_owned();
+        if raw_uri.starts_with("file://")
+            || validate_plugin_navigation_uri(&raw_uri).is_err()
+            || primary_uri.is_some_and(|u| u == raw_uri)
+            || out.iter().any(|existing| existing == &raw_uri)
+        {
+            continue;
+        }
+        out.push(raw_uri);
+    }
+    Ok(out)
 }
 
 fn parse_sidebar_badge(table: &Table, path: &str) -> Result<Option<SidebarBadge>, LuauError> {

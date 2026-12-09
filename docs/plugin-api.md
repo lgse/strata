@@ -224,6 +224,7 @@ Requires `api_version >= 3`.
 | `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated via `tr()` for bundled plugins. |
 | `default_collapsed` | `boolean` | `false` | Initial collapse state when no override is stored in `plugins.toml`. |
 | `hide_when_empty` | `boolean` | `true` | Hides the section **only** when `items` is empty **and** `error_text` is `nil`. |
+| `claim_mounted_shares` | `boolean` | `false` | When `true`, mounted network shares matching an item's `uri` or `match_uris` in this section are deduplicated out of the built-in **DEVICES** section while listed here (local/removable drives are never affected, and shares automatically reappear in **DEVICES** if the item disappears or the plugin is disabled). |
 
 ### `[unix_http]` policy (`api_version = 3`)
 
@@ -519,6 +520,7 @@ and return `nil` or a `SidebarSnapshot`:
                     subtitle = "100.64.0.1", -- optional, <= 128 B (a11y description / rail help)
                     icon = "terminal",   -- optional Lucide/Catppuccin icon name
                     uri = "sftp://build-box.ts.net/", -- optional validated URI (<= 1024 B)
+                    match_uris = { "sftp://100.64.0.1/" }, -- optional <= 4 alternate network URIs for share claiming/Disconnect
                     badge = { tone = "success", color = nil, text = "SSH", dot = true },
                     disabled = false,    -- dims row & disables primary click; keeps context menu
                     actions = {          -- max 8 per item; id 1..=32 ASCII [A-Za-z0-9._-]

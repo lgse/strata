@@ -307,6 +307,10 @@ pub struct SidebarSectionDeclaration {
     /// When `true`, hides the section while `items` is empty and `error_text` is `None`.
     #[serde(default = "default_true")]
     pub hide_when_empty: bool,
+    /// When `true`, mounted network shares matching an item's `uri` or `match_uris` in this
+    /// section are deduplicated out of the built-in `DEVICES` section while listed here.
+    #[serde(default)]
+    pub claim_mounted_shares: bool,
 }
 
 /// Configuration and section declarations for `[sidebar]` manifests (`api_version >= 3`).

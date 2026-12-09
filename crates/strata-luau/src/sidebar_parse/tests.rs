@@ -229,3 +229,54 @@ fn parses_action_result_with_clipboard_gating_nul_rejection_and_uri_validation()
     assert_eq!(sanitized.copy_text, None);
     assert_eq!(sanitized.open_uri, None);
 }
+
+#[test]
+fn parses_and_sanitizes_match_uris_with_cap_dedup_and_network_filter() {
+    let lua = Lua::new();
+    let val: Value = lua
+        .load(
+            r#"
+            return {
+                sections = {
+                    {
+                        id = "tailscale",
+                        items = {
+                            {
+                                id = "box",
+                                label = "box",
+                                uri = "sftp://box.ts.net/",
+                                match_uris = {
+                                    "sftp://box.ts.net/",
+                                    "file:///etc/passwd",
+                                    "admin:///root",
+                                    "sftp://100.64.0.10/",
+                                    "sftp://100.64.0.10/",
+                                    "sftp://[fd7a:115c:a1e0::10]/",
+                                    "sftp://100.64.0.11/",
+                                    "sftp://100.64.0.12/",
+                                    "sftp://100.64.0.13/",
+                                },
+                            },
+                        },
+                    },
+                },
+            }
+            "#,
+        )
+        .eval()
+        .expect("eval");
+    let declared: HashSet<&str> = ["tailscale"].into_iter().collect();
+    let snap = parse_sidebar_snapshot(&val, &declared, false)
+        .expect("parse")
+        .expect("some");
+    let item = &snap.sections[0].items[0];
+    assert_eq!(
+        item.match_uris,
+        vec![
+            "sftp://100.64.0.10/",
+            "sftp://[fd7a:115c:a1e0::10]/",
+            "sftp://100.64.0.11/",
+            "sftp://100.64.0.12/",
+        ]
+    );
+}

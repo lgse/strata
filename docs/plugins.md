@@ -62,11 +62,17 @@ GIO/GVfs SFTP pipeline:
   its read-only LocalAPI Unix socket (`/run/tailscale/tailscaled.sock`, falling
   back to `/var/run/tailscale/tailscaled.sock` only when the primary socket does
   not exist). When `tailscaled` is not installed, the section hides cleanly.
-- **SFTP auto-mount:** Clicking an online peer opens `sftp://...` through Strata's
-  validated remote location flow, preserving OpenSSH host-key verification,
-  `~/.ssh/config` defaults, credential prompts, mount tracking, and **Disconnect**.
-  Offline and expired devices appear dimmed with a **Connect anyway** context-menu
-  action alongside **Copy Tailscale IP**, **Copy SFTP address**, and **Refresh**.
+- **SFTP auto-mount & sidebar deduplication:** Clicking an online peer opens
+  `sftp://...` through Strata's validated remote location flow, preserving
+  OpenSSH host-key verification, `~/.ssh/config` defaults, credential prompts,
+  mount tracking, and **Disconnect**. Because the section declares
+  `claim_mounted_shares = true` and publishes each peer's MagicDNS and
+  Tailscale IP aliases via `match_uris`, mounted Tailscale SFTP shares stay
+  under **TAILSCALE** instead of duplicating under **DEVICES** (and reappear
+  under **DEVICES** automatically if the peer leaves the section or the plugin
+  is disabled). Offline and expired devices appear dimmed with a **Connect
+  anyway** context-menu action alongside **Copy Tailscale IP**, **Copy SFTP
+  address**, and **Refresh**.
 - **Configuration & per-device overrides:** Configure default SSH username, port,
   remote starting path, MagicDNS vs. Tailscale IP addressing, offline/self/Tailscale
   SSH visibility, ACL tag filters, and sort order in **Settings → Plugins → Tailscale

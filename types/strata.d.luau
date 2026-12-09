@@ -665,6 +665,7 @@ export type SidebarItem = {
 	subtitle: string?,
 	icon: string?,
 	uri: string?,
+	match_uris: { string }?,
 	badge: SidebarBadge?,
 	disabled: boolean?,
 	actions: { SidebarItemAction }?,

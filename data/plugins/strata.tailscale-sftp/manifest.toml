@@ -17,6 +17,7 @@ id = "tailscale"
 title = "TAILSCALE"
 default_collapsed = false
 hide_when_empty = true
+claim_mounted_shares = true
 
 [unix_http]
 allowed_sockets = [

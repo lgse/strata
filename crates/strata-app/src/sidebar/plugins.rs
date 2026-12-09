@@ -130,6 +130,61 @@ impl PluginSections {
         self.find_section(section_key)
             .is_some_and(|sec| is_section_visible(sec, local_only))
     }
+
+    /// Returns `true` when any visible item in a `claim_mounted_shares` section matches the
+    /// mounted network share `root` by normalized origin/prefix across its `uri` and `match_uris`.
+    pub(super) fn claims_network_share(&self, root: &Location, local_only: bool) -> bool {
+        let Some(root_uri) = root.uri_value() else {
+            return false;
+        };
+        let Some(mount_origin) = parse_network_origin(root_uri) else {
+            return false;
+        };
+        self.composed.iter().any(|sec| {
+            sec.claim_mounted_shares
+                && visible_items(sec, local_only).any(|item| {
+                    item.all_uris().any(|raw_uri| {
+                        parse_network_origin(raw_uri).is_some_and(|item_origin| {
+                            uri_matches_mount(&item_origin, &mount_origin)
+                        })
+                    })
+                })
+        })
+    }
+
+    /// Matches an active network location against a claiming section's non-disabled item when
+    /// exact `same_location` did not match (for example when GVfs normalized `user@` or mounted
+    /// an alternate `match_uris` address and the share was deduplicated out of `DEVICES`).
+    pub(super) fn match_claimed_location(
+        &self,
+        active: &Location,
+        local_only: bool,
+    ) -> Option<ItemId> {
+        let active_origin = parse_network_origin(active.uri_value()?)?;
+        for sec in self.composed.iter() {
+            if !sec.claim_mounted_shares {
+                continue;
+            }
+            for item in visible_items(sec, local_only) {
+                if item.disabled {
+                    continue;
+                }
+                let matched = item.all_uris().any(|raw_uri| {
+                    parse_network_origin(raw_uri).is_some_and(|item_origin| {
+                        uri_matches_mount(&item_origin, &active_origin)
+                            && (active_origin.path == "/" || active_origin.path == item_origin.path)
+                    })
+                });
+                if matched {
+                    return Some(ItemId::Custom {
+                        section: sec.key.clone(),
+                        id: item.id.clone(),
+                    });
+                }
+            }
+        }
+        None
+    }
 }
 
 pub(super) fn section_heading_key(section_key: &str) -> String {
@@ -392,10 +447,12 @@ fn uri_matches_mount(item: &NormalizedOrigin, mount: &NormalizedOrigin) -> bool 
 }
 
 /// Finds a mounted, disconnectable, non-pending network share in `app.sidebar.devices`
-/// matching `raw_uri` by normalized `(scheme, host, effective_port)` + user + mount root prefix.
-pub(super) fn find_mounted_share_for_uri(app: &App, raw_uri: &str) -> Option<String> {
+/// matching any of `item`'s URIs (`uri` and `match_uris`) by normalized
+/// `(scheme, host, effective_port)` + user + mount root prefix.
+pub(super) fn find_mounted_share_for_item(app: &App, item: &SidebarItem) -> Option<String> {
     let candidates = app.sidebar.devices.disconnectable_network_shares();
-    match_mounted_share_uri(raw_uri, &candidates)
+    item.all_uris()
+        .find_map(|raw_uri| match_mounted_share_uri(raw_uri, &candidates))
 }
 
 pub(super) fn match_mounted_share_uri(
