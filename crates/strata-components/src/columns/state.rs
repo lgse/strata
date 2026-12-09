@@ -157,8 +157,8 @@ pub struct ColumnsState {
     pub(super) resize: Option<Resize>,
     /// Extra scrollable space beyond the last column while it preserves a resize's scroll offset.
     pub(super) resize_pad: f32,
-    /// The layout after a resize's release is its own width change, not the user shrinking the strip.
-    pub(super) skip_shrink_once: bool,
+    /// When an edge was last released, on the host's clock ([`RELEASE_LAYOUT`]).
+    pub(super) resize_released: Option<f64>,
     /// The column whose edge the pointer rests on, past the caption's delay.
     pub(super) edge_hover: Option<usize>,
     pub(super) edge_lit: Option<usize>,
@@ -264,6 +264,10 @@ pub(super) const REVEAL: Spring = Spring::new(0.22, 0.0);
 
 const RECHECK: f64 = 0.5;
 
+/// For this long after an edge's release, a narrower strip is the host fitting the new widths,
+/// not the user shrinking the strip, so the strip does not scroll the released edge away.
+const RELEASE_LAYOUT: f64 = 0.25;
+
 impl ColumnsState {
     /// No columns yet.
     pub fn new(key: impl Into<String>, autoscroll: Autoscroll) -> Self {
@@ -287,7 +291,7 @@ impl ColumnsState {
             drag: DragScroll::new(),
             resize: None,
             resize_pad: 0.0,
-            skip_shrink_once: false,
+            resize_released: None,
             edge_hover: None,
             edge_lit: None,
             edge_press: None,
@@ -904,7 +908,7 @@ impl ColumnsState {
         (page + offset - total).max(0.0)
     }
 
-    /// Keeps the strip's current offset valid while a resize narrows the columns.
+    /// Pads the strip so `offset` stays valid while a resize narrows the columns.
     pub(super) fn keep_resize_offset(&mut self, look: &Look, offset: f32) {
         self.resize_pad = self.resize_pad_needed(look, offset);
     }
@@ -975,7 +979,6 @@ impl ColumnsState {
 
     pub(super) fn on_strip_layout(&mut self, rect: Rect, look: &Look, tx: &mut Tx) {
         self.strip = rect;
-        let skip_shrink = std::mem::take(&mut self.skip_shrink_once);
         let shrank = self.record_strip_shrink(rect.w);
         let clipped_changed = self.sync_clipped(look);
         let overflow_changed = self.sync_strip_overflow(look);
@@ -983,7 +986,7 @@ impl ColumnsState {
             self.reveal(look, tx);
             return;
         }
-        if shrank && !skip_shrink && self.can_follow_shrink() && self.follow_shrink(look, tx) {
+        if shrank && self.can_follow_shrink() && self.follow_shrink(look, tx) {
             return;
         }
         if !clipped_changed && !overflow_changed {
@@ -1007,7 +1010,10 @@ impl ColumnsState {
     }
 
     fn can_follow_shrink(&self) -> bool {
-        !self.is_resizing() && !self.strip_bar.is_dragging()
+        let released = self
+            .resize_released
+            .is_some_and(|at| self.now - at <= RELEASE_LAYOUT);
+        !self.is_resizing() && !released && !self.strip_bar.is_dragging()
     }
 
     fn advance_pending_reveal(&mut self, tx: &mut Tx) {

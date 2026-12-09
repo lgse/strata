@@ -283,14 +283,12 @@ fn resize<S: 'static>(
         Phase::Down => {
             let p = (sh.parts_mut)(s);
             let st = p.state;
-            st.skip_shrink_once = false;
             let now = st.now;
             let again = st
                 .edge_press
                 .is_some_and(|(at, t)| at == serial && now - t <= AUTOFIT_WITHIN);
             st.edge_press = Some((serial, now));
             st.targeted = Some(depth);
-            st.skip_shrink_once = false;
             if again {
                 st.resize = None;
                 autofit(sh, s, depth, scale, tx);
@@ -333,9 +331,9 @@ fn release_resize<S: 'static>(
     let Some(r) = st.resize.take().filter(|r| r.depth == depth) else {
         return;
     };
+    st.resize_released = Some(st.now);
     if d.cancelled() {
         st.keep_resize_offset(p.look, r.scroll);
-        st.skip_shrink_once = true;
         tx.instant();
         return;
     }
@@ -343,7 +341,6 @@ fn release_resize<S: 'static>(
     let w = width::dragged(r.start, d.dx, scale, st.cap());
     st.spread(w);
     st.keep_resize_offset(p.look, r.scroll);
-    st.skip_shrink_once = true;
     tx.motion(MOTION);
     sh.emit(s, ColumnsIntent::Width(w), tx);
 }

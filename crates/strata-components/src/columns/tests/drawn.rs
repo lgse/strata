@@ -236,19 +236,15 @@ fn click_empty(rt: &mut Runtime<Host>, depth: usize) {
     rt.frame(DT);
 }
 
-fn edge_line_x(rt: &Runtime<Host>, key: &str) -> f32 {
-    let r = rect_of(rt, key);
-    r[0] + r[2] * 0.5
-}
-
+/// Drags `column`'s edge by `dx` and returns the strip's offset while it is held.
+/// `release_width` narrows the strip in the release's frame, as a host fitting the new widths does.
 fn drag_column_edge(
     rt: &mut Runtime<Host>,
     column: &str,
     dx: f32,
     release_width: Option<f32>,
-) -> (f32, f32, f32) {
-    let key = keys::edge_line(column);
-    let r = rect_of(rt, &key);
+) -> f32 {
+    let r = rect_of(rt, &keys::edge_line(column));
     let (x, y) = (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
     rt.pointer_move(x, y);
     rt.frame(DT);
@@ -258,7 +254,7 @@ fn drag_column_edge(
         rt.pointer_move(x + dx * step as f32 / 5.0, y);
         rt.frame(DT);
     }
-    let held = edge_line_x(rt, &key);
+    let held = rt.state.columns.strip_offset();
     rt.pointer_up(x + dx, y);
     if let Some(width) = release_width {
         rt.update(move |s, tx| {
@@ -268,7 +264,7 @@ fn drag_column_edge(
     }
     rt.frame(DT);
     settle(rt);
-    (x + dx, held, edge_line_x(rt, &key))
+    held
 }
 
 #[test]
@@ -532,33 +528,27 @@ fn open_path_and_parent_row_fills_hover_and_context_menu() {
 }
 
 #[test]
-fn dragged_edge_stays_at_pointer_in_overflowing_strip() {
+fn edge_drag_holds_the_strip_offset() {
     let mut look = Look::fallback(false);
     look.animations = false;
     let mut rt = make_rt(2, 760.0, look, Some(1), false);
     let col0 = rt.state.columns.column_key(0).unwrap();
+    let state = |rt: &Runtime<Host>| {
+        let columns = &rt.state.columns;
+        (columns.column(1).unwrap().width(), columns.strip_offset())
+    };
 
-    let (release, held, after) = drag_column_edge(&mut rt, &col0, 200.0, None);
-    assert!(
-        (held - release).abs() < 0.6,
-        "dragging right put the edge at {held}, not the pointer at {release}"
-    );
-    assert!(
-        (after - release).abs() < 0.6,
-        "releasing a right drag put the edge at {after}, not the pointer at {release}"
-    );
+    // Widening the columns past the strip does not scroll to the active one on release.
+    assert_eq!(drag_column_edge(&mut rt, &col0, 200.0, None), 0.0);
+    assert_eq!(state(&rt), (500.0, 0.0));
 
+    // At the strip's end, the columns narrow to less than the offset needs, and the host
+    // narrows the strip on release.
     rt.update(|_, tx| tx.scroll_to_instant(keys::strip("t"), 10_000.0, 0.0));
     rt.frame(DT);
-    let (release, held, after) = drag_column_edge(&mut rt, &col0, -200.0, Some(600.0));
-    assert!(
-        (held - release).abs() < 0.6,
-        "dragging left put the edge at {held}, not the pointer at {release}"
-    );
-    assert!(
-        (after - release).abs() < 0.6,
-        "releasing a left drag put the edge at {after}, not the pointer at {release}"
-    );
+    assert_eq!(state(&rt), (500.0, 240.0));
+    assert_eq!(drag_column_edge(&mut rt, &col0, -200.0, Some(600.0)), 240.0);
+    assert_eq!(state(&rt), (300.0, 240.0));
 }
 
 fn set_strip_width(rt: &mut Runtime<Host>, width: f32) {
@@ -623,6 +613,16 @@ fn strip_shrink_keeps_active_column_visible() {
     assert_eq!(rt.state.columns.strip_offset(), 300.0);
     set_strip_width(&mut rt, 350.0);
     assert_eq!(rt.state.columns.strip_offset(), 300.0);
+
+    // 5. An edge's release holds the strip for its own layout only, not for a later shrink.
+    let mut look = Look::fallback(false);
+    look.animations = false;
+    let mut rt = make_rt(4, 700.0, look, Some(3), false);
+    let col2 = rt.state.columns.column_key(2).unwrap();
+    drag_column_edge(&mut rt, &col2, 0.0, None);
+    rt.frame(0.6);
+    set_strip_width(&mut rt, 620.0);
+    assert_eq!(rt.state.columns.strip_offset(), 580.0);
 }
 
 #[test]
