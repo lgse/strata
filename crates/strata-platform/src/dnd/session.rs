@@ -34,7 +34,7 @@ pub(crate) enum Decision {
     Start,
     /// The system drag's: swallowed.
     Own,
-    /// X11: the press was cancelled under a running drag (Escape, focus): cancel it.
+    /// X11: the press was cancelled under a running drag (Escape, not focus loss): cancel it.
     Cancel,
     /// X11: the real release under a running drag: it drops, if the XI2 events missed it.
     Released,
@@ -43,11 +43,15 @@ pub(crate) enum Decision {
 #[derive(Debug)]
 pub(crate) struct Guard {
     state: State,
+    focus_cancel: bool,
 }
 
 impl Default for Guard {
     fn default() -> Self {
-        Guard { state: State::Idle }
+        Guard {
+            state: State::Idle,
+            focus_cancel: false,
+        }
     }
 }
 
@@ -92,6 +96,18 @@ impl Guard {
         release == Release::CancelPointer && pressed
     }
 
+    /// Losing focus makes Rune cancel the held press; a running X11 drag outlives it (XI2 sees the
+    /// real release).
+    pub(crate) fn window_focus(&mut self, focused: bool) {
+        self.focus_cancel = !focused
+            && matches!(
+                self.state,
+                State::Started {
+                    release: Release::RealUp
+                }
+            );
+    }
+
     /// For [`super::Dnd::owns`]: whether `d` belongs to the system drag.
     pub(crate) fn owns(&mut self, d: Step) -> Decision {
         match (d.phase, self.state) {
@@ -104,7 +120,9 @@ impl Guard {
             (Phase::Move, _) => Decision::Pass,
             (Phase::Up, State::Started { release }) => {
                 self.state = State::Idle;
+                let lost_focus = std::mem::take(&mut self.focus_cancel);
                 match (release, d.cancelled) {
+                    (Release::RealUp, true) if lost_focus => Decision::Own,
                     (Release::RealUp, true) => Decision::Cancel,
                     (Release::RealUp, false) => Decision::Released,
                     (Release::CancelPointer, _) => Decision::Own,

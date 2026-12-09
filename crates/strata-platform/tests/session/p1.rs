@@ -694,3 +694,28 @@ fn in_process_payload_window_detach_capture_release_and_x11_icon() {
     });
     d.quit();
 }
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn x11_drag_survives_the_source_window_losing_focus() {
+    let s = Session::start();
+    let d = Demo::start(&s, Display::X11, false);
+    let (peer, pw) = peer_beside(&s, Display::X11, &d);
+    let o = vec![Offer::text(UTF8, "hello from p1")];
+    d.offer(&o, &["copy"], None, None);
+    peer.accept_drops(&[UTF8], &[Action::Copy], Action::Copy);
+    let m = d.press(&s, "tile");
+    s.input().path(pw.at(0.5, 0.5));
+    d.ev(m, "drag-start");
+    peer.wait_event("en", |e| matches!(e, Event::DropEnter { .. }));
+    // A tag switch takes focus from the source while the button is still held.
+    s.focus(&pw);
+    d.wait(m, |v| {
+        v["ev"] == "focus" && v["window"] == "main" && v["focused"] == false
+    });
+    let pm = peer.line_count();
+    s.input().button(false);
+    peer.event_since(pm, "dropped", |e| matches!(e, Event::Dropped { .. }));
+    assert_eq!(d.ev(m, "drag-end")["outcome"], "copied");
+    d.quit();
+}

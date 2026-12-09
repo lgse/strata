@@ -130,6 +130,7 @@ fn closed(id: u64) -> bool {
 }
 
 fn focused(app: &mut App, focused: bool, _: &mut Tx) {
+    crate::dnd::window_focus(app, focused);
     let id = shell::window_id(app);
     if focused {
         ACTIVE.store(id, Ordering::Relaxed);

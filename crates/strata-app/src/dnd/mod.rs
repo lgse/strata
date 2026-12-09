@@ -138,6 +138,10 @@ pub(crate) fn bind(app: &mut App, p1: strata_platform::dnd::Dnd<App>) {
     app.dnd.wiring.bind_windowed(p1);
 }
 
+pub(crate) fn window_focus(app: &App, focused: bool) {
+    app.dnd.wiring.window_focus(focused);
+}
+
 pub(crate) fn attach(
     p1: &strata_platform::dnd::Dnd<App>,
     window: &WindowHandle,

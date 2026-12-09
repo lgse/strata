@@ -348,6 +348,10 @@ mod demo {
             })
     }
 
+    fn on_focus(s: &mut State, focused: bool, _: &mut Tx) {
+        s.dnd.window_focus(focused);
+    }
+
     fn on_key(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
         log(&s.window, "key", json!({ "key": format!("{:?}", ev.key) }));
         false
@@ -473,6 +477,7 @@ mod demo {
                 zone: ZoneSpec::default(),
                 hover: Hover::Left,
             })
+            .on_focus(on_focus)
             .on_close(on_close);
         let handle = app.handle();
         handles

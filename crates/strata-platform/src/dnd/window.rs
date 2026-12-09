@@ -275,6 +275,11 @@ impl<S: 'static> Dnd<S> {
         hub::detach(self.0.id, key.as_deref())
     }
 
+    /// Forwards the window's focus transition so X11 focus loss doesn't cancel its drag.
+    pub fn window_focus(&self, focused: bool) {
+        self.0.guard.borrow_mut().window_focus(focused);
+    }
+
     /// What drag and drop can do here, once attached.
     pub fn status(&self) -> Option<Status> {
         hub::current_status()
