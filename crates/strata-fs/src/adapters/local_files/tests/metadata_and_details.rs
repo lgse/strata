@@ -36,6 +36,42 @@ fn icon_req(id: u64, path: &Path) -> MetadataRequest {
 }
 
 #[test]
+fn metadata_of_an_entry_gio_could_not_stat_is_unavailable() {
+    let info = unstatted_info("inside.txt");
+    let location = Location::local("/locked/inside.txt");
+    let mut update = None;
+    let criticals = gio_criticals(|| {
+        let (mut filled, _) = update_from_info(&info, &location);
+        fill_icon_details_with_probe(
+            &mut filled,
+            &info,
+            &location,
+            &gio::Cancellable::new(),
+            Instant::now() + Duration::from_secs(10),
+            |_, _, _| panic!("an entry of unknown type has no media to probe"),
+        );
+        update = Some(filled);
+    });
+    let update = update.expect("update");
+    assert_eq!(
+        (
+            update.size,
+            update.modified_unix_seconds,
+            update.mode,
+            update.child_count,
+            criticals
+        ),
+        (
+            MetadataValue::Unavailable,
+            MetadataValue::Unavailable,
+            MetadataValue::Unavailable,
+            MetadataValue::Unavailable,
+            Vec::<String>::new()
+        )
+    );
+}
+
+#[test]
 fn metadata_fill_outcomes_permissions_streaming_and_symlinks() -> Result<(), Box<dyn Error>> {
     let gone = tempfile::tempdir()?;
     let admin = Location::uri("admin:///root/secret");

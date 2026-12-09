@@ -6,17 +6,12 @@
 //! with no Latin letters at all (a Thai or emoji font) leaves them to the bundled font. A
 //! family that maps only some of them breaks every word: Omarchy's logo font maps seven
 //! lowercase letters to blank glyphs, and an interface set in it loses exactly those.
-//!
-//! Rune's `installed_families` does not report what a family maps, so this builds a second
-//! font index beside Rune's. Replace it with Rune's own query once
-//! <https://github.com/anomalyco/rune/issues/4538> provides one.
 
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex, PoisonError},
 };
 
-use fontique::{Collection, CollectionOptions, SourceCache};
 use strata_kit::typography::font_choices;
 
 #[cfg(test)]
@@ -24,55 +19,40 @@ mod tests;
 
 static VERDICTS: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Mutex::default);
 
-/// Reads the character maps of installed families without shaping text.
-pub(crate) struct Probe {
-    fonts: Collection,
-    sources: SourceCache,
+/// The ASCII letters, lowercase then uppercase.
+const LETTERS: [char; 52] = {
+    let mut letters = ['\0'; 52];
+    let mut i = 0;
+    while i < 26 {
+        letters[i] = (b'a' + i as u8) as char;
+        letters[26 + i] = (b'A' + i as u8) as char;
+        i += 1;
+    }
+    letters
+};
+
+/// How many of [`LETTERS`] the installed `family` maps, or `None` when Rune cannot read it.
+fn installed_coverage(family: &str) -> Option<usize> {
+    rune::text::family_coverage(family, &LETTERS)
 }
 
-impl Probe {
-    pub(crate) fn system() -> Self {
-        Self::over(Collection::new(CollectionOptions {
-            shared: false,
-            system_fonts: true,
-        }))
-    }
+/// Whether text set in a family that maps `mapped` of [`LETTERS`] stays whole: it maps every
+/// letter or none of them. A family that is not installed or cannot be read (`None`) passes,
+/// because Rune then draws the bundled font instead.
+fn keeps_words_whole(mapped: Option<usize>) -> bool {
+    mapped.is_none_or(|mapped| mapped == 0 || mapped == LETTERS.len())
+}
 
-    fn over(fonts: Collection) -> Self {
-        Self {
-            fonts,
-            sources: SourceCache::default(),
-        }
-    }
-
-    /// Whether text set in `family` stays whole: the family maps every ASCII letter or none
-    /// of them. A family that is not installed or cannot be read passes, because Rune then
-    /// draws the bundled font instead.
-    pub(crate) fn draws_text(&mut self, family: &str) -> bool {
-        self.keeps_words_whole(family).unwrap_or(true)
-    }
-
-    fn keeps_words_whole(&mut self, family: &str) -> Option<bool> {
-        let family = self.fonts.family_by_name(family)?;
-        let font = family.default_font().or_else(|| family.fonts().first())?;
-        let data = font.load(Some(&mut self.sources))?;
-        let glyphs = font.charmap_index().charmap(data.as_ref())?;
-        let letters = ('a'..='z').chain('A'..='Z');
-        let mapped = letters
-            .clone()
-            .filter(|&c| glyphs.map(c).is_some_and(|glyph| glyph != 0))
-            .count();
-        Some(mapped == 0 || mapped == letters.count())
-    }
-
-    /// The picker's choices among `families`: the ones that keep text whole.
-    fn choices(&mut self, families: impl IntoIterator<Item = String>) -> Vec<String> {
-        font_choices(
-            families
-                .into_iter()
-                .filter(|family| self.draws_text(family)),
-        )
-    }
+/// The picker's choices among `families`: the ones that keep text whole.
+fn choices(
+    families: impl IntoIterator<Item = String>,
+    coverage: impl Fn(&str) -> Option<usize>,
+) -> Vec<String> {
+    font_choices(
+        families
+            .into_iter()
+            .filter(|family| keeps_words_whole(coverage(family))),
+    )
 }
 
 /// The installed families the interface font picker offers. Reads every family's font file,
@@ -81,17 +61,17 @@ pub(crate) fn installed_choices() -> Vec<String> {
     let installed = rune::text::installed_families()
         .iter()
         .map(|family| family.name().to_owned());
-    Probe::system().choices(installed)
+    choices(installed, installed_coverage)
 }
 
-/// Whether a saved `family` may become the interface font. Each family is probed once per
+/// Whether a saved `family` may become the interface font. Each family is checked once per
 /// process.
 pub(crate) fn usable(family: &str) -> bool {
     let mut verdicts = VERDICTS.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(&verdict) = verdicts.get(family) {
         return verdict;
     }
-    let verdict = Probe::system().draws_text(family);
+    let verdict = keeps_words_whole(installed_coverage(family));
     verdicts.insert(family.to_owned(), verdict);
     verdict
 }
