@@ -151,7 +151,7 @@
     "ru": "↑/↓ переход · Пробел выбор · Enter установка · Esc отмена",
     "zh-CN": "↑/↓ 移动 · 空格切换 · Enter 安装 · Esc 取消",
     "zh-TW": "↑/↓ 移動 · 空白鍵切換 · Enter 安裝 · Esc 取消",
-    "pl": "↑/↓ ruch · Spacja przełącz · Enter instaluj · Esc anuluj"
+    "pl": "↑/↓ nawigacja · Spacja zaznacz/odznacz · Enter instaluj · Esc anuluj"
   },
   "installer.keys_choose": {
     "en": "↑/↓ choose · Enter continue · Esc cancel",
@@ -185,7 +185,7 @@
     "ru": "Выбор по номеру; Enter для установки, q для отмены:",
     "zh-CN": "输入编号切换选项，按 Enter 安装，输入 q 取消：",
     "zh-TW": "輸入編號切換選項，按 Enter 安裝，輸入 q 取消：",
-    "pl": "Przełącz opcję numerem; Enter, aby zainstalować, q, aby anulować:"
+    "pl": "Wpisz numer opcji, aby ją zaznaczyć lub odznaczyć; Enter, aby zainstalować, q, aby anulować:"
   },
   "installer.plain_choose": {
     "en": "Choose [1], or q to cancel:",
@@ -270,7 +270,7 @@
     "ru": "Всё, что поддерживает эта система: ярлык запуска, папки, диалог выбора файлов и дополнительные интеграции.",
     "zh-CN": "此系统支持的全部内容：启动器、文件夹、文件选择器和可选集成。",
     "zh-TW": "此系統支援的全部內容：啟動器、資料夾、檔案選擇器和選用整合。",
-    "pl": "Wszystko, co obsługuje ten system: menu aplikacji, foldery, wybór plików i opcjonalne integracje."
+    "pl": "Wszystkie funkcje obsługiwane w tym systemie: skrót do aplikacji, obsługa folderów, okna wyboru plików i opcjonalne integracje."
   },
   "installer.custom_hint": {
     "en": "Choose desktop integrations and optional support.",
@@ -287,7 +287,7 @@
     "ru": "Выберите интеграцию с рабочим столом и дополнительные возможности.",
     "zh-CN": "选择桌面集成和可选功能。",
     "zh-TW": "選擇桌面整合與選用支援。",
-    "pl": "Wybierz integracje pulpitu i opcjonalne funkcje."
+    "pl": "Wybierz integracje ze środowiskiem graficznym i opcjonalne funkcje."
   },
   "installer.setup_title": {
     "en": "Choose your setup",
@@ -321,7 +321,7 @@
     "ru": "Ярлык запуска",
     "zh-CN": "应用启动图标",
     "zh-TW": "應用程式啟動器",
-    "pl": "Menu aplikacji"
+    "pl": "Skrót do aplikacji"
   },
   "installer.folders": {
     "en": "Default file manager",
@@ -406,7 +406,7 @@
     "ru": "Открывать папки и расположение файлов в Strata. Включает ярлык запуска.",
     "zh-CN": "使用 Strata 打开文件夹和文件位置，并添加启动图标。",
     "zh-TW": "使用 Strata 開啟資料夾與檔案位置，並包含啟動器。",
-    "pl": "Używaj Straty do obsługi folderów i opcji „Otwórz lokalizację pliku”. Obejmuje menu aplikacji."
+    "pl": "Używaj Straty do otwierania folderów i obsługi polecenia „Otwórz lokalizację pliku”. Dodaje również skrót do aplikacji."
   },
   "installer.reveal_hint": {
     "en": "Reveal files from other apps without changing folder defaults.",
@@ -423,7 +423,7 @@
     "ru": "Показывать файлы из других приложений, не меняя обработчик папок.",
     "zh-CN": "显示其他应用中的文件位置，不更改默认文件夹处理程序。",
     "zh-TW": "從其他應用程式顯示檔案位置，不變更資料夾的預設應用程式。",
-    "pl": "Pokazuj pliki z innych aplikacji bez zmiany domyślnej obsługi folderów."
+    "pl": "Pokazuj lokalizację plików na żądanie innych aplikacji bez zmiany domyślnego menedżera plików."
   },
   "installer.reveal_ready": {
     "en": "Strata now handles \"Open file location\" requests.",
@@ -610,7 +610,7 @@
     "ru": "Изменить настройки udiskie, отключить автомонтирование LUKS и перезапустить udiskie. Восстановление: strata --uninstall-udiskie-unlock.",
     "zh-CN": "修改 udiskie 设置、关闭 LUKS 自动挂载并重启 udiskie。可运行 strata --uninstall-udiskie-unlock 恢复。",
     "zh-TW": "編輯 udiskie 設定、停用 LUKS 自動掛載並重新啟動 udiskie。可執行 strata --uninstall-udiskie-unlock 還原。",
-    "pl": "Edytuj ustawienia udiskie, wyłącz automatyczne montowanie LUKS i uruchom ponownie udiskie. Przywróć za pomocą strata --uninstall-udiskie-unlock."
+    "pl": "Zmień ustawienia udiskie, wyłącz automatyczne montowanie woluminów LUKS i uruchom ponownie udiskie. Aby przywrócić poprzednie ustawienia, użyj polecenia strata --uninstall-udiskie-unlock."
   },
   "installer.custom_title": {
     "en": "Make Strata yours",
@@ -984,7 +984,7 @@
     "ru": "Без параметров выберите рекомендуемую установку или настройте интеграцию с рабочим столом.",
     "zh-CN": "不带选项运行时，可选择推荐安装或自定义桌面集成。",
     "zh-TW": "不帶選項執行時，可選擇建議的安裝方式或自訂桌面整合。",
-    "pl": "Bez opcji wybierz zalecaną instalację lub dostosuj integrację z pulpitem."
+    "pl": "Po uruchomieniu bez opcji możesz wybrać zalecaną instalację lub dostosować integrację ze środowiskiem graficznym."
   },
   "installer.verbose_help": {
     "en": "Show detailed download and verification output",
