@@ -292,8 +292,9 @@ and reset, including while an inline editor or Settings is open; **Ctrl+wheel**
 does the same. Each briefly shows the new size in the bottom-right corner; changes
 made in Settings do not. **Ctrl+Shift+wheel** resizes Icons thumbnails instead (see
 [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size)).
-Over a PDF preview, **Ctrl+wheel** zooms the pages instead. With the PDF page
-focused, **Ctrl+0** resets page zoom without changing the saved text size.
+Over a PDF or still-image preview, **Ctrl+wheel** (or a touchpad pinch) zooms the
+pages or picture instead. With the PDF page or picture focused, **Reset zoom**
+(**Ctrl+0** unless remapped) resets its zoom without changing the saved text size.
 
 The size is saved numerically, for example `text_size = 27`. Existing `"small"`,
 `"medium"`, and `"large"` settings still load as 11, 13, and 15 px. Out-of-range

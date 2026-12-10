@@ -1464,6 +1464,7 @@
   "PDF document": "PDF 文件",
   "Page %{page} of %{pages}": "第 %{page} 頁，共 %{pages} 頁",
   "Page %{page} of %{pages}, %{zoom}%": "第 %{page} 頁，共 %{pages} 頁，%{zoom}%",
+  "%{zoom}%": "%{zoom}%",
   "Page navigation": "頁面導覽",
   "Page %{input} / %{pages}": "第 %{input} / %{pages} 頁",
   "Go to page": "跳至頁面",

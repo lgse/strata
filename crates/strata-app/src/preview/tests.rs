@@ -94,6 +94,7 @@ mod relative_date;
 mod route;
 mod text_polish;
 mod unavailable_message;
+mod zoom;
 
 fn upd(h: &mut Offscreen, f: impl FnOnce(&mut App, &mut Tx)) {
     h.runtime().update(f);

@@ -1464,6 +1464,7 @@
   "PDF document": "Tài liệu PDF",
   "Page %{page} of %{pages}": "Trang %{page} / %{pages}",
   "Page %{page} of %{pages}, %{zoom}%": "Trang %{page} / %{pages}, %{zoom}%",
+  "%{zoom}%": "%{zoom}%",
   "Page navigation": "Điều hướng trang",
   "Page %{input} / %{pages}": "Trang %{input} / %{pages}",
   "Go to page": "Đi tới trang",

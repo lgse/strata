@@ -118,10 +118,20 @@ fn webp_orientations_and_preview_image_report_oriented_source_dimensions() {
     let svg = dir.path().join("l.svg");
     std::fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="400"><rect width="1600" height="400"/></svg>"#).expect("svg");
 
-    for (p, exp_png, exp_src, oneshot) in [
-        (&wide, (800, 67), (2400, 200), true),
-        (&rot, (67, 800), (200, 2400), false),
-        (&svg, (800, 200), (1600, 400), false),
+    for (p, exp_png, exp_src, zoomed) in [
+        (
+            &wide,
+            (800, 67),
+            (2400, 200),
+            Some([(1600, 133), (2400, 200)]),
+        ),
+        (&rot, (67, 800), (200, 2400), None),
+        (
+            &svg,
+            (800, 200),
+            (1600, 400),
+            Some([(1600, 400), (1600, 400)]),
+        ),
     ] {
         let r = browser_render(p, Operation::PreviewImage);
         assert_eq!(png_dim(&r.png), Some(exp_png));
@@ -131,21 +141,33 @@ fn webp_orientations_and_preview_image_report_oriented_source_dimensions() {
                 .dimensions,
             Some(exp_src)
         );
-        if oneshot {
+        let Some([at_1600, at_most]) = zoomed else {
+            continue;
+        };
+        for (operation, value, exp_png) in [
+            ("preview-image", "0", exp_png),
+            ("preview-image-at", "1", exp_png),
+            ("preview-image-at", "1600", at_1600),
+            ("preview-image-at", "99999", at_most),
+        ] {
             let od = tempfile::tempdir().expect("od");
             let out = od.path().join("result.png");
             let args: Vec<String> = [
-                "preview-image",
+                operation,
                 &p.to_string_lossy(),
                 &out.to_string_lossy(),
-                "0",
+                value,
                 "software",
             ]
             .into_iter()
             .map(str::to_owned)
             .collect();
             run(&args).expect("run");
-            assert_eq!(png_dim(&std::fs::read(&out).expect("png")), Some(exp_png));
+            assert_eq!(
+                png_dim(&std::fs::read(&out).expect("png")),
+                Some(exp_png),
+                "{operation} {value}"
+            );
             assert_eq!(
                 std::fs::read_to_string(od.path().join("result.meta")).expect("m"),
                 format!("{} {}", exp_src.0, exp_src.1)

@@ -129,7 +129,7 @@ pub(super) fn svg(source: &str, edge: u32) -> Result<RenderedSvg, String> {
     }
     let tree = usvg::Tree::from_str(source, &options).map_err(|error| error.to_string())?;
     let size = tree.size();
-    let edge = edge.clamp(1, 800) as f32;
+    let edge = edge.clamp(1, crate::sandbox::ImageRenderEdge::MAX) as f32;
     let scale = (edge / size.width().max(size.height())).min(1.0);
     let width = (size.width() * scale).ceil().clamp(1.0, edge) as u32;
     let height = (size.height() * scale).ceil().clamp(1.0, edge) as u32;
