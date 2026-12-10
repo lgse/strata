@@ -14,7 +14,7 @@ wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["client", "staging", "unstable"] }
 wayland-protocols-misc = { workspace = true, features = ["client"] }
 wayland-protocols-wlr = { workspace = true, features = ["client"] }
-x11rb = { workspace = true, features = ["xfixes"] }
+x11rb = { workspace = true, features = ["shape", "xfixes"] }
 xkbcommon.workspace = true
 
 [lints]

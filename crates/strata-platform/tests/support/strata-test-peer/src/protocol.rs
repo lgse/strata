@@ -98,6 +98,10 @@ pub enum Command {
     WindowsOfType {
         ty: String,
     },
+    /// X11: leaves `selection` without an owner, whoever held it.
+    Disown {
+        selection: String,
+    },
     ActivationToken,
     /// Replies once everything sent before it has reached the server and come back.
     Sync,
@@ -244,6 +248,8 @@ pub struct TypedWindow {
     pub width: u16,
     pub height: u16,
     pub mapped: bool,
+    /// Whether an X Shape bounding region clips it.
+    pub shaped: bool,
 }
 
 /// The reply to [`Command::ActivationToken`].
