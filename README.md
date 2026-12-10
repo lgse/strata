@@ -336,7 +336,9 @@ Strata requires glibc **2.39 or newer**. It renders on the GPU through a Vulkan 
 Device discovery requires the GVfs UDisks2 volume monitor (`gvfs` on Arch and
 Fedora; `gvfs-daemons` on Debian/Ubuntu). Without that backend, removable drives
 may be absent from Devices. SMB support remains optional. Phones need additional
-backends; see [Connecting phones](#connecting-phones).
+backends; see [Connecting phones](#connecting-phones). Opening a folder as
+administrator needs GVfs's admin backend (`gvfs` on Arch and Fedora;
+`gvfs-backends` on Debian/Ubuntu).
 
 If previews, thumbnails, network locations, or drives don't work after installation,
 open **Settings → Diagnostics** and select **Run**. It tests each of these features,

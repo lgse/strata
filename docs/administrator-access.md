@@ -19,6 +19,8 @@ metadata, using `access(2)` so that ACLs count.
 - **Typed paths, sidebar places, bookmarks, pins and command-line arguments** keep the permission
   error. Its dialog, column or pane offers **Open as Administrator**.
 - **The location bar** also accepts `admin://` addresses typed directly.
+- **A readable native folder's background menu** offers **Open as Administrator**, so a folder like
+  `/etc` whose contents need root can be reopened with it.
 
 Opening an `admin://` address mounts it if needed, then reads the folder before replacing the
 current one, so the polkit prompt appears while the previous folder is still open. Cancelling or
