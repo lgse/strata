@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cx, El, Pixels, Tx, col, text};
+use rune::{Cx, El, KeyEvent, Pixels, Tx, col, text};
 use strata_kit::look::Look;
 
 use crate::contract::{Dnd, DragSource};
-use crate::viewers::viewport::{Viewport, ViewportState, ZoomReport};
+use crate::viewers::viewport::{Labels, Viewport, ViewportState, ZoomKey, ZoomReport, zoom_key};
 
 /// The words the image view shows and reads.
 #[derive(Clone, Copy, Debug)]
@@ -12,12 +12,15 @@ use crate::viewers::viewport::{Viewport, ViewportState, ZoomReport};
 pub struct ImageLabels {
     /// "1200 × 800".
     pub dimensions: fn([u32; 2]) -> String,
+    /// The zoom level read to assistive technology, as [`Labels::level`].
+    pub level: fn(f32) -> String,
 }
 
 impl Default for ImageLabels {
     fn default() -> Self {
         ImageLabels {
             dimensions: |[w, h]| format!("{w} × {h}"),
+            level: Labels::default().level,
         }
     }
 }
@@ -35,6 +38,7 @@ pub struct ImageView<'a, S> {
     transparent: bool,
     labels: ImageLabels,
     on_zoom: Option<ZoomFn<S>>,
+    keys: fn(&KeyEvent) -> Option<ZoomKey>,
     drag: Option<(Dnd<S>, DragSource<S>)>,
 }
 
@@ -50,6 +54,7 @@ impl<'a, S: 'static> ImageView<'a, S> {
             transparent: true,
             labels: ImageLabels::default(),
             on_zoom: None,
+            keys: zoom_key,
             drag: None,
         }
     }
@@ -93,6 +98,12 @@ impl<'a, S: 'static> ImageView<'a, S> {
         self
     }
 
+    /// As [`Viewport::zoom_keys`].
+    pub fn zoom_keys(mut self, keys: fn(&KeyEvent) -> Option<ZoomKey>) -> Self {
+        self.keys = keys;
+        self
+    }
+
     /// As [`Viewport::drag_source`].
     pub fn drag_source(mut self, dnd: Dnd<S>, source: DragSource<S>) -> Self {
         self.drag = Some((dnd, source));
@@ -105,7 +116,11 @@ impl<'a, S: 'static> ImageView<'a, S> {
         let mut viewport = Viewport::new(self.state, self.access)
             .key(format!("{}-picture", self.key))
             .label(self.name.clone())
-            .transparent(self.transparent);
+            .transparent(self.transparent)
+            .labels(Labels {
+                level: self.labels.level,
+            })
+            .zoom_keys(self.keys);
         if let Some(px) = self.pixels {
             viewport = viewport.pixels(px);
         }

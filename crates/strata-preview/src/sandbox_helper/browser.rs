@@ -80,7 +80,9 @@ fn thumbnail(input: &Path, operation: Operation) -> Option<Result<Vec<u8>, Strin
 }
 
 fn preview_image(input: &Path, response: &mut Response) {
-    if let Ok(rendered) = document_media::image_with_size(input, 800) {
+    if let Ok(rendered) =
+        document_media::image_with_size(input, crate::sandbox::ImageRenderEdge::DEFAULT)
+    {
         if let Some(size) = rendered.source_size {
             response.metadata = encode_dimensions(size);
         }

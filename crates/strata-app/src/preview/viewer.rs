@@ -425,6 +425,27 @@ impl Viewer {
         true
     }
 
+    /// The key of the viewer that zooms, if this one does.
+    pub(super) fn zoom_key(&self) -> Option<&'static str> {
+        match self {
+            Self::Image(_) => Some(image::IMAGE_KEY),
+            Self::Pdf(_) => Some(pdf::PDF_KEY),
+            _ => None,
+        }
+    }
+
+    /// Back to the fitted zoom: false when this viewer does not zoom.
+    pub(super) fn reset_zoom(&mut self, tx: &mut Tx) -> bool {
+        match self {
+            Self::Image(img) => img.reset(),
+            Self::Pdf(pdf) => {
+                pdf.state.reset_zoom(tx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn reset_viewport(&mut self, tx: &mut Tx) {
         if let Self::Image(img) = self {
             img.reset();

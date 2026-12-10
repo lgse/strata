@@ -1464,6 +1464,7 @@
   "PDF document": "Документ PDF",
   "Page %{page} of %{pages}": "Страница %{page} из %{pages}",
   "Page %{page} of %{pages}, %{zoom}%": "Страница %{page} из %{pages}, %{zoom}%",
+  "%{zoom}%": "%{zoom}%",
   "Page navigation": "Навигация по страницам",
   "Page %{input} / %{pages}": "Стр. %{input} / %{pages}",
   "Go to page": "Перейти к странице",
