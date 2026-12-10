@@ -166,8 +166,8 @@ fn location_chooser_preview_open_location_and_recent_gating() {
     assert_eq!(
         (&sections(&abg)[1][..], &sections(&rbg)[1][..]),
         (
-            &["Open in Terminal"][..],
-            &["Open With…", "Open in Terminal"][..]
+            &["Open in Terminal", "Open in New Tab"][..],
+            &["Open With…", "Open in Terminal", "Open in New Tab"][..]
         )
     );
 
