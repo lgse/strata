@@ -36,10 +36,20 @@ enum Backend {
 struct Input {
     header: Header,
     video: Option<u32>,
-    audio: Option<u32>,
+    /// Decodes the first audio stream (`0:a:0`), the one the probe reports.
+    audio: bool,
     cover: bool,
     gif_period_us: Option<u64>,
     raw_video: bool,
+}
+
+/// What a media preview already knows about its input.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Known {
+    /// Nothing yet: probe it, skipping attached pictures when the name says audio.
+    Probe { audio_only: bool },
+    /// An earlier decode found only audio, this long: a seek decodes it without probing again.
+    Audio { duration_us: u64 },
 }
 
 pub(super) fn run(
@@ -48,10 +58,10 @@ pub(super) fn run(
     size: &str,
     policy: MediaPreviewBackend,
     start_tick: u32,
-    audio_only: bool,
+    known: Known,
 ) -> Result<(), String> {
     let mut writer = std::fs::File::create(output).map_err(|error| error.to_string())?;
-    stream(input, size, policy, start_tick, audio_only, &mut writer)
+    stream(input, size, policy, start_tick, known, &mut writer)
 }
 
 fn stream(
@@ -59,19 +69,19 @@ fn stream(
     size: &str,
     policy: MediaPreviewBackend,
     start_tick: u32,
-    audio_only: bool,
+    known: Known,
     writer: &mut impl Write,
 ) -> Result<(), String> {
     let size = media_preview_size(size)?;
     if webp::is_animated_webp_file(input) {
         return webp::stream(input, size, start_tick, writer).map_err(|error| error.to_string());
     }
-    let mode = if audio_only {
-        ProbeMode::SkipArtwork
-    } else {
-        ProbeMode::Playback
-    };
-    let input_info = probe(input, size, start_tick, mode).map_err(|error| error.to_string())?;
+    let input_info = match known {
+        Known::Probe { audio_only: true } => probe(input, size, start_tick, ProbeMode::SkipArtwork),
+        Known::Probe { audio_only: false } => probe(input, size, start_tick, ProbeMode::Playback),
+        Known::Audio { duration_us } => known_audio(size, start_tick, duration_us),
+    }
+    .map_err(|error| error.to_string())?;
     let backends =
         if input_info.video.is_none() || input_info.cover || input_info.gif_period_us.is_some() {
             vec![Backend::Software]
@@ -134,6 +144,27 @@ fn probe(
     mode: ProbeMode,
 ) -> io::Result<Input> {
     metadata(&probe_json(path)?, size, start_tick, mode)
+}
+
+/// An audio-only input from what an earlier decode reported, checked as a probed one is.
+fn known_audio(size: MediaPreviewSize, start_tick: u32, duration_us: u64) -> io::Result<Input> {
+    let header = Header {
+        width: 0,
+        height: 0,
+        audio: true,
+        duration_us,
+        start_tick,
+        raw_video: false,
+    }
+    .validate(size, start_tick)?;
+    Ok(Input {
+        header,
+        video: None,
+        audio: true,
+        cover: false,
+        gif_period_us: None,
+        raw_video: false,
+    })
 }
 
 fn probe_json(path: &Path) -> io::Result<Vec<u8>> {
@@ -269,7 +300,7 @@ fn metadata(
     Ok(Input {
         header,
         video: video.map(stream_index).transpose()?,
-        audio: audio.map(stream_index).transpose()?,
+        audio: audio.is_some(),
         cover: video.is_some_and(is_cover),
         gif_period_us,
         raw_video,
@@ -313,9 +344,9 @@ fn ffmpeg_command(backend: &Backend) -> Command {
 
 pub(super) fn run_peaks(input: &Path, output: &Path) -> Result<(), String> {
     let mut writer = std::fs::File::create(output).map_err(|error| error.to_string())?;
+    // `ProbeMode::Audio` refuses a file without an audio track.
     let info = probe(input, MediaPreviewSize::new(16, 16), 0, ProbeMode::Audio)
         .map_err(|error| error.to_string())?;
-    let audio = info.audio.ok_or("The file has no audio track")?;
     let duration_us = info.header.duration_us;
     if duration_us >= media::MAX_DURATION_US {
         return Err("The audio duration is unknown".into());
@@ -323,9 +354,7 @@ pub(super) fn run_peaks(input: &Path, output: &Path) -> Result<(), String> {
     let mut child = ffmpeg_command(&Backend::Software)
         .arg("-i")
         .arg(input)
-        .arg("-map")
-        .arg(format!("0:{audio}"))
-        .args(["-vn", "-sn", "-dn", "-ac", "1", "-ar"])
+        .args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar"])
         .arg(media::peaks::SAMPLE_RATE.to_string())
         .args(["-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"])
         .stdin(Stdio::null())
@@ -616,9 +645,9 @@ fn command(path: &Path, input: &Input, backend: &Backend, track: Track) -> Comma
         }
         Track::Audio => {
             command
-                .arg("-map")
-                .arg(format!("0:{}", input.audio.expect("audio track")))
                 .args([
+                    "-map",
+                    "0:a:0",
                     "-vn",
                     "-sn",
                     "-dn",
@@ -662,13 +691,13 @@ impl RawDecoder {
             audio: None,
             video_ended: input.video.is_none(),
             audio_tick: input.header.start_tick,
-            audio_end: input.audio.is_none().then_some(input.header.start_tick),
+            audio_end: (!input.audio).then_some(input.header.start_tick),
             decoded_video: false,
             last_pixels: vec![0; input.header.video_bytes()],
         };
         for (present, track, backend) in [
             (input.video.is_some(), Track::Video, backend),
-            (input.audio.is_some(), Track::Audio, &Backend::Software),
+            (input.audio, Track::Audio, &Backend::Software),
         ] {
             if !present {
                 continue;

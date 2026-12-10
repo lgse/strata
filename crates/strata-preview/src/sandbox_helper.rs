@@ -84,19 +84,25 @@ fn extract_rar(input: &str, rest: &[String]) -> Result<(), String> {
     archive_rar::run(Path::new(input), password.as_deref(), &mut stdout)
 }
 
-/// Splits the trailing seek position off a media preview's arguments.
-fn split_start_tick(arguments: &[String]) -> Result<(&[String], u32), String> {
+/// Splits a media preview's trailing seek position, and any known audio-only duration, off its
+/// arguments.
+fn split_start_tick(arguments: &[String]) -> Result<(&[String], u32, Option<u64>), String> {
     match arguments {
         [operation, ..]
             if matches!(operation.as_str(), "preview-media" | "preview-audio")
-                && arguments.len() == 6 =>
+                && matches!(arguments.len(), 6 | 7) =>
         {
             let start_tick = arguments[5]
                 .parse::<u32>()
                 .map_err(|_| "Invalid media seek position".to_owned())?;
-            Ok((&arguments[..5], start_tick))
+            let known_audio_us = arguments
+                .get(6)
+                .map(|duration| duration.parse::<u64>())
+                .transpose()
+                .map_err(|_| "Invalid known media duration".to_owned())?;
+            Ok((&arguments[..5], start_tick, known_audio_us))
         }
-        _ => Ok((arguments, 0)),
+        _ => Ok((arguments, 0, None)),
     }
 }
 
@@ -127,7 +133,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
     {
         return extract_rar(input, rest);
     }
-    let (arguments, start_tick) = split_start_tick(arguments)?;
+    let (arguments, start_tick, known_audio_us) = split_start_tick(arguments)?;
     let secret_fd = secret_descriptor(arguments)?;
     let [operation, input, output, value, media_backend] = &arguments[..5] else {
         return Err("Invalid preview helper arguments".to_owned());
@@ -140,6 +146,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         media_backend: MediaPreviewBackend::from_argument(media_backend)
             .ok_or_else(|| "Invalid media preview backend".to_owned())?,
         start_tick,
+        known_audio_us,
         secret_fd,
     };
     // Decoders inherit the helper's lowered priority.
