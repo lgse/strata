@@ -29,6 +29,7 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
   - [Fedora](#fedora)
   - [Nix and NixOS](#nix-and-nixos)
   - [Interactive installation](#interactive-installation)
+  - [Uninstalling](#uninstalling)
   - [AI-assisted installation](#ai-assisted-installation)
   - [Manual installation](#manual-installation)
 - [Usage and desktop integration](#usage-and-desktop-integration)
@@ -241,6 +242,19 @@ Non-interactive package installation requires passwordless sudo or cached creden
 
 Phone backends are not installed by the script. For optional iPhone/iPad or Android
 access, follow [Connecting phones](#connecting-phones) after installation.
+
+### Uninstalling
+
+`uninstall.sh` removes what `install.sh` installed: the binary, launcher entry,
+icon, FileManager1 service, Omarchy file-manager shortcuts, and the portal and
+udiskie integrations it enabled. It asks before changing anything, and keeps
+your settings and files unless you pass `--purge`. Use `--dry-run` to preview
+the plan and `--yes` to skip the confirmation. Installs owned by a package
+manager (COPR, AUR, Nix) are refused with a hint to remove them there.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lgse/strata/main/uninstall.sh | bash
+```
 
 ### AI-assisted installation
 

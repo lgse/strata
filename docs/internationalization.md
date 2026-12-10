@@ -15,8 +15,9 @@ user-defined names, or the locale environment inherited by other programs.
 - `data/locales/dates.json`: month/weekday names and date presentation patterns,
   also multilingual. ISO 8601 remains language-independent.
 - `data/locales/installer.json`: multilingual setup screens and status messages
-  shared with the standalone Bash installer. After editing, regenerate its
-  embedded catalog with `python3 scripts/installer_messages.py --write`.
+  shared with the standalone Bash installer and uninstaller. After editing,
+  regenerate their embedded catalogs with
+  `python3 scripts/installer_messages.py --write`.
 
 Locales are `en`, `fr`, `hu`, `de`, `es`, `ja`, `pt-BR`, `ko`, `vi`, `it`, `tr`,
 `ru`, `zh-CN`, and `zh-TW`.
@@ -31,10 +32,10 @@ use and their English value is the plain word: `completion.complete`,
 Settings search target; their English value is the English alias list. All catalogs
 are build inputs: `crates/strata-core/build.rs` embeds them as static tables served by the
 `i18n::Catalogs` backend, so changing only a translation still rebuilds them.
-The installer embeds its messages from the same rust-i18n source catalog so it
-needs no translation files, Python, or installed Strata binary at runtime. It
-uses the system locale with the same `LANGUAGE` and POSIX precedence rules as the
-application; the saved application language does not affect installation.
+The installer and uninstaller embed their messages from the same rust-i18n source
+catalog so they need no translation files, Python, or installed Strata binary at
+runtime. They use the system locale with the same `LANGUAGE` and POSIX precedence
+rules as the application; the saved application language does not affect them.
 The `--install-udiskie-unlock` and `--uninstall-udiskie-unlock` command-line
 modes, whose output the installer shows, print in the same system locale.
 
