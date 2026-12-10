@@ -99,14 +99,20 @@ impl RenderPlan {
 
     /// Multi-page PDF renders are cached in `PdfState::queue` while open; duplicating
     /// scrolled pages beyond page 0 in the process-wide preview cache balloons memory.
+    /// A zoomed still image's render is the open viewer's alone, and large.
     fn skips_preview_cache(&self, page: i32) -> bool {
-        matches!(self.operation, ParseOperation::PreviewPdf(_)) && page > 0
+        match self.operation {
+            ParseOperation::PreviewPdf(_) => page > 0,
+            ParseOperation::PreviewImageAt(_) => true,
+            _ => false,
+        }
     }
 
     fn is_heavy(&self) -> bool {
         matches!(
             self.operation,
             ParseOperation::PreviewPdf(_)
+                | ParseOperation::PreviewImageAt(_)
                 | ParseOperation::PreviewModel(_)
                 | ParseOperation::PreviewRoute(_)
                 | ParseOperation::PreviewCover(_)
@@ -592,7 +598,10 @@ impl PreviewLoad {
             {
                 Some(ParseOperation::PreviewRaw)
             }
-            PreviewContent::Image => Some(ParseOperation::PreviewImage),
+            PreviewContent::Image => Some(match self.request.image_edge {
+                Some(edge) => ParseOperation::PreviewImageAt(edge),
+                None => ParseOperation::PreviewImage,
+            }),
             PreviewContent::Media => None,
             PreviewContent::Text { .. }
             | PreviewContent::Model { .. }
@@ -632,7 +641,9 @@ impl PreviewLoad {
         }
         if !matches!(
             operation,
-            ParseOperation::PreviewImage | ParseOperation::PreviewRaw
+            ParseOperation::PreviewImage
+                | ParseOperation::PreviewImageAt(_)
+                | ParseOperation::PreviewRaw
         ) {
             return Err(Stop::Failed(remote_unsupported_message(operation).into()));
         }
@@ -710,9 +721,11 @@ impl PreviewLoad {
                 text_layer: output.text_layer.map(std::sync::Arc::new),
             });
         }
-        if let Some(mtime) =
-            modified.filter(|_| !matches!(plan.operation, ParseOperation::PreviewCover(_)))
-        {
+        let keeps_thumbnail = !matches!(
+            plan.operation,
+            ParseOperation::PreviewCover(_) | ParseOperation::PreviewImageAt(_)
+        );
+        if let Some(mtime) = modified.filter(|_| keeps_thumbnail) {
             self.thumbnail = Some((path.to_path_buf(), mtime, output.data.clone()));
         }
         Ok(PreviewContent::Rasterized {

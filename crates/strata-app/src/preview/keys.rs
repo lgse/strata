@@ -7,7 +7,7 @@ use strata_desktop::keys::{
     Active, Binding, Key as DesktopKey, KeyPress, Map, Matcher, Modifiers,
     bindings::{
         DOWN, ENTER, ESCAPE, ESCAPE_ANY_SHIFT, FIND_IN_PREVIEW, FIRST_ITEM, FOCUS_PREVIOUS,
-        LAST_ITEM, LEFT, PREVIEW, RIGHT, SPACE, UP,
+        LAST_ITEM, LEFT, PDF_ZOOM_RESET, PREVIEW, RIGHT, SPACE, UP,
     },
 };
 
@@ -27,8 +27,32 @@ const RETURN_IGNORED: Modifiers = Modifiers::CONTROL_MASK
 /// 10xer's Shift+Tab: the keys go back to the listing, the drawer stays.
 pub(super) const TENXER_RETURN: Matcher = FOCUS_PREVIOUS.ignoring(RETURN_IGNORED);
 
+/// The key map's zoom reset on a focused picture or PDF, read ahead of the window's text size.
+const ZOOM_RESET: Action<App> = Action::new("preview-zoom-reset", reset_zoom)
+    .command(PDF_ZOOM_RESET)
+    .keys(&[Keys::at(
+        Stage::ZoomShortcut,
+        &[PDF_ZOOM_RESET.ignoring(Modifiers::empty())],
+    )
+    .when(in_zoomable)]);
+
+fn in_zoomable(app: &App, at: &Situation) -> bool {
+    app.preview
+        .viewer
+        .zoom_key()
+        .is_some_and(|key| at.within(key))
+}
+
+fn reset_zoom(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if !app.preview.viewer.reset_zoom(tx) {
+        return Outcome::Declined;
+    }
+    crate::tenxer::cancel_chord(app);
+    Outcome::Ran
+}
+
 pub(super) const COMMANDS: &[Action<App>] = &[
-    super::pdf::RESET,
+    ZOOM_RESET,
     super::transport::PLAY_PAUSE,
     super::transport::SEEK_BACK,
     super::transport::SEEK_FORWARD,

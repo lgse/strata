@@ -504,6 +504,7 @@ impl Part for Preview {
         let viewer = app.preview.viewer.poll(clock, &app.look, tx);
         let archive = viewer::tick_archive_if_active(app, tx);
         let pdf = pdf::poll(app, clock, tx);
+        image::poll(app, clock, tx);
         let route = route::poll(app, clock, tx);
         let media = media::poll(app, clock, tx);
         let redated = redate(app, clock, tx);

@@ -65,6 +65,8 @@ pub struct PreviewRequest {
     pub render_document: bool,
     pub pdf_page: i32,
     pub media_size: MediaPreviewSize,
+    /// A still image's sharper render for a zoomed preview; `None` is the default preview.
+    pub image_edge: Option<crate::sandbox::ImageRenderEdge>,
     pub model_palette: super::ModelPalette,
     pub model_view: super::ModelView,
     pub archive_password: Option<SecretString>,

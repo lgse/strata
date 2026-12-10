@@ -39,8 +39,8 @@ use command::sandbox_input_path;
 use command::{SandboxCommand, runtime_command, sandbox_command};
 pub use command::{gpu_devices, numbered_name, polaris_gpu_available, sandbox_tool};
 pub use operation::{
-    CoverFormat, DocumentFormat, MediaPreviewBackend, PDF_PASSWORD_PROTECTED, ParseOperation,
-    PdfPreviewError, PdfRenderSize,
+    CoverFormat, DocumentFormat, ImageRenderEdge, MediaPreviewBackend, PDF_PASSWORD_PROTECTED,
+    ParseOperation, PdfPreviewError, PdfRenderSize,
 };
 pub use output::png_dimensions;
 #[cfg(test)]
@@ -390,6 +390,7 @@ fn read_source_size(operation: &ParseOperation, output: &Path) -> Option<(u32, u
     if !matches!(
         operation,
         ParseOperation::PreviewImage
+            | ParseOperation::PreviewImageAt(_)
             | ParseOperation::PreviewRaw
             | ParseOperation::DocumentImage
             | ParseOperation::DocumentEpubImage

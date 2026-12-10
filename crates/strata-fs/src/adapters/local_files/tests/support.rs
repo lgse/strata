@@ -13,6 +13,34 @@ pub(super) fn serial() -> MainContextGuard<'static> {
     ASYNC_MAIN_CONTEXT_DEFAULT.lock().expect("async lock")
 }
 
+/// What GIO answers for `name` in a folder that became unreadable: a name and nothing else.
+pub(super) fn unstatted_info(name: &str) -> gio::FileInfo {
+    let info = gio::FileInfo::new();
+    info.set_name(name);
+    info
+}
+
+/// The GLib-GIO criticals `run` raises on this thread.
+pub(super) fn gio_criticals(run: impl FnOnce()) -> Vec<String> {
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let recorded = logs.clone();
+    let thread = std::thread::current().id();
+    let handler = glib::log_set_handler(
+        Some("GLib-GIO"),
+        glib::LogLevels::LEVEL_CRITICAL,
+        false,
+        false,
+        move |_, _, message| {
+            if std::thread::current().id() == thread {
+                recorded.lock().expect("logs").push(message.to_owned());
+            }
+        },
+    );
+    run();
+    glib::log_remove_handler(Some("GLib-GIO"), handler);
+    logs.lock().expect("logs").clone()
+}
+
 pub(super) fn drain_until(done: impl Fn() -> bool) {
     let ctx = glib::MainContext::default();
     let deadline = Instant::now() + Duration::from_secs(5);
