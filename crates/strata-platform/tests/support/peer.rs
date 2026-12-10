@@ -206,6 +206,17 @@ impl Peer {
         self.request_as::<Vec<TypedWindow>>(Command::WindowsOfType { ty: ty.to_owned() })
     }
 
+    /// X11: leaves `selection` without an owner, whoever held it.
+    #[cfg_attr(
+        not(feature = "dnd"),
+        expect(dead_code, reason = "only P1's session tests, behind dnd, use it")
+    )]
+    pub fn disown(&self, selection: &str) {
+        self.request(Command::Disown {
+            selection: selection.to_owned(),
+        });
+    }
+
     /// `wayland:<handle>` or `x11:<xid>`.
     pub fn export(&self) -> String {
         self.request_as::<Exported>(Command::Export).handle

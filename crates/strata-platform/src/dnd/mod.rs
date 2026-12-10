@@ -9,7 +9,7 @@
 //!
 //! Call [`Dnd::detach`] from each window's `on_close`, and [`shutdown`] on the UI thread before
 //! the event loop tears down the display (from `App::on_display_close`, `App::on_quit`, or the
-//! last window's `on_close`).
+//! last window's `on_close`). On X11, apps must forward `on_focus` to [`Dnd::window_focus`].
 //!
 //! On Wayland, starting a drag cancels Rune's held pointer capture with `Tx::cancel_pointer` and
 //! swallows the resulting cancelled `Phase::Up`.

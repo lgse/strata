@@ -11,6 +11,7 @@ use strata_test_peer::protocol::{
 };
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event as XEvent;
+use x11rb::protocol::shape::ConnectionExt as _;
 use x11rb::protocol::xfixes::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
@@ -467,6 +468,7 @@ impl X {
                 Ok(())
             }
             Command::WindowsOfType { ty } => self.windows_of_type(&ty).map(|w| out::value(id, w)),
+            Command::Disown { selection } => self.disown(&selection).map(|()| out::ok(id)),
             Command::ClipboardManager { answer } => self.server_time().and_then(|time| {
                 let manager = self.atoms.CLIPBOARD_MANAGER;
                 self.own(manager, Vec::new(), time)?;
@@ -540,14 +542,30 @@ impl X {
                 .map_err(err)?
                 .reply()
                 .map_err(err)?;
+            let shape = self
+                .conn
+                .shape_query_extents(w)
+                .map_err(err)?
+                .reply()
+                .map_err(err)?;
             out.push(TypedWindow {
                 xid: w,
                 width: geo.width,
                 height: geo.height,
                 mapped: attrs.map_state == x11rb::protocol::xproto::MapState::VIEWABLE,
+                shaped: shape.bounding_shaped,
             });
         }
         Ok(out)
+    }
+
+    fn disown(&self, selection: &str) -> Result<(), String> {
+        let selection = self.atom(selection)?;
+        self.conn
+            .set_selection_owner(x11rb::NONE, selection, x11rb::CURRENT_TIME)
+            .map_err(err)?
+            .check()
+            .map_err(err)
     }
 
     /// The first 32-bit value of a window property, if it has one.

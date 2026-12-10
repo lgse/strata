@@ -21,6 +21,21 @@ fn button_mapping_ask_descriptions_and_icon_crop() {
 }
 
 #[test]
+fn icon_shape_keeps_only_visible_pixels() {
+    let px = |a: u8| [0, 0, 0, a];
+    // Row 0: clear, opaque, mostly opaque, clear. Row 1: shadow, clear, clear, opaque.
+    let pixels: Vec<u8> = [0, 255, 200, 0, 100, 0, 0, 255]
+        .into_iter()
+        .flat_map(px)
+        .collect();
+    let runs: Vec<_> = opaque_runs(4, &pixels)
+        .iter()
+        .map(|r| (r.x, r.y, r.width, r.height))
+        .collect();
+    assert_eq!(runs, [(1, 0, 2, 1), (3, 1, 1, 1)]);
+}
+
+#[test]
 fn finish_suppresses_pre_drop_hover_and_sends_post_drop_reply() {
     let make_incoming = |serial: u64, version: u32, drop_time: Option<u32>| Incoming {
         serial,
