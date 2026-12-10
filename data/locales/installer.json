@@ -14,7 +14,8 @@
     "tr": "Etkileşimli kurulum programı",
     "ru": "Интерактивная установка",
     "zh-CN": "交互式安装程序",
-    "zh-TW": "互動式安裝程式"
+    "zh-TW": "互動式安裝程式",
+    "pl": "Instalator interaktywny"
   },
   "installer.tagline": {
     "en": "Navigate every layer.",
@@ -30,7 +31,8 @@
     "tr": "Her katmanda gezinin.",
     "ru": "Перемещайтесь по всем уровням.",
     "zh-CN": "穿梭每一层文件夹。",
-    "zh-TW": "穿梭每一層資料夾。"
+    "zh-TW": "穿梭每一層資料夾。",
+    "pl": "Nawiguj po każdej warstwie."
   },
   "installer.partial": {
     "en": "Strata is installed, but setup did not finish.",
@@ -46,7 +48,8 @@
     "tr": "Strata kuruldu ancak yapılandırma tamamlanmadı.",
     "ru": "Strata установлена, но настройка не завершена.",
     "zh-CN": "Strata 已安装，但设置尚未完成。",
-    "zh-TW": "Strata 已安裝，但設定尚未完成。"
+    "zh-TW": "Strata 已安裝，但設定尚未完成。",
+    "pl": "Strata jest zainstalowana, ale konfiguracja nie została ukończona."
   },
   "installer.failed": {
     "en": "Installation did not finish.",
@@ -62,7 +65,8 @@
     "tr": "Kurulum tamamlanmadı.",
     "ru": "Установка не завершена.",
     "zh-CN": "安装尚未完成。",
-    "zh-TW": "安裝尚未完成。"
+    "zh-TW": "安裝尚未完成。",
+    "pl": "Instalacja nie została ukończona."
   },
   "installer.details": {
     "en": "Detailed output: %{path}",
@@ -78,7 +82,8 @@
     "tr": "Ayrıntılı çıktı: %{path}",
     "ru": "Подробный журнал: %{path}",
     "zh-CN": "详细日志：%{path}",
-    "zh-TW": "詳細輸出：%{path}"
+    "zh-TW": "詳細輸出：%{path}",
+    "pl": "Szczegółowe dane wyjściowe: %{path}"
   },
   "installer.cancelled": {
     "en": "Installation cancelled. No changes made.",
@@ -94,7 +99,8 @@
     "tr": "Kurulum iptal edildi. Hiçbir değişiklik yapılmadı.",
     "ru": "Установка отменена. Изменений нет.",
     "zh-CN": "已取消安装，未做任何更改。",
-    "zh-TW": "已取消安裝，未做任何變更。"
+    "zh-TW": "已取消安裝，未做任何變更。",
+    "pl": "Instalacja anulowana. Nie wprowadzono żadnych zmian."
   },
   "installer.task_failed": {
     "en": "Failed: %{task}",
@@ -110,7 +116,8 @@
     "tr": "Başarısız: %{task}",
     "ru": "Ошибка: %{task}",
     "zh-CN": "失败：%{task}",
-    "zh-TW": "失敗：%{task}"
+    "zh-TW": "失敗：%{task}",
+    "pl": "Niepowodzenie: %{task}"
   },
   "installer.read_failed": {
     "en": "Could not read your selection.",
@@ -126,7 +133,8 @@
     "tr": "Seçiminiz okunamadı.",
     "ru": "Не удалось прочитать ваш выбор.",
     "zh-CN": "无法读取所选项。",
-    "zh-TW": "無法讀取你的選擇。"
+    "zh-TW": "無法讀取你的選擇。",
+    "pl": "Nie można odczytać wyboru."
   },
   "installer.keys_toggle": {
     "en": "↑/↓ move · Space toggle · Enter install · Esc cancel",
@@ -142,7 +150,8 @@
     "tr": "↑/↓ gezin · Boşluk aç/kapat · Enter kur · Esc iptal",
     "ru": "↑/↓ переход · Пробел выбор · Enter установка · Esc отмена",
     "zh-CN": "↑/↓ 移动 · 空格切换 · Enter 安装 · Esc 取消",
-    "zh-TW": "↑/↓ 移動 · 空白鍵切換 · Enter 安裝 · Esc 取消"
+    "zh-TW": "↑/↓ 移動 · 空白鍵切換 · Enter 安裝 · Esc 取消",
+    "pl": "↑/↓ ruch · Spacja przełącz · Enter instaluj · Esc anuluj"
   },
   "installer.keys_choose": {
     "en": "↑/↓ choose · Enter continue · Esc cancel",
@@ -158,7 +167,8 @@
     "tr": "↑/↓ seç · Enter devam · Esc iptal",
     "ru": "↑/↓ выбор · Enter продолжить · Esc отмена",
     "zh-CN": "↑/↓ 选择 · Enter 继续 · Esc 取消",
-    "zh-TW": "↑/↓ 選擇 · Enter 繼續 · Esc 取消"
+    "zh-TW": "↑/↓ 選擇 · Enter 繼續 · Esc 取消",
+    "pl": "↑/↓ wybór · Enter kontynuuj · Esc anuluj"
   },
   "installer.plain_toggle": {
     "en": "Toggle an option by number; Enter to install, q to cancel:",
@@ -174,7 +184,8 @@
     "tr": "Bir seçeneği açıp kapatmak için numarasını yazın; kurmak için Enter'a basın, iptal için q yazın:",
     "ru": "Выбор по номеру; Enter для установки, q для отмены:",
     "zh-CN": "输入编号切换选项，按 Enter 安装，输入 q 取消：",
-    "zh-TW": "輸入編號切換選項，按 Enter 安裝，輸入 q 取消："
+    "zh-TW": "輸入編號切換選項，按 Enter 安裝，輸入 q 取消：",
+    "pl": "Przełącz opcję numerem; Enter, aby zainstalować, q, aby anulować:"
   },
   "installer.plain_choose": {
     "en": "Choose [1], or q to cancel:",
@@ -190,7 +201,8 @@
     "tr": "[1] seçin ya da iptal için q yazın:",
     "ru": "Выберите [1] или q для отмены:",
     "zh-CN": "选择 [1]，或输入 q 取消：",
-    "zh-TW": "選擇 [1]，或輸入 q 取消："
+    "zh-TW": "選擇 [1]，或輸入 q 取消：",
+    "pl": "Wybierz [1] lub q, aby anulować:"
   },
   "installer.invalid_selection": {
     "en": "Choose one of the listed options.",
@@ -206,7 +218,8 @@
     "tr": "Listelenen seçeneklerden birini seçin.",
     "ru": "Выберите один из предложенных вариантов.",
     "zh-CN": "请选择列表中的选项。",
-    "zh-TW": "請選擇列出的其中一個選項。"
+    "zh-TW": "請選擇列出的其中一個選項。",
+    "pl": "Wybierz jedną z wymienionych opcji."
   },
   "installer.standard": {
     "en": "Install Strata (recommended)",
@@ -222,7 +235,8 @@
     "tr": "Strata'yı kur (önerilen)",
     "ru": "Установить Strata (рекомендуется)",
     "zh-CN": "安装 Strata（推荐）",
-    "zh-TW": "安裝 Strata（建議）"
+    "zh-TW": "安裝 Strata（建議）",
+    "pl": "Zainstaluj Stratę (zalecane)"
   },
   "installer.custom": {
     "en": "Customize installation",
@@ -238,7 +252,8 @@
     "tr": "Kurulumu özelleştir",
     "ru": "Настроить установку",
     "zh-CN": "自定义安装",
-    "zh-TW": "自訂安裝"
+    "zh-TW": "自訂安裝",
+    "pl": "Dostosuj instalację"
   },
   "installer.standard_hint": {
     "en": "Everything this system supports: launcher, folders, file chooser, and optional integrations.",
@@ -254,7 +269,8 @@
     "tr": "Bu sistemin desteklediği her şey: başlatıcı, klasörler, dosya seçici ve isteğe bağlı bütünleştirmeler.",
     "ru": "Всё, что поддерживает эта система: ярлык запуска, папки, диалог выбора файлов и дополнительные интеграции.",
     "zh-CN": "此系统支持的全部内容：启动器、文件夹、文件选择器和可选集成。",
-    "zh-TW": "此系統支援的全部內容：啟動器、資料夾、檔案選擇器和選用整合。"
+    "zh-TW": "此系統支援的全部內容：啟動器、資料夾、檔案選擇器和選用整合。",
+    "pl": "Wszystko, co obsługuje ten system: menu aplikacji, foldery, wybór plików i opcjonalne integracje."
   },
   "installer.custom_hint": {
     "en": "Choose desktop integrations and optional support.",
@@ -270,7 +286,8 @@
     "tr": "Masaüstü bütünleştirmelerini ve isteğe bağlı desteği seçin.",
     "ru": "Выберите интеграцию с рабочим столом и дополнительные возможности.",
     "zh-CN": "选择桌面集成和可选功能。",
-    "zh-TW": "選擇桌面整合與選用支援。"
+    "zh-TW": "選擇桌面整合與選用支援。",
+    "pl": "Wybierz integracje pulpitu i opcjonalne funkcje."
   },
   "installer.setup_title": {
     "en": "Choose your setup",
@@ -286,7 +303,8 @@
     "tr": "Kurulum türünü seçin",
     "ru": "Выберите вариант установки",
     "zh-CN": "选择安装方式",
-    "zh-TW": "選擇安裝方式"
+    "zh-TW": "選擇安裝方式",
+    "pl": "Wybierz konfigurację"
   },
   "installer.launcher": {
     "en": "Application launcher",
@@ -302,7 +320,8 @@
     "tr": "Uygulama başlatıcı",
     "ru": "Ярлык запуска",
     "zh-CN": "应用启动图标",
-    "zh-TW": "應用程式啟動器"
+    "zh-TW": "應用程式啟動器",
+    "pl": "Menu aplikacji"
   },
   "installer.folders": {
     "en": "Default file manager",
@@ -318,7 +337,8 @@
     "tr": "Varsayılan dosya yöneticisi",
     "ru": "Файловый менеджер по умолчанию",
     "zh-CN": "默认文件管理器",
-    "zh-TW": "預設檔案管理員"
+    "zh-TW": "預設檔案管理員",
+    "pl": "Domyślny menedżer plików"
   },
   "installer.reveal": {
     "en": "Open file location",
@@ -334,7 +354,8 @@
     "tr": "Dosya konumunu aç",
     "ru": "Открытие расположения файла",
     "zh-CN": "打开文件位置",
-    "zh-TW": "開啟檔案位置"
+    "zh-TW": "開啟檔案位置",
+    "pl": "Otwórz lokalizację pliku"
   },
   "installer.chooser": {
     "en": "Open and Save dialogs",
@@ -350,7 +371,8 @@
     "tr": "Aç ve Kaydet pencereleri",
     "ru": "Диалоги открытия и сохранения",
     "zh-CN": "打开和保存对话框",
-    "zh-TW": "開啟與儲存對話框"
+    "zh-TW": "開啟與儲存對話框",
+    "pl": "Okna dialogowe Otwórz i Zapisz"
   },
   "installer.launcher_hint": {
     "en": "Add Strata to your application menu.",
@@ -366,7 +388,8 @@
     "tr": "Strata'yı uygulama menünüze ekler.",
     "ru": "Добавить Strata в меню приложений.",
     "zh-CN": "将 Strata 添加到应用菜单。",
-    "zh-TW": "將 Strata 加入應用程式選單。"
+    "zh-TW": "將 Strata 加入應用程式選單。",
+    "pl": "Dodaj Stratę do menu aplikacji."
   },
   "installer.folders_hint": {
     "en": "Use Strata for folders and Open file location. Includes the launcher.",
@@ -382,7 +405,8 @@
     "tr": "Klasörler ile “Dosya konumunu aç” istekleri için Strata'yı kullanır. Başlatıcıyı da içerir.",
     "ru": "Открывать папки и расположение файлов в Strata. Включает ярлык запуска.",
     "zh-CN": "使用 Strata 打开文件夹和文件位置，并添加启动图标。",
-    "zh-TW": "使用 Strata 開啟資料夾與檔案位置，並包含啟動器。"
+    "zh-TW": "使用 Strata 開啟資料夾與檔案位置，並包含啟動器。",
+    "pl": "Używaj Straty do obsługi folderów i opcji „Otwórz lokalizację pliku”. Obejmuje menu aplikacji."
   },
   "installer.reveal_hint": {
     "en": "Reveal files from other apps without changing folder defaults.",
@@ -398,7 +422,8 @@
     "tr": "Klasörler için varsayılan uygulamayı değiştirmeden, öteki uygulamalardan istenen dosyaları gösterir.",
     "ru": "Показывать файлы из других приложений, не меняя обработчик папок.",
     "zh-CN": "显示其他应用中的文件位置，不更改默认文件夹处理程序。",
-    "zh-TW": "從其他應用程式顯示檔案位置，不變更資料夾的預設應用程式。"
+    "zh-TW": "從其他應用程式顯示檔案位置，不變更資料夾的預設應用程式。",
+    "pl": "Pokazuj pliki z innych aplikacji bez zmiany domyślnej obsługi folderów."
   },
   "installer.reveal_ready": {
     "en": "Strata now handles \"Open file location\" requests.",
@@ -414,7 +439,8 @@
     "tr": "Strata artık “Dosya konumunu aç” isteklerini karşılıyor.",
     "ru": "Теперь Strata обрабатывает запросы «Открытие расположения файла».",
     "zh-CN": "Strata 现在会处理“打开文件位置”请求。",
-    "zh-TW": "Strata 現在會處理“開啟檔案位置”要求。"
+    "zh-TW": "Strata 現在會處理“開啟檔案位置”要求。",
+    "pl": "Strata obsługuje teraz żądania „Otwórz lokalizację pliku”."
   },
   "installer.reveal_relogin": {
     "en": "Installed the FileManager1 service, but could not reload the session bus. Log out and back in to use Strata for \"Open file location\" requests.",
@@ -430,7 +456,8 @@
     "tr": "FileManager1 hizmeti kuruldu ancak oturum veri yolu yeniden yüklenemedi. “Dosya konumunu aç” istekleri için Strata'yı kullanmak üzere oturumu kapatıp yeniden açın.",
     "ru": "Служба FileManager1 установлена, но перезагрузить сеансовую шину не удалось. Выйдите из системы и войдите снова, чтобы Strata обрабатывала запросы «Открытие расположения файла».",
     "zh-CN": "已安装 FileManager1 服务，但无法重新加载会话总线。请注销并重新登录，以便使用 Strata 处理“打开文件位置”请求。",
-    "zh-TW": "已安裝 FileManager1 服務，但無法重新載入工作階段匯流排。請登出並重新登入，以便使用 Strata 處理“開啟檔案位置”要求。"
+    "zh-TW": "已安裝 FileManager1 服務，但無法重新載入工作階段匯流排。請登出並重新登入，以便使用 Strata 處理“開啟檔案位置”要求。",
+    "pl": "Zainstalowano usługę FileManager1, ale nie udało się ponownie wczytać magistrali sesji. Wyloguj się i zaloguj ponownie, aby Strata obsługiwała żądania „Otwórz lokalizację pliku”."
   },
   "installer.chooser_hint": {
     "en": "Use Strata for portal dialogs. Restarts the portal service; close file dialogs first.",
@@ -446,7 +473,8 @@
     "tr": "Portal pencereleri için Strata'yı kullanır. Portal hizmetini yeniden başlatır; önce dosya pencerelerini kapatın.",
     "ru": "Использовать Strata для диалогов портала. Служба будет перезапущена; сначала закройте файловые диалоги.",
     "zh-CN": "使用 Strata 的门户对话框。此操作会重启门户服务，请先关闭文件对话框。",
-    "zh-TW": "使用 Strata 作為入口對話框。這會重新啟動入口服務，請先關閉檔案對話框。"
+    "zh-TW": "使用 Strata 作為入口對話框。這會重新啟動入口服務，請先關閉檔案對話框。",
+    "pl": "Używaj Straty w oknach dialogowych portalu. Spowoduje to ponowne uruchomienie usługi portalu; najpierw zamknij okna dialogowe plików."
   },
   "installer.smb": {
     "en": "Windows network shares",
@@ -462,7 +490,8 @@
     "tr": "Windows ağ paylaşımları",
     "ru": "Сетевые ресурсы Windows",
     "zh-CN": "Windows 网络共享",
-    "zh-TW": "Windows 網路共享"
+    "zh-TW": "Windows 網路共享",
+    "pl": "Udziały sieciowe Windows"
   },
   "installer.smb_hint": {
     "en": "Install optional SMB support for browsing network shares.",
@@ -478,7 +507,8 @@
     "tr": "Ağ paylaşımlarına göz atmak için isteğe bağlı SMB desteğini kurar.",
     "ru": "Установить поддержку SMB для просмотра сетевых ресурсов.",
     "zh-CN": "安装可选的 SMB 支持，以浏览网络共享。",
-    "zh-TW": "安裝選用的 SMB 支援，以瀏覽網路共享。"
+    "zh-TW": "安裝選用的 SMB 支援，以瀏覽網路共享。",
+    "pl": "Zainstaluj opcjonalną obsługę SMB do przeglądania udziałów sieciowych."
   },
   "installer.raw": {
     "en": "Camera RAW support",
@@ -494,7 +524,8 @@
     "tr": "Kamera RAW desteği",
     "ru": "Поддержка фотографий RAW",
     "zh-CN": "相机 RAW 格式支持",
-    "zh-TW": "相機 RAW 支援"
+    "zh-TW": "相機 RAW 支援",
+    "pl": "Obsługa RAW z aparatów"
   },
   "installer.raw_hint": {
     "en": "Install optional image decoders for broader preview support.",
@@ -510,7 +541,8 @@
     "tr": "Daha geniş önizleme desteği için isteğe bağlı görüntü çözücüleri kurar.",
     "ru": "Установить дополнительные декодеры для предпросмотра изображений.",
     "zh-CN": "安装可选的图像解码器，以预览更多格式。",
-    "zh-TW": "安裝選用的影像解碼器，以預覽更多格式。"
+    "zh-TW": "安裝選用的影像解碼器，以預覽更多格式。",
+    "pl": "Zainstaluj opcjonalne dekodery obrazów, aby rozszerzyć obsługę podglądu."
   },
   "installer.omarchy": {
     "en": "Omarchy file-manager shortcuts",
@@ -526,7 +558,8 @@
     "tr": "Omarchy dosya yöneticisi kısayolları",
     "ru": "Горячие клавиши файлового менеджера Omarchy",
     "zh-CN": "Omarchy 文件管理器快捷键",
-    "zh-TW": "Omarchy 檔案管理員快捷鍵"
+    "zh-TW": "Omarchy 檔案管理員快捷鍵",
+    "pl": "Skróty menedżera plików Omarchy"
   },
   "installer.omarchy_hint": {
     "en": "Replace the file-manager shortcuts. A backup is kept.",
@@ -542,7 +575,8 @@
     "tr": "Dosya yöneticisi kısayollarını değiştirir. Yedek saklanır.",
     "ru": "Заменить горячие клавиши файлового менеджера. Резервная копия сохранится.",
     "zh-CN": "替换文件管理器快捷键，并保留备份。",
-    "zh-TW": "取代檔案管理員快捷鍵，並保留備份。"
+    "zh-TW": "取代檔案管理員快捷鍵，並保留備份。",
+    "pl": "Zastąp skróty menedżera plików. Kopia zapasowa zostanie zachowana."
   },
   "installer.udiskie": {
     "en": "Encrypted-drive unlock",
@@ -558,7 +592,8 @@
     "tr": "Şifreli sürücülerin kilidini açma",
     "ru": "Разблокировка зашифрованных дисков",
     "zh-CN": "加密驱动器解锁",
-    "zh-TW": "加密磁碟機解鎖"
+    "zh-TW": "加密磁碟機解鎖",
+    "pl": "Odblokowywanie zaszyfrowanych dysków"
   },
   "installer.udiskie_hint": {
     "en": "Edit udiskie settings, disable LUKS automount, and restart udiskie. Restore with strata --uninstall-udiskie-unlock.",
@@ -574,7 +609,8 @@
     "tr": "udiskie ayarlarını düzenler, LUKS otomatik bağlamayı devre dışı bırakır ve udiskie'yi yeniden başlatır. Eski haline getirmek için strata --uninstall-udiskie-unlock komutunu çalıştırın.",
     "ru": "Изменить настройки udiskie, отключить автомонтирование LUKS и перезапустить udiskie. Восстановление: strata --uninstall-udiskie-unlock.",
     "zh-CN": "修改 udiskie 设置、关闭 LUKS 自动挂载并重启 udiskie。可运行 strata --uninstall-udiskie-unlock 恢复。",
-    "zh-TW": "編輯 udiskie 設定、停用 LUKS 自動掛載並重新啟動 udiskie。可執行 strata --uninstall-udiskie-unlock 還原。"
+    "zh-TW": "編輯 udiskie 設定、停用 LUKS 自動掛載並重新啟動 udiskie。可執行 strata --uninstall-udiskie-unlock 還原。",
+    "pl": "Edytuj ustawienia udiskie, wyłącz automatyczne montowanie LUKS i uruchom ponownie udiskie. Przywróć za pomocą strata --uninstall-udiskie-unlock."
   },
   "installer.custom_title": {
     "en": "Make Strata yours",
@@ -590,7 +626,8 @@
     "tr": "Strata'yı özelleştirin",
     "ru": "Настройте Strata под себя",
     "zh-CN": "按你的需要设置 Strata",
-    "zh-TW": "打造你的 Strata"
+    "zh-TW": "打造你的 Strata",
+    "pl": "Dostosuj Stratę do siebie"
   },
   "installer.plan": {
     "en": "Installation plan",
@@ -606,7 +643,8 @@
     "tr": "Kurulum planı",
     "ru": "План установки",
     "zh-CN": "安装计划",
-    "zh-TW": "安裝計畫"
+    "zh-TW": "安裝計畫",
+    "pl": "Plan instalacji"
   },
   "installer.destination": {
     "en": "Install to %{path}",
@@ -622,7 +660,8 @@
     "tr": "Kurulacak konum: %{path}",
     "ru": "Установить в %{path}",
     "zh-CN": "安装到 %{path}",
-    "zh-TW": "安裝到 %{path}"
+    "zh-TW": "安裝到 %{path}",
+    "pl": "Zainstaluj w %{path}"
   },
   "installer.defaults_unchanged": {
     "en": "Your default apps and shortcuts will stay unchanged.",
@@ -638,7 +677,8 @@
     "tr": "Varsayılan uygulamalarınız ve kısayollarınız değişmeden kalacak.",
     "ru": "Приложения по умолчанию и горячие клавиши не изменятся.",
     "zh-CN": "保留当前默认应用和快捷键。",
-    "zh-TW": "你的預設應用程式與快捷鍵將保持不變。"
+    "zh-TW": "你的預設應用程式與快捷鍵將保持不變。",
+    "pl": "Domyślne aplikacje i skróty pozostaną bez zmian."
   },
   "installer.dependencies_ready": {
     "en": "All selected runtime packages are already installed.",
@@ -654,7 +694,8 @@
     "tr": "Seçilen tüm çalışma zamanı paketleri zaten kurulu.",
     "ru": "Все выбранные пакеты для работы уже установлены.",
     "zh-CN": "所选运行时软件包均已安装。",
-    "zh-TW": "所有選取的執行階段套件皆已安裝。"
+    "zh-TW": "所有選取的執行階段套件皆已安裝。",
+    "pl": "Wszystkie wybrane pakiety środowiska uruchomieniowego są już zainstalowane."
   },
   "installer.dependencies": {
     "en": "Install dependencies",
@@ -670,7 +711,8 @@
     "tr": "Bağımlılıkları kur",
     "ru": "Установка зависимостей",
     "zh-CN": "安装依赖项",
-    "zh-TW": "安裝相依套件"
+    "zh-TW": "安裝相依套件",
+    "pl": "Zainstaluj zależności"
   },
   "installer.packages": {
     "en": "Packages to install: %{packages}",
@@ -686,7 +728,8 @@
     "tr": "Kurulacak paketler: %{packages}",
     "ru": "Пакеты для установки: %{packages}",
     "zh-CN": "将安装的软件包：%{packages}",
-    "zh-TW": "要安裝的套件：%{packages}"
+    "zh-TW": "要安裝的套件：%{packages}",
+    "pl": "Pakiety do zainstalowania: %{packages}"
   },
   "installer.reinstall": {
     "en": "This replaces %{path}. Your saved settings are kept.",
@@ -702,7 +745,8 @@
     "tr": "%{path} yenisiyle değiştirilecek. Kayıtlı ayarlarınız korunur.",
     "ru": "%{path} будет заменён. Сохранённые настройки останутся.",
     "zh-CN": "将替换 %{path}，保留已保存的设置。",
-    "zh-TW": "這會取代 %{path}，並保留你已儲存的設定。"
+    "zh-TW": "這會取代 %{path}，並保留你已儲存的設定。",
+    "pl": "Spowoduje to zastąpienie %{path}. Zapisane ustawienia zostaną zachowane."
   },
   "installer.installing": {
     "en": "Installing Strata",
@@ -718,7 +762,8 @@
     "tr": "Strata kuruluyor",
     "ru": "Установка Strata",
     "zh-CN": "正在安装 Strata",
-    "zh-TW": "正在安裝 Strata"
+    "zh-TW": "正在安裝 Strata",
+    "pl": "Instalowanie Straty"
   },
   "installer.download": {
     "en": "Download Strata %{version}",
@@ -734,7 +779,8 @@
     "tr": "Strata %{version} sürümünü indir",
     "ru": "Загрузка Strata %{version}",
     "zh-CN": "下载 Strata %{version}",
-    "zh-TW": "下載 Strata %{version}"
+    "zh-TW": "下載 Strata %{version}",
+    "pl": "Pobierz Stratę %{version}"
   },
   "installer.download_manifest": {
     "en": "Download the signed release manifest",
@@ -750,7 +796,8 @@
     "tr": "İmzalı sürüm manifestini indir",
     "ru": "Загрузка подписанного манифеста выпуска",
     "zh-CN": "下载已签名的发行版清单",
-    "zh-TW": "下載已簽署的發行版本清單"
+    "zh-TW": "下載已簽署的發行版本清單",
+    "pl": "Pobierz podpisany manifest wydania"
   },
   "installer.download_signatures": {
     "en": "Download the release signatures",
@@ -766,7 +813,8 @@
     "tr": "Sürüm imzalarını indir",
     "ru": "Загрузка подписей выпуска",
     "zh-CN": "下载发行版签名",
-    "zh-TW": "下載發行版本簽章"
+    "zh-TW": "下載發行版本簽章",
+    "pl": "Pobierz podpisy wydania"
   },
   "installer.signature": {
     "en": "Verify the release signature",
@@ -782,7 +830,8 @@
     "tr": "Sürüm imzasını doğrula",
     "ru": "Проверка подписи выпуска",
     "zh-CN": "验证发行版签名",
-    "zh-TW": "驗證發行版本簽章"
+    "zh-TW": "驗證發行版本簽章",
+    "pl": "Zweryfikuj podpis wydania"
   },
   "installer.digest": {
     "en": "Verify the signed SHA-256 digest",
@@ -798,7 +847,8 @@
     "tr": "İmzalı SHA-256 özetini doğrula",
     "ru": "Проверка подписанной контрольной суммы SHA-256",
     "zh-CN": "验证已签名的 SHA-256 摘要",
-    "zh-TW": "驗證已簽署的 SHA-256 摘要"
+    "zh-TW": "驗證已簽署的 SHA-256 摘要",
+    "pl": "Zweryfikuj podpisany skrót SHA-256"
   },
   "installer.unpack": {
     "en": "Unpack the verified release",
@@ -814,7 +864,8 @@
     "tr": "Doğrulanmış sürümü ayıkla",
     "ru": "Распаковка проверенного выпуска",
     "zh-CN": "解压已验证的发行版",
-    "zh-TW": "解壓縮已驗證的發行版本"
+    "zh-TW": "解壓縮已驗證的發行版本",
+    "pl": "Rozpakuj zweryfikowane wydanie"
   },
   "installer.application": {
     "en": "Install the application",
@@ -830,7 +881,8 @@
     "tr": "Uygulamayı kur",
     "ru": "Установка приложения",
     "zh-CN": "安装应用",
-    "zh-TW": "安裝應用程式"
+    "zh-TW": "安裝應用程式",
+    "pl": "Zainstaluj aplikację"
   },
   "installer.ready": {
     "en": "Ready to explore",
@@ -846,7 +898,8 @@
     "tr": "Keşfetmeye hazır",
     "ru": "Всё готово к работе",
     "zh-CN": "开始探索吧",
-    "zh-TW": "開始探索吧"
+    "zh-TW": "開始探索吧",
+    "pl": "Gotowe do odkrywania"
   },
   "installer.installed_notices": {
     "en": "Installed — review setup details",
@@ -862,7 +915,8 @@
     "tr": "Kuruldu — yapılandırma ayrıntılarını gözden geçirin",
     "ru": "Установлено — проверьте сведения о настройке",
     "zh-CN": "已安装，请查看设置详情",
-    "zh-TW": "已安裝，請查看設定詳細資訊"
+    "zh-TW": "已安裝，請查看設定詳細資訊",
+    "pl": "Zainstalowano — sprawdź szczegóły konfiguracji"
   },
   "installer.installed_warnings": {
     "en": "Installed with warnings",
@@ -878,7 +932,8 @@
     "tr": "Uyarılarla kuruldu",
     "ru": "Установлено с предупреждениями",
     "zh-CN": "已安装，但有警告",
-    "zh-TW": "已安裝，但有警告"
+    "zh-TW": "已安裝，但有警告",
+    "pl": "Zainstalowano z ostrzeżeniami"
   },
   "installer.installed": {
     "en": "Strata %{version} is installed.",
@@ -894,7 +949,8 @@
     "tr": "Strata %{version} sürümü kuruldu.",
     "ru": "Strata %{version} установлена.",
     "zh-CN": "已安装 Strata %{version}。",
-    "zh-TW": "已安裝 Strata %{version}。"
+    "zh-TW": "已安裝 Strata %{version}。",
+    "pl": "Strata %{version} jest zainstalowana."
   },
   "installer.launch": {
     "en": "Run %{command} to get started.",
@@ -910,7 +966,8 @@
     "tr": "Başlamak için %{command} komutunu çalıştırın.",
     "ru": "Для начала работы выполните %{command}.",
     "zh-CN": "运行 %{command} 开始使用。",
-    "zh-TW": "執行 %{command} 開始使用。"
+    "zh-TW": "執行 %{command} 開始使用。",
+    "pl": "Uruchom %{command}, aby rozpocząć."
   },
   "installer.usage_intro": {
     "en": "Without options, choose a recommended install or customize desktop integration.",
@@ -926,7 +983,8 @@
     "tr": "Seçenek vermeden çalıştırırsanız önerilen kurulumu seçebilir ya da masaüstü bütünleştirmesini özelleştirebilirsiniz.",
     "ru": "Без параметров выберите рекомендуемую установку или настройте интеграцию с рабочим столом.",
     "zh-CN": "不带选项运行时，可选择推荐安装或自定义桌面集成。",
-    "zh-TW": "不帶選項執行時，可選擇建議的安裝方式或自訂桌面整合。"
+    "zh-TW": "不帶選項執行時，可選擇建議的安裝方式或自訂桌面整合。",
+    "pl": "Bez opcji wybierz zalecaną instalację lub dostosuj integrację z pulpitem."
   },
   "installer.verbose_help": {
     "en": "Show detailed download and verification output",
@@ -942,7 +1000,8 @@
     "tr": "Ayrıntılı indirme ve doğrulama çıktısını göster",
     "ru": "Показать подробности загрузки и проверки",
     "zh-CN": "显示下载和验证的详细输出",
-    "zh-TW": "顯示詳細的下載與驗證輸出"
+    "zh-TW": "顯示詳細的下載與驗證輸出",
+    "pl": "Pokaż szczegółowe dane pobierania i weryfikacji"
   },
   "installer.udiskie_requires": {
     "en": "--with-udiskie-unlock requires an Arch-based system with udiskie on PATH.",
@@ -958,7 +1017,8 @@
     "tr": "--with-udiskie-unlock, PATH içinde udiskie bulunan Arch tabanlı bir sistem gerektirir.",
     "ru": "--with-udiskie-unlock требует систему на базе Arch с udiskie в PATH.",
     "zh-CN": "--with-udiskie-unlock 需要基于 Arch 的系统，且 PATH 中包含 udiskie。",
-    "zh-TW": "--with-udiskie-unlock 需要以 Arch 為基礎、且 PATH 中有 udiskie 的系統。"
+    "zh-TW": "--with-udiskie-unlock 需要以 Arch 為基礎、且 PATH 中有 udiskie 的系統。",
+    "pl": "Opcja --with-udiskie-unlock wymaga systemu opartego na Arch z udiskie w PATH."
   },
   "installer.progress": {
     "en": "%{percent}%",
@@ -974,6 +1034,7 @@
     "tr": "%%{percent}",
     "ru": "%{percent} %",
     "zh-CN": "%{percent}%",
-    "zh-TW": "%{percent}%"
+    "zh-TW": "%{percent}%",
+    "pl": "%{percent}%"
   }
 }

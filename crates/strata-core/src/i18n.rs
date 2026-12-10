@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub enum Language {
     #[serde(rename = "en")]
     English,
+    #[serde(rename = "pl")]
+    Polish,
     #[serde(rename = "fr")]
     French,
     #[serde(rename = "de")]
@@ -41,9 +43,10 @@ pub enum Language {
 }
 
 impl Language {
-    pub const CHOICES: [(&'static str, Self); 15] = [
+    pub const CHOICES: [(&'static str, Self); 16] = [
         ("Auto-detect", Self::Auto),
         ("English", Self::English),
+        ("Polski", Self::Polish),
         ("Français", Self::French),
         ("Magyar", Self::Hungarian),
         ("Deutsch", Self::German),
@@ -63,6 +66,7 @@ impl Language {
         match self {
             Self::Auto => detected_locale(),
             Self::English => "en",
+            Self::Polish => "pl",
             Self::French => "fr",
             Self::German => "de",
             Self::Hungarian => "hu",
@@ -89,6 +93,7 @@ fn supported_locale(value: &str) -> Option<&'static str> {
         .to_ascii_lowercase();
     match value.split('-').next()? {
         "en" | "c" | "posix" => Some("en"),
+        "pl" => Some("pl"),
         "fr" => Some("fr"),
         "de" => Some("de"),
         "hu" => Some("hu"),
@@ -270,6 +275,9 @@ fn plural_category(locale: &str, count: u64) -> &'static str {
         "ru" if count % 10 == 1 && count % 100 != 11 => "one",
         "ru" if (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) => "few",
         "ru" => "many",
+        "pl" if count == 1 => "one",
+        "pl" if (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) => "few",
+        "pl" => "many",
         _ if count == 1 => "one",
         _ => "other",
     }
@@ -304,7 +312,7 @@ fn group_separator(locale: &str) -> &'static str {
     match locale {
         "en" | "ja" | "ko" | "zh-CN" | "zh-TW" => ",",
         "fr" => "\u{202f}",
-        "hu" | "ru" => "\u{a0}",
+        "hu" | "ru" | "pl" => "\u{a0}",
         _ => ".",
     }
 }

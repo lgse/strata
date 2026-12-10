@@ -15,12 +15,14 @@ fn locale_resolution_plurals_and_language_serialization() {
         ("", "zh_HK.UTF-8", "", "en_US", "zh-TW"),
         ("zh-Hans", "", "", "en_US.UTF-8", "zh-CN"),
         ("", "", "", "tr_TR.UTF-8", "tr"),
+        ("", "", "", "pl_PL.UTF-8", "pl"),
         ("", "", "", "unsupported", "en"),
     ] {
         assert_eq!(resolve_locale(lang_env, all, msg, lang), exp);
     }
     for (choice, locale) in [
         (Language::English, "en"),
+        (Language::Polish, "pl"),
         (Language::BrazilianPortuguese, "pt-BR"),
         (Language::SimplifiedChinese, "zh-CN"),
     ] {
@@ -38,6 +40,11 @@ fn locale_resolution_plurals_and_language_serialization() {
         ("ru", 2, "few"),
         ("ru", 11, "many"),
         ("ru", 21, "one"),
+        ("pl", 1, "one"),
+        ("pl", 2, "few"),
+        ("pl", 5, "many"),
+        ("pl", 12, "many"),
+        ("pl", 22, "few"),
         ("fr", 0, "one"),
         ("fr", 2, "other"),
         ("en", 0, "other"),
@@ -53,6 +60,14 @@ fn locale_resolution_plurals_and_language_serialization() {
     assert_eq!(
         rust_i18n::t!("counts.files.other", locale = "ja", count = 3),
         "3 個のファイル"
+    );
+    assert_eq!(
+        rust_i18n::t!("counts.items.few", locale = "pl", count = 3),
+        "3 elementy"
+    );
+    assert_eq!(
+        rust_i18n::t!("counts.items.many", locale = "pl", count = 5),
+        "5 elementów"
     );
     let raw = "Language %{value2} <&> 日本語.txt";
     let got = rust_i18n::t!(
@@ -104,6 +119,7 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
         ("fr", 30_800_000_000, "30,8 Go"),
         ("ru", 12_300_000, "12,3 МБ"),
         ("tr", 1_500, "1,5 kB"),
+        ("pl", 1_500, "1,5 kB"),
     ] {
         assert_eq!(file_size_in(loc, b), exp);
     }
@@ -118,6 +134,7 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
         ("fr", 60_000, "60\u{202f}000 fichiers"),
         ("hu", 3_000, "3\u{a0}000 fájl"),
         ("tr", 3_000, "3.000 dosya"),
+        ("pl", 3_000, "3\u{a0}000 plików"),
     ] {
         assert_eq!(count_in(loc, "files", n), exp);
     }
@@ -125,6 +142,7 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
     assert_eq!(percent_in("fr", 100), "100\u{202f}%");
     assert_eq!(percent_in("de", 7), "7\u{a0}%");
     assert_eq!(percent_in("tr", 42), "%42");
+    assert_eq!(percent_in("pl", 42), "42\u{a0}%");
 
     for (loc, s, exp) in [
         ("en", 0, "0s"),
@@ -136,6 +154,7 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
         ("zh-CN", 125, "2分5秒"),
         ("hu", 125, "2 p 5 mp"),
         ("tr", 125, "2 dk 5 sn"),
+        ("pl", 125, "2 min 5 s"),
     ] {
         assert_eq!(duration_in(loc, s), exp);
     }
