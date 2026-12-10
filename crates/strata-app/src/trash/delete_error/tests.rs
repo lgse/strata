@@ -13,8 +13,8 @@ use strata_fs::{
 };
 
 use super::{
-    DeleteErrorRetry, Failed, REVEAL_NAME_CHARS, completed_with_errors, reveal_accessible_label,
-    reveal_label, show_partial_operation_failure,
+    DeleteErrorRetry, Failed, REVEAL_NAME_CHARS, administrator_entry, administrator_retry_target,
+    completed_with_errors, reveal_accessible_label, reveal_label, show_partial_operation_failure,
 };
 use crate::{
     App, error_dialog,
@@ -70,11 +70,36 @@ fn start_docked_trash(host: &mut Offscreen, location: &Location) -> OperationReq
 }
 
 #[test]
+fn administrator_retry_targets_the_denied_root_only_when_admin_access_exists() {
+    let blocker = |permission_denied| DeleteBlocker {
+        root: PathBuf::from("/srv/volumes"),
+        child: PathBuf::from("pg/data"),
+        one_of_several: false,
+        permission_denied,
+    };
+    let admin = Location::uri("admin:///srv/volumes");
+    for (denied, available, expected) in [
+        (true, true, Some(admin.clone())),
+        (true, false, None),
+        (false, true, None),
+    ] {
+        assert_eq!(
+            administrator_retry_target(&blocker(denied), available),
+            expected,
+            "denied={denied} available={available}"
+        );
+    }
+    let entry = administrator_entry(&admin);
+    assert!(entry.is_directory() && entry.location == admin);
+}
+
+#[test]
 fn reveal_label_middle_ellipsizes_long_ascii_and_utf8_blocker_names() {
     let mk = |child: &str, multi: bool| DeleteBlocker {
         root: PathBuf::from("/tmp/root"),
         child: PathBuf::from(child),
         one_of_several: multi,
+        permission_denied: false,
     };
     assert_eq!(
         reveal_label(&mk("sub/very_long_name_0123456789.txt", false)),
@@ -165,6 +190,7 @@ fn run_delete_error(mut host: Offscreen) {
         root: root.clone(),
         child: PathBuf::from("nested/blocked.txt"),
         one_of_several: true,
+        permission_denied: false,
     };
     host.runtime().update(move |app: &mut App, _| {
         show_partial_operation_failure(
@@ -204,6 +230,7 @@ fn run_delete_error(mut host: Offscreen) {
         root: root.clone(),
         child: PathBuf::from("gone/missing.txt"),
         one_of_several: false,
+        permission_denied: false,
     };
     host.runtime().update(move |app: &mut App, _| {
         show_partial_operation_failure(
@@ -232,6 +259,7 @@ fn run_delete_error(mut host: Offscreen) {
         root,
         child: PathBuf::from("nested/blocked.txt"),
         one_of_several: true,
+        permission_denied: false,
     };
     host.runtime().update(move |app: &mut App, _| {
         let req = OperationRequestId(1);

@@ -106,7 +106,8 @@ fn deletion_blockers_fuse_trash_and_cancel_accounting() -> Result<(), Box<dyn Er
         Some(crate::services::DeleteBlocker {
             root: del,
             child: "nested".into(),
-            one_of_several: false
+            one_of_several: false,
+            permission_denied: true,
         })
     );
 

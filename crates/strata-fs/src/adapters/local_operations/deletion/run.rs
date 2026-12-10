@@ -468,6 +468,7 @@ impl Deletion {
                 root: root.to_owned(),
                 child: child.clone(),
                 one_of_several: false,
+                permission_denied: permission_denied(&error.error),
             });
         }
         format!("{}/{}", target.display_name, child.display()).into()

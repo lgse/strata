@@ -1302,6 +1302,7 @@
   "Binary STL": "二进制 STL",
   "ASCII STL": "ASCII STL",
   "Delete without Trash": "不经过回收站删除",
+  "Delete as Administrator": "以管理员身份删除",
   "Deletion without Trash": "不经过回收站删除",
   "Diagnostics": "诊断",
   "Troubleshooting": "故障排除",

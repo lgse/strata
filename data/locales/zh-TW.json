@@ -1249,6 +1249,7 @@
   "{paths} is for whole-selection actions; use {path} for a per-item action": "{paths} 用於整個選取項目的動作；請使用 {path} 進行單一項目動作",
   "{path} is for per-item actions; use {paths} for a whole selection": "{path} 用於單一項目動作；請使用 {paths} 進行整個選取項目",
   "Delete without Trash": "不經回收筒刪除",
+  "Delete as Administrator": "以管理員身分刪除",
   "Deletion without Trash": "不經回收筒的刪除",
   "Items whose names change to suit this location overwrite items with the new name.": "名稱變更以符合此位置的項目會覆寫同名的項目。",
   "Names changed for different reasons": "因不同原因而變更的名稱",

@@ -19,6 +19,7 @@ metadata, using `access(2)` so that ACLs count.
 - **Typed paths, sidebar places, bookmarks, pins and command-line arguments** keep the permission
   error. Its dialog, column or pane offers **Open as Administrator**.
 - **The location bar** also accepts `admin://` addresses typed directly.
+- **A delete that failed with permission denied** offers **Delete as Administrator** in its dialog, which retries the failed folder through `admin://` after the usual permanent-delete confirmation.
 - **A readable native folder's background menu** offers **Open as Administrator**, so a folder like
   `/etc` whose contents need root can be reopened with it.
 
