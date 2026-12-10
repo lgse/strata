@@ -1155,7 +1155,7 @@ pub(super) fn columns_row<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> El {
     let blank_el = col()
         .key(blank_key.clone())
         .grow(1.0)
-        .min_w(0.0)
+        .min_w(p.state.resize_pad)
         .h_full()
         .a11y_hidden()
         .on_background_press(move |s: &mut S| blank_press(&blank, s));

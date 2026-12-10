@@ -24,6 +24,8 @@ pub(crate) struct Resize {
     pub start: f32,
     /// The width now.
     pub live: f32,
+    /// The strip's scroll offset at the press: keeping it keeps the edge under the pointer.
+    pub scroll: f32,
 }
 
 /// The factor widths are drawn at: the text size over the base.
