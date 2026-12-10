@@ -808,6 +808,8 @@ impl Stream {
     }
 
     fn on_failed(&mut self, error: String) {
+        // Whatever changed under the file, the next decoder probes it again.
+        self.source.known_audio_duration_us = None;
         if error == strata_core::file_activity::HELD_FOR_OPERATION {
             self.fail(error);
             return;
@@ -847,6 +849,8 @@ impl Stream {
 
     fn prepared(&mut self, header: Header) {
         self.header = Some(header);
+        self.source.known_audio_duration_us =
+            (header.width == 0 && header.audio).then_some(header.duration_us);
         let known = header.duration_us != media::MAX_DURATION_US;
         let video = header.width > 0;
         if let Some(saved) = self

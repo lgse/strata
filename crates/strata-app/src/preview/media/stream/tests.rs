@@ -43,6 +43,8 @@ thread_local! {
     static SPAWNS: Cell<usize> = const { Cell::new(0) };
     static TICKS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static SCRIPT: RefCell<VecDeque<Outcome>> = const { RefCell::new(VecDeque::new()) };
+    /// The known audio-only duration each `vid10`/`aud10` decoder start was given.
+    static KNOWN: RefCell<Vec<Option<u64>>> = const { RefCell::new(Vec::new()) };
 }
 
 struct DecGuard;
@@ -50,6 +52,7 @@ impl DecGuard {
     fn set(start: Start) -> Self {
         SPAWNS.set(0);
         TICKS.with_borrow_mut(Vec::clear);
+        KNOWN.with_borrow_mut(Vec::clear);
         SCRIPT.with_borrow_mut(VecDeque::clear);
         START.set(Some(start));
         Self
@@ -126,11 +129,16 @@ fn scripted_video(_: SandboxedMedia, start_tick: u32) -> Result<Session, String>
         Outcome::FailAfter1 => fixtures::failing_after(hdr, 1, "decoder crashed"),
     }
 }
-fn vid10(_: SandboxedMedia, t: u32) -> Result<Session, String> {
+fn vid10(s: SandboxedMedia, t: u32) -> Result<Session, String> {
+    KNOWN.with_borrow_mut(|k| k.push(s.known_audio_duration_us));
     spawn(16, 16, false, 10_000_000, t, false)
 }
-fn aud10(_: SandboxedMedia, t: u32) -> Result<Session, String> {
+fn aud10(s: SandboxedMedia, t: u32) -> Result<Session, String> {
+    KNOWN.with_borrow_mut(|k| k.push(s.known_audio_duration_us));
     spawn(0, 0, true, 10_000_000, t, false)
+}
+fn known() -> Vec<Option<u64>> {
+    KNOWN.with_borrow(Clone::clone)
 }
 fn brief(_: SandboxedMedia, t: u32) -> Result<Session, String> {
     spawn(16, 16, false, 200_000, t, false)
@@ -146,6 +154,7 @@ fn open_at(h: &mut Offscreen, path: PathBuf, mime: &str, autoplay: bool) {
         backend: MediaPreviewBackend::Software,
         input_owner: None,
         audio_only: mime.starts_with("audio/"),
+        known_audio_duration_us: None,
     };
     let content_type = mime.to_owned();
     h.runtime().update(move |a, tx| {
@@ -514,4 +523,33 @@ fn run_ease_in_and_resume(mut h: Offscreen) {
         wait(h, |m| m.s.first_frame && m.s.position_us >= 2_400_000);
         assert!(ticks().contains(&media::seek_tick(2_500_000, 10_000_000)));
     });
+}
+
+#[test]
+fn seeks_reuse_an_audio_only_duration_until_a_decode_fails() {
+    crate::test_support::hosted(
+        MODULE,
+        "seeks_reuse_an_audio_only_duration_until_a_decode_fails",
+        run_known_audio,
+    );
+}
+fn run_known_audio(mut h: Offscreen) {
+    let _clk = ClockGuard::set(0);
+    for (dec, name, mime, seek) in [
+        (aud10 as Start, "a.flac", "audio/flac", Some(10_000_000)),
+        (vid10, "v.mp4", "video/mp4", None),
+    ] {
+        let _d = DecGuard::set(dec);
+        let _dir = open(&mut h, name, mime, true);
+        wait(&mut h, |m| m.s.first_frame && m.s.playing);
+        cmd(
+            &mut h,
+            MediaCommand::Seek(Seek::Forward(Duration::from_secs(3))),
+        );
+        wait(&mut h, |m| SPAWNS.get() == 2 && m.s.first_frame);
+        fail_now(&mut h, "died");
+        wait(&mut h, |m| SPAWNS.get() == 3 && m.s.first_frame);
+        assert_eq!(known(), [None, seek, None], "{name}");
+        close(&mut h);
+    }
 }
