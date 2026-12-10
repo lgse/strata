@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashSet,
+    os::unix::fs::MetadataExt,
     path::Path,
     rc::Rc,
     time::{Duration, Instant},
@@ -12,8 +13,9 @@ use gio::prelude::*;
 use super::{
     super::{
         ITEM_ERROR_DETAIL_LIMIT, await_cancellable, cancelled_event, deletion_error_message,
-        deletion_error_summary, deletion_undone_when_cancelled, is_trash_unsupported_failure,
-        join_local_tasks, leftovers::Deadline, translated_io_error,
+        deletion_error_summary, deletion_undone_when_cancelled, foreign_owner_explanation,
+        is_trash_unsupported_failure, join_local_tasks, leftovers::Deadline, permission_denied,
+        translated_io_error,
     },
     parallel::{DeleteWorkers, permanently_delete_maybe_local_with_workers},
     workers::deletion_worker_count,
@@ -305,6 +307,20 @@ pub(in crate::adapters::local_operations) async fn resolve_trash_delete(
     Err(error)
 }
 
+/// A permission failure on an item owned by another user gets an explanatory line.
+fn owner_explanation(target: &DeletionTarget, error: &TrashError) -> Option<String> {
+    if !permission_denied(&error.error) {
+        return None;
+    }
+    let root = target.location.native_path()?;
+    let path = match &error.child {
+        Some(child) => root.join(child),
+        None => root.to_owned(),
+    };
+    let owner = std::fs::symlink_metadata(path).ok()?.uid();
+    foreign_owner_explanation(owner, rustix::process::geteuid().as_raw())
+}
+
 struct Progress {
     total: usize,
     completed: usize,
@@ -428,9 +444,12 @@ impl Deletion {
                 .push(target.location.clone());
         }
         let label = self.failure_label(target, error);
-        self.outcome
-            .errors
-            .push(deletion_error_message(&label, error));
+        let mut message = deletion_error_message(&label, error);
+        if let Some(explanation) = owner_explanation(target, error) {
+            message.push('\n');
+            message.push_str(&explanation);
+        }
+        self.outcome.errors.push(message);
         self.outcome.failed_locations.push(target.location.clone());
     }
 

@@ -636,6 +636,7 @@
   "Owner execute": "擁有者可執行",
   "Owner read": "擁有者可讀取",
   "Owner write": "擁有者可寫入",
+  "Owned by another user (uid %{uid}). It may have been created by a container or by root.": "屬於其他使用者（uid %{uid}）。它可能是由容器或 root 建立的。",
   "PERFORMANCE": "效能",
   "PERMISSIONS": "權限",
   "PINNED": "已釘選",

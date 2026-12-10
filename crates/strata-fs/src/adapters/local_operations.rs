@@ -487,6 +487,32 @@ fn item_error(name: &str, error: impl std::fmt::Display) -> String {
     rust_i18n::t!("%{name}: %{error}", name = name, error = error).into_owned()
 }
 
+/// The failure is a permission refusal, which an explanation can clarify. Local delete errors
+/// arrive as generic `Failed` errors carrying the localized detail as their message.
+// shortcut: matches the detail instead of the errno kind; thread the kind through if needed.
+fn permission_denied(error: &glib::Error) -> bool {
+    error.matches(gio::IOErrorEnum::PermissionDenied)
+        || error
+            .message()
+            .ends_with(&crate::services::io_error_detail(&io::Error::from(
+                io::ErrorKind::PermissionDenied,
+            )))
+}
+
+/// Explains a permission-denied failure on an item owned by another user.
+fn foreign_owner_explanation(owner: u32, effective: u32) -> Option<String> {
+    if owner == effective {
+        return None;
+    }
+    Some(
+        rust_i18n::t!(
+            "Owned by another user (uid %{uid}). It may have been created by a container or by root.",
+            uid = owner
+        )
+        .into_owned(),
+    )
+}
+
 fn operation_handle(cancellable: gio::Cancellable) -> LoadHandle {
     LoadHandle::new(move || cancellable.cancel())
 }

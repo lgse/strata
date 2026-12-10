@@ -655,6 +655,7 @@
   "Owner execute": "Thực thi (chủ sở hữu)",
   "Owner read": "Đọc (chủ sở hữu)",
   "Owner write": "Ghi (chủ sở hữu)",
+  "Owned by another user (uid %{uid}). It may have been created by a container or by root.": "Thuộc sở hữu của người dùng khác (uid %{uid}). Có thể mục này được tạo bởi một container hoặc bởi root.",
   "PERFORMANCE": "HIỆU NĂNG",
   "PERMISSIONS": "QUYỀN",
   "PINNED": "ĐÃ GHIM",

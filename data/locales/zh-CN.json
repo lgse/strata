@@ -655,6 +655,7 @@
   "Owner execute": "所有者执行",
   "Owner read": "所有者读取",
   "Owner write": "所有者写入",
+  "Owned by another user (uid %{uid}). It may have been created by a container or by root.": "归其他用户所有（uid %{uid}）。它可能是由容器或 root 创建的。",
   "PERFORMANCE": "性能",
   "PERMISSIONS": "权限",
   "PINNED": "已固定",

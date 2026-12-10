@@ -655,6 +655,7 @@
   "Owner execute": "Выполнение (владелец)",
   "Owner read": "Чтение (владелец)",
   "Owner write": "Запись (владелец)",
+  "Owned by another user (uid %{uid}). It may have been created by a container or by root.": "Принадлежит другому пользователю (uid %{uid}). Возможно, оно создано контейнером или root.",
   "PERFORMANCE": "ПРОИЗВОДИТЕЛЬНОСТЬ",
   "PERMISSIONS": "ПРАВА ДОСТУПА",
   "PINNED": "ЗАКРЕПЛЁННЫЕ",

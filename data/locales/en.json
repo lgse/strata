@@ -655,6 +655,7 @@
   "Owner execute": "Owner execute",
   "Owner read": "Owner read",
   "Owner write": "Owner write",
+  "Owned by another user (uid %{uid}). It may have been created by a container or by root.": "Owned by another user (uid %{uid}). It may have been created by a container or by root.",
   "PERFORMANCE": "PERFORMANCE",
   "PERMISSIONS": "PERMISSIONS",
   "PINNED": "PINNED",

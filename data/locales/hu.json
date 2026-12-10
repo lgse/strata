@@ -655,6 +655,7 @@
   "Owner execute": "Tulajdonos általi végrehajtás",
   "Owner read": "Tulajdonos általi olvasás",
   "Owner write": "Tulajdonos általi írás",
+  "Owned by another user (uid %{uid}). It may have been created by a container or by root.": "Más felhasználó tulajdonában van (uid %{uid}). Előfordulhat, hogy egy konténer vagy a root hozta létre.",
   "PERFORMANCE": "TELJESÍTMÉNY",
   "PERMISSIONS": "JOGOSULTSÁGOK",
   "PINNED": "RÖGZÍTVE",
