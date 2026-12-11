@@ -618,7 +618,9 @@ show_plan() {
   [[ ! -e $DESKTOP_FILE ]] || say "$(text will_remove "path=$DESKTOP_FILE")"
   [[ ! -e $ICON_FILE ]] || say "$(text will_remove "path=$ICON_FILE")"
   [[ ! -e $SERVICE_FILE ]] || say "$(text will_remove "path=$SERVICE_FILE")"
-  if folder_is_strata; then say "$(text will_restore_folder)"; fi
+  if folder_is_strata && command -v nautilus >/dev/null 2>&1; then
+    say "$(text will_restore_folder)"
+  fi
   if find_shortcuts; then say "$(text will_remove_shortcuts "path=$SHORTCUT_PATH")"; fi
   if [[ $PURGE == yes ]]; then
     local directory
@@ -751,12 +753,13 @@ main() {
   if [[ ! -x $BIN_PATH ]] && { portal_installed || udiskie_installed; }; then
     note "$(text binary_missing)"
   fi
+  # xdg-mime stops reporting a handler once its program or desktop entry is gone.
+  restore_folder_handler
   if [[ -e $BIN_PATH ]]; then
     rm -f -- "$BIN_PATH"
     info "$BIN_PATH"
   fi
   remove_files
-  restore_folder_handler
   remove_shortcuts
   if [[ $PURGE == yes ]]; then
     purge_user_data

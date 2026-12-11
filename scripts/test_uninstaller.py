@@ -31,7 +31,11 @@ class UninstallerFixture:
             "xdg-mime",
             'printf "xdg-mime %s\\n" "$*" >> "$CALLS"\n'
             "case ${1:-} in\n"
-            '  query) cat "$XDG_MIME_STATE" 2>/dev/null || true ;;\n'
+            "  query)\n"
+            '    handler=$(cat "$XDG_MIME_STATE" 2>/dev/null || true)\n'
+            "    # Like xdg-utils, skip a handler whose program is gone.\n"
+            f'    if [[ $handler == {DESKTOP_ID} && ! -x $HOME/.local/bin/strata ]]; then handler=; fi\n'
+            '    printf "%s\\n" "$handler" ;;\n'
             '  default) printf "%s\\n" "$2" > "$XDG_MIME_STATE" ;;\n'
             "esac\n",
         )
