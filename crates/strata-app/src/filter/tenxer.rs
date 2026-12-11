@@ -30,6 +30,36 @@ use crate::{
     shell,
 };
 
+/// The in-place footer counts last computed, and the column snapshot they counted.
+#[derive(Default)]
+pub(super) struct InPlaceCache {
+    entry: Option<Counted>,
+    /// How many times the rows were recounted rather than served from the cache.
+    #[cfg(test)]
+    pub(super) recomputed: usize,
+}
+
+struct Counted {
+    /// The filter session that opened the column.
+    serial: u64,
+    depth: usize,
+    /// [`Column::version`] of the counted rows.
+    version: u64,
+    query: String,
+    counts: FilterCounts,
+}
+
+impl InPlaceCache {
+    fn hit(&self, serial: u64, depth: usize, version: u64, query: &str) -> Option<FilterCounts> {
+        self.entry
+            .as_ref()
+            .filter(|c| {
+                c.serial == serial && c.depth == depth && c.version == version && c.query == query
+            })
+            .map(|c| c.counts)
+    }
+}
+
 fn open_shown(app: &App, open: &OpenIn) -> bool {
     Where::shown(app) == Some(open.place)
         && match open.place {
@@ -67,6 +97,17 @@ pub(crate) fn footer_counts(app: &App) -> Option<FilterCounts> {
     if shows_in_place(app, open.depth)
         && let Some(column) = open.place.listing(app, open.depth)
     {
+        let version = column.version();
+        let query = app.filter.state.text();
+        let serial = app.filter.serial;
+        if let Some(counts) = app
+            .filter
+            .in_place_counts
+            .borrow()
+            .hit(serial, open.depth, version, query)
+        {
+            return Some(counts);
+        }
         let total = column.len();
         let folders = (0..total)
             .filter(|&index| {
@@ -75,11 +116,24 @@ pub(crate) fn footer_counts(app: &App) -> Option<FilterCounts> {
                     .is_some_and(crate::listing::Row::is_folder)
             })
             .count();
-        return Some(FilterCounts {
+        let counts = FilterCounts {
             files: total - folders,
             folders,
             displayed: true,
+        };
+        let mut cache = app.filter.in_place_counts.borrow_mut();
+        cache.entry = Some(Counted {
+            serial,
+            depth: open.depth,
+            version,
+            query: query.to_owned(),
+            counts,
         });
+        #[cfg(test)]
+        {
+            cache.recomputed += 1;
+        }
+        return Some(counts);
     }
     let items = &app.filter.items;
     let folders = items.iter().filter(|item| item.is_directory).count();

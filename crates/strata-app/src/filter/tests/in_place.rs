@@ -75,6 +75,16 @@ fn focused_key(h: &mut Offscreen) -> Option<String> {
 fn rfile(uri: &str, name: &str) -> FileEntry {
     remote_file_entry(Location::uri(uri), name)
 }
+fn in_place_computations(h: &mut Offscreen) -> usize {
+    h.app().filter.in_place_counts.borrow().recomputed
+}
+fn counts(files: usize, folders: usize) -> Option<FilterCounts> {
+    Some(FilterCounts {
+        files,
+        folders,
+        displayed: true,
+    })
+}
 fn remote_source() -> RemoteFileSource {
     let s = RemoteFileSource::new();
     for u in [
@@ -309,6 +319,76 @@ fn in_place_filtering_matching_enter_target_refresh_multi_col_and_tenxer_across_
                 press(&mut h, Key::Escape, Mods::default());
                 assert!(!is_open(h.app()) && names(h.app(), place, 0).len() == 4);
             }
+        },
+    );
+}
+
+#[test]
+fn in_place_footer_counts_follow_refresh_and_kind_changes_and_are_cached() {
+    in_own_process(
+        &format!("{MODULE}::in_place_footer_counts_follow_refresh_and_kind_changes_and_are_cached"),
+        &[],
+        || {
+            let ui = UiThread::claim().expect("UI thread");
+            let src = remote_source();
+            let updater = src.clone();
+            let mut h = new_host(ui, "list", "", src);
+            open_uri(&mut h, Where::List, "sftp://server/share", 4);
+            press(&mut h, Key::Text("f".into()), ctrl());
+            type_text(&mut h, "log");
+            assert!(shows_in_place(h.app(), 0));
+            assert_eq!(footer_counts(h.app()), counts(2, 0));
+            idle(&mut h);
+
+            // Nothing changed, so repeated polls read the cached counts.
+            assert_eq!(footer_counts(h.app()), counts(2, 0));
+            let settled = in_place_computations(&mut h);
+            for _ in 0..3 {
+                assert_eq!(footer_counts(h.app()), counts(2, 0));
+            }
+            assert_eq!(in_place_computations(&mut h), settled);
+
+            // A refresh that adds a match recounts.
+            updater.set_listing(
+                "sftp://server/share",
+                vec![
+                    rfile("sftp://server/share/alpha_log.txt", "alpha_log.txt"),
+                    rfile("sftp://server/share/beta_log.txt", "beta_log.txt"),
+                    rfile("sftp://server/share/gamma_log.txt", "gamma_log.txt"),
+                    rfile("sftp://server/share/readme.md", "readme.md"),
+                ],
+            );
+            h.app().browser().refresh_all();
+            assert!(h.run_until(PATIENCE, |h| footer_counts(h.app()) == counts(3, 0)));
+            idle(&mut h);
+            let settled = in_place_computations(&mut h);
+            let _ = footer_counts(h.app());
+            assert_eq!(in_place_computations(&mut h), settled);
+
+            // A matching file that turns into a folder changes the breakdown.
+            updater.set_listing(
+                "sftp://server/share",
+                vec![
+                    remote_directory_entry("sftp://server/share/alpha_log.txt", "alpha_log.txt"),
+                    rfile("sftp://server/share/beta_log.txt", "beta_log.txt"),
+                    rfile("sftp://server/share/gamma_log.txt", "gamma_log.txt"),
+                    rfile("sftp://server/share/readme.md", "readme.md"),
+                ],
+            );
+            h.app().browser().refresh_all();
+            assert!(h.run_until(PATIENCE, |h| footer_counts(h.app()) == counts(2, 1)));
+            idle(&mut h);
+            let settled = in_place_computations(&mut h);
+            for _ in 0..3 {
+                assert_eq!(footer_counts(h.app()), counts(2, 1));
+            }
+            assert_eq!(in_place_computations(&mut h), settled);
+
+            // A new query recounts even when the same rows would be shown.
+            let settled = in_place_computations(&mut h);
+            replace_filter(&mut h, "log.txt");
+            assert_eq!(footer_counts(h.app()), counts(2, 1));
+            assert!(in_place_computations(&mut h) > settled);
         },
     );
 }

@@ -160,6 +160,8 @@ pub(crate) struct Filter {
     edits: u64,
     /// The `edits` generation of a debounced search queued before `search()` has run.
     scheduled_edit: Option<u64>,
+    /// The in-place footer counts last computed, reused while its column snapshot is unchanged.
+    in_place_counts: RefCell<tenxer::InPlaceCache>,
     debounce: Rc<RefCell<Option<glib::SourceId>>>,
     later: Later<App>,
     ids: Ids,
@@ -1403,6 +1405,7 @@ impl Part for Filter {
             serial: 0,
             edits: 0,
             scheduled_edit: None,
+            in_place_counts: RefCell::default(),
             debounce: Rc::default(),
             later: setup.later.clone(),
             ids: setup.ids.clone(),
