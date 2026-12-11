@@ -1051,7 +1051,8 @@
     "tr": "install.sh tarafından oluşturulan Strata kurulumunu masaüstü bütünleştirmesiyle birlikte kaldırır.",
     "ru": "Удаляет установку Strata, созданную install.sh, включая интеграцию с рабочим столом.",
     "zh-CN": "移除由 install.sh 创建的 Strata 安装及其桌面集成。",
-    "zh-TW": "移除由 install.sh 建立的 Strata 安裝及其桌面整合。"
+    "zh-TW": "移除由 install.sh 建立的 Strata 安裝及其桌面整合。",
+    "pl": "Usuwa instalację Straty utworzoną przez install.sh, w tym jej integrację ze środowiskiem graficznym."
   },
   "uninstaller.yes_help": {
     "en": "Do not ask for confirmation",
@@ -1067,7 +1068,8 @@
     "tr": "Onay isteme",
     "ru": "Не запрашивать подтверждение",
     "zh-CN": "不再询问确认",
-    "zh-TW": "不再詢問確認"
+    "zh-TW": "不再詢問確認",
+    "pl": "Nie pytaj o potwierdzenie"
   },
   "uninstaller.dry_run_help": {
     "en": "Show what would be removed without changing anything",
@@ -1083,7 +1085,8 @@
     "tr": "Hiçbir şeyi değiştirmeden nelerin kaldırılacağını göster",
     "ru": "Показать, что будет удалено, ничего не меняя",
     "zh-CN": "只显示将移除的内容，不做任何更改",
-    "zh-TW": "只顯示將移除的內容，不做任何變更"
+    "zh-TW": "只顯示將移除的內容，不做任何變更",
+    "pl": "Pokaż, co zostałoby usunięte, bez wprowadzania zmian"
   },
   "uninstaller.purge_help": {
     "en": "Also delete Strata settings, state, and caches",
@@ -1099,7 +1102,8 @@
     "tr": "Strata ayarlarını, durumunu ve önbelleklerini de sil",
     "ru": "Также удалить настройки, состояние и кеши Strata",
     "zh-CN": "同时删除 Strata 的设置、状态和缓存",
-    "zh-TW": "同時刪除 Strata 的設定、狀態與快取"
+    "zh-TW": "同時刪除 Strata 的設定、狀態與快取",
+    "pl": "Usuń również ustawienia, stan i pamięć podręczną Straty"
   },
   "uninstaller.help_help": {
     "en": "Show this help",
@@ -1115,7 +1119,8 @@
     "tr": "Bu yardımı göster",
     "ru": "Показать эту справку",
     "zh-CN": "显示此帮助",
-    "zh-TW": "顯示此說明"
+    "zh-TW": "顯示此說明",
+    "pl": "Pokaż tę pomoc"
   },
   "uninstaller.plan": {
     "en": "Uninstall plan",
@@ -1131,7 +1136,8 @@
     "tr": "Kaldırma planı",
     "ru": "План удаления",
     "zh-CN": "卸载计划",
-    "zh-TW": "解除安裝計畫"
+    "zh-TW": "解除安裝計畫",
+    "pl": "Plan dezinstalacji"
   },
   "uninstaller.will_remove": {
     "en": "Remove %{path}",
@@ -1147,7 +1153,8 @@
     "tr": "%{path} kaldırılacak",
     "ru": "Удалить %{path}",
     "zh-CN": "移除 %{path}",
-    "zh-TW": "移除 %{path}"
+    "zh-TW": "移除 %{path}",
+    "pl": "Usuń %{path}"
   },
   "uninstaller.will_run": {
     "en": "Run %{command}",
@@ -1163,7 +1170,8 @@
     "tr": "%{command} çalıştırılacak",
     "ru": "Выполнить %{command}",
     "zh-CN": "运行 %{command}",
-    "zh-TW": "執行 %{command}"
+    "zh-TW": "執行 %{command}",
+    "pl": "Uruchom %{command}"
   },
   "uninstaller.will_restore_folder": {
     "en": "Restore Nautilus as the default folder handler",
@@ -1179,7 +1187,8 @@
     "tr": "Nautilus varsayılan klasör işleyicisi olarak geri yüklensin",
     "ru": "Восстановить Nautilus как обработчик папок по умолчанию",
     "zh-CN": "将 Nautilus 恢复为默认文件夹处理程序",
-    "zh-TW": "將 Nautilus 還原為預設資料夾處理程式"
+    "zh-TW": "將 Nautilus 還原為預設資料夾處理程式",
+    "pl": "Przywróć Nautilusa jako domyślny menedżer plików"
   },
   "uninstaller.will_remove_shortcuts": {
     "en": "Remove Strata file-manager keybinds from %{path}",
@@ -1195,7 +1204,8 @@
     "tr": "Strata dosya yöneticisi kısayolları %{path} dosyasından kaldırılsın",
     "ru": "Удалить горячие клавиши файлового менеджера Strata из %{path}",
     "zh-CN": "从 %{path} 移除 Strata 文件管理器快捷键",
-    "zh-TW": "從 %{path} 移除 Strata 檔案管理員快速鍵"
+    "zh-TW": "從 %{path} 移除 Strata 檔案管理員快速鍵",
+    "pl": "Usuń skróty klawiaturowe menedżera plików Strata z %{path}"
   },
   "uninstaller.will_purge": {
     "en": "Delete user data in %{path}",
@@ -1211,7 +1221,8 @@
     "tr": "%{path} içindeki kullanıcı verileri silinsin",
     "ru": "Удалить пользовательские данные в %{path}",
     "zh-CN": "删除 %{path} 中的用户数据",
-    "zh-TW": "刪除 %{path} 中的使用者資料"
+    "zh-TW": "刪除 %{path} 中的使用者資料",
+    "pl": "Usuń dane użytkownika w %{path}"
   },
   "uninstaller.dry_run_done": {
     "en": "Dry run: nothing was changed.",
@@ -1227,7 +1238,8 @@
     "tr": "Deneme: hiçbir şey değiştirilmedi.",
     "ru": "Пробный запуск: ничего не изменено.",
     "zh-CN": "试运行：未做任何更改。",
-    "zh-TW": "試執行：未做任何變更。"
+    "zh-TW": "試執行：未做任何變更。",
+    "pl": "Przebieg próbny: niczego nie zmieniono."
   },
   "uninstaller.nothing": {
     "en": "Nothing from Strata is installed in %{path}.",
@@ -1243,7 +1255,8 @@
     "tr": "%{path} içinde Strata’dan hiçbir şey kurulu değil.",
     "ru": "В %{path} ничего от Strata не установлено.",
     "zh-CN": "%{path} 中没有安装 Strata。",
-    "zh-TW": "%{path} 中沒有安裝 Strata。"
+    "zh-TW": "%{path} 中沒有安裝 Strata。",
+    "pl": "W %{path} nie zainstalowano żadnych składników Straty."
   },
   "uninstaller.package_managed": {
     "en": "%{path} was installed by a package manager. Remove it with your package manager instead.",
@@ -1259,7 +1272,8 @@
     "tr": "%{path} bir paket yöneticisi tarafından kurulmuş. Bunun yerine o paket yöneticisiyle kaldırın.",
     "ru": "%{path} установлен менеджером пакетов. Удалите его с его помощью.",
     "zh-CN": "%{path} 由包管理器安装。请改用包管理器移除它。",
-    "zh-TW": "%{path} 由套件管理員安裝。請改用套件管理員移除它。"
+    "zh-TW": "%{path} 由套件管理員安裝。請改用套件管理員移除它。",
+    "pl": "%{path} zainstalowano za pomocą menedżera pakietów. Usuń go za pomocą tego menedżera pakietów."
   },
   "uninstaller.not_root": {
     "en": "Run uninstall.sh as your user, not with sudo or as root.",
@@ -1275,7 +1289,8 @@
     "tr": "uninstall.sh betiğini sudo veya root olarak değil, kendi kullanıcınızla çalıştırın.",
     "ru": "Запускайте uninstall.sh от своего пользователя, а не через sudo или root.",
     "zh-CN": "请以您自己的用户身份运行 uninstall.sh，不要使用 sudo 或 root。",
-    "zh-TW": "請以您自己的使用者身分執行 uninstall.sh，不要使用 sudo 或 root。"
+    "zh-TW": "請以您自己的使用者身分執行 uninstall.sh，不要使用 sudo 或 root。",
+    "pl": "Uruchom uninstall.sh jako zwykły użytkownik, a nie przez sudo ani jako root."
   },
   "uninstaller.needs_terminal": {
     "en": "No terminal is available for confirmation; rerun with --yes.",
@@ -1291,7 +1306,8 @@
     "tr": "Onay için terminal yok; --yes ile yeniden çalıştırın.",
     "ru": "Нет терминала для подтверждения; запустите снова с --yes.",
     "zh-CN": "没有可用于确认的终端；请加上 --yes 重新运行。",
-    "zh-TW": "沒有可用於確認的終端機；請加上 --yes 重新執行。"
+    "zh-TW": "沒有可用於確認的終端機；請加上 --yes 重新執行。",
+    "pl": "Brak terminala do potwierdzenia; uruchom ponownie z opcją --yes."
   },
   "uninstaller.read_failed": {
     "en": "Could not read the confirmation.",
@@ -1307,7 +1323,8 @@
     "tr": "Onay okunamadı.",
     "ru": "Не удалось прочитать подтверждение.",
     "zh-CN": "无法读取确认。",
-    "zh-TW": "無法讀取確認。"
+    "zh-TW": "無法讀取確認。",
+    "pl": "Nie można odczytać potwierdzenia."
   },
   "uninstaller.confirm": {
     "en": "Remove the Strata installation in %{path}?",
@@ -1323,7 +1340,8 @@
     "tr": "%{path} içindeki Strata kurulumu kaldırılsın mı?",
     "ru": "Удалить установку Strata в %{path}?",
     "zh-CN": "要移除 %{path} 中的 Strata 安装吗？",
-    "zh-TW": "要移除 %{path} 中的 Strata 安裝嗎？"
+    "zh-TW": "要移除 %{path} 中的 Strata 安裝嗎？",
+    "pl": "Usunąć instalację Straty w %{path}?"
   },
   "uninstaller.cancelled": {
     "en": "Uninstall cancelled. Nothing was changed.",
@@ -1339,7 +1357,8 @@
     "tr": "Kaldırma iptal edildi. Hiçbir şey değiştirilmedi.",
     "ru": "Удаление отменено. Ничего не изменено.",
     "zh-CN": "已取消卸载。未做任何更改。",
-    "zh-TW": "已取消解除安裝。未做任何變更。"
+    "zh-TW": "已取消解除安裝。未做任何變更。",
+    "pl": "Dezinstalacja anulowana. Nie wprowadzono żadnych zmian."
   },
   "uninstaller.removed": {
     "en": "Strata was uninstalled.",
@@ -1355,7 +1374,8 @@
     "tr": "Strata kaldırıldı.",
     "ru": "Strata удалена.",
     "zh-CN": "Strata 已卸载。",
-    "zh-TW": "Strata 已解除安裝。"
+    "zh-TW": "Strata 已解除安裝。",
+    "pl": "Strata została odinstalowana."
   },
   "uninstaller.kept_settings": {
     "en": "Settings and user data were kept; rerun with --purge to delete them.",
@@ -1371,7 +1391,8 @@
     "tr": "Ayarlar ve kullanıcı verileri korundu; silmek için --purge ile yeniden çalıştırın.",
     "ru": "Настройки и пользовательские данные сохранены; запустите снова с --purge, чтобы удалить их.",
     "zh-CN": "设置和用户数据已保留；如需删除，请加上 --purge 重新运行。",
-    "zh-TW": "設定與使用者資料已保留；如需刪除，請加上 --purge 重新執行。"
+    "zh-TW": "設定與使用者資料已保留；如需刪除，請加上 --purge 重新執行。",
+    "pl": "Zachowano ustawienia i dane użytkownika; aby je usunąć, uruchom ponownie z opcją --purge."
   },
   "uninstaller.backups_kept": {
     "en": "Hyprland binding backups were kept.",
@@ -1387,7 +1408,8 @@
     "tr": "Hyprland kısayol yedekleri korundu.",
     "ru": "Резервные копии горячих клавиш Hyprland сохранены.",
     "zh-CN": "Hyprland 快捷键备份已保留。",
-    "zh-TW": "Hyprland 快速鍵備份已保留。"
+    "zh-TW": "Hyprland 快速鍵備份已保留。",
+    "pl": "Zachowano kopie zapasowe skrótów Hyprland."
   },
   "uninstaller.folder_left": {
     "en": "The default folder handler still points to Strata; set another one with xdg-mime default <app>.desktop inode/directory.",
@@ -1403,7 +1425,8 @@
     "tr": "Varsayılan klasör işleyicisi hâlâ Strata’yı gösteriyor; xdg-mime default <app>.desktop inode/directory ile başka bir tane ayarlayın.",
     "ru": "Обработчик папок по умолчанию всё ещё указывает на Strata; назначьте другой с помощью xdg-mime default <app>.desktop inode/directory.",
     "zh-CN": "默认文件夹处理程序仍指向 Strata；请使用 xdg-mime default <app>.desktop inode/directory 设置其他处理程序。",
-    "zh-TW": "預設資料夾處理程式仍指向 Strata；請使用 xdg-mime default <app>.desktop inode/directory 設定其他處理程式。"
+    "zh-TW": "預設資料夾處理程式仍指向 Strata；請使用 xdg-mime default <app>.desktop inode/directory 設定其他處理程式。",
+    "pl": "Domyślnym menedżerem plików nadal jest Strata; ustaw inny poleceniem xdg-mime default <app>.desktop inode/directory."
   },
   "uninstaller.binary_missing": {
     "en": "The Strata binary is missing, so desktop integration could not be reverted.",
@@ -1419,7 +1442,8 @@
     "tr": "Strata ikili dosyası eksik olduğundan masaüstü bütünleştirmesi geri alınamadı.",
     "ru": "Двоичный файл Strata отсутствует, поэтому интеграцию с рабочим столом не удалось отменить.",
     "zh-CN": "缺少 Strata 二进制文件，因此无法还原桌面集成。",
-    "zh-TW": "缺少 Strata 二進位檔，因此無法還原桌面整合。"
+    "zh-TW": "缺少 Strata 二進位檔，因此無法還原桌面整合。",
+    "pl": "Brak pliku wykonywalnego Straty, więc nie można cofnąć integracji ze środowiskiem graficznym."
   },
   "uninstaller.integration_failed": {
     "en": "Could not revert %{task}: %{detail}",
@@ -1435,7 +1459,8 @@
     "tr": "%{task} geri alınamadı: %{detail}",
     "ru": "Не удалось отменить %{task}: %{detail}",
     "zh-CN": "无法还原 %{task}：%{detail}",
-    "zh-TW": "無法還原 %{task}：%{detail}"
+    "zh-TW": "無法還原 %{task}：%{detail}",
+    "pl": "Nie można cofnąć zmian (%{task}): %{detail}"
   },
   "uninstaller.shortcuts_ambiguous": {
     "en": "Skipped the keybind block in %{path}: the Strata markers are missing or duplicated.",
@@ -1451,7 +1476,8 @@
     "tr": "%{path} içindeki kısayol bloğu atlandı: Strata işaretleri eksik veya yinelenmiş.",
     "ru": "Блок горячих клавиш в %{path} пропущен: маркеры Strata отсутствуют или повторяются.",
     "zh-CN": "已跳过 %{path} 中的快捷键块：Strata 标记缺失或重复。",
-    "zh-TW": "已略過 %{path} 中的快速鍵區塊：Strata 標記缺失或重複。"
+    "zh-TW": "已略過 %{path} 中的快速鍵區塊：Strata 標記缺失或重複。",
+    "pl": "Pominięto blok skrótów klawiaturowych w %{path}: brak znaczników Strata lub występują one wielokrotnie."
   },
   "uninstaller.unknown_option": {
     "en": "Unknown option: %{option}",
@@ -1467,7 +1493,8 @@
     "tr": "Bilinmeyen seçenek: %{option}",
     "ru": "Неизвестный параметр: %{option}",
     "zh-CN": "未知选项：%{option}",
-    "zh-TW": "未知選項：%{option}"
+    "zh-TW": "未知選項：%{option}",
+    "pl": "Nieznana opcja: %{option}"
   },
   "uninstaller.home_missing": {
     "en": "HOME is not set.",
@@ -1483,6 +1510,7 @@
     "tr": "HOME ayarlanmamış.",
     "ru": "HOME не задана.",
     "zh-CN": "未设置 HOME。",
-    "zh-TW": "未設定 HOME。"
+    "zh-TW": "未設定 HOME。",
+    "pl": "Zmienna HOME nie jest ustawiona."
   }
 }

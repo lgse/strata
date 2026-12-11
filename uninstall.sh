@@ -22,6 +22,7 @@ installer_locale() {
   for candidate in "${candidates[@]}"; do
     case ${candidate,,} in
       en* | c | c.* | posix*) printf en; return ;;
+      pl*) printf pl; return ;;
       fr*) printf fr; return ;;
       de*) printf de; return ;;
       hu*) printf hu; return ;;
@@ -463,6 +464,36 @@ case "$(installer_locale)" in
     [shortcuts_ambiguous]='已略過 %{path} 中的快速鍵區塊：Strata 標記缺失或重複。'
     [unknown_option]='未知選項：%{option}'
     [home_missing]='未設定 HOME。'
+  ) ;;
+  pl) UNINSTALLER_MESSAGES=(
+    [usage_intro]='Usuwa instalację Straty utworzoną przez install.sh, w tym jej integrację ze środowiskiem graficznym.'
+    [yes_help]='Nie pytaj o potwierdzenie'
+    [dry_run_help]='Pokaż, co zostałoby usunięte, bez wprowadzania zmian'
+    [purge_help]='Usuń również ustawienia, stan i pamięć podręczną Straty'
+    [help_help]='Pokaż tę pomoc'
+    [plan]='Plan dezinstalacji'
+    [will_remove]='Usuń %{path}'
+    [will_run]='Uruchom %{command}'
+    [will_restore_folder]='Przywróć Nautilusa jako domyślny menedżer plików'
+    [will_remove_shortcuts]='Usuń skróty klawiaturowe menedżera plików Strata z %{path}'
+    [will_purge]='Usuń dane użytkownika w %{path}'
+    [dry_run_done]='Przebieg próbny: niczego nie zmieniono.'
+    [nothing]='W %{path} nie zainstalowano żadnych składników Straty.'
+    [package_managed]='%{path} zainstalowano za pomocą menedżera pakietów. Usuń go za pomocą tego menedżera pakietów.'
+    [not_root]='Uruchom uninstall.sh jako zwykły użytkownik, a nie przez sudo ani jako root.'
+    [needs_terminal]='Brak terminala do potwierdzenia; uruchom ponownie z opcją --yes.'
+    [read_failed]='Nie można odczytać potwierdzenia.'
+    [confirm]='Usunąć instalację Straty w %{path}?'
+    [cancelled]='Dezinstalacja anulowana. Nie wprowadzono żadnych zmian.'
+    [removed]='Strata została odinstalowana.'
+    [kept_settings]='Zachowano ustawienia i dane użytkownika; aby je usunąć, uruchom ponownie z opcją --purge.'
+    [backups_kept]='Zachowano kopie zapasowe skrótów Hyprland.'
+    [folder_left]='Domyślnym menedżerem plików nadal jest Strata; ustaw inny poleceniem xdg-mime default <app>.desktop inode/directory.'
+    [binary_missing]='Brak pliku wykonywalnego Straty, więc nie można cofnąć integracji ze środowiskiem graficznym.'
+    [integration_failed]='Nie można cofnąć zmian (%{task}): %{detail}'
+    [shortcuts_ambiguous]='Pominięto blok skrótów klawiaturowych w %{path}: brak znaczników Strata lub występują one wielokrotnie.'
+    [unknown_option]='Nieznana opcja: %{option}'
+    [home_missing]='Zmienna HOME nie jest ustawiona.'
   ) ;;
 esac
 # uninstaller-translations:end

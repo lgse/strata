@@ -155,11 +155,15 @@ class UninstallerTests(unittest.TestCase):
         self.assertIn("Do not ask for confirmation", result.stdout)
 
     def test_messages_follow_the_system_locale(self) -> None:
-        with UninstallerFixture() as fixture:
-            environment = dict(fixture.environment, LANG="fr_FR.UTF-8")
-            result = fixture.run("--help", env=environment)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Ne pas demander de confirmation", result.stdout)
+        for locale, expected in (
+            ("fr_FR.UTF-8", "Ne pas demander de confirmation"),
+            ("pl_PL.UTF-8", "Nie pytaj o potwierdzenie"),
+        ):
+            with self.subTest(locale=locale), UninstallerFixture() as fixture:
+                environment = dict(fixture.environment, LANG=locale)
+                result = fixture.run("--help", env=environment)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(expected, result.stdout)
 
     def test_dry_run_changes_nothing(self) -> None:
         with UninstallerFixture() as fixture:
