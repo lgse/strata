@@ -23,7 +23,8 @@ use super::{
     ArchiveError, MAYBE_BAD_PASSWORD, PASSWORD_REQUIRED, archive_failed, archive_io_failed,
     archive_read_failed, check_archive_cancelled, copy_with_big_buf,
     extraction::{
-        ArchiveOutcome, ExtractionSession, MAX_SYMLINK_TARGET_BYTES, MemberContent, MemberMetadata,
+        ArchiveOutcome, ExtractTo, ExtractionSession, MAX_SYMLINK_TARGET_BYTES, MemberContent,
+        MemberMetadata,
     },
 };
 
@@ -339,16 +340,17 @@ fn verify_gzip_trailer<R: BufRead>(
     members.verify_padding(cancelled)
 }
 
-pub(super) fn extract_zip_from_archive(
+pub(super) fn extract_zip_from_archive<'a>(
     archive: &mut zip::ZipArchive<std::fs::File>,
-    dest_dir: &Path,
+    to: impl Into<ExtractTo<'a>>,
     archive_name: &str,
     password: Option<&str>,
     progress: &Arc<AtomicUsize>,
     cancelled: &AtomicBool,
     report: &mut TransferReport,
 ) -> Result<ArchiveOutcome<Option<String>>, ArchiveError> {
-    let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
+    let mut session =
+        ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
     if let Some(claimed) = archive.decompressed_size() {
         session.preflight_claimed_size(claimed)?;
     }
@@ -474,16 +476,17 @@ fn verify_compressed_tail(
 }
 
 /// TAR cancellation reports at most the current member, never scans unread ones.
-pub(super) fn extract_tar(
+pub(super) fn extract_tar<'a>(
     archive_path: &Path,
-    dest_dir: &Path,
+    to: impl Into<ExtractTo<'a>>,
     archive_name: &str,
     compression: ArchiveCompression,
     progress: &Arc<AtomicUsize>,
     cancelled: &AtomicBool,
     report: &mut TransferReport,
 ) -> Result<ArchiveOutcome<Option<String>>, ArchiveError> {
-    let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
+    let mut session =
+        ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
     session.record_hard_link_targets();
     let file = std::fs::File::open(archive_path).map_err(|error| archive_io_failed(&error))?;
     let reader = compressed_input(file, compression)?;
@@ -565,9 +568,9 @@ pub(super) fn extract_tar(
     session.finish(result, || remaining.into_iter().collect())
 }
 
-pub(super) fn extract_single(
+pub(super) fn extract_single<'a>(
     archive_path: &Path,
-    dest_dir: &Path,
+    to: impl Into<ExtractTo<'a>>,
     archive_name: &str,
     compression: ArchiveCompression,
     progress: &Arc<AtomicUsize>,
@@ -578,7 +581,8 @@ pub(super) fn extract_single(
     let input = compressed_input(file, compression)?;
     let mut reader = ArchiveReader::new(input);
     let output_name = ArchiveFormat::stem(archive_name).to_owned();
-    let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
+    let mut session =
+        ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
     let result = session.extract_member(
         &output_name,
         MemberContent::File(&mut reader, None),
@@ -604,16 +608,17 @@ fn encrypted_7z_members(archive: &sevenz_rust2::Archive) -> Vec<bool> {
         .collect()
 }
 
-pub(super) fn extract_7z_from_reader(
+pub(super) fn extract_7z_from_reader<'a>(
     reader: impl Read + Seek,
-    dest_dir: &Path,
+    to: impl Into<ExtractTo<'a>>,
     archive_name: &str,
     password: sevenz_rust2::Password,
     progress: &Arc<AtomicUsize>,
     cancelled: &AtomicBool,
     report: &mut TransferReport,
 ) -> Result<ArchiveOutcome<Option<String>>, ArchiveError> {
-    let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
+    let mut session =
+        ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
     let password_supplied = !password.is_empty();
     let mut archive =
         sevenz_rust2::ArchiveReader::new(reader, password).map_err(sevenz_decode_error)?;

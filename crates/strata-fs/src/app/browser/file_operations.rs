@@ -8,8 +8,8 @@ use std::{
 use crate::{
     model::{FileEntry, Location},
     services::{
-        ArchiveFormat, CompressRequest, CreateDirectoryRequest, CreateFileRequest, DeleteRequest,
-        ExtractRequest, ItemIdentity, MoveRecord, OperationEvent, OperationProvider,
+        ArchiveFormat, ArchiveMembers, CompressRequest, CreateDirectoryRequest, CreateFileRequest,
+        DeleteRequest, ExtractRequest, ItemIdentity, MoveRecord, OperationEvent, OperationProvider,
         OperationRequestId, PasteItem, PasteRequest, PlaceEntryRequest, RenameRecord,
         RenameRequest, RestoreRequest, RestoreSource, RestoreTrashItem, TransferConflict,
         TransferReport, TypedPath, validate_basename,
@@ -526,6 +526,35 @@ impl Browser {
         created_destination: bool,
         password: Option<String>,
     ) {
+        self.start_extract(|id| ExtractRequest {
+            id,
+            entry,
+            destination,
+            created_destination,
+            password,
+            members: None,
+        });
+    }
+
+    /// Extracts only `members` of the archive `entry`, each placed in `destination` directly.
+    pub fn extract_members(
+        self: &Rc<Self>,
+        entry: FileEntry,
+        destination: Location,
+        members: ArchiveMembers,
+        password: Option<String>,
+    ) {
+        self.start_extract(|id| ExtractRequest {
+            id,
+            entry,
+            destination,
+            created_destination: false,
+            password,
+            members: Some(members),
+        });
+    }
+
+    fn start_extract(self: &Rc<Self>, request: impl FnOnce(OperationRequestId) -> ExtractRequest) {
         let Some(provider) = self.available_operation_provider() else {
             return;
         };
@@ -534,13 +563,7 @@ impl Browser {
         };
         self.archive_operation.set(true);
         let load = provider.extract(
-            ExtractRequest {
-                id: request_id,
-                entry,
-                destination,
-                created_destination,
-                password,
-            },
+            request(request_id),
             self.operation_callback(request_id, false, HashSet::new()),
         );
         self.install_operation_load(request_id, load);

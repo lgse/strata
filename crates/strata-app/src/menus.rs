@@ -415,6 +415,27 @@ fn preview_text_model(has_selection: bool, can_select_all: bool) -> MenuModel {
     MenuModel::new().section(Section::new([copy, select_all]))
 }
 
+/// The context menu of the items selected in an archive's preview.
+#[derive(Clone, Copy, Debug)]
+struct ArchiveMembersTarget;
+
+pub(crate) fn open_archive_members(app: &mut App, at: Point, tx: &mut Tx) {
+    let Some((entry, _)) = crate::archive::members::picked(app) else {
+        return;
+    };
+    let typing = Hints::of(shell::preferences(app));
+    let model = MenuModel::new().section(Section::new([
+        EXTRACT.item(typing),
+        EXTRACT_TO.hint(key::EXTRACT_PICKED.shown()).item(typing),
+    ]));
+    crate::preview::arm_focus_handoff(app, tx);
+    crate::file_providers::clear_menu(app);
+    app.menu.send_to.clear();
+    let target = MenuTarget::Other(Rc::new(ArchiveMembersTarget));
+    app.menu.show_other(entry.display_name, target, at, model);
+    tx.focus("menu-menu", false);
+}
+
 pub(crate) fn is_preview_text_menu(app: &App) -> bool {
     matches!(
         app.menu.state.target(),
@@ -440,6 +461,17 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
             },
             tx,
         );
+        return;
+    }
+    if let MenuTarget::Other(other) = &target
+        && other.downcast_ref::<ArchiveMembersTarget>().is_some()
+    {
+        crate::preview::focus_archive_tree(app, tx);
+        match &*action {
+            "extract" => crate::archive::members::extract_here(app, tx),
+            "extract-to" => crate::archive::members::extract_to(app),
+            _ => {}
+        }
         return;
     }
     if crate::custom_actions::is_menu_action(&action) {
@@ -480,7 +512,7 @@ fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
     app.menu.closing_at = Some(tx.clock());
     crate::file_providers::clear_menu(app);
     app.menu.send_to.clear();
-    if let MenuTarget::Other(other) = target
+    if let MenuTarget::Other(other) = &target
         && let Some(preview_target) = other.downcast_ref::<PreviewTextTarget>()
     {
         crate::preview::dismiss_text_menu(
@@ -493,6 +525,10 @@ fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
             },
             tx,
         );
+    } else if let MenuTarget::Other(other) = &target
+        && other.downcast_ref::<ArchiveMembersTarget>().is_some()
+    {
+        crate::preview::focus_archive_tree(app, tx);
     }
 }
 

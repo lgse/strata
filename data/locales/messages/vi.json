@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "Đích giải nén phải là đường dẫn cục bộ",
   "Extract one archive at a time": "Mỗi lần chỉ giải nén một tệp nén",
   "Extract the archive here / to a typed folder": "Giải nén tại đây / vào thư mục được nhập",
+  "Extract the archive items selected in the preview": "Giải nén các mục lưu trữ được chọn trong bản xem trước",
   "Extract the archive to a folder": "Giải nén vào một thư mục",
   "Extracted entries remain in “%{folder}”.": "Các mục đã giải nén vẫn nằm trong “%{folder}”.",
   "Extracting archive %{current} of %{total}": "Đang giải nén tệp nén %{current} / %{total}",

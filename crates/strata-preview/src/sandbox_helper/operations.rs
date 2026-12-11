@@ -20,6 +20,8 @@ pub(super) struct Request<'a> {
     pub(super) value: &'a str,
     pub(super) media_backend: MediaPreviewBackend,
     pub(super) start_tick: u32,
+    /// A media preview's audio-only duration from an earlier decode, so it skips probing.
+    pub(super) known_audio_us: Option<u64>,
     pub(super) secret_fd: Option<RawFd>,
 }
 
@@ -100,14 +102,19 @@ fn convert_image(request: &Request<'_>) -> Result<(), String> {
 }
 
 fn preview_media(request: &Request<'_>) -> Result<(), String> {
-    let audio_only = request.operation == "preview-audio";
+    let known = match request.known_audio_us {
+        Some(duration_us) => media::Known::Audio { duration_us },
+        None => media::Known::Probe {
+            audio_only: request.operation == "preview-audio",
+        },
+    };
     media::run(
         request.input,
         request.output,
         request.value,
         request.media_backend,
         request.start_tick,
-        audio_only,
+        known,
     )
 }
 

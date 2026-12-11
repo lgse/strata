@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "압축 풀기 대상은 로컬 경로여야 합니다",
   "Extract one archive at a time": "압축 파일은 한 번에 하나씩 푸세요",
   "Extract the archive here / to a typed folder": "여기에 / 입력한 폴더에 압축 풀기",
+  "Extract the archive items selected in the preview": "미리보기에서 선택한 압축 파일 항목 풀기",
   "Extract the archive to a folder": "폴더에 압축 풀기",
   "Extracted entries remain in “%{folder}”.": "압축을 푼 항목은 “%{folder}”에 남아 있습니다.",
   "Extracting archive %{current} of %{total}": "압축 파일 %{total}개 중 %{current}번째 압축 푸는 중",

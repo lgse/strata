@@ -19,7 +19,8 @@ use super::{
     ArchiveError, copy_with_big_buf,
     fixtures::{
         COMPRESSION_STAGE, FixtureMember, HomeTrashGuard, compress_bytes, stages,
-        tempdir_on_home_device, test_file_entry, write_members, write_zip_stored,
+        tempdir_on_home_device, test_file_entry, write_7z_entries, write_members,
+        write_tar_entries, write_zip_stored,
     },
 };
 use crate::{
@@ -32,9 +33,9 @@ use crate::{
     },
     model::Location,
     services::{
-        ArchiveFormat, CompressRequest, ExtractRequest, KeptCause, KeptItem, LoadHandle,
-        OperationEvent, OperationProvider, OperationRequestId, PasswordFailure, RenameCause,
-        RenamedItem, ReplacedOriginal, SkippedItem, SpecialKind, TransferConflict,
+        ArchiveFormat, ArchiveMembers, CompressRequest, ExtractRequest, KeptCause, KeptItem,
+        LoadHandle, OperationEvent, OperationProvider, OperationRequestId, PasswordFailure,
+        RenameCause, RenamedItem, ReplacedOriginal, SkippedItem, SpecialKind, TransferConflict,
     },
     test_support::ASYNC_MAIN_CONTEXT_DEFAULT,
 };
@@ -100,6 +101,7 @@ fn extract_request(id: u64, archive: &Path, dest: &Path) -> ExtractRequest {
         destination: Location::local(dest),
         created_destination: false,
         password: None,
+        members: None,
     }
 }
 

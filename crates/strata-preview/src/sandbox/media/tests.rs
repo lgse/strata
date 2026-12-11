@@ -18,6 +18,7 @@ fn src(path: PathBuf) -> SandboxedMedia {
         backend: MediaPreviewBackend::Software,
         input_owner: None,
         audio_only: false,
+        known_audio_duration_us: None,
     }
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 mod batch;
+pub(crate) mod members;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -12,7 +13,7 @@ use strata_core::{
 };
 use strata_fs::{
     app::BrowserEvent,
-    services::{PasswordFailure, TransferReport},
+    services::{ArchiveMembers, PasswordFailure, TransferReport},
 };
 
 use crate::{
@@ -23,15 +24,21 @@ use crate::{
     slots::{Heard, Listener, Part, Place, Scope, Setup, TabKey},
 };
 
-struct PasswordTarget {
+/// An extraction: the archive, where to, and the members picked in it (`None`: all of them).
+#[derive(Clone)]
+struct ExtractJob {
     entry: FileEntry,
     destination: Location,
+    members: Option<ArchiveMembers>,
+}
+
+struct PasswordTarget {
+    job: ExtractJob,
     navigate_after_extract: Option<Location>,
 }
 
 struct PasswordForm {
-    entry: FileEntry,
-    destination: Location,
+    job: ExtractJob,
     navigate_after_extract: Option<Location>,
     password: TextEdit,
     revealed: bool,
@@ -45,8 +52,7 @@ impl PasswordForm {
         let mut password = TextEdit::new("").secure();
         password.focused = true;
         Self {
-            entry: target.entry,
-            destination: target.destination,
+            job: target.job,
             navigate_after_extract: target.navigate_after_extract,
             password,
             revealed: false,
@@ -69,7 +75,7 @@ pub(crate) struct Archive {
     pending_destination: Option<Location>,
     pending_select: Vec<String>,
     extract_destination: Option<Location>,
-    pending_extract_retry: Option<(FileEntry, Location)>,
+    pending_extract_retry: Option<ExtractJob>,
     pending_navigate: Option<Location>,
     batch: Option<batch::Batch>,
 }
@@ -127,10 +133,10 @@ fn extract_password_retry(password_failure: Option<PasswordFailure>) -> Option<b
     password_failure.map(|failure| failure == PasswordFailure::Incorrect)
 }
 
-fn record_password_retry(archive: &mut Archive, entry: &FileEntry, destination: &Location) {
-    let supports = ArchiveFormat::from_extension(&entry.display_name)
+fn record_password_retry(archive: &mut Archive, job: &ExtractJob) {
+    let supports = ArchiveFormat::from_extension(&job.entry.display_name)
         .is_some_and(|format| format.supports_password());
-    archive.pending_extract_retry = supports.then(|| (entry.clone(), destination.clone()));
+    archive.pending_extract_retry = supports.then(|| job.clone());
 }
 
 fn extract_here(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
@@ -200,10 +206,29 @@ pub(crate) fn extract_entry_to(
 }
 
 fn begin_extract(app: &mut App, entry: FileEntry, destination: Location, tx: &mut Tx) {
-    app.archive.extract_destination = Some(destination.clone());
-    record_password_retry(&mut app.archive, &entry, &destination);
+    let job = ExtractJob {
+        entry,
+        destination,
+        members: None,
+    };
+    run_extract(app, job, None, tx);
+}
+
+fn run_extract(app: &mut App, job: ExtractJob, password: Option<String>, tx: &mut Tx) {
+    app.archive.extract_destination = Some(job.destination.clone());
+    record_password_retry(&mut app.archive, &job);
     shell::publish(app);
-    app.browser.extract(entry, destination, false, None);
+    let ExtractJob {
+        entry,
+        destination,
+        members,
+    } = job;
+    match members {
+        Some(members) => app
+            .browser
+            .extract_members(entry, destination, members, password),
+        None => app.browser.extract(entry, destination, false, password),
+    }
     shell::settle(app, tx);
 }
 
@@ -295,7 +320,7 @@ pub(crate) fn on_operation_failed(
     let retry = archive.pending_extract_retry.take();
     let navigate_after_extract = archive.pending_navigate.take();
     let prompt = retry.zip(extract_password_retry(password_failure));
-    let Some(((entry, destination), invalid_password)) = prompt else {
+    let Some((job, invalid_password)) = prompt else {
         return batch::on_archive_failed(app, detail, tx);
     };
     if let Some(batch) = &mut app.archive.batch {
@@ -304,8 +329,7 @@ pub(crate) fn on_operation_failed(
     open_password_dialog(
         app,
         PasswordTarget {
-            entry,
-            destination,
+            job,
             navigate_after_extract,
         },
         invalid_password,
@@ -366,22 +390,16 @@ fn submit(app: &mut App, tx: &mut Tx) {
         tx.focus(view::password_key(form.generation), false);
         return;
     }
-    let entry = form.entry.clone();
-    let destination = form.destination.clone();
+    let job = form.job.clone();
     let navigate = form.navigate_after_extract.clone();
     let password = form.password.text.clone();
     form.wipe_secret();
     app.archive.open = false;
-    app.archive.extract_destination = Some(destination.clone());
     app.archive.pending_navigate = navigate;
     if let Some(batch) = &mut app.archive.batch {
         batch.resume();
     }
-    record_password_retry(&mut app.archive, &entry, &destination);
-    shell::publish(app);
-    app.browser
-        .extract(entry, destination, false, Some(password));
-    shell::settle(app, tx);
+    run_extract(app, job, Some(password), tx);
 }
 
 fn queue_event(event: &BrowserEvent, heard: &mut Heard<'_, App>) {

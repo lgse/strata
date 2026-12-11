@@ -428,3 +428,65 @@ fn compressed_tar_variants_extract_including_concatenated_streams() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn picked_members_land_directly_relative_to_their_folder() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let files: [(&str, &[u8]); 4] = [
+        ("top.txt", b"t"),
+        ("docs/a.txt", b"a"),
+        ("docs/sub/b.txt", b"b"),
+        ("docs/subway.txt", b"w"),
+    ];
+    let (zip, tar, sz) = (
+        root.path().join("p.zip"),
+        root.path().join("p.tar.gz"),
+        root.path().join("p.7z"),
+    );
+    write_zip_stored(&zip, &files)?;
+    let tar_files = files.map(|(name, bytes)| (tar::EntryType::Regular, name, bytes));
+    write_tar_entries(&tar, &tar_files, crate::model::ArchiveCompression::Gzip)?;
+    write_7z_entries(&sz, &files)?;
+    // (folder, picked names, top-level names landed, files landed)
+    type Pick<'a> = (
+        &'a str,
+        &'a [&'a str],
+        &'a [&'a str],
+        &'a [(&'a str, &'a [u8])],
+    );
+    let picks: [Pick<'_>; 3] = [
+        (
+            "docs",
+            &["a.txt", "sub"],
+            &["a.txt", "sub"],
+            &[("a.txt", b"a"), ("sub/b.txt", b"b")],
+        ),
+        ("", &["top.txt"], &["top.txt"], &[("top.txt", b"t")]),
+        // A pick that climbs out of its folder takes nothing.
+        ("docs", &["../top.txt"], &[], &[]),
+    ];
+    for archive in [&zip, &tar, &sz] {
+        for (folder, names, top, landed) in picks {
+            let dest = tempfile::tempdir()?;
+            let members = ArchiveMembers {
+                folder: folder.into(),
+                names: names.iter().map(|name| (*name).to_owned()).collect(),
+            };
+            let events = run_extraction(ExtractRequest {
+                members: Some(members),
+                ..extract_request(30, archive, dest.path())
+            });
+            let case = format!("{archive:?} {folder}/{names:?}: {events:?}");
+            assert!(
+                matches!(events.last(), Some(OperationEvent::Extracted { .. })),
+                "{case}"
+            );
+            assert_eq!(entry_names(dest.path())?, top, "{case}");
+            for (path, bytes) in landed {
+                assert_eq!(fs::read(dest.path().join(path))?, *bytes, "{case}");
+            }
+        }
+    }
+    Ok(())
+}

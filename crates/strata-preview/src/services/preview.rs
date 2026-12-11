@@ -81,6 +81,8 @@ pub struct SandboxedMedia {
     pub input_owner: Option<PreviewInputLease>,
     /// Audio-name hint: skip attached pictures, but preserve any real video found by the probe.
     pub audio_only: bool,
+    /// Set once a decode found only audio, this long: later decodes (seeks) skip probing again.
+    pub known_audio_duration_us: Option<u64>,
 }
 
 impl SandboxedMedia {

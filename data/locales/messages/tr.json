@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "Ayıklama hedefi yerel bir yol olmalıdır",
   "Extract one archive at a time": "Her seferinde bir arşiv ayıklayın",
   "Extract the archive here / to a typed folder": "Arşivi buraya / yazılan klasöre ayıkla",
+  "Extract the archive items selected in the preview": "Önizlemede seçilen arşiv öğelerini ayıkla",
   "Extract the archive to a folder": "Arşivi bir klasöre ayıkla",
   "Extracted entries remain in “%{folder}”.": "Ayıklanan girdiler “%{folder}” içinde kaldı.",
   "Extracting archive %{current} of %{total}": "Arşiv ayıklanıyor: %{current} / %{total}",

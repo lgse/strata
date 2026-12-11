@@ -179,6 +179,9 @@ fn spawn_helper(
     );
     if let Some(start_tick) = start_tick {
         command.arg(start_tick.to_string());
+        if let Some(duration_us) = source.known_audio_duration_us {
+            command.arg(duration_us.to_string());
+        }
     }
     command
         .stdin(Stdio::null())
