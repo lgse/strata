@@ -1628,5 +1628,14 @@
   "The terminal emulator for opening folders and running commands.": "用于打开文件夹和运行命令的终端模拟器。",
   "The command line to start the terminal, including any arguments.": "启动终端的命令行，包括任何参数。",
   "e.g. st -f mono": "例如：st -f mono",
-  "settings_keywords.terminal": "终端 模拟器 控制台 shell 命令 提示符 自定义 自动 检测"
+  "settings_keywords.terminal": "终端 模拟器 控制台 shell 命令 提示符 自定义 自动 检测",
+  "Calculate size": "计算大小",
+  "Current folder": "当前文件夹",
+  "Selected folder": "已选文件夹",
+  "Selected file": "已选文件",
+  "Selected items": "已选项目",
+  "FREE SPACE": "可用空间",
+  "SELECTED ITEMS": "已选项目",
+  "Calculating size": "正在计算大小",
+  "+%{count} more": "另外 %{count} 项"
 }

@@ -1175,5 +1175,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "« %{name} » ne s’y trouve plus, le déplacement n’a donc pas pu être rétabli. L’original remplacé est toujours dans la corbeille.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être annulé. Leurs originaux remplacés sont toujours dans la corbeille.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Les éléments déplacés ne s’y trouvent plus, le déplacement n’a donc pas pu être rétabli. Leurs originaux remplacés sont toujours dans la corbeille.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Ouvrez Réglages → Diagnostics pour vérifier le bac à sable d’aperçu."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Ouvrez Réglages → Diagnostics pour vérifier le bac à sable d’aperçu.",
+  "Calculate size of the selection, or the current folder": "Calculer la taille de la sélection ou du dossier actuel",
+  "Can’t calculate size here": "Impossible de calculer la taille ici"
 }

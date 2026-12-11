@@ -1628,5 +1628,14 @@
   "The terminal emulator for opening folders and running commands.": "Эмулятор терминала для открытия папок и запуска команд.",
   "The command line to start the terminal, including any arguments.": "Командная строка для запуска терминала, включая аргументы.",
   "e.g. st -f mono": "напр. st -f mono",
-  "settings_keywords.terminal": "терминал эмулятор консоль оболочка команда приглашение пользовательский автоматически определение"
+  "settings_keywords.terminal": "терминал эмулятор консоль оболочка команда приглашение пользовательский автоматически определение",
+  "Calculate size": "Подсчитать размер",
+  "Current folder": "Текущая папка",
+  "Selected folder": "Выбранная папка",
+  "Selected file": "Выбранный файл",
+  "Selected items": "Выбранные элементы",
+  "FREE SPACE": "СВОБОДНОЕ МЕСТО",
+  "SELECTED ITEMS": "ВЫБРАННЫЕ ЭЛЕМЕНТЫ",
+  "Calculating size": "Вычисление размера",
+  "+%{count} more": "Ещё %{count}"
 }

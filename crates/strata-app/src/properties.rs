@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 mod actions;
-mod measure;
+pub(crate) mod measure;
 mod media;
 mod permissions;
-mod rows;
+pub(crate) mod rows;
 #[cfg(test)]
 mod tests;
 mod view;

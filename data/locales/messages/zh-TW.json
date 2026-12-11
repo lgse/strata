@@ -1175,5 +1175,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” 已不在該位置，因此無法重做移動。被取代的原始項目仍在垃圾桶中。",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "已移動的項目已不在該位置，因此無法復原移動。被取代的原始項目仍在垃圾桶中。",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移動的項目已不在該位置，因此無法重做移動。被取代的原始項目仍在垃圾桶中。",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 請開啟「設定」→「診斷」檢查預覽沙盒。"
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 請開啟「設定」→「診斷」檢查預覽沙盒。",
+  "Calculate size of the selection, or the current folder": "計算所選項目或目前資料夾的大小",
+  "Can’t calculate size here": "無法在此計算大小"
 }

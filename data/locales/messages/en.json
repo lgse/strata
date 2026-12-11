@@ -1175,5 +1175,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Open Settings → Diagnostics to check the preview sandbox."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Open Settings → Diagnostics to check the preview sandbox.",
+  "Calculate size of the selection, or the current folder": "Calculate size of the selection, or the current folder",
+  "Can’t calculate size here": "Can’t calculate size here"
 }

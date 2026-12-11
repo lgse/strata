@@ -1628,5 +1628,14 @@
   "The terminal emulator for opening folders and running commands.": "The terminal emulator for opening folders and running commands.",
   "The command line to start the terminal, including any arguments.": "The command line to start the terminal, including any arguments.",
   "e.g. st -f mono": "e.g. st -f mono",
-  "settings_keywords.terminal": "terminal emulator console shell command prompt custom auto detect"
+  "settings_keywords.terminal": "terminal emulator console shell command prompt custom auto detect",
+  "Calculate size": "Calculate size",
+  "Current folder": "Current folder",
+  "Selected folder": "Selected folder",
+  "Selected file": "Selected file",
+  "Selected items": "Selected items",
+  "FREE SPACE": "FREE SPACE",
+  "SELECTED ITEMS": "SELECTED ITEMS",
+  "Calculating size": "Calculating size",
+  "+%{count} more": "+%{count} more"
 }

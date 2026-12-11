@@ -1628,5 +1628,14 @@
   "The terminal emulator for opening folders and running commands.": "Der Terminalemulator zum Öffnen von Ordnern und Ausführen von Befehlen.",
   "The command line to start the terminal, including any arguments.": "Die Befehlszeile zum Starten des Terminals, einschließlich aller Argumente.",
   "e.g. st -f mono": "z. B. st -f mono",
-  "settings_keywords.terminal": "Terminal Emulator Konsole Shell Befehl Eingabeaufforderung benutzerdefiniert automatisch erkennen"
+  "settings_keywords.terminal": "Terminal Emulator Konsole Shell Befehl Eingabeaufforderung benutzerdefiniert automatisch erkennen",
+  "Calculate size": "Größe berechnen",
+  "Current folder": "Aktueller Ordner",
+  "Selected folder": "Ausgewählter Ordner",
+  "Selected file": "Ausgewählte Datei",
+  "Selected items": "Ausgewählte Elemente",
+  "FREE SPACE": "FREIER SPEICHER",
+  "SELECTED ITEMS": "AUSGEWÄHLTE ELEMENTE",
+  "Calculating size": "Größe wird berechnet",
+  "+%{count} more": "+%{count} weitere"
 }

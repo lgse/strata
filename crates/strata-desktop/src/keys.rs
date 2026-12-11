@@ -50,7 +50,7 @@ pub const TEXT_EDITING: [(Command, &str); 6] = [
     (bindings::REDO, "text.redo"),
 ];
 
-pub const DIRECT_IN_DEFAULT: [Command; 27] = [
+pub const DIRECT_IN_DEFAULT: [Command; 28] = [
     bindings::OPEN_WITH,
     bindings::MOVE_TO,
     bindings::COPY_TO,
@@ -58,6 +58,7 @@ pub const DIRECT_IN_DEFAULT: [Command; 27] = [
     bindings::ACTIONS_COMPRESS,
     bindings::ACTIONS_EXTRACT,
     bindings::ACTIONS_EXTRACT_TO,
+    bindings::ACTIONS_SIZE,
     bindings::ACTIONS_TERMINAL,
     bindings::SORT_BY_NAME,
     bindings::SORT_BY_MODIFIED,

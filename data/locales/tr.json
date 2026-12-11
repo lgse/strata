@@ -1628,5 +1628,14 @@
   "The terminal emulator for opening folders and running commands.": "Klasör açmak ve komut çalıştırmak için kullanılacak uçbirim öykünücüsünü belirler.",
   "The command line to start the terminal, including any arguments.": "Uçbirimi başlatacak komut satırını argümanlarıyla birlikte belirler.",
   "e.g. st -f mono": "ör. st -f mono",
-  "settings_keywords.terminal": "uçbirim terminal öykünücü emülatör konsol kabuk komut istemi özel otomatik algıla"
+  "settings_keywords.terminal": "uçbirim terminal öykünücü emülatör konsol kabuk komut istemi özel otomatik algıla",
+  "Calculate size": "Boyutu hesapla",
+  "Current folder": "Geçerli klasör",
+  "Selected folder": "Seçili klasör",
+  "Selected file": "Seçili dosya",
+  "Selected items": "Seçili öğeler",
+  "FREE SPACE": "BOŞ ALAN",
+  "SELECTED ITEMS": "SEÇİLİ ÖĞELER",
+  "Calculating size": "Boyut hesaplanıyor",
+  "+%{count} more": "+%{count} daha"
 }

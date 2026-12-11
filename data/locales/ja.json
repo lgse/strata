@@ -1628,5 +1628,14 @@
   "The terminal emulator for opening folders and running commands.": "フォルダーを開いたりコマンドを実行したりするターミナルエミュレーター。",
   "The command line to start the terminal, including any arguments.": "引数を含む、ターミナルを起動するコマンドライン。",
   "e.g. st -f mono": "例: st -f mono",
-  "settings_keywords.terminal": "ターミナル エミュレーター コンソール シェル コマンド プロンプト カスタム 自動 検出"
+  "settings_keywords.terminal": "ターミナル エミュレーター コンソール シェル コマンド プロンプト カスタム 自動 検出",
+  "Calculate size": "サイズを計算",
+  "Current folder": "現在のフォルダー",
+  "Selected folder": "選択したフォルダー",
+  "Selected file": "選択したファイル",
+  "Selected items": "選択した項目",
+  "FREE SPACE": "空き容量",
+  "SELECTED ITEMS": "選択した項目",
+  "Calculating size": "サイズを計算中",
+  "+%{count} more": "ほか %{count} 件"
 }
