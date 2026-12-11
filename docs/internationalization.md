@@ -19,8 +19,8 @@ user-defined names, or the locale environment inherited by other programs.
   regenerate their embedded catalogs with
   `python3 scripts/installer_messages.py --write`.
 
-Locales are `en`, `fr`, `hu`, `de`, `es`, `ja`, `pt-BR`, `ko`, `vi`, `it`, `tr`,
-`ru`, `zh-CN`, and `zh-TW`.
+Locales are `en`, `pl`, `fr`, `hu`, `de`, `es`, `ja`, `pt-BR`, `ko`, `vi`, `it`,
+`tr`, `ru`, `zh-CN`, and `zh-TW`.
 JSON keys normally contain the original English message. Semantic keys are used
 for grammatical count forms and calendar data, and for an English word that needs
 a different translation in one context. Those context keys are prefixed with their

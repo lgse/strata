@@ -236,5 +236,22 @@
     "Files submitted to {device}: {count}. KDE Connect handles transfer progress and results.": "已向 {device} 送出 {count} 個檔案。KDE Connect 負責傳輸進度與結果。",
     "Invalid provider request.": "無效的提供者請求。",
     "Unsupported provider method.": "不支援的提供者方法。"
+  },
+  "pl": {
+    "Device": "Urządzenie",
+    "Select regular files, without folders or symbolic links.": "Zaznacz zwykłe pliki, bez folderów i dowiązań symbolicznych.",
+    "KDE Connect did not respond in time.": "KDE Connect nie odpowiedział na czas.",
+    "Too many devices to fit in Strata's device menu.": "Zbyt wiele urządzeń, aby zmieściły się w menu urządzeń programu Strata.",
+    "KDE Connect is unavailable or the device list changed.": "KDE Connect jest niedostępny lub lista urządzeń uległa zmianie.",
+    "The device is unavailable or file sharing was disabled.": "Urządzenie jest niedostępne lub udostępnianie plików zostało wyłączone.",
+    "KDE Connect did not confirm the submission. Check your device before retrying.": "KDE Connect nie potwierdził przesłania. Przed ponowną próbą sprawdź urządzenie.",
+    "This device menu expired. Reopen the right-click menu.": "To menu urządzeń wygasło. Otwórz ponownie menu kontekstowe.",
+    "The selected files changed. Reopen the right-click menu.": "Zaznaczone pliki uległy zmianie. Otwórz ponownie menu kontekstowe.",
+    "One or more selected files cannot be read.": "Nie można odczytać co najmniej jednego zaznaczonego pliku.",
+    "The selected device disconnected or file sharing was disabled.": "Zaznaczone urządzenie zostało rozłączone lub udostępnianie plików zostało wyłączone.",
+    "The selected files are no longer available.": "Zaznaczone pliki nie są już dostępne.",
+    "Files submitted to {device}: {count}. KDE Connect handles transfer progress and results.": "Pliki przesłane do {device}: {count}. Postępem i wynikami przesyłania zarządza KDE Connect.",
+    "Invalid provider request.": "Nieprawidłowe żądanie dostawcy.",
+    "Unsupported provider method.": "Nieobsługiwana metoda dostawcy."
   }
 }

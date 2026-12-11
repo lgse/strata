@@ -166,5 +166,17 @@
     "Items opened in LocalSend: {count}. Choose a device there to send them.": "已在 LocalSend 中開啟 {count} 個項目。請在其中選擇裝置進行傳送。",
     "Invalid provider request.": "無效的提供者請求。",
     "Unsupported provider method.": "不支援的提供者方法。"
+  },
+  "pl": {
+    "LocalSend could not be started.": "Nie można uruchomić LocalSend.",
+    "LocalSend closed before it opened the selection.": "LocalSend zamknął się przed otwarciem zaznaczenia.",
+    "This LocalSend menu expired. Reopen the right-click menu.": "To menu LocalSend wygasło. Otwórz ponownie menu kontekstowe.",
+    "The selected items changed. Reopen the right-click menu.": "Zaznaczone elementy uległy zmianie. Otwórz ponownie menu kontekstowe.",
+    "One or more selected items cannot be read.": "Nie można odczytać co najmniej jednego zaznaczonego elementu.",
+    "LocalSend is not installed in a system directory.": "LocalSend nie jest zainstalowany w katalogu systemowym.",
+    "The selected items are no longer available.": "Zaznaczone elementy nie są już dostępne.",
+    "Items opened in LocalSend: {count}. Choose a device there to send them.": "Elementy otwarte w LocalSend: {count}. Wybierz tam urządzenie, aby je wysłać.",
+    "Invalid provider request.": "Nieprawidłowe żądanie dostawcy.",
+    "Unsupported provider method.": "Nieobsługiwana metoda dostawcy."
   }
 }

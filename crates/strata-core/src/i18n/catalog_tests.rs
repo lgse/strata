@@ -2,8 +2,9 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-const LOCALES: [&str; 14] = [
-    "en", "fr", "hu", "de", "es", "ja", "pt-BR", "ko", "vi", "it", "tr", "ru", "zh-CN", "zh-TW",
+const LOCALES: [&str; 15] = [
+    "en", "fr", "hu", "de", "es", "ja", "pt-BR", "ko", "vi", "it", "tr", "ru", "pl", "zh-CN",
+    "zh-TW",
 ];
 
 fn placeholders(text: &str) -> BTreeSet<&str> {

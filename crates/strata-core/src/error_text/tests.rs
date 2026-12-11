@@ -11,6 +11,7 @@ fn error_details_continue_in_lower_case_only_where_the_language_does() {
         ("tr", "İzin reddedildi", "izin reddedildi"),
         ("tr", "Isı sınırı aşıldı", "ısı sınırı aşıldı"),
         ("pt-BR", "HTTP 404", "HTTP 404"),
+        ("pl", "Odmowa dostępu", "odmowa dostępu"),
         ("de", "Zugriff verweigert", "Zugriff verweigert"),
         ("en", "Permission denied", "Permission denied"),
     ] {

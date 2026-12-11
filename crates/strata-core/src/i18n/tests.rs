@@ -15,12 +15,14 @@ fn locale_resolution_plurals_and_language_serialization() {
         ("", "zh_HK.UTF-8", "", "en_US", "zh-TW"),
         ("zh-Hans", "", "", "en_US.UTF-8", "zh-CN"),
         ("", "", "", "tr_TR.UTF-8", "tr"),
+        ("", "", "", "pl_PL.UTF-8", "pl"),
         ("", "", "", "unsupported", "en"),
     ] {
         assert_eq!(resolve_locale(lang_env, all, msg, lang), exp);
     }
     for (choice, locale) in [
         (Language::English, "en"),
+        (Language::Polish, "pl"),
         (Language::BrazilianPortuguese, "pt-BR"),
         (Language::SimplifiedChinese, "zh-CN"),
     ] {
@@ -38,6 +40,11 @@ fn locale_resolution_plurals_and_language_serialization() {
         ("ru", 2, "few"),
         ("ru", 11, "many"),
         ("ru", 21, "one"),
+        ("pl", 1, "one"),
+        ("pl", 5, "many"),
+        ("pl", 12, "many"),
+        ("pl", 21, "many"),
+        ("pl", 22, "few"),
         ("fr", 0, "one"),
         ("fr", 2, "other"),
         ("en", 0, "other"),
@@ -118,6 +125,7 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
         ("fr", 60_000, "60\u{202f}000 fichiers"),
         ("hu", 3_000, "3\u{a0}000 fájl"),
         ("tr", 3_000, "3.000 dosya"),
+        ("pl", 3_000, "3\u{a0}000 plików"),
     ] {
         assert_eq!(count_in(loc, "files", n), exp);
     }
