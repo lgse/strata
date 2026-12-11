@@ -21,6 +21,7 @@ use crate::{
     compress::{self, CompressAttempt},
     custom_actions,
     shell::tabs::{shown_tab, tabs},
+    size_calculator::{self, OpenAttempt as SizeAttempt},
     tab_strip, terminal,
 };
 
@@ -211,6 +212,7 @@ pub(super) fn arm_actions(app: &mut App, folder_only: bool) {
                 (ACTIONS_COMPRESS, "Compress\u{2026}"),
                 (ACTIONS_EXTRACT, "Extract here"),
                 (ACTIONS_EXTRACT_TO, "Extract to\u{2026}"),
+                (ACTIONS_SIZE, "Calculate size"),
             ]
             .map(|(step, action)| (key_catalog::label(&Keys::One(step.shown())), tr(action))),
         );
@@ -239,10 +241,18 @@ fn complete_lettered_action(app: &mut App, press: &KeyPress, tx: &mut Tx) -> boo
         run_action_extract(app, tx);
     } else if press.is(ACTIONS_EXTRACT_TO) {
         run_action_extract_to(app, tx);
+    } else if press.is(ACTIONS_SIZE) {
+        open_action_size(app, tx);
     } else {
         return false;
     }
     true
+}
+
+fn open_action_size(app: &mut App, tx: &mut Tx) {
+    if size_calculator::open_for_focus(app) == SizeAttempt::Unavailable {
+        app.tenxer.flash.show(tr("Can’t calculate size here"), tx);
+    }
 }
 
 fn open_action_terminal(app: &mut App, tx: &mut Tx) {

@@ -1175,5 +1175,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” 항목이 더 이상 그 위치에 없어 이동을 다시 실행할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "이동한 항목이 더 이상 그 위치에 없어 이동을 실행 취소할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "이동한 항목이 더 이상 그 위치에 없어 이동을 다시 실행할 수 없습니다. 대체된 원본은 아직 휴지통에 있습니다.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 설정 → 진단에서 미리보기 샌드박스를 확인하세요."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 설정 → 진단에서 미리보기 샌드박스를 확인하세요.",
+  "Calculate size of the selection, or the current folder": "선택한 항목 또는 현재 폴더의 크기 계산",
+  "Can’t calculate size here": "여기에서는 크기를 계산할 수 없습니다"
 }

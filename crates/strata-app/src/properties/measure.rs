@@ -40,12 +40,12 @@ impl SizeProgressThrottle {
     }
 }
 
-pub(super) fn size_label(summary: &DirectorySummary) -> String {
+pub(crate) fn size_label(summary: &DirectorySummary) -> String {
     let prefix = if summary.truncated() { "≥ " } else { "" };
     format!("{prefix}{}", file_size(summary.total_size))
 }
 
-pub(super) fn directory_counts_label(summary: &DirectorySummary) -> String {
+pub(crate) fn directory_counts_label(summary: &DirectorySummary) -> String {
     let prefix = if summary.truncated() { "≥ " } else { "" };
     rust_i18n::t!(
         "%{files}, %{folders}",
@@ -55,7 +55,7 @@ pub(super) fn directory_counts_label(summary: &DirectorySummary) -> String {
     .into_owned()
 }
 
-pub(super) fn measurement_warning_text(summary: &DirectorySummary) -> Option<String> {
+pub(crate) fn measurement_warning_text(summary: &DirectorySummary) -> Option<String> {
     let mut reasons = Vec::new();
     if summary.issues.unreadable {
         reasons.push(tr("Some folders or entries couldn't be read."));

@@ -299,6 +299,7 @@ cursor or **v** then motion → **y** / **x** → **h** / **l** / **g h** / **g 
 | **; t** | Open a terminal in the keyboard-focused folder |
 | **; c** | Compress the selection (or the focused item) |
 | **; e** / **; E** | Extract the archive here / to a folder typed in the footer |
+| **; s** | Calculate size of the selection, or the current folder |
 | **.** / **Ctrl+H** / **Ctrl+.** | Show or hide hidden files |
 | **, a** / **, m** / **, s** / **, e** | Sort by name / modified / size / type. Shift reverses. |
 | **Ctrl+Z** | Undo the last file operation |
@@ -325,7 +326,7 @@ folder changes before the digit, it flashes `Folder changed` and runs nothing.
 
 **; t** opens a terminal in the keyboard-focused folder, the pane holding the
 cursor, whatever the cursor or selection is on. After the actions, the panel
-lists **; .**, this command, **; c**, **; e**, and **; E**. In Trash and other non-local places it flashes
+lists **; .**, this command, **; c**, **; e**, **; E**, and **; s**. In Trash and other non-local places it flashes
 `Can’t open a terminal here`. **Ctrl+Alt+T** in regular mode keeps its own rule and prefers a
 single selected folder.
 
@@ -340,6 +341,13 @@ not a local archive extracts nothing and flashes `Can’t extract these items`.
 `Extract one archive at a time`. One item that is not a local archive flashes
 `Not an archive` for either chord. Empty folders flash `Nothing to compress` /
 `Nothing to extract`.
+
+**; s** opens the size calculator popup showing total size and available drive
+space: it measures the filled selection (listing each selected item's size when
+more than one item is filled), or the keyboard-focused folder when nothing is
+filled. In Recent with nothing filled it flashes `Can’t calculate size here`.
+In regular mode the command ships unbound and can be assigned in Settings →
+Keyboard Shortcuts.
 
 **M** (`move to ›`) and **C** (`copy to ›`) fix the fill, or the cursor item
 when nothing is filled, when the prompt opens; **Up** / **Down** choose among the

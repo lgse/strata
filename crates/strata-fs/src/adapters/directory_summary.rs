@@ -6,7 +6,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -188,6 +188,8 @@ struct MeasurementBudget {
     on_progress: Box<dyn Fn(DirectorySummary)>,
     stopped: Arc<AtomicBool>,
     nested_mounts: HashSet<PathBuf>,
+    pseudo_mounts: HashSet<PathBuf>,
+    inside_pseudo: bool,
     lane: RefCell<LaneState>,
     spare_reads: Cell<usize>,
 }
@@ -207,6 +209,8 @@ impl MeasurementBudget {
             on_progress: Box::new(on_progress),
             stopped: Arc::default(),
             nested_mounts: mounts.nested,
+            pseudo_mounts: mounts.pseudo,
+            inside_pseudo: mounts.inside_pseudo,
             lane: RefCell::new(LaneState::Unlaned),
             spare_reads: Cell::new(mounts.parallel_reads),
         }
@@ -287,11 +291,21 @@ impl MeasurementBudget {
                 .path()
                 .is_some_and(|path| self.nested_mounts.contains(&path))
     }
+
+    fn is_pseudo_mount(&self, file: &gio::File) -> bool {
+        !self.pseudo_mounts.is_empty()
+            && file.is_native()
+            && file
+                .path()
+                .is_some_and(|path| self.pseudo_mounts.contains(&path))
+    }
 }
 
 #[derive(Default)]
 struct WalkMounts {
     nested: HashSet<PathBuf>,
+    pseudo: HashSet<PathBuf>,
+    inside_pseudo: bool,
     parallel_reads: usize,
 }
 
@@ -303,9 +317,16 @@ impl WalkMounts {
             return Self::default();
         };
         let mounts = mount_watch::latest();
+        let inside_pseudo = mounts.is_kernel_pseudo_fs(&root_path);
+        let pseudo: HashSet<_> = mounts
+            .kernel_pseudo_mounts()
+            .filter(|point| *point != root_path && point.starts_with(&root_path))
+            .map(Path::to_path_buf)
+            .collect();
         let nested: HashSet<_> = mounts
             .points()
             .filter(|(_, point)| *point != root_path && point.starts_with(&root_path))
+            .filter(|(_, point)| !pseudo.contains(*point))
             .map(|(_, point)| point.to_path_buf())
             .collect();
         let parallel_reads = if nested.is_empty() && !mounts.is_remote_share(&root_path) {
@@ -315,6 +336,8 @@ impl WalkMounts {
         };
         Self {
             nested,
+            pseudo,
+            inside_pseudo,
             parallel_reads,
         }
     }
@@ -786,7 +809,8 @@ async fn measure_entry(scope: &WalkScope, info: gio::FileInfo) -> DirectorySumma
     let is_hidden = scope.hidden_ancestor || info_is_hidden(&info);
     let mut summary = DirectorySummary {
         item_count: 1,
-        total_size: if info.file_type() == gio::FileType::Regular
+        total_size: if !budget.inside_pseudo
+            && info.file_type() == gio::FileType::Regular
             && info.has_attribute(gio::FILE_ATTRIBUTE_STANDARD_SIZE)
         {
             info.size().max(0) as u64
@@ -827,7 +851,9 @@ async fn measure_subtree(
     is_hidden: bool,
     budget: &Rc<MeasurementBudget>,
 ) -> DirectorySummary {
-    if budget.is_nested_mount(file) {
+    if budget.is_pseudo_mount(file) {
+        DirectorySummary::default()
+    } else if budget.is_nested_mount(file) {
         measure_nested_mount(file, child_depth, is_hidden, budget.clone()).await
     } else {
         measure_directory_children(file, child_depth, is_hidden, budget.clone()).await

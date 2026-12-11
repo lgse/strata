@@ -1628,5 +1628,14 @@
   "The terminal emulator for opening folders and running commands.": "A mappák megnyitásához és parancsok futtatásához használt terminálemulátor.",
   "The command line to start the terminal, including any arguments.": "A terminál indítására szolgáló parancssor, az argumentumaival együtt.",
   "e.g. st -f mono": "pl. st -f mono",
-  "settings_keywords.terminal": "terminál emulátor konzol shell parancs parancssor egyéni automatikus felismerés"
+  "settings_keywords.terminal": "terminál emulátor konzol shell parancs parancssor egyéni automatikus felismerés",
+  "Calculate size": "Méret kiszámítása",
+  "Current folder": "Aktuális mappa",
+  "Selected folder": "Kijelölt mappa",
+  "Selected file": "Kijelölt fájl",
+  "Selected items": "Kijelölt elemek",
+  "FREE SPACE": "SZABAD HELY",
+  "SELECTED ITEMS": "KIJELÖLT ELEMEK",
+  "Calculating size": "Méret kiszámítása",
+  "+%{count} more": "+%{count} további"
 }

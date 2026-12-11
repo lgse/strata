@@ -1628,5 +1628,14 @@
   "The terminal emulator for opening folders and running commands.": "Emulator terminala używany do otwierania folderów i uruchamiania poleceń.",
   "The command line to start the terminal, including any arguments.": "Polecenie uruchamiające terminal wraz z argumentami.",
   "e.g. st -f mono": "np. st -f mono",
-  "settings_keywords.terminal": "terminal emulator konsola powłoka wiersz poleceń niestandardowe automatyczne wykrywanie"
+  "settings_keywords.terminal": "terminal emulator konsola powłoka wiersz poleceń niestandardowe automatyczne wykrywanie",
+  "Calculate size": "Oblicz rozmiar",
+  "Current folder": "Bieżący folder",
+  "Selected folder": "Zaznaczony folder",
+  "Selected file": "Zaznaczony plik",
+  "Selected items": "Zaznaczone elementy",
+  "FREE SPACE": "WOLNE MIEJSCE",
+  "SELECTED ITEMS": "ZAZNACZONE ELEMENTY",
+  "Calculating size": "Obliczanie rozmiaru",
+  "+%{count} more": "+%{count} więcej"
 }

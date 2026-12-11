@@ -1175,5 +1175,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” artık orada değil, bu yüzden taşıma yinelenemedi. Değiştirilen özgün öğe hala Çöp Kutusunda.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Taşınan öğeler artık orada değil, bu yüzden taşıma geri alınamadı. Değiştirilen özgün öğeler hala Çöp Kutusunda.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Taşınan öğeler artık orada değil, bu yüzden taşıma yinelenemedi. Değiştirilen özgün öğeler hala Çöp Kutusunda.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Önizleme korumalı alanını denetlemek için Ayarlar → Tanılama'yı açın."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Önizleme korumalı alanını denetlemek için Ayarlar → Tanılama'yı açın.",
+  "Calculate size of the selection, or the current folder": "Seçimin veya geçerli klasörün boyutunu hesapla",
+  "Can’t calculate size here": "Burada boyut hesaplanamıyor"
 }

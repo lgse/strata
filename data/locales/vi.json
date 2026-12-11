@@ -1628,5 +1628,14 @@
   "The terminal emulator for opening folders and running commands.": "Trình giả lập terminal dùng để mở thư mục và chạy lệnh.",
   "The command line to start the terminal, including any arguments.": "Dòng lệnh để khởi động terminal, bao gồm mọi đối số.",
   "e.g. st -f mono": "ví dụ: st -f mono",
-  "settings_keywords.terminal": "terminal trình giả lập console shell lệnh dấu nhắc tự chọn tự động phát hiện"
+  "settings_keywords.terminal": "terminal trình giả lập console shell lệnh dấu nhắc tự chọn tự động phát hiện",
+  "Calculate size": "Tính kích thước",
+  "Current folder": "Thư mục hiện tại",
+  "Selected folder": "Thư mục đã chọn",
+  "Selected file": "Tệp đã chọn",
+  "Selected items": "Mục đã chọn",
+  "FREE SPACE": "DUNG LƯỢNG TRỐNG",
+  "SELECTED ITEMS": "MỤC ĐÃ CHỌN",
+  "Calculating size": "Đang tính kích thước",
+  "+%{count} more": "+%{count} mục nữa"
 }

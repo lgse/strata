@@ -85,6 +85,7 @@ mod run;
 mod settings_dialog;
 mod shortcuts;
 mod sidebar;
+mod size_calculator;
 mod sort;
 mod tab_strip;
 mod tenxer;
@@ -141,6 +142,7 @@ slots::parts! {
     terminal: terminal::Terminal,
     preview: preview::Preview,
     properties: properties::Properties,
+    size_calculator: size_calculator::SizeCalculator,
     drive_dialogs: drive_dialogs::DriveDialogs,
     settings_dialog: settings_dialog::SettingsDialog,
     dnd: dnd::Dnd,

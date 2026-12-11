@@ -7,32 +7,32 @@ use strata_components::dialog::keep_words_whole;
 use strata_kit::{look::Look, typography::gtk_ui};
 
 /// The side padding of every section.
-pub(super) const PAD_X: f32 = 20.0;
+pub(crate) const PAD_X: f32 = 20.0;
 /// A detail label's least width, and the gap before its value.
 const LABEL_MIN_W: f32 = 90.0;
 const LABEL_GAP: f32 = 12.0;
 const ROW_MIN_H: f32 = 28.0;
 /// The gap GTK's body box left between sections.
-pub(super) const SECTION_GAP: f32 = 12.0;
+pub(crate) const SECTION_GAP: f32 = 12.0;
 
 /// The interface font at `em`, one GTK line tall.
-pub(super) fn font(look: &Look, em: f32, weight: f32) -> TextStyle {
+pub(crate) fn font(look: &Look, em: f32, weight: f32) -> TextStyle {
     gtk_ui(look.kit.ty.ui, em, weight)
 }
 
 /// The small bold caps of row labels and section titles (`.properties-row-label`, 0.76em).
-pub(super) fn label_font(look: &Look) -> TextStyle {
+pub(crate) fn label_font(look: &Look) -> TextStyle {
     font(look, 0.76, 700.0)
 }
 
 /// The faint rules between rows (`alpha(@strata_border, 0.18)`).
-pub(super) fn rule(look: &Look) -> Color {
+pub(crate) fn rule(look: &Look) -> Color {
     let border = look.kit.c.std_border;
     look.kit.alpha(border, border.a * 0.18)
 }
 
 /// A block of detail rows (`.properties-details`), each ruled off from the next.
-pub(super) fn details(look: &Look, key: String, rows: Vec<El>) -> El {
+pub(crate) fn details(look: &Look, key: String, rows: Vec<El>) -> El {
     let count = rows.len();
     let ruled = rows.into_iter().enumerate().map(|(index, row)| {
         if index + 1 < count {
@@ -52,7 +52,7 @@ pub(super) fn details(look: &Look, key: String, rows: Vec<El>) -> El {
         .children(ruled)
 }
 
-pub(super) struct DetailRow<'a> {
+pub(crate) struct DetailRow<'a> {
     heading: &'a str,
     value: &'a str,
     description: Option<&'a str>,
@@ -61,7 +61,7 @@ pub(super) struct DetailRow<'a> {
 }
 
 impl<'a> DetailRow<'a> {
-    pub(super) fn new(heading: &'a str, value: &'a str) -> Self {
+    pub(crate) fn new(heading: &'a str, value: &'a str) -> Self {
         Self {
             heading,
             value,
@@ -71,23 +71,23 @@ impl<'a> DetailRow<'a> {
         }
     }
 
-    pub(super) fn description(mut self, description: &'a str) -> Self {
+    pub(crate) fn description(mut self, description: &'a str) -> Self {
         self.description = Some(description);
         self
     }
 
-    pub(super) fn maybe_suffix(mut self, suffix: Option<El>) -> Self {
+    pub(crate) fn maybe_suffix(mut self, suffix: Option<El>) -> Self {
         self.suffix = suffix;
         self
     }
 
-    pub(super) fn selectable(mut self, selectable: bool) -> Self {
+    pub(crate) fn selectable(mut self, selectable: bool) -> Self {
         self.selectable = selectable;
         self
     }
 
     /// The label, then the value on one line cut in the middle (`.properties-row`).
-    pub(super) fn build(self, look: &Look) -> El {
+    pub(crate) fn build(self, look: &Look) -> El {
         let kit = &look.kit;
         let mut val = text(self.value.to_owned())
             .label(self.value.to_owned())
