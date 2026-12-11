@@ -10,7 +10,7 @@ to these catalogs.
 | --- | --- | --- |
 | `lucide/` | 110 Lucide interface and generic file-type icons, `strata-*.svg` | [Lucide](https://github.com/lucide-icons/lucide) 1.35.0 (with Strata's curation and edits). |
 | `catppuccin/` | 354 Catppuccin file-type icons for code, language and config files, `strata-ctp-*.svg` | [catppuccin/vscode-icons](https://github.com/catppuccin/vscode-icons) `b6915da9f6889b683a110aa747de96c2820a537d` (v1.26.0), `icons/css-variables/`. |
-| `lucide-extra/` | 11 additional Lucide icons, `strata-kit-<lucide name>.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/1.35.0/icons/<name>.svg` (tag `1.35.0`), byte for byte apart from the filename. SHA-256 below. |
+| `lucide-extra/` | 12 additional Lucide icons, `strata-kit-<lucide name>.svg` | `https://raw.githubusercontent.com/lucide-icons/lucide/1.35.0/icons/<name>.svg` (tag `1.35.0`), byte for byte apart from the filename. SHA-256 below. |
 | `own/` | `strata-kit-chevron-left` and `-up` (Strata's Lucide chevron-right and -down turned half a turn), `strata-kit-folder-filled` (Strata's Lucide folder filled at 92 % for badged folders), and `strata-logo` (Strata's monochrome brand mark) | This repository |
 
 ### `lucide-extra/` files
@@ -27,6 +27,7 @@ Fetched read-only from the tag above, checked to be plain SVGs (`path`, `line`, 
 | `strata-kit-link.svg` | `link` | `4f3237183dcaabfac92f4e94c776a9a9e45c3c5e77a921061a6b34b61eb5413f` |
 | `strata-kit-menu.svg` | `menu` | `af6491988ac1ba30dc5414f485bc48713e957e1edb0fbef4a0dd8691c3c21598` |
 | `strata-kit-repeat.svg` | `repeat` | `6b67b8707e6a3107a1ccad48716bd93fc5e95e8d91f2bff5eec64f62cc7dfc4b` |
+| `strata-kit-rotate-ccw.svg` | `rotate-ccw` | `622685386ab4017eabfde01cd74550a20b1924df233b353f73b6b155371f2afd` |
 | `strata-kit-rotate-cw.svg` | `rotate-cw` | `ddcfe6d87240475946935e77411cd4d15a06f3d28a9b921bafed224ebe953668` |
 | `strata-kit-scan.svg` | `scan` | `c77f0e634b2451a14a262a59b61d75bbcea3994b16eeba1f5753e86b33282a4d` |
 | `strata-kit-zoom-in.svg` | `zoom-in` | `91206ae20013e2c84f2f5d09db5a7200f11698a84fc4e857b06fab2ce7c933f1` |

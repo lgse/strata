@@ -333,6 +333,7 @@ icon_names! {
     /// Zoom out.
     ZoomOut = "zoom_out" => line!(r#"<circle cx="7" cy="7" r="4.5"/><path d="M13.5 13.5l-3.3-3.3M5 7h4"/>"#),
     Rotate = "rotate" => line!(r#"<path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.5V5h2.5"/>"#),
+    RotateLeft = "rotate-left" => line!(r#"<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5V5h-2.5"/>"#),
     /// Fit to the window.
     Fit = "fit" => line!(r#"<rect x="5" y="5" width="6" height="6" rx="0.5"/><path d="M2.5 5V2.5H5M11 2.5h2.5V5M13.5 11v2.5H11M5 13.5H2.5V11"/>"#),
 

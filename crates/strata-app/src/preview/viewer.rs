@@ -510,6 +510,7 @@ impl Viewer {
             }
             Self::Code(code) => code.poll(tx),
             Self::Document(doc) => doc.poll(clock, look, tx),
+            Self::Image(img) => img.viewport.tick_picture_rotation(look.animations, tx),
             _ => false,
         }
     }
