@@ -617,7 +617,7 @@ header, and sidebar rows so their heights stay aligned.
 2. Wire live reading and updates in `crates/strata-app/src/settings/` and its UI control
    in `crates/strata-app/src/settings_dialog/`. Do not add behavior initialization to a
    Settings page.
-3. Add localized strings and `settings_keywords.<id>` entries across all fourteen catalogs
+3. Add localized strings and `settings_keywords.<id>` entries across all fifteen catalogs
    under `data/locales/`.
 4. Test the effective behavior with a saved non-default value before opening Settings, a
    live change across windows, and any relevant view rebuild. Test both directions; a
