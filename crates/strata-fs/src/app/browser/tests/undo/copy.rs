@@ -65,3 +65,28 @@ fn copy_undo_records_actual_destinations_preserves_prior_stack_and_handles_parti
     fail_replay_after(UndoEntry::Copy(vec![first.clone(), second.clone()]), &first);
     assert_eq!(pending_undo_entry(), Some(UndoEntry::Copy(vec![second])));
 }
+
+#[test]
+fn copy_undo_keeps_recorded_order_of_the_destinations_still_present() {
+    use crate::app::browser::undo::{push_pending_undo, retain_replay_locations};
+
+    let browser = operating_browser();
+    let recorded = ["a", "b", "c", "d"].map(|name| loc(&format!("/fixture/dest/{name}.txt")));
+    push_pending_undo(UndoEntry::Copy(recorded.to_vec()));
+    let (generation, _) = browser.pending_undo_copy().expect("ok");
+
+    let present = [
+        recorded[3].clone(),
+        loc("/fixture/dest/unrecorded.txt"),
+        recorded[1].clone(),
+    ];
+    retain_replay_locations(false, generation, &present);
+
+    assert_eq!(
+        pending_undo_entry(),
+        Some(UndoEntry::Copy(vec![
+            recorded[1].clone(),
+            recorded[3].clone()
+        ]))
+    );
+}
