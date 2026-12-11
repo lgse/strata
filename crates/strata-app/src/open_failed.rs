@@ -270,6 +270,7 @@ pub(crate) fn set_mount_runner(app: &mut App, runner: Option<mounting::MountRunn
 
 #[cfg(test)]
 pub(crate) use mounting::MountRunner;
+pub(crate) use mounting::mount_then;
 
 fn reported(
     browser: &Browser,

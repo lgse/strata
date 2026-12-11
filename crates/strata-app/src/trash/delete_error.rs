@@ -127,7 +127,8 @@ fn show_partial_operation_failure_for_tab(app: &mut App, failure: PartialFailure
     }
     let admin = blocker
         .as_ref()
-        .and_then(|blocker| delete_admin_action(origin_tab, blocker));
+        .and_then(|blocker| administrator_retry_target(blocker, administrator_access_available()))
+        .map(|location| delete_admin_action(origin_tab, location));
     let reveal = blocker.map(delete_reveal_action);
     let has_retry = !retry.entries.is_empty();
     let retry = has_retry.then(|| delete_retry_action(origin_tab, retry.entries));
@@ -184,22 +185,15 @@ fn delete_retry_action(origin_tab: TabKey, entries: Vec<FileEntry>) -> ErrorActi
     })
 }
 
-/// Offered when a nested item refused the delete for lack of permission: the same top-level
-/// folder retried through `admin://`, where GVfs asks polkit before deleting.
-fn delete_admin_action(origin_tab: TabKey, blocker: &DeleteBlocker) -> Option<ErrorAction> {
-    let location = administrator_retry_target(blocker, administrator_access_available())?;
-    Some(ErrorAction::new(
-        tr("Delete as Administrator"),
-        move |app: &mut App, _| {
-            // A nested failure means the failed root is a folder.
-            super::show_for_tab(
-                app,
-                origin_tab,
-                vec![administrator_entry(&location)],
-                Kind::Permanent,
-            );
-        },
-    ))
+/// Retries the failed top-level folder through `admin://`. GVfs mounts that per client and asks
+/// polkit while mounting, so the confirmation follows the mount.
+fn delete_admin_action(origin_tab: TabKey, location: Location) -> ErrorAction {
+    ErrorAction::new(tr("Delete as Administrator"), move |app: &mut App, _| {
+        let entry = administrator_entry(&location);
+        crate::open_failed::mount_then(app, location.clone(), move |app, _| {
+            super::show_for_tab(app, origin_tab, vec![entry], Kind::Permanent);
+        });
+    })
 }
 
 fn administrator_retry_target(blocker: &DeleteBlocker, available: bool) -> Option<Location> {
@@ -209,6 +203,7 @@ fn administrator_retry_target(blocker: &DeleteBlocker, available: bool) -> Optio
     Location::local(&blocker.root).as_administrator()
 }
 
+/// Only a nested failure offers the retry, so the failed root is a folder.
 fn administrator_entry(location: &Location) -> FileEntry {
     let name = location.display_name();
     FileEntry {

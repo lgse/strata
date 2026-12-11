@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashSet, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, path::PathBuf, rc::Rc};
 
 use rune::{Key, KeyEvent, Mods};
 use strata_core::model::Location;
@@ -13,12 +13,14 @@ use strata_fs::{
 };
 
 use super::{
-    DeleteErrorRetry, Failed, REVEAL_NAME_CHARS, administrator_entry, administrator_retry_target,
-    completed_with_errors, reveal_accessible_label, reveal_label, show_partial_operation_failure,
+    DeleteErrorRetry, Failed, REVEAL_NAME_CHARS, administrator_retry_target, completed_with_errors,
+    delete_admin_action, reveal_accessible_label, reveal_label, show_partial_operation_failure,
 };
 use crate::{
-    App, error_dialog,
+    App,
+    error_dialog::{self, Error},
     host::offscreen::Offscreen,
+    open_failed::{self, MountRunner},
     shell,
     test_support::{PATIENCE, hosted, send_key},
     trash::tests::{click_role_named, select, wait_dialog_title, wait_no_dialog},
@@ -89,8 +91,63 @@ fn administrator_retry_targets_the_denied_root_only_when_admin_access_exists() {
             "denied={denied} available={available}"
         );
     }
-    let entry = administrator_entry(&admin);
-    assert!(entry.is_directory() && entry.location == admin);
+}
+
+#[test]
+fn administrator_retry_mounts_admin_before_confirming_the_delete() {
+    hosted(
+        MODULE,
+        "administrator_retry_mounts_admin_before_confirming_the_delete",
+        run_administrator_retry,
+    );
+}
+
+fn run_administrator_retry(mut host: Offscreen) {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let start = Location::local(fixture.path());
+    host.app().open(start.clone());
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().location_at(0).as_ref() == Some(&start)
+    }));
+    let admin = Location::uri("admin:///srv/volumes");
+    let mounts: Rc<RefCell<Vec<Location>>> = Rc::default();
+    let retry_with = |host: &mut Offscreen, granted: bool| {
+        let seen = Rc::clone(&mounts);
+        let runner: MountRunner = Rc::new(move |location, _, _| {
+            seen.borrow_mut().push(location);
+            Box::pin(async move {
+                if granted {
+                    return Ok(None);
+                }
+                Err(glib::Error::new(
+                    gio::IOErrorEnum::PermissionDenied,
+                    "Not authorized",
+                ))
+            })
+        });
+        let target = admin.clone();
+        let before = mounts.borrow().len();
+        host.runtime().update(move |app: &mut App, _| {
+            open_failed::set_mount_runner(app, Some(runner));
+            let action = delete_admin_action(shell::tabs::shown_tab(app), target);
+            let failure = Error::delete_failure("volumes/pg: Permission denied", None, None);
+            error_dialog::show(app, failure.with_admin_retry(Some(action)));
+        });
+        wait_dialog_title(host, "Completed with errors");
+        click_button(host, "Delete as Administrator");
+        assert!(host.run_until(PATIENCE, |_| mounts.borrow().len() > before));
+        while host.turn() {}
+    };
+
+    retry_with(&mut host, false);
+    wait_no_dialog(&mut host);
+
+    retry_with(&mut host, true);
+    let confirm = wait_dialog_title(&mut host, "Permanently delete 1 item?");
+    assert!(confirm.texts.iter().any(|text| text == "volumes"));
+    assert_eq!(*mounts.borrow(), [admin.clone(), admin]);
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    wait_no_dialog(&mut host);
 }
 
 #[test]
