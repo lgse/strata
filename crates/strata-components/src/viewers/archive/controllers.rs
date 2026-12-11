@@ -6,33 +6,23 @@ use crate::collection::element::{
     Activation, Ctx, Effect, Flow, Intent, KeyController, KeyInput, PointerController,
     PointerInput, PointerPhase,
 };
-use crate::collection::keyboard::{
-    Command, KeyMap, KeySettings, Keyboard, Letters, Target, Vertical,
-};
-use crate::contract::Direction;
+use crate::collection::keyboard::{Command, KeyMap, KeySettings, Keyboard, Letters, Target};
+use crate::collection::selection::Extend;
+use crate::contract::{Direction, Rect};
+
+/// How far (points) a press must travel before it drags its rows.
+const DRAG_THRESHOLD: f32 = rune::drag_out::DRAG_THRESHOLD;
 
 /// How far (points) a release may land from its press and still click: Rune's click slop.
 const CLICK_SLOP: f32 = 4.0;
 
 pub fn key_map() -> KeyMap {
     let mut map = KeyMap::default_map();
-    let targets = [
-        Target::Step(Direction::Up),
-        Target::Step(Direction::Down),
-        Target::Step(Direction::Left),
-        Target::Step(Direction::Right),
-        Target::First,
-        Target::Last,
-        Target::Page(Vertical::Up),
-        Target::Page(Vertical::Down),
-    ];
-    for t in targets {
-        map.unbind(Command::Extend(t));
-    }
-    map.unbind(Command::Nudge(Direction::Left))
+    // Left and Right leave and enter folders; Escape belongs to the host.
+    map.unbind(Command::Extend(Target::Step(Direction::Left)))
+        .unbind(Command::Extend(Target::Step(Direction::Right)))
+        .unbind(Command::Nudge(Direction::Left))
         .unbind(Command::Nudge(Direction::Right))
-        .unbind(Command::Toggle)
-        .unbind(Command::SelectAll)
         .unbind(Command::Clear);
     map
 }
@@ -55,37 +45,82 @@ pub struct ArchivePointer {
     pressed: Option<usize>,
 }
 
+impl ArchivePointer {
+    /// Selects the row unless the selection already holds it.
+    fn hold(cx: &mut Ctx<'_>, index: usize) {
+        if !cx.selection().is_selected_at(cx.source, index) {
+            cx.apply(|sel, src| sel.select_only(src, index));
+        }
+    }
+
+    fn menu(input: &PointerInput, cx: &mut Ctx<'_>) -> Flow {
+        let Some(i) = input.hit.index.filter(|&i| i < cx.source.len()) else {
+            return Flow::Pass;
+        };
+        Self::hold(cx, i);
+        cx.emit(Effect::Intent(Intent::ContextMenu {
+            target: Some(cx.source.entry(i).id),
+            anchor: Rect::new(input.window.x, input.window.y, 0.0, 0.0),
+        }));
+        Flow::Handled
+    }
+
+    fn drag(&mut self, input: &PointerInput, cx: &mut Ctx<'_>) {
+        let far = input.travel.x.abs().max(input.travel.y.abs()) > DRAG_THRESHOLD;
+        let Some(i) = self.pressed.filter(|&i| far && i < cx.source.len()) else {
+            return;
+        };
+        self.pressed = None;
+        Self::hold(cx, i);
+        cx.emit(Effect::Intent(Intent::BeginDrag {
+            ids: cx.selection().selected_ids(cx.source),
+            window: input.window,
+        }));
+    }
+
+    fn release(&mut self, input: &PointerInput, cx: &mut Ctx<'_>) {
+        let pressed = self.pressed.take();
+        let still = input.travel.x.abs() <= CLICK_SLOP && input.travel.y.abs() <= CLICK_SLOP;
+        let Some(i) = input.hit.index.filter(|&i| {
+            pressed == Some(i)
+                && still
+                && !input.cancelled
+                && input.clicks == 1
+                && i < cx.source.len()
+        }) else {
+            return;
+        };
+        if input.mods.ctrl {
+            cx.apply(|sel, src| sel.toggle(src, i));
+            return;
+        }
+        if input.mods.shift {
+            cx.apply(|sel, src| sel.extend_to(src, i, Extend::Replace));
+            return;
+        }
+        cx.apply(|sel, src| sel.select_only(src, i));
+        let entry = cx.source.entry(i);
+        if entry.kind.is_folder_like() {
+            cx.emit(Effect::Intent(Intent::Activate {
+                id: entry.id,
+                how: Activation::Click,
+            }));
+        }
+    }
+}
+
 impl PointerController for ArchivePointer {
     fn pointer(&mut self, input: &PointerInput, cx: &mut Ctx<'_>) -> Flow {
+        if input.button == PointerButton::Secondary && input.phase == PointerPhase::Down {
+            return Self::menu(input, cx);
+        }
         if input.button != PointerButton::Primary {
             return Flow::Pass;
         }
         match input.phase {
-            PointerPhase::Down => {
-                self.pressed = input.hit.index;
-            }
-            PointerPhase::Move => {}
-            PointerPhase::Up => {
-                let pressed = self.pressed.take();
-                let still =
-                    input.travel.x.abs() <= CLICK_SLOP && input.travel.y.abs() <= CLICK_SLOP;
-                if let Some(i) = input.hit.index
-                    && pressed == Some(i)
-                    && still
-                    && !input.cancelled
-                    && input.clicks == 1
-                    && i < cx.source.len()
-                {
-                    cx.apply(|sel, src| sel.select_only(src, i));
-                    let entry = cx.source.entry(i);
-                    if entry.kind.is_folder_like() {
-                        cx.emit(Effect::Intent(Intent::Activate {
-                            id: entry.id,
-                            how: Activation::Click,
-                        }));
-                    }
-                }
-            }
+            PointerPhase::Down => self.pressed = input.hit.index,
+            PointerPhase::Move => self.drag(input, cx),
+            PointerPhase::Up => self.release(input, cx),
         }
         Flow::Handled
     }

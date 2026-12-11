@@ -12,7 +12,7 @@ use super::{
     file_size,
 };
 use crate::collection::element::{
-    Activation, Ctx, Effect, Hit, Intent, PointerController, PointerInput, PointerPhase, Region,
+    Ctx, Effect, Hit, Intent, PointerController, PointerInput, PointerPhase, Region,
 };
 use crate::collection::keyboard::{Command, Target};
 use crate::collection::selection::Selection;
@@ -103,62 +103,114 @@ fn listing_navigation_pointer_and_key_map() {
     ids.dedup();
     assert!(ids.len() == 6 && ids.iter().all(|&id| id > 7_000_000));
 
-    let click = |p: &mut ArchivePointer,
-                 sel: &mut Selection,
-                 idx: usize,
-                 mods: Mods,
-                 clicks: u32,
-                 travel: f32| {
+    // Presses at row `idx` with `mods`, moving `travel` before an optional release; returns what was asked.
+    let gesture = |p: &mut ArchivePointer,
+                   sel: &mut Selection,
+                   (idx, button, mods, clicks): (usize, PointerButton, Mods, u32),
+                   travel: f32,
+                   release: bool| {
         let g = UniformRows::new(l.len(), 24.0, 300.0);
         let at = Point::new(40.0, 24.0 * idx as f32 + 12.0);
         let hit = Hit {
             index: Some(idx),
             region: Region::Name,
         };
-        let (mut down, mut up) = (
-            PointerInput::new(PointerPhase::Down, PointerButton::Primary, at, hit),
-            PointerInput::new(PointerPhase::Up, PointerButton::Primary, at, hit),
-        );
-        (down.mods, down.clicks, up.mods, up.clicks, up.travel) =
-            (mods, clicks, mods, clicks, Point::new(travel, 0.0));
+        let input = |phase| {
+            let mut input = PointerInput::new(phase, button, at, hit);
+            (input.mods, input.clicks, input.travel) = (mods, clicks, Point::new(travel, 0.0));
+            input
+        };
         let mut cx = Ctx::new(&l, &g, Rect::new(0.0, 0.0, 300.0, 72.0), 0.0, sel);
-        p.pointer(&down, &mut cx);
-        p.pointer(&up, &mut cx);
-        cx.effects().iter().any(|e| {
-            matches!(
-                e,
-                Effect::Intent(Intent::Activate {
-                    how: Activation::Click,
-                    ..
-                })
-            )
-        })
+        p.pointer(&input(PointerPhase::Down), &mut cx);
+        if travel > 0.0 {
+            p.pointer(&input(PointerPhase::Move), &mut cx);
+        }
+        if release {
+            p.pointer(&input(PointerPhase::Up), &mut cx);
+        }
+        cx.effects()
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Intent(Intent::Activate { id, .. }) => Some(format!("open {}", id.get())),
+                Effect::Intent(Intent::ContextMenu {
+                    target: Some(id), ..
+                }) => Some(format!("menu {}", id.get())),
+                Effect::Intent(Intent::BeginDrag { ids, .. }) => {
+                    Some(format!("drag {}", ids.len()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
     };
-    let (mut p, mut sel) = (ArchivePointer::default(), Selection::new());
-    let shift = Mods {
-        shift: true,
-        ..Mods::default()
-    };
-    assert!(
-        !click(&mut p, &mut sel, 2, Mods::default(), 1, 0.0) && sel.cursor() == Some(l.id_at(2))
+    let id = |i: usize| l.id_at(i).get();
+    let (ctrl, shift) = (
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
     );
-    assert!(click(&mut p, &mut sel, 0, shift, 1, 0.0) && sel.selected_ids(&l) == [l.id_at(0)]);
+    let primary = |i, mods| (i, PointerButton::Primary, mods, 1);
+    let (mut p, mut sel) = (ArchivePointer::default(), Selection::new());
+    // A plain click picks a file and opens a folder; Shift and Ctrl clicks only select.
+    assert!(gesture(&mut p, &mut sel, primary(2, Mods::default()), 0.0, true).is_empty());
+    assert!(gesture(&mut p, &mut sel, primary(0, shift), 0.0, true).is_empty());
+    assert!(gesture(&mut p, &mut sel, primary(1, ctrl), 0.0, true).is_empty());
+    // A secondary press keeps a selection that holds its row, and asks for a menu.
+    let secondary = (0, PointerButton::Secondary, Mods::default(), 1);
+    assert_eq!(
+        gesture(&mut p, &mut sel, secondary, 0.0, false),
+        [format!("menu {}", id(0))]
+    );
+    // Dragging a selected row drags the whole selection, and its release clicks nothing.
+    assert_eq!(
+        gesture(&mut p, &mut sel, primary(2, Mods::default()), 20.0, true),
+        ["drag 2"]
+    );
+    assert_eq!(sel.selected_ids(&l), [l.id_at(0), l.id_at(2)]);
+    let secondary = (1, PointerButton::Secondary, Mods::default(), 1);
+    assert_eq!(
+        gesture(&mut p, &mut sel, secondary, 0.0, false),
+        [format!("menu {}", id(1))]
+    );
+    assert_eq!(sel.selected_ids(&l), [l.id_at(1)]);
+    assert_eq!(
+        gesture(&mut p, &mut sel, primary(0, Mods::default()), 0.0, true),
+        [format!("open {}", id(0))]
+    );
     let (mut p2, mut sel2) = (ArchivePointer::default(), Selection::new());
+    let double = (0, PointerButton::Primary, Mods::default(), 2);
     assert!(
-        !click(&mut p2, &mut sel2, 0, Mods::default(), 2, 0.0)
-            && !click(&mut p2, &mut sel2, 0, Mods::default(), 1, 20.0)
+        gesture(&mut p2, &mut sel2, double, 0.0, true).is_empty()
+            && gesture(&mut p2, &mut sel2, primary(0, Mods::default()), 6.0, true).is_empty()
             && sel2.is_empty()
     );
 
     let map = super::controllers::key_map();
     assert!(
-        map.chords_for(Command::Extend(Target::Step(Direction::Down)))
+        !map.chords_for(Command::Extend(Target::Step(Direction::Down)))
             .is_empty()
-            && map.chords_for(Command::SelectAll).is_empty()
-            && !map.chords_for(Command::Activate).is_empty()
+            && !map.chords_for(Command::SelectAll).is_empty()
+            && map
+                .chords_for(Command::Extend(Target::Step(Direction::Left)))
+                .is_empty()
+            && map.chords_for(Command::Clear).is_empty()
             && !map
                 .chords_for(Command::Select(Target::Step(Direction::Left)))
                 .is_empty()
+    );
+
+    let mut a = ArchiveState::new("t", tree());
+    assert_eq!(a.picked(), None);
+    assert!(a.listing.open(0));
+    a.coll.selection.select_only(&a.listing, 0);
+    a.coll.selection.toggle(&a.listing, 1);
+    assert_eq!(
+        a.picked(),
+        Some(("docs".into(), vec!["api".into(), "guide.md".into()]))
     );
 }
 

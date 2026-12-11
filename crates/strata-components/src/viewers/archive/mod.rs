@@ -18,7 +18,7 @@ use crate::collection::element::{
     Collection, CollectionState, ContentSlot, Describe, Intent, viewport_path,
 };
 use crate::collection::selection::Listing;
-use crate::contract::{Direction, EntrySource};
+use crate::contract::{Direction, EntrySource, Point, Rect};
 use crate::scroll::{Bar, BarLook, BarMode, ScrollFeed};
 
 pub use prompt::{ArchivePrompt, PromptLabels, PromptState};
@@ -156,6 +156,16 @@ impl ArchiveState {
         &self.listing
     }
 
+    /// The folder shown, as its archive path (empty at the root), and the archive names selected
+    /// in it: what an extract or a drag takes. `None` when nothing is selected.
+    pub fn picked(&self) -> Option<(String, Vec<String>)> {
+        let names: Vec<String> = (0..self.listing.len())
+            .filter(|&i| self.coll.selection.is_selected_at(&self.listing, i))
+            .map(|i| self.listing.name(i).to_owned())
+            .collect();
+        (!names.is_empty()).then(|| (self.listing.crumbs().join("/"), names))
+    }
+
     pub fn labels(&self) -> &ArchiveLabels {
         &self.labels
     }
@@ -266,6 +276,11 @@ impl ArchiveState {
                     Heard::Leave
                 }
             }
+            Intent::ContextMenu {
+                target: Some(_),
+                anchor,
+            } => Heard::Pick(Picking::Menu(anchor)),
+            Intent::BeginDrag { window, .. } => Heard::Pick(Picking::Drag(window)),
             _ => Heard::Done,
         }
     }
@@ -275,12 +290,24 @@ enum Heard {
     Done,
     /// Left at the root.
     Leave,
+    Pick(Picking),
+}
+
+/// What the user asked of the selected entries ([`ArchiveState::picked`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Picking {
+    /// Open their context menu here, in window points.
+    Menu(Rect),
+    /// Start dragging them from here, in window points.
+    Drag(Point),
 }
 
 type GetFn<S> = fn(&S) -> &ArchiveState;
 type GetMutFn<S> = fn(&mut S) -> &mut ArchiveState;
 type LeaveFn<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 type BeforeKeysFn<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
+type PickFn<S> = Rc<dyn Fn(&mut S, Picking, &mut Tx)>;
+type DragPhaseFn<S> = Rc<dyn Fn(&mut S, &rune::Drag, &str, &mut Tx) -> bool>;
 
 /// The archive preview: `ArchiveView::new(get, get_mut, look) … .build(s)`. It fills its parent.
 pub struct ArchiveView<S> {
@@ -290,6 +317,8 @@ pub struct ArchiveView<S> {
     letters: bool,
     on_leave: Option<LeaveFn<S>>,
     before_keys: Option<BeforeKeysFn<S>>,
+    on_pick: Option<PickFn<S>>,
+    drag_phase: Option<DragPhaseFn<S>>,
 }
 
 impl<S: 'static> ArchiveView<S> {
@@ -301,7 +330,24 @@ impl<S: 'static> ArchiveView<S> {
             letters: false,
             on_leave: None,
             before_keys: None,
+            on_pick: None,
+            drag_phase: None,
         }
+    }
+
+    /// Hears the rows' drag gestures, so a host can start a system drag from them.
+    pub fn on_drag_phase(
+        mut self,
+        f: impl Fn(&mut S, &rune::Drag, &str, &mut Tx) -> bool + 'static,
+    ) -> Self {
+        self.drag_phase = Some(Rc::new(f));
+        self
+    }
+
+    /// A context menu or drag asked of the selected entries ([`ArchiveState::picked`]).
+    pub fn on_pick(mut self, f: impl Fn(&mut S, Picking, &mut Tx) + 'static) -> Self {
+        self.on_pick = Some(Rc::new(f));
+        self
     }
 
     /// Whether `h j k l` act as the arrows: Strata's Type to search off.
@@ -326,7 +372,7 @@ impl<S: 'static> ArchiveView<S> {
     fn collection(&self, s: &S) -> Collection<S> {
         let (get, get_mut, look) = (self.get, self.get_mut, self.look);
         let scope = get(s).scope.clone();
-        let on_leave = self.on_leave.clone();
+        let (on_leave, on_pick) = (self.on_leave.clone(), self.on_pick.clone());
         let mut coll = Collection::new(
             scope,
             move |s: &S| {
@@ -345,18 +391,30 @@ impl<S: 'static> ArchiveView<S> {
         .settings(controllers::LeftPasses(
             get(s).at_root() && self.on_leave.is_none(),
         ));
+        if let Some(phase) = &self.drag_phase {
+            let phase = phase.clone();
+            coll = coll.on_drag_phase(move |s: &mut S, d, key, tx| phase(s, d, key, tx));
+        }
         if let Some(before) = &self.before_keys {
             let before = before.clone();
             coll = coll.before_keys(move |s: &mut S, e, tx| before(s, e, tx));
         }
         let coll = coll
-            .on_intent(move |s: &mut S, intent, tx| {
-                if let Heard::Leave = get_mut(s).heard(intent, tx)
-                    && let Some(f) = &on_leave
-                {
-                    f(s, tx);
-                }
-            })
+            .on_intent(
+                move |s: &mut S, intent, tx| match get_mut(s).heard(intent, tx) {
+                    Heard::Leave => {
+                        if let Some(f) = &on_leave {
+                            f(s, tx);
+                        }
+                    }
+                    Heard::Pick(picking) => {
+                        if let Some(f) = &on_pick {
+                            f(s, picking, tx);
+                        }
+                    }
+                    Heard::Done => {}
+                },
+            )
             .describe(Describe::new(
                 move |s: &S, rcx| get(s).listing.size(rcx.index).unwrap_or(u64::MAX),
                 move |s: &S, rcx| {
