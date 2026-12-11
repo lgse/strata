@@ -61,7 +61,7 @@ The bundled catalog contains curated Base16 palettes derived from this project, 
 - JetBrains Mono 2.304, unmodified: `crates/strata-kit/fonts/`, with
   [`LICENSE-JetBrains-Mono-OFL-1.1.txt`](crates/strata-kit/fonts/LICENSE-JetBrains-Mono-OFL-1.1.txt).
 - Lucide 1.35.0: the icons under `crates/strata-kit/icons/lucide/`, copied from
-  `data/icons/scalable/actions/`, and eleven more under `crates/strata-kit/icons/lucide-extra/`,
+  `data/icons/scalable/actions/`, and twelve more under `crates/strata-kit/icons/lucide-extra/`,
   taken from the same Lucide tag and renamed `strata-kit-<name>.svg`. The two chevrons under
   `crates/strata-kit/icons/own/` are Lucide chevrons turned half a turn. Licence:
   [`LICENSE-Lucide-ISC.txt`](crates/strata-kit/icons/LICENSE-Lucide-ISC.txt).

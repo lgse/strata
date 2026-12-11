@@ -6,7 +6,7 @@ mod sharpen;
 
 use rune::{Cx, El, ImageCache, KeyEvent, Pixels};
 use strata_components::viewers::{
-    image::{ImageLabels, ImageView},
+    image::{ImageLabels, ImageView, RotationLabels},
     layout::MAX_UPSCALE,
     viewport::{Mode, ViewportState, ZoomKey, ctrl_zero_key, zoom_key},
 };
@@ -31,6 +31,7 @@ pub(super) struct ImageViewer {
     name: String,
     size_px: [u32; 2],
     has_alpha: bool,
+    rotatable: bool,
     sharpen: Option<Sharpen>,
 }
 
@@ -83,8 +84,14 @@ impl ImageViewer {
             name: image_label(entry),
             size_px,
             has_alpha,
+            rotatable: false,
             sharpen,
         })
+    }
+
+    pub(super) fn with_picture_rotation(mut self, enabled: bool) -> Self {
+        self.rotatable = enabled;
+        self
     }
 
     pub(super) fn reset(&mut self) {
@@ -146,6 +153,13 @@ pub(super) fn build_view(
         .drag_source(crate::dnd::binder(app), crate::dnd::preview_drag_source());
     if viewer.sharpen.is_some() {
         view = view.on_zoom(sharpen::zoomed);
+    }
+    if viewer.rotatable {
+        view = view.rotation(RotationLabels {
+            left: tr("Rotate left"),
+            right: tr("Rotate right"),
+            reset: tr("Reset orientation"),
+        });
     }
     view.build(&app.look, cx)
 }

@@ -118,9 +118,16 @@ pub(super) fn zoomed(app: &mut App, report: ZoomReport, tx: &mut Tx) {
 }
 
 pub(in crate::preview) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-    let Some(sharpen) = image_mut(app).and_then(|img| img.sharpen.as_mut()) else {
+    let Some(img) = image_mut(app) else {
         return false;
     };
+    let Some(sharpen) = img.sharpen.as_mut() else {
+        return false;
+    };
+    if img.viewport.mode() != Mode::Free {
+        sharpen.unwant();
+        return false;
+    }
     let Some((edge, at)) = sharpen.wanted else {
         return false;
     };

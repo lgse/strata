@@ -11,7 +11,7 @@ use super::zoom::{
     Mode, ZoomKey, ZoomLimits, ZoomReport, ctrl_zero_key, magnify_factor, mode_level, wheel_factor,
     zoom_about_scroll, zoom_key,
 };
-use super::{Interaction, PanDrag, Viewport, ViewportState, aspect_matches};
+use super::{Interaction, PanDrag, Turn, Viewport, ViewportState, aspect_matches};
 use crate::contract::{Dnd, DragSource};
 
 const DT: f64 = 1.0 / 60.0;
@@ -295,6 +295,52 @@ fn settle(rt: &mut Runtime<App>) {
         rt.frame(DT);
     }
 }
+
+fn step_picture_turn(rt: &mut Runtime<App>, secs: f64) {
+    rt.frame(secs);
+    rt.update(|s, tx| {
+        if !s.view.tick_picture_rotation(true, tx) {
+            tx.live_only();
+        }
+    });
+}
+
+#[test]
+fn picture_turn_stays_clockwise_across_upright_and_settles() {
+    let mut rt = mount(|_| {});
+    let mut previous = 0.0;
+    for _ in 0..4 {
+        rt.update(|s, tx| s.view.turn_picture(Turn::Right, true, tx));
+        step_picture_turn(&mut rt, 0.03);
+        let motion = rt.state.view.picture_motion().unwrap();
+        let angle = motion.angle.get();
+        assert!(previous < angle && angle < motion.to);
+        previous = angle;
+    }
+    assert!(!rt.state.view.picture_is_rotated());
+    step_picture_turn(&mut rt, 0.16);
+    assert!(rt.state.view.picture_motion().is_none());
+    assert_eq!(rt.state.view.mode(), Mode::Fit);
+}
+
+#[test]
+fn picture_reset_takes_the_short_way_and_can_snap() {
+    let mut rt = mount(|_| {});
+    rt.update(|s, tx| s.view.turn_picture(Turn::Left, false, tx));
+    assert!(rt.state.view.picture_is_rotated());
+    assert!(rt.state.view.picture_motion().is_none());
+
+    let from = rt.state.view.rotation();
+    rt.update(|s, tx| s.view.turn_picture(Turn::Reset, true, tx));
+    step_picture_turn(&mut rt, 0.04);
+    let motion = rt.state.view.picture_motion().unwrap();
+    assert!(from < motion.angle.get());
+    assert!(near(motion.to - from, std::f32::consts::FRAC_PI_2));
+    rt.update(|s, tx| assert!(s.view.tick_picture_rotation(false, tx)));
+    assert!(!rt.state.view.picture_is_rotated());
+    assert!(rt.state.view.picture_motion().is_none());
+}
+
 fn ctrl() -> Mods {
     Mods {
         cmd: true,
@@ -453,7 +499,7 @@ fn viewport_live_pan_drag_out_wheel_scale_fixed_and_checkerboard() {
         key_rect(&rt, "vp-content").unwrap(),
     );
     assert!(
-        aspect_matches([67.0, 800.0], &rt.state.pixels)
+        aspect_matches([67.0, 800.0], rt.state.pixels.size().into())
             && chk[0] >= cont[0] - 1e-3
             && chk[1] >= cont[1] - 1e-3
             && chk[0] + chk[2] <= cont[0] + cont[2] + 1e-3
@@ -462,7 +508,8 @@ fn viewport_live_pan_drag_out_wheel_scale_fixed_and_checkerboard() {
     let mismatch = mount(|c| fit_cfg(c, (100, 100), 1.0, true));
     let chk = key_rect(&mismatch, "vp-checker").unwrap();
     assert!(
-        !aspect_matches([67.0, 800.0], &mismatch.state.pixels) && (chk[2] - chk[3]).abs() <= 1.0
+        !aspect_matches([67.0, 800.0], mismatch.state.pixels.size().into())
+            && (chk[2] - chk[3]).abs() <= 1.0
     );
     let opaque = mount(|c| fit_cfg(c, (67, 800), 1.0, false));
     assert!(key_rect(&opaque, "vp-checker").is_none());

@@ -143,6 +143,7 @@ pub(super) const fn index(name: IconName) -> usize {
         IconName::ZoomIn => i::STRATA_KIT_ZOOM_IN,
         IconName::ZoomOut => i::STRATA_KIT_ZOOM_OUT,
         IconName::Rotate => i::STRATA_KIT_ROTATE_CW,
+        IconName::RotateLeft => i::STRATA_KIT_ROTATE_CCW,
         IconName::Fit => i::STRATA_KIT_SCAN,
 
         IconName::Minimize => i::STRATA_MINUS,
