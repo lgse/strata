@@ -135,7 +135,6 @@ impl Error {
         error
     }
 
-    /// The same failed-deletion outcome, also offering to retry the failed items as administrator.
     pub(crate) fn with_admin_retry(mut self, admin: Option<ErrorAction>) -> Self {
         let Some(action) = admin else {
             return self;
@@ -300,7 +299,6 @@ fn act_delete_admin(app: &mut App, tx: &mut Tx) {
     run_delete_action(app, tx, |_, _, admin| admin.as_ref());
 }
 
-/// Chooses one of a failed-deletion dialog's retry, reveal and administrator actions.
 type PickAction = for<'a> fn(
     &'a Option<ErrorAction>,
     &'a Option<ErrorAction>,

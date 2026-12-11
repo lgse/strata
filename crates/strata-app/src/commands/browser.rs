@@ -160,7 +160,6 @@ fn parent(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
-/// The pane menu's route into `admin://` for a readable folder.
 fn open_as_administrator(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     let On::Column(depth) = call.on else {
         return Outcome::Declined;

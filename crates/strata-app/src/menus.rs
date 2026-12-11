@@ -1197,7 +1197,6 @@ pub(crate) struct FolderTarget<'a> {
     pub(crate) can_paste: bool,
     pub(crate) can_open_terminal: bool,
     pub(crate) hidden_shown: bool,
-    /// Whether GIO supports `admin://` (`administrator_access_available`).
     pub(crate) administrator_access: bool,
     pub(crate) typing: Hints,
 }
