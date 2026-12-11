@@ -389,6 +389,7 @@
   "Extract destination must be a local path": "解壓目的地必須為本機路徑",
   "Extract one archive at a time": "一次僅能解壓一個封存檔",
   "Extract the archive here / to a typed folder": "將封存檔解壓至此處／至指定資料夾",
+  "Extract the archive items selected in the preview": "解壓預覽中選取的封存檔項目",
   "Extract the archive to a folder": "將封存檔解壓至資料夾",
   "Extracted entries remain in “%{folder}”.": "解壓出的項目保留在“%{folder}”。",
   "Extracting archive %{current} of %{total}": "正在解壓縮第 %{current} 個壓縮檔，共 %{total} 個",

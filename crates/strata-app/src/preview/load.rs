@@ -339,6 +339,7 @@ fn start_request(
 ) {
     super::ensure_operations_watch(app);
     app.preview.released_from = None;
+    app.preview.archive_password.clone_from(&archive_password);
     app.preview.header_source = Some((entry.clone(), None));
     app.preview.header = identity_for(&app.look, &entry, None);
     let later = app.preview.loader.later.clone();

@@ -3,24 +3,29 @@
 use std::path::Path;
 
 use rune::{Key, KeyEvent, Mods};
+use strata_components::contract::{
+    DropAction,
+    dnd::{DropActions, DropData, DropOffer, Dropped},
+};
 use strata_core::model::{FileEntry, Location, MetadataValue};
 use strata_fs::services::{
-    ArchiveDirectory, ArchiveNode, ArchivePreviewTree, INCORRECT_ARCHIVE_PASSWORD, Preview,
-    PreviewContent, PreviewEvent, PreviewRequestId,
+    ArchiveDirectory, ArchiveMembers, ArchiveNode, ArchivePreviewTree, INCORRECT_ARCHIVE_PASSWORD,
+    OperationEvent, Preview, PreviewContent, PreviewEvent, PreviewRequestId,
 };
 
 use super::ARCHIVE_KEY;
 use crate::{
+    App,
     commands::Holds,
     host::offscreen::Offscreen,
     preview::{
         load,
-        tests::{file_entry, focused_key, has_element_key, key, set_prefs},
+        tests::{ch, file_entry, focused_key, has_element_key, key, set_prefs},
         viewer::Viewer,
     },
     shell,
     slots::Part as _,
-    test_support::{PATIENCE, fixture, send_key, view},
+    test_support::{PATIENCE, fixture, held::HeldExtractions, send_key, view},
 };
 
 macro_rules! archive_test {
@@ -301,5 +306,113 @@ archive_test!(
         assert!(
             !h.app().preview.enabled && focused_key(&h).as_deref() == Some(crate::columns::VIEW)
         );
+    }
+);
+
+fn ready(entry: FileEntry) -> impl FnOnce(PreviewRequestId) -> PreviewEvent {
+    move |request_id| {
+        PreviewEvent::Ready(Preview {
+            request_id,
+            entry,
+            content_type: "application/zip".into(),
+            content: PreviewContent::Archive {
+                tree: sample_tree(),
+            },
+        })
+    }
+}
+
+/// The centre of the archive row whose accessible name starts with `name`.
+fn row_centre(h: &Offscreen, name: &str) -> (f32, f32) {
+    let tree = h.tree();
+    let rows = view::all(&tree, &|node| view::text(node, "name").starts_with(name));
+    let bounds = &rows.last().expect("the archive row")["bounds"];
+    let at = |index: usize| bounds[index].as_f64().expect("a bound");
+    #[expect(clippy::cast_possible_truncation, reason = "window points")]
+    let centre = ((at(0) + at(2) / 2.0) as f32, (at(1) + at(3) / 2.0) as f32);
+    centre
+}
+
+fn assert_asked(held: &HeldExtractions, destination: &Path, members: &ArchiveMembers) {
+    let asked = held.last();
+    assert_eq!(
+        (
+            asked.destination,
+            asked.members.as_ref(),
+            asked.password.as_deref()
+        ),
+        (Location::local(destination), Some(members), Some("pw"))
+    );
+}
+
+archive_test!(
+    picked_members_extract_from_the_menu_and_a_drop_with_the_unlock_password,
+    |h| {
+        let (dir, entry) = setup_archive(&mut h, "bundle.zip");
+        let held = std::rc::Rc::new(HeldExtractions::default());
+        h.app().browser().set_operation_provider(held.clone());
+        press_raw(&mut h, Key::Right);
+        let locked = entry.clone();
+        deliver(&mut h, false, move |request_id| {
+            PreviewEvent::NeedsPassword {
+                request_id,
+                entry: locked,
+            }
+        });
+        h.runtime().frame(0.0);
+        while h.turn() {}
+        assert_eq!(focused_key(&h).as_deref(), Some("input"));
+        ch(&mut h, "pw");
+        press_raw(&mut h, Key::Enter);
+        deliver(&mut h, true, ready(entry));
+        let top = ArchiveMembers {
+            folder: String::new(),
+            names: vec!["top.txt".into()],
+        };
+
+        let at = row_centre(&h, "top.txt");
+        assert_eq!(
+            view::right_click_at(&mut h, at).as_deref(),
+            Some("bundle.zip")
+        );
+        view::choose(&mut h, "Extract here");
+        assert_asked(&held, dir.path(), &top);
+        held.report(|request_id| OperationEvent::ArchiveStarted {
+            request_id,
+            total: 1,
+        });
+        view::idle(&mut h);
+        held.report(|request_id| OperationEvent::Extracted {
+            request_id,
+            first_name: None,
+            created: Vec::new(),
+        });
+        view::idle(&mut h);
+        // The progress dialog hands focus back to the tree the extraction started from.
+        assert_eq!(focused_key(&h).as_deref(), Some(ARCHIVE_KEY));
+
+        let into = fixture();
+        let (folder, remote) = (
+            Location::local(into.path()),
+            Location::uri("sftp://host/share"),
+        );
+        h.runtime().update(move |a, tx| {
+            crate::dnd::install_archive_drag_for_test(a);
+            let drop = || {
+                Dropped::new(
+                    DropOffer::new(Vec::new(), DropActions::COPY).local(true),
+                    DropData::default(),
+                    Mods::default(),
+                )
+            };
+            let action =
+                |a: &App, to| crate::dnd::drop_action(a, to, &drop().offer, Mods::default());
+            assert_eq!(
+                (action(a, &remote), action(a, &folder)),
+                (None, Some(DropAction::Copy))
+            );
+            assert!(crate::dnd::commit_file_drop(a, folder, &drop(), tx));
+        });
+        assert_asked(&held, into.path(), &top);
     }
 );

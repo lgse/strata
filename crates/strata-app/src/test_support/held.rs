@@ -51,7 +51,7 @@ impl OperationProvider for Held {
 /// Holds every extraction until the test ends it; nothing else is asked of it.
 #[derive(Default)]
 pub(crate) struct HeldExtractions {
-    asked: RefCell<Vec<(OperationRequestId, Emit)>>,
+    asked: RefCell<Vec<(ExtractRequest, Emit)>>,
 }
 
 impl HeldExtractions {
@@ -61,14 +61,19 @@ impl HeldExtractions {
 
     /// Reports `event` for the extraction asked for last.
     pub(crate) fn report(&self, event: impl FnOnce(OperationRequestId) -> OperationEvent) {
-        let (request_id, emit) = self.asked.borrow().last().cloned().expect("an extraction");
-        emit(event(request_id));
+        let (request, emit) = self.asked.borrow().last().cloned().expect("an extraction");
+        emit(event(request.id));
+    }
+
+    /// The extraction asked for last.
+    pub(crate) fn last(&self) -> ExtractRequest {
+        self.asked.borrow().last().expect("an extraction").0.clone()
     }
 }
 
 impl OperationProvider for HeldExtractions {
     fn extract(&self, request: ExtractRequest, emit: Emit) -> LoadHandle {
-        self.asked.borrow_mut().push((request.id, emit));
+        self.asked.borrow_mut().push((request, emit));
         LoadHandle::new(|| {})
     }
 

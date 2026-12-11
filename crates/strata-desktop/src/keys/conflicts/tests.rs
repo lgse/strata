@@ -28,15 +28,15 @@ fn nav_jump_shift_overlap_applies_only_to_shipped_defaults() {
     }
 
     let rebound = Keymap::defaults()
-        .with(Map::Default, PARENT_FOLDER, vec![Binding::ctrl(Key::e)])
+        .with(Map::Default, PARENT_FOLDER, vec![Binding::ctrl(Key::j)])
         .with(Map::Default, HISTORY_BACK, vec![Binding::ctrl(Key::g)])
-        .with(Map::Default, SETTINGS, vec![Binding::ctrl_shift(Key::e)])
-        .with(Map::Tenxer, PARENT_FOLDER, vec![Binding::ctrl(Key::e)]);
+        .with(Map::Default, SETTINGS, vec![Binding::ctrl_shift(Key::j)])
+        .with(Map::Tenxer, PARENT_FOLDER, vec![Binding::ctrl(Key::j)]);
     for (map, cmd, binding) in [
-        (Map::Default, SETTINGS, Binding::ctrl_shift(Key::e)),
-        (Map::Default, PARENT_FOLDER, Binding::ctrl(Key::e)),
+        (Map::Default, SETTINGS, Binding::ctrl_shift(Key::j)),
+        (Map::Default, PARENT_FOLDER, Binding::ctrl(Key::j)),
         (Map::Default, RENAME, Binding::ctrl_shift(Key::g)),
-        (Map::Tenxer, RENAME, Binding::ctrl_shift(Key::e)),
+        (Map::Tenxer, RENAME, Binding::ctrl_shift(Key::j)),
     ] {
         assert!(check(&rebound, map, cmd, binding, OFF).is_empty());
     }
@@ -44,7 +44,7 @@ fn nav_jump_shift_overlap_applies_only_to_shipped_defaults() {
     let mixed = Keymap::defaults().with(
         Map::Default,
         PARENT_FOLDER,
-        vec![Binding::alt(Key::Up), Binding::ctrl(Key::e)],
+        vec![Binding::alt(Key::Up), Binding::ctrl(Key::j)],
     );
     let default_shifted = Binding::new(Key::Up, super::Modifiers::ALT_MASK | super::SHIFT);
     assert!(
@@ -57,7 +57,7 @@ fn nav_jump_shift_overlap_applies_only_to_shipped_defaults() {
             &mixed,
             Map::Default,
             SETTINGS,
-            Binding::ctrl_shift(Key::e),
+            Binding::ctrl_shift(Key::j),
             OFF
         )
         .is_empty()

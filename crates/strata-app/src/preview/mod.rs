@@ -12,7 +12,7 @@ use strata_core::{
     util::DateFormat,
 };
 use strata_fs::services::{
-    PreviewContent,
+    PreviewContent, SecretString,
     file_activity::{self, Notice},
 };
 
@@ -83,6 +83,8 @@ pub(crate) struct Preview {
     click_opening: Option<ClickOpening>,
     focus_timer: Rc<RefCell<Option<glib::SourceId>>>,
     released_from: Option<Released>,
+    /// The password the archive shown was unlocked with, for extracting its members.
+    archive_password: Option<SecretString>,
     operations: Option<file_activity::Subscription>,
     last_split_width: Option<f32>,
     last_content_width: Option<f32>,
@@ -457,6 +459,7 @@ impl Part for Preview {
             click_opening: None,
             focus_timer: Rc::default(),
             released_from: None,
+            archive_password: None,
             operations: None,
             last_split_width: None,
             last_content_width: None,
@@ -584,6 +587,30 @@ impl Part for Preview {
 
 pub(crate) fn current_entry(app: &App) -> Option<&FileEntry> {
     app.preview.current.as_ref()
+}
+
+/// The archive tree shown, if the preview shows one.
+pub(crate) fn archive_state(
+    app: &App,
+) -> Option<&strata_components::viewers::archive::ArchiveState> {
+    match &app.preview.viewer {
+        Viewer::Archive(state) => Some(state),
+        _ => None,
+    }
+}
+
+/// Gives focus back to the archive tree, as its menu closes.
+pub(crate) fn focus_archive_tree(app: &mut App, tx: &mut Tx) {
+    tx.focus(archive::ARCHIVE_KEY, false);
+    arm_focus_handoff(app, tx);
+}
+
+/// The password the archive shown was unlocked with.
+pub(crate) fn archive_password(app: &App) -> Option<String> {
+    app.preview
+        .archive_password
+        .as_ref()
+        .map(|password| password.expose().to_owned())
 }
 
 /// Whether the preview drawer currently owns keyboard focus (and shows its own top focus bar).

@@ -26,7 +26,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let mut dialog = StrataDialog::new(dialog_key(form.generation), tr("Extract"), |_| {})
         .on_dismiss_tx(super::cancel)
         .open(archive.open)
-        .subtitle(form.entry.display_name.clone())
+        .subtitle(form.job.entry.display_name.clone())
         .icon(IconName::Archive)
         .blocking(!form.password.text.is_empty())
         .children(password_section(&app.look, form))

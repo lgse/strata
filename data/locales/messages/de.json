@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "Das Entpackziel muss ein lokaler Pfad sein",
   "Extract one archive at a time": "Jeweils nur ein Archiv entpacken",
   "Extract the archive here / to a typed folder": "Archiv hier / in einen eingegebenen Ordner entpacken",
+  "Extract the archive items selected in the preview": "Die in der Vorschau ausgewählten Archivelemente entpacken",
   "Extract the archive to a folder": "Archiv in einen Ordner entpacken",
   "Extracted entries remain in “%{folder}”.": "Entpackte Einträge verbleiben in „%{folder}“.",
   "Extracting archive %{current} of %{total}": "Archiv %{current} von %{total} wird entpackt",
