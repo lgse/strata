@@ -343,6 +343,15 @@ pub struct ExtractRequest {
     /// Caller-reserved destinations are eligible for empty-folder cleanup.
     pub created_destination: bool,
     pub password: Option<String>,
+    /// Only these members, each placed in the destination directly; `None` extracts everything.
+    pub members: Option<ArchiveMembers>,
+}
+
+/// Members picked in an archive: `names` inside `folder` (slash-separated, empty for the root).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ArchiveMembers {
+    pub folder: String,
+    pub names: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

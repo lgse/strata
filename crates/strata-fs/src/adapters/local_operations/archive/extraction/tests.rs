@@ -125,7 +125,7 @@ impl Harness {
 
     fn open_named(&mut self, archive: &'static str) -> Result<Session<'_>, ArchiveError> {
         let inner = ExtractionSession::open(
-            &self.destination,
+            (&self.destination).into(),
             archive,
             &self.progress,
             &self.cancelled,
@@ -252,22 +252,28 @@ fn extract_members(
 ) -> Extracted {
     let (progress, cancelled) = (AtomicUsize::new(0), AtomicBool::new(false));
     let mut report = TransferReport::default();
-    let outcome = ExtractionSession::open(destination, archive, &progress, &cancelled, &mut report)
-        .and_then(|mut s| {
-            s.record_hard_link_targets();
-            let res = members.iter().try_for_each(|(name, m)| {
-                let content = match m {
-                    Member::Folder => MemberContent::Directory,
-                    Member::File => MemberContent::File(&mut &b"data"[..], Some(4)),
-                    Member::Link(t) => MemberContent::Symlink(t),
-                    Member::Hard(t) => MemberContent::HardLink(Path::new(t)),
-                };
-                s.extract_member(OsStr::from_bytes(name), content, MemberMetadata::NONE)
-            });
-            s.finish(res.and(ending), || {
-                vec![format!("10:00/later:x{}.d/next.txt", "a".repeat(300))]
-            })
+    let outcome = ExtractionSession::open(
+        destination.into(),
+        archive,
+        &progress,
+        &cancelled,
+        &mut report,
+    )
+    .and_then(|mut s| {
+        s.record_hard_link_targets();
+        let res = members.iter().try_for_each(|(name, m)| {
+            let content = match m {
+                Member::Folder => MemberContent::Directory,
+                Member::File => MemberContent::File(&mut &b"data"[..], Some(4)),
+                Member::Link(t) => MemberContent::Symlink(t),
+                Member::Hard(t) => MemberContent::HardLink(Path::new(t)),
+            };
+            s.extract_member(OsStr::from_bytes(name), content, MemberMetadata::NONE)
         });
+        s.finish(res.and(ending), || {
+            vec![format!("10:00/later:x{}.d/next.txt", "a".repeat(300))]
+        })
+    });
     Extracted { outcome, report }
 }
 
