@@ -72,6 +72,7 @@ enum Buttons {
     DeleteFailure {
         retry: Option<ErrorAction>,
         reveal: Option<ErrorAction>,
+        admin: Option<ErrorAction>,
     },
 }
 
@@ -125,9 +126,31 @@ impl Error {
     ) -> Self {
         let mut error = Self::partial_failure(detail);
         if retry.is_some() || reveal.is_some() {
-            error.buttons = Buttons::DeleteFailure { retry, reveal };
+            error.buttons = Buttons::DeleteFailure {
+                retry,
+                reveal,
+                admin: None,
+            };
         }
         error
+    }
+
+    pub(crate) fn with_admin_retry(mut self, admin: Option<ErrorAction>) -> Self {
+        let Some(action) = admin else {
+            return self;
+        };
+        match &mut self.buttons {
+            Buttons::DeleteFailure { admin, .. } => *admin = Some(action),
+            Buttons::Close => {
+                self.buttons = Buttons::DeleteFailure {
+                    retry: None,
+                    reveal: None,
+                    admin: Some(action),
+                };
+            }
+            Buttons::Offer(_) => {}
+        }
+        self
     }
 
     pub(crate) fn information(
@@ -265,18 +288,24 @@ fn act(app: &mut App, tx: &mut Tx) {
 }
 
 fn act_delete_retry(app: &mut App, tx: &mut Tx) {
-    run_delete_action(app, tx, |retry, _| retry.as_ref());
+    run_delete_action(app, tx, |retry, _, _| retry.as_ref());
 }
 
 fn act_delete_reveal(app: &mut App, tx: &mut Tx) {
-    run_delete_action(app, tx, |_, reveal| reveal.as_ref());
+    run_delete_action(app, tx, |_, reveal, _| reveal.as_ref());
 }
 
-fn run_delete_action(
-    app: &mut App,
-    tx: &mut Tx,
-    pick: for<'a> fn(&'a Option<ErrorAction>, &'a Option<ErrorAction>) -> Option<&'a ErrorAction>,
-) {
+fn act_delete_admin(app: &mut App, tx: &mut Tx) {
+    run_delete_action(app, tx, |_, _, admin| admin.as_ref());
+}
+
+type PickAction = for<'a> fn(
+    &'a Option<ErrorAction>,
+    &'a Option<ErrorAction>,
+    &'a Option<ErrorAction>,
+) -> Option<&'a ErrorAction>;
+
+fn run_delete_action(app: &mut App, tx: &mut Tx, pick: PickAction) {
     if !dismiss(app) {
         return;
     }
@@ -285,7 +314,11 @@ fn run_delete_action(
         .shown
         .as_ref()
         .and_then(|error| match &error.buttons {
-            Buttons::DeleteFailure { retry, reveal } => pick(retry, reveal).map(|a| a.run.clone()),
+            Buttons::DeleteFailure {
+                retry,
+                reveal,
+                admin,
+            } => pick(retry, reveal, admin).map(|a| a.run.clone()),
             Buttons::Close | Buttons::Offer(_) => None,
         });
     if let Some(run) = run {
@@ -307,12 +340,24 @@ fn apply_buttons(built: StrataDialog<App>, error: &Error, labels: &Labels) -> St
             .tone(Tone::Accent)
             .secondary(labels.close.clone(), close)
             .primary_tx(offer.label.clone(), act),
-        Buttons::DeleteFailure { retry, reveal } => apply_delete_failure_buttons(
-            built.icon(error.icon).tone(error.tone),
+        Buttons::DeleteFailure {
             retry,
             reveal,
-            labels,
-        ),
+            admin,
+        } => {
+            let built = built.icon(error.icon).tone(error.tone);
+            let built = match admin {
+                Some(admin) => {
+                    let built = built.action_tx("admin", admin.label.clone(), act_delete_admin);
+                    match &admin.accessible_label {
+                        Some(a11y) => built.action_accessible_label("admin", a11y.clone()),
+                        None => built,
+                    }
+                }
+                None => built,
+            };
+            apply_delete_failure_buttons(built, retry, reveal, labels)
+        }
     }
 }
 

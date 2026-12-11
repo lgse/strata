@@ -255,6 +255,7 @@ fn entry_folder_archive_selection_pin_hints_and_trash_models() {
             can_paste: p,
             can_open_terminal: t,
             hidden_shown: h,
+            administrator_access: false,
             typing: Hints::default_map(true),
         })
     };
@@ -341,6 +342,7 @@ fn saved_keymap_and_tenxer_hints() {
                 can_paste: false,
                 can_open_terminal: true,
                 hidden_shown: false,
+                administrator_access: false,
                 typing: Hints::default_map(true),
             });
             assert_eq!(

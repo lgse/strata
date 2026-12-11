@@ -76,6 +76,7 @@ fn assert_device_boundary_refusal() -> Result<(), Box<dyn Error>> {
             root: tree.clone(),
             child: "sub/subvol".into(),
             one_of_several: false,
+            permission_denied: false,
         })
     );
     assert_eq!(fs::read(subvol.join("sentinel"))?, b"keep");
@@ -177,6 +178,7 @@ fn bind_mount_boundary_in_mount_namespace() -> Result<(), Box<dyn Error>> {
             root: tree.clone(),
             child: "mnt".into(),
             one_of_several: false,
+            permission_denied: false,
         })
     );
     assert_eq!(fs::read(outside.join("sentinel"))?, b"keep");

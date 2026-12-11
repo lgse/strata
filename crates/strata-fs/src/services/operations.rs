@@ -557,6 +557,8 @@ pub struct DeleteBlocker {
     pub child: PathBuf,
     /// Whether the message lists other failures too, so an action has to name this one.
     pub one_of_several: bool,
+    /// Whether the nested failure was a permission refusal, which an administrator retry can clear.
+    pub permission_denied: bool,
 }
 
 #[derive(Clone, Debug)]

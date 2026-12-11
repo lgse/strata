@@ -3,6 +3,24 @@
 use super::*;
 
 #[test]
+fn foreign_owner_explanation_only_follows_a_permission_refusal_by_another_owner() {
+    use gio::IOErrorEnum as Io;
+
+    let detail =
+        crate::services::io_error_detail(&io::Error::from(io::ErrorKind::PermissionDenied));
+    let denied = [
+        glib::Error::new(Io::PermissionDenied, "raw"),
+        glib::Error::new(Io::Failed, &detail),
+    ];
+    let other = glib::Error::new(Io::Failed, "Something else");
+    assert!(denied.iter().all(permission_denied) && !permission_denied(&other));
+
+    assert_eq!(foreign_owner_explanation(1000, 1000), None);
+    let explanation = foreign_owner_explanation(999, 1000).expect("foreign owner");
+    assert!(explanation.contains("uid 999") && explanation.contains("container"));
+}
+
+#[test]
 fn deletion_error_summaries_and_messages_cover_all_failure_kinds() {
     use gio::IOErrorEnum as Io;
     let errs: Vec<_> = (1..=10).map(|i| format!("item-{i}: denied")).collect();
@@ -88,7 +106,8 @@ fn deletion_blockers_fuse_trash_and_cancel_accounting() -> Result<(), Box<dyn Er
         Some(crate::services::DeleteBlocker {
             root: del,
             child: "nested".into(),
-            one_of_several: false
+            one_of_several: false,
+            permission_denied: true,
         })
     );
 
