@@ -10,8 +10,8 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::mpsc::Receiver,
-    time::Duration,
+    sync::mpsc::{Receiver, RecvTimeoutError},
+    time::{Duration, Instant},
 };
 
 use super::{
@@ -463,4 +463,30 @@ fn fair_scheduling_overflow_and_folder_path_search() {
     let mut hits = fhits(rt.path(), "photos", &[], refused);
     hits.sort();
     assert_eq!(hits, valid);
+}
+
+#[test]
+fn dropping_one_handle_stops_only_its_worker() {
+    let tmp = tempfile::tempdir().expect("ok");
+    fixture_file(tmp.path(), "needle.txt");
+    let root = tmp.path().to_path_buf();
+    let (first, first_events) = index_tree(root.clone(), false);
+    let (second, second_events) = index_tree(root.clone(), false);
+    assert!(first.shares_index_with(&second));
+    assert_eq!(qnames(&first, &first_events, "needle"), ["needle.txt"]);
+    assert_eq!(qnames(&second, &second_events, "needle"), ["needle.txt"]);
+
+    drop(first);
+    // The worker owns the only event sender, so disconnect proves the thread exited.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match first_events.recv_timeout(Duration::from_millis(50)) {
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                assert!(Instant::now() < deadline, "query worker kept running");
+            }
+            Ok(_) => {}
+        }
+    }
+    assert_eq!(qnames(&second, &second_events, "needle"), ["needle.txt"]);
 }

@@ -6,9 +6,8 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        mpsc::{self, Receiver, Sender},
     },
-    time::Duration,
 };
 
 use super::{
@@ -165,12 +164,14 @@ fn run_search_session(
     cancelled: &AtomicBool,
     commands: &Receiver<SearchCommand>,
 ) {
-    while !cancelled.load(Ordering::Acquire) {
-        let first = match commands.recv_timeout(Duration::from_millis(50)) {
+    loop {
+        let first = match commands.recv() {
             Ok(command) => command,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(_) => return,
         };
+        if cancelled.load(Ordering::Acquire) {
+            return;
+        }
         let (next_query, index_changed) = drain_commands(first, commands);
         worker.handle(next_query, index_changed);
     }
