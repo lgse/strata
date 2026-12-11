@@ -553,3 +553,47 @@ fn run_known_audio(mut h: Offscreen) {
         close(&mut h);
     }
 }
+
+#[test]
+fn lone_seek_starts_at_once_and_bursts_batch() {
+    crate::test_support::hosted(
+        MODULE,
+        "lone_seek_starts_at_once_and_bursts_batch",
+        run_lone_seek,
+    );
+}
+/// Seeks and lets the stream act on it at the same instant.
+fn seek_now(h: &mut Offscreen, to: Duration) {
+    h.runtime().update(move |a, tx| {
+        if let Viewer::Media(m) = &mut a.preview.viewer
+            && let Some(s) = &mut m.stream
+        {
+            let now = tx.clock();
+            s.seek(to, now);
+            let _ = s.advance(now, tx);
+        }
+    });
+}
+fn run_lone_seek(mut h: Offscreen) {
+    let _d = DecGuard::set(brief);
+    let _dir = open(&mut h, "b.mp4", "video/mp4", true);
+    wait(&mut h, |m| m.s.ended);
+    let before = SPAWNS.get();
+    seek_now(&mut h, Duration::from_millis(100));
+    assert_eq!(
+        SPAWNS.get(),
+        before + 1,
+        "a lone seek starts its decoder at once"
+    );
+    seek_now(&mut h, Duration::from_millis(50));
+    seek_now(&mut h, Duration::ZERO);
+    assert_eq!(
+        SPAWNS.get(),
+        before + 1,
+        "seeks right after a start wait to batch"
+    );
+    wait(&mut h, |_| SPAWNS.get() == before + 2);
+    settle_idle(&mut h);
+    assert_eq!(SPAWNS.get(), before + 2, "the burst starts one decoder");
+    assert_eq!(ticks().last(), Some(&media::seek_tick(0, 200_000)));
+}

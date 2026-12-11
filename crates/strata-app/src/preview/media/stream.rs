@@ -35,7 +35,7 @@ const AUDIO_LOOKAHEAD: Duration =
 const AUDIO_END_TOLERANCE_US: u64 = 1_000_000_u64.div_ceil(media::SAMPLE_RATE) + 1;
 const START_DWELL: f64 = 0.05;
 const START_RETRY: f64 = 0.25;
-/// Coalesces rapid key-repeat seeks before spawning a decoder.
+/// Coalesces rapid key-repeat seeks before spawning a decoder; a lone seek starts at once.
 const SEEK_DWELL: f64 = 0.06;
 /// Coalesces slower repeated seeks that arrive shortly after a seek decoder starts.
 const SEEK_DELAY: f64 = 0.2;
@@ -557,7 +557,13 @@ impl Stream {
         let recent_seek = self
             .last_seek_start
             .is_some_and(|at| self.now - at < SEEK_DELAY);
-        let dwell = if recent_seek { SEEK_DELAY } else { SEEK_DWELL };
+        let dwell = if recent_seek {
+            SEEK_DELAY
+        } else if self.restart.is_some() {
+            SEEK_DWELL
+        } else {
+            0.0
+        };
         self.restart_at_after(to.as_micros() as u64, self.now + dwell);
         self.seeking = true;
     }
