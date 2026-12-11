@@ -4,7 +4,7 @@ use rune::Tx;
 use strata_components::location_bar::elide_middle;
 use strata_core::{
     i18n::tr,
-    model::{FileEntry, Location},
+    model::{EntryKind, FileEntry, Location, MetadataValue, administrator_access_available},
 };
 use strata_fs::services::{DeleteBlocker, OperationRequestId};
 
@@ -125,13 +125,17 @@ fn show_partial_operation_failure_for_tab(app: &mut App, failure: PartialFailure
         super::show_for_tab(app, origin_tab, retry.entries, Kind::TrashUnavailable);
         return true;
     }
+    let admin = blocker
+        .as_ref()
+        .and_then(|blocker| administrator_retry_target(blocker, administrator_access_available()))
+        .map(|location| delete_admin_action(origin_tab, location));
     let reveal = blocker.map(delete_reveal_action);
     let has_retry = !retry.entries.is_empty();
     let retry = has_retry.then(|| delete_retry_action(origin_tab, retry.entries));
-    if reveal.is_none() && retry.is_none() {
+    if reveal.is_none() && retry.is_none() && admin.is_none() {
         error_dialog::show(app, Error::partial_failure(message));
     } else {
-        let mut error = Error::delete_failure(message, retry, reveal);
+        let mut error = Error::delete_failure(message, retry, reveal).with_admin_retry(admin);
         if has_retry {
             error = error.for_tab(origin_tab);
         }
@@ -179,6 +183,47 @@ fn delete_retry_action(origin_tab: TabKey, entries: Vec<FileEntry>) -> ErrorActi
         }
         super::show_for_tab(app, origin_tab, entries.clone(), Kind::TrashUnavailable);
     })
+}
+
+/// Retries the failed top-level folder through `admin://`. GVfs mounts that per client and asks
+/// polkit while mounting, so the confirmation follows the mount.
+fn delete_admin_action(origin_tab: TabKey, location: Location) -> ErrorAction {
+    ErrorAction::new(tr("Delete as Administrator"), move |app: &mut App, _| {
+        let entry = administrator_entry(&location);
+        crate::open_failed::mount_then(app, location.clone(), move |app, _| {
+            super::show_for_tab(app, origin_tab, vec![entry], Kind::Permanent);
+        });
+    })
+}
+
+fn administrator_retry_target(blocker: &DeleteBlocker, available: bool) -> Option<Location> {
+    if !blocker.permission_denied || !available {
+        return None;
+    }
+    Location::local(&blocker.root).as_administrator()
+}
+
+/// Only a nested failure offers the retry, so the failed root is a folder.
+fn administrator_entry(location: &Location) -> FileEntry {
+    let name = location.display_name();
+    FileEntry {
+        location: location.clone(),
+        thumbnail_path: None,
+        native_name: name.clone().into(),
+        display_name: name.clone(),
+        kind: EntryKind::Directory,
+        size: MetadataValue::Unknown,
+        modified_unix_seconds: MetadataValue::Unknown,
+        created_unix_seconds: MetadataValue::Unknown,
+        recent_unix_seconds: MetadataValue::Unknown,
+        mode: MetadataValue::Unknown,
+        image_dimensions: MetadataValue::Unknown,
+        child_count: MetadataValue::Unknown,
+        duration_seconds: MetadataValue::Unknown,
+        listable: MetadataValue::Unknown,
+        is_hidden: name.starts_with('.'),
+        recent_uri: None,
+    }
 }
 
 fn delete_reveal_action(blocker: DeleteBlocker) -> ErrorAction {

@@ -11,7 +11,7 @@ use strata_components::{
 };
 use strata_core::{
     i18n::{count, tr},
-    model::{ArchiveFormat, FileEntry, Location},
+    model::{ArchiveFormat, FileEntry, Location, administrator_access_available},
 };
 use strata_desktop::keys::{
     self, Binding, Command, Key as DesktopKey, Keys, Map, Shown, bindings as key,
@@ -247,6 +247,7 @@ fn folder_menu(app: &App, depth: usize) -> Option<Opening> {
         can_paste: crate::clipboard::may_paste(app, &location),
         can_open_terminal: crate::terminal::can_open(&location),
         hidden_shown: app.browser.preferences().show_hidden,
+        administrator_access: administrator_access_available(),
         typing: Hints::of(shell::preferences(app)),
     });
     Some(Opening {
@@ -752,6 +753,11 @@ pub(crate) const NEW_TAB: Row =
     row("open-in-tab", "New Tab", IconName::Plus).hint(key::OPEN_IN_NEW_TAB.shown());
 /// No hint: Ctrl+Enter opens the focused entry, not the pane's folder.
 pub(crate) const FOLDER_NEW_TAB: Row = row("open-in-tab", "Open in New Tab", IconName::Plus);
+pub(crate) const OPEN_AS_ADMINISTRATOR: Row = row(
+    "open-as-administrator",
+    "Open as Administrator",
+    IconName::Unlock,
+);
 pub(crate) const NEW_WINDOW: Row =
     row("open-in-window", "New Window", IconName::AppWindow).hint(key::OPEN_IN_NEW_WINDOW.shown());
 pub(crate) const RESTORE: Row =
@@ -833,6 +839,7 @@ const ROWS: &[Row] = &[
     OPEN_IN,
     NEW_TAB,
     FOLDER_NEW_TAB,
+    OPEN_AS_ADMINISTRATOR,
     NEW_WINDOW,
     RESTORE,
     RESTORE_ITEMS,
@@ -1190,6 +1197,7 @@ pub(crate) struct FolderTarget<'a> {
     pub(crate) can_paste: bool,
     pub(crate) can_open_terminal: bool,
     pub(crate) hidden_shown: bool,
+    pub(crate) administrator_access: bool,
     pub(crate) typing: Hints,
 }
 
@@ -1218,6 +1226,12 @@ pub(crate) fn folder(target: &FolderTarget<'_>) -> MenuModel {
         }
         items.push(TERMINAL.item(typing).enabled(target.can_open_terminal));
         items.push(FOLDER_NEW_TAB.item(typing));
+        if target.administrator_access
+            && location.native_path().is_some()
+            && !location.is_administrator()
+        {
+            items.push(OPEN_AS_ADMINISTRATOR.item(typing));
+        }
         Section::new(items)
     } else {
         Section::default()
