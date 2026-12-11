@@ -15,7 +15,7 @@ use super::{
         ITEM_ERROR_DETAIL_LIMIT, await_cancellable, cancelled_event, deletion_error_message,
         deletion_error_summary, deletion_undone_when_cancelled, foreign_owner_explanation,
         is_trash_unsupported_failure, join_local_tasks, leftovers::Deadline, permission_denied,
-        translated_io_error,
+        run_blocking, translated_io_error,
     },
     parallel::{DeleteWorkers, permanently_delete_maybe_local_with_workers},
     workers::deletion_worker_count,
@@ -307,8 +307,7 @@ pub(in crate::adapters::local_operations) async fn resolve_trash_delete(
     Err(error)
 }
 
-/// A permission failure on an item owned by another user gets an explanatory line.
-fn owner_explanation(target: &DeletionTarget, error: &TrashError) -> Option<String> {
+async fn owner_explanation(target: &DeletionTarget, error: &TrashError) -> Option<String> {
     if !permission_denied(&error.error) {
         return None;
     }
@@ -317,7 +316,10 @@ fn owner_explanation(target: &DeletionTarget, error: &TrashError) -> Option<Stri
         Some(child) => root.join(child),
         None => root.to_owned(),
     };
-    let owner = std::fs::symlink_metadata(path).ok()?.uid();
+    let owner = run_blocking(move || Ok(std::fs::symlink_metadata(path).ok()))
+        .await
+        .ok()??
+        .uid();
     foreign_owner_explanation(owner, rustix::process::geteuid().as_raw())
 }
 
@@ -405,21 +407,21 @@ impl Deletion {
             {
                 leftovers.note(path, result.as_ref().err().map(|error| error.failure));
             }
-            chunk_cancelled |= self.record(&target, result);
+            chunk_cancelled |= self.record(&target, result).await;
             self.emit_progress_if_due();
         }
         chunk_cancelled
     }
 
     /// Returns whether the target's deletion was cancelled.
-    fn record(&mut self, target: &DeletionTarget, result: DeleteResult) -> bool {
+    async fn record(&mut self, target: &DeletionTarget, result: DeleteResult) -> bool {
         match result {
             Err(error) if error.failure == TrashFailure::Cancelled => {
                 self.record_cancelled(target);
                 true
             }
             Err(error) => {
-                self.record_failure(target, &error);
+                self.record_failure(target, &error).await;
                 false
             }
             Ok(identity) => {
@@ -437,7 +439,7 @@ impl Deletion {
         }
     }
 
-    fn record_failure(&mut self, target: &DeletionTarget, error: &TrashError) {
+    async fn record_failure(&mut self, target: &DeletionTarget, error: &TrashError) {
         if is_trash_unsupported_failure(self.deleter.permanent, error) {
             self.outcome
                 .retryable_locations
@@ -445,7 +447,7 @@ impl Deletion {
         }
         let label = self.failure_label(target, error);
         let mut message = deletion_error_message(&label, error);
-        if let Some(explanation) = owner_explanation(target, error) {
+        if let Some(explanation) = owner_explanation(target, error).await {
             message.push('\n');
             message.push_str(&explanation);
         }
