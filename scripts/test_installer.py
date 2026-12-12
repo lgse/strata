@@ -1,6 +1,7 @@
 """Focused tests for the interactive Bash installer helpers."""
 
 import fcntl
+import functools
 import hashlib
 import http.server
 import io
@@ -51,6 +52,24 @@ def bash(script: str, *, env: dict[str, str] | None = None) -> subprocess.Comple
             text=True,
             env=test_env,
         )
+
+
+@functools.cache
+def file_manager_binary(body: str | None = None) -> bytes:
+    """An executable ELF with the desktop identifiers of a released file manager."""
+    body = body or 'printf "%s %s\\n" "$0" "$*" >> "$CALLS"'
+    with tempfile.TemporaryDirectory() as directory:
+        binary = pathlib.Path(directory) / "strata"
+        subprocess.run(
+            ["cc", "-x", "c", "-o", binary, "-"], check=True, text=True,
+            input=f'''#include <unistd.h>
+int main(int argc, char **argv) {{
+    execl("/bin/bash", "bash", "-c", {json.dumps(body)}, argv[0], argv[1], (char *)0);
+    return 1;
+}}
+''',
+        )
+        return binary.read_bytes() + b"io.github.lgse.Strata.FileChooser\0io.github.lgse.Strata.FileManager1.service\0"
 
 
 class InstallerTerminal:
@@ -128,7 +147,7 @@ class InstallerFixture:
         for name in (
             "bash", "uname", "getconf", "awk", "sort", "head", "install", "sed", "grep",
             "dirname", "mkdir", "cp", "rm", "tar", "gzip", "sha256sum", "mktemp", "sleep", "cat",
-            "tee", "stty", "date", "tail", "wc", "openssl", "timeout",
+            "tee", "stty", "date", "tail", "wc", "openssl", "timeout", "cmp",
         ):
             (self.commands / name).symlink_to(shutil.which(name))
         distro = self.root / "os-release"
@@ -165,7 +184,7 @@ class InstallerFixture:
         archive = self.release / self.archive_name
         with tarfile.open(archive, "w:gz") as bundle:
             files = {
-                "strata": '#!/bin/bash\nprintf "%s %s\\n" "$0" "$*" >> "$CALLS"\n',
+                "strata": file_manager_binary(),
                 "portal/strata.portal": "[portal]\n",
                 "udiskie/unlock": "supported\n",
                 "io.github.lgse.Strata.svg": "<svg/>\n",
@@ -177,7 +196,7 @@ class InstallerFixture:
                 if content is None:
                     continue
                 member = tarfile.TarInfo(f"{self.archive_name.removesuffix('.tar.gz')}/{name}")
-                encoded = content.encode()
+                encoded = content if isinstance(content, bytes) else content.encode()
                 member.size = len(encoded)
                 member.mode = 0o755 if name == "strata" else 0o644
                 bundle.addfile(member, io.BytesIO(encoded))
@@ -790,12 +809,13 @@ class InstallerTests(unittest.TestCase):
         with InstallerFixture() as fixture:
             binary = fixture.home / ".local/bin/strata"
             binary.parent.mkdir(parents=True)
-            binary.write_text("previous version", encoding="utf-8")
+            binary.write_bytes(file_manager_binary())
+            binary.chmod(0o755)
             terminal = fixture.terminal()
             terminal.expect("Enter continue")
             terminal.send(b"\033")
             self.assertEqual(terminal.finish(), 0, terminal.output)
-            self.assertEqual(binary.read_text(), "previous version")
+            self.assertEqual(binary.read_bytes(), file_manager_binary())
             self.assertEqual(fixture.recorded_calls(), [])
 
     def test_no_color_keeps_terminal_navigation_without_color_sequences(self) -> None:
@@ -992,11 +1012,55 @@ exit 23
         with InstallerFixture() as fixture:
             binary = fixture.home / ".local/bin/strata"
             binary.parent.mkdir(parents=True)
-            binary.write_text("previous version", encoding="utf-8")
+            binary.write_bytes(file_manager_binary())
+            binary.chmod(0o755)
             result = fixture.run("--non-interactive")
             self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(binary.read_text(), "previous version")
+            self.assertEqual(binary.read_bytes(), file_manager_binary())
             self.assertEqual(fixture.recorded_calls(), [])
+
+    def test_collision_stops_before_prompt_or_download(self) -> None:
+        for kind in ("executable", "symlink", "dangling"):
+            with self.subTest(kind=kind), InstallerFixture() as fixture:
+                binary = fixture.home / ".local/bin/strata"
+                binary.parent.mkdir(parents=True)
+                if kind == "executable":
+                    shutil.copy2(shutil.which("true"), binary)
+                else:
+                    binary.symlink_to(fixture.root / "other")
+                    if kind == "symlink":
+                        binary.resolve().write_bytes(file_manager_binary())
+                        binary.resolve().chmod(0o755)
+                before = binary.lstat()
+                result = fixture.run("--non-interactive")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Cannot identify", result.stderr)
+                terminal = fixture.terminal()
+                self.assertNotEqual(terminal.finish(timeout=3), 0, terminal.output)
+                self.assertIn("Cannot identify", terminal.output)
+                self.assertEqual(binary.lstat().st_ino, before.st_ino)
+                self.assertEqual(fixture.recorded_calls(), [])
+
+    def test_install_does_not_replace_a_command_created_during_setup(self) -> None:
+        with InstallerFixture() as fixture:
+            terminal = fixture.terminal()
+            terminal.expect("Enter continue")
+            binary = fixture.home / ".local/bin/strata"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("other program")
+            terminal.send(b"\r")
+            self.assertNotEqual(terminal.finish(), 0, terminal.output)
+            self.assertEqual(binary.read_text(), "other program")
+
+    def test_setup_does_not_run_a_replacement_command(self) -> None:
+        with InstallerFixture() as fixture:
+            fixture.command("update-desktop-database", '''binary=$HOME/.local/bin/strata
+printf '#!/bin/bash\\necho unexpected >> "$CALLS"\\n' > "$binary"
+''')
+            result = fixture.run("--non-interactive")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Cannot identify", result.stderr)
+            self.assertNotIn("unexpected", fixture.recorded_calls())
 
     def test_installer_messages_follow_locale_precedence_and_keep_paths_literal(self) -> None:
         path = "/tmp/literal & %{version} [file]"

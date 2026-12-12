@@ -12,7 +12,12 @@ use std::{
 
 use strata_test_support::{PrivateContext, TestMutex};
 
-use super::{OperationScope, begin, has_active_activity, in_use_within, is_refusal, list};
+use crate::model::Location;
+
+use super::{
+    OperationScope, begin, has_active_activity, in_use_within, is_active_in, is_changing,
+    is_refusal, list,
+};
 
 static IDLE_GUARD: TestMutex = TestMutex::new();
 
@@ -68,4 +73,23 @@ fn idle_and_symlink_listings_block_canonical_fence_drain_until_dropped() {
     assert!(listing.stopped() && !is_ready(fence.drained()));
     drop(listing);
     assert!(is_ready(fence.drained()));
+}
+
+#[test]
+fn include_and_include_trees_after_end_do_not_leak_registry_refcounts() {
+    let _guard = IDLE_GUARD.lock();
+    let root = tempfile::tempdir().expect("root");
+    let folder = root.path().join("folder");
+    let tree = root.path().join("tree");
+    let ended = begin(OperationScope::default());
+    let _live = begin(OperationScope::default());
+    ended.end();
+    ended.include(OperationScope {
+        roots: vec![root.path().to_owned()],
+        folders: vec![folder.clone()],
+    });
+    ended.include_trees([Location::local(&tree)]);
+    assert!(!is_changing(root.path()));
+    assert!(!is_active_in(&folder));
+    assert!(!is_active_in(&tree.join("child")));
 }

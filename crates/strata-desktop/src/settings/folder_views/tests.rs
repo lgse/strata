@@ -336,3 +336,24 @@ fn relocate_trash_drive_roots_and_removable_path_keys() {
         None
     );
 }
+
+#[test]
+fn replacement_clears_stale_destination_views() {
+    let mut views = FolderViews::default();
+    let stale = sorted(SortKey::Name, SortDirection::Descending);
+    set(&mut views, &local("/x"), stale);
+    set(&mut views, &local("/x/sub"), sized(96));
+
+    assert!(views.relocate(&local("/a"), Some(&local("/x")), false));
+    assert_eq!(
+        (views.view(&local("/x")), views.view(&local("/x/sub"))),
+        (FolderView::default(), FolderView::default())
+    );
+    assert!(!views.relocate(&local("/a"), Some(&local("/x")), false));
+
+    set(&mut views, &local("/x"), stale);
+    assert!(!views.relocate(&local("/x"), Some(&local("/x")), false));
+    assert_eq!(views.view(&local("/x")), stale);
+    assert!(!views.relocate(&local("/a"), Some(&local("/x")), true));
+    assert_eq!(views.view(&local("/x")), stale);
+}

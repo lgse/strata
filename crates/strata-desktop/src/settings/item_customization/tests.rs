@@ -109,7 +109,6 @@ fn validation_relocation_merge_remote_forget_and_trash_restore() {
     seed(&mut prefs, "/w/dest/docs/old", FolderColor::Orange, None);
 
     assert!(prefs.relocate_item_customizations(p("/w/docs"), Some(p("/w/dest/docs")), false));
-    assert!(!prefs.relocate_item_customizations(p("/w/docs"), Some(p("/w/dest/docs")), false));
     assert!(
         !prefs.is_item_customized(p("/w/docs")) && !prefs.is_item_customized(p("/w/dest/docs/old"))
     );
@@ -179,4 +178,26 @@ fn validation_relocation_merge_remote_forget_and_trash_restore() {
         prefs.forget_item_customizations(p("/w/gone"), None, &mut trashed)
             && !prefs.restore_item_customizations(p("/w/gone"), dir_id(20), &mut trashed)
     );
+}
+
+#[test]
+fn replacement_clears_stale_destination_customizations() {
+    let (from, to) = (Path::new("/root/a"), Path::new("/root/b"));
+    let mut prefs = Preferences::default();
+    seed(&mut prefs, "/root/b", FolderColor::Red, Some("strata-pin"));
+    seed(&mut prefs, "/root/b/sub", FolderColor::Blue, None);
+    assert!(!prefs.relocate_item_customizations(to, Some(to), false));
+    assert!(!prefs.relocate_item_customizations(from, Some(to), true));
+    assert!(prefs.relocate_item_customizations(from, Some(to), false));
+    assert!(!prefs.is_item_customized(to) && !prefs.is_item_customized(&to.join("sub")));
+
+    seed(&mut prefs, "/root/b", FolderColor::Green, None);
+    prefs.set_item_icon(from, Some("strata-pin"));
+    assert!(prefs.relocate_item_customizations(from, Some(to), false));
+    assert_eq!(prefs.item_color(to), None);
+    assert_eq!(prefs.item_icon(to), Some("strata-pin"));
+
+    // A later move of a new, plain item along the same route is a real replacement.
+    assert!(prefs.relocate_item_customizations(from, Some(to), false));
+    assert!(!prefs.is_item_customized(to));
 }

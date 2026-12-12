@@ -7,10 +7,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use super::{
@@ -171,7 +168,7 @@ fn load_internal(track: RuneTracking) -> (Preferences, RunePreferences, Saving) 
         generation: 0,
         last_queued: saved_base,
         dirty_keys,
-        disk_state,
+        disk_state: Arc::new(Mutex::new(Some(disk_state))),
     };
     (preferences, RunePreferences { transparency }, saving)
 }
@@ -192,8 +189,9 @@ pub struct Saving {
     last_queued: toml::Table,
     /// Changed or repaired since a save last succeeded; a save writes only these.
     dirty_keys: BTreeSet<SettingKey>,
-    /// Last observed `settings.toml` filesystem metadata for external-change detection.
-    disk_state: DiskState,
+    /// Advanced by the serial writer, not by possibly delayed save completions.
+    /// None means a write may have merged an external edit we still need to load.
+    disk_state: Arc<Mutex<Option<DiskState>>>,
 }
 
 #[must_use = "a queued save is awaited and its result given to `Saving::saved`"]
@@ -204,12 +202,7 @@ pub struct Commit {
     pub problem: Option<SaveProblem>,
 }
 
-struct SaveDone {
-    result: io::Result<Option<FileStamp>>,
-    saw_expected: bool,
-}
-
-type PendingSaveFuture = Pin<Box<dyn Future<Output = SaveDone>>>;
+type PendingSaveFuture = Pin<Box<dyn Future<Output = io::Result<()>>>>;
 
 /// A save on its way to the file.
 pub struct PendingSave {
@@ -221,20 +214,10 @@ pub struct PendingSave {
 impl PendingSave {
     /// Waits for the writer. A writer that went away counts as a cancelled write.
     pub async fn finished(self) -> FinishedSave {
-        let SaveDone {
-            result,
-            saw_expected,
-        } = self.done.await;
-        let (result, written_stamp) = match result {
-            Ok(stamp) => (Ok(()), stamp),
-            Err(error) => (Err(error), None),
-        };
         FinishedSave {
             generation: self.generation,
             path: self.path,
-            result,
-            written_stamp,
-            saw_expected,
+            result: self.done.await,
         }
     }
 }
@@ -244,8 +227,6 @@ pub struct FinishedSave {
     generation: u64,
     path: PathBuf,
     result: io::Result<()>,
-    written_stamp: Option<FileStamp>,
-    saw_expected: bool,
 }
 
 /// Why a commit queued no save although one is owed.
@@ -353,29 +334,36 @@ impl Saving {
         self.dirty_keys
             .extend(RETIRED_SETTINGS.map(|key| (key.to_owned(), None)));
         let keys = self.dirty_keys.clone();
-        let target = path.clone();
-        let expected_disk_state = self.disk_state;
-        let saw_expected = Arc::new(AtomicBool::new(false));
-        let saw_expected_writer = Arc::clone(&saw_expected);
-        let saved = writer::save_locked(path.clone(), Policy::Config, move || {
-            merged_settings_observing(&target, &snapshot, &keys, |locked| {
-                saw_expected_writer.store(
-                    locked && DiskState::of(&target) == expected_disk_state,
-                    Ordering::Relaxed,
-                );
-            })
-        });
+        let before = Arc::clone(&self.disk_state);
+        let after = Arc::clone(&self.disk_state);
+        let saved = writer::save_locked(
+            path.clone(),
+            Policy::Config,
+            move |target| {
+                merged_settings_observing(target, &snapshot, &keys, |locked| {
+                    let current = DiskState::of(target);
+                    let mut expected = before.lock().unwrap_or_else(PoisonError::into_inner);
+                    if !locked || *expected != Some(current) {
+                        *expected = None;
+                    }
+                })
+            },
+            move |target, stamp| {
+                let current = DiskState::of(target);
+                let mut expected = after.lock().unwrap_or_else(PoisonError::into_inner);
+                if expected.is_some() {
+                    *expected = (current.file_stamp() == Some(stamp)).then_some(current);
+                }
+            },
+        );
         PendingSave {
             generation: self.generation,
             path,
             done: Box::pin(async move {
-                let result = saved
+                saved
                     .await
-                    .unwrap_or_else(|_| Err(io::Error::from(rustix::io::Errno::CANCELED)));
-                SaveDone {
-                    result,
-                    saw_expected: saw_expected.load(Ordering::Relaxed),
-                }
+                    .unwrap_or_else(|_| Err(io::Error::from(rustix::io::Errno::CANCELED)))
+                    .map(|_| ())
             }),
         }
     }
@@ -389,14 +377,6 @@ impl Saving {
             Ok(()) => {
                 self.unsaved = false;
                 self.dirty_keys.clear();
-                if finished.saw_expected
-                    && let Some(written_stamp) = finished.written_stamp
-                {
-                    let current = DiskState::of(&finished.path);
-                    if current.file_stamp() == Some(written_stamp) {
-                        self.disk_state = current;
-                    }
-                }
                 SaveOutcome::Saved
             }
             Err(error) => SaveOutcome::Failed {
@@ -425,12 +405,17 @@ impl Saving {
         }
         let path = settings_path();
         let disk_state = DiskState::of(&path);
-        if disk_state == self.disk_state {
+        let mut expected = self
+            .disk_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *expected == Some(disk_state) {
             return ExternalReload::Unchanged;
         }
+        *expected = Some(disk_state);
+        drop(expected);
         writer::note(&path, disk_state.file_stamp());
         let loaded = read_loaded_state(RuneTracking { transparency: true });
-        self.disk_state = disk_state;
         if let Some(error) = loaded.load_failure {
             self.load_failure = Some(error);
             return ExternalReload::Failed;

@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from test_installer import file_manager_binary
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 UNINSTALLER = ROOT / "uninstall.sh"
@@ -25,7 +27,7 @@ class UninstallerFixture:
         self.home.mkdir()
         self.commands.mkdir()
         (self.root / "tmp").mkdir()
-        for name in ("bash", "mktemp", "awk", "grep", "cut", "rm", "cat", "timeout", "dirname"):
+        for name in ("bash", "mktemp", "awk", "grep", "cut", "rm", "cat", "timeout", "dirname", "rmdir"):
             (self.commands / name).symlink_to(shutil.which(name))
         self.command(
             "xdg-mime",
@@ -70,10 +72,7 @@ class UninstallerFixture:
     def install_binary(self, body: str | None = None) -> pathlib.Path:
         binary = self.home / ".local/bin/strata"
         binary.parent.mkdir(parents=True, exist_ok=True)
-        binary.write_text(
-            "#!/bin/bash\n" + (body or 'printf "%s %s\\n" "$0" "$*" >> "$CALLS"\n'),
-            encoding="utf-8",
-        )
+        binary.write_bytes(file_manager_binary(body))
         binary.chmod(0o755)
         return binary
 
@@ -225,23 +224,69 @@ class UninstallerTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(any("uninstall" in call for call in fixture.recorded_calls()))
 
-    def test_purge_also_removes_user_data(self) -> None:
+    def test_uninstall_never_runs_or_removes_an_unrecognized_command(self) -> None:
+        for kind in ("script", "symlink", "dangling"):
+            with self.subTest(kind=kind), UninstallerFixture() as fixture:
+                fixture.add_portal()
+                fixture.add_desktop_files()
+                binary = fixture.install_binary()
+                other = binary.rename(fixture.root / "other")
+                if kind == "script":
+                    binary.write_text('#!/bin/bash\necho unexpected >> "$CALLS"\n')
+                    binary.chmod(0o755)
+                else:
+                    binary.symlink_to(other)
+                    if kind == "dangling":
+                        other.unlink()
+                result = fixture.run("--yes", "--purge")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(str(binary), result.stderr)
+                self.assertTrue(binary.exists() or binary.is_symlink())
+                self.assertTrue((fixture.home / "data/applications" / DESKTOP_ID).exists())
+                self.assertTrue((fixture.home / "data/strata/portal-install/state.toml").exists())
+                self.assertEqual(fixture.recorded_calls(), [])
+
+    def test_purge_only_removes_files_listed_in_the_plan(self) -> None:
         with UninstallerFixture() as fixture:
-            fixture.install_everything()
-            directories = [
-                fixture.home / "config/strata",
-                fixture.home / "data/strata",
-                fixture.home / "state/strata",
-                fixture.home / "cache/strata",
+            owned = [
+                "config/strata/settings.toml", "data/strata/letter-bookmarks.json",
+                "state/strata/folder-views.toml", "cache/strata/update-check.toml",
             ]
-            for directory in directories:
-                directory.mkdir(parents=True, exist_ok=True)
-                (directory / "file").write_text("data", encoding="utf-8")
+            other = [
+                "config/strata/profiles/other.json", "data/strata/terminal/current/bin/strata",
+                "state/strata/runtime/log", "cache/strata/other",
+            ]
+            for relative in owned + other:
+                path = fixture.home / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("data")
+            plan = fixture.run("--dry-run", "--purge")
+            self.assertEqual(plan.returncode, 0, plan.stderr)
+            for relative in owned:
+                self.assertIn(relative, plan.stdout)
+                self.assertTrue((fixture.home / relative).exists())
             result = fixture.run("--yes", "--purge")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for directory in directories:
-                self.assertFalse(directory.exists(), directory)
-            self.assertNotIn("Settings and user data were kept", result.stderr)
+            for relative in owned:
+                self.assertFalse((fixture.home / relative).exists())
+            for relative in other:
+                self.assertNotIn(relative, plan.stdout)
+                self.assertEqual((fixture.home / relative).read_text(), "data")
+            again = fixture.run("--yes", "--purge")
+            self.assertIn("Nothing from Strata is installed", again.stdout)
+
+    def test_purge_does_not_follow_a_linked_strata_directory(self) -> None:
+        with UninstallerFixture() as fixture:
+            fixture.install_binary()
+            config = fixture.home / "config"
+            config.mkdir()
+            (config / "strata").symlink_to(fixture.root)
+            settings = fixture.root / "settings.toml"
+            settings.write_text("other settings")
+            result = fixture.run("--yes", "--purge")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((config / "strata").is_symlink())
+            self.assertEqual(settings.read_text(), "other settings")
 
     def test_package_managed_installs_are_refused(self) -> None:
         with UninstallerFixture() as fixture:

@@ -261,14 +261,13 @@ impl FolderViews {
             return false;
         }
         let moving = self.keys_within(from);
-        if moving.is_empty() {
-            return false;
-        }
+        let mut changed = !moving.is_empty();
         if let Some(to) = to.filter(|_| !merged) {
             for stale in self.keys_within(to) {
                 if !from.contains(&stale) {
                     self.entries.remove(&stale);
                     self.note_changed(stale);
+                    changed = true;
                 }
             }
         }
@@ -287,7 +286,7 @@ impl FolderViews {
             self.note_changed(key.clone());
         }
         self.entries.extend(moved);
-        true
+        changed
     }
 
     pub fn take_within(&mut self, root: &FolderKey) -> TakenViews {

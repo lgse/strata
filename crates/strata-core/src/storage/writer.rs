@@ -57,12 +57,13 @@ fn apply_save(
 type Produce = Box<dyn FnOnce() -> io::Result<Vec<u8>> + Send>;
 
 /// Also returns a lock the writer holds until the file has been replaced.
-type ProduceLocked = Box<dyn FnOnce() -> io::Result<(Vec<u8>, Option<fs::File>)> + Send>;
+type ProduceLocked = Box<dyn FnOnce(&Path) -> io::Result<(Vec<u8>, Option<fs::File>)> + Send>;
+type OnWritten = Box<dyn FnOnce(&Path, FileStamp) + Send>;
 
 enum Contents {
     Bytes(Vec<u8>),
     Produced(Produce),
-    ProducedLocked(ProduceLocked),
+    ProducedLocked(ProduceLocked, OnWritten),
     Removed,
 }
 
@@ -160,11 +161,13 @@ impl Writer {
 
     fn write(&self, path: &Path, save: Save) {
         let mut _lock = None;
+        let mut on_written = None;
         let contents = match save.contents {
             Contents::Bytes(contents) => Ok(Some(contents)),
             Contents::Produced(produce) => produce().map(Some),
-            Contents::ProducedLocked(produce) => produce().map(|(contents, lock)| {
+            Contents::ProducedLocked(produce, written) => produce(path).map(|(contents, lock)| {
                 _lock = lock;
+                on_written = Some(written);
                 Some(contents)
             }),
             Contents::Removed => Ok(None),
@@ -181,6 +184,9 @@ impl Writer {
         }
         if let Ok(stamp) = result {
             self.note(path, stamp);
+            if let (Some(written), Some(stamp)) = (on_written, stamp) {
+                written(path, stamp);
+            }
         }
         if let (Err(error), Some(failure)) = (&result, save.failure) {
             tracing::warn!(%error, path = %path.display(), "{failure}");
@@ -363,14 +369,18 @@ pub fn save_produced(
     drop(shared().save(path, contents, policy, Some(failure)));
 }
 
+/// Runs `written` after a successful replace, while the producer's lock is still
+/// held and before the next save can start. Coalesced requests only run the newest
+/// producer and its matching callback.
 pub fn save_locked(
     path: PathBuf,
     policy: Policy,
-    produce: impl FnOnce() -> io::Result<(Vec<u8>, Option<fs::File>)> + Send + 'static,
+    produce: impl FnOnce(&Path) -> io::Result<(Vec<u8>, Option<fs::File>)> + Send + 'static,
+    written: impl FnOnce(&Path, FileStamp) + Send + 'static,
 ) -> oneshot::Receiver<io::Result<Option<FileStamp>>> {
     shared().save(
         path,
-        Contents::ProducedLocked(Box::new(produce)),
+        Contents::ProducedLocked(Box::new(produce), Box::new(written)),
         policy,
         None,
     )

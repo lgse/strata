@@ -257,7 +257,7 @@ impl NavigationState {
         let Some(column) = self.columns.get(depth) else {
             return 0;
         };
-        column.selected_locations.len()
+        column.selected_count()
     }
 
     pub fn selected_entries(&self) -> Vec<FileEntry> {
