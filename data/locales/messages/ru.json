@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "Место извлечения должно быть локальным путём",
   "Extract one archive at a time": "Извлекайте архивы по одному",
   "Extract the archive here / to a typed folder": "Извлечь архив сюда / в указанную папку",
+  "Extract the archive items selected in the preview": "Извлечь элементы архива, выбранные в предпросмотре",
   "Extract the archive to a folder": "Извлечь архив в папку",
   "Extracted entries remain in “%{folder}”.": "Извлечённые элементы остаются в «%{folder}».",
   "Extracting archive %{current} of %{total}": "Извлечение архива %{current} из %{total}",

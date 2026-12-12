@@ -10,8 +10,8 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::mpsc::Receiver,
-    time::Duration,
+    sync::mpsc::{Receiver, RecvTimeoutError},
+    time::{Duration, Instant},
 };
 
 use super::{
@@ -50,6 +50,21 @@ fn wait_for_results(rx: &Receiver<SearchEvent>) -> Option<SearchEvent> {
     }
     last
 }
+
+fn assert_worker_stopped(events: &Receiver<SearchEvent>) {
+    // Only the worker holds the event sender. Drain any last batch before disconnect.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        if matches!(
+            events.recv_timeout(remaining),
+            Err(RecvTimeoutError::Disconnected)
+        ) {
+            return;
+        }
+    }
+    panic!("query worker kept running after its handle was dropped");
+}
+
 fn qitems(
     s: &SearchHandle,
     rx: &Receiver<SearchEvent>,

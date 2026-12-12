@@ -86,6 +86,7 @@ fn preview_cache_stores_evicts_lru_replaces_and_accounts_bytes() {
                 backend: MediaPreviewBackend::Software,
                 input_owner: None,
                 audio_only: false,
+                known_audio_duration_us: None,
             },
         },
     );

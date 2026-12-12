@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "O destino da extração precisa ser um caminho local",
   "Extract one archive at a time": "Extraia um arquivo compactado por vez",
   "Extract the archive here / to a typed folder": "Extrair o arquivo compactado aqui / para uma pasta digitada",
+  "Extract the archive items selected in the preview": "Extrair os itens do arquivo compactado selecionados na prévia",
   "Extract the archive to a folder": "Extrair o arquivo compactado para uma pasta",
   "Extracted entries remain in “%{folder}”.": "Os itens extraídos permanecem em “%{folder}”.",
   "Extracting archive %{current} of %{total}": "Extraindo arquivo compactado %{current} de %{total}",

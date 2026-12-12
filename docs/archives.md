@@ -174,6 +174,24 @@ archive 2 of 5".
 - A password-protected archive prompts when its turn comes. Closing the prompt
   leaves that archive, and the archives after it, unextracted.
 
+### Selected members of an archive
+
+The archive's Quick preview can extract part of a local archive. Select members
+of the folder shown there, then do one of the following:
+
+- Right-click the selection and choose **Extract here**, which extracts beside
+  the archive, or **Extract to…**, which asks for a folder.
+- Press **Ctrl+E** to ask for a folder.
+- Drag the selection onto a local folder in the file view, another pane, a
+  sidebar row or a tab.
+
+The selected members land directly in the destination, placed relative to the
+folder shown in the preview, without a folder named after the archive. Names
+that already exist there are numbered as described above. A hard link whose
+target was not selected is skipped and reported instead of failing the
+extraction. An archive unlocked in the preview is extracted with the password
+it was unlocked with. Members cannot be dragged to other applications.
+
 If the item changes between opening the menu and running the action, the
 operation layer checks the path again. A path that exists but is not a regular
 file fails with ``Not an archive: `<name>` `` before any destination folder is

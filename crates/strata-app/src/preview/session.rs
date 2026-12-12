@@ -282,6 +282,7 @@ pub(super) fn clear_target(app: &mut App, tx: &mut Tx) {
     app.preview.raw.clear();
     app.preview.drawer.reset_find();
     app.preview.current = None;
+    app.preview.archive_password = None;
     app.preview.current_depth = None;
     app.preview.header_source = None;
     if app.preview.dates.disarm() {

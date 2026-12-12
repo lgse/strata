@@ -8,8 +8,8 @@ use strata_desktop::keys::{
 };
 
 use super::contents::{
-    ChooserRequest, ChooserScope, MEDIA, Mention, Mode, SELECT_TAB, Section, Shortcut, TEXT_SIZE,
-    VIEW_MODES, default_sections, navigation_title, row, within,
+    ChooserRequest, ChooserScope, EXTRACT_PICKED_ROW, MEDIA, Mention, Mode, SELECT_TAB, Section,
+    Shortcut, TEXT_SIZE, VIEW_MODES, default_sections, navigation_title, row, within,
 };
 
 /// `IN_ANY_PREVIEW`.
@@ -836,6 +836,7 @@ fn tenxer_tools(mode: Mode, chooser: Option<ChooserScope>) -> Vec<Shortcut> {
     }
     shortcuts.extend_from_slice(TENXER_VIEW);
     if chooser.is_none() {
+        shortcuts.push(EXTRACT_PICKED_ROW);
         shortcuts.push(row(One(SETTINGS.shown()), "Open Settings"));
     }
     shortcuts.extend_from_slice(TENXER_REFERENCE);

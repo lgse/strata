@@ -58,6 +58,38 @@ fn open_filter(p: PathBuf, hid: bool, rec: bool) -> (SearchHandle, Receiver<Sear
 }
 
 #[test]
+fn dropping_one_handle_stops_only_its_worker() {
+    let tmp = tempfile::tempdir().expect("ok");
+    let root = tmp.path();
+    let old = super::fixture_file(root, "old-needle.txt");
+    let (first, first_events) = index_tree(root.to_path_buf(), false);
+    let (second, second_events) = index_tree(root.to_path_buf(), false);
+    let index = first.index.clone();
+    assert!(first.shares_index_with(&second));
+
+    first.query("needle");
+    second.query("missing");
+    await_paths(&first_events, root, &["old-needle.txt"]);
+    await_paths(&second_events, root, &[]);
+    drop(first);
+    super::assert_worker_stopped(&first_events);
+    assert!(!index.is_retired());
+    second.query("needle");
+    await_paths(&second_events, root, &["old-needle.txt"]);
+
+    fs::remove_file(old).expect("ok");
+    refresh_search_indexes_for_directory(root);
+    await_paths(&second_events, root, &[]);
+    drop(second);
+    assert!(index.is_retired());
+    super::fixture_file(root, "new-needle.txt");
+    let (third, third_events) = index_tree(root.to_path_buf(), false);
+    assert!(!Arc::ptr_eq(&index, &third.index));
+    third.query("needle");
+    await_paths(&third_events, root, &["new-needle.txt"]);
+}
+
+#[test]
 fn continuation_late_batches_renames_and_relocated_roots() {
     let tmp = tempfile::tempdir().expect("ok");
     for i in 0..120 {

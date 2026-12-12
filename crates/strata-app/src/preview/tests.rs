@@ -291,6 +291,7 @@ fn sandboxed_media(path: PathBuf, audio_only: bool) -> SandboxedMedia {
         backend: MediaPreviewBackend::Software,
         input_owner: None,
         audio_only,
+        known_audio_duration_us: None,
     }
 }
 fn sandboxed(path: PathBuf, audio_only: bool) -> PreviewContent {
