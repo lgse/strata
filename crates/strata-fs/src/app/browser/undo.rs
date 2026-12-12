@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 use crate::{
     model::Location,
@@ -423,7 +426,8 @@ pub(super) fn retain_replay_locations(redo: bool, generation: u64, locations: &[
         if let Some(pending) = UndoState::find_in(pending.stack_mut(redo), generation)
             && let Some(recorded) = pending.entry.locations_mut()
         {
-            recorded.retain(|location| locations.contains(location));
+            let kept: HashSet<&Location> = locations.iter().collect();
+            recorded.retain(|location| kept.contains(location));
         }
     });
 }
