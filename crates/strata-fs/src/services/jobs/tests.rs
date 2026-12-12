@@ -358,7 +358,7 @@ fn per_item_redispatch_does_not_starve_queued_job() {
     assert_eq!((svc.running_count(), svc.queued_count()), (2, 1));
     assert_eq!(runner.recorded.borrow().len(), 2);
 
-    // Finish j1 item 1 and j2; the next single pump must advance j1 to item 2 and start j3.
+    // Finishes j1's first item and all of j2.
     runner.finish_held(Some(0), None);
     runner.finish_held(Some(0), None);
     svc.pump();

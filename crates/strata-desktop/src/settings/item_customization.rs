@@ -113,8 +113,8 @@ impl Preferences {
         self.item_color(path).is_some() || self.item_icon(path).is_some()
     }
 
-    /// Apply one move. Even a source with no settings replaces the destination
-    /// unless the folders merged; duplicate notifications are filtered per operation.
+    /// Not idempotent: a source with no settings still clears a replaced
+    /// destination, so a repeated call drops what the first one moved.
     pub fn relocate_item_customizations(
         &mut self,
         from: &Path,
