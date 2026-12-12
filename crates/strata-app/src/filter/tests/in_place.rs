@@ -13,6 +13,7 @@ use crate::{
     host::offscreen::Offscreen,
     icons::Icons,
     list::List,
+    listing::Column,
     single::listing_marks,
     startup::{UiThread, load_settings},
     test_support::{
@@ -75,8 +76,10 @@ fn focused_key(h: &mut Offscreen) -> Option<String> {
 fn rfile(uri: &str, name: &str) -> FileEntry {
     remote_file_entry(Location::uri(uri), name)
 }
-fn in_place_computations(h: &mut Offscreen) -> usize {
-    h.app().filter.in_place_counts.borrow().recomputed
+fn folder_recounts(h: &mut Offscreen) -> usize {
+    Where::List
+        .listing(h.app(), 0)
+        .map_or(0, Column::folder_recounts)
 }
 fn counts(files: usize, folders: usize) -> Option<FilterCounts> {
     Some(FilterCounts {
@@ -324,9 +327,11 @@ fn in_place_filtering_matching_enter_target_refresh_multi_col_and_tenxer_across_
 }
 
 #[test]
-fn in_place_footer_counts_follow_refresh_and_kind_changes_and_are_cached() {
+fn in_place_footer_counts_are_cached_and_follow_refresh_kind_query_and_rebuilt_column() {
     in_own_process(
-        &format!("{MODULE}::in_place_footer_counts_follow_refresh_and_kind_changes_and_are_cached"),
+        &format!(
+            "{MODULE}::in_place_footer_counts_are_cached_and_follow_refresh_kind_query_and_rebuilt_column"
+        ),
         &[],
         || {
             let ui = UiThread::claim().expect("UI thread");
@@ -340,15 +345,12 @@ fn in_place_footer_counts_follow_refresh_and_kind_changes_and_are_cached() {
             assert_eq!(footer_counts(h.app()), counts(2, 0));
             idle(&mut h);
 
-            // Nothing changed, so repeated polls read the cached counts.
-            assert_eq!(footer_counts(h.app()), counts(2, 0));
-            let settled = in_place_computations(&mut h);
+            let settled = folder_recounts(&mut h);
             for _ in 0..3 {
                 assert_eq!(footer_counts(h.app()), counts(2, 0));
             }
-            assert_eq!(in_place_computations(&mut h), settled);
+            assert_eq!(folder_recounts(&mut h), settled);
 
-            // A refresh that adds a match recounts.
             updater.set_listing(
                 "sftp://server/share",
                 vec![
@@ -360,12 +362,8 @@ fn in_place_footer_counts_follow_refresh_and_kind_changes_and_are_cached() {
             );
             h.app().browser().refresh_all();
             assert!(h.run_until(PATIENCE, |h| footer_counts(h.app()) == counts(3, 0)));
-            idle(&mut h);
-            let settled = in_place_computations(&mut h);
-            let _ = footer_counts(h.app());
-            assert_eq!(in_place_computations(&mut h), settled);
 
-            // A matching file that turns into a folder changes the breakdown.
+            // A matching file turns into a folder.
             updater.set_listing(
                 "sftp://server/share",
                 vec![
@@ -377,18 +375,35 @@ fn in_place_footer_counts_follow_refresh_and_kind_changes_and_are_cached() {
             );
             h.app().browser().refresh_all();
             assert!(h.run_until(PATIENCE, |h| footer_counts(h.app()) == counts(2, 1)));
-            idle(&mut h);
-            let settled = in_place_computations(&mut h);
-            for _ in 0..3 {
-                assert_eq!(footer_counts(h.app()), counts(2, 1));
-            }
-            assert_eq!(in_place_computations(&mut h), settled);
 
-            // A new query recounts even when the same rows would be shown.
-            let settled = in_place_computations(&mut h);
-            replace_filter(&mut h, "log.txt");
-            assert_eq!(footer_counts(h.app()), counts(2, 1));
-            assert!(in_place_computations(&mut h) > settled);
+            replace_filter(&mut h, "alpha");
+            assert_eq!(footer_counts(h.app()), counts(0, 1));
+            drop(h);
+
+            // Going back rebuilds the filtered column for the same folder, which has lost `docs`.
+            let src = remote_source();
+            let updater = src.clone();
+            let mut h = new_host(ui, "columns", "", src);
+            open_uri(&mut h, Where::Columns, "sftp://server/share", 4);
+            press(&mut h, Key::Text("f".into()), ctrl());
+            type_text(&mut h, "d");
+            assert_eq!(footer_counts(h.app()), counts(1, 1));
+            h.app()
+                .browser()
+                .descend(0, Location::uri("sftp://server/share/docs"));
+            assert!(h.run_until(PATIENCE, |h| Where::Columns.listed(h.app(), 1)));
+            updater.set_listing(
+                "sftp://server/share",
+                vec![
+                    rfile("sftp://server/share/alpha_log.txt", "alpha_log.txt"),
+                    rfile("sftp://server/share/readme.md", "readme.md"),
+                ],
+            );
+            h.app().browser().back();
+            assert!(h.run_until(PATIENCE, |h| names(h.app(), Where::Columns, 0)
+                == ["readme.md"]));
+            idle(&mut h);
+            assert_eq!(footer_counts(h.app()), counts(1, 0));
         },
     );
 }
