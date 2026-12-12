@@ -374,6 +374,7 @@ const DEFAULT_TOOLS: &[Shortcut] = &[
         "Move the active tab left / right",
     ),
     SELECT_TAB,
+    EXTRACT_PICKED_ROW,
     row(One(TERMINAL.shown()), "Open a terminal"),
     row(One(REFRESH.shown()), "Refresh"),
     row(One(HIDDEN_FILES.shown()), "Show or hide hidden files"),
@@ -402,6 +403,11 @@ pub(super) const SELECT_TAB: Shortcut = row(
     "Select a tab (hold %{keys} for numbers)",
 )
 .mentioning(Mention::Held(TAB_NUMBERS.modifiers()));
+
+pub(super) const EXTRACT_PICKED_ROW: Shortcut = row(
+    One(EXTRACT_PICKED.shown()),
+    "Extract the archive items selected in the preview",
+);
 
 pub(super) const VIEW_MODES: Keys = Any(shown![VIEW_COLUMNS, VIEW_ICONS, VIEW_LIST]);
 

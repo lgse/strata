@@ -53,10 +53,6 @@ impl Browser {
         self.emit(BrowserEvent::OpenRequested { location });
     }
 
-    pub fn request_empty_trash(&self) {
-        self.emit(BrowserEvent::EmptyTrashRequested);
-    }
-
     pub fn activate(self: &Rc<Self>, depth: usize, position: usize) {
         let open_child = self.entry_at(depth, position).is_some_and(|entry| {
             entry.is_directory()

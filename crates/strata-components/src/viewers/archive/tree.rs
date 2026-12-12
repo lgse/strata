@@ -157,6 +157,11 @@ impl ArchiveListing {
             .collect()
     }
 
+    /// The archive name of entry `index` of the folder shown.
+    pub fn name(&self, index: usize) -> &str {
+        &self.tree.nodes[self.tree.nodes[self.dir].children[index]].name
+    }
+
     /// Whether entry `index` of the folder shown is a folder.
     pub fn is_dir(&self, index: usize) -> bool {
         self.tree

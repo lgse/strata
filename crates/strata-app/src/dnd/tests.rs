@@ -172,8 +172,9 @@ fn ext_offer(path: &Path, serial: u64) -> P1Offer {
     o
 }
 fn dwell(h: &mut Offscreen, secs: f64) {
-    h.runtime().frame(secs);
-    h.turn();
+    // A wall-clock turn here can push a short hover past the spring deadline.
+    h.step_virtual(secs);
+    h.step_virtual(0.0);
 }
 struct DragGuard;
 impl Drop for DragGuard {
