@@ -271,6 +271,14 @@ fn relocation_matrix_remember_off_and_worker_pruning() {
                     false,
                 ),
                 (
+                    "replace with default views",
+                    &[("docs", None), ("d/docs", Some(G)), ("d/docs/old", Some(B))],
+                    Some("d/docs"),
+                    false,
+                    &[("d/docs", None), ("d/docs/old", None)],
+                    true,
+                ),
+                (
                     "merge",
                     &[
                         ("docs", Some(R)),

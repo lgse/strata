@@ -113,6 +113,8 @@ impl Preferences {
         self.item_color(path).is_some() || self.item_icon(path).is_some()
     }
 
+    /// Apply one move. Even a source with no settings replaces the destination
+    /// unless the folders merged; duplicate notifications are filtered per operation.
     pub fn relocate_item_customizations(
         &mut self,
         from: &Path,
@@ -228,7 +230,7 @@ fn relocate(map: &mut HashMap<String, String>, from: &Path, to: &Path, merged: b
         return false;
     }
     let (moving, stale) = collect_relocated(map, from, to, merged);
-    if moving.is_empty() {
+    if moving.is_empty() && stale.is_empty() {
         return false;
     }
     for key in stale {
