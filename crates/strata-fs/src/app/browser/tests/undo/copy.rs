@@ -68,8 +68,6 @@ fn copy_undo_records_actual_destinations_preserves_prior_stack_and_handles_parti
 
 #[test]
 fn copy_undo_keeps_recorded_order_of_the_destinations_still_present() {
-    use crate::app::browser::undo::{push_pending_undo, retain_replay_locations};
-
     let browser = operating_browser();
     let recorded = ["a", "b", "c", "d"].map(|name| loc(&format!("/fixture/dest/{name}.txt")));
     push_pending_undo(UndoEntry::Copy(recorded.to_vec()));
