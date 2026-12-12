@@ -742,3 +742,15 @@ fn single_click_folder_press_keeps_active_column_and_strip_still() {
         );
     }
 }
+
+#[test]
+fn replace_with_empty_sources_resets_active_and_targeted() {
+    let look = Look::fallback(false);
+    let mut tx = Tx::default();
+    let mut columns = ColumnsState::new("t", Autoscroll::new());
+    let sources = Sources((0..3).map(listing).collect());
+    columns.replace(&sources, 2, &|_| None, &look, &mut tx);
+    assert_eq!(columns.active(), 2);
+    columns.replace(&Sources(vec![]), 0, &|_| None, &look, &mut tx);
+    assert_eq!((columns.active(), columns.targeted()), (0, 0));
+}
