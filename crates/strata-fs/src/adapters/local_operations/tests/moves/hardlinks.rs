@@ -27,7 +27,7 @@ fn cross_manifest_hardlinks_track_ctime_on_ext4_and_cifs_noserverino() -> Result
     ] {
         let (root, src_dir, dst) = dirs()?;
         let (dir_a, dir_b) = (src_dir.join("dir_a"), src_dir.join("dir_b"));
-        fs::create_dir(&dir_a)?;
+        fs::create_dir_all(dir_a.join("empty"))?;
         fs::create_dir(&dir_b)?;
         let (file_a, file_b) = (dir_a.join("shared.txt"), dir_b.join("shared.txt"));
         fs::write(&file_a, b"shared payload")?;
@@ -54,6 +54,7 @@ fn cross_manifest_hardlinks_track_ctime_on_ext4_and_cifs_noserverino() -> Result
         let (_op, ev) = paste_moves(97, &dst, &[&dir_a, &dir_b], TC::FailIfExists);
         pump_until_transfer(&ev);
         assert_pasted(&ev, case);
+        assert!(dst.join("dir_a/empty").is_dir(), "{case}");
         assert_eq!(fs::read(dst.join("dir_a/shared.txt"))?, b"shared payload");
         assert_eq!(fs::read(dst.join("dir_b/shared.txt"))?, b"shared payload");
         assert!(

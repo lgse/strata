@@ -312,17 +312,20 @@ impl Job for Removal {
             step,
             completion,
         } = self;
-        match step {
+        // Each step consumes its directory handle before another worker can run rmdir.
+        // SMB can report success while leaving an open directory in place.
+        let completed = match step {
             Step::Folder(folder) => at.folder(&folder, completion, queue),
             Step::Entry(snapshot) => {
                 at.entry(&snapshot, &|| queue.is_stopped());
-                queue.complete(completion);
+                completion
             }
             Step::Rmdir(opened, loosened) => {
                 at.rmdir(opened, loosened, &|| queue.is_stopped());
-                queue.complete(completion);
+                completion
             }
-        }
+        };
+        queue.complete(completed);
     }
 
     fn cancelled() -> glib::Error {
@@ -351,7 +354,7 @@ impl At {
         folder: &Folder,
         completion: Option<Arc<Group<Removal>>>,
         queue: &WorkQueue<Removal>,
-    ) {
+    ) -> Option<Arc<Group<Removal>>> {
         let deletion = self.deletion.clone();
         let fs = deletion.fs;
         let opened = fs
@@ -367,13 +370,11 @@ impl At {
             }
             Ok(_) | Err(Errno::NOTDIR | Errno::LOOP) => {
                 deletion.keep(self.path, KeptCause::Changed);
-                queue.complete(completion);
-                return;
+                return completion;
             }
             Err(error) => {
                 deletion.failed(self.path, error);
-                queue.complete(completion);
-                return;
+                return completion;
             }
         };
         let loosened = deletion.loosen(self.entry_at(), &fd, mode);
@@ -383,11 +384,8 @@ impl At {
             step: Step::Rmdir(fd.clone(), loosened),
             completion,
         };
-        if steps.is_empty() {
-            rmdir.run(queue);
-            return;
-        }
-        let group = Group::new(steps.len(), rmdir);
+        // Count this job too, since it holds fd while scheduling the children.
+        let group = Group::new(steps.len() + 1, rmdir);
         for (name, path, step) in steps {
             let at = Self {
                 deletion: deletion.clone(),
@@ -401,9 +399,10 @@ impl At {
                 completion: Some(group.clone()),
             });
         }
+        Some(group)
     }
 
-    fn entry(&self, snapshot: &SourceSnapshot, stopped: &dyn Fn() -> bool) {
+    fn entry(self, snapshot: &SourceSnapshot, stopped: &dyn Fn() -> bool) {
         let deletion = &self.deletion;
         let fs = deletion.fs;
         let ahead = snapshot
@@ -493,7 +492,7 @@ impl At {
         }
     }
 
-    fn rmdir(&self, opened: Arc<OwnedFd>, loosened: Option<Loosened>, stopped: &dyn Fn() -> bool) {
+    fn rmdir(self, opened: Arc<OwnedFd>, loosened: Option<Loosened>, stopped: &dyn Fn() -> bool) {
         let deletion = &self.deletion;
         if deletion.compare_only {
             return;
