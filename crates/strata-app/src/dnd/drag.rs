@@ -100,6 +100,7 @@ impl InWindowDrag {
         self.source_key == "preview-handle"
             || self.source_key.ends_with("-picture")
             || self.source_key == "preview-media-frame"
+            || self.source_key == crate::preview::ARCHIVE_KEY
     }
 
     fn started_in_single_pane(&self) -> bool {

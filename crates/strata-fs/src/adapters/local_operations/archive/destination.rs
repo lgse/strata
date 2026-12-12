@@ -112,6 +112,18 @@ fn slash_separated(name: &OsStr) -> Vec<u8> {
 
 /// Clamp parent traversal at the extraction root so one such member does not abort the archive.
 pub(super) fn sanitized_archive_path(name: impl AsRef<OsStr>) -> Result<PathBuf, String> {
+    let path = clamped_archive_path(&name)?;
+    if path.as_os_str().is_empty() {
+        let name = name.as_ref().to_string_lossy();
+        return Err(
+            rust_i18n::t!("Refusing empty archive path: %{name}", name = name).into_owned(),
+        );
+    }
+    Ok(path)
+}
+
+/// Empty for a name that resolves to the extraction root, such as the `.` of `./member`.
+pub(super) fn clamped_archive_path(name: impl AsRef<OsStr>) -> Result<PathBuf, String> {
     let native = name.as_ref();
     let name = native.to_string_lossy();
     let normalized = slash_separated(native);
@@ -136,11 +148,6 @@ pub(super) fn sanitized_archive_path(name: impl AsRef<OsStr>) -> Result<PathBuf,
             }
             _ => path.push(OsStr::from_bytes(component)),
         }
-    }
-    if path.as_os_str().is_empty() {
-        return Err(
-            rust_i18n::t!("Refusing empty archive path: %{name}", name = name).into_owned(),
-        );
     }
     Ok(path)
 }

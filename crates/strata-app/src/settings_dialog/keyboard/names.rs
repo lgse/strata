@@ -255,6 +255,10 @@ const NAMES: &[(Command, &str)] = &[
     (SCROLL_PREVIEW_DOWN, "Scroll the preview down"),
     (SCROLL_PREVIEW_UP, "Scroll the preview up"),
     (FIND_IN_PREVIEW, "Find in preview"),
+    (
+        EXTRACT_PICKED,
+        "Extract the archive items selected in the preview",
+    ),
     (PDF_ZOOM_RESET, "Reset zoom"),
     (PREVIOUS_MATCH, "Previous match"),
     (CUSTOM_ACTION_1, CUSTOM_ACTION),

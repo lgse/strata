@@ -319,7 +319,11 @@ and column header indicator without changing the listing's selection.
 Inside the preview, **Up/Down** (or **k/j**) move the highlight, **Right/l/Enter**
 opens the highlighted folder, and **Left/h** returns to the parent. A single
 click highlights a member and opens a folder; hovering never changes the
-highlight or the keyboard cursor. **Left** at the archive root returns focus to
+highlight or the keyboard cursor. **Ctrl+click** and **Shift+click** select
+several members of the folder shown without opening a folder. **Ctrl+E** asks
+for a folder and extracts the selected members there; see
+[selected members of an archive](archives.md#selected-members-of-an-archive).
+**Left** at the archive root returns focus to
 the listing without closing the preview. Up/Down then move through listing
 items; Right enters the preview again. In Columns mode, another Left from the
 listing moves to the parent column. Right/Enter on a member file does nothing.
