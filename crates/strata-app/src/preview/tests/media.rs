@@ -558,7 +558,8 @@ fn run_suspend_seek_retry(mut h: Offscreen) {
     assert!(h.run_until(PATIENCE, |_| {
         SEEK_SPAWNS.with_borrow(|t| t.last() == Some(&target))
     }));
-    assert_eq!(SEEK_SPAWNS.with_borrow(Clone::clone), vec![target]);
+    let first = strata_preview::media::seek_tick(5_000_000, 60_000_000);
+    assert_eq!(SEEK_SPAWNS.with_borrow(Clone::clone), [first, target]);
 
     let set_mode = |v| START_MODE.with(|m| m.store(v, Ordering::Release));
     let wait_err = |h: &mut Offscreen, sub: &'static str| {
