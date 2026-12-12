@@ -574,7 +574,8 @@ fn is_trash_scan_fs_type(fs_type: &str) -> bool {
 }
 
 /// Kernel pseudo-filesystems whose entries expose synthetic views (such as `/proc/kcore`)
-/// rather than stored files; excludes `tmpfs`, `ramfs`, and `overlay`, which hold real files.
+/// rather than stored files; excludes `tmpfs`, `ramfs`, and `overlay`, which hold real files,
+/// and `autofs`, whose mount point is shared by the real filesystem it mounts.
 fn is_kernel_pseudo_fs_type(fs_type: &str) -> bool {
     matches!(
         fs_type,
@@ -583,7 +584,6 @@ fn is_kernel_pseudo_fs_type(fs_type: &str) -> bool {
             | "devtmpfs"
             | "cgroup"
             | "cgroup2"
-            | "autofs"
             | "securityfs"
             | "debugfs"
             | "tracefs"
@@ -603,7 +603,7 @@ fn is_kernel_pseudo_fs_type(fs_type: &str) -> bool {
 }
 
 fn is_virtual_fs_type(fs_type: &str) -> bool {
-    is_kernel_pseudo_fs_type(fs_type) || matches!(fs_type, "tmpfs" | "ramfs" | "overlay")
+    is_kernel_pseudo_fs_type(fs_type) || matches!(fs_type, "tmpfs" | "ramfs" | "overlay" | "autofs")
 }
 
 /// Includes FUSE because an unavailable userspace daemon can block filesystem calls.
