@@ -22,6 +22,25 @@ impl From<HashSet<Location>> for SelectedLocations {
 }
 
 impl ColumnState {
+    pub(super) fn selection_is_empty(&self) -> bool {
+        let selected = &self.selected_locations;
+        // Excluding one location may deselect multiple rows. Don't build a positions
+        // vector just to check whether Escape or a range command has a selection.
+        if let LocationSet::All { excluded, .. } = &selected.set
+            && !excluded.is_empty()
+        {
+            return selected.positions.get().map_or_else(
+                || {
+                    self.entries
+                        .iter()
+                        .all(|entry| excluded.contains(&entry.location))
+                },
+                Vec::is_empty,
+            );
+        }
+        selected.is_empty()
+    }
+
     pub(super) fn selected_count(&self) -> usize {
         let unique =
             self.pending_selection.is_empty() && self.each_location_once.get() == Some(&true);

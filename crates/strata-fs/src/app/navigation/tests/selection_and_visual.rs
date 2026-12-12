@@ -240,6 +240,14 @@ fn duplicate_locations_count_each_selected_row() {
     check(&state, &[]);
     state.apply_batch(RequestId(2), vec![repeated("beta")]);
     check(&state, &["beta"]);
+
+    let mut state = loaded("/fixture", vec![repeated("beta"), repeated("gamma")]);
+    state.select_all(0);
+    assert_eq!(state.toggle_cursor_fill(), CursorToggle::Removed);
+    assert_eq!(state.clear_active_selection(), None);
+    check(&state, &[]);
+    assert!(matches!(state.extend_selection(-1), Some((0, 1, _))));
+    check(&state, &["beta", "gamma"]);
 }
 
 #[test]

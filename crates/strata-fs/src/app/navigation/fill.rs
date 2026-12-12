@@ -200,7 +200,7 @@ impl NavigationState {
     pub fn clear_active_selection(&mut self) -> Option<(usize, usize)> {
         let depth = self.active_depth()?;
         let column = self.columns.get_mut(depth)?;
-        if column.selected_locations.is_empty() {
+        if column.selection_is_empty() {
             return None;
         }
         let focused = column.selected.unwrap_or(0);
@@ -278,7 +278,7 @@ impl NavigationState {
         let Some(column) = self.columns.get(depth) else {
             return Vec::new();
         };
-        if column.load_cursor.is_some() || column.selected_locations.is_empty() {
+        if column.load_cursor.is_some() || column.selection_is_empty() {
             return Vec::new();
         }
         let visible = |entry: &FileEntry| column.preferences.show_hidden || !entry.is_hidden;
@@ -388,7 +388,7 @@ impl ColumnState {
     }
 
     fn cursor_only_outside_fill(&self, cursor: &Location, positions: &[usize]) -> bool {
-        !self.selected_locations.is_empty()
+        !self.selection_is_empty()
             && !self.selected_locations.contains(cursor)
             && !positions.is_empty()
             && positions
