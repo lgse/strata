@@ -43,6 +43,10 @@ pub(in crate::adapters::local_operations::archive) fn extract_rar<'a>(
         cancelled,
         |name, member, metadata| {
             let directory = matches!(member, Member::Directory);
+            if !session.selected(name, directory) {
+                session.skip_member();
+                return Ok(());
+            }
             let mut body;
             let content = match member {
                 Member::Directory => MemberContent::Directory,

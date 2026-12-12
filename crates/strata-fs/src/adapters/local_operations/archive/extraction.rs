@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    borrow::Cow,
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     io::{Read, Write},
@@ -102,29 +101,63 @@ impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for ExtractTo<'a> {
 }
 
 /// Picked members as sanitized archive paths, placed relative to the folder they were picked in.
-struct Picked {
+struct Picked<'a> {
+    members: &'a ArchiveMembers,
+    occurrences: HashMap<String, usize>,
     folder: PathBuf,
     paths: HashSet<PathBuf>,
 }
 
-impl Picked {
-    fn new(members: &ArchiveMembers) -> Result<Self, ArchiveError> {
+impl<'a> Picked<'a> {
+    fn new(members: &'a ArchiveMembers) -> Result<Self, ArchiveError> {
         let folder = members.folder.trim_matches('/');
         let in_folder = |name: &str| match folder {
             "" => sanitized_archive_path(name),
             folder => sanitized_archive_path(format!("{folder}/{name}")),
         };
         Ok(Self {
+            members,
+            occurrences: HashMap::new(),
             folder: match folder {
                 "" => PathBuf::new(),
                 folder => sanitized_archive_path(folder)?,
             },
             paths: members
-                .names
+                .folders
                 .iter()
+                .chain(members.files.keys())
                 .map(|name| in_folder(name))
                 .collect::<Result<_, _>>()?,
         })
+    }
+
+    // Match the preview's unsanitized components first: distinct rows may
+    // otherwise become the same name when the destination is sanitized.
+    fn selects(&mut self, name: &str, directory: bool) -> bool {
+        let mut parts = name.split('/').filter(|part| !part.is_empty());
+        for parent in self
+            .members
+            .folder
+            .split('/')
+            .filter(|part| !part.is_empty())
+        {
+            if parts.next() != Some(parent) {
+                return false;
+            }
+        }
+        let Some(leaf) = parts.next() else {
+            return false;
+        };
+        if directory || parts.next().is_some() {
+            return self.members.folders.contains(leaf);
+        }
+        let Some(chosen) = self.members.files.get(leaf) else {
+            return false;
+        };
+        let index = self.occurrences.entry(leaf.to_owned()).or_default();
+        let selected = chosen.contains(index);
+        *index += 1;
+        selected
     }
 
     fn holds(&self, member: &Path) -> bool {
@@ -154,7 +187,7 @@ pub(super) struct ExtractionSession<'a> {
     skipped_links: HashSet<PathBuf>,
     skipped: Vec<PathBuf>,
     directories: Vec<(PathBuf, MemberMetadata)>,
-    picked: Option<Picked>,
+    picked: Option<Picked<'a>>,
     report: &'a mut TransferReport,
 }
 
@@ -215,13 +248,23 @@ impl<'a> ExtractionSession<'a> {
         }
     }
 
-    /// Where `member` lands in staging, or `None` when it was not picked.
-    fn placed<'p>(&self, member: &'p Path) -> Option<Cow<'p, Path>> {
+    /// Decide once per header, in listing order, before opening the member body.
+    pub(super) fn selected(&mut self, name: &str, directory: bool) -> bool {
+        self.picked
+            .as_mut()
+            .is_none_or(|picked| picked.selects(name, directory))
+    }
+
+    pub(super) fn skip_member(&self) {
+        self.progress.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn placed<'p>(&self, member: &'p Path) -> Option<&'p Path> {
         let Some(picked) = &self.picked else {
-            return Some(Cow::Borrowed(member));
+            return Some(member);
         };
         let placed = member.strip_prefix(&picked.folder).ok()?;
-        (picked.holds(member) && !placed.as_os_str().is_empty()).then_some(Cow::Borrowed(placed))
+        (picked.holds(member) && !placed.as_os_str().is_empty()).then_some(placed)
     }
 
     /// Avoid retaining every member name in formats without hard links.
@@ -254,8 +297,11 @@ impl<'a> ExtractionSession<'a> {
         check_archive_cancelled(self.cancelled)
     }
 
-    /// Sequential formats that cannot cheaply sum headers rely on per-member checks.
+    /// Partial extractions, like sequential formats, check space per member.
     pub(super) fn preflight_claimed_size(&self, claimed: u128) -> Result<(), ArchiveError> {
+        if self.picked.is_some() {
+            return Ok(());
+        }
         match self.remaining() {
             Some(available) if claimed > u128::from(available) => {
                 Err(archive_failed(rust_i18n::t!(
@@ -324,13 +370,13 @@ impl<'a> ExtractionSession<'a> {
             return Ok(());
         }
         let member = sanitized_archive_path(&name)?;
-        let Some(path) = self.placed(&member).map(Cow::into_owned) else {
-            self.progress.fetch_add(1, Ordering::Relaxed);
+        let Some(path) = self.placed(&member) else {
+            self.skip_member();
             return Ok(());
         };
         let name = name.as_ref().to_string_lossy();
         if let Err(error) = self.check_cancelled() {
-            self.interrupted = Some(InterruptedMember::NotAttempted(self.resolver.known(&path)));
+            self.interrupted = Some(InterruptedMember::NotAttempted(self.resolver.known(path)));
             return Err(error);
         }
         if let MemberContent::File(_, Some(declared)) = &content {
@@ -355,7 +401,7 @@ impl<'a> ExtractionSession<'a> {
         let is_directory = matches!(content, MemberContent::Directory);
         let placement = match content {
             MemberContent::Directory => {
-                let created = resolver.folder(staging, &path)?;
+                let created = resolver.folder(staging, path)?;
                 self.directories.push((created.clone(), metadata));
                 Placement::Made(created)
             }
@@ -365,27 +411,27 @@ impl<'a> ExtractionSession<'a> {
                 let link = |placed: &_| {
                     staging.create_symlink(placed, OsStr::from_bytes(target), metadata.modified)
                 };
-                match resolver.leaf(staging, &path, link) {
+                match resolver.leaf(staging, path, link) {
                     Ok((placed, ())) => Placement::Made(resolver.made(placed)),
                     Err(Unmade::Unheld(refusal)) => {
                         if holds_no_links(refusal) {
                             staging.names().refuse_links();
                         }
-                        Placement::LeftOut(resolver.requested(staging, &path)?)
+                        Placement::LeftOut(resolver.requested(staging, path)?)
                     }
                     // A target the mount cannot store is refused like the link.
                     Err(Unmade::Refused(Errno::INVAL | Errno::ILSEQ)) => {
-                        Placement::LeftOut(resolver.requested(staging, &path)?)
+                        Placement::LeftOut(resolver.requested(staging, path)?)
                     }
                     Err(unmade) => {
-                        return Err(unmade.worded(|error| symlink_failed(&path, error)).into());
+                        return Err(unmade.worded(|error| symlink_failed(path, error)).into());
                     }
                 }
             }
-            MemberContent::Symlink(_) => Placement::LeftOut(resolver.requested(staging, &path)?),
+            MemberContent::Symlink(_) => Placement::LeftOut(resolver.requested(staging, path)?),
             MemberContent::HardLink(_) => match hard_link_target.flatten() {
                 Some(target) => {
-                    let linked = resolver.leaf(staging, &path, |placed| {
+                    let linked = resolver.leaf(staging, path, |placed| {
                         staging.create_hard_link(placed, &target)
                     });
                     match linked {
@@ -404,25 +450,25 @@ impl<'a> ExtractionSession<'a> {
                                     }
                                     Ok(None) => unheld,
                                     Err(reason) => {
-                                        Unmade::Failed(hard_link_failed(&path, &target, &reason))
+                                        Unmade::Failed(hard_link_failed(path, &target, &reason))
                                     }
                                 },
                                 unmade => unmade,
                             };
                             return Err(unmade
-                                .worded(|error| hard_link_failed(&path, &target, error))
+                                .worded(|error| hard_link_failed(path, &target, error))
                                 .into());
                         }
                     }
                 }
-                None => Placement::LeftOut(resolver.requested(staging, &path)?),
+                None => Placement::LeftOut(resolver.requested(staging, path)?),
             },
             MemberContent::File(reader, declared_size) => {
                 let (placed, mut file) = resolver
-                    .leaf(staging, &path, |placed| {
+                    .leaf(staging, path, |placed| {
                         staging.create_file(placed, metadata.mode)
                     })
-                    .map_err(|unmade| unmade.worded(|error| creation_failed(&path, error)))?;
+                    .map_err(|unmade| unmade.worded(|error| creation_failed(path, error)))?;
                 let result = copy_member(
                     &name,
                     reader,
@@ -569,11 +615,8 @@ impl<'a> ExtractionSession<'a> {
                         reported.add_to(report, |path| {
                             let mut names = path.iter();
                             let top = names.next().map(Path::new);
-                            match published
-                                .iter()
-                                .find(|(root, _)| Some(root.as_path()) == top)
-                            {
-                                Some((_, leaf)) => destination.join(leaf).join(names.as_path()),
+                            match top.and_then(|root| published.get(root)) {
+                                Some(leaf) => destination.join(leaf).join(names.as_path()),
                                 None => destination.join(path),
                             }
                         });
@@ -632,7 +675,7 @@ impl<'a> ExtractionSession<'a> {
                 }
                 not_attempted.extend(remaining().into_iter().filter_map(|name| {
                     let member = sanitized_archive_path(&name).ok()?;
-                    Some(base(&self.resolver.known(&self.placed(&member)?)))
+                    Some(base(&self.resolver.known(self.placed(&member)?)))
                 }));
                 Ok(ArchiveOutcome::Cancelled {
                     completed,
@@ -798,19 +841,19 @@ fn publish_roots(
     staging: &Staging,
     roots: &[PathBuf],
     top_level: Vec<(PathBuf, MemberMetadata)>,
-) -> Result<Vec<(PathBuf, OsString)>, ArchiveError> {
-    let mut published = Vec::with_capacity(roots.len());
+) -> Result<HashMap<PathBuf, OsString>, ArchiveError> {
+    let mut published = HashMap::with_capacity(roots.len());
     for root in roots {
         let leaf = directory
             .publish_single_root(&staging.directory, root)
             .map_err(|error| staging_kept(&error, staging))?;
-        published.push((root.clone(), leaf));
+        published.insert(root.clone(), leaf);
     }
     remove_empty(directory, staging)?;
     let metadata = top_level
         .into_iter()
         .filter_map(|(path, metadata)| {
-            let (_, leaf) = published.iter().find(|(root, _)| *root == path)?;
+            let leaf = published.get(&path)?;
             Some((PathBuf::from(leaf), metadata))
         })
         .collect();

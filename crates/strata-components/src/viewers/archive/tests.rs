@@ -204,13 +204,13 @@ fn listing_navigation_pointer_and_key_map() {
     );
 
     let mut a = ArchiveState::new("t", tree());
-    assert_eq!(a.picked(), None);
+    assert!(a.picked().next().is_none());
     assert!(a.listing.open(0));
     a.coll.selection.select_only(&a.listing, 0);
     a.coll.selection.toggle(&a.listing, 1);
     assert_eq!(
-        a.picked(),
-        Some(("docs".into(), vec!["api".into(), "guide.md".into()]))
+        a.picked().collect::<Vec<_>>(),
+        [("api", None), ("guide.md", Some(0))]
     );
 }
 

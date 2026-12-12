@@ -8,17 +8,39 @@ use strata_core::{
     i18n::tr,
     model::{FileEntry, Location},
 };
-use strata_fs::services::ArchiveMembers;
+use strata_fs::services::{ArchiveMembers, SecretString};
 
 use super::{ExtractJob, run_extract};
 use crate::App;
 
-/// The archive previewed and the members selected in it.
-pub(crate) fn picked(app: &App) -> Option<(FileEntry, ArchiveMembers)> {
-    let (folder, names) = crate::preview::archive_state(app)?.picked()?;
+/// A drag or chooser can outlive the preview, or finish in another tab.
+#[derive(Clone)]
+pub(crate) struct Picked {
+    entry: FileEntry,
+    members: ArchiveMembers,
+    password: Option<SecretString>,
+}
+
+pub(crate) fn picked(app: &App) -> Option<Picked> {
+    let state = crate::preview::archive_state(app)?;
     let entry = crate::preview::current_entry(app)?;
     entry.location.native_path()?;
-    Some((entry.clone(), ArchiveMembers { folder, names }))
+    let mut members = ArchiveMembers {
+        folder: state.listing().crumbs().join("/"),
+        ..Default::default()
+    };
+    for (name, occurrence) in state.picked() {
+        if let Some(index) = occurrence {
+            members.files.entry(name.into()).or_default().insert(index);
+        } else {
+            members.folders.insert(name.into());
+        }
+    }
+    (!members.files.is_empty() || !members.folders.is_empty()).then(|| Picked {
+        entry: entry.clone(),
+        members,
+        password: crate::preview::archive_password(app),
+    })
 }
 
 pub(crate) fn on_pick(app: &mut App, picking: Picking, tx: &mut Tx) {
@@ -29,19 +51,14 @@ pub(crate) fn on_pick(app: &mut App, picking: Picking, tx: &mut Tx) {
 }
 
 /// Extracts `members` of the previewed archive `entry` into `destination`.
-pub(crate) fn extract(
-    app: &mut App,
-    (entry, members): (FileEntry, ArchiveMembers),
-    destination: Location,
-    tx: &mut Tx,
-) {
+pub(crate) fn extract(app: &mut App, picked: Picked, destination: Location, tx: &mut Tx) {
     app.archive.batch = None;
     let job = ExtractJob {
-        entry,
+        entry: picked.entry,
         destination,
-        members: Some(members),
+        members: Some(picked.members),
     };
-    let password = crate::preview::archive_password(app);
+    let password = picked.password.map(|secret| secret.expose().to_owned());
     run_extract(app, job, password, tx);
 }
 
@@ -50,7 +67,7 @@ pub(crate) fn extract_here(app: &mut App, tx: &mut Tx) {
     let Some(picked) = picked(app) else {
         return;
     };
-    if let Some(parent) = picked.0.location.parent() {
+    if let Some(parent) = picked.entry.location.parent() {
         extract(app, picked, parent, tx);
     }
 }

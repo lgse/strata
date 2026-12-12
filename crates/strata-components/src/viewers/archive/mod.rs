@@ -156,14 +156,22 @@ impl ArchiveState {
         &self.listing
     }
 
-    /// The folder shown, as its archive path (empty at the root), and the archive names selected
-    /// in it: what an extract or a drag takes. `None` when nothing is selected.
-    pub fn picked(&self) -> Option<(String, Vec<String>)> {
-        let names: Vec<String> = (0..self.listing.len())
-            .filter(|&i| self.coll.selection.is_selected_at(&self.listing, i))
-            .map(|i| self.listing.name(i).to_owned())
-            .collect();
-        (!names.is_empty()).then(|| (self.listing.crumbs().join("/"), names))
+    /// Selected names and file occurrences (`None` for folders). Equal file names
+    /// are adjacent in the stable listing, including rows the user didn't pick.
+    pub fn picked(&self) -> impl Iterator<Item = (&str, Option<usize>)> {
+        let mut occurrence = 0;
+        (0..self.listing.len()).filter_map(move |i| {
+            let name = self.listing.name(i);
+            if i > 0 && !self.listing.is_dir(i - 1) && self.listing.name(i - 1) == name {
+                occurrence += 1;
+            } else {
+                occurrence = 0;
+            }
+            self.coll
+                .selection
+                .is_selected_at(&self.listing, i)
+                .then_some((name, (!self.listing.is_dir(i)).then_some(occurrence)))
+        })
     }
 
     pub fn labels(&self) -> &ArchiveLabels {

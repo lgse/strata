@@ -185,10 +185,7 @@ pub(crate) fn drop_action(
         return None;
     }
     if super::archive_drag(app).is_some() {
-        return destination
-            .native_path()
-            .is_some()
-            .then_some(DropAction::Copy);
+        return (offer.local && destination.native_path().is_some()).then_some(DropAction::Copy);
     }
     if content::offered(offer) {
         return destination
@@ -337,8 +334,11 @@ pub(crate) fn commit(app: &mut App, drop: FileDrop, dropped: &Dropped, tx: &mut 
         return false;
     }
     if let Some(picked) = super::archive_drag(app).cloned() {
-        if destination.native_path().is_none() {
+        if !dropped.offer.local || destination.native_path().is_none() {
             return false;
+        }
+        if let Some(before) = before {
+            before(app, tx);
         }
         crate::archive::members::extract(app, picked, destination, tx);
         return true;

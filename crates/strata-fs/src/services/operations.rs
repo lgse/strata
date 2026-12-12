@@ -347,11 +347,13 @@ pub struct ExtractRequest {
     pub members: Option<ArchiveMembers>,
 }
 
-/// Members picked in an archive: `names` inside `folder` (slash-separated, empty for the root).
+/// Direct children of the previewed folder (slash-separated, empty for the root).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ArchiveMembers {
     pub folder: String,
-    pub names: Vec<String>,
+    pub folders: HashSet<String>,
+    /// Equal names are distinct rows, numbered from zero in archive order.
+    pub files: HashMap<String, HashSet<usize>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

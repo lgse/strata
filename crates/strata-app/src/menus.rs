@@ -420,9 +420,12 @@ fn preview_text_model(has_selection: bool, can_select_all: bool) -> MenuModel {
 struct ArchiveMembersTarget;
 
 pub(crate) fn open_archive_members(app: &mut App, at: Point, tx: &mut Tx) {
-    let Some((entry, _)) = crate::archive::members::picked(app) else {
+    let Some(entry) =
+        crate::preview::current_entry(app).filter(|e| e.location.native_path().is_some())
+    else {
         return;
     };
+    let title = entry.display_name.clone();
     let typing = Hints::of(shell::preferences(app));
     let model = MenuModel::new().section(Section::new([
         EXTRACT.item(typing),
@@ -432,7 +435,7 @@ pub(crate) fn open_archive_members(app: &mut App, at: Point, tx: &mut Tx) {
     crate::file_providers::clear_menu(app);
     app.menu.send_to.clear();
     let target = MenuTarget::Other(Rc::new(ArchiveMembersTarget));
-    app.menu.show_other(entry.display_name, target, at, model);
+    app.menu.show_other(title, target, at, model);
     tx.focus("menu-menu", false);
 }
 

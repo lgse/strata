@@ -15,10 +15,9 @@ use strata_components::{
 };
 use strata_core::model::{FileEntry, Location};
 use strata_desktop::keys::bindings::{ESCAPE, ESCAPE_ANY};
-use strata_fs::{
-    adapters::gio_file_for_location,
-    services::{ArchiveMembers, has_web_scheme},
-};
+use strata_fs::{adapters::gio_file_for_location, services::has_web_scheme};
+
+use crate::archive::members::Picked;
 
 use crate::{
     App, clipboard,
@@ -52,7 +51,7 @@ struct ActiveDrag {
     folders: Option<Vec<(Location, String)>>,
     sidebar_row: bool,
     /// Items picked in an archive's preview: a drop extracts them rather than copying files.
-    archive: Option<(FileEntry, ArchiveMembers)>,
+    archive: Option<Picked>,
 }
 
 pub(crate) struct Dnd {
@@ -317,7 +316,7 @@ pub(crate) fn begin_archive_members(app: &mut App, tx: &mut Tx) {
     }
 }
 
-fn archive_active(app: &App, picked: (FileEntry, ArchiveMembers)) -> ActiveDrag {
+fn archive_active(app: &App, picked: Picked) -> ActiveDrag {
     ActiveDrag {
         tab: shell::tabs::shown_tab(app),
         ids: HashSet::new(),
@@ -336,7 +335,7 @@ pub(crate) fn install_archive_drag_for_test(app: &mut App) {
 }
 
 /// The archive items the drag in progress carries, if it carries any.
-fn archive_drag(app: &App) -> Option<&(FileEntry, ArchiveMembers)> {
+fn archive_drag(app: &App) -> Option<&Picked> {
     app.dnd.out.as_ref()?.archive.as_ref()
 }
 

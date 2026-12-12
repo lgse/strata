@@ -17,6 +17,7 @@ use strata_fs::services::{
 };
 
 mod archive;
+pub(crate) use archive::ARCHIVE_KEY;
 mod document;
 mod follow;
 mod image;
@@ -606,11 +607,8 @@ pub(crate) fn focus_archive_tree(app: &mut App, tx: &mut Tx) {
 }
 
 /// The password the archive shown was unlocked with.
-pub(crate) fn archive_password(app: &App) -> Option<String> {
-    app.preview
-        .archive_password
-        .as_ref()
-        .map(|password| password.expose().to_owned())
+pub(crate) fn archive_password(app: &App) -> Option<SecretString> {
+    app.preview.archive_password.clone()
 }
 
 /// Whether the preview drawer currently owns keyboard focus (and shows its own top focus bar).

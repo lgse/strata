@@ -525,6 +525,7 @@ pub(super) fn on_event(
             true
         }
         PreviewEvent::NeedsPassword { entry, .. } => {
+            app.preview.archive_password = None;
             app.preview.loader.active_load = None;
             app.preview.loader.current_request = None;
             app.preview.loader.reset_held_retry();
@@ -533,6 +534,7 @@ pub(super) fn on_event(
             true
         }
         PreviewEvent::Failed { entry, message, .. } => {
+            app.preview.archive_password = None;
             app.preview.loader.active_load = None;
             app.preview.loader.current_request = None;
             render_failed(app, (expected, &entry), &message, tx);

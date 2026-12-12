@@ -20,7 +20,7 @@ use crate::{
     host::offscreen::Offscreen,
     preview::{
         load,
-        tests::{ch, file_entry, focused_key, has_element_key, key, set_prefs},
+        tests::{ch, file_entry, focused_key, has_element_key, key, press, set_prefs},
         viewer::Viewer,
     },
     shell,
@@ -345,6 +345,36 @@ fn assert_asked(held: &HeldExtractions, destination: &Path, members: &ArchiveMem
     );
 }
 
+archive_test!(extract_shortcut_keeps_the_selection_while_choosing, |h| {
+    let (_dir, entry) = setup_archive(&mut h, "bundle.zip");
+    let held = std::rc::Rc::new(HeldExtractions::default());
+    h.app().browser().set_operation_provider(held.clone());
+    press_raw(&mut h, Key::Right);
+    deliver(&mut h, true, ready(entry));
+    key(&mut h, Key::Right);
+    press(
+        &mut h,
+        Key::Command('e'),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    let ask = crate::chooser::floating::take(h.app_mut()).expect("Ctrl+E to ask for a folder");
+    h.runtime().update(crate::preview::session::close);
+    let into = fixture();
+    (ask.completion)(Ok(crate::portal::SelectedResult {
+        uris: vec![crate::portal::local_uri(into.path()).unwrap()],
+        ..Default::default()
+    }));
+    view::idle(&mut h);
+    let request = held.last();
+    assert_eq!(request.destination, Location::local(into.path()));
+    let members = request.members.unwrap();
+    assert_eq!(members.folder, "docs");
+    assert_eq!(members.files, [("inside.txt".into(), [0].into())].into());
+});
+
 archive_test!(
     picked_members_extract_from_the_menu_and_a_drop_with_the_unlock_password,
     |h| {
@@ -366,8 +396,8 @@ archive_test!(
         press_raw(&mut h, Key::Enter);
         deliver(&mut h, true, ready(entry));
         let top = ArchiveMembers {
-            folder: String::new(),
-            names: vec!["top.txt".into()],
+            files: [("top.txt".into(), [0].into())].into(),
+            ..Default::default()
         };
 
         let at = row_centre(&h, "top.txt");
@@ -398,6 +428,8 @@ archive_test!(
         );
         h.runtime().update(move |a, tx| {
             crate::dnd::install_archive_drag_for_test(a);
+            crate::preview::session::close(a, tx);
+            assert!(crate::preview::archive_password(a).is_none());
             let drop = || {
                 Dropped::new(
                     DropOffer::new(Vec::new(), DropActions::COPY).local(true),

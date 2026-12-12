@@ -349,8 +349,8 @@ pub(super) fn extract_zip_from_archive<'a>(
     cancelled: &AtomicBool,
     report: &mut TransferReport,
 ) -> Result<ArchiveOutcome<Option<String>>, ArchiveError> {
-    let mut session =
-        ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
+    let to = to.into();
+    let mut session = ExtractionSession::open(to, archive_name, progress, cancelled, report)?;
     if let Some(claimed) = archive.decompressed_size() {
         session.preflight_claimed_size(claimed)?;
     }
@@ -359,6 +359,14 @@ pub(super) fn extract_zip_from_archive<'a>(
     let result = (|| {
         for index in 0..archive.len() {
             session.check_cancelled()?;
+            if to.members.is_some() {
+                let header = archive.by_index_raw(index).map_err(zip_error)?;
+                if !session.selected(&header.name().map_err(zip_error)?, header.is_dir()) {
+                    next_index = index + 1;
+                    session.skip_member();
+                    continue;
+                }
+            }
             let options = zip::read::ZipReadOptions::new().password(pw_bytes);
             let mut entry = archive
                 .by_index_with_options(index, options)
@@ -524,6 +532,10 @@ pub(super) fn extract_tar<'a>(
             let entry_type = entry.header().entry_type();
             let declared_size = entry.size();
             let path = name.into_owned();
+            if !session.selected(&path.to_string_lossy(), entry_type.is_dir()) {
+                session.skip_member();
+                continue;
+            }
             let name = path.display();
             let header = entry.header();
             let metadata = MemberMetadata {
@@ -583,6 +595,10 @@ pub(super) fn extract_single<'a>(
     let output_name = ArchiveFormat::stem(archive_name).to_owned();
     let mut session =
         ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
+    if !session.selected(&output_name, false) {
+        session.skip_member();
+        return session.finish(Ok(()), Vec::new);
+    }
     let result = session.extract_member(
         &output_name,
         MemberContent::File(&mut reader, None),
@@ -644,7 +660,10 @@ pub(super) fn extract_7z_from_reader<'a>(
         .files
         .iter()
         .enumerate()
-        .map(|(index, entry)| (std::ptr::from_ref(entry), index))
+        .map(|(index, entry)| {
+            let selected = session.selected(&entry.name, entry.is_directory);
+            (std::ptr::from_ref(entry), (index, selected))
+        })
         .collect();
     let mut submitted = vec![false; member_indices.len()];
     // sevenz_rust2 carries callback errors as text; retain their structured kind separately.
@@ -652,9 +671,14 @@ pub(super) fn extract_7z_from_reader<'a>(
     let result = archive.for_each_entries(|entry, reader| {
         let extracted = (|| {
             session.check_cancelled()?;
-            let Some(&index) = member_indices.get(&std::ptr::from_ref(entry)) else {
+            let Some(&(index, selected)) = member_indices.get(&std::ptr::from_ref(entry)) else {
                 return Err(archive_failed("7z decoder returned an unknown member"));
             };
+            if !selected {
+                submitted[index] = true;
+                session.skip_member();
+                return Ok(());
+            }
             let mut reader = ArchiveReader {
                 inner: reader,
                 decrypting: decrypting[index],

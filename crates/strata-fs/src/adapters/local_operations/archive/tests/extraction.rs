@@ -430,6 +430,32 @@ fn compressed_tar_variants_extract_including_concatenated_streams() -> Result<()
 }
 
 #[test]
+fn picking_a_repeated_file_does_not_extract_its_namesakes() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let tar = root.path().join("duplicate.tar");
+    let files: [(&str, &[u8]); 4] = [
+        ("item", b"first"),
+        ("item/child", b"nested"),
+        ("item", b"second"),
+        ("other/../item", b"alias"),
+    ];
+    let files = files.map(|(name, data)| (tar::EntryType::Regular, name, data));
+    write_tar_entries(&tar, &files, crate::model::ArchiveCompression::None)?;
+    let dest = tempfile::tempdir()?;
+    let events = run_extraction(ExtractRequest {
+        members: Some(ArchiveMembers {
+            files: [("item".into(), [1].into())].into(),
+            ..Default::default()
+        }),
+        ..extract_request(30, &tar, dest.path())
+    });
+    assert_eq!(entry_names(dest.path())?, ["item"], "{events:?}");
+    assert_eq!(fs::read(dest.path().join("item"))?, b"second");
+    Ok(())
+}
+
+#[test]
 fn picked_members_land_directly_relative_to_their_folder() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     let root = tempfile::tempdir()?;
@@ -458,7 +484,7 @@ fn picked_members_land_directly_relative_to_their_folder() -> Result<(), Box<dyn
     let picks: [Pick<'_>; 3] = [
         (
             "docs",
-            &["a.txt", "sub"],
+            &["a.txt", "sub/"],
             &["a.txt", "sub"],
             &[("a.txt", b"a"), ("sub/b.txt", b"b")],
         ),
@@ -471,7 +497,15 @@ fn picked_members_land_directly_relative_to_their_folder() -> Result<(), Box<dyn
             let dest = tempfile::tempdir()?;
             let members = ArchiveMembers {
                 folder: folder.into(),
-                names: names.iter().map(|name| (*name).to_owned()).collect(),
+                folders: names
+                    .iter()
+                    .filter_map(|n| n.strip_suffix('/').map(str::to_owned))
+                    .collect(),
+                files: names
+                    .iter()
+                    .filter(|n| !n.ends_with('/'))
+                    .map(|n| ((*n).to_owned(), [0].into()))
+                    .collect(),
             };
             let events = run_extraction(ExtractRequest {
                 members: Some(members),
