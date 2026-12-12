@@ -528,3 +528,61 @@ fn picked_members_land_directly_relative_to_their_folder() -> Result<(), Box<dyn
     }
     Ok(())
 }
+
+#[test]
+fn picked_hard_link_is_left_out_without_its_target() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let tar = root.path().join("links.tar");
+    write_members(
+        &tar,
+        ArchiveFormat::Tar,
+        &[
+            FixtureMember::File {
+                name: "data/target.txt",
+                contents: b"shared",
+                mode: None,
+                modified: None,
+            },
+            FixtureMember::HardLink {
+                name: "data/link.txt",
+                target: "data/target.txt",
+            },
+        ],
+    )?;
+    let picks: [(&[&str], &[&str]); 2] = [
+        (&["link.txt"], &[]),
+        (&["link.txt", "target.txt"], &["link.txt", "target.txt"]),
+    ];
+    for (picked, landed) in picks {
+        let dest = tempfile::tempdir()?;
+        let events = run_extraction(ExtractRequest {
+            members: Some(ArchiveMembers {
+                folder: "data".into(),
+                files: picked
+                    .iter()
+                    .map(|name| ((*name).to_owned(), [0].into()))
+                    .collect(),
+                ..Default::default()
+            }),
+            ..extract_request(31, &tar, dest.path())
+        });
+        let case = format!("{picked:?}: {events:?}");
+        assert!(
+            matches!(events.last(), Some(OperationEvent::Extracted { .. })),
+            "{case}"
+        );
+        assert_eq!(entry_names(dest.path())?, landed, "{case}");
+        let skipped = events.iter().any(|event| {
+            matches!(event, OperationEvent::ItemsReported { report, .. }
+            if report.skipped.iter().any(|item| {
+                item.location == Location::local(dest.path().join("link.txt"))
+            }))
+        });
+        assert_eq!(skipped, landed.is_empty(), "{case}");
+        for name in landed {
+            assert_eq!(fs::read(dest.path().join(name))?, b"shared", "{case}");
+        }
+    }
+    Ok(())
+}
