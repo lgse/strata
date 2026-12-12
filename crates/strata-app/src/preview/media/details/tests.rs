@@ -77,6 +77,7 @@ fn open_video(h: &mut Offscreen, entry: FileEntry) {
         backend: MediaPreviewBackend::Software,
         input_owner: None,
         audio_only: false,
+        known_audio_duration_us: None,
     };
     h.runtime().update(move |a, tx| {
         crate::shell::saved(a).change(|p| p.preview_autoplay = false);

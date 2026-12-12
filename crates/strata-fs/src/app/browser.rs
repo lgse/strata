@@ -377,7 +377,6 @@ pub enum BrowserEvent {
     LocationRevealFailed {
         location: Location,
     },
-    EmptyTrashRequested,
     LeftoverReviewRequested {
         depth: usize,
     },
