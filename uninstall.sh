@@ -46,6 +46,7 @@ installer_locale() {
 declare -A UNINSTALLER_MESSAGES=()
 case "$(installer_locale)" in
   en) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Cannot identify %{path} as the Strata file manager. Check what owns it and move or rename it before retrying.'
     [usage_intro]='Remove the Strata installation created by install.sh, including its desktop integration.'
     [yes_help]='Do not ask for confirmation'
     [dry_run_help]='Show what would be removed without changing anything'
@@ -76,6 +77,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME is not set.'
   ) ;;
   hu) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Nem azonosítható a Strata fájlkezelő ezen az útvonalon: %{path}. Ellenőrizze, melyik programhoz tartozik a fájl, majd helyezze át vagy nevezze át, és próbálja újra.'
     [usage_intro]='Eltávolítja az install.sh által létrehozott Strata-telepítést, beleértve az asztali integrációt is.'
     [yes_help]='Ne kérjen megerősítést'
     [dry_run_help]='Mutatja, mi kerülne eltávolításra, anélkül hogy bármit módosítana'
@@ -106,6 +108,7 @@ case "$(installer_locale)" in
     [home_missing]='A HOME nincs beállítva.'
   ) ;;
   fr) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Impossible d’identifier %{path} comme le gestionnaire de fichiers Strata. Vérifiez à quel programme ce fichier appartient, puis déplacez-le ou renommez-le avant de réessayer.'
     [usage_intro]='Supprimez l’installation de Strata créée par install.sh, y compris son intégration au bureau.'
     [yes_help]='Ne pas demander de confirmation'
     [dry_run_help]='Afficher ce qui serait supprimé sans rien modifier'
@@ -136,6 +139,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME n’est pas défini.'
   ) ;;
   de) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='%{path} konnte nicht als Strata-Dateimanager erkannt werden. Prüfen Sie, zu welchem Programm die Datei gehört, und verschieben oder benennen Sie sie um, bevor Sie es erneut versuchen.'
     [usage_intro]='Entfernt die von install.sh erstellte Strata-Installation einschließlich ihrer Desktop-Integration.'
     [yes_help]='Nicht nach einer Bestätigung fragen'
     [dry_run_help]='Anzeigen, was entfernt würde, ohne etwas zu ändern'
@@ -166,6 +170,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME ist nicht gesetzt.'
   ) ;;
   es) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='No se puede identificar %{path} como el gestor de archivos Strata. Comprueba a qué programa pertenece y muévelo o cámbiale el nombre antes de volver a intentarlo.'
     [usage_intro]='Elimina la instalación de Strata creada por install.sh, incluida su integración con el escritorio.'
     [yes_help]='No pedir confirmación'
     [dry_run_help]='Mostrar lo que se eliminaría sin cambiar nada'
@@ -196,6 +201,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME no está definido.'
   ) ;;
   ja) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='%{path} が Strata ファイルマネージャーであることを確認できません。どのプログラムのファイルかを確認し、移動または名前を変更してから再試行してください。'
     [usage_intro]='install.sh が作成した Strata のインストールとデスクトップ統合を削除します。'
     [yes_help]='確認を求めない'
     [dry_run_help]='変更せずに、削除される内容を表示する'
@@ -226,6 +232,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME が設定されていません。'
   ) ;;
   pt-BR) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Não foi possível identificar %{path} como o gerenciador de arquivos Strata. Verifique a qual programa o arquivo pertence e mova-o ou renomeie-o antes de tentar novamente.'
     [usage_intro]='Remove a instalação do Strata criada pelo install.sh, incluindo a integração com a área de trabalho.'
     [yes_help]='Não pedir confirmação'
     [dry_run_help]='Mostrar o que seria removido sem alterar nada'
@@ -256,6 +263,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME não está definido.'
   ) ;;
   ko) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='%{path}이(가) Strata 파일 관리자인지 확인할 수 없습니다. 어떤 프로그램의 파일인지 확인하고 파일을 옮기거나 이름을 바꾼 후 다시 시도하세요.'
     [usage_intro]='install.sh가 만든 Strata 설치와 데스크톱 통합을 제거합니다.'
     [yes_help]='확인을 묻지 않음'
     [dry_run_help]='아무것도 변경하지 않고 제거될 항목 표시'
@@ -286,6 +294,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME이 설정되지 않았습니다.'
   ) ;;
   vi) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Không thể xác định %{path} có phải là trình quản lý tệp Strata hay không. Hãy kiểm tra tệp thuộc chương trình nào rồi di chuyển hoặc đổi tên tệp trước khi thử lại.'
     [usage_intro]='Gỡ bản cài Strata do install.sh tạo, bao gồm cả tích hợp môi trường làm việc.'
     [yes_help]='Không hỏi xác nhận'
     [dry_run_help]='Hiển thị những gì sẽ bị gỡ mà không thay đổi gì'
@@ -316,6 +325,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME chưa được đặt.'
   ) ;;
   it) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Impossibile identificare %{path} come gestore di file Strata. Verifica a quale programma appartiene e spostalo o rinominalo prima di riprovare.'
     [usage_intro]='Rimuove l’installazione di Strata creata da install.sh, inclusa l’integrazione con il desktop.'
     [yes_help]='Non chiedere conferma'
     [dry_run_help]='Mostra cosa verrebbe rimosso senza modificare nulla'
@@ -346,6 +356,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME non è impostata.'
   ) ;;
   tr) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='%{path} dosyasının Strata dosya yöneticisi olduğu doğrulanamadı. Hangi programa ait olduğunu kontrol edin ve yeniden denemeden önce dosyayı taşıyın veya yeniden adlandırın.'
     [usage_intro]='install.sh tarafından oluşturulan Strata kurulumunu masaüstü bütünleştirmesiyle birlikte kaldırır.'
     [yes_help]='Onay isteme'
     [dry_run_help]='Hiçbir şeyi değiştirmeden nelerin kaldırılacağını göster'
@@ -376,6 +387,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME ayarlanmamış.'
   ) ;;
   ru) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Не удалось определить, является ли %{path} файловым менеджером Strata. Проверьте, какой программе принадлежит файл, и переместите или переименуйте его перед повторной попыткой.'
     [usage_intro]='Удаляет установку Strata, созданную install.sh, включая интеграцию с рабочим столом.'
     [yes_help]='Не запрашивать подтверждение'
     [dry_run_help]='Показать, что будет удалено, ничего не меняя'
@@ -406,6 +418,7 @@ case "$(installer_locale)" in
     [home_missing]='HOME не задана.'
   ) ;;
   zh-CN) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='无法确认 %{path} 是否为 Strata 文件管理器。请检查该文件属于哪个程序，移动或重命名后再试。'
     [usage_intro]='移除由 install.sh 创建的 Strata 安装及其桌面集成。'
     [yes_help]='不再询问确认'
     [dry_run_help]='只显示将移除的内容，不做任何更改'
@@ -436,6 +449,7 @@ case "$(installer_locale)" in
     [home_missing]='未设置 HOME。'
   ) ;;
   zh-TW) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='無法確認 %{path} 是否為 Strata 檔案管理員。請檢查該檔案屬於哪個程式，移動或重新命名後再試。'
     [usage_intro]='移除由 install.sh 建立的 Strata 安裝及其桌面整合。'
     [yes_help]='不再詢問確認'
     [dry_run_help]='只顯示將移除的內容，不做任何變更'
@@ -466,6 +480,7 @@ case "$(installer_locale)" in
     [home_missing]='未設定 HOME。'
   ) ;;
   pl) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Nie można potwierdzić, że %{path} to menedżer plików Strata. Sprawdź, do którego programu należy ten plik, i przenieś go lub zmień jego nazwę przed ponowną próbą.'
     [usage_intro]='Usuwa instalację Straty utworzoną przez install.sh, w tym jej integrację ze środowiskiem graficznym.'
     [yes_help]='Nie pytaj o potwierdzenie'
     [dry_run_help]='Pokaż, co zostałoby usunięte, bez wprowadzania zmian'
@@ -565,6 +580,17 @@ parse_args() {
   done
 }
 
+# Released binaries embed both desktop identifiers. Never run a command to identify it.
+check_binary_path() {
+  local magic LC_ALL=C
+  [[ -e $BIN_PATH || -L $BIN_PATH ]] || return 0
+  [[ ! -L $BIN_PATH && -f $BIN_PATH && -O $BIN_PATH && -x $BIN_PATH ]] \
+    && IFS= read -r -N4 magic <"$BIN_PATH" && [[ $magic == $'\x7fELF' ]] \
+    && grep -aFq -- "$APP_ID.FileManager1.service" "$BIN_PATH" \
+    && grep -aFq -- "$APP_ID.FileChooser" "$BIN_PATH" \
+    || die "$(text binary_conflict "path=$BIN_PATH")"
+}
+
 # Prints the path of a package-managed Strata binary; installs owned by pacman,
 # dnf/rpm, or Nix carry an install-source marker or belong to the package DB.
 package_managed_path() {
@@ -625,18 +651,26 @@ folder_is_strata() {
   [[ $(timeout 5 xdg-mime query default inode/directory 2>/dev/null) == "$DESKTOP_ID" ]]
 }
 
+# Other applications also use the strata directories. Plan only our individual files.
+plan_purge() {
+  local path
+  for path in \
+    "$CONFIG_HOME/strata/"{settings.toml,tabs.toml,overrides.toml,portal-opt-in-v1} \
+    "$DATA_HOME/strata/"{letter-bookmarks.json,recent-apps.toml} \
+    "$STATE_HOME/strata/"{folder-views.toml,navigation-history.json,chooser-last-folders.toml} \
+    "$CACHE_HOME/strata/"{update-check.toml,release-notes.toml}; do
+    if [[ ! -L ${path%/*} && ! -L $path && -f $path ]]; then
+      purge_files+=("$path")
+    fi
+  done
+}
+
 installed_anything() {
   [[ -e $BIN_PATH || -e $DESKTOP_FILE || -e $ICON_FILE || -e $SERVICE_FILE ]] && return 0
   find_shortcuts && return 0
   portal_installed && return 0
   udiskie_installed && return 0
-  if [[ $PURGE == yes ]]; then
-    local directory
-    for directory in "$CONFIG_HOME/strata" "$DATA_HOME/strata" "$STATE_HOME/strata" "$CACHE_HOME/strata"; do
-      [[ ! -e $directory ]] || return 0
-    done
-  fi
-  return 1
+  ((${#purge_files[@]} > 0))
 }
 
 show_plan() {
@@ -653,12 +687,10 @@ show_plan() {
     say "$(text will_restore_folder)"
   fi
   if find_shortcuts; then say "$(text will_remove_shortcuts "path=$SHORTCUT_PATH")"; fi
-  if [[ $PURGE == yes ]]; then
-    local directory
-    for directory in "$CONFIG_HOME/strata" "$DATA_HOME/strata" "$STATE_HOME/strata" "$CACHE_HOME/strata"; do
-      [[ ! -e $directory ]] || say "$(text will_purge "path=$directory")"
-    done
-  fi
+  local path
+  for path in "${purge_files[@]}"; do
+    say "$(text will_purge "path=$path")"
+  done
 }
 
 confirm() {
@@ -672,6 +704,7 @@ confirm() {
 
 revert_integration() {
   local command=$1 detail
+  check_binary_path
   [[ -x $BIN_PATH ]] || return 0
   if ! detail=$("$BIN_PATH" "$command" 2>&1); then
     die "$(text integration_failed "task=$BIN_PATH $command" "detail=$detail")"
@@ -740,14 +773,18 @@ remove_files() {
 }
 
 purge_user_data() {
-  local directory
-  for directory in "$CONFIG_HOME/strata" "$DATA_HOME/strata" "$STATE_HOME/strata" "$CACHE_HOME/strata"; do
-    [[ ! -e $directory ]] || rm -rf -- "$directory"
+  local path directory
+  for path in "${purge_files[@]}"; do
+    directory=${path%/*}
+    [[ ! -L $directory && ! -L $path && -f $path ]] || continue
+    rm -f -- "$path"
+    rmdir --ignore-fail-on-non-empty -- "$directory"
   done
 }
 
 main() {
   local managed backup
+  local -a purge_files=()
   parse_args "$@"
   [[ -n ${HOME:-} ]] || die "$(text home_missing)"
   [[ $EUID -ne 0 ]] || die "$(text not_root)"
@@ -764,6 +801,8 @@ main() {
   if managed=$(package_managed_path); then
     die "$(text package_managed "path=$managed")"
   fi
+  check_binary_path
+  if [[ $PURGE == yes ]]; then plan_purge; fi
   if ! installed_anything; then
     info "$(text nothing "path=$HOME")"
     return 0
@@ -779,6 +818,7 @@ main() {
     return 0
   fi
 
+  check_binary_path
   if portal_installed; then revert_integration --uninstall-portal; fi
   if udiskie_installed; then revert_integration --uninstall-udiskie-unlock; fi
   if [[ ! -x $BIN_PATH ]] && { portal_installed || udiskie_installed; }; then
@@ -786,6 +826,7 @@ main() {
   fi
   # xdg-mime stops reporting a handler once its program or desktop entry is gone.
   restore_folder_handler
+  check_binary_path
   if [[ -e $BIN_PATH ]]; then
     rm -f -- "$BIN_PATH"
     info "$BIN_PATH"

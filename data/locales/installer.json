@@ -1,5 +1,22 @@
 {
   "_version": 2,
+  "common.binary_conflict": {
+    "en": "Cannot identify %{path} as the Strata file manager. Check what owns it and move or rename it before retrying.",
+    "hu": "Nem azonosítható a Strata fájlkezelő ezen az útvonalon: %{path}. Ellenőrizze, melyik programhoz tartozik a fájl, majd helyezze át vagy nevezze át, és próbálja újra.",
+    "fr": "Impossible d’identifier %{path} comme le gestionnaire de fichiers Strata. Vérifiez à quel programme ce fichier appartient, puis déplacez-le ou renommez-le avant de réessayer.",
+    "de": "%{path} konnte nicht als Strata-Dateimanager erkannt werden. Prüfen Sie, zu welchem Programm die Datei gehört, und verschieben oder benennen Sie sie um, bevor Sie es erneut versuchen.",
+    "es": "No se puede identificar %{path} como el gestor de archivos Strata. Comprueba a qué programa pertenece y muévelo o cámbiale el nombre antes de volver a intentarlo.",
+    "ja": "%{path} が Strata ファイルマネージャーであることを確認できません。どのプログラムのファイルかを確認し、移動または名前を変更してから再試行してください。",
+    "pt-BR": "Não foi possível identificar %{path} como o gerenciador de arquivos Strata. Verifique a qual programa o arquivo pertence e mova-o ou renomeie-o antes de tentar novamente.",
+    "ko": "%{path}이(가) Strata 파일 관리자인지 확인할 수 없습니다. 어떤 프로그램의 파일인지 확인하고 파일을 옮기거나 이름을 바꾼 후 다시 시도하세요.",
+    "vi": "Không thể xác định %{path} có phải là trình quản lý tệp Strata hay không. Hãy kiểm tra tệp thuộc chương trình nào rồi di chuyển hoặc đổi tên tệp trước khi thử lại.",
+    "it": "Impossibile identificare %{path} come gestore di file Strata. Verifica a quale programma appartiene e spostalo o rinominalo prima di riprovare.",
+    "tr": "%{path} dosyasının Strata dosya yöneticisi olduğu doğrulanamadı. Hangi programa ait olduğunu kontrol edin ve yeniden denemeden önce dosyayı taşıyın veya yeniden adlandırın.",
+    "ru": "Не удалось определить, является ли %{path} файловым менеджером Strata. Проверьте, какой программе принадлежит файл, и переместите или переименуйте его перед повторной попыткой.",
+    "zh-CN": "无法确认 %{path} 是否为 Strata 文件管理器。请检查该文件属于哪个程序，移动或重命名后再试。",
+    "zh-TW": "無法確認 %{path} 是否為 Strata 檔案管理員。請檢查該檔案屬於哪個程式，移動或重新命名後再試。",
+    "pl": "Nie można potwierdzić, że %{path} to menedżer plików Strata. Sprawdź, do którego programu należy ten plik, i przenieś go lub zmień jego nazwę przed ponowną próbą."
+  },
   "installer.setup": {
     "en": "Interactive installer",
     "hu": "Interaktív telepítő",
