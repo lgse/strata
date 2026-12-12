@@ -6,8 +6,8 @@ use strata_core::model::FileEntry;
 use strata_desktop::keys::{
     Active, Binding, Key as DesktopKey, KeyPress, Map, Matcher, Modifiers,
     bindings::{
-        DOWN, ENTER, ESCAPE, ESCAPE_ANY_SHIFT, FIND_IN_PREVIEW, FIRST_ITEM, FOCUS_PREVIOUS,
-        LAST_ITEM, LEFT, PDF_ZOOM_RESET, PREVIEW, RIGHT, SPACE, UP,
+        DOWN, ENTER, ESCAPE, ESCAPE_ANY_SHIFT, EXTRACT_PICKED, FIND_IN_PREVIEW, FIRST_ITEM,
+        FOCUS_PREVIOUS, LAST_ITEM, LEFT, PDF_ZOOM_RESET, PREVIEW, RIGHT, SPACE, UP,
     },
 };
 
@@ -128,6 +128,13 @@ pub(super) const COMMANDS: &[Action<App>] = &[
             &[LEFT.ignoring(Modifiers::empty())],
         )
         .when(in_preview_body_outside_find)]),
+    Action::new("preview-extract-picked", extract_picked)
+        .command(EXTRACT_PICKED)
+        .keys(&[Keys::at(
+            Stage::PreviewNavigation,
+            &[EXTRACT_PICKED.ignoring(Modifiers::empty())],
+        )
+        .when(super::in_archive_tree)]),
     Action::new("preview-archive-first", archive_first)
         .command(FIRST_ITEM)
         .keys(&[Keys::at(
@@ -465,6 +472,11 @@ fn leave_preview(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     }
     super::return_to_files(app);
     tx.wake_after(std::time::Duration::ZERO);
+    Outcome::Ran
+}
+
+fn extract_picked(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
+    crate::archive::members::extract_to(app);
     Outcome::Ran
 }
 
