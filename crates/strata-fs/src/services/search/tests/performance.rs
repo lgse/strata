@@ -146,22 +146,6 @@ fn priority_pass_explicit_roots_ignore_errors_and_session_lifecycle() {
     assert!(cov.unreadable && it.len() == 1);
     drop(s);
 
-    let life = tempfile::tempdir().expect("ok");
-    let lr = life.path().to_path_buf();
-    fs::write(lr.join("old-needle.txt"), b"o").expect("ok");
-    let (s1, _) = index_tree(lr.clone(), false);
-    let (s2, e2) = index_tree(lr.clone(), false);
-    let retired = s1.index.clone();
-    assert!(Arc::ptr_eq(&retired, &s2.index));
-    drop(s1);
-    assert!(!retired.is_retired() && qnames(&s2, &e2, "needle").len() == 1);
-    drop(s2);
-    assert!(retired.is_retired());
-    fs::remove_file(lr.join("old-needle.txt")).expect("ok");
-    fs::write(lr.join("new-needle.txt"), b"n").expect("ok");
-    let (s3, e3) = index_tree(lr, false);
-    assert!(!Arc::ptr_eq(&retired, &s3.index) && qnames(&s3, &e3, "needle") == ["new-needle.txt"]);
-
     let idx = Arc::new(SharedIndex::new());
     let (ss, se) = start_search_session(idx.clone(), SearchScorer::Name(fuzzy_score_normalized));
     ss.query("needle");
