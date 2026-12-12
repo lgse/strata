@@ -10,8 +10,8 @@ use strata_core::{i18n::tr, model::FileEntry};
 use strata_desktop::keys::{self as key_catalog, KeyPress, Map, Modifiers, bindings::*};
 
 use super::{
-    ChordKind, arm_default_chord, bookmarks, cancel_chord, chords, end_active_range, preview_keys,
-    prompts::find, run_collection_command, shows, verbs,
+    ChordKind, arm_default_chord, bookmarks, chords, end_active_range, preview_keys, prompts::find,
+    run_collection_command, shows, verbs,
 };
 use crate::{
     App,
@@ -146,7 +146,6 @@ fn tenxer_stage(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     };
     let at = Situation::of(app, tx);
     if at.text() {
-        cancel_chord(app);
         return Outcome::Declined;
     }
     let input = preview_keys::Input {
@@ -248,7 +247,6 @@ fn open_sidebar_context_menu(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Op
         return None;
     }
     if crate::sidebar::open_focused_context_menu(app, tx) {
-        cancel_chord(app);
         return Some(Outcome::Ran);
     }
     None

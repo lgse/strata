@@ -35,6 +35,30 @@ impl Holds {
     }
 }
 
+/// Whether a press that lands here keeps an armed 10xer chord armed: the
+/// footer rule, stated once. `hear` cancels the chord before the stages run
+/// unless this keeps it.
+///
+/// The footer prompt owns the chord surface and keeps it; no owner at all
+/// keeps it while the press lands in the listing (`listing`: in view or
+/// nowhere) or a footer prompt is still open (`prompt_visible`). Every other
+/// owner takes the key for its own input and cancels the chord.
+pub(crate) fn keeps_armed_chord(holds: Option<Holds>, listing: bool, prompt_visible: bool) -> bool {
+    match holds {
+        Some(Holds::Prompt) => true,
+        None => listing || prompt_visible,
+        Some(
+            Holds::Field
+            | Holds::Filter
+            | Holds::Location
+            | Holds::Edit
+            | Holds::Menu
+            | Holds::Modal { .. }
+            | Holds::Popover,
+        ) => false,
+    }
+}
+
 /// Where a press lands: what a command's guard may ask.
 pub(crate) struct Situation {
     /// The owner among the active parts that keeps the most, and the part that is it.
