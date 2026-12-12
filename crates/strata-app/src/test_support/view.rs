@@ -298,7 +298,7 @@ fn blank_of(host: &Offscreen, shape: Shape) -> (f32, f32) {
 }
 
 /// A right-click at `(x, y)`, and the name of the menu it opens.
-fn right_click_at(host: &mut Offscreen, (x, y): (f32, f32)) -> Option<String> {
+pub(crate) fn right_click_at(host: &mut Offscreen, (x, y): (f32, f32)) -> Option<String> {
     let runtime = host.runtime();
     runtime.secondary_down(x, y);
     runtime.secondary_up(x, y);

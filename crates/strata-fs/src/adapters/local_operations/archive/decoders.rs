@@ -23,7 +23,8 @@ use super::{
     ArchiveError, MAYBE_BAD_PASSWORD, PASSWORD_REQUIRED, archive_failed, archive_io_failed,
     archive_read_failed, check_archive_cancelled, copy_with_big_buf,
     extraction::{
-        ArchiveOutcome, ExtractionSession, MAX_SYMLINK_TARGET_BYTES, MemberContent, MemberMetadata,
+        ArchiveOutcome, ExtractTo, ExtractionSession, MAX_SYMLINK_TARGET_BYTES, MemberContent,
+        MemberMetadata,
     },
 };
 
@@ -339,16 +340,17 @@ fn verify_gzip_trailer<R: BufRead>(
     members.verify_padding(cancelled)
 }
 
-pub(super) fn extract_zip_from_archive(
+pub(super) fn extract_zip_from_archive<'a>(
     archive: &mut zip::ZipArchive<std::fs::File>,
-    dest_dir: &Path,
+    to: impl Into<ExtractTo<'a>>,
     archive_name: &str,
     password: Option<&str>,
     progress: &Arc<AtomicUsize>,
     cancelled: &AtomicBool,
     report: &mut TransferReport,
 ) -> Result<ArchiveOutcome<Option<String>>, ArchiveError> {
-    let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
+    let to = to.into();
+    let mut session = ExtractionSession::open(to, archive_name, progress, cancelled, report)?;
     if let Some(claimed) = archive.decompressed_size() {
         session.preflight_claimed_size(claimed)?;
     }
@@ -357,6 +359,14 @@ pub(super) fn extract_zip_from_archive(
     let result = (|| {
         for index in 0..archive.len() {
             session.check_cancelled()?;
+            if to.members.is_some() {
+                let header = archive.by_index_raw(index).map_err(zip_error)?;
+                if !session.selected(&header.name().map_err(zip_error)?, header.is_dir()) {
+                    next_index = index + 1;
+                    session.skip_member();
+                    continue;
+                }
+            }
             let options = zip::read::ZipReadOptions::new().password(pw_bytes);
             let mut entry = archive
                 .by_index_with_options(index, options)
@@ -474,16 +484,17 @@ fn verify_compressed_tail(
 }
 
 /// TAR cancellation reports at most the current member, never scans unread ones.
-pub(super) fn extract_tar(
+pub(super) fn extract_tar<'a>(
     archive_path: &Path,
-    dest_dir: &Path,
+    to: impl Into<ExtractTo<'a>>,
     archive_name: &str,
     compression: ArchiveCompression,
     progress: &Arc<AtomicUsize>,
     cancelled: &AtomicBool,
     report: &mut TransferReport,
 ) -> Result<ArchiveOutcome<Option<String>>, ArchiveError> {
-    let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
+    let mut session =
+        ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
     session.record_hard_link_targets();
     let file = std::fs::File::open(archive_path).map_err(|error| archive_io_failed(&error))?;
     let reader = compressed_input(file, compression)?;
@@ -521,6 +532,10 @@ pub(super) fn extract_tar(
             let entry_type = entry.header().entry_type();
             let declared_size = entry.size();
             let path = name.into_owned();
+            if !session.selected(&path.to_string_lossy(), entry_type.is_dir()) {
+                session.skip_member();
+                continue;
+            }
             let name = path.display();
             let header = entry.header();
             let metadata = MemberMetadata {
@@ -565,9 +580,9 @@ pub(super) fn extract_tar(
     session.finish(result, || remaining.into_iter().collect())
 }
 
-pub(super) fn extract_single(
+pub(super) fn extract_single<'a>(
     archive_path: &Path,
-    dest_dir: &Path,
+    to: impl Into<ExtractTo<'a>>,
     archive_name: &str,
     compression: ArchiveCompression,
     progress: &Arc<AtomicUsize>,
@@ -578,7 +593,12 @@ pub(super) fn extract_single(
     let input = compressed_input(file, compression)?;
     let mut reader = ArchiveReader::new(input);
     let output_name = ArchiveFormat::stem(archive_name).to_owned();
-    let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
+    let mut session =
+        ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
+    if !session.selected(&output_name, false) {
+        session.skip_member();
+        return session.finish(Ok(()), Vec::new);
+    }
     let result = session.extract_member(
         &output_name,
         MemberContent::File(&mut reader, None),
@@ -604,16 +624,17 @@ fn encrypted_7z_members(archive: &sevenz_rust2::Archive) -> Vec<bool> {
         .collect()
 }
 
-pub(super) fn extract_7z_from_reader(
+pub(super) fn extract_7z_from_reader<'a>(
     reader: impl Read + Seek,
-    dest_dir: &Path,
+    to: impl Into<ExtractTo<'a>>,
     archive_name: &str,
     password: sevenz_rust2::Password,
     progress: &Arc<AtomicUsize>,
     cancelled: &AtomicBool,
     report: &mut TransferReport,
 ) -> Result<ArchiveOutcome<Option<String>>, ArchiveError> {
-    let mut session = ExtractionSession::open(dest_dir, archive_name, progress, cancelled, report)?;
+    let mut session =
+        ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
     let password_supplied = !password.is_empty();
     let mut archive =
         sevenz_rust2::ArchiveReader::new(reader, password).map_err(sevenz_decode_error)?;
@@ -639,7 +660,10 @@ pub(super) fn extract_7z_from_reader(
         .files
         .iter()
         .enumerate()
-        .map(|(index, entry)| (std::ptr::from_ref(entry), index))
+        .map(|(index, entry)| {
+            let selected = session.selected(&entry.name, entry.is_directory);
+            (std::ptr::from_ref(entry), (index, selected))
+        })
         .collect();
     let mut submitted = vec![false; member_indices.len()];
     // sevenz_rust2 carries callback errors as text; retain their structured kind separately.
@@ -647,9 +671,14 @@ pub(super) fn extract_7z_from_reader(
     let result = archive.for_each_entries(|entry, reader| {
         let extracted = (|| {
             session.check_cancelled()?;
-            let Some(&index) = member_indices.get(&std::ptr::from_ref(entry)) else {
+            let Some(&(index, selected)) = member_indices.get(&std::ptr::from_ref(entry)) else {
                 return Err(archive_failed("7z decoder returned an unknown member"));
             };
+            if !selected {
+                submitted[index] = true;
+                session.skip_member();
+                return Ok(());
+            }
             let mut reader = ArchiveReader {
                 inner: reader,
                 decrypting: decrypting[index],

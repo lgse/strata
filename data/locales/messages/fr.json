@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "La destination d’extraction doit être un chemin local",
   "Extract one archive at a time": "Extrayez une archive à la fois",
   "Extract the archive here / to a typed folder": "Extraire l’archive ici / vers un dossier saisi",
+  "Extract the archive items selected in the preview": "Extraire les éléments de l’archive sélectionnés dans l’aperçu",
   "Extract the archive to a folder": "Extraire l’archive dans un dossier",
   "Extracted entries remain in “%{folder}”.": "Les éléments extraits restent dans « %{folder} ».",
   "Extracting archive %{current} of %{total}": "Extraction de l’archive %{current} sur %{total}",
