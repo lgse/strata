@@ -21,7 +21,7 @@ use crate::{
     App,
     clipboard::paths::is_trash_root,
     commands::{Action, Call, Holds, Keys, Outcome, Stage},
-    drive_ops, filter,
+    filter,
     properties::measure::directory_counts_label,
     shell,
     slots::{Later, Part, Place, SavedGlyph, Setup, path_customization},
@@ -218,7 +218,6 @@ fn target_for_entries(app: &App, mut entries: Vec<FileEntry>) -> Target {
 
 fn open_current_folder(app: &mut App, location: Location) {
     let header_icon = build_header_icon(&location, None, true, shell::preferences(app));
-    let (drive_space, drive_task) = start_drive_space(&location);
     let generation = begin_dialog(
         app,
         Dialog {
@@ -231,10 +230,10 @@ fn open_current_folder(app: &mut App, location: Location) {
             spinning: true,
             contains: Some(directory_counts_label(&DirectorySummary::default())),
             warning: None,
-            drive_space,
+            drive_space: DriveSpace::Pending,
             items: Vec::new(),
         },
-        drive_task,
+        location.clone(),
     );
     app.size_calculator.tasks.measure = Some(measure::spawn_folder(
         app.size_calculator.later.clone(),
@@ -263,7 +262,6 @@ fn open_single_item(app: &mut App, entry: FileEntry, drive_location: Location) {
         is_directory,
         shell::preferences(app),
     );
-    let (drive_space, drive_task) = start_drive_space(&drive_location);
     let location = entry.location.clone();
     let generation = begin_dialog(
         app,
@@ -278,10 +276,10 @@ fn open_single_item(app: &mut App, entry: FileEntry, drive_location: Location) {
             contains: measuring_folder
                 .then(|| directory_counts_label(&DirectorySummary::default())),
             warning: None,
-            drive_space,
+            drive_space: DriveSpace::Pending,
             items: Vec::new(),
         },
-        drive_task,
+        drive_location,
     );
     let later = app.size_calculator.later.clone();
     if measuring_folder {
@@ -322,7 +320,6 @@ fn open_selection(app: &mut App, entries: Vec<FileEntry>, drive_location: Locati
     };
     let title =
         rust_i18n::t!("%{items} selected", items = count("items", entries.len())).into_owned();
-    let (drive_space, drive_task) = start_drive_space(&drive_location);
     let generation = begin_dialog(
         app,
         Dialog {
@@ -335,10 +332,10 @@ fn open_selection(app: &mut App, entries: Vec<FileEntry>, drive_location: Locati
             spinning: needs_async,
             contains: Some(contains),
             warning,
-            drive_space,
+            drive_space: DriveSpace::Pending,
             items,
         },
-        drive_task,
+        drive_location,
     );
     if needs_async {
         app.size_calculator.tasks.measure = Some(measure::spawn_selection(
@@ -372,7 +369,7 @@ fn breakdown_from_entry(entry: &FileEntry) -> ItemBreakdown {
     }
 }
 
-fn begin_dialog(app: &mut App, mut dialog: Dialog, drive_location: Option<Location>) -> u64 {
+fn begin_dialog(app: &mut App, mut dialog: Dialog, drive_location: Location) -> u64 {
     let state = &mut app.size_calculator;
     state.tasks.abort_all();
     state.opened += 1;
@@ -380,26 +377,12 @@ fn begin_dialog(app: &mut App, mut dialog: Dialog, drive_location: Option<Locati
     dialog.generation = generation;
     state.dialog = Some(dialog);
     state.open = true;
-    if let Some(remote) = drive_location {
-        state.tasks.drive = Some(measure::spawn_drive_space(
-            state.later.clone(),
-            generation,
-            remote,
-        ));
-    }
+    state.tasks.drive = Some(measure::spawn_drive_space(
+        state.later.clone(),
+        generation,
+        drive_location,
+    ));
     generation
-}
-
-/// A non-native location's usage is `Pending`, with the location to probe asynchronously.
-fn start_drive_space(location: &Location) -> (DriveSpace, Option<Location>) {
-    if let Some(path) = location.native_path() {
-        let space = match drive_ops::usage_for_path(path) {
-            Some((total, available)) => DriveSpace::Known { total, available },
-            None => DriveSpace::Unavailable,
-        };
-        return (space, None);
-    }
-    (DriveSpace::Pending, Some(location.clone()))
 }
 
 fn build_header_icon(

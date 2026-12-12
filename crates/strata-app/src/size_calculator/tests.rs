@@ -61,7 +61,7 @@ fn wait_measured(h: &mut Offscreen) {
                 .size_calculator
                 .dialog
                 .as_ref()
-                .is_some_and(|d| !d.spinning)
+                .is_some_and(|d| !d.spinning && d.drive_space != DriveSpace::Pending)
     }));
     idle(h);
 }

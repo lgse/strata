@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use std::{future::Future, rc::Rc, time::Instant};
+use std::{
+    future::Future,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Instant,
+};
 
 use gio::prelude::*;
 use rune::Tx;
@@ -15,7 +20,7 @@ use strata_fs::adapters::{
 
 use super::{Dialog, DriveSpace, ItemStatus};
 use crate::{
-    App,
+    App, drive_ops,
     properties::measure::{
         SizeProgressThrottle, directory_counts_label, measurement_warning_text, size_label,
     },
@@ -77,10 +82,14 @@ pub(super) fn spawn_drive_space(
     generation: u64,
     location: Location,
 ) -> glib::JoinHandle<()> {
-    let file = gio_file_for_location(&location);
     spawn_query(
         later,
-        async move { query_remote_drive_space(&file).await },
+        async move {
+            match location.native_path().map(Path::to_owned) {
+                Some(path) => query_local_drive_space(path).await,
+                None => query_remote_drive_space(&gio_file_for_location(&location)).await,
+            }
+        },
         move |app, space| apply_drive_space(app, generation, space),
     )
 }
@@ -205,6 +214,13 @@ async fn query_file_size(file: &gio::File) -> Option<u64> {
         .ok()?;
     info.has_attribute(gio::FILE_ATTRIBUTE_STANDARD_SIZE)
         .then(|| info.size().max(0) as u64)
+}
+
+async fn query_local_drive_space(path: PathBuf) -> DriveSpace {
+    match gio::spawn_blocking(move || drive_ops::usage_for_path(&path)).await {
+        Ok(Some((total, available))) => DriveSpace::Known { total, available },
+        _ => DriveSpace::Unavailable,
+    }
 }
 
 async fn query_remote_drive_space(file: &gio::File) -> DriveSpace {
