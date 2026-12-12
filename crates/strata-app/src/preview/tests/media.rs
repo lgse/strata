@@ -14,7 +14,6 @@ use std::{
 use rune::{Key, KeyEvent, Mods};
 use strata_components::{
     media_player::{Details, MediaKind, MediaState},
-    preview_drawer::DrawerIntent,
     viewers::layout::Position,
 };
 use strata_core::model::Location;
@@ -496,10 +495,8 @@ fn run_suspend_seek_retry(mut h: Offscreen) {
     let frozen = ms(&h).position();
     dwell(&mut h, Duration::from_millis(120));
     assert!(!ms(&h).playing() && ms(&h).position() == frozen);
-    h.runtime().clock += 3.0;
-    upd(&mut h, |a, tx| {
-        super::super::on_intent(a, DrawerIntent::Suspend(false), tx)
-    });
+    // Resize to resume once, without draining the playing decoder to idle.
+    h.step_virtual(3.0);
     set_drawer_suspended(&mut h, false);
     wm(&mut h, |s| {
         s.playing() && s.position() > frozen + Duration::from_millis(100)
@@ -524,7 +521,8 @@ fn run_suspend_seek_retry(mut h: Offscreen) {
     set_drawer_suspended(&mut h, false);
     wm(&mut h, MediaState::playing);
 
-    focus_view(&mut h);
+    h.runtime()
+        .update(|a, tx| tx.focus(shell::view_focus(a).unwrap().to_owned(), true));
     space(&mut h);
     wait_until(&mut h, |h| media_state(h).is_none());
     set_prefs(&mut h, |p| p.preview_autoplay = false);
@@ -539,11 +537,10 @@ fn run_suspend_seek_retry(mut h: Offscreen) {
     wm(&mut h, |s| {
         s.has_frame() && s.duration() == Some(Duration::from_secs(60))
     });
-    dwell(&mut h, Duration::from_millis(300));
-    SEEK_SPAWNS.with_borrow_mut(Vec::clear);
-
     focus_view(&mut h);
     key(&mut h, Key::Right);
+    // Entering the preview can restart a dormant decoder at tick zero.
+    SEEK_SPAWNS.with_borrow_mut(Vec::clear);
     for _ in 0..8 {
         send_key(
             &mut h,
