@@ -916,7 +916,7 @@
   "The Name column cannot be hidden": "Nem rejthető el a név oszlopa",
   "The Strata executable must be a regular executable file": "A Strata végrehajtható fájljának szabályos végrehajtható fájlnak kell lennie",
   "The Strata executable path contains characters unsupported by D-Bus activation": "A Strata végrehajtható fájljának útvonala D-Bus aktiválás által nem támogatott karaktereket tartalmaz",
-  "The Strata executable path must be owned by the current user or root": "A Strata végrehajtható fájljának útvonalát a jelenlegi felhasználónak vagy a rendszergazdának kell birtokolnia",
+  "The Strata executable path must be owned by the current user or root": "A Strata végrehajtható fájljának útvonalának tulajdonosa a jelenlegi felhasználónak vagy a rendszergazdának kell lennie",
   "The Strata executable path must contain only directories": "A Strata végrehajtható fájljának útvonala csak könyvtárakat tartalmazhat",
   "The Strata executable path must not be writable by other users": "A Strata végrehajtható fájljának útvonala nem lehet más felhasználók számára írható",
   "The URL redirects elsewhere; paste the direct file URL instead": "A webcím máshová irányít át; inkább a közvetlen fájl-webcímet illessze be",
