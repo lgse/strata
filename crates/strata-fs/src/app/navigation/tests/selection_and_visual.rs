@@ -208,6 +208,41 @@ fn selection_ranges_paging_and_fill_commands() {
 }
 
 #[test]
+fn duplicate_locations_count_each_selected_row() {
+    let repeated = |name| named("/fixture/repeated", name);
+    let mut state = loaded(
+        "/fixture",
+        vec![
+            named("/fixture/alone", "alone"),
+            repeated("beta"),
+            repeated("gamma"),
+        ],
+    );
+    let check = |state: &NavigationState, names: &[&str]| {
+        assert_eq!(state.selected_count(), names.len());
+        assert_eq!(sel_names(state), owned(names));
+    };
+    assert!(state.select(0, 1));
+    check(&state, &["beta", "gamma"]);
+    assert_eq!(state.toggle_cursor_fill(), CursorToggle::Removed);
+    check(&state, &[]);
+    state.select_all(0);
+    check(&state, &["alone", "beta", "gamma"]);
+    assert_eq!(state.toggle_cursor_fill(), CursorToggle::Removed);
+    check(&state, &["alone"]);
+    assert_eq!(state.toggle_cursor_fill(), CursorToggle::Added);
+    state.apply_batch(
+        RequestId(1),
+        vec![named("/fixture/new", "new"), repeated("delta")],
+    );
+    check(&state, &["alone", "beta", "delta", "gamma"]);
+    state.reload_column(0, RequestId(2));
+    check(&state, &[]);
+    state.apply_batch(RequestId(2), vec![repeated("beta")]);
+    check(&state, &["beta"]);
+}
+
+#[test]
 fn fill_tracking_and_visual_selection_lifecycle() {
     let ab = || children("/fixture", &["alpha", "bravo"]);
     for snap in [false, true] {
