@@ -24,9 +24,9 @@ use super::{
     ArchiveError, COPY_BUF, archive_failed, archive_io_failed, archive_read_failed,
     check_archive_cancelled,
     destination::{
-        ExtractNameResolver, ExtractionDestination, Unmade, archive_stem, creation_failed,
-        hard_link_failed, names_archive_root, process_umask, sanitized_archive_path,
-        symlink_failed,
+        ExtractNameResolver, ExtractionDestination, Unmade, archive_stem, clamped_archive_path,
+        creation_failed, hard_link_failed, names_archive_root, process_umask,
+        sanitized_archive_path, symlink_failed,
     },
 };
 
@@ -111,16 +111,17 @@ struct Picked<'a> {
 impl<'a> Picked<'a> {
     fn new(members: &'a ArchiveMembers) -> Result<Self, ArchiveError> {
         let folder = members.folder.trim_matches('/');
+        // The preview shows `.` and `..` components as folders, though they name none on disk.
         let in_folder = |name: &str| match folder {
-            "" => sanitized_archive_path(name),
-            folder => sanitized_archive_path(format!("{folder}/{name}")),
+            "" => clamped_archive_path(name),
+            folder => clamped_archive_path(format!("{folder}/{name}")),
         };
         Ok(Self {
             members,
             occurrences: HashMap::new(),
             folder: match folder {
                 "" => PathBuf::new(),
-                folder => sanitized_archive_path(folder)?,
+                folder => clamped_archive_path(folder)?,
             },
             paths: members
                 .folders

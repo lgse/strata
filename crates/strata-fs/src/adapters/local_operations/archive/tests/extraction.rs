@@ -459,11 +459,12 @@ fn picking_a_repeated_file_does_not_extract_its_namesakes() -> Result<(), Box<dy
 fn picked_members_land_directly_relative_to_their_folder() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     let root = tempfile::tempdir()?;
-    let files: [(&str, &[u8]); 4] = [
+    let files: [(&str, &[u8]); 5] = [
         ("top.txt", b"t"),
         ("docs/a.txt", b"a"),
         ("docs/sub/b.txt", b"b"),
         ("docs/subway.txt", b"w"),
+        ("./dot/c.txt", b"c"),
     ];
     let (zip, tar, sz) = (
         root.path().join("p.zip"),
@@ -481,7 +482,10 @@ fn picked_members_land_directly_relative_to_their_folder() -> Result<(), Box<dyn
         &'a [&'a str],
         &'a [(&'a str, &'a [u8])],
     );
-    let picks: [Pick<'_>; 3] = [
+    let picks: [Pick<'_>; 5] = [
+        // `tar -C dir .` roots every member in a `.` folder, which names no folder on disk.
+        (".", &["dot/"], &["dot"], &[("dot/c.txt", b"c")]),
+        ("", &["./"], &["dot"], &[("dot/c.txt", b"c")]),
         (
             "docs",
             &["a.txt", "sub/"],
