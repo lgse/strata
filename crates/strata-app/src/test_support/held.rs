@@ -65,7 +65,6 @@ impl HeldExtractions {
         emit(event(request.id));
     }
 
-    /// The extraction asked for last.
     pub(crate) fn last(&self) -> ExtractRequest {
         self.asked.borrow().last().expect("an extraction").0.clone()
     }

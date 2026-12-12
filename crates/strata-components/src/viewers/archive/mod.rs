@@ -352,7 +352,6 @@ impl<S: 'static> ArchiveView<S> {
         self
     }
 
-    /// A context menu or drag asked of the selected entries ([`ArchiveState::picked`]).
     pub fn on_pick(mut self, f: impl Fn(&mut S, Picking, &mut Tx) + 'static) -> Self {
         self.on_pick = Some(Rc::new(f));
         self

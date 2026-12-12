@@ -155,17 +155,14 @@ fn listing_navigation_pointer_and_key_map() {
     );
     let primary = |i, mods| (i, PointerButton::Primary, mods, 1);
     let (mut p, mut sel) = (ArchivePointer::default(), Selection::new());
-    // A plain click picks a file and opens a folder; Shift and Ctrl clicks only select.
     assert!(gesture(&mut p, &mut sel, primary(2, Mods::default()), 0.0, true).is_empty());
     assert!(gesture(&mut p, &mut sel, primary(0, shift), 0.0, true).is_empty());
     assert!(gesture(&mut p, &mut sel, primary(1, ctrl), 0.0, true).is_empty());
-    // A secondary press keeps a selection that holds its row, and asks for a menu.
     let secondary = (0, PointerButton::Secondary, Mods::default(), 1);
     assert_eq!(
         gesture(&mut p, &mut sel, secondary, 0.0, false),
         [format!("menu {}", id(0))]
     );
-    // Dragging a selected row drags the whole selection, and its release clicks nothing.
     assert_eq!(
         gesture(&mut p, &mut sel, primary(2, Mods::default()), 20.0, true),
         ["drag 2"]

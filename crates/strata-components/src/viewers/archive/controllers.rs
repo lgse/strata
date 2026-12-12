@@ -10,7 +10,6 @@ use crate::collection::keyboard::{Command, KeyMap, KeySettings, Keyboard, Letter
 use crate::collection::selection::Extend;
 use crate::contract::{Direction, Rect};
 
-/// How far (points) a press must travel before it drags its rows.
 const DRAG_THRESHOLD: f32 = rune::drag_out::DRAG_THRESHOLD;
 
 /// How far (points) a release may land from its press and still click: Rune's click slop.

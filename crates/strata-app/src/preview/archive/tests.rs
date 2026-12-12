@@ -322,7 +322,6 @@ fn ready(entry: FileEntry) -> impl FnOnce(PreviewRequestId) -> PreviewEvent {
     }
 }
 
-/// The centre of the archive row whose accessible name starts with `name`.
 fn row_centre(h: &Offscreen, name: &str) -> (f32, f32) {
     let tree = h.tree();
     let rows = view::all(&tree, &|node| view::text(node, "name").starts_with(name));

@@ -50,7 +50,6 @@ pub(crate) fn on_pick(app: &mut App, picking: Picking, tx: &mut Tx) {
     }
 }
 
-/// Extracts `members` of the previewed archive `entry` into `destination`.
 pub(crate) fn extract(app: &mut App, picked: Picked, destination: Location, tx: &mut Tx) {
     app.archive.batch = None;
     let job = ExtractJob {
@@ -62,7 +61,6 @@ pub(crate) fn extract(app: &mut App, picked: Picked, destination: Location, tx: 
     run_extract(app, job, password, tx);
 }
 
-/// Extracts the picked members beside the archive.
 pub(crate) fn extract_here(app: &mut App, tx: &mut Tx) {
     let Some(picked) = picked(app) else {
         return;
@@ -72,7 +70,6 @@ pub(crate) fn extract_here(app: &mut App, tx: &mut Tx) {
     }
 }
 
-/// Asks for a folder, then extracts the picked members there.
 pub(crate) fn extract_to(app: &mut App) {
     let Some(picked) = picked(app) else {
         return;

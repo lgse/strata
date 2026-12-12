@@ -590,7 +590,6 @@ pub(crate) fn current_entry(app: &App) -> Option<&FileEntry> {
     app.preview.current.as_ref()
 }
 
-/// The archive tree shown, if the preview shows one.
 pub(crate) fn archive_state(
     app: &App,
 ) -> Option<&strata_components::viewers::archive::ArchiveState> {
@@ -600,13 +599,11 @@ pub(crate) fn archive_state(
     }
 }
 
-/// Gives focus back to the archive tree, as its menu closes.
 pub(crate) fn focus_archive_tree(app: &mut App, tx: &mut Tx) {
     tx.focus(archive::ARCHIVE_KEY, false);
     arm_focus_handoff(app, tx);
 }
 
-/// The password the archive shown was unlocked with.
 pub(crate) fn archive_password(app: &App) -> Option<SecretString> {
     app.preview.archive_password.clone()
 }

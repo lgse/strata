@@ -84,7 +84,6 @@ struct Staging {
     directory: ExtractionDestination,
 }
 
-/// Where an extraction writes, and which members it takes (`None`: all of them).
 #[derive(Clone, Copy)]
 pub(super) struct ExtractTo<'a> {
     pub(super) dir: &'a Path,

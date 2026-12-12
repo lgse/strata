@@ -301,7 +301,6 @@ pub(super) fn on_preview_drag_start(app: &mut App, _tx: &mut Tx) {
     }
 }
 
-/// Drags the items selected in an archive's preview; a drop on a local folder extracts them there.
 pub(crate) fn begin_archive_members(app: &mut App, tx: &mut Tx) {
     let Some(picked) = crate::archive::members::picked(app) else {
         return;
@@ -334,7 +333,6 @@ pub(crate) fn install_archive_drag_for_test(app: &mut App) {
     }
 }
 
-/// The archive items the drag in progress carries, if it carries any.
 fn archive_drag(app: &App) -> Option<&Picked> {
     app.dnd.out.as_ref()?.archive.as_ref()
 }

@@ -536,7 +536,6 @@ impl Browser {
         });
     }
 
-    /// Extracts only `members` of the archive `entry`, each placed in `destination` directly.
     pub fn extract_members(
         self: &Rc<Self>,
         entry: FileEntry,

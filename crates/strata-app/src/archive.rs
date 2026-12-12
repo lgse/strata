@@ -24,7 +24,6 @@ use crate::{
     slots::{Heard, Listener, Part, Place, Scope, Setup, TabKey},
 };
 
-/// An extraction: the archive, where to, and the members picked in it (`None`: all of them).
 #[derive(Clone)]
 struct ExtractJob {
     entry: FileEntry,

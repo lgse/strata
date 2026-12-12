@@ -415,7 +415,6 @@ fn preview_text_model(has_selection: bool, can_select_all: bool) -> MenuModel {
     MenuModel::new().section(Section::new([copy, select_all]))
 }
 
-/// The context menu of the items selected in an archive's preview.
 #[derive(Clone, Copy, Debug)]
 struct ArchiveMembersTarget;
 
