@@ -164,11 +164,8 @@ fn run_search_session(
     cancelled: &AtomicBool,
     commands: &Receiver<SearchCommand>,
 ) {
-    loop {
-        let first = match commands.recv() {
-            Ok(command) => command,
-            Err(_) => return,
-        };
+    // Dropping the handle also removes its index subscription, closing both senders.
+    while let Ok(first) = commands.recv() {
         if cancelled.load(Ordering::Acquire) {
             return;
         }
