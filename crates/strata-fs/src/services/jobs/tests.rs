@@ -342,3 +342,33 @@ fn modes_error_policies_progress_logs_and_validation() {
         Ok(vec![])
     );
 }
+
+#[test]
+fn per_item_redispatch_does_not_starve_queued_job() {
+    let runner = FakeRunner::new(Behavior::Held);
+    let svc = JobService::new(runner.clone());
+    let (per, whole) = (ExecutionMode::PerItem, ExecutionMode::WholeSelection);
+    let (cont, stop) = (ErrorPolicy::Continue, ErrorPolicy::Stop);
+
+    enq(&svc, "j1", per, cont, &["/tmp/a", "/tmp/b"]);
+    enq(&svc, "j2", whole, stop, &["/tmp/c", "/tmp/d"]);
+    enq(&svc, "j3", per, cont, &["/tmp/e", "/tmp/f"]);
+
+    svc.pump();
+    assert_eq!((svc.running_count(), svc.queued_count()), (2, 1));
+    assert_eq!(runner.recorded.borrow().len(), 2);
+
+    // Finish j1 item 1 and j2; the next single pump must advance j1 to item 2 and start j3.
+    runner.finish_held(Some(0), None);
+    runner.finish_held(Some(0), None);
+    svc.pump();
+
+    assert_eq!((svc.running_count(), svc.queued_count()), (2, 0));
+    assert_eq!(
+        &runner.recorded.borrow()[2..],
+        &[
+            (vec![PathBuf::from("/tmp/b")], Some((2, 2))),
+            (vec![PathBuf::from("/tmp/e")], Some((1, 2))),
+        ]
+    );
+}
