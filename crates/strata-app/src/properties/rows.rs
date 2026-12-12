@@ -2,9 +2,10 @@
 
 //! The Properties dialog's sections and rows, as GTK's `.properties-*` styles drew them.
 
-use rune::{Color, El, TextStyle, col, row, text};
+use rune::{Color, El, TextStyle, col, el, icon, row, text};
+use rune_kit::Spinner;
 use strata_components::dialog::keep_words_whole;
-use strata_kit::{look::Look, typography::gtk_ui};
+use strata_kit::{icons::IconName, look::Look, typography::gtk_ui};
 
 /// The side padding of every section.
 pub(crate) const PAD_X: f32 = 20.0;
@@ -120,4 +121,29 @@ impl<'a> DetailRow<'a> {
         }
         line
     }
+}
+
+pub(crate) fn spinner_el(look: &Look, key: String, label: String) -> El {
+    el().key(key).role("progressbar").label(label).child(
+        Spinner::new()
+            .size(look.icon_size.sm)
+            .build(&look.kit)
+            .a11y_hidden(),
+    )
+}
+
+pub(crate) fn warning_el(look: &Look, key: String, message: &str) -> El {
+    let size = look.icon_size.md;
+    el().key(key)
+        .role("image")
+        .size(size, size)
+        .focusable(true)
+        .label(message.to_owned())
+        .help(message.to_owned())
+        .center()
+        .child(
+            icon(look.icon(IconName::Warning), size)
+                .color(look.kit.c.warning.icon)
+                .a11y_hidden(),
+        )
 }

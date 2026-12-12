@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, col, el, icon, row, text};
-use rune_kit::Spinner;
+use rune::{El, col, icon, row, text};
 use strata_components::dialog::{Focus, StrataDialog, keep_words_whole};
 use strata_core::i18n::{file_size, integer, tr};
 use strata_kit::{icons::IconName, look::Look};
@@ -9,15 +8,14 @@ use strata_kit::{icons::IconName, look::Look};
 use super::{Dialog, DriveSpace, ItemBreakdown, ItemStatus, dismiss};
 use crate::{
     App,
-    properties::rows::{self, DetailRow, PAD_X, SECTION_GAP},
+    drive_dialogs::capacity_meter,
+    properties::rows::{self, DetailRow, PAD_X, SECTION_GAP, spinner_el, warning_el},
     slots::Frame,
 };
 
 const MAX_SHOWN_ITEMS: usize = 100;
 const ITEM_ROW_HEIGHT: f32 = 26.0;
 const ITEM_ICON_SIZE: f32 = 16.0;
-const BAR_HEIGHT: f32 = 7.0;
-const BAR_RADIUS: f32 = 3.5;
 
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let state = &app.size_calculator;
@@ -190,79 +188,14 @@ fn item_size_text(status: ItemStatus) -> String {
 }
 
 fn drive_capacity_section(look: &Look, key: &str, total: u64, available: u64) -> El {
-    let kit = &look.kit;
-    let used = total.saturating_sub(available);
-    let fraction = (used as f64 / total.max(1) as f64).clamp(0.0, 1.0) as f32;
-    let amount = format!("{} / {}", file_size(used), file_size(total));
-    let header = row()
-        .w_full()
-        .gap(look.space.sm)
-        .center_y()
-        .child(
-            text(tr("Used"))
-                .font(kit.ty.small)
-                .color(kit.c.text_muted)
-                .grow(1.0),
-        )
-        .child(
-            text(amount.clone())
-                .label(amount.clone())
-                .font(kit.ty.small)
-                .color(kit.c.text_base),
-        );
-    let bar = row()
-        .key(format!("{key}-capacity-bar"))
-        .role("progressbar")
-        .label(tr("Used"))
-        .a11y_value(amount)
-        .range_value(f64::from(fraction), 0.0, 1.0)
-        .w_full()
-        .h(BAR_HEIGHT)
-        .radius(look.round(BAR_RADIUS))
-        .fill(kit.alpha(kit.c.bg_base, 0.72))
-        .border(1.0, kit.alpha(kit.c.std_border, 0.42))
-        .clip_soft(0.0)
-        .child(
-            el().h_full()
-                .w_frac(fraction)
-                .radius(look.round(BAR_RADIUS - 1.0))
-                .fill(kit.c.border_active),
-        );
     col()
-        .key(format!("{key}-capacity"))
+        .key(format!("{key}-capacity-section"))
         .w_full()
         .mt(SECTION_GAP)
         .pt(12.0)
         .pb(14.0)
         .px(PAD_X)
-        .gap(look.space.xs)
         .border_sides([1.0, 0.0, 0.0, 0.0], rows::rule(look))
         .border_layout()
-        .child(header)
-        .child(bar)
-}
-
-fn spinner_el(look: &Look, key: String, label: String) -> El {
-    el().key(key).role("progressbar").label(label).child(
-        Spinner::new()
-            .size(look.icon_size.sm)
-            .build(&look.kit)
-            .a11y_hidden(),
-    )
-}
-
-fn warning_el(look: &Look, key: String, message: &str) -> El {
-    let size = look.icon_size.md;
-    el().key(key)
-        .role("image")
-        .size(size, size)
-        .focusable(true)
-        .label(message.to_owned())
-        .help(message.to_owned())
-        .center()
-        .child(
-            icon(look.icon(IconName::Warning), size)
-                .color(look.kit.c.warning.icon)
-                .a11y_hidden(),
-        )
+        .child(capacity_meter(look, key, total, available))
 }

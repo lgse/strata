@@ -22,12 +22,12 @@ use crate::{App, slots::Later};
 const SIZE_PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 
 #[derive(Default)]
-struct SizeProgressThrottle {
+pub(crate) struct SizeProgressThrottle {
     last_update: Cell<Option<Instant>>,
 }
 
 impl SizeProgressThrottle {
-    fn should_update(&self, now: Instant) -> bool {
+    pub(crate) fn should_update(&self, now: Instant) -> bool {
         if self
             .last_update
             .get()

@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{future::Future, rc::Rc, time::Instant};
 
 use gio::prelude::*;
 use rune::Tx;
@@ -17,33 +13,14 @@ use strata_fs::adapters::{
     gio_file_for_location,
 };
 
-use super::{DriveSpace, ItemStatus};
+use super::{Dialog, DriveSpace, ItemStatus};
 use crate::{
     App,
-    properties::measure::{directory_counts_label, measurement_warning_text, size_label},
+    properties::measure::{
+        SizeProgressThrottle, directory_counts_label, measurement_warning_text, size_label,
+    },
     slots::Later,
 };
-
-const SIZE_PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
-
-#[derive(Default)]
-struct SizeProgressThrottle {
-    last_update: Cell<Option<Instant>>,
-}
-
-impl SizeProgressThrottle {
-    fn should_update(&self, now: Instant) -> bool {
-        if self
-            .last_update
-            .get()
-            .is_some_and(|last| now.duration_since(last) < SIZE_PROGRESS_INTERVAL)
-        {
-            return false;
-        }
-        self.last_update.set(Some(now));
-        true
-    }
-}
 
 pub(super) fn initial_selection_summary(entries: &[FileEntry]) -> DirectorySummary {
     let mut total = DirectorySummary::default();
@@ -67,7 +44,7 @@ pub(super) fn spawn_folder(
     location: Location,
 ) -> glib::JoinHandle<()> {
     let directory = gio_file_for_location(&location);
-    let throttle = Rc::new(SizeProgressThrottle::default());
+    let throttle = SizeProgressThrottle::default();
     let progress_later = later.clone();
     glib::MainContext::default().spawn_local(async move {
         let result = summarize_directory_with_progress(&directory, move |partial| {
@@ -88,117 +65,11 @@ pub(super) fn spawn_file(
     location: Location,
 ) -> glib::JoinHandle<()> {
     let file = gio_file_for_location(&location);
-    glib::MainContext::default().spawn_local(async move {
-        let size = query_file_size(&file).await;
-        later.then(move |app: &mut App, _: &mut Tx| apply_single_file(app, generation, size));
-    })
-}
-
-pub(super) fn spawn_selection(
-    later: Later<App>,
-    generation: u64,
-    entries: Vec<FileEntry>,
-) -> glib::JoinHandle<()> {
-    let throttle = Rc::new(SizeProgressThrottle::default());
-    glib::MainContext::default().spawn_local(async move {
-        let mut total = initial_selection_summary(&entries);
-        for (index, entry) in entries.iter().enumerate() {
-            if entry.is_directory() {
-                measure_selection_folder(
-                    &later,
-                    &throttle,
-                    generation,
-                    index,
-                    &entry.location,
-                    &mut total,
-                )
-                .await;
-            } else if entry.size == MetadataValue::Unknown {
-                measure_selection_file(&later, generation, index, &entry.location, &mut total)
-                    .await;
-            }
-        }
-        later.then(move |app: &mut App, _: &mut Tx| apply_summary(app, generation, total, false));
-    })
-}
-
-async fn measure_selection_file(
-    later: &Later<App>,
-    generation: u64,
-    index: usize,
-    location: &Location,
-    total: &mut DirectorySummary,
-) {
-    let file = gio_file_for_location(location);
-    let status = match query_file_size(&file).await {
-        Some(bytes) => {
-            total.total_size = total.total_size.saturating_add(bytes);
-            ItemStatus::Known {
-                bytes,
-                truncated: false,
-            }
-        }
-        None => {
-            total.issues.unreadable = true;
-            ItemStatus::Unavailable
-        }
-    };
-    let current = *total;
-    later.then(move |app: &mut App, _: &mut Tx| {
-        apply_selection_step(app, generation, index, status, current, true)
-    });
-}
-
-async fn measure_selection_folder(
-    later: &Later<App>,
-    throttle: &Rc<SizeProgressThrottle>,
-    generation: u64,
-    index: usize,
-    location: &Location,
-    total: &mut DirectorySummary,
-) {
-    let directory = gio_file_for_location(location);
-    let completed = *total;
-    later.then(move |app: &mut App, _: &mut Tx| {
-        apply_selection_step(
-            app,
-            generation,
-            index,
-            ItemStatus::Measuring(0),
-            completed,
-            true,
-        )
-    });
-    let step_later = later.clone();
-    let step_throttle = throttle.clone();
-    let summary = summarize_directory_with_progress(&directory, move |partial| {
-        if partial.item_count > 0 && step_throttle.should_update(Instant::now()) {
-            let mut combined = completed;
-            combined.include(partial);
-            let status = ItemStatus::Measuring(partial.total_size);
-            step_later.then(move |app: &mut App, _: &mut Tx| {
-                apply_selection_step(app, generation, index, status, combined, true)
-            });
-        }
-    })
-    .await;
-    let status = match summary {
-        Ok(summary) => {
-            total.include(summary);
-            ItemStatus::Known {
-                bytes: summary.total_size,
-                truncated: summary.truncated(),
-            }
-        }
-        Err(_) => {
-            total.issues.unreadable = true;
-            ItemStatus::Unavailable
-        }
-    };
-    let current = *total;
-    later.then(move |app: &mut App, _: &mut Tx| {
-        apply_selection_step(app, generation, index, status, current, true)
-    });
+    spawn_query(
+        later,
+        async move { query_file_size(&file).await },
+        move |app, size| apply_single_file(app, generation, size),
+    )
 }
 
 pub(super) fn spawn_drive_space(
@@ -207,10 +78,120 @@ pub(super) fn spawn_drive_space(
     location: Location,
 ) -> glib::JoinHandle<()> {
     let file = gio_file_for_location(&location);
+    spawn_query(
+        later,
+        async move { query_remote_drive_space(&file).await },
+        move |app, space| apply_drive_space(app, generation, space),
+    )
+}
+
+fn spawn_query<T: 'static>(
+    later: Later<App>,
+    query: impl Future<Output = T> + 'static,
+    apply: impl FnOnce(&mut App, T) -> bool + 'static,
+) -> glib::JoinHandle<()> {
     glib::MainContext::default().spawn_local(async move {
-        let space = query_remote_drive_space(&file).await;
-        later.then(move |app: &mut App, _: &mut Tx| apply_drive_space(app, generation, space));
+        let answer = query.await;
+        later.then(move |app: &mut App, _: &mut Tx| apply(app, answer));
     })
+}
+
+pub(super) fn spawn_selection(
+    later: Later<App>,
+    generation: u64,
+    entries: Vec<FileEntry>,
+) -> glib::JoinHandle<()> {
+    glib::MainContext::default().spawn_local(async move {
+        let mut walk = SelectionWalk {
+            reporter: Reporter {
+                later: later.clone(),
+                generation,
+            },
+            throttle: Rc::default(),
+            total: initial_selection_summary(&entries),
+        };
+        for (index, entry) in entries.iter().enumerate() {
+            if entry.is_directory() {
+                walk.measure_folder(index, &entry.location).await;
+            } else if entry.size == MetadataValue::Unknown {
+                walk.measure_file(index, &entry.location).await;
+            }
+        }
+        let total = walk.total;
+        later.then(move |app: &mut App, _: &mut Tx| apply_summary(app, generation, total, false));
+    })
+}
+
+#[derive(Clone)]
+struct Reporter {
+    later: Later<App>,
+    generation: u64,
+}
+
+impl Reporter {
+    fn report(&self, index: usize, status: ItemStatus, summary: DirectorySummary) {
+        let generation = self.generation;
+        self.later.then(move |app: &mut App, _: &mut Tx| {
+            apply_item(app, generation, (index, status), summary)
+        });
+    }
+}
+
+struct SelectionWalk {
+    reporter: Reporter,
+    throttle: Rc<SizeProgressThrottle>,
+    total: DirectorySummary,
+}
+
+impl SelectionWalk {
+    async fn measure_file(&mut self, index: usize, location: &Location) {
+        let file = gio_file_for_location(location);
+        let status = match query_file_size(&file).await {
+            Some(bytes) => {
+                self.total.total_size = self.total.total_size.saturating_add(bytes);
+                ItemStatus::Known {
+                    bytes,
+                    truncated: false,
+                }
+            }
+            None => {
+                self.total.issues.unreadable = true;
+                ItemStatus::Unavailable
+            }
+        };
+        self.reporter.report(index, status, self.total);
+    }
+
+    async fn measure_folder(&mut self, index: usize, location: &Location) {
+        let directory = gio_file_for_location(location);
+        let completed = self.total;
+        self.reporter
+            .report(index, ItemStatus::Measuring(0), completed);
+        let reporter = self.reporter.clone();
+        let throttle = self.throttle.clone();
+        let summary = summarize_directory_with_progress(&directory, move |partial| {
+            if partial.item_count > 0 && throttle.should_update(Instant::now()) {
+                let mut combined = completed;
+                combined.include(partial);
+                reporter.report(index, ItemStatus::Measuring(partial.total_size), combined);
+            }
+        })
+        .await;
+        let status = match summary {
+            Ok(summary) => {
+                self.total.include(summary);
+                ItemStatus::Known {
+                    bytes: summary.total_size,
+                    truncated: summary.truncated(),
+                }
+            }
+            Err(_) => {
+                self.total.issues.unreadable = true;
+                ItemStatus::Unavailable
+            }
+        };
+        self.reporter.report(index, status, self.total);
+    }
 }
 
 async fn query_file_size(file: &gio::File) -> Option<u64> {
@@ -250,50 +231,44 @@ async fn query_remote_drive_space(file: &gio::File) -> DriveSpace {
     DriveSpace::Known { total, available }
 }
 
+fn dialog_mut(app: &mut App, generation: u64) -> Option<&mut Dialog> {
+    app.size_calculator
+        .dialog
+        .as_mut()
+        .filter(|dialog| dialog.generation == generation)
+}
+
+fn show_summary(dialog: &mut Dialog, summary: &DirectorySummary, spinning: bool) {
+    dialog.spinning = spinning;
+    dialog.size = size_label(summary);
+    dialog.contains = Some(directory_counts_label(summary));
+    dialog.warning = measurement_warning_text(summary);
+}
+
 fn apply_summary(
     app: &mut App,
     generation: u64,
     summary: DirectorySummary,
     spinning: bool,
 ) -> bool {
-    let Some(dialog) = app
-        .size_calculator
-        .dialog
-        .as_mut()
-        .filter(|dialog| dialog.generation == generation)
-    else {
-        return false;
-    };
-    dialog.spinning = spinning;
-    dialog.size = size_label(&summary);
-    dialog.contains = Some(directory_counts_label(&summary));
-    dialog.warning = measurement_warning_text(&summary);
-    true
+    dialog_mut(app, generation)
+        .map(|dialog| show_summary(dialog, &summary, spinning))
+        .is_some()
 }
 
-fn apply_selection_step(
+fn apply_item(
     app: &mut App,
     generation: u64,
-    index: usize,
-    status: ItemStatus,
+    (index, status): (usize, ItemStatus),
     summary: DirectorySummary,
-    spinning: bool,
 ) -> bool {
-    let Some(dialog) = app
-        .size_calculator
-        .dialog
-        .as_mut()
-        .filter(|dialog| dialog.generation == generation)
-    else {
+    let Some(dialog) = dialog_mut(app, generation) else {
         return false;
     };
     if let Some(item) = dialog.items.get_mut(index) {
         item.status = status;
     }
-    dialog.spinning = spinning;
-    dialog.size = size_label(&summary);
-    dialog.contains = Some(directory_counts_label(&summary));
-    dialog.warning = measurement_warning_text(&summary);
+    show_summary(dialog, &summary, true);
     true
 }
 
@@ -302,33 +277,23 @@ fn finish_folder(
     generation: u64,
     result: Result<DirectorySummary, glib::Error>,
 ) -> bool {
+    let Some(dialog) = dialog_mut(app, generation) else {
+        return false;
+    };
     match result {
-        Ok(summary) => apply_summary(app, generation, summary, false),
+        Ok(summary) => show_summary(dialog, &summary, false),
         Err(_) => {
-            let Some(dialog) = app
-                .size_calculator
-                .dialog
-                .as_mut()
-                .filter(|dialog| dialog.generation == generation)
-            else {
-                return false;
-            };
             dialog.spinning = false;
             dialog.size = tr("Unavailable");
             dialog.contains = Some(tr("Unavailable"));
             dialog.warning = Some(tr("Folder contents couldn't be read."));
-            true
         }
     }
+    true
 }
 
 fn apply_single_file(app: &mut App, generation: u64, size: Option<u64>) -> bool {
-    let Some(dialog) = app
-        .size_calculator
-        .dialog
-        .as_mut()
-        .filter(|dialog| dialog.generation == generation)
-    else {
+    let Some(dialog) = dialog_mut(app, generation) else {
         return false;
     };
     dialog.spinning = false;
@@ -337,14 +302,7 @@ fn apply_single_file(app: &mut App, generation: u64, size: Option<u64>) -> bool 
 }
 
 fn apply_drive_space(app: &mut App, generation: u64, space: DriveSpace) -> bool {
-    let Some(dialog) = app
-        .size_calculator
-        .dialog
-        .as_mut()
-        .filter(|dialog| dialog.generation == generation)
-    else {
-        return false;
-    };
-    dialog.drive_space = space;
-    true
+    dialog_mut(app, generation)
+        .map(|dialog| dialog.drive_space = space)
+        .is_some()
 }

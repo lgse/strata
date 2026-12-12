@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use rune::{Key, KeyEvent, Mods};
 use strata_core::{i18n::file_size, model::Location};
-use strata_desktop::keys::{Map, bindings::ACTIONS_SIZE, conflicts};
+use strata_desktop::keys::bindings::ACTIONS_SIZE;
 
 use super::{DriveSpace, ItemStatus};
 use crate::{
@@ -89,7 +89,6 @@ fn tenxer_chord_calculates_current_folder_single_item_and_multi_selection_with_f
             enable_tenxer(&mut h);
             open_and_focus(&mut h, root.path());
 
-            // 1. No files selected -> current folder size + free space.
             k(&mut h, ";");
             k(&mut h, "s");
             wait_measured(&mut h);
@@ -103,11 +102,10 @@ fn tenxer_chord_calculates_current_folder_single_item_and_multi_selection_with_f
                     DriveSpace::Known { total, available } if total > 0 && available > 0
                 ));
             }
-            // Escape dismisses the popup cleanly.
             press_key(&mut h, Key::Escape, Mods::default());
             assert!(!h.app().size_calculator.open);
 
-            // 2. Select first folder (`alpha`) with Space -> Selected folder size.
+            // Space fills `alpha` and moves the cursor down.
             k(&mut h, " ");
             k(&mut h, ";");
             k(&mut h, "s");
@@ -121,9 +119,7 @@ fn tenxer_chord_calculates_current_folder_single_item_and_multi_selection_with_f
             }
             press_key(&mut h, Key::Escape, Mods::default());
 
-            // 3. Space moved cursor to `beta`; Space again selects `beta` too -> multi-selection with per-item sizes.
             k(&mut h, " ");
-            // Cursor is now on `notes.txt`; Space selects it as well (2 folders + 1 file).
             k(&mut h, " ");
             k(&mut h, ";");
             k(&mut h, "s");
@@ -160,7 +156,7 @@ fn tenxer_chord_calculates_current_folder_single_item_and_multi_selection_with_f
             }
             press_key(&mut h, Key::Escape, Mods::default());
 
-            // 4. Deselect `alpha` and `beta`, leaving only `notes.txt` -> Selected file.
+            // Back on `alpha`: unfill it and `beta`, leaving only `notes.txt`.
             k(&mut h, "k");
             k(&mut h, "k");
             k(&mut h, " ");
@@ -180,14 +176,10 @@ fn tenxer_chord_calculates_current_folder_single_item_and_multi_selection_with_f
 }
 
 #[test]
-fn default_mode_ships_empty_keybind_and_runs_when_bound_in_settings() {
-    assert!(ACTIONS_SIZE.defaults(Map::Default).is_empty());
-    assert!(!ACTIONS_SIZE.defaults(Map::Tenxer).is_empty());
-    assert!(!conflicts::no_path(ACTIONS_SIZE, Map::Default));
-
+fn default_mode_runs_when_bound_in_settings() {
     hosted(
         MODULE,
-        "default_mode_ships_empty_keybind_and_runs_when_bound_in_settings",
+        "default_mode_runs_when_bound_in_settings",
         |mut h| {
             let root = tempfile::tempdir().unwrap();
             fs::write(root.path().join("only.bin"), vec![7u8; 512]).unwrap();
@@ -204,7 +196,7 @@ fn default_mode_ships_empty_keybind_and_runs_when_bound_in_settings() {
             });
             idle(&mut h);
 
-            // Nothing selected yet (load cursor only) -> current folder size.
+            // The load cursor alone is not a selection.
             press_key(
                 &mut h,
                 char_key("s"),

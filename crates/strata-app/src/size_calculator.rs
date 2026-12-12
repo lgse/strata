@@ -161,7 +161,6 @@ enum Target {
     },
 }
 
-/// Opens the size calculator popup for the selected items, or the current folder when nothing is selected.
 pub(crate) fn open_for_focus(app: &mut App) -> OpenAttempt {
     let Some(target) = resolve_target(app) else {
         return OpenAttempt::Unavailable;
@@ -247,20 +246,12 @@ fn open_current_folder(app: &mut App, location: Location) {
 fn open_single_item(app: &mut App, entry: FileEntry, drive_location: Location) {
     let is_directory = entry.is_directory();
     let measuring_folder = is_directory || is_trash_root(&entry.location);
-    let known_size = (!measuring_folder)
-        .then(|| crate::listing::known(&entry.size))
-        .flatten();
-    let needs_file_query = !measuring_folder && matches!(entry.size, MetadataValue::Unknown);
-    let spinning = measuring_folder || needs_file_query;
-    let size = if measuring_folder {
-        file_size(0)
-    } else if let Some(bytes) = known_size {
-        file_size(bytes)
-    } else if needs_file_query {
-        "—".to_owned()
+    let (size, needs_file_query) = if measuring_folder {
+        (file_size(0), false)
     } else {
-        tr("Unavailable")
+        initial_file_size(&entry.size)
     };
+    let spinning = measuring_folder || needs_file_query;
     let subtitle = tr(if is_directory {
         "Selected folder"
     } else {
@@ -298,6 +289,15 @@ fn open_single_item(app: &mut App, entry: FileEntry, drive_location: Location) {
             Some(measure::spawn_folder(later, generation, location));
     } else if needs_file_query {
         app.size_calculator.tasks.measure = Some(measure::spawn_file(later, generation, location));
+    }
+}
+
+/// The size text a file opens with, and whether its size still has to be queried.
+fn initial_file_size(size: &MetadataValue<u64>) -> (String, bool) {
+    match size {
+        MetadataValue::Known(bytes) => (file_size(*bytes), false),
+        MetadataValue::Unknown => ("—".to_owned(), true),
+        MetadataValue::Unavailable => (tr("Unavailable"), false),
     }
 }
 
@@ -390,7 +390,7 @@ fn begin_dialog(app: &mut App, mut dialog: Dialog, drive_location: Option<Locati
     generation
 }
 
-/// Returns immediate local filesystem usage, or `Pending` plus the location to probe asynchronously.
+/// A non-native location's usage is `Pending`, with the location to probe asynchronously.
 fn start_drive_space(location: &Location) -> (DriveSpace, Option<Location>) {
     if let Some(path) = location.native_path() {
         let space = match drive_ops::usage_for_path(path) {

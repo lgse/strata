@@ -292,6 +292,19 @@ impl MeasurementBudget {
                 .is_some_and(|path| self.nested_mounts.contains(&path))
     }
 
+    fn stored_size(&self, info: &gio::FileInfo) -> u64 {
+        if self.inside_pseudo {
+            return 0;
+        }
+        if info.file_type() == gio::FileType::Regular
+            && info.has_attribute(gio::FILE_ATTRIBUTE_STANDARD_SIZE)
+        {
+            info.size().max(0) as u64
+        } else {
+            0
+        }
+    }
+
     fn is_pseudo_mount(&self, file: &gio::File) -> bool {
         !self.pseudo_mounts.is_empty()
             && file.is_native()
@@ -809,14 +822,7 @@ async fn measure_entry(scope: &WalkScope, info: gio::FileInfo) -> DirectorySumma
     let is_hidden = scope.hidden_ancestor || info_is_hidden(&info);
     let mut summary = DirectorySummary {
         item_count: 1,
-        total_size: if !budget.inside_pseudo
-            && info.file_type() == gio::FileType::Regular
-            && info.has_attribute(gio::FILE_ATTRIBUTE_STANDARD_SIZE)
-        {
-            info.size().max(0) as u64
-        } else {
-            0
-        },
+        total_size: budget.stored_size(&info),
         visible_file_count: usize::from(!is_hidden && !is_directory),
         visible_folder_count: usize::from(!is_hidden && is_directory),
         issues: MeasurementIssues::default(),

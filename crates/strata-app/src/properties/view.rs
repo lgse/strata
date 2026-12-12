@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Color, El, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Spinner};
+use rune::{Color, El, col, el, row, text};
+use rune_kit::{Button, ButtonVariant};
 use strata_components::controls::form_check::FormCheck;
 use strata_components::dialog::{
     Focus, MESSAGE_WIDTH, StrataDialog, Tone, WIDTH, keep_words_whole, tool_action_width,
@@ -14,7 +14,7 @@ use super::{
     actions::{self, PinAction},
     close_notice, dismiss, media,
     permissions::{self, BitSpec, GROUPS, GroupSpec},
-    rows::{self, DetailRow, PAD_X, SECTION_GAP},
+    rows::{self, DetailRow, PAD_X, SECTION_GAP, spinner_el, warning_el},
 };
 use crate::{App, clipboard::paths::is_trash, raw_details, sidebar::PinState, slots::Frame};
 
@@ -276,31 +276,6 @@ fn general_section(look: &Look, key: &str, single: &Single, pin_state: PinState)
         DetailRow::new(&tr("properties.pinned"), &pinned).build(look),
     ]);
     rows::details(look, format!("{key}-general"), lines)
-}
-
-fn spinner_el(look: &Look, key: String, label: String) -> El {
-    el().key(key).role("progressbar").label(label).child(
-        Spinner::new()
-            .size(look.icon_size.sm)
-            .build(&look.kit)
-            .a11y_hidden(),
-    )
-}
-
-fn warning_el(look: &Look, key: String, message: &str) -> El {
-    let size = look.icon_size.md;
-    el().key(key)
-        .role("image")
-        .size(size, size)
-        .focusable(true)
-        .label(message.to_owned())
-        .help(message.to_owned())
-        .center()
-        .child(
-            icon(look.icon(IconName::Warning), size)
-                .color(look.kit.c.warning.icon)
-                .a11y_hidden(),
-        )
 }
 
 /// GTK swapped in the short executable label once the window could not hold the dialog.
