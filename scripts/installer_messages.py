@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Embed the shared rust-i18n installer catalog in the standalone Bash installer."""
+"""Embed the shared rust-i18n installer catalogs in the standalone Bash scripts."""
 
 import argparse
 import json
@@ -7,44 +7,58 @@ import pathlib
 import shlex
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-START = "# installer-translations:start"
-END = "# installer-translations:end"
+
+# Each script renders only its own keys, so the two catalogs stay independent.
+TARGETS = (
+    ("install.sh", "installer.", "INSTALLER_MESSAGES",
+     "# installer-translations:start", "# installer-translations:end"),
+    ("uninstall.sh", "uninstaller.", "UNINSTALLER_MESSAGES",
+     "# uninstaller-translations:start", "# uninstaller-translations:end"),
+)
 
 
-def render(catalog: dict) -> str:
-    messages = {key.removeprefix("installer."): value for key, value in catalog.items() if key != "_version"}
+def render(catalog: dict, prefix: str, array: str, start: str, end: str) -> str:
+    messages = {
+        key.removeprefix(prefix): value
+        for key, value in catalog.items()
+        if key.startswith(prefix)
+    }
     locales = list(next(iter(messages.values())))
     lines = [
-        START,
+        start,
         "# Generated from data/locales/installer.json by scripts/installer_messages.py.",
-        "declare -A INSTALLER_MESSAGES=()",
+        f"declare -A {array}=()",
         'case "$(installer_locale)" in',
     ]
     for locale in locales:
-        lines.append(f"  {locale}) INSTALLER_MESSAGES=(")
+        lines.append(f"  {locale}) {array}=(")
         for key, translations in messages.items():
             if set(translations) != set(locales):
                 raise ValueError(f"Inconsistent locales for {key}")
             lines.append(f"    [{key}]={shlex.quote(translations[locale])}")
         lines.append("  ) ;;")
-    lines.extend(["esac", END])
+    lines.extend(["esac", end])
     return "\n".join(lines)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="Update install.sh instead of checking it")
+    parser.add_argument("--write", action="store_true", help="Update the scripts instead of checking them")
     args = parser.parse_args()
-    installer = ROOT / "install.sh"
-    source = installer.read_text(encoding="utf-8")
     catalog = json.loads((ROOT / "data/locales/installer.json").read_text(encoding="utf-8"))
-    before, remainder = source.split(START, 1)
-    _, after = remainder.split(END, 1)
-    updated = before + render(catalog) + after
-    if args.write:
-        installer.write_text(updated, encoding="utf-8")
-    elif source != updated:
-        parser.exit(1, "Installer translations are stale; run python3 scripts/installer_messages.py --write\n")
+    stale = []
+    for name, prefix, array, start, end in TARGETS:
+        path = ROOT / name
+        source = path.read_text(encoding="utf-8")
+        before, remainder = source.split(start, 1)
+        _, after = remainder.split(end, 1)
+        updated = before + render(catalog, prefix, array, start, end) + after
+        if args.write:
+            path.write_text(updated, encoding="utf-8")
+        elif source != updated:
+            stale.append(name)
+    if stale:
+        parser.exit(1, "Embedded translations are stale; run python3 scripts/installer_messages.py --write\n")
     return 0
 
 

@@ -34,6 +34,7 @@ fn folder_at(location: &Location) -> FolderTarget<'_> {
         can_paste: true,
         can_open_terminal: crate::terminal::can_open(location),
         hidden_shown: false,
+        administrator_access: true,
         typing: Hints::default_map(true),
     }
 }
@@ -394,6 +395,62 @@ fn recent_removal_and_chooser_trash_restore_gating() {
                 (out, removed.borrow().len()),
                 (Some(commands::Outcome::Declined), 3)
             );
+        },
+    );
+}
+
+#[test]
+fn open_as_administrator_needs_admin_support_and_a_native_non_admin_location() {
+    let native = Location::local("/tmp/menus");
+    let shows = |location: &Location, access: bool| {
+        let target = FolderTarget {
+            administrator_access: access,
+            ..folder_at(location)
+        };
+        labels(&folder(&target))
+            .iter()
+            .any(|label| label == "Open as Administrator")
+    };
+
+    assert!(shows(&native, true));
+    for (location, access) in [
+        (native, false),
+        (Location::uri("admin:///tmp/menus"), true),
+        (Location::uri("sftp://server/share"), true),
+    ] {
+        assert!(!shows(&location, access), "{location:?}");
+    }
+}
+
+#[test]
+fn open_as_administrator_row_navigates_to_admin_scheme() {
+    let folder = tempfile::tempdir().unwrap();
+    let location = Location::local(folder.path());
+    let administrator = location.as_administrator().unwrap();
+    let source = RemoteFileSource::new();
+    source.mark_mounted(administrator.uri_value().unwrap());
+    let files = source.clone();
+
+    hosted_with_source(
+        "menus::tests::gating",
+        "open_as_administrator_row_navigates_to_admin_scheme",
+        move || Rc::new(files),
+        move |mut host| {
+            host.app().open(location.clone());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&location)
+            }));
+            while host.turn() {}
+            host.runtime().update(|app, tx| {
+                assert_eq!(
+                    commands::run(app, "open-as-administrator", commands::On::Column(0), tx),
+                    commands::Outcome::Ran
+                );
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&administrator)
+            }));
+            while host.turn() {}
         },
     );
 }

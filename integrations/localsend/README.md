@@ -41,7 +41,7 @@ switch, or select **Remove**, on the same page.
 
 The provider's messages follow the inherited system locale (`LC_ALL`,
 `LC_MESSAGES`, then `LANG`) with English fallback, independently of Strata's
-language preference. `messages.json` includes all fourteen Strata languages.
+language preference. `messages.json` includes all fifteen Strata languages.
 Filenames and protocol identifiers are never translated.
 
 ## Selection and failure behavior

@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashSet,
+    os::unix::fs::MetadataExt,
     path::Path,
     rc::Rc,
     time::{Duration, Instant},
@@ -12,8 +13,9 @@ use gio::prelude::*;
 use super::{
     super::{
         ITEM_ERROR_DETAIL_LIMIT, await_cancellable, cancelled_event, deletion_error_message,
-        deletion_error_summary, deletion_undone_when_cancelled, is_trash_unsupported_failure,
-        join_local_tasks, leftovers::Deadline, translated_io_error,
+        deletion_error_summary, deletion_undone_when_cancelled, foreign_owner_explanation,
+        is_trash_unsupported_failure, join_local_tasks, leftovers::Deadline, permission_denied,
+        run_blocking, translated_io_error,
     },
     parallel::{DeleteWorkers, permanently_delete_maybe_local_with_workers},
     workers::deletion_worker_count,
@@ -305,6 +307,22 @@ pub(in crate::adapters::local_operations) async fn resolve_trash_delete(
     Err(error)
 }
 
+async fn owner_explanation(target: &DeletionTarget, error: &TrashError) -> Option<String> {
+    if !permission_denied(&error.error) {
+        return None;
+    }
+    let root = target.location.native_path()?;
+    let path = match &error.child {
+        Some(child) => root.join(child),
+        None => root.to_owned(),
+    };
+    let owner = run_blocking(move || Ok(std::fs::symlink_metadata(path).ok()))
+        .await
+        .ok()??
+        .uid();
+    foreign_owner_explanation(owner, rustix::process::geteuid().as_raw())
+}
+
 struct Progress {
     total: usize,
     completed: usize,
@@ -389,21 +407,21 @@ impl Deletion {
             {
                 leftovers.note(path, result.as_ref().err().map(|error| error.failure));
             }
-            chunk_cancelled |= self.record(&target, result);
+            chunk_cancelled |= self.record(&target, result).await;
             self.emit_progress_if_due();
         }
         chunk_cancelled
     }
 
     /// Returns whether the target's deletion was cancelled.
-    fn record(&mut self, target: &DeletionTarget, result: DeleteResult) -> bool {
+    async fn record(&mut self, target: &DeletionTarget, result: DeleteResult) -> bool {
         match result {
             Err(error) if error.failure == TrashFailure::Cancelled => {
                 self.record_cancelled(target);
                 true
             }
             Err(error) => {
-                self.record_failure(target, &error);
+                self.record_failure(target, &error).await;
                 false
             }
             Ok(identity) => {
@@ -421,16 +439,19 @@ impl Deletion {
         }
     }
 
-    fn record_failure(&mut self, target: &DeletionTarget, error: &TrashError) {
+    async fn record_failure(&mut self, target: &DeletionTarget, error: &TrashError) {
         if is_trash_unsupported_failure(self.deleter.permanent, error) {
             self.outcome
                 .retryable_locations
                 .push(target.location.clone());
         }
         let label = self.failure_label(target, error);
-        self.outcome
-            .errors
-            .push(deletion_error_message(&label, error));
+        let mut message = deletion_error_message(&label, error);
+        if let Some(explanation) = owner_explanation(target, error).await {
+            message.push('\n');
+            message.push_str(&explanation);
+        }
+        self.outcome.errors.push(message);
         self.outcome.failed_locations.push(target.location.clone());
     }
 
@@ -449,6 +470,7 @@ impl Deletion {
                 root: root.to_owned(),
                 child: child.clone(),
                 one_of_several: false,
+                permission_denied: permission_denied(&error.error),
             });
         }
         format!("{}/{}", target.display_name, child.display()).into()
