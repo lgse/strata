@@ -651,15 +651,26 @@ folder_is_strata() {
   [[ $(timeout 5 xdg-mime query default inode/directory 2>/dev/null) == "$DESKTOP_ID" ]]
 }
 
+# A regular file reached through no link at or below its strata directory.
+purgeable() {
+  local path=$1
+  [[ -f $path ]] || return 1
+  while [[ ${path##*/} != strata ]]; do
+    [[ ! -L $path ]] || return 1
+    path=${path%/*}
+  done
+  [[ ! -L $path ]]
+}
+
 # Other applications also use the strata directories. Plan only our individual files.
 plan_purge() {
   local path
   for path in \
     "$CONFIG_HOME/strata/"{settings.toml,tabs.toml,overrides.toml,portal-opt-in-v1} \
-    "$DATA_HOME/strata/"{letter-bookmarks.json,recent-apps.toml} \
+    "$DATA_HOME/strata/"{letter-bookmarks.json,recent-apps.toml,file-manager-install/state.toml} \
     "$STATE_HOME/strata/"{folder-views.toml,navigation-history.json,chooser-last-folders.toml} \
     "$CACHE_HOME/strata/"{update-check.toml,release-notes.toml}; do
-    if [[ ! -L ${path%/*} && ! -L $path && -f $path ]]; then
+    if purgeable "$path"; then
       purge_files+=("$path")
     fi
   done
@@ -775,10 +786,12 @@ remove_files() {
 purge_user_data() {
   local path directory
   for path in "${purge_files[@]}"; do
-    directory=${path%/*}
-    [[ ! -L $directory && ! -L $path && -f $path ]] || continue
+    purgeable "$path" || continue
     rm -f -- "$path"
-    rmdir --ignore-fail-on-non-empty -- "$directory"
+    directory=${path%/*}
+    while rmdir -- "$directory" 2>/dev/null && [[ ${directory##*/} != strata ]]; do
+      directory=${directory%/*}
+    done
   done
 }
 

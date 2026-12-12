@@ -250,6 +250,7 @@ class UninstallerTests(unittest.TestCase):
         with UninstallerFixture() as fixture:
             owned = [
                 "config/strata/settings.toml", "data/strata/letter-bookmarks.json",
+                "data/strata/file-manager-install/state.toml",
                 "state/strata/folder-views.toml", "cache/strata/update-check.toml",
             ]
             other = [
@@ -269,6 +270,7 @@ class UninstallerTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             for relative in owned:
                 self.assertFalse((fixture.home / relative).exists())
+            self.assertFalse((fixture.home / "data/strata/file-manager-install").exists())
             for relative in other:
                 self.assertNotIn(relative, plan.stdout)
                 self.assertEqual((fixture.home / relative).read_text(), "data")
