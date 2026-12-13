@@ -28,6 +28,7 @@ pub(super) fn drawer() -> DrawerLabels {
         Keys::One(PREVIEW.shown()),
     );
     labels.open = tr("Open in default application");
+    labels.rotate = tr("Rotate right");
     labels.wrap = tr("Toggle word wrap");
     labels.view_source = tr("View source");
     labels.view_rendered = tr("View rendered");

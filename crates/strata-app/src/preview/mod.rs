@@ -785,6 +785,11 @@ fn on_intent(app: &mut App, intent: DrawerIntent, tx: &mut Tx) {
             shell::settle(app, tx);
         }
         DrawerIntent::ShowView(view) => show_document_view(app, view, tx),
+        DrawerIntent::Rotate => {
+            if let Viewer::Image(img) = &mut app.preview.viewer {
+                img.viewport.rotate_clockwise(app.look.animations, tx);
+            }
+        }
         DrawerIntent::SetWrap(wrap) => {
             app.preview.viewer.set_wrap(wrap);
             shell::saved(app).change(|settings| settings.preview_text_wrap = wrap);

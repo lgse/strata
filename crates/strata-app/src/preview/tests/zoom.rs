@@ -20,9 +20,7 @@ use crate::{host::offscreen::Offscreen, preview::pdf, test_support::hosted_after
 /// Longer than a zoom takes to settle before a sharper render is asked for.
 const QUIET: Duration = Duration::from_millis(400);
 const PICTURE: &str = "preview-image-picture";
-const ROTATE_LEFT: &str = "preview-image-rotate-left";
-const ROTATE_RIGHT: &str = "preview-image-rotate-right";
-const RESET_ORIENTATION: &str = "preview-image-reset-orientation";
+const ROTATE: &str = "preview-rotate";
 
 struct Zoomable {
     test: &'static str,
@@ -147,37 +145,13 @@ fn level_label(h: &Offscreen) -> Option<String> {
         .and_then(|(_, n)| n.value().map(str::to_owned))
 }
 
-fn orientation_reset_enabled(h: &Offscreen) -> bool {
-    let tree = h.runtime_ref().accessibility_tree().nodes;
-    let (_, button) = tree
+fn offers_rotation(h: &Offscreen) -> bool {
+    h.runtime_ref()
+        .accessibility_tree()
+        .nodes
         .iter()
-        .find(|(_, n)| n.author_id() == Some(RESET_ORIENTATION))
-        .expect("Reset orientation button in the accessibility tree");
-    !button.is_disabled()
+        .any(|(_, n)| n.author_id() == Some(ROTATE))
 }
-
-hosted_test!(reset_orientation_refits_from_any_turn, |h| {
-    let _dir = show_image(&mut h, None);
-    let initial = image(&h).viewport.content();
-    assert!(!orientation_reset_enabled(&h));
-
-    for (turns, button) in [(1, ROTATE_LEFT), (2, ROTATE_RIGHT), (3, ROTATE_LEFT)] {
-        for _ in 0..turns {
-            click_key(&mut h, button);
-        }
-        assert!(orientation_reset_enabled(&h));
-        ctrl_wheel_in(&mut h, 3);
-        assert_eq!(image(&h).viewport.mode(), Mode::Free);
-
-        focus_key(&mut h, ROTATE_RIGHT);
-        key(&mut h, Key::Tab);
-        assert_eq!(focused_key(&h).as_deref(), Some(RESET_ORIENTATION));
-        key(&mut h, Key::Enter);
-        assert_eq!(image(&h).viewport.content(), initial);
-        assert_eq!(image(&h).viewport.mode(), image(&h).viewport.default_mode());
-        assert!(!orientation_reset_enabled(&h));
-    }
-});
 
 hosted_test!(picture_rotation_refits_and_wraps_without_writing, |h| {
     let dir = show_image(&mut h, None);
@@ -188,39 +162,22 @@ hosted_test!(picture_rotation_refits_and_wraps_without_writing, |h| {
     ctrl_wheel_in(&mut h, 3);
     assert_eq!(image(&h).viewport.mode(), Mode::Free);
 
-    focus_key(&mut h, PICTURE);
-    key(&mut h, Key::Tab);
-    assert_eq!(focused_key(&h).as_deref(), Some(ROTATE_LEFT));
+    focus_key(&mut h, ROTATE);
     key(&mut h, Key::Enter);
     assert_eq!(image(&h).viewport.content(), turned);
     assert_eq!(image(&h).viewport.mode(), image(&h).viewport.default_mode());
-
-    key(&mut h, Key::Tab);
-    assert_eq!(focused_key(&h).as_deref(), Some(ROTATE_RIGHT));
-    key(&mut h, Key::Enter);
-    assert_eq!(image(&h).viewport.content(), initial);
-    for expected in [turned, initial, turned, initial] {
-        click_key(&mut h, ROTATE_RIGHT);
+    for expected in [initial, turned, initial] {
+        click_key(&mut h, ROTATE);
         assert_eq!(image(&h).viewport.content(), expected);
     }
-    assert!(!orientation_reset_enabled(&h));
     assert_eq!(std::fs::read(path).unwrap(), original);
 });
 
 hosted_test!(only_picture_previews_offer_rotation, |h| {
-    let _dir = listed_with(&mut h, &[("book.cbz", "not read")]);
-    disable_auto_preview(&mut h);
+    let _dir = show_image(&mut h, None);
+    assert!(offers_rotation(&h));
     show_rasterized(&mut h, "application/vnd.comicbook+zip", png(800, 600), None);
-    assert!(
-        h.runtime_ref()
-            .accessibility_tree()
-            .nodes
-            .iter()
-            .all(|(_, n)| !matches!(
-                n.author_id(),
-                Some(ROTATE_LEFT | ROTATE_RIGHT | RESET_ORIENTATION)
-            ))
-    );
+    assert!(!offers_rotation(&h));
 });
 
 hosted_test!(
@@ -230,7 +187,7 @@ hosted_test!(
         install(&mut h, &p);
         let _dir = show_image(&mut h, Some((6000, 4500)));
         let asked = p.count();
-        focus_key(&mut h, ROTATE_RIGHT);
+        focus_key(&mut h, ROTATE);
         let (x, y) = element_center(&mut h, PICTURE);
         // The clock stands still between the zoom and the turn, so the render cannot settle first.
         for _ in 0..4 {
@@ -261,7 +218,7 @@ hosted_test!(
         // A large source: one render once the wheel rests, sized to the zoom and capped.
         let _large = show_image(&mut h, Some((6000, 4500)));
         let asked = p.count();
-        click_key(&mut h, ROTATE_RIGHT);
+        click_key(&mut h, ROTATE);
         ctrl_wheel_in(&mut h, 4);
         p.wait_for(&mut h, asked);
         assert!(!h.run_until(QUIET, |_| p.count() > asked + 1));

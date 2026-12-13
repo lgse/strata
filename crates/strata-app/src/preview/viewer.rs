@@ -903,6 +903,10 @@ impl HostedPreview for Viewer {
         }
     }
 
+    fn rotatable(&self) -> bool {
+        matches!(self, Self::Image(img) if img.rotatable)
+    }
+
     fn searchable(&self) -> bool {
         match self {
             Self::Code(code) => code.searchable(),

@@ -11,7 +11,7 @@ use super::zoom::{
     Mode, ZoomKey, ZoomLimits, ZoomReport, ctrl_zero_key, magnify_factor, mode_level, wheel_factor,
     zoom_about_scroll, zoom_key,
 };
-use super::{Interaction, PanDrag, Turn, Viewport, ViewportState, aspect_matches};
+use super::{Interaction, PanDrag, Viewport, ViewportState, aspect_matches};
 use crate::contract::{Dnd, DragSource};
 
 const DT: f64 = 1.0 / 60.0;
@@ -306,11 +306,11 @@ fn step_picture_turn(rt: &mut Runtime<App>, secs: f64) {
 }
 
 #[test]
-fn picture_turn_stays_clockwise_across_upright_and_settles() {
+fn picture_turns_stay_clockwise_and_settle_or_snap() {
     let mut rt = mount(|_| {});
     let mut previous = 0.0;
     for _ in 0..4 {
-        rt.update(|s, tx| s.view.turn_picture(Turn::Right, true, tx));
+        rt.update(|s, tx| s.view.rotate_clockwise(true, tx));
         step_picture_turn(&mut rt, 0.03);
         let motion = rt.state.view.picture_motion().unwrap();
         let angle = motion.angle.get();
@@ -321,23 +321,14 @@ fn picture_turn_stays_clockwise_across_upright_and_settles() {
     step_picture_turn(&mut rt, 0.16);
     assert!(rt.state.view.picture_motion().is_none());
     assert_eq!(rt.state.view.mode(), Mode::Fit);
-}
 
-#[test]
-fn picture_reset_takes_the_short_way_and_can_snap() {
-    let mut rt = mount(|_| {});
-    rt.update(|s, tx| s.view.turn_picture(Turn::Left, false, tx));
+    rt.update(|s, tx| s.view.rotate_clockwise(false, tx));
     assert!(rt.state.view.picture_is_rotated());
     assert!(rt.state.view.picture_motion().is_none());
-
-    let from = rt.state.view.rotation();
-    rt.update(|s, tx| s.view.turn_picture(Turn::Reset, true, tx));
+    rt.update(|s, tx| s.view.rotate_clockwise(true, tx));
     step_picture_turn(&mut rt, 0.04);
-    let motion = rt.state.view.picture_motion().unwrap();
-    assert!(from < motion.angle.get());
-    assert!(near(motion.to - from, std::f32::consts::FRAC_PI_2));
+    assert!(rt.state.view.picture_motion().is_some());
     rt.update(|s, tx| assert!(s.view.tick_picture_rotation(false, tx)));
-    assert!(!rt.state.view.picture_is_rotated());
     assert!(rt.state.view.picture_motion().is_none());
 }
 

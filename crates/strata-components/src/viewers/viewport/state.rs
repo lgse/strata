@@ -2,10 +2,7 @@
 
 //! [`ViewportState`]: the mode, the level, the pan and what they're measured against.
 
-use std::{
-    f32::consts::{FRAC_PI_2, TAU},
-    time::Duration,
-};
+use std::{f32::consts::FRAC_PI_2, time::Duration};
 
 use rune::{Drag, Live, Phase, Tx};
 use strata_kit::look::Ladder;
@@ -17,13 +14,6 @@ use super::{
         overflows,
     },
 };
-
-#[derive(Clone, Copy, Debug)]
-pub enum Turn {
-    Left,
-    Right,
-    Reset,
-}
 
 pub struct ViewportState {
     default_mode: Mode,
@@ -131,20 +121,13 @@ impl ViewportState {
         self.content
     }
 
-    pub fn picture_is_rotated(&self) -> bool {
+    pub(super) fn picture_is_rotated(&self) -> bool {
         self.quarter_turns != 0
     }
 
-    /// Re-fits at the new orientation, optionally sweeping the displayed pixels there.
-    pub fn turn_picture(&mut self, turn: Turn, animate: bool, tx: &mut Tx) {
-        let turns = match turn {
-            Turn::Left => (self.quarter_turns + 3) % 4,
-            Turn::Right => (self.quarter_turns + 1) % 4,
-            Turn::Reset => 0,
-        };
-        if turns == self.quarter_turns {
-            return;
-        }
+    /// Turns the picture a quarter clockwise and re-fits it, optionally sweeping the displayed
+    /// pixels there. Only the view turns: the pixels and the source stay as they are.
+    pub fn rotate_clockwise(&mut self, animate: bool, tx: &mut Tx) {
         let Some(size) = self.content else { return };
         let now = tx.clock();
         let current = self.rotation();
@@ -152,15 +135,10 @@ impl ViewportState {
             .picture_motion()
             .and_then(|motion| motion.angle_at(now).map(|angle| (angle, motion.to)))
             .unwrap_or((current, current));
-        let to = match turn {
-            Turn::Left => target - FRAC_PI_2,
-            Turn::Right => target + FRAC_PI_2,
-            Turn::Reset => (from / TAU).round() * TAU,
-        };
-        self.set_picture_turns(turns, size);
-        self.picture_motion = if animate && (from - to).abs() > f32::EPSILON {
+        self.set_picture_turns((self.quarter_turns + 1) % 4, size);
+        self.picture_motion = if animate {
             self.turn_fit_scale(from)
-                .map(|scale| Box::new(PictureMotion::new(from, to, scale, now)))
+                .map(|scale| Box::new(PictureMotion::new(from, target + FRAC_PI_2, scale, now)))
         } else {
             None
         };

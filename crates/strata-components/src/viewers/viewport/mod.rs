@@ -19,7 +19,7 @@ use crate::contract::{Dnd, DragSource};
 use rotation::PictureMotion;
 
 pub use checker::checkerboard;
-pub use state::{Turn, ViewportState};
+pub use state::ViewportState;
 pub use zoom::{
     Mode, ZoomKey, ZoomLimits, ZoomReport, ctrl_zero_key, default_steps, no_keys, zoom_key,
 };

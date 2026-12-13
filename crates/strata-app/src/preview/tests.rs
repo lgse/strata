@@ -573,7 +573,6 @@ fn run_doc_sheet_and_image(mut h: Offscreen) {
         Some((800, 67))
     );
     show_rasterized(&mut h, "image/png", bytes, src);
-    let cap = find_el(&mut h, "preview-image-dimensions").text;
     let tree = h.runtime().accessibility_tree();
     let a11y = tree
         .nodes
@@ -583,16 +582,17 @@ fn run_doc_sheet_and_image(mut h: Offscreen) {
                 && n.author_id() == Some("preview-image-picture")
         })
         .and_then(|(_, n)| n.description().map(str::to_owned));
-    assert_eq!(
-        (cap.as_deref(), a11y.as_deref()),
-        (Some("2400 × 200"), Some("2400 × 200"))
-    );
+    assert_eq!(a11y.as_deref(), Some("2400 × 200"));
 
     focus_view(&mut h);
     key(&mut h, Key::Right);
     assert_eq!(focused_key(&h).as_deref(), Some("preview-image-picture"));
+    // The padding under the picture is the preview's own background, where a marquee starts.
     let slot = el_rect(&mut h, "preview-slot");
-    let (x, y) = (slot[0] + slot[2] - 24.0, slot[1] + slot[3] - 24.0);
+    let (x, y) = (
+        slot[0] + slot[2] / 2.0,
+        slot[1] + slot[3] - h.app().look.space.lg / 2.0,
+    );
     click_at(&mut h, x, y);
     assert_eq!(focused_key(&h).as_deref(), Some("preview-image-picture"));
     h.runtime().pointer_down(x, y);
