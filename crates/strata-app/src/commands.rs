@@ -28,11 +28,10 @@ mod owners;
 mod press;
 
 use alias::SyntheticAliases;
-pub(crate) use alias::key_preview;
 use heard::{Asked, Heard, Span, Stamp, span};
 pub(crate) use menu_key::view_keys;
-pub(crate) use owners::{Holds, Situation, keeps_armed_chord};
-use owners::{Reach, reach};
+pub(crate) use owners::{Holds, Situation};
+use owners::{Reach, keeps_armed_chord, reach};
 #[cfg(any(test, feature = "qa"))]
 pub(crate) use press::{Origin, XKey};
 
@@ -405,12 +404,7 @@ pub(crate) fn read_pressed_logically(event: &KeyEvent) -> KeyPress {
     press::read(event, press::Origin::default())
 }
 
-fn hear(app: &mut App, event: &KeyEvent, heard: Heard, tx: &mut Tx) -> bool {
-    let at = Situation::of(app, tx);
-    // The footer rule in one place: an armed chord survives a press the 10xer
-    // key domain still owns — the shown view, no element at all, or the open
-    // preview — or the footer prompt, visible or focused. Every other owner of
-    // the keyboard cancels the chord before any stage runs.
+fn cancel_chord_outside_listing_or_prompt(app: &mut App, at: &Situation) {
     if !keeps_armed_chord(
         at.holds(),
         at.in_view() || at.nowhere() || at.within("preview"),
@@ -418,6 +412,22 @@ fn hear(app: &mut App, event: &KeyEvent, heard: Heard, tx: &mut Tx) -> bool {
     ) {
         crate::tenxer::cancel_chord(app);
     }
+}
+
+pub(crate) fn key_preview(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    // Widgets and modals can consume the key without bubbling it to `hear`.
+    // Cancel first so a stale chord cannot suppress a structural alias.
+    if app.tenxer.armed.is_some() {
+        let at = Situation::of(app, tx);
+        cancel_chord_outside_listing_or_prompt(app, &at);
+    }
+    alias::key_preview(app, event, tx)
+}
+
+fn hear(app: &mut App, event: &KeyEvent, heard: Heard, tx: &mut Tx) -> bool {
+    let at = Situation::of(app, tx);
+    // Direct and unfocused window presses can skip key preview.
+    cancel_chord_outside_listing_or_prompt(app, &at);
     let stamp = Stamp::of(event, &at, tx);
     let early = shell::live_keys(app).asked.early_for(&stamp);
     let Some(span) = span(&at, heard, early) else {

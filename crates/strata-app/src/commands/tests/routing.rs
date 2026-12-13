@@ -22,7 +22,7 @@ use crate::{
 
 thread_local! {
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    static HOLDS: Cell<Option<Holds>> = const { Cell::new(None) };
+    pub(super) static HOLDS: Cell<Option<Holds>> = const { Cell::new(None) };
     static BUILT: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -93,7 +93,7 @@ fn made_view(_: &App, _: &mut Frame<'_, App>) -> Option<El> {
     )
 }
 
-fn view() -> Entry<App> {
+pub(super) fn view() -> Entry<App> {
     struct Files;
     Entry {
         place: Place::View(idle_view("made-view", made_view, |_| true)),
