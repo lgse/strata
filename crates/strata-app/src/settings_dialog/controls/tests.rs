@@ -3,7 +3,10 @@
 use std::fs;
 
 use rune::{Key, Mods};
-use strata_core::{i18n::tr, model::SortKey};
+use strata_core::{
+    i18n::tr,
+    model::{SortDirection, SortKey},
+};
 use strata_desktop::{
     services::{ManagedInstall, UpdateMethod},
     settings::sort_preferences,
@@ -114,6 +117,13 @@ fn disabled_rows_dim_once_and_dropdowns_expose_single_button_role() {
                 1.0,
                 "sort key",
             );
+            // A newly chosen default field takes its own direction: Modified is newest first.
+            click(&mut host, "settings-choice-default-sort-key-toggle");
+            click(&mut host, "settings-choice-default-sort-key-opt-2");
+            assert!(host.run_until(PATIENCE, |h| {
+                sort_preferences(shell::preferences(h.app())).sort()
+                    == (SortKey::Modified, SortDirection::Descending)
+            }));
             check_dropdown(&host, "date-format", "Modified date format");
 
             host.runtime()
