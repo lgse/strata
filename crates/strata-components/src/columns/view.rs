@@ -11,7 +11,7 @@ use super::fit;
 use super::intent::ColumnsIntent;
 use super::keys;
 use super::pointer::{
-    BackgroundClick, BlankDragStarted, FolderPressEnded, PeekClick, PeekGate, is_blank_press,
+    BackgroundClick, BlankClickLost, FolderPressEnded, PeekClick, PeekGate, is_blank_press,
 };
 use super::sources::ColumnSources;
 use super::state::{ColumnState, ColumnsState, HeaderPeek};
@@ -713,8 +713,8 @@ fn column_intent<S: 'static>(
         Intent::Other(any) if any.downcast_ref::<BackgroundClick>().is_some() => {
             background_click(sh, s, depth, tx);
         }
-        Intent::Other(any) if any.downcast_ref::<BlankDragStarted>().is_some() => {
-            blank_drag_started(sh, s, depth, tx);
+        Intent::Other(any) if any.downcast_ref::<BlankClickLost>().is_some() => {
+            blank_click_lost(sh, s, depth, tx);
         }
         Intent::Other(any) if any.downcast_ref::<FolderPressEnded>().is_some() => {
             let p = (sh.parts_mut)(s);
@@ -820,8 +820,8 @@ fn background_click<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx:
     }
 }
 
-/// A marquee from blank space works in its column, which a blank press left inactive.
-fn blank_drag_started<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx: &mut Tx) {
+/// The press left its column inactive for [`background_click`] to activate on release.
+fn blank_click_lost<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx: &mut Tx) {
     let p = (sh.parts_mut)(s);
     if p.state.active == depth {
         return;
@@ -857,22 +857,15 @@ fn column_press<S: 'static>(
             if folder.is_some() {
                 p.state.folder_press = true;
                 p.state.columns[depth].folder_press.set(true);
-                // The open happens on release; taking the markers now would move the
-                // strip and preview slot mid-gesture.
+            }
+            // A folder opens on release, and a blank press activates its column on release
+            // (`background_click`) so the reveal runs with the close of the columns after
+            // it; taking the markers now would move the strip and preview slot mid-gesture.
+            let deferred = folder.is_some() || inactive_blank_press(&p, depth, input);
+            if deferred {
                 p.state.targeted = was_targeted;
             }
-            // A blank press activates its column on release (`background_click`), together
-            // with closing the columns after it, or once it moves into a marquee.
-            let blank = is_blank_press(input)
-                && p.state.columns[depth]
-                    .collection
-                    .viewport()
-                    .contains(input.window);
-            (
-                stale,
-                folder,
-                folder.is_none() && !blank && p.state.active != depth,
-            )
+            (stale, folder, !deferred && p.state.active != depth)
         }
     };
     if let Some(id) = folder_press {
@@ -886,6 +879,15 @@ fn column_press<S: 'static>(
             p.state.set_active_quiet(depth);
         }
     }
+}
+
+fn inactive_blank_press(p: &ColumnsPartsMut<'_>, depth: usize, input: &PointerInput) -> bool {
+    p.state.active != depth
+        && is_blank_press(input)
+        && p.state.columns[depth]
+            .collection
+            .viewport()
+            .contains(input.window)
 }
 
 fn single_click_folder(

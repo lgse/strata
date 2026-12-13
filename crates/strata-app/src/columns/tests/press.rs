@@ -151,7 +151,8 @@ fn parent_blank_press_focuses_parent_on_release() {
         &[],
         || {
             let ui = UiThread::claim().expect("ui");
-            // The strip overflows with the parent column fully in view.
+            // Narrow enough to overflow, wide enough that the parent column is not clipped:
+            // a clipped column takes the peek path instead.
             let mut host = Offscreen::sized(ui, startup::load_settings(), (1150.0, 600.0));
             let root = tempfile::tempdir().expect("root");
             open_infinitexyz(&mut host, root.path());
@@ -168,8 +169,8 @@ fn parent_blank_press_focuses_parent_on_release() {
             ptr(&mut host, blank, true);
             let (active, _, offset) = markers(&host);
             assert_eq!(
-                (active, offset),
-                (before.0, before.2),
+                (active, host.app().columns.state.targeted(), offset),
+                (before.0, before.0, before.2),
                 "the blank press focused the parent column before release"
             );
             ptr(&mut host, blank, false);
@@ -187,7 +188,8 @@ fn parent_blank_press_focuses_parent_on_release() {
                 "the release did not reveal the parent column"
             );
 
-            // A marquee from blank space works in the column it starts in.
+            // Neither a marquee nor a cancelled press ends in a background click, and the
+            // browser already took the parent column on press: the view has to follow it.
             reopen_infinitexyz(&mut host);
             ptr(&mut host, blank, true);
             assert_eq!(
@@ -206,6 +208,18 @@ fn parent_blank_press_focuses_parent_on_release() {
                 "the marquee left its column inactive"
             );
             ptr(&mut host, dragged, false);
+
+            reopen_infinitexyz(&mut host);
+            ptr(&mut host, blank, true);
+            host.runtime().cancel_pointer();
+            host.turn();
+            idle(&mut host);
+            let (active, browser, _) = markers(&host);
+            assert_eq!(
+                (active, browser),
+                (1, Some(1)),
+                "the cancelled press left the view and the browser on different columns"
+            );
         },
     );
 }

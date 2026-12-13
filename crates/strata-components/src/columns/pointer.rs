@@ -14,9 +14,10 @@ use crate::contract::Point;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BackgroundClick;
 
-/// A blank press that moved past the drag threshold: a marquee, not a background click.
+/// A blank press that will not end as a [`BackgroundClick`]: it moved past the drag threshold
+/// or was cancelled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct BlankDragStarted;
+pub(super) struct BlankClickLost;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FolderPressEnded;
@@ -109,7 +110,7 @@ impl ColumnPointer {
             HeldPeek::Open => {
                 if past(input, cx) {
                     if std::mem::take(&mut self.empty) {
-                        cx.emit(Effect::Intent(Intent::Other(Rc::new(BlankDragStarted))));
+                        cx.emit(Effect::Intent(Intent::Other(Rc::new(BlankClickLost))));
                     }
                     if std::mem::take(&mut self.holding_folder) {
                         cx.emit(Effect::Intent(Intent::Other(Rc::new(FolderPressEnded))));
@@ -135,11 +136,16 @@ impl ColumnPointer {
         }
     }
 
-    fn completes_empty_click(&mut self, input: &PointerInput, cx: &Ctx<'_>) -> bool {
+    fn end_empty_press(&mut self, input: &PointerInput, cx: &mut Ctx<'_>) {
         if input.phase != PointerPhase::Up || !std::mem::take(&mut self.empty) {
-            return false;
+            return;
         }
-        !input.cancelled && !past(input, cx)
+        let intent: Rc<dyn std::any::Any> = if input.cancelled || past(input, cx) {
+            Rc::new(BlankClickLost)
+        } else {
+            Rc::new(BackgroundClick)
+        };
+        cx.emit(Effect::Intent(Intent::Other(intent)));
     }
 }
 
@@ -182,9 +188,7 @@ impl PointerController for ColumnPointer {
         if input.phase == PointerPhase::Up && std::mem::take(&mut self.holding_folder) {
             cx.emit(Effect::Intent(Intent::Other(Rc::new(FolderPressEnded))));
         }
-        if self.completes_empty_click(input, cx) {
-            cx.emit(Effect::Intent(Intent::Other(Rc::new(BackgroundClick))));
-        }
+        self.end_empty_press(input, cx);
         flow
     }
 
