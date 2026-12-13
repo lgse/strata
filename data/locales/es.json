@@ -1629,5 +1629,9 @@
   "The terminal emulator for opening folders and running commands.": "El emulador de terminal para abrir carpetas y ejecutar comandos.",
   "The command line to start the terminal, including any arguments.": "La línea de comandos para iniciar el terminal, incluidos los argumentos.",
   "e.g. st -f mono": "p. ej. st -f mono",
-  "settings_keywords.terminal": "terminal emulador consola shell comando indicador personalizado auto detección"
+  "settings_keywords.terminal": "terminal emulador consola shell comando indicador personalizado auto detección",
+  "Calculate size": "Calcular tamaño",
+  "FREE SPACE": "ESPACIO LIBRE",
+  "SELECTED ITEMS": "ELEMENTOS SELECCIONADOS",
+  "+%{count} more": "+%{count} más"
 }
