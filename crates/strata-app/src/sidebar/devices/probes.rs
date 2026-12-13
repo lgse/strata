@@ -3,6 +3,7 @@
 use std::{
     cell::{OnceCell, RefCell},
     collections::{HashMap, HashSet},
+    path::Path,
     thread::LocalKey,
 };
 
@@ -35,6 +36,7 @@ type Cache<T> = &'static LocalKey<ProbeCache<T>>;
 
 thread_local! {
     static HELD: ProbeCache<bool> = ProbeCache::default();
+    static SYSTEM_MOUNTS: ProbeCache<bool> = ProbeCache::default();
 }
 
 pub(super) fn is_exclusively_held(unix_device: &str) -> bool {
@@ -44,7 +46,29 @@ pub(super) fn is_exclusively_held(unix_device: &str) -> bool {
     cached(&HELD, unix_device, block_device_is_exclusively_held)
 }
 
-pub(super) fn cached<T: Fact>(cache: Cache<T>, unix_device: &str, probe: fn(&str) -> T) -> T {
+/// Whether `/etc/fstab` mounts `mount_path` for the system, so that UDisks unmounts it only for
+/// an administrator.
+pub(super) fn is_system_mount(mount_path: &str) -> bool {
+    cached(&SYSTEM_MOUNTS, mount_path, fstab_reserves)
+}
+
+fn fstab_reserves(mount_path: &str) -> bool {
+    let (points, _) = gio_unix::MountPoint::mount_points();
+    points.iter().any(|point| {
+        point.mount_path() == Path::new(mount_path)
+            && needs_administrator(point.options().as_deref())
+    })
+}
+
+/// UDisks lets the caller unmount an `/etc/fstab` entry only when it carries `user` or `users`.
+pub(super) fn needs_administrator(fstab_options: Option<&str>) -> bool {
+    !fstab_options
+        .unwrap_or_default()
+        .split(',')
+        .any(|option| matches!(option.trim(), "user" | "users"))
+}
+
+pub(super) fn cached<T: Fact>(cache: Cache<T>, key: &str, probe: fn(&str) -> T) -> T {
     if cfg!(test) {
         return T::default();
     }
@@ -61,40 +85,40 @@ pub(super) fn cached<T: Fact>(cache: Cache<T>, unix_device: &str, probe: fn(&str
             monitor
         });
     });
-    let known = cache.with(|state| state.known.borrow().get(unix_device).cloned());
+    let known = cache.with(|state| state.known.borrow().get(key).cloned());
     known.unwrap_or_else(|| {
-        start(cache, unix_device.to_owned(), probe);
+        start(cache, key.to_owned(), probe);
         T::default()
     })
 }
 
 fn recheck<T: Fact>(cache: Cache<T>, probe: fn(&str) -> T) {
-    let devices: Vec<String> = cache.with(|state| state.known.borrow().keys().cloned().collect());
-    for device in devices {
-        start(cache, device, probe);
+    let keys: Vec<String> = cache.with(|state| state.known.borrow().keys().cloned().collect());
+    for key in keys {
+        start(cache, key, probe);
     }
 }
 
-fn start<T: Fact>(cache: Cache<T>, unix_device: String, probe: fn(&str) -> T) {
-    if !cache.with(|state| state.pending.borrow_mut().insert(unix_device.clone())) {
+fn start<T: Fact>(cache: Cache<T>, key: String, probe: fn(&str) -> T) {
+    if !cache.with(|state| state.pending.borrow_mut().insert(key.clone())) {
         return;
     }
     glib::MainContext::default().spawn_local(async move {
-        let device = unix_device.clone();
-        let fact = gio::spawn_blocking(move || probe(&device))
+        let probed = key.clone();
+        let fact = gio::spawn_blocking(move || probe(&probed))
             .await
             .unwrap_or_default();
-        finish_probe(cache, unix_device, fact);
+        finish_probe(cache, key, fact);
     });
 }
 
-pub(super) fn finish_probe<T: Fact>(cache: Cache<T>, unix_device: String, fact: T) {
+pub(super) fn finish_probe<T: Fact>(cache: Cache<T>, key: String, fact: T) {
     let changed = cache.with(|state| {
-        state.pending.borrow_mut().remove(&unix_device);
+        state.pending.borrow_mut().remove(&key);
         let seen = state
             .known
             .borrow_mut()
-            .insert(unix_device, fact.clone())
+            .insert(key, fact.clone())
             .unwrap_or_default();
         seen != fact
     });
@@ -104,15 +128,8 @@ pub(super) fn finish_probe<T: Fact>(cache: Cache<T>, unix_device: String, fact: 
 }
 
 #[cfg(test)]
-pub(super) fn known_for_test<T: Fact>(cache: Cache<T>, unix_device: &str) -> T {
-    cache.with(|state| {
-        state
-            .known
-            .borrow()
-            .get(unix_device)
-            .cloned()
-            .unwrap_or_default()
-    })
+pub(super) fn known_for_test<T: Fact>(cache: Cache<T>, key: &str) -> T {
+    cache.with(|state| state.known.borrow().get(key).cloned().unwrap_or_default())
 }
 
 #[cfg(test)]

@@ -165,7 +165,7 @@ impl Devices {
         })
     }
 
-    fn dress(&mut self, dressing: &Dressing) {
+    pub(super) fn dress(&mut self, labels: &Labels) {
         let mut live_ids = Vec::new();
         let mut shown = Vec::new();
         let mut has_live_group = false;
@@ -175,7 +175,7 @@ impl Devices {
             }
             for (index, seen) in group.iter().enumerate() {
                 live_ids.push(seen.ids.clone());
-                let row = device(seen, dressing, release::is_pending(&seen.ids))
+                let row = device(seen, labels, release::is_pending(&seen.ids))
                     .divider_before(has_live_group && index == 0);
                 shown.push(row);
             }
@@ -201,31 +201,8 @@ impl Devices {
     }
 }
 
-/// What the saved settings decide about the rows.
-struct Dressing {
-    labels: Labels,
-    hide_fixed_unmount: bool,
-}
-
-impl Dressing {
-    fn saved(app: &App) -> Self {
-        let saved = shell::preferences(app);
-        Self {
-            labels: saved.device_labels.clone(),
-            hide_fixed_unmount: saved.sidebar_hide_fixed_disk_unmount,
-        }
-    }
-
-    /// The release a row offers on itself. An internal disk's Unmount can be kept to its
-    /// context menu and Properties, which read `Seen::release`.
-    fn inline_release(&self, seen: &Seen) -> Option<MediaRelease> {
-        seen.release
-            .filter(|_| !(self.hide_fixed_unmount && seen.fixed))
-    }
-}
-
 /// The C8 row of what the monitor shows.
-fn device(seen: &Seen, dressing: &Dressing, releasing: bool) -> Device {
+fn device(seen: &Seen, labels: &Labels, releasing: bool) -> Device {
     let icon = if seen.network {
         IconName::Network
     } else {
@@ -233,7 +210,7 @@ fn device(seen: &Seen, dressing: &Dressing, releasing: bool) -> Device {
     };
     let mut row = Device::new(
         seen.id.clone(),
-        display_name(seen.label_id.as_deref(), &seen.name, &dressing.labels),
+        display_name(seen.label_id.as_deref(), &seen.name, labels),
         icon,
         seen.description.clone(),
     )
@@ -242,7 +219,8 @@ fn device(seen: &Seen, dressing: &Dressing, releasing: bool) -> Device {
     if let Some(lock) = seen.lock {
         row = row.lock(lock);
     }
-    if let Some(release) = dressing.inline_release(seen) {
+    // A system mount keeps its release in the context menu and Properties only.
+    if let Some(release) = seen.release.filter(|_| !seen.system_mount) {
         row = row.release(release.shown());
     }
     row
@@ -301,8 +279,8 @@ pub(super) fn refresh_if_stale(app: &mut App, tx: Option<&mut Tx>) -> bool {
 
 /// Draws the rows again, marks the active location's row, and keeps any open device menu in sync.
 pub(super) fn redress(app: &mut App, tx: Option<&mut Tx>) {
-    let dressing = Dressing::saved(app);
-    app.sidebar.devices.dress(&dressing);
+    let labels = shell::preferences(app).device_labels.clone();
+    app.sidebar.devices.dress(&labels);
     app.sidebar.follow(&app.browser);
     super::menu::devices_changed(app, tx);
 }
@@ -711,7 +689,7 @@ pub(super) fn seed_menu_devices_for_test(app: &mut App, items: Vec<(&str, Device
             has_properties: info.has_properties,
             network: info.network,
             can_disconnect: info.can_disconnect,
-            fixed: false,
+            system_mount: false,
             source: Source::Synthetic,
         })
         .collect();

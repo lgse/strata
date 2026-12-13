@@ -674,29 +674,6 @@ const SIDEBAR_PLACES: [PlaceToggle; 10] = [
 ];
 
 fn sidebar_section(ctx: PageCtx<'_>) -> Option<El> {
-    let hide_unmount = shell::preferences(ctx.app).sidebar_hide_fixed_disk_unmount;
-    group_card(
-        &ctx.app.look,
-        vec![
-            sidebar_places_row(ctx),
-            switch_row(
-                ctx,
-                RowSpec::new(
-                    "sidebar-fixed-disk-unmount",
-                    "Hide Unmount button on internal disks",
-                    "Remove the Unmount button from fixed internal disks under Devices. Unmount remains available from the context menu.",
-                ),
-                hide_unmount,
-                |app, on, _| {
-                    shell::saved(app).change(|s| s.sidebar_hide_fixed_disk_unmount = on);
-                    sidebar::redress_devices(app);
-                },
-            ),
-        ],
-    )
-}
-
-fn sidebar_places_row(ctx: PageCtx<'_>) -> Option<El> {
     let app = ctx.app;
     if !ctx.search.shows_row(app, "sidebar-places") {
         return None;
@@ -736,7 +713,8 @@ fn sidebar_places_row(ctx: PageCtx<'_>) -> Option<El> {
                 .gap(8.0)
                 .children(chips),
         );
-    ctx.search.row(app, &app.look, "sidebar-places", content)
+    let wrapped = ctx.search.row(app, &app.look, "sidebar-places", content);
+    group_card(&app.look, vec![wrapped])
 }
 
 fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {

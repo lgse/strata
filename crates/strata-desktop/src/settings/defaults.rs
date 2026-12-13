@@ -61,7 +61,6 @@ impl Default for Preferences {
             sidebar_pinned_collapsed: false,
             sidebar_devices_collapsed: false,
             sidebar_compact: false,
-            sidebar_hide_fixed_disk_unmount: false,
             show_hidden: false,
             text_size: TextSize::default(),
             corner_roundness: default_corner_roundness(),
