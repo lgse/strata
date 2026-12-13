@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Key, KeyEvent, Mods, Tx};
-use strata_components::sidebar::{ItemId, Step};
+use strata_components::sidebar::Step;
 use strata_desktop::keys::{
     Modifiers,
     bindings::{DOWN, LEFT, RIGHT, UP},
@@ -85,12 +85,10 @@ impl super::Sidebar {
     fn shows(&self, key: &str) -> bool {
         let row = self.listed.rows.iter().find(|row| row.item.key(KEY) == key);
         match row {
-            Some(row) => {
-                !matches!(row.item, ItemId::Pin(_))
-                    || !self.state.pinned_collapsed
-                    || self.current.as_ref() == Some(&row.item)
-            }
-            None => key == super::keys::PINNED_HEADING && !self.listed.pins.is_empty(),
+            Some(row) => self.row_shown(&row.item),
+            None => self
+                .pin_headings()
+                .any(|section| section.heading_key(KEY) == key),
         }
     }
 }

@@ -1641,5 +1641,17 @@
   "Calculate size": "Oblicz rozmiar",
   "FREE SPACE": "WOLNE MIEJSCE",
   "SELECTED ITEMS": "ZAZNACZONE ELEMENTY",
-  "+%{count} more": "+%{count} więcej"
+  "+%{count} more": "+%{count} więcej",
+  "New Section…": "Nowa sekcja…",
+  "Rename Section…": "Zmień nazwę sekcji…",
+  "Remove Section": "Usuń sekcję",
+  "Move Section Up": "Przenieś sekcję w górę",
+  "Move Section Down": "Przenieś sekcję w dół",
+  "Move to Section": "Przenieś do sekcji",
+  "New section": "Nowa sekcja",
+  "Rename section": "Zmiana nazwy sekcji",
+  "Create section": "Utwórz sekcję",
+  "A section with that name already exists": "Sekcja o tej nazwie już istnieje",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "Przenieś przypięty folder do sekcji z jego menu kontekstowego albo upuść folder pod nagłówkiem.",
+  "sidebar_section.pinned": "Przypięte"
 }

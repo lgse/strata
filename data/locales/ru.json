@@ -1641,5 +1641,17 @@
   "Calculate size": "Подсчитать размер",
   "FREE SPACE": "СВОБОДНОЕ МЕСТО",
   "SELECTED ITEMS": "ВЫБРАННЫЕ ЭЛЕМЕНТЫ",
-  "+%{count} more": "Ещё %{count}"
+  "+%{count} more": "Ещё %{count}",
+  "New Section…": "Новый раздел…",
+  "Rename Section…": "Переименовать раздел…",
+  "Remove Section": "Удалить раздел",
+  "Move Section Up": "Переместить раздел вверх",
+  "Move Section Down": "Переместить раздел вниз",
+  "Move to Section": "Переместить в раздел",
+  "New section": "Новый раздел",
+  "Rename section": "Переименование раздела",
+  "Create section": "Создать раздел",
+  "A section with that name already exists": "Раздел с таким именем уже существует",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "Переместите закреплённую папку в раздел через её контекстное меню или перетащите папку под заголовок.",
+  "sidebar_section.pinned": "Закреплённые"
 }

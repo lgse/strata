@@ -233,6 +233,8 @@ impl RowDrag {
 pub(crate) enum Block {
     Places,
     Pins,
+    /// The pins of a section the user made, by its id.
+    Custom(u32),
 }
 
 impl Block {
@@ -240,6 +242,13 @@ impl Block {
         match self {
             Block::Places => &mut state.places_reorder,
             Block::Pins => &mut state.pins_reorder,
+            Block::Custom(id) => {
+                let gap = state.row_gap;
+                state
+                    .section_reorder
+                    .entry(id)
+                    .or_insert_with(|| RowDrag::new().gap(gap))
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use strata_components::sidebar::{ItemId, Landing};
+use strata_components::sidebar::{Landing, Section};
 use strata_core::model::Location;
 use strata_fs::adapters::bookmarks;
 
@@ -135,15 +135,9 @@ pub(super) fn move_place(app: &mut App, from: usize, landing: Landing) {
     relist(app, None);
 }
 
-pub(super) fn move_pin(app: &App, from: usize, landing: Landing) {
-    let shown: Vec<Location> = app
-        .sidebar
-        .listed
-        .rows
-        .iter()
-        .filter(|row| matches!(row.item, ItemId::Pin(_)))
-        .map(|row| row.location.clone())
-        .collect();
+/// The pin at `from` in `section` was dropped at `landing` there: the bookmarks' order follows.
+pub(super) fn move_pin(app: &App, section: Section, from: usize, landing: Landing) {
+    let shown = app.sidebar.listed.locations_in(section);
     let Some(source) = shown.get(from).cloned() else {
         return;
     };

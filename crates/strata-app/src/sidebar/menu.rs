@@ -6,7 +6,7 @@ use rune::{El, PointerPress, Tx};
 use strata_components::{
     context_menu::{ContextMenu, Item, MenuIntent, MenuModel, MenuTarget, Section},
     contract::Point,
-    sidebar::{ItemId, LockState, Step},
+    sidebar::{ItemId, LockState, Section as Heading, Step},
 };
 use strata_core::{i18n::tr, model::Location};
 use strata_desktop::settings::Preferences;
@@ -16,7 +16,7 @@ use strata_kit::icons::IconName;
 use super::{
     devices::{self, DeviceMenuInfo, MediaRelease},
     places::Row,
-    relist,
+    relist, sections,
     trash::{self, Contents},
 };
 use crate::{
@@ -48,7 +48,7 @@ pub(super) struct MenuRow {
 }
 
 impl MenuRow {
-    const fn new(id: &'static str, label: &'static str, icon: IconName) -> Self {
+    pub(super) const fn new(id: &'static str, label: &'static str, icon: IconName) -> Self {
         Self {
             id,
             label,
@@ -57,7 +57,18 @@ impl MenuRow {
         }
     }
 
-    fn item(self) -> Item {
+    /// The same row, drawn as a destructive action.
+    pub(super) const fn dangerous(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// The row's English text: its catalog key.
+    pub(super) const fn label(self) -> &'static str {
+        self.label
+    }
+
+    pub(super) fn item(self) -> Item {
         Item::new(self.id, tr(self.label))
             .icon(self.icon)
             .danger(self.danger)
@@ -186,10 +197,17 @@ pub(super) fn model(row: &Row, trash: Contents, chooser: bool) -> MenuModel {
     sections_to_model(rows(row, trash, chooser))
 }
 
-/// What a menu was opened on: a place/pin row, or a device row.
+/// What a menu was opened on: a place/pin row, a device row, or a heading.
 enum Target {
-    Place { item: ItemId, location: Location },
-    Device { id: String },
+    Place {
+        item: ItemId,
+        location: Location,
+    },
+    Device {
+        id: String,
+    },
+    /// A section's heading, or the sidebar's blank space (`None`).
+    Heading(Option<Heading>),
 }
 
 impl Target {
@@ -197,6 +215,8 @@ impl Target {
         match self {
             Self::Place { item, .. } => item.key(super::KEY),
             Self::Device { id } => ItemId::Device(id.clone()).key(super::KEY),
+            Self::Heading(Some(section)) => section.heading_key(super::KEY),
+            Self::Heading(None) => super::LIST.to_owned(),
         }
     }
 }
@@ -226,8 +246,15 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx
             if sections.is_empty() {
                 return false;
             }
+            let model = sections_to_model(sections);
+            let model = match item {
+                ItemId::Pin(_) => {
+                    model.section(sections::move_to(shell::preferences(app), &row.location))
+                }
+                _ => model,
+            };
             (
-                sections_to_model(sections),
+                model,
                 Target::Place {
                     item: item.clone(),
                     location: row.location.clone(),
@@ -251,6 +278,46 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx
     true
 }
 
+/// Opens the menu of a heading, or of the sidebar's blank space (`None`): the sections' actions.
+pub(super) fn open_heading(
+    app: &mut App,
+    section: Option<Heading>,
+    point: Option<PointerPress>,
+    tx: &mut Tx,
+) -> bool {
+    let model = sections::heading_model(shell::preferences(app), section);
+    let by_keys = tx.by_keys();
+    let keyboard = section
+        .filter(|_| by_keys)
+        .and_then(|section| app.sidebar.state.heading_box(section));
+    let pointed = keyboard.unwrap_or_else(|| point.map_or([0.0; 4], |p| [p.x, p.y, 0.0, 0.0]));
+    app.sidebar.menu_focus_fallback = None;
+    if let Some(section) = section {
+        tx.focus(section.heading_key(super::KEY), by_keys);
+    }
+    app.sidebar.menu.open(
+        MenuTarget::Other(Rc::new(Target::Heading(section))),
+        under(pointed),
+        model,
+    );
+    true
+}
+
+fn focused_heading(focused: &str) -> Option<Heading> {
+    let id = focused
+        .strip_prefix(super::KEY)?
+        .strip_prefix("-heading-")?;
+    match id {
+        "pinned" => Some(Heading::Pinned),
+        "devices" => Some(Heading::Devices),
+        made => made
+            .strip_prefix("custom-")?
+            .parse()
+            .ok()
+            .map(Heading::Custom),
+    }
+}
+
 fn focused_item(focused: &str) -> Option<ItemId> {
     let rest = focused.strip_prefix(super::KEY)?.strip_prefix('-')?;
     rest.strip_prefix("place-")
@@ -267,8 +334,13 @@ fn focused_item(focused: &str) -> Option<ItemId> {
 
 /// Opens the context menu of the focused sidebar row, if that row has one.
 pub(crate) fn open_focused(app: &mut App, tx: &mut Tx) -> bool {
+    let heading = tx.focused().and_then(focused_heading);
     let Some(item) = tx.focused().and_then(focused_item) else {
-        return false;
+        return match heading {
+            Some(_) if tx.key_repeat() => true,
+            Some(section) => open_heading(app, Some(section), None, tx),
+            None => false,
+        };
     };
     if tx.key_repeat() {
         return true;
@@ -329,14 +401,19 @@ pub(super) fn devices_changed(app: &mut App, tx: Option<&mut Tx>) {
     }
 }
 
-/// Closes an open place or pin context menu if its row is no longer shown,
+/// Closes an open place, pin or heading context menu if its row is no longer shown,
 /// moving focus to a live target.
 pub(super) fn places_changed(app: &mut App, tx: Option<&mut Tx>) {
-    let Some((item, location)) = open_place_target(app) else {
+    let Some(MenuTarget::Other(target)) = app.sidebar.menu.target().cloned() else {
         return;
     };
-    let target = Target::Place { item, location };
-    if live_anchor_key(app, &target).is_none() {
+    let Some(target) = target.downcast_ref::<Target>() else {
+        return;
+    };
+    if matches!(target, Target::Device { .. }) {
+        return;
+    }
+    if live_anchor_key(app, target).is_none() {
         close_with_fallback(app, false, tx);
     }
 }
@@ -380,16 +457,6 @@ fn open_device_id(app: &App) -> Option<String> {
     Some(id.clone())
 }
 
-fn open_place_target(app: &App) -> Option<(ItemId, Location)> {
-    let MenuTarget::Other(target) = app.sidebar.menu.target()? else {
-        return None;
-    };
-    let Target::Place { item, location } = target.downcast_ref::<Target>()? else {
-        return None;
-    };
-    Some((item.clone(), location.clone()))
-}
-
 fn sidebar_is_visible(app: &App) -> bool {
     app.sidebar.started
         && !app.chooser.is_confined()
@@ -403,9 +470,9 @@ fn live_pin_key(app: &App, location: &Location) -> Option<String> {
         .rows
         .iter()
         .find(|row| matches!(row.item, ItemId::Pin(_)) && row.location == *location)?;
-    let visible =
-        !app.sidebar.state.pinned_collapsed || app.sidebar.current.as_ref() == Some(&row.item);
-    visible.then(|| row.item.key(super::KEY))
+    app.sidebar
+        .row_shown(&row.item)
+        .then(|| row.item.key(super::KEY))
 }
 
 fn live_anchor_key(app: &App, target: &Target) -> Option<String> {
@@ -429,6 +496,11 @@ fn live_anchor_key(app: &App, target: &Target) -> Option<String> {
             ItemId::Pin(_) => live_pin_key(app, location),
             ItemId::Device(_) => None,
         },
+        Target::Heading(None) => Some(super::LIST.to_owned()),
+        Target::Heading(Some(section)) => app
+            .sidebar
+            .heading_shown(*section)
+            .then(|| section.heading_key(super::KEY)),
     }
 }
 
@@ -533,6 +605,8 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
         Target::Place { item, location } => {
             if &*action == UNPIN.id {
                 unpin(app, item, location, tx);
+            } else if sections::is_move(&action) {
+                sections::move_chosen(app, (item, location), &action, tx);
             } else {
                 commands::run(app, &action, On::Place(location.clone()), tx);
             }
@@ -540,6 +614,7 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
         Target::Device { id } => {
             chosen_device(app, id, &action, tx);
         }
+        Target::Heading(section) => sections::chosen(app, *section, &action, tx),
     }
     ensure_focus_after_action(app, target, tx);
 }

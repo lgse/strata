@@ -1508,6 +1508,7 @@ pub fn view(w: &Win, cx: &mut Cx<Win>) -> El {
     let data = SidebarData {
         places: &w.places,
         pins: &w.pins,
+        sections: &[],
         devices: &w.devices,
         current: None,
         labels: SidebarLabels {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, KeyEvent, Side, TextStyle, Tx, el, icon, row, text};
+use rune::{El, KeyEvent, PointerPress, Side, TextStyle, Tx, el, icon, row, text};
 use strata_kit::icons::IconName;
 use strata_kit::slots::sidebar as slot;
 
@@ -15,17 +15,33 @@ pub(crate) fn shows_count(collapsed: bool, rows: usize) -> bool {
     collapsed && rows > 0
 }
 
-pub(crate) fn heading<S: 'static>(
-    ctx: &Ctx<'_, S>,
-    section: Section,
-    rows: usize,
-    collapsed: bool,
-) -> El {
+/// What one heading shows.
+#[derive(Clone, Copy)]
+pub(crate) struct Heading<'a> {
+    pub section: Section,
+    /// The heading's accessible name, and its tooltip on the rail.
+    pub name: &'a str,
+    /// What the heading shows: PINNED or DEVICES in the host's language, or the user's name.
+    pub title: &'a str,
+    pub rows: usize,
+    pub collapsed: bool,
+}
+
+pub(crate) fn heading<S: 'static>(ctx: &Ctx<'_, S>, spec: Heading<'_>) -> El {
     let look = ctx.look;
+    let Heading {
+        section,
+        name,
+        rows,
+        collapsed,
+        ..
+    } = spec;
+    let access = ctx.access;
+    let menu_emit = ctx.emit.clone();
     let h = row()
-        .key(format!("{}-heading-{}", ctx.key, section.id()))
+        .key(section.heading_key(ctx.key))
         .role("button")
-        .label(ctx.labels.heading(section))
+        .label(name)
         .description((ctx.labels.rows)(rows))
         .expanded(!collapsed)
         .w_full()
@@ -38,9 +54,15 @@ pub(crate) fn heading<S: 'static>(
             rune::Color::TRANSPARENT
         } else {
             slot::hover_fill(look)
+        })
+        .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
+            access(s).headings.insert(section, rect);
+            tx.live_only();
+        })
+        .on_secondary_press(move |s: &mut S, point: PointerPress, tx: &mut Tx| {
+            menu_emit(s, SidebarIntent::SectionMenu { section, point }, tx);
         });
-    let h = heading_body(ctx, h, section, (rows, collapsed));
-    let access = ctx.access;
+    let h = heading_body(ctx, h, spec);
     let toggle = move |s: &mut S, tx: &mut Tx, emit: &super::Emit<S>| {
         let collapsed = access(s).toggle(section);
         // A section opens and closes at once: its rows neither fade nor slide.
@@ -62,14 +84,16 @@ pub(crate) fn heading<S: 'static>(
     h
 }
 
-fn heading_body<S>(
-    ctx: &Ctx<'_, S>,
-    h: El,
-    section: Section,
-    (rows, collapsed): (usize, bool),
-) -> El {
+fn heading_body<S>(ctx: &Ctx<'_, S>, h: El, spec: Heading<'_>) -> El {
     let look = ctx.look;
     let c = &look.kit.c;
+    let Heading {
+        name,
+        title,
+        rows,
+        collapsed,
+        ..
+    } = spec;
     let chevron_name = if collapsed {
         IconName::ChevronRight
     } else {
@@ -83,11 +107,7 @@ fn heading_body<S>(
         .opacity(0.65)
         .a11y_hidden();
     if ctx.rail {
-        return h
-            .center()
-            .child(chevron)
-            .help(ctx.labels.heading(section))
-            .help_side(Side::Right);
+        return h.center().child(chevron).help(name).help_side(Side::Right);
     }
     // GTK set the title over the row icons and ended the chevron 2 px inside the row.
     let font = TextStyle {
@@ -106,16 +126,19 @@ fn heading_body<S>(
     let mut h = h
         .pl(((slot::icon_box(look) - slot::icon_glyph(look)) / 2.0).floor())
         .child(
-            text(ctx.labels.heading(section))
+            text(title)
                 .key("title")
                 .font(font)
                 .color(c.text_muted)
+                .truncate()
+                .shrink()
                 .a11y_hidden(),
         )
         .child(
             el().key("rule")
                 .h(1.0)
                 .mx(8.0)
+                .min_w(look.space.md)
                 .grow(1.0)
                 .fill(slot::divider_color(look))
                 .a11y_hidden(),

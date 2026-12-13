@@ -431,7 +431,7 @@ fn run_remote_connect(mut host: Offscreen, test_source: RemoteFileSource) {
             && is_pinned(&expected)
     }));
     assert!(host.run_until(PATIENCE, |h| {
-        h.app().sidebar.visible_pins().contains(&expected)
+        crate::sidebar::visible_pins(h.app()).contains(&expected)
     }));
 
     let file = pinned_places_path();
@@ -439,7 +439,7 @@ fn run_remote_connect(mut host: Offscreen, test_source: RemoteFileSource) {
     std::fs::create_dir_all(file.parent().expect("gtk-3.0")).expect("dir");
     std::os::unix::fs::symlink("/nonexistent/strata-missing-bookmarks-target", &file)
         .expect("symlink");
-    let pins_before = host.app().sidebar.visible_pins().len();
+    let pins_before = crate::sidebar::visible_pins(host.app()).len();
     open_menu(&mut host);
     let g = form_gen(&host);
     set_address(&mut host, "smb://alice:topsecret@nas.example/other");
@@ -450,7 +450,7 @@ fn run_remote_connect(mut host: Offscreen, test_source: RemoteFileSource) {
         "dialog",
         "Unable to update pinned folders"
     )));
-    assert_eq!(host.app().sidebar.visible_pins().len(), pins_before);
+    assert_eq!(crate::sidebar::visible_pins(host.app()).len(), pins_before);
 }
 
 #[test]

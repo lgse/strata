@@ -1641,5 +1641,17 @@
   "Calculate size": "Boyutu hesapla",
   "FREE SPACE": "BOŞ ALAN",
   "SELECTED ITEMS": "SEÇİLİ ÖĞELER",
-  "+%{count} more": "+%{count} daha"
+  "+%{count} more": "+%{count} daha",
+  "New Section…": "Yeni bölüm…",
+  "Rename Section…": "Bölümü yeniden adlandır…",
+  "Remove Section": "Bölümü kaldır",
+  "Move Section Up": "Bölümü yukarı taşı",
+  "Move Section Down": "Bölümü aşağı taşı",
+  "Move to Section": "Bölüme taşı",
+  "New section": "Yeni bölüm",
+  "Rename section": "Bölümü yeniden adlandır",
+  "Create section": "Bölüm oluştur",
+  "A section with that name already exists": "Bu adda bir bölüm zaten var",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "Sabitlenmiş bir klasörü bağlam menüsünden bölüme taşıyın veya bir klasörü başlığın altına bırakın.",
+  "sidebar_section.pinned": "Sabitlenmiş"
 }

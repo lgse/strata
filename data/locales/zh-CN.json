@@ -1641,5 +1641,17 @@
   "Calculate size": "计算大小",
   "FREE SPACE": "可用空间",
   "SELECTED ITEMS": "已选项目",
-  "+%{count} more": "另外 %{count} 项"
+  "+%{count} more": "另外 %{count} 项",
+  "New Section…": "新建分组…",
+  "Rename Section…": "重命名分组…",
+  "Remove Section": "移除分组",
+  "Move Section Up": "上移分组",
+  "Move Section Down": "下移分组",
+  "Move to Section": "移到分组",
+  "New section": "新建分组",
+  "Rename section": "重命名分组",
+  "Create section": "创建分组",
+  "A section with that name already exists": "已存在同名分组",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "可通过已固定文件夹的右键菜单将其移入分组，也可将文件夹拖到分组标题下方。",
+  "sidebar_section.pinned": "已固定"
 }

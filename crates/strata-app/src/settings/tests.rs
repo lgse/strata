@@ -4,8 +4,8 @@ use rune::{Key, KeyEvent, Mods};
 use strata_components::sidebar::Step;
 use strata_core::model::{Location, MetadataValue};
 use strata_desktop::settings::{
-    CornerRoundness, FontWeight, Preferences, ScrollbarHoverWidth, default_corner_roundness,
-    folder_views_path, save_notice::NoticeProblem, settings_path,
+    CornerRoundness, FontWeight, Preferences, ScrollbarHoverWidth, SidebarSection,
+    default_corner_roundness, folder_views_path, save_notice::NoticeProblem, settings_path,
 };
 use strata_kit::{shape, slots::scroll as scroll_tokens};
 
@@ -353,6 +353,19 @@ fn view_grouping_column_sizes_and_sidebar_propagate_across_windows() {
             wait(&mut chooser, |h| {
                 h.app().sidebar.collapsed_sections() == (true, true)
             });
+            change(&mut first, |s| {
+                s.sidebar_sections = vec![SidebarSection {
+                    id: 4,
+                    name: "Work".into(),
+                    collapsed: true,
+                    pins: Vec::new(),
+                }];
+            });
+            for other in [&mut second, &mut chooser] {
+                wait(other, |h| {
+                    h.app().sidebar.user_sections() == [("Work".to_owned(), true)]
+                });
+            }
         },
     );
 }

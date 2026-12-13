@@ -204,6 +204,41 @@ impl Pin {
     }
 }
 
+/// A section the user made: its heading, and the pins listed under it.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PinSection {
+    /// The host's id for the section ([`Section::Custom`]).
+    pub id: u32,
+    /// What the heading shows.
+    pub label: String,
+    /// The heading's accessible name and rail tooltip: the name as the user typed it.
+    pub name: String,
+    pub pins: Vec<Pin>,
+}
+
+impl PinSection {
+    /// A section whose heading shows and is named `label`.
+    pub fn new(id: u32, label: impl Into<String>, pins: Vec<Pin>) -> PinSection {
+        let label = label.into();
+        PinSection {
+            id,
+            name: label.clone(),
+            label,
+            pins,
+        }
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> PinSection {
+        self.name = name.into();
+        self
+    }
+
+    pub fn section(&self) -> Section {
+        Section::Custom(self.id)
+    }
+}
+
 /// How a device row's release button reads, from what the volume or mount allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Release {
@@ -308,6 +343,8 @@ impl Device {
 pub struct SidebarData<'a> {
     pub places: &'a [Place],
     pub pins: &'a [Pin],
+    /// The sections the user made, between PINNED and DEVICES. Each shows even with no pins.
+    pub sections: &'a [PinSection],
     pub devices: &'a [Device],
     pub current: Option<&'a ItemId>,
     /// What the sidebar says, in the host's language.
@@ -358,20 +395,16 @@ impl DeviceLabels<'_> {
     }
 }
 
-impl SidebarLabels<'_> {
-    pub(crate) fn heading(&self, section: Section) -> &str {
-        match section {
-            Section::Pinned => self.pinned,
-            Section::Devices => self.devices,
-        }
-    }
-}
-
 impl SidebarData<'_> {
-    /// The index of the open pin, if the open location is a pin.
+    /// The index of the open pin, if the open location is a pin under PINNED.
     pub fn current_pin(&self) -> Option<usize> {
+        self.current_in(self.pins)
+    }
+
+    /// The index of the open pin in `pins`, one section's.
+    pub(crate) fn current_in(&self, pins: &[Pin]) -> Option<usize> {
         match self.current {
-            Some(ItemId::Pin(id)) => self.pins.iter().position(|p| &p.id == id),
+            Some(ItemId::Pin(id)) => pins.iter().position(|p| &p.id == id),
             _ => None,
         }
     }

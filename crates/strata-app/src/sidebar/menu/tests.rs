@@ -11,7 +11,7 @@ use strata_fs::adapters::bookmarks;
 
 use super::super::{
     devices::{DeviceMenuInfo, MediaRelease, seed_menu_devices_for_test},
-    tests::{bm_file, click_key, home, new_chooser, pin_line, seed_pins, wait_key},
+    tests::{bm_file, click_key, home, menu_names, new_chooser, pin_line, seed_pins, wait_key},
 };
 use crate::{
     App,
@@ -24,15 +24,6 @@ use crate::{
 };
 
 const MODULE: &str = "sidebar::menu::tests";
-
-fn menu_names(host: &Offscreen) -> Vec<String> {
-    all(&host.tree(), &|n| {
-        text(n, "role").starts_with("menu-item") && text(n, "key").starts_with("sidebar-menu")
-    })
-    .iter()
-    .map(|r| text(r, "name"))
-    .collect()
-}
 
 fn check_menu(host: &mut Offscreen, key: &str, expected: &[&str], sections: usize) {
     click_key(host, key, true);
@@ -199,7 +190,12 @@ fn chooser_sidebar_menus_omit_open_in_new_tab_and_suppress_empty_menus() {
             seed_devices(&mut host);
             let wk = crate::sidebar::pin_key(&Location::local(home().join("work")));
             wait_key(&mut host, &wk);
-            check_menu(&mut host, &wk, &["Unpin", "Customize…", "Properties"], 1);
+            check_menu(
+                &mut host,
+                &wk,
+                &["Unpin", "Customize…", "Properties", "Move to Section"],
+                2,
+            );
             check_menu(
                 &mut host,
                 "sidebar-device-usb",
