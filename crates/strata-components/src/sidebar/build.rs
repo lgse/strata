@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! [`PlacesSidebar`]: the builder that lays out the places, PINNED and DEVICES.
+//! [`PlacesSidebar`]: the builder that lays out the places, PINNED, the user's sections and DEVICES.
 
 use std::rc::Rc;
 
@@ -8,11 +8,14 @@ use rune::{Drag, El, Mods, Phase, PointerPress, ScrollSpec, Tx, col, el};
 use strata_kit::look::Look;
 use strata_kit::slots::sidebar as slot;
 
-use super::data::{ItemId, SidebarData};
-use super::drag::{Block, Landing};
-use super::heading::heading;
+use super::across::{PinSpan, PinSpans};
+use super::data::{ItemId, Pin, SidebarData};
+use super::drag::{Block, Landing, RowDrag};
+use super::heading::{Heading, heading};
 use super::intent::{DropSite, Gap, Section, SidebarIntent};
-use super::rows::{Ctx, RowNav, Spec, device_row, folder_row, row_icon, trash_full, trash_icon};
+use super::rows::{
+    Ctx, Reordering, RowNav, Spec, device_row, folder_row, row_icon, trash_full, trash_icon,
+};
 use super::state::{SidebarState, Step};
 use super::{ActionFn, Emit, drops};
 use crate::contract::dnd::{Dnd, DropAction, DropHover, DropOffer};
@@ -191,6 +194,7 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             new_tabs: self.new_tabs,
             tenxer: self.tenxer,
             labels: self.data.labels,
+            spans: Rc::new(pin_spans(self.state, &self.data, look)),
         };
         let width = if rail {
             slot::rail_width(look)
@@ -232,7 +236,7 @@ fn build_list<S: 'static>(
     bar_look: BarLook,
     trash_hook: Option<Box<dyn FnOnce(El) -> El + '_>>,
 ) -> El {
-    let fill_empty_pins = data.pins.is_empty() && ctx.state.dragging() && data.devices.is_empty();
+    let fill_empty_pins = empty_pins_fill_list(ctx, data);
     let pad = slot::LIST_PAD;
     let pr = list_trailing_pad(ctx.look, ctx.rail, ctx.bar_shown, bar_look);
     let pl = if ctx.rail {
@@ -264,14 +268,29 @@ fn build_list<S: 'static>(
         list = list.grow(1.0);
     }
     let mut has_above = !data.places.is_empty();
-    if let Some(pinned) = pinned(ctx, data, has_above, fill_empty_pins) {
-        list = list.child(pinned);
-        has_above = true;
+    for group in pin_groups(ctx.state, data) {
+        let around = Around {
+            above: has_above,
+            fills_below: fill_empty_pins && group.section == Section::Pinned,
+        };
+        if let Some(section) = pin_group(ctx, data, &group, around) {
+            list = list.child(section);
+            has_above = true;
+        }
     }
     if let Some(devices) = devices(ctx, data, has_above) {
         list = list.child(devices);
     }
     list
+}
+
+/// Whether PINNED, empty and revealed by a drag, takes the blank space below it as its drop
+/// target: nothing is listed after it.
+fn empty_pins_fill_list<S>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> bool {
+    data.pins.is_empty()
+        && ctx.state.pinning()
+        && data.sections.is_empty()
+        && data.devices.is_empty()
 }
 
 /// Full-sidebar trailing resize grip width: 1 pt right border plus `space.sm` (6 pt) inside.
@@ -398,93 +417,215 @@ fn places<S: 'static>(
                 to: landing.place(from, n),
                 landing,
             });
-        block = block.child(folder_row(
-            ctx,
-            spec,
-            icon,
-            ctx.reorder
-                .then_some((&ctx.state.places_reorder, Block::Places, intent)),
-        ));
+        let reorder = ctx.reorder.then_some(Reordering {
+            state: &ctx.state.places_reorder,
+            block: Block::Places,
+            intent,
+            nudge: 0.0,
+        });
+        block = block.child(folder_row(ctx, spec, icon, reorder));
     }
     block
 }
 
-fn pinned<S: 'static>(
+/// One block of pins under a heading: PINNED, or a section the user made.
+struct PinGroup<'a> {
+    section: Section,
+    name: &'a str,
+    title: &'a str,
+    pins: &'a [Pin],
+    /// Shown with no pins. PINNED shows empty only while a drag could pin into it.
+    kept_empty: bool,
+    block: Block,
+    drag: RowDrag,
+    /// The pins' ids, for the move a reordering drag asks for.
+    ids: Rc<[String]>,
+}
+
+/// What surrounds a pin group in the list.
+#[derive(Clone, Copy)]
+struct Around {
+    /// Rows are drawn above it: a separator sets it apart.
+    above: bool,
+    /// Empty, it takes the blank space left below it as its drop target.
+    fills_below: bool,
+}
+
+/// PINNED, then the sections the user made, in the order they are drawn.
+fn pin_groups<'a>(state: &SidebarState, data: &SidebarData<'a>) -> Vec<PinGroup<'a>> {
+    let pinned = PinGroup {
+        section: Section::Pinned,
+        name: data.labels.pinned,
+        title: data.labels.pinned,
+        pins: data.pins,
+        kept_empty: false,
+        block: Block::Pins,
+        drag: state.pins_reorder,
+        ids: pin_ids(data.pins),
+    };
+    let custom = data.sections.iter().map(|section| PinGroup {
+        section: section.section(),
+        name: &section.name,
+        title: &section.label,
+        pins: &section.pins,
+        kept_empty: true,
+        block: Block::Custom(section.id),
+        drag: state.section_drag(section.id),
+        ids: pin_ids(&section.pins),
+    });
+    std::iter::once(pinned).chain(custom).collect()
+}
+
+fn pin_ids(pins: &[Pin]) -> Rc<[String]> {
+    pins.iter().map(|p| p.id.clone()).collect()
+}
+
+impl PinGroup<'_> {
+    fn shown(&self, state: &SidebarState) -> bool {
+        !self.pins.is_empty() || self.kept_empty || state.pinning()
+    }
+
+    /// Folded: only the open pin, if it is one of these, stays under the heading.
+    fn collapsed(&self, state: &SidebarState) -> bool {
+        state.collapsed(self.section) && !self.pins.is_empty()
+    }
+
+    /// The pins drawn under the heading, by index.
+    fn drawn(&self, state: &SidebarState, data: &SidebarData<'_>) -> Vec<usize> {
+        if self.collapsed(state) {
+            data.current_in(self.pins).into_iter().collect()
+        } else {
+            (0..self.pins.len()).collect()
+        }
+    }
+}
+
+/// Where the pin headings and their rows are drawn, for a pin dragged from one to another.
+fn pin_spans(state: &SidebarState, data: &SidebarData<'_>, look: &Look) -> PinSpans {
+    let spans = pin_groups(state, data)
+        .into_iter()
+        .filter(|group| group.shown(state))
+        .map(|group| PinSpan {
+            section: group.section,
+            rows: group
+                .drawn(state, data)
+                .into_iter()
+                .map(|i| group.pins[i].item())
+                .collect(),
+            folded: group.collapsed(state),
+            ids: group.ids,
+        })
+        .collect();
+    PinSpans {
+        spans,
+        below: (!data.devices.is_empty()).then_some(Section::Devices),
+        pitch: slot::row_height(look) + slot::row_gap(look),
+    }
+}
+
+fn pin_group<S: 'static>(
     ctx: &Ctx<'_, S>,
     data: &SidebarData<'_>,
-    has_above: bool,
-    fill_empty: bool,
+    group: &PinGroup<'_>,
+    around: Around,
 ) -> Option<El> {
     let look = ctx.look;
-    let pins = data.pins;
-    let n = pins.len();
-    let dragging = ctx.state.dragging();
-    if n == 0 && !dragging {
+    let n = group.pins.len();
+    if !group.shown(ctx.state) {
         return None;
     }
-    let collapsed = ctx.state.pinned_collapsed && n > 0;
+    let collapsed = group.collapsed(ctx.state);
     let mut section = col()
-        .key(format!("{}-section-pinned", ctx.key))
+        .key(format!("{}-section-{}", ctx.key, group.section.id()))
         .role("group")
         .w_full()
+        .offset(0.0, ctx.spans.section_shift(ctx.state, group.section))
         .motion(look.kit.motion.disclosure);
-    if fill_empty {
+    if around.fills_below {
         section = section.grow(1.0);
     }
-    if has_above {
-        section = section.child(separator(ctx, Section::Pinned));
+    if around.above {
+        section = section.child(separator(ctx, group.section));
     }
-    section = section.child(heading(ctx, Section::Pinned, n, collapsed));
-    let shown: Vec<usize> = if collapsed {
-        data.current_pin().into_iter().collect()
-    } else {
-        (0..n).collect()
-    };
+    section = section.child(heading(
+        ctx,
+        Heading {
+            section: group.section,
+            name: group.name,
+            title: group.title,
+            rows: n,
+            collapsed,
+        },
+    ));
+    let shown = group.drawn(ctx.state, data);
     let verdict = ctx.state.gap_verdict();
-    let ids: Rc<[String]> = pins.iter().map(|p| p.id.clone()).collect();
-    for (k, &i) in shown.iter().enumerate() {
-        if k == 0 {
-            section = section.child(gap(ctx, pins, i, verdict));
-        }
-        let p = &pins[i];
-        let item = p.item();
-        let selected = data.current == Some(&item);
-        let spec = Spec {
-            item,
-            label: &p.label,
-            selected,
-            disabled: false,
-            accepts_drops: p.accepts_drops,
-            new_tab: ctx.new_tabs,
-            keycap: p.keycap.as_deref(),
-            description: p.description.as_deref(),
-            reorder: Some((i, n)),
-            lifted: !collapsed && ctx.state.pins_reorder.dragging() == Some(i),
-        };
-        let ids = ids.clone();
-        let intent: Rc<dyn Fn(usize, Landing) -> SidebarIntent> =
-            Rc::new(move |from, landing| SidebarIntent::MovePin {
-                id: ids[from].clone(),
-                from,
-                to: landing.place(from, n),
-                landing,
-            });
-        // Collapsed, the lone open pin has nowhere to move to.
-        let reorder =
-            (ctx.reorder && !collapsed).then_some((&ctx.state.pins_reorder, Block::Pins, intent));
-        let icon = row_icon(look, &p.icon, p.tint, selected);
-        section = section.child(folder_row(ctx, spec, icon, reorder));
-        section = section.child(gap(ctx, pins, i + 1, verdict));
+    if let Some(&first) = shown.first() {
+        section = section.child(gap(ctx, group, first, verdict));
     }
-    if shown.is_empty() && n == 0 {
-        section = section.child(empty_pin_gap(ctx, verdict, fill_empty));
+    for i in shown {
+        section = section.child(pin_row(ctx, data, group, i));
+        section = section.child(gap(ctx, group, i + 1, verdict));
+    }
+    if n == 0 && ctx.state.pinning() {
+        let fills_below = around.fills_below;
+        section = section.child(empty_pin_gap(ctx, group.section, verdict, fills_below));
     }
     Some(section)
 }
 
-/// The gap at full-list index `i`, with the pins on either side.
-pub(crate) fn gap_at(pins: &[super::Pin], i: usize) -> Gap {
+fn pin_row<S: 'static>(
+    ctx: &Ctx<'_, S>,
+    data: &SidebarData<'_>,
+    group: &PinGroup<'_>,
+    i: usize,
+) -> El {
+    let n = group.pins.len();
+    let p = &group.pins[i];
+    let item = p.item();
+    let selected = data.current == Some(&item);
+    // Collapsed, the lone open pin has nowhere to move to.
+    let movable = !group.collapsed(ctx.state);
+    let spec = Spec {
+        item,
+        label: &p.label,
+        selected,
+        disabled: false,
+        accepts_drops: p.accepts_drops,
+        new_tab: ctx.new_tabs,
+        keycap: p.keycap.as_deref(),
+        description: p.description.as_deref(),
+        reorder: Some((i, n)),
+        lifted: movable && group.drag.dragging() == Some(i),
+    };
+    // The held pin stays under the pointer while its section makes way; the others open a slot.
+    let nudge = if spec.lifted {
+        -ctx.spans.section_shift(ctx.state, group.section)
+    } else {
+        ctx.spans.row_shift(ctx.state, group.section, i)
+    };
+    let (ids, section) = (group.ids.clone(), group.section);
+    let intent: Rc<dyn Fn(usize, Landing) -> SidebarIntent> =
+        Rc::new(move |from, landing| SidebarIntent::MovePin {
+            section,
+            id: ids[from].clone(),
+            from,
+            to: landing.place(from, n),
+            landing,
+        });
+    let reorder = (ctx.reorder && movable).then_some(Reordering {
+        state: &group.drag,
+        block: group.block,
+        intent,
+        nudge,
+    });
+    let icon = row_icon(ctx.look, &p.icon, p.tint, selected);
+    folder_row(ctx, spec, icon, reorder)
+}
+
+/// The gap at index `i` of `section`'s full list of `pins`, with the pins on either side.
+pub(crate) fn gap_at(section: Section, pins: &[Pin], i: usize) -> Gap {
     Gap {
+        section,
         index: i,
         before: i
             .checked_sub(1)
@@ -494,10 +635,18 @@ pub(crate) fn gap_at(pins: &[super::Pin], i: usize) -> Gap {
     }
 }
 
-fn gap_open<S>(ctx: &Ctx<'_, S>, i: usize, verdict: super::PinVerdict) -> bool {
+/// The key of a gap's `part` (`gap` or `band`). PINNED's are `{key}-{part}-{i}`.
+fn gap_key<S>(ctx: &Ctx<'_, S>, section: Section, part: &str, i: usize) -> String {
+    match section {
+        Section::Custom(_) => format!("{}-{part}-{}-{i}", ctx.key, section.id()),
+        Section::Pinned | Section::Devices => format!("{}-{part}-{i}", ctx.key),
+    }
+}
+
+fn gap_open<S>(ctx: &Ctx<'_, S>, section: Section, i: usize, verdict: super::PinVerdict) -> bool {
     matches!(
         ctx.state.drop_over(),
-        Some((DropSite::Gap(g), DropHover::Accepting)) if *g == i
+        Some((DropSite::Gap(s, g), DropHover::Accepting)) if *s == section && *g == i
     ) && ctx.state.pin_check.shows(verdict)
 }
 
@@ -512,18 +661,18 @@ fn gap_line(look: &Look) -> El {
 
 fn gap<S: 'static>(
     ctx: &Ctx<'_, S>,
-    pins: &[super::Pin],
+    group: &PinGroup<'_>,
     i: usize,
     verdict: super::PinVerdict,
 ) -> El {
     let look = ctx.look;
-    let open = gap_open(ctx, i, verdict);
+    let open = gap_open(ctx, group.section, i, verdict);
     let closed = slot::row_gap(look);
     let height = if open { slot::gap_open(look) } else { closed };
     let reach = slot::gap_reach(look);
     let band_h = (height + reach).max(closed + 2.0 * reach);
-    let gap = gap_at(pins, i);
-    let band_key = format!("{}-band-{i}", ctx.key);
+    let gap = gap_at(group.section, group.pins, i);
+    let band_key = gap_key(ctx, group.section, "band", i);
     let band = el()
         .key(band_key.clone())
         .absolute(0.0, -reach)
@@ -535,7 +684,7 @@ fn gap<S: 'static>(
         drops::gap(ctx.access, &ctx.emit, gap, verdict, &ctx.state.pin_check),
     );
     let mut g = col()
-        .key(format!("{}-gap-{i}", ctx.key))
+        .key(gap_key(ctx, group.section, "gap", i))
         .w_full()
         .h(height)
         .px(look.space.xs)
@@ -549,19 +698,24 @@ fn gap<S: 'static>(
     g.child(band)
 }
 
-/// Generous drop target below an empty `PINNED` heading revealed during a drag.
-/// Fills the remaining blank sidebar space when no `DEVICES` follow, and otherwise
-/// reserves one row height above `DEVICES` without overlapping device rows.
-fn empty_pin_gap<S: 'static>(ctx: &Ctx<'_, S>, verdict: super::PinVerdict, fill_below: bool) -> El {
+/// Generous drop target below an empty pin heading during a drag: PINNED's, revealed by the
+/// drag, or a section's the user made. PINNED's fills the remaining blank sidebar space when
+/// nothing follows it, and otherwise reserves one row height without overlapping the rows below.
+fn empty_pin_gap<S: 'static>(
+    ctx: &Ctx<'_, S>,
+    section: Section,
+    verdict: super::PinVerdict,
+    fill_below: bool,
+) -> El {
     let look = ctx.look;
-    let open = gap_open(ctx, 0, verdict);
+    let open = gap_open(ctx, section, 0, verdict);
     let reach = slot::gap_reach(look);
     let bottom = if fill_below {
         -look.space.xs
     } else {
         -look.space.sm
     };
-    let band_key = format!("{}-band-0", ctx.key);
+    let band_key = gap_key(ctx, section, "band", 0);
     let band = el()
         .key(band_key.clone())
         .pin(Some(0.0), Some(-reach), Some(0.0), Some(bottom));
@@ -571,14 +725,14 @@ fn empty_pin_gap<S: 'static>(ctx: &Ctx<'_, S>, verdict: super::PinVerdict, fill_
         drops::gap(
             ctx.access,
             &ctx.emit,
-            gap_at(&[], 0),
+            gap_at(section, &[], 0),
             verdict,
             &ctx.state.pin_check,
         ),
     );
     let min_h = slot::row_height(look).max(slot::gap_open(look));
     let mut g = col()
-        .key(format!("{}-gap-0", ctx.key))
+        .key(gap_key(ctx, section, "gap", 0))
         .w_full()
         .px(look.space.xs)
         .paint_order(1)
@@ -614,11 +768,21 @@ fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool
         .role("group")
         .w_full()
         .gap(slot::row_gap(look))
+        .offset(0.0, ctx.spans.section_shift(ctx.state, Section::Devices))
         .motion(look.kit.motion.disclosure);
     if has_above {
         section = section.child(separator(ctx, Section::Devices));
     }
-    section = section.child(heading(ctx, Section::Devices, n, collapsed));
+    section = section.child(heading(
+        ctx,
+        Heading {
+            section: Section::Devices,
+            name: data.labels.devices,
+            title: data.labels.devices,
+            rows: n,
+            collapsed,
+        },
+    ));
     if collapsed {
         return Some(section);
     }
@@ -636,32 +800,37 @@ fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool
 /// Ordered keys of every focusable row in `PlacesSidebar`'s roving `focus_group`.
 fn focusable_row_keys<S>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> Vec<String> {
     let mut keys: Vec<String> = data.places.iter().map(|p| p.item().key(ctx.key)).collect();
-    push_pinned_row_keys(ctx, data, &mut keys);
+    for group in pin_groups(ctx.state, data) {
+        push_group_row_keys(ctx, data, &group, &mut keys);
+    }
     push_device_row_keys(ctx, data, &mut keys);
     keys
 }
 
-fn push_pinned_row_keys<S>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, keys: &mut Vec<String>) {
-    let pins = data.pins;
-    if pins.is_empty() && !ctx.state.dragging() {
+fn push_group_row_keys<S>(
+    ctx: &Ctx<'_, S>,
+    data: &SidebarData<'_>,
+    group: &PinGroup<'_>,
+    keys: &mut Vec<String>,
+) {
+    if !group.shown(ctx.state) {
         return;
     }
-    keys.push(format!("{}-heading-{}", ctx.key, Section::Pinned.id()));
-    let collapsed = ctx.state.pinned_collapsed && !pins.is_empty();
-    if collapsed {
-        if let Some(i) = data.current_pin() {
-            keys.push(pins[i].item().key(ctx.key));
+    keys.push(group.section.heading_key(ctx.key));
+    if group.collapsed(ctx.state) {
+        if let Some(i) = data.current_in(group.pins) {
+            keys.push(group.pins[i].item().key(ctx.key));
         }
         return;
     }
-    keys.extend(pins.iter().map(|p| p.item().key(ctx.key)));
+    keys.extend(group.pins.iter().map(|p| p.item().key(ctx.key)));
 }
 
 fn push_device_row_keys<S>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, keys: &mut Vec<String>) {
     if data.devices.is_empty() {
         return;
     }
-    keys.push(format!("{}-heading-{}", ctx.key, Section::Devices.id()));
+    keys.push(Section::Devices.heading_key(ctx.key));
     if ctx.state.devices_collapsed {
         return;
     }
@@ -702,7 +871,7 @@ fn drive_divider<S>(ctx: &Ctx<'_, S>, id: &str) -> El {
         .a11y_hidden()
 }
 
-/// Section separator above PINNED and DEVICES: reserves the same vertical slot in
+/// Section separator above PINNED, a section the user made and DEVICES: reserves the same vertical slot in
 /// both modes and paints a hairline only in the rail, where headings hide their rule.
 fn separator<S>(ctx: &Ctx<'_, S>, section: Section) -> El {
     let look = ctx.look;

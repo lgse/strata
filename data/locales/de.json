@@ -1641,5 +1641,17 @@
   "Calculate size": "Größe berechnen",
   "FREE SPACE": "FREIER SPEICHER",
   "SELECTED ITEMS": "AUSGEWÄHLTE ELEMENTE",
-  "+%{count} more": "+%{count} weitere"
+  "+%{count} more": "+%{count} weitere",
+  "New Section…": "Neuer Abschnitt…",
+  "Rename Section…": "Abschnitt umbenennen…",
+  "Remove Section": "Abschnitt entfernen",
+  "Move Section Up": "Abschnitt nach oben verschieben",
+  "Move Section Down": "Abschnitt nach unten verschieben",
+  "Move to Section": "In Abschnitt verschieben",
+  "New section": "Neuer Abschnitt",
+  "Rename section": "Abschnitt umbenennen",
+  "Create section": "Abschnitt erstellen",
+  "A section with that name already exists": "Ein Abschnitt mit diesem Namen ist bereits vorhanden",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "Verschieben Sie einen angehefteten Ordner über sein Kontextmenü in den Abschnitt oder legen Sie einen Ordner unter der Überschrift ab.",
+  "sidebar_section.pinned": "Angeheftet"
 }

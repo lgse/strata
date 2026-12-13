@@ -5,12 +5,12 @@ use std::{collections::HashSet, time::Duration};
 use rune::{Mods, Tx};
 use strata_components::{
     contract::dnd::{DropAction, DropOffer, Dropped},
-    sidebar::{Gap, ItemId, Landing, PinVerdict},
+    sidebar::{Gap, ItemId, PinVerdict, Section, SidebarIntent},
 };
 use strata_core::model::Location;
 use strata_fs::adapters::{bookmarks, directory_validation::folder_names};
 
-use super::{KEY, places::Environment, reorder};
+use super::{KEY, places::Environment, reorder, sections};
 use crate::{App, dnd, shell};
 
 const VALIDATION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -120,17 +120,29 @@ pub(super) fn pin_hover(app: &mut App, hover: PinHover, tx: &mut Tx) {
     });
 }
 
+/// Where dropped folders are pinned: a section, and the pins on either side there.
+struct PinSpot {
+    section: Section,
+    around: (Option<Location>, Option<Location>),
+}
+
 pub(super) fn pin_drop(app: &mut App, gap: Gap, dropped: Dropped, _tx: &mut Tx) {
     if shell::modal_open(app) || dnd::is_sidebar_drag(app) {
         return;
     }
-    let shown = shown_pin_locations(app);
+    let shown = app.sidebar.listed.locations_in(gap.section);
     let after = gap.index.checked_sub(1).and_then(|i| shown.get(i)).cloned();
     let before = shown.get(gap.index).cloned();
+    let spot = PinSpot {
+        section: gap.section,
+        around: (after, before),
+    };
     match known_pin_folders(app, &dropped) {
-        Some(Some(folders)) => save_pinned_folders(app, folders, (after, before)),
+        Some(Some(folders)) => {
+            save_pinned_folders(app, folders, spot);
+        }
         Some(None) => {}
-        None => validate_and_pin(app, &dropped, (after, before)),
+        None => validate_and_pin(app, &dropped, spot),
     }
 }
 
@@ -147,8 +159,8 @@ fn known_pin_folders(app: &App, dropped: &Dropped) -> Option<Option<Vec<(Locatio
     Some(cached)
 }
 
-/// Checks a foreign drop's folders, then pins them between `around`'s two pins.
-fn validate_and_pin(app: &App, dropped: &Dropped, around: (Option<Location>, Option<Location>)) {
+/// Checks a foreign drop's folders, then pins them at `spot`.
+fn validate_and_pin(app: &App, dropped: &Dropped, spot: PinSpot) {
     let uris = dropped.data.uris();
     let Some(locations) = valid_pin_locations(&uris, app.browser.is_chooser_mode()) else {
         return;
@@ -160,10 +172,7 @@ fn validate_and_pin(app: &App, dropped: &Dropped, around: (Option<Location>, Opt
             .ok()
             .flatten();
         if let Some(folders) = checked {
-            later.then(move |app, _| {
-                save_pinned_folders(app, folders, around);
-                false
-            });
+            later.then(move |app, _| save_pinned_folders(app, folders, spot));
         }
     });
 }
@@ -182,16 +191,6 @@ fn valid_pin_locations(uris: &[String], local_only: bool) -> Option<Vec<Location
             .iter()
             .all(|location| dnd::can_pin_location(location, local_only)))
     .then_some(locations)
-}
-
-fn shown_pin_locations(app: &App) -> Vec<Location> {
-    app.sidebar
-        .listed
-        .rows
-        .iter()
-        .filter(|row| matches!(row.item, ItemId::Pin(_)))
-        .map(|row| row.location.clone())
-        .collect()
 }
 
 pub(super) fn pin_locations_at(
@@ -214,11 +213,20 @@ pub(super) fn pin_locations_at(
     true
 }
 
-fn save_pinned_folders(
-    app: &App,
-    folders: Vec<(Location, String)>,
-    (after, before): (Option<Location>, Option<Location>),
-) {
+/// Pins `folders` at `spot`, and lists them under its section: one pinned already moves there
+/// and keeps its place among the bookmarks. Whether the sidebar changed before the bookmarks did.
+fn save_pinned_folders(app: &mut App, folders: Vec<(Location, String)>, spot: PinSpot) -> bool {
+    let PinSpot {
+        section,
+        around: (after, before),
+    } = spot;
+    let env = Environment::directories();
+    let listed: Vec<Location> = folders
+        .iter()
+        .map(|(location, _)| location.clone())
+        .filter(|location| !env.is_standard(location))
+        .collect();
+    let relisted = sections::list_under(app, &listed, section);
     let edit = move |contents: &[u8]| {
         let env = Environment::directories();
         let mut places = bookmarks::parse_pinned_places(contents);
@@ -227,25 +235,33 @@ fn save_pinned_folders(
             .then(|| bookmarks::serialize_pinned_places(&places).into_bytes())
     };
     super::update_bookmarks_or_report(app.sidebar.later.clone(), edit);
+    relisted
 }
 
-pub(super) fn row_drag_start(app: &mut App, item: &ItemId) {
-    let Some(location) = app
-        .sidebar
-        .location_of(item)
-        .map(|row| row.location.clone())
-    else {
-        return;
-    };
-    dnd::sidebar_drag_start(app, location);
-}
-
-pub(super) fn row_drag_move(app: &mut App, landing: Option<Landing>, at: [f32; 2], tx: &mut Tx) {
-    dnd::sidebar_drag_move(app, landing.is_some(), at, tx);
-}
-
-pub(super) fn row_drag_end(app: &mut App, dropped_outside: Option<[f32; 2]>, tx: &mut Tx) {
-    dnd::sidebar_drag_end(app, dropped_outside, tx);
+/// A place or pin row is dragged. Among its own block's rows or another section's pins it lands
+/// in the sidebar itself, and anywhere else as a drag of its folder.
+pub(super) fn row_drag(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
+    match intent {
+        SidebarIntent::RowDragStart { item } => {
+            if let Some(row) = app.sidebar.location_of(&item) {
+                let location = row.location.clone();
+                dnd::sidebar_drag_start(app, location);
+            }
+        }
+        SidebarIntent::RowDragMove {
+            landing,
+            across,
+            at,
+            ..
+        } => {
+            let inside_sidebar = landing.is_some() || across.is_some();
+            dnd::sidebar_drag_move(app, inside_sidebar, at, tx);
+        }
+        SidebarIntent::RowDragEnd {
+            dropped_outside, ..
+        } => dnd::sidebar_drag_end(app, dropped_outside, tx),
+        _ => {}
+    }
 }
 
 pub(crate) fn spring_open(app: &mut App, item: &ItemId, tx: &mut Tx) {

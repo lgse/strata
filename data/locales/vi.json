@@ -1641,5 +1641,17 @@
   "Calculate size": "Tính kích thước",
   "FREE SPACE": "DUNG LƯỢNG TRỐNG",
   "SELECTED ITEMS": "MỤC ĐÃ CHỌN",
-  "+%{count} more": "+%{count} mục nữa"
+  "+%{count} more": "+%{count} mục nữa",
+  "New Section…": "Nhóm mới…",
+  "Rename Section…": "Đổi tên nhóm…",
+  "Remove Section": "Gỡ bỏ nhóm",
+  "Move Section Up": "Di chuyển nhóm lên",
+  "Move Section Down": "Di chuyển nhóm xuống",
+  "Move to Section": "Chuyển vào nhóm",
+  "New section": "Nhóm mới",
+  "Rename section": "Đổi tên nhóm",
+  "Create section": "Tạo nhóm",
+  "A section with that name already exists": "Đã có một nhóm trùng tên",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "Chuyển thư mục đã ghim vào nhóm từ trình đơn ngữ cảnh của thư mục, hoặc thả một thư mục xuống dưới tiêu đề.",
+  "sidebar_section.pinned": "Đã ghim"
 }

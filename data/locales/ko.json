@@ -1641,5 +1641,17 @@
   "Calculate size": "크기 계산",
   "FREE SPACE": "여유 공간",
   "SELECTED ITEMS": "선택한 항목",
-  "+%{count} more": "+%{count}개 더"
+  "+%{count} more": "+%{count}개 더",
+  "New Section…": "새 섹션…",
+  "Rename Section…": "섹션 이름 바꾸기…",
+  "Remove Section": "섹션 제거",
+  "Move Section Up": "섹션을 위로 이동",
+  "Move Section Down": "섹션을 아래로 이동",
+  "Move to Section": "섹션으로 이동",
+  "New section": "새 섹션",
+  "Rename section": "섹션 이름 바꾸기",
+  "Create section": "섹션 만들기",
+  "A section with that name already exists": "같은 이름의 섹션이 이미 있습니다",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "고정된 폴더의 컨텍스트 메뉴에서 폴더를 섹션으로 옮기거나, 폴더를 제목 아래에 놓으세요.",
+  "sidebar_section.pinned": "고정됨"
 }

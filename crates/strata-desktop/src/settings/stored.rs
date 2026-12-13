@@ -116,7 +116,8 @@ pub fn configured_hardware_acceleration(
 }
 
 impl Preferences {
-    /// Brings loaded values back within the ranges and column sets the interface accepts.
+    /// Brings loaded values back within the ranges, column sets and sidebar sections the interface
+    /// accepts.
     pub fn normalize_loaded(&mut self) {
         self.preview_volume = normalized_volume(self.preview_volume);
         self.search_time_limit =
@@ -143,6 +144,7 @@ impl Preferences {
         self.list_column_order = sanitize_list_column_order(&self.list_column_order);
         self.list_hidden_columns = sanitize_list_hidden_columns(&self.list_hidden_columns);
         self.interface_font = normalized_font_family(self.interface_font.take());
+        self.sidebar_sections = sidebar_sections::listed(&self.sidebar_sections);
     }
 
     pub fn send_to_recent_destinations(&self, device_id: &str) -> Vec<PathBuf> {

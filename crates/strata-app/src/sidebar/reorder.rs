@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use strata_components::sidebar::{ItemId, Landing};
+use strata_components::sidebar::{Gap, ItemId, Landing, Section};
 use strata_core::model::Location;
 use strata_fs::adapters::bookmarks;
 
-use super::{places, relist};
+use super::{places, relist, sections};
 use crate::{App, shell};
 
 /// `reorder_places`: `source` next to `target` in the saved order. False when nothing moved.
@@ -135,18 +135,38 @@ pub(super) fn move_place(app: &mut App, from: usize, landing: Landing) {
     relist(app, None);
 }
 
-pub(super) fn move_pin(app: &App, from: usize, landing: Landing) {
-    let shown: Vec<Location> = app
-        .sidebar
-        .listed
-        .rows
-        .iter()
-        .filter(|row| matches!(row.item, ItemId::Pin(_)))
-        .map(|row| row.location.clone())
-        .collect();
+/// The pin at `from` in `section` was dropped at `landing` there: the bookmarks' order follows.
+pub(super) fn move_pin(app: &App, section: Section, from: usize, landing: Landing) {
+    let shown = app.sidebar.listed.locations_in(section);
     let Some(source) = shown.get(from).cloned() else {
         return;
     };
+    let edit = move |contents: &[u8]| {
+        let mut places = bookmarks::parse_pinned_places(contents);
+        move_pin_in(&mut places, &source, landing, &shown)
+            .then(|| bookmarks::serialize_pinned_places(&places).into_bytes())
+    };
+    super::update_bookmarks_or_report(app.sidebar.later.clone(), edit);
+}
+
+/// The pin `item` was dropped at `gap`, among another section's pins: it lists there, in that
+/// place among the bookmarks.
+pub(super) fn move_pin_across(app: &mut App, item: &ItemId, gap: &Gap) {
+    let Some(source) = app
+        .sidebar
+        .location_of(item)
+        .map(|row| row.location.clone())
+    else {
+        return;
+    };
+    let shown = app.sidebar.listed.locations_in(gap.section);
+    let landing = Landing::Gap(gap.index);
+    // The sidebar shows the move at once; the bookmarks file follows.
+    let reordered = move_pin_in(&mut app.sidebar.pins, &source, landing, &shown);
+    let relisted = sections::list_under(app, std::slice::from_ref(&source), gap.section);
+    if reordered && !relisted {
+        relist(app, None);
+    }
     let edit = move |contents: &[u8]| {
         let mut places = bookmarks::parse_pinned_places(contents);
         move_pin_in(&mut places, &source, landing, &shown)

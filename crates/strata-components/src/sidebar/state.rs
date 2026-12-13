@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rune_kit::shell::PaneState;
 use strata_kit::look::Look;
@@ -9,7 +9,7 @@ use strata_kit::slots::sidebar as slot;
 
 use super::data::ItemId;
 use super::drag::RowDrag;
-use super::intent::DropSite;
+use super::intent::{DropSite, Gap, Section};
 use crate::contract::dnd::{DropHover, DropOffer};
 use crate::scroll::{Bar, BarLook, BarMode};
 
@@ -187,10 +187,18 @@ pub struct SidebarState {
     pub width: Width,
     pub pinned_collapsed: bool,
     pub devices_collapsed: bool,
+    /// The sections the user made that are folded, by id.
+    pub custom_collapsed: HashSet<u32>,
     /// The drag that reorders the built-in places.
     pub places_reorder: RowDrag,
     /// The drag that reorders the pins.
     pub pins_reorder: RowDrag,
+    /// The drags that reorder the pins of the sections the user made, by section id.
+    pub(crate) section_reorder: HashMap<u32, RowDrag>,
+    /// Points between rows, for a section's reorder drag.
+    pub(crate) row_gap: f32,
+    /// Where the pin held outside its own section would land among another section's pins.
+    pub(crate) pin_move: Option<Gap>,
     /// The host's verdicts on drags over the pin gaps.
     pub pin_check: PinCheck,
     /// The `g` chord is armed: rows with a keycap show it.
@@ -203,6 +211,8 @@ pub struct SidebarState {
     pub(crate) cancelled_press: Option<ItemId>,
     /// Each row's laid-out box, in window points: where a menu the keyboard opens on it goes.
     pub(crate) boxes: HashMap<ItemId, [f32; 4]>,
+    /// Each heading's laid-out box, in window points, for the same.
+    pub(crate) headings: HashMap<Section, [f32; 4]>,
     /// Device row whose inline action buttons currently hold keyboard focus, keeping that row
     /// as the `focus_group` Tab representative until focus leaves its action buttons.
     pub(crate) action_row: Option<ItemId>,
@@ -219,8 +229,12 @@ impl Default for SidebarState {
             width: Width::default(),
             pinned_collapsed: false,
             devices_collapsed: false,
+            custom_collapsed: HashSet::new(),
             places_reorder: RowDrag::default(),
             pins_reorder: RowDrag::default(),
+            section_reorder: HashMap::new(),
+            row_gap: 0.0,
+            pin_move: None,
             pin_check: PinCheck::default(),
             keycaps: false,
             scroll_bar: sidebar_bar(),
@@ -228,6 +242,7 @@ impl Default for SidebarState {
             drag: None,
             cancelled_press: None,
             boxes: HashMap::new(),
+            headings: HashMap::new(),
             action_row: None,
             resizing: false,
             last_shown: Cell::new(None),
@@ -245,6 +260,7 @@ impl SidebarState {
             width: Width::new(slot::pane_width(look)),
             places_reorder: RowDrag::new().gap(slot::row_gap(look)),
             pins_reorder: RowDrag::new().gap(slot::row_gap(look)),
+            row_gap: slot::row_gap(look),
             ..SidebarState::default()
         }
     }
@@ -262,21 +278,59 @@ impl SidebarState {
         self.drop.is_some()
     }
 
+    /// Whether a drag that could pin is over the sidebar. One of the sidebar's own rows is
+    /// listed already: it reveals no place to pin it.
+    pub(crate) fn pinning(&self) -> bool {
+        self.dragging() && !self.reordering()
+    }
+
+    fn reordering(&self) -> bool {
+        let lifted = |drag: &RowDrag| drag.dragging().is_some();
+        lifted(&self.places_reorder)
+            || lifted(&self.pins_reorder)
+            || self.section_reorder.values().any(lifted)
+    }
+
+    pub fn heading_box(&self, section: Section) -> Option<[f32; 4]> {
+        self.headings.get(&section).copied()
+    }
+
     /// Whether `section` is folded.
-    pub fn collapsed(&self, section: super::Section) -> bool {
+    pub fn collapsed(&self, section: Section) -> bool {
         match section {
-            super::Section::Pinned => self.pinned_collapsed,
-            super::Section::Devices => self.devices_collapsed,
+            Section::Pinned => self.pinned_collapsed,
+            Section::Devices => self.devices_collapsed,
+            Section::Custom(id) => self.custom_collapsed.contains(&id),
         }
     }
 
-    pub(crate) fn toggle(&mut self, section: super::Section) -> bool {
-        let c = match section {
-            super::Section::Pinned => &mut self.pinned_collapsed,
-            super::Section::Devices => &mut self.devices_collapsed,
-        };
-        *c = !*c;
-        *c
+    pub(crate) fn toggle(&mut self, section: Section) -> bool {
+        let collapsed = !self.collapsed(section);
+        match section {
+            Section::Pinned => self.pinned_collapsed = collapsed,
+            Section::Devices => self.devices_collapsed = collapsed,
+            Section::Custom(id) if collapsed => {
+                self.custom_collapsed.insert(id);
+            }
+            Section::Custom(id) => {
+                self.custom_collapsed.remove(&id);
+            }
+        }
+        collapsed
+    }
+
+    pub(crate) fn section_drag(&self, id: u32) -> RowDrag {
+        self.section_reorder.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Lets go of every reorder drag: the rows changed under it.
+    pub fn cancel_reorders(&mut self) {
+        self.places_reorder.cancel();
+        self.pins_reorder.cancel();
+        for drag in self.section_reorder.values_mut() {
+            drag.cancel();
+        }
+        self.pin_move = None;
     }
 
     pub fn set_drop_hover(&mut self, site: DropSite, hover: DropHover) {

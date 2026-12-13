@@ -1641,5 +1641,17 @@
   "Calculate size": "Méret kiszámítása",
   "FREE SPACE": "SZABAD HELY",
   "SELECTED ITEMS": "KIJELÖLT ELEMEK",
-  "+%{count} more": "és további %{count}"
+  "+%{count} more": "és további %{count}",
+  "New Section…": "Új szakasz…",
+  "Rename Section…": "Szakasz átnevezése…",
+  "Remove Section": "Szakasz eltávolítása",
+  "Move Section Up": "Szakasz mozgatása felfelé",
+  "Move Section Down": "Szakasz mozgatása lefelé",
+  "Move to Section": "Áthelyezés szakaszba",
+  "New section": "Új szakasz",
+  "Rename section": "Szakasz átnevezése",
+  "Create section": "Szakasz létrehozása",
+  "A section with that name already exists": "Már létezik ilyen nevű szakasz",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "Rögzített mappát a környezeti menüjéből helyezhet át a szakaszba, vagy húzzon egy mappát a fejléc alá.",
+  "sidebar_section.pinned": "Rögzítve"
 }

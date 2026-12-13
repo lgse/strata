@@ -6,7 +6,7 @@ use rune::{Key, Mods, Tx};
 use serde_json::Value;
 use strata_components::{
     contract::dnd::DropHover,
-    sidebar::{DropSite, ItemId, PinVerdict, Step},
+    sidebar::{DropSite, ItemId, PinVerdict, Section, Step},
 };
 use strata_core::model::Location;
 use strata_desktop::services::{BuildKind, InstallRequest, ReleaseMetadata, UpdateMethod};
@@ -48,6 +48,15 @@ pub(crate) fn wait_key(host: &mut Offscreen, key: &str) -> Value {
         "missing `{key}`"
     );
     keyed(&host.tree(), key).unwrap().clone()
+}
+/// The names of the open sidebar menu's rows, an open submenu's included.
+pub(crate) fn menu_names(host: &Offscreen) -> Vec<String> {
+    all(&host.tree(), &|n| {
+        text(n, "role").starts_with("menu-item") && text(n, "key").starts_with("sidebar-menu")
+    })
+    .iter()
+    .map(|r| text(r, "name"))
+    .collect()
 }
 pub(crate) fn focused(tree: &Value) -> Option<String> {
     all(tree, &|n| {
@@ -150,7 +159,7 @@ pub(crate) fn new_chooser(
     host
 }
 
-fn act<T>(h: &mut Offscreen, f: impl FnOnce(&mut App, &mut Tx) -> T) -> T {
+pub(crate) fn act<T>(h: &mut Offscreen, f: impl FnOnce(&mut App, &mut Tx) -> T) -> T {
     let mut out = None;
     h.runtime().update(|a, tx| out = Some(f(a, tx)));
     idle(h);
@@ -175,7 +184,7 @@ fn ctrl() -> Mods {
         ..Mods::default()
     }
 }
-fn drag(h: &mut Offscreen, from: (f32, f32), to: (f32, f32), release: bool) {
+pub(crate) fn drag(h: &mut Offscreen, from: (f32, f32), to: (f32, f32), release: bool) {
     h.runtime().pointer_move(from.0, from.1);
     h.turn();
     h.runtime().pointer_down(from.0, from.1);
@@ -324,12 +333,12 @@ fn run_nav_places_and_drops(mut host: Offscreen) {
     drag(&mut host, file_pt, blank, false);
     assert_eq!(
         host.app().sidebar.drop_over(),
-        Some(&(DropSite::Gap(0), DropHover::Rejecting)),
+        Some(&(DropSite::Gap(Section::Pinned, 0), DropHover::Rejecting)),
     );
     assert_eq!(host.app().sidebar.state.gap_verdict(), PinVerdict::Refused);
     host.runtime().pointer_up(blank.0, blank.1);
     idle(&mut host);
-    assert!(host.app().sidebar.visible_pins().is_empty() && root.join("todo.txt").exists());
+    assert!(crate::sidebar::visible_pins(host.app()).is_empty() && root.join("todo.txt").exists());
 
     let usb_root = home().join("media-usb");
     std::fs::create_dir_all(&usb_root).unwrap();
@@ -365,7 +374,7 @@ fn run_nav_places_and_drops(mut host: Offscreen) {
     host.runtime().pointer_up(dx + dw / 2.0, dy + dh / 2.0);
     idle(&mut host);
     wait(&mut host, |_| usb_root.join("documents").is_dir());
-    assert!(host.app().sidebar.visible_pins().is_empty());
+    assert!(crate::sidebar::visible_pins(host.app()).is_empty());
 }
 
 #[test]

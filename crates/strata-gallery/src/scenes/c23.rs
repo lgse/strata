@@ -458,6 +458,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
     let data = SidebarData {
         places: &d.places,
         pins: &[],
+        sections: &[],
         devices: &[],
         current: Some(&ItemId::Place("home".into())),
         labels: super::c8::LABELS,

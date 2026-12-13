@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/sidebar/sections.rs b/crates/strata-app/src/sidebar/sections.rs
+--- a/crates/strata-app/src/sidebar/sections.rs
++++ b/crates/strata-app/src/sidebar/sections.rs
+@@ -159,7 +159,7 @@
+ pub(super) fn list_under(app: &mut App, locations: &[Location], section: Section) -> bool {
+     let to = match section {
+         Section::Pinned => None,
+-        Section::Custom(id) => Some(id),
++        Section::Custom(_) => None,
+         Section::Devices => return false,
+     };
+     let uris: Vec<String> = locations.iter().filter_map(pin_uri).collect();

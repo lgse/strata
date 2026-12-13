@@ -1641,5 +1641,17 @@
   "Calculate size": "サイズを計算",
   "FREE SPACE": "空き容量",
   "SELECTED ITEMS": "選択した項目",
-  "+%{count} more": "ほか %{count} 件"
+  "+%{count} more": "ほか %{count} 件",
+  "New Section…": "新しいセクション…",
+  "Rename Section…": "セクション名を変更…",
+  "Remove Section": "セクションを削除",
+  "Move Section Up": "セクションを上へ移動",
+  "Move Section Down": "セクションを下へ移動",
+  "Move to Section": "セクションへ移動",
+  "New section": "新しいセクション",
+  "Rename section": "セクション名を変更",
+  "Create section": "セクションを作成",
+  "A section with that name already exists": "同じ名前のセクションがすでに存在します",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "ピン留めしたフォルダーはコンテキストメニューからセクションに移動できます。フォルダーを見出しの下にドロップすることもできます。",
+  "sidebar_section.pinned": "ピン留め"
 }

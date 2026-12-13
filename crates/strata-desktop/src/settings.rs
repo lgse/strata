@@ -35,6 +35,7 @@ mod persistence;
 pub mod save_notice;
 mod saving;
 mod scrollbar_hover_width;
+pub mod sidebar_sections;
 mod stored;
 mod text_size;
 mod transparency;
@@ -85,6 +86,7 @@ pub use scrollbar_hover_width::{
     DEFAULT_SCROLLBAR_HOVER_WIDTH, MAX_SCROLLBAR_HOVER_WIDTH, MIN_SCROLLBAR_HOVER_WIDTH,
     ScrollbarHoverWidth,
 };
+pub use sidebar_sections::SidebarSection;
 pub use stored::{
     MAX_PREVIEW_VIDEO_START, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES,
     SEND_TO_RECENT_DESTINATIONS_LIMIT, configured_hardware_acceleration,
@@ -247,6 +249,9 @@ pub struct Preferences {
     pub sidebar_pinned_collapsed: bool,
     #[serde(default)]
     pub sidebar_devices_collapsed: bool,
+    /// The sections the user made, in the order the sidebar lists them under PINNED.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_sections: Vec<SidebarSection>,
     #[serde(default)]
     pub sidebar_compact: bool,
     #[serde(default)]

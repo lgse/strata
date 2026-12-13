@@ -1641,5 +1641,17 @@
   "Calculate size": "Calculate size",
   "FREE SPACE": "FREE SPACE",
   "SELECTED ITEMS": "SELECTED ITEMS",
-  "+%{count} more": "+%{count} more"
+  "+%{count} more": "+%{count} more",
+  "New Section…": "New Section…",
+  "Rename Section…": "Rename Section…",
+  "Remove Section": "Remove Section",
+  "Move Section Up": "Move Section Up",
+  "Move Section Down": "Move Section Down",
+  "Move to Section": "Move to Section",
+  "New section": "New section",
+  "Rename section": "Rename section",
+  "Create section": "Create section",
+  "A section with that name already exists": "A section with that name already exists",
+  "Move a pinned folder into the section from its context menu, or drop a folder under the heading.": "Move a pinned folder into the section from its context menu, or drop a folder under the heading.",
+  "sidebar_section.pinned": "Pinned"
 }

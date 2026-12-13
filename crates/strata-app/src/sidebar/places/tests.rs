@@ -10,9 +10,9 @@ use std::{
 
 use gio::prelude::SettingsExt;
 use glib::UserDirectory;
-use strata_components::sidebar::{ItemId, RowIcon};
+use strata_components::sidebar::{ItemId, Pin, RowIcon, Section};
 use strata_core::model::{FolderColor, FolderColorValue, Location};
-use strata_desktop::settings::Preferences;
+use strata_desktop::settings::{Preferences, SidebarSection};
 use strata_kit::icons::IconName;
 
 use super::{Environment, Navigation, RecentTrackingWatch, listed, pin_id, resolve_place_order};
@@ -291,5 +291,74 @@ fn recent_tracking_watch_schema_disconnect_and_live_sidebar_toggle() {
             writer.set_boolean("remember-recent-files", true).unwrap();
             assert!(host.run_until(PATIENCE, has));
         },
+    );
+}
+
+#[test]
+fn pins_group_under_saved_sections_and_number_in_draw_order() {
+    let [a, b, c, d] = [
+        Location::local("/srv/a"),
+        Location::uri("sftp://host/b"),
+        Location::local("/srv/c"),
+        Location::local("/srv/d"),
+    ];
+    let pins: Vec<(Location, String)> = [&a, &b, &c, &d]
+        .into_iter()
+        .zip(["A", "B", "C", "D"])
+        .map(|(location, name)| (location.clone(), name.to_owned()))
+        .collect();
+    let saved = Preferences {
+        sidebar_sections: vec![
+            SidebarSection {
+                id: 2,
+                name: "Work".into(),
+                // Saved out of bookmark order, with a folder no longer pinned.
+                pins: vec![
+                    "file:///srv/d".into(),
+                    "sftp://host/b".into(),
+                    "file:///srv/gone".into(),
+                ],
+                ..SidebarSection::default()
+            },
+            SidebarSection {
+                id: 5,
+                name: "Later".into(),
+                ..SidebarSection::default()
+            },
+        ],
+        ..Preferences::default()
+    };
+    let out = list(&saved, &pins, &env(false, false));
+    let shown = |pins: &[Pin]| {
+        pins.iter()
+            .map(|p| (p.label.clone(), p.keycap.clone().unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+    let pair = |label: &str, keycap: &str| (label.to_owned(), keycap.to_owned());
+
+    // PINNED keeps the pins outside every section. A section lists its pins in bookmark
+    // order, numbered on from PINNED's, and an empty one is still listed.
+    assert_eq!(shown(&out.pins), [pair("A", "1"), pair("C", "2")]);
+    let sections: Vec<_> = out
+        .sections
+        .iter()
+        .map(|s| (s.id, s.label.as_str(), s.name.as_str(), shown(&s.pins)))
+        .collect();
+    assert_eq!(
+        sections,
+        [
+            (2, "WORK", "Work", vec![pair("B", "3"), pair("D", "4")]),
+            (5, "LATER", "Later", Vec::new()),
+        ]
+    );
+    assert_eq!(
+        out.pin_locations(),
+        [a.clone(), c.clone(), b.clone(), d.clone()]
+    );
+    assert_eq!(out.locations_in(Section::Pinned), [a, c]);
+    assert_eq!(out.locations_in(Section::Custom(2)), [b, d]);
+    assert_eq!(
+        out.section_of(&out.sections[0].pins[1].item()),
+        Some(Section::Custom(2))
     );
 }
