@@ -132,7 +132,7 @@ fn natural_width(look: &Look, single: &Single, labels: &[String]) -> f32 {
             + rune::text::measure(
                 &tr("Allow executing file as a program (+x)"),
                 &[],
-                rows::font(look, 1.0, 400.0),
+                rows::font(look, 1.0, look.kit.ty.ui.weight),
                 None,
             )
             .0
@@ -383,14 +383,14 @@ fn permission_group_row(
         .child(
             text(keep_words_whole(&title))
                 .label(title)
-                .font(rows::font(look, 1.0, 400.0))
+                .font(rows::font(look, 1.0, look.kit.ty.ui.weight))
                 .color(kit.c.text_base)
                 .min_w(PERMISSION_TITLE_W),
         )
         .child(
             text(identity.clone())
                 .label(identity)
-                .font(rows::font(look, 0.82, 400.0))
+                .font(rows::font(look, 0.82, look.kit.ty.ui.weight))
                 .color(kit.c.text_muted)
                 .min_w(PERMISSION_IDENTITY_W)
                 .truncate(),
@@ -429,7 +429,7 @@ fn permission_bit_button(
         )
     };
     let hover_ink = if enabled { c.text_accent } else { c.text_base };
-    let ui = rows::font(look, 1.0, 400.0);
+    let ui = rows::font(look, 1.0, look.kit.ty.ui.weight);
     let mask = bit.mask;
     let built = Button::new(tr(bit.label))
         .variant(ButtonVariant::Ghost)

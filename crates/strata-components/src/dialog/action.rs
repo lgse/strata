@@ -1175,7 +1175,7 @@ fn title_font(look: &Look) -> TextStyle {
 }
 
 fn subtitle_font(look: &Look) -> TextStyle {
-    header_font(look, 0.82, 400.0)
+    header_font(look, 0.82, look.kit.ty.ui.weight)
 }
 
 /// GTK's close button: a clear 36 px square with the accent cross, washed on hover.
