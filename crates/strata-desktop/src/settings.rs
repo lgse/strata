@@ -25,6 +25,7 @@ mod folder_view_file;
 pub mod folder_view_policy;
 mod folder_view_store;
 pub mod folder_views;
+mod font_weight;
 pub mod item_customization;
 mod keymap;
 mod keymap_edits;
@@ -58,6 +59,7 @@ pub use folder_view_store::{
     FolderViewStore, PendingWrite, SAVE_DELAY as FOLDER_VIEWS_SAVE_DELAY, SavedWrite,
     USE_SAVE_DELAY as FOLDER_VIEWS_USE_SAVE_DELAY, UnreadableAtStartup, Written,
 };
+pub use font_weight::FontWeight;
 pub use item_customization::{
     EMOJI_PREFIX, ICON_CHOICES, TrashedCustomizations, custom_emoji, is_icon_choice,
 };
@@ -259,6 +261,8 @@ pub struct Preferences {
     pub scrollbar_hover_width: ScrollbarHoverWidth,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interface_font: Option<String>,
+    #[serde(default)]
+    pub interface_font_weight: FontWeight,
     #[serde(default)]
     pub interface_renderer: InterfaceRenderer,
     #[serde(default)]
