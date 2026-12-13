@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use gio::prelude::*;
 use strata_components::sidebar::LockState;
 use strata_core::model::Location;
-use strata_fs::adapters::location_for_file;
+use strata_fs::adapters::{location_for_file, mount_can_unplug, volume_can_unplug};
 
 use super::{
     MediaRelease,
@@ -52,6 +52,9 @@ pub(super) struct Seen {
     pub(super) has_properties: bool,
     pub(super) network: bool,
     pub(super) can_disconnect: bool,
+    /// On a drive GIO knows, with nothing removable or ejectable: an internal disk, whose only
+    /// release is Unmount. A device with no drive (LVM, RAID, a loop file) is never fixed.
+    pub(super) fixed: bool,
     pub(super) ids: DeviceIds,
     pub(super) source: Source,
 }
@@ -150,6 +153,7 @@ fn volume_row(volume: &gio::Volume) -> Seen {
         lock,
         network: false,
         can_disconnect: false,
+        fixed: volume.drive().is_some() && !volume_can_unplug(volume),
         ids: ids_for_volume(volume),
         source: Source::Volume(volume.clone()),
     }
@@ -170,6 +174,7 @@ fn password_drive_row(drive: gio::Drive) -> Seen {
         has_properties: false,
         network: false,
         can_disconnect: false,
+        fixed: false,
         ids: ids_for_drive(&drive),
         source: Source::PasswordDrive(drive),
     }
@@ -207,6 +212,7 @@ fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
         has_properties: !network,
         network,
         can_disconnect,
+        fixed: !network && mount.drive().is_some() && !mount_can_unplug(&mount),
         ids: ids_for_mount(&mount),
         source: Source::Mount(mount),
     }

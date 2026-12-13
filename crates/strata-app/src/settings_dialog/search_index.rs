@@ -200,6 +200,13 @@ const TARGETS: &[TargetDef] = &[
         "sidebar places hide show home trash network recent shares desktop documents downloads music pictures videos folder",
     ),
     row!(
+        "sidebar-fixed-disk-unmount",
+        "general",
+        "sidebar",
+        "Hide Unmount button on internal disks",
+        "sidebar devices drives internal fixed disks partitions fstab unmount eject button hide",
+    ),
+    row!(
         "opening",
         "general",
         "opening",

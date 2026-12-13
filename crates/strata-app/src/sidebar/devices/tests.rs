@@ -11,7 +11,7 @@ use rune::{Key, Mods, Tx};
 use serde_json::Value;
 use strata_components::sidebar::{ItemId, LockState};
 use strata_core::model::Location;
-use strata_desktop::tabs_session::RestoredSession;
+use strata_desktop::{settings::settings_path, tabs_session::RestoredSession};
 use strata_test_support::{capture_logs, captured_event};
 
 use super::{
@@ -47,6 +47,7 @@ use crate::{
     App, drive_dialogs, error_dialog,
     host::offscreen::Offscreen,
     launch::{self, Initial},
+    settings_dialog::tests::click,
     shell,
     sidebar::{
         keys::DEVICES_HEADING,
@@ -121,6 +122,7 @@ fn dev(
         has_properties: true,
         network: false,
         can_disconnect: false,
+        fixed: false,
         source: Source::Synthetic,
     }
 }
@@ -704,6 +706,77 @@ fn run_cross_window_release() {
         (b0.active_location(), b2.active_location()),
         (Some(sub), Some(dev_l))
     );
+}
+
+#[test]
+fn fixed_disk_unmount_button_follows_the_setting_from_startup_and_across_windows() {
+    let path = format!(
+        "{MODULE}::fixed_disk_unmount_button_follows_the_setting_from_startup_and_across_windows"
+    );
+    in_own_process(&path, &[], run_fixed_disk_unmount_setting);
+}
+fn run_fixed_disk_unmount_setting() {
+    const SWITCH: &str = "settings-switch-sidebar-fixed-disk-unmount";
+    let saved = settings_path();
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    std::fs::write(&saved, "sidebar_hide_fixed_disk_unmount = true\n").unwrap();
+    let folder = fixture();
+    let ev: Events = Rc::default();
+    let rows = || {
+        let disk = |id: &str, fixed, lock| {
+            let root = folder.path().join(id);
+            std::fs::create_dir_all(&root).unwrap();
+            let unmount = Some(MediaRelease::UnmountMount);
+            let mut seen = dev(id, id, Some(Location::local(&root)), lock, unmount);
+            seen.fixed = fixed;
+            seen.source = Source::SyntheticObserved {
+                tag: id.into(),
+                events: Rc::clone(&ev),
+            };
+            seen
+        };
+        vec![vec![
+            disk("internal", true, None),
+            disk("vault", true, Some(LockState::Unlocked)),
+            disk("usb", false, None),
+        ]]
+    };
+    // Which of the internal, vault and usb rows offer Unmount on the row itself.
+    let inline = |h: &Offscreen| -> Vec<bool> {
+        let shown = h.app().sidebar.devices.shown();
+        shown.iter().map(|d| d.release.is_some()).collect()
+    };
+
+    let ui = UiThread::claim().unwrap();
+    let mut first = Offscreen::new(ui, startup::load_settings());
+    let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+    for host in [&mut first, &mut second] {
+        open_local(host, folder.path());
+        wait(host, |h| h.app().sidebar.is_started());
+        seed(host, rows());
+        assert_eq!(inline(host), [false, false, true]);
+    }
+    let tree = first.tree();
+    let drawn = |key: &str| keyed(&tree, key).is_some();
+    assert!(
+        !drawn("sidebar-device-internal-eject")
+            && !drawn("sidebar-device-vault-eject")
+            && drawn("sidebar-device-vault-lock")
+            && drawn("sidebar-device-usb-eject")
+    );
+
+    click_key(&mut first, "sidebar-device-internal", true);
+    assert!(menu_items(&first).contains(&"Unmount".to_owned()));
+    click_key(&mut first, "sidebar-menu-item-device-unmount", false);
+    assert_eq!(*ev.borrow(), vec![("internal".into(), "release")]);
+
+    click(&mut first, "header-settings");
+    for hidden in [false, true] {
+        click(&mut first, SWITCH);
+        let expected = [!hidden, !hidden, true];
+        assert_eq!(inline(&first), expected);
+        wait(&mut second, |h| inline(h) == expected);
+    }
 }
 
 #[derive(Clone)]

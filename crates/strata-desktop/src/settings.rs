@@ -250,6 +250,8 @@ pub struct Preferences {
     #[serde(default)]
     pub sidebar_compact: bool,
     #[serde(default)]
+    pub sidebar_hide_fixed_disk_unmount: bool,
+    #[serde(default)]
     pub show_hidden: bool,
     #[serde(default)]
     pub text_size: TextSize,
