@@ -115,8 +115,7 @@ pub fn scale_icons(factor: f32) -> IconSizes {
     }
 }
 
-/// `style` with its weight moved by `delta`, kept within CSS weights.
-pub fn shift_weight(style: TextStyle, delta: f32) -> TextStyle {
+fn shift_weight(style: TextStyle, delta: f32) -> TextStyle {
     TextStyle {
         weight: (style.weight + delta).clamp(100.0, 900.0),
         ..style
