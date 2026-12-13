@@ -60,7 +60,6 @@ pub(super) struct Listed {
     pub(super) places: Vec<Place>,
     /// The pins under PINNED: those no section the user made lists.
     pub(super) pins: Vec<Pin>,
-    /// The sections the user made, each with its pins.
     pub(super) sections: Vec<PinSection>,
     /// Every place and pin, in the order they are drawn.
     pub(super) rows: Vec<Row>,
@@ -79,7 +78,6 @@ impl Listed {
         }
     }
 
-    /// The section a pin is listed under: PINNED, or one the user made.
     pub(super) fn section_of(&self, item: &ItemId) -> Option<Section> {
         let ItemId::Pin(id) = item else {
             return None;
@@ -89,7 +87,6 @@ impl Listed {
             .find(|section| self.pins_in(*section).iter().any(|pin| &pin.id == id))
     }
 
-    /// Where the pins `section` lists go, in the order they are drawn.
     pub(super) fn locations_in(&self, section: Section) -> Vec<Location> {
         self.pins_in(section)
             .iter()
@@ -101,7 +98,6 @@ impl Listed {
             .collect()
     }
 
-    /// Where every pin goes, in the order they are drawn.
     pub(super) fn pin_locations(&self) -> Vec<Location> {
         self.rows
             .iter()

@@ -541,7 +541,6 @@ fn pin_group<S: 'static>(
     Some(section)
 }
 
-/// The row of `group`'s pin at `i`.
 fn pin_row<S: 'static>(
     ctx: &Ctx<'_, S>,
     data: &SidebarData<'_>,

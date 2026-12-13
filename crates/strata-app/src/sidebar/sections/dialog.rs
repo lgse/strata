@@ -26,7 +26,6 @@ use crate::{
     slots::{Frame, Part, Place, Scope, Setup},
 };
 
-/// What the dialog's name is for.
 #[derive(Clone, Debug, PartialEq)]
 enum Purpose {
     /// A new section, with the pin whose menu asked for it listed under it.
@@ -86,7 +85,6 @@ impl Form {
     }
 }
 
-/// The window's New section / Rename section dialog.
 pub(crate) struct SectionDialog {
     generation: u64,
     open: bool,
@@ -112,7 +110,6 @@ impl Part for SectionDialog {
     }
 }
 
-/// The key of the open dialog.
 #[cfg(test)]
 pub(crate) fn open_key(app: &App) -> Option<String> {
     let dialog = &app.section_dialog;
@@ -133,7 +130,6 @@ pub(super) fn open_new(app: &mut App, pin: Option<Location>, anchor: Option<Stri
     open(app, Purpose::New { pin }, anchor, tx);
 }
 
-/// Asks for section `id`'s new name.
 pub(super) fn open_rename(app: &mut App, id: u32, tx: &mut Tx) {
     let anchor = Section::Custom(id).heading_key(KEY);
     open(app, Purpose::Rename { id }, Some(anchor), tx);

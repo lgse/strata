@@ -15,7 +15,6 @@ pub(crate) fn shows_count(collapsed: bool, rows: usize) -> bool {
     collapsed && rows > 0
 }
 
-/// What one heading shows.
 #[derive(Clone, Copy)]
 pub(crate) struct Heading<'a> {
     pub section: Section,

@@ -40,7 +40,6 @@ impl Section {
 /// A place between two pins of `section`, or at either end of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Gap {
-    /// PINNED, or the section the user made that the gap is in.
     pub section: Section,
     pub index: usize,
     pub before: Option<String>,

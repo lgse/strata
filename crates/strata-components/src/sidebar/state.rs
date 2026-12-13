@@ -275,7 +275,6 @@ impl SidebarState {
         self.drop.is_some()
     }
 
-    /// A heading's laid-out box, in window points.
     pub fn heading_box(&self, section: Section) -> Option<[f32; 4]> {
         self.headings.get(&section).copied()
     }
@@ -304,7 +303,6 @@ impl SidebarState {
         collapsed
     }
 
-    /// The drag that reorders the pins of the section the user made with `id`.
     pub(crate) fn section_drag(&self, id: u32) -> RowDrag {
         self.section_reorder.get(&id).copied().unwrap_or_default()
     }

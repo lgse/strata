@@ -43,7 +43,6 @@ const MOVE_TO: &str = "section-move-to";
 const TO_PINNED: &str = "section-move-to:pinned";
 const TO_NEW: &str = "section-move-to:new";
 
-/// The ids of the folded sections.
 pub(super) fn collapsed(settings: &Preferences) -> HashSet<u32> {
     settings
         .sidebar_sections
@@ -86,12 +85,10 @@ pub(super) fn move_to(settings: &Preferences, location: &Location) -> MenuSectio
     ])
 }
 
-/// Whether a pin's menu action is one of "Move to Section"'s.
 pub(super) fn is_move(action: &str) -> bool {
     action.starts_with(MOVE_TO)
 }
 
-/// A target of "Move to Section" was chosen for the pin `item`, at `location`.
 pub(super) fn move_chosen(
     app: &mut App,
     (item, location): (&ItemId, &Location),
@@ -116,7 +113,6 @@ pub(super) fn move_chosen(
     list_under(app, std::slice::from_ref(location), target);
 }
 
-/// A row of a heading's menu, or of the blank space's, was chosen.
 pub(super) fn chosen(app: &mut App, section: Option<Section>, action: &str, tx: &mut Tx) {
     if action == NEW.id {
         let anchor = section.map(|section| section.heading_key(KEY));

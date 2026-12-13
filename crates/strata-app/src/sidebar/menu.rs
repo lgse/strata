@@ -57,7 +57,6 @@ impl MenuRow {
         }
     }
 
-    /// The same row, drawn as a destructive action.
     pub(super) const fn dangerous(mut self) -> Self {
         self.danger = true;
         self

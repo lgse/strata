@@ -396,11 +396,6 @@ impl DeviceLabels<'_> {
 }
 
 impl SidebarData<'_> {
-    /// The index of the open pin, if the open location is a pin under PINNED.
-    pub fn current_pin(&self) -> Option<usize> {
-        self.current_in(self.pins)
-    }
-
     /// The index of the open pin in `pins`, one section's.
     pub(crate) fn current_in(&self, pins: &[Pin]) -> Option<usize> {
         match self.current {

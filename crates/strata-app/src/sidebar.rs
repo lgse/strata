@@ -576,7 +576,6 @@ impl Sidebar {
         pinned.into_iter().chain(custom)
     }
 
-    /// Whether `section`'s heading is drawn.
     fn heading_shown(&self, section: Section) -> bool {
         match section {
             Section::Devices => !self.devices.shown().is_empty(),
@@ -790,7 +789,6 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
     }
 }
 
-/// Saves that `section` was folded or unfolded.
 fn save_fold(app: &mut App, section: Section, collapsed: bool) {
     shell::saved(app).change(|settings| match section {
         Section::Pinned => settings.sidebar_pinned_collapsed = collapsed,

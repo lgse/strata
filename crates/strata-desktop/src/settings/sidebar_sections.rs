@@ -25,7 +25,6 @@ pub struct SidebarSection {
     pub pins: Vec<String>,
 }
 
-/// Why a section cannot take a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameProblem {
     Empty,
@@ -35,7 +34,6 @@ pub enum NameProblem {
     Taken,
 }
 
-/// Which way a section moves among the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shift {
     Up,
@@ -132,7 +130,6 @@ pub fn remove(sections: &mut Vec<SidebarSection>, id: u32) -> bool {
     sections.len() != before
 }
 
-/// Whether section `id` has a neighbour on that side to trade places with.
 pub fn can_shift(sections: &[SidebarSection], id: u32, shift: Shift) -> bool {
     neighbour(sections, id, shift).is_some()
 }
@@ -174,7 +171,6 @@ pub fn assign(sections: &mut [SidebarSection], uris: &[String], to: Option<u32>)
     changed
 }
 
-/// Lists under `section` those of `uris` it lacks. Whether it took any.
 fn take(section: &mut SidebarSection, uris: &[String]) -> bool {
     let before = section.pins.len();
     for uri in uris {
@@ -185,7 +181,6 @@ fn take(section: &mut SidebarSection, uris: &[String]) -> bool {
     section.pins.len() != before
 }
 
-/// Drops `uris` from `section`. Whether it listed any.
 fn give_up(section: &mut SidebarSection, uris: &[String]) -> bool {
     let before = section.pins.len();
     section.pins.retain(|pin| !uris.contains(pin));
@@ -203,7 +198,6 @@ pub fn set_collapsed(sections: &mut [SidebarSection], id: u32, collapsed: bool) 
     }
 }
 
-/// The section that lists the pin `uri`, if one does.
 pub fn section_of(sections: &[SidebarSection], uri: &str) -> Option<u32> {
     sections
         .iter()
