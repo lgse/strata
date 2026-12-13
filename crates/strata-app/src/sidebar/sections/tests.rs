@@ -143,8 +143,10 @@ fn sections_are_made_filled_renamed_moved_folded_and_removed_from_the_sidebar_me
                 ]
             );
 
-            // The last section can only move up; moved, its pins draw first.
-            click_key(&mut host, &heading(2), true);
+            // The keyboard opens a heading's menu too. The last section can only move up;
+            // moved, its pins draw first.
+            host.runtime().update(|_, tx| tx.focus(heading(2), true));
+            press(&mut host, Key::ContextMenu, Mods::default());
             assert!(
                 host.run_until(PATIENCE, |h| menu_names(h)
                     == [
@@ -204,7 +206,8 @@ fn sections_are_made_filled_renamed_moved_folded_and_removed_from_the_sidebar_me
             );
             assert!(keyed(&host.tree(), &heading(1)).is_some());
 
-            // Removing a section returns its pins to PINNED.
+            // Removing a section returns its pins to PINNED, and the focus its heading held
+            // to a row still listed.
             choose(
                 &mut host,
                 &heading(2),
@@ -214,6 +217,11 @@ fn sections_are_made_filled_renamed_moved_folded_and_removed_from_the_sidebar_me
             assert_eq!(shown(&host), [pin("notes"), pin("music")]);
             idle(&mut host);
             assert!(keyed(&host.tree(), &heading(2)).is_none());
+            assert!(
+                focused(&host.tree()).is_some_and(|key| key.starts_with(KEY)),
+                "{:?}",
+                focused(&host.tree())
+            );
         },
     );
 }
