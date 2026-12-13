@@ -144,6 +144,9 @@ fn header_controls<S: 'static>(
     if let Some(busy) = &caps.busy {
         push(busy_indicator(busy, look), look.icon_size.md);
     }
+    if caps.rotatable {
+        push(rotate_button(shared, look), look.frame.control);
+    }
     if parts.open_allowed {
         push(
             open_button(shared, parts.open_disabled, look),
@@ -222,6 +225,21 @@ fn open_button<S: 'static>(shared: &Shared<S>, disabled: bool, look: &Look) -> E
         },
         look,
         move |s: &mut S, tx: &mut Tx| sh.emit(s, DrawerIntent::Open, tx),
+    )
+}
+
+fn rotate_button<S: 'static>(shared: &Shared<S>, look: &Look) -> El {
+    let sh = shared.clone();
+    action_button(
+        Action {
+            key: "preview-rotate",
+            icon: IconName::Rotate,
+            label: &shared.labels.rotate,
+            active: false,
+            disabled: false,
+        },
+        look,
+        move |s: &mut S, tx: &mut Tx| sh.emit(s, DrawerIntent::Rotate, tx),
     )
 }
 

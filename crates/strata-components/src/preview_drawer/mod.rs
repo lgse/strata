@@ -43,6 +43,8 @@ pub enum DrawerIntent {
     SetWrap(bool),
     /// The Rendered/Source switch, to the form it offers.
     ShowView(DocumentView),
+    /// Turn the picture a quarter clockwise.
+    Rotate,
     Suspend(bool),
     /// A plain primary press landed in the empty reserved slot beside the columns.
     EmptySlotPressed,
@@ -56,6 +58,7 @@ pub struct DrawerLabels {
     pub region: String,
     pub close: String,
     pub open: String,
+    pub rotate: String,
     pub wrap: String,
     pub view_source: String,
     pub view_rendered: String,
@@ -83,6 +86,7 @@ impl Default for DrawerLabels {
             region: "Preview".into(),
             close: "Close preview (Space)".into(),
             open: "Open in default application".into(),
+            rotate: "Rotate right".into(),
             wrap: "Toggle word wrap".into(),
             view_source: "View source".into(),
             view_rendered: "View rendered".into(),
@@ -142,6 +146,7 @@ enum Body {
 pub(crate) struct Caps {
     pub view: Option<DocumentView>,
     pub wrap: Option<bool>,
+    pub rotatable: bool,
     pub searchable: bool,
     pub status: Option<FindStatus>,
     pub find_partial: bool,
@@ -257,6 +262,7 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
         self.caps = Caps {
             view: view.document_view(),
             wrap: view.wrap(),
+            rotatable: view.rotatable(),
             searchable: view.searchable(),
             status: view.find_status(),
             find_partial: view.find_partial(),
