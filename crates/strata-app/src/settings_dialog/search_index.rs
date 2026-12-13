@@ -347,6 +347,13 @@ const TARGETS: &[TargetDef] = &[
         "appearance font typeface family typography",
     ),
     row!(
+        "font-weight",
+        "theme",
+        "text-group",
+        "Font weight",
+        "appearance font weight bold light thin thick heavy typography",
+    ),
+    row!(
         "text",
         "theme",
         "text-group",

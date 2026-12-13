@@ -783,7 +783,7 @@ fn header_line_style(look: &Look, index: usize) -> (TextStyle, rune::Color) {
         (title, kit.c.text_accent)
     } else {
         let summary = TextStyle {
-            weight: 400.0,
+            weight: kit.ty.ui.weight,
             ..line
         };
         (summary, kit.c.text_faint)

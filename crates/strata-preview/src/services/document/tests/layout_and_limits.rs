@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use super::*;
 use crate::services::document::{
-    DOCUMENT_INPUT_LIMIT, DOCUMENT_TABLE_COLUMN_LIMIT, Document, DocumentMedia, DocumentSpan,
-    DocumentUnitKind, LayoutBudget, ParseLimits, append_styled_text, layout_document,
-    parse_document_with_limits,
+    DOCUMENT_BUDGET_WARNING, DOCUMENT_INPUT_LIMIT, DOCUMENT_TABLE_COLUMN_LIMIT, Document,
+    DocumentMedia, DocumentSpan, DocumentUnitKind, LayoutBudget, ParseLimits, append_styled_text,
+    layout_document, parse_document_with_limits,
 };
 
 fn lay_out(b: Vec<DocumentBlock>) -> DocumentLayout {
@@ -167,6 +167,7 @@ fn parser_and_layout_enforce_all_resource_nul_cancellation_and_time_limits() {
     let cancel = Cancellation::default();
     let over = "x".repeat(1024 * 1024 + 1);
     let evs = "x\n\n".repeat(7_000);
+    let html_evs = "<p><b>x</b></p>".repeat(5_000);
     let deep = format!("{}x{}", "<div>".repeat(33), "</div>".repeat(33));
     let wide = format!(
         "<table><tr>{}</tr></table>",
@@ -176,6 +177,7 @@ fn parser_and_layout_enforce_all_resource_nul_cancellation_and_time_limits() {
     for (k, s, e) in [
         (DocumentKind::Markdown, over.as_str(), "1 MB"),
         (DocumentKind::Markdown, evs.as_str(), "parser-event"),
+        (DocumentKind::Html, html_evs.as_str(), "parser-event"),
         (DocumentKind::Html, deep.as_str(), "nesting-depth"),
         (DocumentKind::Html, wide.as_str(), "one table"),
         (DocumentKind::Markdown, amp.as_str(), "markup"),
@@ -248,4 +250,45 @@ fn parser_and_layout_enforce_all_resource_nul_cancellation_and_time_limits() {
         .expect_err("dl")
         .contains("500 ms")
     );
+}
+
+#[test]
+fn extracted_html_cut_at_any_event_keeps_a_prefix_that_lays_out() {
+    let html = concat!(
+        "<html><head><title>t</title><style>a{}</style></head><body>",
+        "<h1>T <i>x</i></h1><p>a <a href=\"https://e/\">l <b>b <i>i</i></b> m</a> z<br/>n</p>",
+        "<ul><li>one<ol><li>in <code>c</code></li><li><p>p1</p><p>p2</p></li></ol></li>",
+        "<li>two<table><tr><td>q</td></tr></table></li></ul>",
+        "<blockquote><p>q <s>s</s></p></blockquote>",
+        "<pre><code class=\"language-rust\">fn x() {}</code></pre>",
+        "<table><thead><tr><th>h <u>u</u></th><th>i</th></tr></thead><tbody>",
+        "<tr><td><a href=\"https://e/\">c</a></td><td>d</td></tr><tr><td>e<td>f</table>",
+        "<svg><g><path/></g></svg><div><span>s</span> t</div><hr/><p>end</p></body></html>",
+    );
+    let cancel = Cancellation::default();
+    let whole = parse(DocumentKind::Html, html).document;
+    let mut cuts = 0;
+    for events in 0.. {
+        let limits = ParseLimits {
+            events,
+            keep_prefix: true,
+            ..ParseLimits::default()
+        };
+        let parsed = match parse_document_with_limits(DocumentKind::Html, html, &cancel, limits) {
+            Ok(parsed) => parsed,
+            // A cut before the first visible block leaves nothing to show.
+            Err(error) => {
+                assert!(error.contains("no supported document content"), "{error}");
+                continue;
+            }
+        };
+        if !parsed.warnings.iter().any(|w| w == DOCUMENT_BUDGET_WARNING) {
+            assert_eq!(parsed.document, whole);
+            break;
+        }
+        cuts += 1;
+        layout_document(parsed.document, &cancel)
+            .unwrap_or_else(|error| panic!("cut after {events} events: {error}"));
+    }
+    assert!(cuts > 100, "{cuts}");
 }

@@ -14,7 +14,8 @@ use strata_desktop::{
         bindings::{TEXT_LARGER, TEXT_RESET, TEXT_SMALLER},
     },
     settings::{
-        CornerRoundness, FileIconColors, OmarchyVariant, Preferences, ScrollbarHoverWidth, TextSize,
+        CornerRoundness, FileIconColors, FontWeight, OmarchyVariant, Preferences,
+        ScrollbarHoverWidth, TextSize,
     },
 };
 use strata_kit::{
@@ -699,6 +700,15 @@ fn text_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
                 ),
                 font_picker,
             ),
+            option_row(
+                ctx,
+                RowSpec::new(
+                    "font-weight",
+                    "Font weight",
+                    "How heavy interface text looks. Headings and emphasis stay heavier than body text.",
+                ),
+                font_weight_menu(ctx, menu_layer),
+            ),
             option_row_narrow_hinted(
                 ctx,
                 RowSpec::new(
@@ -710,6 +720,33 @@ fn text_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
                 text_size_field().build(app, &app.look),
             ),
         ],
+    )
+}
+
+fn font_weight_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
+    let saved = shell::preferences(ctx.app).interface_font_weight;
+    let current = FontWeight::CHOICES
+        .iter()
+        .find_map(|&(label, weight)| (weight == saved).then(|| tr(label)))
+        .unwrap_or_else(|| tr("font_weight.regular"));
+    choice_menu(
+        ctx,
+        ChoiceSpec {
+            id: "font-weight",
+            title: "Font weight",
+            current,
+            disabled: false,
+            options: FontWeight::CHOICES
+                .into_iter()
+                .map(|(label, weight)| {
+                    ChoiceOption::new(tr(label), saved == weight, move |app, tx| {
+                        shell::saved(app).change(|s| s.interface_font_weight = weight);
+                        shell::follow_look_tx(app, tx);
+                    })
+                })
+                .collect(),
+        },
+        menu_layer,
     )
 }
 
