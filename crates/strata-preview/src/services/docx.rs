@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::sandbox::Cancellation;
 
-use super::document::{DOCUMENT_INPUT_LIMIT, DocumentKind, ParsedDocument, parse_document};
+use super::document::{DOCUMENT_INPUT_LIMIT, ParsedDocument, parse_extracted_html};
 
 pub const DOCX_BYTE_LIMIT: u64 = 20 * 1024 * 1024;
 const HTML_LIMIT: usize = DOCUMENT_INPUT_LIMIT - 4096;
@@ -52,14 +52,7 @@ pub fn is_document(content_type: &str, name: &OsStr) -> bool {
 
 impl RichTextData {
     pub fn into_document(self, cancellation: &Cancellation) -> Result<ParsedDocument, String> {
-        let mut parsed = parse_document(DocumentKind::Html, &self.html, cancellation)?;
-        if self.truncated {
-            parsed.warnings.push(
-                "Document preview reached its size budget; open the file to see all content."
-                    .to_owned(),
-            );
-        }
-        Ok(parsed)
+        parse_extracted_html(&self.html, self.truncated, cancellation)
     }
 
     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {

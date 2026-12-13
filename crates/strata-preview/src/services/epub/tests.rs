@@ -180,6 +180,53 @@ fn epub_budget_missing_chapters_and_invalid_packages() {
 }
 
 #[test]
+fn epub_dense_markup_past_the_event_budget_previews_its_opening() {
+    // Annotated game moves: well under the byte budget, but five parser
+    // events per line, so the whole book overruns the event budget.
+    let moves: String = (0..8_000)
+        .map(|index| format!("<p><b>{index}.</b> e4 e5</p>"))
+        .collect();
+    let chapter = format!("<html><body>{moves}</body></html>");
+    let package = r#"<package><metadata><dc:title>Games</dc:title></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#;
+    let dir = tempfile::tempdir().expect("dir");
+    let path = book(dir.path(), package, &[("OEBPS/c.xhtml", &chapter)]);
+    let data = read_document(&path).expect("extracted");
+    assert!(!data.truncated, "byte budget is not the limit here");
+
+    let parsed = parse_rich_text(data, &Cancellation::default()).expect("opening previews");
+    let text: Vec<&str> = parsed
+        .document
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            DocumentBlock::Paragraph(markup) => Some(markup.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(text.first().is_some_and(|first| first.contains("0.")));
+    assert!(!text.iter().any(|line| line.contains("7999.")));
+    assert_eq!(
+        parsed
+            .warnings
+            .iter()
+            .filter(|warning| warning.contains("size budget"))
+            .count(),
+        1
+    );
+
+    let office = read_document(&path)
+        .expect("extracted")
+        .into_document(&Cancellation::default())
+        .expect("office documents keep their opening too");
+    assert!(
+        office
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("size budget"))
+    );
+}
+
+#[test]
 fn epub_cover_and_chapter_images_become_embedded_media() {
     let images: String = (0..EMBEDDED_MEDIA_LIMIT + 4)
         .map(|index| {

@@ -167,6 +167,7 @@ fn parser_and_layout_enforce_all_resource_nul_cancellation_and_time_limits() {
     let cancel = Cancellation::default();
     let over = "x".repeat(1024 * 1024 + 1);
     let evs = "x\n\n".repeat(7_000);
+    let html_evs = "<p><b>x</b></p>".repeat(5_000);
     let deep = format!("{}x{}", "<div>".repeat(33), "</div>".repeat(33));
     let wide = format!(
         "<table><tr>{}</tr></table>",
@@ -176,6 +177,7 @@ fn parser_and_layout_enforce_all_resource_nul_cancellation_and_time_limits() {
     for (k, s, e) in [
         (DocumentKind::Markdown, over.as_str(), "1 MB"),
         (DocumentKind::Markdown, evs.as_str(), "parser-event"),
+        (DocumentKind::Html, html_evs.as_str(), "parser-event"),
         (DocumentKind::Html, deep.as_str(), "nesting-depth"),
         (DocumentKind::Html, wide.as_str(), "one table"),
         (DocumentKind::Markdown, amp.as_str(), "markup"),
