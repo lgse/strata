@@ -30,7 +30,7 @@ impl Default for ImageLabels {
 
 type ZoomFn<S> = Box<dyn Fn(&mut S, ZoomReport, &mut Tx)>;
 
-/// Optional controls for images whose pixels can be turned in the viewport.
+/// The rotation buttons' names; [`ImageView::rotation`] shows the buttons.
 pub struct RotationLabels {
     pub left: String,
     pub right: String,

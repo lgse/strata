@@ -18,7 +18,6 @@ use super::{
     },
 };
 
-/// A change to the picture's displayed orientation.
 #[derive(Clone, Copy, Debug)]
 pub enum Turn {
     Left,
@@ -132,7 +131,6 @@ impl ViewportState {
         self.content
     }
 
-    /// Whether the picture differs from its original displayed orientation.
     pub fn picture_is_rotated(&self) -> bool {
         self.quarter_turns != 0
     }
