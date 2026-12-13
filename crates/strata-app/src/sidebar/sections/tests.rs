@@ -3,12 +3,17 @@
 use rune::{Key, KeyEvent, Mods};
 use strata_components::sidebar::Section;
 use strata_core::model::Location;
+use strata_desktop::settings::sidebar_sections;
+use strata_fs::adapters::bookmarks;
 
 use super::{
     super::{
         KEY,
         places::pin_uri,
-        tests::{click_key, focused, home, keyed, menu_names, pin_line, seed_pins, wait_key},
+        tests::{
+            act, bounds_of, click_key, drag, focused, home, keyed, menu_names, pin_line, seed_pins,
+            wait_key,
+        },
     },
     dialog,
 };
@@ -51,6 +56,16 @@ fn choose(host: &mut Offscreen, anchor: &str, rows: &[&str]) {
     }
 }
 
+/// Makes `folders` in the home folder and pins them, in order.
+fn seed_folders(folders: &[&str]) {
+    let mut pins = String::new();
+    for folder in folders {
+        std::fs::create_dir_all(home().join(folder)).unwrap();
+        pins.push_str(&pin_line(&home().join(folder), folder));
+    }
+    seed_pins(&pins);
+}
+
 fn type_name(host: &mut Offscreen, name: &str) {
     for ch in name.chars() {
         host.runtime().key(KeyEvent {
@@ -79,14 +94,7 @@ fn sections_are_made_filled_renamed_moved_folded_and_removed_from_the_sidebar_me
     hosted_after(
         MODULE,
         "sections_are_made_filled_renamed_moved_folded_and_removed_from_the_sidebar_menus",
-        || {
-            let mut pins = String::new();
-            for (folder, name) in [("work", "Work"), ("notes", "Notes"), ("music", "Music")] {
-                std::fs::create_dir_all(home().join(folder)).unwrap();
-                pins.push_str(&pin_line(&home().join(folder), name));
-            }
-            seed_pins(&pins);
-        },
+        || seed_folders(&["work", "notes", "music"]),
         |mut host| {
             let pin = |name: &str| Location::local(home().join(name));
             let row = |name: &str| crate::sidebar::pin_key(&pin(name));
@@ -221,6 +229,87 @@ fn sections_are_made_filled_renamed_moved_folded_and_removed_from_the_sidebar_me
                 focused(&host.tree()).is_some_and(|key| key.starts_with(KEY)),
                 "{:?}",
                 focused(&host.tree())
+            );
+        },
+    );
+}
+
+/// The bookmarks' folders, in their order.
+fn bookmarked() -> Vec<Location> {
+    let pinned = bookmarks::current();
+    pinned.into_iter().map(|(location, _)| location).collect()
+}
+
+#[test]
+fn a_pin_dragged_out_of_its_section_lists_where_it_was_dropped_in_another() {
+    const FOLDERS: [&str; 4] = ["work", "notes", "music", "photos"];
+    hosted_after(
+        MODULE,
+        "a_pin_dragged_out_of_its_section_lists_where_it_was_dropped_in_another",
+        || seed_folders(&FOLDERS),
+        |mut host| {
+            let pin = |name: &str| Location::local(home().join(name));
+            let row = |name: &str| crate::sidebar::pin_key(&pin(name));
+            let uri = |name: &str| pin_uri(&pin(name)).unwrap();
+            let listed = |host: &Offscreen, section: Section| {
+                host.app().sidebar.listed.locations_in(section)
+            };
+            let middle = |host: &mut Offscreen, key: &str| {
+                let [x, y, w, h] = bounds_of(host, key);
+                (x + w / 2.0, y + h / 2.0)
+            };
+            wait_key(&mut host, &row("work"));
+            let media = [uri("music"), uri("photos")];
+            act(&mut host, |app, _| {
+                super::change(app, |sections| {
+                    let id = sidebar_sections::add(sections, "Media");
+                    sidebar_sections::assign(sections, &media, id)
+                })
+            });
+            wait_key(&mut host, &heading(1));
+
+            // PINNED's first pin, dropped between the section's two, lists between them there
+            // and among the bookmarks. Its folder stays where it is.
+            let from = middle(&mut host, &row("work"));
+            let (above, below) = (
+                middle(&mut host, &row("music")),
+                middle(&mut host, &row("photos")),
+            );
+            drag(&mut host, from, (from.0, (above.1 + below.1) / 2.0), true);
+            assert_eq!(listed(&host, Section::Pinned), [pin("notes")]);
+            assert_eq!(
+                listed(&host, Section::Custom(1)),
+                [pin("music"), pin("work"), pin("photos")]
+            );
+            let moved = ["notes", "music", "work", "photos"].map(pin);
+            assert!(
+                host.run_until(PATIENCE, |_| bookmarked() == moved),
+                "{:?}",
+                bookmarked()
+            );
+            assert!(FOLDERS.iter().all(|folder| home().join(folder).is_dir()));
+
+            // A section's pin dropped on PINNED's heading leads PINNED again.
+            let from = middle(&mut host, &row("photos"));
+            let onto = middle(&mut host, "sidebar-heading-pinned");
+            drag(&mut host, from, (from.0, onto.1), true);
+            assert_eq!(
+                listed(&host, Section::Pinned),
+                [pin("photos"), pin("notes")]
+            );
+            assert_eq!(
+                listed(&host, Section::Custom(1)),
+                [pin("music"), pin("work")]
+            );
+            assert_eq!(
+                saved(&host),
+                [(1, "Media".to_owned(), vec![uri("music"), uri("work")])]
+            );
+            let back = ["photos", "notes", "music", "work"].map(pin);
+            assert!(
+                host.run_until(PATIENCE, |_| bookmarked() == back),
+                "{:?}",
+                bookmarked()
             );
         },
     );

@@ -194,6 +194,20 @@ impl Rig {
         self.0.pointer_up(b, 250.0);
         self.0.frame(DT);
     }
+    /// Drags `pin`'s row straight up or down to `y`, and gives back what the host heard.
+    fn drag_pin(&mut self, pin: &str, y: f32) -> Vec<SidebarIntent> {
+        let (x, from) = self.mid(&format!("places-pin-{pin}"));
+        self.0.state.intents.clear();
+        self.0.pointer_move(x, from);
+        self.0.pointer_down(x, from);
+        for step in [from + 9.0_f32.copysign(y - from), y] {
+            self.0.pointer_move(x, step);
+            self.0.frame(DT);
+        }
+        self.0.pointer_up(x, y);
+        self.settle(40);
+        std::mem::take(&mut self.0.state.intents)
+    }
     fn start_drag(&mut self, verdict: PinVerdict, site: DropSite) {
         self.0.update(move |h, _| {
             h.sb.pin_check.local = verdict;
@@ -786,4 +800,78 @@ fn a_user_section_reorders_its_own_pins_and_opens_a_drop_gap_while_empty() {
     r.0.update(|h, _| h.sb.end_drag());
     r.settle(40);
     assert!(!gap(&r) && r.el("line").is_none());
+}
+
+#[test]
+fn a_pin_dragged_out_of_its_section_lands_among_another_sections_pins() {
+    let mut r = with_user_sections();
+    let y = |r: &Rig, key: &str| r.mid(key).1;
+    let gap = |section, index, before: Option<&str>, after: Option<&str>| Gap {
+        section,
+        index,
+        before: before.map(str::to_owned),
+        after: after.map(str::to_owned),
+    };
+    let (work, later) = (Section::Custom(7), Section::Custom(9));
+    let between = (y(&r, "places-pin-alpha") + y(&r, "places-pin-beta")) / 2.0;
+    let work_heading = y(&r, "places-heading-custom-7");
+
+    // Over another section's rows the pin lands between them, over its heading before them,
+    // and an empty section takes it under its heading.
+    let cases = [
+        ("docs", between, gap(work, 1, Some("alpha"), Some("beta"))),
+        ("docs", work_heading, gap(work, 0, None, Some("alpha"))),
+        (
+            "alpha",
+            y(&r, "places-heading-custom-9"),
+            gap(later, 0, None, None),
+        ),
+        (
+            "beta",
+            y(&r, "places-heading-pinned"),
+            gap(Section::Pinned, 0, None, Some("docs")),
+        ),
+    ];
+    for (pin, to, want) in cases {
+        let heard = r.drag_pin(pin, to);
+        let item = ItemId::Pin(pin.into());
+        let held_over = |i: &SidebarIntent| matches!(i, SidebarIntent::RowDragMove { across: Some(over), .. } if *over == want);
+        let ended = SidebarIntent::RowDragEnd {
+            item: item.clone(),
+            dropped_outside: None,
+        };
+        let moved = SidebarIntent::MovePinAcross {
+            item,
+            gap: want.clone(),
+        };
+        assert!(
+            heard.iter().any(held_over) && heard.ends_with(&[ended, moved]),
+            "{pin}: {heard:?}"
+        );
+    }
+
+    // Over its own heading the pin lands nowhere in the sidebar.
+    let heard = r.drag_pin("alpha", work_heading);
+    assert!(
+        matches!(
+            heard.last(),
+            Some(SidebarIntent::RowDragEnd {
+                dropped_outside: Some(_),
+                ..
+            })
+        ),
+        "{heard:?}"
+    );
+
+    // Folded, a section takes the pin after its last.
+    r.click("places-heading-custom-7");
+    r.settle(4);
+    let heard = r.drag_pin("docs", y(&r, "places-heading-custom-7"));
+    let item = ItemId::Pin("docs".into());
+    let gap = gap(work, 2, Some("beta"), None);
+    assert_eq!(
+        heard.last(),
+        Some(&SidebarIntent::MovePinAcross { item, gap }),
+        "{heard:?}"
+    );
 }

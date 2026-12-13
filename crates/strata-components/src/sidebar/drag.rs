@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 
+use std::rc::Rc;
+
 use rune::{Anim, Drag, El, Phase, Tx};
 use strata_kit::look::Look;
 
 use super::Emit;
+use super::across::PinSpans;
 use super::data::ItemId;
-use super::intent::SidebarIntent;
+use super::intent::{Gap, Section, SidebarIntent};
 use super::state::SidebarState;
 
 const SLOP: f32 = 8.0;
@@ -238,6 +241,15 @@ pub(crate) enum Block {
 }
 
 impl Block {
+    /// The section whose pins the block lists.
+    fn section(self) -> Option<Section> {
+        match self {
+            Block::Places => None,
+            Block::Pins => Some(Section::Pinned),
+            Block::Custom(id) => Some(Section::Custom(id)),
+        }
+    }
+
     fn of(self, state: &mut SidebarState) -> &mut RowDrag {
         match self {
             Block::Places => &mut state.places_reorder,
@@ -262,7 +274,10 @@ pub(crate) struct AttachSpec<'a, S> {
     pub item: ItemId,
     pub index: usize,
     pub count: usize,
-    pub intent: std::rc::Rc<dyn Fn(usize, Landing) -> SidebarIntent>,
+    pub intent: Rc<dyn Fn(usize, Landing) -> SidebarIntent>,
+    pub spans: Rc<PinSpans>,
+    /// Points the row is drawn lower by, on top of its own drag.
+    pub nudge: f32,
 }
 
 pub(crate) fn attach<S: 'static>(el: El, spec: AttachSpec<'_, S>) -> El {
@@ -276,9 +291,11 @@ pub(crate) fn attach<S: 'static>(el: El, spec: AttachSpec<'_, S>) -> El {
         index,
         count,
         intent,
+        spans,
+        nudge,
     } = spec;
     let c = &look.kit.c;
-    let mut el = el.offset(0.0, state.shift(index, count));
+    let mut el = el.offset(0.0, state.shift(index, count) + nudge);
     if state.dragging() == Some(index) {
         let lifted = el
             .raise()
@@ -299,6 +316,7 @@ pub(crate) fn attach<S: 'static>(el: El, spec: AttachSpec<'_, S>) -> El {
                 index,
                 count,
                 intent: &intent,
+                spans: &spans,
             },
         );
     })
@@ -311,7 +329,37 @@ struct RowDragCtx<'a, S> {
     item: &'a ItemId,
     index: usize,
     count: usize,
-    intent: &'a std::rc::Rc<dyn Fn(usize, Landing) -> SidebarIntent>,
+    intent: &'a Rc<dyn Fn(usize, Landing) -> SidebarIntent>,
+    spans: &'a PinSpans,
+}
+
+impl<S> RowDragCtx<'_, S> {
+    /// Follows the pointer, and finds where a pin that left its section would land.
+    fn follow(&self, sidebar: &mut SidebarState, d: &Drag) -> Followed {
+        let drag = self.block.of(sidebar);
+        let was = drag.dragging().is_some();
+        drag.follow(self.index, self.count, d);
+        let (dragging, landing) = (drag.dragging().is_some(), drag.target());
+        let across = self
+            .block
+            .section()
+            .filter(|_| dragging && landing.is_none())
+            .and_then(|from| self.spans.gap_under(sidebar, from, d.window_point()));
+        sidebar.pin_move = across.clone();
+        Followed {
+            started: !was && dragging,
+            dragging,
+            landing,
+            across,
+        }
+    }
+}
+
+struct Followed {
+    started: bool,
+    dragging: bool,
+    landing: Option<Landing>,
+    across: Option<Gap>,
 }
 
 fn handle_row_drag<S: 'static>(s: &mut S, d: &mut Drag, tx: &mut Tx, ctx: &RowDragCtx<'_, S>) {
@@ -323,13 +371,12 @@ fn handle_row_drag<S: 'static>(s: &mut S, d: &mut Drag, tx: &mut Tx, ctx: &RowDr
         }
         Phase::Move => {
             tx.animated();
-            let (started, dragging, landing) = {
-                let drag = ctx.block.of((ctx.access)(s));
-                let was = drag.dragging().is_some();
-                drag.follow(ctx.index, ctx.count, d);
-                let now = drag.dragging().is_some();
-                (!was && now, now, drag.target())
-            };
+            let Followed {
+                started,
+                dragging,
+                landing,
+                across,
+            } = ctx.follow((ctx.access)(s), d);
             if started {
                 (ctx.emit)(
                     s,
@@ -345,6 +392,7 @@ fn handle_row_drag<S: 'static>(s: &mut S, d: &mut Drag, tx: &mut Tx, ctx: &RowDr
                     SidebarIntent::RowDragMove {
                         item: ctx.item.clone(),
                         landing,
+                        across,
                         at: d.window_point(),
                     },
                     tx,
@@ -357,8 +405,9 @@ fn handle_row_drag<S: 'static>(s: &mut S, d: &mut Drag, tx: &mut Tx, ctx: &RowDr
 
 fn finish_row_drag<S: 'static>(s: &mut S, d: &Drag, tx: &mut Tx, ctx: &RowDragCtx<'_, S>) {
     let on_row = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y);
-    let (was_dragging, ended) = {
+    let (was_dragging, ended, across) = {
         let sidebar = (ctx.access)(s);
+        let across = sidebar.pin_move.take();
         let drag = ctx.block.of(sidebar);
         let swallow_cancelled_press = !d.cancelled()
             && on_row
@@ -369,41 +418,27 @@ fn finish_row_drag<S: 'static>(s: &mut S, d: &Drag, tx: &mut Tx, ctx: &RowDragCt
         if swallow_cancelled_press {
             sidebar.cancelled_press = Some(ctx.item.clone());
         }
-        (was, ended)
+        (was, ended, across)
     };
-    match ended {
-        Some((from, Some(landing))) => {
-            (ctx.emit)(
-                s,
-                SidebarIntent::RowDragEnd {
-                    item: ctx.item.clone(),
-                    dropped_outside: None,
-                },
-                tx,
-            );
+    let end = |dropped_outside| SidebarIntent::RowDragEnd {
+        item: ctx.item.clone(),
+        dropped_outside,
+    };
+    match (ended, across) {
+        (Some((from, Some(landing))), _) => {
+            (ctx.emit)(s, end(None), tx);
             (ctx.emit)(s, (ctx.intent)(from, landing), tx);
         }
-        Some((_, None)) => {
-            (ctx.emit)(
-                s,
-                SidebarIntent::RowDragEnd {
-                    item: ctx.item.clone(),
-                    dropped_outside: Some(d.window_point()),
-                },
-                tx,
-            );
+        (Some((_, None)), Some(gap)) => {
+            // The slot the sections opened is the pin's place now: nothing slides back.
+            tx.instant();
+            (ctx.emit)(s, end(None), tx);
+            let item = ctx.item.clone();
+            (ctx.emit)(s, SidebarIntent::MovePinAcross { item, gap }, tx);
         }
-        None if was_dragging => {
-            (ctx.emit)(
-                s,
-                SidebarIntent::RowDragEnd {
-                    item: ctx.item.clone(),
-                    dropped_outside: None,
-                },
-                tx,
-            );
-        }
-        None => {}
+        (Some((_, None)), None) => (ctx.emit)(s, end(Some(d.window_point())), tx),
+        (None, _) if was_dragging => (ctx.emit)(s, end(None), tx),
+        (None, _) => {}
     }
 }
 

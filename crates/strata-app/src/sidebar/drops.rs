@@ -5,7 +5,7 @@ use std::{collections::HashSet, time::Duration};
 use rune::{Mods, Tx};
 use strata_components::{
     contract::dnd::{DropAction, DropOffer, Dropped},
-    sidebar::{Gap, ItemId, Landing, PinVerdict, Section},
+    sidebar::{Gap, ItemId, PinVerdict, Section, SidebarIntent},
 };
 use strata_core::model::Location;
 use strata_fs::adapters::{bookmarks, directory_validation::folder_names};
@@ -238,23 +238,30 @@ fn save_pinned_folders(app: &mut App, folders: Vec<(Location, String)>, spot: Pi
     relisted
 }
 
-pub(super) fn row_drag_start(app: &mut App, item: &ItemId) {
-    let Some(location) = app
-        .sidebar
-        .location_of(item)
-        .map(|row| row.location.clone())
-    else {
-        return;
-    };
-    dnd::sidebar_drag_start(app, location);
-}
-
-pub(super) fn row_drag_move(app: &mut App, landing: Option<Landing>, at: [f32; 2], tx: &mut Tx) {
-    dnd::sidebar_drag_move(app, landing.is_some(), at, tx);
-}
-
-pub(super) fn row_drag_end(app: &mut App, dropped_outside: Option<[f32; 2]>, tx: &mut Tx) {
-    dnd::sidebar_drag_end(app, dropped_outside, tx);
+/// A place or pin row is dragged. Among its own block's rows or another section's pins it lands
+/// in the sidebar itself, and anywhere else as a drag of its folder.
+pub(super) fn row_drag(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
+    match intent {
+        SidebarIntent::RowDragStart { item } => {
+            if let Some(row) = app.sidebar.location_of(&item) {
+                let location = row.location.clone();
+                dnd::sidebar_drag_start(app, location);
+            }
+        }
+        SidebarIntent::RowDragMove {
+            landing,
+            across,
+            at,
+            ..
+        } => {
+            let inside_sidebar = landing.is_some() || across.is_some();
+            dnd::sidebar_drag_move(app, inside_sidebar, at, tx);
+        }
+        SidebarIntent::RowDragEnd {
+            dropped_outside, ..
+        } => dnd::sidebar_drag_end(app, dropped_outside, tx),
+        _ => {}
+    }
 }
 
 pub(crate) fn spring_open(app: &mut App, item: &ItemId, tx: &mut Tx) {

@@ -159,7 +159,7 @@ pub(crate) fn new_chooser(
     host
 }
 
-fn act<T>(h: &mut Offscreen, f: impl FnOnce(&mut App, &mut Tx) -> T) -> T {
+pub(crate) fn act<T>(h: &mut Offscreen, f: impl FnOnce(&mut App, &mut Tx) -> T) -> T {
     let mut out = None;
     h.runtime().update(|a, tx| out = Some(f(a, tx)));
     idle(h);
@@ -184,7 +184,7 @@ fn ctrl() -> Mods {
         ..Mods::default()
     }
 }
-fn drag(h: &mut Offscreen, from: (f32, f32), to: (f32, f32), release: bool) {
+pub(crate) fn drag(h: &mut Offscreen, from: (f32, f32), to: (f32, f32), release: bool) {
     h.runtime().pointer_move(from.0, from.1);
     h.turn();
     h.runtime().pointer_down(from.0, from.1);

@@ -746,6 +746,7 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
             landing,
             ..
         } => reorder::move_pin(app, section, from, landing),
+        SidebarIntent::MovePinAcross { item, gap } => reorder::move_pin_across(app, &item, &gap),
         SidebarIntent::ContextMenu { item: None, point } => {
             menu::open_heading(app, None, Some(point), tx);
         }
@@ -767,13 +768,9 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
             tx,
         ),
         SidebarIntent::PinDrop { gap, dropped } => drops::pin_drop(app, gap, dropped, tx),
-        SidebarIntent::RowDragStart { item } => drops::row_drag_start(app, &item),
-        SidebarIntent::RowDragMove { landing, at, .. } => {
-            drops::row_drag_move(app, landing, at, tx)
-        }
-        SidebarIntent::RowDragEnd {
-            dropped_outside, ..
-        } => drops::row_drag_end(app, dropped_outside, tx),
+        SidebarIntent::RowDragStart { .. }
+        | SidebarIntent::RowDragMove { .. }
+        | SidebarIntent::RowDragEnd { .. } => drops::row_drag(app, intent, tx),
         SidebarIntent::DropHover {
             site: DropSite::Background,
             hover,

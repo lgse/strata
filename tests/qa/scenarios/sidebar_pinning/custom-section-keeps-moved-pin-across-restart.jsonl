@@ -23,9 +23,13 @@
 {"fs":{"path":"$config/strata/settings.toml","has":{"contains":["name = \"Work\"","/pin-a\""],"lacks":["/pin-b\""]}},"message":"the section to be saved with only the moved pin"}
 {"wait":{"compare":{"left":{"of":{"sidebar":"pin-a"},"get":"y"},"op":">","right":{"of":{"role":"button","name":"Work"},"get":"y"}}},"message":"the moved pin to list under the section's heading"}
 {"expect":{"compare":{"left":{"of":{"sidebar":"pin-b"},"get":"y"},"op":"<","right":{"of":{"role":"button","name":"Work"},"get":"y"}}},"timeout_ms":0,"message":"the other pin must stay under Pinned, above the section"}
+{"drag":{"from":{"sidebar":"pin-b"},"from_at":["50%","50%"],"to":{"sidebar":"pin-a"},"to_at":["50%","end-2"]}}
+{"wait":{"compare":{"left":{"of":{"sidebar":"pin-b"},"get":"y"},"op":">","right":{"of":{"sidebar":"pin-a"},"get":"y"}}},"message":"the pin dragged out of Pinned to list under the section, after its pin"}
+{"fs":{"path":"$config/strata/settings.toml","has":{"contains":["name = \"Work\"","/pin-a\"","/pin-b\""]}},"message":"the section to be saved with the dragged pin too"}
 {"restart":true}
 {"wait":{"present":{"role":"button","name":"Work"}},"message":"the section's heading after a restart"}
 {"wait":{"compare":{"left":{"of":{"sidebar":"pin-a"},"get":"y"},"op":">","right":{"of":{"role":"button","name":"Work"},"get":"y"}}},"message":"the pin to stay under its section after a restart"}
+{"expect":{"compare":{"left":{"of":{"sidebar":"pin-b"},"get":"y"},"op":">","right":{"of":{"sidebar":"pin-a"},"get":"y"}}},"timeout_ms":0,"message":"the dragged pin must stay under the section, after its pin, after a restart"}
 {"click":{"role":"button","name":"Work"},"button":3}
 {"wait":{"menu_items":["Rename Section…","Move Section Up","Move Section Down","New Section…","Remove Section"]},"message":"the section heading's menu"}
 {"settle":{"menu_item":"Remove Section"}}

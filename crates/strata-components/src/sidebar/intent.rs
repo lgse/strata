@@ -91,6 +91,11 @@ pub enum SidebarIntent {
         to: usize,
         landing: Landing,
     },
+    /// A pin dragged out of its section was dropped at `gap`, among another section's pins.
+    MovePinAcross {
+        item: ItemId,
+        gap: Gap,
+    },
     PinHover {
         serial: u64,
         uris: Option<Vec<String>>,
@@ -130,6 +135,8 @@ pub enum SidebarIntent {
     RowDragMove {
         item: ItemId,
         landing: Option<Landing>,
+        /// Where a pin held outside its own section would land among another's pins.
+        across: Option<Gap>,
         at: [f32; 2],
     },
     RowDragEnd {

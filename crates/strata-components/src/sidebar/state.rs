@@ -9,7 +9,7 @@ use strata_kit::slots::sidebar as slot;
 
 use super::data::ItemId;
 use super::drag::RowDrag;
-use super::intent::{DropSite, Section};
+use super::intent::{DropSite, Gap, Section};
 use crate::contract::dnd::{DropHover, DropOffer};
 use crate::scroll::{Bar, BarLook, BarMode};
 
@@ -197,6 +197,8 @@ pub struct SidebarState {
     pub(crate) section_reorder: HashMap<u32, RowDrag>,
     /// Points between rows, for a section's reorder drag.
     pub(crate) row_gap: f32,
+    /// Where the pin held outside its own section would land among another section's pins.
+    pub(crate) pin_move: Option<Gap>,
     /// The host's verdicts on drags over the pin gaps.
     pub pin_check: PinCheck,
     /// The `g` chord is armed: rows with a keycap show it.
@@ -232,6 +234,7 @@ impl Default for SidebarState {
             pins_reorder: RowDrag::default(),
             section_reorder: HashMap::new(),
             row_gap: 0.0,
+            pin_move: None,
             pin_check: PinCheck::default(),
             keycaps: false,
             scroll_bar: sidebar_bar(),
@@ -275,6 +278,19 @@ impl SidebarState {
         self.drop.is_some()
     }
 
+    /// Whether a drag that could pin is over the sidebar. One of the sidebar's own rows is
+    /// listed already: it reveals no place to pin it.
+    pub(crate) fn pinning(&self) -> bool {
+        self.dragging() && !self.reordering()
+    }
+
+    fn reordering(&self) -> bool {
+        let lifted = |drag: &RowDrag| drag.dragging().is_some();
+        lifted(&self.places_reorder)
+            || lifted(&self.pins_reorder)
+            || self.section_reorder.values().any(lifted)
+    }
+
     pub fn heading_box(&self, section: Section) -> Option<[f32; 4]> {
         self.headings.get(&section).copied()
     }
@@ -314,6 +330,7 @@ impl SidebarState {
         for drag in self.section_reorder.values_mut() {
             drag.cancel();
         }
+        self.pin_move = None;
     }
 
     pub fn set_drop_hover(&mut self, site: DropSite, hover: DropHover) {
