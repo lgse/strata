@@ -140,6 +140,14 @@ impl Situation {
     pub(super) fn typing(&self) -> bool {
         self.text() || matches!(self.holds(), Some(Holds::Menu | Holds::Popover))
     }
+
+    /// Whether an armed chord may survive a key press arriving at this owner and focus state.
+    pub(super) fn keeps_armed_chord(&self) -> bool {
+        self.holds().is_none()
+            && (self.in_view()
+                || self.nowhere()
+                || (self.within("preview") && !crate::preview::is_control_focus(self)))
+    }
 }
 
 /// What a stage is to a press, given who has the keyboard.

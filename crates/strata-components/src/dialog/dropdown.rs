@@ -169,20 +169,22 @@ impl<S: 'static> Dropdown<S> {
             .enumerate()
             .map(|(i, label)| self.option(look, i, label));
         let close = self.on_close.clone();
-        let mut list = col()
-            .key(format!("{}-list", self.key))
-            .role("listbox")
-            .label(self.label.clone())
-            .focus_group()
-            .focus_return(&self.key)
-            .w(self.popup_width)
-            .padding(POPUP_PAD)
-            .radius(POPUP_RADIUS)
-            .fill(c.bg_deep)
-            .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.6))
-            .children(rows)
-            .modal(true, move |s: &mut S| close(s))
-            .modal_wheel_outside(true);
+        let mut list = crate::key_preview::attach_modal_key_preview(
+            col()
+                .key(format!("{}-list", self.key))
+                .role("listbox")
+                .label(self.label.clone())
+                .focus_group()
+                .focus_return(&self.key)
+                .w(self.popup_width)
+                .padding(POPUP_PAD)
+                .radius(POPUP_RADIUS)
+                .fill(c.bg_deep)
+                .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.6))
+                .children(rows)
+                .modal(true, move |s: &mut S| close(s))
+                .modal_wheel_outside(true),
+        );
         if look.glow.on {
             list = list.shadow(0.0, GLOW_BLUR, look.glow.color.alpha(0.24));
         }

@@ -4,7 +4,10 @@ use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, el};
 use strata_kit::look::Look;
 
 use super::{attach_modal_key_preview, with_modal_key_preview};
-use crate::dialog::DialogShell;
+use crate::{
+    dialog::{DialogShell, dropdown::Dropdown},
+    location_bar::{Crumb, LocationBar, LocationBarState, Trail},
+};
 
 struct Host {
     open: bool,
@@ -94,4 +97,80 @@ fn modal_key_preview_replays_escape_and_clears_after_scope_or_unwind() {
     rt.key(ctrl_bracket());
     rt.frame(0.0);
     assert!(rt.state.open && rt.state.preview_hits == 0);
+}
+
+#[test]
+fn dropdown_and_location_menu_attach_modal_key_preview() {
+    struct PopupHost {
+        dropdown_open: bool,
+        location: LocationBarState,
+        preview_hits: usize,
+    }
+
+    fn popup_preview(host: &mut PopupHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.mods.ctrl && ev.key == Key::Command('[') {
+            host.preview_hits += 1;
+            tx.send_key(KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            });
+            return true;
+        }
+        false
+    }
+
+    fn view(host: &PopupHost, cx: &mut Cx<PopupHost>) -> El {
+        let look = Look::fallback(true);
+        let mut layer = Vec::new();
+        let trail = Trail::new(
+            vec![
+                Crumb::new("/", "/").joins_next(true),
+                Crumb::new("/tmp", "tmp"),
+            ],
+            "/tmp",
+        );
+        let (bar, dd) = with_modal_key_preview(popup_preview, || {
+            let bar = LocationBar::new(
+                "loc",
+                &look,
+                &trail,
+                &host.location,
+                |h: &mut PopupHost| &mut h.location,
+                |_: &mut PopupHost, _, _| {},
+            )
+            .build(cx, &mut layer);
+            let dd = Dropdown::new("fs", "Filesystem", vec!["ext4".into(), "exFAT".into()], 0)
+                .open(host.dropdown_open)
+                .on_close(|h: &mut PopupHost| h.dropdown_open = false)
+                .build(&look, &mut layer);
+            (bar, dd)
+        });
+        let base = col().size(400.0, 300.0).child(bar).child(dd);
+        rune_kit::root(base, layer).on_key_preview(popup_preview)
+    }
+
+    // 1. Open dialog::Dropdown popup receives modal key preview and closes via Escape alias.
+    let mut rt = Runtime::new(
+        PopupHost {
+            dropdown_open: true,
+            location: LocationBarState::new(),
+            preview_hits: 0,
+        },
+        view,
+        (400.0, 300.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.key(ctrl_bracket());
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert!(!rt.state.dropdown_open && rt.state.preview_hits == 1);
+
+    // 2. Open location_bar ancestor menu receives modal key preview and closes via Escape alias.
+    rt.update(|h, _| h.location.open_menu(40.0, 40.0));
+    rt.frame(0.0);
+    rt.key(ctrl_bracket());
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert!(rt.state.location.menu().is_none() && rt.state.preview_hits == 2);
 }
