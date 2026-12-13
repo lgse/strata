@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use crate::settings::{Preferences, parse_preferences};
+use crate::settings::{Preferences, load, parse_preferences, settings_path};
 
 fn section(id: u32, name: &str, pins: &[&str]) -> SidebarSection {
     SidebarSection {
@@ -96,7 +96,7 @@ fn a_pin_is_listed_under_one_section_at_a_time() {
 }
 
 #[test]
-fn a_hand_edited_list_shows_each_id_name_and_pin_once() {
+fn a_hand_edited_list_keeps_one_section_per_id_and_one_home_per_pin() {
     let saved = vec![
         section(1, " Work ", &["file:///a", "file:///a", "file:///b"]),
         section(1, "Twin", &["file:///c"]),
@@ -109,6 +109,29 @@ fn a_hand_edited_list_shows_each_id_name_and_pin_once() {
             section(1, "Work", &["file:///a", "file:///b"]),
             section(3, "Music", &["file:///e"]),
         ]
+    );
+}
+
+#[test]
+fn a_hand_edited_file_loads_tidied_and_owes_the_repair_a_save() {
+    crate::test_support::in_own_process(
+        "settings::sidebar_sections::tests::a_hand_edited_file_loads_tidied_and_owes_the_repair_a_save",
+        || {
+            let path = settings_path();
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("the folder");
+            // The twin's fold and name would otherwise pass for the listed section's.
+            let hand_edited = "[[sidebar_sections]]\nid = 1\nname = \"Work\"\npins = [\"file:///a\"]\n\
+                               [[sidebar_sections]]\nid = 1\nname = \"Twin\"\ncollapsed = true\n";
+            std::fs::write(&path, hand_edited).expect("the file");
+
+            let (loaded, saving) = load();
+            assert_eq!(
+                loaded.sidebar_sections,
+                [section(1, "Work", &["file:///a"])]
+            );
+            assert_eq!(name_problem(&loaded.sidebar_sections, "Twin", None), None);
+            assert!(saving.setting_unsaved("sidebar_sections"));
+        },
     );
 }
 
