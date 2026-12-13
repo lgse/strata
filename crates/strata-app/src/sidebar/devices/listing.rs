@@ -220,9 +220,7 @@ fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
 }
 
 fn mounted_by_system(root: &Location) -> bool {
-    root.native_path()
-        .and_then(|path| path.to_str())
-        .is_some_and(is_system_mount)
+    root.native_path().is_some_and(is_system_mount)
 }
 
 pub(super) fn deduplicate_mount_roots<T>(

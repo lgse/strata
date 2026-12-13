@@ -48,8 +48,10 @@ pub(super) fn is_exclusively_held(unix_device: &str) -> bool {
 
 /// Whether `/etc/fstab` mounts `mount_path` for the system, so that UDisks unmounts it only for
 /// an administrator.
-pub(super) fn is_system_mount(mount_path: &str) -> bool {
-    cached(&SYSTEM_MOUNTS, mount_path, fstab_reserves)
+pub(super) fn is_system_mount(mount_path: &Path) -> bool {
+    mount_path
+        .to_str()
+        .is_some_and(|path| cached(&SYSTEM_MOUNTS, path, fstab_reserves))
 }
 
 fn fstab_reserves(mount_path: &str) -> bool {
