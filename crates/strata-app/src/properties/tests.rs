@@ -8,15 +8,19 @@ use strata_components::{
     thumbnails::GLYPH,
 };
 use strata_core::{
+    i18n::file_size,
     model::{FolderColor, FolderColorValue, Location},
     util::{DateDisplay, DateFormat, modified_date_for_seconds, set_date_format},
 };
+use strata_desktop::keys::bindings::ACTIONS_SIZE;
 use strata_fs::adapters::{bookmarks, directory_summary::DirectorySummary};
 use strata_preview::sandbox::raw_metadata::RawMetadata;
 
 use super::{
     Dialog, Properties,
     actions::{self, PinAction, pin_action_for},
+    drive_space::DriveSpace,
+    items::ItemSize,
     measure::{directory_counts_label, measurement_warning_text, size_label},
 };
 use crate::{
@@ -29,7 +33,10 @@ use crate::{
     sidebar::PinState,
     slots::Part,
     startup::{self, UiThread},
-    test_support::{PATIENCE, fixture, hosted_with_env, in_own_process, send_key, view::idle},
+    test_support::{
+        PATIENCE, fixture, hosted, hosted_with_env, in_own_process, send_key,
+        view::{all, idle, text},
+    },
 };
 
 const MODULE: &str = "properties::tests";
@@ -590,6 +597,206 @@ fn chooser_properties_hides_open_and_pin_and_blocks_premature_accept() {
                 host.app().sidebar.pin_state(&doc_loc) == PinState::Available
                     && host.app().sidebar.pin_state(&pinned_loc) == PinState::Pinned
             );
+        },
+    );
+}
+
+fn size_fixture() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    for (folder, file, bytes) in [("alpha", "a.bin", 400), ("beta", "b.bin", 600)] {
+        fs::create_dir(root.path().join(folder)).unwrap();
+        fs::write(root.path().join(folder).join(file), vec![1u8; bytes]).unwrap();
+    }
+    fs::write(root.path().join("notes.txt"), vec![3u8; 250]).unwrap();
+    root
+}
+fn focus_view(h: &mut Offscreen) {
+    h.runtime().update(|a, tx| {
+        if let Some(view) = shell::view_focus(a) {
+            tx.focus(view, true);
+        }
+    });
+    idle(h);
+}
+fn enable_tenxer(h: &mut Offscreen) {
+    h.runtime().update(|a, _| {
+        shell::saved(a).change(|s| s.tenxer_mode = true);
+        shell::live_keys(a).follow(shell::preferences(a));
+    });
+    idle(h);
+}
+fn type_keys(h: &mut Offscreen, keys: &str) {
+    for key in keys.chars() {
+        press(h, Key::Text(key.to_string()), Mods::default());
+    }
+}
+fn wait_sized(h: &mut Offscreen) {
+    assert!(h.run_until(PATIENCE, |h| {
+        let state = &h.app().properties;
+        state.open
+            && match &state.dialog {
+                Some(Dialog::Single(single)) => {
+                    !single.spinning && single.drive_space != Some(DriveSpace::Pending)
+                }
+                Some(Dialog::Selection(selection)) => !selection.spinning,
+                None => false,
+            }
+    }));
+    idle(h);
+}
+fn shown_text(h: &Offscreen, key_end: &str) -> Option<String> {
+    h.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.ends_with(key_end)))
+        .and_then(|e| e.text)
+}
+
+#[test]
+fn size_chord_opens_the_current_folder_with_free_space_when_nothing_is_filled() {
+    hosted(
+        MODULE,
+        "size_chord_opens_the_current_folder_with_free_space_when_nothing_is_filled",
+        |mut h| {
+            let root = size_fixture();
+            enable_tenxer(&mut h);
+            open_fixture(&mut h, root.path());
+            focus_view(&mut h);
+
+            type_keys(&mut h, ";s");
+            wait_sized(&mut h);
+            let Some(Dialog::Single(single)) = &h.app().properties.dialog else {
+                panic!("the current folder's Properties should be open");
+            };
+            assert_eq!(single.location, Location::local(root.path()));
+            assert!(single.entry.is_none());
+            assert_eq!(single.size, file_size(1250));
+            let Some(DriveSpace::Known { total, available }) = single.drive_space else {
+                panic!("the folder's drive should report its space");
+            };
+            assert!(total > 0);
+            assert_eq!(row_val(&h, "FREE SPACE").text, Some(file_size(available)));
+            assert!(h.elements().iter().any(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.ends_with("-capacity-bar"))
+            }));
+        },
+    );
+}
+
+#[test]
+fn size_chord_lists_each_filled_item_and_opens_a_lone_fill_as_itself() {
+    hosted(
+        MODULE,
+        "size_chord_lists_each_filled_item_and_opens_a_lone_fill_as_itself",
+        |mut h| {
+            let root = size_fixture();
+            enable_tenxer(&mut h);
+            open_fixture(&mut h, root.path());
+            focus_view(&mut h);
+
+            // Space fills the row under the cursor and moves down.
+            type_keys(&mut h, "   ;s");
+            wait_sized(&mut h);
+            let Some(Dialog::Selection(selection)) = &h.app().properties.dialog else {
+                panic!("the filled items' Properties should be open");
+            };
+            assert_eq!(selection.size, file_size(1250));
+            let sizes: Vec<_> = selection
+                .items
+                .iter()
+                .map(|item| (item.name.as_str(), item.size))
+                .collect();
+            let known = |bytes| ItemSize::Known {
+                bytes,
+                truncated: false,
+            };
+            assert_eq!(
+                sizes,
+                [
+                    ("alpha", known(400)),
+                    ("beta", known(600)),
+                    ("notes.txt", known(250)),
+                ]
+            );
+            assert_eq!(shown_text(&h, "-item-1-size"), Some(file_size(600)));
+            press(&mut h, Key::Escape, Mods::default());
+
+            // Back at `alpha`: unfill it and `beta`, leaving only `notes.txt`.
+            type_keys(&mut h, "kk  ;s");
+            wait_sized(&mut h);
+            let Some(Dialog::Single(single)) = &h.app().properties.dialog else {
+                panic!("the one filled file's Properties should be open");
+            };
+            assert_eq!(single.name, "notes.txt");
+            assert_eq!(single.size, file_size(250));
+            assert_eq!(single.drive_space, None);
+        },
+    );
+}
+
+#[test]
+fn size_command_runs_in_regular_mode_once_bound() {
+    hosted(
+        MODULE,
+        "size_command_runs_in_regular_mode_once_bound",
+        |mut h| {
+            let root = tempfile::tempdir().unwrap();
+            fs::write(root.path().join("only.bin"), vec![7u8; 512]).unwrap();
+            open_fixture(&mut h, root.path());
+            focus_view(&mut h);
+            h.runtime().update(|a, _| {
+                shell::saved(a).change(|s| {
+                    s.keymap.default.insert(
+                        ACTIONS_SIZE.id().into(),
+                        toml::Value::Array(vec![toml::Value::String("<Control><Alt>s".into())]),
+                    );
+                });
+                shell::live_keys(a).follow(shell::preferences(a));
+            });
+            idle(&mut h);
+
+            // The load cursor on `only.bin` is not a selection.
+            press(
+                &mut h,
+                Key::Text("s".into()),
+                Mods {
+                    ctrl: true,
+                    alt: true,
+                    ..Mods::default()
+                },
+            );
+            wait_sized(&mut h);
+            let Some(Dialog::Single(single)) = &h.app().properties.dialog else {
+                panic!("the current folder's Properties should be open");
+            };
+            assert_eq!(single.location, Location::local(root.path()));
+            assert_eq!(single.size, file_size(512));
+        },
+    );
+}
+
+#[test]
+fn size_chord_in_recent_flashes_instead_of_opening() {
+    hosted(
+        MODULE,
+        "size_chord_in_recent_flashes_instead_of_opening",
+        |mut h| {
+            let recent = Location::uri("recent:///");
+            enable_tenxer(&mut h);
+            h.app().open(recent.clone());
+            assert!(h.run_until(PATIENCE, |h| {
+                h.app().browser().location_at(0) == Some(recent.clone())
+            }));
+            idle(&mut h);
+            focus_view(&mut h);
+
+            type_keys(&mut h, ";s");
+            assert!(!h.app().properties.open);
+            let flash = all(&h.tree(), &|n| n["key"] == "footer-flash")
+                .first()
+                .map(|n| text(n, "name"));
+            assert_eq!(flash.as_deref(), Some("Can’t calculate size here"));
         },
     );
 }

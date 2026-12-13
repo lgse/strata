@@ -134,8 +134,13 @@ fn test_sort_views(mut host: Offscreen) {
     press(&mut host, Key::Down, plain);
     press(&mut host, Key::Enter, plain);
     assert!(
-        host.run_until(PATIENCE, |h| sorted_by(h, 1) == Some(SortKey::Size))
-            && sorted_by(&host, 0) == Some(SortKey::Name)
+        host.run_until(PATIENCE, |h| sorted(
+            h,
+            1,
+            SortKey::Size,
+            SortDirection::Descending
+        )) && sorted_by(&host, 0) == Some(SortKey::Name),
+        "a newly chosen Size sorts largest first"
     );
     press(&mut host, Key::Escape, plain);
     assert_eq!(focused(&mut host).as_deref(), Some("columns-sort-1"));
@@ -184,11 +189,23 @@ fn test_sort_views(mut host: Offscreen) {
     switch_view(&mut host, "view-list");
     open_menu(&mut host, "list-sort");
     assert!(drawn(&host, "sort-field-duration") && drawn(&host, "sort-field-dimensions"));
+    let ascending = SortDirection::Ascending;
+    let descending = SortDirection::Descending;
     click(&mut host, "sort-field-duration");
-    assert!(host.run_until(PATIENCE, |h| sorted_by(h, depth) == Some(SortKey::Duration)));
+    assert!(host.run_until(PATIENCE, |h| sorted(
+        h,
+        depth,
+        SortKey::Duration,
+        descending
+    )));
     press(&mut host, Key::Escape, plain);
     click(&mut host, "list-sort-direction");
-    assert!(host.run_until(PATIENCE, |h| sorted(h, depth, SortDirection::Descending)));
+    assert!(host.run_until(PATIENCE, |h| sorted(h, depth, SortKey::Duration, ascending)));
+    // A heading for another field starts in that field's own direction, not the current one.
+    click(&mut host, "head-size");
+    assert!(host.run_until(PATIENCE, |h| sorted(h, depth, SortKey::Size, descending)));
+    click(&mut host, "head-name");
+    assert!(host.run_until(PATIENCE, |h| sorted(h, depth, SortKey::Name, ascending)));
 
     host.runtime().update(|app: &mut App, _| {
         shell::saved(app).change(|s| {
@@ -200,14 +217,21 @@ fn test_sort_views(mut host: Offscreen) {
     idle(&mut host);
     assert!(host.run_until(PATIENCE, |h| drawn(h, "head-duration")));
     click(&mut host, "head-duration");
-    assert!(host.run_until(PATIENCE, |h| sorted(h, depth, SortDirection::Ascending)));
+    assert!(host.run_until(PATIENCE, |h| sorted(
+        h,
+        depth,
+        SortKey::Duration,
+        descending
+    )));
+    click(&mut host, "head-duration");
+    assert!(host.run_until(PATIENCE, |h| sorted(h, depth, SortKey::Duration, ascending)));
 }
 
-fn sorted(h: &Offscreen, depth: usize, direction: SortDirection) -> bool {
+fn sorted(h: &Offscreen, depth: usize, key: SortKey, direction: SortDirection) -> bool {
     h.app()
         .browser()
         .column_preferences(depth)
-        .is_some_and(|p| p.sort_key == SortKey::Duration && p.sort_direction == direction)
+        .is_some_and(|p| p.sort() == (key, direction))
 }
 
 #[test]
@@ -251,6 +275,20 @@ fn test_recent(mut host: Offscreen) {
                 && !super::menu::stops(host.app()).contains(&FOLDERS_FIRST)
         );
     }
+    click(&mut host, "sort-field-recency");
+    assert!(
+        host.run_until(PATIENCE, |h| sorted(
+            h,
+            0,
+            SortKey::Recency,
+            SortDirection::Descending
+        )),
+        "returning to Recency lists the most recent first again"
+    );
+    idle(&mut host);
+    click(&mut host, NAME);
+    assert!(host.run_until(PATIENCE, |h| sorted_by(h, 0) == Some(SortKey::Name)));
+    idle(&mut host);
     press(&mut host, Key::End, Mods::default());
     assert_eq!(focused(&mut host).as_deref(), Some("sort-case-sensitive"));
 }

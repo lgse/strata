@@ -1637,5 +1637,9 @@
   "font_weight.medium": "中等",
   "font_weight.semibold": "半粗體",
   "font_weight.bold": "粗體",
-  "settings_keywords.terminal": "終端機 模擬器 主控台 shell 指令 提示符 自訂 自動 偵測"
+  "settings_keywords.terminal": "終端機 模擬器 主控台 shell 指令 提示符 自訂 自動 偵測",
+  "Calculate size": "計算大小",
+  "FREE SPACE": "可用空間",
+  "SELECTED ITEMS": "已選項目",
+  "+%{count} more": "另外 %{count} 項"
 }

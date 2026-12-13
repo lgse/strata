@@ -1637,5 +1637,9 @@
   "font_weight.medium": "Medio",
   "font_weight.semibold": "Semigrassetto",
   "font_weight.bold": "Grassetto",
-  "settings_keywords.terminal": "terminale emulatore console shell comando prompt personalizzato automatico rilevamento"
+  "settings_keywords.terminal": "terminale emulatore console shell comando prompt personalizzato automatico rilevamento",
+  "Calculate size": "Calcola dimensioni",
+  "FREE SPACE": "SPAZIO LIBERO",
+  "SELECTED ITEMS": "ELEMENTI SELEZIONATI",
+  "+%{count} more": "+%{count} altri"
 }

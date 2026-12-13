@@ -32,5 +32,11 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>, layer: &mut Vec<El>) -> El {
                 }),
         );
     }
-    menu.build(&cx.look.kit, layer).absolute(0.0, 0.0)
+    let before = layer.len();
+    let trigger = menu.build(&cx.look.kit, layer).absolute(0.0, 0.0);
+    if let Some(surface) = layer.get_mut(before..).and_then(|added| added.last_mut()) {
+        let taken = std::mem::replace(surface, el());
+        *surface = crate::key_preview::attach_modal_key_preview(taken);
+    }
+    trigger
 }

@@ -1637,5 +1637,9 @@
   "font_weight.medium": "Közepes",
   "font_weight.semibold": "Félkövér",
   "font_weight.bold": "Kövér",
-  "settings_keywords.terminal": "terminál emulátor konzol shell parancs parancssor egyéni automatikus felismerés"
+  "settings_keywords.terminal": "terminál emulátor konzol shell parancs parancssor egyéni automatikus felismerés",
+  "Calculate size": "Méret kiszámítása",
+  "FREE SPACE": "SZABAD HELY",
+  "SELECTED ITEMS": "KIJELÖLT ELEMEK",
+  "+%{count} more": "+%{count} további"
 }

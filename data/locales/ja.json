@@ -1637,5 +1637,9 @@
   "font_weight.medium": "ミディアム",
   "font_weight.semibold": "セミボールド",
   "font_weight.bold": "ボールド",
-  "settings_keywords.terminal": "ターミナル エミュレーター コンソール シェル コマンド プロンプト カスタム 自動 検出"
+  "settings_keywords.terminal": "ターミナル エミュレーター コンソール シェル コマンド プロンプト カスタム 自動 検出",
+  "Calculate size": "サイズを計算",
+  "FREE SPACE": "空き容量",
+  "SELECTED ITEMS": "選択した項目",
+  "+%{count} more": "ほか %{count} 件"
 }

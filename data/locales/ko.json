@@ -1637,5 +1637,9 @@
   "font_weight.medium": "중간",
   "font_weight.semibold": "약간 굵게",
   "font_weight.bold": "굵게",
-  "settings_keywords.terminal": "터미널 에뮬레이터 콘솔 셸 명령 프롬프트 사용자 지정 자동 감지"
+  "settings_keywords.terminal": "터미널 에뮬레이터 콘솔 셸 명령 프롬프트 사용자 지정 자동 감지",
+  "Calculate size": "크기 계산",
+  "FREE SPACE": "여유 공간",
+  "SELECTED ITEMS": "선택한 항목",
+  "+%{count} more": "+%{count}개 더"
 }

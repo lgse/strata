@@ -1637,5 +1637,9 @@
   "font_weight.medium": "Średnia",
   "font_weight.semibold": "Półgruba",
   "font_weight.bold": "Gruba",
-  "settings_keywords.terminal": "terminal emulator konsola powłoka wiersz poleceń niestandardowe automatyczne wykrywanie"
+  "settings_keywords.terminal": "terminal emulator konsola powłoka wiersz poleceń niestandardowe automatyczne wykrywanie",
+  "Calculate size": "Oblicz rozmiar",
+  "FREE SPACE": "WOLNE MIEJSCE",
+  "SELECTED ITEMS": "ZAZNACZONE ELEMENTY",
+  "+%{count} more": "+%{count} więcej"
 }

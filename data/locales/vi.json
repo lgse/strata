@@ -1637,5 +1637,9 @@
   "font_weight.medium": "Vừa",
   "font_weight.semibold": "Hơi đậm",
   "font_weight.bold": "Đậm",
-  "settings_keywords.terminal": "terminal trình giả lập console shell lệnh dấu nhắc tự chọn tự động phát hiện"
+  "settings_keywords.terminal": "terminal trình giả lập console shell lệnh dấu nhắc tự chọn tự động phát hiện",
+  "Calculate size": "Tính kích thước",
+  "FREE SPACE": "DUNG LƯỢNG TRỐNG",
+  "SELECTED ITEMS": "MỤC ĐÃ CHỌN",
+  "+%{count} more": "+%{count} mục nữa"
 }

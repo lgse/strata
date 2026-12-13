@@ -1637,5 +1637,9 @@
   "font_weight.medium": "Orta",
   "font_weight.semibold": "Yarı kalın",
   "font_weight.bold": "Kalın",
-  "settings_keywords.terminal": "uçbirim terminal öykünücü emülatör konsol kabuk komut istemi özel otomatik algıla"
+  "settings_keywords.terminal": "uçbirim terminal öykünücü emülatör konsol kabuk komut istemi özel otomatik algıla",
+  "Calculate size": "Boyutu hesapla",
+  "FREE SPACE": "BOŞ ALAN",
+  "SELECTED ITEMS": "SEÇİLİ ÖĞELER",
+  "+%{count} more": "+%{count} daha"
 }

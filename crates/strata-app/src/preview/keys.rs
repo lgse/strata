@@ -47,7 +47,6 @@ fn reset_zoom(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     if !app.preview.viewer.reset_zoom(tx) {
         return Outcome::Declined;
     }
-    crate::tenxer::cancel_chord(app);
     Outcome::Ran
 }
 

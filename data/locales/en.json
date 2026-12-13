@@ -1637,5 +1637,9 @@
   "font_weight.medium": "Medium",
   "font_weight.semibold": "Semibold",
   "font_weight.bold": "Bold",
-  "settings_keywords.terminal": "terminal emulator console shell command prompt custom auto detect"
+  "settings_keywords.terminal": "terminal emulator console shell command prompt custom auto detect",
+  "Calculate size": "Calculate size",
+  "FREE SPACE": "FREE SPACE",
+  "SELECTED ITEMS": "SELECTED ITEMS",
+  "+%{count} more": "+%{count} more"
 }

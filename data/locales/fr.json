@@ -1637,5 +1637,9 @@
   "font_weight.medium": "Moyen",
   "font_weight.semibold": "Demi-gras",
   "font_weight.bold": "Gras",
-  "settings_keywords.terminal": "terminal émulateur console shell commande invite personnalisé auto détection"
+  "settings_keywords.terminal": "terminal émulateur console shell commande invite personnalisé auto détection",
+  "Calculate size": "Calculer la taille",
+  "FREE SPACE": "ESPACE LIBRE",
+  "SELECTED ITEMS": "ÉLÉMENTS SÉLECTIONNÉS",
+  "+%{count} more": "+%{count} de plus"
 }
