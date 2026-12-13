@@ -55,6 +55,8 @@
   "Installed via catalog": "Zainstalowano z katalogu",
   "Integrations": "Integracje",
   "Interface font": "Czcionka interfejsu",
+  "Font weight": "Grubość czcionki",
+  "How heavy interface text looks. Headings and emphasis stay heavier than body text.": "Grubość tekstu interfejsu. Nagłówki i wyróżnienia pozostają grubsze niż zwykły tekst.",
   "It is still open in a program on this or another computer.": "Ten element jest nadal otwarty w programie na tym lub innym komputerze.",
   "Open as Administrator": "Otwórz jako administrator",
   "Items whose names change to suit this location overwrite items with the new name.": "Elementy, których nazwy zostaną dostosowane do wymagań tej lokalizacji, nadpisują elementy o takiej samej nazwie jak nazwa po zmianie.",
@@ -1244,6 +1246,7 @@
   "settings_keywords.hints": "przeglądanie klawiatura przypisania klawiszy podpowiedzi skróty lista pomoc stopka",
   "settings_keywords.import-action": "udostępnianie kopiowanie akcje folder",
   "settings_keywords.interface-font": "wygląd czcionka krój pisma rodzina typografia",
+  "settings_keywords.font-weight": "wygląd czcionka grubość pogrubienie cienka gruba typografia",
   "settings_keywords.issue": "łącza błąd opinie zgłoszenie",
   "settings_keywords.language": "język ustawienia regionalne tłumaczenie automatyczne wykrywanie ponowne uruchomienie English angielski Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar węgierski Türkçe turecki Русский",
   "settings_keywords.license": "łącza mit prawa autorskie",
@@ -1629,5 +1632,10 @@
   "The terminal emulator for opening folders and running commands.": "Emulator terminala używany do otwierania folderów i uruchamiania poleceń.",
   "The command line to start the terminal, including any arguments.": "Polecenie uruchamiające terminal wraz z argumentami.",
   "e.g. st -f mono": "np. st -f mono",
+  "font_weight.light": "Cienka",
+  "font_weight.regular": "Normalna",
+  "font_weight.medium": "Średnia",
+  "font_weight.semibold": "Półgruba",
+  "font_weight.bold": "Gruba",
   "settings_keywords.terminal": "terminal emulator konsola powłoka wiersz poleceń niestandardowe automatyczne wykrywanie"
 }

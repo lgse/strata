@@ -55,6 +55,8 @@
   "Installed via catalog": "Đã cài đặt qua danh mục",
   "Integrations": "Tích hợp",
   "Interface font": "Phông chữ giao diện",
+  "Font weight": "Độ đậm phông chữ",
+  "How heavy interface text looks. Headings and emphasis stay heavier than body text.": "Độ đậm của chữ trong giao diện. Tiêu đề và phần nhấn mạnh vẫn đậm hơn văn bản thường.",
   "It is still open in a program on this or another computer.": "Mục này vẫn đang mở trong một chương trình trên máy tính này hoặc máy tính khác.",
   "Open as Administrator": "Mở với quyền quản trị viên",
   "Items whose names change to suit this location overwrite items with the new name.": "Các mục được đổi tên cho phù hợp với vị trí này sẽ ghi đè lên các mục có tên mới đó.",
@@ -1244,6 +1246,7 @@
   "settings_keywords.hints": "duyệt bàn phím phím tắt gợi ý tham khảo trợ giúp chân trang",
   "settings_keywords.import-action": "chia sẻ sao chép hành động thư mục",
   "settings_keywords.interface-font": "giao diện phông chữ kiểu chữ họ chữ typography",
+  "settings_keywords.font-weight": "giao diện phông chữ độ đậm đậm mảnh dày kiểu chữ",
   "settings_keywords.issue": "liên kết lỗi phản hồi",
   "settings_keywords.language": "ngôn ngữ dịch tự động phát hiện khởi động lại",
   "settings_keywords.license": "liên kết bản quyền",
@@ -1629,5 +1632,10 @@
   "The terminal emulator for opening folders and running commands.": "Trình giả lập terminal dùng để mở thư mục và chạy lệnh.",
   "The command line to start the terminal, including any arguments.": "Dòng lệnh để khởi động terminal, bao gồm mọi đối số.",
   "e.g. st -f mono": "ví dụ: st -f mono",
+  "font_weight.light": "Mảnh",
+  "font_weight.regular": "Thường",
+  "font_weight.medium": "Vừa",
+  "font_weight.semibold": "Hơi đậm",
+  "font_weight.bold": "Đậm",
   "settings_keywords.terminal": "terminal trình giả lập console shell lệnh dấu nhắc tự chọn tự động phát hiện"
 }

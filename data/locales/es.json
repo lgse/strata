@@ -55,6 +55,8 @@
   "Installed via catalog": "Instalado desde el catálogo",
   "Integrations": "Integraciones",
   "Interface font": "Fuente de la interfaz",
+  "Font weight": "Grosor de la fuente",
+  "How heavy interface text looks. Headings and emphasis stay heavier than body text.": "El grosor del texto de la interfaz. Los encabezados y el texto destacado siguen siendo más gruesos que el texto normal.",
   "It is still open in a program on this or another computer.": "El elemento sigue abierto en un programa de este u otro equipo.",
   "Open as Administrator": "Abrir como administrador",
   "Items whose names change to suit this location overwrite items with the new name.": "Los elementos cuyo nombre cambia para adaptarse a esta ubicación sobrescriben los que tengan el nombre nuevo.",
@@ -1244,6 +1246,7 @@
   "settings_keywords.hints": "navegación teclado atajos combinaciones pistas referencia ayuda pie",
   "settings_keywords.import-action": "compartir copiar acciones carpeta",
   "settings_keywords.interface-font": "apariencia fuente tipografía familia letra",
+  "settings_keywords.font-weight": "apariencia fuente grosor negrita fina gruesa tipografía",
   "settings_keywords.issue": "enlaces error comentarios",
   "settings_keywords.language": "idioma lenguaje traducción detectar automáticamente reiniciar configuración regional",
   "settings_keywords.license": "enlaces derechos de autor",
@@ -1629,5 +1632,10 @@
   "The terminal emulator for opening folders and running commands.": "El emulador de terminal para abrir carpetas y ejecutar comandos.",
   "The command line to start the terminal, including any arguments.": "La línea de comandos para iniciar el terminal, incluidos los argumentos.",
   "e.g. st -f mono": "p. ej. st -f mono",
+  "font_weight.light": "Fina",
+  "font_weight.regular": "Normal",
+  "font_weight.medium": "Media",
+  "font_weight.semibold": "Seminegrita",
+  "font_weight.bold": "Negrita",
   "settings_keywords.terminal": "terminal emulador consola shell comando indicador personalizado auto detección"
 }

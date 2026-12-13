@@ -55,6 +55,8 @@
   "Installed via catalog": "Instalado pelo catálogo",
   "Integrations": "Integrações",
   "Interface font": "Fonte da interface",
+  "Font weight": "Peso da fonte",
+  "How heavy interface text looks. Headings and emphasis stay heavier than body text.": "A espessura do texto da interface. Títulos e destaques continuam mais grossos que o texto normal.",
   "It is still open in a program on this or another computer.": "O item ainda está aberto em um programa neste ou em outro computador.",
   "Open as Administrator": "Abrir como administrador",
   "Items whose names change to suit this location overwrite items with the new name.": "Itens cujo nome muda para se adequar a este local sobrescrevem itens com o novo nome.",
@@ -1244,6 +1246,7 @@
   "settings_keywords.hints": "navegação teclado atalhos teclas dicas referência ajuda rodapé",
   "settings_keywords.import-action": "compartilhar copiar ações pasta",
   "settings_keywords.interface-font": "aparência fonte tipo família tipografia",
+  "settings_keywords.font-weight": "aparência fonte peso negrito leve fino grosso tipografia",
   "settings_keywords.issue": "links bug erro feedback",
   "settings_keywords.language": "idioma língua tradução detectar automaticamente reiniciar localidade",
   "settings_keywords.license": "links direitos autorais",
@@ -1629,5 +1632,10 @@
   "The terminal emulator for opening folders and running commands.": "O emulador de terminal para abrir pastas e executar comandos.",
   "The command line to start the terminal, including any arguments.": "A linha de comando para iniciar o terminal, incluindo os argumentos.",
   "e.g. st -f mono": "p. ex. st -f mono",
+  "font_weight.light": "Leve",
+  "font_weight.regular": "Regular",
+  "font_weight.medium": "Médio",
+  "font_weight.semibold": "Seminegrito",
+  "font_weight.bold": "Negrito",
   "settings_keywords.terminal": "terminal emulador console shell comando prompt personalizado automático detectar"
 }

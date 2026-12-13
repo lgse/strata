@@ -55,6 +55,8 @@
   "Installed via catalog": "Installé depuis le catalogue",
   "Integrations": "Intégrations",
   "Interface font": "Police de l’interface",
+  "Font weight": "Graisse de la police",
+  "How heavy interface text looks. Headings and emphasis stay heavier than body text.": "L’épaisseur du texte de l’interface. Les titres et les mises en valeur restent plus gras que le texte courant.",
   "It is still open in a program on this or another computer.": "L’élément est encore ouvert dans un programme, sur cet ordinateur ou sur un autre.",
   "Open as Administrator": "Ouvrir en tant qu’administrateur",
   "Items whose names change to suit this location overwrite items with the new name.": "Les éléments dont le nom change pour convenir à cet emplacement écrasent ceux qui portent le nouveau nom.",
@@ -1244,6 +1246,7 @@
   "settings_keywords.hints": "navigation clavier raccourcis touches indications référence aide pied de page",
   "settings_keywords.import-action": "partager copier actions dossier",
   "settings_keywords.interface-font": "apparence police caractère famille typographie",
+  "settings_keywords.font-weight": "apparence police graisse gras léger épais typographie",
   "settings_keywords.issue": "liens bogue commentaires",
   "settings_keywords.language": "langue langage traduction détection automatique redémarrer paramètres régionaux",
   "settings_keywords.license": "liens droits d’auteur",
@@ -1629,5 +1632,10 @@
   "The terminal emulator for opening folders and running commands.": "L’émulateur de terminal pour ouvrir des dossiers et exécuter des commandes.",
   "The command line to start the terminal, including any arguments.": "La ligne de commande pour démarrer le terminal, avec ses arguments.",
   "e.g. st -f mono": "p. ex. st -f mono",
+  "font_weight.light": "Léger",
+  "font_weight.regular": "Normal",
+  "font_weight.medium": "Moyen",
+  "font_weight.semibold": "Demi-gras",
+  "font_weight.bold": "Gras",
   "settings_keywords.terminal": "terminal émulateur console shell commande invite personnalisé auto détection"
 }

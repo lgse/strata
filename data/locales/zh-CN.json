@@ -55,6 +55,8 @@
   "Installed via catalog": "通过目录安装",
   "Integrations": "集成",
   "Interface font": "界面字体",
+  "Font weight": "字体粗细",
+  "How heavy interface text looks. Headings and emphasis stay heavier than body text.": "界面文字的粗细。标题和强调文字始终比正文更粗。",
   "It is still open in a program on this or another computer.": "该项目仍在本机或其他计算机上的程序中打开。",
   "Open as Administrator": "以管理员身份打开",
   "Items whose names change to suit this location overwrite items with the new name.": "为适应此位置而更改名称的项目会覆盖使用新名称的项目。",
@@ -1244,6 +1246,7 @@
   "settings_keywords.hints": "浏览 键盘 快捷键 按键 提示 参考 帮助 底栏",
   "settings_keywords.import-action": "导入 共享 分享 复制 操作 文件夹",
   "settings_keywords.interface-font": "外观 字体 字型 字族 排版",
+  "settings_keywords.font-weight": "外观 字体 粗细 字重 粗体 细体 排版",
   "settings_keywords.issue": "链接 问题 bug 反馈 报告",
   "settings_keywords.language": "语言 区域 翻译 自动检测 重启 简体中文 中文 English Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Türkçe Turkish Русский 界面语言 显示语言",
   "settings_keywords.license": "链接 许可证 协议 mit 版权",
@@ -1629,5 +1632,10 @@
   "The terminal emulator for opening folders and running commands.": "用于打开文件夹和运行命令的终端模拟器。",
   "The command line to start the terminal, including any arguments.": "启动终端的命令行，包括任何参数。",
   "e.g. st -f mono": "例如：st -f mono",
+  "font_weight.light": "细体",
+  "font_weight.regular": "常规",
+  "font_weight.medium": "中等",
+  "font_weight.semibold": "半粗体",
+  "font_weight.bold": "粗体",
   "settings_keywords.terminal": "终端 模拟器 控制台 shell 命令 提示符 自定义 自动 检测"
 }

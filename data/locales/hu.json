@@ -55,6 +55,8 @@
   "Installed via catalog": "Katalógusból telepítve",
   "Integrations": "Integrációk",
   "Interface font": "Felület betűkészlete",
+  "Font weight": "Betűvastagság",
+  "How heavy interface text looks. Headings and emphasis stay heavier than body text.": "A felület szövegének vastagsága. A címsorok és a kiemelések vastagabbak maradnak a szövegtörzsnél.",
   "It is still open in a program on this or another computer.": "Még nyitva van egy programban ezen vagy egy másik számítógépen.",
   "Open as Administrator": "Megnyitás rendszergazdaként",
   "Items whose names change to suit this location overwrite items with the new name.": "Azon elemek, amelyeknek a neve ehhez a helyhez igazodik, felülírják az új nevű elemeket.",
@@ -1244,6 +1246,7 @@
   "settings_keywords.hints": "tallózás billentyűzet gyorsbillentyűk tippek súgó hivatkozás lábléc",
   "settings_keywords.import-action": "megosztás másolás műveletek mappa",
   "settings_keywords.interface-font": "megjelenés betűkészlet betűtípus betűcsalád tipográfia",
+  "settings_keywords.font-weight": "megjelenés betűkészlet vastagság félkövér vékony vastag tipográfia",
   "settings_keywords.issue": "hivatkozások hiba visszajelzés",
   "settings_keywords.language": "területi beállítások fordítás automatikus felismerés újraindítás English Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Русский",
   "settings_keywords.license": "hivatkozások mit szerzői jog",
@@ -1629,5 +1632,10 @@
   "The terminal emulator for opening folders and running commands.": "A mappák megnyitásához és parancsok futtatásához használt terminálemulátor.",
   "The command line to start the terminal, including any arguments.": "A terminál indítására szolgáló parancssor, az argumentumaival együtt.",
   "e.g. st -f mono": "pl. st -f mono",
+  "font_weight.light": "Vékony",
+  "font_weight.regular": "Normál",
+  "font_weight.medium": "Közepes",
+  "font_weight.semibold": "Félkövér",
+  "font_weight.bold": "Kövér",
   "settings_keywords.terminal": "terminál emulátor konzol shell parancs parancssor egyéni automatikus felismerés"
 }
