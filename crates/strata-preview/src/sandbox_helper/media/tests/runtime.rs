@@ -7,6 +7,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+use super::{Decoder, Header, MediaPreviewSize, Packet};
+
 const TEST_NAME: &str = "sandbox_helper::media::tests::runtime::media_runtime_overrides_decode_without_prlimit_or_nice_on_path";
 const HELPER_REQUEST: &str = "STRATA_TEST_MEDIA_RUNTIME_REQUEST";
 
@@ -123,4 +125,42 @@ fn media_runtime_overrides_decode_without_prlimit_or_nice_on_path() {
             assert_eq!(n, exp);
         }
     }
+}
+
+#[test]
+fn known_audio_duration_decodes_a_seek_without_ffprobe() {
+    let dir = tempfile::tempdir().expect("dir");
+    let root = dir.path();
+    let (flac, out, bin) = (root.join("t.flac"), root.join("o"), root.join("bin"));
+    super::ff("-f lavfi -i sine=frequency=440:duration=2", &flac);
+    fs::create_dir(&bin).expect("bin");
+    symlink(program("ffmpeg"), bin.join("ffmpeg")).expect("ffmpeg");
+    script(&bin.join("ffprobe"), "exit 1");
+    let helper = |known: Option<&str>| {
+        let (input, output) = (flac.to_str().expect("in"), out.to_str().expect("out"));
+        let mut args = vec!["preview-audio", input, output, "520x800", "software", "30"];
+        args.extend(known);
+        Command::new(std::env::current_exe().expect("exe"))
+            .args(["--exact", TEST_NAME, "--nocapture"])
+            .env(HELPER_REQUEST, serde_json::to_string(&args).expect("json"))
+            .env("PATH", &bin)
+            .env("STRATA_SANDBOX_PRLIMIT", program("prlimit"))
+            .stdout(Stdio::null())
+            .status()
+            .expect("spawn")
+            .success()
+    };
+    assert!(
+        !helper(None),
+        "without a known duration the failing probe must fail the seek"
+    );
+    assert!(helper(Some("2000000")));
+    let bytes = fs::read(&out).expect("out");
+    let mut r = bytes.as_slice();
+    let h = Header::read(&mut r, MediaPreviewSize::new(520, 800), 30).expect("hdr");
+    assert!(h.audio && h.width == 0 && h.duration_us == 2_000_000);
+    assert!(matches!(
+        Decoder::new(h).read(&mut r).expect("frame"),
+        Packet::Frame(f) if f.tick == 30 && f.samples.iter().any(|&s| s != 0)
+    ));
 }

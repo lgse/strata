@@ -255,6 +255,74 @@ fn external_reload_skips_own_saves_and_handles_in_flight_and_lock_races() {
 }
 
 #[test]
+fn overlapping_saves_do_not_reload_our_own_changes() {
+    isolated(
+        "overlapping_saves_do_not_reload_our_own_changes",
+        Some(COMPLETE),
+        || {
+            let (mut p, r, mut s) = load_rune();
+            p.show_hidden = true;
+            let first = s.commit_rune(&p, r).save.expect("ok");
+            writer::settle();
+            p.folder_peeking = true;
+            let second = s.commit_rune(&p, r).save.expect("ok");
+            writer::settle();
+            assert!(matches!(finish(&mut s, first), SaveOutcome::Superseded));
+            assert!(matches!(finish(&mut s, second), SaveOutcome::Saved));
+            assert!(is_unchanged(&mut s, &p, r));
+
+            // Coalesced writes can also report their completions in reverse order.
+            let held = writer::hold();
+            p.group_by_type = true;
+            let first = s.commit_rune(&p, r).save.expect("ok");
+            p.folder_peeking = false;
+            let second = s.commit_rune(&p, r).save.expect("ok");
+            drop(held);
+            assert!(matches!(finish(&mut s, second), SaveOutcome::Saved));
+            assert!(matches!(finish(&mut s, first), SaveOutcome::Superseded));
+            assert!(is_unchanged(&mut s, &p, r));
+            assert_eq!(saved_bool("folder_peeking"), Some(false));
+        },
+    );
+}
+
+#[test]
+fn external_edit_between_overlapping_saves_reloads_after_unrelated_commit() {
+    isolated(
+        "external_edit_between_overlapping_saves_reloads_after_unrelated_commit",
+        Some(COMPLETE),
+        || {
+            let (mut p, r, mut s) = load_rune();
+            p.show_hidden = true;
+            let first = s.commit_rune(&p, r).save.expect("ok");
+            writer::settle();
+
+            replace_file("mode = \"theme\"\ntheme = \"nord\"\nshow_hidden = true\n");
+            p.folder_peeking = true;
+            let second = s.commit_rune(&p, r).save.expect("ok");
+            writer::settle();
+
+            p.group_by_type = true;
+            let third = s.commit_rune(&p, r).save.expect("ok");
+            writer::settle();
+
+            assert!(matches!(finish(&mut s, first), SaveOutcome::Superseded));
+            assert!(matches!(finish(&mut s, third), SaveOutcome::Saved));
+            assert!(matches!(finish(&mut s, second), SaveOutcome::Superseded));
+            assert_ne!(p.theme, "nord");
+            let (p, r) = reload_ok(&mut s, &p, r);
+            assert!(
+                p.theme == "nord"
+                    && p.show_hidden
+                    && p.folder_peeking
+                    && p.group_by_type
+                    && is_unchanged(&mut s, &p, r)
+            );
+        },
+    );
+}
+
+#[test]
 fn unreadable_and_deleted_settings_protect_disk_warn_once_and_recover() {
     isolated(
         "unreadable_and_deleted_settings_protect_disk_warn_once_and_recover",

@@ -12,6 +12,8 @@ catalog! {
         MEDIA_MUTE: Command "media_mute" = Binding::ctrl_alt(Key::m);
         MEDIA_PREVIOUS: Command "media_previous" = Binding::ctrl_alt(Key::less);
         MEDIA_NEXT: Command "media_next" = Binding::ctrl_alt(Key::greater);
+        /// In an archive's preview: extract the selected items to a chosen folder.
+        EXTRACT_PICKED: Command "extract_picked" = Binding::ctrl(Key::e);
     }
     tenxer_only {
         // Without Ctrl+Alt, where the preview shows audio or video.

@@ -425,22 +425,15 @@ impl JobService {
             .count();
         for index in 0..jobs.len() {
             let mode = jobs[index].definition.run.mode;
-            let needs_dispatch = match jobs[index].status {
-                JobStatus::Queued => {
-                    if running >= MAX_CONCURRENT_JOBS {
-                        continue;
-                    }
-                    true
-                }
+            let was_running = match jobs[index].status {
+                JobStatus::Queued if running < MAX_CONCURRENT_JOBS => false,
                 JobStatus::Running if !jobs[index].in_flight => true,
-                _ => false,
+                _ => continue,
             };
-            if !needs_dispatch {
-                continue;
-            }
             let chunk = match next_invocation(mode, &jobs[index].inputs, jobs[index].cursor) {
                 Some(chunk) => chunk,
                 None => {
+                    running -= usize::from(was_running);
                     jobs[index].status = if jobs[index].progress.failed_items > 0 {
                         JobStatus::Failed
                     } else {
@@ -470,7 +463,7 @@ impl JobService {
             if jobs[index].progress.total_items == 0 {
                 jobs[index].progress.total_items = chunk.position.map_or(1, |(_, total)| total);
             }
-            running += usize::from(jobs[index].status == JobStatus::Running);
+            running += usize::from(!was_running);
             changed = true;
         }
         changed

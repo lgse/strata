@@ -68,13 +68,7 @@ pub(crate) fn footer_counts(app: &App) -> Option<FilterCounts> {
         && let Some(column) = open.place.listing(app, open.depth)
     {
         let total = column.len();
-        let folders = (0..total)
-            .filter(|&index| {
-                column
-                    .row_at(index)
-                    .is_some_and(crate::listing::Row::is_folder)
-            })
-            .count();
+        let folders = column.shown_folders();
         return Some(FilterCounts {
             files: total - folders,
             folders,

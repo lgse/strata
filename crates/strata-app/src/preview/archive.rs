@@ -88,6 +88,8 @@ fn archive_view(
     ArchiveView::new(get, get_mut, |app: &App| &app.look)
         .letters(letters)
         .before_keys(commands::before_view)
+        .on_pick(crate::archive::members::on_pick)
+        .on_drag_phase(|app: &mut App, d, key, tx| crate::dnd::drag_phase(app, d, key, tx))
         .on_leave(|app: &mut App, tx| {
             super::return_to_files(app);
             tx.wake_after(std::time::Duration::ZERO);

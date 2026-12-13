@@ -202,6 +202,25 @@ signed values. It needs no GitHub CLI or account, and it stops instead of fallin
 back to a checksum when a release is unsigned or verification fails. The binary
 is installed per-user at `~/.local/bin/strata`.
 
+If another program also uses `strata`, check `ls -l ~/.local/bin/strata` before
+reinstalling. Both scripts stop at a symlink (even a broken one) or an executable
+they don't recognize as the file manager. Move the conflicting file or link to
+an unused name first. A shell alias alone won't protect the file on disk.
+
+For example, [Strata Terminal](https://github.com/Niko1221/Strata) supports
+`STRATA_BIN_DIR`. Set it **each time you run the Terminal installer** to keep
+its launcher separate. Save the Terminal project's installer as
+`strata-terminal-install.sh`, then run:
+
+```bash
+STRATA_BIN_DIR="$HOME/.local/strata-ai/bin" sh ./strata-terminal-install.sh
+```
+
+Launch Terminal with `~/.local/strata-ai/bin/strata`. If Terminal already
+replaced the file manager, verify that `~/.local/bin/strata` is Terminal's
+symlink, rename it to an unused name such as `~/.local/bin/strata-ai`, then
+reinstall the file manager.
+
 Every release also publishes `install.sh` and `install.sh.sha256` as attested
 release assets. To run the installer that shipped with the latest release instead
 of the copy on `main`:
@@ -248,8 +267,11 @@ access, follow [Connecting phones](#connecting-phones) after installation.
 `uninstall.sh` removes what `install.sh` installed: the binary, launcher entry,
 icon, FileManager1 service, Omarchy file-manager shortcuts, and the portal and
 udiskie integrations it enabled. It asks before changing anything, and keeps
-your settings and files unless you pass `--purge`. Use `--dry-run` to preview
-the plan and `--yes` to skip the confirmation. Installs owned by a package
+your settings and files unless you pass `--purge`. Use `--dry-run --purge` to
+preview the exact file list. Purging removes known file-manager settings, state
+and cache files, not entire `strata` directories. It leaves custom themes,
+actions, providers, symlinked settings and unrelated files in place.
+Use `--yes` to skip the confirmation. Installs owned by a package
 manager (COPR, AUR, Nix) are refused with a hint to remove them there.
 
 ```bash
@@ -383,8 +405,9 @@ key; pick the one whose `key_id` is the SHA-256 of your key's raw bytes. The
 packagers, and `gh attestation verify "$archive" --repo lgse/strata` remains an
 optional extra check, but neither replaces the signed manifest.
 
-Every verification you run must succeed. Extract the archive, install the binary,
-and confirm it starts:
+Every verification you run must succeed. Before installing manually, check
+that `~/.local/bin/strata` is absent or is your existing file manager. The
+`install` command below will replace any other program at that path.
 
 ```bash
 tar -xzf "$archive"
@@ -403,7 +426,12 @@ Download the matching `strata-<version>-<target>.debug` asset from the same rele
 
 In-app updates verify [signed release manifests](docs/signed-updates.md) inside Strata, without `gh`, a GitHub account, or a token. Releases published before signed manifests were introduced require manual installation; the updater never falls back to checksum-only verification.
 
-For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and `install` steps for a newer release. An in-app update also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update restarts the portal frontend so subsequent dialogs use the newly installed build. Package-managed installations are updated only by their system package manager. To remove a per-user installation, run `strata --uninstall-udiskie-unlock` before deleting the binary if you opted into encrypted-volume unlock, then:
+For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and `install` steps for a newer release. An in-app update also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update restarts the portal frontend so subsequent dialogs use the newly installed build. Package-managed installations are updated only by their system package manager.
+
+For a per-user installation, prefer the [uninstaller](#uninstalling). To remove
+it manually, first verify that `~/.local/bin/strata` is still the file manager.
+Run `~/.local/bin/strata --uninstall-udiskie-unlock` if you opted into
+encrypted-volume unlock, then:
 
 ```bash
 rm -f ~/.local/bin/strata \

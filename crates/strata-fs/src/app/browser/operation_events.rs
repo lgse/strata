@@ -44,6 +44,7 @@ struct OperationContext {
 struct LocationChanges {
     deleting: bool,
     moving: bool,
+    relocated: RefCell<HashSet<(Location, Location)>>,
     removed: RefCell<HashSet<Location>>,
     restored: RefCell<HashSet<Location>>,
     trashed: RefCell<HashMap<Location, ItemIdentity>>,
@@ -233,6 +234,7 @@ impl Browser {
             location_changes: LocationChanges {
                 deleting: self.deletion_operation.get(),
                 moving: self.transfer_operation.get() == Some(true),
+                relocated: RefCell::default(),
                 removed: RefCell::default(),
                 restored: RefCell::default(),
                 trashed: RefCell::default(),
@@ -270,11 +272,20 @@ impl Browser {
         match event {
             OperationEvent::ItemMoved {
                 from, to, merged, ..
-            } => self.emit(BrowserEvent::ItemRelocated {
-                from: from.clone(),
-                to: to.clone(),
-                merged: *merged,
-            }),
+            } => {
+                // Replaying a replacement would clear the settings we just moved.
+                if changes
+                    .relocated
+                    .borrow_mut()
+                    .insert((from.clone(), to.clone()))
+                {
+                    self.emit(BrowserEvent::ItemRelocated {
+                        from: from.clone(),
+                        to: to.clone(),
+                        merged: *merged,
+                    });
+                }
+            }
             OperationEvent::ItemTrashed {
                 location, identity, ..
             } => {
