@@ -463,8 +463,8 @@ while the sidebar, header, a preview control, a text field, a menu, or a dialog
 has the keyboard cancels the chord instead. Sidebar keycaps
 appear on Home (**h**), Downloads (**d**), Trash (**t**), Network (**n**),
 Recent (**r**), Documents (**k**), Pictures (**p**), Videos (**v**), and
-visible pinned rows (**1**–**9** in display order: PINNED's, then each
-section's of your own). **,**, **c**, and **;** show
+visible pinned rows (**1**–**9** in display order: PINNED's, then those of
+each section of your own). **,**, **c**, and **;** show
 the same kind of list (sort options / copy path or name / matching custom
 actions) while armed. The second key completes only that chord: **, a** /
 **, m** / **, s** / **, e** sort instead of create / search, and search-result
@@ -484,7 +484,7 @@ actions) while armed. The second key completes only that chord: **, a** /
 | **k** | Documents. Missing: `No Documents folder`. |
 | **p** | Pictures. Missing: `No Pictures folder`. |
 | **v** | Videos. Missing: `No Videos folder`. |
-| **1**–**9** | Visible pinned rows in sidebar order: PINNED's, then each section's of your own. Missing: `No pin N`. |
+| **1**–**9** | Visible pinned rows in sidebar order: PINNED's, then those of each section of your own. Missing: `No pin N`. |
 | **+** / **-** | Pin / unpin the folder under the cursor, or the focused pane's folder when the cursor is on a file or the pane is empty |
 | **Space** | Footer `go ›` — pick a folder with the [folder picker](#folder-picker), or type a path or URI |
 | **Esc** | Cancel |
