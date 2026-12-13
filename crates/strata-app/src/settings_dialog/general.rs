@@ -402,8 +402,13 @@ fn default_sort_key_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
                 .into_iter()
                 .map(|(label, key)| {
                     ChoiceOption::new(tr(label), current_key == key, move |app, tx| {
-                        let (_, dir, cmp) =
+                        let (previous, dir, cmp) =
                             sort_preferences(shell::preferences(app)).sort_options();
+                        let dir = if previous == key {
+                            dir
+                        } else {
+                            key.natural_direction()
+                        };
                         folder_views::set_default_sort(app, (key, dir, cmp), tx);
                     })
                 })

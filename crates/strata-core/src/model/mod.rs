@@ -649,6 +649,16 @@ impl SortKey {
         matches!(self, Self::Size | Self::Modified | Self::Created)
     }
 
+    /// The direction a newly chosen field sorts in: largest, newest, and longest first.
+    pub fn natural_direction(self) -> SortDirection {
+        match self {
+            Self::Size | Self::Modified | Self::Created | Self::Duration | Self::Dimensions => {
+                SortDirection::Descending
+            }
+            _ => SortDirection::Ascending,
+        }
+    }
+
     pub fn from_stored(value: &str) -> Option<Self> {
         match value {
             "name" => Some(Self::Name),

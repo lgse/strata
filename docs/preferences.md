@@ -177,6 +177,13 @@ other fields. Selecting the checked sort field again switches to Unsorted, which
 has no row of its own. The menu stays open while options change; press Escape or
 click outside it to dismiss it.
 
+A newly chosen field starts in its own direction: Name, Type and Extension
+ascending, and Size, Modified, Created, Duration and Dimensions descending, so the
+largest, newest and longest come first. This applies to the sort menu, a List
+heading and the **Default sort** field in Settings; the direction button or a
+second click on the heading reverses it. The 10xer sort chords name their
+direction themselves, and a saved sort keeps the direction it was saved with.
+
 Extension uses the final suffix, so `archive.tar.gz` sorts under `gz`; dotfiles
 such as `.gitignore` and extensionless files have no extension. Created uses birth
 time, with unavailable times last in either direction. Unsorted follows directory
