@@ -192,7 +192,7 @@ struct ParseLimits {
     table_columns: usize,
     markup: usize,
     time: Duration,
-    /// Past the event budget, keep the blocks parsed so far instead of failing.
+    /// HTML only: past the event budget, keep the blocks parsed so far instead of failing.
     keep_prefix: bool,
 }
 

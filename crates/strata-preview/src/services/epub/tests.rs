@@ -181,8 +181,8 @@ fn epub_budget_missing_chapters_and_invalid_packages() {
 
 #[test]
 fn epub_dense_markup_past_the_event_budget_previews_its_opening() {
-    // Annotated game moves: well under the byte budget, but five parser
-    // events per line, so the whole book overruns the event budget.
+    // Well under the byte budget, but every move line costs several parser
+    // events, so the whole book overruns the event budget.
     let moves: String = (0..8_000)
         .map(|index| format!("<p><b>{index}.</b> e4 e5</p>"))
         .collect();
@@ -214,15 +214,19 @@ fn epub_dense_markup_past_the_event_budget_previews_its_opening() {
         1
     );
 
-    let office = read_document(&path)
-        .expect("extracted")
+    // DOCX and ODT share this path; a document cut at both budgets says so once.
+    let mut both = read_document(&path).expect("extracted");
+    both.truncated = true;
+    let office = both
         .into_document(&Cancellation::default())
         .expect("office documents keep their opening too");
-    assert!(
+    assert_eq!(
         office
             .warnings
             .iter()
-            .any(|warning| warning.contains("size budget"))
+            .filter(|warning| warning.contains("size budget"))
+            .count(),
+        1
     );
 }
 
