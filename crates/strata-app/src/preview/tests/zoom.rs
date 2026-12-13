@@ -224,6 +224,28 @@ hosted_test!(only_picture_previews_offer_rotation, |h| {
 });
 
 hosted_test!(
+    turning_a_zoomed_picture_drops_its_pending_sharper_render,
+    |h| {
+        let p = Recorded::default();
+        install(&mut h, &p);
+        let _dir = show_image(&mut h, Some((6000, 4500)));
+        let asked = p.count();
+        focus_key(&mut h, ROTATE_RIGHT);
+        let (x, y) = element_center(&mut h, PICTURE);
+        // The clock stands still between the zoom and the turn, so the render cannot settle first.
+        for _ in 0..4 {
+            h.runtime()
+                .wheel_event(WheelEvent::new(0.0, 120.0).at(x, y).mods(CTRL));
+            h.step_virtual(0.0);
+        }
+        assert_eq!(image(&h).viewport.mode(), Mode::Free);
+        key(&mut h, Key::Enter);
+        assert_eq!(image(&h).viewport.content(), Some([600.0, 800.0]));
+        assert!(!h.run_until(QUIET, |_| p.count() > asked));
+    }
+);
+
+hosted_test!(
     zoomed_images_ask_once_for_a_sharper_render_within_the_cap,
     |h| {
         let p = Recorded::default();
