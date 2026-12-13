@@ -275,6 +275,20 @@ fn test_recent(mut host: Offscreen) {
                 && !super::menu::stops(host.app()).contains(&FOLDERS_FIRST)
         );
     }
+    click(&mut host, "sort-field-recency");
+    assert!(
+        host.run_until(PATIENCE, |h| sorted(
+            h,
+            0,
+            SortKey::Recency,
+            SortDirection::Descending
+        )),
+        "returning to Recency lists the most recent first again"
+    );
+    idle(&mut host);
+    click(&mut host, NAME);
+    assert!(host.run_until(PATIENCE, |h| sorted_by(h, 0) == Some(SortKey::Name)));
+    idle(&mut host);
     press(&mut host, Key::End, Mods::default());
     assert_eq!(focused(&mut host).as_deref(), Some("sort-case-sensitive"));
 }

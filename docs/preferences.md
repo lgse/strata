@@ -179,7 +179,8 @@ click outside it to dismiss it.
 
 A newly chosen field starts in its own direction: Name, Type and Extension
 ascending, and Size, Modified, Created, Duration and Dimensions descending, so the
-largest, newest and longest come first. This applies to the sort menu, a List
+largest, newest and longest come first; Recency, in Recent, starts with the most
+recently used. This applies to the sort menu, a List
 heading and the **Default sort** field in Settings; the direction button or a
 second click on the heading reverses it. The 10xer sort chords name their
 direction themselves, and a saved sort keeps the direction it was saved with.

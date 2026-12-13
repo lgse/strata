@@ -652,10 +652,15 @@ impl SortKey {
     /// The direction a newly chosen field sorts in: largest, newest, and longest first.
     pub fn natural_direction(self) -> SortDirection {
         match self {
-            Self::Size | Self::Modified | Self::Created | Self::Duration | Self::Dimensions => {
-                SortDirection::Descending
+            Self::Recency
+            | Self::Size
+            | Self::Modified
+            | Self::Created
+            | Self::Duration
+            | Self::Dimensions => SortDirection::Descending,
+            Self::DeviceOrder | Self::Name | Self::Type | Self::Extension | Self::Unsorted => {
+                SortDirection::Ascending
             }
-            _ => SortDirection::Ascending,
         }
     }
 
