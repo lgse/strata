@@ -89,11 +89,6 @@ impl ImageViewer {
         })
     }
 
-    pub(super) fn with_picture_rotation(mut self, enabled: bool) -> Self {
-        self.rotatable = enabled;
-        self
-    }
-
     pub(super) fn reset(&mut self) {
         let _ = self.viewport.reset();
         if let Some(sharpen) = &mut self.sharpen {
