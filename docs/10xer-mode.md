@@ -458,7 +458,9 @@ folder flashes `Nothing to open`.
 
 Press **g**, then a second key. The chord stays armed while the footer **g-**
 pill is showing beside the **10X** pill, and a panel over the pill lists the valid second keys; it
-never takes focus, so the next key still completes the chord. Sidebar keycaps
+never takes focus, so the next key still completes the chord. A key pressed
+while the sidebar, header, a preview control, a text field, a menu, or a dialog
+has the keyboard cancels the chord instead. Sidebar keycaps
 appear on Home (**h**), Downloads (**d**), Trash (**t**), Network (**n**),
 Recent (**r**), Documents (**k**), Pictures (**p**), Videos (**v**), and
 visible PINNED rows (**1**–**9** in display order). **,**, **c**, and **;** show

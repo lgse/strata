@@ -258,6 +258,10 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     None
 }
 
+pub(crate) fn has_armed_chord(app: &App) -> bool {
+    app.tenxer.armed.is_some() || app.tenxer.bookmark_pending
+}
+
 /// Cancels any armed chord on `app`.
 pub(crate) fn cancel_chord(app: &mut App) -> bool {
     let pending = std::mem::replace(&mut app.tenxer.bookmark_pending, false);
