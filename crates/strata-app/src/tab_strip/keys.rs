@@ -59,7 +59,6 @@ fn number(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     let Some(index) = call.press.and_then(numbered) else {
         return Outcome::Declined;
     };
-    crate::tenxer::cancel_chord(app);
     if let Some(&key) = tabs(app).get(index) {
         select(app, key, tx);
     }
@@ -67,7 +66,6 @@ fn number(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
 }
 
 fn ran(app: &mut App, act: impl FnOnce(&mut App)) -> Outcome {
-    crate::tenxer::cancel_chord(app);
     act(app);
     Outcome::Ran
 }
