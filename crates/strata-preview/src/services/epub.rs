@@ -15,8 +15,8 @@ use crate::sandbox::Cancellation;
 
 use super::{
     document::{
-        DOCUMENT_INPUT_LIMIT, Document, DocumentBlock, DocumentKind, DocumentLayout, DocumentMedia,
-        DocumentUnitKind, ParsedDocument, has_web_scheme, layout_document, parse_document,
+        DOCUMENT_INPUT_LIMIT, Document, DocumentBlock, DocumentLayout, DocumentMedia,
+        DocumentUnitKind, ParsedDocument, has_web_scheme, layout_document, parse_extracted_html,
     },
     docx::{
         EMBEDDED_ALT_LIMIT, EMBEDDED_MEDIA_LIMIT, EmbeddedMedia, EmbeddedMediaKind, RichTextData,
@@ -330,7 +330,7 @@ pub fn parse_rich_text(
     cancellation: &Cancellation,
 ) -> Result<ParsedDocument, String> {
     let media = data.media;
-    let mut parsed = parse_document(DocumentKind::Html, &data.html, cancellation)?;
+    let mut parsed = parse_extracted_html(&data.html, data.truncated, cancellation)?;
     for block in &mut parsed.document.blocks {
         let (markup, depth) = match block {
             DocumentBlock::Paragraph(markup) => (&*markup, None),
@@ -349,12 +349,6 @@ pub fn parse_rich_text(
             alt: embedded.alt.clone(),
             list_depth: depth,
         };
-    }
-    if data.truncated {
-        parsed.warnings.push(
-            "Document preview reached its size budget; open the file to see all content."
-                .to_owned(),
-        );
     }
     Ok(parsed)
 }
