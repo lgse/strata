@@ -13,6 +13,7 @@ use crate::{
     host::offscreen::Offscreen,
     icons::Icons,
     list::List,
+    listing::Column,
     single::listing_marks,
     startup::{UiThread, load_settings},
     test_support::{
@@ -74,6 +75,18 @@ fn focused_key(h: &mut Offscreen) -> Option<String> {
 }
 fn rfile(uri: &str, name: &str) -> FileEntry {
     remote_file_entry(Location::uri(uri), name)
+}
+fn folder_recounts(h: &mut Offscreen) -> usize {
+    Where::List
+        .listing(h.app(), 0)
+        .map_or(0, Column::folder_recounts)
+}
+fn counts(files: usize, folders: usize) -> Option<FilterCounts> {
+    Some(FilterCounts {
+        files,
+        folders,
+        displayed: true,
+    })
 }
 fn remote_source() -> RemoteFileSource {
     let s = RemoteFileSource::new();
@@ -309,6 +322,88 @@ fn in_place_filtering_matching_enter_target_refresh_multi_col_and_tenxer_across_
                 press(&mut h, Key::Escape, Mods::default());
                 assert!(!is_open(h.app()) && names(h.app(), place, 0).len() == 4);
             }
+        },
+    );
+}
+
+#[test]
+fn in_place_footer_counts_are_cached_and_follow_refresh_kind_query_and_rebuilt_column() {
+    in_own_process(
+        &format!(
+            "{MODULE}::in_place_footer_counts_are_cached_and_follow_refresh_kind_query_and_rebuilt_column"
+        ),
+        &[],
+        || {
+            let ui = UiThread::claim().expect("UI thread");
+            let src = remote_source();
+            let updater = src.clone();
+            let mut h = new_host(ui, "list", "", src);
+            open_uri(&mut h, Where::List, "sftp://server/share", 4);
+            press(&mut h, Key::Text("f".into()), ctrl());
+            type_text(&mut h, "log");
+            assert!(shows_in_place(h.app(), 0));
+            assert_eq!(footer_counts(h.app()), counts(2, 0));
+            idle(&mut h);
+
+            let settled = folder_recounts(&mut h);
+            for _ in 0..3 {
+                assert_eq!(footer_counts(h.app()), counts(2, 0));
+            }
+            assert_eq!(folder_recounts(&mut h), settled);
+
+            updater.set_listing(
+                "sftp://server/share",
+                vec![
+                    rfile("sftp://server/share/alpha_log.txt", "alpha_log.txt"),
+                    rfile("sftp://server/share/beta_log.txt", "beta_log.txt"),
+                    rfile("sftp://server/share/gamma_log.txt", "gamma_log.txt"),
+                    rfile("sftp://server/share/readme.md", "readme.md"),
+                ],
+            );
+            h.app().browser().refresh_all();
+            assert!(h.run_until(PATIENCE, |h| footer_counts(h.app()) == counts(3, 0)));
+
+            // A matching file turns into a folder.
+            updater.set_listing(
+                "sftp://server/share",
+                vec![
+                    remote_directory_entry("sftp://server/share/alpha_log.txt", "alpha_log.txt"),
+                    rfile("sftp://server/share/beta_log.txt", "beta_log.txt"),
+                    rfile("sftp://server/share/gamma_log.txt", "gamma_log.txt"),
+                    rfile("sftp://server/share/readme.md", "readme.md"),
+                ],
+            );
+            h.app().browser().refresh_all();
+            assert!(h.run_until(PATIENCE, |h| footer_counts(h.app()) == counts(2, 1)));
+
+            replace_filter(&mut h, "alpha");
+            assert_eq!(footer_counts(h.app()), counts(0, 1));
+            drop(h);
+
+            // Going back rebuilds the filtered column for the same folder, which has lost `docs`.
+            let src = remote_source();
+            let updater = src.clone();
+            let mut h = new_host(ui, "columns", "", src);
+            open_uri(&mut h, Where::Columns, "sftp://server/share", 4);
+            press(&mut h, Key::Text("f".into()), ctrl());
+            type_text(&mut h, "d");
+            assert_eq!(footer_counts(h.app()), counts(1, 1));
+            h.app()
+                .browser()
+                .descend(0, Location::uri("sftp://server/share/docs"));
+            assert!(h.run_until(PATIENCE, |h| Where::Columns.listed(h.app(), 1)));
+            updater.set_listing(
+                "sftp://server/share",
+                vec![
+                    rfile("sftp://server/share/alpha_log.txt", "alpha_log.txt"),
+                    rfile("sftp://server/share/readme.md", "readme.md"),
+                ],
+            );
+            h.app().browser().back();
+            assert!(h.run_until(PATIENCE, |h| names(h.app(), Where::Columns, 0)
+                == ["readme.md"]));
+            idle(&mut h);
+            assert_eq!(footer_counts(h.app()), counts(1, 0));
         },
     );
 }

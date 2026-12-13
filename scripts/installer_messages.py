@@ -8,7 +8,7 @@ import shlex
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-# Each script renders only its own keys, so the two catalogs stay independent.
+# The standalone scripts share common messages but not each other's prompts.
 TARGETS = (
     ("install.sh", "installer.", "INSTALLER_MESSAGES",
      "# installer-translations:start", "# installer-translations:end"),
@@ -19,9 +19,9 @@ TARGETS = (
 
 def render(catalog: dict, prefix: str, array: str, start: str, end: str) -> str:
     messages = {
-        key.removeprefix(prefix): value
+        key.split(".", 1)[1]: value
         for key, value in catalog.items()
-        if key.startswith(prefix)
+        if key.startswith((prefix, "common."))
     }
     locales = list(next(iter(messages.values())))
     lines = [

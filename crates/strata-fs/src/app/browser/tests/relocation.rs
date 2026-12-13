@@ -104,6 +104,21 @@ fn tree(remote: bool) -> (Rc<Browser>, Rc<TreeSource>) {
 }
 
 #[test]
+fn duplicate_move_notifications_are_suppressed_only_within_one_operation() {
+    let browser = Browser::new(Rc::new(FakeFileSource));
+    let events = observe_events(&browser);
+    let (from, to) = (loc("/fixture/docs"), loc("/fixture/archive/docs"));
+    for _ in 0..2 {
+        let id = browser.begin_operation();
+        let emit = browser.operation_callback(id, false, HashSet::new());
+        for _ in 0..2 {
+            emit(op_moved(id, from.clone(), to.clone(), false));
+        }
+        assert_eq!(location_changes(&events.take()), [relocated(&from, &to)]);
+    }
+}
+
+#[test]
 fn open_directory_rename_undo_external_relocations_and_location_change_events() {
     // 1. Open directory rename + undo preserve selections & rewatch only relocated subtree (local & remote).
     for (remote, sibling_sel) in [(false, true), (true, false)] {

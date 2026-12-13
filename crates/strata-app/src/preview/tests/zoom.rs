@@ -20,6 +20,7 @@ use crate::{host::offscreen::Offscreen, preview::pdf, test_support::hosted_after
 /// Longer than a zoom takes to settle before a sharper render is asked for.
 const QUIET: Duration = Duration::from_millis(400);
 const PICTURE: &str = "preview-image-picture";
+const ROTATE: &str = "preview-rotate";
 
 struct Zoomable {
     test: &'static str,
@@ -144,6 +145,63 @@ fn level_label(h: &Offscreen) -> Option<String> {
         .and_then(|(_, n)| n.value().map(str::to_owned))
 }
 
+fn offers_rotation(h: &Offscreen) -> bool {
+    h.runtime_ref()
+        .accessibility_tree()
+        .nodes
+        .iter()
+        .any(|(_, n)| n.author_id() == Some(ROTATE))
+}
+
+hosted_test!(picture_rotation_refits_and_wraps_without_writing, |h| {
+    let dir = show_image(&mut h, None);
+    let path = dir.path().join("photo.png");
+    let original = std::fs::read(&path).unwrap();
+    let initial = image(&h).viewport.content();
+    let turned = Some([600.0, 800.0]);
+    ctrl_wheel_in(&mut h, 3);
+    assert_eq!(image(&h).viewport.mode(), Mode::Free);
+
+    focus_key(&mut h, ROTATE);
+    key(&mut h, Key::Enter);
+    assert_eq!(image(&h).viewport.content(), turned);
+    assert_eq!(image(&h).viewport.mode(), image(&h).viewport.default_mode());
+    for expected in [initial, turned, initial] {
+        click_key(&mut h, ROTATE);
+        assert_eq!(image(&h).viewport.content(), expected);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), original);
+});
+
+hosted_test!(only_picture_previews_offer_rotation, |h| {
+    let _dir = show_image(&mut h, None);
+    assert!(offers_rotation(&h));
+    show_rasterized(&mut h, "application/vnd.comicbook+zip", png(800, 600), None);
+    assert!(!offers_rotation(&h));
+});
+
+hosted_test!(
+    turning_a_zoomed_picture_drops_its_pending_sharper_render,
+    |h| {
+        let p = Recorded::default();
+        install(&mut h, &p);
+        let _dir = show_image(&mut h, Some((6000, 4500)));
+        let asked = p.count();
+        focus_key(&mut h, ROTATE);
+        let (x, y) = element_center(&mut h, PICTURE);
+        // The clock stands still between the zoom and the turn, so the render cannot settle first.
+        for _ in 0..4 {
+            h.runtime()
+                .wheel_event(WheelEvent::new(0.0, 120.0).at(x, y).mods(CTRL));
+            h.step_virtual(0.0);
+        }
+        assert_eq!(image(&h).viewport.mode(), Mode::Free);
+        key(&mut h, Key::Enter);
+        assert_eq!(image(&h).viewport.content(), Some([600.0, 800.0]));
+        assert!(!h.run_until(QUIET, |_| p.count() > asked));
+    }
+);
+
 hosted_test!(
     zoomed_images_ask_once_for_a_sharper_render_within_the_cap,
     |h| {
@@ -160,6 +218,7 @@ hosted_test!(
         // A large source: one render once the wheel rests, sized to the zoom and capped.
         let _large = show_image(&mut h, Some((6000, 4500)));
         let asked = p.count();
+        click_key(&mut h, ROTATE);
         ctrl_wheel_in(&mut h, 4);
         p.wait_for(&mut h, asked);
         assert!(!h.run_until(QUIET, |_| p.count() > asked + 1));
@@ -178,7 +237,7 @@ hosted_test!(
             },
         );
         wait_until(&mut h, |h| texture(h) == (2048, 1536));
-        assert_eq!(image(&h).viewport.content(), Some([800.0, 600.0]));
+        assert_eq!(image(&h).viewport.content(), Some([600.0, 800.0]));
 
         // A render that fails, or comes back no sharper, is not asked for again, however far
         // the zoom goes.

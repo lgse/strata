@@ -510,6 +510,7 @@ impl Viewer {
             }
             Self::Code(code) => code.poll(tx),
             Self::Document(doc) => doc.poll(clock, look, tx),
+            Self::Image(img) => img.viewport.tick_picture_rotation(look.animations, tx),
             _ => false,
         }
     }
@@ -900,6 +901,10 @@ impl HostedPreview for Viewer {
             Self::Document(doc) => doc.active_hosted()?.wrap(),
             _ => None,
         }
+    }
+
+    fn rotatable(&self) -> bool {
+        matches!(self, Self::Image(img) if img.rotatable)
     }
 
     fn searchable(&self) -> bool {
