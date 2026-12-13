@@ -1631,12 +1631,7 @@
   "e.g. st -f mono": "p. ex. st -f mono",
   "settings_keywords.terminal": "terminal émulateur console shell commande invite personnalisé auto détection",
   "Calculate size": "Calculer la taille",
-  "Current folder": "Dossier actuel",
-  "Selected folder": "Dossier sélectionné",
-  "Selected file": "Fichier sélectionné",
-  "Selected items": "Éléments sélectionnés",
   "FREE SPACE": "ESPACE LIBRE",
   "SELECTED ITEMS": "ÉLÉMENTS SÉLECTIONNÉS",
-  "Calculating size": "Calcul de la taille",
   "+%{count} more": "+%{count} de plus"
 }

@@ -5,7 +5,7 @@ index 6d59e7592..cbaad9eb2 100644
 @@ -44,7 +44,8 @@ impl SizeProgressThrottle {
  }
  
- pub(crate) fn size_label(summary: &DirectorySummary) -> String {
+ pub(super) fn size_label(summary: &DirectorySummary) -> String {
 -    let prefix = if summary.truncated() { "≥ " } else { "" };
 +    let _ = summary.truncated();
 +    let prefix = "";

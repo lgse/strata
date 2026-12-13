@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Color, El, col, el, row, text};
-use rune_kit::{Button, ButtonVariant};
+use rune::{Color, El, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, Spinner};
 use strata_components::controls::form_check::FormCheck;
 use strata_components::dialog::{
     Focus, MESSAGE_WIDTH, StrataDialog, Tone, WIDTH, keep_words_whole, tool_action_width,
@@ -12,9 +12,9 @@ use strata_kit::{icons::IconName, look::Look};
 use super::{
     Dialog, Notice, Selection, Single,
     actions::{self, PinAction},
-    close_notice, dismiss, media,
+    close_notice, dismiss, drive_space, items, media,
     permissions::{self, BitSpec, GROUPS, GroupSpec},
-    rows::{self, DetailRow, PAD_X, SECTION_GAP, spinner_el, warning_el},
+    rows::{self, DetailRow, PAD_X, SECTION_GAP},
 };
 use crate::{App, clipboard::paths::is_trash, raw_details, sidebar::PinState, slots::Frame};
 
@@ -62,8 +62,12 @@ fn build_single(app: &App, single: &Single, open: bool, frame: &mut Frame<'_, Ap
         .flush_body(true)
         .tool_actions(true)
         .child(general_section(look, &key, single, pin_state));
-    if let Some(media) = media_section(look, &key, &single.media) {
-        dialog = dialog.child(media);
+    let drive = drive_space::meter_section(look, &key, single.drive_space);
+    for section in drive
+        .into_iter()
+        .chain(media_section(look, &key, &single.media))
+    {
+        dialog = dialog.child(section);
     }
     let labels = action_labels(single, interactive, pin_state);
     let width = natural_width(look, single, &labels);
@@ -177,6 +181,7 @@ fn build_selection(look: &Look, selection: &Selection, open: bool, frame: &mut F
         .close_label(tr("Close dialog"))
         .flush_body(true)
         .child(details)
+        .child(items::section(look, &key, &selection.items))
         .build(look, frame.layer);
 }
 
@@ -264,6 +269,9 @@ fn general_section(look: &Look, key: &str, single: &Single, pin_state: PinState)
                 .build(look),
         );
     }
+    if let Some(space) = single.drive_space {
+        lines.push(DetailRow::new(&tr("FREE SPACE"), &space.free_text()).build(look));
+    }
     let pinned = tr(if pin_state == PinState::Pinned {
         "Yes"
     } else {
@@ -276,6 +284,31 @@ fn general_section(look: &Look, key: &str, single: &Single, pin_state: PinState)
         DetailRow::new(&tr("properties.pinned"), &pinned).build(look),
     ]);
     rows::details(look, format!("{key}-general"), lines)
+}
+
+pub(super) fn spinner_el(look: &Look, key: String, label: String) -> El {
+    el().key(key).role("progressbar").label(label).child(
+        Spinner::new()
+            .size(look.icon_size.sm)
+            .build(&look.kit)
+            .a11y_hidden(),
+    )
+}
+
+fn warning_el(look: &Look, key: String, message: &str) -> El {
+    let size = look.icon_size.md;
+    el().key(key)
+        .role("image")
+        .size(size, size)
+        .focusable(true)
+        .label(message.to_owned())
+        .help(message.to_owned())
+        .center()
+        .child(
+            icon(look.icon(IconName::Warning), size)
+                .color(look.kit.c.warning.icon)
+                .a11y_hidden(),
+        )
 }
 
 /// GTK swapped in the short executable label once the window could not hold the dialog.

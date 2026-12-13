@@ -19,9 +19,8 @@ use crate::{
     clipboard,
     commands::{self, On, Outcome},
     compress::{self, CompressAttempt},
-    custom_actions,
+    custom_actions, properties,
     shell::tabs::{shown_tab, tabs},
-    size_calculator::{self, OpenAttempt as SizeAttempt},
     tab_strip, terminal,
 };
 
@@ -250,7 +249,7 @@ fn complete_lettered_action(app: &mut App, press: &KeyPress, tx: &mut Tx) -> boo
 }
 
 fn open_action_size(app: &mut App, tx: &mut Tx) {
-    if size_calculator::open_for_focus(app) == SizeAttempt::Unavailable {
+    if !properties::show_selection_or_folder(app) {
         app.tenxer.flash.show(tr("Can’t calculate size here"), tx);
     }
 }

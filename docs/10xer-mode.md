@@ -342,12 +342,12 @@ not a local archive extracts nothing and flashes `Can’t extract these items`.
 `Not an archive` for either chord. Empty folders flash `Nothing to compress` /
 `Nothing to extract`.
 
-**; s** opens the size calculator popup showing total size and available drive
-space: it measures the filled selection (listing each selected item's size when
-more than one item is filled), or the keyboard-focused folder when nothing is
-filled. In Recent with nothing filled it flashes `Can’t calculate size here`.
-In regular mode the command ships unbound and can be assigned in Settings →
-Keyboard Shortcuts.
+**; s** opens Properties for the filled selection, listing each item's size
+when more than one is filled, or for the keyboard-focused folder when nothing
+is filled; a folder's Properties also show the free space on its drive. In
+Recent with nothing filled it flashes `Can’t calculate size here`. In regular
+mode the command ships unbound and can be assigned in Settings → Keyboard
+Shortcuts.
 
 **M** (`move to ›`) and **C** (`copy to ›`) fix the fill, or the cursor item
 when nothing is filled, when the prompt opens; **Up** / **Down** choose among the

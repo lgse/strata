@@ -1631,12 +1631,7 @@
   "e.g. st -f mono": "예: st -f mono",
   "settings_keywords.terminal": "터미널 에뮬레이터 콘솔 셸 명령 프롬프트 사용자 지정 자동 감지",
   "Calculate size": "크기 계산",
-  "Current folder": "현재 폴더",
-  "Selected folder": "선택한 폴더",
-  "Selected file": "선택한 파일",
-  "Selected items": "선택한 항목",
   "FREE SPACE": "여유 공간",
   "SELECTED ITEMS": "선택한 항목",
-  "Calculating size": "크기 계산 중",
   "+%{count} more": "+%{count}개 더"
 }

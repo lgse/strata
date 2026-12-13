@@ -1631,12 +1631,7 @@
   "e.g. st -f mono": "ör. st -f mono",
   "settings_keywords.terminal": "uçbirim terminal öykünücü emülatör konsol kabuk komut istemi özel otomatik algıla",
   "Calculate size": "Boyutu hesapla",
-  "Current folder": "Geçerli klasör",
-  "Selected folder": "Seçili klasör",
-  "Selected file": "Seçili dosya",
-  "Selected items": "Seçili öğeler",
   "FREE SPACE": "BOŞ ALAN",
   "SELECTED ITEMS": "SEÇİLİ ÖĞELER",
-  "Calculating size": "Boyut hesaplanıyor",
   "+%{count} more": "+%{count} daha"
 }

@@ -16,18 +16,18 @@ use strata_fs::adapters::{
     gio_file_for_location,
 };
 
-use super::Dialog;
+use super::{Dialog, items::ItemSize};
 use crate::{App, slots::Later};
 
 const SIZE_PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 
 #[derive(Default)]
-pub(crate) struct SizeProgressThrottle {
+struct SizeProgressThrottle {
     last_update: Cell<Option<Instant>>,
 }
 
 impl SizeProgressThrottle {
-    pub(crate) fn should_update(&self, now: Instant) -> bool {
+    fn should_update(&self, now: Instant) -> bool {
         if self
             .last_update
             .get()
@@ -40,12 +40,12 @@ impl SizeProgressThrottle {
     }
 }
 
-pub(crate) fn size_label(summary: &DirectorySummary) -> String {
+pub(super) fn size_label(summary: &DirectorySummary) -> String {
     let prefix = if summary.truncated() { "≥ " } else { "" };
     format!("{prefix}{}", file_size(summary.total_size))
 }
 
-pub(crate) fn directory_counts_label(summary: &DirectorySummary) -> String {
+pub(super) fn directory_counts_label(summary: &DirectorySummary) -> String {
     let prefix = if summary.truncated() { "≥ " } else { "" };
     rust_i18n::t!(
         "%{files}, %{folders}",
@@ -55,7 +55,7 @@ pub(crate) fn directory_counts_label(summary: &DirectorySummary) -> String {
     .into_owned()
 }
 
-pub(crate) fn measurement_warning_text(summary: &DirectorySummary) -> Option<String> {
+pub(super) fn measurement_warning_text(summary: &DirectorySummary) -> Option<String> {
     let mut reasons = Vec::new();
     if summary.issues.unreadable {
         reasons.push(tr("Some folders or entries couldn't be read."));
@@ -153,37 +153,95 @@ pub(super) fn spawn_selection(
     generation: u64,
     entries: Vec<FileEntry>,
 ) -> glib::JoinHandle<()> {
-    let throttle = Rc::new(SizeProgressThrottle::default());
     glib::MainContext::default().spawn_local(async move {
-        let mut total = initial_selection_summary(&entries);
-        let initial = total;
+        let mut walk = SelectionWalk {
+            progress: ItemProgress {
+                later: later.clone(),
+                generation,
+            },
+            throttle: Rc::default(),
+            total: initial_selection_summary(&entries),
+        };
+        let initial = walk.total;
         later.then(move |app: &mut App, _: &mut Tx| apply_summary(app, generation, initial, true));
-        for entry in entries.iter().filter(|entry| entry.is_directory()) {
-            let directory = gio_file_for_location(&entry.location);
-            let completed = total;
-            let step_later = later.clone();
-            let step_throttle = throttle.clone();
-            let summary = summarize_directory_with_progress(&directory, move |partial| {
-                if partial.item_count > 0 && step_throttle.should_update(Instant::now()) {
-                    let mut combined = completed;
-                    combined.include(partial);
-                    step_later.then(move |app: &mut App, _: &mut Tx| {
-                        apply_summary(app, generation, combined, true)
-                    });
-                }
-            })
-            .await;
-            match summary {
-                Ok(summary) => total.include(summary),
-                Err(_) => total.issues.unreadable = true,
+        for (index, entry) in entries.iter().enumerate() {
+            if entry.is_directory() {
+                walk.measure_folder(index, &entry.location).await;
             }
-            let current = total;
-            later.then(move |app: &mut App, _: &mut Tx| {
-                apply_summary(app, generation, current, true)
-            });
         }
+        let total = walk.total;
         later.then(move |app: &mut App, _: &mut Tx| apply_summary(app, generation, total, false));
     })
+}
+
+#[derive(Clone)]
+struct ItemProgress {
+    later: Later<App>,
+    generation: u64,
+}
+
+impl ItemProgress {
+    fn report(&self, item: (usize, ItemSize), summary: DirectorySummary) {
+        let generation = self.generation;
+        self.later
+            .then(move |app: &mut App, _: &mut Tx| apply_item(app, generation, item, summary));
+    }
+}
+
+struct SelectionWalk {
+    progress: ItemProgress,
+    throttle: Rc<SizeProgressThrottle>,
+    total: DirectorySummary,
+}
+
+impl SelectionWalk {
+    async fn measure_folder(&mut self, index: usize, location: &Location) {
+        let directory = gio_file_for_location(location);
+        let completed = self.total;
+        self.progress
+            .report((index, ItemSize::Measuring(0)), completed);
+        let progress = self.progress.clone();
+        let throttle = self.throttle.clone();
+        let summary = summarize_directory_with_progress(&directory, move |partial| {
+            if partial.item_count > 0 && throttle.should_update(Instant::now()) {
+                let mut combined = completed;
+                combined.include(partial);
+                progress.report((index, ItemSize::Measuring(partial.total_size)), combined);
+            }
+        })
+        .await;
+        let size = match summary {
+            Ok(summary) => {
+                self.total.include(summary);
+                ItemSize::Known {
+                    bytes: summary.total_size,
+                    truncated: summary.truncated(),
+                }
+            }
+            Err(_) => {
+                self.total.issues.unreadable = true;
+                ItemSize::Unavailable
+            }
+        };
+        self.progress.report((index, size), self.total);
+    }
+}
+
+fn apply_item(
+    app: &mut App,
+    generation: u64,
+    (index, size): (usize, ItemSize),
+    summary: DirectorySummary,
+) -> bool {
+    match app.properties.dialog.as_mut() {
+        Some(Dialog::Selection(selection)) if selection.generation == generation => {
+            if let Some(item) = selection.items.get_mut(index) {
+                item.size = size;
+            }
+        }
+        _ => return false,
+    }
+    apply_summary(app, generation, summary, true)
 }
 
 fn initial_selection_summary(entries: &[FileEntry]) -> DirectorySummary {

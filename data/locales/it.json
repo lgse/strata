@@ -1631,12 +1631,7 @@
   "e.g. st -f mono": "ad es. st -f mono",
   "settings_keywords.terminal": "terminale emulatore console shell comando prompt personalizzato automatico rilevamento",
   "Calculate size": "Calcola dimensioni",
-  "Current folder": "Cartella corrente",
-  "Selected folder": "Cartella selezionata",
-  "Selected file": "File selezionato",
-  "Selected items": "Elementi selezionati",
   "FREE SPACE": "SPAZIO LIBERO",
   "SELECTED ITEMS": "ELEMENTI SELEZIONATI",
-  "Calculating size": "Calcolo delle dimensioni",
   "+%{count} more": "+%{count} altri"
 }

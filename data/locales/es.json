@@ -1631,12 +1631,7 @@
   "e.g. st -f mono": "p. ej. st -f mono",
   "settings_keywords.terminal": "terminal emulador consola shell comando indicador personalizado auto detección",
   "Calculate size": "Calcular tamaño",
-  "Current folder": "Carpeta actual",
-  "Selected folder": "Carpeta seleccionada",
-  "Selected file": "Archivo seleccionado",
-  "Selected items": "Elementos seleccionados",
   "FREE SPACE": "ESPACIO LIBRE",
   "SELECTED ITEMS": "ELEMENTOS SELECCIONADOS",
-  "Calculating size": "Calculando el tamaño",
   "+%{count} more": "+%{count} más"
 }
