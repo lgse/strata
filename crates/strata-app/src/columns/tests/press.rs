@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::cell::Cell;
+use std::path::Path;
 
 use super::{Load, MODULE, click_pt, idle, open, ptr, row_pt, wait};
 use crate::{
@@ -17,6 +18,31 @@ fn markers(host: &Offscreen) -> (usize, Option<usize>, f32) {
     )
 }
 
+/// Opens `root` | Documents | infinitexyz, with the last column active.
+fn open_infinitexyz(host: &mut Offscreen, root: &Path) {
+    for dir in ["Documents/infinitexyz", "Documents/Versions", "Pictures"] {
+        std::fs::create_dir_all(root.join(dir)).expect("dir");
+    }
+    std::fs::write(root.join("Documents/notes.txt"), "n").expect("file");
+    open(host, root);
+    let documents = row_pt(host, 0, "Documents", false);
+    click_pt(host, documents);
+    wait(host, "documents", |s| {
+        s.pane("Documents")
+            .is_some_and(|p| p.names().contains(&"infinitexyz"))
+    });
+    reopen_infinitexyz(host);
+}
+
+fn reopen_infinitexyz(host: &mut Offscreen) {
+    let infinitexyz = row_pt(host, 1, "infinitexyz", false);
+    click_pt(host, infinitexyz);
+    wait(host, "infinitexyz", |s| {
+        s.pane("infinitexyz").is_some() && s.directory.as_deref() == Some("infinitexyz")
+    });
+    idle(host);
+}
+
 #[test]
 fn parent_folder_press_keeps_child_active_and_strip_still() {
     in_own_process(
@@ -27,23 +53,7 @@ fn parent_folder_press_keeps_child_active_and_strip_still() {
             let mut host = Offscreen::sized(ui, startup::load_settings(), (840.0, 600.0));
             // demo | Documents | infinitexyz, deep enough that the strip overflows.
             let root = tempfile::tempdir().expect("root");
-            for dir in ["Documents/infinitexyz", "Documents/Versions", "Pictures"] {
-                std::fs::create_dir_all(root.path().join(dir)).expect("dir");
-            }
-            std::fs::write(root.path().join("Documents/notes.txt"), "n").expect("file");
-            open(&mut host, root.path());
-            let documents = row_pt(&mut host, 0, "Documents", false);
-            click_pt(&mut host, documents);
-            wait(&mut host, "documents", |s| {
-                s.pane("Documents")
-                    .is_some_and(|p| p.names().contains(&"infinitexyz"))
-            });
-            let infinitexyz = row_pt(&mut host, 1, "infinitexyz", false);
-            click_pt(&mut host, infinitexyz);
-            wait(&mut host, "infinitexyz", |s| {
-                s.pane("infinitexyz").is_some() && s.directory.as_deref() == Some("infinitexyz")
-            });
-            idle(&mut host);
+            open_infinitexyz(&mut host, root.path());
             let state = &host.app().columns.state;
             assert!(
                 state.active() == 2 && state.strip_overflows(),
@@ -130,6 +140,72 @@ fn parent_folder_press_keeps_child_active_and_strip_still() {
             wait(&mut host, "closed", |s| {
                 s.directory.as_deref() == Some("Documents") && s.panes.len() == 2
             });
+        },
+    );
+}
+
+#[test]
+fn parent_blank_press_focuses_parent_on_release() {
+    in_own_process(
+        &format!("{MODULE}::press::parent_blank_press_focuses_parent_on_release"),
+        &[],
+        || {
+            let ui = UiThread::claim().expect("ui");
+            // The strip overflows with the parent column fully in view.
+            let mut host = Offscreen::sized(ui, startup::load_settings(), (1150.0, 600.0));
+            let root = tempfile::tempdir().expect("root");
+            open_infinitexyz(&mut host, root.path());
+            let before = markers(&host);
+            assert!(
+                before.0 == 2 && host.app().columns.state.strip_overflows(),
+                "setup wants an overflowing strip with column 2 active"
+            );
+            let last = row_pt(&mut host, 1, "notes.txt", false);
+            let blank = (last.0, last.1 + 100.0);
+
+            // The browser may take the parent column with the press's cleared selection,
+            // as with a sibling press; the view must not.
+            ptr(&mut host, blank, true);
+            let (active, _, offset) = markers(&host);
+            assert_eq!(
+                (active, offset),
+                (before.0, before.2),
+                "the blank press focused the parent column before release"
+            );
+            ptr(&mut host, blank, false);
+            wait(&mut host, "the child column to close", |s| {
+                s.directory.as_deref() == Some("Documents") && s.pane("infinitexyz").is_none()
+            });
+            let (active, browser, offset) = markers(&host);
+            assert_eq!(
+                (active, browser),
+                (1, Some(1)),
+                "the release did not focus the parent column"
+            );
+            assert!(
+                offset < before.2,
+                "the release did not reveal the parent column"
+            );
+
+            // A marquee from blank space works in the column it starts in.
+            reopen_infinitexyz(&mut host);
+            ptr(&mut host, blank, true);
+            assert_eq!(
+                markers(&host).0,
+                2,
+                "the blank press moved the active column"
+            );
+            let dragged = (blank.0, blank.1 - 40.0);
+            host.runtime().pointer_move(dragged.0, dragged.1);
+            host.turn();
+            idle(&mut host);
+            let (active, browser, _) = markers(&host);
+            assert_eq!(
+                (active, browser),
+                (1, Some(1)),
+                "the marquee left its column inactive"
+            );
+            ptr(&mut host, dragged, false);
         },
     );
 }

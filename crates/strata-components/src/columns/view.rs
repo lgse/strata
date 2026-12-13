@@ -10,7 +10,9 @@ use super::drag_scroll::{ColumnGeometry, Scroll, StripGeometry};
 use super::fit;
 use super::intent::ColumnsIntent;
 use super::keys;
-use super::pointer::{BackgroundClick, FolderPressEnded, PeekClick, PeekGate};
+use super::pointer::{
+    BackgroundClick, BlankDragStarted, FolderPressEnded, PeekClick, PeekGate, is_blank_press,
+};
 use super::sources::ColumnSources;
 use super::state::{ColumnState, ColumnsState, HeaderPeek};
 use crate::collection::element::{
@@ -711,6 +713,9 @@ fn column_intent<S: 'static>(
         Intent::Other(any) if any.downcast_ref::<BackgroundClick>().is_some() => {
             background_click(sh, s, depth, tx);
         }
+        Intent::Other(any) if any.downcast_ref::<BlankDragStarted>().is_some() => {
+            blank_drag_started(sh, s, depth, tx);
+        }
         Intent::Other(any) if any.downcast_ref::<FolderPressEnded>().is_some() => {
             let p = (sh.parts_mut)(s);
             p.state.folder_press = false;
@@ -810,6 +815,19 @@ fn background_click<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx:
     if more {
         sh.emit(s, ColumnsIntent::CloseFrom(depth + 1), tx);
     }
+    if !was_active {
+        sh.emit(s, ColumnsIntent::Active { depth }, tx);
+    }
+}
+
+/// A marquee from blank space works in its column, which a blank press left inactive.
+fn blank_drag_started<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx: &mut Tx) {
+    let p = (sh.parts_mut)(s);
+    if p.state.active == depth {
+        return;
+    }
+    p.state.set_active_quiet(depth);
+    sh.emit(s, ColumnsIntent::Active { depth }, tx);
 }
 
 fn column_press<S: 'static>(
@@ -843,7 +861,18 @@ fn column_press<S: 'static>(
                 // strip and preview slot mid-gesture.
                 p.state.targeted = was_targeted;
             }
-            (stale, folder, folder.is_none() && p.state.active != depth)
+            // A blank press activates its column on release (`background_click`), together
+            // with closing the columns after it, or once it moves into a marquee.
+            let blank = is_blank_press(input)
+                && p.state.columns[depth]
+                    .collection
+                    .viewport()
+                    .contains(input.window);
+            (
+                stale,
+                folder,
+                folder.is_none() && !blank && p.state.active != depth,
+            )
         }
     };
     if let Some(id) = folder_press {

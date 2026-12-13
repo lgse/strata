@@ -14,6 +14,10 @@ use crate::contract::Point;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BackgroundClick;
 
+/// A blank press that moved past the drag threshold: a marquee, not a background click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BlankDragStarted;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FolderPressEnded;
 
@@ -84,10 +88,7 @@ impl ColumnPointer {
             PeekGate::Open => {
                 self.holding_folder = self.folder_press.replace(false);
                 self.held_peek = HeldPeek::Open;
-                let m = input.mods;
-                self.empty = input.button == PointerButton::Primary
-                    && input.hit.index.is_none()
-                    && !(m.ctrl || m.shift || m.alt || m.cmd || m.logo);
+                self.empty = is_blank_press(input);
                 None
             }
         }
@@ -107,7 +108,9 @@ impl ColumnPointer {
             }
             HeldPeek::Open => {
                 if past(input, cx) {
-                    self.empty = false;
+                    if std::mem::take(&mut self.empty) {
+                        cx.emit(Effect::Intent(Intent::Other(Rc::new(BlankDragStarted))));
+                    }
                     if std::mem::take(&mut self.holding_folder) {
                         cx.emit(Effect::Intent(Intent::Other(Rc::new(FolderPressEnded))));
                     }
@@ -146,6 +149,14 @@ impl std::fmt::Debug for ColumnPointer {
             .field("empty", &self.empty)
             .finish_non_exhaustive()
     }
+}
+
+/// A plain primary press on no entry: a background click once released in place.
+pub(super) fn is_blank_press(input: &PointerInput) -> bool {
+    let m = input.mods;
+    input.button == PointerButton::Primary
+        && input.hit.index.is_none()
+        && !(m.ctrl || m.shift || m.alt || m.cmd || m.logo)
 }
 
 fn past(input: &PointerInput, cx: &Ctx<'_>) -> bool {
