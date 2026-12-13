@@ -252,6 +252,7 @@ impl Row {
         &self.facts
     }
 
+    #[cfg(feature = "qa")]
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
