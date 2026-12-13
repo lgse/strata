@@ -141,7 +141,7 @@ impl Situation {
         self.text() || matches!(self.holds(), Some(Holds::Menu | Holds::Popover))
     }
 
-    /// Whether an armed chord may survive a key press arriving at this owner and focus state.
+    /// Chords arm only from the listing or a preview body; a press anywhere else cancels them.
     pub(super) fn keeps_armed_chord(&self) -> bool {
         self.holds().is_none()
             && (self.in_view()

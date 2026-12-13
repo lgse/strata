@@ -367,8 +367,8 @@ fn cancel_stale_chord(app: &mut App, at: &Situation) {
     }
 }
 
-/// Cancels any stale armed chord for the current focus and owner, then translates unclaimed
-/// structural key aliases before native widgets and modal handlers read raw Rune key events.
+/// Runs ahead of native widgets and modal handlers, so a key they consume still cancels a stale
+/// chord and an unclaimed structural alias is translated first.
 pub(crate) fn key_preview(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::tenxer::has_armed_chord(app) {
         cancel_stale_chord(app, &Situation::of(app, tx));

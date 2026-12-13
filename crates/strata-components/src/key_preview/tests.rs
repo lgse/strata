@@ -149,7 +149,6 @@ fn dropdown_and_location_menu_attach_modal_key_preview() {
         rune_kit::root(base, layer).on_key_preview(popup_preview)
     }
 
-    // 1. Open dialog::Dropdown popup receives modal key preview and closes via Escape alias.
     let mut rt = Runtime::new(
         PopupHost {
             dropdown_open: true,
@@ -166,7 +165,6 @@ fn dropdown_and_location_menu_attach_modal_key_preview() {
     rt.frame(0.0);
     assert!(!rt.state.dropdown_open && rt.state.preview_hits == 1);
 
-    // 2. Open location_bar ancestor menu receives modal key preview and closes via Escape alias.
     rt.update(|h, _| h.location.open_menu(40.0, 40.0));
     rt.frame(0.0);
     rt.key(ctrl_bracket());

@@ -234,8 +234,7 @@ fn owner_focus_matrix_modal_boundary_and_widget_consumed_aliases_cancel_stale_ch
 
             assert_owner_focus_matrix(&mut h);
 
-            // A pre-TenxerKeys stage (Stage::InputOwner) claiming a key in the listing
-            // cancels any armed chord centrally in walk() even without Tenxer::poll.
+            // A pre-TenxerKeys stage claims the key in the listing.
             set_focus(&mut h, Some("made-view"));
             arm_go(&mut h);
             let _ = noted();
@@ -243,15 +242,14 @@ fn owner_focus_matrix_modal_boundary_and_widget_consumed_aliases_cancel_stale_ch
             assert_eq!(noted(), ["pre-stage"]);
             assert_eq!(h.app().tenxer.armed, None);
 
-            // Listing keeps armed chord and suppresses non-Escape structural Enter alias.
+            // The listing keeps the chord, which suppresses the Enter alias.
             set_focus(&mut h, Some("made-view"));
             arm_go(&mut h);
             press(&mut h, Key::Function(8), Mods::default());
             assert_eq!(h.app().tenxer.armed, Some(ChordKind::Go));
             assert!(take_activated().is_empty());
 
-            // Non-listing widget consuming keys directly still gets stale chord cancelled
-            // in key_preview and receives the F8 -> Enter structural alias.
+            // A widget that consumes every key never reaches `hear`: only `key_preview` cancels.
             set_focus(&mut h, Some("widget-sink"));
             arm_go(&mut h);
             let _ = noted();
@@ -260,8 +258,7 @@ fn owner_focus_matrix_modal_boundary_and_widget_consumed_aliases_cancel_stale_ch
             assert_eq!(take_activated(), ["widget-sink"]);
             assert_eq!(noted(), ["sink:Enter"]);
 
-            // Real Rune modal boundary: root on_key_preview stops at the modal, so
-            // attach_modal_key_preview must cancel the stale chord and allow F8 -> Enter.
+            // The root key preview stops at a modal boundary.
             HOLDS.set(Some(Holds::Modal { field: false }));
             MODAL_OPEN.set(true);
             act(&mut h, |_, _| {});
@@ -279,7 +276,6 @@ fn assert_listing_and_pre_stages(h: &mut Offscreen) {
     h.app().browser().select(0, 2);
     while h.turn() {}
 
-    // Modifier and void keys preserve armed chord in the listing, then `gg` completes.
     press(h, Key::Text("g".into()), Mods::default());
     for ignored in [
         Key::Modifier {
@@ -295,7 +291,7 @@ fn assert_listing_and_pre_stages(h: &mut Offscreen) {
     assert_eq!(h.app().tenxer.armed, None);
     assert_eq!(h.app().browser().focused_item().map(|(_, p, _)| p), Some(0));
 
-    // Stage::InputOwner (`F1`) cancels armed chord and opens shortcut reference.
+    // Stage::InputOwner
     press(h, Key::Text("g".into()), Mods::default());
     press(h, Key::Function(1), Mods::default());
     assert_eq!(h.app().tenxer.armed, None);
@@ -303,7 +299,7 @@ fn assert_listing_and_pre_stages(h: &mut Offscreen) {
     press(h, Key::Escape, Mods::default());
     assert!(!h.app().shortcuts.reference.is_open());
 
-    // Stage::ZoomShortcut (`Ctrl++`) cancels armed chord.
+    // Stage::ZoomShortcut
     focus_listing(h);
     let size0 = shell::preferences(h.app()).text_size;
     press(h, Key::Text("g".into()), Mods::default());
@@ -311,7 +307,7 @@ fn assert_listing_and_pre_stages(h: &mut Offscreen) {
     assert_eq!(h.app().tenxer.armed, None);
     assert_ne!(shell::preferences(h.app()).text_size, size0);
 
-    // Stage::TabStrip (`Ctrl+Shift+1` on the only tab: no tab switch / no tab_hidden) cancels chord.
+    // Stage::TabStrip: selecting the only tab hides none, so `tab_hidden` cannot be what cancels.
     press(h, Key::Text("g".into()), Mods::default());
     press(h, Key::Command('1'), mods(true, true, false));
     assert_eq!(h.app().tenxer.armed, None);
@@ -319,7 +315,7 @@ fn assert_listing_and_pre_stages(h: &mut Offscreen) {
 }
 
 fn assert_sidebar_header_and_prompt(h: &mut Offscreen) {
-    // Sidebar context menu cancels stale chord cleanly and opens without Unknown chord flash.
+    // The sidebar context menu opens without an `Unknown chord` flash.
     focus_listing(h);
     press(h, Key::Text("g".into()), Mods::default());
     focus_and_wait(h, "sidebar-place-home");
@@ -328,7 +324,7 @@ fn assert_sidebar_header_and_prompt(h: &mut Offscreen) {
     assert_eq!(h.app().tenxer.armed, None);
     assert!(!has_mounted(h, "footer-flash"));
 
-    // Open menu (`Holds::Menu`) cancels stale chord and activates item via F8 -> Enter alias.
+    // Holds::Menu
     arm_go(h);
     let open_tab = key_by_label(h, "Open in New Tab");
     act(h, move |_, tx| tx.focus(open_tab, true));
@@ -339,7 +335,6 @@ fn assert_sidebar_header_and_prompt(h: &mut Offscreen) {
     press(h, Key::Command('w'), mods(true, false, false));
     assert!(h.run_until(PATIENCE, |h| shell::tabs::tabs(h.app()).len() == tabs0));
 
-    // Sidebar row cancels stale chord and activates via F8 -> Enter alias.
     focus_listing(h);
     let orig_loc = h.app().browser().active_location().expect("folder");
     press(h, Key::Text("g".into()), Mods::default());
@@ -358,7 +353,6 @@ fn assert_sidebar_header_and_prompt(h: &mut Offscreen) {
     );
     while h.turn() {}
 
-    // Header button cancels stale chord and activates via F8 -> Enter alias.
     focus_listing(h);
     press(h, Key::Text("g".into()), Mods::default());
     let step0 = h.app().sidebar.step();
@@ -366,12 +360,11 @@ fn assert_sidebar_header_and_prompt(h: &mut Offscreen) {
     press(h, Key::Function(8), Mods::default());
     assert_eq!(h.app().tenxer.armed, None);
     assert_ne!(h.app().sidebar.step(), step0);
-    // Cycle back to Full so sidebar rows remain mounted if needed.
     press(h, Key::Function(8), Mods::default());
     press(h, Key::Function(8), Mods::default());
     assert_eq!(h.app().sidebar.step(), step0);
 
-    // Footer prompt (`Holds::Prompt`) cancels stale chord and accepts typed input.
+    // Holds::Prompt
     focus_listing(h);
     press(h, Key::Text("/".into()), Mods::default());
     assert!(h.app().tenxer.prompt.focused());
@@ -383,8 +376,7 @@ fn assert_sidebar_header_and_prompt(h: &mut Offscreen) {
 }
 
 fn assert_modal_and_location_menu(h: &mut Offscreen) {
-    // Delete confirmation modal (`Holds::Modal { field: false }`) cancels stale chord
-    // and activates Cancel via F8 -> Enter alias.
+    // Holds::Modal
     focus_listing(h);
     press(h, Key::Text("D".into()), mods(false, true, false));
     assert!(h.run_until(PATIENCE, |h| has_mounted(h, "delete-confirm-1-dialog")));
@@ -395,9 +387,7 @@ fn assert_modal_and_location_menu(h: &mut Offscreen) {
     assert_eq!(h.app().tenxer.armed, None);
     assert!(h.run_until(PATIENCE, |h| !has_mounted(h, "delete-confirm-1-dialog")));
 
-    // Location bar ancestor menu (`Holds::Menu`, modal `rune_kit::Menu`) attaches modal
-    // key_preview: a naturally armed `g` chord followed by right-clicking breadcrumbs cancels on
-    // Escape, and a stale chord cancels and lets the F8 -> Enter alias activate & close the menu.
+    // The breadcrumb menu is a modal `rune_kit::Menu`, reached only through its key preview.
     focus_listing(h);
     press(h, Key::Text("g".into()), Mods::default());
     assert_eq!(h.app().tenxer.armed, Some(ChordKind::Go));
@@ -449,7 +439,6 @@ fn assert_preview_body_vs_control(h: &mut Offscreen) {
     }));
     while h.turn() {}
 
-    // Preview body keeps `g` across modifier keys and completes `gg`.
     press(h, Key::Text("g".into()), Mods::default());
     assert_eq!(h.app().tenxer.armed, Some(ChordKind::PreviewTop));
     press(
@@ -464,7 +453,7 @@ fn assert_preview_body_vs_control(h: &mut Offscreen) {
     press(h, Key::Text("g".into()), Mods::default());
     assert_eq!(h.app().tenxer.armed, None);
 
-    // Preview control (`preview-wrap`) cancels stale chord and activates via F8 -> Enter alias.
+    // A preview control, unlike the body, cancels.
     press(h, Key::Text("g".into()), Mods::default());
     assert_eq!(h.app().tenxer.armed, Some(ChordKind::PreviewTop));
     let wrap0 = shell::preferences(h.app()).preview_text_wrap;
