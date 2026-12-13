@@ -73,6 +73,25 @@ fn omarchy_variants_fallbacks_syntax_and_contrast_floors() {
         "#7aa2f7"
     );
 
+    // A theme whose `dark_background` is the lighter of the pair stays on `background`.
+    let inverted = quattro(&[
+        ("background", Some("#000000")),
+        ("dark_background", Some("#090909")),
+    ]);
+    let authored = map(&inverted, Variant::Lighter);
+    assert_eq!(
+        [authored.background, authored.surface],
+        ["#000000", "#090909"].map(hex)
+    );
+    for variant in [Variant::Darker, Variant::Contrast] {
+        let c = map(&inverted, variant);
+        assert_eq!(
+            [c.background, c.surface],
+            [hex("#000000"); 2],
+            "{variant:?}"
+        );
+    }
+
     let (bg, fg, acc) = (hex("#0a0f1a"), hex("#a8dfff"), hex("#3ee0e8"));
     let fb = map(
         &quattro(&[
