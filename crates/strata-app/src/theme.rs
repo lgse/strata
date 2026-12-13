@@ -446,6 +446,7 @@ impl ThemeEngine {
                 .interface_font
                 .clone()
                 .filter(|family| interface_font::usable(family)),
+            font_weight: saved.interface_font_weight.get(),
             element_glow: saved.element_glow,
             animations: self
                 .animations_override()

@@ -67,6 +67,7 @@ impl Default for Preferences {
             scrollbar_expand_on_hover: true,
             scrollbar_hover_width: ScrollbarHoverWidth::default(),
             interface_font: None,
+            interface_font_weight: FontWeight::default(),
             interface_renderer: InterfaceRenderer::default(),
             language: crate::i18n::Language::default(),
             folders_first: true,

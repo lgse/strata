@@ -418,7 +418,7 @@ fn run_live_sync(mut host: Offscreen) {
 }
 
 htest!(
-    appearance_transparency_and_scrollbar_controls_update_look_focus_and_persist,
+    appearance_transparency_scrollbar_and_font_weight_controls_update_look_focus_and_persist,
     run_appearance_controls
 );
 fn run_appearance_controls(mut host: Offscreen) {
@@ -488,10 +488,19 @@ fn run_appearance_controls(mut host: Offscreen) {
             && node_disabled(&host.tree(), "settings-scrollbar-hover-width")
     );
 
+    let regular = host.app().look.kit.ty.ui.weight;
+    click(&mut host, "settings-choice-font-weight-toggle");
+    click(&mut host, "settings-choice-font-weight-opt-4");
+    assert_eq!(host.app().look.kit.ty.ui.weight, regular + 300.0);
+
     strata_core::storage::writer::flush_at_exit();
     let raw = std::fs::read_to_string(strata_desktop::settings::settings_path()).unwrap();
     let p = strata_desktop::settings::parse_preferences(&raw).unwrap();
     assert!(!p.scrollbar_expand_on_hover && p.scrollbar_hover_width.get() == 14);
+    assert_eq!(
+        p.interface_font_weight,
+        strata_desktop::settings::FontWeight::BOLD
+    );
 }
 
 #[test]
