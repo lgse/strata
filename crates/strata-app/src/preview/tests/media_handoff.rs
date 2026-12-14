@@ -76,6 +76,25 @@ fn install_fake_players() -> (PathBuf, PathBuf, PathBuf) {
     set_video_app(&mimeapps, "strata-fake-mpv.desktop");
     (mpv_log, vlc_log, mimeapps)
 }
+/// Clicks without waiting for the window to go quiet, which a playing clip may never let it do.
+fn click_while_playing(h: &mut Offscreen, key: &str) {
+    let (x, y) = element_center(h, key);
+    let runtime = h.runtime();
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    h.turn();
+    h.runtime().pointer_up(x, y);
+}
+fn key_while_playing(h: &mut Offscreen, key: Key) {
+    send_key(
+        h,
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        },
+    );
+    h.turn();
+}
 fn wait_log(h: &mut Offscreen, log: &Path) -> String {
     assert!(h.run_until(PATIENCE, |_| {
         std::fs::read_to_string(log).is_ok_and(|c| !c.is_empty())
@@ -251,14 +270,8 @@ fn external_handoff_passes_start_flag_to_mpv_and_vlc() {
                 Duration::from_secs(5),
                 Some("--start=5."),
                 &|h| {
-                    key(h, Key::Right);
-                    send_key(
-                        h,
-                        KeyEvent {
-                            key: Key::Enter,
-                            mods: Mods::default(),
-                        },
-                    );
+                    key_while_playing(h, Key::Right);
+                    key_while_playing(h, Key::Enter);
                 },
             );
             check_open(
@@ -266,9 +279,7 @@ fn external_handoff_passes_start_flag_to_mpv_and_vlc() {
                 &mpv_log,
                 Duration::from_secs(4),
                 Some("--start=4."),
-                &|h| {
-                    click_key(h, "preview-open");
-                },
+                &|h| click_while_playing(h, "preview-open"),
             );
 
             // 2. Listing open -> VLC --start-time=6.; near-start omits flag.
