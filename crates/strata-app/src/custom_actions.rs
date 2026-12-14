@@ -52,7 +52,6 @@ pub(crate) struct CustomActions {
     /// Jobs are shared, but only the launching window should show failures.
     show_on_error: HashSet<JobId>,
     pump_scheduled: Rc<Cell<bool>>,
-    clock: f64,
     menu_context: Option<menu::MenuContext>,
     confirm: Option<dialog::ConfirmSpec>,
     confirm_open: bool,
@@ -78,7 +77,6 @@ impl Part for CustomActions {
             featured_job: None,
             show_on_error: HashSet::new(),
             pump_scheduled: Rc::new(Cell::new(false)),
-            clock: 0.0,
             menu_context: None,
             confirm: None,
             confirm_open: false,
@@ -97,20 +95,14 @@ impl Part for CustomActions {
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-        app.custom_actions.clock = clock;
+        let mut changed = false;
         if !app.custom_actions.started {
             app.custom_actions.started = true;
             let _ = shared_registry(app);
+            // A new window can join after the last job finished.
+            changed = jobs::sync_rows(app, tx);
         }
-        let mut changed = false;
-        if let Some(service) = app.custom_actions.job_service() {
-            service.pump();
-            changed |= jobs::sync_rows(app, tx);
-            if jobs::has_active_jobs(&service) {
-                tx.wake_after(jobs::PUMP_INTERVAL);
-                jobs::schedule_glib_pump(app, jobs::PUMP_INTERVAL);
-            }
-        }
+        jobs::pump(app, tx);
         changed |= app
             .custom_actions
             .jobs_state

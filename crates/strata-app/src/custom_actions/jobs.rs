@@ -19,7 +19,7 @@ use crate::{
     shell,
 };
 
-pub(super) const PUMP_INTERVAL: Duration = Duration::from_millis(120);
+const PUMP_INTERVAL: Duration = Duration::from_millis(120);
 const ENQUEUE_PUMP_DELAY: Duration = Duration::from_millis(20);
 
 pub(super) fn localized_words() -> JobsWords {
@@ -99,7 +99,6 @@ fn handle_intent(app: &mut App, intent: JobsIntent, tx: &mut Tx) {
         }
     }
     sync_rows(app, tx);
-    close_when_emptied(app, tx);
 }
 
 fn close_when_emptied(app: &mut App, tx: &mut Tx) {
@@ -140,24 +139,23 @@ pub(super) fn enqueue_and_present(app: &mut App, request: JobRequest, tx: &mut T
     }
 }
 
-pub(super) fn pump_from_timer(app: &mut App, tx: &mut Tx) -> bool {
+pub(super) fn pump(app: &App, tx: &mut Tx) {
     let Some(service) = app.custom_actions.job_service() else {
-        return false;
+        return;
     };
+    // The service observer queues sync_rows only when the jobs change.
     service.pump();
-    let changed = sync_rows(app, tx);
     if has_active_jobs(&service) {
         tx.wake_after(PUMP_INTERVAL);
         schedule_glib_pump(app, PUMP_INTERVAL);
     }
-    changed
 }
 
 pub(super) fn has_active_jobs(service: &JobService) -> bool {
     service.running_count() + service.queued_count() > 0
 }
 
-pub(super) fn schedule_glib_pump(app: &App, delay: Duration) {
+fn schedule_glib_pump(app: &App, delay: Duration) {
     if app.custom_actions.pump_scheduled.replace(true) {
         return;
     }
@@ -165,7 +163,10 @@ pub(super) fn schedule_glib_pump(app: &App, delay: Duration) {
     let later = app.custom_actions.later.clone();
     glib::timeout_add_local_once(delay, move || {
         flag.set(false);
-        later.then(pump_from_timer);
+        later.then(|app, tx| {
+            pump(app, tx);
+            false
+        });
     });
 }
 
@@ -183,13 +184,14 @@ pub(super) fn sync_rows(app: &mut App, tx: &mut Tx) -> bool {
     }
     promote_featured(&mut snapshots, &mut state.featured_job);
     let next: Vec<JobRow> = snapshots
-        .iter()
-        .map(|snapshot| snapshot_to_row(snapshot, state.clock))
+        .into_iter()
+        .map(|snapshot| snapshot_to_row(snapshot, tx.clock()))
         .collect();
     if state.job_rows == next {
         return false;
     }
     state.job_rows = next;
+    close_when_emptied(app, tx);
     true
 }
 
@@ -222,7 +224,7 @@ fn promote_featured(snapshots: &mut Vec<JobSnapshot>, featured: &mut Option<JobI
     }
 }
 
-fn snapshot_to_row(snapshot: &JobSnapshot, clock: f64) -> JobRow {
+fn snapshot_to_row(snapshot: JobSnapshot, clock: f64) -> JobRow {
     let status = convert_status(snapshot.status);
     let elapsed = snapshot.elapsed.as_secs_f64();
     let (started_at, ended_at) = if snapshot.is_active() {
@@ -230,22 +232,23 @@ fn snapshot_to_row(snapshot: &JobSnapshot, clock: f64) -> JobRow {
     } else {
         (0.0, Some(elapsed))
     };
-    let (items, failed) = progress_counts(snapshot);
+    let (items, failed) = progress_counts(&snapshot);
+    let fraction = snapshot.progress.fraction(snapshot.mode).map(|f| f as f32);
     JobRow {
         id: snapshot.id.0,
-        name: snapshot.action_name.clone(),
+        name: snapshot.action_name,
         icon: action_icon(snapshot.icon.as_deref()),
         status,
         started_at,
         ended_at,
-        message: snapshot.progress.message.clone(),
+        message: snapshot.progress.message,
         items,
         failed,
         folder: compact_home(&snapshot.parent),
-        fraction: snapshot.progress.fraction(snapshot.mode).map(|f| f as f32),
-        output: snapshot.log.clone(),
+        fraction,
+        output: snapshot.log,
         output_truncated: snapshot.log_truncated,
-        error: snapshot.message.clone(),
+        error: snapshot.message,
         created: created_line(snapshot.created.len()),
     }
 }

@@ -417,8 +417,18 @@ fn jobs_panel_opens_once_for_failures_in_the_launching_window() {
                     assert!(!host.app().custom_actions.jobs_state.is_open());
                 }
             }
+
+            let mut late = Offscreen::new(ui, shell::share_settings(host.app()));
+            assert!(
+                late.run_until(PATIENCE, |h| h.app().custom_actions.job_rows.len()
+                    == cases.len())
+            );
             press_el(&mut host, "jobs");
             assert!(host.app().custom_actions.jobs_state.is_open());
+            press_el(&mut late, "jobs");
+            press_el(&mut late, "jobs-clear");
+            assert!(host.run_until(PATIENCE, |h| h.app().custom_actions.job_rows.is_empty()));
+            assert!(!host.app().custom_actions.jobs_state.is_open());
         },
     );
 }
