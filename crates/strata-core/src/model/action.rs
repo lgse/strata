@@ -187,7 +187,6 @@ pub struct RunSpec {
     /// Ignored by [`ExecutionMode::WholeSelection`], which has a single invocation.
     #[serde(default)]
     pub on_error: ErrorPolicy,
-    /// When to open Jobs in the window that launched this action.
     #[serde(default, skip_serializing_if = "JobsPanel::is_always")]
     pub jobs_panel: JobsPanel,
     #[serde(default)]
