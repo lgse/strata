@@ -19,8 +19,8 @@ mod load_handle;
 pub use action::{
     ACTION_SCHEMA_VERSION, ActionConditions, ActionDefinition, ActionError, ActionInput,
     ActionRuntime, ArgumentToken, ErrorPolicy, ExecutionMode, FOLDER_CONTENT_TYPE, InputKind,
-    InterpreterFamily, MAX_ACTION_ID_CHARS, MAX_ACTION_NAME_CHARS, MenuPlacement, RunSpec,
-    WorkingDirectory, expand_arguments, interpreter_family, suggest_id, valid_action_id,
+    InterpreterFamily, JobsPanel, MAX_ACTION_ID_CHARS, MAX_ACTION_NAME_CHARS, MenuPlacement,
+    RunSpec, WorkingDirectory, expand_arguments, interpreter_family, suggest_id, valid_action_id,
 };
 pub use archive::{ArchiveCompression, ArchiveFormat, ArchiveLayout};
 pub use gvfs_uri::{BracketedDeviceUri, authority_host_span, restore_authority_host};

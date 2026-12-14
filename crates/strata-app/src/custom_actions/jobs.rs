@@ -8,7 +8,7 @@ use strata_components::progress_dock::jobs::{
 };
 use strata_core::{
     i18n::{count, duration, integer, tr},
-    model::ExecutionMode,
+    model::{ExecutionMode, JobsPanel},
 };
 use strata_fs::services::{JobId, JobRequest, JobService, JobSnapshot, JobStatus};
 
@@ -98,7 +98,7 @@ fn handle_intent(app: &mut App, intent: JobsIntent, tx: &mut Tx) {
             service.clear_finished();
         }
     }
-    sync_rows(app);
+    sync_rows(app, tx);
     close_when_emptied(app, tx);
 }
 
@@ -115,12 +115,20 @@ fn close_when_emptied(app: &mut App, tx: &mut Tx) {
 
 pub(super) fn enqueue_and_present(app: &mut App, request: JobRequest, tx: &mut Tx) {
     let service = super::shared_jobs(app);
+    let panel = request.action.definition.run.jobs_panel;
     match service.enqueue(request) {
         Ok(id) => {
             tracing::debug!(?id, "a custom action's job was queued");
-            app.custom_actions.featured_job = Some(id);
-            app.custom_actions.jobs_state.open(tx);
-            sync_rows(app);
+            let state = &mut app.custom_actions;
+            state.featured_job = Some(id);
+            match panel {
+                JobsPanel::Always => state.jobs_state.open(tx),
+                JobsPanel::OnError => {
+                    state.show_on_error.insert(id);
+                }
+                JobsPanel::Never => {}
+            }
+            sync_rows(app, tx);
             schedule_glib_pump(app, ENQUEUE_PUMP_DELAY);
         }
         Err(error) => {
@@ -137,7 +145,7 @@ pub(super) fn pump_from_timer(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     };
     service.pump();
-    let changed = sync_rows(app);
+    let changed = sync_rows(app, tx);
     if has_active_jobs(&service) {
         tx.wake_after(PUMP_INTERVAL);
         schedule_glib_pump(app, PUMP_INTERVAL);
@@ -161,22 +169,45 @@ pub(super) fn schedule_glib_pump(app: &App, delay: Duration) {
     });
 }
 
-pub(super) fn sync_rows(app: &mut App) -> bool {
+pub(super) fn sync_rows(app: &mut App, tx: &mut Tx) -> bool {
     let Some(service) = app.custom_actions.job_service() else {
         return false;
     };
     let mut snapshots = service.snapshot();
-    promote_featured(&mut snapshots, &mut app.custom_actions.featured_job);
-    let clock = app.custom_actions.clock;
+    let state = &mut app.custom_actions;
+    if let Some(id) = newly_failed(state, &snapshots) {
+        state.featured_job = Some(id);
+        if !state.jobs_state.is_open() {
+            state.jobs_state.open(tx);
+        }
+    }
+    promote_featured(&mut snapshots, &mut state.featured_job);
     let next: Vec<JobRow> = snapshots
         .iter()
-        .map(|snapshot| snapshot_to_row(snapshot, clock))
+        .map(|snapshot| snapshot_to_row(snapshot, state.clock))
         .collect();
-    if app.custom_actions.job_rows == next {
+    if state.job_rows == next {
         return false;
     }
-    app.custom_actions.job_rows = next;
+    state.job_rows = next;
     true
+}
+
+fn newly_failed(state: &mut super::CustomActions, snapshots: &[JobSnapshot]) -> Option<JobId> {
+    if state.show_on_error.is_empty() {
+        return None;
+    }
+    // Keep only active runs. Another window may have cleared the finished history.
+    let pending = std::mem::take(&mut state.show_on_error);
+    let mut failed = None;
+    for job in snapshots.iter().filter(|job| pending.contains(&job.id)) {
+        if job.is_active() {
+            state.show_on_error.insert(job.id);
+        } else if job.status == JobStatus::Failed {
+            failed.get_or_insert(job.id);
+        }
+    }
+    failed
 }
 
 fn promote_featured(snapshots: &mut Vec<JobSnapshot>, featured: &mut Option<JobId>) {

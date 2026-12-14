@@ -34,7 +34,13 @@ fn parses_round_trips_and_validates_manifests() {
     assert_eq!(py.run.script_entrypoint(), Some("main.py"));
     assert_eq!(bash.run.mode, ExecutionMode::WholeSelection);
     let rendered = bash.to_manifest().expect("ok");
-    for k in ["extensions", "mime_types", "max_items", "description"] {
+    for k in [
+        "extensions",
+        "mime_types",
+        "max_items",
+        "description",
+        "jobs_panel",
+    ] {
         assert!(!rendered.contains(k));
     }
     for def in [py, ActionDefinition::parse(CMD_ACT).expect("ok")] {
@@ -48,6 +54,7 @@ fn parses_round_trips_and_validates_manifests() {
         Err(E::UnsupportedSchema { found: 99 })
     );
     for bad in [
+        format!("{SH_ACT}jobs_panel = \"sometimes\"\n"),
         format!(
             "schema_version = 1\nid = \"a1\"\nname = \"A\"\nshell = true\n[when]\n[run]\n{SH_RUN}\n"
         ),
