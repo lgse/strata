@@ -36,6 +36,10 @@ fn drag_steps(h: &mut Offscreen, from: (f32, f32), to: (f32, f32)) {
     flush(h);
 }
 fn assert_frame_click_and_drag(h: &mut Offscreen, suffix: &str, check_actions: bool) {
+    // Until a restarted decoder shows a frame the player reads as paused, so a click would play.
+    assert!(h.run_until(PATIENCE, |h| {
+        matches!(&h.app().preview.viewer, Viewer::Media(media) if !media.is_restarting())
+    }));
     let c = element_center(h, "preview-media-frame");
     let was = state(h).is_some_and(MediaState::playing);
     click_while_playing(h, c.0, c.1);
