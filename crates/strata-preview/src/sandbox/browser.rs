@@ -1125,16 +1125,24 @@ impl ProcessWorker {
             Err(error) => {
                 let namespace_reported = child.namespace_reported();
                 super::terminate(&mut child);
+                child.drain_info();
+                tracing::warn!(
+                    %error,
+                    report = %child.info_report(),
+                    "browser sandbox handshake failed"
+                );
                 if let Some(error) = super::runtime_configuration_error(false) {
                     return Err(io::Error::other(error));
                 }
                 if !namespace_reported {
                     return Err(io::Error::other(super::sandbox_could_not_start()));
                 }
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!("Browser sandbox failed to start: {error}"),
-                ));
+                let message = if error.kind() == io::ErrorKind::UnexpectedEof {
+                    super::sandbox_worker_exited()
+                } else {
+                    super::sandbox_start_failed(&error)
+                };
+                return Err(io::Error::other(message));
             }
         }
         tracing::debug!(pid = child.id(), "browser sandbox started");

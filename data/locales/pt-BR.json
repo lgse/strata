@@ -1355,6 +1355,7 @@
   "A sample image rendered in the sandbox.": "Uma imagem de exemplo foi renderizada no sandbox.",
   "Bubblewrap (bwrap) isn't installed, so no thumbnails or previews can be shown.": "O Bubblewrap (bwrap) não está instalado, então não é possível mostrar miniaturas nem prévias.",
   "The sandbox couldn't start. Unprivileged user namespaces may be disabled or restricted, for example by AppArmor.": "Não foi possível iniciar o sandbox. Os namespaces de usuário sem privilégios podem estar desativados ou restritos, por exemplo pelo AppArmor.",
+  "The sandbox worker exited before it was ready.": "O worker do sandbox encerrou antes de ficar pronto.",
   "Thumbnails reuse sandboxed worker processes.": "As miniaturas reutilizam processos isolados.",
   "The kernel doesn't support Landlock ABI 3, so each thumbnail starts its own sandbox and loads more slowly.": "O kernel não oferece suporte ao Landlock ABI 3, então cada miniatura inicia o próprio sandbox e carrega mais devagar.",
   "The system blocks nested user namespaces, for example through AppArmor, so each thumbnail starts its own sandbox and loads more slowly.": "O sistema bloqueia namespaces de usuário aninhados, por exemplo pelo AppArmor, então cada miniatura inicia o próprio sandbox e carrega mais devagar.",
