@@ -23,7 +23,9 @@ pub struct Renderer {
     pub(super) init: Option<rustix::fd::OwnedFd>,
     namespace_reported: bool,
     /// Held open so bubblewrap's closing write to the info pipe cannot raise SIGPIPE.
-    _info: Option<rustix::fd::OwnedFd>,
+    info: Option<rustix::fd::OwnedFd>,
+    /// Bubblewrap's `--info-fd` report plus helper stderr, kept for failure diagnostics.
+    info_bytes: Vec<u8>,
 }
 
 impl Renderer {
@@ -33,6 +35,26 @@ impl Renderer {
 
     pub(super) fn namespace_reported(&self) -> bool {
         self.namespace_reported
+    }
+
+    /// Collects what the info pipe still buffered (helper stderr included).
+    /// Call after `terminate`, when every writer is gone and reads cannot block.
+    pub(super) fn drain_info(&mut self) {
+        let Some(info) = self.info.take() else {
+            return;
+        };
+        let mut chunk = [0; 512];
+        loop {
+            match rustix::io::read(&info, &mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => self.info_bytes.extend_from_slice(&chunk[..read]),
+            }
+        }
+        self.info = Some(info);
+    }
+
+    pub(super) fn info_report(&self) -> String {
+        String::from_utf8_lossy(&self.info_bytes).into_owned()
     }
 
     pub(super) fn stdout(&mut self) -> Option<std::process::ChildStdout> {
@@ -73,7 +95,8 @@ pub(super) fn spawn_renderer(command: &mut Command) -> io::Result<Renderer> {
     // Drops the parent's write end, or the pipe never reports bubblewrap's exit.
     command.stderr(Stdio::null());
     let child = spawned?;
-    let namespace_pid = namespace_init(&info, &child);
+    let mut report = Vec::new();
+    let namespace_pid = namespace_init(&info, &child, &mut report);
     let namespace_reported = namespace_pid.is_some();
     let init = namespace_pid.and_then(|pid| {
         rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).ok()
@@ -82,7 +105,8 @@ pub(super) fn spawn_renderer(command: &mut Command) -> io::Result<Renderer> {
         child,
         init,
         namespace_reported,
-        _info: Some(info),
+        info: Some(info),
+        info_bytes: report,
     })
 }
 
@@ -131,19 +155,18 @@ fn poll_info(
     }
 }
 
-fn namespace_init(info: &rustix::fd::OwnedFd, child: &Child) -> Option<Pid> {
+fn namespace_init(info: &rustix::fd::OwnedFd, child: &Child, report: &mut Vec<u8>) -> Option<Pid> {
     let deadline = Instant::now() + NAMESPACE_WAIT;
     let bwrap = child_pidfd(child);
-    let mut report = Vec::new();
     loop {
-        if let Some(pid) = reported_init(&report) {
+        if let Some(pid) = reported_init(report) {
             return Some(pid);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() || report.len() > 4096 {
             return None;
         }
-        if let ControlFlow::Break(pid) = poll_info(info, bwrap.as_ref(), remaining, &mut report) {
+        if let ControlFlow::Break(pid) = poll_info(info, bwrap.as_ref(), remaining, report) {
             return pid;
         }
     }

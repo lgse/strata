@@ -42,15 +42,27 @@ env RUST_LOG=strata=debug,strata_app=debug,strata_fs=debug,strata_core=debug "$b
 pid=$!
 started=$SECONDS
 
+# A fixture with no visible entries (hidden files are hidden by default) never renders rows.
+want_rows=1
+if [[ -z "$(find "$fixture" -mindepth 1 -maxdepth 1 ! -name '.*' -print -quit)" ]]; then
+  want_rows=0
+fi
+
 while kill -0 "$pid" 2>/dev/null; do
   sample_memory
 
-  if grep -q "directory publication finished" "$log"; then
+  missing=""
+  grep -q "directory publication finished" "$log" || missing+=" publication"
+  grep -q "application window presented" "$log" || missing+=" window"
+  if (( want_rows )) && ! grep -q "first directory batch rendered" "$log"; then
+    missing+=" rows"
+  fi
+  if [[ -z "$missing" ]]; then
     sample_memory
     break
   fi
   if (( SECONDS - started >= timeout_seconds )); then
-    echo "profile timed out after ${timeout_seconds}s" >&2
+    printf 'profile timed out after %ss; missing markers:%s\n' "$timeout_seconds" "$missing" >&2
     break
   fi
   sleep 0.02
@@ -61,5 +73,5 @@ pid=""
 
 printf 'Sampled peak RSS: %s KB\n' "$peak_rss_kb"
 printf 'Sampled peak PSS: %s KB\n' "$peak_pss_kb"
-grep -E "window presented|first directory batch ready|first directory batch rendered|directory load finished|directory publication finished" "$log" || true
+grep -E "application window presented|first directory batch ready|first directory batch rendered|directory load finished|directory publication finished" "$log" || true
 printf 'Full log: %s\n' "$log"

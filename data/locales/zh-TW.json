@@ -1330,6 +1330,7 @@
   "A sample image rendered in the sandbox.": "沙箱中成功轉譯了範例圖片。",
   "Bubblewrap (bwrap) isn't installed, so no thumbnails or previews can be shown.": "尚未安裝 Bubblewrap (bwrap)，因此無法顯示縮圖或預覽。",
   "The sandbox couldn't start. Unprivileged user namespaces may be disabled or restricted, for example by AppArmor.": "沙箱無法啟動。未授權的使用者命名空間可能已被停用或受限，例如被 AppArmor 限制。",
+  "The sandbox worker exited before it was ready.": "沙箱工作程序在就緒前結束。",
   "Thumbnails reuse sandboxed worker processes.": "縮圖會重用沙箱化的工作行程。",
   "The kernel doesn't support Landlock ABI 3, so each thumbnail starts its own sandbox and loads more slowly.": "核心不支援 Landlock ABI 3，因此每個縮圖都會啟動自己的沙箱，載入速度較慢。",
   "The system blocks nested user namespaces, for example through AppArmor, so each thumbnail starts its own sandbox and loads more slowly.": "系統封鎖了巢狀的使用者命名空間（例如透過 AppArmor），因此每個縮圖都會啟動自己的沙箱，載入速度較慢。",
