@@ -11,6 +11,12 @@ use strata_core::model::Location;
 use super::{media_state as state, wait_media as shows, *};
 use crate::{dnd, host::offscreen::Offscreen, preview::media::START_DECODER};
 
+/// Never plays out during the test, however slow the machine.
+const LONG: Duration = Duration::from_secs(600);
+
+fn long_video(_: SandboxedMedia, t: u32) -> Result<Session, String> {
+    make_stream(16, 16, false, LONG.as_micros() as u64, t)
+}
 fn flush(h: &mut Offscreen) {
     for _ in 0..4 {
         h.turn();
@@ -32,10 +38,10 @@ fn drag_steps(h: &mut Offscreen, from: (f32, f32), to: (f32, f32)) {
 fn assert_frame_click_and_drag(h: &mut Offscreen, suffix: &str, check_actions: bool) {
     let c = element_center(h, "preview-media-frame");
     let was = state(h).is_some_and(MediaState::playing);
-    click_at(h, c.0, c.1);
+    click_while_playing(h, c.0, c.1);
     shows(h, |s| s.playing() != was, "toggle 1");
     assert!(focused_key(h).as_deref() == Some("preview-media-frame") && !dnd::is_dragging(h.app()));
-    click_at(h, c.0, c.1);
+    click_while_playing(h, c.0, c.1);
     shows(h, |s| s.playing() == was, "toggle 2");
 
     let to = (c.0 - 120.0, c.1);
@@ -61,7 +67,7 @@ fn assert_frame_click_and_drag(h: &mut Offscreen, suffix: &str, check_actions: b
 hosted_test!(
     media_frame_drags_out_for_video_and_animation_while_controls_and_audio_do_not,
     |h| {
-        START_DECODER.set(Some(video_10s));
+        START_DECODER.set(Some(long_video));
         let (p, dir) = open_media(
             &mut h,
             &[("clip.mp4", MP4), ("anim.gif", GIF), ("song.mp3", MP3)],
@@ -70,7 +76,7 @@ hosted_test!(
         );
         shows(
             &mut h,
-            |s| s.has_frame() && s.duration() == Some(Duration::from_secs(10)),
+            |s| s.has_frame() && s.duration() == Some(LONG),
             "video",
         );
         flush(&mut h);
@@ -81,7 +87,7 @@ hosted_test!(
         assert!(!dnd::is_dragging(h.app()));
         h.runtime().pointer_up(tl[0] + tl[2] * 0.7, y);
         flush(&mut h);
-        shows(&mut h, |s| s.position() >= Duration::from_secs(6), "sought");
+        shows(&mut h, |s| s.position() >= LONG / 2, "sought");
 
         let vol = el_rect(&mut h, "preview-media-volume");
         let vy = vol[1] + vol[3] / 2.0;

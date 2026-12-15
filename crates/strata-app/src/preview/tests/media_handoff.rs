@@ -76,15 +76,6 @@ fn install_fake_players() -> (PathBuf, PathBuf, PathBuf) {
     set_video_app(&mimeapps, "strata-fake-mpv.desktop");
     (mpv_log, vlc_log, mimeapps)
 }
-/// Clicks without waiting for the window to go quiet, which a playing clip may never let it do.
-fn click_while_playing(h: &mut Offscreen, key: &str) {
-    let (x, y) = element_center(h, key);
-    let runtime = h.runtime();
-    runtime.pointer_move(x, y);
-    runtime.pointer_down(x, y);
-    h.turn();
-    h.runtime().pointer_up(x, y);
-}
 fn key_while_playing(h: &mut Offscreen, key: Key) {
     send_key(
         h,
@@ -279,7 +270,10 @@ fn external_handoff_passes_start_flag_to_mpv_and_vlc() {
                 &mpv_log,
                 Duration::from_secs(4),
                 Some("--start=4."),
-                &|h| click_while_playing(h, "preview-open"),
+                &|h| {
+                    let (x, y) = element_center(h, "preview-open");
+                    click_while_playing(h, x, y);
+                },
             );
 
             // 2. Listing open -> VLC --start-time=6.; near-start omits flag.
