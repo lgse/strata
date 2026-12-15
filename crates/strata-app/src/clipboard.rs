@@ -674,15 +674,18 @@ pub(crate) enum Yank {
 }
 
 pub(crate) fn yank_targets(app: &mut App, cut: bool) -> Yank {
+    if let Some(written) = write_selection(app, &On::Focus, cut) {
+        return if written || !cut {
+            Yank::Done
+        } else {
+            Yank::Refused
+        };
+    }
     let entries = crate::tenxer::command_targets(app);
     if entries.is_empty() {
         return Yank::Nothing;
     }
-    if !cut {
-        copy_entries(app, &entries);
-        return Yank::Done;
-    }
-    if cut_entries(app, &entries) {
+    if offer_files(app, &entries, cut) || !cut {
         Yank::Done
     } else {
         Yank::Refused
@@ -695,42 +698,45 @@ pub(crate) fn unyank(app: &mut App) {
         .finish_cleared_offer(cleared.copy, cleared.had_fallback_files);
 }
 
-fn copy_entries(app: &mut App, entries: &[FileEntry]) -> bool {
-    let locations: Vec<Location> = entries.iter().map(|e| e.location.clone()).collect();
-    if app.clipboard.write_files(&locations, false) {
-        app.clipboard.set_marks(locations, Vec::new());
-        return true;
-    }
-    false
-}
-
-fn cut_entries(app: &mut App, entries: &[FileEntry]) -> bool {
-    if entries.is_empty() || entries.iter().any(|e| !paths::can_remove(&e.location)) {
+fn offer_files(app: &mut App, entries: &[FileEntry], cut: bool) -> bool {
+    if cut && entries.iter().any(|e| !paths::can_remove(&e.location)) {
         return false;
     }
     let locations: Vec<Location> = entries.iter().map(|e| e.location.clone()).collect();
-    if app.clipboard.write_files(&locations, true) {
-        app.clipboard.set_marks(Vec::new(), locations);
-        return true;
+    if !app.clipboard.write_files(&locations, cut) {
+        return false;
     }
-    false
+    if cut {
+        app.clipboard.set_marks(Vec::new(), locations);
+    } else {
+        app.clipboard.set_marks(locations, Vec::new());
+    }
+    true
+}
+
+fn write_selection(app: &mut App, on: &On, cut: bool) -> Option<bool> {
+    let selected = crate::basket::targets(app, on)?;
+    let written = offer_files(app, &selected, cut);
+    if written {
+        crate::basket::clear_selection(app);
+    }
+    Some(written)
 }
 
 fn copied(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    let entries = target_entries(app, &call.on);
-    if entries.is_empty() {
-        return match call.on {
-            On::Focus => Outcome::Declined,
-            _ => Outcome::Ran,
-        };
-    }
-    copy_entries(app, &entries);
-    Outcome::Ran
+    write_targets(app, &call.on, false)
 }
 
 fn cut(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    let entries = target_entries(app, &call.on);
-    if !cut_entries(app, &entries) && matches!(call.on, On::Focus) {
+    write_targets(app, &call.on, true)
+}
+
+fn write_targets(app: &mut App, on: &On, cut: bool) -> Outcome {
+    let written = write_selection(app, on, cut).unwrap_or_else(|| {
+        let entries = target_entries(app, on);
+        offer_files(app, &entries, cut)
+    });
+    if !written && matches!(on, On::Focus) {
         return Outcome::Declined;
     }
     Outcome::Ran
@@ -783,7 +789,8 @@ fn copy_path(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
             Outcome::Ran
         }
         On::Focus => {
-            let entries = copy_path_entries(app);
+            let entries =
+                crate::basket::targets(app, &call.on).unwrap_or_else(|| copy_path_entries(app));
             if entries.is_empty() {
                 return Outcome::Declined;
             }

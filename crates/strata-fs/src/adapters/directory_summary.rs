@@ -34,6 +34,8 @@ pub struct MeasurementIssues {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DirectorySummary {
     pub item_count: usize,
+    /// Entries directly under the measured root, including hidden files and symlinks.
+    pub child_count: u64,
     pub total_size: u64,
     pub visible_file_count: usize,
     pub visible_folder_count: usize,
@@ -47,6 +49,7 @@ impl DirectorySummary {
 
     pub fn include(&mut self, child: Self) {
         self.item_count = self.item_count.saturating_add(child.item_count);
+        self.child_count = self.child_count.saturating_add(child.child_count);
         self.total_size = self.total_size.saturating_add(child.total_size);
         self.visible_file_count = self
             .visible_file_count
@@ -822,6 +825,7 @@ async fn measure_entry(scope: &WalkScope, info: gio::FileInfo) -> DirectorySumma
     let is_hidden = scope.hidden_ancestor || info_is_hidden(&info);
     let mut summary = DirectorySummary {
         item_count: 1,
+        child_count: u64::from(scope.depth == 0),
         total_size: budget.stored_size(&info),
         visible_file_count: usize::from(!is_hidden && !is_directory),
         visible_folder_count: usize::from(!is_hidden && is_directory),

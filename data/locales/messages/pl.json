@@ -1,4 +1,6 @@
 {
+  "Open file basket": "Otwórz koszyk plików",
+  "Remove %{name} from basket": "Usuń z koszyka element %{name}",
   "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.": "Zainstalowana jest również usługa MTP środowiska KDE. Usługa, która jako pierwsza uzyska dostęp do telefonu, uniemożliwia drugiej dostęp do jego pamięci. Jeśli telefon wydaje się pusty, odłącz go, wykonaj pkill -x %{daemon}, a następnie ponownie podłącz odblokowany telefon.",
   "Save bookmark": "Zapisz zakładkę",
   "Save current folder under a letter": "Zapisz bieżący folder pod literą",

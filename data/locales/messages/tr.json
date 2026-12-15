@@ -1,4 +1,6 @@
 {
+  "Open file basket": "Dosya sepetini aç",
+  "Remove %{name} from basket": "%{name} öğesini sepetten çıkar",
   "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.": "KDE'nin MTP hizmeti de kurulu; telefonu hangisi önce sahiplenirse ötekine depolama alanı kalmaz. Telefon boş görünürse çıkarın, pkill -x %{daemon} komutunu çalıştırın, ardından kilidi açıkken yeniden bağlayın.",
   "Save bookmark": "Yer imi kaydet",
   "Save current folder under a letter": "Geçerli klasörü bir harfin altına kaydet",

@@ -418,6 +418,10 @@ fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
         Some(location) => header.center(location),
         None => header,
     };
+    let header = match crate::basket::counter(app) {
+        Some(counter) => header.action(counter),
+        None => header,
+    };
     let header = match build_activity_indicator(app) {
         Some(activity) => header.action(activity),
         None => header,

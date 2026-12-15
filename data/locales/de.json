@@ -1,4 +1,8 @@
 {
+  "Basket": "Korb",
+  "File basket": "Dateikorb",
+  "Add to basket": "Zum Korb hinzufügen",
+  "Choose Add to basket from a file or folder’s menu.": "Wählen Sie im Menü einer Datei oder eines Ordners „Zum Korb hinzufügen“.",
   "%{keys} Shortcuts": "%{keys} Tastenkürzel",
   "%{keys} categories": "%{keys} Kategorien",
   "%{keys} close": "%{keys} schließen",

@@ -1,4 +1,6 @@
 {
+  "Open file basket": "Open file basket",
+  "Remove %{name} from basket": "Remove %{name} from basket",
   "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.": "KDE's MTP service is also installed, and whichever claims a phone first leaves the other with no storage. If a phone appears empty, unplug it, run pkill -x %{daemon}, then reconnect it unlocked.",
   "Save bookmark": "Save bookmark",
   "Save current folder under a letter": "Save current folder under a letter",

@@ -94,7 +94,7 @@ fn paste(app: &mut App, focus: ConflictFocus, tx: &mut Tx) {
 }
 
 fn restore_targets(app: &mut App, tx: &mut Tx) {
-    let entries = super::command_targets(app);
+    let entries = super::transfer_targets(app);
     let refusal = if entries.is_empty() {
         "Nothing to restore"
     } else if !entries

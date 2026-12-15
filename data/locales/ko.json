@@ -1,4 +1,8 @@
 {
+  "Basket": "바구니",
+  "File basket": "파일 바구니",
+  "Add to basket": "바구니에 추가",
+  "Choose Add to basket from a file or folder’s menu.": "파일이나 폴더 메뉴에서 ‘바구니에 추가’를 선택하세요.",
   "%{keys} Shortcuts": "%{keys} 단축키",
   "%{keys} categories": "%{keys} 범주",
   "%{keys} close": "%{keys} 닫기",

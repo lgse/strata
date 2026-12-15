@@ -1,4 +1,8 @@
 {
+  "Basket": "檔案籃",
+  "File basket": "檔案籃",
+  "Add to basket": "加入檔案籃",
+  "Choose Add to basket from a file or folder’s menu.": "在檔案或資料夾的選單中選擇「加入檔案籃」。",
   "%{keys} Shortcuts": "%{keys} 快捷鍵",
   "%{keys} categories": "%{keys} 分類",
   "%{keys} close": "%{keys} 關閉",

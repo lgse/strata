@@ -194,14 +194,27 @@ parent.
 
 ## Selection
 
-**Space** toggles the keyboard cursor, not pointer hover, and does not preview.
+In a folder, press **Space** to select the item under the keyboard cursor
+and move down. Open another folder and press **Space** again to add a file
+there. The number in the upper right counts the selection across folders
+and tabs in this window. Click it or press **Ctrl+Alt+B** to review the
+[file basket](keyboard-navigation.md#file-basket) and see each original folder.
+Return to a selected file and press **Space** to deselect it.
+
+Press **y** or **Ctrl+C** to copy the group, **x** or **Ctrl+X** to cut it,
+then **p** to paste. Copying or cutting clears the selection and leaves the
+clipboard marks. **d** or **Delete** asks before moving the group to Trash.
+Cancelling keeps the selection. **Esc** clears the group once other active
+interactions have closed. Visual ranges and search results keep their own
+Space behavior.
+
 **i** toggles a file's preview without moving focus; in List and Columns,
 **l** / **→** enter it. On a directory **i** opens a column or toggles folder
 peek.
 
 | Key | Action |
 | --- | --- |
-| **Space** | Toggle the focused item and move down |
+| **Space** | Toggle the focused item in the cross-folder selection and move down |
 | **v** / **V** | Visual select / visual unset |
 | **Ctrl+A** | Select all in the focused pane |
 | **Ctrl+R** | Invert the selection |
@@ -283,6 +296,7 @@ cursor or **v** then motion → **y** / **x** → **h** / **l** / **g h** / **g 
 | Key | Action |
 | --- | --- |
 | **y** / **x** | Yank / cut the selection (or the focused item) |
+| **Ctrl+Alt+B** | Review the basket, remove items, or copy or move them together |
 | **p** | Paste. Keep Both is focused on conflicts when that button is offered; otherwise Replace is. |
 | **P** | Paste. Replace is focused on conflicts. **Ctrl+V** does the same. |
 | **Y** / **X** | Clear copy/cut marks and this process's clipboard payload. Does not wipe another application's clipboard. |
@@ -381,8 +395,10 @@ one afterwards reverses what is actually applied. **.** / **Ctrl+H** /
 **Ctrl+.** change the saved hidden-files preference in every window, including
 over **f** results; clearing a filter never reveals hidden files on its own.
 
-**y** / **x** / **d** / **c c** / **c n** take the focused pane's fill, or its
-cursor item when nothing is filled, including on **f** and **s** results. A
+**y** / **x** / **d** / **D** / **M** / **C** / **c c** / **c n** / **Alt+Enter** / **; s** use the
+active cross-folder selection in folder listings. Without one, they take
+the focused pane's fill or its cursor item when nothing is filled. Search
+results use their own selection. A
 hovered row, a parent folder, and a Miller column's open-path marker are never
 targets. **y** and **Ctrl+C** show the copy icon on those items, and **x** and
 **Ctrl+X** show scissors; cut wins when both could apply. The marks follow

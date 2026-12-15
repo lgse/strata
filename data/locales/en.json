@@ -1,4 +1,8 @@
 {
+  "Basket": "Basket",
+  "File basket": "File basket",
+  "Add to basket": "Add to basket",
+  "Choose Add to basket from a file or folder’s menu.": "Choose Add to basket from a file or folder’s menu.",
   "%{keys} Shortcuts": "%{keys} Shortcuts",
   "%{keys} categories": "%{keys} categories",
   "%{keys} close": "%{keys} close",

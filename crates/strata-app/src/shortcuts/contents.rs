@@ -297,6 +297,8 @@ const DEFAULT_FILES: &[Shortcut] = &[
     row(One(PREVIEW.shown()), "Preview a file, or open a folder"),
     row(Any(shown![COPY, CUT]), "Copy / cut selected items"),
     row(One(PASTE.shown()), "Paste into the indicated directory"),
+    row(One(ADD_TO_BASKET.shown()), "Add to basket"),
+    row(One(OPEN_BASKET.shown()), "Open file basket"),
     row(One(DUPLICATE.shown()), "Duplicate selected items"),
     row(
         One(MOVE_TO_TRASH.shown()),

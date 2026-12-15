@@ -1,4 +1,8 @@
 {
+  "Basket": "Sepet",
+  "File basket": "Dosya sepeti",
+  "Add to basket": "Sepete ekle",
+  "Choose Add to basket from a file or folder’s menu.": "Bir dosya veya klasörün menüsünden “Sepete ekle”yi seçin.",
   "%{keys} Shortcuts": "%{keys} Kısayollar",
   "%{keys} categories": "%{keys} kategoriler",
   "%{keys} close": "%{keys} kapat",

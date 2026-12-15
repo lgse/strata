@@ -572,6 +572,13 @@ fn targets(app: &App, on: &On) -> Option<(Vec<FileEntry>, bool)> {
 
 /// Delete, and the Move to Trash row: for good in the Trash.
 fn trashed(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if let Some(started) = confirm_selection(app, &call.on, false) {
+        return if started || !matches!(call.on, On::Focus) {
+            Outcome::Ran
+        } else {
+            Outcome::Declined
+        };
+    }
     match targets(app, &call.on) {
         Some((entries, in_trash)) => request(app, entries, in_trash, tx),
         None => Outcome::Declined,
@@ -580,13 +587,34 @@ fn trashed(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
 
 /// Shift+Delete, and the Permanently Delete row.
 fn deleted(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if let Some(started) = confirm_selection(app, &call.on, true) {
+        return if started || !matches!(call.on, On::Focus) {
+            Outcome::Ran
+        } else {
+            Outcome::Declined
+        };
+    }
     match targets(app, &call.on) {
         Some((entries, _)) => request(app, entries, true, tx),
         None => Outcome::Declined,
     }
 }
 
+fn confirm_selection(app: &mut App, on: &On, permanent: bool) -> Option<bool> {
+    let entries = crate::basket::targets(app, on)?;
+    let all_trash = entries.iter().all(|entry| is_trash(&entry.location));
+    let any_trash = entries.iter().any(|entry| is_trash(&entry.location));
+    // A mixed Trash + local selection cannot be moved to Trash via GIO.
+    if !permanent && any_trash && !all_trash {
+        return Some(false);
+    }
+    Some(request_confirmed(app, entries, permanent || all_trash))
+}
+
 pub(crate) fn confirm_tenxer_delete(app: &mut App, permanent: bool) -> bool {
+    if let Some(started) = confirm_selection(app, &On::Focus, permanent) {
+        return started;
+    }
     let mut entries = crate::tenxer::command_targets(app);
     if entries.is_empty() && empty_active_column_falls_back(app) {
         entries = app.browser.deletion_entries();
@@ -615,16 +643,16 @@ fn empty_active_column_falls_back(app: &App) -> bool {
 }
 
 pub(crate) fn request_confirmed_delete(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
-    request_confirmed(app, entries, permanent);
+    let _ = request_confirmed(app, entries, permanent);
 }
 
-fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
+fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) -> bool {
     if entries.iter().any(|entry| !can_remove(&entry.location)) {
-        return;
+        return false;
     }
     let kind = if permanent {
         if delete_unsupported(app, &entries) {
-            return;
+            return false;
         }
         Kind::Permanent
     } else if trash_unsupported(app, &entries) {
@@ -633,6 +661,7 @@ fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
         Kind::Trash
     };
     show(app, entries, kind);
+    true
 }
 
 fn show(app: &mut App, entries: Vec<FileEntry>, kind: Kind) {

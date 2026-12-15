@@ -10,9 +10,7 @@ use strata_desktop::keys::{
 };
 use strata_fs::services::InvocationSource;
 
-use super::{
-    ChordKind, arm_chord, bookmarks, cancel_chord, command_targets, focused_listing_depth, go,
-};
+use super::{ChordKind, arm_chord, bookmarks, cancel_chord, focused_listing_depth, go};
 use crate::{
     App,
     archive::{self, Refused},
@@ -143,7 +141,7 @@ fn complete_copy(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
     } else {
         return false;
     };
-    let entries = command_targets(app);
+    let entries = super::transfer_targets(app);
     if !clipboard::copy_entries_text(app, &entries, names) {
         app.tenxer.flash.show(tr("Nothing to copy"), tx);
     }
@@ -331,7 +329,7 @@ fn complete_numbered_slot(
 
 /// The archives a chord extracts, or the flash saying why not; "Extract to" takes `one` only.
 fn extract_targets(app: &mut App, one: bool) -> Result<Vec<FileEntry>, &'static str> {
-    let entries = command_targets(app);
+    let entries = super::transfer_targets(app);
     if one && entries.len() > 1 {
         return Err("Extract one archive at a time");
     }

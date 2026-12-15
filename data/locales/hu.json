@@ -1,4 +1,8 @@
 {
+  "Basket": "Kosár",
+  "File basket": "Fájlkosár",
+  "Add to basket": "Hozzáadás a kosárhoz",
+  "Choose Add to basket from a file or folder’s menu.": "Válassza a „Hozzáadás a kosárhoz” lehetőséget egy fájl vagy mappa menüjében.",
   "%{keys} Shortcuts": "%{keys} Gyorsbillentyűk",
   "%{keys} categories": "%{keys} kategória",
   "%{keys} close": "%{keys} bezárás",

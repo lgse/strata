@@ -1,4 +1,8 @@
 {
+  "Basket": "文件篮",
+  "File basket": "文件篮",
+  "Add to basket": "添加到文件篮",
+  "Choose Add to basket from a file or folder’s menu.": "在文件或文件夹的菜单中选择“添加到文件篮”。",
   "%{keys} Shortcuts": "%{keys} 快捷键",
   "%{keys} categories": "%{keys} 分类",
   "%{keys} close": "%{keys} 关闭",

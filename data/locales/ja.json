@@ -1,4 +1,8 @@
 {
+  "Basket": "かご",
+  "File basket": "ファイルのかご",
+  "Add to basket": "かごに追加",
+  "Choose Add to basket from a file or folder’s menu.": "ファイルまたはフォルダーのメニューから「かごに追加」を選択してください。",
   "%{keys} Shortcuts": "%{keys} ショートカット",
   "%{keys} categories": "%{keys} カテゴリ",
   "%{keys} close": "%{keys} 閉じる",

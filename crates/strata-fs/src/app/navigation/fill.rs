@@ -139,6 +139,46 @@ impl NavigationState {
         true
     }
 
+    /// Updates `depth`'s filled rows without moving its cursor or changing `active_column`.
+    pub fn sync_pane_fill(&mut self, depth: usize, positions: &[usize]) -> Option<usize> {
+        let column = self.columns.get_mut(depth)?;
+        if positions
+            .iter()
+            .any(|position| *position >= column.entries.len())
+        {
+            return None;
+        }
+        let cursor = column.selected.unwrap_or(0);
+        adopt_selected_positions(column, positions.to_vec(), true);
+        if !column.entries.is_empty() {
+            column.selected = Some(cursor.min(column.entries.len() - 1));
+        }
+        let focused = column.selected.unwrap_or(0);
+        self.bump_selection_revision();
+        Some(focused)
+    }
+
+    /// Clears every column's fill without moving any column's cursor or changing `active_column`.
+    pub fn clear_pane_fills(&mut self) -> Vec<(usize, usize)> {
+        let mut cleared = Vec::new();
+        for (depth, column) in self.columns.iter_mut().enumerate() {
+            if column.selection_is_empty() {
+                continue;
+            }
+            let focused = column.selected.unwrap_or(0);
+            adopt_selected_positions(column, Vec::new(), true);
+            if !column.entries.is_empty() {
+                column.selected = Some(focused.min(column.entries.len() - 1));
+            }
+            cleared.push((depth, column.selected.unwrap_or(0)));
+        }
+        let had_visual = self.visual.take().is_some();
+        if !cleared.is_empty() || had_visual {
+            self.bump_selection_revision();
+        }
+        cleared
+    }
+
     /// Leaving a load cursor drops its uncommitted highlight.
     pub fn place_cursor(&mut self, depth: usize, position: usize) -> Option<bool> {
         let column = self.columns.get_mut(depth)?;

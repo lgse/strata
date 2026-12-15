@@ -104,10 +104,9 @@ pub(super) fn rename_clicked(app: &mut App, tx: &mut Tx) {
     let Some(entry) = single.entry.clone() else {
         return;
     };
-    let depth = single
-        .rename_depth
-        .or_else(|| app.browser.active_depth())
-        .unwrap_or(0);
+    let Some(depth) = single.rename_depth else {
+        return;
+    };
     let id = shell::id_of(app, &entry.location);
     dismiss(app);
     commands::run(app, "rename", On::Row((depth, id)), tx);

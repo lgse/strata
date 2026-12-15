@@ -111,6 +111,8 @@ const NAMES: &[(Command, &str)] = &[
     (COPY, "Copy"),
     (CUT, "Cut"),
     (PASTE, "Paste"),
+    (ADD_TO_BASKET, "Add to basket"),
+    (OPEN_BASKET, "Open file basket"),
     (SELECT_ALL, "Select all"),
     (UNDO, "Undo"),
     (REDO, "Redo"),

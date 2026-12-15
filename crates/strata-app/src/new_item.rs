@@ -243,6 +243,7 @@ fn begin_group(app: &mut App, depth: usize, entries: &[FileEntry], tx: &mut Tx) 
     if search_shown || entries.is_empty() {
         return false;
     }
+    crate::basket::clear_selection(app);
     let move_sources = entries.iter().map(|entry| entry.location.clone()).collect();
     start_pending(
         app,

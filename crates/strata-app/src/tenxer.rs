@@ -316,6 +316,7 @@ pub(crate) fn set_mode(app: &mut App, enabled: bool, tx: &mut Tx) {
 /// Ends an active 10xer session when leaving 10xer mode (`end_tenxer_session`).
 pub(crate) fn end_session(app: &mut App, tx: &mut Tx) {
     app.tenxer.was_enabled = false;
+    crate::basket::clear_selection(app);
     cancel_chord(app);
     crate::open_with::cancel_target_lookup(app);
     crate::peek::close(app);
@@ -353,6 +354,11 @@ pub(crate) fn focused_listing_depth(app: &App) -> Option<usize> {
     } else {
         app.browser.active_depth()
     }
+}
+
+/// File operations that support sources from unrelated directories.
+pub(crate) fn transfer_targets(app: &mut App) -> Vec<FileEntry> {
+    crate::basket::targets(app, &crate::commands::On::Focus).unwrap_or_else(|| command_targets(app))
 }
 
 pub(crate) fn command_targets(app: &mut App) -> Vec<FileEntry> {

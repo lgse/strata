@@ -37,6 +37,7 @@ mod thumbnails;
 mod appearance;
 mod application;
 mod archive;
+mod basket;
 mod buttons;
 mod chooser;
 mod clicks;
@@ -128,6 +129,7 @@ slots::parts! {
     sort: sort::Sort,
     tenxer: tenxer::Tenxer,
     peek: peek::Peek,
+    basket: basket::Basket,
     clipboard: clipboard::Clipboard,
     transfer: transfer::Transfer,
     motion: motion::Motion,

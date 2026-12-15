@@ -478,6 +478,9 @@ fn finished(
         return false;
     }
     crate::sidebar::refresh_trash(app);
+    if result.is_ok() {
+        crate::basket::broadcast_forget_trash();
+    }
     report_result(app, result);
     true
 }

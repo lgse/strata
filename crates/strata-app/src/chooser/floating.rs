@@ -205,8 +205,13 @@ fn transfer_to(app: &mut App, call: &Call<'_>, move_sources: bool) -> Outcome {
         .map(|(_, entries)| entries)
         .unwrap_or_default();
     let sources: Vec<Location> = entries.into_iter().map(|entry| entry.location).collect();
+    choose_transfer(app, sources, move_sources);
+    Outcome::Ran
+}
+
+pub(crate) fn choose_transfer(app: &mut App, sources: Vec<Location>, move_sources: bool) {
     if !transferable(&sources, move_sources) {
-        return Outcome::Ran;
+        return;
     }
     let base = active_local_folder(app);
     let labels = if move_sources {
@@ -219,7 +224,6 @@ fn transfer_to(app: &mut App, call: &Call<'_>, move_sources: bool) -> Outcome {
         move_sources,
     };
     open(app, labels, base, destined);
-    Outcome::Ran
 }
 
 /// Opens an in-process folder chooser over the window and delivers the chosen folder,

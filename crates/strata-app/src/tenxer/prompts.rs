@@ -200,7 +200,7 @@ pub(crate) fn open_rename(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
-    let entries = super::command_targets(app);
+    let entries = super::transfer_targets(app);
     if entries.is_empty() {
         let msg = if moving {
             "Nothing to move"

@@ -243,6 +243,16 @@ fn show_focused(app: &mut App) -> Outcome {
         show_entries(app, selected, depth);
         return Outcome::Ran;
     }
+    if let Some(selected) = crate::basket::targets(app, &On::Focus) {
+        if selected.len() > 1 {
+            show_selection(app, selected);
+        } else if let Some(entry) = selected.into_iter().next() {
+            let depth =
+                rename_depth_for(app, app.browser.focused_item().map(|(d, _, _)| d), &entry);
+            show_entry(app, entry, depth);
+        }
+        return Outcome::Ran;
+    }
     let selected = app.browser.selected_entries();
     if selected.len() > 1 {
         show_selection(app, selected);
@@ -274,6 +284,17 @@ pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
         return true;
     }
     shell::publish(app);
+    if let Some(selected) = crate::basket::targets(app, &On::Focus) {
+        if selected.len() > 1 {
+            show_selection(app, selected);
+            return true;
+        }
+        if let Some(entry) = selected.into_iter().next() {
+            let depth = rename_depth_for(app, focused_listing_depth(app), &entry);
+            show_entry(app, entry, depth);
+            return true;
+        }
+    }
     let Some(depth) = focused_listing_depth(app) else {
         return false;
     };
@@ -288,6 +309,14 @@ pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
     };
     show_location(app, folder, Some(depth));
     true
+}
+
+fn rename_depth_for(app: &App, depth: Option<usize>, entry: &FileEntry) -> Option<usize> {
+    depth.filter(|&d| {
+        app.browser
+            .resolve_entry_at(d, 0, &entry.location)
+            .is_some()
+    })
 }
 
 fn show_entries(app: &mut App, mut entries: Vec<FileEntry>, depth: usize) {

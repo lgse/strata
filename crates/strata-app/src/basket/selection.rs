@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: MIT
+
+use std::collections::HashSet;
+
+use rune::Tx;
+use strata_components::collection::keyboard::Command;
+use strata_core::model::{FileEntry, Location};
+use strata_fs::{app::Browser, services::RequestId};
+
+use super::{Basket, clear};
+use crate::{App, commands::On, filter, shell, slots::TabKey, tenxer};
+
+#[derive(PartialEq, Eq)]
+pub(super) struct Pane {
+    tab: TabKey,
+    depth: usize,
+    request: RequestId,
+    filtering: bool,
+    show_hidden: bool,
+    selection_rev: u64,
+}
+
+impl Pane {
+    fn current(app: &App) -> Option<Self> {
+        let depth = tenxer::focused_listing_depth(app)?;
+        let show_hidden = app
+            .browser
+            .requested_column_preferences(depth)
+            .is_some_and(|prefs| prefs.show_hidden);
+        Some(Self {
+            tab: shell::tabs::shown_tab(app),
+            depth,
+            request: app.browser.column_request_id(depth)?,
+            filtering: filter::is_active_at(app, depth),
+            show_hidden,
+            selection_rev: app.browser.selection_revision(),
+        })
+    }
+
+    fn same_listing(&self, other: &Self) -> bool {
+        self.tab == other.tab
+            && self.depth == other.depth
+            && self.request == other.request
+            && self.filtering == other.filtering
+            && self.show_hidden == other.show_hidden
+    }
+
+    fn entered_filter(&self, other: &Self) -> bool {
+        self.tab == other.tab
+            && self.depth == other.depth
+            && self.request == other.request
+            && self.show_hidden == other.show_hidden
+            && !self.filtering
+            && other.filtering
+    }
+}
+
+/// A context menu on an unmarked item must never act on files from another folder.
+pub(crate) fn targets(app: &App, on: &On) -> Option<Vec<FileEntry>> {
+    if !app.basket.selecting || filter::targets::showing_results(app) {
+        return None;
+    }
+    let items = &app.basket.items;
+    let selected = match on {
+        On::Focus => true,
+        On::Row((_, id)) => items
+            .iter()
+            .any(|item| shell::known_id(app, &item.entry.location) == Some(*id)),
+        On::Place(_) | On::Column(_) => false,
+    };
+    selected.then(|| items.iter().map(|item| item.entry.clone()).collect())
+}
+
+impl Basket {
+    fn contains(&self, location: &Location) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.entry.location == *location)
+    }
+}
+
+pub(super) fn clear_fills(app: &mut App) {
+    clear_browser_fills(&app.browser);
+    let shown = shell::tabs::shown_tab(app);
+    let touched = std::mem::take(&mut app.basket.touched_tabs);
+    for &tab in shell::tabs::tabs(app) {
+        if tab == shown {
+            continue;
+        }
+        let Some(browser) = shell::tabs::tab_browser(app, tab) else {
+            continue;
+        };
+        if touched.contains(&tab) || browser_has_basket_fill(browser, &app.basket) {
+            clear_browser_fills(browser);
+        }
+    }
+}
+
+fn browser_has_basket_fill(browser: &Browser, basket: &Basket) -> bool {
+    (0..)
+        .take_while(|&depth| browser.location_at(depth).is_some())
+        .any(|depth| {
+            browser
+                .filled_entries(depth)
+                .iter()
+                .any(|entry| basket.contains(&entry.location))
+        })
+}
+
+fn clear_browser_fills(browser: &Browser) {
+    browser.clear_pane_fills();
+}
+
+pub(super) fn sync_all_fills(app: &App) {
+    sync_browser_fills(&app.browser, &app.basket);
+    let shown = shell::tabs::shown_tab(app);
+    for &tab in shell::tabs::tabs(app) {
+        if tab == shown {
+            continue;
+        }
+        let Some(browser) = shell::tabs::tab_browser(app, tab) else {
+            continue;
+        };
+        if app.basket.touched_tabs.contains(&tab) || browser_has_basket_fill(browser, &app.basket) {
+            sync_browser_fills(browser, &app.basket);
+        }
+    }
+}
+
+fn sync_browser_fills(browser: &Browser, basket: &Basket) {
+    for depth in 0.. {
+        if browser.location_at(depth).is_none() {
+            break;
+        }
+        sync_browser_fill_at(browser, basket, depth);
+    }
+}
+
+pub(crate) fn clear_selection(app: &mut App) -> bool {
+    if !app.basket.selecting {
+        return false;
+    }
+    clear(app);
+    true
+}
+
+// Keep the native collection in charge of cursor movement, load cursors and range selection.
+pub(crate) fn toggle(app: &mut App, tx: &mut Tx) -> bool {
+    if app.browser.is_chooser_mode()
+        || filter::targets::showing_results(app)
+        || tenxer::active_range(app).is_some()
+    {
+        return false;
+    }
+    shell::publish(app);
+    let Some(pane) = Pane::current(app) else {
+        return false;
+    };
+    let was_selecting = app.basket.selecting;
+    let target = app.browser.cursor_entry(pane.depth);
+    if !tenxer::run_collection_command(app, Command::ToggleAdvance, tx) {
+        return false;
+    }
+    shell::publish(app);
+    let filled = app.browser.filled_entries(pane.depth);
+    if was_selecting
+        && let Some(entry) = target
+        && app.basket.contains(&entry.location)
+    {
+        super::forget_locations(app, &[entry.location]);
+        sync_fill(app, pane.depth);
+    } else if !filled.is_empty() {
+        app.basket.selecting = true;
+        app.basket.extend(filled.clone());
+        let needs_sync = !was_selecting
+            || filled
+                .iter()
+                .any(|entry| !app.basket.contains(&entry.location));
+        if needs_sync {
+            sync_fill(app, pane.depth);
+        }
+    }
+    if app.basket.selecting {
+        app.basket.touched_tabs.insert(pane.tab);
+        app.basket.pane = Pane::current(app);
+    }
+    true
+}
+
+// Keep the cross-folder selection in sync with folder revisits and non-Space pane edits.
+pub(super) fn restore(app: &mut App) -> bool {
+    if !app.basket.selecting || app.basket.open || filter::targets::showing_results(app) {
+        return false;
+    }
+    let Some(pane) = Pane::current(app) else {
+        return false;
+    };
+    if app.basket.pane.as_ref() == Some(&pane) {
+        return false;
+    }
+    if app
+        .browser
+        .column_snapshot(pane.depth)
+        .is_none_or(|c| c.loading)
+    {
+        return false;
+    }
+    if let Some(last) = &app.basket.pane {
+        if last.entered_filter(&pane) {
+            app.basket.pane = Some(pane);
+            return false;
+        }
+        if last.same_listing(&pane) {
+            return reconcile_pane(app, pane);
+        }
+    }
+    let changed = sync_fill(app, pane.depth);
+    app.basket.touched_tabs.insert(pane.tab);
+    app.basket.pane = Pane::current(app);
+    changed
+}
+
+/// Reconciles the current folder's slice of `basket.items` after Ctrl+A, Ctrl+R, visual range,
+/// or pointer selection changes so commands never act on visibly unselected rows.
+fn reconcile_pane(app: &mut App, pane: Pane) -> bool {
+    let Some(folder) = app.browser.location_at(pane.depth) else {
+        return false;
+    };
+    let filled = app.browser.filled_entries(pane.depth);
+    let filled_set: HashSet<Location> = filled.iter().map(|e| e.location.clone()).collect();
+    let displayed = pane.filtering.then(|| {
+        filter::targets::displayed_at(app, pane.depth)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| entry.location)
+            .collect::<HashSet<_>>()
+    });
+    let before = app.basket.items.len();
+    let browser = &app.browser;
+    app.basket.items.retain(|item| {
+        let in_pane = pane_contains(browser, &pane, &folder, displayed.as_ref(), &item.entry);
+        !in_pane || filled_set.contains(&item.entry.location)
+    });
+    let removed = app.basket.items.len() != before;
+    let added = if !filled.is_empty() {
+        app.basket.add_entries(filled.clone())
+    } else {
+        false
+    };
+    if app.basket.items.is_empty() {
+        clear_fills(app);
+    }
+    if removed || added {
+        app.basket.changed();
+    }
+    if app.basket.selecting {
+        if filled
+            .iter()
+            .any(|entry| !app.basket.contains(&entry.location))
+        {
+            sync_fill(app, pane.depth);
+        }
+        app.basket.touched_tabs.insert(pane.tab);
+        app.basket.pane = Pane::current(app);
+    }
+    removed || added
+}
+
+fn pane_contains(
+    browser: &Browser,
+    pane: &Pane,
+    folder: &Location,
+    displayed: Option<&HashSet<Location>>,
+    entry: &FileEntry,
+) -> bool {
+    if !pane.show_hidden && entry.is_hidden {
+        return false;
+    }
+    if let Some(displayed) = displayed {
+        return displayed.contains(&entry.location);
+    }
+    if folder.is_recent_location() {
+        browser
+            .resolve_entry_at(pane.depth, 0, &entry.location)
+            .is_some()
+    } else {
+        entry.location.parent().as_ref() == Some(folder)
+    }
+}
+
+fn sync_fill(app: &App, depth: usize) -> bool {
+    sync_browser_fill_at(&app.browser, &app.basket, depth)
+}
+
+fn sync_browser_fill_at(browser: &Browser, basket: &Basket, depth: usize) -> bool {
+    let Some(folder) = browser.location_at(depth) else {
+        return false;
+    };
+    let show_hidden = browser
+        .requested_column_preferences(depth)
+        .is_some_and(|prefs| prefs.show_hidden);
+    let recent = folder.is_recent_location();
+    let positions: Vec<_> = basket
+        .items
+        .iter()
+        .filter(|item| recent || item.entry.location.parent().as_ref() == Some(&folder))
+        .filter_map(|item| browser.resolve_entry_at(depth, 0, &item.entry.location))
+        .filter(|(_, entry)| show_hidden || !entry.is_hidden)
+        .map(|(position, _)| position)
+        .collect();
+    if positions.is_empty() && browser.filled_entries(depth).is_empty() {
+        return false;
+    }
+    browser.sync_pane_fill(depth, &positions)
+}

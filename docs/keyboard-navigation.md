@@ -85,6 +85,35 @@ On X11, Escape may not cancel after a drag hover switches tabs
 ([#2091](https://github.com/lgse/strata/issues/2091)); move away from drop targets
 before releasing if cancellation does not end the drag.
 
+## File basket
+
+In [10xer mode](10xer-mode.md#selection), **Space** toggles the focused file
+or folder in the basket and advances the cursor. Click the count in the upper
+right to review the selection and calculate its size. **y**, **x** and **d**
+act on the whole group.
+
+In the standard keymap, **Space** opens quick preview. To add files, select
+them and press **Ctrl+Shift+S** or choose **Add to basket** from the context
+menu. The menu offers this action only when there’s something new to add.
+The footer shows the number of staged items and their combined size.
+
+You can collect items from different folders and tabs in the same window
+without changing the clipboard. A folder includes its contents, so its
+children don’t appear as separate entries.
+
+Click the count or press **Ctrl+Alt+B** to review the items and their
+original locations. Each folder shows its direct item count when available,
+including hidden items. The total size includes nested files and is calculated
+in the background. **≥** marks a partial total.
+
+Remove an item with its **×** button or choose **Clear** to empty the basket.
+Both actions leave the files on disk. Choose **Copy to…** or **Move to…**
+and pick a destination. Copies leave the basket intact. After a move, only
+items that actually moved are removed.
+
+You can change **Open file basket** in **Settings → Keyboard** in either
+mode. **Add to basket** is configurable in the standard keymap.
+
 ## Input precedence
 
 The last navigation input determines the destination of Ctrl+V:

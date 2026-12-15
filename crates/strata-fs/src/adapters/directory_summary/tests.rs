@@ -50,6 +50,7 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
         .expect("summary");
     assert!(
         s.item_count == 10
+            && s.child_count == 5
             && s.total_size == 18
             && s.visible_file_count == 5
             && s.visible_folder_count == 1

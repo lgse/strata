@@ -194,14 +194,24 @@ pub(crate) enum CompressAttempt {
     Started,
 }
 
+fn shares_parent(entries: &[FileEntry]) -> bool {
+    let Some(parent) = entries.first().and_then(|entry| entry.location.parent()) else {
+        return false;
+    };
+    entries
+        .iter()
+        .all(|entry| entry.location.parent().as_ref() == Some(&parent))
+}
+
 pub(crate) fn open_for_focus(app: &mut App) -> CompressAttempt {
-    let entries = tenxer::command_targets(app);
+    let entries = tenxer::transfer_targets(app);
     if entries.is_empty() {
         return CompressAttempt::Nothing;
     }
-    if entries
-        .iter()
-        .any(|entry| entry.location.native_path().is_none())
+    if !shares_parent(&entries)
+        || entries
+            .iter()
+            .any(|entry| entry.location.native_path().is_none())
     {
         return CompressAttempt::Refused;
     }
@@ -210,8 +220,12 @@ pub(crate) fn open_for_focus(app: &mut App) -> CompressAttempt {
 }
 
 fn compress(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    let entries = target_entries(app, &call.on);
+    let entries = match call.on {
+        On::Focus => tenxer::transfer_targets(app),
+        _ => target_entries(app, &call.on),
+    };
     if !entries.is_empty()
+        && shares_parent(&entries)
         && entries
             .iter()
             .all(|entry| entry.location.native_path().is_some())

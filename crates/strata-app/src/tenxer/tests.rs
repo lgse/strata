@@ -278,7 +278,7 @@ fn tenxer_toggle_chords_navigation_sidebar_and_revisit() {
                 assert_mirrored_column_enter(&mut h);
             }
 
-            // 2. List revisit syncs load cursor.
+            // 2. List revisit restores the Space selection alongside the cursor.
             {
                 std::fs::write(
                     &file,
@@ -327,7 +327,13 @@ fn tenxer_toggle_chords_navigation_sidebar_and_revisit() {
                     .map(|(_, _, e)| shell::id_of(app, &e.location));
                 assert_eq!(vcur, bcur);
                 assert_eq!(named(&h).as_deref(), Some("aaa"));
-                assert!(app.browser().selection_is_load_cursor());
+                assert_eq!(app.browser().filled_entries(0)[0].display_name, "aaa");
+                key(&mut h, Key::Escape);
+                k(&mut h, "h");
+                assert!(h.run_until(PATIENCE, |h| named(h).as_deref() == Some("pictures")));
+                k(&mut h, "l");
+                wait_loc(&mut h, &pics);
+                assert!(h.app().browser().selection_is_load_cursor());
                 tap(&mut h, Key::Command('1'), mods(true, false));
                 assert!(h.app().browser().column_entry_counts(1).is_none());
             }
@@ -370,6 +376,7 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
         }));
         while h.turn() {}
     };
+    let mut selected = false;
     for enter_key in [
         Key::Text("l".into()),
         Key::Right,
@@ -381,15 +388,18 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
         assert!(h.run_until(PATIENCE, |h| {
             h.app().columns.active_depth() == 1 && focused_name(h).as_deref() == Some("a.txt")
         }));
-        assert!(h.app().browser().selection_is_load_cursor());
-        assert!(h.app().browser().filled_entries(1).is_empty());
+        assert_eq!(h.app().browser().selection_is_load_cursor(), !selected);
+        let before = if selected { vec![1] } else { vec![] };
+        assert_eq!(h.app().browser().filled_entries(1).len(), before.len());
         k(h, "j");
         assert_eq!(focused_name(h).as_deref(), Some("b.txt"));
-        assert!(h.app().browser().selected_positions(1).is_empty());
+        assert_eq!(h.app().browser().selected_positions(1), before);
         assert!(!h.app().browser().selection_is_load_cursor());
         k(h, " ");
         assert_eq!(focused_name(h).as_deref(), Some("c.txt"));
-        assert_eq!(h.app().browser().selected_positions(1), [1]);
+        selected = !selected;
+        let after = if selected { vec![1] } else { vec![] };
+        assert_eq!(h.app().browser().selected_positions(1), after);
         k(h, "h");
         assert!(h.run_until(PATIENCE, |h| {
             h.app().columns.active_depth() == 0 && h.app().browser().location_at(1).is_none()
@@ -401,6 +411,7 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
     k(h, " ");
     assert_eq!(focused_name(h).as_deref(), Some("b.txt"));
     assert_eq!(h.app().browser().selected_positions(1), [0]);
+    key(h, Key::Escape);
 
     k(h, "h");
     for enter_key in ["l", "o"] {

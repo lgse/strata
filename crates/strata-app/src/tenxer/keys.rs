@@ -391,7 +391,10 @@ fn escape_in_listing(app: &mut App, tx: &mut Tx) -> bool {
         || clear_selection(app)
 }
 
-fn clear_selection(app: &App) -> bool {
+fn clear_selection(app: &mut App) -> bool {
+    if crate::basket::clear_selection(app) {
+        return true;
+    }
     !crate::chooser::tenxer::keeps_load_cursor(app) && app.browser.clear_active_selection()
 }
 
@@ -400,6 +403,9 @@ fn end_results_range(app: &App) -> bool {
 }
 
 pub(super) fn listing_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    if press.is(SPACE) && crate::basket::toggle(app, tx) {
+        return Some(Outcome::Ran);
+    }
     if press.is(PREVIEW) {
         preview_at_cursor(app, tx);
         return Some(Outcome::Ran);

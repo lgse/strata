@@ -83,6 +83,7 @@ pub struct Footer<S> {
     range: Option<RangeKind>,
     flash: Option<El>,
     chord: Option<El>,
+    accessory: Option<El>,
     jobs: Option<El>,
     prompt: Option<El>,
     labels: FooterLabels,
@@ -102,6 +103,7 @@ impl<S: 'static> Footer<S> {
             range: None,
             flash: None,
             chord: None,
+            accessory: None,
             jobs: None,
             prompt: None,
             labels: FooterLabels::default(),
@@ -160,6 +162,12 @@ impl<S: 'static> Footer<S> {
 
     pub fn jobs(mut self, jobs: Option<El>) -> Self {
         self.jobs = jobs;
+        self
+    }
+
+    /// An optional control between the count and the jobs indicator.
+    pub fn accessory(mut self, control: Option<El>) -> Self {
+        self.accessory = control;
         self
     }
 
@@ -265,6 +273,7 @@ impl<S: 'static> Footer<S> {
         if let Some(count) = &self.count {
             right.push(count_el(look, format!("{key}-count"), count));
         }
+        right.extend(self.accessory);
         right.extend(self.jobs);
         right.extend(self.chord);
         if self.tenxer {

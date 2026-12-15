@@ -1,0 +1,38 @@
+{"scenario":"basket-across-folders","modes":["list"],"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":4,"coverage":4,"criticality":4,"diagnostic":3,"score":52,"note":"Only standard basket copy through the menu, shortcut and chooser across folders, including hiding redundant staging. Rust covers moves and 10xer."},"cost":{"list":1.9}}
+{"click":{"entry":"todo.txt"},"button":3}
+{"wait":{"present":{"menu_item":"Add to basket"}},"message":"the file menu to offer Add to basket"}
+{"settle":{"menu_item":"Add to basket"}}
+{"click":{"menu_item":"Add to basket"}}
+{"wait":{"present":{"role":"button","name_matches":"^Basket · 1 item · 5"}},"message":"the basket to count the first file and its bytes"}
+{"click":{"entry":"todo.txt"},"button":3}
+{"wait":{"present":{"menu_item":"Copy"}},"message":"the staged file’s context menu to reopen"}
+{"expect":{"absent":{"menu_item":"Add to basket"}},"message":"the menu must hide Add to basket for a file already in the basket","timeout_ms":0}
+{"key":"Escape"}
+{"wait":{"menu_items":null},"message":"the menu to close"}
+{"click":{"entry":"documents"},"count":2}
+{"wait":{"entry":"notes.txt","dir":"documents"},"message":"the second source folder to open"}
+{"select":{"entry":"notes.txt"}}
+{"key":"ctrl+shift+s"}
+{"wait":{"present":{"role":"button","name_matches":"^Basket · 2 items · 11"}},"message":"the shortcut to add notes.txt without replacing todo.txt"}
+{"key":"ctrl+shift+s"}
+{"expect":{"present":{"role":"button","name_matches":"^Basket · 2 items · 11"}},"message":"staging notes.txt again must leave the basket unchanged","timeout_ms":0}
+{"click":{"role":"button","name_matches":"^Basket · 2 items"}}
+{"wait":{"present":{"role":"dialog","name":"File basket"}},"message":"the footer to open the basket without duplicating notes.txt"}
+{"wait":{"present":{"role":"button","name":"Remove todo.txt from basket"}},"message":"the item from the first folder to be available for removal"}
+{"wait":{"present":{"role":"button","name":"Remove notes.txt from basket"}},"message":"the item from the second folder to be available for removal"}
+{"settle":{"role":"button","name":"Copy to…"}}
+{"click":{"role":"button","name":"Copy to…"}}
+{"wait":{"present":{"toplevel":"Copy to"}},"message":"the basket to launch the destination chooser"}
+{"key":"ctrl+l"}
+{"wait":{"present":{"field":true,"within":{"toplevel":"Copy to"}}},"message":"the destination path field"}
+{"remember":{"field":true,"within":{"toplevel":"Copy to"}},"as":"destination"}
+{"key":"ctrl+a"}
+{"type":"$fixture/archive"}
+{"wait":{"field":{"of":"destination","text":"$fixture/archive"}},"message":"the archive folder path to be entered"}
+{"key":"Return"}
+{"wait":{"present":{"role":"label","name":"archive","description":"$fixture/archive","within":{"toplevel":"Copy to"}}},"message":"the chooser to reach archive"}
+{"click":{"role":"button","name":"Copy here","within":{"toplevel":"Copy to"}}}
+{"fs":{"path":"archive/todo.txt","text":"todo\n"},"message":"the first staged file to be copied intact"}
+{"fs":{"path":"archive/notes.txt","text":"notes\n"},"message":"the second staged file to be copied intact"}
+{"fs":{"path":"todo.txt","text":"todo\n"},"message":"the first original to be unchanged","timeout_ms":0}
+{"fs":{"path":"documents/notes.txt","text":"notes\n"},"message":"the second original to be unchanged","timeout_ms":0}

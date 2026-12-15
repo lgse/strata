@@ -79,16 +79,18 @@ pub(crate) fn context_entries(
         None => {
             let position = (rows.position)(app, (depth, id))?;
             let entry = app.browser.entry_at(depth, position)?;
-            // The selection when the entry is in it, else the entry alone.
-            let selected = app.browser.selected_entries();
-            let within = selected
-                .iter()
-                .any(|other| other.location == entry.location);
-            let entries = if within {
-                selected
-            } else {
-                vec![entry.clone()]
-            };
+            let entries = crate::basket::targets(app, &On::Row((depth, id))).unwrap_or_else(|| {
+                // The selection when the entry is in it, else the entry alone.
+                let selected = app.browser.selected_entries();
+                let within = selected
+                    .iter()
+                    .any(|other| other.location == entry.location);
+                if within {
+                    selected
+                } else {
+                    vec![entry.clone()]
+                }
+            });
             (entry, entries)
         }
     };
@@ -201,6 +203,7 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         entries: &entries,
         folder: folder.as_ref(),
         filtering: crate::filter::is_active_at(app, depth),
+        can_stage: app.basket.can_add(&entries),
         can_create,
         can_trash: app.browser.can_trash_at(depth),
         can_delete: app.browser.can_delete_at(depth),
@@ -812,6 +815,8 @@ pub(crate) const CUT: Row = row("cut", "Cut", IconName::Cut)
 pub(crate) const COPY: Row = row("copy", "Copy", IconName::Copy)
     .hint(key::COPY.shown())
     .tenxer_hint(key::YANK.shown());
+const ADD_TO_BASKET: Row =
+    row("add-to-basket", "Add to basket", IconName::PackagePlus).hint(key::ADD_TO_BASKET.shown());
 pub(crate) const DUPLICATE: Row = row("duplicate", "Duplicate", IconName::CopyPlus)
     .hint(key::DUPLICATE.shown())
     .no_tenxer_hint();
@@ -886,6 +891,7 @@ const ROWS: &[Row] = &[
     EXTRACT_TO,
     CUT,
     COPY,
+    ADD_TO_BASKET,
     DUPLICATE,
     RENAME,
     MOVE_TO,
@@ -925,6 +931,7 @@ pub(crate) struct EntryTarget<'a> {
     /// Whether the pane's folder can be trashed from and deleted from, where GIO says.
     pub(crate) can_trash: Option<bool>,
     pub(crate) can_delete: Option<bool>,
+    pub(crate) can_stage: bool,
     /// Whether this single entry is a restorable interrupted-operation leftover.
     pub(crate) restorable_leftover: bool,
     /// Whether the target folder can be pinned to the sidebar.
@@ -964,10 +971,26 @@ impl EntryTarget<'_> {
             .any(|entry| entry.location.is_administrator())
     }
 
-    fn can_compress(&self) -> bool {
-        self.selected()
+    fn shares_parent(&self) -> bool {
+        let entries = self.selected();
+        let Some(parent) = entries.first().and_then(|entry| entry.location.parent()) else {
+            return false;
+        };
+        entries
             .iter()
-            .all(|entry| entry.location.native_path().is_some())
+            .all(|entry| entry.location.parent().as_ref() == Some(&parent))
+    }
+
+    fn can_duplicate(&self) -> bool {
+        self.shares_parent() && !self.in_trash()
+    }
+
+    fn can_compress(&self) -> bool {
+        self.shares_parent()
+            && self
+                .selected()
+                .iter()
+                .all(|entry| entry.location.native_path().is_some())
     }
 
     fn shows_file_location(&self) -> bool {
@@ -990,7 +1013,7 @@ fn target_entries<'a>(entries: &'a [FileEntry], fallback: &'a FileEntry) -> &'a 
     }
 }
 
-fn compact_path(location: &Location) -> String {
+pub(crate) fn compact_path(location: &Location) -> String {
     let Some(path) = location.native_path() else {
         return location.display_path();
     };
@@ -1056,14 +1079,23 @@ fn delete_items(spec: &DeleteSpec<'_>) -> Vec<Item> {
         .entries
         .iter()
         .any(|entry| entry.location.is_administrator());
+    let any_trash = spec
+        .entries
+        .iter()
+        .any(|entry| paths::is_trash(&entry.location));
+    let all_trash = !spec.entries.is_empty()
+        && spec
+            .entries
+            .iter()
+            .all(|entry| paths::is_trash(&entry.location));
     let mut rows = Vec::new();
-    if spec.in_trash {
+    if all_trash || (spec.in_trash && !spec.entries.iter().any(|e| !paths::is_trash(&e.location))) {
         if removable {
             rows.push(TRASH_DELETE.item(spec.typing).danger(true));
         }
         return rows;
     }
-    if removable && !any_admin && spec.can_trash.unwrap_or(true) {
+    if removable && !any_admin && !any_trash && spec.can_trash.unwrap_or(true) {
         rows.push(TRASH.item(spec.typing));
     }
     if spec.can_delete.unwrap_or(true) {
@@ -1091,6 +1123,17 @@ fn creation(target: &EntryTarget<'_>) -> Section {
         return Section::default();
     }
     Section::new([NEW_FOLDER.item(target.typing), NEW_FILE.item(target.typing)])
+}
+
+fn transfer_rows(target: &EntryTarget<'_>, removable: bool) -> Section {
+    section(
+        &[
+            (MOVE_TO, removable),
+            (COPY_TO, true),
+            (ADD_TO_BASKET, !target.typing.tenxer && target.can_stage),
+        ],
+        target.typing,
+    )
 }
 
 fn organize_rows(target: &EntryTarget<'_>) -> Section {
@@ -1159,7 +1202,13 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
         .header_line(entry.display_name.clone())
         .header_line(compact_path(&entry.location))
         .section(creation(target))
-        .section(section(&[(GROUP, target.can_create && removable)], typing))
+        .section(section(
+            &[(
+                GROUP,
+                target.can_create && removable && target.shares_parent(),
+            )],
+            typing,
+        ))
         .section(open)
         .section(Section::default())
         .section(section(
@@ -1171,7 +1220,7 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
             ],
             typing,
         ))
-        .section(section(&[(MOVE_TO, removable), (COPY_TO, true)], typing))
+        .section(transfer_rows(target, removable))
         .section(section(&[(COMPRESS, target.can_compress())], typing))
         .section(organize_rows(target))
         .section(delete_rows(target))
@@ -1202,14 +1251,24 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
         .header_line(heading)
         .header_line(summary(target.entries))
         .section(creation(target))
-        .section(section(&[(GROUP, target.can_create && removable)], typing))
+        .section(section(
+            &[(
+                GROUP,
+                target.can_create && removable && target.shares_parent(),
+            )],
+            typing,
+        ))
         .section(open)
         .section(Section::default())
         .section(section(
-            &[(CUT, removable), (COPY, true), (DUPLICATE, true)],
+            &[
+                (CUT, removable),
+                (COPY, true),
+                (DUPLICATE, target.can_duplicate()),
+            ],
             typing,
         ))
-        .section(section(&[(MOVE_TO, removable), (COPY_TO, true)], typing))
+        .section(transfer_rows(target, removable))
         .section(section(&[(COMPRESS, target.can_compress())], typing))
         .section(section(
             &[(COPY_PATHS, true), (COPY_NAMES, true), (PROPERTIES, true)],

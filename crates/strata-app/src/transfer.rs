@@ -305,6 +305,14 @@ fn queue_transfer_event(
     later: &Later<App>,
 ) -> bool {
     match event {
+        BrowserEvent::ItemRemoved { location, .. } => {
+            crate::basket::broadcast_forget_locations(std::slice::from_ref(location));
+            true
+        }
+        BrowserEvent::ItemRelocated { from, .. } => {
+            crate::basket::broadcast_forget_locations(std::slice::from_ref(from));
+            true
+        }
         BrowserEvent::TransferStarted { total, moving } => {
             let started = dock::StartedTransfer::capture(browser, *total, *moving);
             queue_for_tab(later, tab, move |app, tx| {
@@ -351,7 +359,7 @@ fn queue_transfer_event(
             if let BrowserEvent::TransferFinished { moved_locations } = event.as_ref()
                 && !moved_locations.is_empty()
             {
-                clipboard::broadcast_moved_locations(moved_locations);
+                notify_moved(moved_locations);
             }
             let request_id = *request_id;
             let inner = (**event).clone();
@@ -412,6 +420,7 @@ fn queue_removal_event(
         } => {
             let (succeeded, reselect) = (*succeeded, reselect.clone());
             queue_for_tab(later, tab, move |app, tx| {
+                crate::trash::restore::on_finished(app, tab, succeeded);
                 let finished = dock::on_removal_finished(app, tab, None, succeeded, tx);
                 if shell::tabs::shown_tab(app) == tab {
                     reveal::reselect(app, reselect);
@@ -457,11 +466,16 @@ fn queue_archive_event(
     }
 }
 
+fn notify_moved(moved: &[Location]) {
+    clipboard::broadcast_moved_locations(moved);
+    crate::basket::broadcast_forget_locations(moved);
+}
+
 fn queue_outcome_event(tab: TabKey, event: &BrowserEvent, later: &Later<App>) -> bool {
     match event {
         BrowserEvent::TransferFinished { moved_locations } => {
             if !moved_locations.is_empty() {
-                clipboard::broadcast_moved_locations(moved_locations);
+                notify_moved(moved_locations);
             }
             queue_for_tab(later, tab, move |app, _| {
                 dock::on_transfer_finished(app, tab, None);
@@ -691,7 +705,7 @@ fn paste_into(app: &mut App, into: PasteInto, tx: &mut Tx) {
     );
 }
 
-fn focus_duplicate_entries(app: &App) -> Vec<FileEntry> {
+fn focused_transfer_entries(app: &App) -> Vec<FileEntry> {
     let tenxer = shell::preferences(app).tenxer_mode;
     if let Some(results) = filter::targets::selected(app) {
         if !results.is_empty() || !tenxer {
@@ -710,12 +724,12 @@ fn focus_duplicate_entries(app: &App) -> Vec<FileEntry> {
         .unwrap_or_default()
 }
 
-fn duplicate_entries(app: &App, on: &On) -> Vec<FileEntry> {
+pub(crate) fn selected_entries(app: &App, on: &On) -> Vec<FileEntry> {
     match *on {
         On::Row((depth, id)) => menus::context_entries(app, depth, id)
             .map(|(_, entries)| entries)
             .unwrap_or_default(),
-        On::Focus => focus_duplicate_entries(app),
+        On::Focus => focused_transfer_entries(app),
         On::Column(_) | On::Place(_) => Vec::new(),
     }
 }
@@ -733,7 +747,8 @@ fn duplicate_transfer(entries: &[FileEntry]) -> Option<(Location, Vec<Location>)
 }
 
 fn duplicate(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    let entries = duplicate_entries(app, &call.on);
+    let entries =
+        crate::basket::targets(app, &call.on).unwrap_or_else(|| selected_entries(app, &call.on));
     let Some((destination, sources)) = duplicate_transfer(&entries) else {
         return match call.on {
             On::Focus => Outcome::Declined,
