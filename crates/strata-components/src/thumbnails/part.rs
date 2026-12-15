@@ -77,12 +77,18 @@ pub(crate) fn overlay_symlink(
         return el;
     }
     let size = badge_size(slot_points);
-    let edge = inset + slot_points - size;
+    let mut node = symlink_emblem(look, size).absolute(inset, inset + slot_points - size);
+    if opacity < 1.0 {
+        node = node.opacity(opacity);
+    }
+    el.child(node)
+}
+
+pub(crate) fn symlink_emblem(look: &Look, size: f32) -> El {
     let accent = look.kit.c.icon_accent;
     let ring = look.kit.alpha(look.kit.c.bg_base, 1.0);
-    let mut node = rune::el()
+    rune::el()
         .key(SYMLINK)
-        .absolute(inset, edge)
         .w(size)
         .h(size)
         .center()
@@ -95,11 +101,7 @@ pub(crate) fn overlay_symlink(
                 .icon_stroke_scale(SYMLINK_STROKE)
                 .color(look.ink_on(accent))
                 .a11y_hidden(),
-        );
-    if opacity < 1.0 {
-        node = node.opacity(opacity);
-    }
-    el.child(node)
+        )
 }
 
 type BadgeAccess<S> = (fn(&S, EntryId) -> u64, fn(&S, EntryId) -> Option<Pixels>);

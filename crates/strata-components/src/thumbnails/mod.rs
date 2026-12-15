@@ -15,7 +15,8 @@ pub use part::{
     icon_opacity, icon_slot, picture,
 };
 pub(crate) use part::{
-    file_icon_opacity, folder_badge_hover, mark_icon, overlay_badge, overlay_symlink,
+    badge_size, file_icon_opacity, folder_badge_hover, mark_icon, overlay_badge, overlay_symlink,
+    symlink_emblem,
 };
 pub use queue::{Direction, Request, Tier, ViewerId, Viewport};
 pub use step::Step;

@@ -22,10 +22,10 @@ use super::{
     BAR_GAP, BAR_HEIGHT, FOOTER_GAP, FOOTER_HEIGHT, HINT_GAP, HINT_ICON, PAD_X, PANEL_WIDTH,
     RESULTS_HEIGHT, ROW_GAP, STATUS_PAD_X, STATUS_PAD_Y, field, option_key, results_key,
 };
-use crate::contract::{Entry, EntryId, EntryKind, LinkTarget, MatchedText, OwnedGlyph, Point};
+use crate::contract::{Entry, EntryId, EntryKind, MatchedText, OwnedGlyph, Point};
 use crate::dialog::DialogShell;
 use crate::scroll::{BarLook, overlay};
-use crate::thumbnails::{Step, ThumbnailStore, entry_glyph, overlay_symlink, picture};
+use crate::thumbnails::{Step, ThumbnailStore, badge_size, entry_glyph, picture, symlink_emblem};
 
 pub(super) type Emit<S> = Rc<dyn Fn(&mut S, PaletteIntent, &mut Tx)>;
 type Visible<S> = Rc<dyn Fn(&mut S, Range<usize>) -> bool>;
@@ -487,12 +487,10 @@ fn row_picture<S>(
         (ResultKind::Folders, IconName::File) => IconName::Folder,
         (_, name) => name,
     };
-    let folder = rows.kind == ResultKind::Folders || fallback == IconName::Folder;
-    let kind = match (item.symlink, folder) {
-        (true, true) => EntryKind::Symlink(LinkTarget::Folder),
-        (true, false) => EntryKind::Symlink(LinkTarget::File),
-        (false, true) => EntryKind::Folder,
-        (false, false) => EntryKind::File,
+    let kind = if rows.kind == ResultKind::Folders || fallback == IconName::Folder {
+        EntryKind::Folder
+    } else {
+        EntryKind::File
     };
     let icon_key = item
         .icon_key
@@ -502,17 +500,26 @@ fn row_picture<S>(
     let entry = Entry::new(EntryId::new(0), &item.label, kind, icon_key)
         .maybe_glyph(item.glyph.as_ref().map(OwnedGlyph::as_glyph))
         .maybe_color(item.color);
-    let icon_el = entry_glyph(look, entry, look.icon_size.lg, look.kit.c.icon_accent);
-    let pic = match thumb {
-        Some(t) => picture(t, icon_el, PALETTE_THUMB, PALETTE_THUMB),
-        None => row()
-            .w(PALETTE_THUMB)
-            .h(PALETTE_THUMB)
-            .center()
-            .a11y_hidden()
-            .child(icon_el),
+    let icon_pts = look.icon_size.lg;
+    let icon_el = entry_glyph(look, entry, icon_pts, look.kit.c.icon_accent);
+    let (pic, inset) = match thumb {
+        Some(t) => (picture(t, icon_el, PALETTE_THUMB, PALETTE_THUMB), 0.0),
+        None => (
+            row()
+                .w(PALETTE_THUMB)
+                .h(PALETTE_THUMB)
+                .center()
+                .a11y_hidden()
+                .child(icon_el),
+            (PALETTE_THUMB - icon_pts) / 2.0,
+        ),
     };
-    overlay_symlink(pic, entry, look, (0.0, PALETTE_THUMB), 1.0)
+    if !item.symlink {
+        return pic;
+    }
+    // Sized from the icon for thumbnails too, so every row's emblem matches.
+    let size = badge_size(icon_pts);
+    pic.child(symlink_emblem(look, size).absolute(inset, PALETTE_THUMB - inset - size))
 }
 
 fn row_content<S>(
