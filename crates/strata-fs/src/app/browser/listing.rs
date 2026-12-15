@@ -210,12 +210,7 @@ impl Browser {
         }
     }
 
-    pub(super) fn stage_batch(
-        self: &Rc<Self>,
-        request_id: RequestId,
-        depth: usize,
-        entries: Vec<FileEntry>,
-    ) {
+    pub(super) fn stage_batch(&self, request_id: RequestId, depth: usize, entries: Vec<FileEntry>) {
         let mut staging = self.staging.borrow_mut();
         let slot = staging.entry(depth).or_insert_with(|| StagingLoad {
             request_id,

@@ -44,9 +44,23 @@ fn staged_overrides_rescan_live_drain_and_operation_departures() {
     old_emit(batch_event(old_id, vec![batch_entry("stale")]));
     old_emit(finish_event(old_id));
     assert!(browser.column_snapshot(0).expect("ok").loading);
-    cur_emit(batch_event(cur_id, vec![batch_entry("current")]));
+    // A watch can report a replacement before the first batch of the rescan.
+    browser.handle_monitored_change(
+        0,
+        &root,
+        DirectoryChange::Upsert(entry_at(loc("/fixture/link"), EntryKind::FileSymbolicLink)),
+    );
+    cur_emit(batch_event(
+        cur_id,
+        vec![batch_entry("current"), batch_entry("link")],
+    ));
     cur_emit(finish_event(cur_id));
-    assert_eq!(column_names(&browser, 0), ["current"]);
+    assert_eq!(column_names(&browser, 0), ["current", "link"]);
+    assert!(
+        browser
+            .entry_at(0, 1)
+            .is_some_and(|entry| entry.is_symbolic_link())
+    );
 
     // 3. Live monitor delta drains publication tails before splicing.
     let (browser, events, source) = scripted_browser(ScriptedSource::manual(vec![], vec![]));
@@ -136,6 +150,71 @@ fn staged_overrides_rescan_live_drain_and_operation_departures() {
     browser.handle_directory_change(0, &root, DirectoryChange::Remove(root.clone()));
     done(op_deleted(id, Vec::new()));
     assert_eq!(column_names(&browser, 0), ["added", "current"]);
+}
+
+#[test]
+fn moves_operation_changes_and_bursts_during_a_reload_keep_the_whole_listing() {
+    let _serial = lock_async();
+    let root = loc("/fixture");
+    let reloading = || {
+        let (browser, _, source) = scripted_browser(ScriptedSource::manual(vec![], vec![]));
+        browser.navigate(root.clone());
+        let (id, emit) = source.enumerate_calls.borrow()[0].clone();
+        emit(batch_event(
+            id,
+            vec![batch_entry("current"), batch_entry("old")],
+        ));
+        emit(finish_event(id));
+        (browser, source)
+    };
+    let finish_reload = |browser: &Rc<Browser>, source: &ScriptedSource| {
+        let reload = browser.state.borrow().request_id_for_depth(0).expect("ok");
+        let (id, emit) = source
+            .enumerate_calls
+            .borrow()
+            .iter()
+            .find(|(id, _)| *id == reload)
+            .cloned()
+            .expect("ok");
+        emit(batch_event(
+            id,
+            vec![batch_entry("current"), batch_entry("old")],
+        ));
+        emit(finish_event(id));
+    };
+
+    let (browser, source) = reloading();
+    browser.descend(0, batch_entry("old").location);
+    browser.refresh_column(0);
+    browser.handle_monitored_change(
+        0,
+        &root,
+        DirectoryChange::Move {
+            from: batch_entry("old").location,
+            entry: batch_entry("new"),
+        },
+    );
+    finish_reload(&browser, &source);
+    assert_eq!(column_names(&browser, 0), ["current", "new"]);
+    assert_eq!(browser.location_at(1), Some(batch_entry("new").location));
+
+    let (browser, source) = reloading();
+    let id = browser.begin_operation();
+    browser.deletion_operation.set(true);
+    let done = browser.operation_callback(id, false, HashSet::new());
+    browser.refresh_column(0);
+    browser.handle_monitored_change(0, &root, DirectoryChange::Upsert(batch_entry("new")));
+    done(op_deleted(id, Vec::new()));
+    finish_reload(&browser, &source);
+    assert_eq!(column_names(&browser, 0), ["current", "new", "old"]);
+
+    let (browser, source) = reloading();
+    browser.live_changes.batching.set(true);
+    browser.handle_monitored_change(0, &root, DirectoryChange::Upsert(batch_entry("new")));
+    browser.refresh_column(0);
+    browser.publish_queued_live_changes();
+    finish_reload(&browser, &source);
+    assert_eq!(column_names(&browser, 0), ["current", "new", "old"]);
 }
 
 #[test]
