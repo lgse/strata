@@ -82,6 +82,10 @@ impl TrashError {
     pub(crate) fn is_unsupported(&self) -> bool {
         matches!(self.failure, TrashFailure::Unsupported(_))
     }
+
+    fn is_unconfirmed_refusal(&self) -> bool {
+        self.refused && !self.is_unsupported()
+    }
 }
 
 /// Classifies without the FUSE check.
@@ -172,7 +176,7 @@ pub(crate) async fn attempt(
         classify(environment, file, &error).await
     };
     let refused = matches!(decided, TrashFailure::Unsupported(_));
-    let failure = settled(decided, mount, &error);
+    let failure = settled(decided, mount.as_ref(), &error);
     Err(TrashError {
         failure,
         error,
@@ -250,16 +254,19 @@ fn verified_with_cleanup_in(
         facts,
     );
     let refused = matches!(decided, TrashFailure::Unsupported(_));
-    let failure = settled(decided, mount, &error);
-    if let (true, Some(snapshot)) = (refused, snapshot) {
-        snapshot.remove_created();
-    }
-    Err(TrashError {
-        failure,
+    let error = TrashError {
+        failure: settled(decided, mount.as_ref(), &error),
         error,
         child: None,
         refused,
-    })
+    };
+    if let (true, Some(snapshot)) = (refused, snapshot) {
+        snapshot.remove_created();
+    }
+    if let (true, Some(mount)) = (error.is_unconfirmed_refusal(), mount) {
+        count_refusal(mount);
+    }
+    Err(error)
 }
 
 fn native_path(file: &gio::File) -> Option<PathBuf> {
@@ -444,10 +451,9 @@ fn unsupported_mounts() -> MutexGuard<'static, HashMap<MountKey, UnsupportedReas
     UNSUPPORTED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How long an ambiguous refusal counts toward confirming that a mount lacks Trash.
+/// How long an ambiguous refusal waits for another operation to confirm it.
 const REFUSAL_CONFIRMATION: Duration = Duration::from_secs(60);
 
-/// Ambiguous refusals waiting for the same mount to repeat them.
 static UNCONFIRMED: LazyLock<Mutex<HashMap<MountKey, Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -455,33 +461,39 @@ fn unconfirmed_refusals() -> MutexGuard<'static, HashMap<MountKey, Instant>> {
     UNCONFIRMED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Records only FUSE mounts; GIO's own probe is accurate elsewhere.
+/// Only FUSE mounts are recorded; GIO's own probe is accurate elsewhere.
 pub fn record_unsupported(mount: MountKey, reason: UnsupportedReason) {
     if is_fuse_fs_type(&mount.fs_type) {
         unsupported_mounts().insert(mount, reason);
     }
 }
 
-/// A clear refusal is recorded at once. An ambiguous one only counts toward recording the
-/// mount, and its item is not removed without Trash unless the mount was already known to
-/// lack it (so the user was warned), so a transient errno never costs a file.
-fn settled(failure: TrashFailure, mount: Option<MountKey>, error: &glib::Error) -> TrashFailure {
+/// A clear refusal is recorded at once. An ambiguous one removes nothing without Trash unless
+/// the mount was already known to lack it, so a transient errno never costs a file.
+fn settled(failure: TrashFailure, mount: Option<&MountKey>, error: &glib::Error) -> TrashFailure {
     let (TrashFailure::Unsupported(reason), Some(mount)) = (failure, mount) else {
         return failure;
     };
     if !matches!(error_class(error), ErrorClass::Refusal { ambiguous: true }) {
-        record_unsupported(mount, reason);
+        record_unsupported(mount.clone(), reason);
         return failure;
     }
-    let known = unsupported_mounts().contains_key(&mount);
+    if unsupported_mounts().contains_key(mount) {
+        failure
+    } else {
+        TrashFailure::Other
+    }
+}
+
+/// A batch counts once, because one outage refuses every item in it.
+fn count_refusal(mount: MountKey) {
     let now = Instant::now();
     let repeated = unconfirmed_refusals()
         .insert(mount.clone(), now)
-        .is_some_and(|first| now.duration_since(first) <= REFUSAL_CONFIRMATION);
+        .is_some_and(|last| now.duration_since(last) <= REFUSAL_CONFIRMATION);
     if repeated {
-        record_unsupported(mount, reason);
+        record_unsupported(mount, UnsupportedReason::FuseRefused);
     }
-    if known { failure } else { TrashFailure::Other }
 }
 
 /// A trash that worked proves the mount has one, whatever earlier refusals suggested.
@@ -530,6 +542,7 @@ pub(crate) struct LeftoverWatch {
 struct WatchedMount {
     snapshot: TrashDirSnapshot,
     refused: bool,
+    unconfirmed: bool,
     trashed: bool,
 }
 
@@ -575,6 +588,7 @@ impl LeftoverWatch {
                     .or_insert_with(|| WatchedMount {
                         snapshot: TrashDirSnapshot::take(&mount.mount_point),
                         refused: false,
+                        unconfirmed: false,
                         trashed: false,
                     });
                 watch.parents.insert(parent, mount);
@@ -602,17 +616,24 @@ impl LeftoverWatch {
                 watched.trashed = true;
                 forget_refusals(mount);
             }
-            Some(error) => watched.refused |= error.refused,
+            Some(error) => {
+                watched.refused |= error.refused;
+                watched.unconfirmed |= error.is_unconfirmed_refusal();
+            }
         }
     }
 
     pub(crate) async fn clean_up(self) {
-        let snapshots: Vec<_> = self
-            .watched
-            .into_values()
-            .filter(|watched| watched.refused && !watched.trashed)
-            .map(|watched| watched.snapshot)
-            .collect();
+        let mut snapshots = Vec::new();
+        for (mount, watched) in self.watched {
+            if !watched.refused || watched.trashed {
+                continue;
+            }
+            if watched.unconfirmed {
+                count_refusal(mount);
+            }
+            snapshots.push(watched.snapshot);
+        }
         if snapshots.is_empty() {
             return;
         }

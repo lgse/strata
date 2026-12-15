@@ -58,20 +58,20 @@ impl Place {
     ) -> Result<(), Failure> {
         let held = fs.stat_fd(self.stage.as_fd())?;
         let current = fs.stat(Entry::new(&*self.live, &self.staged.0), false)?;
+        if !self.mount.may_be(held.identity, &current) {
+            return Err(Failure::Place(PlaceError::Changed));
+        }
         let listed = children
             .iter()
             .map(|(name, _)| name.as_os_str())
             .collect::<HashSet<_>>();
-        let intact = current.identity == held.identity
-            && created
-                .names_in(&self.path)
-                .iter()
-                .all(|name| listed.contains(name.as_os_str()));
-        if intact {
-            Ok(())
-        } else {
-            Err(Failure::Place(PlaceError::Changed))
+        for name in created.names_in(&self.path) {
+            // Some filesystems list a name in another spelling than it was made with.
+            if !listed.contains(name.as_os_str()) {
+                fs.stat(Entry::new(&*self.stage, &name), false)?;
+            }
         }
+        Ok(())
     }
 
     /// Stops at the first child that cannot be placed.

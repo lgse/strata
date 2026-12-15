@@ -259,7 +259,6 @@ impl TrashRootScan<'_> {
     }
 }
 
-/// [`read_trashinfo`] for callers that hold a path rather than the open `info` folder.
 pub(in crate::adapters) fn read_trashinfo_at(info_path: &Path) -> Option<String> {
     let info_dir = rustix::fs::open(
         info_path.parent()?,

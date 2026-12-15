@@ -169,7 +169,6 @@ impl Created {
         lock(&self.0).remove(path);
     }
 
-    /// Names made directly inside `parent`.
     pub(super) fn names_in(&self, parent: &Path) -> Vec<OsString> {
         lock(&self.0)
             .keys()

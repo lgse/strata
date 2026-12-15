@@ -2,9 +2,7 @@
 
 use super::*;
 
-/// Deleting a single-child tree nests one `Group` per level, each holding its
-/// parent's `DirectoryRemoval`. A cancelled worker drops the deepest pending job, which frees
-/// the whole chain recursively. A stack overflow aborts the test binary instead of failing.
+/// A stack overflow aborts the test binary instead of failing the test.
 #[test]
 fn dropping_a_deep_single_child_removal_chain_does_not_overflow_a_worker_stack() {
     const DEPTH: usize = 100_000;

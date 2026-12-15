@@ -270,7 +270,12 @@ impl RefusingMount {
         }
     }
 
-    fn with_error(root: &Path, mount_id: u64, fs_type: &str, error: glib::Error) -> Self {
+    pub(in crate::adapters) fn with_error(
+        root: &Path,
+        mount_id: u64,
+        fs_type: &str,
+        error: glib::Error,
+    ) -> Self {
         Self {
             error: Some(error),
             ..Self::at(root, mount_id, fs_type)
@@ -462,7 +467,6 @@ fn transient_file_errors_on_fuse_do_not_poison_unsupported_cache() {
     }
 }
 
-/// Trashes like a backend that works.
 struct WorkingMount(MountTable);
 
 impl TrashEnvironment for WorkingMount {
@@ -485,9 +489,6 @@ impl TrashEnvironment for WorkingMount {
     }
 }
 
-/// `Io::Failed` is GLib's bucket for every unmapped errno, so it never removes an item
-/// without Trash until the mount is already known to lack Trash, and a trash that works
-/// forgets every refusal.
 #[test]
 fn an_ambiguous_refusal_neither_skips_trash_nor_outlives_a_working_trash() {
     let _serial = ASYNC_MAIN_CONTEXT_DEFAULT

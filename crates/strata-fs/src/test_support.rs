@@ -6,8 +6,6 @@ pub mod operations;
 
 pub use strata_test_support::*;
 
-/// Creates a FIFO at `fifo`, runs `read` on a thread, and fails if `read` is still blocked
-/// after five seconds. A writer is opened on failure so the stuck thread can finish.
 pub fn assert_fifo_does_not_block(fifo: &std::path::Path, read: impl FnOnce() + Send + 'static) {
     rustix::fs::mknodat(
         rustix::fs::CWD,
@@ -24,6 +22,7 @@ pub fn assert_fifo_does_not_block(fifo: &std::path::Path, read: impl FnOnce() + 
     });
     let outcome = finished.recv_timeout(std::time::Duration::from_secs(5));
     if outcome.is_err() {
+        // A writer lets the stuck reader finish.
         let _ = std::fs::OpenOptions::new().write(true).open(fifo);
     }
     assert!(

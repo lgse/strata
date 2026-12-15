@@ -3,7 +3,7 @@
 use std::os::unix::fs::{MetadataExt, symlink};
 
 use super::super::transfer_targets::{
-    Collision, LOOKUPS_WITHOUT_LISTING, TransferTarget, transfer_targets,
+    Collision, LOOKUPS_WITHOUT_LISTING, Occupant, TransferTarget, remote_entries, transfer_targets,
 };
 use super::copy::{block_on, dirs, fq_at, gf, paste_item, paste_req, qd};
 use super::*;
@@ -728,9 +728,6 @@ fn paste_hardlinks_in_separate_directories_is_not_noop() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// On VFAT a pasted name can hit another file's 8.3 alias, which no listing shows. The
-/// collision must be found and must never offer Replace or Merge, which would overwrite the
-/// unrelated long-named file.
 #[test]
 fn a_vfat_short_name_alias_collides_but_never_offers_replace() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
@@ -766,5 +763,16 @@ fn a_vfat_short_name_alias_collides_but_never_offers_replace() -> Result<(), Box
     for ((name, expected), target) in rows.iter().zip(&targets) {
         assert_eq!(target.collision, *expected, "{name}");
     }
+    // A remote item that is listed under an alias-like name keeps Replace and Merge.
+    let remote = block_on(remote_entries(
+        &gio::File::for_path(&disk),
+        &[Some("REAL~1.TXT".into()), Some("ABSENT~1.TXT".into())],
+        &gio::Cancellable::new(),
+    ))?;
+    let own_name = Occupant {
+        folder: false,
+        short_alias: false,
+    };
+    assert_eq!(remote, [Some(own_name), None]);
     Ok(())
 }

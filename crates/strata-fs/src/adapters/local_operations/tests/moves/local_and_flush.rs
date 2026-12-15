@@ -509,8 +509,6 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
     Ok(())
 }
 
-/// A cross-volume merge-move whose staged copy is removed or emptied before placement must
-/// keep the source instead of reporting success and deleting it.
 #[test]
 fn merge_move_keeps_the_source_when_its_staged_copy_vanishes() -> Result<(), Box<dyn Error>> {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -526,23 +524,22 @@ fn merge_move_keeps_the_source_when_its_staged_copy_vanishes() -> Result<(), Box
         let fired = Arc::new(AtomicBool::new(false));
         let (stage_parent, flag) = (live.clone(), fired.clone());
         let vanish: Racer = Box::new(move || {
-            for entry in fs::read_dir(&stage_parent).expect("live folder").flatten() {
-                if !entry
-                    .file_name()
-                    .as_encoded_bytes()
-                    .starts_with(b".strata-")
-                {
-                    continue;
-                }
-                if emptied {
-                    for child in fs::read_dir(entry.path()).expect("stage").flatten() {
-                        fs::remove_file(child.path()).expect("empty the stage in place");
-                    }
-                } else {
-                    fs::remove_dir_all(entry.path()).expect("remove the staged copy");
-                }
-                flag.store(true, Ordering::SeqCst);
+            let stage = fs::read_dir(&stage_parent)
+                .expect("live folder")
+                .flatten()
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .as_encoded_bytes()
+                        .starts_with(b".strata-")
+                })
+                .expect("stage");
+            if emptied {
+                fs::remove_file(stage.path().join("new.txt")).expect("empty the stage in place");
+            } else {
+                fs::remove_dir_all(stage.path()).expect("remove the staged copy");
             }
+            flag.store(true, Ordering::SeqCst);
         });
         let dq = Quirks {
             before: vec![(Op::List, ".strata-*", 0, vanish)],
@@ -559,5 +556,36 @@ fn merge_move_keeps_the_source_when_its_staged_copy_vanishes() -> Result<(), Box
             terminal_transfer(&ev.borrow())
         );
     }
+    Ok(())
+}
+
+/// HFS+ and SMB list some names otherwise than they were written, which is not a lost copy.
+#[test]
+fn merge_move_places_copies_the_filesystem_lists_under_another_spelling()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (_r, src_dir, dst) = dirs()?;
+    let src = src_dir.join("folder");
+    fs::create_dir(&src)?;
+    fs::write(src.join("caf\u{e9}.txt"), b"menu")?;
+    let live = dst.join("folder");
+    fs::create_dir(&live)?;
+    let dq = Quirks {
+        stored_as: Some(|name| {
+            let name = name.to_str()?;
+            name.contains('\u{e9}')
+                .then(|| name.replace('\u{e9}', "e\u{301}").into())
+        }),
+        ..qd()
+    };
+    let _m = fq_pair(&src_dir, qd(), &dst, dq);
+    let ev = run_move(&dst, &src, TC::Merge);
+    assert_eq!(
+        fs::read(live.join("cafe\u{301}.txt")).ok().as_deref(),
+        Some(&b"menu"[..]),
+        "{:?}",
+        terminal_transfer(&ev.borrow())
+    );
+    assert!(!src.exists());
     Ok(())
 }

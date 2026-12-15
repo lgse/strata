@@ -13,12 +13,13 @@ use super::{
     copy_engine::stage::collision_key,
     duplicates,
     fs_ops::{Entry, fs},
+    gio_names::next_children,
     mount_profile::NamePolicy,
     open_local_parent_directory, paste_targets, placement_reason, run_blocking,
     target_is_within_source, transfer_source_name, was_cancelled,
 };
 use crate::{
-    adapters::gio_file_for_location,
+    adapters::{gio_close, gio_file_for_location},
     model::Location,
     services::{NameMode, ShownName, TransferConflict},
 };
@@ -152,25 +153,7 @@ pub async fn transfer_targets(
     .await?;
     let existing = match existing {
         Existing::Found(existing) => existing,
-        Existing::Remote(names) => {
-            let children = names
-                .iter()
-                .map(|name| name.as_ref().map(|name| destination.child(name)))
-                .collect::<Vec<_>>();
-            query_each(&children, gio::FILE_ATTRIBUTE_STANDARD_TYPE, cancellable)
-                .await?
-                .into_iter()
-                .zip(&names)
-                .map(|(info, name)| {
-                    info.map(|info| Occupant {
-                        folder: info.file_type() == gio::FileType::Directory,
-                        // A remote folder can't be listed cheaply, so an alias-like name is
-                        // never trusted to be its own.
-                        short_alias: name.as_deref().is_some_and(could_be_short_alias),
-                    })
-                })
-                .collect()
-        }
+        Existing::Remote(names) => remote_entries(&destination, &names, cancellable).await?,
     };
     let collisions = folders
         .into_iter()
@@ -305,10 +288,10 @@ fn item_kinds(
 pub(super) const LOOKUPS_WITHOUT_LISTING: usize = 32;
 
 /// The entry already holding a pasted item's name.
-#[derive(Clone, Copy)]
-struct Occupant {
-    folder: bool,
-    short_alias: bool,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Occupant {
+    pub(super) folder: bool,
+    pub(super) short_alias: bool,
 }
 
 impl Occupant {
@@ -318,6 +301,68 @@ impl Occupant {
         } else {
             Collision::between(incoming_folder, self.folder)
         }
+    }
+}
+
+pub(super) async fn remote_entries(
+    folder: &gio::File,
+    names: &[Option<OsString>],
+    cancellable: &gio::Cancellable,
+) -> Result<Vec<Option<Occupant>>, glib::Error> {
+    let children = names
+        .iter()
+        .map(|name| name.as_ref().map(|name| folder.child(name)))
+        .collect::<Vec<_>>();
+    let infos = query_each(&children, gio::FILE_ATTRIBUTE_STANDARD_TYPE, cancellable).await?;
+    let alias_like = |name: &Option<OsString>| name.as_deref().is_some_and(could_be_short_alias);
+    let needs_listing = infos
+        .iter()
+        .zip(names)
+        .any(|(info, name)| info.is_some() && alias_like(name));
+    let listed = if needs_listing {
+        match remote_names(folder, cancellable).await {
+            Ok(listed) => listed,
+            Err(error) if was_cancelled(&error) => return Err(error),
+            Err(_) => HashSet::new(),
+        }
+    } else {
+        HashSet::new()
+    };
+    Ok(infos
+        .into_iter()
+        .zip(names)
+        .map(|(info, name)| {
+            let (info, name) = (info?, name.as_deref()?);
+            Some(Occupant {
+                folder: info.file_type() == gio::FileType::Directory,
+                short_alias: could_be_short_alias(name) && !listed.contains(&collision_key(name)),
+            })
+        })
+        .collect())
+}
+
+async fn remote_names(
+    folder: &gio::File,
+    cancellable: &gio::Cancellable,
+) -> Result<HashSet<OsString>, glib::Error> {
+    let enumerator = gio_close::enumerate_children(
+        folder,
+        "standard::name",
+        gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+        Some(cancellable),
+    )
+    .await?;
+    let mut names = HashSet::new();
+    loop {
+        let batch = next_children(&enumerator, cancellable).await?;
+        if batch.is_empty() {
+            return Ok(names);
+        }
+        names.extend(
+            batch
+                .iter()
+                .map(|child| collision_key(child.name().as_os_str())),
+        );
     }
 }
 

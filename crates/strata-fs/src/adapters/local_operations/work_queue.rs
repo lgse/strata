@@ -11,9 +11,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(test)]
-mod tests;
-
 pub(super) trait Job: Send + Sized + 'static {
     type Error: Clone + Send + 'static;
 

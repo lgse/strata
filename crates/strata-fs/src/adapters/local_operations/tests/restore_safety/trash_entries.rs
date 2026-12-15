@@ -388,7 +388,6 @@ fn trash_lookup_reports_same_second_ties_for_unvouched_exfat_folders_and_keeps_v
     Ok(())
 }
 
-/// Undo's lookup must skip a FIFO in `Trash/info` instead of blocking on it.
 #[test]
 fn a_fifo_in_trash_info_does_not_hang_the_undo_lookup() -> Result<(), Box<dyn Error>> {
     let fx = tempfile::tempdir()?;
