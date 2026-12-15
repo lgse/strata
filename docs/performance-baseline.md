@@ -20,11 +20,11 @@ Build once so compilation is excluded from startup measurements:
 
 ```bash
 cargo build --release
-RUST_LOG=strata_app=debug,strata_fs=debug target/release/strata target/fixtures/100000
+RUST_LOG=strata_app=debug,strata_core=debug,strata_fs=debug target/release/strata target/fixtures/100000
 ```
 
 Default logs contain request IDs, backend names, counts, and timings without browsed locations.
-`RUST_LOG=strata_app=debug,strata_fs=debug` explicitly enables diagnostic logging and may include full native paths.
+`RUST_LOG=strata_app=debug,strata_core=debug,strata_fs=debug` explicitly enables diagnostic logging and may include full native paths.
 Remote URI user-info, authentication parameters, queries, and fragments remain redacted at every
 level. Review diagnostic logs before sharing them.
 
@@ -35,7 +35,7 @@ Strata accepts a startup directory on the command line. Structured logs report:
 - Time until the first directory batch is rendered (Rune presentation feedback)
 - Complete enumeration time and entry count
 - Complete UI publication
-- Per-batch UI append duration
+- Per-batch browser state install duration
 - Cancelled directory request IDs
 
 Capture sampled RSS and proportional set size (PSS) with:
@@ -45,7 +45,7 @@ STRATA_BINARY=target/release/strata \
   ./scripts/profile-fixture.sh target/fixtures/100000
 ```
 
-Close other Strata instances before profiling so single-instance D-Bus activation does not forward the request to an existing process. The script samples until the window-presented and publication markers, plus the first-batch-rendered marker for a non-empty fixture, have been logged; presentation markers come from Rune's presentation feedback, and publication is reported separately by the browser. PSS is included because RSS charges each process for shared graphics, GLib/GIO, and font pages in full.
+Close other Strata instances before profiling so single-instance D-Bus activation does not forward the request to an existing process. The script samples until the window-presented and publication markers, plus the first-batch-rendered marker for a fixture with visible entries, have been logged; presentation markers come from Rune's presentation feedback, and publication is reported separately by the browser. PSS is included because RSS charges each process for shared graphics, GLib/GIO, and font pages in full.
 
 ## Offscreen and windowed Rune profiling
 
