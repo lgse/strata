@@ -8,8 +8,8 @@ use strata_kit::look::Look;
 
 use super::{image, index, source};
 use crate::collection::element::{Collection, CollectionState, RowMarks, Slot};
-use crate::contract::{EntrySource, ListSource};
-use crate::thumbnails::{GLYPH, THUMB, ThumbnailStore, ViewerId, Viewport, icon_slot};
+use crate::contract::{EntryId, EntryKind, EntrySource, LinkTarget, ListEntry, ListSource};
+use crate::thumbnails::{GLYPH, SYMLINK, THUMB, ThumbnailStore, ViewerId, Viewport, icon_slot};
 
 const DT: f64 = 1.0 / 120.0;
 
@@ -183,6 +183,76 @@ fn thumbnails_land_without_commits_toggle_and_dim_rules() {
         (by_key(&rt, THUMB).len(), rt.state.serve()),
         (thumbs.len(), 0)
     );
+}
+
+#[test]
+fn symbolic_links_wear_a_corner_emblem_that_dims_with_hidden_entries() {
+    // Every symbolic link, whatever it points to, wears the link emblem in the
+    // corner of its icon; other entries do not, and a hidden link dims it.
+    let mut store = ThumbnailStore::default();
+    let viewer = store.viewer();
+    let entries = vec![
+        ListEntry::new(EntryId::new(1), "notes.txt", EntryKind::File, "file"),
+        ListEntry::new(
+            EntryId::new(2),
+            "notes-link.txt",
+            EntryKind::Symlink(LinkTarget::File),
+            "file",
+        ),
+        ListEntry::new(
+            EntryId::new(3),
+            "photos",
+            EntryKind::Symlink(LinkTarget::Folder),
+            "folder",
+        ),
+        ListEntry::new(
+            EntryId::new(4),
+            "gone",
+            EntryKind::Symlink(LinkTarget::Broken),
+            "file",
+        ),
+        {
+            let mut hidden = ListEntry::new(
+                EntryId::new(5),
+                ".hidden-link",
+                EntryKind::Symlink(LinkTarget::File),
+                "file",
+            );
+            hidden.hidden = true;
+            hidden
+        },
+    ];
+    let host = Host {
+        src: ListSource::new(entries),
+        coll: CollectionState::new(),
+        look: Look::fallback(false),
+        store,
+        viewer,
+        views: Rc::default(),
+        built: Rc::default(),
+        dim: false,
+        cut: Vec::new(),
+    };
+    let mut rt = Runtime::new(host, view, (400.0, 400.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+
+    let hidden = strata_kit::slots::collection::hidden_opacity(&rt.state.look);
+    let mut emblems = by_key(&rt, SYMLINK);
+    emblems.sort_by_key(|(id, _)| *id);
+    assert_eq!(
+        emblems.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        vec![2, 3, 4, 5]
+    );
+    for (id, op) in emblems {
+        let want = if id == 5 { hidden } else { 1.0 };
+        assert!(
+            (op - want).abs() < 1e-4,
+            "link emblem row {id}: got {op}, want {want}"
+        );
+    }
 }
 
 #[test]
