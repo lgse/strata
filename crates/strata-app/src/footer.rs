@@ -71,7 +71,6 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .range(tenxer::active_range(app))
         .flash(tenxer::flash_el(app))
         .chord(tenxer::chord_pill_el(app))
-        .accessory(crate::basket::indicator(app))
         .jobs(jobs)
         .prompt(prompt)
         .count(count::shown(app))

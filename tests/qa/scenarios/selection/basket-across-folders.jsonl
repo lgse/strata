@@ -3,7 +3,7 @@
 {"wait":{"present":{"menu_item":"Add to basket"}},"message":"the file menu to offer Add to basket"}
 {"settle":{"menu_item":"Add to basket"}}
 {"click":{"menu_item":"Add to basket"}}
-{"wait":{"present":{"role":"button","name_matches":"^Basket · 1 item · 5"}},"message":"the basket to count the first file and its bytes"}
+{"wait":{"present":{"role":"button","name":"Basket · 1 item"}},"message":"the header counter to count the first staged file"}
 {"click":{"entry":"todo.txt"},"button":3}
 {"wait":{"present":{"menu_item":"Copy"}},"message":"the staged file’s context menu to reopen"}
 {"expect":{"absent":{"menu_item":"Add to basket"}},"message":"the menu must hide Add to basket for a file already in the basket","timeout_ms":0}
@@ -13,11 +13,11 @@
 {"wait":{"entry":"notes.txt","dir":"documents"},"message":"the second source folder to open"}
 {"select":{"entry":"notes.txt"}}
 {"key":"ctrl+shift+s"}
-{"wait":{"present":{"role":"button","name_matches":"^Basket · 2 items · 11"}},"message":"the shortcut to add notes.txt without replacing todo.txt"}
+{"wait":{"present":{"role":"button","name":"Basket · 2 items"}},"message":"the shortcut to add notes.txt without replacing todo.txt"}
 {"key":"ctrl+shift+s"}
-{"expect":{"present":{"role":"button","name_matches":"^Basket · 2 items · 11"}},"message":"staging notes.txt again must leave the basket unchanged","timeout_ms":0}
-{"click":{"role":"button","name_matches":"^Basket · 2 items"}}
-{"wait":{"present":{"role":"dialog","name":"File basket"}},"message":"the footer to open the basket without duplicating notes.txt"}
+{"expect":{"present":{"role":"button","name":"Basket · 2 items"}},"message":"staging notes.txt again must leave the basket unchanged","timeout_ms":0}
+{"click":{"role":"button","name":"Basket · 2 items"}}
+{"wait":{"present":{"role":"dialog","name":"File basket","description":"2 items · 11 B"}},"message":"the header counter to open the basket with both staged files and their combined size"}
 {"wait":{"present":{"role":"button","name":"Remove todo.txt from basket"}},"message":"the item from the first folder to be available for removal"}
 {"wait":{"present":{"role":"button","name":"Remove notes.txt from basket"}},"message":"the item from the second folder to be available for removal"}
 {"settle":{"role":"button","name":"Copy to…"}}

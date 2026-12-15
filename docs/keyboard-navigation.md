@@ -95,7 +95,7 @@ act on the whole group.
 In the standard keymap, **Space** opens quick preview. To add files, select
 them and press **Ctrl+Shift+S** or choose **Add to basket** from the context
 menu. The menu offers this action only when there’s something new to add.
-The footer shows the number of staged items and their combined size.
+The number in the upper right counts the staged items in this window.
 
 You can collect items from different folders and tabs in the same window
 without changing the clipboard. A folder includes its contents, so its

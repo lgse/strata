@@ -78,7 +78,7 @@ fn stage_selection(host: &mut Offscreen) {
 }
 
 fn move_to(host: &mut Offscreen, folder: &Path) {
-    click(host, "basket");
+    click(host, "header-basket");
     click(host, "basket-review-secondary");
     let req = floating::take(host.app_mut()).unwrap();
     (req.completion)(Ok(SelectedResult {
@@ -147,9 +147,10 @@ fn move_across_tabs_preserves_clipboard_and_only_consumes_moved_items() {
             listing(&mut host, &folder.join("documents"), true);
             stage(&mut host, &notes);
             assert_eq!(host.app().basket.items.len(), 2);
+            count(&host, 2);
             assert_eq!(clipboard::fallback_text(host.app()), Some("keep this"));
 
-            click(&mut host, "basket");
+            click(&mut host, "header-basket");
             click(&mut host, "basket-review-secondary");
             let req = floating::take(host.app_mut()).unwrap();
             (req.completion)(Err(PortalError::Cancelled("cancel".into())));
@@ -160,6 +161,7 @@ fn move_across_tabs_preserves_clipboard_and_only_consumes_moved_items() {
             // One source already lives in the destination and is skipped by the transfer.
             move_to(&mut host, folder);
             assert!(host.run_until(PATIENCE, |h| h.app().basket.items.len() == 1));
+            count(&host, 1);
             assert_eq!(
                 host.app().basket.items[0].entry.location,
                 Location::local(&todo)
@@ -194,10 +196,12 @@ fn staged_folders_show_direct_counts_and_include_nested_sizes_once() {
             idle(&mut host);
             stage_selection(&mut host);
             assert_eq!(host.app().basket.items.len(), 1);
+            count(&host, 1);
             listing(&mut host, folder, true);
             stage(&mut host, &pictures);
             stage(&mut host, &folder.join("todo.txt"));
             stage(&mut host, &folder.join("archive"));
+            count(&host, 3);
             assert!(host.run_until(PATIENCE, |h| h.app().basket.measurement.is_none()));
             let total = "pictures/diagram.txtpictures/photo.txttodo.txtleaf".len();
             assert_eq!(host.app().basket.size_label(), file_size(total as u64));
@@ -220,7 +224,7 @@ fn staged_folders_show_direct_counts_and_include_nested_sizes_once() {
             click(&mut host, "basket-remove-0");
             assert_eq!(host.app().basket.size_label(), file_size(8));
             click(&mut host, "basket-review-clear");
-            assert!(super::indicator(host.app()).is_none());
+            count(&host, 0);
             assert!(pictures.join("diagram.txt").exists() && folder.join("todo.txt").exists());
         },
     );
@@ -406,11 +410,9 @@ fn non_space_selection_edits_ancestor_sync_menu_properties_and_single_indicator(
 
             focus_folder(&mut host, &pictures);
             stage_selection(&mut host);
-            assert!(super::indicator(host.app()).is_none());
             count(&host, 0);
             key(&mut host, " ");
             assert!(super::counter(host.app()).is_some());
-            assert!(super::indicator(host.app()).is_none());
             count(&host, 1);
 
             // 2. Ctrl+R (invert) reconciles the current folder's items so basket stays in sync.

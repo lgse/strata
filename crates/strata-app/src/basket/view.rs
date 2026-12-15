@@ -27,7 +27,7 @@ fn summary(app: &App) -> String {
 
 pub(crate) fn counter(app: &App) -> Option<El> {
     let total = app.basket.items.len();
-    if !app.basket.selecting || total == 0 || app.browser.is_chooser_mode() {
+    if total == 0 || app.browser.is_chooser_mode() {
         return None;
     }
     let kit = app.look.accent_icon_kit();
@@ -43,33 +43,6 @@ pub(crate) fn counter(app: &App) -> Option<El> {
         .label(format!("{} · {}", tr("Basket"), count("items", total)))
         .description(tr("Open file basket"));
     Some(buttons::on_return("header-basket", button))
-}
-
-pub(crate) fn indicator(app: &App) -> Option<El> {
-    if app.basket.selecting || app.basket.items.is_empty() || app.browser.is_chooser_mode() {
-        return None;
-    }
-    let label = format!("{} · {}", tr("Basket"), summary(app));
-    let kit = &app.look.kit;
-    let font = kit.ty.small;
-    let ink = kit.c.text_muted;
-    let button = Button::new(label.clone())
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
-        .label_with(move |_, _| {
-            text(label.clone())
-                .font(font)
-                .color(ink)
-                .truncate()
-                .min_w(0.0)
-                .a11y_hidden()
-        })
-        .on_press(open)
-        .build(kit)
-        .shrink()
-        .min_w(0.0)
-        .description(tr("Open file basket"));
-    Some(buttons::on_return("basket", button))
 }
 
 fn remove_item(app: &mut App, index: usize, location: &Location, tx: &mut Tx) {
