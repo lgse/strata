@@ -477,14 +477,12 @@ fn row_actions<S: 'static>(
     }
 }
 
-fn row_content<S>(
+fn row_picture<S>(
     rows: &Rows<S>,
     item: &PaletteItem,
-    active: bool,
     thumb: Option<&crate::thumbnails::Thumb>,
 ) -> El {
     let look = &rows.look;
-    let k = &look.kit;
     let fallback = match (rows.kind, item.icon) {
         (ResultKind::Folders, IconName::File) => IconName::Folder,
         (_, name) => name,
@@ -504,7 +502,7 @@ fn row_content<S>(
     let entry = Entry::new(EntryId::new(0), &item.label, kind, icon_key)
         .maybe_glyph(item.glyph.as_ref().map(OwnedGlyph::as_glyph))
         .maybe_color(item.color);
-    let icon_el = entry_glyph(look, entry, look.icon_size.lg, k.c.icon_accent);
+    let icon_el = entry_glyph(look, entry, look.icon_size.lg, look.kit.c.icon_accent);
     let pic = match thumb {
         Some(t) => picture(t, icon_el, PALETTE_THUMB, PALETTE_THUMB),
         None => row()
@@ -514,7 +512,17 @@ fn row_content<S>(
             .a11y_hidden()
             .child(icon_el),
     };
-    let pic = overlay_symlink(pic, entry, look, (0.0, PALETTE_THUMB), 1.0);
+    overlay_symlink(pic, entry, look, (0.0, PALETTE_THUMB), 1.0)
+}
+
+fn row_content<S>(
+    rows: &Rows<S>,
+    item: &PaletteItem,
+    active: bool,
+    thumb: Option<&crate::thumbnails::Thumb>,
+) -> El {
+    let look = &rows.look;
+    let k = &look.kit;
     let name_font = TextStyle {
         weight: k.ty.ui_medium.weight,
         ..k.ty.ui_compact
@@ -540,7 +548,7 @@ fn row_content<S>(
         .px(PAD_X)
         .gap(ROW_GAP)
         .items_center()
-        .child(pic)
+        .child(row_picture(rows, item, thumb))
         .child(
             col()
                 .grow(1.0)
