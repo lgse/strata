@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    app::navigation::{EntrySpliceApplication, NavigationPath},
+    app::navigation::{EntrySpliceApplication, LoadState, NavigationPath},
     model::Location,
     services::{DirectoryChange, LoadHandle, LocationValidationError},
 };
@@ -97,8 +97,25 @@ impl Browser {
         change: DirectoryChange,
     ) {
         if let Some(change) = self.accept_directory_change(depth, watched, change) {
+            self.stage_early_notification(depth, watched);
             self.spend_live_change_budget(depth);
             self.apply_or_queue_change(depth, watched, change);
+        }
+    }
+
+    // A watch can fire before the first native batch. Splicing now would mark
+    // the column ready and cause the outstanding enumeration to be ignored.
+    fn stage_early_notification(self: &Rc<Self>, depth: usize, watched: &Location) {
+        let state = self.state.borrow();
+        if watched.native_path().is_some()
+            && state
+                .columns
+                .get(depth)
+                .is_some_and(|c| c.load_state == LoadState::Loading)
+            && !self.sorting.borrow().contains_key(&depth)
+            && let Some(request_id) = state.request_id_for_depth(depth)
+        {
+            self.stage_batch(request_id, depth, Vec::new());
         }
     }
 

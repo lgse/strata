@@ -44,9 +44,23 @@ fn staged_overrides_rescan_live_drain_and_operation_departures() {
     old_emit(batch_event(old_id, vec![batch_entry("stale")]));
     old_emit(finish_event(old_id));
     assert!(browser.column_snapshot(0).expect("ok").loading);
-    cur_emit(batch_event(cur_id, vec![batch_entry("current")]));
+    // A watch can report a replacement before the first batch of the rescan.
+    browser.handle_monitored_change(
+        0,
+        &root,
+        DirectoryChange::Upsert(entry_at(loc("/fixture/link"), EntryKind::FileSymbolicLink)),
+    );
+    cur_emit(batch_event(
+        cur_id,
+        vec![batch_entry("current"), batch_entry("link")],
+    ));
     cur_emit(finish_event(cur_id));
-    assert_eq!(column_names(&browser, 0), ["current"]);
+    assert_eq!(column_names(&browser, 0), ["current", "link"]);
+    assert!(
+        browser
+            .entry_at(0, 1)
+            .is_some_and(|entry| entry.is_symbolic_link())
+    );
 
     // 3. Live monitor delta drains publication tails before splicing.
     let (browser, events, source) = scripted_browser(ScriptedSource::manual(vec![], vec![]));
