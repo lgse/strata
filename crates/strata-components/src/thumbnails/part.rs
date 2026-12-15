@@ -29,6 +29,9 @@ pub const BADGE: &str = "badge";
 /// The key of a symbolic link's emblem over the part.
 pub const SYMLINK: &str = "symlink";
 
+/// Thickens the emblem's arrow so it reads at list-row size, about 10 pt across.
+const SYMLINK_STROKE: f32 = 1.8;
+
 /// Corner badge side for a `points × points` slot, matching Strata's `ThumbnailSlot`
 /// while staying smaller than the slot itself at small text sizes.
 pub(crate) fn badge_size(points: f32) -> f32 {
@@ -75,8 +78,8 @@ pub(crate) fn overlay_symlink(
     }
     let size = badge_size(slot_points);
     let edge = inset + slot_points - size;
-    let art = look.icon(IconName::Symlink);
-    let glyph_pts = size * 0.72;
+    let accent = look.kit.c.icon_accent;
+    let ring = look.kit.alpha(look.kit.c.bg_base, 1.0);
     let mut node = rune::el()
         .key(SYMLINK)
         .absolute(inset, edge)
@@ -84,12 +87,13 @@ pub(crate) fn overlay_symlink(
         .h(size)
         .center()
         .radius(size / 2.0)
-        .fill(look.kit.c.surface_raised)
+        .fill(accent)
+        .outline((size * 0.1).max(1.0), 0.0, ring)
         .a11y_hidden()
         .child(
-            icon(art, glyph_pts)
-                .icon_stroke_scale(stroke_scale(art, glyph_pts, IconStrokeContext::Interface))
-                .color(look.kit.c.text_muted)
+            icon(look.icon(IconName::Symlink), size)
+                .icon_stroke_scale(SYMLINK_STROKE)
+                .color(look.ink_on(accent))
                 .a11y_hidden(),
         );
     if opacity < 1.0 {

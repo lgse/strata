@@ -20,11 +20,11 @@ Fetched read-only from the tag above, checked to be plain SVGs (`path`, `line`, 
 
 | File | Lucide name | SHA-256 |
 | --- | --- | --- |
+| `strata-kit-arrow-up-right.svg` | `arrow-up-right` | `50b2503b9d11881142255466b7e3461d022b919735841c321d72003ac9959fe1` |
 | `strata-kit-circle-question-mark.svg` | `circle-question-mark` (formerly `circle-help`) | `975db087da041530dbf59ba1e61a7b99c3519fad43dae6375e42ccc74ba63924` |
 | `strata-kit-clipboard.svg` | `clipboard` | `d9b433e6a571d96a035ddb83d2ff52c4f85925ffcba9e584cf371d0dfa90875d` |
 | `strata-kit-ellipsis.svg` | `ellipsis` | `4f495cc72013ffdfec677f03b33a150f7b4dd741979283fd6853a09024bca112` |
 | `strata-kit-grip-vertical.svg` | `grip-vertical` | `ddf3a20c45869614f7b49dd14c5cbaba026d4155382e30b0ae8418f31c1ce2c5` |
-| `strata-kit-link.svg` | `link` | `4f3237183dcaabfac92f4e94c776a9a9e45c3c5e77a921061a6b34b61eb5413f` |
 | `strata-kit-menu.svg` | `menu` | `af6491988ac1ba30dc5414f485bc48713e957e1edb0fbef4a0dd8691c3c21598` |
 | `strata-kit-repeat.svg` | `repeat` | `6b67b8707e6a3107a1ccad48716bd93fc5e95e8d91f2bff5eec64f62cc7dfc4b` |
 | `strata-kit-rotate-cw.svg` | `rotate-cw` | `ddcfe6d87240475946935e77411cd4d15a06f3d28a9b921bafed224ebe953668` |
