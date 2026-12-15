@@ -236,11 +236,15 @@ impl Basket {
             .iter()
             .map(|i| i.entry.location.clone())
             .collect();
+        let existing_folders = self.folders();
         let before = self.items.len();
         self.items.extend(
             entries
                 .into_iter()
-                .filter(|entry| known.insert(entry.location.clone()))
+                .filter(|entry| {
+                    !has_ancestor(&entry.location, &existing_folders)
+                        && known.insert(entry.location.clone())
+                })
                 .map(Item::from),
         );
         if self.items.len() == before {
