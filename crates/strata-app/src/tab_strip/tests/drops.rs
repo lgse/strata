@@ -84,7 +84,9 @@ fn drop_on_tab(host: &mut Offscreen, tab: TabKey, paths: &[PathBuf], mods: Mods)
     host.runtime().drag_files(paths.to_vec(), Some(at));
     host.turn();
     host.runtime().drop_files(paths.to_vec(), Some(at));
-    host.turn();
+    // Rune holds a drop for another frame when the tree just changed, so the keys stay down
+    // until it lands.
+    idle(host);
     host.modifiers(Mods::default());
     idle(host);
 }

@@ -56,6 +56,28 @@ fn pipe() -> (File, File) {
 }
 
 #[test]
+fn handshake_failures_separate_a_blocked_sandbox_from_a_dead_worker() {
+    let eof = io::Error::from(io::ErrorKind::UnexpectedEof);
+    for (script, expected, reported) in [
+        (
+            "echo 'bwrap: broken' >&2",
+            super::super::sandbox_could_not_start(),
+            "bwrap: broken",
+        ),
+        (
+            "printf '{\"child-pid\": %s, \"net-namespace\": 1}\\n' \"$$\" >&2",
+            super::super::sandbox_worker_exited(),
+            "child-pid",
+        ),
+    ] {
+        let mut command = std::process::Command::new("sh");
+        let mut child = super::super::spawn_renderer(command.args(["-c", script])).expect("spawn");
+        assert_eq!(handshake_failure(&mut child, &eof), expected);
+        assert!(child.info_report().contains(reported));
+    }
+}
+
+#[test]
 fn wire_transport_deadlines_admission_and_readiness() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("in");

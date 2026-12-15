@@ -62,11 +62,17 @@ fn wait_for_entry(host: &mut Offscreen, name: &str) {
     }));
     while host.turn() {}
 }
-/// Pastes and waits for the operation itself, which outlives the file's arrival on disk.
+/// Pastes and waits for the operation and its reveal, which outlive the file's arrival on disk.
 fn paste_note_into(host: &mut Offscreen, dest: &Path) {
+    let pasted = dest.join("note.txt");
     run_cmd(host, "paste", On::Place(Location::local(dest)));
     assert!(host.run_until(PATIENCE, |h| {
-        dest.join("note.txt").exists() && !h.app().browser().has_foreground_operation()
+        let browser = h.app().browser();
+        let revealed = browser
+            .selected_entries()
+            .iter()
+            .any(|entry| entry.location.native_path() == Some(pasted.as_path()));
+        revealed && pasted.exists() && !browser.has_foreground_operation()
     }));
     while host.turn() {}
 }

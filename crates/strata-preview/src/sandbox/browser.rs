@@ -1019,6 +1019,21 @@ fn read_readiness(socket: &mut impl io::Read) -> io::Result<Readiness> {
     }
 }
 
+fn handshake_failure(child: &mut super::Renderer, error: &io::Error) -> String {
+    super::terminate(child);
+    tracing::warn!(%error, report = %child.info_report(), "browser sandbox handshake failed");
+    if let Some(message) = super::runtime_configuration_error(false) {
+        return message;
+    }
+    if !child.namespace_reported() {
+        return super::sandbox_could_not_start();
+    }
+    if error.kind() == io::ErrorKind::UnexpectedEof {
+        return super::sandbox_worker_exited();
+    }
+    super::sandbox_start_failed(error)
+}
+
 enum LauncherMessage {
     Spawn(std::sync::mpsc::SyncSender<io::Result<Startup>>),
     Idle,
@@ -1122,28 +1137,7 @@ impl ProcessWorker {
                 super::terminate(&mut child);
                 return Ok(Startup::NamespacesRestricted);
             }
-            Err(error) => {
-                let namespace_reported = child.namespace_reported();
-                super::terminate(&mut child);
-                child.drain_info();
-                tracing::warn!(
-                    %error,
-                    report = %child.info_report(),
-                    "browser sandbox handshake failed"
-                );
-                if let Some(error) = super::runtime_configuration_error(false) {
-                    return Err(io::Error::other(error));
-                }
-                if !namespace_reported {
-                    return Err(io::Error::other(super::sandbox_could_not_start()));
-                }
-                let message = if error.kind() == io::ErrorKind::UnexpectedEof {
-                    super::sandbox_worker_exited()
-                } else {
-                    super::sandbox_start_failed(&error)
-                };
-                return Err(io::Error::other(message));
-            }
+            Err(error) => return Err(io::Error::other(handshake_failure(&mut child, &error))),
         }
         tracing::debug!(pid = child.id(), "browser sandbox started");
         Ok(Startup::Ready(Self {

@@ -115,6 +115,13 @@ pub(super) fn conflict_explanation(
     let folder = compact_display_path(destination);
     let choice = if merge {
         merge_explanation(collision, &name, &folder)
+    } else if collision.kinds.short_alias {
+        rust_i18n::t!(
+            "An item named “%{name}” already exists in %{folder} as the short name of another item. Replacing it would overwrite that item, so it can only be kept as a copy.",
+            name = name,
+            folder = folder
+        )
+        .into_owned()
     } else if !collision.kinds.replaceable {
         unreplaceable_explanation(&name, &folder)
     } else {
