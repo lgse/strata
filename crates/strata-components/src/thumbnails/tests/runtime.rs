@@ -187,8 +187,6 @@ fn thumbnails_land_without_commits_toggle_and_dim_rules() {
 
 #[test]
 fn symbolic_links_wear_a_corner_emblem_that_dims_with_hidden_entries() {
-    // Every symbolic link, whatever it points to, wears the link emblem in the
-    // corner of its icon; other entries do not, and a hidden link dims it.
     let mut store = ThumbnailStore::default();
     let viewer = store.viewer();
     let entries = vec![

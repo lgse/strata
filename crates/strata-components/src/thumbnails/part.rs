@@ -61,8 +61,8 @@ pub(crate) fn overlay_badge(
     el.child(node)
 }
 
-/// Overlays a symbolic link's emblem in the bottom-left corner of a
-/// `(inset, slot_points)` box, so a link reads apart from what it points to.
+/// Overlays a link's emblem in the bottom-left corner of a `(inset, slot_points)` box,
+/// clear of [`overlay_badge`]'s corner.
 pub(crate) fn overlay_symlink(
     el: El,
     entry: Entry<'_>,
