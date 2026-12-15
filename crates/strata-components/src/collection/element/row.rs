@@ -829,6 +829,8 @@ fn default_icon(rcx: &RowCx<'_>) -> El {
         )
         .key(ICON),
     };
+    let icon =
+        crate::thumbnails::overlay_symlink(icon, rcx.entry, look, (0.0, look.icon_size.md), 1.0);
     dim_hidden(icon, rcx)
 }
 

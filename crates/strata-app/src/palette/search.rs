@@ -209,6 +209,7 @@ fn item_with_thumb(
     let built = PaletteItem::new(path.clone(), found.name.clone(), path)
         .icon(icon)
         .icon_key(icon_key)
+        .symlink(found.kind.is_symbolic_link())
         .maybe_color(color)
         .maybe_glyph(glyph.map(SavedGlyph::into_owned_glyph));
     match thumb {

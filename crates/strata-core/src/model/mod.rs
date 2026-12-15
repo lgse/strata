@@ -786,6 +786,15 @@ pub enum EntryKind {
     Other,
 }
 
+impl EntryKind {
+    pub fn is_symbolic_link(self) -> bool {
+        matches!(
+            self,
+            Self::DirectorySymbolicLink | Self::FileSymbolicLink | Self::SymbolicLink
+        )
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MetadataValue<T> {
     Unknown,
@@ -840,12 +849,7 @@ impl FileEntry {
     }
 
     pub fn is_symbolic_link(&self) -> bool {
-        matches!(
-            self.kind,
-            EntryKind::DirectorySymbolicLink
-                | EntryKind::FileSymbolicLink
-                | EntryKind::SymbolicLink
-        )
+        self.kind.is_symbolic_link()
     }
 
     pub fn is_broken_symbolic_link(&self) -> bool {

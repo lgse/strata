@@ -10,7 +10,9 @@ use strata_kit::look::Look;
 
 use crate::collection::element::{Collection, CollectionState};
 use crate::collection::selection::{Listing, ScrollMemo};
-use crate::contract::{EntryId, EntryKind, EntrySource, ListEntry, ListSource, ThumbKey};
+use crate::contract::{
+    EntryId, EntryKind, EntrySource, LinkTarget, ListEntry, ListSource, ThumbKey,
+};
 use crate::icons_grid::{IconsGrid, IconsGridState, IconsParts, SizeCommand, SizeRequest};
 use crate::thumbnails::{Outcome, ThumbnailStore, ViewerId};
 
@@ -548,6 +550,40 @@ fn icons_grid_and_large_entry_glyph_apply_optical_stroke_scale() {
             );
         }
     }
+}
+
+#[test]
+fn symbolic_link_tiles_wear_the_link_emblem() {
+    let mut h = host(0, 600.0, 400.0);
+    let mut link = ListEntry::new(
+        EntryId::new(1),
+        "photos",
+        EntryKind::Symlink(LinkTarget::Folder),
+        "folder",
+    );
+    link.thumbnail = Some(ThumbKey::new(301));
+    let plain = ListEntry::new(EntryId::new(2), "notes.txt", EntryKind::File, "file");
+    h.src = ListSource::new(vec![link, plain]);
+    let mut rt = runtime(h, 1.0);
+    serve(&mut rt.state);
+    rt.frame(DT);
+
+    let rows = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .filter_map(|e| {
+                e.path
+                    .split('/')
+                    .find_map(|p| p.strip_prefix("row-"))?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(crate::thumbnails::SYMLINK), vec![1]);
+    assert!(rows(crate::thumbnails::THUMB).contains(&1));
+    assert!(rows(crate::thumbnails::GLYPH).contains(&2));
 }
 
 #[test]

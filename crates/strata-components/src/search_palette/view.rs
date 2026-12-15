@@ -25,7 +25,7 @@ use super::{
 use crate::contract::{Entry, EntryId, EntryKind, MatchedText, OwnedGlyph, Point};
 use crate::dialog::DialogShell;
 use crate::scroll::{BarLook, overlay};
-use crate::thumbnails::{Step, ThumbnailStore, entry_glyph, picture};
+use crate::thumbnails::{Step, ThumbnailStore, badge_size, entry_glyph, picture, symlink_emblem};
 
 pub(super) type Emit<S> = Rc<dyn Fn(&mut S, PaletteIntent, &mut Tx)>;
 type Visible<S> = Rc<dyn Fn(&mut S, Range<usize>) -> bool>;
@@ -477,14 +477,12 @@ fn row_actions<S: 'static>(
     }
 }
 
-fn row_content<S>(
+fn row_picture<S>(
     rows: &Rows<S>,
     item: &PaletteItem,
-    active: bool,
     thumb: Option<&crate::thumbnails::Thumb>,
 ) -> El {
     let look = &rows.look;
-    let k = &look.kit;
     let fallback = match (rows.kind, item.icon) {
         (ResultKind::Folders, IconName::File) => IconName::Folder,
         (_, name) => name,
@@ -502,16 +500,36 @@ fn row_content<S>(
     let entry = Entry::new(EntryId::new(0), &item.label, kind, icon_key)
         .maybe_glyph(item.glyph.as_ref().map(OwnedGlyph::as_glyph))
         .maybe_color(item.color);
-    let icon_el = entry_glyph(look, entry, look.icon_size.lg, k.c.icon_accent);
-    let pic = match thumb {
-        Some(t) => picture(t, icon_el, PALETTE_THUMB, PALETTE_THUMB),
-        None => row()
-            .w(PALETTE_THUMB)
-            .h(PALETTE_THUMB)
-            .center()
-            .a11y_hidden()
-            .child(icon_el),
+    let icon_pts = look.icon_size.lg;
+    let icon_el = entry_glyph(look, entry, icon_pts, look.kit.c.icon_accent);
+    let (pic, inset) = match thumb {
+        Some(t) => (picture(t, icon_el, PALETTE_THUMB, PALETTE_THUMB), 0.0),
+        None => (
+            row()
+                .w(PALETTE_THUMB)
+                .h(PALETTE_THUMB)
+                .center()
+                .a11y_hidden()
+                .child(icon_el),
+            (PALETTE_THUMB - icon_pts) / 2.0,
+        ),
     };
+    if !item.symlink {
+        return pic;
+    }
+    // Sized from the icon for thumbnails too, so every row's emblem matches.
+    let size = badge_size(icon_pts);
+    pic.child(symlink_emblem(look, size).absolute(inset, PALETTE_THUMB - inset - size))
+}
+
+fn row_content<S>(
+    rows: &Rows<S>,
+    item: &PaletteItem,
+    active: bool,
+    thumb: Option<&crate::thumbnails::Thumb>,
+) -> El {
+    let look = &rows.look;
+    let k = &look.kit;
     let name_font = TextStyle {
         weight: k.ty.ui_medium.weight,
         ..k.ty.ui_compact
@@ -537,7 +555,7 @@ fn row_content<S>(
         .px(PAD_X)
         .gap(ROW_GAP)
         .items_center()
-        .child(pic)
+        .child(row_picture(rows, item, thumb))
         .child(
             col()
                 .grow(1.0)
@@ -682,6 +700,7 @@ fn hash_item(item: &PaletteItem, h: &mut impl Hasher) {
         .map(|c| [c.r, c.g, c.b, c.a].map(f32::to_bits))
         .hash(h);
     item.thumb.hash(h);
+    item.symlink.hash(h);
 }
 
 /// Everything in the look a row reads, as a memo version.

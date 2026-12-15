@@ -461,6 +461,11 @@ fn search_palette_thumbnails_preferences_scroll_cancellation_and_worn_race() {
             assert!(!has_thumb(&h, pi) && shell::thumbnails(h.app()).state(pk) == State::Empty);
 
             set_thumbs(&mut h, true);
+            let links: Vec<_> = (h.app().palette.state.items().iter())
+                .filter(|item| item.symlink)
+                .map(|item| item.label.as_str())
+                .collect();
+            assert_eq!(links, ["zprobe-bad.png"]);
             let bk = item_thumb(&h, "zprobe-bad.png").1.unwrap();
             assert!(item_thumb(&h, "zprobe-mod.stl").1.is_none());
             wait_ready(&mut h, pk);

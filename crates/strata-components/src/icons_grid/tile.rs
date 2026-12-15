@@ -161,6 +161,7 @@ fn tile_icon_version<S>(shared: &Shared<S>, key: u64, s: &S, rcx: &RowCx<'_>) ->
         .as_ref()
         .map_or(0, |(ver, _)| ver(s, rcx.entry.id))
         .hash(&mut h);
+    rcx.entry.kind.is_symlink().hash(&mut h);
     h.finish()
 }
 
@@ -212,6 +213,13 @@ fn attach_tile_media<S>(
     } else {
         1.0
     };
+    let frame = crate::thumbnails::overlay_symlink(
+        frame,
+        rcx.entry,
+        rcx.look,
+        (m.frame_pad, m.slot),
+        badge_opacity,
+    );
     crate::thumbnails::overlay_badge(frame, px, (m.frame_pad, m.slot), badge_opacity)
 }
 
