@@ -22,10 +22,10 @@ use super::{
     BAR_GAP, BAR_HEIGHT, FOOTER_GAP, FOOTER_HEIGHT, HINT_GAP, HINT_ICON, PAD_X, PANEL_WIDTH,
     RESULTS_HEIGHT, ROW_GAP, STATUS_PAD_X, STATUS_PAD_Y, field, option_key, results_key,
 };
-use crate::contract::{Entry, EntryId, EntryKind, MatchedText, OwnedGlyph, Point};
+use crate::contract::{Entry, EntryId, EntryKind, LinkTarget, MatchedText, OwnedGlyph, Point};
 use crate::dialog::DialogShell;
 use crate::scroll::{BarLook, overlay};
-use crate::thumbnails::{Step, ThumbnailStore, entry_glyph, picture};
+use crate::thumbnails::{Step, ThumbnailStore, entry_glyph, overlay_symlink, picture};
 
 pub(super) type Emit<S> = Rc<dyn Fn(&mut S, PaletteIntent, &mut Tx)>;
 type Visible<S> = Rc<dyn Fn(&mut S, Range<usize>) -> bool>;
@@ -489,10 +489,12 @@ fn row_content<S>(
         (ResultKind::Folders, IconName::File) => IconName::Folder,
         (_, name) => name,
     };
-    let kind = if rows.kind == ResultKind::Folders || fallback == IconName::Folder {
-        EntryKind::Folder
-    } else {
-        EntryKind::File
+    let folder = rows.kind == ResultKind::Folders || fallback == IconName::Folder;
+    let kind = match (item.symlink, folder) {
+        (true, true) => EntryKind::Symlink(LinkTarget::Folder),
+        (true, false) => EntryKind::Symlink(LinkTarget::File),
+        (false, true) => EntryKind::Folder,
+        (false, false) => EntryKind::File,
     };
     let icon_key = item
         .icon_key
@@ -512,6 +514,7 @@ fn row_content<S>(
             .a11y_hidden()
             .child(icon_el),
     };
+    let pic = overlay_symlink(pic, entry, look, (0.0, PALETTE_THUMB), 1.0);
     let name_font = TextStyle {
         weight: k.ty.ui_medium.weight,
         ..k.ty.ui_compact
@@ -682,6 +685,7 @@ fn hash_item(item: &PaletteItem, h: &mut impl Hasher) {
         .map(|c| [c.r, c.g, c.b, c.a].map(f32::to_bits))
         .hash(h);
     item.thumb.hash(h);
+    item.symlink.hash(h);
 }
 
 /// Everything in the look a row reads, as a memo version.
