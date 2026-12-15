@@ -208,6 +208,7 @@ fn parked_deletions_transfer_reports_and_background_merge_undo() {
         let mut s = browser.state.borrow_mut();
         s.navigate(watched.clone(), RequestId(1));
         let _ = s.apply_batch(RequestId(1), vec![removed.clone(), remaining.clone()]);
+        let _ = s.finish(RequestId(1), false, None, None);
     }
     browser.delete(vec![removed.clone()], false);
     let bg = browser.last_started_operation().expect("ok");

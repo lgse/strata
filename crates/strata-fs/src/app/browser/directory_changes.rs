@@ -7,12 +7,12 @@ use std::{
 };
 
 use crate::{
-    app::navigation::{EntrySpliceApplication, LoadState, NavigationPath},
+    app::navigation::{EntrySpliceApplication, NavigationPath},
     model::Location,
     services::{DirectoryChange, LoadHandle, LocationValidationError},
 };
 
-use super::{Browser, BrowserEvent, StagingLoad};
+use super::{Browser, BrowserEvent, StagingLoad, loading::OpenLoad};
 
 impl StagingLoad {
     fn record_change(&mut self, watched: &Location, change: DirectoryChange) {
@@ -97,25 +97,8 @@ impl Browser {
         change: DirectoryChange,
     ) {
         if let Some(change) = self.accept_directory_change(depth, watched, change) {
-            self.stage_early_notification(depth, watched);
             self.spend_live_change_budget(depth);
             self.apply_or_queue_change(depth, watched, change);
-        }
-    }
-
-    // A watch can fire before the first native batch. Splicing now would mark
-    // the column ready and cause the outstanding enumeration to be ignored.
-    fn stage_early_notification(self: &Rc<Self>, depth: usize, watched: &Location) {
-        let state = self.state.borrow();
-        if watched.native_path().is_some()
-            && state
-                .columns
-                .get(depth)
-                .is_some_and(|c| c.load_state == LoadState::Loading)
-            && !self.sorting.borrow().contains_key(&depth)
-            && let Some(request_id) = state.request_id_for_depth(depth)
-        {
-            self.stage_batch(request_id, depth, Vec::new());
         }
     }
 
@@ -176,8 +159,13 @@ impl Browser {
             .flatten();
         if self.queues_live_change() {
             self.defer_directory_change(depth, watched.clone(), change);
-        } else if let Some(change) = self.queue_loading_change(depth, watched, change) {
-            self.apply_live_directory_change(depth, watched, change);
+        } else {
+            let relocation = self.visible_move(&change);
+            if let Some(change) = self.queue_loading_change(depth, watched, change) {
+                self.apply_live_directory_change(depth, watched, change);
+            } else if let Some((from, to)) = relocation {
+                self.relocate_open_columns(&from, &to);
+            }
         }
         if let Some(removed) = removed {
             self.retire_recent_target(&removed);
@@ -510,12 +498,29 @@ impl Browser {
         }
     }
 
+    /// Splicing before the first batch would mark the column ready, and the rest of its
+    /// enumeration would then be ignored.
+    fn stage_unanswered_load(&self, depth: usize) {
+        let Some(request_id) = self.state.borrow().request_id_for_depth(depth) else {
+            return;
+        };
+        let sorting = self
+            .sorting
+            .borrow()
+            .get(&depth)
+            .is_some_and(|sorting| sorting.request_id == request_id);
+        if !sorting && matches!(self.open_load_target(request_id), Some(OpenLoad::Native(_))) {
+            self.stage_batch(request_id, depth, Vec::new());
+        }
+    }
+
     pub(super) fn queue_loading_change(
         &self,
         depth: usize,
         watched: &Location,
         change: DirectoryChange,
     ) -> Option<DirectoryChange> {
+        self.stage_unanswered_load(depth);
         if let Some(staging) = self.staging.borrow_mut().get_mut(&depth) {
             staging.record_change(watched, change);
             return None;
@@ -525,6 +530,32 @@ impl Browser {
             return None;
         }
         Some(change)
+    }
+
+    /// Returns the changes that a column at `depth` is ready to apply now.
+    pub(super) fn queue_loading_changes(
+        &self,
+        depth: usize,
+        changes: Vec<(Location, DirectoryChange)>,
+    ) -> Vec<(Location, DirectoryChange)> {
+        changes
+            .into_iter()
+            .filter_map(|(watched, change)| {
+                self.queue_loading_change(depth, &watched, change)
+                    .map(|change| (watched, change))
+            })
+            .collect()
+    }
+
+    fn visible_move(&self, change: &DirectoryChange) -> Option<(Location, Location)> {
+        match change {
+            DirectoryChange::Move { from, entry }
+                if !entry.is_hidden || self.preferences.get().show_hidden =>
+            {
+                Some((from.clone(), entry.location.clone()))
+            }
+            _ => None,
+        }
     }
 
     fn apply_live_directory_change(
@@ -539,8 +570,8 @@ impl Browser {
             .state
             .borrow()
             .path_after_external_change(depth, &change);
-        let hidden_move = matches!(&change, DirectoryChange::Move { entry, .. }
-            if entry.is_hidden && !self.preferences.get().show_hidden);
+        let relocation = self.visible_move(&change);
+        let hidden_move = relocation.is_none() && matches!(&change, DirectoryChange::Move { .. });
         if let Some(path) = path_update {
             if !matches!(&change, DirectoryChange::Move { .. }) {
                 self.restore_path(path);
@@ -561,12 +592,6 @@ impl Browser {
                     focused_depth == depth && entry.location == *location
                 })
         });
-        let relocation = match &change {
-            DirectoryChange::Move { from, entry } if !hidden_move => {
-                Some((from.clone(), entry.location.clone()))
-            }
-            _ => None,
-        };
         let application = self
             .state
             .borrow_mut()
