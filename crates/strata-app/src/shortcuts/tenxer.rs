@@ -162,6 +162,12 @@ fn tenxer_navigation(mode: Mode, chooser: bool) -> Vec<Shortcut> {
         Mode::Icons => TENXER_ICONS_NAVIGATION,
     }
     .to_vec();
+    if mode == Mode::Columns {
+        shortcuts.push(row(
+            One(MAKE_FIRST_COLUMN.shown()),
+            "Make the focused pane the first pane",
+        ));
+    }
     // The chooser refuses i, and its own section describes Enter and o.
     if !chooser {
         shortcuts.extend_from_slice(&tenxer_open_rows(mode));

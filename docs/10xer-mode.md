@@ -72,6 +72,7 @@ sidebar. In Icons, **h** / **j** / **k** / **l** and arrows move among tiles.
 | **Ctrl+B** / **Ctrl+F** / **PgUp** / **PgDn** | Full page up / down |
 | **H** / **L** / **Alt+←** / **Alt+→** | Back / forward in history |
 | **Backspace** / **Alt+↑** | Parent folder |
+| **Alt+↓** | Columns: make the focused pane the first pane, closing the panes to its left |
 | **i** | On a file: toggle the preview drawer without moving focus into it. On a directory: in Columns, open the next Miller column without moving focus into it (mirroring usually has already); in List and Icons, toggle the folder-peek popover. |
 | **J** / **K** | Scroll the open preview without taking focus |
 | **<** / **>** | While the open preview shows audio or video: move to the previous / next file of the same type and keep playing, without taking focus |
