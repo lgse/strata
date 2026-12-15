@@ -552,6 +552,13 @@ pub(crate) fn sandbox_could_not_start() -> String {
     ))
 }
 
+/// The sandbox started, but its worker exited before reporting ready.
+pub(crate) fn sandbox_worker_exited() -> String {
+    with_diagnostics_pointer(crate::i18n::tr(
+        "The sandbox worker exited before it was ready.",
+    ))
+}
+
 pub(crate) fn runtime_configuration_error(needs_prlimit: bool) -> Option<String> {
     let message = match runtime::configuration_problem(runtime::current(), needs_prlimit)? {
         runtime::ConfigurationProblem::PrlimitMissing { path } => rust_i18n::t!(
