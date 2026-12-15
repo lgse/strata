@@ -43,7 +43,8 @@ mod window {
         if let Some(f) = folder {
             cmd.arg(f);
         }
-        cmd.env("RUST_LOG", "strata_app=trace");
+        cmd.env("RUST_LOG", "strata_app=trace,strata_core=info");
+        cmd.env("NO_COLOR", "1");
         s.spawn(name, cmd)
     }
 
@@ -85,8 +86,13 @@ mod window {
     #[ignore = "needs a private session: mise run test-platform"]
     fn window_navigation_cover_handoff_background_watch_and_settings_sync() {
         let s = Session::start();
+        let projects = s.runtime_dir().join("home/Projects");
+        std::fs::create_dir_all(&projects).expect("folder");
+        std::fs::write(projects.join(".dotfile"), "hidden").expect("file");
         let (mut app, win, folder) = launch(&s, &["alpha", "beta"]);
         assert_eq!(win.app_id.as_deref(), Some("io.github.lgse.Strata"));
+        wait_log(&app, 0, "application window presented");
+        wait_log(&app, 0, "first directory batch rendered entries=3 ");
         std::fs::write(folder.join("beta/inside.txt"), "inside").expect("file");
 
         s.wait_window_where("focused", |w| w.id == win.id && w.focused);
