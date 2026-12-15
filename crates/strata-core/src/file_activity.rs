@@ -81,6 +81,12 @@ impl Counted {
         *self.0.entry(path.to_owned()).or_default() += 1;
     }
 
+    fn add_all(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            self.add(path);
+        }
+    }
+
     fn remove(&mut self, path: &Path) {
         if let Some(count) = self.0.get_mut(path) {
             *count -= 1;
@@ -150,15 +156,6 @@ impl Registry {
             }
         }
         senders
-    }
-
-    fn register(&mut self, scope: &OperationScope) {
-        for root in &scope.roots {
-            self.roots.add(root);
-        }
-        for folder in &scope.folders {
-            self.folders.add(folder);
-        }
     }
 }
 
@@ -316,7 +313,8 @@ pub struct Activity(u64);
 pub fn begin(scope: OperationScope) -> Activity {
     let mut registry = registry();
     let id = registry.id();
-    registry.register(&scope);
+    registry.roots.add_all(&scope.roots);
+    registry.folders.add_all(&scope.folders);
     registry.operations.insert(
         id,
         Registered {
@@ -330,12 +328,14 @@ pub fn begin(scope: OperationScope) -> Activity {
 
 impl Activity {
     pub fn include(&self, scope: OperationScope) {
-        let mut registry = registry();
-        registry.register(&scope);
-        if let Some(operation) = registry.operations.get_mut(&self.0) {
-            operation.scope.roots.extend(scope.roots);
-            operation.scope.folders.extend(scope.folders);
-        }
+        let registry = &mut *registry();
+        let Some(operation) = registry.operations.get_mut(&self.0) else {
+            return;
+        };
+        registry.roots.add_all(&scope.roots);
+        registry.folders.add_all(&scope.folders);
+        operation.scope.roots.extend(scope.roots);
+        operation.scope.folders.extend(scope.folders);
     }
 
     pub fn include_folder(&self, folder: &Location) {
@@ -352,13 +352,12 @@ impl Activity {
             .into_iter()
             .filter_map(|tree| folder_key(&tree))
             .collect();
-        let mut registry = registry();
-        for tree in &trees {
-            registry.trees.add(tree);
-        }
-        if let Some(operation) = registry.operations.get_mut(&self.0) {
-            operation.trees.extend(trees);
-        }
+        let registry = &mut *registry();
+        let Some(operation) = registry.operations.get_mut(&self.0) else {
+            return;
+        };
+        registry.trees.add_all(&trees);
+        operation.trees.extend(trees);
     }
 
     pub fn fence<P: Into<PathBuf>>(&self, paths: impl IntoIterator<Item = P>) -> Fence {

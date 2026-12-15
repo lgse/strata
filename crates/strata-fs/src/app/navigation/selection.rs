@@ -2,7 +2,7 @@
 
 use std::{cell::OnceCell, cmp::Ordering, collections::HashSet};
 
-use super::LocationSet;
+use super::{ColumnState, LocationSet};
 use crate::model::{FileEntry, Location};
 
 #[derive(Clone, Debug, Default)]
@@ -21,6 +21,38 @@ impl From<HashSet<Location>> for SelectedLocations {
     }
 }
 
+impl ColumnState {
+    pub(super) fn selection_is_empty(&self) -> bool {
+        let selected = &self.selected_locations;
+        // Excluding one location may deselect multiple rows. Don't build a positions
+        // vector just to check whether Escape or a range command has a selection.
+        if let LocationSet::All { excluded, .. } = &selected.set
+            && !excluded.is_empty()
+        {
+            return selected.positions.get().map_or_else(
+                || {
+                    self.entries
+                        .iter()
+                        .all(|entry| excluded.contains(&entry.location))
+                },
+                Vec::is_empty,
+            );
+        }
+        selected.is_empty()
+    }
+
+    pub(super) fn selected_count(&self) -> usize {
+        let unique =
+            self.pending_selection.is_empty() && self.each_location_once.get() == Some(&true);
+        match &self.selected_locations.set {
+            LocationSet::All { excluded, .. } if excluded.is_empty() => self.entries.len(),
+            LocationSet::Explicit(locations) if locations.is_empty() || unique => locations.len(),
+            // A provider may repeat a location, or a reload may not have listed it yet.
+            _ => self.selected_positions().len(),
+        }
+    }
+}
+
 impl SelectedLocations {
     pub(super) fn all_visible(entries: &[FileEntry], show_hidden: bool) -> Self {
         Self {
@@ -35,10 +67,6 @@ impl SelectedLocations {
 
     pub(super) fn is_empty(&self) -> bool {
         self.set.is_empty()
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.set.len()
     }
 
     pub(super) fn contains(&self, location: &Location) -> bool {

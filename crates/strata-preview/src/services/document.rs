@@ -28,6 +28,8 @@ pub const DOCUMENT_MARKUP_LIMIT: usize = 4 * 1024 * 1024;
 pub const DOCUMENT_TIME_LIMIT: Duration = Duration::from_millis(500);
 pub const DOCUMENT_UNIT_TARGET: usize = 32 * 1024;
 pub const DOCUMENT_UNIT_LINE_TARGET: usize = 2 * 1024;
+pub const DOCUMENT_BUDGET_WARNING: &str =
+    "Document preview reached its size budget; open the file to see all content.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentKind {
@@ -190,6 +192,8 @@ struct ParseLimits {
     table_columns: usize,
     markup: usize,
     time: Duration,
+    /// HTML only: past the event budget, keep the blocks parsed so far instead of failing.
+    keep_prefix: bool,
 }
 
 impl Default for ParseLimits {
@@ -200,6 +204,7 @@ impl Default for ParseLimits {
             table_columns: DOCUMENT_TABLE_COLUMN_LIMIT,
             markup: DOCUMENT_MARKUP_LIMIT,
             time: DOCUMENT_TIME_LIMIT,
+            keep_prefix: false,
         }
     }
 }
@@ -281,6 +286,10 @@ impl<'a> ParseBudget<'a> {
         Ok(())
     }
 
+    fn events_exhausted(&self) -> bool {
+        self.events >= self.limits.events
+    }
+
     fn event(&mut self) -> Result<(), String> {
         self.check()?;
         self.events = self.events.saturating_add(1);
@@ -356,6 +365,34 @@ pub fn parse_document(
     parse_document_with_limits(kind, source, cancellation, ParseLimits::default())
 }
 
+/// Parses HTML extracted from an e-book or office document. The extractor
+/// already keeps only a prefix at its byte budget; past the parser-event budget
+/// this keeps the content read so far too, rather than rejecting a book whose
+/// first megabyte is dense with inline markup.
+pub fn parse_extracted_html(
+    html: &str,
+    extractor_truncated: bool,
+    cancellation: &Cancellation,
+) -> Result<ParsedDocument, String> {
+    if html.len() > DOCUMENT_INPUT_LIMIT {
+        return Err("Rendered preview is limited to documents of 1 MB or less".to_owned());
+    }
+    let limits = ParseLimits {
+        keep_prefix: true,
+        ..ParseLimits::default()
+    };
+    let mut parsed = parse_document_with_limits(DocumentKind::Html, html, cancellation, limits)?;
+    if extractor_truncated
+        && !parsed
+            .warnings
+            .iter()
+            .any(|warning| warning == DOCUMENT_BUDGET_WARNING)
+    {
+        parsed.warnings.push(DOCUMENT_BUDGET_WARNING.to_owned());
+    }
+    Ok(parsed)
+}
+
 fn parse_document_with_limits(
     kind: DocumentKind,
     source: &str,
@@ -398,6 +435,7 @@ pub fn parse_markdown(markdown: &str) -> Document {
         table_columns: usize::MAX,
         markup: usize::MAX,
         time: Duration::MAX,
+        keep_prefix: false,
     };
     parse_markdown_bounded(
         markdown,

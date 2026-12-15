@@ -17,6 +17,8 @@ use strata_core::model::{FileEntry, Location};
 use strata_desktop::keys::bindings::{ESCAPE, ESCAPE_ANY};
 use strata_fs::{adapters::gio_file_for_location, services::has_web_scheme};
 
+use crate::archive::members::Picked;
+
 use crate::{
     App, clipboard,
     commands::{Action, Call, Keys, Outcome, Stage},
@@ -48,6 +50,8 @@ struct ActiveDrag {
     sources: Vec<Location>,
     folders: Option<Vec<(Location, String)>>,
     sidebar_row: bool,
+    /// Items picked in an archive's preview: a drop extracts them rather than copying files.
+    archive: Option<Picked>,
 }
 
 pub(crate) struct Dnd {
@@ -243,6 +247,7 @@ fn build_entries_payload(app: &App, entries: &[FileEntry]) -> Option<(DragPayloa
         sources: entries.iter().map(|entry| entry.location.clone()).collect(),
         folders,
         sidebar_row: false,
+        archive: None,
     };
     Some((payload, active))
 }
@@ -296,6 +301,42 @@ pub(super) fn on_preview_drag_start(app: &mut App, _tx: &mut Tx) {
     }
 }
 
+pub(crate) fn begin_archive_members(app: &mut App, tx: &mut Tx) {
+    let Some(picked) = crate::archive::members::picked(app) else {
+        return;
+    };
+    // Other applications get no files: the members exist only inside the archive.
+    let payload = DragPayload::new(Vec::new(), Vec::new()).actions(DropActions::COPY);
+    let wiring = app.dnd.wiring.clone();
+    install_active_drag(app, archive_active(app, picked), None);
+    let launch = drag::Launch::new(payload, |app, _, tx| on_drag_ended(app, tx));
+    if wiring.start(app, launch, tx).is_err() {
+        on_drag_ended(app, tx);
+    }
+}
+
+fn archive_active(app: &App, picked: Picked) -> ActiveDrag {
+    ActiveDrag {
+        tab: shell::tabs::shown_tab(app),
+        ids: HashSet::new(),
+        sources: Vec::new(),
+        folders: None,
+        sidebar_row: false,
+        archive: Some(picked),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn install_archive_drag_for_test(app: &mut App) {
+    if let Some(picked) = crate::archive::members::picked(app) {
+        install_active_drag(app, archive_active(app, picked), None);
+    }
+}
+
+fn archive_drag(app: &App) -> Option<&Picked> {
+    app.dnd.out.as_ref()?.archive.as_ref()
+}
+
 pub(crate) fn sidebar_drag_start(app: &mut App, location: Location) {
     let id = shell::id_of(app, &location);
     let uri: String = gio_file_for_location(&location).uri().into();
@@ -307,6 +348,7 @@ pub(crate) fn sidebar_drag_start(app: &mut App, location: Location) {
         sources: vec![location],
         folders: None,
         sidebar_row: true,
+        archive: None,
     };
     let wiring = app.dnd.wiring.clone();
     let launch = drag::Launch::new(payload, |app, _, tx| on_drag_ended(app, tx));

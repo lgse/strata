@@ -110,6 +110,21 @@ pub enum ErrorPolicy {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum JobsPanel {
+    #[default]
+    Always,
+    OnError,
+    Never,
+}
+
+impl JobsPanel {
+    fn is_always(&self) -> bool {
+        *self == Self::Always
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum WorkingDirectory {
     /// The folder the action was invoked from.
     #[default]
@@ -172,6 +187,8 @@ pub struct RunSpec {
     /// Ignored by [`ExecutionMode::WholeSelection`], which has a single invocation.
     #[serde(default)]
     pub on_error: ErrorPolicy,
+    #[serde(default, skip_serializing_if = "JobsPanel::is_always")]
+    pub jobs_panel: JobsPanel,
     #[serde(default)]
     pub working_directory: WorkingDirectory,
     #[serde(default)]

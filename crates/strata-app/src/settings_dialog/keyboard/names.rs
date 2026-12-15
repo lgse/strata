@@ -227,6 +227,10 @@ const NAMES: &[(Command, &str)] = &[
     ),
     (ACTIONS_EXTRACT, "Extract here"),
     (ACTIONS_EXTRACT_TO, "Extract to a typed folder"),
+    (
+        ACTIONS_SIZE,
+        "Calculate size of the selection, or the current folder",
+    ),
     (ACTIONS_FOLDER, "Actions for the focused folder"),
     (TAB_CHORD, "Tab chord"),
     (TAB_CHORD_NEW, "New tab (tab chord)"),
@@ -255,6 +259,10 @@ const NAMES: &[(Command, &str)] = &[
     (SCROLL_PREVIEW_DOWN, "Scroll the preview down"),
     (SCROLL_PREVIEW_UP, "Scroll the preview up"),
     (FIND_IN_PREVIEW, "Find in preview"),
+    (
+        EXTRACT_PICKED,
+        "Extract the archive items selected in the preview",
+    ),
     (PDF_ZOOM_RESET, "Reset zoom"),
     (PREVIOUS_MATCH, "Previous match"),
     (CUSTOM_ACTION_1, CUSTOM_ACTION),

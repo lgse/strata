@@ -17,7 +17,11 @@ pub(super) fn viewer(app: &mut App, loaded: Preview, tx: &mut Tx) -> Viewer {
     } = loaded;
     match content {
         PreviewContent::Rasterized { png, source_size } => {
-            rasterized(app, &entry, &png, source_size)
+            let mut viewer = rasterized(app, &entry, &png, source_size);
+            if let Viewer::Image(img) = &mut viewer {
+                img.rotatable = content_type.starts_with("image/");
+            }
+            viewer
         }
         PreviewContent::Model { png, mesh } => model::ready(app, entry, png, mesh),
         PreviewContent::Route { preview } => route::ready(app, entry, preview),

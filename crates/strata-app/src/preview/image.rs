@@ -31,6 +31,7 @@ pub(super) struct ImageViewer {
     name: String,
     size_px: [u32; 2],
     has_alpha: bool,
+    pub(super) rotatable: bool,
     sharpen: Option<Sharpen>,
 }
 
@@ -83,6 +84,7 @@ impl ImageViewer {
             name: image_label(entry),
             size_px,
             has_alpha,
+            rotatable: false,
             sharpen,
         })
     }

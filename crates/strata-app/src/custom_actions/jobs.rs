@@ -8,7 +8,7 @@ use strata_components::progress_dock::jobs::{
 };
 use strata_core::{
     i18n::{count, duration, integer, tr},
-    model::ExecutionMode,
+    model::{ExecutionMode, JobsPanel},
 };
 use strata_fs::services::{JobId, JobRequest, JobService, JobSnapshot, JobStatus};
 
@@ -19,7 +19,7 @@ use crate::{
     shell,
 };
 
-pub(super) const PUMP_INTERVAL: Duration = Duration::from_millis(120);
+const PUMP_INTERVAL: Duration = Duration::from_millis(120);
 const ENQUEUE_PUMP_DELAY: Duration = Duration::from_millis(20);
 
 pub(super) fn localized_words() -> JobsWords {
@@ -98,8 +98,7 @@ fn handle_intent(app: &mut App, intent: JobsIntent, tx: &mut Tx) {
             service.clear_finished();
         }
     }
-    sync_rows(app);
-    close_when_emptied(app, tx);
+    sync_rows(app, tx);
 }
 
 fn close_when_emptied(app: &mut App, tx: &mut Tx) {
@@ -115,12 +114,20 @@ fn close_when_emptied(app: &mut App, tx: &mut Tx) {
 
 pub(super) fn enqueue_and_present(app: &mut App, request: JobRequest, tx: &mut Tx) {
     let service = super::shared_jobs(app);
+    let panel = request.action.definition.run.jobs_panel;
     match service.enqueue(request) {
         Ok(id) => {
             tracing::debug!(?id, "a custom action's job was queued");
-            app.custom_actions.featured_job = Some(id);
-            app.custom_actions.jobs_state.open(tx);
-            sync_rows(app);
+            let state = &mut app.custom_actions;
+            state.featured_job = Some(id);
+            match panel {
+                JobsPanel::Always => state.jobs_state.open(tx),
+                JobsPanel::OnError => {
+                    state.show_on_error.insert(id);
+                }
+                JobsPanel::Never => {}
+            }
+            sync_rows(app, tx);
             schedule_glib_pump(app, ENQUEUE_PUMP_DELAY);
         }
         Err(error) => {
@@ -132,24 +139,23 @@ pub(super) fn enqueue_and_present(app: &mut App, request: JobRequest, tx: &mut T
     }
 }
 
-pub(super) fn pump_from_timer(app: &mut App, tx: &mut Tx) -> bool {
+pub(super) fn pump(app: &App, tx: &mut Tx) {
     let Some(service) = app.custom_actions.job_service() else {
-        return false;
+        return;
     };
+    // The service observer queues sync_rows only when the jobs change.
     service.pump();
-    let changed = sync_rows(app);
     if has_active_jobs(&service) {
         tx.wake_after(PUMP_INTERVAL);
         schedule_glib_pump(app, PUMP_INTERVAL);
     }
-    changed
 }
 
 pub(super) fn has_active_jobs(service: &JobService) -> bool {
     service.running_count() + service.queued_count() > 0
 }
 
-pub(super) fn schedule_glib_pump(app: &App, delay: Duration) {
+fn schedule_glib_pump(app: &App, delay: Duration) {
     if app.custom_actions.pump_scheduled.replace(true) {
         return;
     }
@@ -157,26 +163,53 @@ pub(super) fn schedule_glib_pump(app: &App, delay: Duration) {
     let later = app.custom_actions.later.clone();
     glib::timeout_add_local_once(delay, move || {
         flag.set(false);
-        later.then(pump_from_timer);
+        later.then(|app, tx| {
+            pump(app, tx);
+            false
+        });
     });
 }
 
-pub(super) fn sync_rows(app: &mut App) -> bool {
+pub(super) fn sync_rows(app: &mut App, tx: &mut Tx) -> bool {
     let Some(service) = app.custom_actions.job_service() else {
         return false;
     };
     let mut snapshots = service.snapshot();
-    promote_featured(&mut snapshots, &mut app.custom_actions.featured_job);
-    let clock = app.custom_actions.clock;
+    let state = &mut app.custom_actions;
+    if let Some(id) = newly_failed(state, &snapshots) {
+        state.featured_job = Some(id);
+        if !state.jobs_state.is_open() {
+            state.jobs_state.open(tx);
+        }
+    }
+    promote_featured(&mut snapshots, &mut state.featured_job);
     let next: Vec<JobRow> = snapshots
-        .iter()
-        .map(|snapshot| snapshot_to_row(snapshot, clock))
+        .into_iter()
+        .map(|snapshot| snapshot_to_row(snapshot, tx.clock()))
         .collect();
-    if app.custom_actions.job_rows == next {
+    if state.job_rows == next {
         return false;
     }
-    app.custom_actions.job_rows = next;
+    state.job_rows = next;
+    close_when_emptied(app, tx);
     true
+}
+
+fn newly_failed(state: &mut super::CustomActions, snapshots: &[JobSnapshot]) -> Option<JobId> {
+    if state.show_on_error.is_empty() {
+        return None;
+    }
+    // Keep only active runs. Another window may have cleared the finished history.
+    let pending = std::mem::take(&mut state.show_on_error);
+    let mut failed = None;
+    for job in snapshots.iter().filter(|job| pending.contains(&job.id)) {
+        if job.is_active() {
+            state.show_on_error.insert(job.id);
+        } else if job.status == JobStatus::Failed {
+            failed.get_or_insert(job.id);
+        }
+    }
+    failed
 }
 
 fn promote_featured(snapshots: &mut Vec<JobSnapshot>, featured: &mut Option<JobId>) {
@@ -191,7 +224,7 @@ fn promote_featured(snapshots: &mut Vec<JobSnapshot>, featured: &mut Option<JobI
     }
 }
 
-fn snapshot_to_row(snapshot: &JobSnapshot, clock: f64) -> JobRow {
+fn snapshot_to_row(snapshot: JobSnapshot, clock: f64) -> JobRow {
     let status = convert_status(snapshot.status);
     let elapsed = snapshot.elapsed.as_secs_f64();
     let (started_at, ended_at) = if snapshot.is_active() {
@@ -199,22 +232,23 @@ fn snapshot_to_row(snapshot: &JobSnapshot, clock: f64) -> JobRow {
     } else {
         (0.0, Some(elapsed))
     };
-    let (items, failed) = progress_counts(snapshot);
+    let (items, failed) = progress_counts(&snapshot);
+    let fraction = snapshot.progress.fraction(snapshot.mode).map(|f| f as f32);
     JobRow {
         id: snapshot.id.0,
-        name: snapshot.action_name.clone(),
+        name: snapshot.action_name,
         icon: action_icon(snapshot.icon.as_deref()),
         status,
         started_at,
         ended_at,
-        message: snapshot.progress.message.clone(),
+        message: snapshot.progress.message,
         items,
         failed,
         folder: compact_home(&snapshot.parent),
-        fraction: snapshot.progress.fraction(snapshot.mode).map(|f| f as f32),
-        output: snapshot.log.clone(),
+        fraction,
+        output: snapshot.log,
         output_truncated: snapshot.log_truncated,
-        error: snapshot.message.clone(),
+        error: snapshot.message,
         created: created_line(snapshot.created.len()),
     }
 }

@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "O destino da extração precisa ser um caminho local",
   "Extract one archive at a time": "Extraia um arquivo compactado por vez",
   "Extract the archive here / to a typed folder": "Extrair o arquivo compactado aqui / para uma pasta digitada",
+  "Extract the archive items selected in the preview": "Extrair os itens do arquivo compactado selecionados na prévia",
   "Extract the archive to a folder": "Extrair o arquivo compactado para uma pasta",
   "Extracted entries remain in “%{folder}”.": "Os itens extraídos permanecem em “%{folder}”.",
   "Extracting archive %{current} of %{total}": "Extraindo arquivo compactado %{current} de %{total}",
@@ -1175,5 +1176,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” não está mais lá, então a movimentação não pôde ser refeita. O original substituído ainda está na Lixeira.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Os itens movidos não estão mais lá, então a movimentação não pôde ser desfeita. Os originais substituídos ainda estão na Lixeira.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Os itens movidos não estão mais lá, então a movimentação não pôde ser refeita. Os originais substituídos ainda estão na Lixeira.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Abra Configurações → Diagnóstico para verificar o sandbox de pré-visualização."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Abra Configurações → Diagnóstico para verificar o sandbox de pré-visualização.",
+  "Calculate size of the selection, or the current folder": "Calcular o tamanho da seleção ou da pasta atual",
+  "Can’t calculate size here": "Não é possível calcular o tamanho aqui"
 }

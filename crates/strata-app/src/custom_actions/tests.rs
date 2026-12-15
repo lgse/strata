@@ -13,7 +13,9 @@ use strata_core::{
     storage::config_directory,
 };
 use strata_desktop::keys::{Binding, Key as CatalogKey, Keymap, Map, bindings::*, use_keymap};
-use strata_fs::services::{ActionRegistry, ActionWriteRequest, InvocationSource};
+use strata_fs::services::{
+    ActionRegistry, ActionWriteRequest, InvocationSource, JobId, JobRequest,
+};
 use strata_kit::{
     icons::{IconName, lucide},
     look::Look,
@@ -338,6 +340,95 @@ fn menu_placement_icons_reload_stability_confirmation_and_jobs_lifecycle() {
                 host.app().custom_actions.job_rows.is_empty()
                     && !host.app().custom_actions.jobs_state.is_open()
             );
+        },
+    );
+}
+
+fn enqueue_quiet_action(host: &mut Offscreen, folder: &Path, name: &'static str, cancel: bool) {
+    let parent = folder.to_owned();
+    host.runtime().update(move |app, tx| {
+        let catalog = app.custom_actions.catalog().expect("actions loaded");
+        let action = catalog.get(name).expect("test action registered").clone();
+        let request = JobRequest {
+            action,
+            inputs: vec![parent.join("todo.txt")],
+            parent,
+            source: InvocationSource::Selection,
+        };
+        super::jobs::enqueue_and_present(app, request, tx);
+        assert!(!app.custom_actions.jobs_state.is_open());
+        assert_eq!(app.custom_actions.job_rows[0].name, name);
+        if cancel {
+            let id = app.custom_actions.job_rows[0].id;
+            assert!(super::shared_jobs(app).cancel(JobId(id)));
+        }
+    });
+}
+
+#[test]
+fn jobs_panel_opens_once_for_failures_in_the_launching_window() {
+    in_own_process(
+        &format!("{MODULE}::jobs_panel_opens_once_for_failures_in_the_launching_window"),
+        &[],
+        || {
+            let folder = folder_of(&["todo.txt"]);
+            let cases = [
+                ("error", "on-error", "false", JobStatus::Failed),
+                ("silent", "never", "false", JobStatus::Failed),
+                ("success", "on-error", "true", JobStatus::Succeeded),
+                ("cancel", "on-error", "false", JobStatus::Cancelled),
+            ];
+            for (id, policy, program, _) in cases {
+                write_action(
+                    id,
+                    &format!(
+                        "schema_version = 1\nid = \"{id}\"\nname = \"{id}\"\n[when]\n[run]\n\
+                     runtime = \"command\"\nprogram = \"/bin/{program}\"\njobs_panel = \"{policy}\"\n"
+                    ),
+                );
+            }
+            let ui = UiThread::claim().expect("UI thread");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            let mut other = Offscreen::new(ui, shell::share_settings(host.app()));
+            open_folder(&mut host, folder.path());
+            while other.turn() {}
+            assert!(host.run_until(PATIENCE, |h| cat_len(h) == cases.len()));
+            for (name, policy, _, expected) in cases {
+                enqueue_quiet_action(
+                    &mut host,
+                    folder.path(),
+                    name,
+                    expected == JobStatus::Cancelled,
+                );
+                let finished = |h: &Offscreen| {
+                    h.app()
+                        .custom_actions
+                        .job_rows
+                        .iter()
+                        .any(|row| row.name == name && row.status == expected)
+                };
+                assert!(host.run_until(PATIENCE, finished), "{name}");
+                assert!(other.run_until(PATIENCE, finished), "{name}");
+                assert!(!other.app().custom_actions.jobs_state.is_open());
+                let should_open = policy == "on-error" && expected == JobStatus::Failed;
+                assert_eq!(host.app().custom_actions.jobs_state.is_open(), should_open);
+                if should_open {
+                    key(&mut host, Key::Escape, Mods::default());
+                    assert!(!host.app().custom_actions.jobs_state.is_open());
+                }
+            }
+
+            let mut late = Offscreen::new(ui, shell::share_settings(host.app()));
+            assert!(
+                late.run_until(PATIENCE, |h| h.app().custom_actions.job_rows.len()
+                    == cases.len())
+            );
+            press_el(&mut host, "jobs");
+            assert!(host.app().custom_actions.jobs_state.is_open());
+            press_el(&mut late, "jobs");
+            press_el(&mut late, "jobs-clear");
+            assert!(host.run_until(PATIENCE, |h| h.app().custom_actions.job_rows.is_empty()));
+            assert!(!host.app().custom_actions.jobs_state.is_open());
         },
     );
 }

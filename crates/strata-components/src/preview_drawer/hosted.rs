@@ -34,6 +34,10 @@ pub trait HostedPreview {
     fn wrap(&self) -> Option<bool> {
         None
     }
+    /// Whether the header offers to turn the picture ([`super::DrawerIntent::Rotate`]).
+    fn rotatable(&self) -> bool {
+        false
+    }
     fn searchable(&self) -> bool {
         false
     }

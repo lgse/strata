@@ -167,7 +167,7 @@ The application maps Quattro's `background`, `dark_background`, `lighter_backgro
 Under **Settings → Appearance → Follow Omarchy**, **Omarchy variant** offers:
 
 - **Lighter**: the mapping above. File columns use `background`; the sidebar, headers, and preview use `dark_background`.
-- **Darker** (default): file columns move onto `dark_background`, so the whole window, including the sidebar, headers, and preview, uses the darker color.
+- **Darker** (default): the whole window, including the file columns, sidebar, headers, and preview, uses the darker of `background` and `dark_background`. That is `dark_background` in most themes; a pure-black theme whose `background` is the darker of the two stays on `background`.
 - **Contrast**: the Darker layout with foregrounds raised to contrast targets, retaining a light palette's light appearance or a dark palette's dark appearance (`mode`, or the background's brightness when `mode` is absent).
 
 Lighter and Darker use the theme's colors as authored; Darker only changes which surface each area uses. Contrast keeps the theme's surfaces and selection and raises text to 7:1, dim text, accents, and errors to 4.5:1, and borders to 3:1 against the window, pane, hover, and selection surfaces, adapting preview syntax colors to 4.5:1. A mid-tone surface is darkened or lightened only when no foreground could reach the text target on it. These are semantic-token targets, not a guarantee for every composited or disabled widget state.

@@ -106,6 +106,9 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
     for (loc, b, exp) in [
         ("en", 1_500, "1.5 kB"),
         ("en", 999_960, "1 MB"),
+        ("en", 900_000_000_000, "900 GB"),
+        ("en", 1_000_000_000_000, "1 TB"),
+        ("en", 1_417_000_000_000, "1.4 TB"),
         ("de", 1_500, "1,5 kB"),
         ("fr", 6, "6 o"),
         ("fr", 30_800_000_000, "30,8 Go"),

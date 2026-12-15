@@ -12,7 +12,7 @@ use strata_kit::{icons::IconName, look::Look};
 use super::{
     Dialog, Notice, Selection, Single,
     actions::{self, PinAction},
-    close_notice, dismiss, media,
+    close_notice, dismiss, drive_space, items, media,
     permissions::{self, BitSpec, GROUPS, GroupSpec},
     rows::{self, DetailRow, PAD_X, SECTION_GAP},
 };
@@ -62,8 +62,12 @@ fn build_single(app: &App, single: &Single, open: bool, frame: &mut Frame<'_, Ap
         .flush_body(true)
         .tool_actions(true)
         .child(general_section(look, &key, single, pin_state));
-    if let Some(media) = media_section(look, &key, &single.media) {
-        dialog = dialog.child(media);
+    let drive = drive_space::meter_section(look, &key, single.drive_space);
+    for section in drive
+        .into_iter()
+        .chain(media_section(look, &key, &single.media))
+    {
+        dialog = dialog.child(section);
     }
     let labels = action_labels(single, interactive, pin_state);
     let width = natural_width(look, single, &labels);
@@ -132,7 +136,7 @@ fn natural_width(look: &Look, single: &Single, labels: &[String]) -> f32 {
             + rune::text::measure(
                 &tr("Allow executing file as a program (+x)"),
                 &[],
-                rows::font(look, 1.0, 400.0),
+                rows::font(look, 1.0, look.kit.ty.ui.weight),
                 None,
             )
             .0
@@ -177,6 +181,7 @@ fn build_selection(look: &Look, selection: &Selection, open: bool, frame: &mut F
         .close_label(tr("Close dialog"))
         .flush_body(true)
         .child(details)
+        .child(items::section(look, &key, &selection.items))
         .build(look, frame.layer);
 }
 
@@ -264,6 +269,9 @@ fn general_section(look: &Look, key: &str, single: &Single, pin_state: PinState)
                 .build(look),
         );
     }
+    if let Some(space) = single.drive_space {
+        lines.push(DetailRow::new(&tr("FREE SPACE"), &space.free_text()).build(look));
+    }
     let pinned = tr(if pin_state == PinState::Pinned {
         "Yes"
     } else {
@@ -278,7 +286,7 @@ fn general_section(look: &Look, key: &str, single: &Single, pin_state: PinState)
     rows::details(look, format!("{key}-general"), lines)
 }
 
-fn spinner_el(look: &Look, key: String, label: String) -> El {
+pub(super) fn spinner_el(look: &Look, key: String, label: String) -> El {
     el().key(key).role("progressbar").label(label).child(
         Spinner::new()
             .size(look.icon_size.sm)
@@ -383,14 +391,14 @@ fn permission_group_row(
         .child(
             text(keep_words_whole(&title))
                 .label(title)
-                .font(rows::font(look, 1.0, 400.0))
+                .font(rows::font(look, 1.0, look.kit.ty.ui.weight))
                 .color(kit.c.text_base)
                 .min_w(PERMISSION_TITLE_W),
         )
         .child(
             text(identity.clone())
                 .label(identity)
-                .font(rows::font(look, 0.82, 400.0))
+                .font(rows::font(look, 0.82, look.kit.ty.ui.weight))
                 .color(kit.c.text_muted)
                 .min_w(PERMISSION_IDENTITY_W)
                 .truncate(),
@@ -429,7 +437,7 @@ fn permission_bit_button(
         )
     };
     let hover_ink = if enabled { c.text_accent } else { c.text_base };
-    let ui = rows::font(look, 1.0, 400.0);
+    let ui = rows::font(look, 1.0, look.kit.ty.ui.weight);
     let mask = bit.mask;
     let built = Button::new(tr(bit.label))
         .variant(ButtonVariant::Ghost)

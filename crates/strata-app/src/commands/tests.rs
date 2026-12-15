@@ -19,6 +19,7 @@ use crate::{
 
 const MODULE: &str = "commands::tests";
 
+mod chord_cancellation;
 mod menu_key;
 mod nav_jumps;
 mod navigate_up;

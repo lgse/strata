@@ -14,7 +14,7 @@ mod tests;
 pub enum Variant {
     /// File columns on `background`; the sidebar, headers and preview on `dark_background`.
     Lighter,
-    /// The whole window on `dark_background`. Strata's default.
+    /// The whole window on the darker of `background` and `dark_background`. Strata's default.
     #[default]
     Darker,
     /// Darker, with foregrounds raised to contrast targets.
@@ -67,7 +67,14 @@ pub fn theme(name: &str, colors_toml: &str, variant: Variant) -> Option<Theme> {
     })();
 
     if variant != Variant::Lighter {
-        colors.background = colors.surface;
+        // A pure-black theme can author `dark_background` lighter than `background`.
+        let darker = if luminance(colors.background) < luminance(colors.surface) {
+            colors.background
+        } else {
+            colors.surface
+        };
+        colors.background = darker;
+        colors.surface = darker;
     }
     if variant == Variant::Contrast {
         raise_contrast(&mut colors, light, palette);

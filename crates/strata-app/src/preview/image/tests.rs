@@ -58,22 +58,15 @@ fn mount(e: FileEntry, bytes: &[u8], src: Option<(u32, u32)>, win: (f32, f32)) -
     rt
 }
 
-fn dims_and_a11y(rt: &Runtime<Host>) -> (Option<String>, Option<String>) {
-    let cap = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("preview-image-dimensions") && !e.exiting)
-        .and_then(|e| e.text);
-    let a11y = rt
-        .accessibility_tree()
+fn picture_description(rt: &Runtime<Host>) -> Option<String> {
+    rt.accessibility_tree()
         .nodes
         .iter()
         .find(|(_, n)| {
             n.role() == rune::accesskit::Role::Image
                 && n.author_id() == Some("preview-image-picture")
         })
-        .and_then(|(_, n)| n.description().map(str::to_owned));
-    (cap, a11y)
+        .and_then(|(_, n)| n.description().map(str::to_owned))
 }
 
 #[test]
@@ -184,11 +177,7 @@ fn image_viewport_fit_cap_zoom_reset_dimensions_and_alpha() {
         ),
     ] {
         let rt = mount(entry(name, dims), &png(w, h, 255), src, (460.0, 620.0));
-        assert_eq!(
-            dims_and_a11y(&rt),
-            (Some(exp.into()), Some(exp.into())),
-            "{name}"
-        );
+        assert_eq!(picture_description(&rt).as_deref(), Some(exp), "{name}");
         let (dr, fr) = (
             rt.state.viewer.viewport.drawn().unwrap(),
             rt.state.viewer.viewport.frame().unwrap(),

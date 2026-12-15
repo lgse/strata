@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "La destinazione di estrazione deve essere un percorso locale",
   "Extract one archive at a time": "Estrai un archivio alla volta",
   "Extract the archive here / to a typed folder": "Estrai l’archivio qui / in una cartella digitata",
+  "Extract the archive items selected in the preview": "Estrai gli elementi dell’archivio selezionati nell’anteprima",
   "Extract the archive to a folder": "Estrai l’archivio in una cartella",
   "Extracted entries remain in “%{folder}”.": "Gli elementi estratti rimangono in “%{folder}”.",
   "Extracting archive %{current} of %{total}": "Estrazione dell’archivio %{current} di %{total}",
@@ -1175,5 +1176,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” non è più lì, quindi lo spostamento non può essere ripetuto. L’originale sostituito è ancora nel cestino.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Gli elementi spostati non sono più lì, quindi lo spostamento non può essere annullato. I relativi originali sostituiti sono ancora nel cestino.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Gli elementi spostati non sono più lì, quindi lo spostamento non può essere ripetuto. I relativi originali sostituiti sono ancora nel cestino.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Apri Impostazioni → Diagnostica per controllare la sandbox di anteprima."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Apri Impostazioni → Diagnostica per controllare la sandbox di anteprima.",
+  "Calculate size of the selection, or the current folder": "Calcola le dimensioni della selezione o della cartella corrente",
+  "Can’t calculate size here": "Impossibile calcolare le dimensioni qui"
 }

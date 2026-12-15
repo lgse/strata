@@ -19,9 +19,6 @@ const FOCUS_MODIFIERS: Modifiers = Modifiers::SHIFT_MASK.union(Modifiers::SUPER_
 /// The header's toggle, which Up from the sidebar's top reaches.
 pub(super) const TOGGLE: &str = "header-sidebar-toggle";
 
-/// The pinned section's heading, the first element when no place is shown.
-pub(super) const PINNED_HEADING: &str = "sidebar-heading-pinned";
-
 /// The devices section's heading, the first element when no place or pin is shown.
 pub(super) const DEVICES_HEADING: &str = "sidebar-heading-devices";
 
@@ -195,8 +192,8 @@ impl super::Sidebar {
         if let Some(row) = place {
             return Some(row.item.key(KEY));
         }
-        if !self.listed.pins.is_empty() {
-            return Some(PINNED_HEADING.to_owned());
+        if let Some(section) = self.pin_headings().next() {
+            return Some(section.heading_key(KEY));
         }
         (!self.devices.shown().is_empty()).then(|| DEVICES_HEADING.to_owned())
     }

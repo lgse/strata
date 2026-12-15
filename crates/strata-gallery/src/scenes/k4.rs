@@ -258,6 +258,7 @@ fn window(g: &Gallery, look: &Look) -> El {
         SidebarData {
             places: &d.places,
             pins: &d.pins,
+            sections: &[],
             devices: &d.devices,
             current: d.current.as_ref(),
             labels: super::c8::LABELS,

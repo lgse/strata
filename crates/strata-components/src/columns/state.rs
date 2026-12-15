@@ -647,7 +647,9 @@ impl ColumnsState {
                 tx,
             );
         }
-        if !self.columns.is_empty() {
+        if self.columns.is_empty() {
+            self.active = 0;
+        } else {
             self.set_active_quiet(active.min(self.columns.len() - 1));
             self.reveal(look, tx);
         }

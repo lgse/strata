@@ -55,7 +55,8 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 - **Keyboard-first control:** directional-key movement, navigation history, location entry, pane filtering, fuzzy search, file operations, and quick previews. An optional footer and F1 shortcut reference help you learn each mode; the footer also shows clipboard status. See [keyboard navigation and paste destinations](docs/keyboard-navigation.md). Optional [10xer mode](docs/10xer-mode.md) hides window and pane chrome, uses Yazi-style keys, and greets you with a GPU plasma/electricity splash. Change, add, or remove shortcuts, separately for each mode, in **Settings → Keyboard**; see [Keymap](docs/keymap.md).
 - **Fast recursive search:** press <kbd>Ctrl</kbd>+<kbd>K</kbd> to find files and directories by name or path while the tree is still being indexed. Global search covers Home and the mounted local drives listed under **Devices** in the sidebar, regardless of the current folder; system mounts that Devices hides, such as a btrfs subvolume for a package cache, are not searched. The dialog warns when results are incomplete; raise or remove the indexing time and entry limits under **Settings → General → Search & filtering** for slow or network mounts. Folder-scoped filtering/search remains separate. URI-native remote shares are not yet included.
 - **Rich previews and thumbnails:** native rendered Markdown (including interactive tables) and static HTML, plus bounded previews for text, source code (highlighted via `syntect`), images, animated GIF and WebP playback, camera RAW, PDF (with full-document search backed by single-pass sandboxed text indexing), audio, and video, with native parser-backed formats isolated from the application. Audio opens in a now-playing view with album artwork and a live waveform/spectrum; video gets technical badges, a keyframe storyboard while scrubbing, ambient glow around the frame, silent autoplay that eases its sound in, and <kbd>Enter</kbd> hands the position to your default player. File Properties shows available media resolution, duration, bitrate, codecs, HDR, subtitle and chapter counts, and audio/video rates. RAW previews and Properties also show dimensions, camera, lens, focal length, shutter speed, ISO, and GPS coordinates, with `N/A` for unavailable values.
-- **Drives kept together in Devices:** each drive's volumes stay next to each other in the system's drive order, with fixed disks before removable ones, a divider between drives, and network shares last.
+- **Drives kept together in Devices:** each drive's volumes stay next to each other in the system's drive order, with fixed disks before removable ones, a divider between drives, and network shares last. A filesystem that `/etc/fstab` mounts for the system (no `user` or `users` option) has no Unmount button on its row, since unmounting it takes administrator rights; Unmount stays in its context menu and in Properties.
+- **Sidebar sections of your own:** right-click a sidebar heading or the sidebar's empty space and choose **New Section…** to group pinned folders under a name such as Work. Move a pin from its menu's **Move to Section** or drag it among another section's pins, or drop a folder under the section's heading; rename, reorder, fold, or remove a section from its heading. The pins stay in the shared bookmarks file, so other file managers still list them.
 - **Shared storage properties:** volumes and mounted storage entries in Devices use the same Properties dialog for name, device, filesystem, mount status, and available capacity/usage. **Set label…** saves a display label only in Strata; it never changes the filesystem label, mounts/unmounts a drive, or alters system configuration. Labels update the sidebar and Properties live and can be cleared to restore the normal device name. Formatting remains restricted to eligible removable drives; release actions follow the device's reported capabilities.
 - **Responsive filesystem work:** cancellable directory loading, bounded streaming, incremental monitoring, stable selection, and virtualized large directories.
 - **Everyday file operations:** create folders, rename, cut, copy, paste, trash, permanent delete, sorting, hidden files, pins, and history. [Drop images, selected text, and web links](docs/content-drops.md) from a browser into a folder to save them as files; a dropped link is saved as a link file and never fetched.
@@ -202,6 +203,25 @@ signed values. It needs no GitHub CLI or account, and it stops instead of fallin
 back to a checksum when a release is unsigned or verification fails. The binary
 is installed per-user at `~/.local/bin/strata`.
 
+If another program also uses `strata`, check `ls -l ~/.local/bin/strata` before
+reinstalling. Both scripts stop at a symlink (even a broken one) or an executable
+they don't recognize as the file manager. Move the conflicting file or link to
+an unused name first. A shell alias alone won't protect the file on disk.
+
+For example, [Strata Terminal](https://github.com/Niko1221/Strata) supports
+`STRATA_BIN_DIR`. Set it **each time you run the Terminal installer** to keep
+its launcher separate. Save the Terminal project's installer as
+`strata-terminal-install.sh`, then run:
+
+```bash
+STRATA_BIN_DIR="$HOME/.local/strata-ai/bin" sh ./strata-terminal-install.sh
+```
+
+Launch Terminal with `~/.local/strata-ai/bin/strata`. If Terminal already
+replaced the file manager, verify that `~/.local/bin/strata` is Terminal's
+symlink, rename it to an unused name such as `~/.local/bin/strata-ai`, then
+reinstall the file manager.
+
 Every release also publishes `install.sh` and `install.sh.sha256` as attested
 release assets. To run the installer that shipped with the latest release instead
 of the copy on `main`:
@@ -248,8 +268,11 @@ access, follow [Connecting phones](#connecting-phones) after installation.
 `uninstall.sh` removes what `install.sh` installed: the binary, launcher entry,
 icon, FileManager1 service, Omarchy file-manager shortcuts, and the portal and
 udiskie integrations it enabled. It asks before changing anything, and keeps
-your settings and files unless you pass `--purge`. Use `--dry-run` to preview
-the plan and `--yes` to skip the confirmation. Installs owned by a package
+your settings and files unless you pass `--purge`. Use `--dry-run --purge` to
+preview the exact file list. Purging removes known file-manager settings, state
+and cache files, not entire `strata` directories. It leaves custom themes,
+actions, providers, symlinked settings and unrelated files in place.
+Use `--yes` to skip the confirmation. Installs owned by a package
 manager (COPR, AUR, Nix) are refused with a hint to remove them there.
 
 ```bash
@@ -383,8 +406,9 @@ key; pick the one whose `key_id` is the SHA-256 of your key's raw bytes. The
 packagers, and `gh attestation verify "$archive" --repo lgse/strata` remains an
 optional extra check, but neither replaces the signed manifest.
 
-Every verification you run must succeed. Extract the archive, install the binary,
-and confirm it starts:
+Every verification you run must succeed. Before installing manually, check
+that `~/.local/bin/strata` is absent or is your existing file manager. The
+`install` command below will replace any other program at that path.
 
 ```bash
 tar -xzf "$archive"
@@ -403,7 +427,12 @@ Download the matching `strata-<version>-<target>.debug` asset from the same rele
 
 In-app updates verify [signed release manifests](docs/signed-updates.md) inside Strata, without `gh`, a GitHub account, or a token. Releases published before signed manifests were introduced require manual installation; the updater never falls back to checksum-only verification.
 
-For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and `install` steps for a newer release. An in-app update also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update restarts the portal frontend so subsequent dialogs use the newly installed build. Package-managed installations are updated only by their system package manager. To remove a per-user installation, run `strata --uninstall-udiskie-unlock` before deleting the binary if you opted into encrypted-volume unlock, then:
+For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and `install` steps for a newer release. An in-app update also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update restarts the portal frontend so subsequent dialogs use the newly installed build. Package-managed installations are updated only by their system package manager.
+
+For a per-user installation, prefer the [uninstaller](#uninstalling). To remove
+it manually, first verify that `~/.local/bin/strata` is still the file manager.
+Run `~/.local/bin/strata --uninstall-udiskie-unlock` if you opted into
+encrypted-volume unlock, then:
 
 ```bash
 rm -f ~/.local/bin/strata \

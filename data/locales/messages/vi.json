@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "Đích giải nén phải là đường dẫn cục bộ",
   "Extract one archive at a time": "Mỗi lần chỉ giải nén một tệp nén",
   "Extract the archive here / to a typed folder": "Giải nén tại đây / vào thư mục được nhập",
+  "Extract the archive items selected in the preview": "Giải nén các mục lưu trữ được chọn trong bản xem trước",
   "Extract the archive to a folder": "Giải nén vào một thư mục",
   "Extracted entries remain in “%{folder}”.": "Các mục đã giải nén vẫn nằm trong “%{folder}”.",
   "Extracting archive %{current} of %{total}": "Đang giải nén tệp nén %{current} / %{total}",
@@ -1175,5 +1176,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” không còn ở đó nữa nên không thể làm lại thao tác di chuyển. Bản gốc bị thay thế vẫn còn trong Thùng rác.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Các mục đã di chuyển không còn ở đó nữa nên không thể hoàn tác thao tác di chuyển. Các bản gốc bị thay thế vẫn còn trong Thùng rác.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Các mục đã di chuyển không còn ở đó nữa nên không thể làm lại thao tác di chuyển. Các bản gốc bị thay thế vẫn còn trong Thùng rác.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Mở Cài đặt → Chẩn đoán để kiểm tra sandbox xem trước."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Mở Cài đặt → Chẩn đoán để kiểm tra sandbox xem trước.",
+  "Calculate size of the selection, or the current folder": "Tính kích thước của mục đã chọn hoặc thư mục hiện tại",
+  "Can’t calculate size here": "Không thể tính kích thước ở đây"
 }

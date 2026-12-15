@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "A kibontási célhelynek helyi útvonalnak kell lennie",
   "Extract one archive at a time": "Egyetlen archívum kibontása egyszerre",
   "Extract the archive here / to a typed folder": "Archívum kibontása ide / egy beírt mappába",
+  "Extract the archive items selected in the preview": "Az előnézetben kijelölt archívumelemek kibontása",
   "Extract the archive to a folder": "Archívum kibontása egy mappába",
   "Extracted entries remain in “%{folder}”.": "A kibontott bejegyzések a(z) „%{folder}” mappában maradnak.",
   "Extracting archive %{current} of %{total}": "Archívum kibontása (%{current} / %{total})",
@@ -1175,5 +1176,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "A(z) „%{name}” már nincs ott, ezért az áthelyezés nem hajtható végre újra. A lecserélt eredeti még a kukában van.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Az áthelyezett elemek már nincsenek ott, ezért az áthelyezés nem vonható vissza. A lecserélt eredetik még a kukában vannak.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Az áthelyezett elemek már nincsenek ott, ezért az áthelyezés nem hajtható végre újra. A lecserélt eredetik még a kukában vannak.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} A Beállítások → Diagnosztika menüben ellenőrizheti a homokozó előnézetét."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} A Beállítások → Diagnosztika menüben ellenőrizheti a homokozó előnézetét.",
+  "Calculate size of the selection, or the current folder": "A kijelölt vagy a jelenlegi mappa méretének kiszámítása",
+  "Can’t calculate size here": "Itt nem számítható ki a méret"
 }

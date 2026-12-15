@@ -1,0 +1,40 @@
+{"scenario":"custom-section-keeps-moved-pin-across-restart","modes":["columns"],"layout":"us","setup":[{"fs":{"path":"$config/gtk-3.0","mkdir":true,"parents":true}},{"fs":{"path":"$config/gtk-3.0/bookmarks","write":"file://$fixture_quoted/pin-a pin-a\nfile://$fixture_quoted/pin-b pin-b\n"}}],"tree":{"pin-a":{},"pin-b":{}}}
+{"wait":{"all":[{"present":{"sidebar":"pin-a"}},{"present":{"sidebar":"pin-b"}}]},"message":"the two saved pins to load"}
+{"click":{"role":"button","name":"PINNED"},"button":3}
+{"wait":{"menu_items":["New Section…"]},"message":"the Pinned heading's menu to offer a new section"}
+{"settle":{"menu_item":"New Section…"}}
+{"click":{"menu_item":"New Section…"}}
+{"wait":{"dialog":"New section"},"message":"the New section dialog"}
+{"wait":{"field":{"name":"Name","focused":true}},"message":"the name field to take focus"}
+{"type":"Work"}
+{"wait":{"field":{"name":"Name","text":"Work"}},"message":"the section's name to be typed"}
+{"key":"Return"}
+{"wait":{"dialog":null},"message":"the dialog to close after creating the section"}
+{"wait":{"present":{"role":"button","name":"Work"}},"message":"the new section's heading in the sidebar"}
+{"click":{"sidebar":"pin-a"},"button":3}
+{"wait":{"present":{"menu_item":"Move to Section"}},"message":"the pin's menu to offer Move to Section"}
+{"settle":{"menu_item":"Move to Section"}}
+{"click":{"menu_item":"Move to Section"}}
+{"wait":{"present":{"role":"check menu item","name":"Work"}},"message":"the submenu to list the section"}
+{"expect":{"state":{"target":{"role":"check menu item","name":"Pinned"},"checked":true}},"timeout_ms":0,"message":"the submenu must mark Pinned as the pin's current section"}
+{"settle":{"role":"check menu item","name":"Work"}}
+{"click":{"role":"check menu item","name":"Work"}}
+{"wait":{"menu_items":null},"message":"the menu to close"}
+{"fs":{"path":"$config/strata/settings.toml","has":{"contains":["name = \"Work\"","/pin-a\""],"lacks":["/pin-b\""]}},"message":"the section to be saved with only the moved pin"}
+{"wait":{"compare":{"left":{"of":{"sidebar":"pin-a"},"get":"y"},"op":">","right":{"of":{"role":"button","name":"Work"},"get":"y"}}},"message":"the moved pin to list under the section's heading"}
+{"expect":{"compare":{"left":{"of":{"sidebar":"pin-b"},"get":"y"},"op":"<","right":{"of":{"role":"button","name":"Work"},"get":"y"}}},"timeout_ms":0,"message":"the other pin must stay under Pinned, above the section"}
+{"drag":{"from":{"sidebar":"pin-b"},"from_at":["50%","50%"],"to":{"sidebar":"pin-a"},"to_at":["50%","end-2"]}}
+{"wait":{"compare":{"left":{"of":{"sidebar":"pin-b"},"get":"y"},"op":">","right":{"of":{"sidebar":"pin-a"},"get":"y"}}},"message":"the pin dragged out of Pinned to list under the section, after its pin"}
+{"fs":{"path":"$config/strata/settings.toml","has":{"contains":["name = \"Work\"","/pin-a\"","/pin-b\""]}},"message":"the section to be saved with the dragged pin too"}
+{"restart":true}
+{"wait":{"present":{"role":"button","name":"Work"}},"message":"the section's heading after a restart"}
+{"wait":{"compare":{"left":{"of":{"sidebar":"pin-a"},"get":"y"},"op":">","right":{"of":{"role":"button","name":"Work"},"get":"y"}}},"message":"the pin to stay under its section after a restart"}
+{"expect":{"compare":{"left":{"of":{"sidebar":"pin-b"},"get":"y"},"op":">","right":{"of":{"sidebar":"pin-a"},"get":"y"}}},"timeout_ms":0,"message":"the dragged pin must stay under the section, after its pin, after a restart"}
+{"click":{"role":"button","name":"Work"},"button":3}
+{"wait":{"menu_items":["Rename Section…","Move Section Up","Move Section Down","New Section…","Remove Section"]},"message":"the section heading's menu"}
+{"settle":{"menu_item":"Remove Section"}}
+{"click":{"menu_item":"Remove Section"}}
+{"wait":{"absent":{"role":"button","name":"Work"}},"message":"the section's heading to go"}
+{"wait":{"pref":{"key":"sidebar_sections","value":null}},"message":"the removed section to leave settings.toml"}
+{"expect":{"present":{"sidebar":"pin-a"}},"timeout_ms":0,"message":"removing a section must keep its pin, back under Pinned"}
+{"fs":{"path":"$config/gtk-3.0/bookmarks","lines_equal":["file://$fixture_quoted/pin-a pin-a","file://$fixture_quoted/pin-b pin-b"]},"timeout_ms":0,"message":"sections must not rewrite the bookmarks file"}

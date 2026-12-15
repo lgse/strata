@@ -533,6 +533,7 @@ impl PreviewLoad {
             backend: self.backend,
             input_owner: None,
             audio_only: false,
+            known_audio_duration_us: None,
         };
         if let Some(staged) = staged {
             media = media.retain_input(staged);

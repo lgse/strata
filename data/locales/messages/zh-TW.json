@@ -389,6 +389,7 @@
   "Extract destination must be a local path": "解壓目的地必須為本機路徑",
   "Extract one archive at a time": "一次僅能解壓一個封存檔",
   "Extract the archive here / to a typed folder": "將封存檔解壓至此處／至指定資料夾",
+  "Extract the archive items selected in the preview": "解壓預覽中選取的封存檔項目",
   "Extract the archive to a folder": "將封存檔解壓至資料夾",
   "Extracted entries remain in “%{folder}”.": "解壓出的項目保留在“%{folder}”。",
   "Extracting archive %{current} of %{total}": "正在解壓縮第 %{current} 個壓縮檔，共 %{total} 個",
@@ -1175,5 +1176,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "“%{name}” 已不在該位置，因此無法重做移動。被取代的原始項目仍在垃圾桶中。",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "已移動的項目已不在該位置，因此無法復原移動。被取代的原始項目仍在垃圾桶中。",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "已移動的項目已不在該位置，因此無法重做移動。被取代的原始項目仍在垃圾桶中。",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 請開啟「設定」→「診斷」檢查預覽沙盒。"
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} 請開啟「設定」→「診斷」檢查預覽沙盒。",
+  "Calculate size of the selection, or the current folder": "計算所選項目或目前資料夾的大小",
+  "Can’t calculate size here": "無法在此計算大小"
 }

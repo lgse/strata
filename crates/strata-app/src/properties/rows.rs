@@ -91,7 +91,7 @@ impl<'a> DetailRow<'a> {
         let kit = &look.kit;
         let mut val = text(self.value.to_owned())
             .label(self.value.to_owned())
-            .font(font(look, 1.0, 400.0))
+            .font(font(look, 1.0, look.kit.ty.ui.weight))
             .color(kit.c.text_base)
             .grow(1.0)
             .min_w(0.0)

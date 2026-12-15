@@ -375,7 +375,11 @@ fn field(app: &mut App, key: SortKey) {
     let active = browser
         .column_preferences(depth)
         .is_some_and(|prefs| prefs.sort_key == key);
-    browser.set_sort_key(depth, if active { SortKey::Unsorted } else { key });
+    if active {
+        browser.set_sort_key(depth, SortKey::Unsorted);
+    } else {
+        browser.set_sort(depth, key, key.natural_direction());
+    }
 }
 
 fn names(app: &mut App, change: fn(&mut NameComparison)) {

@@ -400,6 +400,7 @@
   "Extract destination must be a local path": "Miejsce docelowe rozpakowania musi być ścieżką lokalną",
   "Extract one archive at a time": "Rozpakowuj jedno archiwum na raz",
   "Extract the archive here / to a typed folder": "Rozpakuj archiwum tutaj / do folderu o wpisanej ścieżce",
+  "Extract the archive items selected in the preview": "Rozpakuj elementy archiwum zaznaczone w podglądzie",
   "Extract the archive to a folder": "Rozpakuj archiwum do folderu",
   "Extracted entries remain in “%{folder}”.": "Rozpakowane elementy pozostają w „%{folder}”.",
   "Extracting archive %{current} of %{total}": "Rozpakowywanie archiwum %{current} z %{total}",
@@ -1175,5 +1176,7 @@
   "“%{name}” is no longer there, so the move could not be redone. The replaced original is still in Trash.": "Elementu „%{name}” nie ma już w oczekiwanej lokalizacji, więc nie można ponowić przeniesienia. Zastąpiony oryginał nadal znajduje się w Koszu.",
   "The moved items are no longer there, so the move could not be undone. Their replaced originals are still in Trash.": "Przeniesionych elementów już tam nie ma, więc przeniesienia nie można było cofnąć. Zastąpione oryginały nadal znajdują się w Koszu.",
   "The moved items are no longer there, so the move could not be redone. Their replaced originals are still in Trash.": "Przeniesionych elementów już tam nie ma, więc przeniesienia nie można było powtórzyć. Zastąpione oryginały nadal znajdują się w Koszu.",
-  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Otwórz Ustawienia → Diagnostyka, aby sprawdzić piaskownicę podglądu."
+  "%{reason} Open Settings → Diagnostics to check the preview sandbox.": "%{reason} Otwórz Ustawienia → Diagnostyka, aby sprawdzić piaskownicę podglądu.",
+  "Calculate size of the selection, or the current folder": "Oblicz rozmiar zaznaczenia lub bieżącego folderu",
+  "Can’t calculate size here": "Nie można tu obliczyć rozmiaru"
 }

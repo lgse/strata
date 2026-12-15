@@ -35,7 +35,8 @@ pub(crate) fn shown(app: &App) -> Option<SortShown> {
     })
 }
 
-/// A heading's click: the browser sorts the column by its field, in the direction asked.
+/// A heading's click: a newly chosen field sorts in its natural direction, and the sorted
+/// one in the direction asked.
 pub(crate) fn pressed(app: &mut App, intent: SortIntent) {
     let Some(depth) = app.browser.active_depth() else {
         return;
@@ -46,7 +47,12 @@ pub(crate) fn pressed(app: &mut App, intent: SortIntent) {
     else {
         return;
     };
+    let newly_chosen = app
+        .browser
+        .column_preferences(depth)
+        .is_none_or(|prefs| prefs.sort_key != *key);
     let direction = match intent.dir {
+        _ if newly_chosen => key.natural_direction(),
         SortDir::Ascending => SortDirection::Ascending,
         SortDir::Descending => SortDirection::Descending,
     };

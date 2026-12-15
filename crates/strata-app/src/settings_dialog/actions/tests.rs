@@ -7,8 +7,8 @@ use serde_json::Value;
 use strata_core::{
     i18n::tr,
     model::{
-        ActionDefinition, ActionRuntime, ErrorPolicy, ExecutionMode, InputKind, MenuPlacement,
-        WorkingDirectory,
+        ActionDefinition, ActionRuntime, ErrorPolicy, ExecutionMode, InputKind, JobsPanel,
+        MenuPlacement, WorkingDirectory,
     },
     storage::config_directory,
 };
@@ -222,6 +222,8 @@ fn run_observer_and_crud(mut host: Offscreen) {
         "strata-printer",
         "strata-play",
     );
+    click(&mut host, "settings-action-editor-tabs-tab-2");
+    click(&mut host, "settings-action-editor-jobs-1");
     click(&mut host, &format!("settings-action-editor-{g}-primary"));
     wait(&mut host, |h| {
         acts(h).editor.is_none() && has(h, "settings-action-row-convert-images")
@@ -230,15 +232,18 @@ fn run_observer_and_crud(mut host: Offscreen) {
     click(&mut host, "settings-action-edit-convert-images");
     wait(&mut host, |h| acts(h).editor.is_some());
     assert!(disabled(&host, "settings-action-editor-id"));
+    assert_eq!(ed(&host).jobs_panel, JobsPanel::OnError);
     let eg = ed(&host).generation;
+    click(&mut host, "settings-action-editor-tabs-tab-2");
+    click(&mut host, "settings-action-editor-jobs-2");
+    assert!(ed(&host).blocks_backdrop());
     ed_mut(&mut host, |e| e.description.replace_text("Updated desc"));
     click(&mut host, &format!("settings-action-editor-{eg}-primary"));
     wait(&mut host, |h| acts(h).editor.is_none());
-    assert!(
-        fs::read_to_string(dir.join("convert-images/action.toml"))
-            .unwrap()
-            .contains("Updated desc")
-    );
+    let saved = fs::read_to_string(dir.join("convert-images/action.toml")).expect("saved action");
+    let action = ActionDefinition::parse(&saved).expect("valid action manifest");
+    assert_eq!(action.description.as_deref(), Some("Updated desc"));
+    assert_eq!(action.run.jobs_panel, JobsPanel::Never);
 
     confirm_delete(&mut host, "convert-images");
     wait(&mut host, |h| !has(h, "settings-action-row-convert-images"));

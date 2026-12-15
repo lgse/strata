@@ -373,3 +373,55 @@ fn already_stalled_nested_mount_inside_local_folder_is_skipped_without_stalling_
         },
     );
 }
+
+#[test]
+fn kernel_pseudo_filesystems_are_skipped_while_tmpfs_and_automounts_stay_measured() {
+    crate::test_support::isolated_test(
+        "adapters::directory_summary::tests::mount_lanes::kernel_pseudo_filesystems_are_skipped_while_tmpfs_and_automounts_stay_measured",
+        || {
+            let root = tempfile::tempdir().expect("fixture");
+            let proc_dir = root.path().join("proc");
+            let sys_dir = root.path().join("sys");
+            let tmp_dir = root.path().join("tmp");
+            let boot_dir = root.path().join("boot");
+            std::fs::create_dir(&proc_dir).expect("proc");
+            std::fs::create_dir(&sys_dir).expect("sys");
+            std::fs::create_dir(&tmp_dir).expect("tmp");
+            std::fs::create_dir(&boot_dir).expect("boot");
+            std::fs::write(root.path().join("real.bin"), vec![1u8; 300]).expect("real");
+            std::fs::write(proc_dir.join("kcore"), vec![2u8; 10_000]).expect("kcore");
+            std::fs::write(sys_dir.join("resource"), vec![3u8; 5_000]).expect("resource");
+            std::fs::write(tmp_dir.join("scratch.bin"), vec![4u8; 200]).expect("scratch");
+            std::fs::write(boot_dir.join("kernel.img"), vec![5u8; 700]).expect("kernel");
+
+            mount_watch::publish_for_isolated_test(Some(MountTable::parse(format!(
+                "1 0 8:1 / / rw - ext4 /dev/root rw\n\
+                 2 1 0:20 / {} rw - proc proc rw\n\
+                 3 1 0:21 / {} rw - sysfs sysfs rw\n\
+                 4 1 0:22 / {} rw - tmpfs tmpfs rw\n\
+                 5 1 0:23 / {boot} rw - autofs systemd-1 rw\n\
+                 6 5 8:2 / {boot} rw - vfat /dev/sda1 rw\n",
+                proc_dir.display(),
+                sys_dir.display(),
+                tmp_dir.display(),
+                boot = boot_dir.display(),
+            ))));
+
+            let ctx = PrivateContext::new();
+            let parent = ctx
+                .block_on(summarize_directory(&gio::File::for_path(root.path())))
+                .expect("parent summary");
+            assert!(!parent.truncated());
+            assert_eq!(parent.total_size, 1200);
+            assert_eq!(parent.visible_file_count, 3);
+            assert_eq!(parent.visible_folder_count, 4);
+
+            let direct_proc = ctx
+                .block_on(summarize_directory(&gio::File::for_path(&proc_dir)))
+                .expect("proc summary");
+            assert!(!direct_proc.truncated());
+            assert_eq!(direct_proc.total_size, 0);
+            assert_eq!(direct_proc.visible_file_count, 1);
+        },
+    );
+}

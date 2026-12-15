@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cx, El, KeyEvent, Pixels, Tx, col, text};
+use rune::{Cx, El, KeyEvent, Pixels, Tx, col};
 use strata_kit::look::Look;
 
 use crate::contract::{Dnd, DragSource};
 use crate::viewers::viewport::{Labels, Viewport, ViewportState, ZoomKey, ZoomReport, zoom_key};
 
-/// The words the image view shows and reads.
+/// The words the image view reads.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct ImageLabels {
@@ -69,7 +69,7 @@ impl<'a, S: 'static> ImageView<'a, S> {
         self
     }
 
-    /// The file's display name: the caption, and the picture's accessible name.
+    /// The file's display name: the picture's accessible name.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
@@ -111,11 +111,9 @@ impl<'a, S: 'static> ImageView<'a, S> {
     }
 
     pub fn build(self, look: &Look, cx: &mut Cx<S>) -> El {
-        let k = &look.kit;
-        let dimensions = self.size_px.map(self.labels.dimensions);
         let mut viewport = Viewport::new(self.state, self.access)
             .key(format!("{}-picture", self.key))
-            .label(self.name.clone())
+            .label(self.name)
             .transparent(self.transparent)
             .labels(Labels {
                 level: self.labels.level,
@@ -131,46 +129,16 @@ impl<'a, S: 'static> ImageView<'a, S> {
             viewport = viewport.drag_source(dnd, source);
         }
         let mut picture = viewport.build(look, cx);
-        if let Some(d) = &dimensions {
-            picture = picture.description(d.clone());
+        if let Some(size) = self.size_px {
+            picture = picture.description((self.labels.dimensions)(size));
         }
-        let mut caption = col()
-            .key(format!("{}-caption", self.key))
-            .w_full()
-            .px(look.space.xl)
-            .py(look.space.md)
-            .gap(look.space.xxs)
-            .items_center()
-            .child(
-                text(self.name)
-                    .key(format!("{}-name", self.key))
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base)
-                    .truncate_middle()
-                    .a11y_hidden(),
-            );
-        if let Some(d) = dimensions {
-            caption = caption.child(
-                text(d)
-                    .key(format!("{}-dimensions", self.key))
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .a11y_hidden(),
-            );
-        }
-        col()
-            .key(self.key)
-            .w_full()
-            .h_full()
-            .min_h(0.0)
-            .child(
-                col()
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .padding(look.space.lg)
-                    .child(picture),
-            )
-            .child(caption)
+        col().key(self.key).w_full().h_full().min_h(0.0).child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .padding(look.space.lg)
+                .child(picture),
+        )
     }
 }
