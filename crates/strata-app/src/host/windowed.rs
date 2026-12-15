@@ -74,7 +74,6 @@ pub(super) fn pump(app: &mut App, tx: &mut Tx) -> bool {
 
 static WINDOW_PRESENTED_ARMED: AtomicBool = AtomicBool::new(false);
 
-/// Reports the first frame the display system presents, once per process.
 fn note_window_presented(tx: &mut Tx) {
     if WINDOW_PRESENTED_ARMED.swap(true, Ordering::Relaxed) {
         return;

@@ -22,11 +22,9 @@ use strata_fs::{
 use crate::{
     App, Built, PARTS,
     commands::{self, Holds, Live},
-    events, folder_views, launch, pane,
+    events, filter, folder_views, launch, pane,
     settings::Saved,
-    slots::{
-        Entry, Heard, Ids, Inbox, Later, Registry, Setup, ShownView, Source, TabKey, View, Worn,
-    },
+    slots::{Entry, Heard, Ids, Inbox, Later, Registry, Setup, ShownView, TabKey, View, Worn},
     startup::UiThread,
 };
 
@@ -1246,12 +1244,7 @@ fn apply_queued(app: &mut App, tx: &mut Tx) -> bool {
             Some(tab) if tab != app.window.here.key => {
                 changed |= app.window.tabs.hold(tab, queued);
             }
-            _ => {
-                changed |= (queued.update)(app, tx);
-                if let Source::Event { rows } = queued.source {
-                    note_first_batch(tx, rows);
-                }
-            }
+            _ => changed |= (queued.update)(app, tx),
         }
     }
     tabs::session::observe_locations(app);
@@ -1264,22 +1257,29 @@ fn apply_queued(app: &mut App, tx: &mut Tx) -> bool {
     for part in parts.active() {
         (part.caught_up)(app);
     }
+    note_first_batch(app, tx);
     changed
 }
 
 static FIRST_BATCH_ARMED: AtomicBool = AtomicBool::new(false);
 
-/// Reports the first directory batch's frame once the display system presents it, once per process.
-fn note_first_batch(tx: &mut Tx, entries: u64) {
-    if entries == 0 || FIRST_BATCH_ARMED.swap(true, Ordering::Relaxed) {
+fn note_first_batch(app: &App, tx: &mut Tx) {
+    if FIRST_BATCH_ARMED.load(Ordering::Relaxed) {
         return;
     }
+    let entries = filter::Where::shown(app)
+        .zip(app.browser.active_depth())
+        .map_or(0, |(view, depth)| view.listing_len(app, depth));
+    if entries == 0 {
+        return;
+    }
+    FIRST_BATCH_ARMED.store(true, Ordering::Relaxed);
     let applied = Instant::now();
     tx.after_presented(move |_: &mut App, outcome, _| {
         if outcome.is_presented() {
-            strata_core::metrics::mark_batch_rendered(entries as usize, applied);
+            strata_core::metrics::mark_first_batch_rendered(entries, applied);
         } else {
-            // The frame never showed the rows: measure the next batch instead.
+            // The frame never showed the rows: re-arm for the next update.
             FIRST_BATCH_ARMED.store(false, Ordering::Relaxed);
         }
     });
