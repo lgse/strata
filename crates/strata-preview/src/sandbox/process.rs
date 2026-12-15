@@ -23,9 +23,10 @@ pub struct Renderer {
     pub(super) init: Option<rustix::fd::OwnedFd>,
     namespace_reported: bool,
     /// Held open so bubblewrap's closing write to the info pipe cannot raise SIGPIPE.
-    info: Option<rustix::fd::OwnedFd>,
-    /// Bubblewrap's `--info-fd` report plus helper stderr, kept for failure diagnostics.
-    info_bytes: Vec<u8>,
+    _info: Option<rustix::fd::OwnedFd>,
+    /// Holds bubblewrap's own startup errors too, but never the helper's stderr: bubblewrap
+    /// closes the info pipe inside the sandbox.
+    info_report: Vec<u8>,
 }
 
 impl Renderer {
@@ -37,24 +38,10 @@ impl Renderer {
         self.namespace_reported
     }
 
-    /// Collects what the info pipe still buffered (helper stderr included).
-    /// Call after `terminate`, when every writer is gone and reads cannot block.
-    pub(super) fn drain_info(&mut self) {
-        let Some(info) = self.info.take() else {
-            return;
-        };
-        let mut chunk = [0; 512];
-        loop {
-            match rustix::io::read(&info, &mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => self.info_bytes.extend_from_slice(&chunk[..read]),
-            }
-        }
-        self.info = Some(info);
-    }
-
     pub(super) fn info_report(&self) -> String {
-        String::from_utf8_lossy(&self.info_bytes).into_owned()
+        String::from_utf8_lossy(&self.info_report)
+            .trim_end()
+            .to_owned()
     }
 
     pub(super) fn stdout(&mut self) -> Option<std::process::ChildStdout> {
@@ -105,8 +92,8 @@ pub(super) fn spawn_renderer(command: &mut Command) -> io::Result<Renderer> {
         child,
         init,
         namespace_reported,
-        info: Some(info),
-        info_bytes: report,
+        _info: Some(info),
+        info_report: report,
     })
 }
 

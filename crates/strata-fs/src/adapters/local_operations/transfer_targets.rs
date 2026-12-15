@@ -13,12 +13,13 @@ use super::{
     copy_engine::stage::collision_key,
     duplicates,
     fs_ops::{Entry, fs},
+    gio_names::next_children,
     mount_profile::NamePolicy,
     open_local_parent_directory, paste_targets, placement_reason, run_blocking,
     target_is_within_source, transfer_source_name, was_cancelled,
 };
 use crate::{
-    adapters::gio_file_for_location,
+    adapters::{gio_close, gio_file_for_location},
     model::Location,
     services::{NameMode, ShownName, TransferConflict},
 };
@@ -35,6 +36,9 @@ pub struct Collision {
     pub mergeable: bool,
     /// Both items are folders or neither is: a file and a folder never replace one another.
     pub replaceable: bool,
+    /// The name reaches another item only through its 8.3 alias, so replacing or merging it
+    /// would change that unrelated item.
+    pub short_alias: bool,
 }
 
 impl Collision {
@@ -42,6 +46,15 @@ impl Collision {
         Self {
             mergeable: incoming_folder && existing_folder,
             replaceable: incoming_folder == existing_folder,
+            short_alias: false,
+        }
+    }
+
+    pub fn short_alias() -> Self {
+        Self {
+            mergeable: false,
+            replaceable: false,
+            short_alias: true,
         }
     }
 
@@ -116,7 +129,7 @@ pub async fn transfer_targets(
             })
             .collect::<Vec<_>>();
         let existing = match into.path().filter(|_| into.is_native()) {
-            Some(path) => Existing::Found(existing_folders(&path, &looked_up)),
+            Some(path) => Existing::Found(existing_entries(&path, &looked_up)),
             None => Existing::Remote(looked_up),
         };
         let folders = kinds
@@ -140,22 +153,12 @@ pub async fn transfer_targets(
     .await?;
     let existing = match existing {
         Existing::Found(existing) => existing,
-        Existing::Remote(names) => {
-            let children = names
-                .iter()
-                .map(|name| name.as_ref().map(|name| destination.child(name)))
-                .collect::<Vec<_>>();
-            query_each(&children, gio::FILE_ATTRIBUTE_STANDARD_TYPE, cancellable)
-                .await?
-                .into_iter()
-                .map(|info| info.map(|info| info.file_type() == gio::FileType::Directory))
-                .collect()
-        }
+        Existing::Remote(names) => remote_entries(&destination, &names, cancellable).await?,
     };
     let collisions = folders
         .into_iter()
         .zip(existing)
-        .map(|(folder, existing)| existing.map(|existing| Collision::between(folder, existing)))
+        .map(|(folder, existing)| existing.map(|occupant| occupant.collision(folder)))
         .collect();
     with_collisions((destination, incoming), targets, collisions).await
 }
@@ -198,7 +201,7 @@ async fn with_collisions(
 const REMOTE_ITEM_ATTRIBUTES: &str = "standard::type,id::filesystem";
 
 enum Existing {
-    Found(Vec<Option<bool>>),
+    Found(Vec<Option<Occupant>>),
     Remote(Vec<Option<OsString>>),
 }
 
@@ -284,7 +287,93 @@ fn item_kinds(
 
 pub(super) const LOOKUPS_WITHOUT_LISTING: usize = 32;
 
-fn existing_folders(path: &Path, names: &[Option<OsString>]) -> Vec<Option<bool>> {
+/// The entry already holding a pasted item's name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Occupant {
+    pub(super) folder: bool,
+    pub(super) short_alias: bool,
+}
+
+impl Occupant {
+    fn collision(self, incoming_folder: bool) -> Collision {
+        if self.short_alias {
+            Collision::short_alias()
+        } else {
+            Collision::between(incoming_folder, self.folder)
+        }
+    }
+}
+
+pub(super) async fn remote_entries(
+    folder: &gio::File,
+    names: &[Option<OsString>],
+    cancellable: &gio::Cancellable,
+) -> Result<Vec<Option<Occupant>>, glib::Error> {
+    let children = names
+        .iter()
+        .map(|name| name.as_ref().map(|name| folder.child(name)))
+        .collect::<Vec<_>>();
+    let infos = query_each(&children, gio::FILE_ATTRIBUTE_STANDARD_TYPE, cancellable).await?;
+    let alias_like = |name: &Option<OsString>| name.as_deref().is_some_and(could_be_short_alias);
+    let needs_listing = infos
+        .iter()
+        .zip(names)
+        .any(|(info, name)| info.is_some() && alias_like(name));
+    let listed = if needs_listing {
+        match remote_names(folder, cancellable).await {
+            Ok(listed) => listed,
+            Err(error) if was_cancelled(&error) => return Err(error),
+            Err(_) => HashSet::new(),
+        }
+    } else {
+        HashSet::new()
+    };
+    Ok(infos
+        .into_iter()
+        .zip(names)
+        .map(|(info, name)| {
+            let (info, name) = (info?, name.as_deref()?);
+            Some(Occupant {
+                folder: info.file_type() == gio::FileType::Directory,
+                short_alias: could_be_short_alias(name) && !listed.contains(&collision_key(name)),
+            })
+        })
+        .collect())
+}
+
+async fn remote_names(
+    folder: &gio::File,
+    cancellable: &gio::Cancellable,
+) -> Result<HashSet<OsString>, glib::Error> {
+    let enumerator = gio_close::enumerate_children(
+        folder,
+        "standard::name",
+        gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+        Some(cancellable),
+    )
+    .await?;
+    let mut names = HashSet::new();
+    loop {
+        let batch = next_children(&enumerator, cancellable).await?;
+        if batch.is_empty() {
+            return Ok(names);
+        }
+        names.extend(
+            batch
+                .iter()
+                .map(|child| collision_key(child.name().as_os_str())),
+        );
+    }
+}
+
+/// VFAT answers a lookup of a long name's 8.3 alias (`PROGRA~1.TXT`), which no listing shows.
+fn could_be_short_alias(name: &OsStr) -> bool {
+    name.as_encoded_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
+}
+
+fn existing_entries(path: &Path, names: &[Option<OsString>]) -> Vec<Option<Occupant>> {
     let fs = fs();
     let wanted = names.iter().flatten().count();
     let folder = (wanted > 0)
@@ -293,7 +382,12 @@ fn existing_folders(path: &Path, names: &[Option<OsString>]) -> Vec<Option<bool>
     let Some(folder) = folder else {
         return vec![None; names.len()];
     };
-    let listed = (wanted > LOOKUPS_WITHOUT_LISTING)
+    let needs_listing = wanted > LOOKUPS_WITHOUT_LISTING
+        || names
+            .iter()
+            .flatten()
+            .any(|name| could_be_short_alias(name));
+    let listed = needs_listing
         .then(|| fs.names(Entry::new(&folder, OsStr::new("."))).ok())
         .flatten()
         .map(|listed| {
@@ -306,15 +400,20 @@ fn existing_folders(path: &Path, names: &[Option<OsString>]) -> Vec<Option<bool>
         .iter()
         .map(|name| {
             let name = name.as_deref()?;
-            if listed
+            let is_listed = listed
                 .as_ref()
-                .is_some_and(|listed| !listed.contains(&collision_key(name)))
-            {
+                .map(|listed| listed.contains(&collision_key(name)));
+            // Without a listing, an alias-like name that resolves is not trusted to be its own.
+            let short_alias = could_be_short_alias(name) && is_listed != Some(true);
+            if is_listed == Some(false) && !short_alias {
                 return None;
             }
             fs.stat(Entry::new(&folder, name), false)
                 .ok()
-                .map(|stat| stat.is_directory())
+                .map(|stat| Occupant {
+                    folder: stat.is_directory(),
+                    short_alias,
+                })
         })
         .collect()
 }

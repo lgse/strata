@@ -668,7 +668,7 @@ struct TrashInfoMetadata {
 }
 
 fn read_trashinfo(info_path: &Path) -> Option<TrashInfoMetadata> {
-    let contents = std::fs::read_to_string(info_path).ok()?;
+    let contents = super::local_operations::trash::read_trashinfo_at(info_path)?;
     let orig_path = contents
         .lines()
         .find_map(|line| line.strip_prefix("Path="))

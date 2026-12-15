@@ -229,3 +229,51 @@ fn deletion_blockers_fuse_trash_and_cancel_accounting() -> Result<(), Box<dyn Er
     );
     Ok(())
 }
+
+#[test]
+fn a_batch_of_ambiguous_refusals_counts_once_toward_marking_the_mount() -> Result<(), Box<dyn Error>>
+{
+    use crate::adapters::trash_support::{tests::RefusingMount, unsupported_reason_in};
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let doomed = ["a", "b", "c"].map(|name| root.path().join(name));
+    for path in &doomed {
+        fs::write(path, b"d")?;
+    }
+    let unmapped = glib::Error::new(gio::IOErrorEnum::Failed, "Input/output error");
+    let env = Rc::new(RefusingMount::with_error(
+        root.path(),
+        7302,
+        "fuse.sshfs",
+        unmapped,
+    ));
+    for marked_after in [false, true] {
+        let ev = Rc::new(RefCell::new(Vec::new()));
+        let em = ev.clone();
+        glib::MainContext::default().block_on(run_deletion_in(
+            env.clone(),
+            OperationRequestId(74),
+            doomed
+                .iter()
+                .map(|path| DeletionTarget::from_entry(&file_entry(path)))
+                .collect(),
+            false,
+            Rc::new(move |e| em.borrow_mut().push(e)),
+            gio::Cancellable::new(),
+        ));
+        let ev = ev.borrow();
+        let Some(OperationEvent::CompletedWithErrors {
+            retryable_locations,
+            ..
+        }) = ev.last()
+        else {
+            panic!("{ev:?}");
+        };
+        assert!(retryable_locations.is_empty(), "{retryable_locations:?}");
+        assert_eq!(
+            unsupported_reason_in(&env.mounts, &doomed[0]).is_some(),
+            marked_after
+        );
+    }
+    Ok(())
+}

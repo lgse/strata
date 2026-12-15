@@ -208,12 +208,16 @@ fn element_center(h: &mut Offscreen, k: &str) -> (f32, f32) {
     (x + w * 0.5, y + hh * 0.5)
 }
 fn click_at(h: &mut Offscreen, x: f32, y: f32) {
+    click_while_playing(h, x, y);
+    while h.turn() {}
+}
+/// Does not wait for the window to go quiet, which a playing clip may never let it do.
+fn click_while_playing(h: &mut Offscreen, x: f32, y: f32) {
     let rt = h.runtime();
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     h.turn();
     h.runtime().pointer_up(x, y);
-    while h.turn() {}
 }
 fn click_key(h: &mut Offscreen, k: &str) {
     let (x, y) = element_center(h, k);

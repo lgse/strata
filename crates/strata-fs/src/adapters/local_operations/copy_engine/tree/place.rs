@@ -35,6 +35,7 @@ impl Place {
             Some(&created),
         )?;
         let mut children = fs.list(self.stage.as_fd())?;
+        self.ensure_stage(fs, &created, &children)?;
         children.sort_by(|(left, _), (right, _)| left.cmp(right));
         let mut restrictive = tree.take_restrictive(self.scope);
         let (placed, result) = self.place_children(tree, &created, &children, &mut restrictive);
@@ -45,6 +46,32 @@ impl Place {
         result?;
         tightened?;
         self.remove_stage(tree)
+    }
+
+    /// A stage that was unlinked, replaced, or emptied lists less than was copied into it,
+    /// so placing it would report success and let a move delete the source.
+    fn ensure_stage(
+        &self,
+        fs: &dyn FsOps,
+        created: &Created,
+        children: &[(OsString, FileType)],
+    ) -> Result<(), Failure> {
+        let held = fs.stat_fd(self.stage.as_fd())?;
+        let current = fs.stat(Entry::new(&*self.live, &self.staged.0), false)?;
+        if !self.mount.may_be(held.identity, &current) {
+            return Err(Failure::Place(PlaceError::Changed));
+        }
+        let listed = children
+            .iter()
+            .map(|(name, _)| name.as_os_str())
+            .collect::<HashSet<_>>();
+        for name in created.names_in(&self.path) {
+            // Some filesystems list a name in another spelling than it was made with.
+            if !listed.contains(name.as_os_str()) {
+                fs.stat(Entry::new(&*self.stage, &name), false)?;
+            }
+        }
+        Ok(())
     }
 
     /// Stops at the first child that cannot be placed.

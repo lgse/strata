@@ -818,3 +818,13 @@ fn fallback_discovery_handles_cross_root_dates_gvfs_volume_uris_and_mismatched_m
     );
     Ok(())
 }
+
+#[test]
+fn a_fifo_in_trash_info_does_not_hang_reading_its_metadata() {
+    let trash = tempfile::tempdir().expect("tempdir");
+    let info = trash.path().join("report.txt.trashinfo");
+    let path = info.clone();
+    crate::test_support::assert_fifo_does_not_block(&info, move || {
+        assert_eq!(orig_path_from_trashinfo(&path), None);
+    });
+}
