@@ -552,7 +552,6 @@ pub(crate) fn sandbox_could_not_start() -> String {
     ))
 }
 
-/// The sandbox started, but its worker exited before reporting ready.
 pub(crate) fn sandbox_worker_exited() -> String {
     with_diagnostics_pointer(crate::i18n::tr(
         "The sandbox worker exited before it was ready.",
