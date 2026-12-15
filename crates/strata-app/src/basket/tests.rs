@@ -439,6 +439,17 @@ fn non_space_selection_edits_ancestor_sync_menu_properties_and_single_indicator(
             }));
             press(&mut host, Key::Escape, Mods::default());
 
+            // `; b` opens the file basket via the 10xer action chord.
+            key(&mut host, ";");
+            assert!(
+                host.tree().to_string().contains("Open file basket"),
+                "action chord menu should advertise the basket shortcut"
+            );
+            key(&mut host, "b");
+            assert!(host.app().basket.open);
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().basket.open);
+
             // 4. Space-selecting a child of an already-selected ancestor folder drops the child highlight.
             press(&mut host, Key::Escape, Mods::default());
             count(&host, 0);

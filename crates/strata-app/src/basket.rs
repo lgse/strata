@@ -122,7 +122,7 @@ fn add(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
-fn open(app: &mut App) {
+pub(crate) fn open(app: &mut App) {
     if app.browser.is_chooser_mode() {
         return;
     }

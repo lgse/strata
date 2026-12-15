@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "新增分頁（分頁和弦）",
   "Close tab (tab chord)": "關閉分頁（分頁和弦）",
   "Previous tab (tab chord)": "上一個分頁（分頁和弦）",
+  "Open file basket (action chord)": "開啟檔案籃（動作和弦）",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "在多行文字方塊中，%{keys} 不會換行或插入定位字元。",
   "%{keys} always works here as well.": "此處 %{keys} 也一律有效。",
   "Add a key for “%{action}”": "為“%{action}”新增按鍵",

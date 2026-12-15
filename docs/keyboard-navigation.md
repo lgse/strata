@@ -101,7 +101,7 @@ You can collect items from different folders and tabs in the same window
 without changing the clipboard. A folder includes its contents, so its
 children don’t appear as separate entries.
 
-Click the count or press **Ctrl+Alt+B** to review the items and their
+Click the count or press **Ctrl+Alt+B** (or **; b** in 10xer mode) to review the items and their
 original locations. Each folder shows its direct item count when available,
 including hidden items. The total size includes nested files and is calculated
 in the background. **≥** marks a partial total.

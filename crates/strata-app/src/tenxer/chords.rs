@@ -210,6 +210,7 @@ pub(super) fn arm_actions(app: &mut App, folder_only: bool) {
                 (ACTIONS_EXTRACT, "Extract here"),
                 (ACTIONS_EXTRACT_TO, "Extract to\u{2026}"),
                 (ACTIONS_SIZE, "Calculate size"),
+                (ACTIONS_BASKET, "Open file basket"),
             ]
             .map(|(step, action)| (key_catalog::label(&Keys::One(step.shown())), tr(action))),
         );
@@ -240,6 +241,8 @@ fn complete_lettered_action(app: &mut App, press: &KeyPress, tx: &mut Tx) -> boo
         run_action_extract_to(app, tx);
     } else if press.is(ACTIONS_SIZE) {
         open_action_size(app, tx);
+    } else if press.is(ACTIONS_BASKET) {
+        crate::basket::open(app);
     } else {
         return false;
     }

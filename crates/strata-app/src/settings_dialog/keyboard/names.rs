@@ -233,6 +233,7 @@ const NAMES: &[(Command, &str)] = &[
         ACTIONS_SIZE,
         "Calculate size of the selection, or the current folder",
     ),
+    (ACTIONS_BASKET, "Open file basket (action chord)"),
     (ACTIONS_FOLDER, "Actions for the focused folder"),
     (TAB_CHORD, "Tab chord"),
     (TAB_CHORD_NEW, "New tab (tab chord)"),

@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "新建标签页（标签页组合键）",
   "Close tab (tab chord)": "关闭标签页（标签页组合键）",
   "Previous tab (tab chord)": "上一个标签页（标签页组合键）",
+  "Open file basket (action chord)": "打开文件篮（操作组合键）",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "在多行文本框中，%{keys} 不会换行或插入制表符。",
   "%{keys} always works here as well.": "此处 %{keys} 也始终有效。",
   "Add a key for “%{action}”": "为“%{action}”添加按键",

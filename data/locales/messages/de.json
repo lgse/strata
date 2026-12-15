@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "Neuer Tab (Tab-Tastenkombination)",
   "Close tab (tab chord)": "Tab schließen (Tab-Tastenkombination)",
   "Previous tab (tab chord)": "Vorheriger Tab (Tab-Tastenkombination)",
+  "Open file basket (action chord)": "Dateikorb öffnen (Aktions-Tastenkombination)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "In mehrzeiligen Textfeldern beginnt %{keys} keine neue Zeile und fügt keinen Tabulator ein.",
   "%{keys} always works here as well.": "%{keys} funktioniert hier außerdem immer.",
   "Add a key for “%{action}”": "Taste für „%{action}“ hinzufügen",

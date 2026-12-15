@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "Nowa karta (sekwencja kart)",
   "Close tab (tab chord)": "Zamknij kartę (sekwencja kart)",
   "Previous tab (tab chord)": "Poprzednia karta (sekwencja kart)",
+  "Open file basket (action chord)": "Otwórz koszyk plików (sekwencja akcji)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "W polach tekstowych z kilkoma liniami, %{keys} nie rozpoczyna nowej linii ani nie wstawia tabulatora.",
   "%{keys} always works here as well.": "%{keys} zawsze działa również tutaj.",
   "Add a key for “%{action}”": "Dodaj skrót do akcji „%{action}”",

@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "Yeni sekme (sekme tuş dizisi)",
   "Close tab (tab chord)": "Sekmeyi kapat (sekme tuş dizisi)",
   "Previous tab (tab chord)": "Önceki sekme (sekme tuş dizisi)",
+  "Open file basket (action chord)": "Dosya sepetini aç (eylem tuş dizisi)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "Çok satırlı metin kutularında %{keys} yeni satır başlatmaz ya da Tab karakteri eklemez.",
   "%{keys} always works here as well.": "%{keys} burada da her zaman çalışır.",
   "Add a key for “%{action}”": "“%{action}” için tuş ekle",

@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "Thẻ mới (tổ hợp phím thẻ)",
   "Close tab (tab chord)": "Đóng thẻ (tổ hợp phím thẻ)",
   "Previous tab (tab chord)": "Thẻ trước (tổ hợp phím thẻ)",
+  "Open file basket (action chord)": "Mở giỏ tệp (tổ hợp phím hành động)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "Trong ô văn bản nhiều dòng, %{keys} không xuống dòng hoặc chèn tab.",
   "%{keys} always works here as well.": "%{keys} cũng luôn hoạt động ở đây.",
   "Add a key for “%{action}”": "Thêm phím cho “%{action}”",

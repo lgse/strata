@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "Nuova scheda (combinazione Schede)",
   "Close tab (tab chord)": "Chiudi scheda (combinazione Schede)",
   "Previous tab (tab chord)": "Scheda precedente (combinazione Schede)",
+  "Open file basket (action chord)": "Apri la raccolta di file (combinazione Azioni)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "Nelle caselle di testo su più righe, %{keys} non va a capo e non inserisce una tabulazione.",
   "%{keys} always works here as well.": "Anche %{keys} funziona sempre qui.",
   "Add a key for “%{action}”": "Aggiungi un tasto per “%{action}”",

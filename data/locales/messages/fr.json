@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "Nouvel onglet (combinaison Onglets)",
   "Close tab (tab chord)": "Fermer l’onglet (combinaison Onglets)",
   "Previous tab (tab chord)": "Onglet précédent (combinaison Onglets)",
+  "Open file basket (action chord)": "Ouvrir le panier de fichiers (combinaison Actions)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "Dans les zones de texte de plusieurs lignes, %{keys} ne commence pas de nouvelle ligne et n’insère pas de tabulation.",
   "%{keys} always works here as well.": "%{keys} fonctionne toujours ici aussi.",
   "Add a key for “%{action}”": "Ajouter une touche pour « %{action} »",

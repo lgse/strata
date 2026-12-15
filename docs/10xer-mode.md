@@ -197,7 +197,7 @@ parent.
 In a folder, press **Space** to select the item under the keyboard cursor
 and move down. Open another folder and press **Space** again to add a file
 there. The number in the upper right counts the selection across folders
-and tabs in this window. Click it or press **Ctrl+Alt+B** to review the
+and tabs in this window. Click it, press **; b**, or press **Ctrl+Alt+B** to review the
 [file basket](keyboard-navigation.md#file-basket) and see each original folder.
 Return to a selected file and press **Space** to deselect it.
 
@@ -314,6 +314,7 @@ cursor or **v** then motion → **y** / **x** → **h** / **l** / **g h** / **g 
 | **; c** | Compress the selection (or the focused item) |
 | **; e** / **; E** | Extract the archive here / to a folder typed in the footer |
 | **; s** | Calculate size of the selection, or the current folder |
+| **; b** | Open the file basket |
 | **.** / **Ctrl+H** / **Ctrl+.** | Show or hide hidden files |
 | **, a** / **, m** / **, s** / **, e** | Sort by name / modified / size / type. Shift reverses. |
 | **Ctrl+Z** | Undo the last file operation |
@@ -340,7 +341,7 @@ folder changes before the digit, it flashes `Folder changed` and runs nothing.
 
 **; t** opens a terminal in the keyboard-focused folder, the pane holding the
 cursor, whatever the cursor or selection is on. After the actions, the panel
-lists **; .**, this command, **; c**, **; e**, **; E**, and **; s**. In Trash and other non-local places it flashes
+lists **; .**, this command, **; c**, **; e**, **; E**, **; s**, and **; b**. In Trash and other non-local places it flashes
 `Can’t open a terminal here`. **Ctrl+Alt+T** in regular mode keeps its own rule and prefers a
 single selected folder.
 

@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "새 탭(탭 키 조합)",
   "Close tab (tab chord)": "탭 닫기(탭 키 조합)",
   "Previous tab (tab chord)": "이전 탭(탭 키 조합)",
+  "Open file basket (action chord)": "파일 바구니 열기(동작 키 조합)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "여러 줄 텍스트 상자에서는 %{keys} 키로 줄을 바꾸거나 탭을 넣을 수 없습니다.",
   "%{keys} always works here as well.": "여기서는 %{keys} 키도 항상 작동합니다.",
   "Add a key for “%{action}”": "“%{action}”에 키 추가",

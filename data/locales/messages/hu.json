@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "Új lap (lap-akkord)",
   "Close tab (tab chord)": "Lap bezárása (lap-akkord)",
   "Previous tab (tab chord)": "Előző lap (lap-akkord)",
+  "Open file basket (action chord)": "Fájlkosár megnyitása (művelet-akkord)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "A több soros szövegdobozokban a(z) %{keys} nem kezd új sort és nem szúr be tabulátort.",
   "%{keys} always works here as well.": "A(z) %{keys} itt is mindig működik.",
   "Add a key for “%{action}”": "Billentyű hozzáadása a következőhöz: „%{action}”",

@@ -489,6 +489,7 @@ const TENXER_FILES: &[Shortcut] = &[
         Chord(shown![ACTIONS, ACTIONS_SIZE]),
         "Calculate size of the selection, or the current folder",
     ),
+    row(Chord(shown![ACTIONS, ACTIONS_BASKET]), "Open file basket"),
     row(
         Any(shown![MOVE_TO, COPY_TO]),
         "Move / copy to a typed folder",

@@ -1096,6 +1096,7 @@
   "New tab (tab chord)": "New tab (tab chord)",
   "Close tab (tab chord)": "Close tab (tab chord)",
   "Previous tab (tab chord)": "Previous tab (tab chord)",
+  "Open file basket (action chord)": "Open file basket (action chord)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "In text boxes with several lines, %{keys} does not start a new line or insert a tab.",
   "%{keys} always works here as well.": "%{keys} always works here as well.",
   "Add a key for “%{action}”": "Add a key for “%{action}”",
