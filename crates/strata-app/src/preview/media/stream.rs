@@ -467,6 +467,11 @@ impl Stream {
         self.playing
     }
 
+    #[cfg(test)]
+    pub(super) fn is_restarting(&self) -> bool {
+        self.resized_at.is_some() || self.restart.is_some() || !self.first_frame
+    }
+
     pub(super) fn play(&mut self, now: f64) {
         self.now = now;
         if self.has_fatal_error() {
