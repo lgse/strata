@@ -3,6 +3,8 @@
 use std::{
     cell::Cell,
     rc::{Rc, Weak},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
 };
 
 use rune::{Cx, Tx, WindowBackdrop, WindowHandle};
@@ -22,7 +24,9 @@ use crate::{
     commands::{self, Holds, Live},
     events, folder_views, launch, pane,
     settings::Saved,
-    slots::{Entry, Heard, Ids, Inbox, Later, Registry, Setup, ShownView, TabKey, View, Worn},
+    slots::{
+        Entry, Heard, Ids, Inbox, Later, Registry, Setup, ShownView, Source, TabKey, View, Worn,
+    },
     startup::UiThread,
 };
 
@@ -1242,7 +1246,12 @@ fn apply_queued(app: &mut App, tx: &mut Tx) -> bool {
             Some(tab) if tab != app.window.here.key => {
                 changed |= app.window.tabs.hold(tab, queued);
             }
-            _ => changed |= (queued.update)(app, tx),
+            _ => {
+                changed |= (queued.update)(app, tx);
+                if let Source::Event { rows } = queued.source {
+                    note_first_batch(tx, rows);
+                }
+            }
         }
     }
     tabs::session::observe_locations(app);
@@ -1256,6 +1265,24 @@ fn apply_queued(app: &mut App, tx: &mut Tx) -> bool {
         (part.caught_up)(app);
     }
     changed
+}
+
+static FIRST_BATCH_ARMED: AtomicBool = AtomicBool::new(false);
+
+/// Reports the first directory batch's frame once the display system presents it, once per process.
+fn note_first_batch(tx: &mut Tx, entries: u64) {
+    if entries == 0 || FIRST_BATCH_ARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let applied = Instant::now();
+    tx.after_presented(move |_: &mut App, outcome, _| {
+        if outcome.is_presented() {
+            strata_core::metrics::mark_batch_rendered(entries as usize, applied);
+        } else {
+            // The frame never showed the rows: measure the next batch instead.
+            FIRST_BATCH_ARMED.store(false, Ordering::Relaxed);
+        }
+    });
 }
 
 pub(crate) fn parts(app: &App) -> Registry<'static, App> {

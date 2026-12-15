@@ -30,9 +30,9 @@ level. Review diagnostic logs before sharing them.
 
 Strata accepts a startup directory on the command line. Structured logs report:
 
-- Time until the application window is presented
+- Time until the application window is presented (Rune presentation feedback)
 - First provider batch latency
-- Time until the first directory batch is rendered
+- Time until the first directory batch is rendered (Rune presentation feedback)
 - Complete enumeration time and entry count
 - Complete UI publication
 - Per-batch UI append duration
@@ -45,7 +45,7 @@ STRATA_BINARY=target/release/strata \
   ./scripts/profile-fixture.sh target/fixtures/100000
 ```
 
-Close other Strata instances before profiling so single-instance D-Bus activation does not forward the request to an existing process. The script samples until the complete model has been published, not merely until enumeration finishes. PSS is included because RSS charges each process for shared graphics, GLib/GIO, and font pages in full.
+Close other Strata instances before profiling so single-instance D-Bus activation does not forward the request to an existing process. The script samples until the window-presented and publication markers, plus the first-batch-rendered marker for a non-empty fixture, have been logged; presentation markers come from Rune's presentation feedback, and publication is reported separately by the browser. PSS is included because RSS charges each process for shared graphics, GLib/GIO, and font pages in full.
 
 ## Offscreen and windowed Rune profiling
 
