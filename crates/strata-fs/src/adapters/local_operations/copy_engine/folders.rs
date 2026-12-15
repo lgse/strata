@@ -169,6 +169,15 @@ impl Created {
         lock(&self.0).remove(path);
     }
 
+    /// Names made directly inside `parent`.
+    pub(super) fn names_in(&self, parent: &Path) -> Vec<OsString> {
+        lock(&self.0)
+            .keys()
+            .filter(|path| path.parent() == Some(parent))
+            .filter_map(|path| path.file_name().map(OsStr::to_os_string))
+            .collect()
+    }
+
     pub(super) fn child(
         &self,
         parent: &Path,

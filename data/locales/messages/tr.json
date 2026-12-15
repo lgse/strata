@@ -142,6 +142,7 @@
   "An item named “%{name}” already exists in %{folder}. Redoing the move will overwrite its contents.": "%{folder} içinde “%{name}” adlı bir öğe zaten var. Taşımayı yinelemek içeriğinin üzerine yazar.",
   "An item named “%{name}” already exists in %{folder}. Replacing it will overwrite its contents.": "%{folder} içinde “%{name}” adlı bir öğe zaten var. Değiştirmek içeriğinin üzerine yazar.",
   "An item named “%{name}” already exists in %{folder}. A file and a folder can’t replace one another.": "%{folder} içinde “%{name}” adlı bir öğe zaten var. Bir dosya ile bir klasör birbirini değiştiremez.",
+  "An item named “%{name}” already exists in %{folder} as the short name of another item. Replacing it would overwrite that item, so it can only be kept as a copy.": "“%{name}” adlı bir öge, başka bir ögenin kısa adı olarak %{folder} içinde zaten var. Onu değiştirmek o ögenin üzerine yazar, bu yüzden yalnızca kopya olarak tutulabilir.",
   "An item named “%{name}” already exists in %{folder}. Undoing the move will overwrite its contents.": "%{folder} içinde “%{name}” adlı bir öğe zaten var. Taşımayı geri almak içeriğinin üzerine yazar.",
   "An update is available": "Güncelleme var",
   "Another install is already running — try again shortly.": "Başka bir kurulum zaten çalışıyor — kısa süre sonra yeniden deneyin.",

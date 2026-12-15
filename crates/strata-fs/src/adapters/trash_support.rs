@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use gio::prelude::*;
@@ -48,6 +49,9 @@ pub(crate) struct TrashError {
     pub(crate) error: glib::Error,
     /// Path relative to the requested target, never the target itself.
     pub(crate) child: Option<PathBuf>,
+    /// The mount refused the Trash protocol, confirmed or not, so trash folders it just
+    /// created are leftovers.
+    pub(crate) refused: bool,
 }
 
 impl TrashError {
@@ -62,6 +66,7 @@ impl TrashError {
             failure,
             error,
             child: None,
+            refused: false,
         }
     }
 
@@ -86,6 +91,7 @@ impl From<glib::Error> for TrashError {
             failure: decide(&error, None, None),
             error,
             child: None,
+            refused: false,
         }
     }
 }
@@ -141,7 +147,7 @@ pub(crate) async fn trash_with_cleanup_in(
     let mut leftovers = LeftoverWatch::observe(environment, native_path(file)).await;
     let result = attempt(environment, file, cancellable, &Deadline::default()).await;
     if let Some(path) = native_path(file) {
-        leftovers.note(&path, result.as_ref().err().map(|error| error.failure));
+        leftovers.note(&path, result.as_ref().err());
     }
     leftovers.clean_up().await;
     result
@@ -160,18 +166,18 @@ pub(crate) async fn attempt(
     };
     let child = refused_child(file, &error).await;
     // A refusal to remove a child is not a refusal of the Trash protocol.
-    let (failure, mount) = if child.is_some() {
+    let (decided, mount) = if child.is_some() {
         (TrashFailure::Other, None)
     } else {
         classify(environment, file, &error).await
     };
-    if let (TrashFailure::Unsupported(reason), Some(mount)) = (failure, mount) {
-        record_unsupported(mount, reason);
-    }
+    let refused = matches!(decided, TrashFailure::Unsupported(_));
+    let failure = settled(decided, mount, &error);
     Err(TrashError {
         failure,
         error,
         child,
+        refused,
     })
 }
 
@@ -219,7 +225,12 @@ fn verified_with_cleanup_in(
         .as_ref()
         .map(|mount| TrashDirSnapshot::take(&mount.mount_point));
     let error = match attempt() {
-        Ok(()) => return Ok(()),
+        Ok(()) => {
+            if let Some(mount) = &mount {
+                forget_refusals(mount);
+            }
+            return Ok(());
+        }
         Err(error) => error,
     };
     if let Some(child) = reported_trash_child(path, &error) {
@@ -227,26 +238,27 @@ fn verified_with_cleanup_in(
             failure: TrashFailure::Other,
             error,
             child: Some(child),
+            refused: false,
         });
     }
     let facts = mount
         .as_ref()
         .map(|mount| FuseFacts::gather(path, &mount.mount_point, home));
-    let failure = decide(
+    let decided = decide(
         &error,
         mount.as_ref().map(|mount| mount.fs_type.as_str()),
         facts,
     );
-    if let (TrashFailure::Unsupported(reason), Some(mount)) = (failure, mount) {
-        record_unsupported(mount, reason);
-        if let Some(snapshot) = snapshot {
-            snapshot.remove_created();
-        }
+    let refused = matches!(decided, TrashFailure::Unsupported(_));
+    let failure = settled(decided, mount, &error);
+    if let (true, Some(snapshot)) = (refused, snapshot) {
+        snapshot.remove_created();
     }
     Err(TrashError {
         failure,
         error,
         child: None,
+        refused,
     })
 }
 
@@ -262,7 +274,7 @@ async fn classify(
     let class = error_class(error);
     let needs_mount = matches!(
         class,
-        ErrorClass::Refusal | ErrorClass::Settled(TrashFailure::Unsupported(_))
+        ErrorClass::Refusal { .. } | ErrorClass::Settled(TrashFailure::Unsupported(_))
     );
     let Some(path) = native_path(file).filter(|_| needs_mount) else {
         return (decide(error, None, None), None);
@@ -277,7 +289,8 @@ async fn classify(
         if facts.same_device_as_home {
             return None;
         }
-        Some((mount, matches!(class, ErrorClass::Refusal).then_some(facts)))
+        let is_refusal = matches!(class, ErrorClass::Refusal { .. });
+        Some((mount, is_refusal.then_some(facts)))
     })
     .await
     .ok()
@@ -367,7 +380,11 @@ fn sticky_lets(uid: u32, parent_mode: u32, owners: [u32; 2]) -> bool {
 enum ErrorClass {
     Settled(TrashFailure),
     /// Errors a FUSE backend returns when it lacks a step of the trash protocol.
-    Refusal,
+    /// `Io::Failed` and `File::Failed` are `ambiguous`: GLib's bucket for every unmapped
+    /// errno, so one of them does not prove the backend lacks Trash.
+    Refusal {
+        ambiguous: bool,
+    },
     Other,
 }
 
@@ -383,7 +400,8 @@ fn error_class(error: &glib::Error) -> ErrorClass {
             Io::NotFound => ErrorClass::Settled(TrashFailure::NotFound),
             Io::ReadOnly => ErrorClass::Settled(TrashFailure::ReadOnly),
             Io::NoSpace => ErrorClass::Settled(TrashFailure::NoSpace),
-            Io::PermissionDenied | Io::Failed | Io::InvalidArgument => ErrorClass::Refusal,
+            Io::PermissionDenied | Io::InvalidArgument => ErrorClass::Refusal { ambiguous: false },
+            Io::Failed => ErrorClass::Refusal { ambiguous: true },
             _ => ErrorClass::Other,
         };
     }
@@ -392,9 +410,10 @@ fn error_class(error: &glib::Error) -> ErrorClass {
         Some(File::Nospc) => ErrorClass::Settled(TrashFailure::NoSpace),
         Some(File::Noent) => ErrorClass::Settled(TrashFailure::NotFound),
         Some(File::Rofs) => ErrorClass::Settled(TrashFailure::ReadOnly),
-        Some(File::Acces | File::Perm | File::Inval | File::Nosys | File::Failed) => {
-            ErrorClass::Refusal
+        Some(File::Acces | File::Perm | File::Inval | File::Nosys) => {
+            ErrorClass::Refusal { ambiguous: false }
         }
+        Some(File::Failed) => ErrorClass::Refusal { ambiguous: true },
         _ => ErrorClass::Other,
     }
 }
@@ -407,13 +426,13 @@ pub(super) fn decide(
 ) -> TrashFailure {
     match error_class(error) {
         ErrorClass::Settled(failure) => failure,
-        ErrorClass::Refusal
+        ErrorClass::Refusal { .. }
             if fs_type.is_some_and(is_fuse_fs_type)
                 && facts.is_some_and(FuseFacts::confirm_refusal) =>
         {
             TrashFailure::Unsupported(UnsupportedReason::FuseRefused)
         }
-        ErrorClass::Refusal | ErrorClass::Other => TrashFailure::Other,
+        ErrorClass::Refusal { .. } | ErrorClass::Other => TrashFailure::Other,
     }
 }
 
@@ -425,11 +444,50 @@ fn unsupported_mounts() -> MutexGuard<'static, HashMap<MountKey, UnsupportedReas
     UNSUPPORTED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Only FUSE mounts are recorded; GIO's own probe is accurate elsewhere.
+/// How long an ambiguous refusal counts toward confirming that a mount lacks Trash.
+const REFUSAL_CONFIRMATION: Duration = Duration::from_secs(60);
+
+/// Ambiguous refusals waiting for the same mount to repeat them.
+static UNCONFIRMED: LazyLock<Mutex<HashMap<MountKey, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn unconfirmed_refusals() -> MutexGuard<'static, HashMap<MountKey, Instant>> {
+    UNCONFIRMED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Records only FUSE mounts; GIO's own probe is accurate elsewhere.
 pub fn record_unsupported(mount: MountKey, reason: UnsupportedReason) {
     if is_fuse_fs_type(&mount.fs_type) {
         unsupported_mounts().insert(mount, reason);
     }
+}
+
+/// A clear refusal is recorded at once. An ambiguous one only counts toward recording the
+/// mount, and its item is not removed without Trash unless the mount was already known to
+/// lack it (so the user was warned), so a transient errno never costs a file.
+fn settled(failure: TrashFailure, mount: Option<MountKey>, error: &glib::Error) -> TrashFailure {
+    let (TrashFailure::Unsupported(reason), Some(mount)) = (failure, mount) else {
+        return failure;
+    };
+    if !matches!(error_class(error), ErrorClass::Refusal { ambiguous: true }) {
+        record_unsupported(mount, reason);
+        return failure;
+    }
+    let known = unsupported_mounts().contains_key(&mount);
+    let now = Instant::now();
+    let repeated = unconfirmed_refusals()
+        .insert(mount.clone(), now)
+        .is_some_and(|first| now.duration_since(first) <= REFUSAL_CONFIRMATION);
+    if repeated {
+        record_unsupported(mount, reason);
+    }
+    if known { failure } else { TrashFailure::Other }
+}
+
+/// A trash that worked proves the mount has one, whatever earlier refusals suggested.
+fn forget_refusals(mount: &MountKey) {
+    unconfirmed_refusals().remove(mount);
+    unsupported_mounts().remove(mount);
 }
 
 /// Lexical, so it never touches the mount; an alias through a symlink misses.
@@ -461,6 +519,7 @@ pub(super) fn unsupported_reason_in(
 
 pub fn forget_all() {
     unsupported_mounts().clear();
+    unconfirmed_refusals().clear();
 }
 
 pub(crate) struct LeftoverWatch {
@@ -470,7 +529,7 @@ pub(crate) struct LeftoverWatch {
 
 struct WatchedMount {
     snapshot: TrashDirSnapshot,
-    unsupported: bool,
+    refused: bool,
     trashed: bool,
 }
 
@@ -515,7 +574,7 @@ impl LeftoverWatch {
                     .entry(mount.clone())
                     .or_insert_with(|| WatchedMount {
                         snapshot: TrashDirSnapshot::take(&mount.mount_point),
-                        unsupported: false,
+                        refused: false,
                         trashed: false,
                     });
                 watch.parents.insert(parent, mount);
@@ -529,19 +588,21 @@ impl LeftoverWatch {
         })
     }
 
-    /// `failure` is `None` for a successful trash.
-    pub(crate) fn note(&mut self, path: &Path, failure: Option<TrashFailure>) {
-        let Some(watched) = path
+    /// `error` is `None` for a successful trash.
+    pub(crate) fn note(&mut self, path: &Path, error: Option<&TrashError>) {
+        let Some((mount, watched)) = path
             .parent()
             .and_then(|parent| self.parents.get(parent))
-            .and_then(|mount| self.watched.get_mut(mount))
+            .and_then(|mount| Some((mount, self.watched.get_mut(mount)?)))
         else {
             return;
         };
-        match failure {
-            None => watched.trashed = true,
-            Some(TrashFailure::Unsupported(_)) => watched.unsupported = true,
-            Some(_) => {}
+        match error {
+            None => {
+                watched.trashed = true;
+                forget_refusals(mount);
+            }
+            Some(error) => watched.refused |= error.refused,
         }
     }
 
@@ -549,7 +610,7 @@ impl LeftoverWatch {
         let snapshots: Vec<_> = self
             .watched
             .into_values()
-            .filter(|watched| watched.unsupported && !watched.trashed)
+            .filter(|watched| watched.refused && !watched.trashed)
             .map(|watched| watched.snapshot)
             .collect();
         if snapshots.is_empty() {

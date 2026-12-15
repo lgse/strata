@@ -508,3 +508,56 @@ fn move_left_out_entries_remote_targets_mount_caching_and_undeletable() -> Resul
     );
     Ok(())
 }
+
+/// A cross-volume merge-move whose staged copy is removed or emptied before placement must
+/// keep the source instead of reporting success and deleting it.
+#[test]
+fn merge_move_keeps_the_source_when_its_staged_copy_vanishes() -> Result<(), Box<dyn Error>> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _serial = serial()?;
+    for emptied in [false, true] {
+        let (_r, src_dir, dst) = dirs()?;
+        let src = src_dir.join("folder");
+        fs::create_dir(&src)?;
+        fs::write(src.join("new.txt"), b"only copy")?;
+        let live = dst.join("folder");
+        fs::create_dir(&live)?;
+        fs::write(live.join("kept.txt"), b"kept")?;
+        let fired = Arc::new(AtomicBool::new(false));
+        let (stage_parent, flag) = (live.clone(), fired.clone());
+        let vanish: Racer = Box::new(move || {
+            for entry in fs::read_dir(&stage_parent).expect("live folder").flatten() {
+                if !entry
+                    .file_name()
+                    .as_encoded_bytes()
+                    .starts_with(b".strata-")
+                {
+                    continue;
+                }
+                if emptied {
+                    for child in fs::read_dir(entry.path()).expect("stage").flatten() {
+                        fs::remove_file(child.path()).expect("empty the stage in place");
+                    }
+                } else {
+                    fs::remove_dir_all(entry.path()).expect("remove the staged copy");
+                }
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+        let dq = Quirks {
+            before: vec![(Op::List, ".strata-*", 0, vanish)],
+            ..qd()
+        };
+        let _m = fq_pair(&src_dir, qd(), &dst, dq);
+        let ev = run_move(&dst, &src, TC::Merge);
+        assert!(fired.load(Ordering::SeqCst), "emptied: {emptied}");
+        let survived = fs::read(src.join("new.txt")).or_else(|_| fs::read(live.join("new.txt")));
+        assert_eq!(
+            survived.ok().as_deref(),
+            Some(&b"only copy"[..]),
+            "emptied: {emptied}: new.txt is gone from both sides: {:?}",
+            terminal_transfer(&ev.borrow())
+        );
+    }
+    Ok(())
+}

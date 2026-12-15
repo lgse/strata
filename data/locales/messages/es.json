@@ -142,6 +142,7 @@
   "An item named “%{name}” already exists in %{folder}. Redoing the move will overwrite its contents.": "Ya existe un elemento llamado «%{name}» en %{folder}. Si rehaces el movimiento, se sobrescribirá su contenido.",
   "An item named “%{name}” already exists in %{folder}. Replacing it will overwrite its contents.": "Ya existe un elemento llamado «%{name}» en %{folder}. Si lo reemplazas, se sobrescribirá su contenido.",
   "An item named “%{name}” already exists in %{folder}. A file and a folder can’t replace one another.": "Ya existe un elemento llamado «%{name}» en %{folder}. Un archivo y una carpeta no pueden reemplazarse entre sí.",
+  "An item named “%{name}” already exists in %{folder} as the short name of another item. Replacing it would overwrite that item, so it can only be kept as a copy.": "Ya existe un elemento llamado «%{name}» en %{folder} como nombre corto de otro elemento. Reemplazarlo sobrescribiría ese elemento, por lo que solo se puede conservar como copia.",
   "An item named “%{name}” already exists in %{folder}. Undoing the move will overwrite its contents.": "Ya existe un elemento llamado «%{name}» en %{folder}. Si deshaces el movimiento, se sobrescribirá su contenido.",
   "An update is available": "Hay una actualización disponible",
   "Another install is already running — try again shortly.": "Ya hay otra instalación en curso; inténtalo de nuevo en breve.",

@@ -91,6 +91,7 @@ pub(super) fn trash_verified(
             failure: TrashFailure::Other,
             error: translated_io_error("The target changed while the operation was in progress"),
             child: None,
+            refused: false,
         });
     }
     let mut trashed = None;
@@ -258,6 +259,19 @@ impl TrashRootScan<'_> {
     }
 }
 
+/// [`read_trashinfo`] for callers that hold a path rather than the open `info` folder.
+pub(in crate::adapters) fn read_trashinfo_at(info_path: &Path) -> Option<String> {
+    let info_dir = rustix::fs::open(
+        info_path.parent()?,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let bytes = read_trashinfo(info_dir.as_fd(), info_path.file_name()?)?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Never follows a symlink or blocks on a FIFO or device placed in `Trash/info`.
 fn read_trashinfo(info_dir: BorrowedFd<'_>, name: &OsStr) -> Option<Vec<u8>> {
     let fd = rustix::fs::openat(
         info_dir,

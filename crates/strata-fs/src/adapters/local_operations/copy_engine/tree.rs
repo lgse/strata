@@ -224,6 +224,15 @@ impl Job for TreeJob {
             error = error
         ))
     }
+
+    fn into_completion(self) -> Option<Arc<Group<Self>>> {
+        match self {
+            Self::Folder(_, folder) => folder.completion,
+            Self::File(_, file) => file.completion,
+            Self::Finish(_, finish) => finish.completion,
+            Self::Merge(..) | Self::Place(..) => None,
+        }
+    }
 }
 
 pub(super) struct Walked {

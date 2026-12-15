@@ -141,6 +141,7 @@
   "An item named “%{name}” already exists in %{folder}. Redoing the move will overwrite its contents.": "名為“%{name}”的項目已存在於 %{folder}。重做移動將覆寫其內容。",
   "An item named “%{name}” already exists in %{folder}. Replacing it will overwrite its contents.": "名為“%{name}”的項目已存在於 %{folder}。取代將覆寫其內容。",
   "An item named “%{name}” already exists in %{folder}. A file and a folder can’t replace one another.": "名為“%{name}”的項目已存在於 %{folder}。檔案與資料夾無法互相取代。",
+  "An item named “%{name}” already exists in %{folder} as the short name of another item. Replacing it would overwrite that item, so it can only be kept as a copy.": "%{folder} 中已存在名為「%{name}」的項目，它是另一個項目的短名稱。取代它會覆寫那個項目，因此只能保留為副本。",
   "An item named “%{name}” already exists in %{folder}. Undoing the move will overwrite its contents.": "名為“%{name}”的項目已存在於 %{folder}。復原移動將覆寫其內容。",
   "An update is available": "有可用更新",
   "Another install is already running — try again shortly.": "另一個安裝正在執行 — 請稍後再試。",

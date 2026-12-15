@@ -142,6 +142,7 @@
   "An item named “%{name}” already exists in %{folder}. Redoing the move will overwrite its contents.": "Một mục tên “%{name}” đã tồn tại trong %{folder}. Làm lại thao tác di chuyển sẽ ghi đè nội dung của mục đó.",
   "An item named “%{name}” already exists in %{folder}. Replacing it will overwrite its contents.": "Một mục tên “%{name}” đã tồn tại trong %{folder}. Thay thế sẽ ghi đè nội dung của mục đó.",
   "An item named “%{name}” already exists in %{folder}. A file and a folder can’t replace one another.": "Một mục tên “%{name}” đã tồn tại trong %{folder}. Không thể thay thế tệp bằng thư mục hoặc thư mục bằng tệp.",
+  "An item named “%{name}” already exists in %{folder} as the short name of another item. Replacing it would overwrite that item, so it can only be kept as a copy.": "Mục có tên “%{name}” đã tồn tại trong %{folder} dưới dạng tên ngắn của một mục khác. Thay thế nó sẽ ghi đè lên mục đó, vì vậy chỉ có thể giữ lại dưới dạng bản sao.",
   "An item named “%{name}” already exists in %{folder}. Undoing the move will overwrite its contents.": "Một mục tên “%{name}” đã tồn tại trong %{folder}. Hoàn tác thao tác di chuyển sẽ ghi đè nội dung của mục đó.",
   "An update is available": "Có bản cập nhật",
   "Another install is already running — try again shortly.": "Một tiến trình cài đặt khác đang chạy — hãy thử lại sau giây lát.",

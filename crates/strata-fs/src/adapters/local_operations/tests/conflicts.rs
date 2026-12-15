@@ -398,6 +398,7 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
         Some(Collision {
             mergeable: m,
             replaceable: r,
+            short_alias: false,
         })
     };
     let (file, folder, f_on_d) = (col(false, true), col(true, true), col(false, false));
@@ -724,5 +725,46 @@ fn paste_hardlinks_in_separate_directories_is_not_noop() -> Result<(), Box<dyn E
     ));
     assert!(matches!(ev.last(), Some(OperationEvent::Pasted { .. })));
     assert!(!d1.join("f").exists() && fs::read(d2.join("f"))? == b"shared");
+    Ok(())
+}
+
+/// On VFAT a pasted name can hit another file's 8.3 alias, which no listing shows. The
+/// collision must be found and must never offer Replace or Merge, which would overwrite the
+/// unrelated long-named file.
+#[test]
+fn a_vfat_short_name_alias_collides_but_never_offers_replace() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (_r, src, disk) = dirs()?;
+    fs::write(disk.join("Program Notes.txt"), b"unrelated")?;
+    fs::write(disk.join("REAL~1.TXT"), b"its own name")?;
+    let replaceable = Some(Collision::between(false, false));
+    let rows = [
+        ("PROGRA~1.TXT", Some(Collision::short_alias())),
+        ("REAL~1.TXT", replaceable),
+        ("program notes.txt", replaceable),
+    ];
+    for (name, _) in rows {
+        fs::write(src.join(name), name)?;
+    }
+    let _q = fq_at(
+        &disk,
+        Quirks {
+            short_names: &[("PROGRA~1.TXT", "Program Notes.txt")],
+            ..Quirks::vfat()
+        },
+    );
+    let sources: Vec<_> = rows
+        .iter()
+        .map(|(name, _)| Location::local(src.join(name)))
+        .collect();
+    let targets = block_on(transfer_targets(
+        &Location::local(&disk),
+        &sources,
+        false,
+        &gio::Cancellable::new(),
+    ))?;
+    for ((name, expected), target) in rows.iter().zip(&targets) {
+        assert_eq!(target.collision, *expected, "{name}");
+    }
     Ok(())
 }

@@ -11,6 +11,9 @@ use std::{
     time::Duration,
 };
 
+#[cfg(test)]
+mod tests;
+
 pub(super) trait Job: Send + Sized + 'static {
     type Error: Clone + Send + 'static;
 
@@ -18,19 +21,41 @@ pub(super) trait Job: Send + Sized + 'static {
     fn cancelled() -> Self::Error;
     fn panicked() -> Self::Error;
     fn not_started(error: io::Error) -> Self::Error;
+    /// Takes the group this job completes, so chains of groups free iteratively.
+    fn into_completion(self) -> Option<Arc<Group<Self>>>;
 }
 
-pub(super) struct Group<J> {
+pub(super) struct Group<J: Job> {
     remaining: AtomicUsize,
     final_job: Mutex<Option<J>>,
 }
 
-impl<J> Group<J> {
+impl<J: Job> Group<J> {
     pub(super) fn new(members: usize, final_job: J) -> Arc<Self> {
         Arc::new(Self {
             remaining: AtomicUsize::new(members),
             final_job: Mutex::new(Some(final_job)),
         })
+    }
+
+    fn take_final(&mut self) -> Option<Arc<Group<J>>> {
+        let job = self
+            .final_job
+            .get_mut()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()?;
+        job.into_completion()
+    }
+}
+
+impl<J: Job> Drop for Group<J> {
+    fn drop(&mut self) {
+        // Each level's final job holds the group it completes, so a deep tree would
+        // otherwise free one level per recursive frame.
+        let mut next = self.take_final();
+        while let Some(group) = next {
+            next = Arc::into_inner(group).and_then(|mut group| group.take_final());
+        }
     }
 }
 
