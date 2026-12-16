@@ -305,8 +305,17 @@ impl Browser {
                 deleted_locations, ..
             } => self.publish_removals(changes, deleted_locations),
             OperationEvent::ItemRestored {
-                location, identity, ..
-            } => self.publish_restoration(changes, location, Some(*identity)),
+                source,
+                location,
+                identity,
+                ..
+            } => {
+                // A move undo finishes as a transfer, without RestorationFinished.
+                if changes.moving {
+                    self.publish_removal(changes, source, None);
+                }
+                self.publish_restoration(changes, location, Some(*identity));
+            }
             OperationEvent::RestoreProgress {
                 restored_location,
                 source_location,

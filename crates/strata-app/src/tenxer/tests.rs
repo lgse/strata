@@ -114,6 +114,45 @@ fn rect(h: &mut Offscreen, key: &str) -> [f32; 4] {
 }
 
 #[test]
+fn delete_explains_a_mixed_trash_and_local_selection() {
+    use crate::test_support::{
+        hosted_with_source,
+        remote::{RemoteFileSource, remote_file_entry},
+    };
+
+    let source = RemoteFileSource::new();
+    source.mark_mounted("trash:///");
+    source.set_listing(
+        "trash:///",
+        vec![remote_file_entry(
+            Location::uri("trash:///old.txt"),
+            "old.txt",
+        )],
+    );
+    hosted_with_source(
+        MODULE,
+        "delete_explains_a_mixed_trash_and_local_selection",
+        move || Rc::new(source),
+        |mut h| {
+            h.runtime().update(|a, tx| super::set_mode(a, true, tx));
+            let _local = open_and_focus(&mut h);
+            k(&mut h, " ");
+            let trash = Location::uri("trash:///");
+            h.app().open(trash.clone());
+            wait_loc(&mut h, &trash);
+            focus_listing(&mut h);
+            k(&mut h, " ");
+            k(&mut h, "d");
+            assert_eq!(
+                flash(&h).as_deref(),
+                Some("Some selected items are already in Trash")
+            );
+            assert!(all(&h.tree(), &|n| n["role"] == "dialog").is_empty());
+        },
+    );
+}
+
+#[test]
 fn tenxer_toggle_chords_navigation_sidebar_and_revisit() {
     in_own_process(
         &format!("{MODULE}::tenxer_toggle_chords_navigation_sidebar_and_revisit"),

@@ -110,9 +110,12 @@ fn restore_targets(app: &mut App, tx: &mut Tx) {
 }
 
 fn delete_targets(app: &mut App, permanent: bool, tx: &mut Tx) {
-    if !trash::confirm_tenxer_delete(app, permanent) {
-        app.tenxer.flash.show(tr("Nothing to delete"), tx);
-    }
+    let refusal = match trash::confirm_tenxer_delete(app, permanent) {
+        Ok(()) => return,
+        Err(trash::DeleteRefusal::Nothing) => "Nothing to delete",
+        Err(trash::DeleteRefusal::MixedTrash) => "Some selected items are already in Trash",
+    };
+    app.tenxer.flash.show(tr(refusal), tx);
 }
 
 fn open_with_targets(app: &mut App, tx: &mut Tx) {

@@ -8,6 +8,7 @@ mod partial;
 struct ReplacingMove {
     _root: tempfile::TempDir,
     record: MoveRecord,
+    trash_source: Location,
     staged: PathBuf,
 }
 
@@ -66,6 +67,7 @@ impl ReplacingMove {
         Ok(Self {
             _root: root,
             record: rec,
+            trash_source: entry.source,
             staged: entry.physical_path.ok_or("staged")?,
         })
     }
@@ -114,7 +116,13 @@ fn undoing_a_replacing_move_restores_originals_without_clobbering_arrivals() {
                         && fs::read(p(f.target())).expect("ok") == b"orig"
                 );
                 assert!(!f.staged.exists());
-                assert!(ev.iter().any(|e| matches!(e, OperationEvent::ItemRestored { location, identity, .. } if *location == f.record.current && Some(*identity) == f.record.replaced)));
+                assert!(ev.iter().any(|e| matches!(
+                    e,
+                    OperationEvent::ItemRestored { source, location, identity, .. }
+                        if *source == f.trash_source
+                            && *location == f.record.current
+                            && Some(*identity) == f.record.replaced
+                )));
             }
 
             let f = ReplacingMove::new(false).expect("rm");

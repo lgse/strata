@@ -45,6 +45,7 @@ fn stage(host: &mut Offscreen, path: &Path) {
             commands::run(app, "add-to-basket", On::Row((0, id)), tx),
             Outcome::Ran
         );
+        assert!(app.basket.measurement.is_none());
     });
     idle(host);
 }
@@ -63,6 +64,17 @@ fn click(host: &mut Offscreen, key: &str) {
     host.turn();
     host.runtime().pointer_up(x, y);
     idle(host);
+}
+
+fn select_all(host: &mut Offscreen) {
+    press(
+        host,
+        Key::Command('a'),
+        Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
 }
 
 fn stage_selection(host: &mut Offscreen) {
@@ -100,14 +112,7 @@ fn cancelling_a_move_conflict_keeps_the_whole_selection() {
             listing(&mut host, &pictures, false);
             host.runtime()
                 .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
-            press(
-                &mut host,
-                Key::Command('a'),
-                Mods {
-                    ctrl: true,
-                    ..Default::default()
-                },
-            );
+            select_all(&mut host);
             stage_selection(&mut host);
             assert_eq!(host.app().basket.items.len(), 2);
             move_to(&mut host, &dest);
@@ -202,9 +207,14 @@ fn staged_folders_show_direct_counts_and_include_nested_sizes_once() {
             stage(&mut host, &folder.join("todo.txt"));
             stage(&mut host, &folder.join("archive"));
             count(&host, 3);
-            assert!(host.run_until(PATIENCE, |h| h.app().basket.measurement.is_none()));
-            let total = "pictures/diagram.txtpictures/photo.txttodo.txtleaf".len();
-            assert_eq!(host.app().basket.size_label(), file_size(total as u64));
+            assert!(host.app().basket.measurement.is_none());
+
+            // Close before the event loop can finish the scan.
+            super::open(host.app_mut());
+            assert!(host.app().basket.measurement.is_some());
+            super::close(host.app_mut());
+            assert!(host.app().basket.measurement.is_none());
+
             press(
                 &mut host,
                 Key::Text("b".into()),
@@ -215,6 +225,9 @@ fn staged_folders_show_direct_counts_and_include_nested_sizes_once() {
                 },
             );
             assert!(host.app().basket.open);
+            assert!(host.run_until(PATIENCE, |h| h.app().basket.measurement.is_none()));
+            let total = "pictures/diagram.txtpictures/photo.txttodo.txtleaf".len();
+            assert_eq!(host.app().basket.size_label(), file_size(total as u64));
             assert!(host.run_until(PATIENCE, |h| {
                 let tree = h.tree();
                 let counts = crate::test_support::view::all(&tree, &|n| n["key"] == "child-count");
@@ -227,6 +240,32 @@ fn staged_folders_show_direct_counts_and_include_nested_sizes_once() {
             click(&mut host, "basket-review-clear");
             count(&host, 0);
             assert!(pictures.join("diagram.txt").exists() && folder.join("todo.txt").exists());
+        },
+    );
+}
+
+#[test]
+fn reopening_the_basket_refreshes_staged_file_sizes() {
+    hosted(
+        MODULE,
+        "reopening_the_basket_refreshes_staged_file_sizes",
+        |mut host| {
+            let root = fixture();
+            let todo = root.path().join("todo.txt");
+            listing(&mut host, root.path(), false);
+            stage(&mut host, &todo);
+            click(&mut host, "header-basket");
+            assert!(host.run_until(PATIENCE, |h| h.app().basket.measurement.is_none()));
+            assert_eq!(host.app().basket.size_label(), file_size(8));
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!host.app().basket.open);
+
+            let updated = "a longer list of tasks";
+            fs::write(todo, updated).unwrap();
+            click(&mut host, "header-basket");
+            assert!(host.run_until(PATIENCE, |h| h.app().basket.measurement.is_none()));
+            let expected = file_size(updated.len() as u64);
+            assert_eq!(host.app().basket.size_label(), expected);
         },
     );
 }
@@ -388,6 +427,45 @@ fn space_across_tabs_keeps_unmarked_menu_targets_local() {
             });
             idle(&mut host);
             assert!(host.app().browser().filled_entries(0).is_empty());
+        },
+    );
+}
+
+#[test]
+fn selecting_a_parent_clears_child_highlights_in_another_tab() {
+    hosted_with(
+        MODULE,
+        "list",
+        "tenxer_mode = true\n".into(),
+        "selecting_a_parent_clears_child_highlights_in_another_tab",
+        |mut host| {
+            let root = fixture();
+            let pictures = root.path().join("pictures");
+            for use_select_all in [false, true] {
+                focus_folder(&mut host, &pictures);
+                focus_entry(&mut host, "diagram.txt");
+                key(&mut host, " ");
+                let first = host.app().browser().clone();
+                listing(&mut host, root.path(), true);
+                host.runtime()
+                    .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
+                idle(&mut host);
+                focus_entry(&mut host, "pictures");
+                assert_eq!(first.filled_entries(0)[0].display_name, "diagram.txt");
+
+                if use_select_all {
+                    select_all(&mut host);
+                } else {
+                    key(&mut host, " ");
+                }
+                let items = &host.app().basket.items;
+                let parent = Location::local(&pictures);
+                let child = Location::local(pictures.join("diagram.txt"));
+                assert!(items.iter().any(|item| item.entry.location == parent));
+                assert!(items.iter().all(|item| item.entry.location != child));
+                assert!(first.filled_entries(0).is_empty());
+                press(&mut host, Key::Escape, Mods::default());
+            }
         },
     );
 }

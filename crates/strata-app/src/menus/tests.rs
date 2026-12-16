@@ -166,6 +166,42 @@ fn type_str(h: &mut Offscreen, s: &str) {
 }
 
 #[test]
+fn group_removal_checks_each_parent_including_hidden_tabs() {
+    use crate::test_support::{hosted_with_source, remote::RemoteFileSource};
+
+    let source = RemoteFileSource::new();
+    let remote = remote_file_entry(Location::uri("sftp://host/locked/note"), "note");
+    source.mark_mounted("sftp://host/locked");
+    source.set_listing("sftp://host/locked", vec![remote.clone()]);
+    hosted_with_source(
+        "menus::tests",
+        "group_removal_checks_each_parent_including_hidden_tabs",
+        move || std::rc::Rc::new(source),
+        |mut host| {
+            host.app().open(remote.location.parent().unwrap());
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().can_delete_at(0) == Some(false)
+            }));
+            let folder = fixture();
+            let local =
+                remote_file_entry(Location::local(folder.path().join("todo.txt")), "todo.txt");
+            let target = Location::local(folder.path());
+            host.runtime().update(move |app, tx| {
+                shell::tabs::open(app, Some(target), 1, tx);
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().can_delete_at(0) == Some(true)
+            }));
+            let caps = |entries: &[FileEntry]| super::removal_capabilities(host.app(), entries);
+            let unknown = file("uncached");
+            assert_eq!(caps(std::slice::from_ref(&local)).1, Some(true));
+            assert_eq!(caps(&[local.clone(), unknown.clone()]).1, None);
+            assert_eq!(caps(&[local, unknown, remote]), (Some(false), Some(false)));
+        },
+    );
+}
+
+#[test]
 fn entry_folder_archive_selection_pin_hints_and_trash_models() {
     let (todo, docs, arch) = (file("todo.txt"), directory("documents"), file("photos.zip"));
     let (fm, dm) = (entry(&one(&todo, true)), entry(&one(&docs, true)));

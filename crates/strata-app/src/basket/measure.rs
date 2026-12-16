@@ -143,11 +143,9 @@ impl Basket {
         }
     }
 
-    pub(super) fn invalidate_stale_measurements(&mut self) {
+    pub(super) fn invalidate_measurements(&mut self) {
         for item in &mut self.items {
-            if item.folder || item.size.is_some_and(|size| size.incomplete) {
-                item.size = None;
-            }
+            item.size = None;
         }
     }
 

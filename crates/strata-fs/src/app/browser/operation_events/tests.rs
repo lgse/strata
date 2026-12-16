@@ -206,12 +206,32 @@ fn superseded_operations_still_report_each_location_they_changed() {
             vec![removed(&item)],
         ),
         (
+            "move undo restores a replacement without a restoration terminal",
+            Some(Kind::Move),
+            Box::new(|id| {
+                vec![
+                    OperationEvent::ItemRestored {
+                        request_id: id,
+                        source: uri("trash:///docs"),
+                        location: item.clone(),
+                        identity: idv,
+                    },
+                    op_pasted(id, vec![landed.clone()]),
+                ]
+            }),
+            vec![
+                removed(&uri("trash:///docs")),
+                LocationChange::Restored(item.clone(), Some(idv)),
+            ],
+        ),
+        (
             "restore w/id",
             None,
             Box::new(|id| {
                 vec![
                     OperationEvent::ItemRestored {
                         request_id: id,
+                        source: uri("trash:///docs"),
                         location: item.clone(),
                         identity: idv,
                     },

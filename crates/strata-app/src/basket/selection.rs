@@ -78,8 +78,9 @@ impl Basket {
             .any(|item| item.entry.location == *location)
     }
 
-    fn location_set(&self) -> HashSet<&Location> {
-        self.items.iter().map(|item| &item.entry.location).collect()
+    fn has_unstaged(&self, filled: impl IntoIterator<Item = Location>) -> bool {
+        let staged: HashSet<_> = self.items.iter().map(|item| &item.entry.location).collect();
+        filled.into_iter().any(|loc| !staged.contains(&loc))
     }
 }
 
@@ -162,12 +163,10 @@ pub(crate) fn toggle(app: &mut App, tx: &mut Tx) -> bool {
     } else if !filled.is_empty() {
         app.basket.selecting = true;
         let filled_locations: Vec<Location> = filled.iter().map(|e| e.location.clone()).collect();
-        app.basket.extend(filled);
-        let needs_sync = !was_selecting || {
-            let staged = app.basket.location_set();
-            filled_locations.iter().any(|loc| !staged.contains(loc))
-        };
-        if needs_sync {
+        let added = app.basket.extend(filled);
+        if added.evicted {
+            sync_all_fills(app);
+        } else if !was_selecting || app.basket.has_unstaged(filled_locations) {
             sync_fill(app, pane.depth);
         }
     }
@@ -245,29 +244,24 @@ fn reconcile_pane(app: &mut App, pane: Pane) -> bool {
         !in_pane || filled_set.contains(&item.entry.location)
     });
     let removed = app.basket.items.len() != before;
-    let added = if !filled.is_empty() {
-        app.basket.add_entries(filled)
-    } else {
-        false
-    };
+    let added = app.basket.add_entries(filled);
+    let changed = removed || added.changed;
     if app.basket.items.is_empty() {
         clear_fills(app);
     }
-    if removed || added {
+    if changed {
         app.basket.changed();
     }
     if app.basket.selecting {
-        let needs_sync = {
-            let staged = app.basket.location_set();
-            filled_set.iter().any(|loc| !staged.contains(loc))
-        };
-        if needs_sync {
+        if added.evicted {
+            sync_all_fills(app);
+        } else if app.basket.has_unstaged(filled_set) {
             sync_fill(app, pane.depth);
         }
         app.basket.touched_tabs.insert(pane.tab);
         app.basket.pane = Pane::current(app);
     }
-    removed || added
+    changed
 }
 
 fn is_flattened(folder: &Location) -> bool {

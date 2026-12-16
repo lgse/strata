@@ -605,6 +605,8 @@ pub enum OperationEvent {
     },
     ItemRestored {
         request_id: OperationRequestId,
+        /// Trash entry consumed by this restore, including during a move undo.
+        source: Location,
         location: Location,
         identity: ItemIdentity,
     },

@@ -343,9 +343,21 @@ fn check_restore_and_bookmarks() -> Result<(), Box<dyn Error>> {
         gio::Cancellable::new(),
         staged_lookup(HashMap::from([(sh.clone(), staged)])),
     );
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        OperationEvent::RestoreProgress {
+            source_location: Some(source),
+            restored_location: Some(destination),
+            ..
+        } if *source == loc(&staged_p) && *destination == loc(&sh)
+    )));
+    assert!(matches!(
+        ev.last(),
+        Some(OperationEvent::Restored { locations, .. })
+            if locations.contains(&loc(&staged_p)) && locations.contains(&loc(&inc))
+    ));
     assert!(
-        matches!(ev.last(), Some(OperationEvent::Restored { .. }))
-            && fs::read(&sh)? == b"old"
+        fs::read(&sh)? == b"old"
             && !inc.exists()
             && !staged_p.exists()
             && fs::read(&stays)? == b"keep"

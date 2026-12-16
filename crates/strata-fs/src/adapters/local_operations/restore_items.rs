@@ -145,6 +145,7 @@ pub(super) fn restore(request: RestoreRequest, emit: Rc<dyn Fn(OperationEvent)>)
                         restored_locations.push(source_location.clone());
                         emit(OperationEvent::ItemRestored {
                             request_id: request.id,
+                            source: source_location.clone(),
                             location: destination.clone(),
                             identity,
                         });

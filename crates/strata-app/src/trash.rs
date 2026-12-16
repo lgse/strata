@@ -572,8 +572,8 @@ fn targets(app: &App, on: &On) -> Option<(Vec<FileEntry>, bool)> {
 
 /// Delete, and the Move to Trash row: for good in the Trash.
 fn trashed(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
-    if let Some(started) = confirm_selection(app, &call.on, false) {
-        return if started || !matches!(call.on, On::Focus) {
+    if let Some(result) = confirm_selection(app, &call.on, false) {
+        return if result.is_ok() || !matches!(call.on, On::Focus) {
             Outcome::Ran
         } else {
             Outcome::Declined
@@ -587,8 +587,8 @@ fn trashed(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
 
 /// Shift+Delete, and the Permanently Delete row.
 fn deleted(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
-    if let Some(started) = confirm_selection(app, &call.on, true) {
-        return if started || !matches!(call.on, On::Focus) {
+    if let Some(result) = confirm_selection(app, &call.on, true) {
+        return if result.is_ok() || !matches!(call.on, On::Focus) {
             Outcome::Ran
         } else {
             Outcome::Declined
@@ -600,34 +600,43 @@ fn deleted(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     }
 }
 
-fn confirm_selection(app: &mut App, on: &On, permanent: bool) -> Option<bool> {
+pub(crate) enum DeleteRefusal {
+    Nothing,
+    MixedTrash,
+}
+
+fn confirm_selection(app: &mut App, on: &On, permanent: bool) -> Option<Result<(), DeleteRefusal>> {
     let entries = crate::basket::targets(app, on)?;
     let all_trash = entries.iter().all(|entry| is_trash(&entry.location));
     let any_trash = entries.iter().any(|entry| is_trash(&entry.location));
     // A mixed Trash + local selection cannot be moved to Trash via GIO.
     if !permanent && any_trash && !all_trash {
-        return Some(false);
+        return Some(Err(DeleteRefusal::MixedTrash));
     }
-    Some(request_confirmed(app, entries, permanent || all_trash))
+    Some(if request_confirmed(app, entries, permanent || all_trash) {
+        Ok(())
+    } else {
+        Err(DeleteRefusal::Nothing)
+    })
 }
 
-pub(crate) fn confirm_tenxer_delete(app: &mut App, permanent: bool) -> bool {
-    if let Some(started) = confirm_selection(app, &On::Focus, permanent) {
-        return started;
+pub(crate) fn confirm_tenxer_delete(app: &mut App, permanent: bool) -> Result<(), DeleteRefusal> {
+    if let Some(result) = confirm_selection(app, &On::Focus, permanent) {
+        return result;
     }
     let mut entries = crate::tenxer::command_targets(app);
     if entries.is_empty() && empty_active_column_falls_back(app) {
         entries = app.browser.deletion_entries();
     }
     if entries.is_empty() {
-        return false;
+        return Err(DeleteRefusal::Nothing);
     }
     let in_trash = crate::tenxer::focused_listing_depth(app)
         .and_then(|depth| app.browser.location_at(depth))
         .as_ref()
         .is_some_and(is_trash);
     request_confirmed(app, entries, permanent || in_trash);
-    true
+    Ok(())
 }
 
 fn empty_active_column_falls_back(app: &App) -> bool {

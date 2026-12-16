@@ -51,6 +51,12 @@ impl Item {
     }
 }
 
+#[derive(Default)]
+struct Added {
+    changed: bool,
+    evicted: bool,
+}
+
 pub(crate) struct Basket {
     items: Vec<Item>,
     stashed: Vec<Item>,
@@ -136,7 +142,7 @@ pub(crate) fn open(app: &mut App) {
     }
     app.basket.open = true;
     app.basket.mounted = true;
-    app.basket.invalidate_stale_measurements();
+    app.basket.invalidate_measurements();
     app.basket.measure();
 }
 
@@ -159,9 +165,7 @@ pub(crate) fn on_mode_change(app: &mut App, tenxer: bool) {
 
 fn close(app: &mut App) {
     app.basket.open = false;
-    if app.basket.selecting {
-        app.basket.stop_measurement();
-    }
+    app.basket.stop_measurement();
 }
 
 fn clear(app: &mut App) {
@@ -298,13 +302,18 @@ impl Basket {
             .collect()
     }
 
-    fn extend(&mut self, entries: Vec<FileEntry>) {
-        if self.add_entries(entries) {
+    fn extend(&mut self, entries: Vec<FileEntry>) -> Added {
+        let added = self.add_entries(entries);
+        if added.changed {
             self.changed();
         }
+        added
     }
 
-    fn add_entries(&mut self, entries: Vec<FileEntry>) -> bool {
+    fn add_entries(&mut self, entries: Vec<FileEntry>) -> Added {
+        if entries.is_empty() {
+            return Added::default();
+        }
         let mut known: HashSet<_> = self
             .items
             .iter()
@@ -321,8 +330,9 @@ impl Basket {
                 self.items.push(Item::new(id, entry));
             }
         }
-        if self.items.len() == before {
-            return false;
+        let after_add = self.items.len();
+        if after_add == before {
+            return Added::default();
         }
         // A transfer must never move a folder and then try to move one of its children.
         let folders = self.folders();
@@ -330,7 +340,10 @@ impl Basket {
             self.items
                 .retain(|item| !has_ancestor(&item.entry.location, &folders));
         }
-        true
+        Added {
+            changed: true,
+            evicted: self.items.len() < after_add,
+        }
     }
 
     fn remove_moved(&mut self, moved: &[Location]) -> bool {
@@ -349,11 +362,10 @@ impl Basket {
             self.pane = None;
             self.touched_tabs.clear();
         }
-        // A quick Space selection should never start a recursive directory scan.
-        if self.selecting && !self.open {
-            self.stop_measurement();
-        } else {
+        if self.open {
             self.measure();
+        } else {
+            self.stop_measurement();
         }
     }
 }
@@ -364,10 +376,20 @@ fn remove_moved_from(items: &mut Vec<Item>, moved: &[Location]) -> bool {
     }
     let before = items.len();
     let moved: HashSet<_> = moved.iter().cloned().collect();
-    items.retain(|item| {
-        !moved.contains(&item.entry.location) && !has_ancestor(&item.entry.location, &moved)
-    });
+    items.retain(|item| !location_removed(&item.entry, &moved));
     items.len() != before
+}
+
+fn location_removed(entry: &FileEntry, moved: &HashSet<Location>) -> bool {
+    if moved.contains(&entry.location) || has_ancestor(&entry.location, moved) {
+        return true;
+    }
+    if crate::clipboard::paths::is_trash(&entry.location)
+        && let Some(native) = entry.thumbnail_path.as_ref().map(Location::local)
+    {
+        return moved.contains(&native) || has_ancestor(&native, moved);
+    }
+    false
 }
 
 fn has_ancestor(location: &Location, candidates: &HashSet<Location>) -> bool {
