@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gio::prelude::*;
+use strata_fs::adapters::mount_watch;
 
 #[cfg(test)]
 mod tests;
@@ -83,9 +84,19 @@ fn device_mount_roots() -> Vec<PathBuf> {
     local_device_roots(volume_mounts, other_mounts)
 }
 
-/// Home and the mounted local drives, read as the palette opens.
+/// Home, the mounted local drives, and kernel-mounted network shares, read as the palette opens.
 pub(super) fn global_search_roots() -> Vec<PathBuf> {
-    search_roots(&crate::launch::home_directory(), mounted_drives())
+    search_roots(
+        &crate::launch::home_directory(),
+        mounted_drives().into_iter().chain(network_share_mounts()),
+    )
+}
+
+fn network_share_mounts() -> Vec<PathBuf> {
+    mount_watch::latest()
+        .remote_share_mounts()
+        .map(Path::to_owned)
+        .collect()
 }
 
 fn mounted_drives() -> Vec<PathBuf> {

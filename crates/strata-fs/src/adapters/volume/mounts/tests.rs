@@ -73,6 +73,14 @@ fn mount_table_parses_paths_escapes_bytes_keys_and_nesting() {
             && !t.is_mount_point(Path::new("/mnt/nfs/docs"))
     );
     assert_eq!(
+        t.remote_share_mounts().collect::<Vec<_>>(),
+        vec![
+            Path::new("/mnt/nfs"),
+            Path::new("/run/user/1000/gvfs"),
+            Path::new("/mnt/my share"),
+        ]
+    );
+    assert_eq!(
         t.trash_scan_mounts().collect::<Vec<_>>(),
         vec![Path::new("/"), Path::new("/mnt/nfs/local")]
     );
