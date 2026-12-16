@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use super::super::trash::read_trashinfo_at;
 use super::*;
 
 fn vouched(expected: &ItemIdentity, path: &Path) -> Option<bool> {
@@ -332,7 +333,7 @@ impl MetadataScan<'_> {
     ) -> Option<(PathBuf, Candidate)> {
         let name = info_path.file_name()?;
         let file_name = name.as_bytes().strip_suffix(b".trashinfo")?;
-        let contents = std::fs::read_to_string(&info_path).ok()?;
+        let contents = read_trashinfo_at(&info_path)?;
         let encoded_path = contents.lines().find_map(|line| line.strip_prefix("Path="));
         let deletion_date = contents
             .lines()

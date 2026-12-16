@@ -852,6 +852,11 @@ impl MediaViewer {
     }
 
     #[cfg(test)]
+    pub(super) fn is_restarting(&self) -> bool {
+        self.stream.as_ref().is_some_and(Stream::is_restarting)
+    }
+
+    #[cfg(test)]
     pub(super) fn viewer_id(&self) -> u64 {
         self.id
     }

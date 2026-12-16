@@ -53,7 +53,7 @@ mod typing;
 
 pub(crate) use hits::HitsUpdate;
 use pane::PaneHits;
-use place::Where;
+pub(crate) use place::Where;
 use renamed::RenamedResult;
 use session::{Batch, Input, Scope, Session};
 pub(crate) use status::{pane_partial_notice, partial_notice, status, status_element};

@@ -27,6 +27,7 @@ pub struct PaletteItem {
     /// A custom colour worn over the default icon colour.
     pub color: Option<Color>,
     pub thumb: Option<ThumbKey>,
+    pub symlink: bool,
 }
 
 impl PaletteItem {
@@ -43,6 +44,7 @@ impl PaletteItem {
             glyph: None,
             color: None,
             thumb: None,
+            symlink: false,
         }
     }
 
@@ -97,6 +99,11 @@ impl PaletteItem {
     /// The same result with thumbnail key `key`.
     pub fn thumb(mut self, key: ThumbKey) -> Self {
         self.thumb = Some(key);
+        self
+    }
+
+    pub fn symlink(mut self, symlink: bool) -> Self {
+        self.symlink = symlink;
         self
     }
 }

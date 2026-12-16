@@ -41,6 +41,11 @@ impl EntryKind {
     pub const fn is_folder_like(self) -> bool {
         matches!(self, Self::Folder | Self::Symlink(LinkTarget::Folder))
     }
+
+    /// Whether the entry is a symbolic link, whatever it points to.
+    pub const fn is_symlink(self) -> bool {
+        matches!(self, Self::Symlink(_))
+    }
 }
 
 /// What a symbolic link points to.

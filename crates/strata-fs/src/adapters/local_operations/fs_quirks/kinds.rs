@@ -207,6 +207,8 @@ pub struct Quirks {
     pub rename_over_empty_dir: OverEmptyDirectory,
     pub cut_rename_over_names: bool,
     pub case_insensitive: bool,
+    /// `(short, long)`: VFAT answers a lookup of a long name's 8.3 alias, which no listing shows.
+    pub short_names: &'static [(&'static str, &'static str)],
     pub stale_aliases: bool,
     /// A case alias reports its own inode number, as libfuse without `use_ino` does.
     pub alias_inodes: bool,

@@ -342,6 +342,10 @@ impl Job for Removal {
             error = error
         ))
     }
+
+    fn into_completion(self) -> Option<Arc<Group<Self>>> {
+        self.completion
+    }
 }
 
 impl At {

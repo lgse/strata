@@ -144,6 +144,7 @@
   "An item named “%{name}” already exists in %{folder}. Redoing the move will overwrite its contents.": "%{folder}には「%{name}」という項目がすでにあります。移動をやり直すと内容が上書きされます。",
   "An item named “%{name}” already exists in %{folder}. Replacing it will overwrite its contents.": "%{folder}には「%{name}」という項目がすでにあります。置き換えると内容が上書きされます。",
   "An item named “%{name}” already exists in %{folder}. A file and a folder can’t replace one another.": "%{folder}には「%{name}」という項目がすでにあります。ファイルとフォルダーを互いに置き換えることはできません。",
+  "An item named “%{name}” already exists in %{folder} as the short name of another item. Replacing it would overwrite that item, so it can only be kept as a copy.": "「%{name}」という項目は、別の項目の短い名前として %{folder} にすでに存在します。置き換えるとその項目が上書きされるため、コピーとしてのみ保持できます。",
   "An item named “%{name}” already exists in %{folder}. Undoing the move will overwrite its contents.": "%{folder}には「%{name}」という項目がすでにあります。移動を元に戻すと内容が上書きされます。",
   "An update is available": "更新があります",
   "Another install is already running — try again shortly.": "別のインストールが実行中です。しばらくしてから再試行してください。",

@@ -270,7 +270,12 @@ impl RefusingMount {
         }
     }
 
-    fn with_error(root: &Path, mount_id: u64, fs_type: &str, error: glib::Error) -> Self {
+    pub(in crate::adapters) fn with_error(
+        root: &Path,
+        mount_id: u64,
+        fs_type: &str,
+        error: glib::Error,
+    ) -> Self {
         Self {
             error: Some(error),
             ..Self::at(root, mount_id, fs_type)
@@ -282,7 +287,7 @@ impl RefusingMount {
             return error.clone();
         }
         self.refused_child.as_ref().map_or_else(
-            || io(gio::IOErrorEnum::Failed),
+            || io(gio::IOErrorEnum::PermissionDenied),
             |child| super::super::delete_blocker::tests::refusal(child),
         )
     }
@@ -411,20 +416,21 @@ fn transient_file_errors_on_fuse_do_not_poison_unsupported_cache() {
         .lock()
         .expect("main context lock");
     let refused = TrashFailure::Unsupported(UnsupportedReason::FuseRefused);
+    // `File::Failed` is a refusal too, but an ambiguous one: it only counts until repeated.
     let cases = [
-        (File::Io, TrashFailure::Other),
-        (File::Mfile, TrashFailure::Other),
-        (File::Nfile, TrashFailure::Other),
-        (File::Intr, TrashFailure::Other),
-        (File::Again, TrashFailure::Other),
-        (File::Nomem, TrashFailure::Other),
-        (File::Acces, refused),
-        (File::Perm, refused),
-        (File::Inval, refused),
-        (File::Nosys, refused),
-        (File::Failed, refused),
+        (File::Io, TrashFailure::Other, false),
+        (File::Mfile, TrashFailure::Other, false),
+        (File::Nfile, TrashFailure::Other, false),
+        (File::Intr, TrashFailure::Other, false),
+        (File::Again, TrashFailure::Other, false),
+        (File::Nomem, TrashFailure::Other, false),
+        (File::Acces, refused, true),
+        (File::Perm, refused, true),
+        (File::Inval, refused, true),
+        (File::Nosys, refused, true),
+        (File::Failed, TrashFailure::Other, true),
     ];
-    for (index, (code, expected)) in cases.into_iter().enumerate() {
+    for (index, (code, expected, refusal)) in cases.into_iter().enumerate() {
         let expect_unsupported = expected == refused;
         for via_worker in [false, true] {
             let root = tempfile::tempdir().expect("tempdir");
@@ -456,13 +462,69 @@ fn transient_file_errors_on_fuse_do_not_poison_unsupported_cache() {
                 expect_unsupported.then_some(UnsupportedReason::FuseRefused),
                 "{case}"
             );
-            assert_eq!(
-                leftover_trash(root.path()).exists(),
-                !expect_unsupported,
-                "{case}"
-            );
+            assert_eq!(leftover_trash(root.path()).exists(), !refusal, "{case}");
         }
     }
+}
+
+struct WorkingMount(MountTable);
+
+impl TrashEnvironment for WorkingMount {
+    fn mounts(&self) -> MountTable {
+        self.0.clone()
+    }
+
+    fn home(&self) -> PathBuf {
+        PathBuf::from("/proc")
+    }
+
+    fn trash(
+        &self,
+        _file: &gio::File,
+        _cancellable: &gio::Cancellable,
+        _deadline: &crate::adapters::local_operations::Deadline,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<crate::services::ItemIdentity>, glib::Error>>>>
+    {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+}
+
+#[test]
+fn an_ambiguous_refusal_neither_skips_trash_nor_outlives_a_working_trash() {
+    let _serial = ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("main context lock");
+    let root = tempfile::tempdir().expect("tempdir");
+    let item = root.path().join("doomed.txt");
+    fs::write(&item, b"doomed").expect("fixture");
+    let refusing = RefusingMount::with_error(
+        root.path(),
+        7300,
+        "fuse.sshfs",
+        io(gio::IOErrorEnum::Failed),
+    );
+    let trash = |environment: &dyn TrashEnvironment| {
+        glib::MainContext::default().block_on(trash_with_cleanup_in(
+            environment,
+            &gio::File::for_path(&item),
+            &gio::Cancellable::new(),
+        ))
+    };
+    let recorded = || unsupported_reason_in(&refusing.mounts, &item).is_some();
+    let refused = TrashFailure::Unsupported(UnsupportedReason::FuseRefused);
+    for (attempt, failure, recorded_after) in [
+        (1, TrashFailure::Other, false),
+        (2, TrashFailure::Other, true),
+        (3, refused, true),
+    ] {
+        let error = trash(&refusing).expect_err("the backend refuses");
+        assert_eq!(error.failure, failure, "attempt {attempt}");
+        assert_eq!(recorded(), recorded_after, "attempt {attempt}");
+    }
+    assert!(trash(&WorkingMount(refusing.mounts.clone())).is_ok());
+    assert!(!recorded(), "a working trash forgets the refusals");
+    let error = trash(&refusing).expect_err("the backend refuses again");
+    assert_eq!(error.failure, TrashFailure::Other, "counting starts over");
 }
 
 #[test]

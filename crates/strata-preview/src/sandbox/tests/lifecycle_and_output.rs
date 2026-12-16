@@ -293,6 +293,7 @@ fn private_outputs_secrets_orphan_sweep_and_validation_enforce_safety() {
 fn unavailable_reasons_point_to_diagnostics() {
     for reason in [
         super::super::sandbox_could_not_start(),
+        super::super::sandbox_worker_exited(),
         super::super::sandbox_unavailable("system directories"),
     ] {
         assert!(super::super::points_to_diagnostics(&reason), "{reason}");

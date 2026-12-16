@@ -405,7 +405,7 @@ impl Deletion {
             if let (Some(leftovers), Some(path)) =
                 (self.leftovers.as_mut(), target.location.native_path())
             {
-                leftovers.note(path, result.as_ref().err().map(|error| error.failure));
+                leftovers.note(path, result.as_ref().err());
             }
             chunk_cancelled |= self.record(&target, result).await;
             self.emit_progress_if_due();

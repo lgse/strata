@@ -144,6 +144,7 @@
   "An item named “%{name}” already exists in %{folder}. Redoing the move will overwrite its contents.": "Egy „%{name}” nevű elem már létezik itt: %{folder}. Az áthelyezés ismételt végrehajtása felülírja a tartalmát.",
   "An item named “%{name}” already exists in %{folder}. Replacing it will overwrite its contents.": "Egy „%{name}” nevű elem már létezik itt: %{folder}. A cseréje felülírja a tartalmát.",
   "An item named “%{name}” already exists in %{folder}. A file and a folder can’t replace one another.": "Egy „%{name}” nevű elem már létezik itt: %{folder}. Egy fájl és egy mappa nem cserélheti le egymást.",
+  "An item named “%{name}” already exists in %{folder} as the short name of another item. Replacing it would overwrite that item, so it can only be kept as a copy.": "„%{name}” nevű elem már létezik itt: %{folder}, egy másik elem rövid neveként. A cseréje felülírná azt az elemet, ezért csak másolatként tartható meg.",
   "An item named “%{name}” already exists in %{folder}. Undoing the move will overwrite its contents.": "Egy „%{name}” nevű elem már létezik itt: %{folder}. Az áthelyezés visszavonása felülírja a tartalmát.",
   "An update is available": "Frissítés érhető el",
   "Another install is already running — try again shortly.": "Egy másik telepítés már fut — próbálja újra hamarosan.",

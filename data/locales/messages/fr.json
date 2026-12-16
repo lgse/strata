@@ -144,6 +144,7 @@
   "An item named “%{name}” already exists in %{folder}. Redoing the move will overwrite its contents.": "Un élément nommé « %{name} » existe déjà dans %{folder}. Rétablir le déplacement écrasera son contenu.",
   "An item named “%{name}” already exists in %{folder}. Replacing it will overwrite its contents.": "Un élément nommé « %{name} » existe déjà dans %{folder}. Le remplacer écrasera son contenu.",
   "An item named “%{name}” already exists in %{folder}. A file and a folder can’t replace one another.": "Un élément nommé « %{name} » existe déjà dans %{folder}. Un fichier et un dossier ne peuvent pas se remplacer l’un l’autre.",
+  "An item named “%{name}” already exists in %{folder} as the short name of another item. Replacing it would overwrite that item, so it can only be kept as a copy.": "Un élément nommé « %{name} » existe déjà dans %{folder} en tant que nom court d’un autre élément. Le remplacer écraserait cet élément, il ne peut donc être conservé que sous forme de copie.",
   "An item named “%{name}” already exists in %{folder}. Undoing the move will overwrite its contents.": "Un élément nommé « %{name} » existe déjà dans %{folder}. Annuler le déplacement écrasera son contenu.",
   "An update is available": "Une mise à jour est disponible",
   "Another install is already running — try again shortly.": "Une autre installation est déjà en cours — réessayez dans un instant.",

@@ -33,8 +33,15 @@ use crate::{
     thumbnails::{self, Made},
 };
 
+#[derive(Default)]
+struct FrameGate {
+    open: bool,
+    held: Vec<Sender<()>>,
+}
+
 thread_local! {
-    static FRAME_GATE: RefCell<Option<mpsc::Receiver<()>>> = const { RefCell::new(None) };
+    // A resize restarts the decoder, so one gate has to hold every start of a clip.
+    static FRAME_GATE: RefCell<FrameGate> = RefCell::default();
     static SB_SENDERS: RefCell<Vec<Sender<StoryboardEvent>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -42,7 +49,7 @@ struct PosterHooks(Vec<PathBuf>);
 impl PosterHooks {
     fn new() -> Self {
         clear_storyboard_cache();
-        FRAME_GATE.with_borrow_mut(|s| *s = None);
+        FRAME_GATE.take();
         SB_SENDERS.with_borrow_mut(Vec::clear);
         START_DECODER.set(None);
         START_STORYBOARD.set(None);
@@ -53,7 +60,7 @@ impl Drop for PosterHooks {
     fn drop(&mut self) {
         START_DECODER.set(None);
         START_STORYBOARD.set(None);
-        FRAME_GATE.with_borrow_mut(|s| *s = None);
+        FRAME_GATE.take();
         SB_SENDERS.with_borrow_mut(Vec::clear);
         clear_storyboard_cache();
         for p in &self.0 {
@@ -63,6 +70,13 @@ impl Drop for PosterHooks {
 }
 
 fn gated(w: u32, h: u32, audio: bool, t: u32) -> Result<Session, String> {
+    let (release, held) = mpsc::channel();
+    FRAME_GATE.with_borrow_mut(|gate| {
+        if gate.open {
+            release.send(()).unwrap();
+        }
+        gate.held.push(release);
+    });
     fixtures::gated_stream(
         Header {
             width: w,
@@ -72,7 +86,7 @@ fn gated(w: u32, h: u32, audio: bool, t: u32) -> Result<Session, String> {
             start_tick: t,
             raw_video: false,
         },
-        FRAME_GATE.with_borrow_mut(Option::take).unwrap(),
+        held,
     )
 }
 fn gated_video(_: SandboxedMedia, t: u32) -> Result<Session, String> {
@@ -89,10 +103,17 @@ fn mock_sb(_: SandboxedMedia, _: u32) -> Option<MockStoryboard> {
     SB_SENDERS.with_borrow_mut(|s| s.push(tx));
     Some(MockStoryboard::new(rx, Arc::new(AtomicBool::new(false))))
 }
-fn arm_gate() -> Sender<()> {
-    let (tx, rx) = mpsc::channel();
-    FRAME_GATE.with_borrow_mut(|s| *s = Some(rx));
-    tx
+fn arm_gate() {
+    FRAME_GATE.take();
+}
+fn open_gate() {
+    FRAME_GATE.with_borrow_mut(|gate| {
+        gate.open = true;
+        for release in &gate.held {
+            // A decoder that was restarted no longer listens.
+            let _ = release.send(());
+        }
+    });
 }
 fn wait_thumb(h: &mut Offscreen, name: &str) -> rune::Pixels {
     let find = |h: &Offscreen| {
@@ -141,7 +162,7 @@ hosted_test!(
         );
 
         // 1. Gated video shows cached browser thumbnail as stand-in; frame 1 replaces it.
-        let release = arm_gate();
+        arm_gate();
         START_DECODER.set(Some(gated_video));
         START_STORYBOARD.set(Some(mock_sb));
         select(&mut h, &Location::local(&alpha));
@@ -170,7 +191,7 @@ hosted_test!(
             (thumb.signature(), (16, 9))
         );
 
-        release.send(()).unwrap();
+        open_gate();
         wait_media(&mut h, |s| s.has_frame() && !s.stand_in_shown(), "frame 1");
         assert!(media_state(&h).unwrap().poster().is_none() && !has_element_key(&h, &sk));
 
@@ -213,7 +234,7 @@ hosted_test!(
         ] {
             space(&mut h);
             remember_position(alpha.clone(), pos_us);
-            let _g = arm_gate();
+            arm_gate();
             START_DECODER.set(Some(gated_video));
             space(&mut h);
             answer_media(&mut h, &p, req, "alpha.mp4", "video/mp4", false);
@@ -247,7 +268,7 @@ hosted_test!(
             ),
         ] {
             space(&mut h);
-            let _g = arm_gate();
+            arm_gate();
             START_DECODER.set(Some(dec));
             select(&mut h, &Location::local(dir.path().join(name)));
             focus_view(&mut h);

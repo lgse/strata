@@ -757,6 +757,8 @@ with the placement routine:
   place too.
 - After an unconfirmed placement, the stage is kept, since it may hold the item, and the merge
   fails.
+- A stage that another program removed, replaced or emptied fails the merge before anything in that
+  folder is placed, so a move keeps its source.
 
 Placed folders then get their exact modes, and the empty stage is removed. Nothing is written into
 a live folder except by an exclusive rename, or an exclusive create where nothing can be placed, so
@@ -1263,6 +1265,9 @@ Where the destination is slow to answer, the transfer shows "Preparing items…"
 item count yet, docked for a copy as its progress will be, and its progress then takes that row's
 place at once; the same paste repeated meanwhile is ignored. The prompt asks nothing of a selected
 link the destination is known not to hold, which the paste leaves out.
+vfat also answers to the 8.3 short name of a long-named item (`PROGRA~1.TXT`), which no listing
+shows. Where a name with `~` and a digit finds an item the folder does not list under that name,
+replacing it would overwrite the long-named item, so the prompt offers Keep Both alone and says why.
 
 ### Names a mount refuses anyway
 
@@ -1379,6 +1384,12 @@ GIO decides where Trash is available. It reports Trash as unsupported for:
 - bind mounts of the home filesystem, where the move into the home Trash fails with `EXDEV`.
 
 There, Delete offers permanent deletion and Replace and Merge use the order above.
+
+A FUSE mount can also refuse a step of the Trash protocol. A refusal that names its cause, such as
+`EACCES` or `ENOSYS`, marks the mount as having no Trash at once. GLib reports every errno it does
+not map as a plain failure, which may be a passing fault, so the item stays and the mount is marked
+only when a second operation fails the same way within 60 seconds. A batch counts once. An item that
+does reach Trash clears the mark.
 
 Folders opened through `admin://` have no Trash either. GVfs's admin backend reports
 `access::can-trash` but has no trash operation, so Strata treats Trash as unavailable there before

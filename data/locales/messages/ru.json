@@ -144,6 +144,7 @@
   "An item named “%{name}” already exists in %{folder}. Redoing the move will overwrite its contents.": "Элемент «%{name}» уже существует в %{folder}. При повторе перемещения его содержимое будет перезаписано.",
   "An item named “%{name}” already exists in %{folder}. Replacing it will overwrite its contents.": "Элемент «%{name}» уже существует в %{folder}. При замене его содержимое будет перезаписано.",
   "An item named “%{name}” already exists in %{folder}. A file and a folder can’t replace one another.": "Элемент «%{name}» уже существует в %{folder}. Файл и папка не могут заменить друг друга.",
+  "An item named “%{name}” already exists in %{folder} as the short name of another item. Replacing it would overwrite that item, so it can only be kept as a copy.": "Элемент с именем «%{name}» уже существует в %{folder} как короткое имя другого элемента. Замена перезаписала бы тот элемент, поэтому его можно сохранить только как копию.",
   "An item named “%{name}” already exists in %{folder}. Undoing the move will overwrite its contents.": "Элемент «%{name}» уже существует в %{folder}. При отмене перемещения его содержимое будет перезаписано.",
   "An update is available": "Доступно обновление",
   "Another install is already running — try again shortly.": "Уже выполняется другая установка — повторите попытку чуть позже.",

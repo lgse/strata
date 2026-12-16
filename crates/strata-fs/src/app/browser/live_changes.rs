@@ -156,13 +156,7 @@ impl Browser {
         queued
             .into_iter()
             .filter_map(|(depth, changes)| {
-                let ready: Vec<_> = changes
-                    .into_iter()
-                    .filter_map(|(watched, change)| {
-                        self.queue_loading_change(depth, &watched, change)
-                            .map(|change| (watched, change))
-                    })
-                    .collect();
+                let ready = self.queue_loading_changes(depth, changes);
                 (!ready.is_empty()).then_some((depth, ready))
             })
             .collect()

@@ -26,6 +26,12 @@ pub const GLYPH: &str = "glyph";
 /// The key of an optional corner badge over the part.
 pub const BADGE: &str = "badge";
 
+/// The key of a symbolic link's emblem over the part.
+pub const SYMLINK: &str = "symlink";
+
+/// Thickens the emblem's arrow so it reads at list-row size, about 10 pt across.
+const SYMLINK_STROKE: f32 = 1.8;
+
 /// Corner badge side for a `points × points` slot, matching Strata's `ThumbnailSlot`
 /// while staying smaller than the slot itself at small text sizes.
 pub(crate) fn badge_size(points: f32) -> f32 {
@@ -56,6 +62,46 @@ pub(crate) fn overlay_badge(
         node = node.opacity(opacity);
     }
     el.child(node)
+}
+
+/// Overlays a link's emblem in the bottom-left corner of a `(inset, slot_points)` box,
+/// clear of [`overlay_badge`]'s corner.
+pub(crate) fn overlay_symlink(
+    el: El,
+    entry: Entry<'_>,
+    look: &Look,
+    (inset, slot_points): (f32, f32),
+    opacity: f32,
+) -> El {
+    if !entry.kind.is_symlink() {
+        return el;
+    }
+    let size = badge_size(slot_points);
+    let mut node = symlink_emblem(look, size).absolute(inset, inset + slot_points - size);
+    if opacity < 1.0 {
+        node = node.opacity(opacity);
+    }
+    el.child(node)
+}
+
+pub(crate) fn symlink_emblem(look: &Look, size: f32) -> El {
+    let accent = look.kit.c.icon_accent;
+    let ring = look.kit.alpha(look.kit.c.bg_base, 1.0);
+    rune::el()
+        .key(SYMLINK)
+        .w(size)
+        .h(size)
+        .center()
+        .radius(size / 2.0)
+        .fill(accent)
+        .outline((size * 0.1).max(1.0), 0.0, ring)
+        .a11y_hidden()
+        .child(
+            icon(look.icon(IconName::Symlink), size)
+                .icon_stroke_scale(SYMLINK_STROKE)
+                .color(look.ink_on(accent))
+                .a11y_hidden(),
+        )
 }
 
 type BadgeAccess<S> = (fn(&S, EntryId) -> u64, fn(&S, EntryId) -> Option<Pixels>);
@@ -166,6 +212,7 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                 badge
                     .map_or(0, |(ver, _)| ver(s, rcx.entry.id))
                     .hash(&mut h);
+                rcx.entry.kind.is_symlink().hash(&mut h);
                 h.finish()
             },
             move |s: &S, rcx: &RowCx<'_>| {
@@ -191,7 +238,9 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                         .child(glyph),
                 };
                 let px = badge.and_then(|(_, px_fn)| px_fn(s, rcx.entry.id));
-                dim_hidden(overlay_badge(built, px, (0.0, points), 1.0), rcx)
+                let built = overlay_badge(built, px, (0.0, points), 1.0);
+                let built = overlay_symlink(built, rcx.entry, rcx.look, (0.0, points), 1.0);
+                dim_hidden(built, rcx)
             },
         )
     }
