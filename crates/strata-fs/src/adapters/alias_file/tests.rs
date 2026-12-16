@@ -167,10 +167,11 @@ fn resolve_alias_maps_volume_target_onto_local_share() {
 fn resolve_alias_finds_composed_names_from_decomposed_components() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let share = tmp.path().join("Share");
-    let composed = share.join("Caf\u{e9}");
+    let decomposed = "Cafe\u{301}";
+    let composed = share.join(decomposed.nfc().collect::<String>());
     fs::create_dir_all(&composed).expect("create composed target");
     let alias = share.join("x");
-    fs::write(&alias, bookmark_bytes("/Volumes/Share", &["Cafe\u{301}"])).expect("write alias");
+    fs::write(&alias, bookmark_bytes("/Volumes/Share", &[decomposed])).expect("write alias");
 
     assert_eq!(resolve_alias(&alias), AliasTarget::Folder(composed));
 }
