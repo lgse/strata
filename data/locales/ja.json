@@ -949,6 +949,7 @@
   "The device started, but no mountable volume appeared.": "デバイスは起動しましたが、マウント可能なボリュームがありません。",
   "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.": "ドライブは読み取り専用です。取り出さずに取り外した場合は、エラーのチェックが必要なことがあります。",
   "The disk quota has been exceeded": "ディスククォータを超えました",
+  "The target of this alias could not be found": "このエイリアスのターゲットが見つかりませんでした",
   "The download stopped unexpectedly. Try again.": "ダウンロードが予期せず停止しました。もう一度お試しください。",
   "The dropped content is too large": "ドロップした内容が大きすぎます",
   "The file does not match the selected filter": "ファイルが選択したフィルターに一致しません",

@@ -949,6 +949,7 @@
   "The device started, but no mountable volume appeared.": "Thiết bị đã khởi động nhưng không xuất hiện phân vùng có thể gắn kết.",
   "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.": "Ổ đĩa chỉ đọc. Nếu ổ đã bị rút ra mà chưa được ngắt kết nối an toàn, có thể cần kiểm tra lỗi ổ đĩa.",
   "The disk quota has been exceeded": "Đã vượt quá hạn mức ổ đĩa",
+  "The target of this alias could not be found": "Không tìm thấy mục tiêu của bí danh này",
   "The download stopped unexpectedly. Try again.": "Quá trình tải xuống dừng đột ngột. Hãy thử lại.",
   "The dropped content is too large": "Nội dung được thả quá lớn",
   "The file does not match the selected filter": "Tệp không khớp với bộ lọc đã chọn",
