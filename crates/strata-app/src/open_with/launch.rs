@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use gio::prelude::*;
 use strata_core::{
@@ -10,7 +14,8 @@ use strata_core::{
 };
 use strata_fs::{
     adapters::{
-        AliasTarget, CONTENT_TYPE_ATTRIBUTES, content_type_of, gio_file_for_location, resolve_alias,
+        AliasTarget, CONTENT_TYPE_ATTRIBUTES, content_type_of, gio_file_for_location,
+        location_for_file, resolve_alias,
     },
     child_environment::restore_launch_context,
     services::{WebLink, has_link_extension},
@@ -32,10 +37,21 @@ pub(crate) const ADMINISTRATOR_OPEN_REFUSAL: &str = "Other applications can't op
 
 const RECENTLY_USED_XBEL: &str = "recently-used.xbel";
 
+/// Backends whose FUSE path is probed for a Finder alias. Others, such as MTP, may download the
+/// whole file to read its first bytes.
+const ALIAS_SHARE_SCHEMES: [&str; 6] = ["smb", "afp", "sftp", "dav", "davs", "nfs"];
+
 #[derive(Clone, Copy)]
 pub(super) struct LaunchBatch<'a> {
     pub(super) files: &'a [gio::File],
     pub(super) content_types: &'a [String],
+}
+
+enum AliasLaunch {
+    Open,
+    Navigate(Location),
+    OpenTarget(Location),
+    Broken,
 }
 
 struct OpenRequest {
@@ -77,39 +93,63 @@ pub(crate) fn open_location_at(app: &mut App, location: &Location, position: Opt
         context: launch_context(),
     };
     let later = app.open_with.later.clone();
-    let Some(path) = location.native_path().map(Path::to_path_buf) else {
-        glib::MainContext::default().spawn_local(async move {
-            open_resolved_file(request, later).await;
-        });
-        return;
-    };
+    let native = location.native_path().map(PathBuf::from);
+    let file = request.file.clone();
     glib::MainContext::default().spawn_local(async move {
-        let probe = gio::spawn_blocking(move || resolve_alias(&path)).await;
-        match probe {
-            Ok(AliasTarget::Folder(target)) => {
-                let destination = Location::local(target);
-                later.then(move |app, tx| {
-                    app.browser.navigate(destination);
-                    shell::settle(app, tx);
-                    true
-                });
+        let launch = gio::spawn_blocking(move || alias_launch(native, &file)).await;
+        match launch.unwrap_or(AliasLaunch::Open) {
+            AliasLaunch::Open => open_resolved_file(request, later).await,
+            AliasLaunch::OpenTarget(target) => {
+                let request = OpenRequest {
+                    file: gio_file_for_location(&target),
+                    location: target,
+                    ..request
+                };
+                open_resolved_file(request, later).await;
             }
-            Ok(AliasTarget::Broken) => {
-                later.then(|app, tx| {
-                    error_dialog::show(
-                        app,
-                        Error::new(
-                            tr("Unable to open item"),
-                            tr("The target of this alias could not be found"),
-                        ),
-                    );
-                    shell::settle(app, tx);
-                    true
-                });
-            }
-            _ => open_resolved_file(request, later).await,
+            AliasLaunch::Navigate(destination) => later.then(move |app, tx| {
+                app.browser.navigate(destination);
+                shell::settle(app, tx);
+                true
+            }),
+            AliasLaunch::Broken => later.then(|app, tx| {
+                error_dialog::show(
+                    app,
+                    Error::new(
+                        tr("Unable to open item"),
+                        tr("The target of this alias could not be found"),
+                    ),
+                );
+                shell::settle(app, tx);
+                true
+            }),
         }
     });
+}
+
+/// Resolves a Finder alias, reading a network share through its gvfs FUSE path.
+fn alias_launch(native: Option<PathBuf>, file: &gio::File) -> AliasLaunch {
+    let path = native.or_else(|| {
+        ALIAS_SHARE_SCHEMES
+            .iter()
+            .any(|scheme| file.has_uri_scheme(scheme))
+            .then(|| file.path())
+            .flatten()
+    });
+    let Some(path) = path else {
+        return AliasLaunch::Open;
+    };
+    let located = |target: PathBuf| location_for_file(&gio::File::for_path(target));
+    match resolve_alias(&path) {
+        AliasTarget::NotAlias => AliasLaunch::Open,
+        AliasTarget::Folder(target) => {
+            located(target).map_or(AliasLaunch::Broken, AliasLaunch::Navigate)
+        }
+        AliasTarget::File(target) => {
+            located(target).map_or(AliasLaunch::Broken, AliasLaunch::OpenTarget)
+        }
+        AliasTarget::Broken => AliasLaunch::Broken,
+    }
 }
 
 fn can_confirm_executable(file: &gio::File, location: &Location, executable: bool) -> bool {
