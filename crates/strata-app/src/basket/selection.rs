@@ -77,6 +77,10 @@ impl Basket {
             .iter()
             .any(|item| item.entry.location == *location)
     }
+
+    fn location_set(&self) -> HashSet<&Location> {
+        self.items.iter().map(|item| &item.entry.location).collect()
+    }
 }
 
 pub(super) fn clear_fills(app: &mut App) {
@@ -84,27 +88,13 @@ pub(super) fn clear_fills(app: &mut App) {
     let shown = shell::tabs::shown_tab(app);
     let touched = std::mem::take(&mut app.basket.touched_tabs);
     for &tab in shell::tabs::tabs(app) {
-        if tab == shown {
+        if tab == shown || !touched.contains(&tab) {
             continue;
         }
-        let Some(browser) = shell::tabs::tab_browser(app, tab) else {
-            continue;
-        };
-        if touched.contains(&tab) || browser_has_basket_fill(browser, &app.basket) {
+        if let Some(browser) = shell::tabs::tab_browser(app, tab) {
             clear_browser_fills(browser);
         }
     }
-}
-
-fn browser_has_basket_fill(browser: &Browser, basket: &Basket) -> bool {
-    (0..)
-        .take_while(|&depth| browser.location_at(depth).is_some())
-        .any(|depth| {
-            browser
-                .filled_entries(depth)
-                .iter()
-                .any(|entry| basket.contains(&entry.location))
-        })
 }
 
 fn clear_browser_fills(browser: &Browser) {
@@ -115,13 +105,10 @@ pub(super) fn sync_all_fills(app: &App) {
     sync_browser_fills(&app.browser, &app.basket);
     let shown = shell::tabs::shown_tab(app);
     for &tab in shell::tabs::tabs(app) {
-        if tab == shown {
+        if tab == shown || !app.basket.touched_tabs.contains(&tab) {
             continue;
         }
-        let Some(browser) = shell::tabs::tab_browser(app, tab) else {
-            continue;
-        };
-        if app.basket.touched_tabs.contains(&tab) || browser_has_basket_fill(browser, &app.basket) {
+        if let Some(browser) = shell::tabs::tab_browser(app, tab) {
             sync_browser_fills(browser, &app.basket);
         }
     }
@@ -157,9 +144,12 @@ pub(crate) fn toggle(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     };
     let was_selecting = app.basket.selecting;
-    let target = app.browser.cursor_entry(pane.depth);
+    let target = visible_cursor_entry(app, &pane);
     if !tenxer::run_collection_command(app, Command::ToggleAdvance, tx) {
         return false;
+    }
+    if target.is_none() {
+        return true;
     }
     shell::publish(app);
     let filled = app.browser.filled_entries(pane.depth);
@@ -167,15 +157,16 @@ pub(crate) fn toggle(app: &mut App, tx: &mut Tx) -> bool {
         && let Some(entry) = target
         && app.basket.contains(&entry.location)
     {
-        super::forget_locations(app, &[entry.location]);
+        super::remove_exact(app, &entry.location);
         sync_fill(app, pane.depth);
     } else if !filled.is_empty() {
         app.basket.selecting = true;
-        app.basket.extend(filled.clone());
-        let needs_sync = !was_selecting
-            || filled
-                .iter()
-                .any(|entry| !app.basket.contains(&entry.location));
+        let filled_locations: Vec<Location> = filled.iter().map(|e| e.location.clone()).collect();
+        app.basket.extend(filled);
+        let needs_sync = !was_selecting || {
+            let staged = app.basket.location_set();
+            filled_locations.iter().any(|loc| !staged.contains(loc))
+        };
         if needs_sync {
             sync_fill(app, pane.depth);
         }
@@ -185,6 +176,18 @@ pub(crate) fn toggle(app: &mut App, tx: &mut Tx) -> bool {
         app.basket.pane = Pane::current(app);
     }
     true
+}
+
+fn visible_cursor_entry(app: &App, pane: &Pane) -> Option<FileEntry> {
+    let target = app.browser.cursor_entry(pane.depth)?;
+    if !pane.filtering {
+        return Some(target);
+    }
+    let displayed = filter::targets::displayed_at(app, pane.depth).unwrap_or_default();
+    displayed
+        .iter()
+        .any(|entry| entry.location == target.location)
+        .then_some(target)
 }
 
 // Keep the cross-folder selection in sync with folder revisits and non-Space pane edits.
@@ -243,7 +246,7 @@ fn reconcile_pane(app: &mut App, pane: Pane) -> bool {
     });
     let removed = app.basket.items.len() != before;
     let added = if !filled.is_empty() {
-        app.basket.add_entries(filled.clone())
+        app.basket.add_entries(filled)
     } else {
         false
     };
@@ -254,16 +257,21 @@ fn reconcile_pane(app: &mut App, pane: Pane) -> bool {
         app.basket.changed();
     }
     if app.basket.selecting {
-        if filled
-            .iter()
-            .any(|entry| !app.basket.contains(&entry.location))
-        {
+        let needs_sync = {
+            let staged = app.basket.location_set();
+            filled_set.iter().any(|loc| !staged.contains(loc))
+        };
+        if needs_sync {
             sync_fill(app, pane.depth);
         }
         app.basket.touched_tabs.insert(pane.tab);
         app.basket.pane = Pane::current(app);
     }
     removed || added
+}
+
+fn is_flattened(folder: &Location) -> bool {
+    folder.is_recent_location() || folder.is_camera_photo_root()
 }
 
 fn pane_contains(
@@ -279,7 +287,7 @@ fn pane_contains(
     if let Some(displayed) = displayed {
         return displayed.contains(&entry.location);
     }
-    if folder.is_recent_location() {
+    if is_flattened(folder) {
         browser
             .resolve_entry_at(pane.depth, 0, &entry.location)
             .is_some()
@@ -299,11 +307,11 @@ fn sync_browser_fill_at(browser: &Browser, basket: &Basket, depth: usize) -> boo
     let show_hidden = browser
         .requested_column_preferences(depth)
         .is_some_and(|prefs| prefs.show_hidden);
-    let recent = folder.is_recent_location();
+    let flattened = is_flattened(&folder);
     let positions: Vec<_> = basket
         .items
         .iter()
-        .filter(|item| recent || item.entry.location.parent().as_ref() == Some(&folder))
+        .filter(|item| flattened || item.entry.location.parent().as_ref() == Some(&folder))
         .filter_map(|item| browser.resolve_entry_at(depth, 0, &item.entry.location))
         .filter(|(_, entry)| show_hidden || !entry.is_hidden)
         .map(|(position, _)| position)

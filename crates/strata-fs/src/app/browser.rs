@@ -313,6 +313,10 @@ pub enum BrowserEvent {
         location: Location,
         trash_identity: Option<ItemIdentity>,
     },
+    /// A directory monitor reported `location` removed or moved away outside this browser.
+    ExternalItemRemoved {
+        location: Location,
+    },
     /// An item an operation of this browser brought back from Trash to `location`.
     ItemRestored {
         location: Location,
@@ -342,6 +346,8 @@ pub enum BrowserEvent {
         succeeded: bool,
         /// Items a trash undo put back in the still-active folder.
         reselect: Vec<Location>,
+        /// Source locations (such as Trash entries) that were successfully restored.
+        restored_sources: Vec<Location>,
     },
     OperationFailed {
         message: String,

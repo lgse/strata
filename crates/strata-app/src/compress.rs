@@ -194,13 +194,14 @@ pub(crate) enum CompressAttempt {
     Started,
 }
 
-fn shares_parent(entries: &[FileEntry]) -> bool {
-    let Some(parent) = entries.first().and_then(|entry| entry.location.parent()) else {
-        return false;
-    };
-    entries
-        .iter()
-        .all(|entry| entry.location.parent().as_ref() == Some(&parent))
+fn distinct_names(entries: &[FileEntry]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(entries.len());
+    entries.iter().all(|entry| {
+        entry
+            .location
+            .file_name()
+            .is_some_and(|name| seen.insert(name))
+    })
 }
 
 pub(crate) fn open_for_focus(app: &mut App) -> CompressAttempt {
@@ -208,7 +209,7 @@ pub(crate) fn open_for_focus(app: &mut App) -> CompressAttempt {
     if entries.is_empty() {
         return CompressAttempt::Nothing;
     }
-    if !shares_parent(&entries)
+    if !distinct_names(&entries)
         || entries
             .iter()
             .any(|entry| entry.location.native_path().is_none())
@@ -225,7 +226,7 @@ fn compress(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
         _ => target_entries(app, &call.on),
     };
     if !entries.is_empty()
-        && shares_parent(&entries)
+        && distinct_names(&entries)
         && entries
             .iter()
             .all(|entry| entry.location.native_path().is_some())

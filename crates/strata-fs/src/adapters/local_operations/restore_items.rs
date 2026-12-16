@@ -121,10 +121,10 @@ pub(super) fn restore(request: RestoreRequest, emit: Rc<dyn Fn(OperationEvent)>)
                 };
                 affected_locations.extend(affected);
                 completed += 1;
-                let restored_location = match result {
+                let (restored_location, source_location) = match result {
                     Err(error) if was_cancelled(&error) => {
                         cut_off.push(source(&entry));
-                        None
+                        (None, None)
                     }
                     Err(error) => {
                         errors.push(item_error(
@@ -132,7 +132,7 @@ pub(super) fn restore(request: RestoreRequest, emit: Rc<dyn Fn(OperationEvent)>)
                             crate::services::gio_error_detail(&error),
                         ));
                         failed_locations.push(source(&entry));
-                        None
+                        (None, None)
                     }
                     Ok((report, identity, destination)) => {
                         if !report.is_empty() {
@@ -141,14 +141,15 @@ pub(super) fn restore(request: RestoreRequest, emit: Rc<dyn Fn(OperationEvent)>)
                                 report,
                             });
                         }
-                        restored_locations.push(source(&entry));
+                        let source_location = source(&entry);
+                        restored_locations.push(source_location.clone());
                         emit(OperationEvent::ItemRestored {
                             request_id: request.id,
                             location: destination.clone(),
                             identity,
                         });
                         restored.push(destination.clone());
-                        Some(destination)
+                        (Some(destination), Some(source_location))
                     }
                 };
                 emit(OperationEvent::RestoreProgress {
@@ -156,6 +157,7 @@ pub(super) fn restore(request: RestoreRequest, emit: Rc<dyn Fn(OperationEvent)>)
                     completed,
                     total,
                     restored_location,
+                    source_location,
                 });
             }
             if !cut_off.is_empty() || operation_cancellable.is_cancelled() {

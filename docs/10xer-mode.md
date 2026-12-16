@@ -47,10 +47,11 @@ stay saved. While the mode is on they are unused, and those Settings rows show
 **Mirror columns selection** stays in effect and drives the Columns cursor.
 
 Leaving the mode clears footer prompts (including typed credentials), chords,
-find highlights, retained filters/search results, a keyboard folder peek, and
-preview keyboard ownership in every open browser window. It leaves the ordinary
-listing's filled selection, any Miller column already opened, and any open preview
-intact. Default **Ctrl+F** again follows
+find highlights, retained filters/search results, a keyboard folder peek,
+any active cross-folder **Space** selection (restoring any previously staged
+default-mode basket), and preview keyboard ownership in every open browser
+window. It leaves an ordinary single-folder filled selection, any Miller column
+already opened, and any open preview intact. Default **Ctrl+F** again follows
 the saved **Include subfolders** preference; a previous **s** search does not
 force it to recurse.
 
@@ -346,7 +347,8 @@ lists **; .**, this command, **; c**, **; e**, **; E**, **; s**, and **; b**. In
 single selected folder.
 
 **; c** opens the Compress dialog for the fill, or the cursor item when nothing
-is filled; items without a local path flash `Can’t compress these items`.
+is filled; items without a local path or with duplicate names across folders
+flash `Can’t compress these items`.
 **; e** extracts the fill, or the cursor item when nothing is filled, as the
 context menu's **Extract here** does: each archive beside itself, one after
 another, with the results selected (see [Several archives at
@@ -396,9 +398,11 @@ one afterwards reverses what is actually applied. **.** / **Ctrl+H** /
 **Ctrl+.** change the saved hidden-files preference in every window, including
 over **f** results; clearing a filter never reveals hidden files on its own.
 
-**y** / **x** / **d** / **D** / **M** / **C** / **c c** / **c n** / **Alt+Enter** / **; s** use the
-active cross-folder selection in folder listings. Without one, they take
-the focused pane's fill or its cursor item when nothing is filled. Search
+**y** / **x** / **d** / **D** / **M** / **C** / **c c** / **c n** / **Alt+Enter** use the
+active cross-folder selection in folder listings; without one, they take
+the focused pane's fill or its cursor item when nothing is filled. **; s** also
+uses the active cross-folder selection when present, or the focused pane's fill,
+and falls back to the keyboard-focused folder when nothing is filled. Search
 results use their own selection. A
 hovered row, a parent folder, and a Miller column's open-path marker are never
 targets. **y** and **Ctrl+C** show the copy icon on those items, and **x** and

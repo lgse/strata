@@ -217,6 +217,8 @@ impl Part for Tenxer {
             shell::live_keys(app);
             shell::sync_preserve_fill_on_removal(app, enabled);
             crate::preview::sync_media_keys(app);
+            crate::basket::on_mode_change(app, enabled);
+            changed = true;
         }
         if app.tenxer.was_enabled && !enabled {
             end_session(app, tx);
@@ -305,6 +307,7 @@ pub(crate) fn set_mode(app: &mut App, enabled: bool, tx: &mut Tx) {
     shell::live_keys(app).follow(shell::preferences(app));
     shell::sync_preserve_fill_on_removal(app, enabled);
     crate::preview::sync_media_keys(app);
+    crate::basket::on_mode_change(app, enabled);
     if enabled {
         crate::tenxer_fx::trigger(app, tx);
     } else {
@@ -316,7 +319,7 @@ pub(crate) fn set_mode(app: &mut App, enabled: bool, tx: &mut Tx) {
 /// Ends an active 10xer session when leaving 10xer mode (`end_tenxer_session`).
 pub(crate) fn end_session(app: &mut App, tx: &mut Tx) {
     app.tenxer.was_enabled = false;
-    crate::basket::clear_selection(app);
+    crate::basket::on_mode_change(app, false);
     cancel_chord(app);
     crate::open_with::cancel_target_lookup(app);
     crate::peek::close(app);

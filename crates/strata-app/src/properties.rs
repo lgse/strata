@@ -277,10 +277,19 @@ fn size_command(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
 /// Opens Properties for the selection, or for the keyboard-focused folder when nothing is
 /// selected; `false` when that folder has no size to show.
 pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
-    if let Some((selected, depth)) = filter::targets::selected_with_depth(app)
-        && !selected.is_empty()
-    {
-        show_entries(app, selected, depth);
+    if let Some((selected, depth)) = filter::targets::selected_with_depth(app) {
+        if !selected.is_empty() {
+            show_entries(app, selected, depth);
+            return true;
+        }
+        let folder = app
+            .browser
+            .location_at(depth)
+            .filter(|folder| !folder.is_recent_location());
+        let Some(folder) = folder else {
+            return false;
+        };
+        show_location(app, folder, Some(depth));
         return true;
     }
     shell::publish(app);

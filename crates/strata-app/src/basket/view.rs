@@ -6,10 +6,7 @@ use strata_components::{
     dialog::{Focus, MESSAGE_WIDTH, StrataDialog},
     footer,
 };
-use strata_core::{
-    i18n::{count, tr},
-    model::Location,
-};
+use strata_core::i18n::{count, tr};
 use strata_desktop::keys::{self, Keys, bindings::SPACE};
 use strata_kit::icons::IconName;
 
@@ -45,29 +42,25 @@ pub(crate) fn counter(app: &App) -> Option<El> {
     Some(buttons::on_return("header-basket", button))
 }
 
-fn remove_item(app: &mut App, index: usize, location: &Location, tx: &mut Tx) {
-    let basket = &mut app.basket;
-    let matches = basket
-        .items
-        .get(index)
-        .is_some_and(|item| &item.entry.location == location);
-    if !matches {
+fn remove_item(app: &mut App, id: u64, tx: &mut Tx) {
+    let Some(index) = app.basket.items.iter().position(|item| item.id == id) else {
         return;
-    }
-    if basket.items.len() == 1 {
+    };
+    if app.basket.items.len() == 1 {
         clear(app);
         return;
     }
-    let remaining = basket.items.len() - 1;
-    basket.items.remove(index);
-    basket.pane = None;
-    basket.changed();
+    let remaining = app.basket.items.len() - 1;
+    app.basket.items.remove(index);
+    app.basket.pane = None;
+    app.basket.changed();
     if app.basket.selecting {
         super::selection::sync_all_fills(app);
     }
     if tx.by_keys() {
         let next = index.min(remaining - 1);
-        tx.focus(format!("basket-remove-{next}"), true);
+        let next_id = app.basket.items[next].id;
+        tx.focus(format!("basket-remove-{next_id}"), true);
     }
 }
 
@@ -92,7 +85,7 @@ fn item_row(app: &App, index: usize, height: f32) -> El {
         name = &item.entry.display_name
     )
     .into_owned();
-    let location = item.entry.location.clone();
+    let id = item.id;
     let details = col()
         .grow(1.0)
         .min_w(0.0)
@@ -115,7 +108,7 @@ fn item_row(app: &App, index: usize, height: f32) -> El {
         .control_size(ControlSize::Small)
         .label(remove.clone())
         .help(remove)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| remove_item(app, index, &location, tx))
+        .on_press_tx(move |app: &mut App, tx: &mut Tx| remove_item(app, id, tx))
         .build(kit)
         .description(parent);
     row()
@@ -135,7 +128,7 @@ fn item_row(app: &App, index: usize, height: f32) -> El {
                 .font(kit.ty.small)
                 .color(kit.c.text_muted)
         }))
-        .child(buttons::on_return(format!("basket-remove-{index}"), button))
+        .child(buttons::on_return(format!("basket-remove-{id}"), button))
 }
 
 fn list(app: &App) -> El {
@@ -151,7 +144,7 @@ fn list(app: &App) -> El {
         .virtual_rows(
             basket.items.len(),
             height,
-            |_: &App, index| format!("basket-item-{index}").into(),
+            |app: &App, index| format!("basket-item-{}", app.basket.items[index].id).into(),
             move |app: &App, index| item_row(app, index, height),
         )
         .virtual_rows_version(basket.revision);
@@ -211,7 +204,9 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
             )
             .primary(tr("Copy to…"), |app| choose(app, false));
     }
-    if let Some(view) = shell::view_focus(app) {
+    if basket.items.is_empty()
+        && let Some(view) = shell::view_focus(app)
+    {
         dialog = dialog.return_focus(view);
     }
     dialog.build(&app.look, frame.layer);

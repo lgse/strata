@@ -149,6 +149,7 @@ impl NavigationState {
             return None;
         }
         let cursor = column.selected.unwrap_or(0);
+        column.pending_selection.clear();
         adopt_selected_positions(column, positions.to_vec(), true);
         if !column.entries.is_empty() {
             column.selected = Some(cursor.min(column.entries.len() - 1));
@@ -162,6 +163,7 @@ impl NavigationState {
     pub fn clear_pane_fills(&mut self) -> Vec<(usize, usize)> {
         let mut cleared = Vec::new();
         for (depth, column) in self.columns.iter_mut().enumerate() {
+            column.pending_selection.clear();
             if column.selection_is_empty() {
                 continue;
             }

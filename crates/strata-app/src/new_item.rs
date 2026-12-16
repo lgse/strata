@@ -230,9 +230,16 @@ fn create_for_selection(app: &mut App, tx: &mut Tx) -> bool {
     let Some(depth) = column(app, &On::Focus) else {
         return false;
     };
+    let Some(parent) = app.browser.location_at(depth) else {
+        return false;
+    };
     shell::publish(app);
-    let entries = app.browser.filled_entries(depth);
-    !entries.is_empty() && begin_group(app, depth, &entries, tx)
+    let entries = crate::basket::targets(app, &On::Focus)
+        .unwrap_or_else(|| app.browser.filled_entries(depth));
+    let shares_parent = entries
+        .iter()
+        .all(|entry| entry.location.parent().as_ref() == Some(&parent));
+    !entries.is_empty() && shares_parent && begin_group(app, depth, &entries, tx)
 }
 
 fn begin_group(app: &mut App, depth: usize, entries: &[FileEntry], tx: &mut Tx) -> bool {
@@ -243,7 +250,6 @@ fn begin_group(app: &mut App, depth: usize, entries: &[FileEntry], tx: &mut Tx) 
     if search_shown || entries.is_empty() {
         return false;
     }
-    crate::basket::clear_selection(app);
     let move_sources = entries.iter().map(|entry| entry.location.clone()).collect();
     start_pending(
         app,

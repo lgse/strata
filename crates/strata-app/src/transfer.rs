@@ -305,7 +305,8 @@ fn queue_transfer_event(
     later: &Later<App>,
 ) -> bool {
     match event {
-        BrowserEvent::ItemRemoved { location, .. } => {
+        BrowserEvent::ItemRemoved { location, .. }
+        | BrowserEvent::ExternalItemRemoved { location } => {
             crate::basket::broadcast_forget_locations(std::slice::from_ref(location));
             true
         }
@@ -417,10 +418,13 @@ fn queue_removal_event(
         BrowserEvent::RestorationFinished {
             succeeded,
             reselect,
+            restored_sources,
         } => {
+            if !restored_sources.is_empty() {
+                crate::basket::broadcast_forget_locations(restored_sources);
+            }
             let (succeeded, reselect) = (*succeeded, reselect.clone());
             queue_for_tab(later, tab, move |app, tx| {
-                crate::trash::restore::on_finished(app, tab, succeeded);
                 let finished = dock::on_removal_finished(app, tab, None, succeeded, tx);
                 if shell::tabs::shown_tab(app) == tab {
                     reveal::reselect(app, reselect);

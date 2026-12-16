@@ -6,7 +6,7 @@ mod selection;
 mod tests;
 mod view;
 
-use std::collections::HashSet;
+use std::{cell::RefCell, collections::HashSet};
 
 use rune::Tx;
 use strata_core::model::{FileEntry, Location, MetadataValue};
@@ -27,19 +27,23 @@ pub(crate) use selection::{clear_selection, targets, toggle};
 pub(crate) use view::counter;
 
 struct Item {
+    id: u64,
     entry: FileEntry,
     folder: bool,
     size: Option<measure::Size>,
 }
 
-impl From<FileEntry> for Item {
-    fn from(entry: FileEntry) -> Self {
+impl Item {
+    fn new(id: u64, entry: FileEntry) -> Self {
         let folder = entry.is_directory() && !entry.is_symbolic_link();
         let size = match entry.size {
-            MetadataValue::Known(bytes) if !folder => Some(measure::Size::known(bytes)),
+            MetadataValue::Known(bytes) if !folder && !entry.is_symbolic_link() => {
+                Some(measure::Size::known(bytes))
+            }
             _ => None,
         };
         Self {
+            id,
             entry,
             folder,
             size,
@@ -49,6 +53,8 @@ impl From<FileEntry> for Item {
 
 pub(crate) struct Basket {
     items: Vec<Item>,
+    stashed: Vec<Item>,
+    next_item_id: u64,
     open: bool,
     mounted: bool,
     selecting: bool,
@@ -68,6 +74,8 @@ impl Part for Basket {
     fn new(setup: &Setup<'_>) -> Self {
         Self {
             items: Vec::new(),
+            stashed: Vec::new(),
+            next_item_id: 0,
             open: false,
             mounted: false,
             selecting: false,
@@ -106,7 +114,7 @@ impl Part for Basket {
             Stage::FileCommands,
             &[OPEN_BASKET.ignoring(Modifiers::empty())],
         )
-        .when(|_, at| !at.text() && !at.within("preview"))]),
+        .when(|_, at| !at.text())]),
     ];
 }
 
@@ -128,8 +136,24 @@ pub(crate) fn open(app: &mut App) {
     }
     app.basket.open = true;
     app.basket.mounted = true;
-    if app.basket.selecting {
-        app.basket.measure();
+    app.basket.invalidate_stale_measurements();
+    app.basket.measure();
+}
+
+/// Keeps Default-mode explicit staging separate from 10xer transient Space selection.
+pub(crate) fn on_mode_change(app: &mut App, tenxer: bool) {
+    if tenxer {
+        if !app.basket.selecting && !app.basket.items.is_empty() {
+            app.basket.stashed = std::mem::take(&mut app.basket.items);
+            app.basket.open = false;
+            app.basket.changed();
+        }
+        return;
+    }
+    selection::clear_selection(app);
+    if !app.basket.stashed.is_empty() {
+        app.basket.items = std::mem::take(&mut app.basket.stashed);
+        app.basket.changed();
     }
 }
 
@@ -148,10 +172,32 @@ fn clear(app: &mut App) {
     app.basket.changed();
 }
 
+pub(super) fn remove_exact(app: &mut App, location: &Location) -> bool {
+    let before = app.basket.items.len();
+    app.basket
+        .items
+        .retain(|item| item.entry.location != *location);
+    if app.basket.items.len() == before {
+        return false;
+    }
+    app.basket.pane = None;
+    if app.basket.selecting {
+        if app.basket.items.is_empty() {
+            selection::clear_fills(app);
+        } else {
+            selection::sync_all_fills(app);
+        }
+    }
+    app.basket.changed();
+    true
+}
+
 pub(crate) fn forget_locations(app: &mut App, moved: &[Location]) -> bool {
     let was_selecting = app.basket.selecting;
-    if !app.basket.remove_moved(moved) {
-        return false;
+    let active_changed = app.basket.remove_moved(moved);
+    let stashed_changed = remove_moved_from(&mut app.basket.stashed, moved);
+    if !active_changed {
+        return stashed_changed;
     }
     if was_selecting {
         if app.basket.items.is_empty() {
@@ -164,15 +210,33 @@ pub(crate) fn forget_locations(app: &mut App, moved: &[Location]) -> bool {
     true
 }
 
+thread_local! {
+    static PENDING_FORGET: RefCell<Vec<Location>> = const { RefCell::new(Vec::new()) };
+}
+
 pub(crate) fn broadcast_forget_locations(moved: &[Location]) {
     if moved.is_empty() {
         return;
     }
-    let moved: std::rc::Rc<[Location]> = moved.into();
-    crate::shell::for_each_window(|later| {
-        let moved = std::rc::Rc::clone(&moved);
-        later.then(move |app, _| forget_locations(app, &moved));
+    let schedule = PENDING_FORGET.with(|pending| {
+        let mut pending = pending.borrow_mut();
+        let was_empty = pending.is_empty();
+        pending.extend(moved.iter().cloned());
+        was_empty
     });
+    if schedule {
+        glib::idle_add_local_once(|| {
+            let batch: Vec<Location> = PENDING_FORGET.with(|pending| pending.take());
+            if batch.is_empty() {
+                return;
+            }
+            let batch: std::rc::Rc<[Location]> = batch.into();
+            crate::shell::for_each_window(|later| {
+                let batch = std::rc::Rc::clone(&batch);
+                later.then(move |app, _| forget_locations(app, &batch));
+            });
+        });
+    }
 }
 
 pub(crate) fn broadcast_forget_trash() {
@@ -182,10 +246,20 @@ pub(crate) fn broadcast_forget_trash() {
                 .basket
                 .items
                 .iter()
+                .chain(&app.basket.stashed)
                 .filter(|item| crate::clipboard::paths::is_trash(&item.entry.location))
                 .map(|item| item.entry.location.clone())
                 .collect();
             forget_locations(app, &trash)
+        });
+    });
+}
+
+pub(crate) fn broadcast_prune_missing_trash() {
+    crate::shell::for_each_window(|later| {
+        later.then(|app, _| {
+            measure::prune_missing_trash(app);
+            false
         });
     });
 }
@@ -238,15 +312,15 @@ impl Basket {
             .collect();
         let existing_folders = self.folders();
         let before = self.items.len();
-        self.items.extend(
-            entries
-                .into_iter()
-                .filter(|entry| {
-                    !has_ancestor(&entry.location, &existing_folders)
-                        && known.insert(entry.location.clone())
-                })
-                .map(Item::from),
-        );
+        for entry in entries {
+            if !has_ancestor(&entry.location, &existing_folders)
+                && known.insert(entry.location.clone())
+            {
+                let id = self.next_item_id;
+                self.next_item_id = self.next_item_id.wrapping_add(1);
+                self.items.push(Item::new(id, entry));
+            }
+        }
         if self.items.len() == before {
             return false;
         }
@@ -260,15 +334,7 @@ impl Basket {
     }
 
     fn remove_moved(&mut self, moved: &[Location]) -> bool {
-        if self.items.is_empty() {
-            return false;
-        }
-        let before = self.items.len();
-        let moved: HashSet<_> = moved.iter().cloned().collect();
-        self.items.retain(|item| {
-            !moved.contains(&item.entry.location) && !has_ancestor(&item.entry.location, &moved)
-        });
-        if self.items.len() == before {
+        if !remove_moved_from(&mut self.items, moved) {
             return false;
         }
         self.pane = None;
@@ -290,6 +356,18 @@ impl Basket {
             self.measure();
         }
     }
+}
+
+fn remove_moved_from(items: &mut Vec<Item>, moved: &[Location]) -> bool {
+    if items.is_empty() || moved.is_empty() {
+        return false;
+    }
+    let before = items.len();
+    let moved: HashSet<_> = moved.iter().cloned().collect();
+    items.retain(|item| {
+        !moved.contains(&item.entry.location) && !has_ancestor(&item.entry.location, &moved)
+    });
+    items.len() != before
 }
 
 fn has_ancestor(location: &Location, candidates: &HashSet<Location>) -> bool {

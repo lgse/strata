@@ -302,6 +302,7 @@ impl MergeUndo {
             completed: self.outcome.completed,
             total: self.total(),
             restored_location,
+            source_location: None,
         });
         ControlFlow::Continue(())
     }

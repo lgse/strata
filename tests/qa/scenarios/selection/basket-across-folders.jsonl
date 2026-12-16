@@ -36,3 +36,4 @@
 {"fs":{"path":"archive/notes.txt","text":"notes\n"},"message":"the second staged file to be copied intact"}
 {"fs":{"path":"todo.txt","text":"todo\n"},"message":"the first original to be unchanged","timeout_ms":0}
 {"fs":{"path":"documents/notes.txt","text":"notes\n"},"message":"the second original to be unchanged","timeout_ms":0}
+{"expect":{"present":{"role":"button","name":"Basket · 2 items"}},"message":"copying must leave both staged items in the basket","timeout_ms":0}

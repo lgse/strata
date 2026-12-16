@@ -221,7 +221,8 @@ fn staged_folders_show_direct_counts_and_include_nested_sizes_once() {
                 counts.iter().any(|n| n["name"] == "3 items")
                     && counts.iter().any(|n| n["name"] == "No items")
             }));
-            click(&mut host, "basket-remove-0");
+            let first_id = host.app().basket.items[0].id;
+            click(&mut host, &format!("basket-remove-{first_id}"));
             assert_eq!(host.app().basket.size_label(), file_size(8));
             click(&mut host, "basket-review-clear");
             count(&host, 0);
@@ -443,9 +444,14 @@ fn non_space_selection_edits_ancestor_sync_menu_properties_and_single_indicator(
 
             // `; b` opens the file basket via the 10xer action chord.
             key(&mut host, ";");
+            let tree = host.tree();
+            let panel =
+                crate::test_support::view::all(&tree, &|n| n["key"] == "footer-chord-panel");
             assert!(
-                host.tree().to_string().contains("Open file basket"),
-                "action chord menu should advertise the basket shortcut"
+                panel
+                    .iter()
+                    .any(|n| n.to_string().contains("Open file basket")),
+                "action chord panel should advertise the basket shortcut: {panel:?}"
             );
             key(&mut host, "b");
             assert!(host.app().basket.open);
@@ -599,12 +605,9 @@ fn columns_clear_hidden_filter_and_cross_folder_action_guards() {
             );
             press(&mut host, Key::Escape, Mods::default());
 
+            // Distinct names across folders allow Compress; duplicate names or Duplicate/Group refuse.
             key(&mut host, " ");
             count(&host, 2);
-            assert_eq!(
-                crate::compress::open_for_focus(host.app_mut()),
-                crate::compress::CompressAttempt::Refused
-            );
             host.runtime().update(|app, tx| {
                 assert_eq!(
                     commands::run(app, "duplicate", On::Focus, tx),
@@ -633,8 +636,87 @@ fn columns_clear_hidden_filter_and_cross_folder_action_guards() {
                 .flat_map(|s| s.items.iter().map(|i| i.action.as_ref()))
                 .collect();
             assert!(!ids.contains(&"duplicate"));
-            assert!(!ids.contains(&"compress"));
+            assert!(ids.contains(&"compress"));
             assert!(!ids.contains(&"group"));
+
+            fs::write(pictures.join("notes.txt"), "pictures/notes").unwrap();
+            focus_folder(&mut host, &pictures);
+            focus_entry(&mut host, "notes.txt");
+            key(&mut host, " ");
+            assert_eq!(
+                crate::compress::open_for_focus(host.app_mut()),
+                crate::compress::CompressAttempt::Refused
+            );
+        },
+    );
+}
+
+#[test]
+fn mode_switch_stashes_default_basket_and_preserves_symlink_and_untouched_tabs() {
+    hosted_with(
+        MODULE,
+        "list",
+        String::new(),
+        "mode_switch_stashes_default_basket_and_preserves_symlink_and_untouched_tabs",
+        |mut host| {
+            let root = fixture();
+            let pictures = root.path().join("pictures");
+            let link_dir = root.path().join("pic-link");
+            std::os::unix::fs::symlink(&pictures, &link_dir).unwrap();
+
+            // 1. Stage in Default mode, switch to 10xer: staged item is stashed, not mixed into Space.
+            listing(&mut host, &pictures, false);
+            stage(&mut host, &pictures.join("photo.txt"));
+            count(&host, 1);
+
+            host.runtime()
+                .update(|app, tx| crate::tenxer::set_mode(app, true, tx));
+            idle(&mut host);
+            count(&host, 0);
+            assert!(host.app().basket.items.is_empty());
+
+            // 2. Untouched tab with independent selection survives Space-select + Esc in another tab.
+            let untouched_tab = tabs::shown_tab(host.app());
+            host.app().browser().select(0, 0);
+            listing(&mut host, &pictures, true);
+            host.runtime()
+                .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
+            idle(&mut host);
+            key(&mut host, " ");
+            count(&host, 1);
+            press(&mut host, Key::Escape, Mods::default());
+            count(&host, 0);
+            let untouched_count = tabs::tab_browser(host.app(), untouched_tab)
+                .map(|b| b.filled_entries(0).len())
+                .unwrap_or(0);
+            assert_eq!(untouched_count, 1);
+
+            // 3. Space-deselecting a directory symlink keeps a separately staged child reached via it.
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "pic-link");
+            key(&mut host, " ");
+            focus_folder(&mut host, &link_dir);
+            focus_entry(&mut host, "diagram.txt");
+            key(&mut host, " ");
+            count(&host, 2);
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "pic-link");
+            key(&mut host, " ");
+            count(&host, 1);
+            assert_eq!(
+                host.app().basket.items[0].entry.location,
+                Location::local(link_dir.join("diagram.txt"))
+            );
+
+            // 4. Leaving 10xer clears transient Space selection and restores Default-mode basket.
+            host.runtime()
+                .update(|app, tx| crate::tenxer::set_mode(app, false, tx));
+            idle(&mut host);
+            count(&host, 1);
+            assert_eq!(
+                host.app().basket.items[0].entry.location,
+                Location::local(pictures.join("photo.txt"))
+            );
         },
     );
 }

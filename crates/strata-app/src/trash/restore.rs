@@ -6,7 +6,7 @@ use rune::{El, Tx};
 use strata_components::dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone};
 use strata_core::{
     i18n::{count, tr},
-    model::{FileEntry, Location},
+    model::FileEntry,
 };
 use strata_fs::{
     adapters::trash_restore::restore_destinations_for_locations,
@@ -71,8 +71,6 @@ pub(super) struct Restore {
     generations: u64,
     /// Confirmed restore items, queued for the part's next `poll`.
     confirmed: Option<(u64, Vec<RestoreTrashItem>)>,
-    /// Original `trash:///` locations for the restore currently in flight.
-    restoring: Vec<Location>,
 }
 
 impl Restore {
@@ -310,7 +308,6 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     let entries: Vec<FileEntry> = items.iter().map(|item| item.entry.clone()).collect();
-    app.trash.restore.restoring = entries.iter().map(|entry| entry.location.clone()).collect();
     let before = app.browser.last_started_operation();
     app.browser.restore(items);
     if let Some(request_id) = app
@@ -322,16 +319,6 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     app.browser.focus_active();
     true
-}
-
-pub(crate) fn on_finished(app: &mut App, tab: crate::slots::TabKey, succeeded: bool) {
-    let locations = shell::tabs::with_tab_trash(app, tab, |_, trash| {
-        std::mem::take(&mut trash.restore.restoring)
-    })
-    .unwrap_or_default();
-    if succeeded && !locations.is_empty() {
-        crate::basket::broadcast_forget_locations(&locations);
-    }
 }
 
 fn restore_list(app: &App, resolved: &[(FileEntry, PathBuf)], key: String) -> El {

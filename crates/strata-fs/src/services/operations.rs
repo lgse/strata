@@ -656,6 +656,7 @@ pub enum OperationEvent {
         completed: usize,
         total: usize,
         restored_location: Option<Location>,
+        source_location: Option<Location>,
     },
     Deleted {
         request_id: OperationRequestId,

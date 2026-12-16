@@ -986,11 +986,15 @@ impl EntryTarget<'_> {
     }
 
     fn can_compress(&self) -> bool {
-        self.shares_parent()
-            && self
-                .selected()
-                .iter()
-                .all(|entry| entry.location.native_path().is_some())
+        let entries = self.selected();
+        let mut seen = std::collections::HashSet::with_capacity(entries.len());
+        entries.iter().all(|entry| {
+            entry.location.native_path().is_some()
+                && entry
+                    .location
+                    .file_name()
+                    .is_some_and(|name| seen.insert(name))
+        })
     }
 
     fn shows_file_location(&self) -> bool {
@@ -1098,7 +1102,7 @@ fn delete_items(spec: &DeleteSpec<'_>) -> Vec<Item> {
     if removable && !any_admin && !any_trash && spec.can_trash.unwrap_or(true) {
         rows.push(TRASH.item(spec.typing));
     }
-    if spec.can_delete.unwrap_or(true) {
+    if removable && spec.can_delete.unwrap_or(true) {
         let row = match crate::trash::deletion_reach(spec.entries) {
             crate::trash::Reach::Remote => DELETE_WITHOUT_TRASH,
             crate::trash::Reach::Local => DELETE,
