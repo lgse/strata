@@ -33,7 +33,13 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
     let empty = ctx
         .block_on(summarize_directory(&gio::File::for_path(root.path())))
         .expect("empty");
-    assert!(empty.item_count == 0 && empty.total_size == 0 && !empty.truncated());
+    assert!(
+        empty.item_count == 0
+            && empty.child_count == 0
+            && empty.child_count_complete()
+            && empty.total_size == 0
+            && !empty.truncated()
+    );
 
     fs::create_dir(root.path().join("nested")).expect("d");
     fs::write(root.path().join("top"), b"abc").expect("f");
@@ -51,6 +57,7 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
     assert!(
         s.item_count == 10
             && s.child_count == 5
+            && s.child_count_complete()
             && s.total_size == 18
             && s.visible_file_count == 5
             && s.visible_folder_count == 1
@@ -65,6 +72,7 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
         timed.truncated()
             && timed.issues.timed_out
             && !timed.issues.depth_limited
+            && !timed.child_count_complete()
             && timed.item_count == 0
     );
 
@@ -87,6 +95,8 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
     assert!(
         ds.truncated()
             && ds.issues.depth_limited
+            && ds.child_count == 1
+            && ds.child_count_complete()
             && ds.item_count == 1 + siblings
             && ds.item_count == last.get().item_count
     );
@@ -103,7 +113,13 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
         .expect("inacc");
     let _ = fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755));
     if !is_root {
-        assert!(bs.truncated() && bs.issues.unreadable && bs.issues.depth_limited);
+        assert!(
+            bs.truncated()
+                && bs.issues.unreadable
+                && bs.issues.depth_limited
+                && bs.child_count == 2
+                && bs.child_count_complete()
+        );
     }
 
     let closed_root = tempfile::tempdir().expect("c");
@@ -121,6 +137,7 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
         .expect("p");
     assert!(
         cs.issues.unreadable
+            && !cs.child_count_complete()
             && cs.total_size > 0
             && cs.total_size < 600
             && cs.total_size == budget.reported.get().total_size

@@ -621,6 +621,18 @@ fn columns_clear_hidden_filter_and_cross_folder_action_guards() {
             assert_eq!(host.app().columns.active_depth(), 1);
             assert!(host.app().browser().filled_entries(0).is_empty());
 
+            // 1b. Columns: Esc clears only basket-owned panes, preserving unrelated column 0 fills.
+            host.app().browser().sync_pane_fill(0, &[0]);
+            idle(&mut host);
+            key(&mut host, " ");
+            count(&host, 1);
+            press(&mut host, Key::Escape, Mods::default());
+            count(&host, 0);
+            assert!(host.app().browser().filled_entries(1).is_empty());
+            assert_eq!(host.app().browser().filled_entries(0).len(), 1);
+            host.app().browser().sync_pane_fill(0, &[]);
+            idle(&mut host);
+
             // 2. Hidden item stays in basket when hidden files are toggled off and cursor moves.
             // Still focused in `pictures` at depth 1.
             key(&mut host, ".");

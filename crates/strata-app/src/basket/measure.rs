@@ -51,7 +51,9 @@ async fn measure(location: &Location, folder: bool) -> Measured {
                 };
                 return Measured {
                     size,
-                    children: (!size.incomplete).then_some(summary.child_count),
+                    children: summary
+                        .child_count_complete()
+                        .then_some(summary.child_count),
                     missing: false,
                 };
             }

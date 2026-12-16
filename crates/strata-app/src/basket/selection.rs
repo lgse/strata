@@ -84,43 +84,60 @@ impl Basket {
     }
 }
 
+fn mark_touched(app: &mut App, tab: TabKey, depth: usize) {
+    if let Some(folder) = app.browser.location_at(depth) {
+        app.basket.touched_panes.insert((tab, folder));
+    }
+}
+
 pub(super) fn clear_fills(app: &mut App) {
-    clear_browser_fills(&app.browser);
     let shown = shell::tabs::shown_tab(app);
-    let touched = std::mem::take(&mut app.basket.touched_tabs);
-    for &tab in shell::tabs::tabs(app) {
-        if tab == shown || !touched.contains(&tab) {
-            continue;
-        }
-        if let Some(browser) = shell::tabs::tab_browser(app, tab) {
-            clear_browser_fills(browser);
+    let touched = std::mem::take(&mut app.basket.touched_panes);
+    for (tab, folder) in touched {
+        let browser = if tab == shown {
+            Some(&app.browser)
+        } else {
+            shell::tabs::tab_browser(app, tab)
+        };
+        if let Some(browser) = browser {
+            clear_folder_fill(browser, &folder);
         }
     }
 }
 
-fn clear_browser_fills(browser: &Browser) {
-    browser.clear_pane_fills();
+fn clear_folder_fill(browser: &Browser, folder: &Location) {
+    for depth in 0.. {
+        let Some(location) = browser.location_at(depth) else {
+            break;
+        };
+        if location == *folder {
+            browser.sync_pane_fill(depth, &[]);
+        }
+    }
 }
 
 pub(super) fn sync_all_fills(app: &App) {
-    sync_browser_fills(&app.browser, &app.basket);
     let shown = shell::tabs::shown_tab(app);
-    for &tab in shell::tabs::tabs(app) {
-        if tab == shown || !app.basket.touched_tabs.contains(&tab) {
-            continue;
-        }
-        if let Some(browser) = shell::tabs::tab_browser(app, tab) {
-            sync_browser_fills(browser, &app.basket);
+    for (tab, folder) in &app.basket.touched_panes {
+        let browser = if *tab == shown {
+            Some(&app.browser)
+        } else {
+            shell::tabs::tab_browser(app, *tab)
+        };
+        if let Some(browser) = browser {
+            sync_folder_fill(browser, &app.basket, folder);
         }
     }
 }
 
-fn sync_browser_fills(browser: &Browser, basket: &Basket) {
+fn sync_folder_fill(browser: &Browser, basket: &Basket, folder: &Location) {
     for depth in 0.. {
-        if browser.location_at(depth).is_none() {
+        let Some(location) = browser.location_at(depth) else {
             break;
+        };
+        if location == *folder {
+            sync_browser_fill_at(browser, basket, depth);
         }
-        sync_browser_fill_at(browser, basket, depth);
     }
 }
 
@@ -162,6 +179,7 @@ pub(crate) fn toggle(app: &mut App, tx: &mut Tx) -> bool {
         sync_fill(app, pane.depth);
     } else if !filled.is_empty() {
         app.basket.selecting = true;
+        mark_touched(app, pane.tab, pane.depth);
         let filled_locations: Vec<Location> = filled.iter().map(|e| e.location.clone()).collect();
         let added = app.basket.extend(filled);
         if added.evicted {
@@ -171,7 +189,7 @@ pub(crate) fn toggle(app: &mut App, tx: &mut Tx) -> bool {
         }
     }
     if app.basket.selecting {
-        app.basket.touched_tabs.insert(pane.tab);
+        mark_touched(app, pane.tab, pane.depth);
         app.basket.pane = Pane::current(app);
     }
     true
@@ -217,7 +235,7 @@ pub(super) fn restore(app: &mut App) -> bool {
         }
     }
     let changed = sync_fill(app, pane.depth);
-    app.basket.touched_tabs.insert(pane.tab);
+    mark_touched(app, pane.tab, pane.depth);
     app.basket.pane = Pane::current(app);
     changed
 }
@@ -247,18 +265,19 @@ fn reconcile_pane(app: &mut App, pane: Pane) -> bool {
     let added = app.basket.add_entries(filled);
     let changed = removed || added.changed;
     if app.basket.items.is_empty() {
+        mark_touched(app, pane.tab, pane.depth);
         clear_fills(app);
     }
     if changed {
         app.basket.changed();
     }
     if app.basket.selecting {
+        mark_touched(app, pane.tab, pane.depth);
         if added.evicted {
             sync_all_fills(app);
         } else if app.basket.has_unstaged(filled_set) {
             sync_fill(app, pane.depth);
         }
-        app.basket.touched_tabs.insert(pane.tab);
         app.basket.pane = Pane::current(app);
     }
     changed

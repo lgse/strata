@@ -29,6 +29,7 @@ pub struct MeasurementIssues {
     pub unreadable: bool,
     pub timed_out: bool,
     pub depth_limited: bool,
+    pub direct_incomplete: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,6 +46,11 @@ pub struct DirectorySummary {
 impl DirectorySummary {
     pub fn truncated(&self) -> bool {
         self.issues.unreadable || self.issues.timed_out || self.issues.depth_limited
+    }
+
+    /// Whether the measured root's own direct listing finished completely.
+    pub fn child_count_complete(&self) -> bool {
+        !self.issues.direct_incomplete
     }
 
     pub fn include(&mut self, child: Self) {
@@ -387,6 +393,7 @@ fn timed_out_summary() -> DirectorySummary {
     DirectorySummary {
         issues: MeasurementIssues {
             timed_out: true,
+            direct_incomplete: true,
             ..MeasurementIssues::default()
         },
         ..DirectorySummary::default()
@@ -550,6 +557,7 @@ async fn summarize_directory_with_limits(
         return Ok(DirectorySummary {
             issues: MeasurementIssues {
                 unreadable: true,
+                direct_incomplete: true,
                 ..MeasurementIssues::default()
             },
             ..DirectorySummary::default()
@@ -732,9 +740,13 @@ async fn measure_children(
         budget,
     };
     let mut summary = DirectorySummary::default();
+    let mut direct_complete = false;
     loop {
         let children = match next_files_in_lane(&enumerator, &scope.budget).await {
-            Ok(children) if children.is_empty() => break,
+            Ok(children) if children.is_empty() => {
+                direct_complete = true;
+                break;
+            }
             Ok(children) => children,
             Err(error) => {
                 apply_batch_error(&mut summary, child_depth, error)?;
@@ -750,6 +762,9 @@ async fn measure_children(
             summary.issues.timed_out = true;
             break;
         }
+    }
+    if child_depth == 0 && !direct_complete {
+        summary.issues.direct_incomplete = true;
     }
     scope.budget.report_progress();
     if scope.budget.stopped() && !scope.budget.lane_stalled() {

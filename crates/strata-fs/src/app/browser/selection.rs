@@ -68,23 +68,6 @@ impl Browser {
         true
     }
 
-    /// Clears every column's fill quietly, preserving each column's cursor and active column.
-    pub fn clear_pane_fills(&self) -> bool {
-        let cleared = self.state.borrow_mut().clear_pane_fills();
-        if cleared.is_empty() {
-            return false;
-        }
-        for (depth, focused) in cleared {
-            self.emit(BrowserEvent::SelectionSetChanged {
-                depth,
-                selection: SelectionUpdate::Positions(Vec::new()),
-                focused,
-                take_focus: false,
-            });
-        }
-        true
-    }
-
     /// `order` is the pane's displayed order, which an active visual range walks.
     pub fn set_preserve_fill_on_removal(&self, preserve: bool) {
         self.state

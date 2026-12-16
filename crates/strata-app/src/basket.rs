@@ -65,7 +65,7 @@ pub(crate) struct Basket {
     mounted: bool,
     selecting: bool,
     pane: Option<selection::Pane>,
-    touched_tabs: HashSet<TabKey>,
+    touched_panes: HashSet<(TabKey, Location)>,
     revision: u64,
     measure_generation: u64,
     later: Later<App>,
@@ -86,7 +86,7 @@ impl Part for Basket {
             mounted: false,
             selecting: false,
             pane: None,
-            touched_tabs: HashSet::new(),
+            touched_panes: HashSet::new(),
             revision: 0,
             measure_generation: 0,
             later: setup.later.clone(),
@@ -360,7 +360,7 @@ impl Basket {
             self.open = false;
             self.selecting = false;
             self.pane = None;
-            self.touched_tabs.clear();
+            self.touched_panes.clear();
         }
         if self.open {
             self.measure();
