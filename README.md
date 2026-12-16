@@ -38,6 +38,7 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
   - [Unlock encrypted volumes on Omarchy](#unlock-encrypted-volumes-on-omarchy)
   - [Network shares](#network-shares)
 - [Custom actions and script authoring](#custom-actions-and-script-authoring)
+- [Plugins and plugin development](#plugins-and-plugin-development)
 - [Theming](#theming)
   - [Follow Omarchy Quattro](#follow-omarchy-quattro)
   - [Bundled themes](#bundled-themes)
@@ -65,6 +66,7 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 - **Adaptive appearance:** compact or airy density, 95 bundled themes, custom themes, live Omarchy Quattro theme following, and live variable surface transparency with frosted glass (Wayland `ext_background_effect_v1` / KWin compositor blur and GPU backdrop blur).
 - **Updates in the app:** automatic update checks (on by default; turn them off in **Settings → Updates**), release notes, verified downloads, and in-place installation for release binaries.
 - **Custom actions:** add your own scripts to the file and folder context menus, with a manager in **Settings → Actions** and background progress in the Jobs dashboard. See [Custom actions](docs/custom-actions.md).
+- **Sandboxed Luau plugins:** extend Strata with `.luau` plugins for custom file previews (simple metadata/image cards or interactive panels with 2D canvas charts and `Ctrl+F` search), directory & item annotations (such as bundled Git status badges and sortable columns), and dynamic sidebar sections (such as bundled Tailscale SFTP discovery), managed live in **Settings → Plugins**. See [Plugins and plugin development](docs/plugins/README.md).
 - **Integrations:** opt-in providers maintained in the repository's [`integrations/`](integrations/README.md) catalog, installed, updated and removed from **Settings → Integrations**; they plug services and devices into the context menu and the **Send to…** menu. See [External file providers](docs/file-providers.md).
 - **System file chooser:** opt in through **Settings → General → Desktop integration → System file manager**, the installer, or `strata --install-portal`; see [portal setup](docs/portal-file-chooser.md).
 - **Encrypted-volume unlock:** opt in through the installer, **Settings → General → Desktop integration** on Omarchy, or `strata --install-udiskie-unlock`; restore with `strata --uninstall-udiskie-unlock` (Settings **Restore default** on Omarchy only).
@@ -849,6 +851,18 @@ failure. Cancelling stops remaining work but does not undo filesystem changes.
 The [full custom-actions guide](docs/custom-actions.md) documents validation,
 matching rules, storage, examples, and limitations.
 
+## Plugins and plugin development
+
+Strata supports sandboxed [Luau](https://luau.org/) (`.luau`) plugins for **file previews**, **directory & item annotations**, and **sidebar sections**. Every plugin runs in an isolated background Luau VM with strict memory (32 MiB), CPU/wall-clock, and capability limits, and any external CLI tools run jailed inside `bwrap`.
+
+Bundled first-party plugins include **Git Status** and **Tailscale SFTP** (enabled by default) alongside optional preview plugins for **Fonts**, **Farbfeld images**, **X.509 certificates**, **Hex Inspector**, and **SQLite databases** — all configurable live in **Settings → Plugins**.
+
+User plugins live in `~/.config/strata/plugins/<plugin-id>/` and hot-reload automatically whenever you save `manifest.toml` or any `.luau` file:
+
+- **[Plugins overview & bundled catalog](docs/plugins/README.md)** — discovery paths, Settings management, editor tooling (`types/strata.d.luau`), and how plugins compare to custom actions.
+- **[Plugin walkthrough](docs/plugins/walkthrough.md)** — step-by-step tutorial building a working `.luau` plugin from scratch (Tier 1 preview → live settings → Tier 2 interactive panel with `Ctrl+F` search and 2D canvas → annotations, sidebar, and sandboxed CLI recipes).
+- **[Luau plugin reference guide](docs/plugins/reference.md)** — complete specification for `manifest.toml`, lifecycle hooks, `ui.*` & `ui.draw.*`, semantic color tokens, `strata.*` host APIs, and sandbox limits.
+
 ## Theming
 
 Open **Settings → Appearance** from the gear menu or with <kbd>Ctrl</kbd>+<kbd>,</kbd>. Theme changes apply immediately across the interface.
@@ -990,6 +1004,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Dee
 - [Hardened configuration](docs/hardened-configuration.md)
 - [Performance baseline](docs/performance-baseline.md)
 - [Custom actions](docs/custom-actions.md)
+- [Plugins and plugin development](docs/plugins/README.md) ([Walkthrough](docs/plugins/walkthrough.md) · [Reference guide](docs/plugins/reference.md))
 - [External file providers and bundled integrations](docs/file-providers.md)
 - [Themes and Omarchy integration](docs/themes.md)
 - [Unsafe code policy](docs/unsafe-code.md)
