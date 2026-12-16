@@ -74,6 +74,7 @@ pub(super) struct PluginsPageState {
     later: Later<App>,
     observer: Option<ListenerGuard<PluginChangeCallback>>,
     pub(super) selected_id: Option<String>,
+    collapsed_query: Option<String>,
     synced_plugin_id: Option<String>,
     synced_revision: (u64, u64),
     pub(super) text_edits: HashMap<String, TextEdit>,
@@ -100,6 +101,7 @@ impl PluginsPageState {
             later,
             observer: None,
             selected_id: None,
+            collapsed_query: None,
             synced_plugin_id: None,
             synced_revision: (0, 0),
             text_edits: HashMap::new(),
@@ -185,6 +187,7 @@ impl PluginsPageState {
     pub(super) fn closed(&mut self) {
         self.observer = None;
         self.selected_id = None;
+        self.collapsed_query = None;
         self.synced_plugin_id = None;
         self.synced_revision = (0, 0);
         self.prune_transient_fields();
@@ -214,9 +217,27 @@ pub(super) fn ensure_observing(app: &mut App) {
 }
 
 pub(super) fn select_plugin(app: &mut App, plugin_id: &str) {
-    if app.settings_dialog.plugins.selected_id.as_deref() != Some(plugin_id) {
-        app.settings_dialog.plugins.selected_id = Some(plugin_id.to_owned());
-    }
+    let state = &mut app.settings_dialog.plugins;
+    state.collapsed_query = None;
+    state.selected_id = Some(plugin_id.to_owned());
+    sync_selected_plugin_state(app);
+}
+
+pub(super) fn reveal_plugin(app: &mut App, plugin_id: &str, tx: &mut Tx) {
+    select_plugin(app, plugin_id);
+    // Collapsing a long drawer above this one can move the trigger offscreen.
+    tx.scroll_into_view_in(super::controls::PAGE_SCROLL, list::SUMMARY_KEY);
+    tx.scroll_into_view_in(super::controls::PAGE_SCROLL, list::trigger_key(plugin_id));
+}
+
+fn collapse_plugin(app: &mut App) {
+    let dialog = &mut app.settings_dialog;
+    dialog.plugins.selected_id = None;
+    // Live search opens its first match. Respect a manual collapse until the query changes.
+    dialog.plugins.collapsed_query = dialog
+        .search
+        .searching()
+        .then(|| dialog.search.query().to_owned());
     sync_selected_plugin_state(app);
 }
 
@@ -284,6 +305,10 @@ pub(super) fn open_plugins_folder(app: &mut App) {
 }
 
 pub(super) fn sync_selected_plugin_state(app: &mut App) -> bool {
+    let dialog = &mut app.settings_dialog;
+    if dialog.plugins.collapsed_query.as_deref() != Some(dialog.search.query()) {
+        dialog.plugins.collapsed_query = None;
+    }
     let service = crate::plugins::service(app);
     let rev = service.ui_revision();
     let descriptors = service.effective_descriptors();
@@ -334,13 +359,17 @@ fn resolve_visible_and_active<'a>(
         .iter()
         .filter(|desc| plugin_matches_search_state(app, &search, searching, desc))
         .collect();
-    let active = app
-        .settings_dialog
-        .plugins
+    let plugins = &app.settings_dialog.plugins;
+    let active = plugins
         .selected_id
         .as_deref()
         .and_then(|sel| visible.iter().copied().find(|d| d.manifest.id == sel))
-        .or_else(|| visible.first().copied());
+        .or_else(|| {
+            visible
+                .first()
+                .copied()
+                .filter(|_| searching && plugins.collapsed_query.is_none())
+        });
     (visible, active)
 }
 
@@ -350,18 +379,12 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
     let (visible, active) = resolve_visible_and_active(ctx.app, &descriptors);
     let selected_id = active.map(|d| d.manifest.id.as_str());
 
-    let mut items = Vec::new();
-    items.extend(list::build_global_section(ctx));
+    let mut items = list::build_global_section(ctx);
     items.extend(list::build_installed_section(
         ctx,
-        &descriptors,
         &visible,
         selected_id,
+        menu_layer,
     ));
-    if let Some(desc) = active {
-        items.extend(schema_form::build_selected_plugin(
-            ctx, desc, &service, menu_layer,
-        ));
-    }
     items
 }

@@ -581,10 +581,14 @@ pub(crate) fn open_diagnostics_tx(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn open_plugins_settings_tx(app: &mut App, plugin_id: Option<&str>, tx: &mut Tx) {
+    // A previous Settings search can hide the plugin that reported a preview error.
+    if plugin_id.is_some() && app.settings_dialog.search.searching() {
+        app.settings_dialog.search.set_text("");
+    }
     open_settings_tx(app, tx);
     on_nav_press(app, PageId::Plugins, tx);
     if let Some(id) = plugin_id {
-        plugins::select_plugin(app, id);
+        plugins::reveal_plugin(app, id, tx);
     }
     tx.focus_when_shown(
         PageId::Plugins.nav_key(),

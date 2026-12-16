@@ -65,6 +65,8 @@ The seven bundled plugins in [`data/plugins/`](../../data/plugins/) are also the
 
 Open **Settings → Plugins** (<kbd>Ctrl</kbd>+<kbd>,</kbd>) to manage installed plugins:
 
+Select a plugin name to open its settings directly below the row. Select it again to close the drawer, or select another plugin to switch drawers. With the name focused, press **Enter** or **Space** to toggle the drawer.
+
 - **Enable plugins:** Global master switch (`plugins_enabled` in `settings.toml`, default `true`) that enables or disables preview, annotation, and sidebar plugins live across all windows.
 - **Open plugins folder / Reload plugins:** Quickly jump to `~/.config/strata/plugins/` (creating it if missing) or force a full rediscovery across all roots.
 - **Per-plugin details:** Inspect version, `API vN`, source (`Bundled` / `User`), health (`Active` / `Disabled` / `Error`), declared kinds, matchers, columns/sections, and capabilities. Toggle individual plugins, toggle **Override built-in previews** for preview plugins, configure schema-generated settings, click **Reset to defaults**, or **Reload** a single plugin.

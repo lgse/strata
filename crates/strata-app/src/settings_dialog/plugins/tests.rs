@@ -109,6 +109,12 @@ fn click_element(host: &mut Offscreen, key: &str) {
     panic!("{key} never scrolled into settings-page viewport");
 }
 
+fn open_drawer(host: &mut Offscreen, id: &str) {
+    click(host, "header-settings");
+    click(host, "settings-nav-plugins");
+    click(host, &format!("settings-plugin-select-{id}"));
+}
+
 fn select_file(host: &mut Offscreen, loc: &Location) {
     let loc = loc.clone();
     host.runtime().update(move |a, tx| {
@@ -476,9 +482,7 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
             }));
 
             // Re-open Settings -> Plugins and exercise override_builtin + all 7 schema field kinds!
-            click(&mut host, "header-settings");
-            click(&mut host, "settings-nav-plugins");
-            click(&mut host, "settings-plugin-select-strata.specimen");
+            open_drawer(&mut host, "strata.specimen");
             click(&mut host, "settings-plugin-override-strata.specimen");
             assert!(host.run_until(PATIENCE, |_| {
                 env.service
@@ -675,9 +679,7 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
             }));
 
             // Re-open Settings -> Plugins and Reset to defaults -> live preview returns to "Hello:24"!
-            click(&mut host, "header-settings");
-            click(&mut host, "settings-nav-plugins");
-            click(&mut host, "settings-plugin-select-strata.specimen");
+            open_drawer(&mut host, "strata.specimen");
             click(&mut host, "settings-plugin-reset-strata.specimen");
             assert!(host.run_until(PATIENCE, |_| {
                 !env.service.has_setting_overrides("strata.specimen")
@@ -729,6 +731,14 @@ return M
                 );
             });
 
+            // A previous search must not filter the target out of the preview's deep link.
+            click(&mut host, "header-settings");
+            focus_key(&mut host, "settings-search-field");
+            type_text(&mut host, "hidden files");
+            focus_key(&mut host, "settings-close");
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.app().settings_dialog.search.searching());
+
             // Trigger runtime error in preview drawer -> click "Open Settings" on error card!
             let files = tempfile::tempdir().expect("files dir");
             let boom = files.path().join("crash.boom");
@@ -765,17 +775,12 @@ return M
     );
 }
 
-#[test]
-fn settings_search_finds_plugin_by_name_and_schema_field_and_selects_plugin() {
-    hosted(
-        MODULE,
-        "settings_search_finds_plugin_by_name_and_schema_field_and_selects_plugin",
-        |mut host| {
-            let _env = mount_plugins(&mut host, |bundled, user| {
-                write_plugin(
-                    user,
-                    "alpha.first",
-                    r#"
+fn mount_drawer_plugins(host: &mut Offscreen) -> TestPluginsEnv {
+    mount_plugins(host, |bundled, user| {
+        write_plugin(
+            user,
+            "alpha.first",
+            r#"
 api_version = 1
 id = "alpha.first"
 name = "Alpha Inspector"
@@ -784,33 +789,49 @@ entry = "init.luau"
 kinds = ["preview"]
 [preview]
 extensions = ["alp"]
+[defaults]
+alpha_note = "alpha-default"
+[[settings_schema]]
+key = "alpha_note"
+label = "Alpha note"
+type = "string"
 "#,
-                    "return {}",
-                );
-                write_plugin(
-                    bundled,
-                    "strata.specimen",
-                    all_schema_manifest(),
-                    live_panel_script(),
-                );
-            });
+            "return {}",
+        );
+        write_plugin(
+            bundled,
+            "strata.specimen",
+            all_schema_manifest(),
+            live_panel_script(),
+        );
+    })
+}
 
+#[test]
+fn settings_search_finds_plugin_by_name_and_schema_field_and_selects_plugin() {
+    hosted(
+        MODULE,
+        "settings_search_finds_plugin_by_name_and_schema_field_and_selects_plugin",
+        |mut host| {
+            let _env = mount_drawer_plugins(&mut host);
             click(&mut host, "header-settings");
             assert_eq!(host.app().settings_dialog.page, PageId::General);
 
             // 1. Search by schema field label ("Specimen size") -> navigates to Plugins & selects strata.specimen!
             focus_key(&mut host, "settings-search-field");
             type_text(&mut host, "Specimen size");
+            let field = "settings-plugin-field-strata.specimen-font_size";
+            assert!(is_mounted(&host, field));
+            click(&mut host, "settings-plugin-select-strata.specimen");
+            assert!(!is_mounted(&host, field));
+            focus_key(&mut host, "settings-search-field");
             press(&mut host, Key::Enter, Mods::default());
             assert_eq!(host.app().settings_dialog.page, PageId::Plugins);
             assert_eq!(
                 host.app().settings_dialog.plugins.selected_id.as_deref(),
                 Some("strata.specimen")
             );
-            assert!(is_mounted(
-                &host,
-                "settings-plugin-field-strata.specimen-font_size"
-            ));
+            assert!(is_mounted(&host, field));
 
             // 2. Search by plugin name ("Alpha Inspector") -> selects alpha.first!
             click(&mut host, "settings-search-clear");
@@ -822,7 +843,7 @@ extensions = ["alp"]
                 host.app().settings_dialog.plugins.selected_id.as_deref(),
                 Some("alpha.first")
             );
-            assert!(is_mounted(&host, "settings-plugin-row-alpha.first"));
+            assert!(is_mounted(&host, "settings-plugin-drawer-alpha.first"));
         },
     );
 }
@@ -934,95 +955,78 @@ fn numeric_ranges_handle_extreme_equal_nonfinite_and_one_sided_bounds() {
     assert_eq!(defaults.get("ok_f"), Some(&json!(2.5)));
 }
 
+fn focused_expansion(host: &Offscreen, trigger: &str) -> Option<bool> {
+    host.elements()
+        .iter()
+        .find(|e| e.focused && e.key.as_deref() == Some(trigger))?
+        .expanded
+}
+
+#[test]
+fn plugin_drawer_keeps_focus_and_tabs_into_settings_before_the_next_plugin() {
+    hosted(
+        MODULE,
+        "plugin_drawer_keeps_focus_and_tabs_into_settings_before_the_next_plugin",
+        |mut host| {
+            let _env = mount_drawer_plugins(&mut host);
+            let alpha = "settings-plugin-select-alpha.first";
+            let specimen = "settings-plugin-select-strata.specimen";
+            let alpha_field = "settings-plugin-field-alpha.first-alpha_note";
+            let sample_field = "settings-plugin-field-strata.specimen-sample_text";
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-plugins");
+            assert!(!is_mounted(&host, alpha_field));
+
+            focus_key(&mut host, alpha);
+            press(&mut host, Key::Enter, Mods::default());
+            assert_eq!(focused_expansion(&host, alpha), Some(true));
+            assert!(is_mounted(&host, alpha_field));
+            focus_key(&mut host, "settings-plugin-reload-alpha.first");
+            press(&mut host, Key::Tab, Mods::default());
+            assert!(
+                host.elements().iter().any(|e| e.focused
+                    && e.key.as_deref() == Some("settings-plugin-override-alpha.first"))
+            );
+
+            click(&mut host, specimen);
+            assert!(!is_mounted(&host, alpha_field));
+            assert!(is_mounted(&host, sample_field));
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert_eq!(focused_expansion(&host, specimen), Some(false));
+            assert!(!is_mounted(&host, sample_field));
+        },
+    );
+}
+
 #[test]
 fn live_search_syncs_newly_matched_plugin_controls_without_enter() {
     hosted(
         MODULE,
         "live_search_syncs_newly_matched_plugin_controls_without_enter",
         |mut host| {
-            let env = mount_plugins(&mut host, |_, user| {
-                write_plugin(
-                    user,
-                    "alpha.first",
-                    r#"
-api_version = 1
-id = "alpha.first"
-name = "Alpha First"
-version = "1.0.0"
-entry = "init.luau"
-kinds = ["preview"]
-[preview]
-extensions = ["alp"]
-[defaults]
-alpha_note = "alpha-default"
-[[settings_schema]]
-key = "alpha_note"
-label = "Alpha note"
-type = "string"
-"#,
-                    "return {}",
-                );
-                write_plugin(
-                    user,
-                    "beta.second",
-                    r#"
-api_version = 1
-id = "beta.second"
-name = "Beta Second"
-version = "1.0.0"
-entry = "init.luau"
-kinds = ["preview"]
-[preview]
-extensions = ["bet"]
-[defaults]
-zebra_note = "beta-default"
-[[settings_schema]]
-key = "zebra_note"
-label = "Zebra target"
-type = "string"
-"#,
-                    "return {}",
-                );
-            });
+            let env = mount_drawer_plugins(&mut host);
+            open_drawer(&mut host, "alpha.first");
+            let edits = &host.app().settings_dialog.plugins.text_edits;
+            assert_eq!(edits["alpha.first:alpha_note"].text, "alpha-default");
 
-            click(&mut host, "header-settings");
-            click(&mut host, "settings-nav-plugins");
-            click(&mut host, "settings-plugin-select-alpha.first");
-            assert_eq!(
-                host.app()
-                    .settings_dialog
-                    .plugins
-                    .text_edits
-                    .get("alpha.first:alpha_note")
-                    .map(|e| e.text.as_str()),
-                Some("alpha-default")
-            );
-
-            // Filter via live search without pressing Enter; beta.second becomes active and synced.
+            // Filter via live search without pressing Enter; the specimen plugin becomes active and synced.
             focus_key(&mut host, "settings-search-field");
-            type_text(&mut host, "Zebra target");
+            type_text(&mut host, "Sample text");
             assert!(host.run_until(PATIENCE, |h| {
-                h.app()
-                    .settings_dialog
-                    .plugins
-                    .text_edits
-                    .get("beta.second:zebra_note")
-                    .is_some_and(|e| e.text == "beta-default")
-                    && !h
-                        .app()
-                        .settings_dialog
-                        .plugins
-                        .text_edits
-                        .contains_key("alpha.first:alpha_note")
+                let edits = &h.app().settings_dialog.plugins.text_edits;
+                edits
+                    .get("strata.specimen:sample_text")
+                    .is_some_and(|e| e.text == "Hello")
+                    && !edits.contains_key("alpha.first:alpha_note")
             }));
 
             set_input_text(
                 &mut host,
-                "settings-plugin-field-beta.second-zebra_note",
+                "settings-plugin-field-strata.specimen-sample_text",
                 "edited-via-search",
             );
             assert!(host.run_until(PATIENCE, |_| {
-                descriptor_setting(&env.service, "beta.second", "zebra_note")
+                descriptor_setting(&env.service, "strata.specimen", "sample_text")
                     == Some(json!("edited-via-search"))
             }));
         },
@@ -1064,8 +1068,7 @@ item_fields = [
                 );
             });
 
-            click(&mut host, "header-settings");
-            click(&mut host, "settings-nav-plugins");
+            open_drawer(&mut host, "nested.demo");
             click(&mut host, "settings-plugin-field-nested.demo-groups-add");
             set_input_text(
                 &mut host,
@@ -1145,8 +1148,7 @@ item_fields = [
                 );
             });
 
-            click(&mut host, "header-settings");
-            click(&mut host, "settings-nav-plugins");
+            open_drawer(&mut host, "rapid.demo");
             for _ in 0..4 {
                 click_element(
                     &mut host,
@@ -1220,8 +1222,7 @@ options = [
                 );
             });
 
-            click(&mut host, "header-settings");
-            click(&mut host, "settings-nav-plugins");
+            open_drawer(&mut host, "dropdown.demo");
             click(
                 &mut host,
                 "settings-plugin-choice-dropdown.demo:palette-toggle",
@@ -1246,6 +1247,7 @@ extensions = ["drp"]
             env.service.reload_plugin("dropdown.demo");
             assert!(host.run_until(PATIENCE, |h| {
                 !h.app().settings_dialog.plugins.popover_open()
+                    && is_mounted(h, "settings-plugin-no-schema")
             }));
         },
     );
@@ -1294,8 +1296,7 @@ type = "bool"
             assert_eq!(groups[0].0, None);
             assert_eq!(groups[1].0, Some("Settings"));
 
-            click(&mut host, "header-settings");
-            click(&mut host, "settings-nav-plugins");
+            open_drawer(&mut host, "sections.demo");
             let tree = host.tree();
             assert!(!view::all(&tree, &|n| view::text(n, "name") == "SETTINGS").is_empty());
             assert!(
@@ -1341,8 +1342,7 @@ after = "size"
                 .expect("write initial plugins.toml");
             });
 
-            click(&mut host, "header-settings");
-            click(&mut host, "settings-nav-plugins");
+            open_drawer(&mut host, "strata.git-status");
 
             let tree = host.tree();
             assert!(has_label(
@@ -1362,7 +1362,6 @@ after = "size"
             assert!(has_state(enabled_sw[0], "checked"));
 
             // Annotations-only plugin must not render the preview override toggle.
-            click(&mut host, "settings-plugin-select-strata.git-status");
             assert!(!is_mounted(
                 &host,
                 "settings-plugin-override-strata.git-status"

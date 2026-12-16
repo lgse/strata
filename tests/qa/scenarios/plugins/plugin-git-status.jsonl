@@ -30,6 +30,10 @@
 {"wait":{"dialog":"Settings"},"message":"Settings dialog opened"}
 {"click":{"role":"button","name":"Plugins"}}
 {"wait":{"present":{"role":"toggle button","name":"Enable Git Status"}},"message":"Git Status plugin switch visible in Settings"}
+{"click":{"role":"button","name":"Select Git Status"}}
+{"wait":{"present":{"role":"toggle button","name":"Show branch pill","rendered":false}},"message":"expanding Git Status exposes its branch setting"}
+{"key":"space"}
+{"wait":{"absent":{"role":"toggle button","name":"Show branch pill","rendered":false}},"message":"Space on the focused plugin closes its settings drawer"}
 {"click":{"role":"toggle button","name":"Enable Git Status"}}
 {"key":"Escape"}
 {"wait":{"dialog":null},"message":"Settings dialog closed"}
