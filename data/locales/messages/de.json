@@ -826,6 +826,7 @@
   "The update is larger than expected and was not installed": "Das Update ist größer als erwartet und wurde nicht installiert",
   "The updated executable is missing after installation": "Die aktualisierte Programmdatei fehlt nach der Installation",
   "The volume is not mounted.": "Das Volume ist nicht eingehängt.",
+  "The drive is no longer connected.": "Das Laufwerk ist nicht mehr verbunden.",
   "The written udiskie configuration is missing the managed header": "Der geschriebenen udiskie-Konfiguration fehlt die verwaltete Kopfzeile",
   "The written udiskie configuration is missing the managed unlock settings": "Der geschriebenen udiskie-Konfiguration fehlen die verwalteten Entsperreinstellungen",
   "There are too many levels of symbolic links in “%{path}”": "Zu viele Ebenen symbolischer Links in „%{path}“",

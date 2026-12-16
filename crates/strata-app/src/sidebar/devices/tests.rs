@@ -196,10 +196,27 @@ fn cloned_row(
 
 #[test]
 fn unit_device_crypto_udisks2_release_guards_and_grouping() {
-    assert_eq!(mount_release_capabilities(true, false, true), (None, true));
     assert_eq!(
-        mount_release_capabilities(false, true, true),
+        mount_release_capabilities(true, false, true, true),
+        (None, true)
+    );
+    // A mount that can both eject and power off is safely removed: power off wins (Thunar order).
+    assert_eq!(
+        mount_release_capabilities(false, true, true, true),
+        (Some(MediaRelease::PowerOffDrive), false)
+    );
+    assert_eq!(
+        mount_release_capabilities(false, true, false, true),
         (Some(MediaRelease::EjectMount), false)
+    );
+    // A USB disk that cannot eject but can power off is safely removed, not just unmounted.
+    assert_eq!(
+        mount_release_capabilities(false, false, true, true),
+        (Some(MediaRelease::PowerOffDrive), false)
+    );
+    assert_eq!(
+        mount_release_capabilities(false, false, false, true),
+        (Some(MediaRelease::UnmountMount), false)
     );
     let stick = Location::local("/run/media/me/stick");
     assert!(

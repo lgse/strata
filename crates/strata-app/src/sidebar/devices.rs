@@ -35,6 +35,8 @@ type Labels = HashMap<String, String>;
 pub(super) enum MediaRelease {
     EjectVolume,
     EjectMount,
+    /// Unmount every volume of the drive, then power it off (`g_drive_stop`).
+    PowerOffDrive,
     UnmountMount,
 }
 
@@ -42,6 +44,7 @@ impl MediaRelease {
     pub(super) fn shown(self) -> Release {
         match self {
             Self::EjectVolume | Self::EjectMount => Release::Eject,
+            Self::PowerOffDrive => Release::SafelyRemove,
             Self::UnmountMount => Release::Unmount,
         }
     }
@@ -64,11 +67,16 @@ pub(super) struct DeviceMenuInfo {
 }
 
 pub(super) fn release_action(
+    drive_can_power_off: bool,
     can_eject_volume: bool,
     mount_can_eject: bool,
     mount_can_unmount: bool,
 ) -> Option<MediaRelease> {
-    if can_eject_volume {
+    // Thunar's order: g_drive_stop wins when the drive can stop. GVfs never lets
+    // removable-media drives stop, so card readers and optical keep Eject.
+    if drive_can_power_off {
+        Some(MediaRelease::PowerOffDrive)
+    } else if can_eject_volume {
         Some(MediaRelease::EjectVolume)
     } else if mount_can_eject {
         Some(MediaRelease::EjectMount)
@@ -482,6 +490,7 @@ async fn release_volume_media(
                 .eject_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
                 .await
         }
+        (MediaRelease::PowerOffDrive, _) => power_off_drive(volume.drive(), operation).await,
         (_, None) => Err(glib::Error::new(
             gio::IOErrorEnum::Failed,
             &tr("The volume is not mounted."),
@@ -501,12 +510,28 @@ async fn release_mount_media(
                 .eject_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
                 .await
         }
+        MediaRelease::PowerOffDrive => power_off_drive(mount.drive(), operation).await,
         MediaRelease::UnmountMount => {
             mount
                 .unmount_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
                 .await
         }
     }
+}
+
+async fn power_off_drive(
+    drive: Option<gio::Drive>,
+    operation: gio::MountOperation,
+) -> Result<(), glib::Error> {
+    let Some(drive) = drive else {
+        return Err(glib::Error::new(
+            gio::IOErrorEnum::Failed,
+            &tr("The drive is no longer connected."),
+        ));
+    };
+    drive
+        .stop_future(gio::MountUnmountFlags::NONE, Some(&operation))
+        .await
 }
 
 /// Opens Drive Properties for a non-network device row.
@@ -524,6 +549,7 @@ pub(super) fn open_properties(app: &mut App, id: &str, tx: &mut Tx) {
         let id = id.to_owned();
         let label = match action {
             MediaRelease::EjectVolume | MediaRelease::EjectMount => "Eject",
+            MediaRelease::PowerOffDrive => "Safely Remove",
             MediaRelease::UnmountMount => "Unmount",
         };
         crate::drive_dialogs::PropertiesRelease {

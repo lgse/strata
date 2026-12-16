@@ -826,6 +826,7 @@
   "The update is larger than expected and was not installed": "更新が想定より大きいため、インストールしませんでした",
   "The updated executable is missing after installation": "インストール後、更新された実行ファイルが見つかりません",
   "The volume is not mounted.": "ボリュームがマウントされていません。",
+  "The drive is no longer connected.": "ドライブはもう接続されていません。",
   "The written udiskie configuration is missing the managed header": "書き込まれた udiskie の設定に管理用ヘッダーがありません",
   "The written udiskie configuration is missing the managed unlock settings": "書き込まれた udiskie の設定に管理用のロック解除設定がありません",
   "There are too many levels of symbolic links in “%{path}”": "「%{path}」のシンボリックリンクの階層が深すぎます",
