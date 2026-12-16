@@ -321,7 +321,8 @@ pub(super) fn run_command(app: &mut App, key: CommandKey, command: &str) {
     let session = state.session_generation;
     let weak = state.later.downgrade();
     let finished = tr("The command opened in your terminal. Select Refresh when it finishes.");
-    install_command::run_in_terminal(weak, command, move |app, outcome| {
+    let preferred = crate::terminal::preference_snapshot(app);
+    install_command::run_in_terminal(weak, command, preferred, move |app, outcome| {
         if !app.settings_dialog.is_open() {
             return false;
         }

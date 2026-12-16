@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-mod css;
 mod error;
 mod parse;
 mod value;
@@ -13,7 +12,6 @@ use crate::theme::Location;
 use crate::tokens::{Token, Value};
 use value::Setting;
 
-pub use css::{Migration, Reason, Unconverted, migrate_css};
 pub use error::{OverrideError, Problem};
 
 /// Which looks a row applies to.

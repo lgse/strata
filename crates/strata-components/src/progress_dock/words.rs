@@ -66,7 +66,7 @@ pub struct Words {
     pub countdown_description: String,
     /// The dock's accessible name.
     pub region: String,
-    /// The dialog's bytes heading.
+    /// The dialog's bytes heading, already in capitals: "TRANSFERRED".
     pub transferred: String,
 }
 
@@ -129,7 +129,7 @@ impl Default for Words {
             pinned: "pinned".into(),
             countdown_description: "Time remaining before notification closes".into(),
             region: "Operations".into(),
-            transferred: "Transferred".into(),
+            transferred: "TRANSFERRED".into(),
         }
     }
 }

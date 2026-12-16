@@ -9,7 +9,7 @@ fn hdr(path: &Path, audio_only: bool) -> (Header, Cursor<Vec<u8>>) {
         "520x800",
         MediaPreviewBackend::Software,
         0,
-        audio_only,
+        Known::Probe { audio_only },
         &mut b,
     )
     .expect("stream");

@@ -5,7 +5,7 @@ use std::time::Duration;
 use rune::Mods;
 use strata_components::{
     contract::dnd::{DropActions, DropData, DropItem, DropOffer, Dropped, URI_LIST, file_uri},
-    sidebar::{Gap, PinVerdict},
+    sidebar::{Gap, PinVerdict, Section},
 };
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 
@@ -73,7 +73,11 @@ fn hover_pins(host: &mut Offscreen, serial: u64, uris: Option<Vec<String>>) {
     });
 }
 fn drop_pins(host: &mut Offscreen, index: usize, dropped: Dropped) {
+    drop_under(host, (Section::Pinned, index), dropped);
+}
+fn drop_under(host: &mut Offscreen, (section, index): (Section, usize), dropped: Dropped) {
     let gap = Gap {
+        section,
         index,
         before: index.checked_sub(1).map(|i| i.to_string()),
         after: None,
@@ -268,6 +272,58 @@ fn browser_mode_still_allows_remote_folders_to_probe_and_pin() {
                 std::fs::read_to_string(bm_file())
                     .is_ok_and(|s| s.contains("sftp://host/share share"))
             }));
+        },
+    );
+}
+
+#[test]
+fn a_folder_dropped_under_a_saved_section_is_pinned_there() {
+    hosted_after(
+        MODULE,
+        "a_folder_dropped_under_a_saved_section_is_pinned_there",
+        || {
+            for d in ["work", "notes", "fresh"] {
+                std::fs::create_dir_all(home().join(d)).unwrap();
+            }
+            seed_pins(&format!(
+                "{}{}",
+                pin_line(&home().join("work"), "Work"),
+                pin_line(&home().join("notes"), "Notes")
+            ));
+            let settings = strata_core::storage::config_directory().join("settings.toml");
+            std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+            let saved = format!(
+                "[[sidebar_sections]]\nid = 3\nname = \"Projects\"\npins = [\"{}\"]\n",
+                file_uri(&home().join("work"))
+            );
+            std::fs::write(settings, saved).unwrap();
+        },
+        |mut host| {
+            let pin = |name: &str| Location::local(home().join(name));
+            let shown = |host: &Offscreen| crate::sidebar::visible_pins(host.app());
+            // The saved section lists its pin from the start, after PINNED's.
+            wait_key(&mut host, "sidebar-heading-custom-3");
+            assert_eq!(shown(&host), [pin("notes"), pin("work")]);
+
+            // A new folder dropped at the section's top is pinned there.
+            let fresh = foreign_drop(&[file_uri(&home().join("fresh"))], 5);
+            drop_under(&mut host, (Section::Custom(3), 0), fresh);
+            assert!(
+                host.run_until(PATIENCE, |h| shown(h)
+                    == [pin("notes"), pin("fresh"), pin("work")]),
+                "{:?}",
+                shown(&host)
+            );
+
+            // A folder pinned already moves under the section, leaving PINNED empty.
+            let notes = foreign_drop(&[file_uri(&home().join("notes"))], 6);
+            drop_under(&mut host, (Section::Custom(3), 2), notes);
+            assert!(
+                host.run_until(PATIENCE, |h| shown(h)
+                    == [pin("fresh"), pin("work"), pin("notes")]),
+                "{:?}",
+                shown(&host)
+            );
         },
     );
 }

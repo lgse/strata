@@ -27,6 +27,7 @@ struct Host {
     look: Look,
     places: Vec<Place>,
     pins: Vec<Pin>,
+    sections: Vec<PinSection>,
     devices: Vec<Device>,
     custom_sections: Vec<CustomSection>,
     current: Option<ItemId>,
@@ -46,6 +47,7 @@ impl Host {
             look,
             places: vec![Place::folder("home", "Home", IconName::Home)],
             pins: vec![Pin::new("docs", "Docs")],
+            sections: Vec::new(),
             devices: vec![
                 dev("mounted").mounted(true),
                 dev("unmounted").mounted(false),
@@ -74,6 +76,7 @@ impl Rig {
                 let data = SidebarData {
                     places: &h.places,
                     pins: &h.pins,
+                    sections: &h.sections,
                     devices: &h.devices,
                     current: h.current.as_ref(),
                     labels: SidebarLabels {
@@ -200,6 +203,20 @@ impl Rig {
         self.0.frame(DT);
         self.0.pointer_up(b, 250.0);
         self.0.frame(DT);
+    }
+    /// Drags `pin`'s row straight up or down to `y`, and gives back what the host heard.
+    fn drag_pin(&mut self, pin: &str, y: f32) -> Vec<SidebarIntent> {
+        let (x, from) = self.mid(&format!("places-pin-{pin}"));
+        self.0.state.intents.clear();
+        self.0.pointer_move(x, from);
+        self.0.pointer_down(x, from);
+        for step in [from + 9.0_f32.copysign(y - from), y] {
+            self.0.pointer_move(x, step);
+            self.0.frame(DT);
+        }
+        self.0.pointer_up(x, y);
+        self.settle(40);
+        std::mem::take(&mut self.0.state.intents)
     }
     fn start_drag(&mut self, verdict: PinVerdict, site: DropSite) {
         self.0.update(move |h, _| {
@@ -525,7 +542,7 @@ fn dividers_focus_tenxer_pending_rail_and_zero_pins_drop_zone() {
         !r.0.state.sb.scroll_bar.overflows()
             && r.hit(hx + hw / 2.0, sy + sh - 10.0, "places-band-0")
     );
-    r.start_drag(PinVerdict::Folders, DropSite::Gap(0));
+    r.start_drag(PinVerdict::Folders, DropSite::Gap(Section::Pinned, 0));
     let [_, ly, _, lh] = r.rect("line");
     assert!(ly >= hy + hh && ly + lh <= hy + hh + strata_kit::slots::sidebar::gap_open(&look));
     r.0.update(|h, _| h.sb.end_drag());
@@ -687,6 +704,188 @@ fn hidden_to_full_keeps_sidebar_fill_and_border_without_transparent_flash() {
     }
 }
 
+/// PINNED's `docs`, then Work with `alpha` and the open `beta`, then the empty Later.
+fn with_user_sections() -> Rig {
+    let mut h = Host::new(Look::default());
+    h.reorder = true;
+    h.devices.clear();
+    h.current = Some(ItemId::Pin("beta".into()));
+    h.sections = vec![
+        PinSection::new(
+            7,
+            "WORK",
+            vec![Pin::new("alpha", "Alpha"), Pin::new("beta", "Beta")],
+        )
+        .name("Work"),
+        PinSection::new(9, "LATER", Vec::new()).name("Later"),
+    ];
+    Rig::new(h, (260.0, 600.0))
+}
+
+#[test]
+fn user_sections_list_in_order_ask_for_their_menu_and_fold_to_the_open_pin() {
+    let mut r = with_user_sections();
+
+    // The heading is named as typed, and the arrows walk the groups in draw order: an empty
+    // section keeps its heading.
+    assert_eq!(
+        r.el("places-heading-custom-7").unwrap().label.as_deref(),
+        Some("Work")
+    );
+    r.focus("places-place-home");
+    for want in [
+        "places-heading-pinned",
+        "places-pin-docs",
+        "places-heading-custom-7",
+        "places-pin-alpha",
+        "places-pin-beta",
+        "places-heading-custom-9",
+    ] {
+        r.press(Key::Down, false);
+        assert_eq!(r.foc().as_deref(), Some(want));
+    }
+
+    // A secondary press asks for the heading's menu; a press folds the section down to its
+    // open pin, leaving PINNED alone.
+    let (x, y) = r.mid("places-heading-custom-7");
+    r.0.pointer_move(x, y);
+    r.0.secondary_down(x, y);
+    r.0.secondary_up(x, y);
+    r.0.frame(DT);
+    r.click("places-heading-custom-7");
+    r.settle(4);
+    let custom = Section::Custom(7);
+    assert!(
+        matches!(
+            r.0.state.intents[..],
+            [
+                SidebarIntent::SectionMenu { section, .. },
+                SidebarIntent::SectionToggled {
+                    section: toggled,
+                    collapsed: true
+                }
+            ] if section == custom && toggled == custom
+        ),
+        "{:?}",
+        r.0.state.intents
+    );
+    let shown =
+        |r: &Rig| ["alpha", "beta", "docs"].map(|p| r.el(&format!("places-pin-{p}")).is_some());
+    assert_eq!(shown(&r), [false, true, true]);
+    r.click("places-heading-custom-7");
+    r.settle(4);
+    assert_eq!(shown(&r), [true, true, true]);
+    assert!(r.0.state.sb.custom_collapsed.is_empty());
+}
+
+#[test]
+fn a_user_section_reorders_its_own_pins_and_opens_a_drop_gap_while_empty() {
+    let mut r = with_user_sections();
+
+    // A pin dragged past its neighbour moves within its own section.
+    let ((ax, ay), (_, by)) = (r.mid("places-pin-alpha"), r.mid("places-pin-beta"));
+    r.0.pointer_move(ax, ay);
+    r.0.pointer_down(ax, ay);
+    for y in [ay + 8.0, (ay + by) / 2.0, by + 6.0] {
+        r.0.pointer_move(ax, y);
+        r.0.frame(DT);
+    }
+    r.0.pointer_up(ax, by + 6.0);
+    r.settle(4);
+    assert!(
+        r.0.state.intents.iter().any(|i| matches!(
+            i,
+            SidebarIntent::MovePin { section: Section::Custom(7), id, from: 0, to: 1, .. }
+                if id == "alpha"
+        )),
+        "{:?}",
+        r.0.state.intents
+    );
+
+    // A drag over the sidebar opens a drop gap under the empty section's heading.
+    let gap = |r: &Rig| r.el("places-band-custom-9-0").is_some();
+    assert!(!gap(&r));
+    r.start_drag(PinVerdict::Folders, DropSite::Gap(Section::Custom(9), 0));
+    assert!(gap(&r) && r.el("line").is_some());
+    r.0.update(|h, _| h.sb.end_drag());
+    r.settle(40);
+    assert!(!gap(&r) && r.el("line").is_none());
+}
+
+#[test]
+fn a_pin_dragged_out_of_its_section_lands_among_another_sections_pins() {
+    let mut r = with_user_sections();
+    let y = |r: &Rig, key: &str| r.mid(key).1;
+    let gap = |section, index, before: Option<&str>, after: Option<&str>| Gap {
+        section,
+        index,
+        before: before.map(str::to_owned),
+        after: after.map(str::to_owned),
+    };
+    let (work, later) = (Section::Custom(7), Section::Custom(9));
+    let between = (y(&r, "places-pin-alpha") + y(&r, "places-pin-beta")) / 2.0;
+    let work_heading = y(&r, "places-heading-custom-7");
+
+    // Over another section's rows the pin lands between them, over its heading before them,
+    // and an empty section takes it under its heading.
+    let cases = [
+        ("docs", between, gap(work, 1, Some("alpha"), Some("beta"))),
+        ("docs", work_heading, gap(work, 0, None, Some("alpha"))),
+        (
+            "alpha",
+            y(&r, "places-heading-custom-9"),
+            gap(later, 0, None, None),
+        ),
+        (
+            "beta",
+            y(&r, "places-heading-pinned"),
+            gap(Section::Pinned, 0, None, Some("docs")),
+        ),
+    ];
+    for (pin, to, want) in cases {
+        let heard = r.drag_pin(pin, to);
+        let item = ItemId::Pin(pin.into());
+        let held_over = |i: &SidebarIntent| matches!(i, SidebarIntent::RowDragMove { across: Some(over), .. } if *over == want);
+        let ended = SidebarIntent::RowDragEnd {
+            item: item.clone(),
+            dropped_outside: None,
+        };
+        let moved = SidebarIntent::MovePinAcross {
+            item,
+            gap: want.clone(),
+        };
+        assert!(
+            heard.iter().any(held_over) && heard.ends_with(&[ended, moved]),
+            "{pin}: {heard:?}"
+        );
+    }
+
+    // Over its own heading the pin lands nowhere in the sidebar.
+    let heard = r.drag_pin("alpha", work_heading);
+    assert!(
+        matches!(
+            heard.last(),
+            Some(SidebarIntent::RowDragEnd {
+                dropped_outside: Some(_),
+                ..
+            })
+        ),
+        "{heard:?}"
+    );
+
+    // Folded, a section takes the pin after its last.
+    r.click("places-heading-custom-7");
+    r.settle(4);
+    let heard = r.drag_pin("docs", y(&r, "places-heading-custom-7"));
+    let item = ItemId::Pin("docs".into());
+    let gap = gap(work, 2, Some("beta"), None);
+    assert_eq!(
+        heard.last(),
+        Some(&SidebarIntent::MovePinAcross { item, gap }),
+        "{heard:?}"
+    );
+}
+
 #[test]
 fn custom_section_visibility_collapse_state_and_keys() {
     let cases = [
@@ -720,15 +919,15 @@ fn custom_section_visibility_collapse_state_and_keys() {
     }
 
     let mut state = SidebarState::default();
-    let sec_a = Section::Custom("plug:net".into());
-    let sec_b = Section::Custom("plug:other".into());
-    assert!(!state.is_collapsed(&sec_a));
-    assert!(state.toggle(&sec_a));
-    assert!(state.is_collapsed(&sec_a));
-    assert!(!state.is_collapsed(&sec_b));
-    assert!(!state.toggle(&sec_a));
+    let sec_a = "plug:net";
+    let sec_b = "plug:other";
+    assert!(!state.contributed_is_collapsed(sec_a));
+    assert!(state.toggle_contributed(sec_a));
+    assert!(state.contributed_is_collapsed(sec_a));
+    assert!(!state.contributed_is_collapsed(sec_b));
+    assert!(!state.toggle_contributed(sec_a));
     state.set_custom_collapsed("plug:net", true);
-    assert!(state.is_collapsed(&sec_a));
+    assert!(state.contributed_is_collapsed(sec_a));
 
     let item = ItemId::Custom {
         section: "plug:net".into(),
@@ -761,22 +960,24 @@ fn sample_custom_sections(look: &Look) -> Vec<CustomSection> {
 #[test]
 fn custom_heading_emits_toggle_and_context_menu() {
     let look = Look::default();
+    let work = PinSection::new(7, "Work", vec![Pin::new("alpha", "Alpha")]);
     let mut h = Host::new(look.clone());
     h.pins.clear();
     h.devices.clear();
+    h.sections.push(work);
     h.custom_sections = sample_custom_sections(&look);
     let mut r = Rig::new(h, (260.0, 560.0));
 
     assert!(r.el("places-section-custom-plug:hidden").is_none());
     assert!(r.el("places-heading-custom-plug:net").is_some());
     assert!(r.el("places-custom-status-plug:err").is_some());
-    assert!(r.0.state.sb.heading_box("plug:net").is_some());
+    assert!(r.0.state.sb.contributed_heading_box("plug:net").is_some());
 
     r.button_click("places-heading-custom-plug:net", PointerButton::Secondary);
     assert!(matches!(
         r.0.state.intents.as_slice(),
-        [SidebarIntent::SectionContextMenu {
-            section: Section::Custom(id),
+        [SidebarIntent::ContributedMenu {
+            id,
             ..
         }] if id == "plug:net"
     ));
@@ -785,14 +986,17 @@ fn custom_heading_emits_toggle_and_context_menu() {
     r.click("places-heading-custom-plug:net");
     assert_eq!(
         r.0.state.intents,
-        [SidebarIntent::SectionToggled {
-            section: Section::Custom("plug:net".into()),
+        [SidebarIntent::ContributedToggled {
+            id: "plug:net".into(),
             collapsed: true,
         }]
     );
     assert!(r.el("places-custom-plug:net/srv").is_none());
+    assert!(r.el("places-pin-alpha").is_some());
+    r.click("places-heading-custom-7");
     r.click("places-heading-custom-plug:net");
     assert!(r.el("places-custom-plug:net/srv").is_some());
+    assert!(r.el("places-pin-alpha").is_none());
 }
 
 #[test]

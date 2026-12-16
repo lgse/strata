@@ -290,6 +290,7 @@ impl St {
             Command::DropProxy => Err("XdndProxy is X11's; a Wayland peer has none".into()),
             Command::Export => self.export(id),
             Command::WindowsOfType { .. } => Err("window types are X11's".into()),
+            Command::Disown { .. } => Err("selection owners are X11's".into()),
             Command::SelectionReadMultiple { .. } => {
                 Err("MULTIPLE is X11's; Wayland reads one type at a time".into())
             }

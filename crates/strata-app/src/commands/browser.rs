@@ -160,6 +160,23 @@ fn parent(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+fn open_as_administrator(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
+    let On::Column(depth) = call.on else {
+        return Outcome::Declined;
+    };
+    let Some(administrator) = app
+        .browser
+        .location_at(depth)
+        .and_then(|location| location.as_administrator())
+    else {
+        return Outcome::Declined;
+    };
+    shell::publish(app);
+    app.browser.navigate_location(administrator, true);
+    shell::settle(app, tx);
+    Outcome::Ran
+}
+
 fn up(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     let columns = shell::shown_view(app).is_some_and(|view| (view.shows)("columns"));
     let browser = app.browser.clone();
@@ -255,6 +272,7 @@ pub(super) const ACTIONS: &[Action<App>] = &[
     ]),
     Action::new("open", open).command(ENTER),
     Action::new("open-file-location", open_file_location),
+    Action::new("open-as-administrator", open_as_administrator),
     Action::new("remove-from-recent", remove_from_recent),
     Action::new("select-all", select_all).command(SELECT_ALL),
     Action::new("make-first-column", make_first_column)

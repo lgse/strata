@@ -40,6 +40,7 @@ fn docx_detection_parsing_rendering_and_budget_limits() {
     let p = RichTextData {
         html: d.html,
         truncated: true,
+        media: Vec::new(),
     }
     .into_document(&Cancellation::default())
     .expect("doc");
@@ -78,6 +79,7 @@ fn docx_detection_parsing_rendering_and_budget_limits() {
     let big = serde_json::to_vec(&RichTextData {
         html: "x".repeat(DOCUMENT_INPUT_LIMIT + 1),
         truncated: false,
+        media: Vec::new(),
     })
     .expect("j");
     assert!(RichTextData::from_json(&big).is_err());

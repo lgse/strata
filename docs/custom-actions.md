@@ -42,8 +42,9 @@ Choose **Settings → Actions → New action…**. The editor has three tabs:
   Bash/Command do not require Python. This does not execute anything or validate
   script syntax, dependencies, or behavior; missing runtimes do not prevent saving
   a draft.
-- **Behavior**: execution mode, per-item failure policy, working folder, menu
-  placement, file/folder filters, selection limit, and confirmation.
+- **Behavior**: execution mode, per-item failure policy, when to show Jobs,
+  working folder, menu placement, file/folder filters, selection limit, and
+  confirmation.
 
 **Create action** saves all three tabs together. Invalid fields bring you back to
 that tab without discarding your edits. Clicking outside the dialog leaves it open;
@@ -172,6 +173,7 @@ runtime = "bash"
 entrypoint = "run.sh"
 mode = "whole-selection"
 on_error = "continue"
+jobs_panel = "always"
 working_directory = "parent"
 confirm = false
 ```
@@ -194,6 +196,7 @@ confirm = false
 | `[run].program` / `[run].args` | Program and arguments (command actions only). |
 | `[run].mode` | `whole-selection` (default) invokes once with every path; `per-item` invokes once per path. |
 | `[run].on_error` | `continue` (default) or `stop`, used by `per-item` runs. |
+| `[run].jobs_panel` | `always` (default), `on-error`, or `never`. Controls when the [Jobs panel](#jobs-and-cancellation) opens automatically. |
 | `[run].working_directory` | `parent` (default), `home`, or `action`. |
 | `[run].confirm` | Ask once before queuing the entire job. |
 
@@ -320,15 +323,22 @@ progress file, and exit with a status.
 
 ## Jobs and cancellation
 
-Each invocation runs in the background. Queuing an action automatically opens
-Jobs in the **launching window**, with that new job first and its queued/running
-state, progress, elapsed time, and output. Confirmation actions open Jobs only
-after you choose **Run**. This presentation does not change queue execution order
-or open dashboards in other windows. The footer shows running/queued counts and
-reopens finished history when clicked.
+Each invocation runs in the background. In the action editor, choose
+**Behavior → Show Jobs panel** to control when Jobs opens in the launching window.
+
+- **Always** (default) opens Jobs with the new job first as soon as it is queued.
+- **On error** opens Jobs once if the job finishes with a failure. Successful
+  and cancelled jobs stay quiet. For per-item actions that continue after an
+  error, Strata waits until the job finishes.
+- **Never** keeps Jobs from opening automatically, even if the job fails.
+
+All three settings keep the same confirmation prompts and queue order. The
+launching window lists the new job first, even when Jobs stays closed. Click
+the Jobs indicator in the footer to check progress, elapsed time, output, and
+finished jobs. Other windows share the history and keep their own panel state.
 
 Minimizing, pressing Escape, or clicking away only hides the dashboard. Progress
-and completion updates do not reopen it; launching another action does.
+updates leave it closed until a new launch or failure calls for it to open.
 Cancellation is its own button and signals the whole process group, escalating
 to SIGKILL if the process ignores SIGTERM. Closing the last application window
 is blocked while jobs are queued, running, or cancelling; finish or cancel them

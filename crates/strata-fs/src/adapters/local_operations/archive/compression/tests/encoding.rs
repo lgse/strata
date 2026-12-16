@@ -159,7 +159,14 @@ fn encoders_stop_mid_member_when_cancelled() -> Result<(), Box<dyn Error>> {
                 &prog,
                 &flag,
             ),
-            ArchiveFormat::Rar => unreachable!(),
+            ArchiveFormat::Rar
+            | ArchiveFormat::TarXz
+            | ArchiveFormat::TarZst
+            | ArchiveFormat::TarBz2
+            | ArchiveFormat::Gz
+            | ArchiveFormat::Xz
+            | ArchiveFormat::Zst
+            | ArchiveFormat::Bz2 => unreachable!(),
         };
         assert!(
             flag.load(Ordering::Relaxed)

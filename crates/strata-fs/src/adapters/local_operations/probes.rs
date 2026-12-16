@@ -26,7 +26,9 @@ use crate::{
         mount_watch,
     },
     model::Location,
-    services::{ItemIdentity, LocationValidationError, file_activity, io_error_detail},
+    services::{
+        ItemIdentity, LocationValidationError, file_activity, fold_for_search, io_error_detail,
+    },
 };
 
 #[derive(Debug)]
@@ -373,7 +375,7 @@ pub async fn child_folders(
     include_hidden: bool,
     scanned: usize,
 ) -> Vec<String> {
-    let (folder, prefix) = (dir.to_owned(), prefix.to_lowercase());
+    let (folder, prefix) = (dir.to_owned(), fold_for_search(prefix));
     let kind = format!("folders named {prefix:?}…, hidden {include_hidden}, among {scanned}");
     mount_lanes::run_joined(dir, kind, move |progress, cancellable| {
         let real = folder.canonicalize().unwrap_or_else(|_| folder.clone());
@@ -395,7 +397,7 @@ pub async fn child_folders(
                 }
                 let shown = name.to_string_lossy();
                 if !include_hidden && shown.starts_with('.')
-                    || !shown.to_lowercase().starts_with(&prefix)
+                    || !fold_for_search(&shown).starts_with(&prefix)
                 {
                     continue;
                 }

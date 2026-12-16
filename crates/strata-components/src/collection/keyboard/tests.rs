@@ -394,6 +394,13 @@ fn tenxer_type_ahead_columns_and_single_selection() {
         assert!(r.ty(ch));
     }
     assert_eq!(r.sel(), [1]);
+    let mut r = ta(&["alpha", "İzmir", "kapalı"]);
+    assert!(r.ty("i") && r.sel() == [1]);
+    r.now = 2.0;
+    for ch in ["K", "A", "P", "A", "L", "I"] {
+        assert!(r.ty(ch));
+    }
+    assert_eq!(r.sel(), [2]);
 
     // Columns & single-selection settings.
     let col_keys = KeySettings {

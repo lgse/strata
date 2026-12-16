@@ -151,6 +151,7 @@ impl Demo {
         SidebarData {
             places: &self.places,
             pins: &self.pins,
+            sections: &[],
             devices: &self.devices,
             current: self.current.as_ref(),
             labels: LABELS,
@@ -236,13 +237,13 @@ impl Demo {
                 format!("Lock {id}")
             }
             SidebarIntent::SectionToggled { section, collapsed } => {
-                let name = match &section {
-                    Section::Pinned => LABELS.pinned,
-                    Section::Devices => LABELS.devices,
-                    Section::Custom(id) => id.as_str(),
-                };
                 format!(
-                    "{name} {}",
+                    "{} {}",
+                    match section {
+                        Section::Pinned => LABELS.pinned,
+                        Section::Devices => LABELS.devices,
+                        Section::Custom(_) => "Section",
+                    },
                     if collapsed { "collapsed" } else { "expanded" }
                 )
             }
@@ -295,7 +296,7 @@ fn with_devices(g: &mut Gallery, dark: bool) {
 fn gap_open(g: &mut Gallery, dark: bool) {
     scene(g, dark);
     g.c8.sidebar
-        .set_drop_hover(DropSite::Gap(1), DropHover::Accepting);
+        .set_drop_hover(DropSite::Gap(Section::Pinned, 1), DropHover::Accepting);
 }
 
 fn collapsed(g: &mut Gallery, dark: bool) {

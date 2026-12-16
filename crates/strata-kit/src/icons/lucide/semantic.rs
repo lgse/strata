@@ -14,7 +14,7 @@ pub(super) const fn index(name: IconName) -> usize {
         IconName::FileText => i::STRATA_FILE_TEXT,
         IconName::FileCode => i::STRATA_FILE_CODE,
         IconName::FileImage => i::STRATA_IMAGE,
-        IconName::Symlink => i::STRATA_KIT_LINK,
+        IconName::Symlink => i::STRATA_KIT_ARROW_UP_RIGHT,
         IconName::Lock => i::STRATA_LOCK,
         IconName::Archive => i::STRATA_FILE_ARCHIVE,
         IconName::Unlock => i::STRATA_LOCK_OPEN,

@@ -48,7 +48,7 @@ fn stream_sw(input: &Path, size: &str, start: u32, out: &mut impl io::Write) -> 
         size,
         MediaPreviewBackend::Software,
         start,
-        false,
+        Known::Probe { audio_only: false },
         out,
     )
 }
@@ -145,7 +145,7 @@ fn backends_decoder_bounds_seek_placement_and_metadata_validation() {
             raw_video,
         },
         video: Some(0),
-        audio: Some(1),
+        audio: true,
         cover: false,
         gif_period_us: None,
         raw_video,

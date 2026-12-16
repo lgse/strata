@@ -130,7 +130,14 @@ fn presence_folder_destination_writable_child_prefix_and_stalls()
 
     // child_folders() prefix, hidden, symlinks, scan cap, and operation fence.
     let cf = tempfile::tempdir()?;
-    for d in ["Docs", "Downloads", ".dotfiles", "other"] {
+    for d in [
+        "Docs",
+        "Downloads",
+        ".dotfiles",
+        "other",
+        "İndirilenler",
+        "Işıklar",
+    ] {
         fs::create_dir(cf.path().join(d))?;
     }
     std::os::unix::fs::symlink(cf.path().join("other"), cf.path().join("documents"))?;
@@ -141,6 +148,8 @@ fn presence_folder_destination_writable_child_prefix_and_stalls()
     };
     assert_eq!(listed("do", false, 100), ["Docs", "Downloads", "documents"]);
     assert_eq!(listed(".", true, 100), [".dotfiles"]);
+    assert_eq!(listed("ind", false, 100), ["İndirilenler"]);
+    assert_eq!(listed("ışı", false, 100), ["Işıklar"]);
     assert!(listed("", true, 2).len() <= 2);
     let op = file_activity::begin(file_activity::OperationScope::default());
     let fence = op.fence([cf.path()]);

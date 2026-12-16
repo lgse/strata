@@ -153,3 +153,32 @@ fn guard_and_landing_fallback_reject_local_point_and_modifiers() {
         );
     }
 }
+
+#[test]
+fn guard_x11_focus_loss_swallows_only_its_cancelled_up() {
+    // (release, focus changes before the drag starts, after it starts, cancelled Up's decision)
+    let cases: [(Release, &[bool], &[bool], Decision); 5] = [
+        (Release::RealUp, &[], &[false], Decision::Own),
+        (Release::RealUp, &[], &[], Decision::Cancel),
+        (Release::RealUp, &[], &[false, true], Decision::Cancel),
+        (Release::RealUp, &[false], &[], Decision::Cancel),
+        (Release::CancelPointer, &[], &[false], Decision::Own),
+    ];
+    for (release, before, after, want) in cases {
+        let mut g = Guard::default();
+        g.phase(step(Phase::Down, 0.0, false), 8.0);
+        before.iter().for_each(|f| g.window_focus(*f));
+        g.started(release);
+        after.iter().for_each(|f| g.window_focus(*f));
+        assert_eq!(g.phase(step(Phase::Up, 30.0, true), 8.0), want);
+        // The next drag's Escape cancels again.
+        g.phase(step(Phase::Down, 0.0, false), 8.0);
+        g.started(release);
+        let again = if release == Release::RealUp {
+            Decision::Cancel
+        } else {
+            Decision::Own
+        };
+        assert_eq!(g.phase(step(Phase::Up, 30.0, true), 8.0), again);
+    }
+}

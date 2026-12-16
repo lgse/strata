@@ -3,7 +3,7 @@
 use rune::Tx;
 use strata_components::{
     collection::selection::{AnchorRule, Selection},
-    contract::EntrySource,
+    contract::{EntrySource, search_lowercase},
 };
 use strata_core::i18n::tr;
 
@@ -34,11 +34,11 @@ impl FindState {
 }
 
 fn contains_case_insensitive(name: &str, query: &str) -> bool {
-    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let needle: Vec<char> = query.chars().flat_map(search_lowercase).collect();
     if needle.is_empty() {
         return false;
     }
-    let hay: Vec<char> = name.chars().flat_map(char::to_lowercase).collect();
+    let hay: Vec<char> = name.chars().flat_map(search_lowercase).collect();
     hay.windows(needle.len())
         .any(|win| win == needle.as_slice())
 }

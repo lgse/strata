@@ -226,10 +226,21 @@ fn entry_display_name(native: bool, native_name: &OsStr, info: &gio::FileInfo) -
     }
 }
 
+/// The info's file type, or `Unknown` when GIO answered without one, as it does for an entry
+/// whose stat was refused for permission.
+pub(super) fn info_file_type(info: &gio::FileInfo) -> gio::FileType {
+    if info.has_attribute(gio::FILE_ATTRIBUTE_STANDARD_TYPE) {
+        info.file_type()
+    } else {
+        gio::FileType::Unknown
+    }
+}
+
 fn entry_from_info(location: Location, info: gio::FileInfo) -> FileEntry {
     let native = location.native_path().is_some();
+    let file_type = info_file_type(&info);
     let location = if matches!(
-        info.file_type(),
+        file_type,
         gio::FileType::Shortcut | gio::FileType::Mountable
     ) {
         info.attribute_string(gio::FILE_ATTRIBUTE_STANDARD_TARGET_URI)
@@ -244,7 +255,7 @@ fn entry_from_info(location: Location, info: gio::FileInfo) -> FileEntry {
         OsString::new()
     };
     let display_name = entry_display_name(native, &native_name, &info);
-    let kind = match (info.file_type(), info_is_symlink(&info)) {
+    let kind = match (file_type, info_is_symlink(&info)) {
         (gio::FileType::Directory, true) => EntryKind::DirectorySymbolicLink,
         (gio::FileType::Regular, true) => EntryKind::FileSymbolicLink,
         // GVfs browse entries must use directory navigation, including mount-and-retry,

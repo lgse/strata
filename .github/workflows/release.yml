@@ -108,6 +108,9 @@ jobs:
             --mode "$MODE" \
             --date "$(date --utc +%Y%m%d)" \
             --tags "$tags")"
+          echo "Cargo.toml version: $current_version"
+          echo "Release version: $version ($MODE, bump: $BUMP)"
+          echo "### Release version: \`v$version\`" >> "$GITHUB_STEP_SUMMARY"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Guard against superseding an untested RC

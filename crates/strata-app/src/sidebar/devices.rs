@@ -245,7 +245,8 @@ fn device(seen: &Seen, labels: &Labels, releasing: bool) -> Device {
     if let Some(lock) = seen.lock {
         row = row.lock(lock);
     }
-    if let Some(release) = seen.release {
+    // A system mount keeps its release in the context menu and Properties only.
+    if let Some(release) = seen.release.filter(|_| !seen.system_mount) {
         row = row.release(release.shown());
     }
     row
@@ -719,6 +720,7 @@ pub(super) fn seed_menu_devices_for_test(app: &mut App, items: Vec<(&str, Device
             has_properties: info.has_properties,
             network: info.network,
             can_disconnect: info.can_disconnect,
+            system_mount: false,
             source: Source::Synthetic,
         })
         .collect();

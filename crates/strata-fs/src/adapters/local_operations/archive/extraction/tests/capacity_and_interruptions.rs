@@ -3,7 +3,7 @@
 use std::{error::Error, fs, io, io::Read, path::Path, sync::atomic::Ordering};
 
 use super::{
-    super::{ArchiveError, ArchiveOutcome, MemberContent, MemberMetadata},
+    super::{ArchiveError, ArchiveMembers, ArchiveOutcome, MemberContent, MemberMetadata, Picked},
     Harness, Node, TestReader, assert_tree, file, unread,
 };
 
@@ -83,8 +83,18 @@ fn capacity_refusals_preflight_and_quota_accounting() -> Result<(), Box<dyn Erro
         ) && !msg.contains("remain in")
     );
 
+    let members = ArchiveMembers {
+        files: [
+            ("first.txt".into(), [0].into()),
+            ("second.txt".into(), [0].into()),
+        ]
+        .into(),
+        ..Default::default()
+    };
     let mut h = Harness::new()?;
     let mut s = h.open_with_bytes(Some(10))?;
+    s.picked = Some(Picked::new(&members)?);
+    s.preflight_claimed_size(100)?;
     s.extract_file("first.txt", b"12345678")?;
     let mut r = unread("must not read");
     let res = s.extract_member(

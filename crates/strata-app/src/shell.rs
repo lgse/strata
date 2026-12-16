@@ -3,6 +3,8 @@
 use std::{
     cell::Cell,
     rc::{Rc, Weak},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
 };
 
 use rune::{Cx, Tx, WindowBackdrop, WindowHandle};
@@ -20,7 +22,7 @@ use strata_fs::{
 use crate::{
     App, Built, PARTS,
     commands::{self, Holds, Live},
-    events, folder_views, launch, pane,
+    events, filter, folder_views, launch, pane,
     settings::Saved,
     slots::{Entry, Heard, Ids, Inbox, Later, Registry, Setup, ShownView, TabKey, View, Worn},
     startup::UiThread,
@@ -432,6 +434,8 @@ impl App {
         let mut app = Self::over_browser(PARTS, settings, (browser, title));
         let _ = ui;
         crate::chooser::mount_request(&mut app, request, source, (destination_host, completion));
+        // Choosers never run `start`, which queues this for browser windows.
+        app.queue_saved_font();
         app
     }
 
@@ -489,8 +493,10 @@ impl App {
         self.browser.navigate(location);
     }
 
-    pub(crate) fn start(&mut self, initial: launch::Initial) {
-        // Rune starts in the bundled families; the saved font needs a transaction.
+    /// Queues the saved interface font as a families transaction: Rune starts every
+    /// window in the bundled families, and a window whose `Look` already holds the
+    /// font sees no change for `Theme::apply_tx` to pick up.
+    pub(crate) fn queue_saved_font(&self) {
         self.window.events.later().then(|app, tx| {
             let Some(font) = &app.look.font else {
                 return false;
@@ -498,6 +504,10 @@ impl App {
             tx.set_font_families(font.ui.clone(), font.mono.clone());
             true
         });
+    }
+
+    pub(crate) fn start(&mut self, initial: launch::Initial) {
+        self.queue_saved_font();
         match initial {
             launch::Initial::Explicit(location) => self.open(location),
             launch::Initial::Plain(restored) => tabs::session::queue_plain_start(self, restored),
@@ -515,6 +525,7 @@ impl App {
             }
         }
         crate::settings_dialog::schedule_startup_update_check(self);
+        crate::theme::schedule_legacy_stylesheet_notice(self);
     }
 
     pub(crate) fn retitle(&mut self, tx: &mut Tx) -> bool {
@@ -1246,7 +1257,32 @@ fn apply_queued(app: &mut App, tx: &mut Tx) -> bool {
     for part in parts.active() {
         (part.caught_up)(app);
     }
+    note_first_batch(app, tx);
     changed
+}
+
+static FIRST_BATCH_ARMED: AtomicBool = AtomicBool::new(false);
+
+fn note_first_batch(app: &App, tx: &mut Tx) {
+    if FIRST_BATCH_ARMED.load(Ordering::Relaxed) {
+        return;
+    }
+    let entries = filter::Where::shown(app)
+        .zip(app.browser.active_depth())
+        .map_or(0, |(view, depth)| view.listing_len(app, depth));
+    if entries == 0 {
+        return;
+    }
+    FIRST_BATCH_ARMED.store(true, Ordering::Relaxed);
+    let applied = Instant::now();
+    tx.after_presented(move |_: &mut App, outcome, _| {
+        if outcome.is_presented() {
+            strata_core::metrics::mark_first_batch_rendered(entries, applied);
+        } else {
+            // The frame never showed the rows: re-arm for the next update.
+            FIRST_BATCH_ARMED.store(false, Ordering::Relaxed);
+        }
+    });
 }
 
 pub(crate) fn parts(app: &App) -> Registry<'static, App> {

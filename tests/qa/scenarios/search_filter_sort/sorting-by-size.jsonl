@@ -1,5 +1,5 @@
-{"scenario":"sorting-by-size","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"cost":{"columns":0.5},"quality":{"impact":3,"coverage":2,"criticality":3,"diagnostic":4,"score":14,"note":"Size picked from the Columns sort menu by pointer reorders files; ordering unit-tested in browser/tests/staging.rs and menu keys in sort/tests.rs"}}
+{"scenario":"sorting-by-size","modes":["columns"],"layout":"us","tree":{"a-small.txt":"a","big.txt":"bbbbbbbbbb","mid.txt":"mmmm"},"mutation":null,"known_bug":null,"cost":{"columns":0.5},"quality":{"impact":3,"coverage":2,"criticality":3,"diagnostic":4,"score":14,"note":"Size picked from the Columns sort menu by pointer lists the largest files first; ordering unit-tested in browser/tests/staging.rs and menu keys in sort/tests.rs"}}
 {"click":{"header":"Choose sort field"}}
 {"wait":{"present":{"role":"radio menu item","name":"Size"}},"message":"the Size sort option"}
 {"click":{"role":"radio menu item","name":"Size"}}
-{"wait":{"entries":{"ends_with":["todo.txt","readme.md"]},"dir":"$root"},"message":"the files to be ordered by size"}
+{"wait":{"entries":["big.txt","mid.txt","a-small.txt"],"dir":"$root"},"message":"a newly chosen Size sort to list the largest files first"}

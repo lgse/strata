@@ -197,10 +197,12 @@ fn launch_aur_update(
         let helper = helper.to_owned();
         let package = package.to_owned();
         let weak = app.settings_dialog.later.downgrade();
+        let preferred = crate::terminal::preference_snapshot(app);
         install_command::spawn_reaped(
             weak,
             move || {
-                let terminal = Emulator::resolve().ok_or_else(no_terminal_message)?;
+                let terminal =
+                    Emulator::resolve(preferred.as_deref()).ok_or_else(no_terminal_message)?;
                 terminal
                     .exec_command(&[helper.as_str(), "-Syu", package.as_str()])
                     .spawn()
@@ -242,6 +244,7 @@ fn launch_aur_update(
 pub(super) fn spawn_omarchy_update_process(
     path_var: Option<&OsStr>,
     terminal_var: Option<&OsStr>,
+    preferred: Option<&OsStr>,
 ) -> Result<Child, String> {
     if let Some(mut command) = omarchy_presentation_command(path_var, "omarchy-update") {
         match command.spawn() {
@@ -252,8 +255,8 @@ pub(super) fn spawn_omarchy_update_process(
             ),
         }
     }
-    let terminal =
-        Emulator::resolve_with(path_var, terminal_var).ok_or_else(no_terminal_message)?;
+    let terminal = Emulator::resolve_with(path_var, terminal_var, preferred)
+        .ok_or_else(no_terminal_message)?;
     terminal
         .exec_command(&["omarchy", "update"])
         .spawn()
@@ -265,12 +268,14 @@ fn launch_omarchy_update(
     on_done: impl FnOnce(&mut App, Result<String, String>) -> bool + 'static,
 ) {
     let weak = app.settings_dialog.later.downgrade();
+    let preferred = crate::terminal::preference_snapshot(app);
     install_command::spawn_reaped(
         weak,
-        || {
+        move || {
             spawn_omarchy_update_process(
                 std::env::var_os("PATH").as_deref(),
                 std::env::var_os("TERMINAL").as_deref(),
+                preferred.as_deref(),
             )
         },
         move |app, outcome| {

@@ -72,4 +72,35 @@ fn typography_scaling_quoting_and_font_picker() {
     );
     assert_eq!(filter_fonts(&choices, "SANS"), ["DejaVu Sans", "Noto Sans"]);
     assert!(font_label_matches("Default", "FAULT") && !font_label_matches("Default", "sans"));
+    assert!(font_label_matches("Varsayılan", "VARSAYILAN") && font_label_matches("İnce", "ince"));
+}
+
+#[test]
+fn font_weight_moves_interface_ramp_and_keeps_mono_and_emphasis_steps() {
+    let at = |font_weight| {
+        Look::fallback(false).with_params(&LookParams {
+            font_weight,
+            ..LookParams::default()
+        })
+    };
+    let regular = at(REGULAR_WEIGHT);
+    for (weight, delta) in [(300, -100.0), (600, 200.0)] {
+        let look = at(weight);
+        for (moved, base) in [
+            (look.kit.ty.ui, regular.kit.ty.ui),
+            (look.kit.ty.ui_medium, regular.kit.ty.ui_medium),
+            (look.kit.ty.small, regular.kit.ty.small),
+            (look.ty.title, regular.ty.title),
+            (look.ty.heading, regular.ty.heading),
+        ] {
+            assert_eq!(moved.weight, base.weight + delta, "{weight}");
+            assert_eq!(moved.size, base.size);
+        }
+        assert_eq!(look.kit.ty.mono, regular.kit.ty.mono);
+    }
+    assert_eq!(
+        shift_weight(regular.ty.title, 400.0).weight,
+        900.0,
+        "weights stay within CSS's range"
+    );
 }

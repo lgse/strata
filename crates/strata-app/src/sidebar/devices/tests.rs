@@ -31,7 +31,7 @@ use super::{
         forget_failure_from_search, lock_encrypted_device, luks_password_lookups,
     },
     order::{DeviceHome, DevicePlacement, DriveRank, group_by_drive},
-    probes::{clear_held_for_test, held_known_for_test, record_held_for_test},
+    probes::{clear_held_for_test, held_known_for_test, needs_administrator, record_held_for_test},
     release::{
         DeviceIds, ReleaseKey, ReleaseKind, ReleaseTarget, begin_release_with,
         clear_pending_for_test, collect_all_browsers, device_matches, leave_device_across_all,
@@ -121,6 +121,7 @@ fn dev(
         has_properties: true,
         network: false,
         can_disconnect: false,
+        system_mount: false,
         source: Source::Synthetic,
     }
 }
@@ -704,6 +705,67 @@ fn run_cross_window_release() {
         (b0.active_location(), b2.active_location()),
         (Some(sub), Some(dev_l))
     );
+}
+
+#[test]
+fn fstab_entry_needs_an_administrator_unless_it_names_users() {
+    for (options, expected) in [
+        (None, true),
+        (Some("rw,relatime,x-gvfs-show"), true),
+        (Some("defaults,nofail,user_xattr"), true),
+        (Some("rw,user,noauto"), false),
+        (Some("users"), false),
+    ] {
+        assert_eq!(needs_administrator(options), expected, "{options:?}");
+    }
+}
+
+#[test]
+fn system_mount_offers_unmount_from_its_menu_only() {
+    hosted(
+        MODULE,
+        "system_mount_offers_unmount_from_its_menu_only",
+        run_system_mount_row,
+    );
+}
+fn run_system_mount_row(mut host: Offscreen) {
+    let folder = fixture();
+    open_local(&mut host, folder.path());
+    wait(&mut host, |h| h.app().sidebar.is_started());
+    let ev: Events = Rc::default();
+    let disk = |id: &str, system_mount, lock| {
+        let root = folder.path().join(id);
+        std::fs::create_dir_all(&root).unwrap();
+        let unmount = Some(MediaRelease::UnmountMount);
+        let mut seen = dev(id, id, Some(Location::local(&root)), lock, unmount);
+        seen.system_mount = system_mount;
+        seen.source = Source::SyntheticObserved {
+            tag: id.into(),
+            events: Rc::clone(&ev),
+        };
+        seen
+    };
+    seed(
+        &mut host,
+        vec![vec![
+            disk("fstab", true, None),
+            disk("vault", true, Some(LockState::Unlocked)),
+            disk("usb", false, None),
+        ]],
+    );
+    let tree = host.tree();
+    let drawn = |key: &str| keyed(&tree, key).is_some();
+    assert!(
+        !drawn("sidebar-device-fstab-eject")
+            && !drawn("sidebar-device-vault-eject")
+            && drawn("sidebar-device-vault-lock")
+            && drawn("sidebar-device-usb-eject")
+    );
+
+    click_key(&mut host, "sidebar-device-fstab", true);
+    assert!(menu_items(&host).contains(&"Unmount".to_owned()));
+    click_key(&mut host, "sidebar-menu-item-device-unmount", false);
+    assert_eq!(*ev.borrow(), vec![("fstab".into(), "release")]);
 }
 
 #[derive(Clone)]

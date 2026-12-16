@@ -60,6 +60,7 @@ impl Default for Preferences {
             sidebar_expanded: true,
             sidebar_pinned_collapsed: false,
             sidebar_devices_collapsed: false,
+            sidebar_sections: Vec::new(),
             sidebar_compact: false,
             show_hidden: false,
             text_size: TextSize::default(),
@@ -67,6 +68,7 @@ impl Default for Preferences {
             scrollbar_expand_on_hover: true,
             scrollbar_hover_width: ScrollbarHoverWidth::default(),
             interface_font: None,
+            interface_font_weight: FontWeight::default(),
             interface_renderer: InterfaceRenderer::default(),
             language: crate::i18n::Language::default(),
             folders_first: true,
@@ -92,6 +94,8 @@ impl Default for Preferences {
             open_folder_after_drop: false,
             date_format: default_date_format(),
             release_channel: default_release_channel(),
+            terminal: default_terminal(),
+            terminal_custom_command: String::new(),
             default_directory: None,
             restore_tabs: true,
             remember_folder_views: true,
@@ -116,6 +120,11 @@ pub fn default_enabled() -> bool {
 
 pub fn default_release_channel() -> String {
     "stable".to_owned()
+}
+
+/// `"auto"`, `"custom"`, or the program name of a chosen terminal emulator.
+pub fn default_terminal() -> String {
+    "auto".to_owned()
 }
 
 pub fn default_browser_mode() -> String {

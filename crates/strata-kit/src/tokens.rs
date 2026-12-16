@@ -282,6 +282,7 @@ const _: fn(Kit) = |Kit {
                         popover_escape: _,
                         forced: _,
                         metrics: _,
+                        roles: _,
                     }| {};
 
 macro_rules! colors {

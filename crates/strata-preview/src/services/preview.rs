@@ -65,6 +65,8 @@ pub struct PreviewRequest {
     pub render_document: bool,
     pub pdf_page: i32,
     pub media_size: MediaPreviewSize,
+    /// A still image's sharper render for a zoomed preview; `None` is the default preview.
+    pub image_edge: Option<crate::sandbox::ImageRenderEdge>,
     pub model_palette: super::ModelPalette,
     pub model_view: super::ModelView,
     pub archive_password: Option<SecretString>,
@@ -79,6 +81,8 @@ pub struct SandboxedMedia {
     pub input_owner: Option<PreviewInputLease>,
     /// Audio-name hint: skip attached pictures, but preserve any real video found by the probe.
     pub audio_only: bool,
+    /// Set once a decode found only audio, this long: later decodes (seeks) skip probing again.
+    pub known_audio_duration_us: Option<u64>,
 }
 
 impl SandboxedMedia {
@@ -897,6 +901,9 @@ pub fn archive_preview_format(name: &OsStr) -> Option<ArchiveFormat> {
             format @ (ArchiveFormat::Zip
             | ArchiveFormat::SevenZ
             | ArchiveFormat::TarGz
+            | ArchiveFormat::TarXz
+            | ArchiveFormat::TarZst
+            | ArchiveFormat::TarBz2
             | ArchiveFormat::Tar),
         ) => Some(format),
         _ => None,

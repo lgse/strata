@@ -20,6 +20,9 @@ use super::{
     pinned::{LocalDeleteStep, ensure_local_delete_target_unchanged, open_local_delete_target},
 };
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone)]
 pub(in crate::adapters::local_operations) struct PinnedEntry {
     pub(in crate::adapters::local_operations) parent: Arc<OwnedFd>,
@@ -91,6 +94,13 @@ impl Job for LocalDeleteJob {
 
     fn not_started(error: io::Error) -> Self::Error {
         format!("Could not start delete worker: {error}").into()
+    }
+
+    fn into_completion(self) -> Option<Arc<Group<Self>>> {
+        match self {
+            Self::Entry { completion, .. } => completion,
+            Self::RemoveDirectory(removal) => removal.completion,
+        }
     }
 }
 

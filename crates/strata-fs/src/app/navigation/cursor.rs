@@ -100,7 +100,7 @@ impl NavigationState {
 
         // Escape clears filled selection without dropping the cursor or leftover
         // range anchor. Start a new range from that cursor instead of stepping.
-        let starting_from_empty = column.selected_locations.is_empty();
+        let starting_from_empty = column.selection_is_empty();
         let focused = if starting_from_empty {
             current
         } else if direction < 0 {
@@ -245,7 +245,7 @@ impl NavigationState {
             .selection_anchor
             .as_ref()
             .is_some_and(|anchor| column.entries.iter().any(|entry| &entry.location == anchor));
-        if column.selected_locations.is_empty() || !anchored {
+        if column.selection_is_empty() || !anchored {
             column.selection_anchor = column
                 .selected
                 .and_then(|cursor| column.entries.get(cursor))

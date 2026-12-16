@@ -25,6 +25,7 @@ mod folder_view_file;
 pub mod folder_view_policy;
 mod folder_view_store;
 pub mod folder_views;
+mod font_weight;
 pub mod item_customization;
 mod keymap;
 mod keymap_edits;
@@ -35,6 +36,7 @@ pub mod plugins;
 pub mod save_notice;
 mod saving;
 mod scrollbar_hover_width;
+pub mod sidebar_sections;
 mod stored;
 mod text_size;
 mod transparency;
@@ -47,7 +49,7 @@ use defaults::{
     default_date_format, default_density_custom_px, default_double_clicks, default_enabled,
     default_file_clicks, default_folder_clicks, default_frame_density, default_full_volume,
     default_icons_thumbnail_size, default_release_channel, default_search_entry_limit,
-    default_search_time_limit, default_sort_direction, default_sort_key,
+    default_search_time_limit, default_sort_direction, default_sort_key, default_terminal,
     default_video_preview_backend, default_window_buttons,
 };
 pub use density::{DensityPresets, store_density_px, stored_density_px};
@@ -59,6 +61,7 @@ pub use folder_view_store::{
     FolderViewStore, PendingWrite, SAVE_DELAY as FOLDER_VIEWS_SAVE_DELAY, SavedWrite,
     USE_SAVE_DELAY as FOLDER_VIEWS_USE_SAVE_DELAY, UnreadableAtStartup, Written,
 };
+pub use font_weight::FontWeight;
 pub use item_customization::{
     EMOJI_PREFIX, ICON_CHOICES, TrashedCustomizations, custom_emoji, is_icon_choice,
 };
@@ -89,6 +92,7 @@ pub use scrollbar_hover_width::{
     DEFAULT_SCROLLBAR_HOVER_WIDTH, MAX_SCROLLBAR_HOVER_WIDTH, MIN_SCROLLBAR_HOVER_WIDTH,
     ScrollbarHoverWidth,
 };
+pub use sidebar_sections::SidebarSection;
 pub use stored::{
     MAX_PREVIEW_VIDEO_START, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES,
     SEND_TO_RECENT_DESTINATIONS_LIMIT, configured_hardware_acceleration,
@@ -251,6 +255,9 @@ pub struct Preferences {
     pub sidebar_pinned_collapsed: bool,
     #[serde(default)]
     pub sidebar_devices_collapsed: bool,
+    /// The sections the user made, in the order the sidebar lists them under PINNED.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_sections: Vec<SidebarSection>,
     #[serde(default)]
     pub sidebar_compact: bool,
     #[serde(default)]
@@ -265,6 +272,8 @@ pub struct Preferences {
     pub scrollbar_hover_width: ScrollbarHoverWidth,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interface_font: Option<String>,
+    #[serde(default)]
+    pub interface_font_weight: FontWeight,
     #[serde(default)]
     pub interface_renderer: InterfaceRenderer,
     #[serde(default)]
@@ -315,6 +324,10 @@ pub struct Preferences {
     pub date_format: String,
     #[serde(default = "default_release_channel")]
     pub release_channel: String,
+    #[serde(default = "default_terminal")]
+    pub terminal: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub terminal_custom_command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_directory: Option<PathBuf>,
     #[serde(default = "default_enabled")]

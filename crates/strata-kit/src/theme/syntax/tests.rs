@@ -49,15 +49,18 @@ fn syntax_resolution_wcag_aa_syntect_and_token_overrides() {
     assert_eq!(
         (
             gl.syntax.color(Syntax::Comment),
-            gl.syntax.color(Syntax::Deleted),
             gl.syntax.color(Syntax::Function)
         ),
-        (
-            gruv.colors.dim_text.color(),
-            gruv.colors.danger.color(),
-            gruv.colors.text.color()
-        )
+        (gruv.colors.dim_text.color(), gruv.colors.text.color())
     );
+    // Deleted code keeps the danger red, never less legible on the code background than it.
+    let (danger, deleted, bg) = (
+        gruv.colors.danger.opaque(),
+        Rgba8::from_color(gl.syntax.color(Syntax::Deleted)),
+        gruv.colors.background.opaque(),
+    );
+    assert!(contrast(deleted, bg) >= contrast(danger, bg).max(4.5));
+    assert!(deleted.r > deleted.g && deleted.r > deleted.b);
 
     // WCAG AA (>= 4.5) across every bundled theme + light/dark contrast lift direction.
     let roles = [

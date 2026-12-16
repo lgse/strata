@@ -11,9 +11,10 @@ use strata_core::{
     model::{EntryKind, FileEntry, Location, MetadataValue},
     util::DateFormat,
 };
-use strata_fs::services::{PreviewContent, file_activity};
+use strata_fs::services::{PreviewContent, SecretString, file_activity};
 
 mod archive;
+pub(crate) use archive::ARCHIVE_KEY;
 mod document;
 mod follow;
 mod image;
@@ -39,8 +40,8 @@ pub(crate) mod viewer;
 mod tests;
 
 pub(crate) use follow::{
-    dismiss_for_blank_press, follow_active_column, follow_filter_close, follow_filter_pick,
-    follow_reclick, note_click_opening,
+    clear_press_opening, dismiss_for_blank_press, follow_active_column, follow_filter_close,
+    follow_filter_pick, follow_reclick, note_click_opening, note_press_opening,
 };
 pub(crate) use layout::draws_divider;
 use load::Loader;
@@ -84,6 +85,8 @@ pub(crate) struct Preview {
     click_opening: Option<ClickOpening>,
     focus_timer: Rc<RefCell<Option<glib::SourceId>>>,
     released_from: Option<Released>,
+    /// The password the archive shown was unlocked with, for extracting its members.
+    archive_password: Option<SecretString>,
     operations: Option<file_activity::Subscription>,
     last_split_width: Option<f32>,
     last_content_width: Option<f32>,
@@ -220,6 +223,8 @@ pub(crate) fn show_archive_tree_for_test(
     tx: &mut Tx,
 ) {
     let (_, _, entry) = app.browser.focused_item().expect("selected archive");
+    // The real sandboxed load of the selected file must not land on the injected tree.
+    app.preview.loader.cancel();
     app.preview.current = Some(entry.clone());
     app.preview.current_depth = Some(0);
     app.preview.enabled = true;
@@ -470,6 +475,7 @@ impl Part for Preview {
             click_opening: None,
             focus_timer: Rc::default(),
             released_from: None,
+            archive_password: None,
             operations: None,
             last_split_width: None,
             last_content_width: None,
@@ -522,6 +528,7 @@ impl Part for Preview {
         let viewer = app.preview.viewer.poll(clock, &app.look, tx);
         let archive = viewer::tick_archive_if_active(app, tx);
         let pdf = pdf::poll(app, clock, tx);
+        image::poll(app, clock, tx);
         let route = route::poll(app, clock, tx);
         let media = media::poll(app, clock, tx);
         let redated = redate(app, clock, tx);
@@ -601,6 +608,24 @@ impl Part for Preview {
 
 pub(crate) fn current_entry(app: &App) -> Option<&FileEntry> {
     app.preview.current.as_ref()
+}
+
+pub(crate) fn archive_state(
+    app: &App,
+) -> Option<&strata_components::viewers::archive::ArchiveState> {
+    match &app.preview.viewer {
+        Viewer::Archive(state) => Some(state),
+        _ => None,
+    }
+}
+
+pub(crate) fn focus_archive_tree(app: &mut App, tx: &mut Tx) {
+    tx.focus(archive::ARCHIVE_KEY, false);
+    arm_focus_handoff(app, tx);
+}
+
+pub(crate) fn archive_password(app: &App) -> Option<SecretString> {
+    app.preview.archive_password.clone()
 }
 
 /// Whether the preview drawer currently owns keyboard focus (and shows its own top focus bar).
@@ -784,6 +809,11 @@ fn on_intent(app: &mut App, intent: DrawerIntent, tx: &mut Tx) {
             shell::settle(app, tx);
         }
         DrawerIntent::ShowView(view) => show_document_view(app, view, tx),
+        DrawerIntent::Rotate => {
+            if let Viewer::Image(img) = &mut app.preview.viewer {
+                img.viewport.rotate_clockwise(app.look.animations, tx);
+            }
+        }
         DrawerIntent::SetWrap(wrap) => {
             app.preview.viewer.set_wrap(wrap);
             shell::saved(app).change(|settings| settings.preview_text_wrap = wrap);

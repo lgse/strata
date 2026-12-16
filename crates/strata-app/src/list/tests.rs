@@ -165,7 +165,7 @@ fn grouped_ordering_shift_range_tab_rename_sort_headers_and_thumbnails() {
             assert_eq!(header(&mut host, "head-name"), Some((None, None)));
             assert_eq!(
                 header(&mut host, "head-size"),
-                Some((Some("Sorted ascending".into()), Some(A11ySort::Ascending)))
+                Some((Some("Sorted descending".into()), Some(A11ySort::Descending)))
             );
 
             // 4) Image rows request thumbnails in each opened folder.

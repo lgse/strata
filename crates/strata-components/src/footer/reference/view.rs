@@ -414,6 +414,7 @@ fn results<S: 'static>(
     let key = r.key.clone();
     let keys_lines = lines.clone();
     let words = r.labels.count.clone();
+    let heading = r.labels.heading.clone();
     let rows = col()
         .key(format!("{}-rows", r.key))
         .role("rowgroup")
@@ -434,6 +435,7 @@ fn results<S: 'static>(
                         look: &look,
                         query: &query,
                         compact,
+                        heading: &*heading,
                     };
                     line(&at, (data)(s), &lines, &index, &*words, i)
                 }
@@ -460,6 +462,7 @@ struct Placed<'a> {
     look: &'a Look,
     query: &'a str,
     compact: bool,
+    heading: &'a dyn Fn(&str) -> String,
 }
 
 /// Line `i`: a heading, or its rows.
@@ -472,7 +475,11 @@ fn line(
     i: usize,
 ) -> El {
     let Placed {
-        key, look, compact, ..
+        key,
+        look,
+        compact,
+        heading,
+        ..
     } = *at;
     let k = &look.kit;
     match lines.lines[i] {
@@ -488,7 +495,7 @@ fn line(
                 .gap(look.space.lg)
                 .items_center()
                 .child(
-                    text(title.to_uppercase())
+                    text(heading(title))
                         .key(format!("{key}-heading-{section}-title"))
                         .role("rowheader")
                         .label(title.clone())
@@ -548,6 +555,7 @@ fn shortcut(
         look,
         query,
         compact,
+        ..
     } = *at;
     let k = &look.kit;
     let mut action = MatchedText::new(

@@ -4,6 +4,7 @@ pub mod camera_preview;
 mod document;
 pub mod document_media;
 pub mod docx;
+pub mod epub;
 pub mod image_conversion;
 pub mod model_preview;
 pub(crate) mod odt;

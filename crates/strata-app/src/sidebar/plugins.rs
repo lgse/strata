@@ -51,8 +51,8 @@ impl PluginSections {
         for sec in self.composed.iter() {
             next_collapsed.insert(sec.key.clone(), sec.collapsed);
         }
-        if state.custom_collapsed != next_collapsed {
-            state.custom_collapsed = next_collapsed;
+        if state.contributed_collapsed != next_collapsed {
+            state.contributed_collapsed = next_collapsed;
             changed = true;
         }
 
@@ -94,7 +94,7 @@ impl PluginSections {
                 return true;
             }
             let collapsed = state
-                .custom_collapsed
+                .contributed_collapsed
                 .get(&sec.key)
                 .copied()
                 .unwrap_or(sec.default_collapsed);

@@ -14,6 +14,11 @@ use crate::contract::Point;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BackgroundClick;
 
+/// A blank press that will not end as a [`BackgroundClick`]: it moved past the drag threshold
+/// or was cancelled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BlankClickLost;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FolderPressEnded;
 
@@ -84,10 +89,7 @@ impl ColumnPointer {
             PeekGate::Open => {
                 self.holding_folder = self.folder_press.replace(false);
                 self.held_peek = HeldPeek::Open;
-                let m = input.mods;
-                self.empty = input.button == PointerButton::Primary
-                    && input.hit.index.is_none()
-                    && !(m.ctrl || m.shift || m.alt || m.cmd || m.logo);
+                self.empty = is_blank_press(input);
                 None
             }
         }
@@ -107,7 +109,9 @@ impl ColumnPointer {
             }
             HeldPeek::Open => {
                 if past(input, cx) {
-                    self.empty = false;
+                    if std::mem::take(&mut self.empty) {
+                        cx.emit(Effect::Intent(Intent::Other(Rc::new(BlankClickLost))));
+                    }
                     if std::mem::take(&mut self.holding_folder) {
                         cx.emit(Effect::Intent(Intent::Other(Rc::new(FolderPressEnded))));
                     }
@@ -132,11 +136,16 @@ impl ColumnPointer {
         }
     }
 
-    fn completes_empty_click(&mut self, input: &PointerInput, cx: &Ctx<'_>) -> bool {
+    fn end_empty_press(&mut self, input: &PointerInput, cx: &mut Ctx<'_>) {
         if input.phase != PointerPhase::Up || !std::mem::take(&mut self.empty) {
-            return false;
+            return;
         }
-        !input.cancelled && !past(input, cx)
+        let intent: Rc<dyn std::any::Any> = if input.cancelled || past(input, cx) {
+            Rc::new(BlankClickLost)
+        } else {
+            Rc::new(BackgroundClick)
+        };
+        cx.emit(Effect::Intent(Intent::Other(intent)));
     }
 }
 
@@ -146,6 +155,14 @@ impl std::fmt::Debug for ColumnPointer {
             .field("empty", &self.empty)
             .finish_non_exhaustive()
     }
+}
+
+/// A plain primary press on no entry: a background click once released in place.
+pub(super) fn is_blank_press(input: &PointerInput) -> bool {
+    let m = input.mods;
+    input.button == PointerButton::Primary
+        && input.hit.index.is_none()
+        && !(m.ctrl || m.shift || m.alt || m.cmd || m.logo)
 }
 
 fn past(input: &PointerInput, cx: &Ctx<'_>) -> bool {
@@ -171,9 +188,7 @@ impl PointerController for ColumnPointer {
         if input.phase == PointerPhase::Up && std::mem::take(&mut self.holding_folder) {
             cx.emit(Effect::Intent(Intent::Other(Rc::new(FolderPressEnded))));
         }
-        if self.completes_empty_click(input, cx) {
-            cx.emit(Effect::Intent(Intent::Other(Rc::new(BackgroundClick))));
-        }
+        self.end_empty_press(input, cx);
         flow
     }
 

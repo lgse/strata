@@ -660,10 +660,12 @@ pub fn queue_save_plugins_config(
     path: PathBuf,
     config: PluginsConfig,
 ) -> impl Future<Output = io::Result<()>> + Send + 'static {
-    let target = path.clone();
-    let saved = writer::save_locked(path, Policy::Config, move || {
-        merged_plugins_toml_locked(&target, &config)
-    });
+    let saved = writer::save_locked(
+        path,
+        Policy::Config,
+        move |target| merged_plugins_toml_locked(target, &config),
+        |_, _| {},
+    );
     async move {
         match saved.await {
             Ok(Ok(_stamp)) => Ok(()),

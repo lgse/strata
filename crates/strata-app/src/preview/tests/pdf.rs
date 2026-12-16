@@ -8,19 +8,13 @@ use strata_components::{
     preview_drawer::{FindStatus, HostedPreview},
 };
 use strata_core::model::{FileEntry, Location};
-use strata_desktop::settings::{KeymapOverrides, TextSize};
 use strata_fs::services::{MediaPreviewSize, PdfTextIndex, PdfTextLayer, PreviewContent};
 use strata_preview::sandbox::PDF_PASSWORD_PROTECTED;
 
 use super::*;
-use crate::{
-    host::offscreen::Offscreen,
-    preview::pdf,
-    shell,
-    test_support::{PATIENCE, hosted_after},
-};
+use crate::{host::offscreen::Offscreen, preview::pdf, test_support::PATIENCE};
 
-const PAGES: i32 = 30;
+pub(super) const PAGES: i32 = 30;
 const QUIET: Duration = Duration::from_millis(120);
 
 fn page_png(w: u32) -> Vec<u8> {
@@ -57,7 +51,12 @@ fn mount_pdf(h: &mut Offscreen, p: &Recorded, total: i32, page0: Option<&str>) {
     });
     while h.turn() {}
 }
-fn show_pdf(h: &mut Offscreen, p: &Recorded, total: i32, page0: Option<&str>) -> tempfile::TempDir {
+pub(super) fn show_pdf(
+    h: &mut Offscreen,
+    p: &Recorded,
+    total: i32,
+    page0: Option<&str>,
+) -> tempfile::TempDir {
     let dir = listed(h);
     disable_auto_preview(h);
     select(h, &Location::local(dir.path().join("todo.txt")));
@@ -67,7 +66,7 @@ fn show_pdf(h: &mut Offscreen, p: &Recorded, total: i32, page0: Option<&str>) ->
     mount_pdf(h, p, total, page0);
     dir
 }
-fn pdf_state(h: &Offscreen) -> &PdfState {
+pub(super) fn pdf_state(h: &Offscreen) -> &PdfState {
     match &h.app().preview.viewer {
         Viewer::Pdf(p) => &p.state,
         _ => panic!("pdf"),
@@ -207,59 +206,6 @@ hosted_test!(
         assert!(!h.app().preview.enabled);
     }
 );
-
-#[test]
-fn the_pdf_zoom_reset_follows_the_key_map_ahead_of_the_text_size() {
-    hosted_after(
-        MODULE,
-        "pdf::the_pdf_zoom_reset_follows_the_key_map_ahead_of_the_text_size",
-        || {
-            let f = strata_core::storage::config_directory().join("settings.toml");
-            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-            std::fs::write(
-                f,
-                "text_size = 21\n[keymap.default]\npdf_zoom_reset = [\"<Control>e\"]\n",
-            )
-            .unwrap();
-        },
-        |mut h| {
-            let _dir = show_pdf(&mut h, &Recorded::default(), PAGES, None);
-            let zoom_in = |h: &mut Offscreen| {
-                h.runtime().update(|a, tx| {
-                    if let Viewer::Pdf(p) = &mut a.preview.viewer {
-                        p.state.set_level(2.0);
-                    }
-                    tx.focus(pdf::PDF_KEY, true);
-                });
-                wait_until(h, |h| pdf_state(h).level() > 1.5);
-            };
-            zoom_in(&mut h);
-            press(&mut h, Key::Command('e'), CTRL_CMD);
-            assert!(
-                pdf_state(&h).level() < 1.01
-                    && shell::preferences(h.app()).text_size == TextSize::new(21)
-            );
-
-            zoom_in(&mut h);
-            press(&mut h, Key::Command('0'), CTRL_CMD);
-            assert!(
-                pdf_state(&h).level() > 1.5
-                    && shell::preferences(h.app()).text_size == TextSize::default()
-            );
-
-            set_prefs(&mut h, |s| {
-                s.keymap = KeymapOverrides::default();
-                s.text_size = TextSize::new(21);
-            });
-            zoom_in(&mut h);
-            press(&mut h, Key::Command('0'), CTRL_CMD);
-            assert!(
-                pdf_state(&h).level() < 1.01
-                    && shell::preferences(h.app()).text_size == TextSize::new(21)
-            );
-        },
-    );
-}
 
 hosted_test!(
     pdf_find_per_page_fallback_stepping_offscreen_reveal_cancel_and_guards,

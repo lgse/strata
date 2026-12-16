@@ -40,8 +40,8 @@ use command::sandbox_input_path;
 use command::{SandboxCommand, runtime_command, sandbox_command};
 pub use command::{gpu_devices, numbered_name, polaris_gpu_available, sandbox_tool};
 pub use operation::{
-    CoverFormat, DocumentFormat, MediaPreviewBackend, PDF_PASSWORD_PROTECTED, ParseOperation,
-    PdfPreviewError, PdfRenderSize,
+    CoverFormat, DocumentFormat, ImageRenderEdge, MediaPreviewBackend, PDF_PASSWORD_PROTECTED,
+    ParseOperation, PdfPreviewError, PdfRenderSize,
 };
 pub use output::png_dimensions;
 #[cfg(test)]
@@ -266,6 +266,7 @@ fn spawn_sandboxed(request: &ParseRequest<'_>, output: &PrivateOutput) -> Result
 fn renderer_timeout(operation: &ParseOperation) -> Duration {
     match operation {
         ParseOperation::DocumentImage
+        | ParseOperation::DocumentEpubImage
         | ParseOperation::DocumentMermaid
         | ParseOperation::DocumentMath { .. } => Duration::from_secs(3),
         _ => WALL_TIME_LIMIT,
@@ -389,7 +390,11 @@ fn read_text_layer(
 fn read_source_size(operation: &ParseOperation, output: &Path) -> Option<(u32, u32)> {
     if !matches!(
         operation,
-        ParseOperation::PreviewImage | ParseOperation::PreviewRaw | ParseOperation::DocumentImage
+        ParseOperation::PreviewImage
+            | ParseOperation::PreviewImageAt(_)
+            | ParseOperation::PreviewRaw
+            | ParseOperation::DocumentImage
+            | ParseOperation::DocumentEpubImage
     ) {
         return None;
     }
@@ -545,6 +550,12 @@ pub fn sandbox_unavailable(detail: &str) -> String {
 pub(crate) fn sandbox_could_not_start() -> String {
     with_diagnostics_pointer(crate::i18n::tr(
         "The sandbox couldn't start. Unprivileged user namespaces may be disabled or restricted, for example by AppArmor.",
+    ))
+}
+
+pub(crate) fn sandbox_worker_exited() -> String {
+    with_diagnostics_pointer(crate::i18n::tr(
+        "The sandbox worker exited before it was ready.",
     ))
 }
 

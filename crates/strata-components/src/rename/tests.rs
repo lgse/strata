@@ -446,7 +446,7 @@ fn mounted_focus_scroll_relist_reflow_pointer_menus_and_callout() {
     begin(&mut rt, 12);
     rt.paste("a\nb\tc");
     frames(&mut rt, 2);
-    assert_eq!(rt.state.rename.edit.text, "abc.txt");
+    assert_eq!(rt.state.rename.edit.text, "ab\tc.txt");
     begin(&mut rt, 1);
     rt.ime(rune::Ime::Commit("か".into()));
     frames(&mut rt, 1);

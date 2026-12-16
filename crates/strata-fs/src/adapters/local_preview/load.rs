@@ -99,14 +99,20 @@ impl RenderPlan {
 
     /// Multi-page PDF renders are cached in `PdfState::queue` while open; duplicating
     /// scrolled pages beyond page 0 in the process-wide preview cache balloons memory.
+    /// A zoomed still image's render is the open viewer's alone, and large.
     fn skips_preview_cache(&self, page: i32) -> bool {
-        matches!(self.operation, ParseOperation::PreviewPdf(_)) && page > 0
+        match self.operation {
+            ParseOperation::PreviewPdf(_) => page > 0,
+            ParseOperation::PreviewImageAt(_) => true,
+            _ => false,
+        }
     }
 
     fn is_heavy(&self) -> bool {
         matches!(
             self.operation,
             ParseOperation::PreviewPdf(_)
+                | ParseOperation::PreviewImageAt(_)
                 | ParseOperation::PreviewModel(_)
                 | ParseOperation::PreviewRoute(_)
                 | ParseOperation::PreviewCover(_)
@@ -447,13 +453,36 @@ impl PreviewLoad {
         let backend = self.backend;
         let result = gio::spawn_blocking(move || {
             let is_workbook = matches!(operation, ParseOperation::PreviewWorkbook);
+            let is_epub = matches!(
+                operation,
+                ParseOperation::PreviewDocument(DocumentFormat::Epub)
+            );
             let output = render(&path, operation, 0, backend, &cancellation)?;
-            let parsed = if is_workbook {
-                crate::services::table::TableData::from_json(&output.data)?.into_document()
-            } else {
-                crate::services::docx::RichTextData::from_json(&output.data)?
-                    .into_document(&cancellation)?
-            };
+            if is_workbook {
+                let parsed =
+                    crate::services::table::TableData::from_json(&output.data)?.into_document();
+                return layout_document(parsed.document, &cancellation).map(|document| {
+                    PreviewContent::Rendered {
+                        document,
+                        warnings: parsed.warnings,
+                    }
+                });
+            }
+            let data = crate::services::docx::RichTextData::from_json(&output.data)?;
+            if is_epub {
+                let media = data.media.clone();
+                let parsed = crate::services::epub::parse_rich_text(data, &cancellation)?;
+                return crate::services::epub::layout_rich_document(
+                    parsed.document,
+                    &media,
+                    &cancellation,
+                )
+                .map(|document| PreviewContent::Rendered {
+                    document,
+                    warnings: parsed.warnings,
+                });
+            }
+            let parsed = data.into_document(&cancellation)?;
             layout_document(parsed.document, &cancellation).map(|document| {
                 PreviewContent::Rendered {
                     document,
@@ -504,6 +533,7 @@ impl PreviewLoad {
             backend: self.backend,
             input_owner: None,
             audio_only: false,
+            known_audio_duration_us: None,
         };
         if let Some(staged) = staged {
             media = media.retain_input(staged);
@@ -569,7 +599,10 @@ impl PreviewLoad {
             {
                 Some(ParseOperation::PreviewRaw)
             }
-            PreviewContent::Image => Some(ParseOperation::PreviewImage),
+            PreviewContent::Image => Some(match self.request.image_edge {
+                Some(edge) => ParseOperation::PreviewImageAt(edge),
+                None => ParseOperation::PreviewImage,
+            }),
             PreviewContent::Media => None,
             PreviewContent::Text { .. }
             | PreviewContent::Model { .. }
@@ -609,7 +642,9 @@ impl PreviewLoad {
         }
         if !matches!(
             operation,
-            ParseOperation::PreviewImage | ParseOperation::PreviewRaw
+            ParseOperation::PreviewImage
+                | ParseOperation::PreviewImageAt(_)
+                | ParseOperation::PreviewRaw
         ) {
             return Err(Stop::Failed(remote_unsupported_message(operation).into()));
         }
@@ -687,9 +722,11 @@ impl PreviewLoad {
                 text_layer: output.text_layer.map(std::sync::Arc::new),
             });
         }
-        if let Some(mtime) =
-            modified.filter(|_| !matches!(plan.operation, ParseOperation::PreviewCover(_)))
-        {
+        let keeps_thumbnail = !matches!(
+            plan.operation,
+            ParseOperation::PreviewCover(_) | ParseOperation::PreviewImageAt(_)
+        );
+        if let Some(mtime) = modified.filter(|_| keeps_thumbnail) {
             self.thumbnail = Some((path.to_path_buf(), mtime, output.data.clone()));
         }
         Ok(PreviewContent::Rasterized {

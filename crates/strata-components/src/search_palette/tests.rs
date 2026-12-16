@@ -9,7 +9,7 @@ use strata_kit::look::Look;
 use super::model::{Follow, Model};
 use super::*;
 use crate::contract::{OwnedGlyph, Point, ThumbKey};
-use crate::thumbnails::{GLYPH, Step, THUMB, ThumbnailStore};
+use crate::thumbnails::{GLYPH, SYMLINK, Step, THUMB, ThumbnailStore};
 
 mod perf;
 
@@ -396,6 +396,21 @@ fn mounted_memoization_a11y_middle_click_return_focus_footer_and_icons() {
             && !row(&rt, 1).iter().any(|e| e.key.as_deref() == Some(THUMB))
             && row(&rt, 2).iter().any(|e| e.key.as_deref() == Some(THUMB))
     );
+    let links = |rt: &Runtime<Host>| -> Vec<usize> {
+        (0..3)
+            .filter(|i| {
+                row(rt, *i)
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some(SYMLINK))
+            })
+            .collect()
+    };
+    assert!(links(&rt).is_empty());
+    rt.update(|h, _| {
+        assert!(h.palette.update_items(|i, item| item.symlink = i != 1));
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(links(&rt), [0, 2]);
     rt.update(|h, _| {
         h.palette.set_highlighted(Some(1));
         assert!(h.palette.update_items(|i, item| if i == 0 {

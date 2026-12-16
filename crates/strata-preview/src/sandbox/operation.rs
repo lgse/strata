@@ -83,6 +83,29 @@ impl PdfRenderSize {
     }
 }
 
+/// The box a zoomed still-image preview renders into, in pixels a side.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ImageRenderEdge(u32);
+
+impl ImageRenderEdge {
+    pub const DEFAULT: u32 = 800;
+    /// Large enough to inspect detail, small enough that a render stays within
+    /// `MAX_OUTPUT_BYTES` even stored uncompressed.
+    pub const MAX: u32 = 2_560;
+
+    pub fn new(edge: u32) -> Self {
+        Self(edge.clamp(Self::DEFAULT, Self::MAX))
+    }
+
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+const _: () = assert!(
+    (ImageRenderEdge::MAX as u64) * (ImageRenderEdge::MAX as u64) * 4 < super::MAX_OUTPUT_BYTES
+);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CoverFormat {
     Cbz,
@@ -118,6 +141,7 @@ impl CoverFormat {
 pub enum DocumentFormat {
     Docx,
     Odt,
+    Epub,
 }
 
 impl DocumentFormat {
@@ -126,6 +150,8 @@ impl DocumentFormat {
             Some(Self::Docx)
         } else if crate::services::odt::is_document(content_type, name) {
             Some(Self::Odt)
+        } else if crate::services::epub::is_document(content_type, name) {
+            Some(Self::Epub)
         } else {
             None
         }
@@ -135,6 +161,7 @@ impl DocumentFormat {
         match self {
             Self::Docx => "docx",
             Self::Odt => "odt",
+            Self::Epub => "epub",
         }
     }
 
@@ -142,6 +169,7 @@ impl DocumentFormat {
         match value {
             "docx" => Some(Self::Docx),
             "odt" => Some(Self::Odt),
+            "epub" => Some(Self::Epub),
             _ => None,
         }
     }
@@ -158,10 +186,13 @@ pub enum ParseOperation {
     ThumbnailCover(CoverFormat),
     PreviewCover(CoverFormat),
     PreviewImage,
+    /// A still image rendered sharper than [`Self::PreviewImage`], for a zoomed preview.
+    PreviewImageAt(ImageRenderEdge),
     PreviewRaw,
     InspectImage,
     ConvertImage,
     DocumentImage,
+    DocumentEpubImage,
     DocumentMermaid,
     DocumentMath {
         display: bool,
@@ -200,10 +231,12 @@ impl ParseOperation {
             Self::ThumbnailCover(_) => "thumbnail-cover",
             Self::PreviewCover(_) => "preview-cover",
             Self::PreviewImage => "preview-image",
+            Self::PreviewImageAt(_) => "preview-image-at",
             Self::PreviewRaw => "preview-raw",
             Self::InspectImage => "inspect-image",
             Self::ConvertImage => "convert-image",
             Self::DocumentImage => "document-image",
+            Self::DocumentEpubImage => "document-epub-image",
             Self::DocumentMermaid => "document-mermaid",
             Self::DocumentMath { display: true } => "document-math",
             Self::DocumentMath { display: false } => "document-inline-math",
@@ -289,9 +322,14 @@ impl ParseOperation {
             Self::PreviewImage
             | Self::PreviewRaw
             | Self::DocumentImage
+            | Self::DocumentEpubImage
             | Self::DocumentMermaid
             | Self::DocumentMath { .. } => Some((800, 800, 800 * 800)),
             Self::PreviewPdf(size) => Some(size.image_limits()),
+            Self::PreviewImageAt(edge) => {
+                let edge = edge.get();
+                Some((edge, edge, u64::from(edge) * u64::from(edge)))
+            }
             Self::PreviewModel(render) => {
                 let size = MediaPreviewSize::new(render.size.width, render.size.height);
                 Some((size.width as u32, size.height as u32, 1280 * 1280))
@@ -318,6 +356,7 @@ impl ParseOperation {
             | Self::ThumbnailRaw
             | Self::ThumbnailPdf
             | Self::PreviewImage
+            | Self::PreviewImageAt(_)
             | Self::PreviewRaw
             | Self::RawMetadata
             | Self::PreviewPdf(_)
@@ -341,7 +380,11 @@ impl ParseOperation {
             Self::PreviewDocument(DocumentFormat::Odt) => {
                 Some(crate::services::odt::ODT_BYTE_LIMIT)
             }
+            Self::PreviewDocument(DocumentFormat::Epub) => {
+                Some(crate::services::epub::EPUB_BYTE_LIMIT)
+            }
             Self::DocumentImage => Some(crate::services::document_media::IMAGE_INPUT_LIMIT),
+            Self::DocumentEpubImage => Some(crate::services::epub::EPUB_BYTE_LIMIT),
             Self::DocumentMermaid => {
                 Some(crate::services::document_media::DIAGRAM_INPUT_LIMIT as u64)
             }

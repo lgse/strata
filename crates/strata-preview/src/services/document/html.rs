@@ -4,10 +4,10 @@
 use html5gum::{DefaultEmitter, Token, Tokenizer};
 
 use super::{
-    ActiveBlock, Document, DocumentBlock, DocumentListChildKind, DocumentTableCell, ParseBudget,
-    ParseLimits, ParsedDocument, append_markup, code_language, escape_document_text, finish_block,
-    finish_parent_list_item, has_visible_markup, has_web_scheme, is_list_block, next_list_marker,
-    push_table_row,
+    ActiveBlock, DOCUMENT_BUDGET_WARNING, Document, DocumentBlock, DocumentListChildKind,
+    DocumentTableCell, ParseBudget, ParseLimits, ParsedDocument, append_markup, code_language,
+    escape_document_text, finish_block, finish_parent_list_item, has_visible_markup,
+    has_web_scheme, is_list_block, next_list_marker, push_table_row,
 };
 use crate::sandbox::Cancellation;
 
@@ -694,21 +694,21 @@ impl HtmlState {
         Ok(())
     }
 
-    fn into_parsed(self) -> Result<ParsedDocument, String> {
+    fn into_parsed(self, truncated: bool) -> Result<ParsedDocument, String> {
         let state = self.finish();
         state.check_markup()?;
         if state.malformed {
             return Err("Rendered preview is unavailable because the HTML is malformed".to_owned());
         }
+        let omitted = state
+            .warned
+            .then(|| "Unsupported or active HTML content was omitted.".to_owned());
+        let truncated = truncated.then(|| DOCUMENT_BUDGET_WARNING.to_owned());
         Ok(ParsedDocument {
             document: Document {
                 blocks: state.blocks,
             },
-            warnings: state
-                .warned
-                .then(|| "Unsupported or active HTML content was omitted.".to_owned())
-                .into_iter()
-                .collect(),
+            warnings: omitted.into_iter().chain(truncated).collect(),
         })
     }
 }
@@ -723,12 +723,17 @@ pub(super) fn parse_html_bounded(
     let mut state = HtmlState::new(limits.markup);
     let mut emitter = DefaultEmitter::default();
     emitter.naively_switch_states(true);
+    let mut truncated = false;
     for token in Tokenizer::new_with_emitter(html, emitter) {
+        if limits.keep_prefix && budget.events_exhausted() {
+            truncated = true;
+            break;
+        }
         budget.event()?;
         let token = token.map_err(|_| "HTML tokenization failed".to_owned())?;
         state.token(token, &mut budget)?;
     }
-    state.into_parsed()
+    state.into_parsed(truncated)
 }
 
 fn html_start_implies_end(open: &str, incoming: &str) -> bool {

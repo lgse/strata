@@ -58,6 +58,7 @@ mod file_providers;
 mod filter;
 mod footer;
 mod icons;
+mod interface_font;
 mod leftovers;
 mod list;
 mod location;
@@ -143,6 +144,7 @@ slots::parts! {
     preview: preview::Preview,
     properties: properties::Properties,
     drive_dialogs: drive_dialogs::DriveDialogs,
+    section_dialog: sidebar::sections::dialog::SectionDialog,
     settings_dialog: settings_dialog::SettingsDialog,
     dnd: dnd::Dnd,
     drop_dialog: drop_dialog::DropDialog,

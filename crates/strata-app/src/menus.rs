@@ -11,7 +11,7 @@ use strata_components::{
 };
 use strata_core::{
     i18n::{count, tr},
-    model::{ArchiveFormat, FileEntry, Location},
+    model::{ArchiveFormat, FileEntry, Location, administrator_access_available},
 };
 use strata_desktop::keys::{
     self, Binding, Command, Key as DesktopKey, Keys, Map, Shown, bindings as key,
@@ -247,6 +247,7 @@ fn folder_menu(app: &App, depth: usize) -> Option<Opening> {
         can_paste: crate::clipboard::may_paste(app, &location),
         can_open_terminal: crate::terminal::can_open(&location),
         hidden_shown: app.browser.preferences().show_hidden,
+        administrator_access: administrator_access_available(),
         typing: Hints::of(shell::preferences(app)),
     });
     Some(Opening {
@@ -414,6 +415,29 @@ fn preview_text_model(has_selection: bool, can_select_all: bool) -> MenuModel {
     MenuModel::new().section(Section::new([copy, select_all]))
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ArchiveMembersTarget;
+
+pub(crate) fn open_archive_members(app: &mut App, at: Point, tx: &mut Tx) {
+    let Some(entry) =
+        crate::preview::current_entry(app).filter(|e| e.location.native_path().is_some())
+    else {
+        return;
+    };
+    let title = entry.display_name.clone();
+    let typing = Hints::of(shell::preferences(app));
+    let model = MenuModel::new().section(Section::new([
+        EXTRACT.item(typing),
+        EXTRACT_TO.hint(key::EXTRACT_PICKED.shown()).item(typing),
+    ]));
+    crate::preview::arm_focus_handoff(app, tx);
+    crate::file_providers::clear_menu(app);
+    app.menu.send_to.clear();
+    let target = MenuTarget::Other(Rc::new(ArchiveMembersTarget));
+    app.menu.show_other(title, target, at, model);
+    tx.focus("menu-menu", false);
+}
+
 pub(crate) fn is_preview_text_menu(app: &App) -> bool {
     matches!(
         app.menu.state.target(),
@@ -439,6 +463,17 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
             },
             tx,
         );
+        return;
+    }
+    if let MenuTarget::Other(other) = &target
+        && other.downcast_ref::<ArchiveMembersTarget>().is_some()
+    {
+        crate::preview::focus_archive_tree(app, tx);
+        match &*action {
+            "extract" => crate::archive::members::extract_here(app, tx),
+            "extract-to" => crate::archive::members::extract_to(app),
+            _ => {}
+        }
         return;
     }
     if crate::custom_actions::is_menu_action(&action) {
@@ -479,7 +514,7 @@ fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
     app.menu.closing_at = Some(tx.clock());
     crate::file_providers::clear_menu(app);
     app.menu.send_to.clear();
-    if let MenuTarget::Other(other) = target
+    if let MenuTarget::Other(other) = &target
         && let Some(preview_target) = other.downcast_ref::<PreviewTextTarget>()
     {
         crate::preview::dismiss_text_menu(
@@ -492,6 +527,10 @@ fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
             },
             tx,
         );
+    } else if let MenuTarget::Other(other) = &target
+        && other.downcast_ref::<ArchiveMembersTarget>().is_some()
+    {
+        crate::preview::focus_archive_tree(app, tx);
     }
 }
 
@@ -750,6 +789,13 @@ pub(crate) const TERMINAL: Row = row("terminal", "Open in Terminal", IconName::T
 pub(crate) const OPEN_IN: Row = row("open-in", "Open in…", IconName::Open);
 pub(crate) const NEW_TAB: Row =
     row("open-in-tab", "New Tab", IconName::Plus).hint(key::OPEN_IN_NEW_TAB.shown());
+/// No hint: Ctrl+Enter opens the focused entry, not the pane's folder.
+pub(crate) const FOLDER_NEW_TAB: Row = row("open-in-tab", "Open in New Tab", IconName::Plus);
+pub(crate) const OPEN_AS_ADMINISTRATOR: Row = row(
+    "open-as-administrator",
+    "Open as Administrator",
+    IconName::Unlock,
+);
 pub(crate) const NEW_WINDOW: Row =
     row("open-in-window", "New Window", IconName::AppWindow).hint(key::OPEN_IN_NEW_WINDOW.shown());
 pub(crate) const RESTORE: Row =
@@ -830,6 +876,8 @@ const ROWS: &[Row] = &[
     TERMINAL,
     OPEN_IN,
     NEW_TAB,
+    FOLDER_NEW_TAB,
+    OPEN_AS_ADMINISTRATOR,
     NEW_WINDOW,
     RESTORE,
     RESTORE_ITEMS,
@@ -1187,6 +1235,7 @@ pub(crate) struct FolderTarget<'a> {
     pub(crate) can_paste: bool,
     pub(crate) can_open_terminal: bool,
     pub(crate) hidden_shown: bool,
+    pub(crate) administrator_access: bool,
     pub(crate) typing: Hints,
 }
 
@@ -1214,6 +1263,13 @@ pub(crate) fn folder(target: &FolderTarget<'_>) -> MenuModel {
             items.push(OPEN_WITH.item(typing));
         }
         items.push(TERMINAL.item(typing).enabled(target.can_open_terminal));
+        items.push(FOLDER_NEW_TAB.item(typing));
+        if target.administrator_access
+            && location.native_path().is_some()
+            && !location.is_administrator()
+        {
+            items.push(OPEN_AS_ADMINISTRATOR.item(typing));
+        }
         Section::new(items)
     } else {
         Section::default()

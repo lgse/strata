@@ -71,12 +71,16 @@ Layout constants live in `crates/strata-components/src/preview_drawer/` and
   the scrollbar and the line is never dead. This holds while that column is
   partly scrolled out of view: its peek strip gives way to the edge.
 - **Column width** follows the pointer while a column edge is dragged. When
-  the drag ends, the window's other open columns ease to the same width.
+  the drag ends, the window's other open columns ease to the same width. The
+  strip keeps its scroll position through the drag and its release, so the
+  edge stays under the pointer and where it was let go: the strip does not
+  scroll to the focused column, and narrowing columns at the end of the strip
+  leaves spare space after the last one until the strip is scrolled back.
   Double-clicking an edge fits that column alone to its widest entry, never
-  narrower than the standard width. Neither makes a column wider than the
-  visible browser area, so its edge and header actions stay on screen and the
-  preview yields instead. Either way the width is saved for new columns; see
-  [Preferences](preferences.md).
+  narrower than the standard width, and reveals the focused column. Neither
+  makes a column wider than the visible browser area, so its edge and header
+  actions stay on screen and the preview yields instead. Either way the width
+  is saved for new columns; see [Preferences](preferences.md).
 - **The column–preview boundary** splits by side. The last 6 px inside the
   column that meets the preview resize that column, except its last pixel,
   where the divider's 1 px line is drawn. That line and the first 6 px inside
@@ -160,7 +164,8 @@ Layout constants live in `crates/strata-components/src/preview_drawer/` and
    user scrolls or resizes. Those
    scrolls reveal only as much as needed.
 6. **Priority: focused column, then preview, then peek.** The focused column
-   is always fully visible. The preview takes what remains beside it, down to
+   is always fully visible, except after a column edge drag, which leaves the
+   strip where it was. The preview takes what remains beside it, down to
    its hide threshold. A sliver of earlier columns is whatever space is left
    after those two; nothing is ever reserved for it, so it is the same for
    every selection until the window, the sidebar, or the focused column's
@@ -183,7 +188,7 @@ motion enabled, every change below is immediate.
 | A sibling folder replaces the open one | The new column only fades in, where the old one stood. The old column goes at once, and deeper columns of the old branch shrink away. |
 | A column closes with nothing replacing it | It narrows and fades out together, slowly at first, so the columns beside it reflow instead of snapping. While it leaves it takes no clicks, hovers, or drops. |
 | Another location opens, or the strip is rebuilt | The columns are replaced at once, with no exit animation. |
-| A column edge is dragged | That column follows the pointer every frame. The other open columns ease to its width when the drag ends. |
+| A column edge is dragged | That column follows the pointer every frame. The other open columns ease to its width when the drag ends. The strip does not scroll. |
 | A column edge is double-clicked | The column eases to its autofit width, up to the visible browser area. |
 | The unreserved drawer opens or closes | The divider slides. Closing takes effect at once, so input returns to the files and only the slide waits. Reopening during the slide turns the drawer back from where it is. A Columns reservation never slides. |
 
@@ -238,6 +243,7 @@ instead.
 | A column boundary resizes the left column from either side, even when it is clipped | Manual check |
 | The column–preview boundary resizes the side it is grabbed from | `tests/qa/scenarios/quick_preview/preview-boundary-resizes-grabbed-side.jsonl` |
 | Dragged widths spread to the open columns when the drag ends; autofit is saved | `crates/strata-components/src/columns/` and `crates/strata-app/src/columns/` unit tests |
+| A dragged column edge keeps the strip's scroll position through the drag and its release | `crates/strata-components/src/columns/` unit tests |
 | Drags, autofit, and restored widths stay within the visible browser area | `tests/qa/scenarios/view_switching/column-autofit-stays-inside.jsonl` |
 | Columns open, swap, and close as described in Column motion | `crates/strata-components/src/columns/` unit tests |
 | Reservation survives closing; Appearance releases it | `tests/qa/scenarios/quick_preview/columns-preview-reopens-after-closing.jsonl` |

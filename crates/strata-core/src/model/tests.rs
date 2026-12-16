@@ -294,4 +294,14 @@ fn transfer_targets_trash_decoding_colors_and_archive_stems() {
     }
     assert_eq!(ArchiveFormat::stem("café.skill"), "café");
     assert_eq!(ArchiveFormat::stem(".hidden.skill"), ".hidden");
+    assert_eq!(
+        ArchiveFormat::from_extension("zen.linux-x86_64.tar.xz"),
+        Some(ArchiveFormat::TarXz)
+    );
+    assert_eq!(
+        ArchiveFormat::stem("zen.linux-x86_64.tar.xz"),
+        "zen.linux-x86_64"
+    );
+    assert_eq!(ArchiveFormat::stem("notes.txt.xz"), "notes.txt");
+    assert_eq!(ArchiveFormat::stem("notes.txt.zst"), "notes.txt");
 }

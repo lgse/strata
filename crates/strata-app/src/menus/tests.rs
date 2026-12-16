@@ -207,7 +207,13 @@ fn entry_folder_archive_selection_pin_hints_and_trash_models() {
         sections(&entry(&one(&prog, true)))[2],
         ["Open", "Open With…", "Quick preview", "Run"]
     );
-    let archs = [arch, file("b.tar.gz")];
+    let archs = [
+        arch,
+        file("b.tar.gz"),
+        file("c.tar.xz"),
+        file("e.tar.zst"),
+        file("d.xz"),
+    ];
     for (extra, exp) in [
         (None, vec!["Open With…", "Extract here"]),
         (Some(file("n.txt")), vec!["Open With…"]),
@@ -249,17 +255,25 @@ fn entry_folder_archive_selection_pin_hints_and_trash_models() {
             can_paste: p,
             can_open_terminal: t,
             hidden_shown: h,
+            administrator_access: false,
             typing: Hints::default_map(true),
         })
     };
     let empty = mk_pane(false, false, false, true);
+    let pane = mk_pane(true, true, true, false);
     assert!(
         !item_of(&mk_pane(true, false, true, false), "Paste").enabled
-            && item_of(&mk_pane(true, true, true, false), "Paste").enabled
+            && item_of(&pane, "Paste").enabled
     );
+    assert_eq!(
+        sections(&pane)[1],
+        vec!["Open With…", "Open in Terminal", "Open in New Tab"]
+    );
+    assert_eq!(hint(&pane, "Open in New Tab"), None);
     assert!(
         !item_of(&empty, "Select All").enabled
             && !item_of(&empty, "Open in Terminal").enabled
+            && item_of(&empty, "Open in New Tab").enabled
             && labels(&empty).iter().any(|l| l == "Hide Hidden Files")
     );
 
@@ -328,6 +342,7 @@ fn saved_keymap_and_tenxer_hints() {
                 can_paste: false,
                 can_open_terminal: true,
                 hidden_shown: false,
+                administrator_access: false,
                 typing: Hints::default_map(true),
             });
             assert_eq!(

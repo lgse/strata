@@ -180,7 +180,7 @@ fn transfer_body(look: &Look, key: &str, op: &Op, words: &Words, bar: El) -> El 
         .min_w(0.0)
         .gap(AMOUNT_GAP)
         .child(
-            text(words.transferred.to_uppercase())
+            text(words.transferred.clone())
                 .font(caption)
                 .color(c.text_muted)
                 .a11y_hidden(),

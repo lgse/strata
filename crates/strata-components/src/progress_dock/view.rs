@@ -606,7 +606,7 @@ fn notice(look: &Look, key: &str, n: &DockNotice) -> El {
         .font(k.ty.ui)
         .color(c.text_base)
         .wrap_anywhere();
-    column = column.child(if notice.check {
+    column = column.child(if notice.check && !notice.warning {
         body.max_lines(3)
     } else {
         body
@@ -635,10 +635,17 @@ fn notice(look: &Look, key: &str, n: &DockNotice) -> El {
         r = r.description(notice.text.clone());
     }
     if notice.check {
+        let (glyph, tint) = if notice.warning {
+            (IconName::Warning, c.warning.icon)
+        } else {
+            (IconName::Check, c.icon_accent)
+        };
+        let size = look.icon_size.md;
         r = r.w(CARD_MAX_WIDTH).child(
-            icon(look.icon(IconName::Check), look.icon_size.md)
-                .color(c.icon_accent)
-                .a11y_hidden(),
+            el().size(size, k.ty.ui.line_height_or_default())
+                .center()
+                .a11y_hidden()
+                .child(icon(look.icon(glyph), size).color(tint)),
         );
     }
     glow(look, r.child(column))

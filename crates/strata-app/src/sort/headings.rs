@@ -78,6 +78,16 @@ pub(crate) fn pressed(app: &mut App, intent: SortIntent, tx: &mut Tx) {
     else {
         return;
     };
+    let newly_chosen = plugin::active_for(app, depth).is_some()
+        || app
+            .browser
+            .column_preferences(depth)
+            .is_none_or(|prefs| prefs.sort_key != *key);
+    let direction = if newly_chosen {
+        key.natural_direction()
+    } else {
+        direction
+    };
     plugin::clear_at(app, depth, tx);
     app.browser.clone().set_sort(depth, *key, direction);
 }

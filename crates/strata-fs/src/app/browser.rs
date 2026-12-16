@@ -72,8 +72,8 @@ use remote::RemoteState;
 #[cfg(test)]
 use undo::{
     MAX_UNDO_HISTORY, PENDING_UNDO, UndoState, claim_pending_undo, claim_replay, finish_undo,
-    peek_replay, pending_redo_entry, pending_undo_entry, retain_replay_merge_items,
-    retain_replay_move_items, undo_move_parents,
+    peek_replay, pending_redo_entry, pending_undo_entry, retain_replay_locations,
+    retain_replay_merge_items, retain_replay_move_items, undo_move_parents,
 };
 use undo::{
     MergeUndoState, UndoEntry, completed_replay_items, finish_replay, mark_replay_item_completed,
@@ -377,7 +377,6 @@ pub enum BrowserEvent {
     LocationRevealFailed {
         location: Location,
     },
-    EmptyTrashRequested,
     LeftoverReviewRequested {
         depth: usize,
     },

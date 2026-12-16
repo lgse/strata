@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     ffi::{OsStr, OsString},
     hash::{BuildHasherDefault, Hasher},
@@ -402,6 +402,10 @@ pub(crate) struct Column {
     key_version: u64,
     /// Moves when row keys, order, or any row's thumbnail key/model kind changes.
     thumb_version: u64,
+    /// The folders among the shown rows, and the `version` they were counted at.
+    shown_folders: Cell<Option<(u64, usize)>>,
+    #[cfg(test)]
+    folder_recounts: Cell<usize>,
     load: Load,
     /// The last finished load stopped early (entry cap or timeout) and is partial.
     truncated: bool,
@@ -434,6 +438,9 @@ impl Column {
             version: 0,
             key_version: 0,
             thumb_version: 0,
+            shown_folders: Cell::new(None),
+            #[cfg(test)]
+            folder_recounts: Cell::new(0),
             load: Load::Loading,
             truncated: false,
             not_responding: false,
@@ -828,6 +835,29 @@ impl Column {
     /// The row shown at view index `index`, in O(1) without a hash lookup.
     pub(crate) fn row_at(&self, index: usize) -> Option<&Row> {
         self.rows.get(*self.shown.get(index)?)
+    }
+
+    /// The folders among the shown rows, walked once per edit however often it is asked.
+    pub(crate) fn shown_folders(&self) -> usize {
+        if let Some((version, folders)) = self.shown_folders.get()
+            && version == self.version
+        {
+            return folders;
+        }
+        let folders = self
+            .shown
+            .iter()
+            .filter(|&&position| self.rows[position].is_folder())
+            .count();
+        self.shown_folders.set(Some((self.version, folders)));
+        #[cfg(test)]
+        self.folder_recounts.set(self.folder_recounts.get() + 1);
+        folders
+    }
+
+    #[cfg(test)]
+    pub(crate) fn folder_recounts(&self) -> usize {
+        self.folder_recounts.get()
     }
 
     /// Moves with every change to what the column shows.

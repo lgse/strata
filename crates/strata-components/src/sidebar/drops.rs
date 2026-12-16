@@ -31,7 +31,7 @@ pub(crate) fn gap<S: 'static>(
     check: &super::PinCheck,
 ) -> DropZone<S> {
     let takes = check.takes(verdict);
-    let index = gap.index;
+    let site = DropSite::Gap(gap.section, gap.index);
     let on_drop = emit.clone();
     let on_hover = emit.clone();
     let zone = DropZone::new(move |s: &mut S, dropped, tx| {
@@ -47,7 +47,7 @@ pub(crate) fn gap<S: 'static>(
     })
     .on_hover(move |s: &mut S, hover, offer: &DropOffer, tx| {
         let st = access(s);
-        st.set_drop_hover(DropSite::Gap(index), hover);
+        st.set_drop_hover(site.clone(), hover);
         if hover != DropHover::Left {
             st.note_drag(offer);
         }
@@ -65,7 +65,7 @@ pub(crate) fn gap<S: 'static>(
         on_hover(
             s,
             SidebarIntent::DropHover {
-                site: DropSite::Gap(index),
+                site: site.clone(),
                 hover,
             },
             tx,

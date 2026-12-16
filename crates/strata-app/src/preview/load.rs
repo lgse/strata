@@ -373,6 +373,7 @@ fn start_request_with_options(
 ) {
     super::ensure_operations_watch(app);
     app.preview.released_from = None;
+    app.preview.archive_password.clone_from(&archive_password);
     app.preview.header_source = Some((entry.clone(), None));
     app.preview.header = identity_for(&app.look, &entry, None);
     let later = app.preview.loader.later.clone();
@@ -442,6 +443,7 @@ pub(super) fn start_builtin_for_request(
         render_document,
         pdf_page: 0,
         media_size: MediaPreviewSize::for_viewport(DEFAULT_MEDIA_EDGE, DEFAULT_MEDIA_EDGE, 1),
+        image_edge: None,
         model_palette,
         model_view: Default::default(),
         archive_password,
@@ -597,6 +599,7 @@ pub(super) fn on_event(
             true
         }
         PreviewEvent::NeedsPassword { entry, .. } => {
+            app.preview.archive_password = None;
             app.preview.loader.active_load = None;
             app.preview.loader.current_request = None;
             app.preview.loader.reset_held_retry();
@@ -605,6 +608,7 @@ pub(super) fn on_event(
             true
         }
         PreviewEvent::Failed { entry, message, .. } => {
+            app.preview.archive_password = None;
             app.preview.loader.active_load = None;
             app.preview.loader.current_request = None;
             render_failed(app, (expected, &entry), &message, tx);

@@ -160,35 +160,47 @@ fn verified_trash_learns_fuse_refusals_and_cleans_leftovers_on_both_worker_route
                     root.path().display()
                 )));
                 let ctx = glib::MainContext::default();
-                let res = if !synchronous {
-                    ctx.block_on(trash_support::trash_with_cleanup(
-                        &gio::File::for_path(&dir),
-                        &gio::Cancellable::new(),
-                    ))
-                    .map(drop)
-                } else {
-                    let p = dir.clone();
-                    ctx.block_on(super::super::super::run_blocking(move || {
-                        let parent =
-                            open_local_parent_directory(p.parent().expect("ok")).expect("ok");
-                        let at =
-                            super::super::super::Entry::new(&parent, p.file_name().expect("ok"));
-                        let st = super::super::super::fs().stat(at, false).expect("ok");
-                        Ok(super::super::super::trash::trash_verified(
-                            at,
-                            &p,
-                            &st,
+                let attempt = || {
+                    if !synchronous {
+                        ctx.block_on(trash_support::trash_with_cleanup(
+                            &gio::File::for_path(&dir),
                             &gio::Cancellable::new(),
-                        )
-                        .map(drop))
-                    }))
-                    .expect("ok")
+                        ))
+                        .map(drop)
+                    } else {
+                        let p = dir.clone();
+                        ctx.block_on(super::super::super::run_blocking(move || {
+                            let parent =
+                                open_local_parent_directory(p.parent().expect("ok")).expect("ok");
+                            let at = super::super::super::Entry::new(
+                                &parent,
+                                p.file_name().expect("ok"),
+                            );
+                            let st = super::super::super::fs().stat(at, false).expect("ok");
+                            Ok(super::super::super::trash::trash_verified(
+                                at,
+                                &p,
+                                &st,
+                                &gio::Cancellable::new(),
+                            )
+                            .map(drop))
+                        }))
+                        .expect("ok")
+                    }
                 };
                 let want = if matches!(trash, Trash::ProtocolRefused) {
                     UnsupportedReason::FuseRefused
                 } else {
                     UnsupportedReason::Reported
                 };
+                // `ProtocolRefused` answers `Io::Failed`, which removes nothing without Trash
+                // until the mount has repeated it and is known to lack one.
+                if want == UnsupportedReason::FuseRefused {
+                    for _ in 0..2 {
+                        assert_eq!(attempt().expect_err("err").failure, TrashFailure::Other);
+                    }
+                }
+                let res = attempt();
                 assert_eq!(
                     res.expect_err("err").failure,
                     TrashFailure::Unsupported(want)

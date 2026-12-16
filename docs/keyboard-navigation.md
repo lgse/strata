@@ -63,8 +63,10 @@ window-close controls move into it and return to the normal header when only
 one tab remains. Scroll the strip horizontally (or use the wheel) when it
 outgrows the window; selecting a tab brings it into view without a scrollbar.
 Drag a tab label to reorder tabs; an accent-colored insertion line shows where
-it will land. Sidebar locations offer **Open in New Tab** in their context menu
-and open in a new tab on middle-click, as do the folders in the path bar.
+it will land. The folder background menu offers **Open in New Tab** for the
+folder shown there. Sidebar locations offer **Open in New Tab** in their
+context menu and open in a new tab on middle-click, as do the folders in the
+path bar.
 Dragging a sidebar location marks on the strip where a new tab will open;
 drop there to create a tab at that position. Folders dragged from a file view
 open in new tabs when dropped onto unused tab-bar space or **+**, not onto an
@@ -317,7 +319,11 @@ and column header indicator without changing the listing's selection.
 Inside the preview, **Up/Down** (or **k/j**) move the highlight, **Right/l/Enter**
 opens the highlighted folder, and **Left/h** returns to the parent. A single
 click highlights a member and opens a folder; hovering never changes the
-highlight or the keyboard cursor. **Left** at the archive root returns focus to
+highlight or the keyboard cursor. **Ctrl+click** and **Shift+click** select
+several members of the folder shown without opening a folder. **Ctrl+E** asks
+for a folder and extracts the selected members there; see
+[selected members of an archive](archives.md#selected-members-of-an-archive).
+**Left** at the archive root returns focus to
 the listing without closing the preview. Up/Down then move through listing
 items; Right enters the preview again. In Columns mode, another Left from the
 listing moves to the parent column. Right/Enter on a member file does nothing.

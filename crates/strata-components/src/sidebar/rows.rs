@@ -6,6 +6,7 @@ use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::slots::sidebar as slot;
 
+use super::across::PinSpans;
 use super::data::{
     CustomBadge, CustomItem, Device, ItemId, LockState, PlaceKind, RowIcon, SidebarLabels,
 };
@@ -159,6 +160,7 @@ pub(crate) struct Ctx<'a, S> {
     pub new_tabs: bool,
     pub tenxer: bool,
     pub labels: SidebarLabels<'a>,
+    pub spans: std::rc::Rc<PinSpans>,
 }
 
 impl<S> Ctx<'_, S> {
@@ -463,11 +465,14 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
     el
 }
 
-pub(crate) type Reordering<'a> = (
-    &'a RowDrag,
-    Block,
-    std::rc::Rc<dyn Fn(usize, Landing) -> SidebarIntent>,
-);
+/// How a row drags to reorder.
+pub(crate) struct Reordering<'a> {
+    pub state: &'a RowDrag,
+    pub block: Block,
+    pub intent: std::rc::Rc<dyn Fn(usize, Landing) -> SidebarIntent>,
+    /// Points the row is drawn lower by, on top of its own drag.
+    pub nudge: f32,
+}
 
 /// A built-in place or a pin. Both widths drag to reorder ([`super::drag`]).
 pub(crate) fn folder_row<S: 'static>(
@@ -502,18 +507,20 @@ pub(crate) fn folder_row<S: 'static>(
         )
     };
     let built = match (spec.reorder, reorder) {
-        (Some((index, count)), Some((state, block, intent))) => drag::attach(
+        (Some((index, count)), Some(reorder)) => drag::attach(
             built,
             drag::AttachSpec {
                 look,
-                state,
-                block,
+                state: reorder.state,
+                block: reorder.block,
                 access: ctx.access,
                 emit: ctx.emit.clone(),
                 item: spec.item.clone(),
                 index,
                 count,
-                intent,
+                intent: reorder.intent,
+                spans: ctx.spans.clone(),
+                nudge: reorder.nudge,
             },
         ),
         _ => built,

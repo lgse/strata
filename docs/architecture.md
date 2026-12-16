@@ -198,7 +198,7 @@ Local archive operations live under `crates/strata-fs/src/adapters/local_operati
 | Staged publication, source traversal and compression writers | `compression.rs` |
 | Per-operation extraction state, copying, cleanup, size preflight, hard-link resolution, deferred directory metadata and outcomes | `extraction.rs` |
 | Confined destination writes, link creation, mode and time restoration, path validation, staging folder lifecycle, publication, member names by the destination's rules and conflict naming | `destination.rs` |
-| ZIP, TAR/gzip and 7z member enumeration, passwords and decoder errors | `decoders.rs` |
+| ZIP, 7z, TAR (plain, gzip, xz, zstd, bzip2) and single compressed file decoding, member enumeration, passwords and decoder errors | `decoders.rs` |
 
 Every decoder feeds one `ExtractionSession` per operation. The session has no codec or widget
 API dependencies; decoders lend it member streams and the archive name, and provide
