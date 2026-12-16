@@ -949,6 +949,7 @@
   "The device started, but no mountable volume appeared.": "El dispositivo se inició, pero no apareció ningún volumen que se pueda montar.",
   "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.": "La unidad es de solo lectura. Si se desconectó sin expulsarla, puede que haya que comprobar si tiene errores.",
   "The disk quota has been exceeded": "Se superó la cuota de disco",
+  "The target of this alias could not be found": "No se pudo encontrar el destino de este alias",
   "The download stopped unexpectedly. Try again.": "La descarga se detuvo inesperadamente. Vuelve a intentarlo.",
   "The dropped content is too large": "El contenido soltado es demasiado grande",
   "The file does not match the selected filter": "El archivo no coincide con el filtro seleccionado",

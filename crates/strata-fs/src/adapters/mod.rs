@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+mod alias_file;
 pub mod bookmarks;
 mod delete_blocker;
 pub mod directory_summary;
@@ -19,6 +20,7 @@ pub mod trash_restore;
 pub mod trash_support;
 mod volume;
 
+pub use alias_file::{AliasTarget, resolve_alias};
 pub use file_manager1::{
     Method as RevealMethod, RevealRequest, export_file_manager, reveal_requests,
 };

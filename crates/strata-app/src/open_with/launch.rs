@@ -9,7 +9,9 @@ use strata_core::{
     storage::writer,
 };
 use strata_fs::{
-    adapters::{CONTENT_TYPE_ATTRIBUTES, content_type_of, gio_file_for_location},
+    adapters::{
+        AliasTarget, CONTENT_TYPE_ATTRIBUTES, content_type_of, gio_file_for_location, resolve_alias,
+    },
     child_environment::restore_launch_context,
     services::{WebLink, has_link_extension},
 };
@@ -75,8 +77,38 @@ pub(crate) fn open_location_at(app: &mut App, location: &Location, position: Opt
         context: launch_context(),
     };
     let later = app.open_with.later.clone();
+    let Some(path) = location.native_path().map(Path::to_path_buf) else {
+        glib::MainContext::default().spawn_local(async move {
+            open_resolved_file(request, later).await;
+        });
+        return;
+    };
     glib::MainContext::default().spawn_local(async move {
-        open_resolved_file(request, later).await;
+        let probe = gio::spawn_blocking(move || resolve_alias(&path)).await;
+        match probe {
+            Ok(AliasTarget::Folder(target)) => {
+                let destination = Location::local(target);
+                later.then(move |app, tx| {
+                    app.browser.navigate(destination);
+                    shell::settle(app, tx);
+                    true
+                });
+            }
+            Ok(AliasTarget::Broken) => {
+                later.then(|app, tx| {
+                    error_dialog::show(
+                        app,
+                        Error::new(
+                            tr("Unable to open item"),
+                            tr("The target of this alias could not be found"),
+                        ),
+                    );
+                    shell::settle(app, tx);
+                    true
+                });
+            }
+            _ => open_resolved_file(request, later).await,
+        }
     });
 }
 

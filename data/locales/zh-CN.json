@@ -949,6 +949,7 @@
   "The device started, but no mountable volume appeared.": "设备已启动，但没有出现可挂载的卷。",
   "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.": "驱动器为只读。如果未弹出就拔出，可能需要检查磁盘错误。",
   "The disk quota has been exceeded": "已超出磁盘配额",
+  "The target of this alias could not be found": "找不到此别名的目标",
   "The download stopped unexpectedly. Try again.": "下载意外停止。请重试。",
   "The dropped content is too large": "拖放的内容过大",
   "The file does not match the selected filter": "文件与所选文件类型不匹配",

@@ -949,6 +949,7 @@
   "The device started, but no mountable volume appeared.": "Az eszköz elindult, de nem jelent meg csatolható kötet.",
   "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.": "A meghajtó csak olvasható. Ha a meghajtót a rendszerből való biztonságos eltávolítás nélkül választották le, előfordulhat, hogy hibaellenőrzésre lesz szükség.",
   "The disk quota has been exceeded": "A lemezkvóta túllépve",
+  "The target of this alias could not be found": "Az alias célja nem található",
   "The download stopped unexpectedly. Try again.": "A letöltés váratlanul leállt. Próbálja újra.",
   "The dropped content is too large": "A beejtett tartalom túl nagy",
   "The file does not match the selected filter": "A fájl nem felel meg a kiválasztott szűrőnek",
