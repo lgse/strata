@@ -6,6 +6,8 @@
 //! the offset and length of the data section. Every bookmark offset is relative
 //! to the start of that data section.
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) mod fixture;
 #[cfg(test)]
 mod tests;
 
@@ -15,10 +17,12 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use unicode_normalization::UnicodeNormalization;
+
 use super::MountTable;
 
-/// Finder aliases are small; a larger file is not one we are willing to read.
-const MAX_ALIAS_BYTES: u64 = 64 * 1024;
+/// Aliases can embed the target's icon; anything larger is not read.
+const MAX_ALIAS_BYTES: u64 = 1024 * 1024;
 const MAX_COMPONENTS: usize = 256;
 const MAX_STRING_BYTES: usize = 4096;
 const MIN_HEADER_BYTES: usize = 28;
@@ -35,6 +39,7 @@ const VOLUME_PATH_KEY: u32 = 0x2002;
 pub enum AliasTarget {
     NotAlias,
     Folder(PathBuf),
+    File(PathBuf),
     Broken,
 }
 
@@ -44,24 +49,25 @@ struct Bookmark {
     components: Vec<String>,
 }
 
-/// Resolves a Finder alias to a folder under the local root of the share it lives on.
+/// Resolves a Finder alias to its target under the local root of the share it lives on.
 pub fn resolve_alias(path: &Path) -> AliasTarget {
     let Some(bytes) = read_alias(path) else {
         return AliasTarget::NotAlias;
     };
     match parse_bookmark(&bytes).and_then(|bookmark| local_target(path, &bookmark)) {
-        Some(target) => AliasTarget::Folder(target),
-        None => AliasTarget::Broken,
+        Some(target) if target.is_dir() => AliasTarget::Folder(target),
+        Some(target) if target.is_file() => AliasTarget::File(target),
+        _ => AliasTarget::Broken,
     }
 }
 
-/// Reads an alias file, checking the magic before reading anything past it.
 fn read_alias(path: &Path) -> Option<Vec<u8>> {
-    let mut file = File::open(path).ok()?;
-    let metadata = file.metadata().ok()?;
+    // Checked before opening: opening a FIFO blocks until a writer appears.
+    let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() >= MAX_ALIAS_BYTES {
         return None;
     }
+    let mut file = File::open(path).ok()?;
     let mut magic = [0; MAGIC.len()];
     file.read_exact(&mut magic).ok()?;
     if magic != *MAGIC {
@@ -85,9 +91,19 @@ fn local_target(alias: &Path, bookmark: &Bookmark) -> Option<PathBuf> {
         {
             return None;
         }
-        target.push(component);
+        target = existing_child(&target, component);
     }
-    target.is_dir().then_some(target)
+    target.exists().then_some(target)
+}
+
+/// Finder records names decomposed (NFD); the share may store them composed.
+fn existing_child(folder: &Path, name: &str) -> PathBuf {
+    let exact = folder.join(name);
+    if exact.exists() {
+        return exact;
+    }
+    let composed = folder.join(name.nfc().collect::<String>());
+    if composed.exists() { composed } else { exact }
 }
 
 /// Picks the folder that stands in for the bookmark's volume on this machine.
@@ -125,7 +141,6 @@ fn local_root(alias: &Path, volume_name: &str) -> Option<PathBuf> {
     ancestor.or(mount)
 }
 
-/// Whether `path` is the gvfs mount of the SMB share named `volume_name`.
 fn smb_share_is(path: &Path, volume_name: &str) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -186,7 +201,6 @@ fn strip_volume_components<'a>(components: &'a [String], volume: &Path) -> &'a [
     }
 }
 
-/// Splits off the data section every bookmark offset is relative to.
 fn data_section(bytes: &[u8]) -> Option<&[u8]> {
     if !bytes.starts_with(MAGIC) {
         return None;

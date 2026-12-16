@@ -2,57 +2,10 @@
 
 use std::fs;
 
-use super::*;
-
-const DATA_START: u32 = 0x30;
-
-/// Builds a `book` alias file with a single TOC holding the target path and volume path.
-fn bookmark_bytes(volume_path: &str, components: &[&str]) -> Vec<u8> {
-    let mut data = vec![0; 4];
-    let mut push = |kind: u32, payload: &[u8]| {
-        let offset = data.len() as u32;
-        data.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        data.extend_from_slice(&kind.to_le_bytes());
-        data.extend_from_slice(payload);
-        while !data.len().is_multiple_of(4) {
-            data.push(0);
-        }
-        offset
-    };
-
-    let volume_offset = push(0x0101, volume_path.as_bytes());
-    let component_offsets: Vec<u32> = components
-        .iter()
-        .map(|component| push(0x0101, component.as_bytes()))
-        .collect();
-    let array_payload: Vec<u8> = component_offsets
-        .iter()
-        .flat_map(|offset| offset.to_le_bytes())
-        .collect();
-    let array_offset = push(0x0601, &array_payload);
-
-    let toc_offset = data.len() as u32;
-    let entries = [(PATH_KEY, array_offset), (VOLUME_PATH_KEY, volume_offset)];
-    data.extend_from_slice(&(12 + (entries.len() as u32) * 12).to_le_bytes());
-    data.extend_from_slice(&TOC_MAGIC.to_le_bytes());
-    data.extend_from_slice(&1u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes());
-    data.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-    for (key, value) in entries {
-        data.extend_from_slice(&key.to_le_bytes());
-        data.extend_from_slice(&value.to_le_bytes());
-        data.extend_from_slice(&0u32.to_le_bytes());
-    }
-    data[..4].copy_from_slice(&toc_offset.to_le_bytes());
-
-    let mut bytes = vec![0; DATA_START as usize];
-    bytes[..MAGIC.len()].copy_from_slice(MAGIC);
-    bytes[16..20].copy_from_slice(&DATA_START.to_le_bytes());
-    bytes[20..24].copy_from_slice(&DATA_START.to_le_bytes());
-    bytes[24..28].copy_from_slice(&(data.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&data);
-    bytes
-}
+use super::{
+    fixture::{DATA_START, finder_alias_bytes as bookmark_bytes},
+    *,
+};
 
 fn find_item(bytes: &[u8], kind: u32) -> usize {
     bytes
@@ -198,8 +151,28 @@ fn resolve_alias_maps_volume_target_onto_local_share() {
     .expect("write missing-target alias");
     assert_eq!(resolve_alias(&alias), AliasTarget::Broken);
 
-    fs::write(&alias, b"not a bookmark").expect("write plain file");
-    assert_eq!(resolve_alias(&alias), AliasTarget::NotAlias);
+    fs::write(share.join("real/notes.txt"), b"notes").expect("create file target");
+    fs::write(
+        &alias,
+        bookmark_bytes("/Volumes/Share", &["real", "notes.txt"]),
+    )
+    .expect("write file alias");
+    assert_eq!(
+        resolve_alias(&alias),
+        AliasTarget::File(share.join("real/notes.txt"))
+    );
+}
+
+#[test]
+fn resolve_alias_finds_composed_names_from_decomposed_components() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let share = tmp.path().join("Share");
+    let composed = share.join("Caf\u{e9}");
+    fs::create_dir_all(&composed).expect("create composed target");
+    let alias = share.join("x");
+    fs::write(&alias, bookmark_bytes("/Volumes/Share", &["Cafe\u{301}"])).expect("write alias");
+
+    assert_eq!(resolve_alias(&alias), AliasTarget::Folder(composed));
 }
 
 #[test]
@@ -274,9 +247,25 @@ fn resolve_alias_rejects_files_that_only_start_with_book() {
 }
 
 #[test]
-fn resolve_alias_ignores_large_files() {
+fn resolve_alias_ignores_large_files_and_fifos() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let large = tempfile::NamedTempFile::new_in(tmp.path()).expect("large file");
-    fs::write(large.path(), vec![b'b'; MAX_ALIAS_BYTES as usize]).expect("write large");
-    assert_eq!(resolve_alias(large.path()), AliasTarget::NotAlias);
+    let share = tmp.path().join("Share");
+    fs::create_dir_all(share.join("dir")).expect("create target");
+    let alias = share.join("x");
+    let mut large = bookmark_bytes("/Volumes/Share", &["dir"]);
+    fs::write(&alias, &large).expect("write alias");
+    assert_eq!(
+        resolve_alias(&alias),
+        AliasTarget::Folder(share.join("dir"))
+    );
+
+    large.resize(MAX_ALIAS_BYTES as usize, 0);
+    fs::write(&alias, &large).expect("write large alias");
+    assert_eq!(resolve_alias(&alias), AliasTarget::NotAlias);
+
+    let fifo = share.join("pipe");
+    let probed = fifo.clone();
+    crate::test_support::assert_fifo_does_not_block(&fifo, move || {
+        assert_eq!(resolve_alias(&probed), AliasTarget::NotAlias);
+    });
 }
