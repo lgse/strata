@@ -826,7 +826,7 @@
   "The update is larger than expected and was not installed": "A frissítés nagyobb a vártnál, és nem lett telepítve",
   "The updated executable is missing after installation": "A frissített végrehajtható fájl hiányzik a telepítés után",
   "The volume is not mounted.": "A kötet nincs csatolva.",
-  "The drive is no longer connected.": "A meghajtó már nincs csatlakoztatva.",
+  "The drive is no longer connected.": "A meghajtó már nincs csatolva.",
   "The written udiskie configuration is missing the managed header": "A kiírt udiskie-beállításokból hiányzik a kezelt fejléc",
   "The written udiskie configuration is missing the managed unlock settings": "A kiírt udiskie-beállításokból hiányoznak a kezelt feloldási beállítások",
   "There are too many levels of symbolic links in “%{path}”": "Túl sok szimbolikus hivatkozási szint van a következőkben: „%{path}”",
