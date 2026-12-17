@@ -162,7 +162,7 @@ fn tenxer_navigation(mode: Mode, chooser: bool) -> Vec<Shortcut> {
         Mode::Icons => TENXER_ICONS_NAVIGATION,
     }
     .to_vec();
-    if mode == Mode::Columns {
+    if mode == Mode::Columns && !chooser {
         shortcuts.push(row(
             One(MAKE_FIRST_COLUMN.shown()),
             "Make the focused pane the first pane",

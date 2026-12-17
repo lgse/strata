@@ -152,6 +152,7 @@ fn shortcuts_data_keycaps_placeholders_chooser_scope_and_keymap_rebinds() {
         "Close the current window",
         "Toggle folder peek for the focused directory",
         "Toggle the focused item and move down",
+        "Make the focused pane the first pane",
     ] {
         assert!(!open.iter().any(|(a, _)| a == hidden), "{hidden}");
     }
@@ -160,6 +161,20 @@ fn shortcuts_data_keycaps_placeholders_chooser_scope_and_keymap_rebinds() {
             .iter()
             .any(|(a, _)| a == "Open global search")
     );
+    let has_make_first = |mode, chooser| {
+        rows(mode, true, chooser, 1)
+            .sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .any(|r| r.action == "Make the focused pane the first pane")
+    };
+    let chooser = Some(ChooserScope {
+        request: ChooserRequest::Files,
+        multiple: false,
+        confined: false,
+    });
+    assert!(has_make_first(Mode::Columns, None));
+    assert!(!has_make_first(Mode::Columns, chooser));
 
     // 4. Panel keys & footer note follow rebinds and unbinds.
     let ck = Chord::new;
