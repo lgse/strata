@@ -26,7 +26,7 @@ use crate::{
     transfer,
 };
 
-pub(crate) use selection::{clear_selection, operation_targets, targets, toggle};
+pub(crate) use selection::{clear_selection, operation_targets, sync_pending, targets, toggle};
 pub(crate) use view::counter;
 
 struct Item {

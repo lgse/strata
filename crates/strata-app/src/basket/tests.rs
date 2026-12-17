@@ -823,6 +823,157 @@ fn mode_switch_stashes_default_basket_and_preserves_symlink_and_untouched_tabs()
     );
 }
 
+fn queue_selection_edit(host: &mut Offscreen, key: Key) {
+    crate::test_support::send_key(
+        host,
+        rune::KeyEvent {
+            key,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                ..Default::default()
+            },
+        },
+    );
+}
+
+fn with_cross_folder_marks(name: &str, check: impl FnOnce(&mut Offscreen, &Path)) {
+    hosted_with(
+        MODULE,
+        "list",
+        "tenxer_mode = true\n".into(),
+        name,
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, &root.path().join("documents"));
+            key(&mut host, " ");
+            focus_folder(&mut host, &root.path().join("pictures"));
+            key(&mut host, " ");
+            count(&host, 2);
+            check(&mut host, root.path());
+        },
+    );
+}
+
+fn with_queued_inversion(name: &str, check: impl FnOnce(&mut Offscreen, &Path)) {
+    with_cross_folder_marks(name, |host, root| {
+        // Invert diagram.txt to photo.txt and deliver the next input before poll.
+        queue_selection_edit(host, Key::Text("r".into()));
+        check(host, root);
+    });
+}
+
+fn assert_trash_targets(host: &Offscreen, expected: &[&str]) {
+    let tree = host.tree();
+    let dialogs = crate::test_support::view::all(&tree, &|n| n["role"] == "dialog");
+    assert_eq!(dialogs.len(), 1);
+    let items = strata_core::i18n::count("items", expected.len());
+    assert_eq!(dialogs[0]["name"], format!("Move {items} to Trash?"));
+    let text = dialogs[0].to_string();
+    for name in expected {
+        assert!(text.contains(name), "missing {name} in {text}");
+    }
+}
+
+#[test]
+fn queued_inversion_then_space_unmarks_the_new_selection() {
+    with_queued_inversion(
+        "queued_inversion_then_space_unmarks_the_new_selection",
+        |host, _| {
+            key(host, " ");
+            assert!(host.app().browser().filled_entries(0).is_empty());
+            key(host, "d");
+            assert_trash_targets(host, &["notes.txt"]);
+        },
+    );
+}
+
+#[test]
+fn queued_inversion_reaches_keyboard_menu_copy() {
+    with_queued_inversion(
+        "queued_inversion_reaches_keyboard_menu_copy",
+        |host, root| {
+            press(host, Key::Function(10), crate::test_support::view::shift());
+            crate::test_support::view::choose(host, "Copy");
+            for (file, copied) in [
+                ("pictures/photo.txt", true),
+                ("pictures/diagram.txt", false),
+                ("documents/notes.txt", true),
+            ] {
+                let id = shell::id_of(host.app(), &Location::local(root.join(file)));
+                assert_eq!(clipboard::marks(host.app(), id).copied, copied, "{file}");
+            }
+        },
+    );
+}
+
+#[test]
+fn queued_inversion_survives_keyboard_menu_dismissal() {
+    with_queued_inversion(
+        "queued_inversion_survives_keyboard_menu_dismissal",
+        |host, _| {
+            press(host, Key::Function(10), crate::test_support::view::shift());
+            assert!(crate::menus::targets_entry(host.app()));
+            press(host, Key::Escape, Mods::default());
+            key(host, "d");
+            assert_trash_targets(host, &["notes.txt", "photo.txt"]);
+        },
+    );
+}
+
+#[test]
+fn queued_inversion_reaches_keyboard_menu_trash() {
+    with_queued_inversion("queued_inversion_reaches_keyboard_menu_trash", |host, _| {
+        press(host, Key::Function(10), crate::test_support::view::shift());
+        crate::test_support::view::choose(host, "Move to Trash");
+        assert_trash_targets(host, &["notes.txt", "photo.txt"]);
+    });
+}
+
+fn trash_by_right_click(host: &mut Offscreen, name: &str) {
+    let at = list_row_center(host, name);
+    crate::test_support::view::right_click_at(host, at);
+    crate::test_support::view::choose(host, "Move to Trash");
+}
+
+#[test]
+fn queued_inversion_right_click_on_unmarked_row_trashes_only_that_row() {
+    with_queued_inversion(
+        "queued_inversion_right_click_on_unmarked_row_trashes_only_that_row",
+        |host, _| {
+            trash_by_right_click(host, "diagram.txt");
+            assert_trash_targets(host, &["diagram.txt"]);
+        },
+    );
+}
+
+#[test]
+fn queued_inversion_right_click_on_marked_row_trashes_the_group() {
+    with_queued_inversion(
+        "queued_inversion_right_click_on_marked_row_trashes_the_group",
+        |host, _| {
+            trash_by_right_click(host, "photo.txt");
+            assert_trash_targets(host, &["notes.txt", "photo.txt"]);
+        },
+    );
+}
+
+#[test]
+fn queued_select_all_after_menu_dismissal_extends_the_group() {
+    with_cross_folder_marks(
+        "queued_select_all_after_menu_dismissal_extends_the_group",
+        |host, _| {
+            let at = list_row_center(host, "photo.txt");
+            crate::test_support::view::right_click_at(host, at);
+            assert!(crate::menus::targets_entry(host.app()));
+            crate::test_support::send_key(host, rune::KeyEvent::from(Key::Escape));
+            select_all(host);
+            key(host, "d");
+            assert_trash_targets(host, &["diagram.txt", "notes.txt", "photo.txt"]);
+        },
+    );
+}
+
 #[test]
 fn queued_selection_edits_reach_trash_and_copy_before_poll() {
     use crate::test_support::send_key;
@@ -837,33 +988,13 @@ fn queued_selection_edits_reach_trash_and_copy_before_poll() {
             let root = fixture();
             let pictures = root.path().join("pictures");
             let queued = |host: &mut Offscreen, edit: Key, command: &str| {
-                send_key(
-                    host,
-                    KeyEvent {
-                        key: edit,
-                        mods: Mods {
-                            ctrl: true,
-                            cmd: true,
-                            ..Default::default()
-                        },
-                    },
-                );
-                send_key(
-                    host,
-                    KeyEvent {
-                        key: Key::Text(command.into()),
-                        mods: Mods::default(),
-                    },
-                );
-                idle(host);
+                queue_selection_edit(host, edit);
+                key(host, command);
             };
             focus_folder(&mut host, &pictures);
             key(&mut host, " ");
             queued(&mut host, Key::Text("r".into()), "d");
-            let tree = host.tree();
-            let dialog = crate::test_support::view::all(&tree, &|node| node["role"] == "dialog");
-            assert!(dialog[0].to_string().contains("photo.txt"));
-            assert!(!dialog[0].to_string().contains("diagram.txt"));
+            assert_trash_targets(&host, &["photo.txt"]);
             press(&mut host, Key::Escape, Mods::default());
             let diagram = shell::id_of(host.app(), &Location::local(pictures.join("diagram.txt")));
             let photo = shell::id_of(host.app(), &Location::local(pictures.join("photo.txt")));
@@ -872,17 +1003,7 @@ fn queued_selection_edits_reach_trash_and_copy_before_poll() {
             assert!(!clipboard::marks(host.app(), photo).copied);
             focus_entry(&mut host, "diagram.txt");
             key(&mut host, " ");
-            send_key(
-                &mut host,
-                KeyEvent {
-                    key: Key::Text("r".into()),
-                    mods: Mods {
-                        ctrl: true,
-                        cmd: true,
-                        ..Default::default()
-                    },
-                },
-            );
+            queue_selection_edit(&mut host, Key::Text("r".into()));
             send_key(
                 &mut host,
                 KeyEvent {

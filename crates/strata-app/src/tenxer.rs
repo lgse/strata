@@ -418,6 +418,11 @@ pub(crate) fn run_collection_command(app: &mut App, command: Nav, tx: &mut Tx) -
     };
     handle.run(command);
     tick_shown_collection(app, tx);
+    // A right-click or Space can replace the fill before the basket's next poll.
+    // Space already updates the basket as part of its toggle.
+    if matches!(command, Nav::SelectAll | Nav::Invert | Nav::Range(_)) {
+        crate::basket::sync_pending(app);
+    }
     true
 }
 

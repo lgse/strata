@@ -59,11 +59,13 @@ impl Pane {
     }
 }
 
-pub(super) fn sync_pending(app: &mut App) {
-    if app.basket.selecting {
-        shell::publish(app);
-        restore(app);
+/// Publish pending edits and report whether the basket or its pane highlights changed.
+pub(crate) fn sync_pending(app: &mut App) -> bool {
+    if !app.basket.selecting {
+        return false;
     }
+    shell::publish(app);
+    restore(app)
 }
 
 /// Keyboard commands can arrive before the poll following a selection edit.

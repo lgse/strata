@@ -522,6 +522,10 @@ fn min_width(look: &strata_kit::look::Look) -> f32 {
 
 fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
     app.menu.closing_at = Some(tx.clock());
+    // A second key can arrive before poll restores the marks under the menu.
+    if target.entry().is_some() && crate::basket::sync_pending(app) {
+        shell::settle(app, tx);
+    }
     crate::file_providers::clear_menu(app);
     app.menu.send_to.clear();
     if let MenuTarget::Other(other) = &target
