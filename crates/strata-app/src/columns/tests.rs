@@ -613,3 +613,90 @@ fn columns_core_lifecycle_mirror_clicks_disk_thumbs_undo_and_type_to_search() {
         },
     );
 }
+
+fn with_marked_documents(name: &str, check: impl FnOnce(&mut Offscreen, &Path)) {
+    view::hosted_with(
+        MODULE,
+        "columns",
+        "tenxer_mode = true\nlist_folder_clicks = 1\nsingle_click_previews = false\n".into(),
+        name,
+        |mut host| {
+            let root = fixture();
+            open(&mut host, root.path());
+            click(&mut host, &folder_name(root.path()), "documents");
+            wait(&mut host, "documents", |s| host_listed(s, "documents"));
+            idle(&mut host);
+            for chord in ["g", "g", " ", " "] {
+                press(&mut host, chord);
+            }
+            assert_eq!(host.app().browser().filled_entries(1).len(), 2);
+            check(&mut host, root.path());
+        },
+    );
+}
+
+#[test]
+fn basket_parent_menu_confirms_only_the_clicked_file() {
+    with_marked_documents(
+        "basket_parent_menu_confirms_only_the_clicked_file",
+        |host, root| {
+            check_trash_menu(host, 0, "todo.txt", "Move 1 item to Trash?");
+            assert!(root.join("todo.txt").exists());
+        },
+    );
+}
+
+#[test]
+fn basket_folder_click_keeps_space_selection_on_return() {
+    with_marked_documents(
+        "basket_folder_click_keeps_space_selection_on_return",
+        |host, root| {
+            click(host, &folder_name(root), "readme.md");
+            idle(host);
+            click(host, &folder_name(root), "documents");
+            wait(host, "documents", |s| host_listed(s, "documents"));
+            idle(host);
+            assert_eq!(host.app().browser().filled_entries(1).len(), 2);
+            for chord in ["g", "g", " ", " ", " "] {
+                press(host, chord);
+            }
+            let marked = crate::basket::targets(host.app(), &crate::commands::On::Focus).unwrap();
+            assert_eq!(
+                marked
+                    .iter()
+                    .map(|e| e.display_name.as_str())
+                    .collect::<Vec<_>>(),
+                ["spreadsheet.csv"]
+            );
+        },
+    );
+}
+
+fn check_trash_menu(host: &mut Offscreen, depth: usize, file: &str, title: &str) {
+    let pt = row_pt(host, depth, file, false);
+    view::right_click_at(host, pt);
+    view::choose(host, "Move to Trash");
+    let tree = host.tree();
+    let dialogs = view::all(&tree, &|n| n["role"] == "dialog" && n["name"] == title);
+    assert_eq!(dialogs.len(), 1, "{title}");
+    assert!(dialogs[0].to_string().contains(file));
+    press(host, "Escape");
+}
+
+#[test]
+fn basket_menu_distinguishes_unmarked_and_marked_rows_across_folders() {
+    with_marked_documents(
+        "basket_menu_distinguishes_unmarked_and_marked_rows_across_folders",
+        |host, root| {
+            click(host, &folder_name(root), "pictures");
+            wait(host, "pictures", |s| host_listed(s, "pictures"));
+            idle(host);
+            for chord in ["g", "g", " "] {
+                press(host, chord);
+            }
+            check_trash_menu(host, 1, "photo.txt", "Move 1 item to Trash?");
+            check_trash_menu(host, 1, "diagram.txt", "Move 3 items to Trash?");
+            assert!(root.join("pictures/photo.txt").exists());
+        },
+    );
+}

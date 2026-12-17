@@ -580,6 +580,10 @@ fn trashed(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
         };
     }
     match targets(app, &call.on) {
+        Some((entries, in_trash)) if shell::preferences(app).tenxer_mode => {
+            request_confirmed(app, entries, in_trash);
+            Outcome::Ran
+        }
         Some((entries, in_trash)) => request(app, entries, in_trash, tx),
         None => Outcome::Declined,
     }

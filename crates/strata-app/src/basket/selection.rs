@@ -212,6 +212,12 @@ pub(super) fn restore(app: &mut App) -> bool {
     if !app.basket.selecting || app.basket.open || filter::targets::showing_results(app) {
         return false;
     }
+    // A menu press and a single-click folder open temporarily select their row.
+    // Restore the staged highlights afterwards without adopting that transient selection.
+    if crate::menus::targets_entry(app) || app.columns.location_hold.is_some() {
+        app.basket.pane = None;
+        return false;
+    }
     let Some(pane) = Pane::current(app) else {
         return false;
     };

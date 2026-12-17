@@ -202,6 +202,14 @@ and tabs in this window. Click it, press **; b**, or press **Ctrl+Alt+B** to rev
 [file basket](keyboard-navigation.md#file-basket) and see each original folder.
 Return to a selected file and press **Space** to deselect it.
 
+In Columns view, clicking a folder to open it keeps the files you marked
+inside it. To select the folder itself, press **Space** on it. The folder
+then covers its contents, so those files no longer appear separately.
+
+**Move to Trash** in a context menu asks for confirmation in every column.
+Right-click a marked item to act on the group or an unmarked item to act
+on that item alone.
+
 Press **y** or **Ctrl+C** to copy the group, **x** or **Ctrl+X** to cut it,
 then **p** to paste. Copying or cutting clears the selection and leaves the
 clipboard marks. **d** or **Delete** asks before moving the group to Trash.
