@@ -361,12 +361,13 @@ pub(crate) fn focused_listing_depth(app: &App) -> Option<usize> {
 
 /// File operations that support sources from unrelated directories.
 pub(crate) fn transfer_targets(app: &mut App) -> Vec<FileEntry> {
-    crate::basket::targets(app, &crate::commands::On::Focus).unwrap_or_else(|| command_targets(app))
+    crate::basket::operation_targets(app, &crate::commands::On::Focus)
+        .unwrap_or_else(|| command_targets(app))
 }
 
 pub(crate) fn command_targets(app: &mut App) -> Vec<FileEntry> {
     let tenxer = shell::preferences(app).tenxer_mode;
-    if let Some(results) = filter::targets::selected(app) {
+    if let Some((results, _)) = filter::targets::command_selection(app) {
         if !results.is_empty() || !tenxer {
             return results;
         }
@@ -385,7 +386,7 @@ pub(crate) fn command_targets(app: &mut App) -> Vec<FileEntry> {
 }
 
 pub(crate) fn focused_target(app: &mut App) -> Option<FileEntry> {
-    if filter::targets::selected(app).is_some() {
+    if filter::targets::command_selection(app).is_some() {
         return filter::targets::preview_result(app)
             .or_else(|| filter::targets::under_cursor(app))
             .map(|(_, entry)| entry);

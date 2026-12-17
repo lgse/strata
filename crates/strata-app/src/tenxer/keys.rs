@@ -521,7 +521,7 @@ fn enters_open_column_key(app: &App, press: &KeyPress) -> bool {
 fn enter_open_column_folder(app: &App, press: &KeyPress) -> bool {
     if !enters_open_column_key(app, press)
         || !shows(app, "columns")
-        || filter::targets::selected(app).is_some()
+        || filter::targets::results_focused(app)
     {
         return false;
     }
@@ -538,8 +538,7 @@ fn enter_open_column_folder(app: &App, press: &KeyPress) -> bool {
 
 fn cursor_for_preview(app: &App) -> Option<(usize, FileEntry)> {
     let depth = super::focused_listing_depth(app)?;
-    if filter::targets::selected_with_depth(app).is_some_and(|(_, hits_depth)| hits_depth == depth)
-    {
+    if filter::targets::showing_at(app, depth) {
         return filter::targets::under_cursor(app);
     }
     app.browser.cursor_entry(depth).map(|entry| (depth, entry))
@@ -566,7 +565,7 @@ fn preview_at_cursor(app: &mut App, tx: &mut Tx) {
 }
 
 fn enter_or_open_folder(app: &mut App, tx: &mut Tx) {
-    let search = filter::targets::selected(app).is_some();
+    let search = filter::targets::results_focused(app);
     let entry = if search {
         filter::targets::under_cursor(app).map(|(_, entry)| entry)
     } else {
@@ -624,9 +623,7 @@ fn swallowed_on_hits(app: &App, press: &KeyPress) -> bool {
 
 fn mapped_collection_command(app: &App, press: &KeyPress) -> Option<Nav> {
     if press.is(SELECT_ALL) {
-        return filter::targets::selected(app)
-            .is_none()
-            .then_some(Nav::SelectAll);
+        return (!filter::targets::results_focused(app)).then_some(Nav::SelectAll);
     }
     const MAPPED: [(key_catalog::Command, Nav); 12] = [
         (VISUAL_SELECT, Nav::Range(RangeKind::Select)),

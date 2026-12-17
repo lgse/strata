@@ -397,7 +397,7 @@ fn focused_entries(app: &App) -> (Vec<FileEntry>, bool) {
         let folder = depth.and_then(|depth| browser.location_at(depth));
         folder.as_ref().is_some_and(is_trash)
     };
-    if let Some((results, at)) = filter::targets::selected_with_depth(app) {
+    if let Some((results, at)) = filter::targets::command_selection(app) {
         return (results, folder_is_trash(Some(at)));
     }
     let column = depth
@@ -610,7 +610,7 @@ pub(crate) enum DeleteRefusal {
 }
 
 fn confirm_selection(app: &mut App, on: &On, permanent: bool) -> Option<Result<(), DeleteRefusal>> {
-    let entries = crate::basket::targets(app, on)?;
+    let entries = crate::basket::operation_targets(app, on)?;
     let all_trash = entries.iter().all(|entry| is_trash(&entry.location));
     let any_trash = entries.iter().any(|entry| is_trash(&entry.location));
     // A mixed Trash + local selection cannot be moved to Trash via GIO.
@@ -645,7 +645,7 @@ pub(crate) fn confirm_tenxer_delete(app: &mut App, permanent: bool) -> Result<()
 
 fn empty_active_column_falls_back(app: &App) -> bool {
     let focused = crate::tenxer::focused_listing_depth(app);
-    filter::targets::selected(app).is_none()
+    filter::targets::command_selection(app).is_none()
         && in_columns(app)
         && focused == app.browser.active_depth()
         && focused.is_some_and(|depth| {

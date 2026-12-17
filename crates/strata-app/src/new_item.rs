@@ -234,7 +234,7 @@ fn create_for_selection(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     };
     shell::publish(app);
-    let entries = crate::basket::targets(app, &On::Focus)
+    let entries = crate::basket::operation_targets(app, &On::Focus)
         .unwrap_or_else(|| app.browser.filled_entries(depth));
     let shares_parent = entries
         .iter()

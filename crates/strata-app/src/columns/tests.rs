@@ -697,6 +697,22 @@ fn basket_menu_distinguishes_unmarked_and_marked_rows_across_folders() {
             check_trash_menu(host, 1, "photo.txt", "Move 1 item to Trash?");
             check_trash_menu(host, 1, "diagram.txt", "Move 3 items to Trash?");
             assert!(root.join("pictures/photo.txt").exists());
+            let pt = row_pt(host, 1, "photo.txt", false);
+            view::right_click_at(host, pt);
+            view::choose(host, "Copy");
+            for file in [
+                "pictures/photo.txt",
+                "pictures/diagram.txt",
+                "documents/notes.txt",
+                "documents/report.md",
+            ] {
+                let id = crate::shell::id_of(host.app(), &Location::local(root.join(file)));
+                assert_eq!(
+                    crate::clipboard::marks(host.app(), id).copied,
+                    file == "pictures/photo.txt",
+                    "{file}"
+                );
+            }
         },
     );
 }

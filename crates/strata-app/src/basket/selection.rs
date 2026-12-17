@@ -16,6 +16,7 @@ pub(super) struct Pane {
     depth: usize,
     request: RequestId,
     filtering: bool,
+    in_place_version: Option<(u64, u64)>,
     show_hidden: bool,
     selection_rev: u64,
 }
@@ -32,6 +33,7 @@ impl Pane {
             depth,
             request: app.browser.column_request_id(depth)?,
             filtering: filter::is_active_at(app, depth),
+            in_place_version: filter::in_place_version(app, depth),
             show_hidden,
             selection_rev: app.browser.selection_revision(),
         })
@@ -42,6 +44,7 @@ impl Pane {
             && self.depth == other.depth
             && self.request == other.request
             && self.filtering == other.filtering
+            && self.in_place_version == other.in_place_version
             && self.show_hidden == other.show_hidden
     }
 
@@ -52,17 +55,28 @@ impl Pane {
             && self.show_hidden == other.show_hidden
             && !self.filtering
             && other.filtering
+            && other.in_place_version.is_none()
     }
+}
+
+/// Keyboard commands can arrive before the poll following a selection edit.
+pub(crate) fn operation_targets(app: &mut App, on: &On) -> Option<Vec<FileEntry>> {
+    if app.basket.selecting && matches!(on, On::Focus) {
+        shell::publish(app);
+        restore(app);
+    }
+    targets(app, on)
 }
 
 /// A context menu on an unmarked item must never act on files from another folder.
 pub(crate) fn targets(app: &App, on: &On) -> Option<Vec<FileEntry>> {
-    if !app.basket.selecting || filter::targets::showing_results(app) {
+    if !app.basket.selecting {
         return None;
     }
     let items = &app.basket.items;
     let selected = match on {
-        On::Focus => true,
+        On::Focus => !filter::targets::results_focused(app),
+        On::Row((depth, _)) if filter::targets::showing_at(app, *depth) => false,
         On::Row((_, id)) => items
             .iter()
             .any(|item| shell::known_id(app, &item.entry.location) == Some(*id)),
@@ -152,7 +166,7 @@ pub(crate) fn clear_selection(app: &mut App) -> bool {
 // Keep the native collection in charge of cursor movement, load cursors and range selection.
 pub(crate) fn toggle(app: &mut App, tx: &mut Tx) -> bool {
     if app.browser.is_chooser_mode()
-        || filter::targets::showing_results(app)
+        || filter::targets::results_focused(app)
         || tenxer::active_range(app).is_some()
     {
         return false;
@@ -209,7 +223,7 @@ fn visible_cursor_entry(app: &App, pane: &Pane) -> Option<FileEntry> {
 
 // Keep the cross-folder selection in sync with folder revisits and non-Space pane edits.
 pub(super) fn restore(app: &mut App) -> bool {
-    if !app.basket.selecting || app.basket.open || filter::targets::showing_results(app) {
+    if !app.basket.selecting || app.basket.open || filter::targets::results_focused(app) {
         return false;
     }
     // A menu press and a single-click folder open temporarily select their row.

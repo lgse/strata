@@ -236,14 +236,14 @@ fn command(app: &mut App, call: &Call<'_>, _tx: &mut Tx) -> Outcome {
 }
 
 fn show_focused(app: &mut App) -> Outcome {
-    if let Some((selected, depth)) = filter::targets::selected_with_depth(app) {
+    if let Some((selected, depth)) = filter::targets::command_selection(app) {
         if selected.is_empty() {
             return Outcome::Declined;
         }
         show_entries(app, selected, depth);
         return Outcome::Ran;
     }
-    if let Some(selected) = crate::basket::targets(app, &On::Focus) {
+    if let Some(selected) = crate::basket::operation_targets(app, &On::Focus) {
         if selected.len() > 1 {
             show_selection(app, selected);
         } else if let Some(entry) = selected.into_iter().next() {
@@ -277,7 +277,7 @@ fn size_command(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
 /// Opens Properties for the selection, or for the keyboard-focused folder when nothing is
 /// selected; `false` when that folder has no size to show.
 pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
-    if let Some((selected, depth)) = filter::targets::selected_with_depth(app) {
+    if let Some((selected, depth)) = filter::targets::command_selection(app) {
         if !selected.is_empty() {
             show_entries(app, selected, depth);
             return true;
@@ -293,7 +293,7 @@ pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
         return true;
     }
     shell::publish(app);
-    if let Some(selected) = crate::basket::targets(app, &On::Focus) {
+    if let Some(selected) = crate::basket::operation_targets(app, &On::Focus) {
         if selected.len() > 1 {
             show_selection(app, selected);
             return true;

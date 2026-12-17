@@ -146,8 +146,12 @@ impl Basket {
     }
 
     pub(super) fn invalidate_measurements(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         for item in &mut self.items {
             item.size = None;
+            if item.folder {
+                item.entry.child_count = MetadataValue::Unknown;
+            }
         }
     }
 
@@ -155,11 +159,11 @@ impl Basket {
         self.stop_measurement();
         let mut pending = Vec::new();
         self.total = Size::default();
-        for item in &self.items {
+        for (index, item) in self.items.iter().enumerate() {
             if let Some(size) = item.size {
                 self.total.include(size);
             } else {
-                pending.push((item.id, item.entry.location.clone(), item.folder));
+                pending.push((index, item.entry.location.clone(), item.folder));
             }
         }
         if pending.is_empty() {
@@ -169,9 +173,9 @@ impl Basket {
         let later = self.later.downgrade();
         self.measurement = Some(glib::MainContext::default().spawn_local(async move {
             let mut measured = Vec::with_capacity(pending.len());
-            for (id, location, folder) in pending {
+            for (index, location, folder) in pending {
                 let result = measure(&location, folder).await;
-                measured.push((id, location, result));
+                measured.push((index, location, result));
             }
             if let Some(later) = later.upgrade() {
                 later.then(move |app, _| {
@@ -180,18 +184,18 @@ impl Basket {
                         return false;
                     }
                     let mut missing = Vec::new();
-                    for (id, location, result) in measured {
+                    // A membership change cancels the generation, so indices stay valid.
+                    for (index, location, result) in measured {
                         if result.missing {
                             missing.push(location);
                             continue;
                         }
-                        if let Some(item) = basket.items.iter_mut().find(|item| item.id == id) {
-                            item.size = Some(result.size);
-                            if let Some(count) = result.children {
-                                item.entry.child_count = MetadataValue::Known(count);
-                            }
-                            basket.total.include(result.size);
+                        let item = &mut basket.items[index];
+                        item.size = Some(result.size);
+                        if let Some(count) = result.children {
+                            item.entry.child_count = MetadataValue::Known(count);
                         }
+                        basket.total.include(result.size);
                     }
                     basket.revision = basket.revision.wrapping_add(1);
                     basket.measurement = None;

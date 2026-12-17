@@ -29,6 +29,18 @@ pub(crate) fn selected(app: &App) -> Option<Vec<FileEntry>> {
     selected_with_depth(app).map(|(selected, _)| selected)
 }
 
+pub(crate) fn results_focused(app: &App) -> bool {
+    showing_depth(app).is_some_and(|depth| crate::tenxer::focused_listing_depth(app) == Some(depth))
+}
+
+/// A visible search in another column must not override the active listing.
+pub(crate) fn command_selection(app: &App) -> Option<(Vec<FileEntry>, usize)> {
+    if crate::shell::preferences(app).tenxer_mode && !results_focused(app) {
+        return None;
+    }
+    selected_with_depth(app)
+}
+
 /// [`selected`], with the column the results show in.
 pub(crate) fn selected_with_depth(app: &App) -> Option<(Vec<FileEntry>, usize)> {
     let depth = showing_depth(app)?;

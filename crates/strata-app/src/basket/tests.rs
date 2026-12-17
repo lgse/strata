@@ -781,6 +781,18 @@ fn mode_switch_stashes_default_basket_and_preserves_symlink_and_untouched_tabs()
                 .unwrap_or(0);
             assert_eq!(untouched_count, 1);
 
+            // Visiting replaces local marks with the window selection without adopting them.
+            key(&mut host, " ");
+            let marked = host.app().basket.items[0].entry.location.clone();
+            host.runtime().update(move |app, tx| {
+                tabs::show(app, untouched_tab, tx);
+            });
+            idle(&mut host);
+            let filled = host.app().browser().filled_entries(0);
+            assert_eq!(filled.len(), 1);
+            assert_eq!(filled[0].location, marked);
+            press(&mut host, Key::Escape, Mods::default());
+
             // 3. Space-deselecting a directory symlink keeps a separately staged child reached via it.
             focus_folder(&mut host, root.path());
             focus_entry(&mut host, "pic-link");
@@ -806,6 +818,191 @@ fn mode_switch_stashes_default_basket_and_preserves_symlink_and_untouched_tabs()
             assert_eq!(
                 host.app().basket.items[0].entry.location,
                 Location::local(pictures.join("photo.txt"))
+            );
+        },
+    );
+}
+
+#[test]
+fn queued_selection_edits_reach_trash_and_copy_before_poll() {
+    use crate::test_support::send_key;
+    use rune::KeyEvent;
+
+    hosted_with(
+        MODULE,
+        "list",
+        "tenxer_mode = true\n".into(),
+        "queued_selection_edits_reach_trash_and_copy_before_poll",
+        |mut host| {
+            let root = fixture();
+            let pictures = root.path().join("pictures");
+            let queued = |host: &mut Offscreen, edit: Key, command: &str| {
+                send_key(
+                    host,
+                    KeyEvent {
+                        key: edit,
+                        mods: Mods {
+                            ctrl: true,
+                            cmd: true,
+                            ..Default::default()
+                        },
+                    },
+                );
+                send_key(
+                    host,
+                    KeyEvent {
+                        key: Key::Text(command.into()),
+                        mods: Mods::default(),
+                    },
+                );
+                idle(host);
+            };
+            focus_folder(&mut host, &pictures);
+            key(&mut host, " ");
+            queued(&mut host, Key::Text("r".into()), "d");
+            let tree = host.tree();
+            let dialog = crate::test_support::view::all(&tree, &|node| node["role"] == "dialog");
+            assert!(dialog[0].to_string().contains("photo.txt"));
+            assert!(!dialog[0].to_string().contains("diagram.txt"));
+            press(&mut host, Key::Escape, Mods::default());
+            let diagram = shell::id_of(host.app(), &Location::local(pictures.join("diagram.txt")));
+            let photo = shell::id_of(host.app(), &Location::local(pictures.join("photo.txt")));
+            queued(&mut host, Key::Text("r".into()), "y");
+            assert!(clipboard::marks(host.app(), diagram).copied);
+            assert!(!clipboard::marks(host.app(), photo).copied);
+            focus_entry(&mut host, "diagram.txt");
+            key(&mut host, " ");
+            queued(&mut host, Key::Command('a'), "y");
+            assert!(clipboard::marks(host.app(), diagram).copied);
+            assert!(clipboard::marks(host.app(), photo).copied);
+        },
+    );
+}
+
+#[test]
+fn inactive_search_leaves_basket_commands_in_the_focused_column() {
+    hosted_with(
+        MODULE,
+        "columns",
+        "tenxer_mode = true\nsingle_click_previews = false\n".into(),
+        "inactive_search_leaves_basket_commands_in_the_focused_column",
+        |mut host| {
+            let root = fixture();
+            let pictures = root.path().join("pictures");
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "pictures");
+            key(&mut host, "l");
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
+                    .browser()
+                    .column_snapshot(1)
+                    .is_some_and(|c| !c.loading)
+            }));
+            idle(&mut host);
+            key(&mut host, " ");
+            for ch in "fphoto".chars() {
+                key(&mut host, &ch.to_string());
+            }
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                crate::filter::targets::under_cursor(h.app())
+                    .is_some_and(|(depth, e)| depth == 1 && e.display_name == "photo.txt")
+            }));
+            idle(&mut host);
+            let confirm = |h: &mut Offscreen, name: &str| {
+                key(h, "d");
+                let tree = h.tree();
+                let dialog =
+                    crate::test_support::view::all(&tree, &|node| node["role"] == "dialog");
+                assert!(dialog[0].to_string().contains(name), "{name}");
+                press(h, Key::Escape, Mods::default());
+            };
+            confirm(&mut host, "photo.txt");
+            let header = format!("{}-header", host.app().columns.column_key(0).unwrap());
+            click(&mut host, &header);
+            assert_eq!(host.app().columns.active_depth(), 0);
+            assert!(crate::filter::targets::showing_at(host.app(), 1));
+            confirm(&mut host, "diagram.txt");
+            key(&mut host, "j");
+            key(&mut host, " ");
+            count(&host, 2);
+            key(&mut host, "y");
+            let diagram = shell::id_of(host.app(), &Location::local(pictures.join("diagram.txt")));
+            let photo = shell::id_of(host.app(), &Location::local(pictures.join("photo.txt")));
+            assert!(clipboard::marks(host.app(), diagram).copied);
+            assert!(!clipboard::marks(host.app(), photo).copied);
+        },
+    );
+}
+
+#[test]
+fn failed_remeasurement_drops_the_previous_folder_count() {
+    hosted(
+        MODULE,
+        "failed_remeasurement_drops_the_previous_folder_count",
+        |mut host| {
+            let root = fixture();
+            let pictures = root.path().join("pictures");
+            listing(&mut host, root.path(), false);
+            stage(&mut host, &pictures);
+            click(&mut host, "header-basket");
+            assert!(host.run_until(PATIENCE, |h| h.app().basket.measurement.is_none()));
+            let counts = |h: &Offscreen| {
+                let tree = h.tree();
+                crate::test_support::view::all(&tree, &|n| n["key"] == "child-count")
+                    .into_iter()
+                    .map(|n| n["name"].clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(counts(&host), ["2 items"]);
+            press(&mut host, Key::Escape, Mods::default());
+            // Replace the folder outside the monitored listing so enumeration fails even as root.
+            let other = fixture();
+            listing(&mut host, other.path(), false);
+            fs::rename(&pictures, root.path().join("old")).unwrap();
+            fs::write(&pictures, "no longer a folder").unwrap();
+            click(&mut host, "header-basket");
+            assert!(host.run_until(PATIENCE, |h| h.app().basket.measurement.is_none()));
+            assert!(host.app().basket.total.incomplete);
+            assert!(counts(&host).is_empty());
+        },
+    );
+}
+
+#[test]
+fn moving_via_alias_keeps_the_skipped_parent_in_the_basket() {
+    hosted(
+        MODULE,
+        "moving_via_alias_keeps_the_skipped_parent_in_the_basket",
+        |mut host| {
+            let root = fixture();
+            let links = tempfile::tempdir().unwrap();
+            let alias = links.path().join("alias");
+            std::os::unix::fs::symlink(root.path(), &alias).unwrap();
+            let destination = root.path().join("pictures/inner");
+            fs::create_dir(&destination).unwrap();
+            listing(&mut host, &alias, false);
+            stage(&mut host, &alias.join("pictures"));
+            stage(&mut host, &alias.join("todo.txt"));
+            move_to(&mut host, &destination);
+            assert!(host.run_until(PATIENCE, |h| {
+                destination.join("todo.txt").exists()
+                    && !h.app().browser().has_foreground_operation()
+            }));
+            idle(&mut host);
+            assert!(!alias.join("todo.txt").exists());
+            assert!(alias.join("pictures").is_dir());
+            let (_, records) = host.app().browser().pending_undo_move().unwrap();
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].original, Location::local(alias.join("todo.txt")));
+            assert_eq!(
+                records[0].current,
+                Location::local(destination.join("todo.txt"))
+            );
+            assert_eq!(host.app().basket.items.len(), 1);
+            assert_eq!(
+                host.app().basket.items[0].entry.location,
+                Location::local(alias.join("pictures"))
             );
         },
     );

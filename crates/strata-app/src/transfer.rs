@@ -711,7 +711,7 @@ fn paste_into(app: &mut App, into: PasteInto, tx: &mut Tx) {
 
 fn focused_transfer_entries(app: &App) -> Vec<FileEntry> {
     let tenxer = shell::preferences(app).tenxer_mode;
-    if let Some(results) = filter::targets::selected(app) {
+    if let Some((results, _)) = filter::targets::command_selection(app) {
         if !results.is_empty() || !tenxer {
             return results;
         }
@@ -751,8 +751,8 @@ fn duplicate_transfer(entries: &[FileEntry]) -> Option<(Location, Vec<Location>)
 }
 
 fn duplicate(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    let entries =
-        crate::basket::targets(app, &call.on).unwrap_or_else(|| selected_entries(app, &call.on));
+    let entries = crate::basket::operation_targets(app, &call.on)
+        .unwrap_or_else(|| selected_entries(app, &call.on));
     let Some((destination, sources)) = duplicate_transfer(&entries) else {
         return match call.on {
             On::Focus => Outcome::Declined,

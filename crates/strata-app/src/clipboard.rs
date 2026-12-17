@@ -659,9 +659,8 @@ fn target_entries(app: &App, on: &On) -> Vec<FileEntry> {
         On::Row((depth, id)) => menus::context_entries(app, depth, id)
             .map(|(_, entries)| entries)
             .unwrap_or_default(),
-        On::Focus => {
-            filter::targets::selected(app).unwrap_or_else(|| app.browser.transfer_entries())
-        }
+        On::Focus => filter::targets::command_selection(app)
+            .map_or_else(|| app.browser.transfer_entries(), |(entries, _)| entries),
         On::Column(_) | On::Place(_) => Vec::new(),
     }
 }
@@ -715,7 +714,7 @@ fn offer_files(app: &mut App, entries: &[FileEntry], cut: bool) -> bool {
 }
 
 fn write_selection(app: &mut App, on: &On, cut: bool) -> Option<bool> {
-    let selected = crate::basket::targets(app, on)?;
+    let selected = crate::basket::operation_targets(app, on)?;
     let written = offer_files(app, &selected, cut);
     if written {
         crate::basket::clear_selection(app);
@@ -756,7 +755,7 @@ fn copy_path_allowed_where_focused(app: &App, call: &Call<'_>, tx: &Tx) -> bool 
 }
 
 fn copy_path_entries(app: &App) -> Vec<FileEntry> {
-    if let Some(selected) = filter::targets::selected(app) {
+    if let Some((selected, _)) = filter::targets::command_selection(app) {
         if !selected.is_empty() {
             return selected;
         }
@@ -789,8 +788,8 @@ fn copy_path(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
             Outcome::Ran
         }
         On::Focus => {
-            let entries =
-                crate::basket::targets(app, &call.on).unwrap_or_else(|| copy_path_entries(app));
+            let entries = crate::basket::operation_targets(app, &call.on)
+                .unwrap_or_else(|| copy_path_entries(app));
             if entries.is_empty() {
                 return Outcome::Declined;
             }

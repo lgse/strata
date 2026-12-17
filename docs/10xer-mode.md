@@ -200,7 +200,11 @@ and move down. Open another folder and press **Space** again to add a file
 there. The number in the upper right counts the selection across folders
 and tabs in this window. Click it, press **; b**, or press **Ctrl+Alt+B** to review the
 [file basket](keyboard-navigation.md#file-basket) and see each original folder.
-Return to a selected file and press **Space** to deselect it.
+Return to a selected file and press **Space** to deselect it. While this
+selection is active, visiting another tab shows the window’s marked items
+in the active folder, replacing that pane’s earlier local selection. Other
+panes keep their local selections until you visit them. The header shows
+the count immediately. Opening the basket starts the size calculation.
 
 In Columns view, clicking a folder to open it keeps the files you marked
 inside it. To select the folder itself, press **Space** on it. The folder
