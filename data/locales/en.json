@@ -949,6 +949,7 @@
   "The device started, but no mountable volume appeared.": "The device started, but no mountable volume appeared.",
   "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.": "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.",
   "The disk quota has been exceeded": "The disk quota has been exceeded",
+  "The target of this alias could not be found": "The target of this alias could not be found",
   "The download stopped unexpectedly. Try again.": "The download stopped unexpectedly. Try again.",
   "The dropped content is too large": "The dropped content is too large",
   "The file does not match the selected filter": "The file does not match the selected filter",
