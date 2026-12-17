@@ -1062,7 +1062,7 @@
   "Try upcoming releases with alpha, beta, and release-candidate builds.": "Wypróbuj nadchodzące wydania w wersjach alfa, beta i kandydujących.",
   "Type": "Typ",
   "Type to search": "Wpisz, aby wyszukać",
-  "Type to search Home and mounted local drives": "Wpisz, aby przeszukać katalog domowy i zamontowane dyski lokalne",
+  "Type to search Home and mounted drives": "Wpisz, aby przeszukać katalog domowy i zamontowane dyski",
   "UNC paths (\\\\host\\share) and SCP-style addresses (user@host:path) aren't supported. Use a URI instead, such as smb://host/share, sftp://host/path, ftp://host/path, or dav://host/path.": "Ścieżki UNC (\\\\host\\share) i adresy w stylu SCP (user@host:path) nie są obsługiwane. Zamiast tego użyj identyfikatora URI, np. smb://host/share, sftp://host/path, ftp://host/path lub dav://host/path.",
   "UNSET": "NIEUSTAWIONE",
   "Unable to change permissions": "Nie można zmienić uprawnień",

@@ -1062,7 +1062,7 @@
   "Try upcoming releases with alpha, beta, and release-candidate builds.": "Try upcoming releases with alpha, beta, and release-candidate builds.",
   "Type": "Type",
   "Type to search": "Type to search",
-  "Type to search Home and mounted local drives": "Type to search Home and mounted local drives",
+  "Type to search Home and mounted drives": "Type to search Home and mounted drives",
   "UNC paths (\\\\host\\share) and SCP-style addresses (user@host:path) aren't supported. Use a URI instead, such as smb://host/share, sftp://host/path, ftp://host/path, or dav://host/path.": "UNC paths (\\\\host\\share) and SCP-style addresses (user@host:path) aren't supported. Use a URI instead, such as smb://host/share, sftp://host/path, ftp://host/path, or dav://host/path.",
   "UNSET": "UNSET",
   "Unable to change permissions": "Unable to change permissions",

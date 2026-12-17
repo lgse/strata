@@ -104,12 +104,12 @@ impl PaletteMode {
             field_label: "Search files and folders…".to_owned(),
             placeholder: "Search files and folders…".to_owned(),
             description: Some(format!(
-                "Search locations:\n{list}\nRemote shares are not included."
+                "Search locations:\n{list}\nGVfs remote shares are not included."
             )),
             list_label: "Search results".to_owned(),
             idle: Some(IdleText {
-                first: "Type to search Home and mounted local drives".to_owned(),
-                cleared: "Type to search Home and mounted local drives\nFuzzy matching · try a name or path fragment".to_owned(),
+                first: "Type to search Home and mounted drives".to_owned(),
+                cleared: "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment".to_owned(),
             }),
             searching: "Searching…".to_owned(),
             no_results: "No matching files or folders".to_owned(),
