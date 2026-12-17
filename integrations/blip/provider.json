@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "blip",
+  "name": "Blip",
+  "category": "devices",
+  "command": [
+    "/usr/bin/python3",
+    "/home/shahil/.config/strata/providers/blip/provider.py"
+  ],
+  "icons": {
+    "computer": "computer.png",
+    "phone": "phone.png",
+    "contact": "contact.png"
+  }
+}
