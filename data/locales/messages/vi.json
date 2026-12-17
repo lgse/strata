@@ -826,6 +826,7 @@
   "The update is larger than expected and was not installed": "Bản cập nhật lớn hơn dự kiến nên chưa được cài đặt",
   "The updated executable is missing after installation": "Không tìm thấy tệp thực thi đã cập nhật sau khi cài đặt",
   "The volume is not mounted.": "Phân vùng chưa được gắn kết.",
+  "The drive is no longer connected.": "Ổ đĩa không còn được kết nối.",
   "The written udiskie configuration is missing the managed header": "Cấu hình udiskie đã ghi thiếu tiêu đề được quản lý",
   "The written udiskie configuration is missing the managed unlock settings": "Cấu hình udiskie đã ghi thiếu các thiết lập mở khóa được quản lý",
   "There are too many levels of symbolic links in “%{path}”": "Có quá nhiều cấp liên kết tượng trưng trong “%{path}”",

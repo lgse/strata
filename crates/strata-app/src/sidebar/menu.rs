@@ -98,6 +98,8 @@ pub(super) const SET_LABEL: MenuRow =
     MenuRow::new("device-set-label", "Set label…", IconName::Rename);
 pub(super) const EJECT: MenuRow = MenuRow::new("device-eject", "Eject", IconName::Eject);
 pub(super) const UNMOUNT: MenuRow = MenuRow::new("device-unmount", "Unmount", IconName::Eject);
+pub(super) const SAFELY_REMOVE: MenuRow =
+    MenuRow::new("device-safely-remove", "Safely Remove", IconName::Eject);
 pub(super) const DISCONNECT: MenuRow = MenuRow {
     danger: true,
     ..MenuRow::new("device-disconnect", "Disconnect", IconName::Eject)
@@ -163,6 +165,7 @@ pub(super) fn device_rows(info: &DeviceMenuInfo, chooser: bool) -> Vec<Vec<MenuR
     if let Some(release) = info.release {
         actions.push(match release {
             MediaRelease::EjectVolume | MediaRelease::EjectMount => EJECT,
+            MediaRelease::PowerOffDrive => SAFELY_REMOVE,
             MediaRelease::UnmountMount => UNMOUNT,
         });
     }
@@ -645,7 +648,9 @@ fn chosen_device(app: &mut App, id: &str, action: &str, tx: &mut Tx) {
         action if action == UNLOCK.id => devices::unlock(app, id),
         action if action == LOCK.id => devices::lock(app, id),
         action if action == MOUNT.id => devices::mount(app, id),
-        action if action == EJECT.id || action == UNMOUNT.id => devices::release(app, id, tx),
+        action if [EJECT.id, UNMOUNT.id, SAFELY_REMOVE.id].contains(&action) => {
+            devices::release(app, id, tx);
+        }
         action if action == DISCONNECT.id && info.can_disconnect => {
             devices::disconnect(app, id, tx);
         }

@@ -826,6 +826,7 @@
   "The update is larger than expected and was not installed": "Обновление больше ожидаемого и не было установлено",
   "The updated executable is missing after installation": "После установки обновлённый исполняемый файл отсутствует",
   "The volume is not mounted.": "Том не подключён.",
+  "The drive is no longer connected.": "Накопитель больше не подключён.",
   "The written udiskie configuration is missing the managed header": "В записанной конфигурации udiskie отсутствует управляемый заголовок",
   "The written udiskie configuration is missing the managed unlock settings": "В записанной конфигурации udiskie отсутствуют управляемые параметры разблокировки",
   "There are too many levels of symbolic links in “%{path}”": "Слишком много уровней символических ссылок в «%{path}»",

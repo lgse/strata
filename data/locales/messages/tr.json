@@ -826,6 +826,7 @@
   "The update is larger than expected and was not installed": "Güncelleme beklenenden büyük olduğu için kurulmadı",
   "The updated executable is missing after installation": "Güncellenen çalıştırılabilir dosya kurulumdan sonra eksik",
   "The volume is not mounted.": "Birim bağlı değil.",
+  "The drive is no longer connected.": "Sürücü artık bağlı değil.",
   "The written udiskie configuration is missing the managed header": "Yazılan udiskie yapılandırmasında yönetilen başlık eksik",
   "The written udiskie configuration is missing the managed unlock settings": "Yazılan udiskie yapılandırmasında yönetilen kilit açma ayarları eksik",
   "There are too many levels of symbolic links in “%{path}”": "“%{path}” içinde çok fazla sembolik bağ düzeyi var",

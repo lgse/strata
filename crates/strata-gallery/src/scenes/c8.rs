@@ -132,6 +132,7 @@ pub(crate) const LABELS: SidebarLabels<'static> = SidebarLabels {
     device: DeviceLabels {
         eject: "Eject",
         unmount: "Unmount",
+        safely_remove: "Safely Remove",
         unlock: "Unlock",
         lock: "Lock",
         releasing: "Writing data to the drive. Do not unplug it.",

@@ -826,6 +826,7 @@
   "The update is larger than expected and was not installed": "更新大小超出预期，未安装",
   "The updated executable is missing after installation": "安装后找不到更新的可执行文件",
   "The volume is not mounted.": "卷未挂载。",
+  "The drive is no longer connected.": "驱动器已不再连接。",
   "The written udiskie configuration is missing the managed header": "写入的 udiskie 配置缺少托管文件头",
   "The written udiskie configuration is missing the managed unlock settings": "写入的 udiskie 配置缺少托管的解锁设置",
   "There are too many levels of symbolic links in “%{path}”": "“%{path}”中的符号链接层级过多",
