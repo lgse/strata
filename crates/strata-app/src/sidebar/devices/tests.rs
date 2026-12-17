@@ -196,26 +196,17 @@ fn cloned_row(
 
 #[test]
 fn unit_device_crypto_udisks2_release_guards_and_grouping() {
-    assert_eq!(
-        mount_release_capabilities(true, false, true, true),
-        (None, true)
-    );
-    assert_eq!(
-        mount_release_capabilities(false, true, true, true),
-        (Some(MediaRelease::PowerOffDrive), false)
-    );
-    assert_eq!(
-        mount_release_capabilities(false, true, false, true),
-        (Some(MediaRelease::EjectMount), false)
-    );
-    assert_eq!(
-        mount_release_capabilities(false, false, true, true),
-        (Some(MediaRelease::PowerOffDrive), false)
-    );
-    assert_eq!(
-        mount_release_capabilities(false, false, false, true),
-        (Some(MediaRelease::UnmountMount), false)
-    );
+    let power_off = Some(MediaRelease::PowerOffDrive);
+    for (network, eject, stop, release) in [
+        (true, false, true, None),
+        (false, true, true, power_off),
+        (false, true, false, Some(MediaRelease::EjectMount)),
+        (false, false, true, power_off),
+        (false, false, false, Some(MediaRelease::UnmountMount)),
+    ] {
+        let want = (release, network);
+        assert_eq!(mount_release_capabilities(network, eject, stop, true), want);
+    }
     let stick = Location::local("/run/media/me/stick");
     assert!(
         leaves(&Location::local("/run/media/me/stick/a"), &stick)
