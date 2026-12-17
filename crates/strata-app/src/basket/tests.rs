@@ -1102,3 +1102,181 @@ fn moving_via_alias_keeps_the_skipped_parent_in_the_basket() {
         },
     );
 }
+
+fn open_uri(host: &mut Offscreen, uri: &str) {
+    let loc = Location::uri(uri);
+    host.app().open(loc.clone());
+    assert!(host.run_until(PATIENCE, |h| {
+        let browser = h.app().browser();
+        browser.active_location().as_ref() == Some(&loc)
+            && browser.column_snapshot(0).is_some_and(|c| !c.loading)
+    }));
+    host.runtime()
+        .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
+    idle(host);
+}
+
+#[test]
+fn cross_tab_delete_respects_other_tabs_capabilities() {
+    use std::rc::Rc;
+
+    use crate::test_support::{
+        hosted_with_source,
+        remote::{RemoteFileSource, remote_file_entry},
+    };
+
+    let src = RemoteFileSource::new();
+    for (dir, file, name, caps) in [
+        (
+            "sftp://server/locked",
+            "sftp://server/locked/locked.txt",
+            "locked.txt",
+            (Some(false), Some(false)),
+        ),
+        (
+            "admin:///etc",
+            "admin:///etc/hosts",
+            "hosts",
+            (Some(false), Some(false)),
+        ),
+        (
+            "sftp://server/remote",
+            "sftp://server/remote/data.txt",
+            "data.txt",
+            (Some(false), Some(true)),
+        ),
+        (
+            "gphoto2://cam",
+            "gphoto2://cam/store_00010001/DCIM/IMG_0001.JPG",
+            "IMG_0001.JPG",
+            (Some(false), Some(false)),
+        ),
+    ] {
+        src.mark_mounted(dir);
+        src.set_listing(dir, vec![remote_file_entry(Location::uri(file), name)]);
+        src.set_capabilities(dir, caps.0, caps.1);
+    }
+    let remote = src.clone();
+    let source = move || -> Rc<dyn strata_fs::services::FileSource> { Rc::new(src) };
+    hosted_with_source(
+        MODULE,
+        "cross_tab_delete_respects_other_tabs_capabilities",
+        source,
+        |mut host| {
+            let root = fixture();
+            let documents = root.path().join("documents");
+            let pictures = root.path().join("pictures");
+            host.runtime()
+                .update(|app, tx| crate::tenxer::set_mode(app, true, tx));
+            idle(&mut host);
+
+            let dialogs = |h: &Offscreen| {
+                let tree = h.tree();
+                crate::test_support::view::all(&tree, &|n| n["role"] == "dialog")
+                    .into_iter()
+                    .map(|n| {
+                        (
+                            n["name"].as_str().unwrap_or_default().to_owned(),
+                            n.to_string(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let show_tab = |h: &mut Offscreen, tab| {
+                h.runtime().update(move |app, tx| {
+                    tabs::show(app, tab, tx);
+                });
+                idle(h);
+                h.runtime()
+                    .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
+                idle(h);
+            };
+
+            // 1. Trailing-slash restricted remote tab (can_trash=false, can_delete=false) + local.
+            open_uri(&mut host, "sftp://server/locked/");
+            let remote_tab = tabs::shown_tab(host.app());
+            key(&mut host, " ");
+            listing(&mut host, &documents, true);
+            let local_tab = tabs::shown_tab(host.app());
+            show_tab(&mut host, local_tab);
+            key(&mut host, " ");
+            count(&host, 2);
+            key(&mut host, "d");
+            assert!(dialogs(&host).is_empty());
+            key(&mut host, "D");
+            assert!(dialogs(&host).is_empty());
+
+            // Navigating the restricted tab away must retain the staged item's restrictions.
+            show_tab(&mut host, remote_tab);
+            listing(&mut host, &pictures, false);
+            show_tab(&mut host, local_tab);
+            count(&host, 2);
+            let clear_basket = |h: &mut Offscreen| {
+                h.runtime().update(|app, _| {
+                    crate::basket::clear_selection(app);
+                });
+                idle(h);
+                count(h, 0);
+            };
+            key(&mut host, "d");
+            assert!(dialogs(&host).is_empty());
+            key(&mut host, "D");
+            assert!(dialogs(&host).is_empty());
+            clear_basket(&mut host);
+
+            // 2. Admin entry whose backend reports can_delete=false must still be refused.
+            show_tab(&mut host, remote_tab);
+            open_uri(&mut host, "admin:///etc");
+            key(&mut host, " ");
+            show_tab(&mut host, local_tab);
+            key(&mut host, " ");
+            count(&host, 2);
+            key(&mut host, "d");
+            assert!(dialogs(&host).is_empty());
+            key(&mut host, "D");
+            assert!(dialogs(&host).is_empty());
+            clear_basket(&mut host);
+
+            // 3. Flattened camera photo root restrictions apply to nested photo URIs.
+            show_tab(&mut host, remote_tab);
+            open_uri(&mut host, "gphoto2://cam");
+            key(&mut host, " ");
+            show_tab(&mut host, local_tab);
+            key(&mut host, " ");
+            count(&host, 2);
+            key(&mut host, "d");
+            assert!(dialogs(&host).is_empty());
+            key(&mut host, "D");
+            assert!(dialogs(&host).is_empty());
+            clear_basket(&mut host);
+
+            // 4. Reloading with stricter capabilities updates retained cache before leaving.
+            show_tab(&mut host, remote_tab);
+            open_uri(&mut host, "sftp://server/remote");
+            key(&mut host, " ");
+            show_tab(&mut host, local_tab);
+            key(&mut host, " ");
+            count(&host, 2);
+            key(&mut host, "d");
+            let shown = dialogs(&host);
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].0, "Permanently delete 2 items?");
+            assert!(shown[0].1.contains("doesn't support Trash"));
+            press(&mut host, Key::Escape, Mods::default());
+
+            remote.set_capabilities("sftp://server/remote", Some(false), Some(false));
+            show_tab(&mut host, remote_tab);
+            host.app().browser().reload_active();
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().can_delete_at(0) == Some(false)
+            }));
+            idle(&mut host);
+            listing(&mut host, &pictures, false);
+            show_tab(&mut host, local_tab);
+            key(&mut host, "d");
+            assert!(dialogs(&host).is_empty());
+            key(&mut host, "D");
+            assert!(dialogs(&host).is_empty());
+        },
+    );
+}

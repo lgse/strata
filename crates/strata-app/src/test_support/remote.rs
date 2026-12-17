@@ -17,6 +17,8 @@ use strata_fs::{
     services::{DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError},
 };
 
+type RemovalCaps = (Option<bool>, Option<bool>);
+
 /// Test `FileSource` that delegates local paths to [`LocalFileSource`] and simulates
 /// unmounted or mountable remote URIs until marked mounted.
 #[derive(Clone, Default)]
@@ -25,6 +27,7 @@ pub(crate) struct RemoteFileSource {
     mountables: Rc<RefCell<HashSet<String>>>,
     validation_errors: Rc<RefCell<HashMap<String, LocationValidationError>>>,
     listings: Rc<RefCell<HashMap<String, Vec<FileEntry>>>>,
+    capabilities: Rc<RefCell<HashMap<String, RemovalCaps>>>,
 }
 
 impl RemoteFileSource {
@@ -53,6 +56,17 @@ impl RemoteFileSource {
 
     pub(crate) fn set_listing(&self, uri: &str, entries: Vec<FileEntry>) {
         self.listings.borrow_mut().insert(normalize(uri), entries);
+    }
+
+    pub(crate) fn set_capabilities(
+        &self,
+        uri: &str,
+        can_trash: Option<bool>,
+        can_delete: Option<bool>,
+    ) {
+        self.capabilities
+            .borrow_mut()
+            .insert(normalize(uri), (can_trash, can_delete));
     }
 }
 
@@ -135,11 +149,17 @@ impl FileSource for RemoteFileSource {
                 entries,
             });
         }
+        let (can_trash, can_delete) = self
+            .capabilities
+            .borrow()
+            .get(&key)
+            .copied()
+            .unwrap_or((Some(false), Some(false)));
         emit(DirectoryEvent::Finished {
             request_id: request.id,
             truncated: false,
-            can_trash: Some(false),
-            can_delete: Some(false),
+            can_trash,
+            can_delete,
         });
         LoadHandle::new(|| {})
     }

@@ -202,6 +202,9 @@ pub(crate) fn toggle(app: &mut App, tx: &mut Tx) -> bool {
         mark_touched(app, pane.tab, pane.depth);
         let filled_locations: Vec<Location> = filled.iter().map(|e| e.location.clone()).collect();
         let added = app.basket.extend(filled);
+        if added.changed {
+            super::refresh_capabilities(app);
+        }
         if added.evicted {
             sync_all_fills(app);
         } else if !was_selecting || app.basket.has_unstaged(filled_locations) {
@@ -296,6 +299,7 @@ fn reconcile_pane(app: &mut App, pane: Pane) -> bool {
     }
     if changed {
         app.basket.changed();
+        super::refresh_capabilities(app);
     }
     if app.basket.selecting {
         mark_touched(app, pane.tab, pane.depth);

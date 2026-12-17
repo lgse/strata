@@ -369,6 +369,13 @@ fn queue_transfer_event(
             });
             true
         }
+        BrowserEvent::LoadFinished { .. } => {
+            later.then(|app, _| {
+                crate::basket::refresh_capabilities(app);
+                false
+            });
+            true
+        }
         _ => {
             queue_removal_event(tab, event, browser, later)
                 || queue_archive_event(tab, event, browser, later)

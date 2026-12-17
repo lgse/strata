@@ -431,34 +431,110 @@ fn row_entries(app: &App, (depth, id): At) -> (Vec<FileEntry>, bool) {
     }
 }
 
-fn parent_depth(browser: &strata_fs::app::Browser, entry: &FileEntry) -> Option<usize> {
-    let parent = entry.location.parent()?;
-    (0..)
-        .map_while(|depth| browser.location_at(depth).map(|location| (depth, location)))
-        .find(|(_, location)| *location == parent)
-        .map(|(depth, _)| depth)
-}
-
-fn trash_unsupported(app: &App, entries: &[FileEntry]) -> bool {
-    let browser = &app.browser;
-    let unsupported = |entry: &FileEntry| {
-        if entry.location.is_administrator() {
-            return true;
-        }
-        parent_depth(browser, entry).is_some_and(|depth| {
-            browser.can_trash_at(depth) == Some(false) && browser.can_delete_at(depth) == Some(true)
-        })
+pub(crate) fn normalized_folder(location: Location) -> Location {
+    let Some(uri) = location.uri_value() else {
+        return location;
     };
-    !entries.is_empty() && entries.iter().all(unsupported)
+    if uri.ends_with("///") {
+        return location;
+    }
+    let trimmed = uri.trim_end_matches('/');
+    if trimmed.len() == uri.len() {
+        location
+    } else {
+        Location::uri(trimmed)
+    }
 }
 
-fn delete_unsupported(app: &App, entries: &[FileEntry]) -> bool {
-    let browser = &app.browser;
-    entries.iter().any(|entry| {
-        !is_trash(&entry.location)
-            && parent_depth(browser, entry)
-                .is_some_and(|depth| browser.can_delete_at(depth) == Some(false))
-    })
+pub(crate) fn open_folder_capabilities(
+    app: &App,
+) -> HashMap<Location, (Option<bool>, Option<bool>)> {
+    let mut cached = HashMap::new();
+    for &tab in shell::tabs::tabs(app) {
+        let Some(browser) = shell::tabs::tab_browser(app, tab) else {
+            continue;
+        };
+        for (depth, folder) in (0..).map_while(|d| browser.location_at(d)).enumerate() {
+            let (trash, delete) = cached
+                .entry(normalized_folder(folder))
+                .or_insert((None, None));
+            // A loading tab must not erase another tab's known restriction.
+            if let Some(allowed) = browser.can_trash_at(depth) {
+                *trash = Some(allowed && trash.unwrap_or(true));
+            }
+            if let Some(allowed) = browser.can_delete_at(depth) {
+                *delete = Some(allowed && delete.unwrap_or(true));
+            }
+        }
+    }
+    cached
+}
+
+fn all_allowed(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+    match (a, b) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+pub(crate) fn lookup_folder_capabilities(
+    cached: &HashMap<Location, (Option<bool>, Option<bool>)>,
+    entry: &Location,
+) -> Option<(Option<bool>, Option<bool>)> {
+    let parent = entry.parent()?;
+    if let Some(&caps) = cached.get(&normalized_folder(parent.clone())) {
+        return Some(caps);
+    }
+    // Flattened camera listings report capabilities on the camera root while
+    // photo entries retain their nested URIs beneath it.
+    std::iter::successors(parent.parent(), Location::parent)
+        .filter(|ancestor| ancestor.is_camera_photo_root())
+        .find_map(|root| cached.get(&normalized_folder(root)).copied())
+}
+
+/// Aggregates `(can_trash, can_delete)` across open tabs and retained basket capabilities.
+pub(crate) fn removal_capabilities(
+    app: &App,
+    entries: &[FileEntry],
+) -> (Option<bool>, Option<bool>) {
+    if entries.is_empty() {
+        return (None, None);
+    }
+    let cached = open_folder_capabilities(app);
+    let retained = crate::basket::cached_capabilities_map(app);
+    let mut group = (Some(true), Some(true));
+    for entry in entries {
+        let (trash, delete) = if is_trash(&entry.location) {
+            (Some(false), Some(true))
+        } else {
+            let fallback = retained.get(&entry.location).copied().unwrap_or_default();
+            let live = lookup_folder_capabilities(&cached, &entry.location).unwrap_or_default();
+            let mut trash = live.0.or(fallback.0);
+            let delete = live.1.or(fallback.1);
+            if entry.location.is_administrator() {
+                trash = Some(false);
+            }
+            (trash, delete)
+        };
+        group.0 = all_allowed(group.0, trash);
+        group.1 = all_allowed(group.1, delete);
+    }
+    group
+}
+
+fn removal_kind(app: &App, entries: &[FileEntry], permanent: bool) -> Option<Kind> {
+    if entries.is_empty() || entries.iter().any(|entry| !can_remove(&entry.location)) {
+        return None;
+    }
+    let (can_trash, can_delete) = removal_capabilities(app, entries);
+    if permanent {
+        return (can_delete != Some(false)).then_some(Kind::Permanent);
+    }
+    if can_trash == Some(false) {
+        return (can_delete != Some(false)).then_some(Kind::TrashUnavailable);
+    }
+    Some(Kind::Trash)
 }
 
 fn leave_folder_being_deleted(browser: &strata_fs::app::Browser, entries: &[FileEntry]) {
@@ -481,19 +557,15 @@ pub(crate) fn request_restore(app: &mut App, entries: Vec<FileEntry>) {
 
 /// `request_delete`.
 fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool, tx: &mut Tx) -> Outcome {
-    if entries.iter().any(|entry| !can_remove(&entry.location)) {
+    let Some(kind) = removal_kind(app, &entries, permanent) else {
         return Outcome::Ran;
-    }
-    if permanent {
-        if delete_unsupported(app, &entries) {
-            return Outcome::Ran;
+    };
+    match kind {
+        Kind::Trash => {
+            let origin_tab = shell::tabs::shown_tab(app);
+            move_to_trash(app, origin_tab, entries, tx);
         }
-        show(app, entries, Kind::Permanent);
-    } else if trash_unsupported(app, &entries) {
-        show(app, entries, Kind::TrashUnavailable);
-    } else {
-        let origin_tab = shell::tabs::shown_tab(app);
-        move_to_trash(app, origin_tab, entries, tx);
+        Kind::Permanent | Kind::TrashUnavailable => show(app, entries, kind),
     }
     Outcome::Ran
 }
@@ -611,17 +683,17 @@ pub(crate) enum DeleteRefusal {
 
 fn confirm_selection(app: &mut App, on: &On, permanent: bool) -> Option<Result<(), DeleteRefusal>> {
     let entries = crate::basket::operation_targets(app, on)?;
+    if entries.is_empty() {
+        return Some(Err(DeleteRefusal::Nothing));
+    }
     let all_trash = entries.iter().all(|entry| is_trash(&entry.location));
     let any_trash = entries.iter().any(|entry| is_trash(&entry.location));
     // A mixed Trash + local selection cannot be moved to Trash via GIO.
     if !permanent && any_trash && !all_trash {
         return Some(Err(DeleteRefusal::MixedTrash));
     }
-    Some(if request_confirmed(app, entries, permanent || all_trash) {
-        Ok(())
-    } else {
-        Err(DeleteRefusal::Nothing)
-    })
+    let _ = request_confirmed(app, entries, permanent || all_trash);
+    Some(Ok(()))
 }
 
 pub(crate) fn confirm_tenxer_delete(app: &mut App, permanent: bool) -> Result<(), DeleteRefusal> {
@@ -660,18 +732,8 @@ pub(crate) fn request_confirmed_delete(app: &mut App, entries: Vec<FileEntry>, p
 }
 
 fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) -> bool {
-    if entries.iter().any(|entry| !can_remove(&entry.location)) {
+    let Some(kind) = removal_kind(app, &entries, permanent) else {
         return false;
-    }
-    let kind = if permanent {
-        if delete_unsupported(app, &entries) {
-            return false;
-        }
-        Kind::Permanent
-    } else if trash_unsupported(app, &entries) {
-        Kind::TrashUnavailable
-    } else {
-        Kind::Trash
     };
     show(app, entries, kind);
     true

@@ -6,7 +6,10 @@ mod selection;
 mod tests;
 mod view;
 
-use std::{cell::RefCell, collections::HashSet};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 use rune::Tx;
 use strata_core::model::{FileEntry, Location, MetadataValue};
@@ -31,6 +34,7 @@ struct Item {
     entry: FileEntry,
     folder: bool,
     size: Option<measure::Size>,
+    capabilities: (Option<bool>, Option<bool>),
 }
 
 impl Item {
@@ -47,6 +51,7 @@ impl Item {
             entry,
             folder,
             size,
+            capabilities: (None, None),
         }
     }
 }
@@ -133,7 +138,47 @@ fn add(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
         return Outcome::Declined;
     }
     app.basket.extend(entries);
+    refresh_capabilities(app);
     Outcome::Ran
+}
+
+pub(crate) fn cached_capabilities_map(
+    app: &App,
+) -> HashMap<&Location, (Option<bool>, Option<bool>)> {
+    app.basket
+        .items
+        .iter()
+        .chain(&app.basket.stashed)
+        .map(|item| (&item.entry.location, item.capabilities))
+        .collect()
+}
+
+pub(crate) fn refresh_capabilities(app: &mut App) {
+    if app.basket.items.is_empty() && app.basket.stashed.is_empty() {
+        return;
+    }
+    let live = crate::trash::open_folder_capabilities(app);
+    if live.is_empty() {
+        return;
+    }
+    for item in app
+        .basket
+        .items
+        .iter_mut()
+        .chain(app.basket.stashed.iter_mut())
+    {
+        let Some((trash, delete)) =
+            crate::trash::lookup_folder_capabilities(&live, &item.entry.location)
+        else {
+            continue;
+        };
+        if trash.is_some() {
+            item.capabilities.0 = trash;
+        }
+        if delete.is_some() {
+            item.capabilities.1 = delete;
+        }
+    }
 }
 
 pub(crate) fn defer_reconcile(app: &mut App) {

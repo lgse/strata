@@ -192,7 +192,8 @@ fn group_removal_checks_each_parent_including_hidden_tabs() {
             assert!(host.run_until(PATIENCE, |h| {
                 h.app().browser().can_delete_at(0) == Some(true)
             }));
-            let caps = |entries: &[FileEntry]| super::removal_capabilities(host.app(), entries);
+            let caps =
+                |entries: &[FileEntry]| crate::trash::removal_capabilities(host.app(), entries);
             let unknown = file("uncached");
             assert_eq!(caps(std::slice::from_ref(&local)).1, Some(true));
             assert_eq!(caps(&[local.clone(), unknown.clone()]).1, None);

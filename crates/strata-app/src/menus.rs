@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, rc::Rc};
+use std::rc::Rc;
 
 use rune::{El, Tx};
 use strata_components::{
@@ -106,44 +106,6 @@ fn can_create_in_pane(app: &App, depth: usize, id: EntryId) -> bool {
         .is_some_and(|location| !paths::is_trash(&location) && !location.is_recent_location())
 }
 
-fn removal_capabilities(app: &App, entries: &[FileEntry]) -> (Option<bool>, Option<bool>) {
-    let mut cached = HashMap::new();
-    for &tab in shell::tabs::tabs(app) {
-        let Some(browser) = shell::tabs::tab_browser(app, tab) else {
-            continue;
-        };
-        for (depth, folder) in (0..).map_while(|d| browser.location_at(d)).enumerate() {
-            let (trash, delete) = cached.entry(folder).or_insert((None, None));
-            // A loading tab must not erase another tab's known restriction.
-            if let Some(allowed) = browser.can_trash_at(depth) {
-                *trash = Some(allowed && trash.unwrap_or(true));
-            }
-            if let Some(allowed) = browser.can_delete_at(depth) {
-                *delete = Some(allowed && delete.unwrap_or(true));
-            }
-        }
-    }
-    let mut group = (Some(true), Some(true));
-    for entry in entries {
-        let (trash, delete) = entry
-            .location
-            .parent()
-            .and_then(|folder| cached.get(&folder).copied())
-            .unwrap_or_default();
-        group.0 = all_allowed(group.0, trash);
-        group.1 = all_allowed(group.1, delete);
-    }
-    group
-}
-
-fn all_allowed(a: Option<bool>, b: Option<bool>) -> Option<bool> {
-    match (a, b) {
-        (Some(false), _) | (_, Some(false)) => Some(false),
-        (Some(true), Some(true)) => Some(true),
-        _ => None,
-    }
-}
-
 /// What a chooser entry's menu is built from.
 pub(crate) struct ChooserEntryTarget<'a> {
     pub(crate) entry: &'a FileEntry,
@@ -185,7 +147,8 @@ pub(crate) fn chooser_entry(target: &ChooserEntryTarget<'_>) -> MenuModel {
 
 fn chooser_entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
     let (entry, entries) = context_entries(app, depth, id)?;
-    let (can_trash, can_delete) = removal_capabilities(app, target_entries(&entries, &entry));
+    let (can_trash, can_delete) =
+        crate::trash::removal_capabilities(app, target_entries(&entries, &entry));
     let in_trash = app
         .browser
         .location_at(depth)
@@ -234,7 +197,8 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
     }
     let (entry, entries) = context_entries(app, depth, id)?;
     let folder = app.browser.location_at(depth);
-    let (can_trash, can_delete) = removal_capabilities(app, target_entries(&entries, &entry));
+    let (can_trash, can_delete) =
+        crate::trash::removal_capabilities(app, target_entries(&entries, &entry));
     let can_create = can_create_in_pane(app, depth, id);
     let restorable_leftover =
         entries.len() == 1 && crate::leftovers::leftover_kind(app, depth, &entry).is_some();
