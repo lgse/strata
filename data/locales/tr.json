@@ -949,6 +949,7 @@
   "The device started, but no mountable volume appeared.": "Aygıt başladı ancak bağlanabilir bir birim görünmedi.",
   "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.": "Sürücü salt okunur. Güvenle çıkarılmadan yerinden çekildiği için hata denetimi gerekebilir.",
   "The disk quota has been exceeded": "Disk kotası aşıldı",
+  "The target of this alias could not be found": "Bu takma adın hedefi bulunamadı",
   "The download stopped unexpectedly. Try again.": "İndirme beklenmedik biçimde durdu. Yeniden deneyin.",
   "The dropped content is too large": "Bırakılan içerik çok büyük",
   "The file does not match the selected filter": "Dosya seçilen filtreyle eşleşmiyor",

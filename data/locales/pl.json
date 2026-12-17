@@ -949,6 +949,7 @@
   "The device started, but no mountable volume appeared.": "Urządzenie zostało uruchomione, ale nie pojawił się żaden wolumin możliwy do zamontowania.",
   "The drive is read-only. It may need to be checked for errors after it was unplugged without being ejected.": "Dysk jest w trybie tylko do odczytu. Może wymagać sprawdzenia błędów po odłączeniu bez bezpiecznego wysunięcia.",
   "The disk quota has been exceeded": "Przekroczono przydział miejsca na dysku",
+  "The target of this alias could not be found": "Nie można znaleźć celu tego aliasu",
   "The download stopped unexpectedly. Try again.": "Pobieranie zostało nieoczekiwanie przerwane. Spróbuj ponownie.",
   "The dropped content is too large": "Upuszczona zawartość jest za duża",
   "The file does not match the selected filter": "Plik nie pasuje do wybranego filtra",
