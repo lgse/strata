@@ -109,7 +109,7 @@ impl Part for Clipboard {
                 Stage::ItemNavigation,
                 &[COPY_PATH.ignoring(Modifiers::empty())],
             )
-            .when(|app, at| !at.text() && filter::targets::selected(app).is_none())]),
+            .when(|app, at| !at.text() && filter::targets::command_selection(app).is_none())]),
         Action::new("copy-paths", copy_path).command(COPY_PATH),
         Action::new("copy-name", copy_name),
         Action::new("copy-names", copy_name),

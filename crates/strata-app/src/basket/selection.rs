@@ -59,11 +59,17 @@ impl Pane {
     }
 }
 
-/// Keyboard commands can arrive before the poll following a selection edit.
-pub(crate) fn operation_targets(app: &mut App, on: &On) -> Option<Vec<FileEntry>> {
-    if app.basket.selecting && matches!(on, On::Focus) {
+pub(super) fn sync_pending(app: &mut App) {
+    if app.basket.selecting {
         shell::publish(app);
         restore(app);
+    }
+}
+
+/// Keyboard commands can arrive before the poll following a selection edit.
+pub(crate) fn operation_targets(app: &mut App, on: &On) -> Option<Vec<FileEntry>> {
+    if matches!(on, On::Focus) {
+        sync_pending(app);
     }
     targets(app, on)
 }

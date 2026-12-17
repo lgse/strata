@@ -872,11 +872,90 @@ fn queued_selection_edits_reach_trash_and_copy_before_poll() {
             assert!(!clipboard::marks(host.app(), photo).copied);
             focus_entry(&mut host, "diagram.txt");
             key(&mut host, " ");
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("r".into()),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Default::default()
+                    },
+                },
+            );
+            send_key(
+                &mut host,
+                KeyEvent {
+                    key: Key::Text("b".into()),
+                    mods: Mods {
+                        ctrl: true,
+                        alt: true,
+                        cmd: true,
+                        ..Default::default()
+                    },
+                },
+            );
+            idle(&mut host);
+            assert!(host.app().basket.open);
+            assert_eq!(host.app().basket.items.len(), 1);
+            assert_eq!(host.app().basket.items[0].entry.display_name, "photo.txt");
+            press(&mut host, Key::Escape, Mods::default());
             queued(&mut host, Key::Command('a'), "y");
             assert!(clipboard::marks(host.app(), diagram).copied);
             assert!(clipboard::marks(host.app(), photo).copied);
+            // Same-turn right-click + Escape on an unmarked List row must not adopt it.
+            assert_list_unmarked_right_click(&mut host, &root.path().join("documents"));
         },
     );
+}
+
+fn assert_list_unmarked_right_click(host: &mut Offscreen, documents: &Path) {
+    use crate::test_support::send_key;
+    use rune::KeyEvent;
+
+    focus_entry(host, "diagram.txt");
+    key(host, " ");
+    focus_folder(host, documents);
+    key(host, " ");
+    let (x, y) = list_row_center(host, "report.md");
+    host.runtime().secondary_down(x, y);
+    host.runtime().secondary_up(x, y);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        },
+    );
+    idle(host);
+    let staged: Vec<_> = host
+        .app()
+        .basket
+        .items
+        .iter()
+        .map(|i| i.entry.display_name.as_str())
+        .collect();
+    assert_eq!(staged, ["diagram.txt", "notes.txt"]);
+    crate::test_support::view::right_click_at(host, (x, y));
+    crate::test_support::view::choose(host, "Move to Trash");
+    let tree = host.tree();
+    let dialogs = crate::test_support::view::all(&tree, &|n| {
+        n["role"] == "dialog" && n["name"] == "Move 1 item to Trash?"
+    });
+    assert_eq!(dialogs.len(), 1);
+    assert!(dialogs[0].to_string().contains("report.md"));
+    assert!(!dialogs[0].to_string().contains("diagram.txt"));
+    press(host, Key::Escape, Mods::default());
+}
+
+fn list_row_center(host: &Offscreen, name: &str) -> (f32, f32) {
+    let tree = host.tree();
+    let row =
+        crate::test_support::view::all(&tree, &|n| n["role"] == "list-item" && n["name"] == name);
+    let b = &row.first().expect("list row")["bounds"];
+    let at = |i: usize| b[i].as_f64().expect("bound");
+    #[expect(clippy::cast_possible_truncation, reason = "window points")]
+    ((at(0) + at(2) / 2.0) as f32, (at(1) + at(3) / 2.0) as f32)
 }
 
 #[test]
@@ -923,6 +1002,22 @@ fn inactive_search_leaves_basket_commands_in_the_focused_column() {
             assert_eq!(host.app().columns.active_depth(), 0);
             assert!(crate::filter::targets::showing_at(host.app(), 1));
             confirm(&mut host, "diagram.txt");
+            // 10xer Rename (`r`) and F2 must target the focused parent column, not the inactive hit.
+            key(&mut host, "r");
+            let rename_value = crate::test_support::view::field(&host).map(|(v, _)| v);
+            assert_eq!(rename_value.as_deref(), Some("pictures"));
+            press(&mut host, Key::Escape, Mods::default());
+            press(&mut host, Key::Function(2), Mods::default());
+            let inline_value = crate::test_support::view::field(&host).map(|(v, _)| v);
+            assert_eq!(inline_value.as_deref(), Some("pictures"));
+            press(&mut host, Key::Escape, Mods::default());
+            // Copy path (`c c`) must target the basket, not be overridden by the inactive search.
+            key(&mut host, "c");
+            key(&mut host, "c");
+            assert!(
+                clipboard::fallback_text(host.app())
+                    .is_some_and(|text| text.contains("diagram.txt"))
+            );
             key(&mut host, "j");
             key(&mut host, " ");
             count(&host, 2);

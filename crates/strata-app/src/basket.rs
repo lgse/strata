@@ -136,10 +136,15 @@ fn add(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+pub(crate) fn defer_reconcile(app: &mut App) {
+    app.basket.pane = None;
+}
+
 pub(crate) fn open(app: &mut App) {
     if app.browser.is_chooser_mode() {
         return;
     }
+    selection::sync_pending(app);
     app.basket.open = true;
     app.basket.mounted = true;
     app.basket.invalidate_measurements();

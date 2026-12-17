@@ -322,6 +322,9 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
         anchor,
     } = request;
     rename::commit(app, tx);
+    if entry.is_some() {
+        crate::basket::defer_reconcile(app);
+    }
     // The menu acts on the browser's selection, which takes what the view changed first.
     shell::publish(app);
     if app.browser.location_at(depth).is_some() && app.browser.active_depth() != Some(depth) {

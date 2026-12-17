@@ -164,7 +164,7 @@ pub(crate) fn open_create(app: &mut App, tx: &mut Tx) {
 }
 
 fn focused_target_with_depth(app: &mut App) -> Option<(usize, FileEntry)> {
-    if filter::targets::selected(app).is_some() {
+    if filter::targets::command_selection(app).is_some() {
         return filter::targets::preview_result(app).or_else(|| filter::targets::under_cursor(app));
     }
     shell::publish(app);

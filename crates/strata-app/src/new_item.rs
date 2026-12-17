@@ -224,7 +224,7 @@ fn begin(app: &mut App, on: &On, directory: bool, tx: &mut Tx) -> Outcome {
 }
 
 fn create_for_selection(app: &mut App, tx: &mut Tx) -> bool {
-    if filter::targets::selected(app).is_some() {
+    if filter::targets::command_selection(app).is_some() {
         return false;
     }
     let Some(depth) = column(app, &On::Focus) else {

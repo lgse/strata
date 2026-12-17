@@ -285,7 +285,7 @@ fn begin_focused(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     new_item::cancel(app);
-    if crate::filter::targets::selected(app).is_some() {
+    if crate::filter::targets::command_selection(app).is_some() {
         return match crate::filter::targets::under_cursor(app) {
             Some((depth, entry)) => {
                 let naming = naming_of(&entry);

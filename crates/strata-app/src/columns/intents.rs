@@ -198,6 +198,7 @@ impl App {
 pub(super) fn heard(app: &mut App, intent: ColumnsIntent, tx: &mut Tx) {
     if let ColumnsIntent::FolderPressStarted { depth, id } = intent {
         if !app.columns.shows_hits(depth) {
+            crate::basket::defer_reconcile(app);
             app.columns.location_hold = Some(shell::tabs::hold_location(app));
             if let Some(position) = app.columns.position(depth, id) {
                 crate::preview::note_press_opening(app, depth, position);
