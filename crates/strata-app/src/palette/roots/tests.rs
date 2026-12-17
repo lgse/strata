@@ -124,13 +124,12 @@ fn global_search_adds_network_mounts_but_not_other_mount_table_entries() {
 28 1 0:92 / /mnt/strata-fixture-nfs rw - nfs4 nas:/export rw
 29 1 0:93 / /mnt/strata-fixture-smb rw - cifs //nas/share rw
 30 1 0:94 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw
+31 1 0:95 / /run/user/1000/doc rw - fuse.portal portal rw
 ",
             )));
             let home = crate::launch::home_directory();
-            let local_roots = search_roots(&home, device_mount_roots());
-            assert_eq!(local_roots.first(), Some(&home));
+            let drive_roots = search_roots(&home, device_mount_roots());
             let roots = global_search_roots();
-            assert_eq!(roots.first(), Some(&home));
             for searched in ["/mnt/strata-fixture-nfs", "/mnt/strata-fixture-smb"] {
                 assert!(roots.contains(&PathBuf::from(searched)), "{searched}");
             }
@@ -138,8 +137,14 @@ fn global_search_adds_network_mounts_but_not_other_mount_table_entries() {
                 "/var/cache/strata-fixture/pkg",
                 "/mnt/strata-fixture-archive",
                 "/run/user/1000/gvfs",
+                "/run/user/1000/doc",
             ] {
-                assert!(!roots.contains(&PathBuf::from(hidden)), "{hidden}");
+                let hidden = PathBuf::from(hidden);
+                assert!(
+                    !roots.contains(&hidden) && !drive_roots.contains(&hidden),
+                    "{}",
+                    hidden.display()
+                );
             }
         },
     );

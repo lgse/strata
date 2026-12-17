@@ -227,8 +227,12 @@ impl MountType {
         self.fs_type != "fuseblk" && is_remote_fs_type(&self.fs_type)
     }
 
-    fn is_remote_share(&self) -> bool {
-        self.outside_writers() && !is_local_fuse_overlay(&self.fs_type)
+    /// Other FUSE types, such as AppImages and the document portal, are usually local.
+    fn is_network_share(&self) -> bool {
+        matches!(
+            family(&self.fs_type),
+            Family::Nfs | Family::Nfs4 | Family::Smb
+        ) || matches!(self.fs_type.as_str(), "fuse.sshfs" | "fuse.rclone")
     }
 
     pub(crate) fn renames_folders_in_steps(&self) -> bool {
@@ -484,15 +488,15 @@ impl MountTable {
     }
 
     pub fn is_remote_share(&self, path: &Path) -> bool {
-        self.innermost(path)
-            .is_some_and(|entry| entry.mount_type.is_remote_share())
+        self.innermost(path).is_some_and(|entry| {
+            entry.mount_type.outside_writers() && !is_local_fuse_overlay(&entry.mount_type.fs_type)
+        })
     }
 
-    /// Mount points of remote shares, including the GVfs FUSE bridge and its mirrors.
-    pub fn remote_share_mounts(&self) -> impl Iterator<Item = &Path> {
+    pub fn network_share_mounts(&self) -> impl Iterator<Item = &Path> {
         self.entries
             .iter()
-            .filter(|entry| entry.mount_type.is_remote_share())
+            .filter(|entry| entry.mount_type.is_network_share())
             .map(|entry| entry.site.point.as_path())
     }
 
