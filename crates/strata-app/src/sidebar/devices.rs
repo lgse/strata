@@ -417,7 +417,7 @@ pub(super) fn lock(app: &mut App, id: &str) {
     }
 }
 
-/// Eject or Unmount on a device's row or context menu.
+/// Eject, Unmount or Safely Remove on a device's row or context menu.
 pub(super) fn release(app: &mut App, id: &str, tx: &mut Tx) {
     let Some(seen) = app.sidebar.devices.find(id).cloned() else {
         return;
