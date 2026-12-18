@@ -1,11 +1,11 @@
 diff --git a/crates/strata-app/src/clipboard.rs b/crates/strata-app/src/clipboard.rs
 --- a/crates/strata-app/src/clipboard.rs
 +++ b/crates/strata-app/src/clipboard.rs
-@@ -87,7 +87,7 @@ impl Part<App> for Clipboard {
+@@ -97,7 +97,7 @@ impl Part for Clipboard {
              Stage::FileCommands,
              &[COPY.ignoring(Modifiers::empty())],
          )
--        .when(|_, at| !at.text() && !at.within("preview"))]),
+-        .when(|_, at| !at.text() && !at.beside_files())]),
 +        .when(|_, at| !at.text())]),
          Action::new("cut", cut).command(CUT).keys(&[Keys::at(
              Stage::FileCommands,
