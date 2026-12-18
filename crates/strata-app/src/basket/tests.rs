@@ -208,10 +208,24 @@ fn a_copy_keeps_the_basket_and_a_move_takes_what_it_moved() {
     );
 }
 
+fn chord_labels(host: &Offscreen) -> Vec<(String, String)> {
+    host.app()
+        .tenxer
+        .chord
+        .armed()
+        .map(|map| {
+            map.options
+                .iter()
+                .map(|option| (option.keycap.clone(), option.label.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[test]
-fn a_number_takes_one_item_out_and_shift_x_empties_the_basket() {
+fn digits_do_not_take_items_out_and_shift_x_empties_the_basket() {
     hosted_tenxer(
-        "a_number_takes_one_item_out_and_shift_x_empties_the_basket",
+        "digits_do_not_take_items_out_and_shift_x_empties_the_basket",
         |mut host| {
             let root = fixture();
             focus_folder(&mut host, &root.path().join("documents"));
@@ -220,15 +234,15 @@ fn a_number_takes_one_item_out_and_shift_x_empties_the_basket() {
             assert_eq!(names(&host), ["notes.txt", "report.md", "spreadsheet.csv"]);
             assert!(drawn(&host, "header-basket"));
 
-            chord(&mut host, "b 2");
-            assert_eq!(names(&host), ["notes.txt", "spreadsheet.csv"]);
-            assert_eq!(
-                flash(&host).as_deref(),
-                Some("Taken out of basket: report.md")
+            key(&mut host, "b");
+            let labels = chord_labels(&host);
+            assert!(
+                !labels.iter().any(|(cap, _)| cap == "1" || cap == "2"),
+                "basket chord must not offer numbered take-out steps: {labels:?}"
             );
-            chord(&mut host, "b 9");
-            assert_eq!(names(&host).len(), 2);
-            assert_eq!(flash(&host).as_deref(), Some("No such item in the basket"));
+            key(&mut host, "2");
+            assert_eq!(names(&host), ["notes.txt", "report.md", "spreadsheet.csv"]);
+            assert_eq!(flash(&host).as_deref(), Some("Unknown chord"));
 
             chord(&mut host, "b X");
             assert_eq!(names(&host), Vec::<String>::new());
@@ -236,6 +250,56 @@ fn a_number_takes_one_item_out_and_shift_x_empties_the_basket() {
             idle(&mut host);
             assert!(!drawn(&host, "header-basket"));
             assert!(root.path().join("documents/report.md").exists());
+        },
+    );
+}
+
+#[test]
+fn b_l_shows_close_the_basket_and_closes_when_open_and_focused() {
+    hosted_tenxer(
+        "b_l_shows_close_the_basket_and_closes_when_open_and_focused",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, &root.path().join("documents"));
+            focus_entry(&mut host, "notes.txt");
+            chord(&mut host, "b b");
+
+            // Closed: `b` offers "Show the basket", and `b l` opens and focuses the drawer.
+            key(&mut host, "b");
+            assert!(chord_labels(&host).contains(&("l".to_owned(), "Show the basket".to_owned())));
+            key(&mut host, "l");
+            assert!(super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            // Open and focused: `b` offers "Close the basket", and `b l` closes it.
+            key(&mut host, "b");
+            let labels = chord_labels(&host);
+            assert!(
+                labels.contains(&("l".to_owned(), "Close the basket".to_owned())),
+                "expected Close the basket in drawer chord: {labels:?}"
+            );
+            key(&mut host, "l");
+            assert!(!super::is_open(host.app()) && in_files(&host));
+            assert_eq!(names(&host), ["notes.txt"]);
+
+            // Open, non-empty, focus back in files: `b` offers "Show the basket" and `b l` enters.
+            chord(&mut host, "b l");
+            key(&mut host, "h");
+            assert!(in_files(&host) && super::is_open(host.app()));
+            key(&mut host, "b");
+            assert!(chord_labels(&host).contains(&("l".to_owned(), "Show the basket".to_owned())));
+            key(&mut host, "l");
+            assert!(super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            // Emptying leaves focus on Close; `b l` still offers and runs Close the basket.
+            chord(&mut host, "b X");
+            key(&mut host, "h");
+            assert!(in_files(&host) && super::is_open(host.app()));
+            key(&mut host, "b");
+            assert!(chord_labels(&host).contains(&("l".to_owned(), "Close the basket".to_owned())));
+            key(&mut host, "l");
+            assert!(!super::is_open(host.app()) && in_files(&host));
         },
     );
 }
@@ -347,11 +411,11 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
 }
 
 #[test]
-fn the_drawer_takes_the_previews_place_and_a_preview_key_takes_it_back() {
+fn the_drawer_and_preview_stay_open_side_by_side() {
     hosted_in(
         MODULE,
         "list",
-        "the_drawer_takes_the_previews_place_and_a_preview_key_takes_it_back",
+        "the_drawer_and_preview_stay_open_side_by_side",
         |mut host| {
             let root = fixture();
             focus_folder(&mut host, root.path());
@@ -367,21 +431,110 @@ fn the_drawer_takes_the_previews_place_and_a_preview_key_takes_it_back() {
             };
             press(&mut host, Key::Command('s'), add);
 
+            // Opening the basket keeps the preview open beside it.
             show_or_hide(&mut host);
-            assert!(host.run_until(PATIENCE, |h| !drawn(h, "preview-drawer")));
             assert!(drawn(&host, LIST_KEY));
-            // Covered, not closed: the preview is still the window's.
+            assert!(drawn(&host, "preview-drawer"));
             assert!(preview::is_open(host.app()));
 
-            // The preview key takes the slot back, and that is all it does.
+            // Leaving the basket and toggling preview leaves the basket open.
             press(&mut host, Key::Left, Mods::default());
             assert!(in_files(&host));
             press(&mut host, Key::Text(" ".into()), Mods::default());
-            assert!(!super::is_open(host.app()));
-            assert!(host.run_until(PATIENCE, |h| drawn(h, "preview-drawer")));
-            assert!(preview::is_open(host.app()));
+            assert!(super::is_open(host.app()));
+            assert!(drawn(&host, LIST_KEY));
+            assert!(!preview::is_open(host.app()));
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                preview::is_open(h.app()) && drawn(h, "preview-drawer")
+            }));
+            assert!(super::is_open(host.app()) && drawn(&host, LIST_KEY));
             assert_eq!(names(&host), ["todo.txt"]);
         },
+    );
+}
+
+fn assert_tenxer_l_focuses_preview_while_keeping_basket_open(mode: &'static str, test_name: &str) {
+    hosted_with(
+        MODULE,
+        mode,
+        "tenxer_mode = true\n".into(),
+        test_name,
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+
+            // Basket open, preview closed, focus in files: `l` enters preview and keeps basket open.
+            chord(&mut host, "b l");
+            assert!(super::is_open(host.app()));
+            key(&mut host, "h");
+            assert!(in_files(&host) && super::is_open(host.app()));
+
+            key(&mut host, "l");
+            assert!(super::is_open(host.app()), "{mode}: basket must stay open");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    drawn(h, "preview-drawer")
+                        && drawn(h, LIST_KEY)
+                        && preview::current_entry(h.app())
+                            .is_some_and(|e| e.display_name == "todo.txt")
+                        && preview::owns_focus(h.app())
+                }),
+                "{mode}: l must show and focus todo.txt preview beside the open basket"
+            );
+
+            // From inside the focused preview, `b l` jumps straight to the basket and keeps preview open.
+            chord(&mut host, "b l");
+            assert!(super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+            assert!(drawn(&host, "preview-drawer") && preview::is_open(host.app()));
+
+            // Return to files, move cursor to another file, `l` switches & focuses preview while basket stays open.
+            key(&mut host, "h");
+            focus_entry(&mut host, "readme.md");
+            assert!(super::is_open(host.app()));
+
+            key(&mut host, "l");
+            assert!(
+                super::is_open(host.app()),
+                "{mode}: basket must stay open when switching preview"
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    drawn(h, "preview-drawer")
+                        && drawn(h, LIST_KEY)
+                        && preview::current_entry(h.app())
+                            .is_some_and(|e| e.display_name == "readme.md")
+                        && preview::owns_focus(h.app())
+                }),
+                "{mode}: l on another file must switch to and focus its preview beside the open basket"
+            );
+
+            // `b l` enters the basket, then `b l` again closes only the basket, keeping the preview open.
+            chord(&mut host, "b l");
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+            chord(&mut host, "b l");
+            assert!(!super::is_open(host.app()) && in_files(&host));
+            assert!(drawn(&host, "preview-drawer") && preview::is_open(host.app()));
+        },
+    );
+}
+
+#[test]
+fn tenxer_l_focuses_preview_while_keeping_basket_open_in_list() {
+    assert_tenxer_l_focuses_preview_while_keeping_basket_open(
+        "list",
+        "tenxer_l_focuses_preview_while_keeping_basket_open_in_list",
+    );
+}
+
+#[test]
+fn tenxer_l_focuses_preview_while_keeping_basket_open_in_columns() {
+    assert_tenxer_l_focuses_preview_while_keeping_basket_open(
+        "columns",
+        "tenxer_l_focuses_preview_while_keeping_basket_open_in_columns",
     );
 }
 

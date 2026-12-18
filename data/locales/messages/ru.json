@@ -1190,9 +1190,6 @@
   "The basket is empty": "Подборка пуста",
   "Basket emptied": "Подборка очищена",
   "Nothing to add": "Нечего добавлять",
-  "No such item in the basket": "В подборке нет элемента с таким номером",
-  "Taken out of basket: %{name}": "Убрано из подборки: %{name}",
-  "Take out %{name}": "Убрать %{name}",
   "The basket can’t be copied or moved here": "Подборку нельзя скопировать или переместить сюда",
   "Copy basket here": "Копировать подборку сюда",
   "Move basket here": "Переместить подборку сюда",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "Копировать / переместить подборку сюда",
   "Copy / move the basket to a typed folder": "Копировать / переместить подборку в указанную папку",
   "Show the basket and move into it": "Показать подборку и перейти в неё",
-  "Take item 1–9 out of the basket": "Убрать из подборки элемент 1–9",
   "%{keys} in the basket": "%{keys} в подборке",
   "Take the selected items out": "Убрать выбранные элементы"
 }

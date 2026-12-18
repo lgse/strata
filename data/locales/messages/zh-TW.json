@@ -1190,9 +1190,6 @@
   "The basket is empty": "檔案籃是空的",
   "Basket emptied": "已清空檔案籃",
   "Nothing to add": "沒有可加入的項目",
-  "No such item in the basket": "檔案籃中沒有該編號的項目",
-  "Taken out of basket: %{name}": "已從檔案籃取出：%{name}",
-  "Take out %{name}": "取出 %{name}",
   "The basket can’t be copied or moved here": "無法將檔案籃複製或移動到這裡",
   "Copy basket here": "將檔案籃複製到此",
   "Move basket here": "將檔案籃移動到這裡",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "將檔案籃複製 / 移動到這裡",
   "Copy / move the basket to a typed folder": "將檔案籃複製 / 移動到輸入的資料夾",
   "Show the basket and move into it": "顯示檔案籃並進入",
-  "Take item 1–9 out of the basket": "從檔案籃取出第 1–9 個項目",
   "%{keys} in the basket": "在檔案籃中按 %{keys}",
   "Take the selected items out": "取出選取的項目"
 }

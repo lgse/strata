@@ -1190,9 +1190,6 @@
   "The basket is empty": "かごは空です",
   "Basket emptied": "かごを空にしました",
   "Nothing to add": "追加するものがありません",
-  "No such item in the basket": "その番号の項目はかごにありません",
-  "Taken out of basket: %{name}": "かごから取り出しました: %{name}",
-  "Take out %{name}": "%{name} を取り出す",
   "The basket can’t be copied or moved here": "かごの項目はここにコピーまたは移動できません",
   "Copy basket here": "かごをここにコピー",
   "Move basket here": "かごをここに移動",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "かごをここにコピー / 移動",
   "Copy / move the basket to a typed folder": "かごを入力したフォルダーへコピー / 移動",
   "Show the basket and move into it": "かごを表示してフォーカスを移す",
-  "Take item 1–9 out of the basket": "かごから項目 1～9 を取り出す",
   "%{keys} in the basket": "かごで %{keys}",
   "Take the selected items out": "選択項目を取り出す"
 }

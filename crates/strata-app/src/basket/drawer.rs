@@ -80,10 +80,6 @@ pub(super) fn tick(app: &mut App, tx: &mut Tx) -> bool {
 /// Gives the drawer's list the keyboard, with its cursor on a row.
 pub(super) fn take_keys(app: &mut App, tx: &mut Tx) {
     if app.basket.drawer.is_empty() {
-        // The drawer covers the preview: the keyboard cannot stay in what no longer shows.
-        if commands::Situation::of(app, tx).within("preview") {
-            leave(app, tx);
-        }
         return;
     }
     app.basket.drawer.enter();

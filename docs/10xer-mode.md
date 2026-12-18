@@ -472,8 +472,7 @@ chord; text fields, menus, and file-chooser requests do not arm it.
 | **b b** | Add the selection (or the focused item) to the basket |
 | **b p** / **b m** | Copy / move everything in the basket into the keyboard-focused folder, where **p** would paste |
 | **b C** / **b M** | Copy / move everything in the basket to a folder typed in the footer |
-| **b l** | Show the basket's drawer and move the keys into it |
-| **b 1**–**b 9** | Take that item out of the basket, numbered as the drawer lists them |
+| **b l** | Show the basket's drawer and move the keys into it, or close it from inside |
 | **b X** | Empty the basket |
 
 **b b** flashes `Added to basket: 3 items`. An item already there, or inside a
@@ -488,8 +487,7 @@ A move takes each item out as it lands, and an item that is renamed, moved,
 trashed or deleted any other way leaves the basket too. Name conflicts ask as
 they do for a paste. With nothing in the basket, **b p** / **b m** / **b C** /
 **b M** / **b X** flash `The basket is empty`; where a paste cannot land,
-**b p** / **b m** flash `The basket can’t be copied or moved here`. A number
-with no item flashes `No such item in the basket`.
+**b p** / **b m** flash `The basket can’t be copied or moved here`.
 
 While the drawer has the keys, an accent bar runs across the top of its header.
 
@@ -507,8 +505,9 @@ While the drawer has the keys, an accent bar runs across the top of its header.
 Every other plain key is swallowed there, so no listing verb runs on the files
 behind the drawer; window commands on **Ctrl** and **Alt** still work.
 **Ctrl+Alt+B** shows the drawer and moves into it from anywhere, and closes it
-from inside. The drawer takes the preview's place while it is open: **i**, or
-**l** / **→** on a file, closes it and shows the preview again.
+from inside. The drawer stays open beside the preview: **l** / **→** on a file
+moves into the preview without closing the basket, and **b l** (from the listing
+or from inside the preview) moves into the basket without closing the preview.
 
 ## Places
 

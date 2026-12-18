@@ -424,7 +424,11 @@ fn focus_loaded_or_pending(app: &mut App, tx: &mut Tx) -> bool {
         return true;
     }
     if app.preview.viewer.can_focus() {
-        app.preview.drawer.focus_content();
+        if app.preview.drawer.is_suspended() {
+            app.preview.drawer.focus_content_when_shown(tx);
+        } else {
+            app.preview.drawer.focus_content();
+        }
         super::arm_focus_handoff(app, tx);
         return true;
     }
@@ -436,6 +440,11 @@ fn focus_loaded_or_pending(app: &mut App, tx: &mut Tx) -> bool {
     }
     if let Some(request_id) = app.preview.loader.current_request {
         app.preview.loader.focus_archive_request = Some(request_id);
+        app.preview.drawer.focus_content_when_shown(tx);
+        super::arm_focus_handoff(app, tx);
+        return true;
+    }
+    if app.preview.loader.defer_on_resume {
         app.preview.drawer.focus_content_when_shown(tx);
         super::arm_focus_handoff(app, tx);
         return true;

@@ -1190,9 +1190,6 @@
   "The basket is empty": "Le panier est vide",
   "Basket emptied": "Panier vidé",
   "Nothing to add": "Rien à ajouter",
-  "No such item in the basket": "Aucun élément de ce numéro dans le panier",
-  "Taken out of basket: %{name}": "Retiré du panier : %{name}",
-  "Take out %{name}": "Retirer %{name}",
   "The basket can’t be copied or moved here": "Le panier ne peut pas être copié ni déplacé ici",
   "Copy basket here": "Copier le panier ici",
   "Move basket here": "Déplacer le panier ici",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "Copier / déplacer le panier ici",
   "Copy / move the basket to a typed folder": "Copier / déplacer le panier vers un dossier saisi",
   "Show the basket and move into it": "Afficher le panier et y entrer",
-  "Take item 1–9 out of the basket": "Retirer l’élément 1–9 du panier",
   "%{keys} in the basket": "%{keys} dans le panier",
   "Take the selected items out": "Retirer les éléments sélectionnés"
 }

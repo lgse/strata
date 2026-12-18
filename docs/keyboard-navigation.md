@@ -507,7 +507,7 @@ do not run, so nothing happens to the files behind it. Window commands such as
 **Ctrl+T**, **F5** and the view shortcuts still work. With **Type to search**
 off, **j** / **k** move and **h** returns to the files.
 
-The drawer takes the preview's place while it is open; see
+The drawer opens at the window's trailing edge beside the preview; see
 [Preview panel and column layout](preview-panel-layout.md#basket-drawer). The
 file chooser has no basket. [10xer mode](10xer-mode.md#basket) adds the **b**
 chord, which fills and empties the basket without leaving the file list.

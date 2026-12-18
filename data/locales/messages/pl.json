@@ -1190,9 +1190,6 @@
   "The basket is empty": "Koszyk jest pusty",
   "Basket emptied": "Opróżniono koszyk",
   "Nothing to add": "Nic do dodania",
-  "No such item in the basket": "Nie ma takiego elementu w koszyku",
-  "Taken out of basket: %{name}": "Wyjęto z koszyka: %{name}",
-  "Take out %{name}": "Wyjmij %{name}",
   "The basket can’t be copied or moved here": "Zawartości koszyka nie można tu skopiować ani przenieść",
   "Copy basket here": "Skopiuj koszyk tutaj",
   "Move basket here": "Przenieś koszyk tutaj",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "Skopiuj / przenieś koszyk tutaj",
   "Copy / move the basket to a typed folder": "Skopiuj / przenieś koszyk do folderu o wpisanej ścieżce",
   "Show the basket and move into it": "Pokaż koszyk i przejdź do niego",
-  "Take item 1–9 out of the basket": "Wyjmij z koszyka element 1–9",
   "%{keys} in the basket": "%{keys} w koszyku",
   "Take the selected items out": "Wyjmij zaznaczone elementy"
 }

@@ -1190,9 +1190,6 @@
   "The basket is empty": "Giỏ đang trống",
   "Basket emptied": "Đã dọn sạch giỏ",
   "Nothing to add": "Không có gì để thêm",
-  "No such item in the basket": "Không có mục nào mang số đó trong giỏ",
-  "Taken out of basket: %{name}": "Đã lấy ra khỏi giỏ: %{name}",
-  "Take out %{name}": "Lấy %{name} ra",
   "The basket can’t be copied or moved here": "Không thể sao chép hoặc di chuyển giỏ đến đây",
   "Copy basket here": "Sao chép giỏ vào đây",
   "Move basket here": "Di chuyển giỏ đến đây",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "Sao chép / di chuyển giỏ đến đây",
   "Copy / move the basket to a typed folder": "Sao chép / di chuyển giỏ vào thư mục được nhập",
   "Show the basket and move into it": "Hiện giỏ và chuyển vào đó",
-  "Take item 1–9 out of the basket": "Lấy mục 1–9 ra khỏi giỏ",
   "%{keys} in the basket": "%{keys} trong giỏ",
   "Take the selected items out": "Lấy các mục đã chọn ra"
 }

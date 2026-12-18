@@ -1190,9 +1190,6 @@
   "The basket is empty": "바구니가 비어 있음",
   "Basket emptied": "바구니를 비움",
   "Nothing to add": "추가할 항목 없음",
-  "No such item in the basket": "바구니에 해당 번호의 항목 없음",
-  "Taken out of basket: %{name}": "바구니에서 뺌: %{name}",
-  "Take out %{name}": "%{name} 빼기",
   "The basket can’t be copied or moved here": "바구니를 여기에 복사하거나 이동할 수 없음",
   "Copy basket here": "바구니를 여기에 복사",
   "Move basket here": "바구니를 여기로 이동",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "바구니를 여기에 복사 / 이동",
   "Copy / move the basket to a typed folder": "바구니를 입력한 폴더로 복사 / 이동",
   "Show the basket and move into it": "바구니를 표시하고 그 안으로 이동",
-  "Take item 1–9 out of the basket": "바구니에서 1–9번 항목 빼기",
   "%{keys} in the basket": "바구니에서 %{keys}",
   "Take the selected items out": "선택한 항목 빼기"
 }

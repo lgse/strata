@@ -8,12 +8,12 @@ use strata_desktop::keys::{
     self as key_catalog, Command, KeyPress, Keys, Map, Modifiers,
     bindings::{
         BACKSPACE, BASKET, BASKET_ADD, BASKET_COPY_HERE, BASKET_COPY_TO, BASKET_EMPTY,
-        BASKET_ENTER, BASKET_MOVE_HERE, BASKET_MOVE_TO, BASKET_NUMBERS, DOWN, ENTER_ANY_SHIFT,
-        ESCAPE_ANY_SHIFT, FOCUS_NEXT, FOCUS_PREVIOUS, LEFT, MOVE_TO_TRASH, SPACE, UP,
+        BASKET_ENTER, BASKET_MOVE_HERE, BASKET_MOVE_TO, DOWN, ENTER_ANY_SHIFT, ESCAPE_ANY_SHIFT,
+        FOCUS_NEXT, FOCUS_PREVIOUS, LEFT, MOVE_TO_TRASH, SPACE, UP,
     },
 };
 
-use super::{Added, add, empty, escape, leave, open, take_out, take_out_targets};
+use super::{Added, add, empty, escape, leave, take_out_targets, toggle, toggle_closes};
 use crate::{
     App,
     commands::Outcome,
@@ -21,12 +21,12 @@ use crate::{
 };
 
 /// Arms the `b` chord, listing what it can do with the basket as it stands.
-pub(crate) fn arm(app: &mut App) {
-    let rows = chord_rows(app);
+pub(crate) fn arm(app: &mut App, tx: &Tx) {
+    let rows = chord_rows(app, tx);
     tenxer::arm_chord(app, ChordKind::Basket, rows);
 }
 
-fn chord_rows(app: &App) -> Vec<(String, String)> {
+fn chord_rows(app: &App, tx: &Tx) -> Vec<(String, String)> {
     let step = |command: Command, action: &str| {
         (key_catalog::label(&Keys::One(command.shown())), tr(action))
     };
@@ -40,15 +40,12 @@ fn chord_rows(app: &App) -> Vec<(String, String)> {
             step(BASKET_EMPTY, "Empty the basket"),
         ]);
     }
-    rows.push(step(BASKET_ENTER, "Show the basket"));
-    let digits = BASKET_NUMBERS.step();
-    rows.extend((1u8..=9).zip(&app.basket.items).map(|(digit, item)| {
-        let name = &item.entry.display_name;
-        (
-            key_catalog::digit_label(digits, digit),
-            rust_i18n::t!("Take out %{name}", name = name).into_owned(),
-        )
-    }));
+    let drawer_action = if toggle_closes(app, tx) {
+        "Close the basket"
+    } else {
+        "Show the basket"
+    };
+    rows.push(step(BASKET_ENTER, drawer_action));
     rows
 }
 
@@ -61,20 +58,16 @@ const STEPS: &[(Command, Step)] = &[
     (BASKET_MOVE_HERE, |app, tx| transfer(app, true, tx)),
     (BASKET_COPY_TO, |app, tx| choose(app, false, tx)),
     (BASKET_MOVE_TO, |app, tx| choose(app, true, tx)),
-    (BASKET_ENTER, open),
+    (BASKET_ENTER, toggle),
     (BASKET_EMPTY, empty_all),
 ];
 
 /// What the `b` chord's second key does. `false` for a key the chord does not have.
 pub(crate) fn complete(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
-    if let Some((_, run)) = STEPS.iter().find(|(step, _)| press.is(*step)) {
-        run(app, tx);
-        return true;
-    }
-    let Some(digit) = press.digit_in(BASKET_NUMBERS) else {
+    let Some((_, run)) = STEPS.iter().find(|(step, _)| press.is(*step)) else {
         return false;
     };
-    take_out_numbered(app, usize::from(digit), tx);
+    run(app, tx);
     true
 }
 
@@ -132,23 +125,6 @@ fn choose(app: &mut App, moving: bool, tx: &mut Tx) {
     }
 }
 
-fn take_out_numbered(app: &mut App, number: usize, tx: &mut Tx) {
-    let Some(item) = number
-        .checked_sub(1)
-        .and_then(|at| app.basket.items.get(at))
-    else {
-        app.tenxer.flash.show(tr("No such item in the basket"), tx);
-        return;
-    };
-    let (id, name) = (item.id, item.entry.display_name.clone());
-    take_out(app, &[id]);
-    let said = rust_i18n::t!("Taken out of basket: %{name}", name = name).into_owned();
-    app.tenxer.flash.show(said, tx);
-    if super::drawer::has_keys(app, tx) {
-        super::drawer::keep_keys(app, tx);
-    }
-}
-
 /// A 10xer key while the drawer has the keyboard. `None` leaves the key to the window's own
 /// shortcuts; `Declined` hands it to the drawer's list or the button under focus.
 pub(crate) fn in_drawer(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
@@ -163,7 +139,7 @@ pub(crate) fn in_drawer(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<
     } else if takes_out(press) {
         take_out_targets(app, tx);
     } else if press.is(BASKET) {
-        arm(app);
+        arm(app, tx);
     } else if goes_to_drawer(press) {
         return Some(Outcome::Declined);
     }

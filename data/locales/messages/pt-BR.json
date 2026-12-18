@@ -1190,9 +1190,6 @@
   "The basket is empty": "A cesta está vazia",
   "Basket emptied": "Cesta esvaziada",
   "Nothing to add": "Nada para adicionar",
-  "No such item in the basket": "Não há item com esse número na cesta",
-  "Taken out of basket: %{name}": "Tirado da cesta: %{name}",
-  "Take out %{name}": "Tirar %{name}",
   "The basket can’t be copied or moved here": "A cesta não pode ser copiada nem movida para cá",
   "Copy basket here": "Copiar a cesta aqui",
   "Move basket here": "Mover a cesta aqui",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "Copiar / mover a cesta aqui",
   "Copy / move the basket to a typed folder": "Copiar / mover a cesta para uma pasta digitada",
   "Show the basket and move into it": "Mostrar a cesta e entrar nela",
-  "Take item 1–9 out of the basket": "Tirar da cesta o item 1–9",
   "%{keys} in the basket": "%{keys} na cesta",
   "Take the selected items out": "Tirar os itens selecionados"
 }

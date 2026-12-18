@@ -1,0 +1,11 @@
+diff --git a/crates/strata-app/src/preview/mod.rs b/crates/strata-app/src/preview/mod.rs
+--- a/crates/strata-app/src/preview/mod.rs
++++ b/crates/strata-app/src/preview/mod.rs
+@@ -723,6 +723,7 @@
+             .arrangement(layout::arrangement(app))
+             .rules(DrawerRules::STRATA)
+             .labels(labels::drawer())
+             .open_allowed(!app.browser.is_chooser_mode())
++            .covered(crate::basket::is_open(app))
+             .files_key(files_key)
+             .focused(owns_focus(app))

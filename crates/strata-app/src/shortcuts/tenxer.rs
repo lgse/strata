@@ -473,10 +473,6 @@ const TENXER_FILES: &[Shortcut] = &[
         ]),
         "Show the basket and move into it",
     ),
-    row(
-        Keys::Digits(BASKET_NUMBERS),
-        "Take item 1–9 out of the basket",
-    ),
     TAKE_OUT_OF_BASKET,
     row(Chord(shown![BASKET, BASKET_EMPTY]), "Empty the basket"),
     TRASH_AFTER_CONFIRMING,

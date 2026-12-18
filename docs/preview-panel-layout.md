@@ -18,7 +18,7 @@ window body
 ├─ sidebar slot (full, compact rail, or hidden)
 ├─ view slot (Columns, Icons, or List)
 ├─ drawer slot (preview drawer, divider, and reserved space)
-└─ basket drawer (only while open; the drawer slot is then empty)
+└─ basket drawer (only while open, beside the preview split)
 ```
 
 Only the file views absorb window width changes, so the preview keeps its width.
@@ -211,21 +211,23 @@ on.
 ## Basket drawer
 
 The [basket](keyboard-navigation.md#basket) lists what it holds in a drawer of
-its own, 320 px wide (`basket_drawer::WIDTH`), at the window's trailing edge. The
-two drawers never show side by side: while the basket drawer is open it covers
-the preview.
+its own, 320 px wide (`basket_drawer::WIDTH`), at the window's trailing edge,
+beside the preview split. Both drawers can stay open together whenever the
+window is wide enough for both.
 
 | Rule | Effect |
 | --- | --- |
-| The basket drawer opens | The preview drawer, its divider, and any reserved Columns slot take no width, in every view. The preview's content is suspended as it is in a window too narrow to show it; its state (enabled, dismissed, the reservation) is kept. |
-| The basket drawer closes | The preview slot comes back as it was: an enabled preview shows the selection again and a Columns reservation returns. |
-| A preview command while covered (**Space**, **i**, **l** / **Right** onto a file, **Quick preview**, the header's preview button) | Closes the basket drawer first. If a preview or a reservation was hidden under it, that is all the command does; otherwise it then opens the preview as usual. |
-| Column maximum and sidebar rail | Computed as with no preview: the covered slot reserves nothing, and the 320 px come out of the file view. |
+| The basket drawer opens | Takes 320 px at the trailing edge beside the preview split. The preview drawer stays open if the remaining width still fits it; on narrow windows the preview suspends under its usual width rules without closing the basket. |
+| The basket drawer closes | The 320 px return to the file view and preview split; any preview suspended for width resumes as usual. |
+| Preview commands while the basket is open (**Space**, **i**, **l** / **Right** onto a file, **Quick preview**, the header's preview button) | Control only the preview and leave the basket drawer open. |
+| Basket commands while the preview is open (**Ctrl+Alt+B**, **b l**, the header pill, **Esc** inside the basket) | Open, focus, or close only the basket drawer and leave the preview open. |
+| Column maximum and sidebar rail | Computed against the preview split's remaining width beside the 320 px basket drawer. |
 | Motion | The basket drawer opens and closes at once, with no slide. |
 
-The basket drawer does not close when the selection changes, when another folder
-opens, or when the tab changes; only its own controls, **Ctrl+Alt+B**, **Esc**
-inside it, and a preview command close it. A file chooser has no basket drawer.
+The basket drawer does not close when the selection changes, when a preview
+opens or closes, when another folder opens, or when the tab changes; only its
+own controls, **Ctrl+Alt+B**, **b l** from inside (or when empty), and **Esc**
+inside it close it. A file chooser has no basket drawer.
 
 ## Icons and List
 
@@ -270,7 +272,7 @@ instead.
 | Reservation survives closing; Appearance releases it | `tests/qa/scenarios/quick_preview/columns-preview-reopens-after-closing.jsonl` |
 | Narrow windows shrink then hide the preview; the reserved slot asks for a wider window | `tests/qa/scenarios/quick_preview/narrow-window-keeps-last-column.jsonl`, `crates/strata-components/src/preview_drawer/` unit tests |
 | Peek strips reveal clipped columns | `tests/qa/scenarios/preview_session/peek-click-reveals-column.jsonl` |
-| The basket drawer covers the preview slot; a preview command takes it back | `crates/strata-components/src/preview_drawer/` and `crates/strata-app/src/basket/` unit tests, `tests/qa/scenarios/basket/basket-drawer-covers-preview.jsonl` |
+| The basket drawer stays open beside the preview | `crates/strata-app/src/basket/` unit tests, `tests/qa/scenarios/basket/basket-drawer-beside-preview.jsonl` |
 | Blank clicks and disabled controls in a showing preview keep the selection; the empty reserved slot clears; preview drags still marquee | `tests/qa/scenarios/background_selection/preview-blank-click-keeps-selection.jsonl`, `disabled-transport-click.jsonl`, `beside-last-column-clears.jsonl` |
 
 Scenarios that need several parent columns visible at once opt out of the

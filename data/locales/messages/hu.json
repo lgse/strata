@@ -1190,9 +1190,6 @@
   "The basket is empty": "A kosár üres",
   "Basket emptied": "A kosár kiürítve",
   "Nothing to add": "Nincs mit hozzáadni",
-  "No such item in the basket": "Nincs ilyen elem a kosárban",
-  "Taken out of basket: %{name}": "Kivéve a kosárból: %{name}",
-  "Take out %{name}": "%{name} kivétele",
   "The basket can’t be copied or moved here": "A kosár tartalma nem másolható és nem helyezhető át ide",
   "Copy basket here": "Kosár másolása ide",
   "Move basket here": "Kosár áthelyezése ide",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "Kosár másolása / áthelyezése ide",
   "Copy / move the basket to a typed folder": "Kosár másolása / áthelyezése beírt mappába",
   "Show the basket and move into it": "Kosár megjelenítése és belépés",
-  "Take item 1–9 out of the basket": "1–9. elem kivétele a kosárból",
   "%{keys} in the basket": "%{keys} a kosárban",
   "Take the selected items out": "Kijelölt elemek kivétele"
 }

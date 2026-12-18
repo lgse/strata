@@ -135,6 +135,10 @@ pub(super) fn in_preview(
         arm_default_chord(app, ChordKind::PreviewTop);
         return Some(Outcome::Ran);
     }
+    if press.is(BASKET) && !app.chooser.is_active() {
+        crate::basket::arm(app, tx);
+        return Some(Outcome::Ran);
+    }
     if let Some(outcome) = archive_key(app, press, at, tx)
         .or_else(|| message_key(app, press, at, tx))
         .or_else(|| document_key(app, press, at, tx))

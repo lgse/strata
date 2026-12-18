@@ -92,7 +92,6 @@ catalog! {
         BASKET_MOVE_TO: Command "basket.move_to" step(Basket) = Binding::shift(Key::m);
         BASKET_ENTER: Command "basket.enter" step(Basket) = Binding::plain(Key::l);
         BASKET_EMPTY: Command "basket.empty" step(Basket) = Binding::shift(Key::x);
-        BASKET_NUMBERS: Digits = Digits::after(BASKET.shown(), 9, false);
 
         TAB_CHORD: Command "tabs" trigger(Tabs) = Binding::plain(Key::t);
         TAB_CHORD_NEW: Command "tabs.new" step(Tabs) = Binding::plain(Key::n);

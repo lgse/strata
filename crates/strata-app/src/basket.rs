@@ -318,8 +318,13 @@ pub(crate) fn close(app: &mut App, tx: &mut Tx) {
     }
 }
 
-fn toggle(app: &mut App, tx: &mut Tx) {
-    if is_open(app) && (Situation::of(app, tx).within(PART) || app.basket.items.is_empty()) {
+/// Whether toggling the basket from here closes it rather than showing or entering it.
+pub(super) fn toggle_closes(app: &App, tx: &Tx) -> bool {
+    is_open(app) && (drawer::has_keys(app, tx) || app.basket.items.is_empty())
+}
+
+pub(super) fn toggle(app: &mut App, tx: &mut Tx) {
+    if toggle_closes(app, tx) {
         close(app, tx);
     } else {
         open(app, tx);

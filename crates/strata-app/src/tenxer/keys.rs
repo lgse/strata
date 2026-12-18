@@ -442,7 +442,7 @@ fn file_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
     } else if arms_tab_chord(app, press) {
         arm_default_chord(app, ChordKind::Tabs);
     } else if arms_basket_chord(app, press) {
-        crate::basket::arm(app);
+        crate::basket::arm(app, tx);
     } else {
         return None;
     }
@@ -572,6 +572,7 @@ fn preview_at_cursor(app: &mut App, tx: &mut Tx) {
 }
 
 fn enter_or_open_folder(app: &mut App, tx: &mut Tx) {
+    shell::publish(app);
     let search = filter::targets::selected(app).is_some();
     let entry = if search {
         filter::targets::under_cursor(app).map(|(_, entry)| entry)

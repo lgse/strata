@@ -1190,9 +1190,6 @@
   "The basket is empty": "文件篮是空的",
   "Basket emptied": "已清空文件篮",
   "Nothing to add": "没有可添加的项目",
-  "No such item in the basket": "文件篮中没有该编号的项目",
-  "Taken out of basket: %{name}": "已从文件篮取出：%{name}",
-  "Take out %{name}": "取出 %{name}",
   "The basket can’t be copied or moved here": "无法将文件篮复制或移动到此处",
   "Copy basket here": "将文件篮复制到此处",
   "Move basket here": "将文件篮移动到此处",
@@ -1212,7 +1209,6 @@
   "Copy / move the basket here": "将文件篮复制 / 移动到此处",
   "Copy / move the basket to a typed folder": "将文件篮复制 / 移动到输入的文件夹",
   "Show the basket and move into it": "显示文件篮并进入",
-  "Take item 1–9 out of the basket": "从文件篮取出第 1–9 个项目",
   "%{keys} in the basket": "在文件篮中按 %{keys}",
   "Take the selected items out": "取出所选项目"
 }
