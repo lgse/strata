@@ -815,9 +815,8 @@ fn attach_pointer_handlers<S: 'static>(el: El, cfg: &Rc<Config<S>>) -> El {
     let drag_cfg = cfg.clone();
     let secondary_cfg = cfg.clone();
     let move_cfg = cfg.clone();
-    // Vertical listing scroll lives under this `on_drag`. Without an axis constraint, a finger
-    // past Rune's touch slop enters drag mode and never pans; `touch_drag_axis(true)` claims only
-    // horizontal-leading swipes so vertical flicks scroll (mouse drag is unchanged).
+    // Vertical listing scroll lives under this `on_drag`. `touch_drag_axis(true)` lets vertical
+    // flicks pan natively; Collection's touch deferral selects only on tap (Move never selects).
     let mut el = el
         .pointer_buttons([PointerButton::Middle])
         .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))

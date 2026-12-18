@@ -92,9 +92,12 @@ pub struct CollectionState {
     pub(super) top_line: Cell<Option<usize>>,
     pub(super) header: Cell<Rect>,
     pub(super) deferred: Option<super::seam::PointerInput>,
-    /// Touch primary Down held back until a Move claims the drag axis or a tap releases, so a
-    /// vertical flick that yields to scroll does not select under the finger.
+    /// Touch primary Down held back until a tap releases; a Move past slop scrolls instead.
     pub(super) touch_pending: Option<super::seam::PointerInput>,
+    /// Scroll offset when the deferred touch Down landed; drives finger-follow pan.
+    pub(super) touch_pan_from: Option<f32>,
+    /// True once this touch left the tap slop and started scrolling (never selects on Up).
+    pub(super) touch_scrolling: bool,
     pub(crate) origin_press: Option<(Point, rune::Mods)>,
     pub(super) v_bar_shown: Cell<bool>,
 }
@@ -140,6 +143,8 @@ impl Default for CollectionState {
             header: Cell::new(Rect::default()),
             deferred: None,
             touch_pending: None,
+            touch_pan_from: None,
+            touch_scrolling: false,
             origin_press: None,
             v_bar_shown: Cell::new(false),
         }
@@ -523,7 +528,7 @@ impl CollectionState {
         self.controllers.reset();
         self.gesture = None;
         self.deferred = None;
-        self.touch_pending = None;
+        self.clear_touch_gesture();
         self.origin_press = None;
         self.keyboard = false;
         // Entries loaded beneath a stationary pointer must not highlight or pop tooltips until it moves.
@@ -604,11 +609,17 @@ impl CollectionState {
     /// Ends the pointer's gesture: the press held, the click run and a rename a click left pending.
     pub fn end_gestures(&mut self) {
         self.gesture = None;
-        self.touch_pending = None;
+        self.clear_touch_gesture();
         self.origin_press = None;
         if let Some(pointer) = self.controllers.pointer.as_mut() {
             pointer.reset();
         }
+    }
+
+    pub(super) fn clear_touch_gesture(&mut self) {
+        self.touch_pending = None;
+        self.touch_pan_from = None;
+        self.touch_scrolling = false;
     }
 
     fn apply_position(

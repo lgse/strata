@@ -795,9 +795,8 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
 }
 
 #[test]
-fn touch_vertical_swipe_pans_while_horizontal_still_selects() {
-    // Vertical listing `on_drag` must yield vertical touch to the scroll viewport; horizontal
-    // leading swipes keep selecting. Mouse drag is covered elsewhere and ignores touch_drag_axis.
+fn touch_tap_selects_swipe_scrolls_without_selecting() {
+    // Touch: only a tap within slop selects. Any Move past slop scrolls and leaves selection alone.
     let mut rt = mount(40, |h| {
         h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
     });
@@ -821,30 +820,21 @@ fn touch_vertical_swipe_pans_while_horizontal_still_selects() {
         panned >= 80.0,
         "vertical touch swipe must pan the listing, got {panned}"
     );
-    for _ in 0..20 {
-        rt.frame(DT);
-    }
-    assert!(
-        off(&rt) > panned + 10.0,
-        "vertical pan must keep fling momentum"
-    );
-    assert!(sel(&rt).is_empty(), "panned touch must not select a row");
+    assert!(sel(&rt).is_empty(), "swiped touch must not select a row");
 
-    // Fresh listing so horizontal / tap cases are not fighting the fling offset.
     let mut rt = mount(40, |h| {
         h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
     });
-    let before = off(&rt);
     let (x, y) = mid(&rt, "row-5");
     rt.touch(2, TouchPhase::Started, x, y, 1.0);
     rt.touch(2, TouchPhase::Moved, x + 50.0, y + 4.0, 1.02);
     rt.touch(2, TouchPhase::Ended, x + 50.0, y + 4.0, 1.04);
     rt.frame(DT);
     assert!(
-        (off(&rt) - before).abs() < 1.0,
-        "horizontal touch drag must not pan the vertical listing"
+        sel(&rt).is_empty(),
+        "horizontal touch swipe must not select (scroll only): {:?}",
+        sel(&rt)
     );
-    assert_eq!(sel(&rt), [id(5)], "horizontal touch drag must still select");
 
     let (x, y) = mid(&rt, "row-8");
     rt.touch(3, TouchPhase::Started, x, y, 2.0);

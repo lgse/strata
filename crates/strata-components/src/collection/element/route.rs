@@ -410,7 +410,7 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
         PointerPhase::Down if !st.viewport.contains(window) && !on_header => {
             let st = (cfg.get_mut)(s).1;
             st.gesture = None;
-            st.touch_pending = None;
+            st.clear_touch_gesture();
             tx.live_only();
             return;
         }
@@ -487,14 +487,14 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
     }
 }
 
-/// Holds a touch primary press back until the drag axis claims a Move or a tap releases.
+/// Touch primary: tap selects; any travel past Rune's touch slop scrolls and never selects.
 ///
-/// Rune delivers `Down` before it knows whether the finger will pan the listing (`touch_drag_axis`
-/// yields a cancelled `Up` with no `Move`). Routing that `Down` would select under the finger on
-/// every flick; deferring until claim or tap keeps vertical pans selection-free.
+/// Rune's `on_drag` would otherwise claim the finger and race selection against pan. Vertical
+/// leading swipes still yield to the viewport via `touch_drag_axis` (cancelled `Up`, no `Move`);
+/// when Rune delivers `Move` instead, this pans the listing by finger travel without routing a
+/// press into the pointer machine. Moves inside the slop stay a tap candidate.
 ///
-/// Returns `Some(shows)` when this gesture was a deferred touch and is fully handled, `None` when
-/// the caller should run the mouse / already-claimed path.
+/// Returns `Some(shows)` when handled as touch, `None` for the mouse / already-claimed path.
 fn handle_deferred_touch<S: 'static>(
     cfg: &Rc<Config<S>>,
     s: &mut S,
@@ -503,22 +503,59 @@ fn handle_deferred_touch<S: 'static>(
     input: &PointerInput,
 ) -> Option<bool> {
     if !d.touch() || input.button != PointerButton::Primary {
-        (cfg.get_mut)(s).1.touch_pending = None;
+        (cfg.get_mut)(s).1.clear_touch_gesture();
         return None;
     }
     match input.phase {
         PointerPhase::Down => {
-            (cfg.get_mut)(s).1.touch_pending = Some(*input);
+            let st = (cfg.get_mut)(s).1;
+            st.touch_pending = Some(*input);
+            st.touch_pan_from = Some(st.scroll.get());
+            st.touch_scrolling = false;
             tx.live_only();
             Some(false)
         }
         PointerPhase::Move => {
-            let down = (cfg.get_mut)(s).1.touch_pending.take()?;
-            deliver_press(cfg, s, tx, &down);
-            Some(route_pointer(cfg, s, tx, input))
+            let past_slop = input.travel.x.hypot(input.travel.y) > TOUCH_SLOP;
+            let start_pan = {
+                let st = (cfg.get_mut)(s).1;
+                if st.touch_pending.is_none() && !st.touch_scrolling {
+                    return None;
+                }
+                if !past_slop && !st.touch_scrolling {
+                    false
+                } else {
+                    let _ = st.touch_pending.take();
+                    st.touch_scrolling = true;
+                    true
+                }
+            };
+            if !start_pan {
+                tx.live_only();
+                return Some(false);
+            }
+            pan_touch(cfg, s, tx, input.travel.y);
+            Some(false)
         }
         PointerPhase::Up => {
-            let down = (cfg.get_mut)(s).1.touch_pending.take()?;
+            let (scrolling, pending) = {
+                let st = (cfg.get_mut)(s).1;
+                let scrolling = st.touch_scrolling;
+                let pending = st.touch_pending.take();
+                st.clear_touch_gesture();
+                (scrolling, pending)
+            };
+            if scrolling {
+                if !input.cancelled {
+                    fling_touch(cfg, s, tx, d);
+                }
+                tx.live_only();
+                return Some(false);
+            }
+            let Some(down) = pending else {
+                tx.live_only();
+                return Some(false);
+            };
             if input.cancelled {
                 tx.live_only();
                 return Some(false);
@@ -527,6 +564,30 @@ fn handle_deferred_touch<S: 'static>(
             Some(route_pointer(cfg, s, tx, input))
         }
     }
+}
+
+/// Matches Rune's touch machine: travel within this radius is still a tap.
+const TOUCH_SLOP: f32 = 8.0;
+
+fn pan_touch<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx, travel_y: f32) {
+    let st = (cfg.get)(s).1;
+    let from = st.touch_pan_from.unwrap_or_else(|| st.scroll.get());
+    let y = (from - travel_y).max(0.0);
+    tx.scroll_to_instant(keys::viewport_path(&cfg.key), 0.0, y);
+}
+
+fn fling_touch<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx, d: &Drag) {
+    let [_, vy] = d.velocity();
+    if vy.abs() < 80.0 {
+        return;
+    }
+    let y = ((cfg.get)(s).1.scroll.get() - vy * 0.22).max(0.0);
+    tx.scroll_to_with_hand(
+        keys::viewport_path(&cfg.key),
+        0.0,
+        y,
+        rune::tok::motion::GLIDE,
+    );
 }
 
 fn deliver_press<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx, down: &PointerInput) {
