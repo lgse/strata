@@ -408,7 +408,9 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
         && st.header.get().contains(window);
     match phase {
         PointerPhase::Down if !st.viewport.contains(window) && !on_header => {
-            (cfg.get_mut)(s).1.gesture = None;
+            let st = (cfg.get_mut)(s).1;
+            st.gesture = None;
+            st.clear_touch_gesture();
             tx.live_only();
             return;
         }
@@ -463,18 +465,122 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
         cancelled: d.cancelled() || taken,
         now: tx.clock(),
     };
-    if phase == PointerPhase::Down
-        && let Some(f) = &cfg.on_press
-    {
-        f(s, &input, tx);
-    }
-    let Some(released) = handle_deferred_header(cfg, s, tx, (&input, on_header)) else {
+    let Some(shows) = handle_deferred_touch(cfg, s, tx, (&*d, &input, on_header))
+        .or_else(|| route_press(cfg, s, tx, (&input, on_header)))
+    else {
         return;
     };
-    let shows = route_pointer(cfg, s, tx, &input) || released;
     if phase == PointerPhase::Move && !shows && hover_was_live {
         tx.live_only();
     }
+}
+
+/// Routes a mouse press, or a touch the deferral passed on (`None` ends `on_drag`).
+fn route_press<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    tx: &mut Tx,
+    (input, on_header): (&PointerInput, bool),
+) -> Option<bool> {
+    if input.phase == PointerPhase::Down
+        && let Some(f) = &cfg.on_press
+    {
+        f(s, input, tx);
+    }
+    let released = handle_deferred_header(cfg, s, tx, (input, on_header))?;
+    Some(route_pointer(cfg, s, tx, input) || released)
+}
+
+/// Holds a touch press back until it lifts as a tap, so a swipe never selects. `touch_drag_axis`
+/// yields vertical swipes to the viewport; a sideways one that Rune hands this drag scrolls too.
+/// `None` passes the input on to `route_press`, as it does a header press.
+fn handle_deferred_touch<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    tx: &mut Tx,
+    (d, input, on_header): (&Drag, &PointerInput, bool),
+) -> Option<bool> {
+    let st = (cfg.get_mut)(s).1;
+    let finger = d.touch() && input.button == PointerButton::Primary;
+    if on_header || !finger {
+        st.clear_touch_gesture();
+        return None;
+    }
+    match input.phase {
+        PointerPhase::Down => {
+            st.clear_touch_gesture();
+            st.touch_pending = Some(*input);
+            st.touch_pan_from = Some(st.scroll.get());
+            tx.live_only();
+            Some(false)
+        }
+        PointerPhase::Move => {
+            if st.touch_pending.take().is_none() && !st.touch_scrolling {
+                return None;
+            }
+            st.touch_scrolling = true;
+            pan_touch(cfg, s, tx, input.travel.y);
+            Some(false)
+        }
+        PointerPhase::Up => finish_touch(cfg, s, tx, (d, input)),
+    }
+}
+
+fn finish_touch<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    tx: &mut Tx,
+    (d, input): (&Drag, &PointerInput),
+) -> Option<bool> {
+    let st = (cfg.get_mut)(s).1;
+    let (pending, scrolling) = (st.touch_pending.take(), st.touch_scrolling);
+    st.clear_touch_gesture();
+    match pending {
+        Some(down) if !input.cancelled => {
+            deliver_press(cfg, s, tx, &down);
+            return Some(route_pointer(cfg, s, tx, input));
+        }
+        None if !scrolling => return None,
+        _ => {}
+    }
+    if scrolling && !input.cancelled {
+        fling_touch(cfg, s, tx, d);
+    }
+    tx.live_only();
+    Some(false)
+}
+
+/// Release speed (points per second) below which a touch scroll stops without a fling.
+const TOUCH_FLING_MIN_SPEED: f32 = 80.0;
+/// Seconds of release velocity a fling travels.
+const TOUCH_FLING_REACH: f32 = 0.22;
+
+fn pan_touch<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx, travel_y: f32) {
+    let st = (cfg.get)(s).1;
+    let from = st.touch_pan_from.unwrap_or_else(|| st.scroll.get());
+    let y = (from - travel_y).max(0.0);
+    tx.scroll_to_instant(keys::viewport_path(&cfg.key), 0.0, y);
+}
+
+fn fling_touch<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx, d: &Drag) {
+    let [_, vy] = d.velocity();
+    if vy.abs() < TOUCH_FLING_MIN_SPEED {
+        return;
+    }
+    let y = ((cfg.get)(s).1.scroll.get() - vy * TOUCH_FLING_REACH).max(0.0);
+    tx.scroll_to_with_hand(
+        keys::viewport_path(&cfg.key),
+        0.0,
+        y,
+        rune::tok::motion::GLIDE,
+    );
+}
+
+fn deliver_press<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx, down: &PointerInput) {
+    if let Some(f) = &cfg.on_press {
+        f(s, down, tx);
+    }
+    let _ = route_pointer(cfg, s, tx, down);
 }
 
 /// Holds a header press back until it crosses `header_defer` or releases (`None` ends `on_drag`).
