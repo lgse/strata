@@ -183,7 +183,13 @@ impl Part for Chooser {
                 BrowserEvent::FocusChanged { .. }
                 | BrowserEvent::SelectionSetChanged { .. }
                 | BrowserEvent::SelectionSynced { .. } => {
-                    heard.then(|app: &mut App, _: &mut Tx| state::update_selected_filename(app));
+                    heard.then(|app: &mut App, _: &mut Tx| {
+                        let filled = state::update_selected_filename(app);
+                        suggest::moved(app) || filled
+                    });
+                }
+                BrowserEvent::NavigationStarting { .. } | BrowserEvent::Reset => {
+                    heard.then(|app: &mut App, _: &mut Tx| suggest::moved(app));
                 }
                 _ => {}
             }

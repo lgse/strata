@@ -199,6 +199,7 @@ fn build_name_suggestions(
 fn build_name_input(active: &ActiveChooser, look: &Look) -> El {
     let kit = &look.kit;
     let invalid = active.name_error.is_some();
+    let suggesting = name_suggestions_open(active);
     let ink = if invalid && kit.invalid_text {
         kit.c.danger.fg
     } else {
@@ -218,11 +219,13 @@ fn build_name_input(active: &ActiveChooser, look: &Look) -> El {
         .min_w(0.0)
         .invalid(invalid)
         .has_popup(HasPopup::Listbox)
+        .expanded(suggesting)
         .on_edit(|app: &mut App| &mut app.chooser.active.as_mut().expect("chooser name edit").name)
         .on_input_change(|app: &mut App, _: &mut Tx| {
             state::name_changed(app);
             suggest::edited(app);
         })
+        .on_input_selection(|app: &mut App, _: &mut Tx| suggest::caret_moved(app))
         .chain_on_focus_change(|app: &mut App, focused, _: &mut Tx| {
             if !focused {
                 suggest::blurred(app);
@@ -232,7 +235,7 @@ fn build_name_input(active: &ActiveChooser, look: &Look) -> El {
     if let Some(error) = &active.name_error {
         input = input.description(error.clone());
     }
-    if name_suggestions_open(active) {
+    if suggesting {
         let highlighted = active.suggestions.model().highlighted();
         input = input
             .controls(format!("{NAME_KEY}-suggestions"))

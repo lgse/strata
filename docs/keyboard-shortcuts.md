@@ -383,7 +383,7 @@ where the stage order is modeled, so a message can say which one stops working.
 A chord step on its own trigger's key, such as **g g**, is a step like any other:
 the armed chord reads the second press as the step. Surfaces are a short table in
 `conflicts.rs`: the preview, the F1 reference, global search, the file chooser's
-own keys, path completion and the trash confirmation each match their own
+own keys, path and chooser name completion and the trash confirmation each match their own
 commands, and everything else is the window's, the direct stage's commands
 included; a file chooser declines those in 10xer. The chooser's handler, which
 reads some window commands before and after its folder accept, is listed in
