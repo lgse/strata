@@ -311,6 +311,7 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx) {
         app.shelf.drawer.set_open(true);
         app.shelf.invalidate_measurements();
         app.shelf.changed();
+        swap_at_once(tx);
     }
     drawer::take_keys(app, tx);
 }
@@ -323,9 +324,16 @@ pub(crate) fn close(app: &mut App, tx: &mut Tx) {
     let here = Situation::of(app, tx).within(PART);
     app.shelf.drawer.set_open(false);
     app.shelf.stop_measurement();
+    swap_at_once(tx);
     if here {
         leave(app, tx);
     }
+}
+
+/// The drawer and the preview trade one place, so the change lands in a single frame: a drawer
+/// that faded would stay drawn over the preview taking its place.
+fn swap_at_once(tx: &mut Tx) {
+    tx.instant();
 }
 
 /// Whether toggling the shelf from here closes it rather than showing or entering it.
