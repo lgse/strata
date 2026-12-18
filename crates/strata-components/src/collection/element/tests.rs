@@ -823,6 +823,7 @@ fn touch_tap_selects_swipe_scrolls_without_selecting() {
     assert!(sel(&rt).is_empty(), "swiped touch must not select a row");
 
     let mut rt = mount(40, |h| {
+        h.o.parts = true;
         h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
     });
     let (x, y) = mid(&rt, "row-5");
@@ -842,4 +843,15 @@ fn touch_tap_selects_swipe_scrolls_without_selecting() {
     rt.touch(3, TouchPhase::Ended, x + 1.0, y + 1.0, 2.02);
     rt.frame(DT);
     assert_eq!(sel(&rt), [id(8)], "touch tap within slop must still select");
+
+    let [hx, hy, hw, hh] = vis(&rt, "head");
+    let (x, y) = (hx + hw - 40.0, hy + hh / 2.0);
+    rt.touch(4, TouchPhase::Started, x, y, 3.0);
+    rt.touch(4, TouchPhase::Ended, x, y, 3.02);
+    rt.frame(DT);
+    assert_eq!(
+        sel(&rt),
+        [id(8)],
+        "a header tap is a header click, not a blank press"
+    );
 }

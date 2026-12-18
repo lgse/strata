@@ -467,7 +467,7 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
         cancelled: d.cancelled() || taken,
         now: tx.clock(),
     };
-    if let Some(shows) = handle_deferred_touch(cfg, s, tx, d, &input) {
+    if !on_header && let Some(shows) = handle_deferred_touch(cfg, s, tx, d, &input) {
         if phase == PointerPhase::Move && !shows && hover_was_live {
             tx.live_only();
         }
@@ -553,8 +553,7 @@ fn handle_deferred_touch<S: 'static>(
                 return Some(false);
             }
             let Some(down) = pending else {
-                tx.live_only();
-                return Some(false);
+                return None;
             };
             if input.cancelled {
                 tx.live_only();
