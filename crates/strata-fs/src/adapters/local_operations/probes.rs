@@ -369,21 +369,50 @@ pub async fn folder_was_deleted(path: &Path) -> bool {
     .is_ok_and(|deleted| *deleted)
 }
 
+/// A folder's child, as a typed name's completion lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Child {
+    pub name: String,
+    /// Whether it is a folder, or a link to one.
+    pub folder: bool,
+}
+
 pub async fn child_folders(
     dir: &Path,
     prefix: &str,
     include_hidden: bool,
     scanned: usize,
 ) -> Vec<String> {
+    let folders = children_named(dir, prefix, (include_hidden, true), scanned).await;
+    folders.into_iter().map(|child| child.name).collect()
+}
+
+/// The files and folders in `dir` whose names start with `prefix`, among its first `scanned`.
+pub async fn children(
+    dir: &Path,
+    prefix: &str,
+    include_hidden: bool,
+    scanned: usize,
+) -> Vec<Child> {
+    children_named(dir, prefix, (include_hidden, false), scanned).await
+}
+
+async fn children_named(
+    dir: &Path,
+    prefix: &str,
+    (include_hidden, folders_only): (bool, bool),
+    scanned: usize,
+) -> Vec<Child> {
     let (folder, prefix) = (dir.to_owned(), fold_for_search(prefix));
-    let kind = format!("folders named {prefix:?}…, hidden {include_hidden}, among {scanned}");
+    let what = if folders_only { "folders" } else { "children" };
+    let kind = format!("{what} named {prefix:?}…, hidden {include_hidden}, among {scanned}");
     mount_lanes::run_joined(dir, kind, move |progress, cancellable| {
         let real = folder.canonicalize().unwrap_or_else(|_| folder.clone());
         let Ok(hold) = file_activity::hold([&folder, &real], || {}) else {
             return Vec::new();
         };
         progress.begin_reading();
-        let mut names = Vec::new();
+        let mut children = Vec::new();
         let mut seen = 0;
         let listed = list_folder(&folder, &mut |chunk| {
             progress.beat();
@@ -413,14 +442,17 @@ pub async fn child_folders(
                     }
                     _ => false,
                 };
-                if is_folder {
-                    names.push(shown.into_owned());
+                if is_folder || !folders_only {
+                    children.push(Child {
+                        name: shown.into_owned(),
+                        folder: is_folder,
+                    });
                 }
             }
             ControlFlow::Continue(())
         });
         progress.answered(&listed);
-        names
+        children
     })
     .await
     .map_or_else(|_| Vec::new(), Arc::unwrap_or_clone)
