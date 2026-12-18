@@ -2,17 +2,15 @@
 
 //! [`LocationBarState`]: the bar's state, held by the host and reached by accessor.
 
-use std::any::Any;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use rune::{ScrollPos, ScrollSource, TextEdit, Tx};
 
-use super::completion::{Command, Completion, Out};
-use super::data::{Candidate, Completions};
 use super::intent::{LocationIntent, Via};
 use crate::contract::dnd::DropHover;
 use crate::scroll::{Bar, ScrollFeed};
+use crate::suggestions::{Candidate, Command, Completion, Completions, Out};
 
 /// How long the Copy path button says "Path copied" (Strata's 2 s).
 pub const COPIED_FOR: f64 = 2.0;
@@ -127,26 +125,6 @@ pub struct LocationBarState {
     pub(crate) pin: EndPin,
     pub(crate) bar: Bar,
     pub(crate) quiet_scroll: Rc<Cell<bool>>,
-    pub(crate) handler: HandlerSlot,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct HandlerSlot(Rc<RefCell<Option<Rc<dyn Any>>>>);
-
-impl HandlerSlot {
-    pub fn set<T: 'static>(&self, handler: T) {
-        *self.0.borrow_mut() = Some(Rc::new(handler));
-    }
-
-    pub fn get<T: Clone + 'static>(&self) -> Option<T> {
-        self.0.borrow().as_ref()?.downcast_ref::<T>().cloned()
-    }
-}
-
-impl std::fmt::Debug for HandlerSlot {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("HandlerSlot")
-    }
 }
 
 impl Default for LocationBarState {
@@ -172,7 +150,6 @@ impl Default for LocationBarState {
             pin: EndPin::new(),
             bar: Bar::new(),
             quiet_scroll: Rc::new(Cell::new(false)),
-            handler: HandlerSlot::default(),
         }
     }
 }
@@ -196,8 +173,8 @@ impl LocationBarState {
         self.completion.shown()
     }
 
-    pub(crate) fn suggestions_generation(&self) -> u64 {
-        self.completion.shown_generation()
+    pub(crate) fn completion(&self) -> &Completion {
+        &self.completion
     }
 
     /// Whether the suggestion list shows.

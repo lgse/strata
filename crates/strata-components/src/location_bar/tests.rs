@@ -98,7 +98,7 @@ fn state_machine_completions_copy_feedback_and_spring_timers() {
     );
     s.edit.replace_text("~/Do");
     let _ = s.edited();
-    let _ = s.command(completion::Command::Complete);
+    let _ = s.command(crate::suggestions::Command::Complete);
     assert!(s.choose(1).intents.contains(&LocationIntent::Submit {
         text: "~/Documents/".into()
     }));

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 use super::data::{Candidate, CompletionQuery};
+use super::list::HandlerSlot;
 
 #[cfg(test)]
 mod tests;
 
 /// A key the model handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Command {
+pub enum Command {
     /// Up, Down by one (wrapping), Page Up and Page Down by five.
     Step(i32),
     /// Down: steps while the list shows, reopens it otherwise.
@@ -20,10 +21,10 @@ pub(crate) enum Command {
 
 /// What the entry should do after a command or an arrival.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Out {
+pub struct Out {
     /// Replace the entry's text (and put the caret at its end), asking for no suggestions.
     pub text: Option<String>,
-    /// Submit this text.
+    /// A suggestion was taken with Enter or a press: submit this text.
     pub submit: Option<String>,
     /// Ask the host for suggestions.
     pub queries: Vec<CompletionQuery>,
@@ -53,7 +54,7 @@ struct Pending {
 
 /// The suggestions and the listing in flight.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Completion {
+pub struct Completion {
     generation: u64,
     /// The generation of the list shown.
     shown_generation: u64,
@@ -61,9 +62,11 @@ pub(crate) struct Completion {
     highlighted: Option<usize>,
     open: bool,
     pending: Option<Pending>,
+    pub(crate) handler: HandlerSlot,
 }
 
 impl Completion {
+    /// The suggestions held, shown or not.
     pub fn shown(&self) -> &[Candidate] {
         &self.shown
     }
@@ -73,6 +76,7 @@ impl Completion {
         self.shown_generation
     }
 
+    /// The highlighted suggestion.
     pub fn highlighted(&self) -> Option<usize> {
         self.highlighted.filter(|&i| i < self.shown.len())
     }
@@ -90,6 +94,7 @@ impl Completion {
         self.pending.is_some()
     }
 
+    /// The field's text changed to `text`: the query its host answers with [`Self::arrive`].
     pub fn request(&mut self, text: &str) -> CompletionQuery {
         self.generation = self.generation.wrapping_add(1);
         self.highlighted = None;
@@ -123,6 +128,8 @@ impl Completion {
         self.cancel()
     }
 
+    /// The host's answer to the query of `generation`, with the field holding `text`. `None`
+    /// when the answer is stale.
     pub fn arrive(
         &mut self,
         generation: u64,
@@ -170,6 +177,8 @@ impl Completion {
         self.shown = candidates;
     }
 
+    /// A key, with the field holding `text`. The second value is whether the key goes on to the
+    /// field; `relist` lets a key ask for the suggestions again.
     pub fn press(&mut self, command: Command, relist: bool, text: &str) -> (Out, bool) {
         let mut out = Out::default();
         if self.defer(command) {
@@ -210,6 +219,7 @@ impl Completion {
         (out, false)
     }
 
+    /// A press on suggestion `i`.
     pub fn choose(&mut self, i: usize) -> Option<Out> {
         let replacement = self.shown.get(i)?.replacement.clone();
         let cancelled = self.dismiss();

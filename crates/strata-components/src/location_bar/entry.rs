@@ -4,10 +4,10 @@ use rune::{El, Key, KeyEvent, PointerButton, Tx, row};
 use rune_kit::TextInput;
 use strata_kit::icons::IconName;
 
-use super::build::{Ctx, field_key, option_key, pressed_inside, route};
-use super::completion::Command;
+use super::build::{Ctx, field_key, route};
 use super::state::Polled;
 use crate::header;
+use crate::suggestions::{Command, SuggestionList, option_key, pressed_inside};
 
 pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
     let look = cx.look;
@@ -70,6 +70,28 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
             let polled = access(s).outside_press(pressed_inside(&p));
             route(&outside_emit, s, polled, tx);
         })
+}
+
+/// The suggestions under the entry's text box, `width` wide.
+pub(super) fn suggestions<S: 'static>(cx: &Ctx<'_, S>, width: f32, layer: &mut Vec<El>) {
+    let access = cx.access;
+    let emit = cx.emit.clone();
+    let anchor = field_key(cx.key);
+    SuggestionList::new(
+        cx.key,
+        &anchor,
+        cx.look,
+        cx.state.completion(),
+        move |s: &mut S, i, tx: &mut Tx| {
+            let polled = access(s).choose(i);
+            tx.blur();
+            route(&emit, s, polled, tx);
+        },
+    )
+    .label(cx.labels.suggestions.clone())
+    .width(width)
+    .on_any_press(move |s: &mut S, inside| access(s).set_popup_press(inside))
+    .build(layer);
 }
 
 fn entry_button<S: 'static>(cx: &Ctx<'_, S>, icon: IconName, suffix: &str, cancel: bool) -> El {

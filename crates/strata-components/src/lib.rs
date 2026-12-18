@@ -36,6 +36,8 @@ pub mod sheet_grid;
 pub mod sidebar;
 /// Inert view-shaped loading skeletons.
 pub mod skeleton;
+/// A text field's suggestion list and its model.
+pub mod suggestions;
 pub mod tabs;
 /// Thumbnail loading and rendering store.
 pub mod thumbnails;
