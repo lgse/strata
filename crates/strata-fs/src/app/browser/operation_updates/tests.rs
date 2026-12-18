@@ -120,7 +120,6 @@ fn reconciliation_bulk_transfer_trash_restore_and_deferred_rescan() {
         completed: entries.len(),
         total: entries.len(),
         restored_location: locations.last().cloned(),
-        source_location: None,
     });
     assert_eq!(browser.column_snapshot(0).expect("ok").count, entries.len());
     res(op_restored(res_id, locations.clone(), locations));

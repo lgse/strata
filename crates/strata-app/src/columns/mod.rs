@@ -248,12 +248,6 @@ impl Columns {
         self.state.reveal_active(look, tx);
     }
 
-    pub(crate) fn is_banding(&self, depth: usize) -> bool {
-        self.state
-            .column(depth)
-            .is_some_and(|column| column.collection.selection.is_banding())
-    }
-
     pub(crate) fn clear_selection(&mut self) {
         self.state.clear_selection(&self.listings);
     }

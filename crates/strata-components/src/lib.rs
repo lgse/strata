@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+pub mod basket_drawer;
 pub mod code_view;
 pub mod collection;
 /// Miller columns file view.

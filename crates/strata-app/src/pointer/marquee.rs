@@ -188,11 +188,6 @@ fn clear_at_press(app: &mut App, target: TargetKind, mods: Mods, tx: &mut Tx) ->
     if mods.ctrl || mods.shift {
         return false;
     }
-    if crate::tenxer::focused_listing_depth(app)
-        .is_some_and(|depth| crate::tenxer::focus_pointer_at(app, depth))
-    {
-        return false;
-    }
     if target == TargetKind::Columns {
         app.columns.clear_selection();
         if app.browser.location_at(1).is_some() {
@@ -283,7 +278,7 @@ fn end_origin(app: &mut App, (press, window): (OriginPress, Point), cancelled: b
         start: press.start,
         now: window,
     };
-    let _ = with_marquee(app, spec, tx, |m, _, cx| {
+    let changed = with_marquee(app, spec, tx, |m, _, cx| {
         if m.active() {
             if cancelled {
                 m.cancel(cx);
@@ -291,15 +286,14 @@ fn end_origin(app: &mut App, (press, window): (OriginPress, Point), cancelled: b
                 m.end(cx);
             }
         }
-    });
+    })
+    .unwrap_or(false);
     if let Some((src, st, _)) = target.parts_mut(app) {
         st.note_selection(src);
         st.hold_rest();
     }
-    target.sync_selection(app, tx);
-    if !cancelled {
-        let depth = crate::tenxer::focused_listing_depth(app);
-        crate::basket::on_pane_selection_edit(app, depth);
+    if changed || cancelled {
+        target.sync_selection(app, tx);
     }
 }
 

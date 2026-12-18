@@ -23,6 +23,8 @@ pub struct RowMarks {
     pub cut: bool,
     /// Copied to the clipboard: its icon is the copy mark at full opacity.
     pub copied: bool,
+    /// In the basket: its icon is the basket mark at full opacity.
+    pub staged: bool,
     /// Part of a drag in progress: drawn faded (`collection.drag.opacity`).
     pub dragging: bool,
     /// What Enter in the filter field opens: outlined in the accent.
@@ -51,7 +53,7 @@ pub struct RowState {
     pub provisional: bool,
     /// The cursor's entry.
     pub cursor: bool,
-    /// The cursor's entry, with the cursor outline showing in the active, focused collection.
+    /// The cursor's entry, with the cursor outline showing (keyboard mode, active column, focused).
     pub cursor_shown: bool,
     /// A drag hovering the collection would drop on this folder.
     pub drop_target: bool,

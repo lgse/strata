@@ -114,45 +114,6 @@ fn rect(h: &mut Offscreen, key: &str) -> [f32; 4] {
 }
 
 #[test]
-fn delete_explains_a_mixed_trash_and_local_selection() {
-    use crate::test_support::{
-        hosted_with_source,
-        remote::{RemoteFileSource, remote_file_entry},
-    };
-
-    let source = RemoteFileSource::new();
-    source.mark_mounted("trash:///");
-    source.set_listing(
-        "trash:///",
-        vec![remote_file_entry(
-            Location::uri("trash:///old.txt"),
-            "old.txt",
-        )],
-    );
-    hosted_with_source(
-        MODULE,
-        "delete_explains_a_mixed_trash_and_local_selection",
-        move || Rc::new(source),
-        |mut h| {
-            h.runtime().update(|a, tx| super::set_mode(a, true, tx));
-            let _local = open_and_focus(&mut h);
-            k(&mut h, " ");
-            let trash = Location::uri("trash:///");
-            h.app().open(trash.clone());
-            wait_loc(&mut h, &trash);
-            focus_listing(&mut h);
-            k(&mut h, " ");
-            k(&mut h, "d");
-            assert_eq!(
-                flash(&h).as_deref(),
-                Some("Some selected items are already in Trash")
-            );
-            assert!(all(&h.tree(), &|n| n["role"] == "dialog").is_empty());
-        },
-    );
-}
-
-#[test]
 fn tenxer_toggle_chords_navigation_sidebar_and_revisit() {
     in_own_process(
         &format!("{MODULE}::tenxer_toggle_chords_navigation_sidebar_and_revisit"),
@@ -317,7 +278,7 @@ fn tenxer_toggle_chords_navigation_sidebar_and_revisit() {
                 assert_mirrored_column_enter(&mut h);
             }
 
-            // 2. List revisit restores the Space selection alongside the cursor.
+            // 2. List revisit syncs load cursor.
             {
                 std::fs::write(
                     &file,
@@ -366,13 +327,7 @@ fn tenxer_toggle_chords_navigation_sidebar_and_revisit() {
                     .map(|(_, _, e)| shell::id_of(app, &e.location));
                 assert_eq!(vcur, bcur);
                 assert_eq!(named(&h).as_deref(), Some("aaa"));
-                assert_eq!(app.browser().filled_entries(0)[0].display_name, "aaa");
-                key(&mut h, Key::Escape);
-                k(&mut h, "h");
-                assert!(h.run_until(PATIENCE, |h| named(h).as_deref() == Some("pictures")));
-                k(&mut h, "l");
-                wait_loc(&mut h, &pics);
-                assert!(h.app().browser().selection_is_load_cursor());
+                assert!(app.browser().selection_is_load_cursor());
                 tap(&mut h, Key::Command('1'), mods(true, false));
                 assert!(h.app().browser().column_entry_counts(1).is_none());
             }
@@ -415,7 +370,6 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
         }));
         while h.turn() {}
     };
-    let mut selected = false;
     for enter_key in [
         Key::Text("l".into()),
         Key::Right,
@@ -427,18 +381,15 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
         assert!(h.run_until(PATIENCE, |h| {
             h.app().columns.active_depth() == 1 && focused_name(h).as_deref() == Some("a.txt")
         }));
-        assert_eq!(h.app().browser().selection_is_load_cursor(), !selected);
-        let before = if selected { vec![1] } else { vec![] };
-        assert_eq!(h.app().browser().filled_entries(1).len(), before.len());
+        assert!(h.app().browser().selection_is_load_cursor());
+        assert!(h.app().browser().filled_entries(1).is_empty());
         k(h, "j");
         assert_eq!(focused_name(h).as_deref(), Some("b.txt"));
-        assert_eq!(h.app().browser().selected_positions(1), before);
+        assert!(h.app().browser().selected_positions(1).is_empty());
         assert!(!h.app().browser().selection_is_load_cursor());
         k(h, " ");
         assert_eq!(focused_name(h).as_deref(), Some("c.txt"));
-        selected = !selected;
-        let after = if selected { vec![1] } else { vec![] };
-        assert_eq!(h.app().browser().selected_positions(1), after);
+        assert_eq!(h.app().browser().selected_positions(1), [1]);
         k(h, "h");
         assert!(h.run_until(PATIENCE, |h| {
             h.app().columns.active_depth() == 0 && h.app().browser().location_at(1).is_none()
@@ -450,7 +401,6 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
     k(h, " ");
     assert_eq!(focused_name(h).as_deref(), Some("b.txt"));
     assert_eq!(h.app().browser().selected_positions(1), [0]);
-    key(h, Key::Escape);
 
     k(h, "h");
     for enter_key in ["l", "o"] {

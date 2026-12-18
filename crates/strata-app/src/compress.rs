@@ -194,25 +194,14 @@ pub(crate) enum CompressAttempt {
     Started,
 }
 
-fn distinct_names(entries: &[FileEntry]) -> bool {
-    let mut seen = std::collections::HashSet::with_capacity(entries.len());
-    entries.iter().all(|entry| {
-        entry
-            .location
-            .file_name()
-            .is_some_and(|name| seen.insert(name))
-    })
-}
-
 pub(crate) fn open_for_focus(app: &mut App) -> CompressAttempt {
-    let entries = tenxer::transfer_targets(app);
+    let entries = tenxer::command_targets(app);
     if entries.is_empty() {
         return CompressAttempt::Nothing;
     }
-    if !distinct_names(&entries)
-        || entries
-            .iter()
-            .any(|entry| entry.location.native_path().is_none())
+    if entries
+        .iter()
+        .any(|entry| entry.location.native_path().is_none())
     {
         return CompressAttempt::Refused;
     }
@@ -221,12 +210,8 @@ pub(crate) fn open_for_focus(app: &mut App) -> CompressAttempt {
 }
 
 fn compress(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    let entries = match call.on {
-        On::Focus => tenxer::transfer_targets(app),
-        _ => target_entries(app, &call.on),
-    };
+    let entries = target_entries(app, &call.on);
     if !entries.is_empty()
-        && distinct_names(&entries)
         && entries
             .iter()
             .all(|entry| entry.location.native_path().is_some())

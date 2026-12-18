@@ -10,7 +10,9 @@ use strata_desktop::keys::{
 };
 use strata_fs::services::InvocationSource;
 
-use super::{ChordKind, arm_chord, bookmarks, cancel_chord, focused_listing_depth, go};
+use super::{
+    ChordKind, arm_chord, bookmarks, cancel_chord, command_targets, focused_listing_depth, go,
+};
 use crate::{
     App,
     archive::{self, Refused},
@@ -44,6 +46,7 @@ pub(super) fn handle_armed_chord(app: &mut App, press: &KeyPress, tx: &mut Tx) -
         ChordKind::Action => complete_action(app, press, tx),
         ChordKind::FolderAction => complete_folder_action(app, press, tx),
         ChordKind::Tabs => complete_tab(app, press, tx),
+        ChordKind::Basket => crate::basket::complete(app, press, tx),
         ChordKind::BookmarkSet | ChordKind::BookmarkGo => bookmarks::complete(app, kind, press, tx),
         ChordKind::PreviewTop => super::preview_keys::complete_top(app, press, tx),
     };
@@ -141,7 +144,7 @@ fn complete_copy(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
     } else {
         return false;
     };
-    let entries = super::transfer_targets(app);
+    let entries = command_targets(app);
     if !clipboard::copy_entries_text(app, &entries, names) {
         app.tenxer.flash.show(tr("Nothing to copy"), tx);
     }
@@ -210,7 +213,6 @@ pub(super) fn arm_actions(app: &mut App, folder_only: bool) {
                 (ACTIONS_EXTRACT, "Extract here"),
                 (ACTIONS_EXTRACT_TO, "Extract to\u{2026}"),
                 (ACTIONS_SIZE, "Calculate size"),
-                (ACTIONS_BASKET, "Open file basket"),
             ]
             .map(|(step, action)| (key_catalog::label(&Keys::One(step.shown())), tr(action))),
         );
@@ -241,8 +243,6 @@ fn complete_lettered_action(app: &mut App, press: &KeyPress, tx: &mut Tx) -> boo
         run_action_extract_to(app, tx);
     } else if press.is(ACTIONS_SIZE) {
         open_action_size(app, tx);
-    } else if press.is(ACTIONS_BASKET) {
-        crate::basket::open(app);
     } else {
         return false;
     }
@@ -332,7 +332,7 @@ fn complete_numbered_slot(
 
 /// The archives a chord extracts, or the flash saying why not; "Extract to" takes `one` only.
 fn extract_targets(app: &mut App, one: bool) -> Result<Vec<FileEntry>, &'static str> {
-    let entries = super::transfer_targets(app);
+    let entries = command_targets(app);
     if one && entries.len() > 1 {
         return Err("Extract one archive at a time");
     }

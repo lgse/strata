@@ -175,7 +175,7 @@ impl Part for Properties {
                 Stage::PropertiesCommand,
                 &[PROPERTIES.ignoring(Modifiers::SUPER_MASK)],
             )
-            .when(|_, at| !at.text())]),
+            .when(|_, at| !at.text() && !at.within(crate::basket::PART))]),
         Action::new("properties-size", size_command)
             .command(ACTIONS_SIZE)
             .keys(&[
@@ -236,21 +236,11 @@ fn command(app: &mut App, call: &Call<'_>, _tx: &mut Tx) -> Outcome {
 }
 
 fn show_focused(app: &mut App) -> Outcome {
-    if let Some((selected, depth)) = filter::targets::command_selection(app) {
+    if let Some((selected, depth)) = filter::targets::selected_with_depth(app) {
         if selected.is_empty() {
             return Outcome::Declined;
         }
         show_entries(app, selected, depth);
-        return Outcome::Ran;
-    }
-    if let Some(selected) = crate::basket::operation_targets(app, &On::Focus) {
-        if selected.len() > 1 {
-            show_selection(app, selected);
-        } else if let Some(entry) = selected.into_iter().next() {
-            let depth =
-                rename_depth_for(app, app.browser.focused_item().map(|(d, _, _)| d), &entry);
-            show_entry(app, entry, depth);
-        }
         return Outcome::Ran;
     }
     let selected = app.browser.selected_entries();
@@ -277,33 +267,13 @@ fn size_command(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
 /// Opens Properties for the selection, or for the keyboard-focused folder when nothing is
 /// selected; `false` when that folder has no size to show.
 pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
-    if let Some((selected, depth)) = filter::targets::command_selection(app) {
-        if !selected.is_empty() {
-            show_entries(app, selected, depth);
-            return true;
-        }
-        let folder = app
-            .browser
-            .location_at(depth)
-            .filter(|folder| !folder.is_recent_location());
-        let Some(folder) = folder else {
-            return false;
-        };
-        show_location(app, folder, Some(depth));
+    if let Some((selected, depth)) = filter::targets::selected_with_depth(app)
+        && !selected.is_empty()
+    {
+        show_entries(app, selected, depth);
         return true;
     }
     shell::publish(app);
-    if let Some(selected) = crate::basket::operation_targets(app, &On::Focus) {
-        if selected.len() > 1 {
-            show_selection(app, selected);
-            return true;
-        }
-        if let Some(entry) = selected.into_iter().next() {
-            let depth = rename_depth_for(app, focused_listing_depth(app), &entry);
-            show_entry(app, entry, depth);
-            return true;
-        }
-    }
     let Some(depth) = focused_listing_depth(app) else {
         return false;
     };
@@ -318,14 +288,6 @@ pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
     };
     show_location(app, folder, Some(depth));
     true
-}
-
-fn rename_depth_for(app: &App, depth: Option<usize>, entry: &FileEntry) -> Option<usize> {
-    depth.filter(|&d| {
-        app.browser
-            .resolve_entry_at(d, 0, &entry.location)
-            .is_some()
-    })
 }
 
 fn show_entries(app: &mut App, mut entries: Vec<FileEntry>, depth: usize) {

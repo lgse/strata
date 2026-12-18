@@ -1,6 +1,12 @@
 {
   "Basket": "Koszyk",
-  "File basket": "Koszyk plików",
+  "Add to basket": "Dodaj do koszyka",
+  "Take out of the basket": "Wyjmij z koszyka",
+  "Empty the basket": "Opróżnij koszyk",
+  "Close the basket": "Zamknij koszyk",
+  "Open the basket": "Otwórz koszyk",
+  "Basket items": "Elementy w koszyku",
+  "Drag files here, or choose Add to basket from a file or folder’s menu.": "Przeciągnij tu pliki albo wybierz „Dodaj do koszyka” z menu pliku lub folderu.",
   "%{keys} Shortcuts": "%{keys} Skróty",
   "%{keys} categories": "%{keys} kategorie",
   "%{keys} close": "%{keys} zamknij",

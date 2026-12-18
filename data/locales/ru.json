@@ -1,6 +1,12 @@
 {
   "Basket": "Подборка",
-  "File basket": "Подборка файлов",
+  "Add to basket": "Добавить в подборку",
+  "Take out of the basket": "Убрать из подборки",
+  "Empty the basket": "Очистить подборку",
+  "Close the basket": "Закрыть подборку",
+  "Open the basket": "Открыть подборку",
+  "Basket items": "Элементы подборки",
+  "Drag files here, or choose Add to basket from a file or folder’s menu.": "Перетащите файлы сюда или выберите «Добавить в подборку» в меню файла или папки.",
   "%{keys} Shortcuts": "%{keys} Комбинации клавиш",
   "%{keys} categories": "%{keys} категории",
   "%{keys} close": "%{keys} закрыть",

@@ -1,6 +1,12 @@
 {
   "Basket": "Giỏ",
-  "File basket": "Giỏ tệp",
+  "Add to basket": "Thêm vào giỏ",
+  "Take out of the basket": "Lấy ra khỏi giỏ",
+  "Empty the basket": "Dọn sạch giỏ",
+  "Close the basket": "Đóng giỏ",
+  "Open the basket": "Mở giỏ",
+  "Basket items": "Các mục trong giỏ",
+  "Drag files here, or choose Add to basket from a file or folder’s menu.": "Kéo tệp vào đây, hoặc chọn “Thêm vào giỏ” trong trình đơn của tệp hoặc thư mục.",
   "%{keys} Shortcuts": "%{keys} Phím tắt",
   "%{keys} categories": "%{keys} danh mục",
   "%{keys} close": "%{keys} đóng",

@@ -45,29 +45,19 @@ impl App {
         if crate::chooser::confirm_key_activation(self, (depth, position), how, tx) {
             return;
         }
-        let preserve = crate::tenxer::focus_pointer_at(self, depth);
-        match (how, preserve) {
-            (Activation::Key, true) if self.browser_is_on(depth, position) => {
-                self.browser.activate_focused_keeping_selection();
-            }
-            (Activation::Key, false) if self.browser_is_on(depth, position) => {
+        match how {
+            Activation::Key if self.browser_is_on(depth, position) => {
                 self.browser.activate_focused();
             }
-            (Activation::Key, true) => self.browser.activate_keeping_selection(depth, position),
-            (Activation::Key, false) => self.browser.activate(depth, position),
-            (_, preserve) => {
+            Activation::Key => self.browser.activate(depth, position),
+            _ => {
                 crate::preview::note_click_opening(self, depth, position);
-                let run = |app: &mut App| {
-                    if preserve {
-                        app.browser.activate_keeping_selection(depth, position);
-                    } else {
-                        app.browser.activate(depth, position);
-                    }
-                };
                 if let Some(hold) = self.columns.location_hold.take() {
-                    shell::tabs::navigate_held_location(self, hold, depth, tx, run);
+                    shell::tabs::navigate_held_location(self, hold, depth, tx, |app| {
+                        app.browser.activate(depth, position);
+                    });
                 } else {
-                    run(self);
+                    self.browser.activate(depth, position);
                 }
             }
         }
@@ -77,15 +67,8 @@ impl App {
         let Some(position) = self.columns.position(depth, id) else {
             return;
         };
-        let preserve = crate::tenxer::focus_pointer_at(self, depth);
         if self.browser_is_on(depth, position) {
-            if preserve {
-                self.browser.enter_focused_directory_keeping_selection();
-            } else {
-                self.browser.enter_focused_directory();
-            }
-        } else if preserve {
-            self.browser.activate_keeping_selection(depth, position);
+            self.browser.enter_focused_directory();
         } else {
             self.browser.activate(depth, position);
         }
@@ -117,11 +100,7 @@ impl App {
             return;
         }
         if let Some(position) = self.previewable_click_position(depth, id) {
-            if crate::tenxer::focus_pointer_at(self, depth) {
-                self.browser.preview_keeping_selection(depth, position);
-            } else {
-                self.browser.preview(depth, position);
-            }
+            self.browser.preview(depth, position);
             return;
         }
         if self.browser.location_at(depth + 1).is_some() {
@@ -150,27 +129,18 @@ impl App {
         commands::run(self, command, On::Place(entry.location), tx);
     }
 
-    fn reveal(&mut self, (depth, id): At, tx: &mut Tx) {
-        let Some(position) = self.columns.position(depth, id) else {
-            return;
-        };
-        let Some(entry) = self.browser.entry_at(depth, position) else {
+    fn reveal(&mut self, at: At, tx: &mut Tx) {
+        let Some(entry) = self.entry_at(at) else {
             return;
         };
         let Some(folder) = entry.location.parent() else {
             return;
         };
-        if let Some(open) = self.browser.open_depth(&folder) {
-            filter::clear_for_reveal(self, open, tx);
+        if let Some(depth) = self.browser.open_depth(&folder) {
+            filter::clear_for_reveal(self, depth, tx);
         }
         shell::publish(self);
-        if crate::tenxer::focus_pointer_at(self, depth)
-            && self.browser.location_at(depth).as_ref() == Some(&folder)
-        {
-            self.browser.place_cursor(depth, position, None);
-        } else {
-            self.browser.reveal_locations(folder, vec![entry.location]);
-        }
+        self.browser.reveal_locations(folder, vec![entry.location]);
         self.columns
             .follow_active(self.browser.active_depth(), &self.look, tx);
         tx.focus(super::VIEW, false);
@@ -228,7 +198,6 @@ impl App {
 pub(super) fn heard(app: &mut App, intent: ColumnsIntent, tx: &mut Tx) {
     if let ColumnsIntent::FolderPressStarted { depth, id } = intent {
         if !app.columns.shows_hits(depth) {
-            crate::basket::defer_reconcile(app);
             app.columns.location_hold = Some(shell::tabs::hold_location(app));
             if let Some(position) = app.columns.position(depth, id) {
                 crate::preview::note_press_opening(app, depth, position);
@@ -267,21 +236,13 @@ pub(super) fn heard(app: &mut App, intent: ColumnsIntent, tx: &mut Tx) {
         ColumnsIntent::EnterFolder { depth, id } => app.enter(depth, id),
         ColumnsIntent::CloseFrom(depth) => app.browser.close_column(depth),
         // The user picked among a filter's results: Enter follows the pick from now on.
-        ColumnsIntent::Cursor { depth, .. }
+        ColumnsIntent::Cursor { depth, .. } | ColumnsIntent::Selection { depth }
             if app.columns.shows_hits(depth) || filter::shows_in_place(app, depth) =>
         {
             filter::picked(app);
         }
-        ColumnsIntent::Selection { depth } => {
-            if app.columns.shows_hits(depth) || filter::shows_in_place(app, depth) {
-                filter::picked(app);
-            }
-            if !app.columns.is_banding(depth) {
-                crate::basket::on_pane_selection_edit(app, Some(depth));
-            }
-        }
         // Published above, and with it the active column a key moved the keyboard to.
-        ColumnsIntent::Cursor { .. } => {}
+        ColumnsIntent::Cursor { .. } | ColumnsIntent::Selection { .. } => {}
         ColumnsIntent::Active { depth } => {
             // A press's selection handover can focus the pressed column in the browser
             // while the view's active column stays put, so `publish` never re-points it.
@@ -456,10 +417,6 @@ pub(super) fn clicked_open(app: &mut App, (depth, id): At, tx: &mut Tx) {
     }
     if let Some(position) = app.columns.position(depth, id) {
         crate::preview::note_click_opening(app, depth, position);
-        if crate::tenxer::focus_pointer_at(app, depth) {
-            app.browser.activate_keeping_selection(depth, position);
-        } else {
-            app.browser.activate(depth, position);
-        }
+        app.browser.activate(depth, position);
     }
 }

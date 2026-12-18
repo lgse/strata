@@ -1,7 +1,0 @@
-diff --git a/crates/strata-app/src/tenxer/verbs.rs b/crates/strata-app/src/tenxer/verbs.rs
---- a/crates/strata-app/src/tenxer/verbs.rs
-+++ b/crates/strata-app/src/tenxer/verbs.rs
-@@ -112,2 +112,3 @@
- fn delete_targets(app: &mut App, permanent: bool, tx: &mut Tx) {
-+    crate::basket::clear_selection(app);
-     let refusal = match trash::confirm_tenxer_delete(app, permanent) {

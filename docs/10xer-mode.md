@@ -47,10 +47,10 @@ stay saved. While the mode is on they are unused, and those Settings rows show
 **Mirror columns selection** stays in effect and drives the Columns cursor.
 
 Leaving the mode clears footer prompts (including typed credentials), chords,
-find highlights, retained filters/search results, a keyboard folder peek,
-any active cross-folder selection (closing the file basket if open), and preview
-keyboard ownership in every open browser window. It leaves any Miller column
-already opened and any open preview intact. Default **Ctrl+F** again follows
+find highlights, retained filters/search results, a keyboard folder peek, and
+preview keyboard ownership in every open browser window. It leaves the ordinary
+listing's filled selection, any Miller column already opened, and any open preview
+intact. Default **Ctrl+F** again follows
 the saved **Include subfolders** preference; a previous **s** search does not
 force it to recurse.
 
@@ -194,45 +194,14 @@ parent.
 
 ## Selection
 
-In a folder, press **Space** (or **Ctrl+click**) to mark an item; **Space**
-also moves the cursor down. Open another folder and mark items there too. The
-number in the upper right counts marked items across folders and tabs in this
-window. Click it or press **; b** to review the
-[file basket](keyboard-navigation.md#file-basket) and see each original folder.
-Return to a marked file and press **Space** (or **Ctrl+click**) to unmark it.
-While marks are active, visiting another tab projects the window’s marked items
-into the active folder. The header shows the count immediately; opening the
-basket starts the size calculation.
-
-Plain mouse clicks in 10xer folder listings move cursor focus (and apply your
-configured click-to-open and single-click preview behavior) without clearing or
-collapsing marked items. Clicking empty space also preserves marks. Dragging a
-marked item drags the marked items in that pane; dragging an unmarked item drags
-that item alone without disturbing marks. **Ctrl+click**, **Shift+click**, and
-marquee drags edit marks explicitly.
-
-In Columns view, clicking a folder to open it keeps the files you marked
-inside it. To mark the folder itself, press **Space** or **Ctrl+click** on it.
-The folder then covers its contents, so those files no longer appear separately.
-
-**Move to Trash** in a context menu asks for confirmation in every column.
-Right-click focuses the row without changing marks: a marked row acts on the
-group, and an unmarked row acts on that item alone.
-
-Press **y** or **Ctrl+C** to copy the group, **x** or **Ctrl+X** to cut it,
-then **p** to paste. Copying or cutting clears the selection and leaves the
-clipboard marks. **d** or **Delete** asks before moving the group to Trash.
-Cancelling keeps the selection. **Esc** clears the group once other active
-interactions have closed. Visual ranges and search results keep their own
-Space behavior.
-
+**Space** toggles the keyboard cursor, not pointer hover, and does not preview.
 **i** toggles a file's preview without moving focus; in List and Columns,
 **l** / **→** enter it. On a directory **i** opens a column or toggles folder
 peek.
 
 | Key | Action |
 | --- | --- |
-| **Space** | Toggle the focused item in the cross-folder selection and move down |
+| **Space** | Toggle the focused item and move down |
 | **v** / **V** | Visual select / visual unset |
 | **Ctrl+A** | Select all in the focused pane |
 | **Ctrl+R** | Invert the selection |
@@ -254,11 +223,10 @@ a pointer selection, **Ctrl+A**, **Ctrl+R**, or leaving 10xer mode also end the
 range. In an empty folder **v** / **V**, **Space**, **Ctrl+A**, and **Ctrl+R**
 flash `Nothing to select`.
 
-**v** / **V** are the keyboard range-selection keys. Shift+arrow keys and
+**v** / **V** are the only way to select a range. Shift+arrow keys and
 **Shift+PgUp** / **Shift+PgDn** do nothing in the listing; to select while paging,
 start a range and use **PgUp** / **PgDn** or **Ctrl+D** / **Ctrl+U** /
-**Ctrl+F** / **Ctrl+B**, which extend it like **j** / **k**. With the mouse,
-**Shift+click** and marquee drags also select ranges.
+**Ctrl+F** / **Ctrl+B**, which extend it like **j** / **k**.
 
 ### Escape precedence
 
@@ -332,7 +300,6 @@ cursor or **v** then motion → **y** / **x** → **h** / **l** / **g h** / **g 
 | **; c** | Compress the selection (or the focused item) |
 | **; e** / **; E** | Extract the archive here / to a folder typed in the footer |
 | **; s** | Calculate size of the selection, or the current folder |
-| **; b** | Open the file basket |
 | **.** / **Ctrl+H** / **Ctrl+.** | Show or hide hidden files |
 | **, a** / **, m** / **, s** / **, e** | Sort by name / modified / size / type. Shift reverses. |
 | **Ctrl+Z** | Undo the last file operation |
@@ -359,13 +326,12 @@ folder changes before the digit, it flashes `Folder changed` and runs nothing.
 
 **; t** opens a terminal in the keyboard-focused folder, the pane holding the
 cursor, whatever the cursor or selection is on. After the actions, the panel
-lists **; .**, this command, **; c**, **; e**, **; E**, **; s**, and **; b**. In Trash and other non-local places it flashes
+lists **; .**, this command, **; c**, **; e**, **; E**, and **; s**. In Trash and other non-local places it flashes
 `Can’t open a terminal here`. **Ctrl+Alt+T** in regular mode keeps its own rule and prefers a
 single selected folder.
 
 **; c** opens the Compress dialog for the fill, or the cursor item when nothing
-is filled; items without a local path or with duplicate names across folders
-flash `Can’t compress these items`.
+is filled; items without a local path flash `Can’t compress these items`.
 **; e** extracts the fill, or the cursor item when nothing is filled, as the
 context menu's **Extract here** does: each archive beside itself, one after
 another, with the results selected (see [Several archives at
@@ -415,12 +381,8 @@ one afterwards reverses what is actually applied. **.** / **Ctrl+H** /
 **Ctrl+.** change the saved hidden-files preference in every window, including
 over **f** results; clearing a filter never reveals hidden files on its own.
 
-**y** / **x** / **d** / **D** / **M** / **C** / **c c** / **c n** / **Alt+Enter** use the
-active cross-folder selection in folder listings; without one, they take
-the focused pane's fill or its cursor item when nothing is filled. **; s** also
-uses the active cross-folder selection when present, or the focused pane's fill,
-and falls back to the keyboard-focused folder when nothing is filled. Search
-results use their own selection. A
+**y** / **x** / **d** / **c c** / **c n** take the focused pane's fill, or its
+cursor item when nothing is filled, including on **f** and **s** results. A
 hovered row, a parent folder, and a Miller column's open-path marker are never
 targets. **y** and **Ctrl+C** show the copy icon on those items, and **x** and
 **Ctrl+X** show scissors; cut wins when both could apply. The marks follow
@@ -491,6 +453,62 @@ window prevents an older lookup from opening a chooser over the new interaction.
 Unreadable files and broken links flash an error instead of guessing a type from
 the first item, and so does a selection no application can open. An empty
 folder flashes `Nothing to open`.
+
+## Basket
+
+The basket sets files and folders aside from any number of folders so they can
+be copied or moved together. It is its own container: **Space**, **v** and the
+fill stay per folder as before, and adding to the basket leaves them alone. Each
+window has one basket, it holds references only, and it is empty again when the
+window closes. How it shares the window is in
+[keyboard navigation](keyboard-navigation.md#basket).
+
+From the listing, press **b**, then a second key. The footer shows **b-** and
+the panel over it lists what the basket can do as it stands. Escape cancels the
+chord; text fields, menus, and file-chooser requests do not arm it.
+
+| Chord | Action |
+| --- | --- |
+| **b b** | Add the selection (or the focused item) to the basket |
+| **b p** / **b m** | Copy / move everything in the basket into the keyboard-focused folder, where **p** would paste |
+| **b C** / **b M** | Copy / move everything in the basket to a folder typed in the footer |
+| **b l** | Show the basket's drawer and move the keys into it |
+| **b 1**–**b 9** | Take that item out of the basket, numbered as the drawer lists them |
+| **b X** | Empty the basket |
+
+**b b** flashes `Added to basket: 3 items`. An item already there, or inside a
+folder already there, is skipped (`Already in the basket`), and a folder taken
+in replaces what the basket held from inside it. Items in Trash are refused
+(`Items in Trash can’t go in the basket`), and an empty folder flashes
+`Nothing to add`. A row in the basket shows the basket mark in place of its
+icon in every listing that shows it.
+
+A copy leaves the basket as it is, so the same items can go to several folders.
+A move takes each item out as it lands, and an item that is renamed, moved,
+trashed or deleted any other way leaves the basket too. Name conflicts ask as
+they do for a paste. With nothing in the basket, **b p** / **b m** / **b C** /
+**b M** / **b X** flash `The basket is empty`; where a paste cannot land,
+**b p** / **b m** flash `The basket can’t be copied or moved here`. A number
+with no item flashes `No such item in the basket`.
+
+While the drawer has the keys, an accent bar runs across the top of its header.
+
+| Key | In the drawer |
+| --- | --- |
+| **j** / **k**, **↓** / **↑** | Move through the items |
+| **Shift+↓** / **Shift+↑** | Extend the selection |
+| **Enter** | Show the item in its folder |
+| **d** / **Delete** | Take the selected items (or the focused one) out. Nothing is trashed. |
+| **b** | The basket chord, as from the listing; **b b** still adds from the listing |
+| **Tab** / **Shift+Tab** | Move to the drawer's buttons and back |
+| **h** / **←** / **Backspace** | Return the keys to the files; the drawer stays open |
+| **Esc** | Narrow a selection of several items to the focused one; otherwise close the drawer |
+
+Every other plain key is swallowed there, so no listing verb runs on the files
+behind the drawer; window commands on **Ctrl** and **Alt** still work.
+**Ctrl+Alt+B** shows the drawer and moves into it from anywhere, and closes it
+from inside. The drawer takes the preview's place while it is open: **i**, or
+**l** / **→** on a file, closes it and shows the preview again.
 
 ## Places
 
@@ -844,6 +862,7 @@ These GUI conventions stay available alongside the Yazi verbs:
 | **Ctrl+1** / **2** / **3** | Columns / Icons / List |
 | **Ctrl+Shift+N** | New folder |
 | **Ctrl+Alt+N** | New folder containing the selection |
+| **Ctrl+Alt+B** | Show or hide the [basket](#basket) |
 | **Alt+Enter** | Properties |
 | **Menu** / **Shift+F10** | Context menu |
 | **Ctrl++** / **Ctrl+−** / **Ctrl+0** | Text size |

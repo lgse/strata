@@ -11,7 +11,7 @@ use strata_kit::slots::collection::{
 
 use super::super::*;
 use crate::collection::element::{DropOver, Slot};
-use crate::collection::pointer::{ClickCount, ClickModes, PointerSelection, PointerSettings};
+use crate::collection::pointer::{ClickCount, ClickModes, PointerSettings};
 use crate::collection::selection::Listing;
 use crate::contract::{EntryId, EntryKind, EntrySource, ListEntry, ListSource, Point};
 use crate::scroll::Autoscroll;
@@ -52,7 +52,6 @@ struct Host {
     height: f32,
     on_other_press: Option<fn(&mut Host, &mut Tx)>,
     pointer: PointerSettings,
-    focus_depth: Option<usize>,
 }
 
 fn listing(depth: u64) -> ListSource {
@@ -82,13 +81,7 @@ fn view_of(built: Rc<Cell<usize>>) -> ColumnsView<Host> {
             look: &s.look,
         },
     )
-    .pointer_for(|s, depth| {
-        if s.focus_depth == Some(depth) {
-            s.pointer.selection(PointerSelection::Focus)
-        } else {
-            s.pointer
-        }
-    })
+    .pointer_settings(|s: &Host| s.pointer)
     .collection(move |_, _, c| {
         let built = built.clone();
         c.before_keys(|s: &mut Host, _, _| s.takes_keys)
@@ -117,7 +110,6 @@ fn make_rt(
         height: H,
         on_other_press: None,
         pointer: PointerSettings::default(),
-        focus_depth: None,
     };
     let mut tx = Tx::default();
     for d in 0..cols {
@@ -761,49 +753,4 @@ fn replace_with_empty_sources_resets_active_and_targeted() {
     assert_eq!(columns.active(), 2);
     columns.replace(&Sources(vec![]), 0, &|_| None, &look, &mut tx);
     assert_eq!((columns.active(), columns.targeted()), (0, 0));
-}
-
-#[test]
-fn blank_click_uses_the_target_columns_pointer_mode() {
-    let mut rt = make_rt(2, W, Look::fallback(false), Some(0), false);
-    rt.update(|s, _| {
-        s.focus_depth = Some(1);
-        let first = &mut s.columns.column_mut(0).unwrap().collection;
-        first.selection.select_only(&s.sources.0[0], 3);
-    });
-    rt.frame(DT);
-    click_empty(&mut rt, 1);
-    assert_eq!(rt.state.columns.active(), 1);
-    let second = &rt.state.columns.column(1).unwrap().collection;
-    assert_eq!(second.selection.cursor(), Some(EntryId::new(101)));
-    assert!(second.selection.is_empty());
-    assert_eq!(
-        rt.state
-            .columns
-            .column(0)
-            .unwrap()
-            .collection
-            .selection
-            .len(),
-        1
-    );
-
-    rt.update(|s, tx| {
-        let second = &mut s.columns.column_mut(1).unwrap().collection;
-        second.selection.select_only(&s.sources.0[1], 3);
-        s.columns.set_active(0, &s.look, tx);
-    });
-    rt.frame(DT);
-    click_empty(&mut rt, 1);
-    let second = &rt.state.columns.column(1).unwrap().collection;
-    assert_eq!(second.selection.cursor(), Some(EntryId::new(104)));
-    assert_eq!(second.selection.len(), 1);
-
-    click_empty(&mut rt, 0);
-    assert_eq!(rt.state.columns.active(), 0);
-    let first = &rt.state.columns.column(0).unwrap().collection;
-    assert_eq!(
-        first.selection.selected_ids(&rt.state.sources.0[0]),
-        [EntryId::new(1)]
-    );
 }

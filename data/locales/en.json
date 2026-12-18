@@ -1,6 +1,12 @@
 {
   "Basket": "Basket",
-  "File basket": "File basket",
+  "Add to basket": "Add to basket",
+  "Take out of the basket": "Take out of the basket",
+  "Empty the basket": "Empty the basket",
+  "Close the basket": "Close the basket",
+  "Open the basket": "Open the basket",
+  "Basket items": "Basket items",
+  "Drag files here, or choose Add to basket from a file or folder’s menu.": "Drag files here, or choose Add to basket from a file or folder’s menu.",
   "%{keys} Shortcuts": "%{keys} Shortcuts",
   "%{keys} categories": "%{keys} categories",
   "%{keys} close": "%{keys} close",

@@ -1,6 +1,5 @@
 {"scenario":"escape-cancels-file-drag","modes":["columns","icons","list"],"variants":[{"id":"ordinary","prefs":{"tenxer_mode":false}},{"id":"tenxer","prefs":{"tenxer_mode":true}},{"id":"preview","modes":["columns"]},{"id":"before-target","modes":["columns"]}],"cost":{"columns-ordinary":1.2,"icons-ordinary":1.1,"list-ordinary":1.1,"columns-tenxer":1.1,"icons-tenxer":1.1,"list-tenxer":1.1,"columns-preview":1.2,"columns-before-target":1.2},"quality":{"impact":3,"coverage":3,"criticality":4,"diagnostic":4,"score":33,"note":"Escape cancels file drag without moving, keeping selection and preview; release-outside-cancels-drag covers only the release route"}}
-{"select":{"entry":"todo.txt","dir":"$root"},"variants":["ordinary","preview","before-target"]}
-{"click":{"entry":"todo.txt","dir":"$root"},"mods":["ctrl"],"variants":["tenxer"]}
+{"select":{"entry":"todo.txt","dir":"$root"}}
 {"wait":{"selected":["todo.txt"],"dir":"$root"},"message":"the drag source to be selected"}
 {"fs":{"path":".","remember":"before"}}
 {"key":"space","variants":["preview"]}
@@ -19,8 +18,7 @@
 {"wait":{"preview":null},"variants":["preview"],"message":"a later Escape without a drag still closes the preview"}
 {"key":"Escape"}
 {"wait":{"selected":[],"dir":"$root"},"message":"a later Escape without a drag still clears the selection"}
-{"select":{"entry":"todo.txt","dir":"$root"},"variants":["ordinary","preview","before-target"]}
-{"click":{"entry":"todo.txt","dir":"$root"},"mods":["ctrl"],"variants":["tenxer"]}
+{"select":{"entry":"todo.txt","dir":"$root"}}
 {"wait":{"selected":["todo.txt"],"dir":"$root"},"message":"the file can be selected for another drag"}
 {"drag":{"from":{"entry":"todo.txt","dir":"$root"},"to":{"entry":"archive","dir":"$root"}}}
 {"fs":{"path":"archive/todo.txt","text":"todo\n"},"message":"an ordinary drag still moves the file after cancellation"}

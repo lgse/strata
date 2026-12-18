@@ -574,7 +574,7 @@ pub(crate) fn files_boundary(app: &App) -> &'static str {
     }
 }
 
-/// Under the header: the sidebar, then the files.
+/// Under the header: the sidebar, then the files, then the basket's drawer while it is open.
 fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     let body = col()
         .key("body")
@@ -606,7 +606,8 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .children(sidebar)
-        .child(files);
+        .child(files)
+        .children(crate::basket::panel(app));
     body.child(beside)
 }
 

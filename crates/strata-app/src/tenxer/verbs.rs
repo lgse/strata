@@ -94,7 +94,7 @@ fn paste(app: &mut App, focus: ConflictFocus, tx: &mut Tx) {
 }
 
 fn restore_targets(app: &mut App, tx: &mut Tx) {
-    let entries = super::transfer_targets(app);
+    let entries = super::command_targets(app);
     let refusal = if entries.is_empty() {
         "Nothing to restore"
     } else if !entries
@@ -110,12 +110,9 @@ fn restore_targets(app: &mut App, tx: &mut Tx) {
 }
 
 fn delete_targets(app: &mut App, permanent: bool, tx: &mut Tx) {
-    let refusal = match trash::confirm_tenxer_delete(app, permanent) {
-        Ok(()) => return,
-        Err(trash::DeleteRefusal::Nothing) => "Nothing to delete",
-        Err(trash::DeleteRefusal::MixedTrash) => "Some selected items are already in Trash",
-    };
-    app.tenxer.flash.show(tr(refusal), tx);
+    if !trash::confirm_tenxer_delete(app, permanent) {
+        app.tenxer.flash.show(tr("Nothing to delete"), tx);
+    }
 }
 
 fn open_with_targets(app: &mut App, tx: &mut Tx) {

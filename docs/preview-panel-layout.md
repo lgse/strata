@@ -10,13 +10,15 @@ geometry manually with captures; do not add layout assertions.
 ## Window split
 
 `crates/strata-app/src/shell.rs` composes the window content from the sidebar slot,
-the active browser view slot (Columns, Icons, or List), and the preview drawer slot:
+the active browser view slot (Columns, Icons, or List), the preview drawer slot,
+and, while it is open, the [basket drawer](#basket-drawer):
 
 ```text
 window body
 ├─ sidebar slot (full, compact rail, or hidden)
 ├─ view slot (Columns, Icons, or List)
-└─ drawer slot (preview drawer, divider, and reserved space)
+├─ drawer slot (preview drawer, divider, and reserved space)
+└─ basket drawer (only while open; the drawer slot is then empty)
 ```
 
 Only the file views absorb window width changes, so the preview keeps its width.
@@ -206,6 +208,25 @@ Before the first preview in a window the drawer is not dismissed, so the first
 keyboard mirror onto a previewable file opens it when single-click previews are
 on.
 
+## Basket drawer
+
+The [basket](keyboard-navigation.md#basket) lists what it holds in a drawer of
+its own, 320 px wide (`basket_drawer::WIDTH`), at the window's trailing edge. The
+two drawers never show side by side: while the basket drawer is open it covers
+the preview.
+
+| Rule | Effect |
+| --- | --- |
+| The basket drawer opens | The preview drawer, its divider, and any reserved Columns slot take no width, in every view. The preview's content is suspended as it is in a window too narrow to show it; its state (enabled, dismissed, the reservation) is kept. |
+| The basket drawer closes | The preview slot comes back as it was: an enabled preview shows the selection again and a Columns reservation returns. |
+| A preview command while covered (**Space**, **i**, **l** / **Right** onto a file, **Quick preview**, the header's preview button) | Closes the basket drawer first. If a preview or a reservation was hidden under it, that is all the command does; otherwise it then opens the preview as usual. |
+| Column maximum and sidebar rail | Computed as with no preview: the covered slot reserves nothing, and the 320 px come out of the file view. |
+| Motion | The basket drawer opens and closes at once, with no slide. |
+
+The basket drawer does not close when the selection changes, when another folder
+opens, or when the tab changes; only its own controls, **Ctrl+Alt+B**, **Esc**
+inside it, and a preview command close it. A file chooser has no basket drawer.
+
 ## Icons and List
 
 Icons reserves the slot while the drawer is enabled so the grid does not reflow
@@ -249,6 +270,7 @@ instead.
 | Reservation survives closing; Appearance releases it | `tests/qa/scenarios/quick_preview/columns-preview-reopens-after-closing.jsonl` |
 | Narrow windows shrink then hide the preview; the reserved slot asks for a wider window | `tests/qa/scenarios/quick_preview/narrow-window-keeps-last-column.jsonl`, `crates/strata-components/src/preview_drawer/` unit tests |
 | Peek strips reveal clipped columns | `tests/qa/scenarios/preview_session/peek-click-reveals-column.jsonl` |
+| The basket drawer covers the preview slot; a preview command takes it back | `crates/strata-components/src/preview_drawer/` and `crates/strata-app/src/basket/` unit tests, `tests/qa/scenarios/basket/basket-drawer-covers-preview.jsonl` |
 | Blank clicks and disabled controls in a showing preview keep the selection; the empty reserved slot clears; preview drags still marquee | `tests/qa/scenarios/background_selection/preview-blank-click-keeps-selection.jsonl`, `disabled-transport-click.jsonl`, `beside-last-column-clears.jsonl` |
 
 Scenarios that need several parent columns visible at once opt out of the

@@ -398,33 +398,3 @@ fn edge_scroll_throttling_stop_dead_animations_off_and_adapter() {
     let [_, _, w2, h2] = m.drawn_rect();
     assert!(w1 * h1 > 0.0 && m.band().is_some() && w2 * h2 == 0.0);
 }
-
-#[test]
-fn cancelling_a_replacement_band_restores_committed_marks() {
-    let mut f = fake(20);
-    let mut m = MarqueeMachine::new();
-    f.sel.toggle(&f.source, 2);
-    f.sel.toggle(&f.source, 9);
-    let before = f.sel.position(&f.source);
-    m.begin(at_row(4), Mods::default(), &mut f);
-    m.moved(at_row(7), &mut f);
-    assert_eq!(selected(&f), [4, 5, 6, 7]);
-    assert!(m.cancel(&mut f));
-    assert_eq!(f.sel.position(&f.source), before);
-    assert!(f.applied.last().unwrap().1.selection);
-}
-
-#[test]
-fn additive_and_toggle_bands_discard_provisional_cursor() {
-    for md in [mods(true, false), mods(false, true)] {
-        let mut f = fake(20);
-        let mut m = MarqueeMachine::new();
-        f.sel.auto_select(&f.source, 0);
-        assert!(f.sel.is_provisional());
-        m.begin(at_row(4), md, &mut f);
-        m.moved(at_row(6), &mut f);
-        m.end(&mut f);
-        assert!(!f.sel.is_provisional());
-        assert_eq!(selected(&f), [4, 5, 6]);
-    }
-}

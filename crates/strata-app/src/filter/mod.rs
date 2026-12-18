@@ -862,24 +862,18 @@ fn closed(app: &mut App) {
     app.columns.hold_header(None);
 }
 
-/// Displayed-row version of column `depth` while an in-place filter narrows it.
-pub(crate) fn in_place_version(app: &App, depth: usize) -> Option<(u64, u64)> {
-    let open = app.filter.open_in.as_ref()?;
-    if open.depth != depth
-        || !app.filter.state.is_open()
-        || app.filter.state.shows() != Shows::InPlace
-    {
-        return None;
-    }
-    let column = open.place.listing(app, depth)?;
-    column
-        .has_filter()
-        .then_some((app.filter.serial, column.key_version()))
-}
-
 /// Whether column `depth` currently narrows its loaded listing in place.
 pub(crate) fn shows_in_place(app: &App, depth: usize) -> bool {
-    in_place_version(app, depth).is_some()
+    let Some(open) = app.filter.open_in.as_ref() else {
+        return false;
+    };
+    open.depth == depth
+        && app.filter.state.is_open()
+        && app.filter.state.shows() == Shows::InPlace
+        && open
+            .place
+            .listing(app, depth)
+            .is_some_and(Column::has_filter)
 }
 
 /// Whether the active single-pane view (Icons or List) currently narrows its listing in place.
@@ -1469,7 +1463,7 @@ impl Part for Filter {
                 Stage::FilterAndLocationCommands,
                 &[FILTER.in_map(Map::Default)],
             )
-            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.within("preview"))]),
+            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.beside_files())]),
         Action::new("filter-dismiss", dismiss)
             .command(ESCAPE)
             .keys(&[

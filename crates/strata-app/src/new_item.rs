@@ -120,7 +120,7 @@ impl Part for NewItem {
                 Stage::FileCommands,
                 &[NEW_FOLDER_WITH_SELECTION.ignoring(Modifiers::empty())],
             )
-            .when(|_, at| !at.within("preview"))]),
+            .when(|_, at| !at.beside_files())]),
         // `inline_editing`: Escape gives up a naming that waits (`cancel_new_entry`).
         Action::new("new-item-cancel", cancelled)
             .command(ESCAPE)
@@ -224,22 +224,15 @@ fn begin(app: &mut App, on: &On, directory: bool, tx: &mut Tx) -> Outcome {
 }
 
 fn create_for_selection(app: &mut App, tx: &mut Tx) -> bool {
-    if filter::targets::command_selection(app).is_some() {
+    if filter::targets::selected(app).is_some() {
         return false;
     }
     let Some(depth) = column(app, &On::Focus) else {
         return false;
     };
-    let Some(parent) = app.browser.location_at(depth) else {
-        return false;
-    };
     shell::publish(app);
-    let entries = crate::basket::operation_targets(app, &On::Focus)
-        .unwrap_or_else(|| app.browser.filled_entries(depth));
-    let shares_parent = entries
-        .iter()
-        .all(|entry| entry.location.parent().as_ref() == Some(&parent));
-    !entries.is_empty() && shares_parent && begin_group(app, depth, &entries, tx)
+    let entries = app.browser.filled_entries(depth);
+    !entries.is_empty() && begin_group(app, depth, &entries, tx)
 }
 
 fn begin_group(app: &mut App, depth: usize, entries: &[FileEntry], tx: &mut Tx) -> bool {

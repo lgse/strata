@@ -452,7 +452,6 @@ fn cancel_emptying(app: &mut App, op_id: OpId) -> bool {
     app.trash.empty.progress.remove(op.op_id);
     app.browser.refresh_columns_at(&op.trash);
     crate::sidebar::refresh_trash(app);
-    crate::basket::broadcast_prune_missing_trash();
     app.browser.focus_active();
     true
 }
@@ -479,11 +478,6 @@ fn finished(
         return false;
     }
     crate::sidebar::refresh_trash(app);
-    if matches!(&result, Ok(outcome) if outcome.failed == 0) {
-        crate::basket::broadcast_forget_trash();
-    } else {
-        crate::basket::broadcast_prune_missing_trash();
-    }
     report_result(app, result);
     true
 }

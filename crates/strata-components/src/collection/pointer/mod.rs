@@ -13,7 +13,7 @@ mod tests;
 
 pub use adapter::PointerIntent;
 pub use machine::{ActivateBy, Button, Outcome, PointerMachine, Press, Release, Spot, Surface};
-pub use settings::{ClickCount, ClickModes, PointerSelection, PointerSettings};
+pub use settings::{ClickCount, ClickModes, PointerSettings};
 
 #[cfg(doc)]
 use crate::collection::selection::{Extend, Selection};

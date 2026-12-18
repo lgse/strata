@@ -710,13 +710,6 @@ impl Members {
         Some((first, last))
     }
 
-    /// Moves the current selection out, leaving an empty set for a replacement band.
-    pub(super) fn take_ids(&mut self) -> IdSet {
-        self.commit();
-        self.len = 0;
-        std::mem::take(&mut self.base)
-    }
-
     /// Selects exactly `ids`.
     pub(super) fn set_ids(&mut self, ids: IdSet) {
         self.len = ids.len();

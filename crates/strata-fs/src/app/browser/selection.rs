@@ -53,21 +53,6 @@ impl Browser {
         true
     }
 
-    /// Updates `depth`'s fill quietly, preserving its cursor and active column.
-    pub fn sync_pane_fill(&self, depth: usize, positions: &[usize]) -> bool {
-        let Some(focused) = self.state.borrow_mut().sync_pane_fill(depth, positions) else {
-            return false;
-        };
-        let positions = self.selected_positions(depth);
-        self.emit(BrowserEvent::SelectionSetChanged {
-            depth,
-            selection: SelectionUpdate::Positions(positions),
-            focused,
-            take_focus: false,
-        });
-        true
-    }
-
     /// `order` is the pane's displayed order, which an active visual range walks.
     pub fn set_preserve_fill_on_removal(&self, preserve: bool) {
         self.state

@@ -188,7 +188,7 @@ fn actions_for_targets(
     app: &mut App,
     choose: impl FnOnce(&ActionCatalog, &[ActionInput]) -> Vec<Rc<ActionHandle>>,
 ) -> NumberedActions {
-    let entries = tenxer::transfer_targets(app);
+    let entries = tenxer::command_targets(app);
     let parent = focused_folder(app).and_then(|location| location.native_path().map(PathBuf::from));
     let targets = entries.iter().map(|entry| entry.location.clone()).collect();
     let (inputs, paths) = match (inputs_for_entries(&entries), native_paths(&entries)) {

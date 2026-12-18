@@ -47,6 +47,8 @@ pub(crate) enum ChordKind {
     Action,
     FolderAction,
     Tabs,
+    /// `b`: the basket. Its options depend on what the basket holds (`basket::arm`).
+    Basket,
     BookmarkSet,
     BookmarkGo,
     /// `g` in a focused document or archive preview: `g` again goes to its top.
@@ -62,6 +64,7 @@ impl ChordKind {
             Self::Action => Keys::One(bindings::ACTIONS.shown()),
             Self::FolderAction => Keys::Chord(shown![bindings::ACTIONS, bindings::ACTIONS_FOLDER]),
             Self::Tabs => Keys::One(bindings::TAB_CHORD.shown()),
+            Self::Basket => Keys::One(bindings::BASKET.shown()),
             Self::BookmarkSet => Keys::One(bindings::BOOKMARK_SET.shown()),
             Self::BookmarkGo => Keys::One(bindings::BOOKMARK_GO.shown()),
         };
@@ -80,7 +83,7 @@ impl ChordKind {
                 step(bindings::COPY_AS_NAME, "Copy name"),
             ],
             Self::Sort => sort_options(),
-            Self::Action | Self::FolderAction | Self::BookmarkGo => Vec::new(),
+            Self::Action | Self::FolderAction | Self::BookmarkGo | Self::Basket => Vec::new(),
             Self::BookmarkSet => vec![(
                 key_catalog::label(&Keys::Letters(bindings::BOOKMARK_SET_LETTERS.step())),
                 tr("Save bookmark"),
@@ -217,7 +220,6 @@ impl Part for Tenxer {
             shell::live_keys(app);
             shell::sync_preserve_fill_on_removal(app, enabled);
             crate::preview::sync_media_keys(app);
-            changed = true;
         }
         if app.tenxer.was_enabled && !enabled {
             end_session(app, tx);
@@ -317,7 +319,6 @@ pub(crate) fn set_mode(app: &mut App, enabled: bool, tx: &mut Tx) {
 /// Ends an active 10xer session when leaving 10xer mode (`end_tenxer_session`).
 pub(crate) fn end_session(app: &mut App, tx: &mut Tx) {
     app.tenxer.was_enabled = false;
-    crate::basket::exit_tenxer(app);
     cancel_chord(app);
     crate::open_with::cancel_target_lookup(app);
     crate::peek::close(app);
@@ -347,13 +348,6 @@ pub(crate) fn shows(app: &App, mode: &str) -> bool {
     shell::shown_view(app).is_some_and(|view| (view.shows)(mode))
 }
 
-/// Whether column `depth` uses cursor-only plain pointer clicks (preserving marks).
-pub(crate) fn focus_pointer_at(app: &App, depth: usize) -> bool {
-    shell::preferences(app).tenxer_mode
-        && !app.browser.is_chooser_mode()
-        && !filter::targets::showing_at(app, depth)
-}
-
 pub(crate) fn focused_listing_depth(app: &App) -> Option<usize> {
     if shows(app, "columns") {
         Some(app.columns.active_depth())
@@ -364,15 +358,9 @@ pub(crate) fn focused_listing_depth(app: &App) -> Option<usize> {
     }
 }
 
-/// File operations that support sources from unrelated directories.
-pub(crate) fn transfer_targets(app: &mut App) -> Vec<FileEntry> {
-    crate::basket::operation_targets(app, &crate::commands::On::Focus)
-        .unwrap_or_else(|| command_targets(app))
-}
-
 pub(crate) fn command_targets(app: &mut App) -> Vec<FileEntry> {
     let tenxer = shell::preferences(app).tenxer_mode;
-    if let Some((results, _)) = filter::targets::command_selection(app) {
+    if let Some(results) = filter::targets::selected(app) {
         if !results.is_empty() || !tenxer {
             return results;
         }
@@ -391,7 +379,7 @@ pub(crate) fn command_targets(app: &mut App) -> Vec<FileEntry> {
 }
 
 pub(crate) fn focused_target(app: &mut App) -> Option<FileEntry> {
-    if filter::targets::command_selection(app).is_some() {
+    if filter::targets::selected(app).is_some() {
         return filter::targets::preview_result(app)
             .or_else(|| filter::targets::under_cursor(app))
             .map(|(_, entry)| entry);
@@ -423,12 +411,6 @@ pub(crate) fn run_collection_command(app: &mut App, command: Nav, tx: &mut Tx) -
     };
     handle.run(command);
     tick_shown_collection(app, tx);
-    // Sync keyboard mark edits immediately so queued commands see updated targets.
-    if matches!(command, Nav::SelectAll | Nav::Invert | Nav::Range(_))
-        || active_range(app).is_some()
-    {
-        crate::basket::on_pane_selection_edit(app, focused_listing_depth(app));
-    }
     true
 }
 

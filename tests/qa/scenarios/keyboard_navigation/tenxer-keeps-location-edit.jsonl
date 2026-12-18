@@ -1,6 +1,5 @@
 {"scenario":"tenxer-keeps-location-edit","modes":["columns"],"prefs":{"tenxer_mode":true,"type_to_search":true},"layout":"us","mutation":null,"known_bug":null,"cost":{"columns":0.6},"quality":{"impact":3,"coverage":3,"criticality":3,"diagnostic":4,"score":28,"note":"10xer Ctrl+L then q types into location, Ctrl+F stays shut; typed-path-navigates is the same route without 10xer on"}}
-{"click":{"entry":"readme.md"}}
-{"wait":{"focused":"readme.md"},"message":"keyboard focus to reach 'readme.md'"}
+{"select":{"entry":"readme.md"}}
 {"note":"entries","as":"names"}
 {"key":"ctrl+f"}
 {"wait":{"absent":{"field":true}},"message":"Ctrl+F does not open a filter while 10xer is on"}

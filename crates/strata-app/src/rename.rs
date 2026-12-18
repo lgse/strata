@@ -153,7 +153,7 @@ impl Part for Rename {
         .command(RENAME)
         .keys(&[
             Keys::at(Stage::InlineEditing, &[RENAME.in_map(Map::Default)])
-                .when(|_, at| !at.within("preview") && (at.filter() || !at.text())),
+                .when(|_, at| !at.beside_files() && (at.filter() || !at.text())),
         ])];
 
     fn keyboard(app: &App) -> Option<Holds> {
@@ -168,13 +168,7 @@ fn renamed(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
             let Some(view) = host(app) else {
                 return Outcome::Declined;
             };
-            if crate::tenxer::focus_pointer_at(app, depth) {
-                if let Some(position) = (view.rows.position)(app, (depth, id)) {
-                    app.browser.place_cursor(depth, position, None);
-                }
-            } else {
-                (view.rows.select_only)(app, (depth, id), tx);
-            }
+            (view.rows.select_only)(app, (depth, id), tx);
             shell::publish(app);
             begin_on(app, depth, id, tx);
             Outcome::Ran
@@ -291,7 +285,7 @@ fn begin_focused(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     new_item::cancel(app);
-    if crate::filter::targets::command_selection(app).is_some() {
+    if crate::filter::targets::selected(app).is_some() {
         return match crate::filter::targets::under_cursor(app) {
             Some((depth, entry)) => {
                 let naming = naming_of(&entry);

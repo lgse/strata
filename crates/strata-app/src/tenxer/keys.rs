@@ -79,7 +79,7 @@ fn in_tenxer_browser_tab(app: &App, at: &Situation) -> bool {
     !app.chooser.is_active()
         && shell::preferences(app).tenxer_mode
         && at.holds().is_none()
-        && !at.within("preview")
+        && !at.beside_files()
 }
 
 fn tenxer_tab_next(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
@@ -190,6 +190,11 @@ fn chrome_or_escape(
     }
     if in_tenxer_header(at)
         && let Some(outcome) = tenxer_header(app, input.press, tx)
+    {
+        return Some(outcome);
+    }
+    if at.within(crate::basket::PART)
+        && let Some(outcome) = crate::basket::in_drawer(app, input.press, tx)
     {
         return Some(outcome);
     }
@@ -333,7 +338,7 @@ fn listing_or_unbound(
         return Some(outcome);
     }
     if !in_view
-        && !at.within("preview")
+        && !at.beside_files()
         && let Some(outcome) = chrome_browser_keys(app, press, tx)
     {
         return Some(outcome);
@@ -358,7 +363,7 @@ fn chrome_browser_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<O
 }
 
 fn routes_typing_to_listing(in_view: bool, at: &Situation, press: &KeyPress) -> bool {
-    !in_view && !at.within("preview") && filter::is_typing_key(press)
+    !in_view && !at.beside_files() && filter::is_typing_key(press)
 }
 
 fn escape_ladder(app: &mut App, tx: &mut Tx) {
@@ -391,10 +396,7 @@ fn escape_in_listing(app: &mut App, tx: &mut Tx) -> bool {
         || clear_selection(app)
 }
 
-fn clear_selection(app: &mut App) -> bool {
-    if crate::basket::clear_selection(app) {
-        return true;
-    }
+fn clear_selection(app: &App) -> bool {
     !crate::chooser::tenxer::keeps_load_cursor(app) && app.browser.clear_active_selection()
 }
 
@@ -403,9 +405,6 @@ fn end_results_range(app: &App) -> bool {
 }
 
 pub(super) fn listing_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
-    if press.is(SPACE) && crate::basket::toggle(app, tx) {
-        return Some(Outcome::Ran);
-    }
     if press.is(PREVIEW) {
         preview_at_cursor(app, tx);
         return Some(Outcome::Ran);
@@ -442,10 +441,17 @@ fn file_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
         arm_default_chord(app, ChordKind::Copy);
     } else if arms_tab_chord(app, press) {
         arm_default_chord(app, ChordKind::Tabs);
+    } else if arms_basket_chord(app, press) {
+        crate::basket::arm(app);
     } else {
         return None;
     }
     Some(Outcome::Ran)
+}
+
+/// `b` arms the basket chord outside a chooser, which has no basket.
+fn arms_basket_chord(app: &App, press: &KeyPress) -> bool {
+    press.is(BASKET) && !app.chooser.is_active()
 }
 
 /// `t` arms the tab chord outside a chooser, which has no tabs (`tenxer_file_keys`).
@@ -521,7 +527,7 @@ fn enters_open_column_key(app: &App, press: &KeyPress) -> bool {
 fn enter_open_column_folder(app: &App, press: &KeyPress) -> bool {
     if !enters_open_column_key(app, press)
         || !shows(app, "columns")
-        || filter::targets::results_focused(app)
+        || filter::targets::selected(app).is_some()
     {
         return false;
     }
@@ -538,7 +544,8 @@ fn enter_open_column_folder(app: &App, press: &KeyPress) -> bool {
 
 fn cursor_for_preview(app: &App) -> Option<(usize, FileEntry)> {
     let depth = super::focused_listing_depth(app)?;
-    if filter::targets::showing_at(app, depth) {
+    if filter::targets::selected_with_depth(app).is_some_and(|(_, hits_depth)| hits_depth == depth)
+    {
         return filter::targets::under_cursor(app);
     }
     app.browser.cursor_entry(depth).map(|entry| (depth, entry))
@@ -565,7 +572,7 @@ fn preview_at_cursor(app: &mut App, tx: &mut Tx) {
 }
 
 fn enter_or_open_folder(app: &mut App, tx: &mut Tx) {
-    let search = filter::targets::results_focused(app);
+    let search = filter::targets::selected(app).is_some();
     let entry = if search {
         filter::targets::under_cursor(app).map(|(_, entry)| entry)
     } else {
@@ -623,7 +630,9 @@ fn swallowed_on_hits(app: &App, press: &KeyPress) -> bool {
 
 fn mapped_collection_command(app: &App, press: &KeyPress) -> Option<Nav> {
     if press.is(SELECT_ALL) {
-        return (!filter::targets::results_focused(app)).then_some(Nav::SelectAll);
+        return filter::targets::selected(app)
+            .is_none()
+            .then_some(Nav::SelectAll);
     }
     const MAPPED: [(key_catalog::Command, Nav); 12] = [
         (VISUAL_SELECT, Nav::Range(RangeKind::Select)),

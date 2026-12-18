@@ -61,7 +61,6 @@ struct Model {
     provisional: bool,
     gesture: Gesture,
     base: BTreeSet<EntryId>,
-    replaced: BTreeSet<EntryId>,
     covered: BTreeSet<EntryId>,
     flipped: BTreeSet<EntryId>,
     removal: Option<Removal>,
@@ -162,13 +161,11 @@ impl Model {
         self.sel.clear();
     }
     fn begin_band(&mut self, mode: BandMode) {
-        if std::mem::take(&mut self.provisional) {
+        if mode == BandMode::Replace {
             self.sel.clear();
         }
-        if mode == BandMode::Replace {
-            self.replaced = std::mem::take(&mut self.sel);
-        }
-        (self.base, self.gesture) = (self.sel.clone(), Gesture::Band(mode));
+        (self.base, self.gesture, self.provisional) =
+            (self.sel.clone(), Gesture::Band(mode), false);
         self.covered.clear();
         self.flipped.clear();
     }
@@ -210,12 +207,8 @@ impl Model {
         }
     }
     fn cancel_band(&mut self) {
-        if let Gesture::Band(mode) = self.gesture {
-            self.sel = match mode {
-                BandMode::Replace => self.replaced.clone(),
-                _ => self.base.clone(),
-            };
-            self.gesture = Gesture::None;
+        if matches!(self.gesture, Gesture::Band(_)) {
+            (self.gesture, self.sel) = (Gesture::None, self.base.clone());
         }
     }
     fn before_removal(&mut self, before: &ListSource, gone: BTreeSet<EntryId>) {
@@ -253,7 +246,6 @@ impl Model {
         for set in [
             &mut self.sel,
             &mut self.base,
-            &mut self.replaced,
             &mut self.covered,
             &mut self.flipped,
         ] {
@@ -295,7 +287,6 @@ impl Model {
         for set in [
             &mut self.sel,
             &mut self.base,
-            &mut self.replaced,
             &mut self.covered,
             &mut self.flipped,
         ] {

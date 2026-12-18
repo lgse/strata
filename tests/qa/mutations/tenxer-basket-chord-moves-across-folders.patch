@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/basket/keys.rs b/crates/strata-app/src/basket/keys.rs
+--- a/crates/strata-app/src/basket/keys.rs
++++ b/crates/strata-app/src/basket/keys.rs
+@@ -178,7 +178,7 @@
+ 
+ /// `d` and Delete, the listing's trash keys, only take rows out here.
+ fn takes_out(press: &KeyPress) -> bool {
+-    press.is(MOVE_TO_TRASH) || press.is(MOVE_TO_TRASH.in_map(Map::Default))
++    press.is(MOVE_TO_TRASH) && press.is(MOVE_TO_TRASH.in_map(Map::Default))
+ }
+ 
+ /// The keys the drawer's list and buttons read themselves: moving, extending, activating.

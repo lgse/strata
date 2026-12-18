@@ -1,0 +1,31 @@
+{"scenario":"basket-drawer-covers-preview","modes":["columns","list"],"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":2,"coverage":2,"criticality":3,"diagnostic":3,"score":10,"note":"basket drawer covers the preview and gives the place back; basket::tests pin the swap, only the pill and Escape routes and Columns are unique"}}
+{"select":{"entry":"readme.md","dir":"$root"}}
+{"wait":{"selected":["readme.md"],"dir":"$root"},"message":"only readme.md to be selected"}
+{"key":"space"}
+{"wait":{"preview":"readme.md"},"message":"Space to preview readme.md"}
+{"key":"ctrl+shift+s"}
+{"wait":{"present":{"role":"toggle button","name":"Basket: 1 item"}},"message":"Ctrl+Shift+S to put readme.md in the basket"}
+{"expect":{"preview":"readme.md"},"message":"adding to the basket must leave the preview open","timeout_ms":0}
+{"key":"ctrl+alt+b"}
+{"wait":{"focus_within":{"role":"grouping","name":"Basket"}},"message":"Ctrl+Alt+B to show the drawer and move the keyboard into it"}
+{"wait":{"preview":null},"message":"the drawer to take the preview's place"}
+{"key":"ctrl+alt+b"}
+{"wait":{"absent":{"role":"grouping","name":"Basket"}},"message":"Ctrl+Alt+B from inside to hide the drawer"}
+{"wait":{"preview":"readme.md"},"message":"the preview to come back as it was"}
+{"wait":{"focused":"readme.md"},"message":"the keyboard to return to the previewed file"}
+{"click":{"role":"toggle button","name":"Basket: 1 item"}}
+{"wait":{"present":{"role":"grouping","name":"Basket"}},"message":"the pill to show the drawer again"}
+{"wait":{"preview":null},"message":"the drawer to cover the preview again"}
+{"key":"Escape"}
+{"wait":{"absent":{"role":"grouping","name":"Basket"}},"message":"Escape to close the drawer"}
+{"wait":{"preview":"readme.md"},"message":"Escape to leave the preview open under the drawer it closed"}
+{"click":{"role":"toggle button","name":"Basket: 1 item"}}
+{"wait":{"preview":null},"message":"the drawer to cover the preview a third time"}
+{"select":{"entry":"todo.txt","dir":"$root"}}
+{"wait":{"selected":["todo.txt"],"dir":"$root"},"message":"only todo.txt to be selected"}
+{"expect":{"present":{"role":"grouping","name":"Basket"}},"message":"selecting a file must keep the drawer","timeout_ms":0}
+{"expect":{"preview":null},"message":"selecting a file must not bring the preview over the drawer","timeout_ms":0}
+{"key":"space"}
+{"wait":{"absent":{"role":"grouping","name":"Basket"}},"message":"a preview key to close the drawer first"}
+{"wait":{"preview":"todo.txt"},"message":"the preview to return on the file selected meanwhile"}
+{"expect":{"present":{"role":"toggle button","name":"Basket: 1 item"}},"message":"the basket to keep its item after giving the place back","timeout_ms":0}

@@ -145,10 +145,6 @@ impl Browser {
         self.state.borrow().selected_count()
     }
 
-    pub fn selection_revision(&self) -> u64 {
-        self.state.borrow().selection_revision()
-    }
-
     pub fn selection_is_load_cursor(&self) -> bool {
         self.state.borrow().selection_is_load_cursor()
     }

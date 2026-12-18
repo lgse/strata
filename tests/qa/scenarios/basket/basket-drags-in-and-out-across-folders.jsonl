@@ -1,0 +1,47 @@
+{"scenario":"basket-drags-in-and-out-across-folders","modes":["columns","icons","list"],"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":4,"coverage":4,"criticality":4,"diagnostic":2,"score":47,"note":"basket drag in keeps the file, drag out onto a folder moves, Ctrl copies, Delete never trashes; only real-pointer route through the basket"}}
+{"wait":{"entries":{"contains":["archive","documents","readme.md","todo.txt"]},"dir":"$root"},"message":"the fixture to be listed"}
+{"select":{"entry":"todo.txt","dir":"$root"}}
+{"wait":{"selected":["todo.txt"],"dir":"$root"},"message":"only todo.txt to be selected"}
+{"key":"ctrl+shift+s"}
+{"wait":{"present":{"role":"toggle button","name":"Basket: 1 item"}},"message":"Ctrl+Shift+S to put todo.txt in the basket and show the header pill"}
+{"expect":{"absent":{"role":"grouping","name":"Basket"}},"message":"adding must not open the drawer","timeout_ms":0}
+{"click":{"entry":"readme.md","dir":"$root"},"button":3}
+{"wait":{"present":{"menu_item":"Add to basket"}},"message":"the file menu to offer Add to basket"}
+{"settle":{"menu_item":"Add to basket"}}
+{"click":{"menu_item":"Add to basket"}}
+{"wait":{"menu_items":null},"message":"the menu to close"}
+{"wait":{"present":{"role":"toggle button","name":"Basket: 2 items"}},"message":"the menu to add readme.md beside todo.txt"}
+{"click":{"role":"toggle button","name":"Basket: 2 items"}}
+{"wait":{"present":{"role":"list item","name":"todo.txt","within":{"role":"list","name":"Basket items"}}},"message":"the pill to open the drawer on what was collected"}
+{"expect":{"present":{"role":"list item","name":"readme.md","within":{"role":"list","name":"Basket items"}}},"message":"the drawer to list the file added from the menu","timeout_ms":0}
+{"select":{"entry":"documents","dir":"$root"},"modes":["columns"]}
+{"click":{"entry":"documents","dir":"$root"},"count":2,"modes":["icons","list"]}
+{"wait":{"entries":["notes.txt","report.md","spreadsheet.csv"],"dir":"documents"},"message":"a second folder to be listed"}
+{"expect":{"present":{"role":"list item","name":"todo.txt","within":{"role":"list","name":"Basket items"}}},"message":"the basket to keep its items in another folder","timeout_ms":0}
+{"drag":{"from":{"entry":"notes.txt","dir":"documents"},"to":{"role":"list","name":"Basket items"}}}
+{"wait":{"present":{"role":"list item","name":"notes.txt","within":{"role":"list","name":"Basket items"}}},"message":"a file dropped on the drawer to go in the basket"}
+{"wait":{"present":{"role":"toggle button","name":"Basket: 3 items"}},"message":"the pill to count the dropped file"}
+{"fs":{"path":"documents/notes.txt","text":"notes\n"},"message":"a drop on the basket must leave the file where it is","timeout_ms":0}
+{"key":"alt+Up","modes":["icons","list"]}
+{"wait":{"entry":"archive","dir":"$root"},"message":"the folder holding the drop target to be listed"}
+{"settle":{"entry":"archive","dir":"$root"}}
+{"drag":{"from":{"role":"list item","name":"notes.txt","within":{"role":"list","name":"Basket items"}},"to":{"entry":"archive","dir":"$root"}}}
+{"fs":{"path":"archive/notes.txt","text":"notes\n"},"message":"a basket row dropped on a folder to move there"}
+{"fs":{"path":"documents/notes.txt","exists":false},"message":"the moved file to leave the folder it came from"}
+{"wait":{"absent":{"role":"list item","name":"notes.txt","within":{"role":"list","name":"Basket items"}}},"message":"a moved item to leave the basket"}
+{"wait":{"present":{"role":"toggle button","name":"Basket: 2 items"}},"message":"the pill to count what is left"}
+{"settle":{"entry":"archive","dir":"$root"}}
+{"drag":{"from":{"role":"list item","name":"readme.md","within":{"role":"list","name":"Basket items"}},"to":{"entry":"archive","dir":"$root"}},"mods":["ctrl"]}
+{"fs":{"path":"archive/readme.md","text":"# Fixture\n"},"message":"a basket row dropped with Ctrl to copy there"}
+{"fs":{"path":"readme.md","text":"# Fixture\n"},"message":"the copied file to stay where it was","timeout_ms":0}
+{"expect":{"present":{"role":"list item","name":"readme.md","within":{"role":"list","name":"Basket items"}}},"message":"a copy must keep the item in the basket","timeout_ms":0}
+{"click":{"role":"list item","name":"todo.txt","within":{"role":"list","name":"Basket items"}}}
+{"wait":{"state":{"target":{"role":"list item","name":"todo.txt","within":{"role":"list","name":"Basket items"}},"selected":true,"focused":true}},"message":"a click to select the basket row and give the drawer the keyboard"}
+{"key":"Delete"}
+{"wait":{"absent":{"role":"list item","name":"todo.txt","within":{"role":"list","name":"Basket items"}}},"message":"Delete in the drawer to take the row out"}
+{"fs":{"path":"todo.txt","text":"todo\n"},"message":"Delete in the drawer must never trash the file","timeout_ms":0}
+{"expect":{"present":{"role":"toggle button","name":"Basket: 1 item"}},"message":"the pill to count the one item left","timeout_ms":0}
+{"key":"Escape"}
+{"wait":{"absent":{"role":"grouping","name":"Basket"}},"message":"Escape to close the drawer"}
+{"wait":{"focused_pane":true},"message":"the keyboard to return to the files"}
+{"expect":{"present":{"role":"toggle button","name":"Basket: 1 item"}},"message":"closing the drawer must keep what the basket holds","timeout_ms":0}

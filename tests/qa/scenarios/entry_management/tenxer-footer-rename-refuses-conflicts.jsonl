@@ -29,6 +29,6 @@
 {"type":"clicked"}
 {"click":{"entry":"readme.md","dir":"$root"}}
 {"wait":{"not":{"field":{}}},"message":"a click to end the prompt"}
-{"wait":{"focused":"readme.md"},"message":"keyboard focus to reach 'readme.md'"}
+{"wait":{"selected":["readme.md"],"dir":"$root"},"message":"the selection to become ['readme.md']"}
 {"fs":{"path":"done list.txt","is":"file"},"timeout_ms":0}
 {"fs":{"path":".","names_without":"clicked"},"timeout_ms":0}

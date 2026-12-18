@@ -1,6 +1,12 @@
 {
   "Basket": "Raccolta",
-  "File basket": "Raccolta di file",
+  "Add to basket": "Aggiungi alla raccolta",
+  "Take out of the basket": "Togli dalla raccolta",
+  "Empty the basket": "Svuota la raccolta",
+  "Close the basket": "Chiudi la raccolta",
+  "Open the basket": "Apri la raccolta",
+  "Basket items": "Elementi della raccolta",
+  "Drag files here, or choose Add to basket from a file or folder’s menu.": "Trascina qui i file oppure scegli “Aggiungi alla raccolta” dal menu di un file o di una cartella.",
   "%{keys} Shortcuts": "%{keys} Scorciatoie",
   "%{keys} categories": "%{keys} categorie",
   "%{keys} close": "%{keys} chiudi",

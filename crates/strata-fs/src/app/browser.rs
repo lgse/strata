@@ -346,8 +346,6 @@ pub enum BrowserEvent {
         succeeded: bool,
         /// Items a trash undo put back in the still-active folder.
         reselect: Vec<Location>,
-        /// Source locations (such as Trash entries) that were successfully restored.
-        restored_sources: Vec<Location>,
     },
     OperationFailed {
         message: String,

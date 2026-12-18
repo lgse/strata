@@ -85,7 +85,7 @@ pub(super) const fn within(context: &'static str, keys: Keys, action: &'static s
 pub(crate) fn sections(mode: Mode, tenxer: bool, chooser: Option<ChooserScope>) -> Vec<Section> {
     let mut sections = match tenxer {
         true => super::tenxer::tenxer_sections(mode, chooser),
-        false => default_sections(mode),
+        false => default_sections_for(mode, chooser),
     };
     for section in &mut sections {
         section.rows.retain(|row| row.keys.is_bound());
@@ -96,6 +96,21 @@ pub(crate) fn sections(mode: Mode, tenxer: bool, chooser: Option<ChooserScope>) 
 
 /// `default_sections`.
 pub(crate) fn default_sections(mode: Mode) -> Vec<Section> {
+    default_sections_for(mode, None)
+}
+
+/// A chooser has no basket.
+const BASKET_ROWS: [&str; 3] = [
+    "Add to basket",
+    "Show or hide the basket",
+    "Take the selected items out",
+];
+
+fn default_sections_for(mode: Mode, chooser: Option<ChooserScope>) -> Vec<Section> {
+    let mut files = DEFAULT_FILES.to_vec();
+    if chooser.is_some() {
+        files.retain(|row| !BASKET_ROWS.contains(&row.action));
+    }
     vec![
         Section {
             title: navigation_title(mode),
@@ -103,7 +118,7 @@ pub(crate) fn default_sections(mode: Mode) -> Vec<Section> {
         },
         Section {
             title: "Files and selection",
-            rows: DEFAULT_FILES.to_vec(),
+            rows: files,
         },
         Section {
             title: "Search and tools",
@@ -297,6 +312,13 @@ const DEFAULT_FILES: &[Shortcut] = &[
     row(One(PREVIEW.shown()), "Preview a file, or open a folder"),
     row(Any(shown![COPY, CUT]), "Copy / cut selected items"),
     row(One(PASTE.shown()), "Paste into the indicated directory"),
+    row(One(ADD_TO_BASKET.shown()), "Add to basket"),
+    row(One(OPEN_BASKET.shown()), "Show or hide the basket"),
+    within(
+        "%{keys} in the basket",
+        One(MOVE_TO_TRASH.shown()),
+        "Take the selected items out",
+    ),
     row(One(DUPLICATE.shown()), "Duplicate selected items"),
     row(
         One(MOVE_TO_TRASH.shown()),

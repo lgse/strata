@@ -1,6 +1,12 @@
 {
   "Basket": "かご",
-  "File basket": "ファイルのかご",
+  "Add to basket": "かごに追加",
+  "Take out of the basket": "かごから取り出す",
+  "Empty the basket": "かごを空にする",
+  "Close the basket": "かごを閉じる",
+  "Open the basket": "かごを開く",
+  "Basket items": "かごの項目",
+  "Drag files here, or choose Add to basket from a file or folder’s menu.": "ここにファイルをドラッグするか、ファイルまたはフォルダーのメニューから「かごに追加」を選択してください。",
   "%{keys} Shortcuts": "%{keys} ショートカット",
   "%{keys} categories": "%{keys} カテゴリ",
   "%{keys} close": "%{keys} 閉じる",

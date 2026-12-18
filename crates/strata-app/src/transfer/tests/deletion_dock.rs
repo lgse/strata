@@ -253,7 +253,6 @@ fn run_deletion_dock(mut host: Offscreen) {
             completed: 4,
             total: IMMEDIATE_ITEMS,
             restored_location: None,
-            source_location: None,
         },
     );
     host.step_virtual(0.3);

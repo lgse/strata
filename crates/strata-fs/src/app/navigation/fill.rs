@@ -139,29 +139,6 @@ impl NavigationState {
         true
     }
 
-    /// Updates `depth`'s filled rows without moving its cursor or changing `active_column`.
-    pub fn sync_pane_fill(&mut self, depth: usize, positions: &[usize]) -> Option<usize> {
-        let column = self.columns.get_mut(depth)?;
-        if positions
-            .iter()
-            .any(|position| *position >= column.entries.len())
-        {
-            return None;
-        }
-        let cursor = column.selected.unwrap_or(0);
-        column.pending_selection.clear();
-        adopt_selected_positions(column, positions.to_vec(), true);
-        if !column.entries.is_empty() {
-            column.selected = Some(cursor.min(column.entries.len() - 1));
-        }
-        let focused = column.selected.unwrap_or(0);
-        if positions.is_empty() && self.active_column == Some(depth) {
-            self.visual = None;
-        }
-        self.bump_selection_revision();
-        Some(focused)
-    }
-
     /// Leaving a load cursor drops its uncommitted highlight.
     pub fn place_cursor(&mut self, depth: usize, position: usize) -> Option<bool> {
         let column = self.columns.get_mut(depth)?;

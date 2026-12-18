@@ -1,6 +1,12 @@
 {
   "Basket": "Panier",
-  "File basket": "Panier de fichiers",
+  "Add to basket": "Ajouter au panier",
+  "Take out of the basket": "Retirer du panier",
+  "Empty the basket": "Vider le panier",
+  "Close the basket": "Fermer le panier",
+  "Open the basket": "Ouvrir le panier",
+  "Basket items": "Éléments du panier",
+  "Drag files here, or choose Add to basket from a file or folder’s menu.": "Faites glisser des fichiers ici, ou choisissez « Ajouter au panier » dans le menu d’un fichier ou d’un dossier.",
   "%{keys} Shortcuts": "%{keys} Raccourcis",
   "%{keys} categories": "%{keys} catégories",
   "%{keys} close": "%{keys} fermer",

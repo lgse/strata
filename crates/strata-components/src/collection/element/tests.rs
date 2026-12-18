@@ -41,7 +41,7 @@ struct Opts {
     vanished: Vec<EntryId>,
     scrolled: Option<Rc<Cell<f32>>>,
     host_takes_keys: bool,
-    origin_settings: Option<PointerSettings>,
+    single: bool,
     head_clicks: usize,
 }
 
@@ -404,19 +404,15 @@ fn pointer_vanished_scroll_a11y_and_single_selection_origin_drag() {
     // Band from outside viewport selects only when multi-select is allowed (`multiple(false)`).
     fn orig(s: &Host) -> Collection<Host> {
         let c = collection(s);
-        match s.o.origin_settings {
-            Some(settings) => c.settings(settings),
-            None => c,
+        if s.o.single {
+            c.settings(PointerSettings::default().multiple(false))
+        } else {
+            c
         }
     }
-    let single = PointerSettings::default().multiple(false);
-    for (settings, expected) in [
-        (None, vec![id(0), id(1), id(2)]),
-        (Some(single), vec![]),
-        (Some(single.selection(PointerSelection::Focus)), vec![id(5)]),
-    ] {
+    for single in [false, true] {
         let mut h = Host::new(20);
-        h.o.origin_settings = settings;
+        h.o.single = single;
         h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
         h.coll.controllers.marquee = Some(Box::new(Marquee::new()));
         let mut rt = Runtime::new(
@@ -440,7 +436,14 @@ fn pointer_vanished_scroll_a11y_and_single_selection_origin_drag() {
         let rh = rt.state.look.row.list;
         drag(&mut rt, (30.0, 2.0), (120.0, 2.0 + rh * 2.5), 6);
         frames(&mut rt, 10);
-        assert_eq!(sel(&rt), expected);
+        assert_eq!(
+            sel(&rt),
+            if single {
+                vec![]
+            } else {
+                vec![id(0), id(1), id(2)]
+            }
+        );
     }
 }
 

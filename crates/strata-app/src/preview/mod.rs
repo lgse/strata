@@ -724,6 +724,7 @@ fn wrap(app: &App, files: El, frame: &mut Frame<'_, App>) -> El {
             .rules(DrawerRules::STRATA)
             .labels(labels::drawer())
             .open_allowed(!app.browser.is_chooser_mode())
+            .covered(layout::covered(app))
             .files_key(files_key)
             .focused(owns_focus(app))
             .find_keys(keys::find_keys_for(tenxer, text_focused))
@@ -752,9 +753,6 @@ fn wrap(app: &App, files: El, frame: &mut Frame<'_, App>) -> El {
 }
 
 fn on_background_drag(app: &mut App, d: &mut rune::Drag, clears: bool, tx: &mut Tx) {
-    let focus_only = crate::tenxer::focused_listing_depth(app)
-        .is_some_and(|depth| crate::tenxer::focus_pointer_at(app, depth));
-    let clears = clears && !focus_only;
     if session::browsing_columns(app) {
         crate::columns::view(app).origin_drag(app, (d, clears), tx);
     } else if session::browsing_icons(app) {
@@ -799,11 +797,7 @@ fn on_intent(app: &mut App, intent: DrawerIntent, tx: &mut Tx) {
         }
         DrawerIntent::Suspend(suspended) => on_suspend(app, suspended, tx),
         DrawerIntent::EmptySlotPressed => {
-            let focus_only = crate::tenxer::focused_listing_depth(app)
-                .is_some_and(|depth| crate::tenxer::focus_pointer_at(app, depth));
-            if !focus_only {
-                app.columns.clear_selection();
-            }
+            app.columns.clear_selection();
             tx.focus(crate::columns::VIEW, false);
         }
         DrawerIntent::FocusWithin(_) => sync_drawer_focus(app, tx),
@@ -1336,6 +1330,9 @@ pub(crate) fn toggle_file_without_focus(
     depth: Option<usize>,
     tx: &mut Tx,
 ) -> bool {
+    if session::uncover(app, tx) {
+        return true;
+    }
     if app.preview.enabled {
         session::close(app, tx);
         return true;

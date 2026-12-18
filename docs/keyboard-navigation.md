@@ -85,29 +85,6 @@ On X11, Escape may not cancel after a drag hover switches tabs
 ([#2091](https://github.com/lgse/strata/issues/2091)); move away from drop targets
 before releasing if cancellation does not end the drag.
 
-## File basket
-
-In [10xer mode](10xer-mode.md#selection), marking items with **Space**,
-**Ctrl+click**, **Shift+click**, **v** / **V**, **Ctrl+A**, **Ctrl+R**, or a
-marquee collects them across folders and tabs in the same window without
-changing the clipboard. A folder includes its contents, so its children don’t
-appear as separate entries.
-
-Click the count in the upper right or press **; b** to
-review the items and their original locations. Each folder shows its direct
-item count when available, including hidden items. The total size includes
-nested files and is calculated in the background. **≥** marks a partial total.
-
-Remove an item with its **×** button or choose **Clear** to empty the basket.
-Both actions leave the files on disk. Choose **Copy to…** or **Move to…**
-and pick a destination. Copies leave the basket intact. After a move, only
-items that actually moved are removed. **y**, **x**, and **d** act on the
-whole group.
-
-You can change **Open file basket** and **Open file basket (action chord)** in
-**Settings → Keyboard** under the 10xer map. The file basket is available in
-10xer mode only.
-
 ## Input precedence
 
 The last navigation input determines the destination of Ctrl+V:
@@ -474,11 +451,66 @@ An empty, unreadable or still-loading directory has no rows to focus, so the pan
 
 Columns reserves preview space from startup, even before a file is previewed. **Space**, **i**, and the preview's close button dismiss the content without reclaiming that space, so opening or closing a preview does not move the columns under the pointer. Switch **Appearance → Preview panel** off to explicitly reclaim it. This reservation is window-local and does not enable automatic previews on its own. In narrow windows the preview content hides, but the reserved slot keeps the remaining width beside the focused column, down to zero. The complete sizing, reservation, and dismissal rules are in [Preview panel and column layout](preview-panel-layout.md).
 
-In Columns, the pane to the right mirrors keyboard selection like Finder: moving with **Up/Down**, **Page Up/Page Down**, **Home/End** or **Ctrl+Up/Ctrl+Down** onto a folder shows its contents in a child column that takes the reserved preview space, onto a previewable file closes that child column and opens Quick Preview in the same space, and onto any other file closes the child pane. The focused column stays where it is throughout. The breadcrumbs and **Ctrl+L** name the deepest open column; after a switch to List or Icons they name the folder that view shows. On the switch back to Columns, the child column follows the selection that view left: an empty selection opens no child column, and with mirroring on, a single selected folder opens as the child column without taking focus. Shift-extended ranges do not mirror. A preview closed with **Space**, **i**, **Esc**, the close button, or **Appearance → Preview panel** stays closed while mirroring until it is opened explicitly again. Pointer selection keeps the configured click behavior. A plain click on a file ends the open path at its column, closing deeper columns, whether or not the file previews; a press that turns into a drag does not. Clicking a folder whose column is already open focuses that column rather than closing it, and a double-click ends exactly where a single-click open does; a slow click on a selected folder's name still renames it. In the standard keymap, a plain click on an item that is part of a multi-selection collapses the selection to that item and then applies its single-click behavior: a folder set to open on one click opens (in Columns, as its child column), and a previewable file is previewed when **Single-click previews** is on. In [10xer mode](10xer-mode.md#selection), a plain click moves cursor focus and applies single-click open/preview without clearing marked items. Pressing a member and dragging still drags the whole selection. **Settings → General → Browsing → Mirror columns selection** (on by default) toggles the mirroring. 10xer mode follows the same preference for its cursor in Columns; see [10xer mode](10xer-mode.md). **l** / **→** enters a directory or a file preview, and **i** toggles a file's preview or opens the next column / toggles folder peek for a directory.
+In Columns, the pane to the right mirrors keyboard selection like Finder: moving with **Up/Down**, **Page Up/Page Down**, **Home/End** or **Ctrl+Up/Ctrl+Down** onto a folder shows its contents in a child column that takes the reserved preview space, onto a previewable file closes that child column and opens Quick Preview in the same space, and onto any other file closes the child pane. The focused column stays where it is throughout. The breadcrumbs and **Ctrl+L** name the deepest open column; after a switch to List or Icons they name the folder that view shows. On the switch back to Columns, the child column follows the selection that view left: an empty selection opens no child column, and with mirroring on, a single selected folder opens as the child column without taking focus. Shift-extended ranges do not mirror. A preview closed with **Space**, **i**, **Esc**, the close button, or **Appearance → Preview panel** stays closed while mirroring until it is opened explicitly again. Pointer selection keeps the configured click behavior. A plain click on a file ends the open path at its column, closing deeper columns, whether or not the file previews; a press that turns into a drag does not. Clicking a folder whose column is already open focuses that column rather than closing it, and a double-click ends exactly where a single-click open does; a slow click on a selected folder's name still renames it. In every view, a plain click on an item that is part of a multi-selection collapses the selection to that item and then applies its single-click behavior: a folder set to open on one click opens (in Columns, as its child column), and a previewable file is previewed when **Single-click previews** is on. Pressing a member and dragging still drags the whole selection. **Settings → General → Browsing → Mirror columns selection** (on by default) toggles the mirroring. 10xer mode follows the same preference for its cursor in Columns; see [10xer mode](10xer-mode.md). **l** / **→** enters a directory or a file preview, and **i** toggles a file's preview or opens the next column / toggles folder peek for a directory.
 
 Switching views with **Ctrl+1**, **Ctrl+2**, or **Ctrl+3** keeps keyboard focus in the visible tab. Hidden tabs follow the saved view preference without taking focus. A newer keyboard navigation action supersedes any queued cursor-focus restoration.
 
 During a List heading drag, **Escape** cancels the reorder without clearing the file selection or changing the sort. Releasing the mouse afterward does not save a new column order. The file chooser uses the same behavior: Escape cancels the heading drag, not the chooser.
+
+## Basket
+
+The basket sets files and folders aside from any number of folders, to copy or
+move together later. It is not a dialog: its drawer sits at the window's
+trailing edge, beside the files, and browsing goes on while it is open. Each
+window has its own basket. It holds references, not copies, and is empty again
+when the window closes. The selection is never the basket: adding leaves the
+selection as it is, and selecting does not add.
+
+| Input | Effect |
+| --- | --- |
+| **Ctrl+Shift+S**, or **Add to basket** in a file's or folder's menu | Add the selection |
+| Drag onto the drawer, or onto the header's basket pill | Add what is dragged, from this window, another window or another application. The files stay where they are. |
+| **Ctrl+Alt+B**, or the basket pill | Show the drawer and move the keyboard into it. Pressed from inside, or with nothing in the basket, it hides the drawer. |
+| Drag rows out of the drawer | Drop them on a folder, a tab, a sidebar place, another window or another application, as a drag from a file list. Dragging several selected rows carries them all. |
+| **Copy here** / **Move here** | Copy or move everything in the basket into the folder a paste would use, named above the buttons |
+
+The pill shows how many items the basket holds. It appears while the basket
+holds anything, while the drawer is open, and while files are being dragged in
+the window, so an empty basket still has somewhere to drop. An item already in
+the basket, or inside a folder already there, is not added twice, and a folder
+taken in replaces what the basket held from inside it. Items in Trash are
+refused. A row in the basket shows the basket mark in place of its icon wherever
+a listing shows it.
+
+A copy leaves the basket as it is, so the same items can go to several folders.
+A move takes each item out as it lands, and an item that is renamed, moved,
+trashed or deleted by anything else leaves the basket too. Name conflicts ask as
+they do for a paste. Closing the drawer keeps what the basket holds.
+
+In the drawer, each row names the item and the folder it is in, with its size or
+item count. The header gives the total and has **Take out of the basket**,
+**Empty the basket** and **Close the basket**.
+
+| Key | In the drawer |
+| --- | --- |
+| **Up** / **Down**, **Home** / **End**, **Page Up** / **Page Down** | Move through the items |
+| **Shift** with those keys, **Ctrl+Space**, **Ctrl+A** | Extend, toggle, or select everything |
+| **Enter** | Show the item in its folder |
+| **Delete** | Take the selected items out of the basket. Nothing is trashed. |
+| **Left** | Return the keyboard to the files; the drawer stays open |
+| **Tab** / **Shift+Tab** | Move through the drawer's buttons |
+| **Esc** | Narrow a selection of several items to the focused one; otherwise close the drawer |
+
+While the keyboard is in the drawer, the commands that act on the file list
+(copy, cut, paste, rename, trash, new folder, filter, Properties and copy path)
+do not run, so nothing happens to the files behind it. Window commands such as
+**Ctrl+T**, **F5** and the view shortcuts still work. With **Type to search**
+off, **j** / **k** move and **h** returns to the files.
+
+The drawer takes the preview's place while it is open; see
+[Preview panel and column layout](preview-panel-layout.md#basket-drawer). The
+file chooser has no basket. [10xer mode](10xer-mode.md#basket) adds the **b**
+chord, which fills and empties the basket without leaving the file list.
 
 ## Closing dialogs and overlays
 

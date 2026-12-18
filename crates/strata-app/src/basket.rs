@@ -1,41 +1,59 @@
 // SPDX-License-Identifier: MIT
 
+//! The basket: files and folders set aside from any folder, to copy or move together later.
+//!
+//! It holds references only, belongs to its window, and is its own container: a pane's
+//! selection is never the basket, and adding to one leaves the other alone. The drawer at the
+//! window's trailing edge lists it; rows drag out of the drawer and files drag in.
+
+mod drawer;
+mod keys;
 mod measure;
-mod selection;
 #[cfg(test)]
 mod tests;
-mod view;
 
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use rune::Tx;
-use strata_core::model::{FileEntry, Location, MetadataValue};
+use strata_components::{
+    basket_drawer::{self, BasketRow, BasketState},
+    collection::element::RowMarks,
+    contract::EntryId,
+};
+use strata_core::{
+    i18n::{file_size, list},
+    model::{FileEntry, Location, MetadataValue},
+};
+use strata_desktop::keys::{
+    KeyPress, Map, Modifiers,
+    bindings::{ADD_TO_BASKET, ESCAPE, ESCAPE_ANY_SHIFT, MOVE_TO_TRASH, OPEN_BASKET},
+};
 
 use crate::{
     App,
     chooser::floating,
-    commands::Holds,
-    slots::{Later, Part, Place, Scope, Setup, TabKey},
+    clipboard::paths,
+    commands::{Action, Call, Keys, On, Outcome, Reads, Situation, Stage},
+    details, listing, menus, shell,
+    slots::{Later, Part, Place, Scope, Setup},
+    transfer,
 };
 
-pub(crate) use selection::{
-    clear_selection, on_pane_selection_edit, operation_targets, sync_pending, targets, toggle,
-};
-pub(crate) use view::counter;
+pub(crate) use drawer::{counter, panel};
+pub(crate) use keys::{arm, complete, in_drawer};
+
+/// The basket's focus scope: every key in its panel starts with it.
+pub(crate) const PART: &str = basket_drawer::PANEL_KEY;
 
 struct Item {
-    id: u64,
+    id: EntryId,
     entry: FileEntry,
     folder: bool,
     size: Option<measure::Size>,
-    capabilities: (Option<bool>, Option<bool>),
 }
 
 impl Item {
-    fn new(id: u64, entry: FileEntry) -> Self {
+    fn new(id: EntryId, entry: FileEntry) -> Self {
         let folder = entry.is_directory() && !entry.is_symbolic_link();
         let size = match entry.size {
             MetadataValue::Known(bytes) if !folder && !entry.is_symbolic_link() => {
@@ -48,26 +66,53 @@ impl Item {
             entry,
             folder,
             size,
-            capabilities: (None, None),
+        }
+    }
+
+    /// A folder's item count, or a file's size, once known.
+    fn detail(&self) -> String {
+        if self.folder {
+            return listing::known(&self.entry.child_count)
+                .map(details::item_count)
+                .unwrap_or_default();
+        }
+        match self.size {
+            Some(size) if !size.incomplete => file_size(size.bytes()),
+            _ => String::new(),
+        }
+    }
+
+    fn row(&self) -> BasketRow {
+        let origin = self.entry.location.parent();
+        let origin = origin.as_ref().map(menus::compact_path).unwrap_or_default();
+        let detail = self.detail();
+        let said = [&origin, &detail]
+            .into_iter()
+            .filter(|text| !text.is_empty());
+        BasketRow {
+            entry: listing::list_entry(&self.entry, self.id),
+            described: list(said.cloned()),
+            origin,
+            detail,
         }
     }
 }
 
-#[derive(Default)]
-struct Added {
-    changed: bool,
-    evicted: bool,
+/// What adding entries did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Added {
+    /// How many of them the basket now holds that it did not before.
+    pub(crate) added: usize,
+    /// How many it will not take: what is in Trash.
+    pub(crate) refused: usize,
 }
 
 pub(crate) struct Basket {
     items: Vec<Item>,
-    next_item_id: u64,
-    open: bool,
-    mounted: bool,
-    in_toggle: bool,
-    pane: Option<selection::Pane>,
-    touched_panes: HashSet<(TabKey, Location)>,
-    revision: u64,
+    staged: HashSet<EntryId>,
+    drawer: BasketState,
+    /// A drag the basket would take is over the header's pill.
+    counter_hover: bool,
     measure_generation: u64,
     later: Later<App>,
     measurement: Option<glib::JoinHandle<()>>,
@@ -76,18 +121,15 @@ pub(crate) struct Basket {
 
 impl Part for Basket {
     const SCOPE: Scope = Scope::Window;
-    const PLACE: Place<App> = Place::Dialogs(view::build);
+    // The shell puts the drawer beside the files itself (`panel`); nothing floats.
+    const PLACE: Place<App> = Place::Ambient(|_, _| None);
 
     fn new(setup: &Setup<'_>) -> Self {
         Self {
             items: Vec::new(),
-            next_item_id: 0,
-            open: false,
-            mounted: false,
-            in_toggle: false,
-            pane: None,
-            touched_panes: HashSet::new(),
-            revision: 0,
+            staged: HashSet::new(),
+            drawer: BasketState::new(),
+            counter_hover: false,
             measure_generation: 0,
             later: setup.later.clone(),
             measurement: None,
@@ -95,110 +137,274 @@ impl Part for Basket {
         }
     }
 
-    fn poll(app: &mut App, _: f64, _: &mut Tx) -> bool {
-        selection::restore(app)
+    fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
+        drawer::tick(app, tx)
     }
 
-    fn keyboard(app: &App) -> Option<Holds> {
-        app.basket.open.then_some(Holds::Modal { field: false })
+    const COMMANDS: &'static [Action<App>] = &[
+        Action::new("add-to-basket", add_command)
+            .command(ADD_TO_BASKET)
+            .keys(&[Keys::at(
+                Stage::FileCommands,
+                &[ADD_TO_BASKET.ignoring(Modifiers::empty())],
+            )
+            .when(|_, at| !at.text() && !at.beside_files())]),
+        Action::new("open-basket", |app, _, tx| {
+            toggle(app, tx);
+            Outcome::Ran
+        })
+        .command(OPEN_BASKET)
+        .keys(&[Keys::at(
+            Stage::FileCommands,
+            &[OPEN_BASKET.ignoring(Modifiers::empty())],
+        )
+        .when(|app, at| !app.browser.is_chooser_mode() && !at.text())]),
+        Action::new("basket-escape", |app, _, tx| {
+            escape(app, tx);
+            Outcome::Ran
+        })
+        .command(ESCAPE)
+        .keys(&[Keys::at(Stage::DirectCommands, &[ESCAPE_ANY_SHIFT]).when(in_basket)]),
+        Action::new("basket-take-out", |app, _, tx| {
+            take_out_targets(app, tx);
+            Outcome::Ran
+        })
+        .keys(&[Keys {
+            stage: Stage::DirectCommands,
+            reads: Reads::Press(reads_delete),
+            when: in_basket,
+        }]),
+    ];
+}
+
+/// Delete, the listing's trash key: here it takes rows out and trashes nothing, so the action
+/// is not the trash command's.
+fn reads_delete(press: &KeyPress) -> bool {
+    press.is(MOVE_TO_TRASH
+        .in_map(Map::Default)
+        .ignoring(Modifiers::empty()))
+}
+
+fn in_basket(_: &App, at: &Situation) -> bool {
+    at.within(PART)
+}
+
+fn add_command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if app.browser.is_chooser_mode() {
+        return Outcome::Declined;
     }
-}
-
-pub(crate) fn cached_capabilities_map(
-    app: &App,
-) -> HashMap<&Location, (Option<bool>, Option<bool>)> {
-    app.basket
-        .items
-        .iter()
-        .map(|item| (&item.entry.location, item.capabilities))
-        .collect()
-}
-
-pub(crate) fn refresh_capabilities(app: &mut App) {
-    if app.basket.items.is_empty() {
-        return;
+    let entries = transfer::selected_entries(app, &call.on);
+    if entries.is_empty() {
+        return Outcome::Declined;
     }
-    let live = crate::trash::open_folder_capabilities(app);
-    if live.is_empty() {
-        return;
+    let added = add(app, entries);
+    keys::flash_added(app, added, tx);
+    Outcome::Ran
+}
+
+/// Whether the basket takes `entry`: anything but what is in Trash, which cannot be copied out
+/// as it is and would be moved by restoring it.
+fn stageable(entry: &FileEntry) -> bool {
+    !paths::is_trash(&entry.location)
+}
+
+/// Puts `entries` in the basket. One already there, or inside a folder already there, is
+/// skipped; a folder taken in replaces what the basket held from inside it.
+pub(crate) fn add(app: &mut App, entries: Vec<FileEntry>) -> Added {
+    if app.browser.is_chooser_mode() {
+        return Added::default();
     }
-    for item in &mut app.basket.items {
-        let Some((trash, delete)) =
-            crate::trash::lookup_folder_capabilities(&live, &item.entry.location)
-        else {
-            continue;
-        };
-        if trash.is_some() {
-            item.capabilities.0 = trash;
-        }
-        if delete.is_some() {
-            item.capabilities.1 = delete;
-        }
+    let offered = entries.len();
+    let entries: Vec<(EntryId, FileEntry)> = entries
+        .into_iter()
+        .filter(stageable)
+        .map(|entry| (shell::id_of(app, &entry.location), entry))
+        .collect();
+    let refused = offered - entries.len();
+    let added = app.basket.add_entries(entries);
+    if added > 0 {
+        app.basket.changed();
     }
+    Added { added, refused }
 }
 
-pub(crate) fn defer_reconcile(app: &mut App) {
-    app.basket.pane = None;
-}
-
-pub(crate) fn open(app: &mut App) {
-    if !crate::shell::preferences(app).tenxer_mode || app.browser.is_chooser_mode() {
-        return;
+/// Puts what is at `locations` in the basket: what an open folder lists goes in now, the rest
+/// once its file has been asked what it is.
+pub(crate) fn add_locations(app: &mut App, locations: Vec<Location>) -> Added {
+    let (known, unknown): (Vec<_>, Vec<_>) = locations
+        .into_iter()
+        .map(|location| listed_entry(app, &location).ok_or(location))
+        .partition(Result::is_ok);
+    let known = known.into_iter().filter_map(Result::ok).collect();
+    let unknown: Vec<Location> = unknown.into_iter().filter_map(Result::err).collect();
+    let added = add(app, known);
+    if !unknown.is_empty() {
+        measure::add_queried(&app.basket.later, unknown);
     }
-    selection::sync_pending(app);
-    app.basket.open = true;
-    app.basket.mounted = true;
-    app.basket.invalidate_measurements();
-    app.basket.measure();
+    added
 }
 
-pub(crate) fn exit_tenxer(app: &mut App) {
-    if app.basket.is_active() {
-        clear(app);
-    } else if app.basket.open {
-        close(app);
-    }
+/// The entry an open folder lists at `location`.
+fn listed_entry(app: &App, location: &Location) -> Option<FileEntry> {
+    let parent = location.parent()?;
+    (0..)
+        .map_while(|depth| app.browser.location_at(depth).map(|at| (depth, at)))
+        .filter(|(_, at)| *at == parent)
+        .find_map(|(depth, _)| {
+            app.browser.with_column_entries(depth, |entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.location == *location)
+                    .cloned()
+            })?
+        })
 }
 
-fn close(app: &mut App) {
-    app.basket.open = false;
-    app.basket.stop_measurement();
-}
-
-fn clear(app: &mut App) {
-    if app.basket.is_active() {
-        selection::clear_fills(app);
-    }
-    app.basket.items.clear();
-    app.basket.changed();
-}
-
-pub(super) fn remove_exact(app: &mut App, location: &Location) -> bool {
+/// Takes the rows `ids` out of the basket.
+pub(crate) fn take_out(app: &mut App, ids: &[EntryId]) -> usize {
     let before = app.basket.items.len();
-    app.basket
-        .items
-        .retain(|item| item.entry.location != *location);
-    if app.basket.items.len() == before {
+    app.basket.items.retain(|item| !ids.contains(&item.id));
+    let taken = before - app.basket.items.len();
+    if taken > 0 {
+        app.basket.changed();
+    }
+    taken
+}
+
+/// Takes out the drawer's selected rows, or its cursor's row.
+fn take_out_targets(app: &mut App, tx: &mut Tx) {
+    let ids = app.basket.drawer.targets();
+    if take_out(app, &ids) > 0 {
+        drawer::keep_keys(app, tx);
+    }
+}
+
+pub(crate) fn empty(app: &mut App) -> bool {
+    if app.basket.items.is_empty() {
         return false;
     }
-    app.basket.pane = None;
-    if app.basket.items.is_empty() {
-        selection::clear_fills(app);
-    } else {
-        selection::sync_all_fills(app);
-    }
+    app.basket.items.clear();
     app.basket.changed();
     true
 }
 
+pub(crate) fn is_open(app: &App) -> bool {
+    app.basket.drawer.is_open()
+}
+
+/// Shows the drawer and gives it the keyboard when it lists anything.
+pub(crate) fn open(app: &mut App, tx: &mut Tx) {
+    if app.browser.is_chooser_mode() {
+        return;
+    }
+    if !app.basket.drawer.is_open() {
+        app.basket.drawer.set_open(true);
+        app.basket.invalidate_measurements();
+        app.basket.changed();
+    }
+    drawer::take_keys(app, tx);
+}
+
+/// Hides the drawer; what it lists stays. The keyboard goes back to the files if it was here.
+pub(crate) fn close(app: &mut App, tx: &mut Tx) {
+    if !app.basket.drawer.is_open() {
+        return;
+    }
+    let here = Situation::of(app, tx).within(PART);
+    app.basket.drawer.set_open(false);
+    app.basket.stop_measurement();
+    if here {
+        leave(app, tx);
+    }
+}
+
+fn toggle(app: &mut App, tx: &mut Tx) {
+    if is_open(app) && (Situation::of(app, tx).within(PART) || app.basket.items.is_empty()) {
+        close(app, tx);
+    } else {
+        open(app, tx);
+    }
+}
+
+/// Gives the keyboard back to the files; the drawer stays.
+pub(crate) fn leave(app: &mut App, tx: &mut Tx) {
+    if let Some(view) = shell::view_focus(app) {
+        tx.focus(view, true);
+    }
+}
+
+/// Escape in the drawer: narrows a selection of several rows to the cursor's, else closes the
+/// drawer.
+fn escape(app: &mut App, tx: &mut Tx) {
+    if !app.basket.drawer.collapse_selection() {
+        close(app, tx);
+    }
+}
+
+/// Where Copy here and Move here put the basket: where a paste would land.
+pub(crate) fn destination(app: &App) -> Option<Location> {
+    transfer::resolve_paste_location(app, &On::Focus)
+}
+
+fn sources(app: &App) -> Vec<Location> {
+    app.basket
+        .items
+        .iter()
+        .map(|item| item.entry.location.clone())
+        .collect()
+}
+
+/// Copies or moves everything in the basket into the folder shown. A copy leaves the basket as
+/// it is; what a move takes leaves it when the move reports it.
+pub(crate) fn transfer_here(app: &mut App, moving: bool) -> bool {
+    let Some(destination) = destination(app) else {
+        return false;
+    };
+    let sources = sources(app);
+    if sources.is_empty() {
+        return false;
+    }
+    transfer::start_basket_transfer(app, destination, sources, moving);
+    true
+}
+
+/// Asks for a folder, then copies or moves everything in the basket there.
+pub(crate) fn transfer_to(app: &mut App, moving: bool) -> bool {
+    let sources = sources(app);
+    if sources.is_empty() {
+        return false;
+    }
+    floating::choose_transfer(app, sources, moving);
+    true
+}
+
+/// Shows the row `id` where its file is.
+fn reveal(app: &mut App, id: EntryId) {
+    let Some(item) = app.basket.items.iter().find(|item| item.id == id) else {
+        return;
+    };
+    let target = item.entry.location.clone();
+    if let Some(folder) = target.parent() {
+        app.browser.clone().reveal_locations(folder, vec![target]);
+    }
+}
+
+/// Adds the basket's mark for entry `id` onto `marks`.
+pub(crate) fn with_marks(app: &App, id: EntryId, mut marks: RowMarks) -> RowMarks {
+    marks.staged = app.basket.staged.contains(&id);
+    marks
+}
+
+/// Whether `entries` hold anything the basket would take.
+pub(crate) fn can_add(app: &App, entries: &[FileEntry]) -> bool {
+    let locations: Vec<Location> = entries.iter().map(|entry| entry.location.clone()).collect();
+    !app.browser.is_chooser_mode() && app.basket.takes(&locations)
+}
+
+/// Lets go of what was at `moved`: it was moved, renamed or removed.
 pub(crate) fn forget_locations(app: &mut App, moved: &[Location]) -> bool {
     if !app.basket.remove_moved(moved) {
         return false;
-    }
-    if app.basket.items.is_empty() {
-        selection::clear_fills(app);
-    } else {
-        selection::sync_all_fills(app);
     }
     app.basket.changed();
     true
@@ -208,6 +414,7 @@ thread_local! {
     static PENDING_FORGET: RefCell<Vec<Location>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Tells every window's basket that what was at `moved` is no longer there.
 pub(crate) fn broadcast_forget_locations(moved: &[Location]) {
     if moved.is_empty() {
         return;
@@ -224,53 +431,26 @@ pub(crate) fn broadcast_forget_locations(moved: &[Location]) {
             if batch.is_empty() {
                 return;
             }
-            let batch: std::rc::Rc<[Location]> = batch.into();
-            crate::shell::for_each_window(|later| {
-                let batch = std::rc::Rc::clone(&batch);
+            let batch: Rc<[Location]> = batch.into();
+            shell::for_each_window(|later| {
+                let batch = Rc::clone(&batch);
                 later.then(move |app, _| forget_locations(app, &batch));
             });
         });
     }
 }
 
-pub(crate) fn broadcast_forget_trash() {
-    crate::shell::for_each_window(|later| {
-        later.then(|app, _| {
-            let trash: Vec<Location> = app
-                .basket
-                .items
-                .iter()
-                .filter(|item| crate::clipboard::paths::is_trash(&item.entry.location))
-                .map(|item| item.entry.location.clone())
-                .collect();
-            forget_locations(app, &trash)
-        });
-    });
-}
-
-pub(crate) fn broadcast_prune_missing_trash() {
-    crate::shell::for_each_window(|later| {
-        later.then(|app, _| {
-            measure::prune_missing_trash(app);
-            false
-        });
-    });
-}
-
-fn choose(app: &mut App, moving: bool) {
-    let sources = app
-        .basket
-        .items
-        .iter()
-        .map(|item| item.entry.location.clone())
-        .collect();
-    close(app);
-    floating::choose_transfer(app, sources, moving);
-}
-
 impl Basket {
-    pub(super) fn is_active(&self) -> bool {
-        !self.items.is_empty()
+    /// Whether anything at `locations` would go in: not in Trash, not here already, and not
+    /// inside a folder that is.
+    fn takes(&self, locations: &[Location]) -> bool {
+        let staged: HashSet<_> = self.items.iter().map(|item| &item.entry.location).collect();
+        let folders = self.folders();
+        locations.iter().any(|location| {
+            !paths::is_trash(location)
+                && !staged.contains(location)
+                && !has_ancestor(location, &folders)
+        })
     }
 
     fn folders(&self) -> HashSet<Location> {
@@ -281,37 +461,21 @@ impl Basket {
             .collect()
     }
 
-    fn extend(&mut self, entries: Vec<FileEntry>) -> Added {
-        let added = self.add_entries(entries);
-        if added.changed {
-            self.changed();
-        }
-        added
-    }
-
-    fn add_entries(&mut self, entries: Vec<FileEntry>) -> Added {
-        if entries.is_empty() {
-            return Added::default();
-        }
+    /// Adds `entries` and answers how many of them the basket now holds.
+    fn add_entries(&mut self, entries: Vec<(EntryId, FileEntry)>) -> usize {
         let mut known: HashSet<_> = self
             .items
             .iter()
-            .map(|i| i.entry.location.clone())
+            .map(|item| item.entry.location.clone())
             .collect();
+        let held = known.clone();
         let existing_folders = self.folders();
-        let before = self.items.len();
-        for entry in entries {
+        for (id, entry) in entries {
             if !has_ancestor(&entry.location, &existing_folders)
                 && known.insert(entry.location.clone())
             {
-                let id = self.next_item_id;
-                self.next_item_id = self.next_item_id.wrapping_add(1);
                 self.items.push(Item::new(id, entry));
             }
-        }
-        let after_add = self.items.len();
-        if after_add == before {
-            return Added::default();
         }
         // A transfer must never move a folder and then try to move one of its children.
         let folders = self.folders();
@@ -319,55 +483,39 @@ impl Basket {
             self.items
                 .retain(|item| !has_ancestor(&item.entry.location, &folders));
         }
-        Added {
-            changed: true,
-            evicted: self.items.len() < after_add,
-        }
+        self.items
+            .iter()
+            .filter(|item| !held.contains(&item.entry.location))
+            .count()
     }
 
     fn remove_moved(&mut self, moved: &[Location]) -> bool {
-        if !remove_moved_from(&mut self.items, moved) {
+        if self.items.is_empty() || moved.is_empty() {
             return false;
         }
-        self.pane = None;
-        true
+        let before = self.items.len();
+        let moved: HashSet<_> = moved.iter().cloned().collect();
+        self.items.retain(|item| {
+            !moved.contains(&item.entry.location) && !has_ancestor(&item.entry.location, &moved)
+        });
+        self.items.len() != before
     }
 
+    /// What the basket holds changed: the drawer lists it again and measures it while open.
     fn changed(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
-        if self.items.is_empty() {
-            self.open = false;
-            self.pane = None;
-            self.touched_panes.clear();
-        }
-        if self.open {
+        self.sync_rows();
+        if self.drawer.is_open() {
             self.measure();
         } else {
             self.stop_measurement();
         }
     }
-}
 
-fn remove_moved_from(items: &mut Vec<Item>, moved: &[Location]) -> bool {
-    if items.is_empty() || moved.is_empty() {
-        return false;
+    fn sync_rows(&mut self) {
+        self.staged = self.items.iter().map(|item| item.id).collect();
+        self.drawer
+            .set_rows(self.items.iter().map(Item::row).collect());
     }
-    let before = items.len();
-    let moved: HashSet<_> = moved.iter().cloned().collect();
-    items.retain(|item| !location_removed(&item.entry, &moved));
-    items.len() != before
-}
-
-fn location_removed(entry: &FileEntry, moved: &HashSet<Location>) -> bool {
-    if moved.contains(&entry.location) || has_ancestor(&entry.location, moved) {
-        return true;
-    }
-    if crate::clipboard::paths::is_trash(&entry.location)
-        && let Some(native) = entry.thumbnail_path.as_ref().map(Location::local)
-    {
-        return moved.contains(&native) || has_ancestor(&native, moved);
-    }
-    false
 }
 
 fn has_ancestor(location: &Location, candidates: &HashSet<Location>) -> bool {

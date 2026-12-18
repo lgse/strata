@@ -8,7 +8,7 @@ use rune::{El, col};
 use strata_components::{
     collection::{
         element::{Collection, RowMarks},
-        pointer::{PointerSelection, PointerSettings},
+        pointer::PointerSettings,
     },
     columns::{ColumnsLabels, ColumnsParts, ColumnsPartsMut, ColumnsView},
     contract::EntryId,
@@ -119,18 +119,12 @@ pub(crate) fn view(app: &App) -> ColumnsView<App> {
     })
     .close_buttons(|app: &App| !shell::preferences(app).tenxer_mode)
     .collection(column_collection)
-    .pointer_for(|app: &App, depth: usize| {
+    .pointer_settings(|app: &App| {
         let chooser = app.browser.is_chooser_mode();
         let modes =
             crate::clicks::for_chooser(crate::clicks::columns(shell::preferences(app)), chooser);
-        let selection = if crate::tenxer::focus_pointer_at(app, depth) {
-            PointerSelection::Focus
-        } else {
-            PointerSelection::Select
-        };
         PointerSettings::default()
             .modes(modes)
-            .selection(selection)
             .rename(!chooser)
             .drags(!chooser)
             .multiple(app.chooser.allows_multiple())
@@ -183,6 +177,7 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
         marks
     };
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = crate::basket::with_marks(app, id, marks);
     crate::motion::with_marks(app, id, marks)
 }
 

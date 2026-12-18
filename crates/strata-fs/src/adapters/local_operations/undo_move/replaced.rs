@@ -248,7 +248,7 @@ impl UndoMove {
                 let reported = self.progress.reported().since(started);
                 self.progress
                     .finish_extra(reported, staged.bytes, staged.files);
-                self.report_restored(location, &staged.entry.source, report, identity);
+                self.report_restored(location, report, identity);
                 RestoreStep::Restored
             }
             Err(error) if was_cancelled(&error) => RestoreStep::Cancelled,
@@ -259,7 +259,6 @@ impl UndoMove {
     fn report_restored(
         &mut self,
         location: Location,
-        source: &Location,
         report: TransferReport,
         identity: ItemIdentity,
     ) {
@@ -274,7 +273,6 @@ impl UndoMove {
         }
         (self.emit)(OperationEvent::ItemRestored {
             request_id: self.request.id,
-            source: source.clone(),
             location,
             identity,
         });

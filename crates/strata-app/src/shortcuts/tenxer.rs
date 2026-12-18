@@ -428,6 +428,12 @@ const TAB_IN_INLINE_RENAME: Shortcut = within(
     "Rename the next / previous item",
 );
 
+const TAKE_OUT_OF_BASKET: Shortcut = within(
+    "%{keys} in the basket",
+    One(MOVE_TO_TRASH.shown()),
+    "Take the selected items out",
+);
+
 const TENXER_FILES: &[Shortcut] = &[
     row(
         Any(shown![YANK, YANK_CUT]),
@@ -442,6 +448,37 @@ const TENXER_FILES: &[Shortcut] = &[
         Any(shown![PASTE_REPLACE, PASTE]),
         "Paste; Replace is focused on conflicts",
     ),
+    row(
+        Chord(shown![BASKET, BASKET_ADD]),
+        "Add the selection, or the focused item, to the basket",
+    ),
+    row(
+        Mixed(&[
+            Chord(shown![BASKET, BASKET_COPY_HERE]),
+            Chord(shown![BASKET, BASKET_MOVE_HERE]),
+        ]),
+        "Copy / move the basket here",
+    ),
+    row(
+        Mixed(&[
+            Chord(shown![BASKET, BASKET_COPY_TO]),
+            Chord(shown![BASKET, BASKET_MOVE_TO]),
+        ]),
+        "Copy / move the basket to a typed folder",
+    ),
+    row(
+        Mixed(&[
+            Chord(shown![BASKET, BASKET_ENTER]),
+            One(OPEN_BASKET.shown()),
+        ]),
+        "Show the basket and move into it",
+    ),
+    row(
+        Keys::Digits(BASKET_NUMBERS),
+        "Take item 1–9 out of the basket",
+    ),
+    TAKE_OUT_OF_BASKET,
+    row(Chord(shown![BASKET, BASKET_EMPTY]), "Empty the basket"),
     TRASH_AFTER_CONFIRMING,
     row(
         One(DELETE_PERMANENTLY.shown()),
@@ -488,7 +525,6 @@ const TENXER_FILES: &[Shortcut] = &[
         Chord(shown![ACTIONS, ACTIONS_SIZE]),
         "Calculate size of the selection, or the current folder",
     ),
-    row(Chord(shown![ACTIONS, ACTIONS_BASKET]), "Open file basket"),
     row(
         Any(shown![MOVE_TO, COPY_TO]),
         "Move / copy to a typed folder",

@@ -519,5 +519,5 @@ pub(crate) fn cancel_target_lookup(app: &mut App) {
 }
 
 fn focus_entries(app: &mut App) -> Vec<FileEntry> {
-    crate::tenxer::transfer_targets(app)
+    crate::tenxer::command_targets(app)
 }

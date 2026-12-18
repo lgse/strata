@@ -204,7 +204,7 @@ impl Part for Transfer {
             Stage::FileCommands,
             &[PASTE.ignoring(Modifiers::empty())],
         )
-        .when(|_, at| !at.text() && !at.within("preview"))]),
+        .when(|_, at| !at.text() && !at.beside_files())]),
         // The entry menu's rows, which open the floating chooser (`crate::chooser::floating`).
         Action::new("move-to", crate::chooser::floating::move_to),
         Action::new("copy-to", crate::chooser::floating::copy_to),
@@ -213,11 +213,11 @@ impl Part for Transfer {
             .keys(&[
                 Keys::at(Stage::DirectCommands, &[DUPLICATE.in_map(Map::Tenxer)]).when(
                     |app, at| {
-                        shell::preferences(app).tenxer_mode && !at.text() && !at.within("preview")
+                        shell::preferences(app).tenxer_mode && !at.text() && !at.beside_files()
                     },
                 ),
                 Keys::at(Stage::FileCommands, &[DUPLICATE.in_map(Map::Default)]).when(|app, at| {
-                    !at.text() && !at.within("preview") && filter::targets::selected(app).is_none()
+                    !at.text() && !at.beside_files() && filter::targets::selected(app).is_none()
                 }),
             ]),
     ];
@@ -369,13 +369,6 @@ fn queue_transfer_event(
             });
             true
         }
-        BrowserEvent::LoadFinished { .. } => {
-            later.then(|app, _| {
-                crate::basket::refresh_capabilities(app);
-                false
-            });
-            true
-        }
         _ => {
             queue_removal_event(tab, event, browser, later)
                 || queue_archive_event(tab, event, browser, later)
@@ -425,11 +418,7 @@ fn queue_removal_event(
         BrowserEvent::RestorationFinished {
             succeeded,
             reselect,
-            restored_sources,
         } => {
-            if !restored_sources.is_empty() {
-                crate::basket::broadcast_forget_locations(restored_sources);
-            }
             let (succeeded, reselect) = (*succeeded, reselect.clone());
             queue_for_tab(later, tab, move |app, tx| {
                 let finished = dock::on_removal_finished(app, tab, None, succeeded, tx);
@@ -477,6 +466,7 @@ fn queue_archive_event(
     }
 }
 
+/// Tells every window what a move took away: the clipboard and the basket both let go of it.
 fn notify_moved(moved: &[Location]) {
     clipboard::broadcast_moved_locations(moved);
     crate::basket::broadcast_forget_locations(moved);
@@ -630,7 +620,8 @@ pub(crate) fn paste_destination(
     target.filter(valid_paste_destination)
 }
 
-fn resolve_paste_location(app: &App, on: &On) -> Option<Location> {
+/// Where a paste on `on` lands.
+pub(crate) fn resolve_paste_location(app: &App, on: &On) -> Option<Location> {
     match on {
         On::Column(depth) => app
             .browser
@@ -716,9 +707,9 @@ fn paste_into(app: &mut App, into: PasteInto, tx: &mut Tx) {
     );
 }
 
-fn focused_transfer_entries(app: &App) -> Vec<FileEntry> {
+fn focus_duplicate_entries(app: &App) -> Vec<FileEntry> {
     let tenxer = shell::preferences(app).tenxer_mode;
-    if let Some((results, _)) = filter::targets::command_selection(app) {
+    if let Some(results) = filter::targets::selected(app) {
         if !results.is_empty() || !tenxer {
             return results;
         }
@@ -735,12 +726,13 @@ fn focused_transfer_entries(app: &App) -> Vec<FileEntry> {
         .unwrap_or_default()
 }
 
-fn selected_entries(app: &App, on: &On) -> Vec<FileEntry> {
+/// What a command on `on` acts on: the menu's entries, or the selection, or the cursor's entry.
+pub(crate) fn selected_entries(app: &App, on: &On) -> Vec<FileEntry> {
     match *on {
         On::Row((depth, id)) => menus::context_entries(app, depth, id)
             .map(|(_, entries)| entries)
             .unwrap_or_default(),
-        On::Focus => focused_transfer_entries(app),
+        On::Focus => focus_duplicate_entries(app),
         On::Column(_) | On::Place(_) => Vec::new(),
     }
 }
@@ -758,8 +750,7 @@ fn duplicate_transfer(entries: &[FileEntry]) -> Option<(Location, Vec<Location>)
 }
 
 fn duplicate(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    let entries = crate::basket::operation_targets(app, &call.on)
-        .unwrap_or_else(|| selected_entries(app, &call.on));
+    let entries = selected_entries(app, &call.on);
     let Some((destination, sources)) = duplicate_transfer(&entries) else {
         return match call.on {
             On::Focus => Outcome::Declined,
@@ -878,6 +869,19 @@ pub(crate) fn start_drop_transfer(
     let reveal = shell::preferences(app).open_folder_after_drop;
     let request = TransferRequest::new(destination, sources, move_sources);
     begin_transfer_request(app, request.revealing(reveal));
+}
+
+/// Copies or moves what the basket holds into `destination`, as a paste would.
+pub(crate) fn start_basket_transfer(
+    app: &mut App,
+    destination: Location,
+    sources: Vec<Location>,
+    move_sources: bool,
+) {
+    begin_transfer_request(
+        app,
+        TransferRequest::new(destination, sources, move_sources),
+    );
 }
 
 pub(crate) fn move_into_group_folder(app: &mut App, destination: Location, sources: Vec<Location>) {

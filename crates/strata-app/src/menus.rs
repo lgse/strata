@@ -79,18 +79,16 @@ pub(crate) fn context_entries(
         None => {
             let position = (rows.position)(app, (depth, id))?;
             let entry = app.browser.entry_at(depth, position)?;
-            let entries = crate::basket::targets(app, &On::Row((depth, id))).unwrap_or_else(|| {
-                // The selection when the entry is in it, else the entry alone.
-                let selected = app.browser.selected_entries();
-                let within = selected
-                    .iter()
-                    .any(|other| other.location == entry.location);
-                if within {
-                    selected
-                } else {
-                    vec![entry.clone()]
-                }
-            });
+            // The selection when the entry is in it, else the entry alone.
+            let selected = app.browser.selected_entries();
+            let within = selected
+                .iter()
+                .any(|other| other.location == entry.location);
+            let entries = if within {
+                selected
+            } else {
+                vec![entry.clone()]
+            };
             (entry, entries)
         }
     };
@@ -147,8 +145,6 @@ pub(crate) fn chooser_entry(target: &ChooserEntryTarget<'_>) -> MenuModel {
 
 fn chooser_entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
     let (entry, entries) = context_entries(app, depth, id)?;
-    let (can_trash, can_delete) =
-        crate::trash::removal_capabilities(app, target_entries(&entries, &entry));
     let in_trash = app
         .browser
         .location_at(depth)
@@ -158,8 +154,8 @@ fn chooser_entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         entry: &entry,
         entries: &entries,
         in_trash,
-        can_trash,
-        can_delete,
+        can_trash: app.browser.can_trash_at(depth),
+        can_delete: app.browser.can_delete_at(depth),
         typing: Hints::of(shell::preferences(app)),
     });
     Some(Opening {
@@ -197,8 +193,6 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
     }
     let (entry, entries) = context_entries(app, depth, id)?;
     let folder = app.browser.location_at(depth);
-    let (can_trash, can_delete) =
-        crate::trash::removal_capabilities(app, target_entries(&entries, &entry));
     let can_create = can_create_in_pane(app, depth, id);
     let restorable_leftover =
         entries.len() == 1 && crate::leftovers::leftover_kind(app, depth, &entry).is_some();
@@ -207,9 +201,10 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         entries: &entries,
         folder: folder.as_ref(),
         filtering: crate::filter::is_active_at(app, depth),
+        can_stage: crate::basket::can_add(app, &entries),
         can_create,
-        can_trash,
-        can_delete,
+        can_trash: app.browser.can_trash_at(depth),
+        can_delete: app.browser.can_delete_at(depth),
         restorable_leftover,
         pin_state: app.sidebar.pin_state(&entry.location),
         typing: Hints::of(shell::preferences(app)),
@@ -285,9 +280,6 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
         anchor,
     } = request;
     rename::commit(app, tx);
-    if entry.is_some() {
-        crate::basket::defer_reconcile(app);
-    }
     // The menu acts on the browser's selection, which takes what the view changed first.
     shell::publish(app);
     if app.browser.location_at(depth).is_some() && app.browser.active_depth() != Some(depth) {
@@ -521,10 +513,6 @@ fn min_width(look: &strata_kit::look::Look) -> f32 {
 
 fn dismissed(app: &mut App, target: MenuTarget, tx: &mut Tx) {
     app.menu.closing_at = Some(tx.clock());
-    // A second key can arrive before poll restores the marks under the menu.
-    if target.entry().is_some() && crate::basket::sync_pending(app) {
-        shell::settle(app, tx);
-    }
     crate::file_providers::clear_menu(app);
     app.menu.send_to.clear();
     if let MenuTarget::Other(other) = &target
@@ -825,6 +813,9 @@ pub(crate) const CUT: Row = row("cut", "Cut", IconName::Cut)
 pub(crate) const COPY: Row = row("copy", "Copy", IconName::Copy)
     .hint(key::COPY.shown())
     .tenxer_hint(key::YANK.shown());
+const ADD_TO_BASKET: Row = row("add-to-basket", "Add to basket", IconName::PackagePlus)
+    .hint(key::ADD_TO_BASKET.shown())
+    .no_tenxer_hint();
 pub(crate) const DUPLICATE: Row = row("duplicate", "Duplicate", IconName::CopyPlus)
     .hint(key::DUPLICATE.shown())
     .no_tenxer_hint();
@@ -899,6 +890,7 @@ const ROWS: &[Row] = &[
     EXTRACT_TO,
     CUT,
     COPY,
+    ADD_TO_BASKET,
     DUPLICATE,
     RENAME,
     MOVE_TO,
@@ -938,6 +930,8 @@ pub(crate) struct EntryTarget<'a> {
     /// Whether the pane's folder can be trashed from and deleted from, where GIO says.
     pub(crate) can_trash: Option<bool>,
     pub(crate) can_delete: Option<bool>,
+    /// Whether the basket would take any of the entries.
+    pub(crate) can_stage: bool,
     /// Whether this single entry is a restorable interrupted-operation leftover.
     pub(crate) restorable_leftover: bool,
     /// Whether the target folder can be pinned to the sidebar.
@@ -977,30 +971,10 @@ impl EntryTarget<'_> {
             .any(|entry| entry.location.is_administrator())
     }
 
-    fn shares_parent(&self) -> bool {
-        let entries = self.selected();
-        let Some(parent) = entries.first().and_then(|entry| entry.location.parent()) else {
-            return false;
-        };
-        entries
-            .iter()
-            .all(|entry| entry.location.parent().as_ref() == Some(&parent))
-    }
-
-    fn can_duplicate(&self) -> bool {
-        self.shares_parent() && !self.in_trash()
-    }
-
     fn can_compress(&self) -> bool {
-        let entries = self.selected();
-        let mut seen = std::collections::HashSet::with_capacity(entries.len());
-        entries.iter().all(|entry| {
-            entry.location.native_path().is_some()
-                && entry
-                    .location
-                    .file_name()
-                    .is_some_and(|name| seen.insert(name))
-        })
+        self.selected()
+            .iter()
+            .all(|entry| entry.location.native_path().is_some())
     }
 
     fn shows_file_location(&self) -> bool {
@@ -1089,26 +1063,17 @@ fn delete_items(spec: &DeleteSpec<'_>) -> Vec<Item> {
         .entries
         .iter()
         .any(|entry| entry.location.is_administrator());
-    let any_trash = spec
-        .entries
-        .iter()
-        .any(|entry| paths::is_trash(&entry.location));
-    let all_trash = !spec.entries.is_empty()
-        && spec
-            .entries
-            .iter()
-            .all(|entry| paths::is_trash(&entry.location));
     let mut rows = Vec::new();
-    if all_trash || (spec.in_trash && !spec.entries.iter().any(|e| !paths::is_trash(&e.location))) {
+    if spec.in_trash {
         if removable {
             rows.push(TRASH_DELETE.item(spec.typing).danger(true));
         }
         return rows;
     }
-    if removable && !any_admin && !any_trash && spec.can_trash.unwrap_or(true) {
+    if removable && !any_admin && spec.can_trash.unwrap_or(true) {
         rows.push(TRASH.item(spec.typing));
     }
-    if removable && spec.can_delete.unwrap_or(true) {
+    if spec.can_delete.unwrap_or(true) {
         let row = match crate::trash::deletion_reach(spec.entries) {
             crate::trash::Reach::Remote => DELETE_WITHOUT_TRASH,
             crate::trash::Reach::Local => DELETE,
@@ -1136,7 +1101,14 @@ fn creation(target: &EntryTarget<'_>) -> Section {
 }
 
 fn transfer_rows(target: &EntryTarget<'_>, removable: bool) -> Section {
-    section(&[(MOVE_TO, removable), (COPY_TO, true)], target.typing)
+    section(
+        &[
+            (MOVE_TO, removable),
+            (COPY_TO, true),
+            (ADD_TO_BASKET, target.can_stage),
+        ],
+        target.typing,
+    )
 }
 
 fn organize_rows(target: &EntryTarget<'_>) -> Section {
@@ -1205,13 +1177,7 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
         .header_line(entry.display_name.clone())
         .header_line(compact_path(&entry.location))
         .section(creation(target))
-        .section(section(
-            &[(
-                GROUP,
-                target.can_create && removable && target.shares_parent(),
-            )],
-            typing,
-        ))
+        .section(section(&[(GROUP, target.can_create && removable)], typing))
         .section(open)
         .section(Section::default())
         .section(section(
@@ -1254,21 +1220,11 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
         .header_line(heading)
         .header_line(summary(target.entries))
         .section(creation(target))
-        .section(section(
-            &[(
-                GROUP,
-                target.can_create && removable && target.shares_parent(),
-            )],
-            typing,
-        ))
+        .section(section(&[(GROUP, target.can_create && removable)], typing))
         .section(open)
         .section(Section::default())
         .section(section(
-            &[
-                (CUT, removable),
-                (COPY, true),
-                (DUPLICATE, target.can_duplicate()),
-            ],
+            &[(CUT, removable), (COPY, true), (DUPLICATE, true)],
             typing,
         ))
         .section(transfer_rows(target, removable))

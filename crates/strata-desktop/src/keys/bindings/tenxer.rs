@@ -79,11 +79,20 @@ catalog! {
         ACTIONS_EXTRACT: Command "actions.extract" step(Actions) = Binding::plain(Key::e);
         ACTIONS_EXTRACT_TO: Command "actions.extract_to" step(Actions) = Binding::shift(Key::e);
         ACTIONS_SIZE: Command "actions.size" step(Actions) = Binding::plain(Key::s);
-        ACTIONS_BASKET: Command "actions.basket" step(Actions) = Binding::plain(Key::b);
         ACTIONS_FOLDER: Command "actions.folder" step(Actions) = Binding::plain(Key::period);
         ACTIONS_NUMBERS: Digits = Digits::after(ACTIONS.shown(), 9, true);
         ACTIONS_FOLDER_NUMBERS: Digits =
             Digits::after_chord(ACTIONS.shown(), ACTIONS_FOLDER.shown(), 9, true);
+
+        BASKET: Command "basket" trigger(Basket) = Binding::plain(Key::b);
+        BASKET_ADD: Command "basket.add" step(Basket) = Binding::plain(Key::b);
+        BASKET_COPY_HERE: Command "basket.copy_here" step(Basket) = Binding::plain(Key::p);
+        BASKET_MOVE_HERE: Command "basket.move_here" step(Basket) = Binding::plain(Key::m);
+        BASKET_COPY_TO: Command "basket.copy_to" step(Basket) = Binding::shift(Key::c);
+        BASKET_MOVE_TO: Command "basket.move_to" step(Basket) = Binding::shift(Key::m);
+        BASKET_ENTER: Command "basket.enter" step(Basket) = Binding::plain(Key::l);
+        BASKET_EMPTY: Command "basket.empty" step(Basket) = Binding::shift(Key::x);
+        BASKET_NUMBERS: Digits = Digits::after(BASKET.shown(), 9, false);
 
         TAB_CHORD: Command "tabs" trigger(Tabs) = Binding::plain(Key::t);
         TAB_CHORD_NEW: Command "tabs.new" step(Tabs) = Binding::plain(Key::n);

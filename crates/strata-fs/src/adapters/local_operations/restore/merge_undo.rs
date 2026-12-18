@@ -6,7 +6,7 @@ use super::*;
 use crate::adapters::bookmarks::DeletedPins;
 
 pub(in crate::adapters::local_operations) enum Reverted {
-    Restored(TransferReport, Box<ItemIdentity>, Location),
+    Restored(TransferReport, Box<ItemIdentity>),
     Kept,
 }
 
@@ -73,9 +73,7 @@ async fn undo_merged_overwrite(
     }
     restore_trash_entry(overwrite.staged, restoring, affected_locations)
         .await
-        .map(|(report, identity)| {
-            Reverted::Restored(report, Box::new(identity), overwrite.staged.source.clone())
-        })
+        .map(|(report, trashed)| Reverted::Restored(report, Box::new(trashed)))
 }
 
 async fn query_type(
@@ -150,7 +148,6 @@ pub(in crate::adapters::local_operations) async fn run_merge_undo(
 struct Outcome {
     completed_locations: Vec<Location>,
     restored: Vec<Location>,
-    restored_sources: Vec<Location>,
     removed: Vec<Location>,
     failed_locations: Vec<Location>,
     errors: Vec<String>,
@@ -282,10 +279,9 @@ impl MergeUndo {
             Err(error) => Err(error),
         };
         self.release_placed_guard(location).await;
-        let source_location = match result {
-            Ok(Reverted::Restored(report, identity, source)) => {
-                self.restored(location, &source, report, *identity);
-                Some(source)
+        let restored_location = match result {
+            Ok(Reverted::Restored(report, identity)) => {
+                Some(self.restored(location, report, *identity))
             }
             Ok(Reverted::Kept) => {
                 self.kept_original(location);
@@ -305,8 +301,7 @@ impl MergeUndo {
             request_id: self.request_id,
             completed: self.outcome.completed,
             total: self.total(),
-            restored_location: source_location.as_ref().map(|_| location.clone()),
-            source_location,
+            restored_location,
         });
         ControlFlow::Continue(())
     }
@@ -314,23 +309,21 @@ impl MergeUndo {
     fn restored(
         &mut self,
         location: &Location,
-        source: &Location,
         report: TransferReport,
         identity: ItemIdentity,
-    ) {
+    ) -> Location {
         let request_id = self.request_id;
         if !report.is_empty() {
             (self.emit)(OperationEvent::ItemsReported { request_id, report });
         }
         (self.emit)(OperationEvent::ItemRestored {
             request_id,
-            source: source.clone(),
             location: location.clone(),
             identity,
         });
         self.outcome.completed_locations.push(location.clone());
         self.outcome.restored.push(location.clone());
-        self.outcome.restored_sources.push(source.clone());
+        location.clone()
     }
 
     fn kept_original(&mut self, location: &Location) {
@@ -468,9 +461,8 @@ impl MergeUndo {
             return;
         }
         let request_id = self.request_id;
-        let mut outcome = std::mem::take(&mut self.outcome);
+        let outcome = std::mem::take(&mut self.outcome);
         if outcome.errors.is_empty() {
-            outcome.removed.append(&mut outcome.restored_sources);
             (self.emit)(OperationEvent::Restored {
                 request_id,
                 locations: outcome.removed,

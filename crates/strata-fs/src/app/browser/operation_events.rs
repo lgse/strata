@@ -47,7 +47,6 @@ struct LocationChanges {
     relocated: RefCell<HashSet<(Location, Location)>>,
     removed: RefCell<HashSet<Location>>,
     restored: RefCell<HashSet<Location>>,
-    restored_sources: RefCell<HashSet<Location>>,
     trashed: RefCell<HashMap<Location, ItemIdentity>>,
 }
 
@@ -238,7 +237,6 @@ impl Browser {
                 relocated: RefCell::default(),
                 removed: RefCell::default(),
                 restored: RefCell::default(),
-                restored_sources: RefCell::default(),
                 trashed: RefCell::default(),
             },
         };
@@ -305,51 +303,14 @@ impl Browser {
                 deleted_locations, ..
             } => self.publish_removals(changes, deleted_locations),
             OperationEvent::ItemRestored {
-                source,
-                location,
-                identity,
-                ..
-            } => {
-                // A move undo finishes as a transfer, without RestorationFinished.
-                if changes.moving {
-                    self.publish_removal(changes, source, None);
-                }
-                self.publish_restoration(changes, location, Some(*identity));
-            }
+                location, identity, ..
+            } => self.publish_restoration(changes, location, Some(*identity)),
             OperationEvent::RestoreProgress {
-                restored_location,
-                source_location,
+                restored_location: Some(location),
                 ..
-            } => {
-                if let Some(location) = restored_location {
-                    self.publish_restoration(changes, location, None);
-                }
-                if let Some(source) = source_location {
-                    changes.restored_sources.borrow_mut().insert(source.clone());
-                }
-            }
-            OperationEvent::Restored {
-                locations,
-                restored,
-                ..
-            } => {
-                changes
-                    .restored_sources
-                    .borrow_mut()
-                    .extend(locations.iter().cloned());
-                for location in restored {
-                    self.publish_restoration(changes, location, None);
-                }
-            }
-            OperationEvent::RestoreCompletedWithErrors {
-                restored_locations,
-                restored,
-                ..
-            } => {
-                changes
-                    .restored_sources
-                    .borrow_mut()
-                    .extend(restored_locations.iter().cloned());
+            } => self.publish_restoration(changes, location, None),
+            OperationEvent::Restored { restored, .. }
+            | OperationEvent::RestoreCompletedWithErrors { restored, .. } => {
                 for location in restored {
                     self.publish_restoration(changes, location, None);
                 }
@@ -409,13 +370,7 @@ impl Browser {
         completion.undoing = self.finish_replay_claims(&event, &trashed);
         completion.record_trash_undo(&event, &trashed, push_pending_undo);
         self.finish_transfer(&mut completion, &event, &trashed);
-        let restored_sources = context
-            .location_changes
-            .restored_sources
-            .take()
-            .into_iter()
-            .collect();
-        self.publish_finished_removal(&completion, &event, reselect, restored_sources);
+        self.publish_finished_removal(&completion, &event, reselect);
         let load = self.operation_load.take();
         drop(load);
         let mut report = self.transfer_report.take();
@@ -500,7 +455,6 @@ impl Browser {
         completion: &OperationCompletion,
         event: &OperationEvent,
         reselect: Vec<Location>,
-        restored_sources: Vec<Location>,
     ) {
         if completion.deleting {
             self.emit(BrowserEvent::DeletionFinished {
@@ -511,7 +465,6 @@ impl Browser {
             self.emit(BrowserEvent::RestorationFinished {
                 succeeded: matches!(event, OperationEvent::Restored { .. }),
                 reselect,
-                restored_sources,
             });
         }
     }

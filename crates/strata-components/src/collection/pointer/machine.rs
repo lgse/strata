@@ -6,7 +6,7 @@ use rune::Mods;
 
 use super::clicks::Clicks;
 use super::rename::{Due, PendingRename};
-use super::settings::{ClickCount, PointerSelection, PointerSettings};
+use super::settings::{ClickCount, PointerSettings};
 use crate::collection::selection::{AnchorRule, Changed, Extend, Selection};
 use crate::contract::{EntryId, EntrySource, Point};
 
@@ -89,12 +89,12 @@ pub enum Outcome {
         /// The entry.
         id: EntryId,
     },
-    /// A plain single click on the sole selection, or on the existing cursor in focus mode.
+    /// A plain single click on the entry that was already the only one selected, so the selection did not change.
     Reclicked {
         /// The entry.
         id: EntryId,
     },
-    /// A plain press on blank space.
+    /// A plain press on blank space, which clears the selection.
     BlankPress,
     /// Open the folder in a new tab, or a new window (a middle click).
     OpenInNew {
@@ -166,7 +166,8 @@ enum Plan {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Edit {
+enum Deferred {
+    None,
     Toggle,
     Extend(Extend),
 }
@@ -180,12 +181,11 @@ struct Gesture {
     /// Which click of a run the press is: 1, 2, 3, …
     count: u32,
     plan: Plan,
-    deferred: Option<Edit>,
+    deferred: Deferred,
     /// A plain press inside a multi-selection kept the group for a drag; a click collapses it.
     kept_group: bool,
     /// The entry was the only selected one before the press.
     sole_before: bool,
-    cursor_before: bool,
     crossed: bool,
 }
 
@@ -220,7 +220,7 @@ impl PointerMachine {
         match press.button {
             Button::Secondary => {
                 self.clicks.break_run();
-                secondary(press, entry, &settings, s);
+                secondary(press, entry, settings.missing_anchor_stays, s);
                 true
             }
             Button::Middle => {
@@ -228,13 +228,12 @@ impl PointerMachine {
                 if entry.is_none() {
                     return false;
                 }
-                self.gesture = Some(Gesture::new(*press, entry, count));
+                self.gesture = Some(Gesture::new(*press, entry, count, Plan::Nothing));
                 true
             }
             Button::Primary => {
                 let count = self.count(press, entry, &settings);
-                let g = Gesture::new(*press, entry, count);
-                self.gesture = Some(primary(g, &settings, s));
+                self.gesture = Some(primary(press, entry, count, &settings, s));
                 true
             }
         }
@@ -266,8 +265,8 @@ impl PointerMachine {
         match g.plan {
             Plan::Drag => {
                 // A Ctrl-drag carries the entry: it stays selected instead of toggling off.
-                g.deferred = None;
-                let ids = drag_ids(g, s);
+                g.deferred = Deferred::None;
+                let ids = s.selection().selected_ids(s.source());
                 if !ids.is_empty() {
                     let at = Point::new(g.press.window.x + travel.x, g.press.window.y + travel.y);
                     s.emit(Outcome::BeginDrag { ids, at });
@@ -275,7 +274,7 @@ impl PointerMachine {
             }
             Plan::Marquee => {
                 // The band applies the modifiers to the selection at press.
-                g.deferred = None;
+                g.deferred = Deferred::None;
                 s.emit(Outcome::BeginMarquee {
                     at: g.press.at,
                     mods: g.press.mods,
@@ -365,16 +364,15 @@ impl PointerMachine {
 }
 
 impl Gesture {
-    fn new(press: Press, entry: Option<(usize, EntryId)>, count: u32) -> Self {
+    fn new(press: Press, entry: Option<(usize, EntryId)>, count: u32, plan: Plan) -> Self {
         Self {
             press,
             entry,
             count,
-            plan: Plan::Nothing,
-            deferred: None,
+            plan,
+            deferred: Deferred::None,
             kept_group: false,
             sole_before: false,
-            cursor_before: false,
             crossed: false,
         }
     }
@@ -388,37 +386,18 @@ fn apply(s: &mut dyn Surface, mut op: impl FnMut(&mut Selection, &dyn EntrySourc
     s.apply(&mut op);
 }
 
-fn drag_ids(g: &Gesture, s: &dyn Surface) -> Vec<EntryId> {
-    let sel = s.selection();
-    let src = s.source();
-    if s.settings().selection == PointerSelection::Focus {
-        let Some((_, id)) = g.entry else {
-            return Vec::new();
-        };
-        let Some(index) = src.index_of(id) else {
-            return Vec::new();
-        };
-        if sel.is_provisional() || !sel.is_selected_at(src, index) {
-            return vec![id];
-        }
-    }
-    sel.selected_ids(src)
-}
-
 fn secondary(
     press: &Press,
     entry: Option<(usize, EntryId)>,
-    settings: &PointerSettings,
+    missing_stays: bool,
     s: &mut dyn Surface,
 ) {
     if let Some((index, _)) = entry {
-        if settings.selection == PointerSelection::Focus {
-            apply(s, |sel, src| sel.move_cursor(src, index, AnchorRule::Keep));
-        } else if s.selection().is_selected_at(s.source(), index) {
+        if s.selection().is_selected_at(s.source(), index) {
             apply(s, |sel, src| sel.focus_selected_keeping_anchor(src, index));
         } else {
             apply(s, |sel, src| {
-                sel.select_only_keeping_anchor(src, index, settings.missing_anchor_stays)
+                sel.select_only_keeping_anchor(src, index, missing_stays)
             });
         }
     }
@@ -429,49 +408,62 @@ fn secondary(
 }
 
 /// What a primary press changes now, and what it leaves to a drag or the release.
-fn primary(mut g: Gesture, settings: &PointerSettings, s: &mut dyn Surface) -> Gesture {
-    let press = g.press;
-    let Some((index, id)) = g.entry else {
-        blank_press(press.mods, settings, s);
-        g.plan = drag_plan(&g, false, settings);
+fn primary(
+    press: &Press,
+    entry: Option<(usize, EntryId)>,
+    count: u32,
+    settings: &PointerSettings,
+    s: &mut dyn Surface,
+) -> Gesture {
+    let default_plan = if settings.multiple {
+        Plan::Marquee
+    } else {
+        Plan::Nothing
+    };
+    let mut g = Gesture::new(*press, entry, count, default_plan);
+    let Some((index, _)) = entry else {
+        if !press.mods.ctrl && !press.mods.shift {
+            apply(s, |sel, _| sel.clear());
+            s.emit(Outcome::BlankPress);
+        }
         return g;
     };
-    let selected = s.selection().is_selected_at(s.source(), index)
-        && (settings.selection == PointerSelection::Select || !s.selection().is_provisional());
-    g.cursor_before = s.selection().cursor() == Some(id);
+    let selected = s.selection().is_selected_at(s.source(), index);
     let len = s.selection().len();
     g.sole_before = selected && len == 1;
     let on_entry =
         press.spot != Spot::Gutter || (settings.drag_selected_rows && settings.drags && selected);
-    g.plan = drag_plan(&g, on_entry, settings);
-    if settings.multiple && (press.mods.ctrl || press.mods.shift) {
-        modified_press(&mut g, (index, selected, on_entry), settings, s);
-    } else {
-        let group = on_entry && selected && len > 1;
-        plain_press(&mut g, (index, group), settings, s);
+    if !settings.multiple {
+        return primary_single(g, (index, on_entry), settings, s);
     }
+    primary_multi(g, (index, selected, len, on_entry), settings, s)
+}
+
+fn primary_single(
+    mut g: Gesture,
+    (index, on_entry): (usize, bool),
+    settings: &PointerSettings,
+    s: &mut dyn Surface,
+) -> Gesture {
+    apply(s, |sel, src| sel.select_only(src, index));
+    // No band selects more than one entry: a drag from blank space or with Alt does nothing.
+    g.plan = match drag_plan(&g, on_entry, settings) {
+        Plan::Marquee => Plan::Nothing,
+        plan => plan,
+    };
     g
 }
 
-fn blank_press(mods: Mods, settings: &PointerSettings, s: &mut dyn Surface) {
-    if mods.ctrl || mods.shift {
-        return;
-    }
-    if settings.selection == PointerSelection::Select {
-        apply(s, |sel, _| sel.clear());
-    }
-    s.emit(Outcome::BlankPress);
-}
-
-fn plain_press(
-    g: &mut Gesture,
-    (index, group): (usize, bool),
+fn primary_multi(
+    mut g: Gesture,
+    (index, selected, len, on_entry): (usize, bool, usize, bool),
     settings: &PointerSettings,
     s: &mut dyn Surface,
-) {
-    if settings.selection == PointerSelection::Focus {
-        apply(s, |sel, src| sel.move_cursor(src, index, AnchorRule::Move));
-    } else if settings.multiple && group {
+) -> Gesture {
+    let modified = g.press.mods.ctrl || g.press.mods.shift;
+    if modified {
+        modified_press(&mut g, (index, selected, on_entry), settings, s);
+    } else if on_entry && selected && len > 1 {
         g.kept_group = true;
         apply(s, |sel, src| match sel.is_provisional() {
             true => Changed::NONE,
@@ -480,6 +472,8 @@ fn plain_press(
     } else {
         apply(s, |sel, src| sel.select_only(src, index));
     }
+    g.plan = drag_plan(&g, on_entry, settings);
+    g
 }
 
 fn modified_press(
@@ -488,30 +482,32 @@ fn modified_press(
     settings: &PointerSettings,
     s: &mut dyn Surface,
 ) {
-    let mods = g.press.mods;
-    let edit = if mods.shift {
-        Edit::Extend(if mods.ctrl {
-            settings.ctrl_shift
-        } else {
-            Extend::Replace
-        })
+    let ctrl = g.press.mods.ctrl;
+    let range = if ctrl {
+        settings.ctrl_shift
     } else {
-        Edit::Toggle
+        Extend::Replace
     };
-    if on_entry && !mods.alt && (mods.shift || !selected) {
-        apply_edit(edit, index, settings, s);
+    let now = on_entry && !g.press.mods.alt;
+    if g.press.mods.shift {
+        if now {
+            let stays = settings.missing_anchor_stays;
+            apply(s, |sel, src| {
+                sel.extend_keeping_anchor(src, index, range, stays)
+            });
+        } else {
+            g.deferred = Deferred::Extend(range);
+        }
+    } else if now && !selected {
+        apply(s, |sel, src| sel.toggle(src, index));
     } else {
-        g.deferred = Some(edit);
+        g.deferred = Deferred::Toggle;
     }
 }
 
 fn drag_plan(g: &Gesture, on_entry: bool, settings: &PointerSettings) -> Plan {
     if g.press.mods.alt || !on_entry {
-        if settings.multiple {
-            Plan::Marquee
-        } else {
-            Plan::Nothing
-        }
+        Plan::Marquee
     } else if settings.drags {
         Plan::Drag
     } else {
@@ -519,20 +515,17 @@ fn drag_plan(g: &Gesture, on_entry: bool, settings: &PointerSettings) -> Plan {
     }
 }
 
-fn apply_edit(edit: Edit, index: usize, settings: &PointerSettings, s: &mut dyn Surface) {
-    apply(s, |sel, src| {
-        let mut changed = Changed::NONE;
-        if settings.selection == PointerSelection::Focus {
-            changed |= sel.discard_provisional();
+fn apply_deferred(g: &Gesture, index: usize, settings: &PointerSettings, s: &mut dyn Surface) {
+    match g.deferred {
+        Deferred::None => {}
+        Deferred::Toggle => apply(s, |sel, src| sel.toggle(src, index)),
+        Deferred::Extend(mode) => {
+            let stays = settings.missing_anchor_stays;
+            apply(s, |sel, src| {
+                sel.extend_keeping_anchor(src, index, mode, stays)
+            });
         }
-        changed
-            | match edit {
-                Edit::Toggle => sel.toggle(src, index),
-                Edit::Extend(mode) => {
-                    sel.extend_keeping_anchor(src, index, mode, settings.missing_anchor_stays)
-                }
-            }
-    });
+    }
 }
 
 fn activation_for_click(
@@ -550,11 +543,7 @@ fn activation_for_click(
 }
 
 fn report_reclick(g: &Gesture, id: EntryId, activate: Option<ActivateBy>, s: &mut dyn Surface) {
-    let repeated = match s.settings().selection {
-        PointerSelection::Select => g.sole_before,
-        PointerSelection::Focus => g.cursor_before,
-    };
-    if let (1, true, None) = (g.count, repeated, activate) {
+    if let (1, true, None) = (g.count, g.sole_before, activate) {
         s.emit(Outcome::Reclicked { id });
     }
 }
@@ -562,8 +551,7 @@ fn report_reclick(g: &Gesture, id: EntryId, activate: Option<ActivateBy>, s: &mu
 fn arms_slow_rename(g: &Gesture, id: EntryId, activates: bool, settings: &PointerSettings) -> bool {
     let mods = g.press.mods;
     let plain_name = g.count == 1 && !mods.alt && !mods.logo && g.press.spot == Spot::Name;
-    let eligible =
-        g.sole_before && settings.rename && settings.selection == PointerSelection::Select;
+    let eligible = g.sole_before && settings.rename;
     plain_name && eligible && (!activates || settings.already_open == Some(id))
 }
 
@@ -573,9 +561,7 @@ fn primary_release(
     settings: &PointerSettings,
     s: &mut dyn Surface,
 ) -> Option<f64> {
-    if let Some(edit) = g.deferred {
-        apply_edit(edit, index, settings, s);
-    }
+    apply_deferred(g, index, settings, s);
     let mods = g.press.mods;
     if mods.ctrl || mods.shift {
         if g.count == 2 && s.selection().is_selected_at(s.source(), index) {
@@ -613,9 +599,7 @@ fn middle(g: &Gesture, (index, id): (usize, EntryId), mods: Mods, s: &mut dyn Su
             window: mods.ctrl || mods.shift,
         });
     } else {
-        if s.settings().selection == PointerSelection::Select {
-            apply(s, |sel, src| sel.select_only(src, index));
-        }
+        apply(s, |sel, src| sel.select_only(src, index));
         s.emit(Outcome::Reveal { id });
     }
 }

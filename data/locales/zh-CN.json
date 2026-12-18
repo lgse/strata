@@ -1,6 +1,12 @@
 {
   "Basket": "文件篮",
-  "File basket": "文件篮",
+  "Add to basket": "添加到文件篮",
+  "Take out of the basket": "从文件篮取出",
+  "Empty the basket": "清空文件篮",
+  "Close the basket": "关闭文件篮",
+  "Open the basket": "打开文件篮",
+  "Basket items": "文件篮中的项目",
+  "Drag files here, or choose Add to basket from a file or folder’s menu.": "将文件拖到此处，或在文件或文件夹的菜单中选择“添加到文件篮”。",
   "%{keys} Shortcuts": "%{keys} 快捷键",
   "%{keys} categories": "%{keys} 分类",
   "%{keys} close": "%{keys} 关闭",

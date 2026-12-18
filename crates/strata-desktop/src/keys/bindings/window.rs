@@ -6,6 +6,7 @@ catalog! {
     listed {
         COPY: Command "copy" = Binding::ctrl(Key::c);
         CUT: Command "cut" = Binding::ctrl(Key::x);
+        OPEN_BASKET: Command "open_basket" = Binding::ctrl_alt(Key::b);
         PASTE: Command "paste" = Binding::ctrl(Key::v);
         SELECT_ALL: Command "select_all" = Binding::ctrl(Key::a);
         UNDO: Command "undo" = Binding::ctrl(Key::z);
@@ -85,6 +86,7 @@ catalog! {
     }
     default_only {
         // The 10xer map gives these keys to other commands or leaves them out.
+        ADD_TO_BASKET: Command "add_to_basket" = Binding::ctrl_shift(Key::s);
         DUPLICATE: Command "duplicate" = Binding::ctrl(Key::d);
         COPY_PATH: Command "copy_path" = Binding::plain(Key::y);
         PIN: Command "pin" = Binding::plain(Key::p);

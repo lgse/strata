@@ -81,10 +81,7 @@ fn build_single(app: &App, single: &Single, open: bool, frame: &mut Frame<'_, Ap
     if !is_trash(&single.location) {
         dialog = dialog
             .action_tx("rename", tr("Rename"), actions::rename_clicked)
-            .action_enabled(
-                "rename",
-                single.entry.is_some() && single.rename_depth.is_some(),
-            )
+            .action_enabled("rename", single.entry.is_some())
             .action_icon("rename", IconName::Rename);
     }
     if interactive

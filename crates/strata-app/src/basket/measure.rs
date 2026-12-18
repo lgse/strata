@@ -5,10 +5,12 @@ use strata_core::{
     i18n::{file_size, tr},
     model::{Location, MetadataValue},
 };
-use strata_fs::adapters::{directory_summary::summarize_directory, gio_file_for_location};
+use strata_fs::adapters::{
+    directory_summary::summarize_directory, gio_file_for_location, query_file_entry,
+};
 
-use super::{Basket, forget_locations};
-use crate::App;
+use super::{Basket, add, forget_locations};
+use crate::{App, slots::Later};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Size {
@@ -22,6 +24,10 @@ impl Size {
             bytes,
             incomplete: false,
         }
+    }
+
+    pub(super) fn bytes(self) -> u64 {
+        self.bytes
     }
 
     fn include(&mut self, other: Self) {
@@ -95,37 +101,20 @@ async fn measure(location: &Location, folder: bool) -> Measured {
     }
 }
 
-pub(super) fn prune_missing_trash(app: &App) {
-    let candidates: Vec<Location> = app
-        .basket
-        .items
-        .iter()
-        .filter(|item| crate::clipboard::paths::is_trash(&item.entry.location))
-        .map(|item| item.entry.location.clone())
-        .collect();
-    if candidates.is_empty() {
-        return;
-    }
-    let later = app.basket.later.downgrade();
+/// Asks each of `locations` what it is and puts those that answer in the basket.
+pub(super) fn add_queried(later: &Later<App>, locations: Vec<Location>) {
+    let later = later.downgrade();
     glib::MainContext::default().spawn_local(async move {
-        let mut missing = Vec::new();
-        for location in candidates {
-            let gone = gio_file_for_location(&location)
-                .query_info_future(
-                    "standard::type",
-                    gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-                    glib::Priority::DEFAULT,
-                )
-                .await
-                .is_err_and(|error| error.matches(gio::IOErrorEnum::NotFound));
-            if gone {
-                missing.push(location);
+        let mut entries = Vec::with_capacity(locations.len());
+        for location in locations {
+            if let Ok(entry) = query_file_entry(location).await {
+                entries.push(entry);
             }
         }
-        if !missing.is_empty()
+        if !entries.is_empty()
             && let Some(later) = later.upgrade()
         {
-            later.then(move |app, _| forget_locations(app, &missing));
+            later.then(move |app, _| add(app, entries).added > 0);
         }
     });
 }
@@ -144,11 +133,11 @@ impl Basket {
         }
     }
 
+    /// Forgets what was measured: the drawer measures afresh each time it opens.
     pub(super) fn invalidate_measurements(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
         for item in &mut self.items {
-            item.size = None;
             if item.folder {
+                item.size = None;
                 item.entry.child_count = MetadataValue::Unknown;
             }
         }
@@ -196,8 +185,8 @@ impl Basket {
                         }
                         basket.total.include(result.size);
                     }
-                    basket.revision = basket.revision.wrapping_add(1);
                     basket.measurement = None;
+                    basket.sync_rows();
                     if !missing.is_empty() {
                         forget_locations(app, &missing);
                     }
