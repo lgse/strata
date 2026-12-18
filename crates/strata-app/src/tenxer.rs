@@ -251,10 +251,12 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .chord
         .armed()
         .is_some_and(|map| !map.options.is_empty());
-    let viewport_width = app.window_size().map(|(w, _)| w as f32);
+    let room = chord::PanelRoom {
+        viewport_width: app.window_size().map(|(w, _)| w as f32),
+        beside: crate::basket::beside_chords(app),
+    };
     if has_options
-        && let Some(panel) =
-            chord::panel_in(&app.look, CHORD_KEY, &app.tenxer.chord, viewport_width)
+        && let Some(panel) = chord::panel_in(&app.look, CHORD_KEY, &app.tenxer.chord, room)
     {
         frame.layer.push(panel);
     }

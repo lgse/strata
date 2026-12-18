@@ -19,6 +19,7 @@ use strata_components::{
     basket_drawer::{self, BasketRow, BasketState},
     collection::element::RowMarks,
     contract::EntryId,
+    filter_bar::chord::TrailingPane,
 };
 use strata_core::{
     i18n::{file_size, list},
@@ -290,6 +291,15 @@ pub(crate) fn empty(app: &mut App) -> bool {
 
 pub(crate) fn is_open(app: &App) -> bool {
     app.basket.drawer.is_open()
+}
+
+/// The open drawer, as the pane a chord's panel of next keys keeps clear of: the panel would
+/// otherwise cover the folder the drawer says it copies into, and its buttons.
+pub(crate) fn beside_chords(app: &App) -> Option<TrailingPane<'static>> {
+    is_open(app).then_some(TrailingPane {
+        key: PART,
+        width: basket_drawer::WIDTH,
+    })
 }
 
 /// Shows the drawer and gives it the keyboard when it lists anything.
