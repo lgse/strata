@@ -1,0 +1,10 @@
+diff --git a/crates/strata-app/src/sidebar/devices.rs b/crates/strata-app/src/sidebar/devices.rs
+--- a/crates/strata-app/src/sidebar/devices.rs
++++ b/crates/strata-app/src/sidebar/devices.rs
+@@ -531,5 +531,5 @@ async fn power_off_drive(
+     };
+     drive
+-        .stop_future(gio::MountUnmountFlags::NONE, Some(&operation))
++        .eject_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
+         .await
+ }

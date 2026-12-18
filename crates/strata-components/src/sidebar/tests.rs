@@ -84,6 +84,7 @@ impl Rig {
                         device: DeviceLabels {
                             eject: "Eject",
                             unmount: "Unmount",
+                            safely_remove: "Safely Remove",
                             unlock: "Unlock",
                             lock: "Lock",
                             releasing: h.releasing,

@@ -42,6 +42,7 @@ const RELEASE_BODY: &str =
 pub(super) enum ReleaseKind {
     Unmount,
     Eject,
+    PowerOff,
     Lock,
 }
 
@@ -50,6 +51,7 @@ impl ReleaseKind {
         tr(match self {
             Self::Unmount => "Unmounting",
             Self::Eject => "Ejecting",
+            Self::PowerOff => "Powering off",
             Self::Lock => "Locking volume",
         })
     }
@@ -57,7 +59,7 @@ impl ReleaseKind {
     pub(super) fn icon(self) -> IconName {
         match self {
             Self::Lock => IconName::Lock,
-            Self::Unmount | Self::Eject => IconName::Eject,
+            Self::Unmount | Self::Eject | Self::PowerOff => IconName::Eject,
         }
     }
 
@@ -65,12 +67,13 @@ impl ReleaseKind {
         match self {
             Self::Unmount => "Unable to unmount device",
             Self::Eject => "Unable to eject device",
+            Self::PowerOff => "Unable to power off device",
             Self::Lock => "Unable to lock device",
         }
     }
 
     pub(super) fn safe_to_remove(self) -> bool {
-        matches!(self, Self::Unmount | Self::Eject)
+        matches!(self, Self::Unmount | Self::Eject | Self::PowerOff)
     }
 }
 
@@ -207,6 +210,7 @@ pub(super) fn release_kind(action: MediaRelease) -> ReleaseKind {
     match action {
         MediaRelease::UnmountMount => ReleaseKind::Unmount,
         MediaRelease::EjectVolume | MediaRelease::EjectMount => ReleaseKind::Eject,
+        MediaRelease::PowerOffDrive => ReleaseKind::PowerOff,
     }
 }
 
@@ -216,7 +220,7 @@ pub(super) fn release_unplug(
     volume: Option<&gio::Volume>,
 ) -> bool {
     match action {
-        MediaRelease::EjectVolume | MediaRelease::EjectMount => true,
+        MediaRelease::EjectVolume | MediaRelease::EjectMount | MediaRelease::PowerOffDrive => true,
         MediaRelease::UnmountMount => {
             mount.is_some_and(mount_can_unplug) || volume.is_some_and(volume_can_unplug)
         }

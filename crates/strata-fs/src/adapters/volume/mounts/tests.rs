@@ -168,17 +168,18 @@ fn mount_classification_inodes_handles_smb_timeouts_and_name_profiles() {
     assert!(!shares.is_remote_share(Path::new("/media/USB/p")));
     assert!(!shares.is_remote_share(Path::new("/pool/m")));
     assert!(shares.is_remote_share(Path::new("/mnt/nfs/d")));
-    for (fs, rem, out, steps) in [
-        ("nfs4", true, true, false),
-        ("cifs", true, true, false),
-        ("fuse.sshfs", true, true, false),
-        ("fuse.gvfsd-fuse", true, true, true),
-        ("fuse.rclone", true, true, true),
-        ("9p", true, true, false),
-        ("fuseblk", true, false, false),
-        ("fusectl", true, true, false),
-        ("ext4", false, false, false),
-        ("vfat", false, false, false),
+    for (fs, rem, out, steps, network) in [
+        ("nfs4", true, true, false, true),
+        ("cifs", true, true, false, true),
+        ("fuse.sshfs", true, true, false, true),
+        ("fuse.gvfsd-fuse", true, true, true, false),
+        ("fuse.rclone", true, true, true, true),
+        ("fuse.portal", true, true, true, false),
+        ("9p", true, true, false, false),
+        ("fuseblk", true, false, false, false),
+        ("fusectl", true, true, false, false),
+        ("ext4", false, false, false, false),
+        ("vfat", false, false, false, false),
     ] {
         let m = MountType {
             fs_type: fs.into(),
@@ -187,6 +188,7 @@ fn mount_classification_inodes_handles_smb_timeouts_and_name_profiles() {
         assert_eq!(is_remote_fs_type(fs), rem, "{fs}");
         assert_eq!(m.outside_writers(), out, "{fs}");
         assert_eq!(m.renames_folders_in_steps(), steps, "{fs}");
+        assert_eq!(m.is_network_share(), network, "{fs}");
     }
 
     // Name profiles, symlink support, & FAT32 max file size across driver families.
