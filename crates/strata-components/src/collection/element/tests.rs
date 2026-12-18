@@ -796,7 +796,6 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
 
 #[test]
 fn touch_tap_selects_swipe_scrolls_without_selecting() {
-    // Touch: only a tap within slop selects. Any Move past slop scrolls and leaves selection alone.
     let mut rt = mount(40, |h| {
         h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
     });

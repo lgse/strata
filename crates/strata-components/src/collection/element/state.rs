@@ -92,11 +92,8 @@ pub struct CollectionState {
     pub(super) top_line: Cell<Option<usize>>,
     pub(super) header: Cell<Rect>,
     pub(super) deferred: Option<super::seam::PointerInput>,
-    /// Touch primary Down held back until a tap releases; a Move past slop scrolls instead.
     pub(super) touch_pending: Option<super::seam::PointerInput>,
-    /// Scroll offset when the deferred touch Down landed; drives finger-follow pan.
     pub(super) touch_pan_from: Option<f32>,
-    /// True once this touch left the tap slop and started scrolling (never selects on Up).
     pub(super) touch_scrolling: bool,
     pub(crate) origin_press: Option<(Point, rune::Mods)>,
     pub(super) v_bar_shown: Cell<bool>,
