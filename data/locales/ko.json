@@ -1,4 +1,12 @@
 {
+  "Shelf": "선반",
+  "Add to shelf": "선반에 추가",
+  "Take off the shelf": "선반에서 내리기",
+  "Empty the shelf": "선반 비우기",
+  "Close the shelf": "선반 닫기",
+  "Open the shelf": "선반 열기",
+  "Shelf items": "선반 항목",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "파일을 여기로 끌어다 놓거나 파일이나 폴더 메뉴에서 ‘선반에 추가’를 선택하세요.",
   "%{keys} Shortcuts": "%{keys} 단축키",
   "%{keys} categories": "%{keys} 범주",
   "%{keys} close": "%{keys} 닫기",

@@ -79,7 +79,7 @@ fn in_tenxer_browser_tab(app: &App, at: &Situation) -> bool {
     !app.chooser.is_active()
         && shell::preferences(app).tenxer_mode
         && at.holds().is_none()
-        && !at.within("preview")
+        && !at.beside_files()
 }
 
 fn tenxer_tab_next(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
@@ -190,6 +190,11 @@ fn chrome_or_escape(
     }
     if in_tenxer_header(at)
         && let Some(outcome) = tenxer_header(app, input.press, tx)
+    {
+        return Some(outcome);
+    }
+    if at.within(crate::shelf::PART)
+        && let Some(outcome) = crate::shelf::in_drawer(app, input.press, tx)
     {
         return Some(outcome);
     }
@@ -333,7 +338,7 @@ fn listing_or_unbound(
         return Some(outcome);
     }
     if !in_view
-        && !at.within("preview")
+        && !at.beside_files()
         && let Some(outcome) = chrome_browser_keys(app, press, tx)
     {
         return Some(outcome);
@@ -358,7 +363,7 @@ fn chrome_browser_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<O
 }
 
 fn routes_typing_to_listing(in_view: bool, at: &Situation, press: &KeyPress) -> bool {
-    !in_view && !at.within("preview") && filter::is_typing_key(press)
+    !in_view && !at.beside_files() && filter::is_typing_key(press)
 }
 
 fn escape_ladder(app: &mut App, tx: &mut Tx) {
@@ -436,10 +441,17 @@ fn file_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
         arm_default_chord(app, ChordKind::Copy);
     } else if arms_tab_chord(app, press) {
         arm_default_chord(app, ChordKind::Tabs);
+    } else if arms_shelf_chord(app, press) {
+        crate::shelf::arm(app, tx);
     } else {
         return None;
     }
     Some(Outcome::Ran)
+}
+
+/// `b` arms the shelf chord outside a chooser, which has no shelf.
+fn arms_shelf_chord(app: &App, press: &KeyPress) -> bool {
+    press.is(SHELF) && !app.chooser.is_active()
 }
 
 /// `t` arms the tab chord outside a chooser, which has no tabs (`tenxer_file_keys`).
@@ -560,6 +572,7 @@ fn preview_at_cursor(app: &mut App, tx: &mut Tx) {
 }
 
 fn enter_or_open_folder(app: &mut App, tx: &mut Tx) {
+    shell::publish(app);
     let search = filter::targets::selected(app).is_some();
     let entry = if search {
         filter::targets::under_cursor(app).map(|(_, entry)| entry)

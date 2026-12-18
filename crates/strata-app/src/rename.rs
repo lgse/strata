@@ -153,7 +153,7 @@ impl Part for Rename {
         .command(RENAME)
         .keys(&[
             Keys::at(Stage::InlineEditing, &[RENAME.in_map(Map::Default)])
-                .when(|_, at| !at.within("preview") && (at.filter() || !at.text())),
+                .when(|_, at| !at.beside_files() && (at.filter() || !at.text())),
         ])];
 
     fn keyboard(app: &App) -> Option<Holds> {

@@ -418,6 +418,10 @@ fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
         Some(location) => header.center(location),
         None => header,
     };
+    let header = match crate::shelf::counter(app) {
+        Some(counter) => header.action(counter),
+        None => header,
+    };
     let header = match build_activity_indicator(app) {
         Some(activity) => header.action(activity),
         None => header,
@@ -570,7 +574,7 @@ pub(crate) fn files_boundary(app: &App) -> &'static str {
     }
 }
 
-/// Under the header: the sidebar, then the files.
+/// Under the header: the sidebar, then the files, then the shelf's drawer while it is open.
 fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     let body = col()
         .key("body")
@@ -602,7 +606,8 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .children(sidebar)
-        .child(files);
+        .child(files)
+        .children(crate::shelf::panel(app));
     body.child(beside)
 }
 

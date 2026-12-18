@@ -1,4 +1,12 @@
 {
+  "Shelf": "Raf",
+  "Add to shelf": "Rafa ekle",
+  "Take off the shelf": "Raftan kaldır",
+  "Empty the shelf": "Rafı boşalt",
+  "Close the shelf": "Rafı kapat",
+  "Open the shelf": "Rafı aç",
+  "Shelf items": "Raftaki öğeler",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "Dosyaları buraya sürükleyin veya bir dosya ya da klasörün menüsünden “Rafa ekle”yi seçin.",
   "%{keys} Shortcuts": "%{keys} Kısayollar",
   "%{keys} categories": "%{keys} kategoriler",
   "%{keys} close": "%{keys} kapat",

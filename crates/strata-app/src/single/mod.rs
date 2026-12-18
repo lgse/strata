@@ -780,6 +780,7 @@ pub(crate) fn listing_marks<V: SinglePane>(app: &App, id: EntryId) -> RowMarks {
         None => RowMarks::default(),
     };
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = crate::shelf::with_marks(app, id, marks);
     let marks = if let Some(column) = pane::<V>(app).listing()
         && (highlight::has_find(app) || column.has_filter())
     {
@@ -794,6 +795,7 @@ pub(crate) fn listing_marks<V: SinglePane>(app: &App, id: EntryId) -> RowMarks {
 pub(crate) fn result_marks(app: &App, id: EntryId) -> RowMarks {
     let marks = highlight::hit_marks(app, id, filter::pane::marks(app, id));
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = crate::shelf::with_marks(app, id, marks);
     crate::motion::with_marks(app, id, marks)
 }
 

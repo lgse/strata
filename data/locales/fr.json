@@ -1,4 +1,12 @@
 {
+  "Shelf": "Étagère",
+  "Add to shelf": "Ajouter à l’étagère",
+  "Take off the shelf": "Retirer de l’étagère",
+  "Empty the shelf": "Vider l’étagère",
+  "Close the shelf": "Fermer l’étagère",
+  "Open the shelf": "Ouvrir l’étagère",
+  "Shelf items": "Éléments de l’étagère",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "Faites glisser des fichiers ici, ou choisissez « Ajouter à l’étagère » dans le menu d’un fichier ou d’un dossier.",
   "%{keys} Shortcuts": "%{keys} Raccourcis",
   "%{keys} categories": "%{keys} catégories",
   "%{keys} close": "%{keys} fermer",

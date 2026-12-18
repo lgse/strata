@@ -90,9 +90,13 @@ fn drop_on_tab(host: &mut Offscreen, tab: TabKey, paths: &[PathBuf], mods: Mods)
     host.modifiers(Mods::default());
     idle(host);
 }
+/// Waits for `path` to appear or go, and for the operation behind it to end: the files land
+/// before the app takes the operation's completion, and undo declines until it has.
 fn wait_exists(host: &mut Offscreen, path: &Path, exists: bool) {
     assert!(
-        host.run_until(PATIENCE, |_| path.exists() == exists),
+        host.run_until(PATIENCE, |h| {
+            path.exists() == exists && !h.app().browser().has_foreground_operation()
+        }),
         "{}",
         path.display()
     );

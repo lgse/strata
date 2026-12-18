@@ -1,4 +1,12 @@
 {
+  "Shelf": "Estante",
+  "Add to shelf": "Añadir al estante",
+  "Take off the shelf": "Quitar del estante",
+  "Empty the shelf": "Vaciar el estante",
+  "Close the shelf": "Cerrar el estante",
+  "Open the shelf": "Abrir el estante",
+  "Shelf items": "Elementos del estante",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "Arrastra archivos aquí o elige «Añadir al estante» en el menú de un archivo o una carpeta.",
   "%{keys} Shortcuts": "%{keys} Atajos",
   "%{keys} categories": "%{keys} categorías",
   "%{keys} close": "%{keys} cerrar",

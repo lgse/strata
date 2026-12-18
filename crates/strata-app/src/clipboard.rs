@@ -97,19 +97,23 @@ impl Part for Clipboard {
             Stage::FileCommands,
             &[COPY.ignoring(Modifiers::empty())],
         )
-        .when(|_, at| !at.text() && !at.within("preview"))]),
+        .when(|_, at| !at.text() && !at.beside_files())]),
         Action::new("cut", cut).command(CUT).keys(&[Keys::at(
             Stage::FileCommands,
             &[CUT.ignoring(Modifiers::empty())],
         )
-        .when(|_, at| !at.text() && !at.within("preview"))]),
+        .when(|_, at| !at.text() && !at.beside_files())]),
         Action::new("copy-path", copy_path)
             .command(COPY_PATH)
             .keys(&[Keys::at(
                 Stage::ItemNavigation,
                 &[COPY_PATH.ignoring(Modifiers::empty())],
             )
-            .when(|app, at| !at.text() && filter::targets::selected(app).is_none())]),
+            .when(|app, at| {
+                !at.text()
+                    && !at.within(crate::shelf::PART)
+                    && filter::targets::selected(app).is_none()
+            })]),
         Action::new("copy-paths", copy_path).command(COPY_PATH),
         Action::new("copy-name", copy_name),
         Action::new("copy-names", copy_name),

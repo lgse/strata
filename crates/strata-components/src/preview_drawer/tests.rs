@@ -120,6 +120,8 @@ struct DrawerHost {
     focus_events: Vec<bool>,
     arrangement: Arrangement,
     slot_presses: u32,
+    covered: bool,
+    suspends: Vec<bool>,
 }
 impl DrawerHost {
     fn open(look: Look) -> Self {
@@ -138,6 +140,8 @@ impl DrawerHost {
             focus_events: Vec::new(),
             arrangement: Arrangement::List,
             slot_presses: 0,
+            covered: false,
+            suspends: Vec::new(),
         }
     }
 }
@@ -158,11 +162,13 @@ fn mount_drawer(host: DrawerHost, size: (f32, f32)) -> Runtime<DrawerHost> {
             };
             let mut d = PreviewDrawer::new(&h.drawer, |h: &mut DrawerHost| &mut h.drawer)
                 .arrangement(h.arrangement)
+                .covered(h.covered)
                 .labels(labels)
                 .on_intent(|h, intent, _| match intent {
                     DrawerIntent::Closed => h.closed = true,
                     DrawerIntent::FocusWithin(on) => h.focus_events.push(on),
                     DrawerIntent::EmptySlotPressed => h.slot_presses += 1,
+                    DrawerIntent::Suspend(on) => h.suspends.push(on),
                     _ => {}
                 });
             if let Some(hdr) = &h.header {
@@ -553,4 +559,35 @@ fn narrow_columns_slot_explains_hidden_content() {
             assert_eq!(rt.state.slot_presses, 1, "{case:?}");
         }
     }
+}
+
+#[test]
+fn a_covered_drawer_gives_way_and_comes_back_as_it_was() {
+    let shows = |rt: &Runtime<DrawerHost>| {
+        rt.elements()
+            .into_iter()
+            .any(|e| e.key.as_deref() == Some("preview-viewer") && !e.exiting)
+    };
+    // The fit verdict is committed from layout, a frame after the build that changed it.
+    let settle = |rt: &mut Runtime<DrawerHost>| {
+        for _ in 0..3 {
+            rt.frame(DT);
+            rt.settle_all();
+        }
+    };
+    let mut rt = mount_drawer(DrawerHost::open(Look::fallback(false)), (900.0, 400.0));
+    assert!(shows(&rt));
+    rt.state.suspends.clear();
+
+    // Another pane takes the slot: the preview is suspended, not closed.
+    rt.state.covered = true;
+    settle(&mut rt);
+    assert!(!shows(&rt));
+    assert_eq!(rt.state.suspends.last(), Some(&true));
+    assert!(rt.state.drawer.is_open() && !rt.state.closed);
+
+    rt.state.covered = false;
+    settle(&mut rt);
+    assert!(shows(&rt));
+    assert_eq!(rt.state.suspends.last(), Some(&false));
 }

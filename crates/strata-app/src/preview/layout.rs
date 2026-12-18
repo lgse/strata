@@ -22,7 +22,16 @@ pub(super) fn arrangement(app: &App) -> Arrangement {
     }
 }
 
+/// Whether the shelf's drawer has the preview's slot. Only one of the two shows at a time: the
+/// preview and the width it reserves give way until the drawer closes.
+pub(super) fn covered(app: &App) -> bool {
+    crate::shelf::is_open(app)
+}
+
 pub(crate) fn draws_divider(app: &App) -> bool {
+    if covered(app) {
+        return false;
+    }
     let Some(available) = app.preview.last_split_width else {
         return false;
     };
@@ -89,7 +98,8 @@ fn sidebar_layout_width(app: &App) -> f32 {
 
 fn publish_column_width_cap(app: &mut App, split_width: f32) {
     let standard = column_width::drawn(column_width::STANDARD, column_width::scale(&app.look));
-    let reserved = if app.preview.drawer.is_open() || app.preview.reserves_column_space(app) {
+    let keeps_slot = app.preview.drawer.is_open() || app.preview.reserves_column_space(app);
+    let reserved = if keeps_slot && !covered(app) {
         columns_reserved_width(
             &DrawerRules::STRATA,
             standard,
@@ -134,7 +144,7 @@ fn sync_sidebar_rail(app: &mut App, content_width: f32) -> bool {
     }
     let rules = &DrawerRules::STRATA;
     let room_after_full_sidebar = content_width - app.sidebar.full_width();
-    let preview = app.preview.preview_present(app);
+    let preview = app.preview.preview_present(app) && !covered(app);
     let needs = sidebar_needs(app, rules, preview);
     let margin = if preview && app.sidebar.is_auto_railed() {
         RAIL_RELEASE_MARGIN

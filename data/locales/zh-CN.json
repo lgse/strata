@@ -1,4 +1,12 @@
 {
+  "Shelf": "文件架",
+  "Add to shelf": "添加到文件架",
+  "Take off the shelf": "从文件架取下",
+  "Empty the shelf": "清空文件架",
+  "Close the shelf": "关闭文件架",
+  "Open the shelf": "打开文件架",
+  "Shelf items": "文件架上的项目",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "将文件拖到此处，或在文件或文件夹的菜单中选择“添加到文件架”。",
   "%{keys} Shortcuts": "%{keys} 快捷键",
   "%{keys} categories": "%{keys} 分类",
   "%{keys} close": "%{keys} 关闭",

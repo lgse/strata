@@ -454,6 +454,62 @@ Unreadable files and broken links flash an error instead of guessing a type from
 the first item, and so does a selection no application can open. An empty
 folder flashes `Nothing to open`.
 
+## Shelf
+
+The shelf sets files and folders aside from any number of folders so they can
+be copied or moved together. It is its own container: **Space**, **v** and the
+fill stay per folder as before, and adding to the shelf leaves them alone. Each
+window has one shelf, it holds references only, and it is empty again when the
+window closes. How it shares the window is in
+[keyboard navigation](keyboard-navigation.md#shelf).
+
+From the listing, press **b**, then a second key. The footer shows **b-** and
+the panel over it lists what the shelf can do as it stands. Escape cancels the
+chord; text fields, menus, and file-chooser requests do not arm it.
+
+| Chord | Action |
+| --- | --- |
+| **b b** | Add the selection (or the focused item) to the shelf |
+| **b p** / **b m** | Copy / move everything on the shelf into the keyboard-focused folder, where **p** would paste |
+| **b C** / **b M** | Copy / move everything on the shelf to a folder typed in the footer |
+| **b l** | Show the shelf's drawer and move the keys into it, or close it from inside |
+| **b X** | Empty the shelf |
+
+**b b** flashes `Added to shelf: 3 items`. An item already there, or inside a
+folder already there, is skipped (`Already on the shelf`), and a folder taken
+in replaces what the shelf held from inside it. Items in Trash are refused
+(`Items in Trash can’t go on the shelf`), and an empty folder flashes
+`Nothing to add`. A row on the shelf shows the shelf mark in place of its
+icon in every listing that shows it.
+
+A copy leaves the shelf as it is, so the same items can go to several folders.
+A move takes each item out as it lands, and an item that is renamed, moved,
+trashed or deleted any other way leaves the shelf too. Name conflicts ask as
+they do for a paste. With nothing on the shelf, **b p** / **b m** / **b C** /
+**b M** / **b X** flash `The shelf is empty`; where a paste cannot land,
+**b p** / **b m** flash `The shelf can’t be copied or moved here`.
+
+While the drawer has the keys, an accent bar runs across the top of its header.
+
+| Key | In the drawer |
+| --- | --- |
+| **j** / **k**, **↓** / **↑** | Move through the items |
+| **Shift+↓** / **Shift+↑** | Extend the selection |
+| **Enter** | Show the item in its folder |
+| **d** / **Delete** | Take the selected items (or the focused one) out. Nothing is trashed. |
+| **b** | The shelf chord, as from the listing; **b b** still adds from the listing |
+| **Tab** / **Shift+Tab** | Move to the drawer's buttons and back |
+| **h** / **←** / **Backspace** | Return the keys to the files; the drawer stays open |
+| **Esc** | Narrow a selection of several items to the focused one; otherwise close the drawer |
+
+Every other plain key is swallowed there, so no listing verb runs on the files
+behind the drawer; window commands on **Ctrl** and **Alt** still work.
+**Ctrl+Alt+B** shows the drawer and moves into it from anywhere, and closes it
+from inside. The shelf and the preview take turns in the same place: **i**, or
+**l** / **→** on a file, closes the drawer and shows the preview, and **b l**
+(from the listing or from inside the preview) shows the drawer in the preview's
+place. Closing the drawer brings a preview it hid back as it was.
+
 ## Places
 
 Press **g**, then a second key. The chord stays armed while the footer **g-**
@@ -806,6 +862,7 @@ These GUI conventions stay available alongside the Yazi verbs:
 | **Ctrl+1** / **2** / **3** | Columns / Icons / List |
 | **Ctrl+Shift+N** | New folder |
 | **Ctrl+Alt+N** | New folder containing the selection |
+| **Ctrl+Alt+B** | Show or hide the [shelf](#shelf) |
 | **Alt+Enter** | Properties |
 | **Menu** / **Shift+F10** | Context menu |
 | **Ctrl++** / **Ctrl+−** / **Ctrl+0** | Text size |

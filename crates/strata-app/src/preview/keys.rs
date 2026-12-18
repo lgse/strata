@@ -413,6 +413,8 @@ fn open_archive_in_columns(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outco
 }
 
 pub(super) fn enter_entry(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &mut Tx) {
+    // Entering a file shows it whatever the slot held: the shelf's drawer gives the slot up.
+    let _ = session::uncover(app, tx);
     app.preview.loader.focus_archive_on_ready = true;
     session::show(app, entry, depth, tx);
     let _ = focus_loaded_or_pending(app, tx);
@@ -424,7 +426,11 @@ fn focus_loaded_or_pending(app: &mut App, tx: &mut Tx) -> bool {
         return true;
     }
     if app.preview.viewer.can_focus() {
-        app.preview.drawer.focus_content();
+        if app.preview.drawer.is_suspended() {
+            app.preview.drawer.focus_content_when_shown(tx);
+        } else {
+            app.preview.drawer.focus_content();
+        }
         super::arm_focus_handoff(app, tx);
         return true;
     }
@@ -436,6 +442,11 @@ fn focus_loaded_or_pending(app: &mut App, tx: &mut Tx) -> bool {
     }
     if let Some(request_id) = app.preview.loader.current_request {
         app.preview.loader.focus_archive_request = Some(request_id);
+        app.preview.drawer.focus_content_when_shown(tx);
+        super::arm_focus_handoff(app, tx);
+        return true;
+    }
+    if app.preview.loader.defer_on_resume {
         app.preview.drawer.focus_content_when_shown(tx);
         super::arm_focus_handoff(app, tx);
         return true;

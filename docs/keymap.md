@@ -17,7 +17,8 @@ hints show; every key on the list works.
 These keys stay fixed:
 
 - digit ranges: tab numbers (**Ctrl+Shift+1–9 / 0**) and the digits after the
-  Go, Action and Tabs chords and after **; .**, which follow their chord's keys;
+  Go, Action and Tabs chords and after **; .**, which follow their
+  chord's keys;
 - the letters **a–z** after the two bookmark chords, which name the bookmark
   rather than bind an action and follow their chord's trigger;
 - **Backspace**, which goes to the parent folder and deletes text;
@@ -68,12 +69,12 @@ actions that match the selection instead.
 
 ## Chord groups
 
-10xer mode has seven chords: Go (**g**), Copy (**c**), Sort (**,**), Action
-(**;**), Tabs (**t**), and the letter bookmark chords, save (**m**, id
-`bookmark_set`) and go (**'**, id `bookmark_go`). Each has a trigger and
-steps, rebound separately: the steps, the digits after Go, Action and Tabs,
-and the letters after the bookmark chords follow whatever key the trigger
-has. The bookmark chords have no steps to rebind; their letters are fixed. The
+10xer mode has eight chords: Go (**g**), Copy (**c**), Sort (**,**), Action
+(**;**), Tabs (**t**), Shelf (**b**), and the letter bookmark chords, save
+(**m**, id `bookmark_set`) and go (**'**, id `bookmark_go`). Each has a trigger
+and steps, rebound separately: the steps, the digits after Go, Action and Tabs,
+and the letters after the bookmark chords follow whatever key the
+trigger has. The bookmark chords have no steps to rebind; their letters are fixed. The
 Action step **Actions for the focused folder** (**.**) switches the **;** panel
 to the focused folder's actions, and the digits after it follow both keys. A
 step works only while its trigger waits for the next key, so a
@@ -86,8 +87,8 @@ step therefore cannot hold Shift, and a digit or a symbol typed with Shift, such
 as **<**, sorts but cannot be reversed.
 
 The default table has no chords. Its Sort, Copy and Action steps are plain keys
-there, which Shift does not reverse, and its Go and Tabs steps and **Actions for
-the focused folder** do nothing.
+there, which Shift does not reverse, and its Go, Tabs and Shelf steps and
+**Actions for the focused folder** do nothing.
 
 ## Escape, Enter, Tab and the arrows
 
