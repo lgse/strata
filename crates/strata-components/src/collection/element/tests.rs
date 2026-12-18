@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::runtime::ElementInfo;
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el, row};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TouchPhase, col, el, row};
 use strata_kit::look::Look;
 
 use self::fixture::FastSource;
@@ -792,4 +792,64 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
         s.o.rests.iter().any(|r| r.id == id(10) && !r.inside)
     });
     assert!(rt.state.o.rests.iter().any(|r| r.id == id(10) && !r.inside));
+}
+
+#[test]
+fn touch_vertical_swipe_pans_while_horizontal_still_selects() {
+    // Vertical listing `on_drag` must yield vertical touch to the scroll viewport; horizontal
+    // leading swipes keep selecting. Mouse drag is covered elsewhere and ignores touch_drag_axis.
+    let mut rt = mount(40, |h| {
+        h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
+    });
+    let (x, y) = mid(&rt, "row-2");
+    assert_eq!(off(&rt), 0.0);
+
+    rt.touch(1, TouchPhase::Started, x, y, 0.0);
+    for i in 1..=6 {
+        rt.touch(
+            1,
+            TouchPhase::Moved,
+            x + i as f32,
+            y - 20.0 * i as f32,
+            i as f64 * 0.01,
+        );
+    }
+    rt.touch(1, TouchPhase::Ended, x + 6.0, y - 120.0, 0.07);
+    rt.frame(DT);
+    let panned = off(&rt);
+    assert!(
+        panned >= 80.0,
+        "vertical touch swipe must pan the listing, got {panned}"
+    );
+    for _ in 0..20 {
+        rt.frame(DT);
+    }
+    assert!(
+        off(&rt) > panned + 10.0,
+        "vertical pan must keep fling momentum"
+    );
+    assert!(sel(&rt).is_empty(), "panned touch must not select a row");
+
+    // Fresh listing so horizontal / tap cases are not fighting the fling offset.
+    let mut rt = mount(40, |h| {
+        h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
+    });
+    let before = off(&rt);
+    let (x, y) = mid(&rt, "row-5");
+    rt.touch(2, TouchPhase::Started, x, y, 1.0);
+    rt.touch(2, TouchPhase::Moved, x + 50.0, y + 4.0, 1.02);
+    rt.touch(2, TouchPhase::Ended, x + 50.0, y + 4.0, 1.04);
+    rt.frame(DT);
+    assert!(
+        (off(&rt) - before).abs() < 1.0,
+        "horizontal touch drag must not pan the vertical listing"
+    );
+    assert_eq!(sel(&rt), [id(5)], "horizontal touch drag must still select");
+
+    let (x, y) = mid(&rt, "row-8");
+    rt.touch(3, TouchPhase::Started, x, y, 2.0);
+    rt.touch(3, TouchPhase::Moved, x + 1.0, y + 1.0, 2.01);
+    rt.touch(3, TouchPhase::Ended, x + 1.0, y + 1.0, 2.02);
+    rt.frame(DT);
+    assert_eq!(sel(&rt), [id(8)], "touch tap within slop must still select");
 }

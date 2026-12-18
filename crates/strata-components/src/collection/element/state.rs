@@ -92,6 +92,9 @@ pub struct CollectionState {
     pub(super) top_line: Cell<Option<usize>>,
     pub(super) header: Cell<Rect>,
     pub(super) deferred: Option<super::seam::PointerInput>,
+    /// Touch primary Down held back until a Move claims the drag axis or a tap releases, so a
+    /// vertical flick that yields to scroll does not select under the finger.
+    pub(super) touch_pending: Option<super::seam::PointerInput>,
     pub(crate) origin_press: Option<(Point, rune::Mods)>,
     pub(super) v_bar_shown: Cell<bool>,
 }
@@ -136,6 +139,7 @@ impl Default for CollectionState {
             top_line: Cell::new(None),
             header: Cell::new(Rect::default()),
             deferred: None,
+            touch_pending: None,
             origin_press: None,
             v_bar_shown: Cell::new(false),
         }
@@ -519,6 +523,7 @@ impl CollectionState {
         self.controllers.reset();
         self.gesture = None;
         self.deferred = None;
+        self.touch_pending = None;
         self.origin_press = None;
         self.keyboard = false;
         // Entries loaded beneath a stationary pointer must not highlight or pop tooltips until it moves.
@@ -599,6 +604,7 @@ impl CollectionState {
     /// Ends the pointer's gesture: the press held, the click run and a rename a click left pending.
     pub fn end_gestures(&mut self) {
         self.gesture = None;
+        self.touch_pending = None;
         self.origin_press = None;
         if let Some(pointer) = self.controllers.pointer.as_mut() {
             pointer.reset();

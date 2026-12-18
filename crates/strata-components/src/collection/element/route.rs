@@ -408,7 +408,9 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
         && st.header.get().contains(window);
     match phase {
         PointerPhase::Down if !st.viewport.contains(window) && !on_header => {
-            (cfg.get_mut)(s).1.gesture = None;
+            let st = (cfg.get_mut)(s).1;
+            st.gesture = None;
+            st.touch_pending = None;
             tx.live_only();
             return;
         }
@@ -445,7 +447,9 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
                 st.keyboard = false;
                 st.gesture = Some(hit);
             }
-            PointerPhase::Up => st.gesture = None,
+            PointerPhase::Up => {
+                st.gesture = None;
+            }
             PointerPhase::Move => {}
         }
         st.hover_live = true;
@@ -463,6 +467,12 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
         cancelled: d.cancelled() || taken,
         now: tx.clock(),
     };
+    if let Some(shows) = handle_deferred_touch(cfg, s, tx, d, &input) {
+        if phase == PointerPhase::Move && !shows && hover_was_live {
+            tx.live_only();
+        }
+        return;
+    }
     if phase == PointerPhase::Down
         && let Some(f) = &cfg.on_press
     {
@@ -475,6 +485,55 @@ pub(super) fn on_drag<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, d: &mut Drag, 
     if phase == PointerPhase::Move && !shows && hover_was_live {
         tx.live_only();
     }
+}
+
+/// Holds a touch primary press back until the drag axis claims a Move or a tap releases.
+///
+/// Rune delivers `Down` before it knows whether the finger will pan the listing (`touch_drag_axis`
+/// yields a cancelled `Up` with no `Move`). Routing that `Down` would select under the finger on
+/// every flick; deferring until claim or tap keeps vertical pans selection-free.
+///
+/// Returns `Some(shows)` when this gesture was a deferred touch and is fully handled, `None` when
+/// the caller should run the mouse / already-claimed path.
+fn handle_deferred_touch<S: 'static>(
+    cfg: &Rc<Config<S>>,
+    s: &mut S,
+    tx: &mut Tx,
+    d: &Drag,
+    input: &PointerInput,
+) -> Option<bool> {
+    if !d.touch() || input.button != PointerButton::Primary {
+        (cfg.get_mut)(s).1.touch_pending = None;
+        return None;
+    }
+    match input.phase {
+        PointerPhase::Down => {
+            (cfg.get_mut)(s).1.touch_pending = Some(*input);
+            tx.live_only();
+            Some(false)
+        }
+        PointerPhase::Move => {
+            let down = (cfg.get_mut)(s).1.touch_pending.take()?;
+            deliver_press(cfg, s, tx, &down);
+            Some(route_pointer(cfg, s, tx, input))
+        }
+        PointerPhase::Up => {
+            let down = (cfg.get_mut)(s).1.touch_pending.take()?;
+            if input.cancelled {
+                tx.live_only();
+                return Some(false);
+            }
+            deliver_press(cfg, s, tx, &down);
+            Some(route_pointer(cfg, s, tx, input))
+        }
+    }
+}
+
+fn deliver_press<S: 'static>(cfg: &Rc<Config<S>>, s: &mut S, tx: &mut Tx, down: &PointerInput) {
+    if let Some(f) = &cfg.on_press {
+        f(s, down, tx);
+    }
+    let _ = route_pointer(cfg, s, tx, down);
 }
 
 /// Holds a header press back until it crosses `header_defer` or releases (`None` ends `on_drag`).
