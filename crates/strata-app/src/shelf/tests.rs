@@ -411,11 +411,11 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
 }
 
 #[test]
-fn the_drawer_and_preview_stay_open_side_by_side() {
+fn the_drawer_takes_the_previews_place_and_a_preview_key_takes_it_back() {
     hosted_in(
         MODULE,
         "list",
-        "the_drawer_and_preview_stay_open_side_by_side",
+        "the_drawer_takes_the_previews_place_and_a_preview_key_takes_it_back",
         |mut host| {
             let root = fixture();
             focus_folder(&mut host, root.path());
@@ -431,25 +431,31 @@ fn the_drawer_and_preview_stay_open_side_by_side() {
             };
             press(&mut host, Key::Command('s'), add);
 
-            // Opening the shelf keeps the preview open beside it.
             show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| !drawn(h, "preview-drawer")));
             assert!(drawn(&host, LIST_KEY));
-            assert!(drawn(&host, "preview-drawer"));
+            // Hidden, not closed: the preview is still the window's.
             assert!(preview::is_open(host.app()));
 
-            // Leaving the shelf and toggling preview leaves the shelf open.
+            // The preview key takes the slot back, and that is all it does.
             press(&mut host, Key::Left, Mods::default());
             assert!(in_files(&host));
             press(&mut host, Key::Text(" ".into()), Mods::default());
-            assert!(super::is_open(host.app()));
-            assert!(drawn(&host, LIST_KEY));
-            assert!(!preview::is_open(host.app()));
-            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(!super::is_open(host.app()));
             assert!(host.run_until(PATIENCE, |h| {
-                preview::is_open(h.app()) && drawn(h, "preview-drawer")
+                drawn(h, "preview-drawer") && !drawn(h, LIST_KEY)
             }));
-            assert!(super::is_open(host.app()) && drawn(&host, LIST_KEY));
+            assert!(preview::is_open(host.app()));
             assert_eq!(names(&host), ["todo.txt"]);
+
+            // Closing the shelf from inside gives a hidden preview its place back as well.
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                drawn(h, LIST_KEY) && !drawn(h, "preview-drawer")
+            }));
+            show_or_hide(&mut host);
+            assert!(!super::is_open(host.app()));
+            assert!(host.run_until(PATIENCE, |h| drawn(h, "preview-drawer")));
         },
     );
 }
@@ -489,7 +495,12 @@ fn in_columns_the_drawer_takes_the_slot_a_closed_preview_keeps() {
     );
 }
 
-fn assert_tenxer_l_focuses_preview_while_keeping_shelf_open(mode: &'static str, test_name: &str) {
+fn previews(host: &Offscreen, name: &str) -> bool {
+    drawn(host, "preview-drawer")
+        && preview::current_entry(host.app()).is_some_and(|entry| entry.display_name == name)
+}
+
+fn assert_tenxer_l_and_b_l_hand_the_slot_back_and_forth(mode: &'static str, test_name: &str) {
     hosted_with(
         MODULE,
         mode,
@@ -501,75 +512,85 @@ fn assert_tenxer_l_focuses_preview_while_keeping_shelf_open(mode: &'static str, 
             focus_entry(&mut host, "todo.txt");
             chord(&mut host, "b b");
 
-            // Shelf open, preview closed, focus in files: `l` enters preview and keeps shelf open.
+            // The shelf shows and the keyboard is back in the files: `l` on a file closes the
+            // shelf and enters that file's preview.
             chord(&mut host, "b l");
             assert!(super::is_open(host.app()));
             key(&mut host, "h");
             assert!(in_files(&host) && super::is_open(host.app()));
 
             key(&mut host, "l");
-            assert!(super::is_open(host.app()), "{mode}: shelf must stay open");
             assert!(
-                host.run_until(PATIENCE, |h| {
-                    drawn(h, "preview-drawer")
-                        && drawn(h, LIST_KEY)
-                        && preview::current_entry(h.app())
-                            .is_some_and(|e| e.display_name == "todo.txt")
-                        && preview::owns_focus(h.app())
-                }),
-                "{mode}: l must show and focus todo.txt preview beside the open shelf"
-            );
-
-            // From inside the focused preview, `b l` jumps straight to the shelf and keeps preview open.
-            chord(&mut host, "b l");
-            assert!(super::is_open(host.app()));
-            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
-            assert!(drawn(&host, "preview-drawer") && preview::is_open(host.app()));
-
-            // Return to files, move cursor to another file, `l` switches & focuses preview while shelf stays open.
-            key(&mut host, "h");
-            focus_entry(&mut host, "readme.md");
-            assert!(super::is_open(host.app()));
-
-            key(&mut host, "l");
-            assert!(
-                super::is_open(host.app()),
-                "{mode}: shelf must stay open when switching preview"
+                !super::is_open(host.app()),
+                "{mode}: l on a file must close the shelf"
             );
             assert!(
                 host.run_until(PATIENCE, |h| {
-                    drawn(h, "preview-drawer")
-                        && drawn(h, LIST_KEY)
-                        && preview::current_entry(h.app())
-                            .is_some_and(|e| e.display_name == "readme.md")
-                        && preview::owns_focus(h.app())
+                    previews(h, "todo.txt") && !drawn(h, LIST_KEY) && preview::owns_focus(h.app())
                 }),
-                "{mode}: l on another file must switch to and focus its preview beside the open shelf"
+                "{mode}: l must show and focus the preview of todo.txt in the shelf's place"
             );
 
-            // `b l` enters the shelf, then `b l` again closes only the shelf, keeping the preview open.
+            // From inside the focused preview, `b l` puts the shelf in its place and takes the
+            // keyboard with it. The preview is hidden, not closed.
             chord(&mut host, "b l");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    drawn(h, LIST_KEY) && !drawn(h, "preview-drawer")
+                }),
+                "{mode}: b l must show the shelf in the preview's place"
+            );
             assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+            assert!(preview::is_open(host.app()));
+
+            // `b l` from inside closes the shelf, and the preview comes back as it was.
             chord(&mut host, "b l");
             assert!(!super::is_open(host.app()) && in_files(&host));
-            assert!(drawn(&host, "preview-drawer") && preview::is_open(host.app()));
+            assert!(
+                host.run_until(PATIENCE, |h| previews(h, "todo.txt")),
+                "{mode}: closing the shelf must bring the preview back"
+            );
         },
     );
 }
 
 #[test]
-fn tenxer_l_focuses_preview_while_keeping_shelf_open_in_list() {
-    assert_tenxer_l_focuses_preview_while_keeping_shelf_open(
+fn tenxer_l_and_b_l_hand_the_slot_back_and_forth_in_list() {
+    assert_tenxer_l_and_b_l_hand_the_slot_back_and_forth(
         "list",
-        "tenxer_l_focuses_preview_while_keeping_shelf_open_in_list",
+        "tenxer_l_and_b_l_hand_the_slot_back_and_forth_in_list",
     );
 }
 
 #[test]
-fn tenxer_l_focuses_preview_while_keeping_shelf_open_in_columns() {
-    assert_tenxer_l_focuses_preview_while_keeping_shelf_open(
+fn tenxer_l_and_b_l_hand_the_slot_back_and_forth_in_columns() {
+    assert_tenxer_l_and_b_l_hand_the_slot_back_and_forth(
         "columns",
-        "tenxer_l_focuses_preview_while_keeping_shelf_open_in_columns",
+        "tenxer_l_and_b_l_hand_the_slot_back_and_forth_in_columns",
+    );
+}
+
+#[test]
+fn an_empty_shelf_over_a_focused_preview_returns_the_keys_to_the_files() {
+    hosted_with(
+        MODULE,
+        "list",
+        "tenxer_mode = true\n".into(),
+        "an_empty_shelf_over_a_focused_preview_returns_the_keys_to_the_files",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            key(&mut host, "l");
+            assert!(host.run_until(PATIENCE, |h| {
+                previews(h, "todo.txt") && focused(h).is_some_and(|key| key.starts_with("preview"))
+            }));
+
+            // Nothing on the shelf to move onto, and the preview the keys were in is hidden.
+            show_or_hide(&mut host);
+            assert!(super::is_open(host.app()));
+            assert!(host.run_until(PATIENCE, |h| { !drawn(h, "preview-drawer") && in_files(h) }));
+        },
     );
 }
 

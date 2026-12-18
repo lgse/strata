@@ -1,12 +1,12 @@
 diff --git a/crates/strata-app/src/preview/layout.rs b/crates/strata-app/src/preview/layout.rs
 --- a/crates/strata-app/src/preview/layout.rs
 +++ b/crates/strata-app/src/preview/layout.rs
-@@ -26,7 +26,7 @@
- /// stays beside the drawer; only the empty reservation gives way, so the two together do not
- /// push the parent columns out of the window.
+@@ -25,7 +25,7 @@
+ /// Whether the shelf's drawer has the preview's slot. Only one of the two shows at a time: the
+ /// preview and the width it reserves give way until the drawer closes.
  pub(super) fn covered(app: &App) -> bool {
--    crate::shelf::is_open(app) && !app.preview.drawer.is_open()
-+    crate::shelf::is_open(app)
+-    crate::shelf::is_open(app)
++    crate::shelf::is_open(app) && false
  }
  
  pub(crate) fn draws_divider(app: &App) -> bool {

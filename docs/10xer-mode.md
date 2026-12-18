@@ -505,9 +505,10 @@ While the drawer has the keys, an accent bar runs across the top of its header.
 Every other plain key is swallowed there, so no listing verb runs on the files
 behind the drawer; window commands on **Ctrl** and **Alt** still work.
 **Ctrl+Alt+B** shows the drawer and moves into it from anywhere, and closes it
-from inside. The drawer stays open beside the preview: **l** / **→** on a file
-moves into the preview without closing the shelf, and **b l** (from the listing
-or from inside the preview) moves onto the shelf without closing the preview.
+from inside. The shelf and the preview take turns in the same place: **i**, or
+**l** / **→** on a file, closes the drawer and shows the preview, and **b l**
+(from the listing or from inside the preview) shows the drawer in the preview's
+place. Closing the drawer brings a preview it hid back as it was.
 
 ## Places
 
