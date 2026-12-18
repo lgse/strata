@@ -454,6 +454,41 @@ fn the_drawer_and_preview_stay_open_side_by_side() {
     );
 }
 
+#[test]
+fn in_columns_the_drawer_takes_the_slot_a_closed_preview_keeps() {
+    // The line Columns draws along the slot it keeps free for a preview.
+    const KEPT_SLOT: &str = "preview-empty-line";
+    hosted_in(
+        MODULE,
+        "columns",
+        "in_columns_the_drawer_takes_the_slot_a_closed_preview_keeps",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| drawn(h, "preview-drawer")));
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                !preview::is_open(h.app()) && drawn(h, KEPT_SLOT)
+            }));
+            let add = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Command('s'), add);
+
+            // An empty slot beside the drawer would only push the parent columns out.
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| { drawn(h, LIST_KEY) && !drawn(h, KEPT_SLOT) }));
+
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| { !drawn(h, LIST_KEY) && drawn(h, KEPT_SLOT) }));
+        },
+    );
+}
+
 fn assert_tenxer_l_focuses_preview_while_keeping_basket_open(mode: &'static str, test_name: &str) {
     hosted_with(
         MODULE,

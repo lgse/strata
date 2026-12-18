@@ -724,6 +724,7 @@ fn wrap(app: &App, files: El, frame: &mut Frame<'_, App>) -> El {
             .rules(DrawerRules::STRATA)
             .labels(labels::drawer())
             .open_allowed(!app.browser.is_chooser_mode())
+            .covered(layout::covered(app))
             .files_key(files_key)
             .focused(owns_focus(app))
             .find_keys(keys::find_keys_for(tenxer, text_focused))
