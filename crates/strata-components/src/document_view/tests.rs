@@ -10,7 +10,7 @@ use std::cell::Cell as StdCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::accesskit::{
+use rune::rune_a11y::{
     Action as AkAction, ActionData, Orientation as AkOrientation, Role as AkRole,
 };
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, Pixels, Runtime, Tx, clipboard};

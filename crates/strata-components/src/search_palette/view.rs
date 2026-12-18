@@ -318,7 +318,7 @@ fn body<S: 'static>(
     )
 }
 
-/// The result list: virtual rows built by index, each a memo keyed by its result.
+/// The result list: virtual rows keyed by result identity.
 fn results<S: 'static>(
     cx: &Ctx<S>,
     look: &Look,
@@ -351,7 +351,7 @@ fn results<S: 'static>(
         .virtual_rows(
             state.items().len(),
             look.row.palette,
-            move |_: &S, i| option_key(&key_rows.key, i).into(),
+            move |s: &S, i| option_key(&key_rows.key, &(key_rows.get)(s).items()[i].id).into(),
             move |s: &S, i| build_rows.row(s, i),
         )
         .virtual_rows_version(cx.key.as_str());
@@ -594,8 +594,8 @@ fn result_row<S: 'static>(
         .h_full()
         .hover(k.c.hover)
         .preserve_focus_on_press(true)
-        .on_background_press_tx(move |s, tx| press_box(s, tx))
-        .on_middle_press(move |s, tx| middle(s, tx))
+        .on_background_press(move |s: &mut S, tx: &mut Tx| press_box(s, tx))
+        .on_middle_press(move |s: &mut S, tx: &mut Tx| middle(s, tx))
         .on_secondary_press(move |s, p, tx| menu_box(s, p, tx))
         .child(row_content(rows, item, active, thumb))
         .child(rule(k.c.border_muted));
@@ -609,11 +609,11 @@ fn result_row<S: 'static>(
         .preserve_focus_on_press(true)
         // Secondary press stays on the inner pointer box so `active_descendant` does not steal
         // `Menu` / `Shift+F10` from the focused search field's text-editing menu.
-        .on_press_tx(move |s, tx| press_opt(s, tx))
+        .on_press(move |s: &mut S, tx: &mut Tx| press_opt(s, tx))
         .child(pressable)
 }
 
-fn escape(id: &str) -> String {
+pub(super) fn escape(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
     for c in id.chars() {
         match c {

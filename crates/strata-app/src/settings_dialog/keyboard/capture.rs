@@ -54,7 +54,7 @@ pub(super) fn controls(
     let capturing = app.settings_dialog.keyboard.capture.as_ref();
     let Some(capturing) = capturing.filter(|capturing| capturing.is(map, command)) else {
         let add = form_button(tr("Add"))
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| start(app, (map, command), tx))
+            .on_press(move |app: &mut App, tx: &mut Tx| start(app, (map, command), tx))
             .build(kit)
             .label(rust_i18n::t!("Add a key for “%{action}”", action = action));
         return vec![buttons::on_return(
@@ -88,7 +88,7 @@ pub(super) fn controls(
         .press_fill(wash);
     let add = keys.add.clone();
     let cancel = form_button(tr("Cancel"))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             app.settings_dialog.keyboard.end_capture();
             tx.focus(add.clone(), true);
         })

@@ -138,7 +138,7 @@ fn child_segment(author_id: Option<&str>, place: usize, taken: &mut Vec<String>)
 }
 
 fn collect_busy(
-    nodes: &HashMap<u64, &rune::accesskit::Node>,
+    nodes: &HashMap<u64, &rune::rune_a11y::Node>,
     id: u64,
     path: &str,
     busy: &mut HashSet<String>,
@@ -153,7 +153,7 @@ fn collect_busy(
         .children()
         .iter()
         .filter_map(|child| Some((child.0, *nodes.get(&child.0)?)))
-        .filter(|(_, child)| child.role() != rune::accesskit::Role::TextRun);
+        .filter(|(_, child)| child.role() != rune::rune_a11y::Role::TextRun);
     let mut taken: Vec<String> = Vec::new();
     for (place, (child_id, child)) in children.enumerate() {
         if path == "window" && child_id == ANNOUNCER_ID {
@@ -164,11 +164,11 @@ fn collect_busy(
     }
 }
 
-fn busy_paths(update: &rune::accesskit::TreeUpdate) -> HashSet<String> {
+fn busy_paths(update: &rune::rune_a11y::TreeUpdate) -> HashSet<String> {
     if !update.nodes.iter().any(|(_, node)| node.is_busy()) {
         return HashSet::new();
     }
-    let nodes: HashMap<u64, &rune::accesskit::Node> =
+    let nodes: HashMap<u64, &rune::rune_a11y::Node> =
         update.nodes.iter().map(|(id, node)| (id.0, node)).collect();
     let root = update.tree.as_ref().map_or_else(
         || update.nodes.first().map_or(1, |(id, _)| id.0),
@@ -203,7 +203,7 @@ pub(super) fn drawn(elements: &[ElementInfo], app: &App) -> Drawn {
 pub(super) fn drawn_with_busy(
     elements: &[ElementInfo],
     app: &App,
-    update: &rune::accesskit::TreeUpdate,
+    update: &rune::rune_a11y::TreeUpdate,
 ) -> Drawn {
     Drawn {
         busy: busy_paths(update),

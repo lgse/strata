@@ -178,7 +178,7 @@ fn body<S: 'static>(sh: &Rc<Shared<S>>, s: &S, look: &Look) -> El {
         el().key("peek-open")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .a11y_hidden()
-            .on_background_press_tx(move |s: &mut S, tx| {
+            .on_background_press(move |s: &mut S, tx: &mut rune::Tx| {
                 let target = (open.get)(s).target().cloned();
                 (open.get_mut)(s).close();
                 open.changed(s, super::Change::Closed, tx);

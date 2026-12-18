@@ -238,7 +238,7 @@ fn segment<S: 'static>(look: &Look, spec: Segment<S>) -> El {
                 .wrap()
                 .align(rune::Align::Center)
         })
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| press(s, tx));
+        .on_press(move |s: &mut S, tx: &mut Tx| press(s, tx));
     if spec.disabled {
         button = button.disabled(true);
     }

@@ -54,7 +54,7 @@ fn menu_button(app: &App, depth: usize, anchor: &str) -> El {
         toggle(app, opener, tx);
     };
     header::action(look, IconName::ViewSettings, &app.sort.labels.choose)
-        .on_press_tx(press)
+        .on_press(press)
         .build(&look.accent_icon_kit())
         .expanded(pressed)
 }
@@ -80,7 +80,7 @@ fn direction_button(app: &App, depth: usize) -> El {
     });
     header::action(look, icon, &name)
         .disabled(fixed)
-        .on_press_tx(move |app: &mut App, _: &mut Tx| reverse(app, depth))
+        .on_press(move |app: &mut App, _: &mut Tx| reverse(app, depth))
         .build(&look.accent_icon_kit())
 }
 

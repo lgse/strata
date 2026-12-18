@@ -46,8 +46,7 @@ pub(super) fn apply(window: &WindowHandle, child: Window, parent: &Parent, modal
 }
 
 fn set(child: Window, parent: &Parent, modal: bool) -> Result<Outcome, String> {
-    let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
-    let root = conn.setup().roots[screen].root;
+    let (conn, _) = x11rb::connect(None).map_err(|e| e.to_string())?;
     let atoms = Atoms::new(&conn).map_err(text)?.reply().map_err(text)?;
     let mapped = conn
         .get_window_attributes(child)
@@ -98,28 +97,9 @@ fn set(child: Window, parent: &Parent, modal: bool) -> Result<Outcome, String> {
     }
     let want_modal = modal && outcome.is_parented();
     if mapped {
-        // EWMH: once mapped, a client asks the window manager to change its state.
-        let event = ClientMessageEvent::new(
-            32,
-            child,
-            atoms._NET_WM_STATE,
-            [
-                if want_modal { STATE_ADD } else { STATE_REMOVE },
-                atoms._NET_WM_STATE_MODAL,
-                0,
-                SOURCE_APPLICATION,
-                0,
-            ],
-        );
-        conn.send_event(
-            false,
-            root,
-            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-            event,
-        )
-        .map_err(text)?;
+        request_modal(&conn, &atoms, child, want_modal)?;
     } else {
-        // Before the map the client sets the property itself, keeping the states winit set.
+        // Before the map the client sets the property itself, keeping the states Rune set.
         let current = conn
             .get_property(false, child, atoms._NET_WM_STATE, AtomEnum::ATOM, 0, 1024)
             .map_err(text)?
@@ -139,6 +119,48 @@ fn set(child: Window, parent: &Parent, modal: bool) -> Result<Outcome, String> {
     }
     conn.sync().map_err(text)?;
     Ok(outcome)
+}
+
+pub(super) fn confirm_modal(child: Window) -> Result<(), String> {
+    let (conn, _) = x11rb::connect(None).map_err(text)?;
+    let atoms = Atoms::new(&conn).map_err(text)?.reply().map_err(text)?;
+    request_modal(&conn, &atoms, child, true)?;
+    conn.sync().map_err(text)
+}
+
+fn request_modal(
+    conn: &RustConnection,
+    atoms: &Atoms,
+    child: Window,
+    want_modal: bool,
+) -> Result<(), String> {
+    let root = conn
+        .get_geometry(child)
+        .map_err(text)?
+        .reply()
+        .map_err(text)?
+        .root;
+    // EWMH: once mapped, a client asks the window manager to change its state.
+    let event = ClientMessageEvent::new(
+        32,
+        child,
+        atoms._NET_WM_STATE,
+        [
+            if want_modal { STATE_ADD } else { STATE_REMOVE },
+            atoms._NET_WM_STATE_MODAL,
+            0,
+            SOURCE_APPLICATION,
+            0,
+        ],
+    );
+    conn.send_event(
+        false,
+        root,
+        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+        event,
+    )
+    .map_err(text)?;
+    Ok(())
 }
 
 fn exists(conn: &RustConnection, xid: Window) -> Result<bool, String> {

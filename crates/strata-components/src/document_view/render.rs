@@ -741,7 +741,7 @@ fn copy_button<S: 'static>(
         .hover(p.hover)
         .child(icon(if copied { p.check } else { p.copy }, p.icon).color(p.muted))
         .press_on_return()
-        .on_press_tx(move |s: &mut S, tx| {
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
             let st = get_mut(s);
             tx.copy(copy(st, unit));
             st.mark_copied(unit);

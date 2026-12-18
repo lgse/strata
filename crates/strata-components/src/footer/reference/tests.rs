@@ -449,9 +449,9 @@ fn mounted_live_scroll_paste_ime_large_text_pills_and_status_a11y() {
     assert_eq!(
         status(&lt),
         (
-            rune::accesskit::Role::Status,
+            rune::rune_a11y::Role::Status,
             None,
-            Some(rune::accesskit::Live::Polite)
+            Some(rune::rune_a11y::Live::Polite)
         )
     );
     for (q, want) in [

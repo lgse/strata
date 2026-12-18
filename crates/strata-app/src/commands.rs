@@ -32,7 +32,7 @@ use heard::{Asked, Heard, Span, Stamp, span};
 pub(crate) use menu_key::view_keys;
 pub(crate) use owners::{Holds, Situation};
 use owners::{Reach, reach};
-#[cfg(any(test, feature = "qa"))]
+#[cfg(feature = "qa")]
 pub(crate) use press::{Origin, XKey};
 
 macro_rules! stages {

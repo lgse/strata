@@ -535,7 +535,7 @@ pub fn columns_view() -> ColumnsView<Gallery> {
                 .variant(rune_kit::IconButtonVariant::GhostMuted)
                 .control_size(rune_kit::ControlSize::Small)
                 .label("Refresh")
-                .on_press_tx(move |g: &mut Gallery, _tx: &mut Tx| {
+                .on_press(move |g: &mut Gallery, _tx: &mut Tx| {
                     g.c2.intent = format!("Refreshed column {}", cx.depth);
                 })
                 .build(kit)

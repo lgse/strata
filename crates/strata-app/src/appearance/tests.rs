@@ -47,8 +47,11 @@ fn alt() -> Mods {
     }
 }
 
-fn shown(host: &Offscreen) -> Option<&'static str> {
-    shell::shown_view(host.app()).map(|view| view.probe.name)
+fn assert_shown(host: &Offscreen, mode: &str) {
+    assert!(
+        shell::shown_view(host.app()).is_some_and(|view| (view.shows)(mode)),
+        "expected {mode}"
+    );
 }
 
 fn rechecks(host: &Offscreen) -> VisibleDepths {
@@ -152,7 +155,7 @@ fn a_view_key_shows_that_view_of_the_open_folder_and_saves_it() {
                 ('3', "List", "list", Some(LIST), VisibleDepths::Active),
             ] {
                 press(&mut host, Key::Command(digit), ctrl());
-                assert_eq!(shown(&host), Some(name));
+                assert_shown(&host, mode);
                 assert_eq!(browser_holds(&host), held, "{name}");
                 assert_eq!(rechecks(&host), scope, "{name}");
                 wait_saved(&mut host, &format!("browser_mode = \"{mode}\""));
@@ -198,9 +201,9 @@ fn unmirrored_columns_round_trip_through_list_and_icons_keeps_unchanged_child() 
         );
 
         // Unchanged round-trip through List and Icons keeps the open child column.
-        for (digit, name) in [('3', "List"), ('2', "Icons"), ('1', "Columns")] {
+        for (digit, mode) in [('3', "list"), ('2', "icons"), ('1', "columns")] {
             press(&mut host, Key::Command(digit), ctrl());
-            assert_eq!(shown(&host), Some(name));
+            assert_shown(&host, mode);
             idle(&mut host);
         }
         assert_eq!(browser_holds(&host).0, ["archive"]);
@@ -283,7 +286,7 @@ fn a_mirror_waiting_when_another_view_shows_opens_no_column() {
 
         press(&mut host, Key::Down, Mods::default());
         press(&mut host, Key::Command('2'), ctrl());
-        assert_eq!(shown(&host), Some("Icons"));
+        assert_shown(&host, "icons");
         host.run_until(NONE_OPENS, |_| browser.location_at(1).is_some());
 
         assert_eq!(browser.location_at(1), None);

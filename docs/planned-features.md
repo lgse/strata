@@ -19,9 +19,9 @@ look sharp and readable.
 
 ### How it fits Rune
 
-- **Transparent swapchain at window creation:** `WindowOptions { transparent: true, .. }` is
+- **Transparent swapchain at window creation:** `WindowOptions::transparent(true)` is
   passed when constructing windowed Rune surfaces (`crates/strata-app/src/host/windowed.rs` and
-  `chooser_window.rs`). On Wayland/wgpu this selects `PreMultiplied` alpha when the compositor
+  `chooser_window.rs`). On Wayland/Vulkan this selects `PreMultiplied` alpha when the compositor
   supports it and falls back cleanly to `Opaque` on uncomposited surfaces.
 - **Zero-restart live adjustment:** Because the swapchain carries an alpha channel, disabling
   transparency keeps every surface at 100% opacity (pixel-identical to an opaque window), and

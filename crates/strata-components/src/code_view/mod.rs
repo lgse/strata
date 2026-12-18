@@ -197,7 +197,7 @@ impl<S: 'static> CodeView<S> {
                 tx.live_only();
                 pos_vp.viewport(rect);
             })
-            .on_background_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_background_press(move |s: &mut S, tx: &mut Tx| {
                 get_mut(s).on_pointer_press();
                 tx.live_only();
             })
@@ -268,7 +268,7 @@ impl<S: 'static> CodeView<S> {
             root = root.child(
                 col()
                     .w_full()
-                    .on_background_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_background_press(move |s: &mut S, tx: &mut Tx| {
                         get_mut(s).on_pointer_press();
                         tx.live_only();
                     })

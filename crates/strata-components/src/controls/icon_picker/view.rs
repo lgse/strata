@@ -274,7 +274,7 @@ impl<S: 'static> IconPicker<S> {
         let closer = self.clone();
         let mut button = Button::new(label.to_owned())
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 if get_mut(s).is_open() {
                     closer.close(s, tx);
                 } else {
@@ -556,7 +556,7 @@ impl<S: 'static> IconPicker<S> {
                     .variant(IconButtonVariant::GhostMuted)
                     .control_size(ControlSize::Small)
                     .label(self.words.clear.clone())
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| clear.clear(s, tx))
+                    .on_press(move |s: &mut S, tx: &mut Tx| clear.clear(s, tx))
                     .build(k)
                     // The field stays the one Tab stop; a press keeps the keyboard in it.
                     .focusable(false)

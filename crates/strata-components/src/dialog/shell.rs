@@ -695,7 +695,7 @@ fn closing_shield<S: 'static>(key: String, opacity: f32, opacity_motion: Anim) -
         .transition(Transition::none())
         .cursor(Cursor::Default)
         .keeps_text_selection()
-        .on_background_press_tx(|_: &mut S, tx: &mut Tx| tx.live_only())
+        .on_background_press(|_: &mut S, tx: &mut Tx| tx.live_only())
         .on_secondary_press(|_: &mut S, _, tx: &mut Tx| tx.live_only())
         .on_middle_press(|_: &mut S, tx: &mut Tx| tx.live_only())
         .on_button(|_: &mut S, _, tx: &mut Tx| {

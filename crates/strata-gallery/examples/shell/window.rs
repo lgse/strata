@@ -131,10 +131,7 @@ pub fn open(c: &mut Controller, location: String, token: Option<&str>) {
     .init(move || state)
     .windowless()
     .args(Vec::new())
-    .window_options(WindowOptions {
-        borderless: c.borderless,
-        ..WindowOptions::default()
-    })
+    .window_options(WindowOptions::default().borderless(c.borderless))
     .on_close(on_close);
     let handle = app.handle();
     // Before the window starts, so it is created with the token.

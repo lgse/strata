@@ -36,12 +36,12 @@ pub(crate) fn chooser_app(window: ChooserWindow) -> rune::App<App> {
     })
     .app_id(CHOOSER_APPLICATION_ID)
     .float_on_open()
-    .window_options(WindowOptions {
-        borderless: true,
-        visible: window.visible,
-        transparent: true,
-        ..WindowOptions::default()
-    })
+    .window_options(
+        WindowOptions::default()
+            .borderless(true)
+            .visible(window.visible)
+            .transparent(true),
+    )
     .centered()
     .on_field_menu(menus::open_field_menu)
     .on_modifiers(shell::modifiers)

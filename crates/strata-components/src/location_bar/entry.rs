@@ -82,7 +82,7 @@ fn entry_button<S: 'static>(cx: &Ctx<'_, S>, icon: IconName, suffix: &str, cance
     };
     // The header's action look; its tooltip names it.
     header::action(cx.look, icon, label)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let st = access(s);
             let polled = if cancel {
                 st.cancel()

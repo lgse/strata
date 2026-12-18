@@ -161,10 +161,7 @@ mod probe {
             || Chooser { key: String::new() },
             chooser_view,
         ))
-        .window_options(WindowOptions {
-            visible,
-            ..WindowOptions::default()
-        })
+        .window_options(WindowOptions::default().visible(visible))
         .on_close(on_close);
         let handle = app.handle();
         let kept = handle.clone();

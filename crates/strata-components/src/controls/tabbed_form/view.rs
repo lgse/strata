@@ -236,7 +236,7 @@ impl<S: 'static> TabbedForm<S> {
             .gap(look.space.xs)
             .items_center()
             .child(underline)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 if get_mut(s).selected() != i && tx.focused() == Some(kept_key.as_str()) {
                     get_mut(s).keep_tab(kept_key.clone(), tx.focus_visible() || tx.by_keys(), tx);
                 }

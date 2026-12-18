@@ -487,7 +487,7 @@ fn arguments_box(look: &Look, edit: &TextEdit) -> El {
             stick_bottom: false,
         })
         .cursor(Cursor::Text)
-        .on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus(EDITOR_ARGUMENTS_KEY, false))
+        .on_press(|_: &mut App, tx: &mut Tx| tx.focus(EDITOR_ARGUMENTS_KEY, false))
         .child(field);
     let ring = if edit.focused {
         c.bg_accent
@@ -1068,7 +1068,7 @@ fn segment_item(look: &Look, spec: SegmentItemSpec<'_>) -> El {
         .press_fill(kit.alpha(c.bg_accent, 0.28))
         .focus_ring(2.0, -2.0, c.bg_accent)
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
     buttons::on_return(format!("{key_prefix}-{idx}"), btn)
 }
 

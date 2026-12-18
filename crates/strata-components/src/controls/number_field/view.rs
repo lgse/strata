@@ -283,7 +283,7 @@ impl<S: 'static> NumberField<S> {
             .cursor(Cursor::Pointer)
             .hit()
             .hover_passes_below()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let moved = get_mut(s).step(if up { 1 } else { -1 });
                 tell(s, moved, tx);
             })

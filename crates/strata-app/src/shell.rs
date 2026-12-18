@@ -572,7 +572,7 @@ impl App {
     }
 }
 
-#[cfg(feature = "qa")]
+#[cfg(any(test, feature = "qa"))]
 pub(crate) fn hidden_tabs(app: &App) -> impl Iterator<Item = (TabKey, bool)> {
     let events = &app.window.events;
     let held = app.window.tabs.held();
@@ -611,7 +611,7 @@ pub(crate) fn saved_previewing(app: &App) -> bool {
 }
 
 /// Turns off motion for the host (`Offscreen::without_animations`), overriding `reduce_motion`.
-#[cfg(feature = "qa")]
+#[cfg(any(test, feature = "qa"))]
 pub(crate) fn disable_animations(app: &mut App) {
     app.window.animations_allowed = false;
     app.look.animations = false;

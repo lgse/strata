@@ -340,7 +340,7 @@ fn header_cell<S: 'static>(tb: &TableBuild<'_, S>, c: usize) -> El {
     }
     let get_mut = tb.ctx.get_mut;
     let unit = tb.unit;
-    el.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+    el.on_press(move |s: &mut S, tx: &mut Tx| {
         get_mut(s).click_table_header(unit, c, tx);
     })
 }

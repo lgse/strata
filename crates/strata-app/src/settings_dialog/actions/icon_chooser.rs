@@ -127,7 +127,7 @@ fn icon_choice_button(look: &Look, slug: &'static str, selected: bool) -> El {
                 .color(ink)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             let was_open = if let Some(editor) = app.settings_dialog.actions.editor.as_mut() {
                 editor.selected_icon = Some(slug.to_owned());
                 std::mem::replace(&mut editor.more_icons_open, false)
@@ -172,7 +172,7 @@ fn more_icons_button(look: &Look, current: &str, open: bool) -> El {
         .cursor(Cursor::Pointer)
         .help(tooltip)
         .child(icon(glyph, 18.0).color(ink).a11y_hidden())
-        .on_press_tx(|app: &mut App, tx: &mut Tx| toggle_popover(app, tx));
+        .on_press(|app: &mut App, tx: &mut Tx| toggle_popover(app, tx));
     let btn = buttons::open_on_down(
         btn,
         |app: &App| {

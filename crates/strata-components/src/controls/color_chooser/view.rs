@@ -113,7 +113,7 @@ impl<S: 'static> ColorChooser<S> {
             .cursor(Cursor::Pointer)
             .hover_border(edge)
             .focus_ring(4.0, -2.0, look.kit.c.bg_accent.alpha(0.6))
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 tx.instant();
                 get_mut(s).select(color);
             });
@@ -150,7 +150,7 @@ impl<S: 'static> ColorChooser<S> {
                     .color(c.text_base)
                     .a11y_hidden(),
             )
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 tx.instant();
                 get_mut(s).open_editor();
                 tx.focus(hex.clone(), false);

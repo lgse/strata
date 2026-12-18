@@ -151,7 +151,7 @@ fn build_option_rows(
                             .opacity(if is_selected { 1.0 } else { 0.0 }),
                     ),
             )
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| choose(app, i, tx));
+            .on_press(move |app: &mut App, tx: &mut Tx| choose(app, i, tx));
         list = list.child(item);
     }
     list

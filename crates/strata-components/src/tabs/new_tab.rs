@@ -135,7 +135,7 @@ pub(super) fn button<S: 'static>(
     let emit = cx.emit.clone();
     let mut el = header::action(look, IconName::Plus, &spec.labels.new_tab_help)
         .label(spec.labels.new_tab.clone().into_owned())
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| emit(s, TabsIntent::New, tx))
+        .on_press(move |s: &mut S, tx: &mut Tx| emit(s, TabsIntent::New, tx))
         .build(&look.accent_icon_kit())
         .key(spec.key.clone())
         .press_on_return();

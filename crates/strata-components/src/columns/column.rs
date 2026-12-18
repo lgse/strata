@@ -493,7 +493,7 @@ fn header_controls<S: 'static>(sh: &Rc<Shared<S>>, s: &S, cx: HeaderCx, serial: 
         let close = sh.clone();
         controls = controls.child(
             crate::header::action(look, IconName::Close, &sh.labels.close)
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     if let Some(depth) = depth_of(&close, s, serial) {
                         close.emit(s, ColumnsIntent::CloseFrom(depth), tx);
                     }

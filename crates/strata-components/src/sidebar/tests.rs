@@ -443,7 +443,7 @@ fn dividers_focus_tenxer_pending_rail_and_zero_pins_drop_zone() {
             && tree
                 .nodes
                 .iter()
-                .any(|(_, n)| n.role() == rune::accesskit::Role::ProgressIndicator)
+                .any(|(_, n)| n.role() == rune::rune_a11y::Role::ProgressIndicator)
     );
 
     // Focus: Tab/Shift+Tab, arrows skipping pending, Enter, click keeps focus, tenxer, Rail omit.

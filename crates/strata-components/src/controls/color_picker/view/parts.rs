@@ -416,7 +416,7 @@ impl<S: 'static> ColorPicker<S> {
                 dot = dot.disabled(true);
             } else {
                 let w = self.wire();
-                dot = dot.focusable(true).cursor(Cursor::Pointer).on_press_tx(
+                dot = dot.focusable(true).cursor(Cursor::Pointer).on_press(
                     move |s: &mut S, tx: &mut Tx| {
                         tx.instant();
                         w.pending(s, tx);

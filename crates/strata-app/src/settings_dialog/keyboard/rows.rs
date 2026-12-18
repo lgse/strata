@@ -223,7 +223,7 @@ pub(super) fn finding_label(look: &Look, note: &str, severity: Severity) -> El {
 
 fn turn_off_typing(look: &Look, base: &str) -> El {
     let button = form_button(tr("Turn off type-to-search"))
-        .on_press_tx(|app: &mut App, _: &mut Tx| {
+        .on_press(|app: &mut App, _: &mut Tx| {
             shell::saved(app).change(|s| s.type_to_search = false);
             shell::live_keys(app);
         })
@@ -347,7 +347,7 @@ fn chip_remove(
                 .color(c.icon_accent)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             remove_key(app, (map, command), binding);
             tx.focus(add.clone(), true);
         });
@@ -374,7 +374,7 @@ fn remove_key(app: &mut App, (map, command): (Map, Command), binding: Binding) {
 fn reset_button(look: &Look, (map, command): (Map, Command), keys: &RowKeys, action: &str) -> El {
     let add = keys.add.clone();
     let button = form_button(tr("Reset"))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             app.settings_dialog.keyboard.end_capture();
             shell::saved(app).change(|s| s.keymap.reset_binding(map, command));
             shell::live_keys(app);

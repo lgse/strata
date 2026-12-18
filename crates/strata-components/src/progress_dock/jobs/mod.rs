@@ -284,7 +284,7 @@ impl<S: 'static> Jobs<S> {
             .press(k.alpha(accent, BUTTON_CHECKED_ALPHA))
             .focus_ring(BUTTON_RING, -BUTTON_RING, accent)
             .press_on_return()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let st = get_mut(s);
                 if st.open {
                     st.close();
@@ -369,7 +369,7 @@ impl<S: 'static> Jobs<S> {
                     .variant(rune_kit::ButtonVariant::Ghost)
                     .control_size(ControlSize::Small)
                     .icon(look.icon(IconName::Trash))
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
                         intent(s, JobsIntent::ClearFinished, tx)
                     })
                     .build(k)
@@ -490,7 +490,7 @@ impl<S: 'static> Jobs<S> {
             let label = if queued { &words.remove } else { &words.cancel };
             head = head.child(
                 small_button(look, IconName::Close, label)
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
                         intent(
                             s,
                             if queued {
@@ -524,9 +524,7 @@ impl<S: 'static> Jobs<S> {
             let intent = self.on_intent.clone();
             head = head.child(
                 small_button(look, IconName::Close, &words.dismiss)
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                        intent(s, JobsIntent::Dismiss(id), tx)
-                    })
+                    .on_press(move |s: &mut S, tx: &mut Tx| intent(s, JobsIntent::Dismiss(id), tx))
                     .build(&accent_kit)
                     .key(format!("{key}-dismiss")),
             );

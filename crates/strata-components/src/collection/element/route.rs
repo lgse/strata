@@ -325,10 +325,10 @@ pub(super) fn on_a11y_action<S: 'static>(
     cfg: &Rc<Config<S>>,
     s: &mut S,
     key: &str,
-    action: rune::accesskit::Action,
+    action: rune::rune_a11y::Action,
     tx: &mut Tx,
 ) -> bool {
-    if action != rune::accesskit::Action::Click {
+    if action != rune::rune_a11y::Action::Click {
         return false;
     }
     let Some(id) = keys::parse_row_key(key) else {

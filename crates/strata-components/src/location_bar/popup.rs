@@ -110,7 +110,7 @@ fn suggestion<S: 'static>(
             Color::TRANSPARENT
         })
         .hover(k.c.hover)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let polled = access(s).choose(i);
             tx.blur();
             if let Some(emit) = handler.get::<Emit<S>>() {

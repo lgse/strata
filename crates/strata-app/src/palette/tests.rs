@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Key, Mods, Tx};
-use strata_components::{search_palette::Hint, thumbnails::State};
+use strata_components::{
+    search_palette::{Hint, option_key},
+    thumbnails::State,
+};
 use strata_core::{i18n::tr, model::Location};
 use strata_kit::icons::IconName;
 
@@ -130,7 +133,10 @@ fn seed_thumb(path: &std::path::Path, png: &[u8]) {
         .unwrap();
 }
 fn has_thumb(h: &Offscreen, idx: usize) -> bool {
-    let needle = format!("/palette-option-{idx}/");
+    let needle = format!(
+        "/{}/",
+        option_key("palette", &h.app().palette.state.items()[idx].id)
+    );
     h.elements().iter().any(|e| {
         !e.exiting
             && e.key.as_deref() == Some(strata_components::thumbnails::THUMB)
@@ -167,7 +173,7 @@ fn palette_lifecycle_focus_menus_reveal_and_jump() {
             assert_eq!(focused(&mut h).as_deref(), Some("palette-field"));
 
             let second = h.app().palette.state.items()[1].id.clone();
-            rclick(&mut h, "palette-option-1");
+            rclick(&mut h, &option_key("palette", &second));
             assert!(h.app().palette.menu.is_open());
             assert_eq!(holds(&mut h), Some(Holds::Modal { field: false }));
             press(&mut h, Key::Text("k".into()), ctrl());
