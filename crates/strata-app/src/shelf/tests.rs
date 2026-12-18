@@ -112,6 +112,16 @@ fn drawn(host: &Offscreen, key: &str) -> bool {
         .any(|element| !element.exiting && element.key.as_deref() == Some(key))
 }
 
+/// The key of every row drawn, the listing's and the drawer's alike.
+fn row_keys(host: &Offscreen) -> Vec<String> {
+    host.elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter_map(|element| element.key)
+        .filter(|key| key.starts_with("row-"))
+        .collect()
+}
+
 fn flash(host: &Offscreen) -> Option<String> {
     host.app().tenxer.flash.text().map(str::to_owned)
 }
@@ -382,6 +392,15 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
             assert!(super::is_open(host.app()));
             assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
 
+            // The drawer's row is its own and not the listing's row for the same file: a row is
+            // cached by its key, so a key drawn twice in a frame is built again every frame.
+            let mut keys = row_keys(&host);
+            let rows = keys.len();
+            keys.sort();
+            keys.dedup();
+            assert_eq!(keys.len(), rows, "a row key is drawn twice");
+            assert!(staged(&host, &photo));
+
             // Copy and Delete are the listing's commands: from the drawer, Copy does nothing
             // and Delete only takes the row out.
             let copy = Mods {
@@ -392,7 +411,7 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
             assert!(!copied_or_cut(&host, &photo));
             press(&mut host, Key::Delete, Mods::default());
             assert_eq!(names(&host), Vec::<String>::new());
-            assert!(photo.exists());
+            assert!(photo.exists() && !staged(&host, &photo));
             assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
 
             press(&mut host, Key::Escape, Mods::default());

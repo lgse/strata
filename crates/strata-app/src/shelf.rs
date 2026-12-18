@@ -47,14 +47,18 @@ pub(crate) use keys::{arm, complete, in_drawer};
 pub(crate) const PART: &str = shelf_drawer::PANEL_KEY;
 
 struct Item {
+    /// This item's row in the drawer. Its own id and not the listing's for the same file: the
+    /// two rows can be drawn in one frame, and the views take one id for one row.
     id: EntryId,
+    /// The id the listing knows the file by, which is how its row there gets the shelf's mark.
+    listed: EntryId,
     entry: FileEntry,
     folder: bool,
     size: Option<measure::Size>,
 }
 
 impl Item {
-    fn new(id: EntryId, entry: FileEntry) -> Self {
+    fn new(id: EntryId, listed: EntryId, entry: FileEntry) -> Self {
         let folder = entry.is_directory() && !entry.is_symbolic_link();
         let size = match entry.size {
             MetadataValue::Known(bytes) if !folder && !entry.is_symbolic_link() => {
@@ -64,6 +68,7 @@ impl Item {
         };
         Self {
             id,
+            listed,
             entry,
             folder,
             size,
@@ -216,13 +221,16 @@ pub(crate) fn add(app: &mut App, entries: Vec<FileEntry>) -> Added {
         return Added::default();
     }
     let offered = entries.len();
-    let entries: Vec<(EntryId, FileEntry)> = entries
+    let items: Vec<Item> = entries
         .into_iter()
         .filter(stageable)
-        .map(|entry| (shell::id_of(app, &entry.location), entry))
+        .map(|entry| {
+            let listed = shell::id_of(app, &entry.location);
+            Item::new(shell::fresh_id(app), listed, entry)
+        })
         .collect();
-    let refused = offered - entries.len();
-    let added = app.shelf.add_entries(entries);
+    let refused = offered - items.len();
+    let added = app.shelf.add_items(items);
     if added > 0 {
         app.shelf.changed();
     }
@@ -412,10 +420,16 @@ fn reveal(app: &mut App, id: EntryId) {
     }
 }
 
-/// Adds the shelf's mark for entry `id` onto `marks`.
+/// Adds the shelf's mark for the listing's entry `id` onto `marks`.
 pub(crate) fn with_marks(app: &App, id: EntryId, mut marks: RowMarks) -> RowMarks {
     marks.staged = app.shelf.staged.contains(&id);
     marks
+}
+
+/// The listing ids the shelf marks rows by: they must outlive a prune of the window's ids, or
+/// a shelved file listed again would come back under a new id and without its mark.
+pub(crate) fn collect_ids(app: &App, out: &mut impl Extend<EntryId>) {
+    out.extend(app.shelf.staged.iter().copied());
 }
 
 /// Whether `entries` hold anything the shelf would take.
@@ -484,8 +498,8 @@ impl Shelf {
             .collect()
     }
 
-    /// Adds `entries` and answers how many of them the shelf now holds.
-    fn add_entries(&mut self, entries: Vec<(EntryId, FileEntry)>) -> usize {
+    /// Adds `items` and answers how many of them the shelf now holds.
+    fn add_items(&mut self, items: Vec<Item>) -> usize {
         let mut known: HashSet<_> = self
             .items
             .iter()
@@ -493,11 +507,11 @@ impl Shelf {
             .collect();
         let held = known.clone();
         let existing_folders = self.folders();
-        for (id, entry) in entries {
-            if !has_ancestor(&entry.location, &existing_folders)
-                && known.insert(entry.location.clone())
+        for item in items {
+            if !has_ancestor(&item.entry.location, &existing_folders)
+                && known.insert(item.entry.location.clone())
             {
-                self.items.push(Item::new(id, entry));
+                self.items.push(item);
             }
         }
         // A transfer must never move a folder and then try to move one of its children.
@@ -535,7 +549,7 @@ impl Shelf {
     }
 
     fn sync_rows(&mut self) {
-        self.staged = self.items.iter().map(|item| item.id).collect();
+        self.staged = self.items.iter().map(|item| item.listed).collect();
         self.drawer
             .set_rows(self.items.iter().map(Item::row).collect());
     }

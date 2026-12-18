@@ -1084,6 +1084,12 @@ pub(crate) fn id_of(app: &App, location: &Location) -> EntryId {
     app.window.ids.of(location)
 }
 
+/// A new id that stands for no location: a row the components must tell apart from the listing's
+/// row for the same file.
+pub(crate) fn fresh_id(app: &App) -> EntryId {
+    app.window.ids.fresh()
+}
+
 /// The id the entry at `location` has been given, if any, without issuing one.
 pub(crate) fn known_id(app: &App, location: &Location) -> Option<EntryId> {
     app.window.ids.known(location)
