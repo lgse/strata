@@ -175,7 +175,7 @@ impl Part for Properties {
                 Stage::PropertiesCommand,
                 &[PROPERTIES.ignoring(Modifiers::SUPER_MASK)],
             )
-            .when(|_, at| !at.text() && !at.within(crate::basket::PART))]),
+            .when(|_, at| !at.text() && !at.within(crate::shelf::PART))]),
         Action::new("properties-size", size_command)
             .command(ACTIONS_SIZE)
             .keys(&[

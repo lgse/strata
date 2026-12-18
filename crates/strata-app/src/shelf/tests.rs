@@ -4,9 +4,9 @@ use std::{fs, path::Path};
 
 use rune::{Key, Mods};
 use strata_components::{
-    basket_drawer::LIST_KEY,
     collection::element::RowMarks,
     contract::dnd::{DropAction, DropActions, DropOffer},
+    shelf_drawer::LIST_KEY,
 };
 use strata_core::model::Location;
 
@@ -23,7 +23,7 @@ use crate::{
     },
 };
 
-const MODULE: &str = "basket::tests";
+const MODULE: &str = "shelf::tests";
 
 fn hosted_tenxer(name: &str, run: impl FnOnce(Offscreen)) {
     hosted_with(MODULE, "list", "tenxer_mode = true\n".into(), name, run);
@@ -88,7 +88,7 @@ fn show_or_hide(host: &mut Offscreen) {
 }
 
 fn names(host: &Offscreen) -> Vec<String> {
-    let items = &host.app().basket.items;
+    let items = &host.app().shelf.items;
     items
         .iter()
         .map(|item| item.entry.display_name.clone())
@@ -140,12 +140,12 @@ fn the_chord_adds_from_any_folder_and_leaves_the_selection_alone() {
             focus_folder(&mut host, &pictures);
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["diagram.txt"]);
-            assert_eq!(flash(&host).as_deref(), Some("Added to basket: 1 item"));
+            assert_eq!(flash(&host).as_deref(), Some("Added to shelf: 1 item"));
             assert!(staged(&host, &pictures.join("diagram.txt")));
             assert!(!staged(&host, &pictures.join("photo.txt")));
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["diagram.txt"]);
-            assert_eq!(flash(&host).as_deref(), Some("Already in the basket"));
+            assert_eq!(flash(&host).as_deref(), Some("Already on the shelf"));
 
             // A fill goes in whole, and stays the folder's fill.
             focus_folder(&mut host, &documents);
@@ -156,7 +156,7 @@ fn the_chord_adds_from_any_folder_and_leaves_the_selection_alone() {
             assert_eq!(names(&host).len(), 3);
             assert_eq!(host.app().browser().filled_entries(0).len(), filled);
 
-            // A folder replaces what the basket held from inside it, and covers the rest of it.
+            // A folder replaces what the shelf held from inside it, and covers the rest of it.
             focus_folder(&mut host, root.path());
             focus_entry(&mut host, "pictures");
             chord(&mut host, "b b");
@@ -167,15 +167,15 @@ fn the_chord_adds_from_any_folder_and_leaves_the_selection_alone() {
             focus_entry(&mut host, "photo.txt");
             chord(&mut host, "b b");
             assert_eq!(names(&host).len(), 3);
-            assert_eq!(flash(&host).as_deref(), Some("Already in the basket"));
+            assert_eq!(flash(&host).as_deref(), Some("Already on the shelf"));
         },
     );
 }
 
 #[test]
-fn a_copy_keeps_the_basket_and_a_move_takes_what_it_moved() {
+fn a_copy_keeps_the_shelf_and_a_move_takes_what_it_moved() {
     hosted_tenxer(
-        "a_copy_keeps_the_basket_and_a_move_takes_what_it_moved",
+        "a_copy_keeps_the_shelf_and_a_move_takes_what_it_moved",
         |mut host| {
             let root = fixture();
             let (archive, moved) = (root.path().join("archive"), root.path().join("moved"));
@@ -198,12 +198,12 @@ fn a_copy_keeps_the_basket_and_a_move_takes_what_it_moved() {
 
             focus_folder(&mut host, &moved);
             chord(&mut host, "b m");
-            assert!(host.run_until(PATIENCE, |h| h.app().basket.items.is_empty()));
+            assert!(host.run_until(PATIENCE, |h| h.app().shelf.items.is_empty()));
             assert!(moved.join("todo.txt").exists() && moved.join("notes.txt").exists());
             assert!(!root.path().join("todo.txt").exists());
 
             chord(&mut host, "b m");
-            assert_eq!(flash(&host).as_deref(), Some("The basket is empty"));
+            assert_eq!(flash(&host).as_deref(), Some("The shelf is empty"));
         },
     );
 }
@@ -223,22 +223,22 @@ fn chord_labels(host: &Offscreen) -> Vec<(String, String)> {
 }
 
 #[test]
-fn digits_do_not_take_items_out_and_shift_x_empties_the_basket() {
+fn digits_do_not_take_items_out_and_shift_x_empties_the_shelf() {
     hosted_tenxer(
-        "digits_do_not_take_items_out_and_shift_x_empties_the_basket",
+        "digits_do_not_take_items_out_and_shift_x_empties_the_shelf",
         |mut host| {
             let root = fixture();
             focus_folder(&mut host, &root.path().join("documents"));
             fill(&mut host, 3);
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["notes.txt", "report.md", "spreadsheet.csv"]);
-            assert!(drawn(&host, "header-basket"));
+            assert!(drawn(&host, "header-shelf"));
 
             key(&mut host, "b");
             let labels = chord_labels(&host);
             assert!(
                 !labels.iter().any(|(cap, _)| cap == "1" || cap == "2"),
-                "basket chord must not offer numbered take-out steps: {labels:?}"
+                "shelf chord must not offer numbered take-out steps: {labels:?}"
             );
             key(&mut host, "2");
             assert_eq!(names(&host), ["notes.txt", "report.md", "spreadsheet.csv"]);
@@ -246,58 +246,58 @@ fn digits_do_not_take_items_out_and_shift_x_empties_the_basket() {
 
             chord(&mut host, "b X");
             assert_eq!(names(&host), Vec::<String>::new());
-            assert_eq!(flash(&host).as_deref(), Some("Basket emptied"));
+            assert_eq!(flash(&host).as_deref(), Some("Shelf emptied"));
             idle(&mut host);
-            assert!(!drawn(&host, "header-basket"));
+            assert!(!drawn(&host, "header-shelf"));
             assert!(root.path().join("documents/report.md").exists());
         },
     );
 }
 
 #[test]
-fn b_l_shows_close_the_basket_and_closes_when_open_and_focused() {
+fn b_l_shows_close_the_shelf_and_closes_when_open_and_focused() {
     hosted_tenxer(
-        "b_l_shows_close_the_basket_and_closes_when_open_and_focused",
+        "b_l_shows_close_the_shelf_and_closes_when_open_and_focused",
         |mut host| {
             let root = fixture();
             focus_folder(&mut host, &root.path().join("documents"));
             focus_entry(&mut host, "notes.txt");
             chord(&mut host, "b b");
 
-            // Closed: `b` offers "Show the basket", and `b l` opens and focuses the drawer.
+            // Closed: `b` offers "Show the shelf", and `b l` opens and focuses the drawer.
             key(&mut host, "b");
-            assert!(chord_labels(&host).contains(&("l".to_owned(), "Show the basket".to_owned())));
+            assert!(chord_labels(&host).contains(&("l".to_owned(), "Show the shelf".to_owned())));
             key(&mut host, "l");
             assert!(super::is_open(host.app()));
             assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
 
-            // Open and focused: `b` offers "Close the basket", and `b l` closes it.
+            // Open and focused: `b` offers "Close the shelf", and `b l` closes it.
             key(&mut host, "b");
             let labels = chord_labels(&host);
             assert!(
-                labels.contains(&("l".to_owned(), "Close the basket".to_owned())),
-                "expected Close the basket in drawer chord: {labels:?}"
+                labels.contains(&("l".to_owned(), "Close the shelf".to_owned())),
+                "expected Close the shelf in drawer chord: {labels:?}"
             );
             key(&mut host, "l");
             assert!(!super::is_open(host.app()) && in_files(&host));
             assert_eq!(names(&host), ["notes.txt"]);
 
-            // Open, non-empty, focus back in files: `b` offers "Show the basket" and `b l` enters.
+            // Open, non-empty, focus back in files: `b` offers "Show the shelf" and `b l` enters.
             chord(&mut host, "b l");
             key(&mut host, "h");
             assert!(in_files(&host) && super::is_open(host.app()));
             key(&mut host, "b");
-            assert!(chord_labels(&host).contains(&("l".to_owned(), "Show the basket".to_owned())));
+            assert!(chord_labels(&host).contains(&("l".to_owned(), "Show the shelf".to_owned())));
             key(&mut host, "l");
             assert!(super::is_open(host.app()));
             assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
 
-            // Emptying leaves focus on Close; `b l` still offers and runs Close the basket.
+            // Emptying leaves focus on Close; `b l` still offers and runs Close the shelf.
             chord(&mut host, "b X");
             key(&mut host, "h");
             assert!(in_files(&host) && super::is_open(host.app()));
             key(&mut host, "b");
-            assert!(chord_labels(&host).contains(&("l".to_owned(), "Close the basket".to_owned())));
+            assert!(chord_labels(&host).contains(&("l".to_owned(), "Close the shelf".to_owned())));
             key(&mut host, "l");
             assert!(!super::is_open(host.app()) && in_files(&host));
         },
@@ -393,7 +393,7 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
             press(&mut host, Key::Delete, Mods::default());
             assert_eq!(names(&host), Vec::<String>::new());
             assert!(photo.exists());
-            assert_eq!(focused(&host).as_deref(), Some("basket-close"));
+            assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
 
             press(&mut host, Key::Escape, Mods::default());
             assert!(!super::is_open(host.app()) && in_files(&host));
@@ -431,13 +431,13 @@ fn the_drawer_and_preview_stay_open_side_by_side() {
             };
             press(&mut host, Key::Command('s'), add);
 
-            // Opening the basket keeps the preview open beside it.
+            // Opening the shelf keeps the preview open beside it.
             show_or_hide(&mut host);
             assert!(drawn(&host, LIST_KEY));
             assert!(drawn(&host, "preview-drawer"));
             assert!(preview::is_open(host.app()));
 
-            // Leaving the basket and toggling preview leaves the basket open.
+            // Leaving the shelf and toggling preview leaves the shelf open.
             press(&mut host, Key::Left, Mods::default());
             assert!(in_files(&host));
             press(&mut host, Key::Text(" ".into()), Mods::default());
@@ -489,7 +489,7 @@ fn in_columns_the_drawer_takes_the_slot_a_closed_preview_keeps() {
     );
 }
 
-fn assert_tenxer_l_focuses_preview_while_keeping_basket_open(mode: &'static str, test_name: &str) {
+fn assert_tenxer_l_focuses_preview_while_keeping_shelf_open(mode: &'static str, test_name: &str) {
     hosted_with(
         MODULE,
         mode,
@@ -501,14 +501,14 @@ fn assert_tenxer_l_focuses_preview_while_keeping_basket_open(mode: &'static str,
             focus_entry(&mut host, "todo.txt");
             chord(&mut host, "b b");
 
-            // Basket open, preview closed, focus in files: `l` enters preview and keeps basket open.
+            // Shelf open, preview closed, focus in files: `l` enters preview and keeps shelf open.
             chord(&mut host, "b l");
             assert!(super::is_open(host.app()));
             key(&mut host, "h");
             assert!(in_files(&host) && super::is_open(host.app()));
 
             key(&mut host, "l");
-            assert!(super::is_open(host.app()), "{mode}: basket must stay open");
+            assert!(super::is_open(host.app()), "{mode}: shelf must stay open");
             assert!(
                 host.run_until(PATIENCE, |h| {
                     drawn(h, "preview-drawer")
@@ -517,16 +517,16 @@ fn assert_tenxer_l_focuses_preview_while_keeping_basket_open(mode: &'static str,
                             .is_some_and(|e| e.display_name == "todo.txt")
                         && preview::owns_focus(h.app())
                 }),
-                "{mode}: l must show and focus todo.txt preview beside the open basket"
+                "{mode}: l must show and focus todo.txt preview beside the open shelf"
             );
 
-            // From inside the focused preview, `b l` jumps straight to the basket and keeps preview open.
+            // From inside the focused preview, `b l` jumps straight to the shelf and keeps preview open.
             chord(&mut host, "b l");
             assert!(super::is_open(host.app()));
             assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
             assert!(drawn(&host, "preview-drawer") && preview::is_open(host.app()));
 
-            // Return to files, move cursor to another file, `l` switches & focuses preview while basket stays open.
+            // Return to files, move cursor to another file, `l` switches & focuses preview while shelf stays open.
             key(&mut host, "h");
             focus_entry(&mut host, "readme.md");
             assert!(super::is_open(host.app()));
@@ -534,7 +534,7 @@ fn assert_tenxer_l_focuses_preview_while_keeping_basket_open(mode: &'static str,
             key(&mut host, "l");
             assert!(
                 super::is_open(host.app()),
-                "{mode}: basket must stay open when switching preview"
+                "{mode}: shelf must stay open when switching preview"
             );
             assert!(
                 host.run_until(PATIENCE, |h| {
@@ -544,10 +544,10 @@ fn assert_tenxer_l_focuses_preview_while_keeping_basket_open(mode: &'static str,
                             .is_some_and(|e| e.display_name == "readme.md")
                         && preview::owns_focus(h.app())
                 }),
-                "{mode}: l on another file must switch to and focus its preview beside the open basket"
+                "{mode}: l on another file must switch to and focus its preview beside the open shelf"
             );
 
-            // `b l` enters the basket, then `b l` again closes only the basket, keeping the preview open.
+            // `b l` enters the shelf, then `b l` again closes only the shelf, keeping the preview open.
             chord(&mut host, "b l");
             assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
             chord(&mut host, "b l");
@@ -558,27 +558,27 @@ fn assert_tenxer_l_focuses_preview_while_keeping_basket_open(mode: &'static str,
 }
 
 #[test]
-fn tenxer_l_focuses_preview_while_keeping_basket_open_in_list() {
-    assert_tenxer_l_focuses_preview_while_keeping_basket_open(
+fn tenxer_l_focuses_preview_while_keeping_shelf_open_in_list() {
+    assert_tenxer_l_focuses_preview_while_keeping_shelf_open(
         "list",
-        "tenxer_l_focuses_preview_while_keeping_basket_open_in_list",
+        "tenxer_l_focuses_preview_while_keeping_shelf_open_in_list",
     );
 }
 
 #[test]
-fn tenxer_l_focuses_preview_while_keeping_basket_open_in_columns() {
-    assert_tenxer_l_focuses_preview_while_keeping_basket_open(
+fn tenxer_l_focuses_preview_while_keeping_shelf_open_in_columns() {
+    assert_tenxer_l_focuses_preview_while_keeping_shelf_open(
         "columns",
-        "tenxer_l_focuses_preview_while_keeping_basket_open_in_columns",
+        "tenxer_l_focuses_preview_while_keeping_shelf_open_in_columns",
     );
 }
 
 #[test]
-fn a_drop_on_the_basket_never_moves_the_files() {
+fn a_drop_on_the_shelf_never_moves_the_files() {
     hosted_in(
         MODULE,
         "list",
-        "a_drop_on_the_basket_never_moves_the_files",
+        "a_drop_on_the_shelf_never_moves_the_files",
         |mut host| {
             let root = fixture();
             focus_folder(&mut host, root.path());
@@ -598,7 +598,7 @@ fn a_drop_on_the_basket_never_moves_the_files() {
             for (mime, actions, uris, expected) in [
                 (&uri_list, copy | moving, Some(&new), Some(DropAction::Copy)),
                 (&uri_list, moving | link, Some(&new), Some(DropAction::Link)),
-                // A source that only moves keeps its files: the basket refuses.
+                // A source that only moves keeps its files: the shelf refuses.
                 (&uri_list, moving, Some(&new), None),
                 // Nothing new to take.
                 (&uri_list, copy | moving, Some(&held), None),
@@ -616,9 +616,9 @@ fn a_drop_on_the_basket_never_moves_the_files() {
 }
 
 #[test]
-fn a_file_removed_outside_strata_leaves_the_basket() {
+fn a_file_removed_outside_strata_leaves_the_shelf() {
     hosted_tenxer(
-        "a_file_removed_outside_strata_leaves_the_basket",
+        "a_file_removed_outside_strata_leaves_the_shelf",
         |mut host| {
             let root = fixture();
             let documents = root.path().join("documents");

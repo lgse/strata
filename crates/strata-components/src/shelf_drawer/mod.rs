@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-//! The basket drawer: a panel at the window's trailing edge listing staged items.
+//! The shelf drawer: a panel at the window's trailing edge listing staged items.
 //!
-//! The host owns what is staged and what leaving the basket means. This panel lists the rows it
+//! The host owns what is staged and what leaving the shelf means. This panel lists the rows it
 //! is given, keeps their selection, takes drops, and reports what the user asked for as a
-//! [`BasketIntent`].
+//! [`ShelfIntent`].
 
 mod state;
 
@@ -28,21 +28,21 @@ use crate::preview_drawer::{HeaderAction, header_action_button};
 use crate::scroll::BarLook;
 use crate::viewers::archive::controllers;
 
-pub use state::{BasketRow, BasketState};
+pub use state::{ShelfRow, ShelfState};
 
-/// The panel's key: the focus scope the host reads to know the basket has the keyboard.
-pub const PANEL_KEY: &str = "basket";
+/// The panel's key: the focus scope the host reads to know the shelf has the keyboard.
+pub const PANEL_KEY: &str = "shelf";
 
 /// The list's key, where the host sends the keyboard.
-pub const LIST_KEY: &str = "basket-list";
+pub const LIST_KEY: &str = "shelf-list";
 
 /// The panel's width.
 pub const WIDTH: f32 = 320.0;
 
-/// What the user asked of the basket. The host applies Strata's policy to each.
+/// What the user asked of the shelf. The host applies Strata's policy to each.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
-pub enum BasketIntent {
+pub enum ShelfIntent {
     /// Hide the panel; what is staged stays.
     Close,
     /// Take every item out.
@@ -66,7 +66,7 @@ pub enum BasketIntent {
 /// The panel's text, which the host localizes.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
-pub struct BasketLabels {
+pub struct ShelfLabels {
     /// The panel's title and accessible name.
     pub title: String,
     /// What is staged ("4 items · 6.3 MB"); empty hides it.
@@ -85,36 +85,36 @@ pub struct BasketLabels {
     pub list: String,
 }
 
-impl Default for BasketLabels {
+impl Default for ShelfLabels {
     fn default() -> Self {
-        BasketLabels {
-            title: "Basket".into(),
+        ShelfLabels {
+            title: "Shelf".into(),
             summary: String::new(),
             hint: "Drop files here".into(),
             status: String::new(),
             copy_here: "Copy here".into(),
             move_here: "Move here".into(),
-            take_out: "Take out of the basket".into(),
-            empty: "Empty the basket".into(),
-            close: "Close the basket".into(),
-            list: "Basket items".into(),
+            take_out: "Take off the shelf".into(),
+            empty: "Empty the shelf".into(),
+            close: "Close the shelf".into(),
+            list: "Shelf items".into(),
         }
     }
 }
 
-type GetFn<S> = fn(&S) -> &BasketState;
-type GetMutFn<S> = fn(&mut S) -> &mut BasketState;
-type IntentFn<S> = Rc<dyn Fn(&mut S, BasketIntent, &mut Tx)>;
+type GetFn<S> = fn(&S) -> &ShelfState;
+type GetMutFn<S> = fn(&mut S) -> &mut ShelfState;
+type IntentFn<S> = Rc<dyn Fn(&mut S, ShelfIntent, &mut Tx)>;
 type BeforeKeysFn<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
 type DragPhaseFn<S> = Rc<dyn Fn(&mut S, &rune::Drag, &str, &mut Tx) -> bool>;
 type DropActionFn<S> = Rc<dyn Fn(&S, &DropOffer, rune::Mods) -> Option<DropAction>>;
 
-/// The basket panel: `BasketDrawer::new(get, get_mut, look) … .build(s)`. It fills its height.
-pub struct BasketDrawer<S> {
+/// The shelf panel: `ShelfDrawer::new(get, get_mut, look) … .build(s)`. It fills its height.
+pub struct ShelfDrawer<S> {
     get: GetFn<S>,
     get_mut: GetMutFn<S>,
     look: fn(&S) -> &Look,
-    labels: Rc<BasketLabels>,
+    labels: Rc<ShelfLabels>,
     letters: bool,
     can_copy: bool,
     can_move: bool,
@@ -125,13 +125,13 @@ pub struct BasketDrawer<S> {
     drag_phase: Option<DragPhaseFn<S>>,
 }
 
-impl<S: 'static> BasketDrawer<S> {
+impl<S: 'static> ShelfDrawer<S> {
     pub fn new(get: GetFn<S>, get_mut: GetMutFn<S>, look: fn(&S) -> &Look) -> Self {
-        BasketDrawer {
+        ShelfDrawer {
             get,
             get_mut,
             look,
-            labels: Rc::new(BasketLabels::default()),
+            labels: Rc::new(ShelfLabels::default()),
             letters: false,
             can_copy: false,
             can_move: false,
@@ -143,7 +143,7 @@ impl<S: 'static> BasketDrawer<S> {
         }
     }
 
-    pub fn labels(mut self, labels: BasketLabels) -> Self {
+    pub fn labels(mut self, labels: ShelfLabels) -> Self {
         self.labels = Rc::new(labels);
         self
     }
@@ -172,7 +172,7 @@ impl<S: 'static> BasketDrawer<S> {
         self
     }
 
-    pub fn on_intent(mut self, f: impl Fn(&mut S, BasketIntent, &mut Tx) + 'static) -> Self {
+    pub fn on_intent(mut self, f: impl Fn(&mut S, ShelfIntent, &mut Tx) + 'static) -> Self {
         self.intent = Some(Rc::new(f));
         self
     }
@@ -192,9 +192,9 @@ impl<S: 'static> BasketDrawer<S> {
         self
     }
 
-    fn emitter(&self) -> impl Fn(&mut S, BasketIntent, &mut Tx) + Clone + 'static {
+    fn emitter(&self) -> impl Fn(&mut S, ShelfIntent, &mut Tx) + Clone + 'static {
         let intent = self.intent.clone();
-        move |s: &mut S, what: BasketIntent, tx: &mut Tx| {
+        move |s: &mut S, what: ShelfIntent, tx: &mut Tx| {
             if let Some(f) = &intent {
                 f(s, what, tx);
             }
@@ -272,7 +272,7 @@ impl<S: 'static> BasketDrawer<S> {
                     bar.follow(p);
                 })
                 .edge(move |s: &S| {
-                    Some(edge_bar.build::<S>("basket-bar", &target, BarLook::app(look_of(s))))
+                    Some(edge_bar.build::<S>("shelf-bar", &target, BarLook::app(look_of(s))))
                 })
                 .build(s);
             b.bar().area(list)
@@ -296,7 +296,7 @@ impl<S: 'static> BasketDrawer<S> {
             .child(self.footer(b, look));
         if hovered {
             panel = panel.child(
-                el().key("basket-drop-tint")
+                el().key("shelf-drop-tint")
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .fill(k.alpha(k.c.bg_accent, 0.08))
                     .a11y_hidden()
@@ -318,7 +318,7 @@ impl<S: 'static> BasketDrawer<S> {
         let emit = self.emitter();
         let mut zone = DropZone::new(move |s: &mut S, dropped, tx: &mut Tx| {
             get_mut(s).set_drop_hover(false);
-            emit(s, BasketIntent::Dropped(dropped), tx);
+            emit(s, ShelfIntent::Dropped(dropped), tx);
         })
         .on_hover(move |s: &mut S, hover, _: &DropOffer, _: &mut Tx| {
             get_mut(s).set_drop_hover(hover == DropHover::Accepting);
@@ -330,21 +330,21 @@ impl<S: 'static> BasketDrawer<S> {
         zone
     }
 
-    fn header(&self, b: &BasketState, look: &Look) -> El {
+    fn header(&self, b: &ShelfState, look: &Look) -> El {
         let k = &look.kit;
         let title = text(self.labels.title.clone())
-            .key("basket-title")
+            .key("shelf-title")
             .font(k.ty.ui_medium)
             .color(k.c.text_base);
         let summary = text(self.labels.summary.clone())
-            .key("basket-summary")
+            .key("shelf-summary")
             .font(k.ty.small)
             .color(k.c.text_muted)
             .grow(1.0)
             .min_w(0.0)
             .truncate();
         let mut bar = row()
-            .key("basket-header")
+            .key("shelf-header")
             .w_full()
             .min_h(look.frame.bar + 2.0 * look.frame.inset)
             .py(look.frame.inset)
@@ -365,7 +365,7 @@ impl<S: 'static> BasketDrawer<S> {
             bar = bar
                 .fill(strata_kit::slots::columns::header_fill(look))
                 .child(
-                    el().key("basket-header-indicator")
+                    el().key("shelf-header-indicator")
                         .pin(Some(0.0), Some(0.0), Some(0.0), None)
                         .h(strata_kit::slots::columns::header_indicator(look))
                         .fill(k.c.bg_accent)
@@ -377,9 +377,9 @@ impl<S: 'static> BasketDrawer<S> {
     }
 
     /// Take out, Empty and Close, in that order.
-    fn header_buttons(&self, b: &BasketState, look: &Look) -> [El; 3] {
+    fn header_buttons(&self, b: &ShelfState, look: &Look) -> [El; 3] {
         let targets = b.targets();
-        let button = |key, icon, label: &str, disabled, what: BasketIntent| {
+        let button = |key, icon, label: &str, disabled, what: ShelfIntent| {
             let emit = self.emitter();
             let action = HeaderAction {
                 key,
@@ -395,32 +395,32 @@ impl<S: 'static> BasketDrawer<S> {
         let labels = &self.labels;
         [
             button(
-                "basket-take-out",
+                "shelf-take-out",
                 IconName::Minus,
                 &labels.take_out,
                 targets.is_empty(),
-                BasketIntent::TakeOut(targets.clone()),
+                ShelfIntent::TakeOut(targets.clone()),
             ),
             button(
-                "basket-empty",
+                "shelf-empty",
                 IconName::CircleX,
                 &labels.empty,
                 b.is_empty(),
-                BasketIntent::Empty,
+                ShelfIntent::Empty,
             ),
             button(
-                "basket-close",
+                "shelf-close",
                 IconName::ClosePanel,
                 &labels.close,
                 false,
-                BasketIntent::Close,
+                ShelfIntent::Close,
             ),
         ]
     }
 
-    fn footer(&self, b: &BasketState, look: &Look) -> El {
+    fn footer(&self, b: &ShelfState, look: &Look) -> El {
         let k = &look.kit;
-        let button = |key: &str, label: &str, variant, enabled: bool, what: BasketIntent| {
+        let button = |key: &str, label: &str, variant, enabled: bool, what: ShelfIntent| {
             let emit = self.emitter();
             Button::new(label.to_owned())
                 .variant(variant)
@@ -433,14 +433,14 @@ impl<S: 'static> BasketDrawer<S> {
         };
         let ready = !b.is_empty();
         col()
-            .key("basket-footer")
+            .key("shelf-footer")
             .w_full()
             .padding(look.space.md)
             .gap(look.space.sm)
             .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_base)
             .children((!self.labels.status.is_empty()).then(|| {
                 text(self.labels.status.clone())
-                    .key("basket-status")
+                    .key("shelf-status")
                     .font(k.ty.small)
                     .color(k.c.text_muted)
                     .w_full()
@@ -451,34 +451,34 @@ impl<S: 'static> BasketDrawer<S> {
                     .w_full()
                     .gap(look.space.sm)
                     .child(button(
-                        "basket-copy-here",
+                        "shelf-copy-here",
                         &self.labels.copy_here,
                         ButtonVariant::Submit,
                         ready && self.can_copy,
-                        BasketIntent::CopyHere,
+                        ShelfIntent::CopyHere,
                     ))
                     .child(button(
-                        "basket-move-here",
+                        "shelf-move-here",
                         &self.labels.move_here,
                         ButtonVariant::Neutral,
                         ready && self.can_move,
-                        BasketIntent::MoveHere,
+                        ShelfIntent::MoveHere,
                     )),
             )
     }
 }
 
-/// What a collection intent means for the basket.
-fn heard(intent: Intent) -> Option<BasketIntent> {
+/// What a collection intent means for the shelf.
+fn heard(intent: Intent) -> Option<ShelfIntent> {
     match intent {
         // A click only selects: the list's pointer reports one on a folder, which here would
         // leave the folder being browsed.
         Intent::Activate {
             id,
             how: Activation::Key | Activation::DoubleClick,
-        } => Some(BasketIntent::Reveal(id)),
-        Intent::Edge(Direction::Left) => Some(BasketIntent::Leave),
-        Intent::BeginDrag { ids, window } => Some(BasketIntent::BeginDrag(ids, window)),
+        } => Some(ShelfIntent::Reveal(id)),
+        Intent::Edge(Direction::Left) => Some(ShelfIntent::Leave),
+        Intent::BeginDrag { ids, window } => Some(ShelfIntent::BeginDrag(ids, window)),
         _ => None,
     }
 }
@@ -487,7 +487,7 @@ fn row_content(look: &Look, icon_el: El, label: El, origin: &str, detail: &str) 
     let k = &look.kit;
     let names = col().grow(1.0).min_w(0.0).child(label).child(
         text(origin.to_owned())
-            .key("basket-origin")
+            .key("shelf-origin")
             .font(k.ty.small)
             .color(k.c.text_muted)
             .w_full()
@@ -526,7 +526,7 @@ fn hint(message: &str, look: &Look) -> El {
         )
         .child(
             text(message.to_owned())
-                .key("basket-hint")
+                .key("shelf-hint")
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .align(rune::Align::Center)

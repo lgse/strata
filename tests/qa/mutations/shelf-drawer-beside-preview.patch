@@ -5,8 +5,8 @@ diff --git a/crates/strata-app/src/preview/layout.rs b/crates/strata-app/src/pre
  /// stays beside the drawer; only the empty reservation gives way, so the two together do not
  /// push the parent columns out of the window.
  pub(super) fn covered(app: &App) -> bool {
--    crate::basket::is_open(app) && !app.preview.drawer.is_open()
-+    crate::basket::is_open(app)
+-    crate::shelf::is_open(app) && !app.preview.drawer.is_open()
++    crate::shelf::is_open(app)
  }
  
  pub(crate) fn draws_divider(app: &App) -> bool {

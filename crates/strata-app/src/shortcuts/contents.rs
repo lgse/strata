@@ -99,17 +99,17 @@ pub(crate) fn default_sections(mode: Mode) -> Vec<Section> {
     default_sections_for(mode, None)
 }
 
-/// A chooser has no basket.
-const BASKET_ROWS: [&str; 3] = [
-    "Add to basket",
-    "Show or hide the basket",
-    "Take the selected items out",
+/// A chooser has no shelf.
+const SHELF_ROWS: [&str; 3] = [
+    "Add to shelf",
+    "Show or hide the shelf",
+    "Take the selected items off the shelf",
 ];
 
 fn default_sections_for(mode: Mode, chooser: Option<ChooserScope>) -> Vec<Section> {
     let mut files = DEFAULT_FILES.to_vec();
     if chooser.is_some() {
-        files.retain(|row| !BASKET_ROWS.contains(&row.action));
+        files.retain(|row| !SHELF_ROWS.contains(&row.action));
     }
     vec![
         Section {
@@ -312,12 +312,12 @@ const DEFAULT_FILES: &[Shortcut] = &[
     row(One(PREVIEW.shown()), "Preview a file, or open a folder"),
     row(Any(shown![COPY, CUT]), "Copy / cut selected items"),
     row(One(PASTE.shown()), "Paste into the indicated directory"),
-    row(One(ADD_TO_BASKET.shown()), "Add to basket"),
-    row(One(OPEN_BASKET.shown()), "Show or hide the basket"),
+    row(One(ADD_TO_SHELF.shown()), "Add to shelf"),
+    row(One(OPEN_SHELF.shown()), "Show or hide the shelf"),
     within(
-        "%{keys} in the basket",
+        "%{keys} on the shelf",
         One(MOVE_TO_TRASH.shown()),
-        "Take the selected items out",
+        "Take the selected items off the shelf",
     ),
     row(One(DUPLICATE.shown()), "Duplicate selected items"),
     row(

@@ -307,11 +307,11 @@ fn queue_transfer_event(
     match event {
         BrowserEvent::ItemRemoved { location, .. }
         | BrowserEvent::ExternalItemRemoved { location } => {
-            crate::basket::broadcast_forget_locations(std::slice::from_ref(location));
+            crate::shelf::broadcast_forget_locations(std::slice::from_ref(location));
             true
         }
         BrowserEvent::ItemRelocated { from, .. } => {
-            crate::basket::broadcast_forget_locations(std::slice::from_ref(from));
+            crate::shelf::broadcast_forget_locations(std::slice::from_ref(from));
             true
         }
         BrowserEvent::TransferStarted { total, moving } => {
@@ -466,10 +466,10 @@ fn queue_archive_event(
     }
 }
 
-/// Tells every window what a move took away: the clipboard and the basket both let go of it.
+/// Tells every window what a move took away: the clipboard and the shelf both let go of it.
 fn notify_moved(moved: &[Location]) {
     clipboard::broadcast_moved_locations(moved);
-    crate::basket::broadcast_forget_locations(moved);
+    crate::shelf::broadcast_forget_locations(moved);
 }
 
 fn queue_outcome_event(tab: TabKey, event: &BrowserEvent, later: &Later<App>) -> bool {
@@ -871,8 +871,8 @@ pub(crate) fn start_drop_transfer(
     begin_transfer_request(app, request.revealing(reveal));
 }
 
-/// Copies or moves what the basket holds into `destination`, as a paste would.
-pub(crate) fn start_basket_transfer(
+/// Copies or moves what the shelf holds into `destination`, as a paste would.
+pub(crate) fn start_shelf_transfer(
     app: &mut App,
     destination: Location,
     sources: Vec<Location>,

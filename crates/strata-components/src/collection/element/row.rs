@@ -23,7 +23,7 @@ pub struct RowMarks {
     pub cut: bool,
     /// Copied to the clipboard: its icon is the copy mark at full opacity.
     pub copied: bool,
-    /// In the basket: its icon is the basket mark at full opacity.
+    /// On the shelf: its icon is the shelf mark at full opacity.
     pub staged: bool,
     /// Part of a drag in progress: drawn faded (`collection.drag.opacity`).
     pub dragging: bool,

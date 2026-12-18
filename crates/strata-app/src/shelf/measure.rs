@@ -9,7 +9,7 @@ use strata_fs::adapters::{
     directory_summary::summarize_directory, gio_file_for_location, query_file_entry,
 };
 
-use super::{Basket, add, forget_locations};
+use super::{Shelf, add, forget_locations};
 use crate::{App, slots::Later};
 
 #[derive(Clone, Copy, Default)]
@@ -101,7 +101,7 @@ async fn measure(location: &Location, folder: bool) -> Measured {
     }
 }
 
-/// Asks each of `locations` what it is and puts those that answer in the basket.
+/// Asks each of `locations` what it is and puts those that answer on the shelf.
 pub(super) fn add_queried(later: &Later<App>, locations: Vec<Location>) {
     let later = later.downgrade();
     glib::MainContext::default().spawn_local(async move {
@@ -119,7 +119,7 @@ pub(super) fn add_queried(later: &Later<App>, locations: Vec<Location>) {
     });
 }
 
-impl Basket {
+impl Shelf {
     pub(super) fn size_label(&self) -> String {
         match (
             self.measurement.is_some(),
@@ -167,8 +167,8 @@ impl Basket {
             }
             if let Some(later) = later.upgrade() {
                 later.then(move |app, _| {
-                    let basket = &mut app.basket;
-                    if generation != basket.measure_generation {
+                    let shelf = &mut app.shelf;
+                    if generation != shelf.measure_generation {
                         return false;
                     }
                     let mut missing = Vec::new();
@@ -178,15 +178,15 @@ impl Basket {
                             missing.push(location);
                             continue;
                         }
-                        let item = &mut basket.items[index];
+                        let item = &mut shelf.items[index];
                         item.size = Some(result.size);
                         if let Some(count) = result.children {
                             item.entry.child_count = MetadataValue::Known(count);
                         }
-                        basket.total.include(result.size);
+                        shelf.total.include(result.size);
                     }
-                    basket.measurement = None;
-                    basket.sync_rows();
+                    shelf.measurement = None;
+                    shelf.sync_rows();
                     if !missing.is_empty() {
                         forget_locations(app, &missing);
                     }
@@ -204,7 +204,7 @@ impl Basket {
     }
 }
 
-impl Drop for Basket {
+impl Drop for Shelf {
     fn drop(&mut self) {
         self.stop_measurement();
     }

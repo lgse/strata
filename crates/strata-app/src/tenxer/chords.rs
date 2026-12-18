@@ -46,7 +46,7 @@ pub(super) fn handle_armed_chord(app: &mut App, press: &KeyPress, tx: &mut Tx) -
         ChordKind::Action => complete_action(app, press, tx),
         ChordKind::FolderAction => complete_folder_action(app, press, tx),
         ChordKind::Tabs => complete_tab(app, press, tx),
-        ChordKind::Basket => crate::basket::complete(app, press, tx),
+        ChordKind::Shelf => crate::shelf::complete(app, press, tx),
         ChordKind::BookmarkSet | ChordKind::BookmarkGo => bookmarks::complete(app, kind, press, tx),
         ChordKind::PreviewTop => super::preview_keys::complete_top(app, press, tx),
     };

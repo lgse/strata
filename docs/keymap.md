@@ -70,7 +70,7 @@ actions that match the selection instead.
 ## Chord groups
 
 10xer mode has eight chords: Go (**g**), Copy (**c**), Sort (**,**), Action
-(**;**), Tabs (**t**), Basket (**b**), and the letter bookmark chords, save
+(**;**), Tabs (**t**), Shelf (**b**), and the letter bookmark chords, save
 (**m**, id `bookmark_set`) and go (**'**, id `bookmark_go`). Each has a trigger
 and steps, rebound separately: the steps, the digits after Go, Action and Tabs,
 and the letters after the bookmark chords follow whatever key the
@@ -87,7 +87,7 @@ step therefore cannot hold Shift, and a digit or a symbol typed with Shift, such
 as **<**, sorts but cannot be reversed.
 
 The default table has no chords. Its Sort, Copy and Action steps are plain keys
-there, which Shift does not reverse, and its Go, Tabs and Basket steps and
+there, which Shift does not reverse, and its Go, Tabs and Shelf steps and
 **Actions for the focused folder** do nothing.
 
 ## Escape, Enter, Tab and the arrows

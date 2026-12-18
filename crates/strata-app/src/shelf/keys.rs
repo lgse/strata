@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-//! The basket's 10xer keys: the `b` chord, and the keys of its drawer.
+//! The shelf's 10xer keys: the `b` chord, and the keys of its drawer.
 
 use rune::Tx;
 use strata_core::i18n::{count, tr};
 use strata_desktop::keys::{
     self as key_catalog, Command, KeyPress, Keys, Map, Modifiers,
     bindings::{
-        BACKSPACE, BASKET, BASKET_ADD, BASKET_COPY_HERE, BASKET_COPY_TO, BASKET_EMPTY,
-        BASKET_ENTER, BASKET_MOVE_HERE, BASKET_MOVE_TO, DOWN, ENTER_ANY_SHIFT, ESCAPE_ANY_SHIFT,
-        FOCUS_NEXT, FOCUS_PREVIOUS, LEFT, MOVE_TO_TRASH, SPACE, UP,
+        BACKSPACE, DOWN, ENTER_ANY_SHIFT, ESCAPE_ANY_SHIFT, FOCUS_NEXT, FOCUS_PREVIOUS, LEFT,
+        MOVE_TO_TRASH, SHELF, SHELF_ADD, SHELF_COPY_HERE, SHELF_COPY_TO, SHELF_EMPTY, SHELF_ENTER,
+        SHELF_MOVE_HERE, SHELF_MOVE_TO, SPACE, UP,
     },
 };
 
@@ -20,32 +20,32 @@ use crate::{
     tenxer::{self, ChordKind},
 };
 
-/// Arms the `b` chord, listing what it can do with the basket as it stands.
+/// Arms the `b` chord, listing what it can do with the shelf as it stands.
 pub(crate) fn arm(app: &mut App, tx: &Tx) {
     let rows = chord_rows(app, tx);
-    tenxer::arm_chord(app, ChordKind::Basket, rows);
+    tenxer::arm_chord(app, ChordKind::Shelf, rows);
 }
 
 fn chord_rows(app: &App, tx: &Tx) -> Vec<(String, String)> {
     let step = |command: Command, action: &str| {
         (key_catalog::label(&Keys::One(command.shown())), tr(action))
     };
-    let mut rows = vec![step(BASKET_ADD, "Add to basket")];
-    if !app.basket.items.is_empty() {
+    let mut rows = vec![step(SHELF_ADD, "Add to shelf")];
+    if !app.shelf.items.is_empty() {
         rows.extend([
-            step(BASKET_COPY_HERE, "Copy basket here"),
-            step(BASKET_MOVE_HERE, "Move basket here"),
-            step(BASKET_COPY_TO, "Copy basket to…"),
-            step(BASKET_MOVE_TO, "Move basket to…"),
-            step(BASKET_EMPTY, "Empty the basket"),
+            step(SHELF_COPY_HERE, "Copy shelf here"),
+            step(SHELF_MOVE_HERE, "Move shelf here"),
+            step(SHELF_COPY_TO, "Copy shelf to…"),
+            step(SHELF_MOVE_TO, "Move shelf to…"),
+            step(SHELF_EMPTY, "Empty the shelf"),
         ]);
     }
     let drawer_action = if toggle_closes(app, tx) {
-        "Close the basket"
+        "Close the shelf"
     } else {
-        "Show the basket"
+        "Show the shelf"
     };
-    rows.push(step(BASKET_ENTER, drawer_action));
+    rows.push(step(SHELF_ENTER, drawer_action));
     rows
 }
 
@@ -53,13 +53,13 @@ type Step = fn(&mut App, &mut Tx);
 
 /// The chord's steps and what each runs.
 const STEPS: &[(Command, Step)] = &[
-    (BASKET_ADD, add_targets),
-    (BASKET_COPY_HERE, |app, tx| transfer(app, false, tx)),
-    (BASKET_MOVE_HERE, |app, tx| transfer(app, true, tx)),
-    (BASKET_COPY_TO, |app, tx| choose(app, false, tx)),
-    (BASKET_MOVE_TO, |app, tx| choose(app, true, tx)),
-    (BASKET_ENTER, toggle),
-    (BASKET_EMPTY, empty_all),
+    (SHELF_ADD, add_targets),
+    (SHELF_COPY_HERE, |app, tx| transfer(app, false, tx)),
+    (SHELF_MOVE_HERE, |app, tx| transfer(app, true, tx)),
+    (SHELF_COPY_TO, |app, tx| choose(app, false, tx)),
+    (SHELF_MOVE_TO, |app, tx| choose(app, true, tx)),
+    (SHELF_ENTER, toggle),
+    (SHELF_EMPTY, empty_all),
 ];
 
 /// What the `b` chord's second key does. `false` for a key the chord does not have.
@@ -73,13 +73,13 @@ pub(crate) fn complete(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
 
 fn empty_all(app: &mut App, tx: &mut Tx) {
     if empty(app) {
-        app.tenxer.flash.show(tr("Basket emptied"), tx);
+        app.tenxer.flash.show(tr("Shelf emptied"), tx);
     } else {
         flash_empty(app, tx);
     }
 }
 
-/// `b b`: the listing's fill, or the item under its cursor, goes in the basket.
+/// `b b`: the listing's fill, or the item under its cursor, goes on the shelf.
 fn add_targets(app: &mut App, tx: &mut Tx) {
     let entries = tenxer::command_targets(app);
     if entries.is_empty() {
@@ -96,26 +96,26 @@ pub(super) fn flash_added(app: &mut App, added: Added, tx: &mut Tx) {
         return;
     }
     let said = match added {
-        Added { added: 0, refused } if refused > 0 => tr("Items in Trash can’t go in the basket"),
-        Added { added: 0, .. } => tr("Already in the basket"),
+        Added { added: 0, refused } if refused > 0 => tr("Items in Trash can’t go on the shelf"),
+        Added { added: 0, .. } => tr("Already on the shelf"),
         Added { added, .. } => {
-            rust_i18n::t!("Added to basket: %{items}", items = count("items", added)).into_owned()
+            rust_i18n::t!("Added to shelf: %{items}", items = count("items", added)).into_owned()
         }
     };
     app.tenxer.flash.show(said, tx);
 }
 
 fn flash_empty(app: &mut App, tx: &mut Tx) {
-    app.tenxer.flash.show(tr("The basket is empty"), tx);
+    app.tenxer.flash.show(tr("The shelf is empty"), tx);
 }
 
 fn transfer(app: &mut App, moving: bool, tx: &mut Tx) {
-    if app.basket.items.is_empty() {
+    if app.shelf.items.is_empty() {
         flash_empty(app, tx);
     } else if !super::transfer_here(app, moving) {
         app.tenxer
             .flash
-            .show(tr("The basket can’t be copied or moved here"), tx);
+            .show(tr("The shelf can’t be copied or moved here"), tx);
     }
 }
 
@@ -138,7 +138,7 @@ pub(crate) fn in_drawer(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<
         leave(app, tx);
     } else if takes_out(press) {
         take_out_targets(app, tx);
-    } else if press.is(BASKET) {
+    } else if press.is(SHELF) {
         arm(app, tx);
     } else if goes_to_drawer(press) {
         return Some(Outcome::Declined);

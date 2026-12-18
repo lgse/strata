@@ -428,10 +428,10 @@ const TAB_IN_INLINE_RENAME: Shortcut = within(
     "Rename the next / previous item",
 );
 
-const TAKE_OUT_OF_BASKET: Shortcut = within(
-    "%{keys} in the basket",
+const TAKE_OUT_OF_SHELF: Shortcut = within(
+    "%{keys} on the shelf",
     One(MOVE_TO_TRASH.shown()),
-    "Take the selected items out",
+    "Take the selected items off the shelf",
 );
 
 const TENXER_FILES: &[Shortcut] = &[
@@ -449,32 +449,29 @@ const TENXER_FILES: &[Shortcut] = &[
         "Paste; Replace is focused on conflicts",
     ),
     row(
-        Chord(shown![BASKET, BASKET_ADD]),
-        "Add the selection, or the focused item, to the basket",
+        Chord(shown![SHELF, SHELF_ADD]),
+        "Add the selection, or the focused item, to the shelf",
     ),
     row(
         Mixed(&[
-            Chord(shown![BASKET, BASKET_COPY_HERE]),
-            Chord(shown![BASKET, BASKET_MOVE_HERE]),
+            Chord(shown![SHELF, SHELF_COPY_HERE]),
+            Chord(shown![SHELF, SHELF_MOVE_HERE]),
         ]),
-        "Copy / move the basket here",
+        "Copy / move the shelf here",
     ),
     row(
         Mixed(&[
-            Chord(shown![BASKET, BASKET_COPY_TO]),
-            Chord(shown![BASKET, BASKET_MOVE_TO]),
+            Chord(shown![SHELF, SHELF_COPY_TO]),
+            Chord(shown![SHELF, SHELF_MOVE_TO]),
         ]),
-        "Copy / move the basket to a typed folder",
+        "Copy / move the shelf to a typed folder",
     ),
     row(
-        Mixed(&[
-            Chord(shown![BASKET, BASKET_ENTER]),
-            One(OPEN_BASKET.shown()),
-        ]),
-        "Show the basket and move into it",
+        Mixed(&[Chord(shown![SHELF, SHELF_ENTER]), One(OPEN_SHELF.shown())]),
+        "Show the shelf and move to it",
     ),
-    TAKE_OUT_OF_BASKET,
-    row(Chord(shown![BASKET, BASKET_EMPTY]), "Empty the basket"),
+    TAKE_OUT_OF_SHELF,
+    row(Chord(shown![SHELF, SHELF_EMPTY]), "Empty the shelf"),
     TRASH_AFTER_CONFIRMING,
     row(
         One(DELETE_PERMANENTLY.shown()),

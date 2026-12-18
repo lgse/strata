@@ -418,7 +418,7 @@ fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
         Some(location) => header.center(location),
         None => header,
     };
-    let header = match crate::basket::counter(app) {
+    let header = match crate::shelf::counter(app) {
         Some(counter) => header.action(counter),
         None => header,
     };
@@ -574,7 +574,7 @@ pub(crate) fn files_boundary(app: &App) -> &'static str {
     }
 }
 
-/// Under the header: the sidebar, then the files, then the basket's drawer while it is open.
+/// Under the header: the sidebar, then the files, then the shelf's drawer while it is open.
 fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     let body = col()
         .key("body")
@@ -607,7 +607,7 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
         .min_h(0.0)
         .children(sidebar)
         .child(files)
-        .children(crate::basket::panel(app));
+        .children(crate::shelf::panel(app));
     body.child(beside)
 }
 

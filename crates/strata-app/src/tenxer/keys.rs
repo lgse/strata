@@ -193,8 +193,8 @@ fn chrome_or_escape(
     {
         return Some(outcome);
     }
-    if at.within(crate::basket::PART)
-        && let Some(outcome) = crate::basket::in_drawer(app, input.press, tx)
+    if at.within(crate::shelf::PART)
+        && let Some(outcome) = crate::shelf::in_drawer(app, input.press, tx)
     {
         return Some(outcome);
     }
@@ -441,17 +441,17 @@ fn file_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
         arm_default_chord(app, ChordKind::Copy);
     } else if arms_tab_chord(app, press) {
         arm_default_chord(app, ChordKind::Tabs);
-    } else if arms_basket_chord(app, press) {
-        crate::basket::arm(app, tx);
+    } else if arms_shelf_chord(app, press) {
+        crate::shelf::arm(app, tx);
     } else {
         return None;
     }
     Some(Outcome::Ran)
 }
 
-/// `b` arms the basket chord outside a chooser, which has no basket.
-fn arms_basket_chord(app: &App, press: &KeyPress) -> bool {
-    press.is(BASKET) && !app.chooser.is_active()
+/// `b` arms the shelf chord outside a chooser, which has no shelf.
+fn arms_shelf_chord(app: &App, press: &KeyPress) -> bool {
+    press.is(SHELF) && !app.chooser.is_active()
 }
 
 /// `t` arms the tab chord outside a chooser, which has no tabs (`tenxer_file_keys`).

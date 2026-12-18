@@ -84,14 +84,14 @@ catalog! {
         ACTIONS_FOLDER_NUMBERS: Digits =
             Digits::after_chord(ACTIONS.shown(), ACTIONS_FOLDER.shown(), 9, true);
 
-        BASKET: Command "basket" trigger(Basket) = Binding::plain(Key::b);
-        BASKET_ADD: Command "basket.add" step(Basket) = Binding::plain(Key::b);
-        BASKET_COPY_HERE: Command "basket.copy_here" step(Basket) = Binding::plain(Key::p);
-        BASKET_MOVE_HERE: Command "basket.move_here" step(Basket) = Binding::plain(Key::m);
-        BASKET_COPY_TO: Command "basket.copy_to" step(Basket) = Binding::shift(Key::c);
-        BASKET_MOVE_TO: Command "basket.move_to" step(Basket) = Binding::shift(Key::m);
-        BASKET_ENTER: Command "basket.enter" step(Basket) = Binding::plain(Key::l);
-        BASKET_EMPTY: Command "basket.empty" step(Basket) = Binding::shift(Key::x);
+        SHELF: Command "shelf" trigger(Shelf) = Binding::plain(Key::b);
+        SHELF_ADD: Command "shelf.add" step(Shelf) = Binding::plain(Key::b);
+        SHELF_COPY_HERE: Command "shelf.copy_here" step(Shelf) = Binding::plain(Key::p);
+        SHELF_MOVE_HERE: Command "shelf.move_here" step(Shelf) = Binding::plain(Key::m);
+        SHELF_COPY_TO: Command "shelf.copy_to" step(Shelf) = Binding::shift(Key::c);
+        SHELF_MOVE_TO: Command "shelf.move_to" step(Shelf) = Binding::shift(Key::m);
+        SHELF_ENTER: Command "shelf.enter" step(Shelf) = Binding::plain(Key::l);
+        SHELF_EMPTY: Command "shelf.empty" step(Shelf) = Binding::shift(Key::x);
 
         TAB_CHORD: Command "tabs" trigger(Tabs) = Binding::plain(Key::t);
         TAB_CHORD_NEW: Command "tabs.new" step(Tabs) = Binding::plain(Key::n);

@@ -30,7 +30,7 @@ const PASSES_THROUGH_PREVIEW: &[Command] = &[
     TEXT_RESET,
     SIDEBAR_FOCUS,
     TENXER_MODE,
-    OPEN_BASKET,
+    OPEN_SHELF,
     UNDO,
     REDO,
     MEDIA_PLAY_PAUSE,
@@ -135,8 +135,8 @@ pub(super) fn in_preview(
         arm_default_chord(app, ChordKind::PreviewTop);
         return Some(Outcome::Ran);
     }
-    if press.is(BASKET) && !app.chooser.is_active() {
-        crate::basket::arm(app, tx);
+    if press.is(SHELF) && !app.chooser.is_active() {
+        crate::shelf::arm(app, tx);
         return Some(Outcome::Ran);
     }
     if let Some(outcome) = archive_key(app, press, at, tx)

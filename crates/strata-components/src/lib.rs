@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-pub mod basket_drawer;
 pub mod code_view;
 pub mod collection;
 /// Miller columns file view.
@@ -34,6 +33,7 @@ pub mod rename;
 pub mod scroll;
 pub mod search_palette;
 pub mod sheet_grid;
+pub mod shelf_drawer;
 pub mod sidebar;
 /// Inert view-shaped loading skeletons.
 pub mod skeleton;

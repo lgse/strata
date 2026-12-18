@@ -1,6 +1,6 @@
-diff --git a/crates/strata-app/src/basket/keys.rs b/crates/strata-app/src/basket/keys.rs
---- a/crates/strata-app/src/basket/keys.rs
-+++ b/crates/strata-app/src/basket/keys.rs
+diff --git a/crates/strata-app/src/shelf/keys.rs b/crates/strata-app/src/shelf/keys.rs
+--- a/crates/strata-app/src/shelf/keys.rs
++++ b/crates/strata-app/src/shelf/keys.rs
 @@ -154,7 +154,7 @@
  
  /// `d` and Delete, the listing's trash keys, only take rows out here.

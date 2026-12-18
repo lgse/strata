@@ -111,7 +111,7 @@ impl Part for Clipboard {
             )
             .when(|app, at| {
                 !at.text()
-                    && !at.within(crate::basket::PART)
+                    && !at.within(crate::shelf::PART)
                     && filter::targets::selected(app).is_none()
             })]),
         Action::new("copy-paths", copy_path).command(COPY_PATH),

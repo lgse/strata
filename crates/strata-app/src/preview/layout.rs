@@ -22,11 +22,11 @@ pub(super) fn arrangement(app: &App) -> Arrangement {
     }
 }
 
-/// Whether the basket's drawer has the slot Columns keeps free for a preview. An open preview
+/// Whether the shelf's drawer has the slot Columns keeps free for a preview. An open preview
 /// stays beside the drawer; only the empty reservation gives way, so the two together do not
 /// push the parent columns out of the window.
 pub(super) fn covered(app: &App) -> bool {
-    crate::basket::is_open(app) && !app.preview.drawer.is_open()
+    crate::shelf::is_open(app) && !app.preview.drawer.is_open()
 }
 
 pub(crate) fn draws_divider(app: &App) -> bool {

@@ -10,7 +10,7 @@ use crate::viewers::archive::controllers;
 
 /// One staged item as the panel lists it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct BasketRow {
+pub struct ShelfRow {
     pub entry: ListEntry,
     /// Where the item is, as the row's second line shows it.
     pub origin: String,
@@ -30,7 +30,7 @@ struct RowText {
 
 /// The panel's state: whether it shows, its rows, and their selection.
 #[derive(Debug)]
-pub struct BasketState {
+pub struct ShelfState {
     open: bool,
     source: ListSource,
     texts: Vec<RowText>,
@@ -42,18 +42,18 @@ pub struct BasketState {
     focus_within: bool,
 }
 
-impl Default for BasketState {
+impl Default for ShelfState {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl BasketState {
+impl ShelfState {
     pub fn new() -> Self {
         let mut coll = CollectionState::new();
         coll.controllers.pointer = Some(Box::new(controllers::ArchivePointer::default()));
         coll.controllers.keyboard = Some(Box::<controllers::ArchiveKeys>::default());
-        BasketState {
+        ShelfState {
             open: false,
             source: ListSource::default(),
             texts: Vec::new(),
@@ -89,7 +89,7 @@ impl BasketState {
 
     /// Lists `rows`. A selected row that stayed keeps its selection; the cursor of a row that
     /// left goes to its neighbour.
-    pub fn set_rows(&mut self, rows: Vec<BasketRow>) {
+    pub fn set_rows(&mut self, rows: Vec<ShelfRow>) {
         let kept: HashSet<EntryId> = rows.iter().map(|row| row.entry.id).collect();
         self.coll
             .before_removal(&self.source, |id| !kept.contains(&id));

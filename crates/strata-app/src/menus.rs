@@ -201,7 +201,7 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         entries: &entries,
         folder: folder.as_ref(),
         filtering: crate::filter::is_active_at(app, depth),
-        can_stage: crate::basket::can_add(app, &entries),
+        can_stage: crate::shelf::can_add(app, &entries),
         can_create,
         can_trash: app.browser.can_trash_at(depth),
         can_delete: app.browser.can_delete_at(depth),
@@ -813,8 +813,8 @@ pub(crate) const CUT: Row = row("cut", "Cut", IconName::Cut)
 pub(crate) const COPY: Row = row("copy", "Copy", IconName::Copy)
     .hint(key::COPY.shown())
     .tenxer_hint(key::YANK.shown());
-const ADD_TO_BASKET: Row = row("add-to-basket", "Add to basket", IconName::PackagePlus)
-    .hint(key::ADD_TO_BASKET.shown())
+const ADD_TO_SHELF: Row = row("add-to-shelf", "Add to shelf", IconName::PackagePlus)
+    .hint(key::ADD_TO_SHELF.shown())
     .no_tenxer_hint();
 pub(crate) const DUPLICATE: Row = row("duplicate", "Duplicate", IconName::CopyPlus)
     .hint(key::DUPLICATE.shown())
@@ -890,7 +890,7 @@ const ROWS: &[Row] = &[
     EXTRACT_TO,
     CUT,
     COPY,
-    ADD_TO_BASKET,
+    ADD_TO_SHELF,
     DUPLICATE,
     RENAME,
     MOVE_TO,
@@ -930,7 +930,7 @@ pub(crate) struct EntryTarget<'a> {
     /// Whether the pane's folder can be trashed from and deleted from, where GIO says.
     pub(crate) can_trash: Option<bool>,
     pub(crate) can_delete: Option<bool>,
-    /// Whether the basket would take any of the entries.
+    /// Whether the shelf would take any of the entries.
     pub(crate) can_stage: bool,
     /// Whether this single entry is a restorable interrupted-operation leftover.
     pub(crate) restorable_leftover: bool,
@@ -1105,7 +1105,7 @@ fn transfer_rows(target: &EntryTarget<'_>, removable: bool) -> Section {
         &[
             (MOVE_TO, removable),
             (COPY_TO, true),
-            (ADD_TO_BASKET, target.can_stage),
+            (ADD_TO_SHELF, target.can_stage),
         ],
         target.typing,
     )

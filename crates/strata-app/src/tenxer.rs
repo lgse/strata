@@ -47,8 +47,8 @@ pub(crate) enum ChordKind {
     Action,
     FolderAction,
     Tabs,
-    /// `b`: the basket. Its options depend on what the basket holds (`basket::arm`).
-    Basket,
+    /// `b`: the shelf. Its options depend on what the shelf holds (`shelf::arm`).
+    Shelf,
     BookmarkSet,
     BookmarkGo,
     /// `g` in a focused document or archive preview: `g` again goes to its top.
@@ -64,7 +64,7 @@ impl ChordKind {
             Self::Action => Keys::One(bindings::ACTIONS.shown()),
             Self::FolderAction => Keys::Chord(shown![bindings::ACTIONS, bindings::ACTIONS_FOLDER]),
             Self::Tabs => Keys::One(bindings::TAB_CHORD.shown()),
-            Self::Basket => Keys::One(bindings::BASKET.shown()),
+            Self::Shelf => Keys::One(bindings::SHELF.shown()),
             Self::BookmarkSet => Keys::One(bindings::BOOKMARK_SET.shown()),
             Self::BookmarkGo => Keys::One(bindings::BOOKMARK_GO.shown()),
         };
@@ -83,7 +83,7 @@ impl ChordKind {
                 step(bindings::COPY_AS_NAME, "Copy name"),
             ],
             Self::Sort => sort_options(),
-            Self::Action | Self::FolderAction | Self::BookmarkGo | Self::Basket => Vec::new(),
+            Self::Action | Self::FolderAction | Self::BookmarkGo | Self::Shelf => Vec::new(),
             Self::BookmarkSet => vec![(
                 key_catalog::label(&Keys::Letters(bindings::BOOKMARK_SET_LETTERS.step())),
                 tr("Save bookmark"),
@@ -253,7 +253,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .is_some_and(|map| !map.options.is_empty());
     let room = chord::PanelRoom {
         viewport_width: app.window_size().map(|(w, _)| w as f32),
-        beside: crate::basket::beside_chords(app),
+        beside: crate::shelf::beside_chords(app),
     };
     if has_options
         && let Some(panel) = chord::panel_in(&app.look, CHORD_KEY, &app.tenxer.chord, room)

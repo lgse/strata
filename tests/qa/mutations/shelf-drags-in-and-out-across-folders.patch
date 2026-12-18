@@ -1,6 +1,6 @@
-diff --git a/crates/strata-app/src/basket/drawer.rs b/crates/strata-app/src/basket/drawer.rs
---- a/crates/strata-app/src/basket/drawer.rs
-+++ b/crates/strata-app/src/basket/drawer.rs
+diff --git a/crates/strata-app/src/shelf/drawer.rs b/crates/strata-app/src/shelf/drawer.rs
+--- a/crates/strata-app/src/shelf/drawer.rs
++++ b/crates/strata-app/src/shelf/drawer.rs
 @@ -152,7 +152,7 @@
          // Another process's files, unread until the drop.
          None => dnd::offers_uris(offer),

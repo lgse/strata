@@ -11,14 +11,14 @@ geometry manually with captures; do not add layout assertions.
 
 `crates/strata-app/src/shell.rs` composes the window content from the sidebar slot,
 the active browser view slot (Columns, Icons, or List), the preview drawer slot,
-and, while it is open, the [basket drawer](#basket-drawer):
+and, while it is open, the [shelf drawer](#shelf-drawer):
 
 ```text
 window body
 ├─ sidebar slot (full, compact rail, or hidden)
 ├─ view slot (Columns, Icons, or List)
 ├─ drawer slot (preview drawer, divider, and reserved space)
-└─ basket drawer (only while open, beside the preview split)
+└─ shelf drawer (only while open, beside the preview split)
 ```
 
 Only the file views absorb window width changes, so the preview keeps its width.
@@ -208,27 +208,27 @@ Before the first preview in a window the drawer is not dismissed, so the first
 keyboard mirror onto a previewable file opens it when single-click previews are
 on.
 
-## Basket drawer
+## Shelf drawer
 
-The [basket](keyboard-navigation.md#basket) lists what it holds in a drawer of
-its own, 320 px wide (`basket_drawer::WIDTH`), at the window's trailing edge,
+The [shelf](keyboard-navigation.md#shelf) lists what it holds in a drawer of
+its own, 320 px wide (`shelf_drawer::WIDTH`), at the window's trailing edge,
 beside the preview split. Both drawers can stay open together whenever the
 window is wide enough for both.
 
 | Rule | Effect |
 | --- | --- |
-| The basket drawer opens | Takes 320 px at the trailing edge beside the preview split. The preview drawer stays open if the remaining width still fits it; on narrow windows the preview suspends under its usual width rules without closing the basket. |
-| The basket drawer closes | The 320 px return to the file view and preview split; any preview suspended for width resumes as usual. |
-| Columns keeps a closed preview's slot free | The basket drawer takes that empty slot instead of opening beside it, so the two do not push the parent columns out of the window. The slot comes back when a preview opens, beside the basket, and when the basket closes. |
-| Preview commands while the basket is open (**Space**, **i**, **l** / **Right** onto a file, **Quick preview**, the header's preview button) | Control only the preview and leave the basket drawer open. |
-| Basket commands while the preview is open (**Ctrl+Alt+B**, **b l**, the header pill, **Esc** inside the basket) | Open, focus, or close only the basket drawer and leave the preview open. |
-| Column maximum and sidebar rail | Computed against the preview split's remaining width beside the 320 px basket drawer; an empty slot the basket has taken reserves nothing. |
-| Motion | The basket drawer opens and closes at once, with no slide. |
+| The shelf drawer opens | Takes 320 px at the trailing edge beside the preview split. The preview drawer stays open if the remaining width still fits it; on narrow windows the preview suspends under its usual width rules without closing the shelf. |
+| The shelf drawer closes | The 320 px return to the file view and preview split; any preview suspended for width resumes as usual. |
+| Columns keeps a closed preview's slot free | The shelf drawer takes that empty slot instead of opening beside it, so the two do not push the parent columns out of the window. The slot comes back when a preview opens, beside the shelf, and when the shelf closes. |
+| Preview commands while the shelf is open (**Space**, **i**, **l** / **Right** onto a file, **Quick preview**, the header's preview button) | Control only the preview and leave the shelf drawer open. |
+| Shelf commands while the preview is open (**Ctrl+Alt+B**, **b l**, the header pill, **Esc** in its drawer) | Open, focus, or close only the shelf drawer and leave the preview open. |
+| Column maximum and sidebar rail | Computed against the preview split's remaining width beside the 320 px shelf drawer; an empty slot the shelf has taken reserves nothing. |
+| Motion | The shelf drawer opens and closes at once, with no slide. |
 
-The basket drawer does not close when the selection changes, when a preview
+The shelf drawer does not close when the selection changes, when a preview
 opens or closes, when another folder opens, or when the tab changes; only its
 own controls, **Ctrl+Alt+B**, **b l** from inside (or when empty), and **Esc**
-inside it close it. A file chooser has no basket drawer.
+inside it close it. A file chooser has no shelf drawer.
 
 ## Icons and List
 
@@ -273,7 +273,7 @@ instead.
 | Reservation survives closing; Appearance releases it | `tests/qa/scenarios/quick_preview/columns-preview-reopens-after-closing.jsonl` |
 | Narrow windows shrink then hide the preview; the reserved slot asks for a wider window | `tests/qa/scenarios/quick_preview/narrow-window-keeps-last-column.jsonl`, `crates/strata-components/src/preview_drawer/` unit tests |
 | Peek strips reveal clipped columns | `tests/qa/scenarios/preview_session/peek-click-reveals-column.jsonl` |
-| The basket drawer stays open beside the preview, and takes the empty slot Columns keeps | `crates/strata-components/src/preview_drawer/` and `crates/strata-app/src/basket/` unit tests, `tests/qa/scenarios/basket/basket-drawer-beside-preview.jsonl`, `tests/qa/scenarios/basket/basket-drags-in-and-out-across-folders.jsonl` |
+| The shelf drawer stays open beside the preview, and takes the empty slot Columns keeps | `crates/strata-components/src/preview_drawer/` and `crates/strata-app/src/shelf/` unit tests, `tests/qa/scenarios/shelf/shelf-drawer-beside-preview.jsonl`, `tests/qa/scenarios/shelf/shelf-drags-in-and-out-across-folders.jsonl` |
 | Blank clicks and disabled controls in a showing preview keep the selection; the empty reserved slot clears; preview drags still marquee | `tests/qa/scenarios/background_selection/preview-blank-click-keeps-selection.jsonl`, `disabled-transport-click.jsonl`, `beside-last-column-clears.jsonl` |
 
 Scenarios that need several parent columns visible at once opt out of the
