@@ -4,6 +4,7 @@
 mod tests;
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
     io,
@@ -383,29 +384,44 @@ pub async fn child_folders(
     include_hidden: bool,
     scanned: usize,
 ) -> Vec<String> {
-    let folders = children_named(dir, prefix, (include_hidden, true), scanned).await;
+    let wanted = Wanted {
+        hidden: include_hidden,
+        folders_only: true,
+    };
+    let folders = children_named(dir, prefix, wanted, scanned).await;
     folders.into_iter().map(|child| child.name).collect()
 }
 
 /// The files and folders in `dir` whose names start with `prefix`, among its first `scanned`.
+/// A name that is not UTF-8 is left out: text typed after it could not name it.
 pub async fn children(
     dir: &Path,
     prefix: &str,
     include_hidden: bool,
     scanned: usize,
 ) -> Vec<Child> {
-    children_named(dir, prefix, (include_hidden, false), scanned).await
+    let wanted = Wanted {
+        hidden: include_hidden,
+        folders_only: false,
+    };
+    children_named(dir, prefix, wanted, scanned).await
 }
 
-async fn children_named(
-    dir: &Path,
-    prefix: &str,
-    (include_hidden, folders_only): (bool, bool),
-    scanned: usize,
-) -> Vec<Child> {
+/// Which children a scan answers with.
+#[derive(Clone, Copy)]
+struct Wanted {
+    hidden: bool,
+    folders_only: bool,
+}
+
+async fn children_named(dir: &Path, prefix: &str, wanted: Wanted, scanned: usize) -> Vec<Child> {
     let (folder, prefix) = (dir.to_owned(), fold_for_search(prefix));
+    let Wanted {
+        hidden,
+        folders_only,
+    } = wanted;
     let what = if folders_only { "folders" } else { "children" };
-    let kind = format!("{what} named {prefix:?}…, hidden {include_hidden}, among {scanned}");
+    let kind = format!("{what} named {prefix:?}…, hidden {hidden}, among {scanned}");
     mount_lanes::run_joined(dir, kind, move |progress, cancellable| {
         let real = folder.canonicalize().unwrap_or_else(|_| folder.clone());
         let Ok(hold) = file_activity::hold([&folder, &real], || {}) else {
@@ -425,8 +441,10 @@ async fn children_named(
                     return ControlFlow::Break(());
                 }
                 let shown = name.to_string_lossy();
-                if !include_hidden && shown.starts_with('.')
+                let inexact = matches!(shown, Cow::Owned(_));
+                if !hidden && shown.starts_with('.')
                     || !fold_for_search(&shown).starts_with(&prefix)
+                    || inexact && !folders_only
                 {
                     continue;
                 }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
+    ffi::OsStr,
     fs,
+    os::unix::ffi::OsStrExt as _,
     time::{Duration, Instant},
 };
 
@@ -151,8 +153,10 @@ fn presence_folder_destination_writable_child_prefix_and_stalls()
     assert_eq!(listed("ind", false, 100), ["İndirilenler"]);
     assert_eq!(listed("ışı", false, 100), ["Işıklar"]);
     assert!(listed("", true, 2).len() <= 2);
-    // children() lists files beside the folders, and says which a link leads to.
+    // children() lists files beside the folders, says which a link leads to, and leaves
+    // out a name that text cannot spell.
     fs::write(cf.path().join("donut.txt"), b"c")?;
+    fs::write(cf.path().join(OsStr::from_bytes(b"do\xff.txt")), b"c")?;
     fs::write(cf.path().join(".dotfile"), b"c")?;
     std::os::unix::fs::symlink(cf.path().join("donut.txt"), cf.path().join("done.txt"))?;
     let both = |prefix, hidden| {
