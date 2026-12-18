@@ -12,6 +12,7 @@ mod path_input;
 mod select;
 pub(crate) mod source;
 pub(crate) mod state;
+mod suggest;
 pub(crate) mod tenxer;
 mod view;
 

@@ -24,6 +24,7 @@ use super::{
     download::DownloadProgress,
     options::{ChoiceControl, build_choices, normalize_portal_filters},
     source::{ChooserFileSource, CompiledFilter},
+    suggest::NameSuggestions,
 };
 use crate::{
     App, filter,
@@ -63,6 +64,7 @@ pub(crate) struct ActiveChooser {
     pub(crate) name: TextEdit,
     pub(crate) name_placeholder: String,
     pub(crate) name_error: Option<String>,
+    pub(crate) suggestions: NameSuggestions,
     pub(crate) filename_selection: Vec<Location>,
     pub(crate) filename_edited: bool,
     pub(crate) filename_source: Option<OsString>,
@@ -119,6 +121,7 @@ impl ActiveChooser {
             name,
             name_placeholder,
             name_error: None,
+            suggestions: NameSuggestions::default(),
             filename_selection: Vec::new(),
             filename_edited: false,
             filename_source,
@@ -283,12 +286,14 @@ impl ActiveChooser {
     pub(crate) fn fill_filename(&mut self, name: &OsStr) -> bool {
         let text = name.to_string_lossy().into_owned();
         self.name.replace_text(text);
+        self.suggestions.clear();
         self.filename_source = Some(name.to_owned());
         self.cancel_stale_image_job()
     }
 
     pub(crate) fn clear_filename(&mut self) -> bool {
         self.name.replace_text(String::new());
+        self.suggestions.clear();
         self.filename_source = None;
         self.filename_edited = false;
         self.cancel_stale_image_job()
