@@ -29,11 +29,14 @@ pub struct MeasurementIssues {
     pub unreadable: bool,
     pub timed_out: bool,
     pub depth_limited: bool,
+    pub direct_incomplete: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DirectorySummary {
     pub item_count: usize,
+    /// Entries directly under the measured root, including hidden files and symlinks.
+    pub child_count: u64,
     pub total_size: u64,
     pub visible_file_count: usize,
     pub visible_folder_count: usize,
@@ -45,8 +48,14 @@ impl DirectorySummary {
         self.issues.unreadable || self.issues.timed_out || self.issues.depth_limited
     }
 
+    /// Whether the measured root's own direct listing finished completely.
+    pub fn child_count_complete(&self) -> bool {
+        !self.issues.direct_incomplete
+    }
+
     pub fn include(&mut self, child: Self) {
         self.item_count = self.item_count.saturating_add(child.item_count);
+        self.child_count = self.child_count.saturating_add(child.child_count);
         self.total_size = self.total_size.saturating_add(child.total_size);
         self.visible_file_count = self
             .visible_file_count
@@ -384,6 +393,7 @@ fn timed_out_summary() -> DirectorySummary {
     DirectorySummary {
         issues: MeasurementIssues {
             timed_out: true,
+            direct_incomplete: true,
             ..MeasurementIssues::default()
         },
         ..DirectorySummary::default()
@@ -547,6 +557,7 @@ async fn summarize_directory_with_limits(
         return Ok(DirectorySummary {
             issues: MeasurementIssues {
                 unreadable: true,
+                direct_incomplete: true,
                 ..MeasurementIssues::default()
             },
             ..DirectorySummary::default()
@@ -729,9 +740,13 @@ async fn measure_children(
         budget,
     };
     let mut summary = DirectorySummary::default();
+    let mut direct_complete = false;
     loop {
         let children = match next_files_in_lane(&enumerator, &scope.budget).await {
-            Ok(children) if children.is_empty() => break,
+            Ok(children) if children.is_empty() => {
+                direct_complete = true;
+                break;
+            }
             Ok(children) => children,
             Err(error) => {
                 apply_batch_error(&mut summary, child_depth, error)?;
@@ -747,6 +762,9 @@ async fn measure_children(
             summary.issues.timed_out = true;
             break;
         }
+    }
+    if child_depth == 0 && !direct_complete {
+        summary.issues.direct_incomplete = true;
     }
     scope.budget.report_progress();
     if scope.budget.stopped() && !scope.budget.lane_stalled() {
@@ -822,6 +840,7 @@ async fn measure_entry(scope: &WalkScope, info: gio::FileInfo) -> DirectorySumma
     let is_hidden = scope.hidden_ancestor || info_is_hidden(&info);
     let mut summary = DirectorySummary {
         item_count: 1,
+        child_count: u64::from(scope.depth == 0),
         total_size: budget.stored_size(&info),
         visible_file_count: usize::from(!is_hidden && !is_directory),
         visible_folder_count: usize::from(!is_hidden && is_directory),

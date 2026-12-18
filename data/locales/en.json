@@ -1,4 +1,12 @@
 {
+  "Shelf": "Shelf",
+  "Add to shelf": "Add to shelf",
+  "Take off the shelf": "Take off the shelf",
+  "Empty the shelf": "Empty the shelf",
+  "Close the shelf": "Close the shelf",
+  "Open the shelf": "Open the shelf",
+  "Shelf items": "Shelf items",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "Drag files here, or choose Add to shelf from a file or folder’s menu.",
   "%{keys} Shortcuts": "%{keys} Shortcuts",
   "%{keys} categories": "%{keys} categories",
   "%{keys} close": "%{keys} close",

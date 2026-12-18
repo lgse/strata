@@ -251,6 +251,8 @@ pub(crate) fn mark_icon(marks: crate::collection::element::RowMarks) -> Option<I
         Some(IconName::Cut)
     } else if marks.copied {
         Some(IconName::Copy)
+    } else if marks.staged {
+        Some(IconName::PackagePlus)
     } else {
         None
     }

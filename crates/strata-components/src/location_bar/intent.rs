@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use super::data::CompletionQuery;
 use crate::contract::dnd::{DropHover, Dropped};
+use crate::suggestions::CompletionQuery;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Via {

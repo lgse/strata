@@ -83,6 +83,7 @@ mod rename;
 mod rename_failed;
 mod run;
 mod settings_dialog;
+mod shelf;
 mod shortcuts;
 mod sidebar;
 mod sort;
@@ -128,6 +129,7 @@ slots::parts! {
     sort: sort::Sort,
     tenxer: tenxer::Tenxer,
     peek: peek::Peek,
+    shelf: shelf::Shelf,
     clipboard: clipboard::Clipboard,
     transfer: transfer::Transfer,
     motion: motion::Motion,

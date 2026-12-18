@@ -21,6 +21,8 @@ mod intents;
 pub(crate) mod labels;
 mod trail;
 
+pub(crate) use completion::matched_bytes;
+
 #[cfg(test)]
 mod tests;
 

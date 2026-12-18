@@ -1463,7 +1463,7 @@ impl Part for Filter {
                 Stage::FilterAndLocationCommands,
                 &[FILTER.in_map(Map::Default)],
             )
-            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.within("preview"))]),
+            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.beside_files())]),
         Action::new("filter-dismiss", dismiss)
             .command(ESCAPE)
             .keys(&[

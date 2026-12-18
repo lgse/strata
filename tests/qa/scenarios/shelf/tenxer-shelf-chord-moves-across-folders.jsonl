@@ -1,0 +1,42 @@
+{"scenario":"tenxer-shelf-chord-moves-across-folders","modes":["list"],"prefs":{"tenxer_mode":true},"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":4,"coverage":2,"criticality":3,"diagnostic":3,"score":15,"note":"10xer b chord collects across folders, drawer d takes out, b m moves the rest; shelf::tests pin the same flows in-process"}}
+{"select_with_keyboard":"todo.txt","message":"the cursor to reach todo.txt"}
+{"key":"b"}
+{"wait":{"present":{"role":"status bar","name":"b-"}},"message":"b to arm the shelf chord"}
+{"key":"b"}
+{"wait":{"present":{"role":"toggle button","name":"Shelf: 1 item"}},"message":"b b to add the file under the cursor"}
+{"wait":{"present":{"role":"status bar","name":"Added to shelf: 1 item"}},"message":"the footer to say what went in"}
+{"expect":{"absent":{"role":"grouping","name":"Shelf"}},"message":"b b must not open the drawer","timeout_ms":0}
+{"select_with_keyboard":"documents","message":"the cursor to reach documents"}
+{"key":"l"}
+{"wait":{"focused":"notes.txt"},"message":"l to enter documents with the cursor on its first file"}
+{"key":"space","repeat":2}
+{"wait":{"selected":["notes.txt","report.md"],"dir":"documents"},"message":"Space twice to fill two files"}
+{"key":"b"}
+{"key":"b"}
+{"wait":{"present":{"role":"toggle button","name":"Shelf: 3 items"}},"message":"b b in a second folder to add the fill beside todo.txt"}
+{"expect":{"selected":["notes.txt","report.md"],"dir":"documents"},"message":"adding must leave the fill alone","timeout_ms":0}
+{"key":"b"}
+{"key":"l"}
+{"wait":{"state":{"target":{"role":"list item","name":"todo.txt","within":{"role":"list","name":"Shelf items"}},"focused":true}},"message":"b l to show the drawer with its cursor on the first row"}
+{"key":"j"}
+{"wait":{"state":{"target":{"role":"list item","name":"notes.txt","within":{"role":"list","name":"Shelf items"}},"focused":true}},"message":"j to move down the shelf"}
+{"key":"d"}
+{"wait":{"absent":{"role":"list item","name":"notes.txt","within":{"role":"list","name":"Shelf items"}}},"message":"d in the drawer to take notes.txt out"}
+{"fs":{"path":"documents/notes.txt","text":"notes\n"},"message":"d in the drawer must never trash the file","timeout_ms":0}
+{"expect":{"present":{"role":"toggle button","name":"Shelf: 2 items"}},"message":"the pill to count the two items left","timeout_ms":0}
+{"key":"h"}
+{"wait":{"focused_pane":true},"message":"h to hand the keyboard back to the files"}
+{"expect":{"present":{"role":"grouping","name":"Shelf"}},"message":"leaving must keep the drawer open","timeout_ms":0}
+{"key":"h"}
+{"wait":{"directory":"$root"},"message":"h in the files to go up to the first folder"}
+{"select_with_keyboard":"archive","message":"the cursor to reach archive"}
+{"key":"l"}
+{"wait":{"directory":"archive"},"message":"l to enter the destination folder"}
+{"key":"b"}
+{"key":"m"}
+{"fs":{"path":"archive/todo.txt","text":"todo\n"},"message":"b m to move the file collected in the first folder here"}
+{"fs":{"path":"archive/report.md","text":"# Report\n"},"message":"b m to move the file collected in the second folder here"}
+{"fs":{"path":"todo.txt","exists":false},"message":"the first moved file to leave its folder"}
+{"fs":{"path":"documents/report.md","exists":false},"message":"the second moved file to leave its folder"}
+{"fs":{"path":"archive/notes.txt","exists":false},"message":"the item taken out must not be moved","timeout_ms":0}
+{"wait":{"absent":{"role":"list","name":"Shelf items"}},"message":"a move to take what it moved off the shelf"}

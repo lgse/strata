@@ -1,4 +1,12 @@
 {
+  "Shelf": "シェルフ",
+  "Add to shelf": "シェルフに追加",
+  "Take off the shelf": "シェルフから取り出す",
+  "Empty the shelf": "シェルフを空にする",
+  "Close the shelf": "シェルフを閉じる",
+  "Open the shelf": "シェルフを開く",
+  "Shelf items": "シェルフの項目",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "ここにファイルをドラッグするか、ファイルまたはフォルダーのメニューから「シェルフに追加」を選択してください。",
   "%{keys} Shortcuts": "%{keys} ショートカット",
   "%{keys} categories": "%{keys} カテゴリ",
   "%{keys} close": "%{keys} 閉じる",

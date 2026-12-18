@@ -1,4 +1,12 @@
 {
+  "Shelf": "Ablage",
+  "Add to shelf": "Zur Ablage hinzufügen",
+  "Take off the shelf": "Aus der Ablage nehmen",
+  "Empty the shelf": "Ablage leeren",
+  "Close the shelf": "Ablage schließen",
+  "Open the shelf": "Ablage öffnen",
+  "Shelf items": "Elemente in der Ablage",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "Ziehen Sie Dateien hierher oder wählen Sie im Menü einer Datei oder eines Ordners „Zur Ablage hinzufügen“.",
   "%{keys} Shortcuts": "%{keys} Tastenkürzel",
   "%{keys} categories": "%{keys} Kategorien",
   "%{keys} close": "%{keys} schließen",

@@ -1,4 +1,12 @@
 {
+  "Shelf": "Scaffale",
+  "Add to shelf": "Aggiungi allo scaffale",
+  "Take off the shelf": "Togli dallo scaffale",
+  "Empty the shelf": "Svuota lo scaffale",
+  "Close the shelf": "Chiudi lo scaffale",
+  "Open the shelf": "Apri lo scaffale",
+  "Shelf items": "Elementi dello scaffale",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "Trascina qui i file oppure scegli “Aggiungi allo scaffale” dal menu di un file o di una cartella.",
   "%{keys} Shortcuts": "%{keys} Scorciatoie",
   "%{keys} categories": "%{keys} categorie",
   "%{keys} close": "%{keys} chiudi",

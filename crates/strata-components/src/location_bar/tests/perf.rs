@@ -5,8 +5,8 @@ use std::time::Instant;
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, Tx, col, row};
 use strata_kit::look::Look;
 
-use super::super::completion::longest_common_prefix;
 use super::super::*;
+use crate::suggestions::longest_common_prefix;
 
 const FRAME: f64 = 1.0 / 60.0;
 

@@ -214,3 +214,61 @@ fn paste_reporting_unremovable_originals_and_cancelled_accounting() -> Result<()
     );
     Ok(())
 }
+
+fn pasted_locations(events: &[OperationEvent]) -> &[Location] {
+    match terminal_transfer(events) {
+        Some(OperationEvent::Pasted { locations, .. }) => locations,
+        other => panic!("expected Pasted terminal, got {other:?}"),
+    }
+}
+
+#[test]
+fn skipped_noop_move_in_mixed_batch_reports_only_relocated_items() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let pictures = root.path().join("pictures");
+    let inner = pictures.join("inner");
+    fs::create_dir_all(&inner)?;
+    fs::write(pictures.join("photo.txt"), b"photo")?;
+    let todo = root.path().join("todo.txt");
+    fs::write(&todo, b"todo")?;
+    let alias = root.path().join("alias");
+    std::os::unix::fs::symlink(root.path(), &alias)?;
+
+    let (alias_pictures, alias_todo, landed_todo) = (
+        alias.join("pictures"),
+        alias.join("todo.txt"),
+        inner.join("todo.txt"),
+    );
+    let (skipped_loc, moved_loc, landed_loc) = (
+        Location::local(&alias_pictures),
+        Location::local(&alias_todo),
+        Location::local(&landed_todo),
+    );
+    let batch = || {
+        vec![
+            pitem(&alias_pictures, TransferConflict::FailIfExists),
+            pitem(&alias_todo, TransferConflict::FailIfExists),
+        ]
+    };
+
+    // Direct provider: move omits the skipped no-op; copy preserves completed accounting.
+    let ev = paste(&inner, batch(), true);
+    assert_eq!(item_moves(&ev), [(moved_loc.clone(), landed_loc.clone())]);
+    assert_eq!(pasted_locations(&ev), std::slice::from_ref(&moved_loc));
+    assert!(
+        fs::read(pictures.join("photo.txt"))? == b"photo"
+            && !inner.join("pictures").exists()
+            && !todo.exists()
+            && fs::read(&landed_todo)? == b"todo"
+    );
+
+    fs::write(&todo, b"todo")?;
+    fs::remove_file(&landed_todo)?;
+    let ev = paste(&inner, batch(), false);
+    assert!(item_moves(&ev).is_empty());
+    assert_eq!(created_in(&ev), [landed_loc]);
+    assert_eq!(pasted_locations(&ev), &[skipped_loc, moved_loc]);
+    assert!(!inner.join("pictures").exists() && fs::read(&landed_todo)? == b"todo");
+    Ok(())
+}

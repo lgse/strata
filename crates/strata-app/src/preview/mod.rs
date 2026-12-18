@@ -724,6 +724,7 @@ fn wrap(app: &App, files: El, frame: &mut Frame<'_, App>) -> El {
             .rules(DrawerRules::STRATA)
             .labels(labels::drawer())
             .open_allowed(!app.browser.is_chooser_mode())
+            .covered(layout::covered(app))
             .files_key(files_key)
             .focused(owns_focus(app))
             .find_keys(keys::find_keys_for(tenxer, text_focused))
@@ -1329,6 +1330,9 @@ pub(crate) fn toggle_file_without_focus(
     depth: Option<usize>,
     tx: &mut Tx,
 ) -> bool {
+    if session::uncover(app, tx) {
+        return true;
+    }
     if app.preview.enabled {
         session::close(app, tx);
         return true;
@@ -1366,6 +1370,7 @@ pub(crate) fn show_search_file(app: &mut App, path: &Path, name: String, tx: &mu
         listable: MetadataValue::Unknown,
         recent_uri: None,
     };
+    let _ = session::uncover(app, tx);
     session::show(app, entry, app.browser.active_depth(), tx);
 }
 

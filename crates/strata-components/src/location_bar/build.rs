@@ -4,13 +4,13 @@
 
 use std::rc::Rc;
 
-use rune::{Chord, Cx, El, Mods, PointerEvent, Tx, el};
+use rune::{Chord, Cx, El, Mods, Tx, el};
 use strata_kit::look::Look;
 
 use super::data::{LocationLabels, Trail};
 use super::intent::LocationIntent;
 use super::state::{LocationBarState, Polled, SPRING_DELAY};
-use super::{crumbs, entry, menu, popup};
+use super::{crumbs, entry, menu};
 use crate::contract::dnd::{Dnd, DropAction, DropOffer};
 use crate::scroll::BarLook;
 
@@ -30,11 +30,6 @@ pub(crate) fn route<S>(emit: &Emit<S>, s: &mut S, polled: Polled, tx: &mut Tx) {
     }
 }
 
-/// Whether a press an `on_any_press` observer saw landed on the observing element.
-pub(crate) fn pressed_inside(p: &PointerEvent) -> bool {
-    (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y)
-}
-
 /// The key of ancestor crumb `i` (its button and drop zone) under the bar keyed `key`.
 pub fn crumb_key(key: &str, i: usize) -> String {
     format!("{key}-crumb-{i}")
@@ -43,11 +38,6 @@ pub fn crumb_key(key: &str, i: usize) -> String {
 /// The key of the entry's text box (what the suggestions hang under).
 pub fn field_key(key: &str) -> String {
     format!("{key}-field")
-}
-
-/// The key of suggestion `i`.
-pub fn option_key(key: &str, i: usize) -> String {
-    format!("{key}-option-{i}")
 }
 
 pub struct LocationBar<'a, S> {
@@ -158,7 +148,7 @@ impl<'a, S: 'static> LocationBar<'a, S> {
                     .layout(&field_key(&self.key))
                     .or_else(|| cx.layout(&self.key))
                     .map_or(0.0, |r| r[2]);
-                popup::view(&ctx, width, layer);
+                entry::suggestions(&ctx, width, layer);
             }
             entry
         } else {

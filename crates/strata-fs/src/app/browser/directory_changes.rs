@@ -169,6 +169,7 @@ impl Browser {
         }
         if let Some(removed) = removed {
             self.retire_recent_target(&removed);
+            self.emit(BrowserEvent::ExternalItemRemoved { location: removed });
         }
     }
 

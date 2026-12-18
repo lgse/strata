@@ -563,10 +563,12 @@ impl Settling {
 
     fn done(&mut self, done: Done) {
         let source = &self.sources[done.index];
-        if self.moving
-            && let Some(to) = done.moved_to
-            && to != source.location
-        {
+        if self.moving {
+            // A skipped no-op (`moved_to: None`) or unchanged target did not
+            // relocate the source, so keep it out of completed moves.
+            let Some(to) = done.moved_to.filter(|to| *to != source.location) else {
+                return;
+            };
             (self.emit)(OperationEvent::ItemMoved {
                 request_id: self.request_id,
                 from: source.location.clone(),

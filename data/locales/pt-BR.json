@@ -1,4 +1,12 @@
 {
+  "Shelf": "Prateleira",
+  "Add to shelf": "Adicionar à prateleira",
+  "Take off the shelf": "Tirar da prateleira",
+  "Empty the shelf": "Esvaziar a prateleira",
+  "Close the shelf": "Fechar a prateleira",
+  "Open the shelf": "Abrir a prateleira",
+  "Shelf items": "Itens da prateleira",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "Arraste arquivos para cá ou escolha “Adicionar à prateleira” no menu de um arquivo ou pasta.",
   "%{keys} Shortcuts": "%{keys} Atalhos",
   "%{keys} categories": "%{keys} categorias",
   "%{keys} close": "%{keys} fechar",

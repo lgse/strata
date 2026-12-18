@@ -168,6 +168,24 @@ pub(super) fn close_other_windows(except_id: u64) {
     crate::host::queues::wake_pending();
 }
 
+/// Queues `make` on every live window in the process.
+pub(crate) fn for_each_window(mut enqueue: impl FnMut(&Later<App>)) {
+    let targets: Vec<Later<App>> = OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        open.retain(|window| window.later.is_live());
+        open.iter()
+            .filter_map(|window| window.later.upgrade())
+            .collect()
+    });
+    if targets.is_empty() {
+        return;
+    }
+    for later in targets {
+        enqueue(&later);
+    }
+    crate::host::queues::wake_pending();
+}
+
 /// Every live [`Browser`] across all open windows and tabs in the process.
 pub(crate) fn all_browsers() -> Vec<Rc<Browser>> {
     OPEN.with(|open| {

@@ -1,4 +1,12 @@
 {
+  "Shelf": "Półka",
+  "Add to shelf": "Dodaj na półkę",
+  "Take off the shelf": "Zdejmij z półki",
+  "Empty the shelf": "Opróżnij półkę",
+  "Close the shelf": "Zamknij półkę",
+  "Open the shelf": "Otwórz półkę",
+  "Shelf items": "Elementy na półce",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "Przeciągnij tu pliki albo wybierz „Dodaj na półkę” z menu pliku lub folderu.",
   "%{keys} Shortcuts": "%{keys} Skróty",
   "%{keys} categories": "%{keys} kategorie",
   "%{keys} close": "%{keys} zamknij",

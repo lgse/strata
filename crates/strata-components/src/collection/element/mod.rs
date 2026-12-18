@@ -815,9 +815,11 @@ fn attach_pointer_handlers<S: 'static>(el: El, cfg: &Rc<Config<S>>) -> El {
     let drag_cfg = cfg.clone();
     let secondary_cfg = cfg.clone();
     let move_cfg = cfg.clone();
+    // `touch_drag_axis(true)`: a vertical touch swipe pans the viewport instead of this drag.
     let mut el = el
         .pointer_buttons([PointerButton::Middle])
         .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))
+        .touch_drag_axis(true)
         .on_secondary_press_local(move |s: &mut S, e, tx| {
             route::on_secondary(&secondary_cfg, s, e, tx)
         })
@@ -898,6 +900,7 @@ fn wrap_with_header<S: 'static>(
     let header_box = col()
         .w_full()
         .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))
+        .touch_drag_axis(true)
         .on_layout_tx(move |s: &mut S, r, tx| {
             (header_cfg.get_mut)(s).1.header.set(Rect::from(r));
             tx.live_only();

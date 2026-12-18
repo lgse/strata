@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::runtime::ElementInfo;
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el, row};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TouchPhase, col, el, row};
 use strata_kit::look::Look;
 
 use self::fixture::FastSource;
@@ -792,4 +792,65 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
         s.o.rests.iter().any(|r| r.id == id(10) && !r.inside)
     });
     assert!(rt.state.o.rests.iter().any(|r| r.id == id(10) && !r.inside));
+}
+
+#[test]
+fn touch_tap_selects_swipe_scrolls_without_selecting() {
+    let mut rt = mount(40, |h| {
+        h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
+    });
+    let (x, y) = mid(&rt, "row-2");
+    assert_eq!(off(&rt), 0.0);
+
+    rt.touch(1, TouchPhase::Started, x, y, 0.0);
+    for i in 1..=6 {
+        rt.touch(
+            1,
+            TouchPhase::Moved,
+            x + i as f32,
+            y - 20.0 * i as f32,
+            i as f64 * 0.01,
+        );
+    }
+    rt.touch(1, TouchPhase::Ended, x + 6.0, y - 120.0, 0.07);
+    rt.frame(DT);
+    let panned = off(&rt);
+    assert!(
+        panned >= 80.0,
+        "vertical touch swipe must pan the listing, got {panned}"
+    );
+    assert!(sel(&rt).is_empty(), "swiped touch must not select a row");
+
+    let mut rt = mount(40, |h| {
+        h.o.parts = true;
+        h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
+    });
+    let (x, y) = mid(&rt, "row-5");
+    rt.touch(2, TouchPhase::Started, x, y, 1.0);
+    rt.touch(2, TouchPhase::Moved, x + 50.0, y + 4.0, 1.02);
+    rt.touch(2, TouchPhase::Ended, x + 50.0, y + 4.0, 1.04);
+    rt.frame(DT);
+    assert!(
+        sel(&rt).is_empty(),
+        "horizontal touch swipe must not select (scroll only): {:?}",
+        sel(&rt)
+    );
+
+    let (x, y) = mid(&rt, "row-8");
+    rt.touch(3, TouchPhase::Started, x, y, 2.0);
+    rt.touch(3, TouchPhase::Moved, x + 1.0, y + 1.0, 2.01);
+    rt.touch(3, TouchPhase::Ended, x + 1.0, y + 1.0, 2.02);
+    rt.frame(DT);
+    assert_eq!(sel(&rt), [id(8)], "touch tap within slop must still select");
+
+    let [hx, hy, hw, hh] = vis(&rt, "head");
+    let (x, y) = (hx + hw - 40.0, hy + hh / 2.0);
+    rt.touch(4, TouchPhase::Started, x, y, 3.0);
+    rt.touch(4, TouchPhase::Ended, x, y, 3.02);
+    rt.frame(DT);
+    assert_eq!(
+        sel(&rt),
+        [id(8)],
+        "a header tap is a header click, not a blank press"
+    );
 }

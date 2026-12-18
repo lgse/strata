@@ -1,4 +1,12 @@
 {
+  "Shelf": "Kệ",
+  "Add to shelf": "Thêm lên kệ",
+  "Take off the shelf": "Lấy khỏi kệ",
+  "Empty the shelf": "Dọn sạch kệ",
+  "Close the shelf": "Đóng kệ",
+  "Open the shelf": "Mở kệ",
+  "Shelf items": "Các mục trên kệ",
+  "Drag files here, or choose Add to shelf from a file or folder’s menu.": "Kéo tệp vào đây, hoặc chọn “Thêm lên kệ” trong trình đơn của tệp hoặc thư mục.",
   "%{keys} Shortcuts": "%{keys} Phím tắt",
   "%{keys} categories": "%{keys} danh mục",
   "%{keys} close": "%{keys} đóng",

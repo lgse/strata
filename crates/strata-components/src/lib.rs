@@ -33,9 +33,12 @@ pub mod rename;
 pub mod scroll;
 pub mod search_palette;
 pub mod sheet_grid;
+pub mod shelf_drawer;
 pub mod sidebar;
 /// Inert view-shaped loading skeletons.
 pub mod skeleton;
+/// A text field's suggestion list and its model.
+pub mod suggestions;
 pub mod tabs;
 /// Thumbnail loading and rendering store.
 pub mod thumbnails;
