@@ -24,7 +24,7 @@ pub enum Command {
 pub struct Out {
     /// Replace the entry's text (and put the caret at its end), asking for no suggestions.
     pub text: Option<String>,
-    /// A suggestion was taken with Enter or a press: submit this text.
+    /// Submit this text.
     pub submit: Option<String>,
     /// Ask the host for suggestions.
     pub queries: Vec<CompletionQuery>,

@@ -187,14 +187,13 @@ fn build_name_suggestions(
     SuggestionList::new(
         NAME_KEY,
         NAME_FRAME_KEY,
-        look,
         active.suggestions.model(),
         suggest::choose,
     )
     .label(tr("Name"))
     .placement(Placement::TopStart)
     .width(width)
-    .build(frame.layer);
+    .build(look, frame.layer);
 }
 
 fn build_name_input(active: &ActiveChooser, look: &Look) -> El {

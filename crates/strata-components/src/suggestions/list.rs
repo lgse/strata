@@ -60,7 +60,6 @@ impl std::fmt::Debug for HandlerSlot {
 pub struct SuggestionList<'a, S> {
     key: &'a str,
     anchor: &'a str,
-    look: &'a Look,
     completion: &'a Completion,
     label: String,
     placement: Placement,
@@ -74,14 +73,12 @@ impl<'a, S: 'static> SuggestionList<'a, S> {
     pub fn new(
         key: &'a str,
         anchor: &'a str,
-        look: &'a Look,
         completion: &'a Completion,
         on_choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
     ) -> Self {
         Self {
             key,
             anchor,
-            look,
             completion,
             label: String::new(),
             placement: Placement::BottomStart,
@@ -114,8 +111,7 @@ impl<'a, S: 'static> SuggestionList<'a, S> {
         self
     }
 
-    pub fn build(self, layer: &mut Vec<El>) {
-        let look = self.look;
+    pub fn build(self, look: &Look, layer: &mut Vec<El>) {
         let k = &look.kit;
         let row_h = look.row.list;
         let n = self.completion.shown().len();
@@ -143,7 +139,7 @@ impl<'a, S: 'static> SuggestionList<'a, S> {
                     .scroll_edge_fade(look.space.lg)
                     .scroll_margin(look.space.lg)
                     .clip_soft(0.0)
-                    .child(self.rows()),
+                    .child(self.rows(look)),
             );
         if let Some(pressed) = self.pressed {
             content = content.on_any_press(move |s: &mut S, button, p, _| {
@@ -159,8 +155,7 @@ impl<'a, S: 'static> SuggestionList<'a, S> {
         ));
     }
 
-    fn rows(&self) -> El {
-        let look = self.look;
+    fn rows(&self, look: &Look) -> El {
         let shown = self.completion.shown();
         let n = shown.len();
         let active = self.completion.highlighted();
@@ -175,25 +170,30 @@ impl<'a, S: 'static> SuggestionList<'a, S> {
             .virtualize(look.row.list)
             .reveal_selected(true);
         for (i, c) in shown.iter().enumerate() {
-            let is_active = active == Some(i);
-            rows = rows.child(memo(
-                option_key(self.key, i),
-                (list, i, n, is_active, look_key),
-                || suggestion::<S>(look, c, (i, n), is_active, handler),
-            ));
+            let at = Slot {
+                i,
+                n,
+                active: active == Some(i),
+            };
+            rows = rows.child(memo(option_key(self.key, i), (list, at, look_key), || {
+                suggestion::<S>(look, c, at, handler)
+            }));
         }
         rows
     }
 }
 
-/// One suggestion: its icon, its label with the matched ranges in the accent, its hint.
-fn suggestion<S: 'static>(
-    look: &Look,
-    c: &Candidate,
-    (i, n): (usize, usize),
+/// Where a suggestion stands in its list, and whether it is the highlighted one.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Slot {
+    i: usize,
+    n: usize,
     active: bool,
-    handler: &HandlerSlot,
-) -> El {
+}
+
+/// One suggestion: its icon, its label with the matched ranges in the accent, its hint.
+fn suggestion<S: 'static>(look: &Look, c: &Candidate, at: Slot, handler: &HandlerSlot) -> El {
+    let Slot { i, n, active } = at;
     let k = &look.kit;
     let handler = handler.clone();
     let label = MatchedText::new(c.label.clone(), c.matched.iter().cloned())

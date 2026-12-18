@@ -80,7 +80,6 @@ pub(super) fn suggestions<S: 'static>(cx: &Ctx<'_, S>, width: f32, layer: &mut V
     SuggestionList::new(
         cx.key,
         &anchor,
-        cx.look,
         cx.state.completion(),
         move |s: &mut S, i, tx: &mut Tx| {
             let polled = access(s).choose(i);
@@ -91,7 +90,7 @@ pub(super) fn suggestions<S: 'static>(cx: &Ctx<'_, S>, width: f32, layer: &mut V
     .label(cx.labels.suggestions.clone())
     .width(width)
     .on_any_press(move |s: &mut S, inside| access(s).set_popup_press(inside))
-    .build(layer);
+    .build(cx.look, layer);
 }
 
 fn entry_button<S: 'static>(cx: &Ctx<'_, S>, icon: IconName, suffix: &str, cancel: bool) -> El {
