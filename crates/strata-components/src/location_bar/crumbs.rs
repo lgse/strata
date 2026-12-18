@@ -6,12 +6,13 @@ use rune::{
 };
 use strata_kit::icons::IconName;
 
-use super::build::{Ctx, crumb_key, pressed_inside, route};
+use super::build::{Ctx, crumb_key, route};
 use super::data::{CRUMB_CHARS, Crumb, elide_middle};
 use super::drops;
 use super::intent::{LocationIntent, Via};
 use super::state::COPIED_FOR;
 use crate::contract::dnd::DropHover;
+use crate::suggestions::pressed_inside;
 
 const RING: f32 = 1.0;
 /// GTK's `.breadcrumb` button: 5 px padding inside its 1 px border.

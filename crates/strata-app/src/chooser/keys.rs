@@ -95,7 +95,7 @@ pub(super) fn dismiss_or_cancel(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn escape_name(app: &mut App, tx: &mut Tx) {
-    if dismiss_dropdown(app) {
+    if dismiss_dropdown(app) || dismiss_suggestions(app) {
         return;
     }
     if shell::preferences(app).tenxer_mode {
@@ -115,6 +115,13 @@ fn dismiss_dropdown(app: &mut App) -> bool {
         .active
         .as_mut()
         .is_some_and(super::state::ActiveChooser::dismiss_dropdown)
+}
+
+fn dismiss_suggestions(app: &mut App) -> bool {
+    app.chooser
+        .active
+        .as_mut()
+        .is_some_and(|active| active.suggestions.dismiss())
 }
 
 fn dismiss_surface_or_cancel(app: &mut App, tx: &mut Tx) {

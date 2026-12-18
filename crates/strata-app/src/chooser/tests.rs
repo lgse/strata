@@ -2,6 +2,7 @@
 
 mod download_progress;
 mod filter_confirm;
+mod name_suggestions;
 mod path_input;
 mod sidebar;
 mod tenxer_hints;

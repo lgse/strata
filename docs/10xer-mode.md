@@ -834,7 +834,10 @@ automatic first-row selection never counts. A Save request always saves in the
 current folder, and moving the cursor changes neither the name nor the
 destination. While the name or location field has focus, every key but **F1**,
 **Ctrl+K**, **Ctrl+Shift+M**, and **Esc** is typed, except that **Tab** and **Shift+Tab**
-leave the name field; **Ctrl+A** selects the text. Every request starts with
+leave the name field; **Ctrl+A** selects the text. While the name field shows
+suggestions for the typed name, **Tab** completes it instead of leaving, the
+arrows and **Enter** pick a suggestion, and **Esc** closes the list and stays in
+the field. Every request starts with
 focus in the files. **Tab** goes from the files to the header, from the header
 to the name field, then through the request's options (file type, choices the
 application offers, and **Open files read-only**) and back to the files. With
