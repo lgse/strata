@@ -40,6 +40,16 @@ impl ClickModes {
     }
 }
 
+/// How a plain pointer press affects the selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerSelection {
+    /// Select the pressed entry.
+    #[default]
+    Select,
+    /// Move the cursor independently of the committed selection.
+    Focus,
+}
+
 /// The pointer machine's settings: the double-click interval from the desktop, the click modes from the preferences.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -50,6 +60,8 @@ pub struct PointerSettings {
     pub double_click_distance: f32,
     /// How far (points, per axis) a press travels before it is a drag or a marquee.
     pub drag_threshold: f32,
+    /// How a plain press affects the selection.
+    pub selection: PointerSelection,
     /// How many clicks open files and folders.
     pub modes: ClickModes,
     /// Whether a slow second click on a name renames. Off in file choosers and in Trash.
@@ -74,6 +86,7 @@ impl Default for PointerSettings {
             double_click: Duration::from_millis(400),
             double_click_distance: 5.0,
             drag_threshold: rune::drag_out::DRAG_THRESHOLD,
+            selection: PointerSelection::Select,
             modes: ClickModes::default(),
             rename: true,
             drags: true,
@@ -87,6 +100,12 @@ impl Default for PointerSettings {
 }
 
 impl PointerSettings {
+    /// Choose how a plain press affects the selection.
+    pub const fn selection(mut self, selection: PointerSelection) -> Self {
+        self.selection = selection;
+        self
+    }
+
     /// The same settings with `modes`.
     pub const fn modes(mut self, modes: ClickModes) -> Self {
         self.modes = modes;

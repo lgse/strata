@@ -442,7 +442,6 @@ const TENXER_FILES: &[Shortcut] = &[
         Any(shown![PASTE_REPLACE, PASTE]),
         "Paste; Replace is focused on conflicts",
     ),
-    row(One(OPEN_BASKET.shown()), "Open file basket"),
     TRASH_AFTER_CONFIRMING,
     row(
         One(DELETE_PERMANENTLY.shown()),

@@ -1,23 +1,18 @@
-{"scenario":"basket-across-folders","modes":["list"],"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":4,"coverage":4,"criticality":4,"diagnostic":3,"score":52,"note":"Only standard basket copy through the menu, shortcut and chooser across folders, including hiding redundant staging. Rust covers moves and 10xer."},"cost":{"list":1.9}}
-{"click":{"entry":"todo.txt"},"button":3}
-{"wait":{"present":{"menu_item":"Add to basket"}},"message":"the file menu to offer Add to basket"}
-{"settle":{"menu_item":"Add to basket"}}
-{"click":{"menu_item":"Add to basket"}}
-{"wait":{"present":{"role":"button","name":"Basket · 1 item"}},"message":"the header counter to count the first staged file"}
-{"click":{"entry":"todo.txt"},"button":3}
-{"wait":{"present":{"menu_item":"Copy"}},"message":"the staged file’s context menu to reopen"}
-{"expect":{"absent":{"menu_item":"Add to basket"}},"message":"the menu must hide Add to basket for a file already in the basket","timeout_ms":0}
-{"key":"Escape"}
-{"wait":{"menu_items":null},"message":"the menu to close"}
+{"scenario":"basket-across-folders","modes":["list"],"prefs":{"tenxer_mode":true,"type_to_search":false},"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":4,"coverage":4,"criticality":4,"diagnostic":3,"score":52,"note":"Only 10xer cross-folder basket copy through Space, mouse navigation/clicks, review dialog and chooser. Rust covers moves and pointer edge cases."},"cost":{"list":1.9}}
+{"select_with_keyboard":"todo.txt"}
+{"key":"space"}
+{"wait":{"present":{"role":"button","name":"Basket · 1 item"}},"message":"the header counter to count the first marked file"}
+{"click":{"entry":"readme.md"}}
+{"expect":{"present":{"role":"button","name":"Basket · 1 item"}},"message":"a plain click on an unmarked file must keep the marked file in the basket","timeout_ms":0}
 {"click":{"entry":"documents"},"count":2}
 {"wait":{"entry":"notes.txt","dir":"documents"},"message":"the second source folder to open"}
-{"select":{"entry":"notes.txt"}}
-{"key":"ctrl+shift+s"}
-{"wait":{"present":{"role":"button","name":"Basket · 2 items"}},"message":"the shortcut to add notes.txt without replacing todo.txt"}
-{"key":"ctrl+shift+s"}
-{"expect":{"present":{"role":"button","name":"Basket · 2 items"}},"message":"staging notes.txt again must leave the basket unchanged","timeout_ms":0}
+{"click":{"entry":"notes.txt"}}
+{"key":"space"}
+{"wait":{"present":{"role":"button","name":"Basket · 2 items"}},"message":"Space in the second folder to add notes.txt without replacing todo.txt"}
+{"click":{"entry":"report.md"}}
+{"expect":{"present":{"role":"button","name":"Basket · 2 items"}},"message":"plain clicking report.md must keep both marked files","timeout_ms":0}
 {"click":{"role":"button","name":"Basket · 2 items"}}
-{"wait":{"present":{"role":"dialog","name":"File basket","description":"2 items · 11 B"}},"message":"the header counter to open the basket with both staged files and their combined size"}
+{"wait":{"present":{"role":"dialog","name":"File basket","description":"2 items · 11 B"}},"message":"the header counter to open the basket with both marked files and their combined size"}
 {"wait":{"present":{"role":"button","name":"Remove todo.txt from basket"}},"message":"the item from the first folder to be available for removal"}
 {"wait":{"present":{"role":"button","name":"Remove notes.txt from basket"}},"message":"the item from the second folder to be available for removal"}
 {"settle":{"role":"button","name":"Copy to…"}}
@@ -32,8 +27,9 @@
 {"key":"Return"}
 {"wait":{"present":{"role":"label","name":"archive","description":"$fixture/archive","within":{"toplevel":"Copy to"}}},"message":"the chooser to reach archive"}
 {"click":{"role":"button","name":"Copy here","within":{"toplevel":"Copy to"}}}
-{"fs":{"path":"archive/todo.txt","text":"todo\n"},"message":"the first staged file to be copied intact"}
-{"fs":{"path":"archive/notes.txt","text":"notes\n"},"message":"the second staged file to be copied intact"}
+{"fs":{"path":"archive/todo.txt","text":"todo\n"},"message":"the first marked file to be copied intact"}
+{"fs":{"path":"archive/notes.txt","text":"notes\n"},"message":"the second marked file to be copied intact"}
+{"fs":{"path":"archive/report.md","exists":false},"timeout_ms":0,"message":"the unmarked clicked file must not be copied"}
 {"fs":{"path":"todo.txt","text":"todo\n"},"message":"the first original to be unchanged","timeout_ms":0}
 {"fs":{"path":"documents/notes.txt","text":"notes\n"},"message":"the second original to be unchanged","timeout_ms":0}
-{"expect":{"present":{"role":"button","name":"Basket · 2 items"}},"message":"copying must leave both staged items in the basket","timeout_ms":0}
+{"expect":{"present":{"role":"button","name":"Basket · 2 items"}},"message":"copying must leave both marked items in the basket","timeout_ms":0}

@@ -8,7 +8,7 @@ use strata_components::{
         element::{Activation, Collection, CollectionState, Describe, Intent, RowMarks},
         keyboard::{KeyHandle, KeySettings, Keyboard, Letters, NothingToSelect},
         marquee::Marquee,
-        pointer::{ClickModes, PointerIntent, PointerSettings},
+        pointer::{ClickModes, PointerIntent, PointerSelection, PointerSettings},
     },
     context_menu::AnchorEdge,
     contract::{
@@ -271,8 +271,15 @@ fn live_keys(app: &App, single: &Single) -> KeySettings {
 fn live_pointer<V: SinglePane>(app: &App) -> PointerSettings {
     let chooser = app.browser.is_chooser_mode();
     let modes = crate::clicks::for_chooser(V::clicks(shell::preferences(app)), chooser);
+    let depth = pane::<V>(app).depth().unwrap_or(0);
+    let selection = if crate::tenxer::focus_pointer_at(app, depth) {
+        PointerSelection::Focus
+    } else {
+        PointerSelection::Select
+    };
     PointerSettings::default()
         .modes(modes)
+        .selection(selection)
         .rename(!chooser)
         .drags(!chooser)
         .drag_selected_rows(V::KEY != crate::list::VIEW)
@@ -328,7 +335,12 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
     .on_wheel(wheeled::<V>)
     .on_intent(heard::<V>)
     .on_cursor(|app: &mut App, _, tx| moved(app, tx))
-    .on_selection(moved);
+    .on_selection(|app: &mut App, tx: &mut Tx| {
+        moved(app, tx);
+        if !pane::<V>(app).collection().selection.is_banding() {
+            crate::basket::on_pane_selection_edit(app, pane::<V>(app).depth());
+        }
+    });
     // The editor answers in this view only while its edit names it.
     let align = V::rename_align(app, pane::<V>(app).collection().viewport().w);
     collection.rename(
@@ -352,7 +364,11 @@ pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
     .name(tr(filter::pane::SEARCH_RESULTS))
     .announce(|_: &App, a| crate::footer::selection_announcement(a))
     .settings(live_keys(app, single))
-    .settings(live_pointer::<V>(app).missing_anchor_stays(true))
+    .settings(
+        live_pointer::<V>(app)
+            .selection(PointerSelection::Select)
+            .missing_anchor_stays(true),
+    )
     .settings(autoscroll_settings(app))
     .describe(Describe::new(
         |app: &App, row| {
@@ -606,9 +622,16 @@ fn open_in_place<V: SinglePane>(app: &mut App, (depth, id): At, how: Activation,
         .browser
         .focused_item()
         .is_some_and(|(at, focused, _)| (at, focused) == (depth, position));
-    match how {
-        Activation::Key if focused => app.browser.activate_focused_in_place(),
-        _ => app.browser.activate_in_place(depth, position),
+    let preserve = crate::tenxer::focus_pointer_at(app, depth);
+    match (how, preserve) {
+        (Activation::Key, true) if focused => {
+            app.browser.activate_focused_in_place_keeping_selection()
+        }
+        (Activation::Key, false) if focused => app.browser.activate_focused_in_place(),
+        (_, true) => app
+            .browser
+            .activate_in_place_keeping_selection(depth, position),
+        (_, false) => app.browser.activate_in_place(depth, position),
     }
 }
 
@@ -641,7 +664,13 @@ fn reveal<V: SinglePane>(app: &mut App, (depth, id): At, tx: &mut Tx) {
         filter::clear_for_reveal(app, open, tx);
     }
     shell::publish(app);
-    app.browser.reveal_locations(folder, vec![entry.location]);
+    if crate::tenxer::focus_pointer_at(app, depth)
+        && app.browser.location_at(depth).as_ref() == Some(&folder)
+    {
+        app.browser.place_cursor(depth, position, None);
+    } else {
+        app.browser.reveal_locations(folder, vec![entry.location]);
+    }
     tx.focus(V::KEY, false);
 }
 
@@ -761,7 +790,11 @@ fn clicked<V: SinglePane>(app: &App, depth: usize, id: EntryId) {
         !entry.is_directory() && crate::preview::entry_supports_quick_preview(&entry)
     });
     if previews {
-        app.browser.preview(depth, position);
+        if crate::tenxer::focus_pointer_at(app, depth) {
+            app.browser.preview_keeping_selection(depth, position);
+        } else {
+            app.browser.preview(depth, position);
+        }
     }
 }
 
@@ -806,7 +839,12 @@ pub(crate) const fn rows<V: SinglePane>() -> Rows<App> {
             Some(_) => filter::open_hit(app, depth, id, tx),
             None => {
                 if let Some(position) = pane::<V>(app).position(depth, id) {
-                    app.browser.activate_in_place(depth, position);
+                    if crate::tenxer::focus_pointer_at(app, depth) {
+                        app.browser
+                            .activate_in_place_keeping_selection(depth, position);
+                    } else {
+                        app.browser.activate_in_place(depth, position);
+                    }
                 }
             }
         },

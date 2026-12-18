@@ -85,7 +85,7 @@ pub(super) const fn within(context: &'static str, keys: Keys, action: &'static s
 pub(crate) fn sections(mode: Mode, tenxer: bool, chooser: Option<ChooserScope>) -> Vec<Section> {
     let mut sections = match tenxer {
         true => super::tenxer::tenxer_sections(mode, chooser),
-        false => default_sections_for(mode, chooser),
+        false => default_sections(mode),
     };
     for section in &mut sections {
         section.rows.retain(|row| row.keys.is_bound());
@@ -96,14 +96,6 @@ pub(crate) fn sections(mode: Mode, tenxer: bool, chooser: Option<ChooserScope>) 
 
 /// `default_sections`.
 pub(crate) fn default_sections(mode: Mode) -> Vec<Section> {
-    default_sections_for(mode, None)
-}
-
-fn default_sections_for(mode: Mode, chooser: Option<ChooserScope>) -> Vec<Section> {
-    let mut files = DEFAULT_FILES.to_vec();
-    if chooser.is_some() {
-        files.retain(|row| !matches!(row.action, "Add to basket" | "Open file basket"));
-    }
     vec![
         Section {
             title: navigation_title(mode),
@@ -111,7 +103,7 @@ fn default_sections_for(mode: Mode, chooser: Option<ChooserScope>) -> Vec<Sectio
         },
         Section {
             title: "Files and selection",
-            rows: files,
+            rows: DEFAULT_FILES.to_vec(),
         },
         Section {
             title: "Search and tools",
@@ -305,8 +297,6 @@ const DEFAULT_FILES: &[Shortcut] = &[
     row(One(PREVIEW.shown()), "Preview a file, or open a folder"),
     row(Any(shown![COPY, CUT]), "Copy / cut selected items"),
     row(One(PASTE.shown()), "Paste into the indicated directory"),
-    row(One(ADD_TO_BASKET.shown()), "Add to basket"),
-    row(One(OPEN_BASKET.shown()), "Open file basket"),
     row(One(DUPLICATE.shown()), "Duplicate selected items"),
     row(
         One(MOVE_TO_TRASH.shown()),

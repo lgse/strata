@@ -168,7 +168,13 @@ fn renamed(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
             let Some(view) = host(app) else {
                 return Outcome::Declined;
             };
-            (view.rows.select_only)(app, (depth, id), tx);
+            if crate::tenxer::focus_pointer_at(app, depth) {
+                if let Some(position) = (view.rows.position)(app, (depth, id)) {
+                    app.browser.place_cursor(depth, position, None);
+                }
+            } else {
+                (view.rows.select_only)(app, (depth, id), tx);
+            }
             shell::publish(app);
             begin_on(app, depth, id, tx);
             Outcome::Ran

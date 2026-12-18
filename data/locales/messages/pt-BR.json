@@ -1098,7 +1098,6 @@
   "New tab (tab chord)": "Nova aba (sequência Abas)",
   "Close tab (tab chord)": "Fechar aba (sequência Abas)",
   "Previous tab (tab chord)": "Aba anterior (sequência Abas)",
-  "Open file basket (action chord)": "Abrir cesta de arquivos (sequência de ações)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "Em caixas de texto com várias linhas, %{keys} não inicia uma nova linha nem insere uma tabulação.",
   "%{keys} always works here as well.": "%{keys} também sempre funciona aqui.",
   "Add a key for “%{action}”": "Adicionar uma tecla para “%{action}”",

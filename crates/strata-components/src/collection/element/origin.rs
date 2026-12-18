@@ -7,7 +7,7 @@ use rune::{Drag, Mods, Phase, PointerButton, Tx};
 use super::Config;
 use super::route::{Source, begin_marquee, dispatch};
 use super::seam::Flow;
-use crate::collection::pointer::PointerSettings;
+use crate::collection::pointer::{PointerSelection, PointerSettings};
 use crate::contract::Point;
 
 pub(super) fn origin_drag<S: 'static>(
@@ -49,6 +49,7 @@ fn origin_down<S: 'static>(
     let [wx, wy] = d.window_point();
     let mods = tx.mods();
     (cfg.get_mut)(s).1.origin_press = Some((Point::new(wx, wy), mods));
+    let clears_on_press = clears_on_press && cfg.pointer_selection() == PointerSelection::Select;
     if clears_on_press && is_plain_mods(mods) {
         dispatch(cfg, s, tx, Source::Pointer(None), |_, cx| {
             cx.apply(|sel, _| sel.clear());

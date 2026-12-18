@@ -1,8 +1,6 @@
 {
   "Basket": "Panier",
   "File basket": "Panier de fichiers",
-  "Add to basket": "Ajouter au panier",
-  "Choose Add to basket from a file or folder’s menu.": "Choisissez « Ajouter au panier » dans le menu d’un fichier ou d’un dossier.",
   "%{keys} Shortcuts": "%{keys} Raccourcis",
   "%{keys} categories": "%{keys} catégories",
   "%{keys} close": "%{keys} fermer",

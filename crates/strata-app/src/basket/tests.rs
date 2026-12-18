@@ -13,7 +13,7 @@ use crate::{
     portal::{PortalError, SelectedResult, local_uri},
     shell::{self, tabs},
     test_support::{
-        PATIENCE, fixture, hosted,
+        PATIENCE, fixture,
         view::{hosted_with, idle, press},
     },
 };
@@ -38,16 +38,14 @@ fn listing(host: &mut Offscreen, folder: &Path, tab: bool) {
     idle(host);
 }
 
-fn stage(host: &mut Offscreen, path: &Path) {
-    let id = shell::id_of(host.app(), &Location::local(path));
-    host.runtime().update(move |app, tx| {
-        assert_eq!(
-            commands::run(app, "add-to-basket", On::Row((0, id)), tx),
-            Outcome::Ran
-        );
-        assert!(app.basket.measurement.is_none());
-    });
-    idle(host);
+fn hosted_tenxer(name: &str, run: impl FnOnce(Offscreen)) {
+    hosted_with(MODULE, "list", "tenxer_mode = true\n".into(), name, run);
+}
+
+fn mark(host: &mut Offscreen, name: &str) {
+    focus_entry(host, name);
+    key(host, " ");
+    assert!(host.app().basket.measurement.is_none());
 }
 
 fn click(host: &mut Offscreen, key: &str) {
@@ -77,18 +75,6 @@ fn select_all(host: &mut Offscreen) {
     );
 }
 
-fn stage_selection(host: &mut Offscreen) {
-    press(
-        host,
-        Key::Text("S".into()),
-        Mods {
-            ctrl: true,
-            shift: true,
-            ..Default::default()
-        },
-    );
-}
-
 fn move_to(host: &mut Offscreen, folder: &Path) {
     click(host, "header-basket");
     click(host, "basket-review-secondary");
@@ -101,19 +87,15 @@ fn move_to(host: &mut Offscreen, folder: &Path) {
 
 #[test]
 fn cancelling_a_move_conflict_keeps_the_whole_selection() {
-    hosted(
-        MODULE,
+    hosted_tenxer(
         "cancelling_a_move_conflict_keeps_the_whole_selection",
         |mut host| {
             let root = fixture();
             let pictures = root.path().join("pictures");
             let dest = root.path().join("archive");
             fs::write(dest.join("photo.txt"), "original").unwrap();
-            listing(&mut host, &pictures, false);
-            host.runtime()
-                .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
+            focus_folder(&mut host, &pictures);
             select_all(&mut host);
-            stage_selection(&mut host);
             assert_eq!(host.app().basket.items.len(), 2);
             move_to(&mut host, &dest);
             assert!(host.run_until(PATIENCE, |h| crate::conflict_dialog::is_open(h.app())));
@@ -137,20 +119,21 @@ fn cancelling_a_move_conflict_keeps_the_whole_selection() {
 
 #[test]
 fn move_across_tabs_preserves_clipboard_and_only_consumes_moved_items() {
-    hosted(
-        MODULE,
+    hosted_tenxer(
         "move_across_tabs_preserves_clipboard_and_only_consumes_moved_items",
         |mut host| {
             let root = fixture();
             let folder = root.path();
             let todo = folder.join("todo.txt");
             let notes = folder.join("documents/notes.txt");
-            listing(&mut host, folder, false);
+            focus_folder(&mut host, folder);
             host.app_mut().clipboard.write_text("keep this");
-            stage(&mut host, &todo);
-            stage(&mut host, &todo);
+            mark(&mut host, "todo.txt");
             listing(&mut host, &folder.join("documents"), true);
-            stage(&mut host, &notes);
+            host.runtime()
+                .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
+            idle(&mut host);
+            mark(&mut host, "notes.txt");
             assert_eq!(host.app().basket.items.len(), 2);
             count(&host, 2);
             assert_eq!(clipboard::fallback_text(host.app()), Some("keep this"));
@@ -183,10 +166,7 @@ fn move_across_tabs_preserves_clipboard_and_only_consumes_moved_items() {
 
 #[test]
 fn staged_folders_show_direct_counts_and_include_nested_sizes_once() {
-    hosted_with(
-        MODULE,
-        "list",
-        String::new(),
+    hosted_tenxer(
         "staged_folders_show_direct_counts_and_include_nested_sizes_once",
         |mut host| {
             let root = fixture();
@@ -194,18 +174,17 @@ fn staged_folders_show_direct_counts_and_include_nested_sizes_once() {
             let pictures = folder.join("pictures");
             fs::create_dir(pictures.join("nested")).unwrap();
             fs::write(pictures.join("nested/leaf"), "leaf").unwrap();
-            listing(&mut host, &pictures, false);
-            host.app().browser().select(0, 0);
-            host.runtime()
-                .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
-            idle(&mut host);
-            stage_selection(&mut host);
+            focus_folder(&mut host, &pictures);
+            mark(&mut host, "diagram.txt");
             assert_eq!(host.app().basket.items.len(), 1);
             count(&host, 1);
             listing(&mut host, folder, true);
-            stage(&mut host, &pictures);
-            stage(&mut host, &folder.join("todo.txt"));
-            stage(&mut host, &folder.join("archive"));
+            host.runtime()
+                .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
+            idle(&mut host);
+            mark(&mut host, "pictures");
+            mark(&mut host, "todo.txt");
+            mark(&mut host, "archive");
             count(&host, 3);
             assert!(host.app().basket.measurement.is_none());
 
@@ -246,14 +225,13 @@ fn staged_folders_show_direct_counts_and_include_nested_sizes_once() {
 
 #[test]
 fn reopening_the_basket_refreshes_staged_file_sizes() {
-    hosted(
-        MODULE,
+    hosted_tenxer(
         "reopening_the_basket_refreshes_staged_file_sizes",
         |mut host| {
             let root = fixture();
             let todo = root.path().join("todo.txt");
-            listing(&mut host, root.path(), false);
-            stage(&mut host, &todo);
+            focus_folder(&mut host, root.path());
+            mark(&mut host, "todo.txt");
             click(&mut host, "header-basket");
             assert!(host.run_until(PATIENCE, |h| h.app().basket.measurement.is_none()));
             assert_eq!(host.app().basket.size_label(), file_size(8));
@@ -488,7 +466,6 @@ fn non_space_selection_edits_ancestor_sync_menu_properties_and_single_indicator(
             };
 
             focus_folder(&mut host, &pictures);
-            stage_selection(&mut host);
             count(&host, 0);
             key(&mut host, " ");
             assert!(super::counter(host.app()).is_some());
@@ -713,7 +690,6 @@ fn columns_clear_hidden_filter_and_cross_folder_action_guards() {
                 folder: Some(&Location::local(&documents)),
                 filtering: false,
                 can_create: true,
-                can_stage: host.app().basket.can_add(&entries),
                 can_trash: Some(true),
                 can_delete: Some(true),
                 restorable_leftover: false,
@@ -742,26 +718,38 @@ fn columns_clear_hidden_filter_and_cross_folder_action_guards() {
 }
 
 #[test]
-fn mode_switch_stashes_default_basket_and_preserves_symlink_and_untouched_tabs() {
+fn mode_exit_clears_basket_and_preserves_symlink_and_untouched_tabs() {
     hosted_with(
         MODULE,
         "list",
         String::new(),
-        "mode_switch_stashes_default_basket_and_preserves_symlink_and_untouched_tabs",
+        "mode_exit_clears_basket_and_preserves_symlink_and_untouched_tabs",
         |mut host| {
             let root = fixture();
             let pictures = root.path().join("pictures");
             let link_dir = root.path().join("pic-link");
             std::os::unix::fs::symlink(&pictures, &link_dir).unwrap();
 
-            // 1. Stage in Default mode, switch to 10xer: staged item is stashed, not mixed into Space.
-            listing(&mut host, &pictures, false);
-            stage(&mut host, &pictures.join("photo.txt"));
-            count(&host, 1);
+            // 1. Default mode does not open or expose the basket; Ctrl+Alt+B no longer opens it in 10xer mode either.
+            focus_folder(&mut host, &pictures);
+            super::open(host.app_mut());
+            assert!(!host.app().basket.open);
+            assert!(super::counter(host.app()).is_none());
 
             host.runtime()
                 .update(|app, tx| crate::tenxer::set_mode(app, true, tx));
             idle(&mut host);
+            press(
+                &mut host,
+                Key::Text("b".into()),
+                Mods {
+                    ctrl: true,
+                    cmd: true,
+                    alt: true,
+                    ..Default::default()
+                },
+            );
+            assert!(!host.app().basket.open);
             count(&host, 0);
             assert!(host.app().basket.items.is_empty());
 
@@ -810,15 +798,22 @@ fn mode_switch_stashes_default_basket_and_preserves_symlink_and_untouched_tabs()
                 Location::local(link_dir.join("diagram.txt"))
             );
 
-            // 4. Leaving 10xer clears transient Space selection and restores Default-mode basket.
+            // 4. Leaving 10xer clears the basket and closes an open (even empty) review dialog.
             host.runtime()
                 .update(|app, tx| crate::tenxer::set_mode(app, false, tx));
             idle(&mut host);
-            count(&host, 1);
-            assert_eq!(
-                host.app().basket.items[0].entry.location,
-                Location::local(pictures.join("photo.txt"))
-            );
+            count(&host, 0);
+            assert!(host.app().basket.items.is_empty());
+
+            host.runtime()
+                .update(|app, tx| crate::tenxer::set_mode(app, true, tx));
+            idle(&mut host);
+            super::open(host.app_mut());
+            assert!(host.app().basket.open);
+            host.runtime()
+                .update(|app, tx| crate::tenxer::set_mode(app, false, tx));
+            idle(&mut host);
+            assert!(!host.app().basket.open);
         },
     );
 }
@@ -1153,14 +1148,13 @@ fn inactive_search_leaves_basket_commands_in_the_focused_column() {
 
 #[test]
 fn failed_remeasurement_drops_the_previous_folder_count() {
-    hosted(
-        MODULE,
+    hosted_tenxer(
         "failed_remeasurement_drops_the_previous_folder_count",
         |mut host| {
             let root = fixture();
             let pictures = root.path().join("pictures");
-            listing(&mut host, root.path(), false);
-            stage(&mut host, &pictures);
+            focus_folder(&mut host, root.path());
+            mark(&mut host, "pictures");
             click(&mut host, "header-basket");
             assert!(host.run_until(PATIENCE, |h| h.app().basket.measurement.is_none()));
             let counts = |h: &Offscreen| {
@@ -1187,8 +1181,7 @@ fn failed_remeasurement_drops_the_previous_folder_count() {
 
 #[test]
 fn moving_via_alias_keeps_the_skipped_parent_in_the_basket() {
-    hosted(
-        MODULE,
+    hosted_tenxer(
         "moving_via_alias_keeps_the_skipped_parent_in_the_basket",
         |mut host| {
             let root = fixture();
@@ -1197,9 +1190,9 @@ fn moving_via_alias_keeps_the_skipped_parent_in_the_basket() {
             std::os::unix::fs::symlink(root.path(), &alias).unwrap();
             let destination = root.path().join("pictures/inner");
             fs::create_dir(&destination).unwrap();
-            listing(&mut host, &alias, false);
-            stage(&mut host, &alias.join("pictures"));
-            stage(&mut host, &alias.join("todo.txt"));
+            focus_folder(&mut host, &alias);
+            mark(&mut host, "pictures");
+            mark(&mut host, "todo.txt");
             move_to(&mut host, &destination);
             assert!(host.run_until(PATIENCE, |h| {
                 destination.join("todo.txt").exists()
@@ -1398,6 +1391,126 @@ fn cross_tab_delete_respects_other_tabs_capabilities() {
             assert!(dialogs(&host).is_empty());
             key(&mut host, "D");
             assert!(dialogs(&host).is_empty());
+        },
+    );
+}
+
+#[test]
+fn pointer_clicks_preserve_marks_in_tenxer_mode() {
+    hosted_with(
+        MODULE,
+        "list",
+        "tenxer_mode = true\nsingle_click_previews = true\n".into(),
+        "pointer_clicks_preserve_marks_in_tenxer_mode",
+        |mut host| {
+            let root = fixture();
+            let documents = root.path().join("documents");
+            let pictures = root.path().join("pictures");
+            let click_row = |h: &mut Offscreen, name: &str, mods: Mods| {
+                let (x, y) = list_row_center(h, name);
+                h.runtime()
+                    .physical_input(rune::PhysicalInput::Modifiers(mods));
+                h.runtime().pointer_move(x, y);
+                h.runtime().pointer_down(x, y);
+                h.turn();
+                h.runtime().pointer_up(x, y);
+                h.runtime()
+                    .physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+                idle(h);
+            };
+            let ctrl = Mods {
+                ctrl: true,
+                cmd: true,
+                ..Default::default()
+            };
+
+            focus_folder(&mut host, &documents);
+            mark(&mut host, "notes.txt");
+            mark(&mut host, "report.md");
+            focus_folder(&mut host, &pictures);
+            mark(&mut host, "diagram.txt");
+            count(&host, 3);
+
+            // Plain click on unmarked row previews/focuses without clearing marks.
+            click_row(&mut host, "photo.txt", Mods::default());
+            assert_eq!(
+                host.app().browser().focused_entry().map(|e| e.display_name),
+                Some("photo.txt".to_owned())
+            );
+            count(&host, 3);
+
+            // Plain click on a marked row keeps the full group intact.
+            click_row(&mut host, "diagram.txt", Mods::default());
+            count(&host, 3);
+
+            // Middle-click on an unmarked file moves focus without wiping marks.
+            let (px, py) = list_row_center(&host, "photo.txt");
+            host.runtime().pointer_move(px, py);
+            host.runtime()
+                .button_down(px, py, rune::PointerButton::Middle);
+            host.turn();
+            host.runtime()
+                .button_up(px, py, rune::PointerButton::Middle);
+            idle(&mut host);
+            assert_eq!(
+                host.app().browser().focused_entry().map(|e| e.display_name),
+                Some("photo.txt".to_owned())
+            );
+            count(&host, 3);
+
+            // Ctrl+click explicitly toggles a mark into and out of the basket.
+            click_row(&mut host, "photo.txt", ctrl);
+            count(&host, 4);
+            click_row(&mut host, "photo.txt", ctrl);
+            count(&host, 3);
+
+            // Marquee drag from blank space across rows commits into the basket on release.
+            let (bx, by) = (px, py + 80.0);
+            host.runtime().pointer_move(bx, by);
+            host.runtime().pointer_down(bx, by);
+            host.turn();
+            host.runtime().pointer_move(px, py);
+            host.turn();
+            host.runtime().pointer_up(px, py);
+            idle(&mut host);
+            // Replace marquee selected photo.txt (replacing diagram.txt in pictures/); documents/ marks remain.
+            count(&host, 3);
+            let snapshot_names: Vec<_> = host
+                .app()
+                .basket
+                .items
+                .iter()
+                .map(|item| item.entry.display_name.clone())
+                .collect();
+            assert!(
+                snapshot_names.contains(&"notes.txt".to_owned())
+                    && snapshot_names.contains(&"report.md".to_owned())
+                    && snapshot_names.contains(&"photo.txt".to_owned())
+                    && !snapshot_names.contains(&"diagram.txt".to_owned()),
+                "unexpected basket entries after marquee: {snapshot_names:?}"
+            );
+
+            // Restoring diagram.txt and unmarking photo.txt keeps `d` verification below identical.
+            click_row(&mut host, "diagram.txt", ctrl);
+            click_row(&mut host, "photo.txt", ctrl);
+            count(&host, 3);
+
+            // `d` confirms only the 3 marked files, never the unmarked focused file.
+            key(&mut host, "d");
+            let tree = host.tree();
+            let dialogs = crate::test_support::view::all(&tree, &|n| {
+                n["role"] == "dialog" && n["name"] == "Move 3 items to Trash?"
+            });
+            assert_eq!(dialogs.len(), 1);
+            let body = dialogs[0].to_string();
+            assert!(
+                body.contains("notes.txt")
+                    && body.contains("report.md")
+                    && body.contains("diagram.txt")
+                    && !body.contains("photo.txt")
+            );
+            press(&mut host, Key::Escape, Mods::default());
+            count(&host, 3);
         },
     );
 }

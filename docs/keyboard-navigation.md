@@ -87,32 +87,26 @@ before releasing if cancellation does not end the drag.
 
 ## File basket
 
-In [10xer mode](10xer-mode.md#selection), **Space** toggles the focused file
-or folder in the basket and advances the cursor. Click the count in the upper
-right to review the selection and calculate its size. **y**, **x** and **d**
-act on the whole group.
+In [10xer mode](10xer-mode.md#selection), marking items with **Space**,
+**Ctrl+click**, **Shift+click**, **v** / **V**, **Ctrl+A**, **Ctrl+R**, or a
+marquee collects them across folders and tabs in the same window without
+changing the clipboard. A folder includes its contents, so its children don’t
+appear as separate entries.
 
-In the standard keymap, **Space** opens quick preview. To add files, select
-them and press **Ctrl+Shift+S** or choose **Add to basket** from the context
-menu. The menu offers this action only when there’s something new to add.
-The number in the upper right counts the staged items in this window.
-
-You can collect items from different folders and tabs in the same window
-without changing the clipboard. A folder includes its contents, so its
-children don’t appear as separate entries.
-
-Click the count or press **Ctrl+Alt+B** (or **; b** in 10xer mode) to review the items and their
-original locations. Each folder shows its direct item count when available,
-including hidden items. The total size includes nested files and is calculated
-in the background. **≥** marks a partial total.
+Click the count in the upper right or press **; b** to
+review the items and their original locations. Each folder shows its direct
+item count when available, including hidden items. The total size includes
+nested files and is calculated in the background. **≥** marks a partial total.
 
 Remove an item with its **×** button or choose **Clear** to empty the basket.
 Both actions leave the files on disk. Choose **Copy to…** or **Move to…**
 and pick a destination. Copies leave the basket intact. After a move, only
-items that actually moved are removed.
+items that actually moved are removed. **y**, **x**, and **d** act on the
+whole group.
 
-You can change **Open file basket** in **Settings → Keyboard** in either
-mode. **Add to basket** is configurable in the standard keymap.
+You can change **Open file basket** and **Open file basket (action chord)** in
+**Settings → Keyboard** under the 10xer map. The file basket is available in
+10xer mode only.
 
 ## Input precedence
 
@@ -480,7 +474,7 @@ An empty, unreadable or still-loading directory has no rows to focus, so the pan
 
 Columns reserves preview space from startup, even before a file is previewed. **Space**, **i**, and the preview's close button dismiss the content without reclaiming that space, so opening or closing a preview does not move the columns under the pointer. Switch **Appearance → Preview panel** off to explicitly reclaim it. This reservation is window-local and does not enable automatic previews on its own. In narrow windows the preview content hides, but the reserved slot keeps the remaining width beside the focused column, down to zero. The complete sizing, reservation, and dismissal rules are in [Preview panel and column layout](preview-panel-layout.md).
 
-In Columns, the pane to the right mirrors keyboard selection like Finder: moving with **Up/Down**, **Page Up/Page Down**, **Home/End** or **Ctrl+Up/Ctrl+Down** onto a folder shows its contents in a child column that takes the reserved preview space, onto a previewable file closes that child column and opens Quick Preview in the same space, and onto any other file closes the child pane. The focused column stays where it is throughout. The breadcrumbs and **Ctrl+L** name the deepest open column; after a switch to List or Icons they name the folder that view shows. On the switch back to Columns, the child column follows the selection that view left: an empty selection opens no child column, and with mirroring on, a single selected folder opens as the child column without taking focus. Shift-extended ranges do not mirror. A preview closed with **Space**, **i**, **Esc**, the close button, or **Appearance → Preview panel** stays closed while mirroring until it is opened explicitly again. Pointer selection keeps the configured click behavior. A plain click on a file ends the open path at its column, closing deeper columns, whether or not the file previews; a press that turns into a drag does not. Clicking a folder whose column is already open focuses that column rather than closing it, and a double-click ends exactly where a single-click open does; a slow click on a selected folder's name still renames it. In every view, a plain click on an item that is part of a multi-selection collapses the selection to that item and then applies its single-click behavior: a folder set to open on one click opens (in Columns, as its child column), and a previewable file is previewed when **Single-click previews** is on. Pressing a member and dragging still drags the whole selection. **Settings → General → Browsing → Mirror columns selection** (on by default) toggles the mirroring. 10xer mode follows the same preference for its cursor in Columns; see [10xer mode](10xer-mode.md). **l** / **→** enters a directory or a file preview, and **i** toggles a file's preview or opens the next column / toggles folder peek for a directory.
+In Columns, the pane to the right mirrors keyboard selection like Finder: moving with **Up/Down**, **Page Up/Page Down**, **Home/End** or **Ctrl+Up/Ctrl+Down** onto a folder shows its contents in a child column that takes the reserved preview space, onto a previewable file closes that child column and opens Quick Preview in the same space, and onto any other file closes the child pane. The focused column stays where it is throughout. The breadcrumbs and **Ctrl+L** name the deepest open column; after a switch to List or Icons they name the folder that view shows. On the switch back to Columns, the child column follows the selection that view left: an empty selection opens no child column, and with mirroring on, a single selected folder opens as the child column without taking focus. Shift-extended ranges do not mirror. A preview closed with **Space**, **i**, **Esc**, the close button, or **Appearance → Preview panel** stays closed while mirroring until it is opened explicitly again. Pointer selection keeps the configured click behavior. A plain click on a file ends the open path at its column, closing deeper columns, whether or not the file previews; a press that turns into a drag does not. Clicking a folder whose column is already open focuses that column rather than closing it, and a double-click ends exactly where a single-click open does; a slow click on a selected folder's name still renames it. In the standard keymap, a plain click on an item that is part of a multi-selection collapses the selection to that item and then applies its single-click behavior: a folder set to open on one click opens (in Columns, as its child column), and a previewable file is previewed when **Single-click previews** is on. In [10xer mode](10xer-mode.md#selection), a plain click moves cursor focus and applies single-click open/preview without clearing marked items. Pressing a member and dragging still drags the whole selection. **Settings → General → Browsing → Mirror columns selection** (on by default) toggles the mirroring. 10xer mode follows the same preference for its cursor in Columns; see [10xer mode](10xer-mode.md). **l** / **→** enters a directory or a file preview, and **i** toggles a file's preview or opens the next column / toggles folder peek for a directory.
 
 Switching views with **Ctrl+1**, **Ctrl+2**, or **Ctrl+3** keeps keyboard focus in the visible tab. Hidden tabs follow the saved view preference without taking focus. A newer keyboard navigation action supersedes any queued cursor-focus restoration.
 

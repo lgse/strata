@@ -46,6 +46,7 @@ pub use seam::{
 };
 pub use state::{CollectionState, DropOver};
 
+use crate::collection::pointer::{PointerSelection, PointerSettings};
 #[cfg(doc)]
 use crate::collection::selection::Selection;
 use crate::contract::{
@@ -139,6 +140,12 @@ pub(crate) struct Config<S> {
 }
 
 impl<S> Config<S> {
+    fn pointer_selection(&self) -> PointerSelection {
+        self.settings
+            .get::<PointerSettings>()
+            .map_or(PointerSelection::Select, |p| p.selection)
+    }
+
     /// The row height for `s`.
     fn row_height_of(&self, s: &S) -> f32 {
         (self.row_height)(s, (self.look)(s))
@@ -598,6 +605,7 @@ impl<S: 'static> Collection<S> {
     pub fn build(self, s: &S) -> El {
         let cfg = Rc::new(self.cfg);
         let (src, st) = (cfg.get)(s);
+        st.pointer_selection.set(cfg.pointer_selection());
         if cfg.rest.is_some() {
             st.note_rest_build(src);
         }

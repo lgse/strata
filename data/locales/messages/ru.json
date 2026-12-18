@@ -1098,7 +1098,6 @@
   "New tab (tab chord)": "Новая вкладка (комбинация вкладок)",
   "Close tab (tab chord)": "Закрыть вкладку (комбинация вкладок)",
   "Previous tab (tab chord)": "Предыдущая вкладка (комбинация вкладок)",
-  "Open file basket (action chord)": "Открыть подборку файлов (комбинация действий)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "В многострочных текстовых полях %{keys} не начинает новую строку и не вставляет табуляцию.",
   "%{keys} always works here as well.": "%{keys} здесь тоже всегда работает.",
   "Add a key for “%{action}”": "Добавить клавишу для «%{action}»",

@@ -24,7 +24,7 @@ fn summary(app: &App) -> String {
 
 pub(crate) fn counter(app: &App) -> Option<El> {
     let total = app.basket.items.len();
-    if total == 0 || app.browser.is_chooser_mode() {
+    if total == 0 || !shell::preferences(app).tenxer_mode || app.browser.is_chooser_mode() {
         return None;
     }
     let kit = app.look.accent_icon_kit();
@@ -54,7 +54,7 @@ fn remove_item(app: &mut App, id: u64, tx: &mut Tx) {
     app.basket.items.remove(index);
     app.basket.pane = None;
     app.basket.changed();
-    if app.basket.selecting {
+    if app.basket.is_active() {
         super::selection::sync_all_fills(app);
     }
     if tx.by_keys() {
@@ -179,15 +179,11 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .close_label(tr("Close dialog"))
         .width(MESSAGE_WIDTH);
     if basket.items.is_empty() {
-        let hint = if shell::preferences(app).tenxer_mode {
-            format!(
-                "{} · {}",
-                keys::label(&Keys::One(SPACE.shown())),
-                tr("Toggle the focused item and move down")
-            )
-        } else {
-            tr("Choose Add to basket from a file or folder’s menu.")
-        };
+        let hint = format!(
+            "{} · {}",
+            keys::label(&Keys::One(SPACE.shown())),
+            tr("Toggle the focused item and move down")
+        );
         dialog = dialog.message(hint).primary(tr("Close"), close);
     } else {
         dialog = dialog

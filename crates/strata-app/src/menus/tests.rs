@@ -60,7 +60,6 @@ fn of(e: &FileEntry, es: &[FileEntry], typing: bool) -> EntryTarget<'static> {
         can_create: true,
         can_trash: None,
         can_delete: None,
-        can_stage: true,
         restorable_leftover: false,
         pin_state: PinState::Available,
         typing: Hints::default_map(typing),
@@ -409,8 +408,7 @@ fn saved_keymap_and_tenxer_hints() {
                 typing: Hints::TENXER,
                 ..of(&pair[0], &pair, false)
             });
-            assert!(items(&m).any(|row| row.label == "Add to basket"));
-            for menu in [&on_f, &on_d, &multi] {
+            for menu in [&m, &on_f, &on_d, &multi] {
                 assert!(!items(menu).any(|row| row.label == "Add to basket"));
             }
             for (lbl, exp) in [

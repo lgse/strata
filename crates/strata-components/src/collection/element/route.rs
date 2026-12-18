@@ -84,6 +84,7 @@ pub(super) fn dispatch<S: 'static>(
     let visible = st.visible_content();
     let origin = Point::new(st.viewport.x, st.viewport.y);
     let before = st.selection.cursor();
+    let was_banding = st.selection.is_banding();
     let super::CollectionState {
         selection,
         controllers,
@@ -95,7 +96,11 @@ pub(super) fn dispatch<S: 'static>(
         .window_origin(origin)
         .with_settings(cfg.settings.clone());
     let flow = f(controllers, &mut cx);
-    let (changed, effects, repaint) = cx.finish();
+    let (mut changed, effects, repaint) = cx.finish();
+    if was_banding && !st.selection.is_banding() {
+        // Notify hosts when a marquee band commits even if final membership didn't change on release.
+        changed.selection = true;
+    }
     let moved = before != st.selection.cursor();
     let mode_was = (st.keyboard, st.hover_live);
     let key_suppresses = from == Source::Key && flow == Flow::Handled;
@@ -578,6 +583,12 @@ fn route_pointer<S: 'static>(
     input: &PointerInput,
 ) -> bool {
     let input = *input;
+    if input.phase == PointerPhase::Down {
+        (cfg.get)(s)
+            .1
+            .pointer_selection
+            .set(cfg.pointer_selection());
+    }
     let moved_to = (input.phase == PointerPhase::Move).then_some(input.point);
     let (_, shows) = dispatch(cfg, s, tx, Source::Pointer(moved_to), move |c, cx| {
         if let Some(k) = c.keyboard.as_mut() {

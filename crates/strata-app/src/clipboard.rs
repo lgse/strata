@@ -654,11 +654,12 @@ pub(crate) fn read_image(
     }
 }
 
-fn target_entries(app: &App, on: &On) -> Vec<FileEntry> {
+fn target_entries(app: &mut App, on: &On) -> Vec<FileEntry> {
     match *on {
         On::Row((depth, id)) => menus::context_entries(app, depth, id)
             .map(|(_, entries)| entries)
             .unwrap_or_default(),
+        On::Focus if shell::preferences(app).tenxer_mode => crate::tenxer::command_targets(app),
         On::Focus => filter::targets::command_selection(app)
             .map_or_else(|| app.browser.transfer_entries(), |(entries, _)| entries),
         On::Column(_) | On::Place(_) => Vec::new(),

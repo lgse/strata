@@ -217,7 +217,6 @@ impl Part for Tenxer {
             shell::live_keys(app);
             shell::sync_preserve_fill_on_removal(app, enabled);
             crate::preview::sync_media_keys(app);
-            crate::basket::on_mode_change(app, enabled);
             changed = true;
         }
         if app.tenxer.was_enabled && !enabled {
@@ -307,7 +306,6 @@ pub(crate) fn set_mode(app: &mut App, enabled: bool, tx: &mut Tx) {
     shell::live_keys(app).follow(shell::preferences(app));
     shell::sync_preserve_fill_on_removal(app, enabled);
     crate::preview::sync_media_keys(app);
-    crate::basket::on_mode_change(app, enabled);
     if enabled {
         crate::tenxer_fx::trigger(app, tx);
     } else {
@@ -319,7 +317,7 @@ pub(crate) fn set_mode(app: &mut App, enabled: bool, tx: &mut Tx) {
 /// Ends an active 10xer session when leaving 10xer mode (`end_tenxer_session`).
 pub(crate) fn end_session(app: &mut App, tx: &mut Tx) {
     app.tenxer.was_enabled = false;
-    crate::basket::on_mode_change(app, false);
+    crate::basket::exit_tenxer(app);
     cancel_chord(app);
     crate::open_with::cancel_target_lookup(app);
     crate::peek::close(app);
@@ -347,6 +345,13 @@ pub(crate) fn show_flash(app: &mut App, message: String, tx: &mut Tx) {
 
 pub(crate) fn shows(app: &App, mode: &str) -> bool {
     shell::shown_view(app).is_some_and(|view| (view.shows)(mode))
+}
+
+/// Whether column `depth` uses cursor-only plain pointer clicks (preserving marks).
+pub(crate) fn focus_pointer_at(app: &App, depth: usize) -> bool {
+    shell::preferences(app).tenxer_mode
+        && !app.browser.is_chooser_mode()
+        && !filter::targets::showing_at(app, depth)
 }
 
 pub(crate) fn focused_listing_depth(app: &App) -> Option<usize> {
@@ -418,10 +423,11 @@ pub(crate) fn run_collection_command(app: &mut App, command: Nav, tx: &mut Tx) -
     };
     handle.run(command);
     tick_shown_collection(app, tx);
-    // A right-click or Space can replace the fill before the basket's next poll.
-    // Space already updates the basket as part of its toggle.
-    if matches!(command, Nav::SelectAll | Nav::Invert | Nav::Range(_)) {
-        crate::basket::sync_pending(app);
+    // Sync keyboard mark edits immediately so queued commands see updated targets.
+    if matches!(command, Nav::SelectAll | Nav::Invert | Nav::Range(_))
+        || active_range(app).is_some()
+    {
+        crate::basket::on_pane_selection_edit(app, focused_listing_depth(app));
     }
     true
 }

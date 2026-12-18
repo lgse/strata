@@ -19,7 +19,8 @@ use crate::collection::element::{
     Activation, Collection, Intent, KeyTaken, PointerInput, RowMarks, viewport_path,
 };
 use crate::collection::keyboard::{KeySettings, Rested};
-use crate::collection::pointer::{ClickCount, ClickModes, PointerSettings};
+use crate::collection::pointer::{ClickCount, ClickModes, PointerSelection, PointerSettings};
+use crate::collection::selection::AnchorRule;
 use crate::contract::{
     Direction, Dnd, DropAction, DropHover, DropOffer, DropZone, Entry, EntryId, EntrySource, Point,
     Rect,
@@ -105,7 +106,7 @@ type PartsMutFn<S> = Rc<dyn for<'a> Fn(&'a mut S) -> ColumnsPartsMut<'a>>;
 type CollFn<S> = Rc<dyn Fn(&S, usize, Collection<S>) -> Collection<S>>;
 type ActionsFn<S> = Rc<dyn Fn(&S, HeaderCx) -> Option<El>>;
 type MarksFn<S> = Rc<dyn Fn(&S, usize, EntryId) -> RowMarks>;
-type PointerFn<S> = Rc<dyn Fn(&S) -> PointerSettings>;
+type PointerFn<S> = Rc<dyn Fn(&S, usize) -> PointerSettings>;
 type FlagFn<S> = Rc<dyn Fn(&S) -> bool>;
 type IntentFn<S> = Rc<dyn Fn(&mut S, ColumnsIntent, &mut Tx)>;
 type DropActionFn<S> =
@@ -163,6 +164,11 @@ impl<S> Clone for Shared<S> {
 }
 
 impl<S> Shared<S> {
+    fn last_depth(&self, s: &S) -> Option<usize> {
+        let p = (self.parts)(s);
+        p.sources.len().min(p.state.columns.len()).checked_sub(1)
+    }
+
     pub(super) fn emit(&self, s: &mut S, intent: ColumnsIntent, tx: &mut Tx) {
         if let Some(f) = &self.on_intent {
             f(s, intent, tx);
@@ -218,7 +224,7 @@ impl<S: 'static> ColumnsView<S> {
                 band: None,
                 marks: None,
                 extra_description: None,
-                pointer: Rc::new(|_| PointerSettings::default()),
+                pointer: Rc::new(|_, _| PointerSettings::default()),
                 escape_closes: Rc::new(|_| true),
                 close_buttons: Rc::new(|_| true),
                 show_sizes: Rc::new(|_| true),
@@ -249,6 +255,11 @@ impl<S: 'static> ColumnsView<S> {
 
     /// The pointer controllers' settings: the view adds which folder each column has open (`PointerSettings::already_open`), so a slow second click on it still renames.
     pub fn pointer_settings(self, f: impl Fn(&S) -> PointerSettings + 'static) -> Self {
+        self.pointer_for(move |s, _| f(s))
+    }
+
+    /// Choose pointer settings by column depth, starting at zero. The view supplies `already_open`.
+    pub fn pointer_for(self, f: impl Fn(&S, usize) -> PointerSettings + 'static) -> Self {
         self.with(|sh| sh.pointer = Rc::new(f))
     }
 
@@ -365,33 +376,36 @@ impl<S: 'static> ColumnsView<S> {
 
     /// Routes a primary drag starting on an external marquee origin surface (such as the preview drawer) into the rightmost open column's collection.
     pub fn origin_drag(&self, s: &mut S, (d, clears_on_press): (&mut Drag, bool), tx: &mut Tx) {
-        let (serial, last, was_in_band, press_mods) = {
+        let Some(last) = self.sh.last_depth(s) else {
+            tx.live_only();
+            return;
+        };
+        let selects = (self.sh.pointer)(s, last).selection == PointerSelection::Select;
+        let (serial, was_in_band, press_mods) = {
             let p = (self.sh.parts_mut)(s);
-            let n = p.sources.len().min(p.state.columns.len());
-            if n == 0 {
-                tx.live_only();
-                return;
-            }
-            if clears_selection_on_press(d.phase, clears_on_press, tx.mods()) {
+            if selects && clears_selection_on_press(d.phase, clears_on_press, tx.mods()) {
                 p.state.clear_selection(p.sources);
             }
-            let last = n - 1;
             let col = &p.state.columns[last];
             (
                 col.serial,
-                last,
                 col.collection.selection.in_band(),
                 col.collection.origin_press.map(|(_, m)| m),
             )
         };
         collection(&self.sh, s, serial).origin_drag(s, (d, clears_on_press), tx);
         if !was_in_band {
-            let plain = is_plain_mods(press_mods.unwrap_or_else(|| tx.mods()));
-            self.finish_origin_marquee_start(s, (last, plain), tx);
+            let clear_others = selects && is_plain_mods(press_mods.unwrap_or_else(|| tx.mods()));
+            self.finish_origin_marquee_start(s, (last, clear_others), tx);
         }
     }
 
-    fn finish_origin_marquee_start(&self, s: &mut S, (last, plain): (usize, bool), tx: &mut Tx) {
+    fn finish_origin_marquee_start(
+        &self,
+        s: &mut S,
+        (last, clear_others): (usize, bool),
+        tx: &mut Tx,
+    ) {
         let started = {
             let p = (self.sh.parts_mut)(s);
             let in_band = p
@@ -402,7 +416,7 @@ impl<S: 'static> ColumnsView<S> {
             if in_band {
                 p.state.targeted = Some(last);
                 p.state.set_active_quiet(last);
-                if plain {
+                if clear_others {
                     p.state.clear_before(last, p.sources);
                 }
                 Some(p.state.key.clone())
@@ -496,7 +510,7 @@ pub(super) fn collection<S: 'static>(sh: &Rc<Shared<S>>, s: &S, serial: u64) -> 
     let already_open = (depth < p.sources.len())
         .then(|| p.sources.open_child(depth))
         .flatten();
-    let pointer = (sh.pointer)(s).already_open(already_open);
+    let pointer = (sh.pointer)(s, depth).already_open(already_open);
     let threshold = pointer.drag_threshold;
     let autoscroll = AutoscrollSettings {
         margin: strata_kit::slots::collection::row_inset(look),
@@ -794,18 +808,19 @@ fn go_left<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx: &mut Tx)
 }
 
 fn background_click<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx: &mut Tx) {
+    let selects = (sh.pointer)(s, depth).selection == PointerSelection::Select;
     let p = (sh.parts_mut)(s);
     let was_active = p.state.press_was_active;
     let more = depth + 1 < p.state.columns.len();
-    p.state.clear_all(p.sources);
+    if selects {
+        p.state.clear_all(p.sources);
+    }
     if !was_active {
-        let source = p.sources.source(depth);
-        let coll = &mut p.state.columns[depth].collection;
-        let first = coll.visible_range().start;
-        if first < source.len() {
-            let _ = coll.selection.select_only(source, first);
-            coll.note_selection(source);
-        }
+        place_on_blank_click(
+            &mut p.state.columns[depth],
+            p.sources.source(depth),
+            selects,
+        );
         p.state.set_active_quiet(depth);
         p.state.reveal(p.look, tx);
     }
@@ -818,6 +833,20 @@ fn background_click<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx:
     if !was_active {
         sh.emit(s, ColumnsIntent::Active { depth }, tx);
     }
+}
+
+fn place_on_blank_click(column: &mut ColumnState, source: &dyn EntrySource, selects: bool) {
+    let coll = &mut column.collection;
+    let first = coll.visible_range().start;
+    if first >= source.len() || (!selects && coll.selection.cursor_index(source).is_some()) {
+        return;
+    }
+    if selects {
+        coll.selection.select_only(source, first);
+    } else {
+        coll.selection.move_cursor(source, first, AnchorRule::Move);
+    }
+    coll.note_selection(source);
 }
 
 /// The press left its column inactive for [`background_click`] to activate on release.
@@ -840,7 +869,7 @@ fn column_press<S: 'static>(
     let Some(depth) = depth_of(sh, s, serial) else {
         return;
     };
-    let modes = (sh.pointer)(s).modes;
+    let modes = (sh.pointer)(s, depth).modes;
     let (stale, folder_press, activate_column) = {
         let mut p = (sh.parts_mut)(s);
         let stale = std::mem::take(&mut p.state.folder_press);
@@ -1048,11 +1077,16 @@ pub(super) fn strip_key<S: 'static>(
     false
 }
 
-/// A press on the blank space after the last column clears the selection in every column.
+/// Blank space after the last column follows that column's pointer settings.
 pub(super) fn blank_press<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S) {
+    let selects = sh
+        .last_depth(s)
+        .is_none_or(|depth| (sh.pointer)(s, depth).selection == PointerSelection::Select);
     let p = (sh.parts_mut)(s);
     p.state.folder_press = false;
-    p.state.clear_selection(p.sources);
+    if selects {
+        p.state.clear_selection(p.sources);
+    }
 }
 
 pub(super) fn drag_over<S: 'static>(

@@ -342,3 +342,17 @@ fn ctrl_toggle_off_and_modified_double_click_through_element() {
     assert!(selected(&rt).is_empty());
     assert!(heard(&mut rt).is_empty());
 }
+
+#[test]
+fn focus_click_keeps_the_cursor_visible_with_pointer_hover() {
+    use super::PointerSelection;
+
+    let mut rt = runtime(PointerSettings::default().selection(PointerSelection::Focus));
+    click(&mut rt, 4, "");
+    let coll = &rt.state.coll;
+    assert_eq!(coll.selection.cursor(), Some(EntryId::new(4)));
+    assert!(coll.cursor_shown() && coll.row_hover() && !coll.keyboard_mode());
+    rt.update(|s, _| s.settings.selection = PointerSelection::Select);
+    rt.frame(DT);
+    assert!(!rt.state.coll.cursor_shown());
+}

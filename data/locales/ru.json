@@ -1,8 +1,6 @@
 {
   "Basket": "Подборка",
   "File basket": "Подборка файлов",
-  "Add to basket": "Добавить в подборку",
-  "Choose Add to basket from a file or folder’s menu.": "Выберите «Добавить в подборку» в меню файла или папки.",
   "%{keys} Shortcuts": "%{keys} Комбинации клавиш",
   "%{keys} categories": "%{keys} категории",
   "%{keys} close": "%{keys} закрыть",

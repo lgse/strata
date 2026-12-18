@@ -10,28 +10,65 @@ use crate::{
 use super::columns::Descent;
 use super::{Browser, BrowserEvent, LoadSelection, load_selection};
 
+#[derive(Clone, Copy)]
+enum CursorPlacement {
+    Select,
+    Preserve,
+}
+
+impl CursorPlacement {
+    fn place(self, browser: &Browser, depth: usize, position: usize) {
+        match self {
+            Self::Select => browser.select(depth, position),
+            Self::Preserve => {
+                // Finish any visual range before moving its endpoint can change the marks.
+                browser.take_visual();
+                browser.place_cursor(depth, position, None);
+            }
+        }
+    }
+}
+
+enum Destination {
+    ChildOf(usize),
+    InPlace,
+}
+
 impl Browser {
     pub(super) fn should_extract_on_activate(&self, entry: &FileEntry) -> bool {
         !self.is_chooser_mode() && ArchiveFormat::for_entry(entry).is_some()
     }
 
     pub fn preview(self: &Rc<Self>, depth: usize, position: usize) {
+        self.preview_with_placement(depth, position, CursorPlacement::Select);
+    }
+
+    pub fn preview_keeping_selection(&self, depth: usize, position: usize) {
+        if let Some(browser) = self.self_weak.upgrade() {
+            browser.preview_with_placement(depth, position, CursorPlacement::Preserve);
+        }
+    }
+
+    fn preview_with_placement(
+        self: &Rc<Self>,
+        depth: usize,
+        position: usize,
+        placement: CursorPlacement,
+    ) {
         let Some(entry) = self.entry_at(depth, position) else {
             return;
         };
-        if entry.is_directory() && self.is_open_child(depth, &entry.location) {
-            self.close_column(depth + 1);
-            return;
+        let open_child = entry.is_directory() && self.is_open_child(depth, &entry.location);
+        if !open_child || matches!(placement, CursorPlacement::Preserve) {
+            placement.place(self, depth, position);
         }
-        self.select(depth, position);
-        if entry.is_directory() {
+        if open_child {
+            self.close_column(depth + 1);
+        } else if entry.is_directory() {
             self.descend(depth, entry.location);
         } else {
             self.close_column(depth + 1);
-            self.emit(BrowserEvent::PreviewRequested {
-                entry,
-                automatic: false,
-            });
+            self.request_preview(entry);
         }
     }
 
@@ -54,34 +91,60 @@ impl Browser {
     }
 
     pub fn activate(self: &Rc<Self>, depth: usize, position: usize) {
+        self.activate_with_placement(depth, position, CursorPlacement::Select);
+    }
+
+    pub fn activate_keeping_selection(self: &Rc<Self>, depth: usize, position: usize) {
+        self.activate_with_placement(depth, position, CursorPlacement::Preserve);
+    }
+
+    fn activate_with_placement(
+        self: &Rc<Self>,
+        depth: usize,
+        position: usize,
+        placement: CursorPlacement,
+    ) {
         let open_child = self.entry_at(depth, position).is_some_and(|entry| {
             entry.is_directory()
                 && !entry.is_locked_folder()
                 && self.is_open_child(depth, &entry.location)
         });
-        self.select(depth, position);
+        placement.place(self, depth, position);
         if open_child {
             // Reopening lands where opening did, without picking a child entry.
             self.set_active_column(depth + 1);
             self.focus_active();
             return;
         }
-        self.activate_focused_with_selection(false);
+        self.activate_focused_with_selection(false, placement);
     }
 
     /// The successful creation has already established the entry's type and location.
     pub fn reveal_created_entry(self: &Rc<Self>, depth: usize, position: usize) {
+        self.reveal_created_with_placement(depth, position, CursorPlacement::Select);
+    }
+
+    pub fn reveal_created_entry_keeping_selection(self: &Rc<Self>, depth: usize, position: usize) {
+        self.reveal_created_with_placement(depth, position, CursorPlacement::Preserve);
+    }
+
+    fn reveal_created_with_placement(
+        self: &Rc<Self>,
+        depth: usize,
+        position: usize,
+        placement: CursorPlacement,
+    ) {
         let _update = self.navigation_update();
         let Some(entry) = self.entry_at(depth, position) else {
             return;
         };
-        self.select(depth, position);
+        placement.place(self, depth, position);
         if entry.is_directory() {
             // Do not start another asynchronous validation that can outlive inline rename.
             self.bump_navigation_generation();
             self.close_peek();
             self.descend_validated(Descent::new(depth, entry.location, LoadSelection::Nothing));
-            self.select(depth, position);
+            placement.place(self, depth, position);
         } else {
             self.close_column(depth + 1);
         }
@@ -97,50 +160,84 @@ impl Browser {
 
     /// Activates an item using conventional single-pane list navigation.
     pub fn activate_in_place(self: &Rc<Self>, depth: usize, position: usize) {
-        self.activate_in_place_with_selection(depth, position, false);
+        self.activate_in_place_with_selection(depth, position, false, CursorPlacement::Select);
     }
 
-    pub(super) fn activate_in_place_with_selection(
+    pub fn activate_in_place_keeping_selection(self: &Rc<Self>, depth: usize, position: usize) {
+        self.activate_in_place_with_selection(depth, position, false, CursorPlacement::Preserve);
+    }
+
+    fn activate_in_place_with_selection(
         self: &Rc<Self>,
         depth: usize,
         position: usize,
         select_first: bool,
+        placement: CursorPlacement,
     ) {
-        self.select(depth, position);
-        let Some(entry) = self.entry_at(depth, position) else {
-            return;
-        };
-        if self.open_locked_folder(&entry, select_first) {
-            return;
-        }
-        if entry.is_directory() {
-            self.navigate_location(entry.location, select_first);
-        } else if self.should_extract_on_activate(&entry) {
-            self.emit(BrowserEvent::ExtractRequested { entry });
-        } else {
-            self.emit(BrowserEvent::OpenRequested {
-                location: entry.location,
-            });
+        placement.place(self, depth, position);
+        if let Some(entry) = self.entry_at(depth, position) {
+            self.activate_entry(entry, Destination::InPlace, select_first);
         }
     }
 
     pub fn activate_focused_in_place(self: &Rc<Self>) {
-        let Some((depth, position, _)) = self.focused_item() else {
-            self.move_selection(1);
-            return;
-        };
-        self.activate_in_place_with_selection(depth, position, true);
+        self.activate_focused_in_place_with_placement(CursorPlacement::Select);
+    }
+
+    pub fn activate_focused_in_place_keeping_selection(self: &Rc<Self>) {
+        self.activate_focused_in_place_with_placement(CursorPlacement::Preserve);
+    }
+
+    fn activate_focused_in_place_with_placement(self: &Rc<Self>, placement: CursorPlacement) {
+        if let Some((depth, position, _)) = self.focused_or_place_first(placement) {
+            self.activate_in_place_with_selection(depth, position, true, placement);
+        }
     }
 
     pub fn enter_focused_directory(self: &Rc<Self>) {
+        self.enter_directory_with_placement(CursorPlacement::Select);
+    }
+
+    pub fn enter_focused_directory_keeping_selection(self: &Rc<Self>) {
+        self.enter_directory_with_placement(CursorPlacement::Preserve);
+    }
+
+    fn enter_directory_with_placement(self: &Rc<Self>, placement: CursorPlacement) {
         match self.focused_entry() {
             Some(entry) if !entry.is_directory() => self.focus_child(),
-            _ => self.activate_focused(),
+            _ => self.activate_focused_with_selection(true, placement),
         }
     }
 
     pub fn activate_focused(self: &Rc<Self>) {
-        self.activate_focused_with_selection(true);
+        self.activate_focused_with_selection(true, CursorPlacement::Select);
+    }
+
+    pub fn activate_focused_keeping_selection(self: &Rc<Self>) {
+        self.activate_focused_with_selection(true, CursorPlacement::Preserve);
+    }
+
+    fn focused_or_place_first(
+        &self,
+        placement: CursorPlacement,
+    ) -> Option<(usize, usize, FileEntry)> {
+        if let Some(item) = self.focused_item() {
+            return Some(item);
+        }
+        match placement {
+            CursorPlacement::Select => self.move_selection(1),
+            CursorPlacement::Preserve => {
+                let depth = self.active_depth()?;
+                let position = self
+                    .state
+                    .borrow()
+                    .columns
+                    .get(depth)?
+                    .first_displayed_entry()?;
+                placement.place(self, depth, position);
+            }
+        }
+        None
     }
 
     /// `admin://` for a native folder the user can't read, when the source offers it.
@@ -168,29 +265,42 @@ impl Browser {
         true
     }
 
-    pub(super) fn activate_focused_with_selection(self: &Rc<Self>, select_first: bool) {
-        let focused = self.state.borrow().focused_entry();
-        let Some((depth, _, entry)) = focused else {
-            self.move_selection(1);
-            return;
-        };
+    fn activate_focused_with_selection(
+        self: &Rc<Self>,
+        select_first: bool,
+        placement: CursorPlacement,
+    ) {
+        if let Some((depth, _, entry)) = self.focused_or_place_first(placement) {
+            self.activate_entry(entry, Destination::ChildOf(depth), select_first);
+        }
+    }
 
+    fn activate_entry(
+        self: &Rc<Self>,
+        entry: FileEntry,
+        destination: Destination,
+        select_first: bool,
+    ) {
         if self.open_locked_folder(&entry, select_first) {
             return;
         }
-        if entry.is_directory() {
-            if self.is_open_child(depth, &entry.location) {
-                self.focus_child();
+        if !entry.is_directory() {
+            if self.should_extract_on_activate(&entry) {
+                self.emit(BrowserEvent::ExtractRequested { entry });
             } else {
+                self.open_location(entry.location);
+            }
+            return;
+        }
+        match destination {
+            Destination::InPlace => self.navigate_location(entry.location, select_first),
+            Destination::ChildOf(depth) if self.is_open_child(depth, &entry.location) => {
+                self.focus_child();
+            }
+            Destination::ChildOf(depth) => {
                 let selection = load_selection(select_first);
                 self.descend_with_selection(Descent::new(depth, entry.location, selection));
             }
-        } else if self.should_extract_on_activate(&entry) {
-            self.emit(BrowserEvent::ExtractRequested { entry });
-        } else {
-            self.emit(BrowserEvent::OpenRequested {
-                location: entry.location,
-            });
         }
     }
 

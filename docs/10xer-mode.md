@@ -48,10 +48,9 @@ stay saved. While the mode is on they are unused, and those Settings rows show
 
 Leaving the mode clears footer prompts (including typed credentials), chords,
 find highlights, retained filters/search results, a keyboard folder peek,
-any active cross-folder **Space** selection (restoring any previously staged
-default-mode basket), and preview keyboard ownership in every open browser
-window. It leaves an ordinary single-folder filled selection, any Miller column
-already opened, and any open preview intact. Default **Ctrl+F** again follows
+any active cross-folder selection (closing the file basket if open), and preview
+keyboard ownership in every open browser window. It leaves any Miller column
+already opened and any open preview intact. Default **Ctrl+F** again follows
 the saved **Include subfolders** preference; a previous **s** search does not
 force it to recurse.
 
@@ -195,24 +194,30 @@ parent.
 
 ## Selection
 
-In a folder, press **Space** to select the item under the keyboard cursor
-and move down. Open another folder and press **Space** again to add a file
-there. The number in the upper right counts the selection across folders
-and tabs in this window. Click it, press **; b**, or press **Ctrl+Alt+B** to review the
+In a folder, press **Space** (or **Ctrl+click**) to mark an item; **Space**
+also moves the cursor down. Open another folder and mark items there too. The
+number in the upper right counts marked items across folders and tabs in this
+window. Click it or press **; b** to review the
 [file basket](keyboard-navigation.md#file-basket) and see each original folder.
-Return to a selected file and press **Space** to deselect it. While this
-selection is active, visiting another tab shows the window’s marked items
-in the active folder, replacing that pane’s earlier local selection. Other
-panes keep their local selections until you visit them. The header shows
-the count immediately. Opening the basket starts the size calculation.
+Return to a marked file and press **Space** (or **Ctrl+click**) to unmark it.
+While marks are active, visiting another tab projects the window’s marked items
+into the active folder. The header shows the count immediately; opening the
+basket starts the size calculation.
+
+Plain mouse clicks in 10xer folder listings move cursor focus (and apply your
+configured click-to-open and single-click preview behavior) without clearing or
+collapsing marked items. Clicking empty space also preserves marks. Dragging a
+marked item drags the marked items in that pane; dragging an unmarked item drags
+that item alone without disturbing marks. **Ctrl+click**, **Shift+click**, and
+marquee drags edit marks explicitly.
 
 In Columns view, clicking a folder to open it keeps the files you marked
-inside it. To select the folder itself, press **Space** on it. The folder
-then covers its contents, so those files no longer appear separately.
+inside it. To mark the folder itself, press **Space** or **Ctrl+click** on it.
+The folder then covers its contents, so those files no longer appear separately.
 
 **Move to Trash** in a context menu asks for confirmation in every column.
-Right-click a marked item to act on the group or an unmarked item to act
-on that item alone.
+Right-click focuses the row without changing marks: a marked row acts on the
+group, and an unmarked row acts on that item alone.
 
 Press **y** or **Ctrl+C** to copy the group, **x** or **Ctrl+X** to cut it,
 then **p** to paste. Copying or cutting clears the selection and leaves the
@@ -249,10 +254,11 @@ a pointer selection, **Ctrl+A**, **Ctrl+R**, or leaving 10xer mode also end the
 range. In an empty folder **v** / **V**, **Space**, **Ctrl+A**, and **Ctrl+R**
 flash `Nothing to select`.
 
-**v** / **V** are the only way to select a range. Shift+arrow keys and
+**v** / **V** are the keyboard range-selection keys. Shift+arrow keys and
 **Shift+PgUp** / **Shift+PgDn** do nothing in the listing; to select while paging,
 start a range and use **PgUp** / **PgDn** or **Ctrl+D** / **Ctrl+U** /
-**Ctrl+F** / **Ctrl+B**, which extend it like **j** / **k**.
+**Ctrl+F** / **Ctrl+B**, which extend it like **j** / **k**. With the mouse,
+**Shift+click** and marquee drags also select ranges.
 
 ### Escape precedence
 
@@ -309,7 +315,6 @@ cursor or **v** then motion → **y** / **x** → **h** / **l** / **g h** / **g 
 | Key | Action |
 | --- | --- |
 | **y** / **x** | Yank / cut the selection (or the focused item) |
-| **Ctrl+Alt+B** | Review the basket, remove items, or copy or move them together |
 | **p** | Paste. Keep Both is focused on conflicts when that button is offered; otherwise Replace is. |
 | **P** | Paste. Replace is focused on conflicts. **Ctrl+V** does the same. |
 | **Y** / **X** | Clear copy/cut marks and this process's clipboard payload. Does not wipe another application's clipboard. |

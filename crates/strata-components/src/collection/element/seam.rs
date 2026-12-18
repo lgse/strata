@@ -181,12 +181,12 @@ pub enum Intent {
         /// The entry.
         id: EntryId,
     },
-    /// A plain single click on the entry that was already the only one selected: no selection change reports it.
+    /// A plain single click on the sole selection, or on the existing cursor in focus mode.
     Reclicked {
         /// The entry.
         id: EntryId,
     },
-    /// A plain press on blank space, which clears the selection.
+    /// A plain press on blank space.
     BlankPress,
     /// Open the entry in a new tab, or a new window (a middle click).
     OpenInNew {

@@ -56,7 +56,7 @@ impl ColumnState {
         self.type_grouping && !self.location.is_recent_root() && !unsettled_camera
     }
 
-    pub(super) fn first_displayed_entry(&self) -> Option<usize> {
+    pub(crate) fn first_displayed_entry(&self) -> Option<usize> {
         // A type sort already lists the entries in group order.
         if !self.shows_type_groups() || self.preferences.sort_key == SortKey::Type {
             return self.first_visible();

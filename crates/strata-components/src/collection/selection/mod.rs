@@ -162,14 +162,15 @@ pub enum Targets {
 }
 
 /// The gesture the next operation may continue.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum Gesture {
     #[default]
     None,
     /// A run of [`Selection::extend_to`] calls in one mode, from one anchor.
     Extend(Extend),
     /// A marquee between [`Selection::begin_band`] and its end.
-    Band(BandMode),
+    /// A replacement band owns the committed ids until release or cancellation.
+    Band(BandMode, Option<IdSet>),
 }
 
 /// One collection's selection, cursor and anchor, by entry id.
@@ -249,9 +250,10 @@ impl Selection {
         self.members.contains(source, id)
     }
 
-    /// Whether `id` is held in the selection's base, range overlay, or run flips, without consulting an `EntrySource`.
+    /// Whether `id` is held in the selection or a pending gesture, without consulting an `EntrySource`.
     pub fn holds(&self, id: EntryId) -> bool {
         self.members.holds(id)
+            || matches!(&self.gesture, Gesture::Band(_, Some(before)) if before.contains(&id))
     }
 
     /// How many entries are selected.
@@ -271,7 +273,7 @@ impl Selection {
 
     /// Whether a marquee band gesture is open (`begin_band` before its release or cancel).
     pub fn in_band(&self) -> bool {
-        matches!(self.gesture, Gesture::Band(_))
+        matches!(self.gesture, Gesture::Band(..))
     }
 
     /// Whether the current cursor was last left by [`Selection::end_band`] or [`Selection::cancel_band`].
@@ -553,26 +555,34 @@ impl Selection {
     /// Starts a marquee band.
     pub fn begin_band(&mut self, mode: BandMode) -> Changed {
         self.ended_band = false;
-        self.members.commit();
-        self.gesture = Gesture::Band(mode);
+        let provisional = self.set_provisional(false);
         let mut changed = Changed {
-            selection: self.set_provisional(false),
+            selection: provisional,
             ..Changed::NONE
         };
-        if mode == BandMode::Replace {
+        if provisional {
             changed.selection |= self.members.clear();
         }
+        let before = if mode == BandMode::Replace {
+            let ids = self.members.take_ids();
+            changed.selection |= !ids.is_empty();
+            Some(ids)
+        } else {
+            self.members.commit();
+            None
+        };
+        self.gesture = Gesture::Band(mode, before);
         self.finish(changed)
     }
 
     /// Whether a marquee band is open: between `Selection::begin_band` and `Selection::end_band` or `Selection::cancel_band`.
     pub fn is_banding(&self) -> bool {
-        matches!(self.gesture, Gesture::Band(_))
+        matches!(self.gesture, Gesture::Band(..))
     }
 
     /// Applies the entries the band crosses now (indices into `source`) to the selection at press.
     pub fn band<S: EntrySource + ?Sized>(&mut self, source: &S, crossed: &IndexRanges) -> Changed {
-        let Gesture::Band(mode) = self.gesture else {
+        let Gesture::Band(mode, _) = self.gesture else {
             return Changed::NONE;
         };
         let op = match mode {
@@ -597,7 +607,7 @@ impl Selection {
         source: &S,
         direction: BandDirection,
     ) -> Changed {
-        if !matches!(self.gesture, Gesture::Band(_)) {
+        if !matches!(self.gesture, Gesture::Band(..)) {
             return Changed::NONE;
         }
         self.gesture = Gesture::None;
@@ -617,12 +627,19 @@ impl Selection {
 
     /// Ends a band and goes back to the selection at press (Escape during a marquee).
     pub fn cancel_band(&mut self) -> Changed {
-        if !matches!(self.gesture, Gesture::Band(_)) {
+        let Gesture::Band(_, before) = &mut self.gesture else {
             return Changed::NONE;
-        }
+        };
+        let selection = if let Some(ids) = before.take() {
+            let changed = !self.members.equals(&ids);
+            self.members.set_ids(ids);
+            changed
+        } else {
+            self.members.discard_overlay()
+        };
         self.gesture = Gesture::None;
         let changed = Changed {
-            selection: self.members.discard_overlay(),
+            selection,
             ..Changed::NONE
         };
         let changed = self.finish(changed);
@@ -643,6 +660,9 @@ impl Selection {
             return self.finish(changed);
         }
 
+        if let Gesture::Band(_, Some(before)) = &mut self.gesture {
+            before.retain(|&id| source.index_of(id).is_some());
+        }
         changed.selection = self.members.retain_listed(source);
         let removal = self.removal_hint.take();
         match self.cursor {
@@ -709,6 +729,11 @@ impl Selection {
     pub fn relocate(&mut self, from: EntryId, to: EntryId) -> Changed {
         if from == to {
             return Changed::NONE;
+        }
+        if let Gesture::Band(_, Some(before)) = &mut self.gesture
+            && before.remove(&from)
+        {
+            before.insert(to);
         }
         let mut changed = Changed {
             selection: self.members.relocate(from, to),

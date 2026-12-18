@@ -1098,7 +1098,6 @@
   "New tab (tab chord)": "Pestaña nueva (secuencia Pestañas)",
   "Close tab (tab chord)": "Cerrar pestaña (secuencia Pestañas)",
   "Previous tab (tab chord)": "Pestaña anterior (secuencia Pestañas)",
-  "Open file basket (action chord)": "Abrir la cesta de archivos (secuencia de acciones)",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "En los cuadros de texto de varias líneas, %{keys} no empieza una línea nueva ni inserta una tabulación.",
   "%{keys} always works here as well.": "%{keys} también funciona siempre aquí.",
   "Add a key for “%{action}”": "Añadir una tecla para «%{action}»",

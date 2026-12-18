@@ -254,7 +254,13 @@ pub(super) fn step(
         return None;
     };
     let at = (depth, shell::id_of(app, &target.location));
-    (view.rows.select_only)(app, at, tx);
+    if crate::tenxer::focus_pointer_at(app, depth) {
+        if let Some(position) = (view.rows.position)(app, at) {
+            app.browser.place_cursor(depth, position, None);
+        }
+    } else {
+        (view.rows.select_only)(app, at, tx);
+    }
     (view.rows.reveal)(app, at, tx);
     Some(target.location.clone())
 }

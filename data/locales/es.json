@@ -1,8 +1,6 @@
 {
   "Basket": "Cesta",
   "File basket": "Cesta de archivos",
-  "Add to basket": "Añadir a la cesta",
-  "Choose Add to basket from a file or folder’s menu.": "Elige «Añadir a la cesta» en el menú de un archivo o una carpeta.",
   "%{keys} Shortcuts": "%{keys} Atajos",
   "%{keys} categories": "%{keys} categorías",
   "%{keys} close": "%{keys} cerrar",

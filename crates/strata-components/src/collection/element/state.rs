@@ -10,6 +10,7 @@ use rune::{Live, Tx};
 use super::keys::{line_path, viewport_path};
 use super::lines::{Groups, LineMap};
 use super::seam::{Controllers, Hit};
+use crate::collection::pointer::PointerSelection;
 use crate::collection::selection::{Changed, Listing, Position, ScrollMemo, Selection, SyncRule};
 use crate::contract::{EntryId, EntrySource, Point, Rect};
 
@@ -65,6 +66,7 @@ pub struct CollectionState {
     /// Settlement stage for `rest_reload_held` / `rest_moved_in_pending` once `pending` clears.
     pub(super) rest_reload_stage: Cell<ReloadRestStage>,
     pub(super) keyboard: bool,
+    pub(super) pointer_selection: Cell<PointerSelection>,
     pub(super) active: bool,
     pub(super) focused: bool,
     pub(super) context_selection: bool,
@@ -117,6 +119,7 @@ impl Default for CollectionState {
             rest_reload_held: None,
             rest_reload_stage: Cell::new(ReloadRestStage::Waiting),
             keyboard: false,
+            pointer_selection: Cell::default(),
             active: true,
             focused: false,
             context_selection: false,
@@ -251,9 +254,11 @@ impl CollectionState {
         self.context_selection
     }
 
-    /// Whether the collection draws the keyboard cursor outline.
+    /// Whether the collection draws the cursor outline.
     pub fn cursor_shown(&self) -> bool {
-        self.keyboard && self.active && self.focused
+        self.active
+            && self.focused
+            && (self.keyboard || self.pointer_selection.get() == PointerSelection::Focus)
     }
 
     /// Whether rows draw hover and attach entry tooltips now: off after keyboard navigation,

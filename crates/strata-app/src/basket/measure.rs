@@ -100,7 +100,6 @@ pub(super) fn prune_missing_trash(app: &App) {
         .basket
         .items
         .iter()
-        .chain(&app.basket.stashed)
         .filter(|item| crate::clipboard::paths::is_trash(&item.entry.location))
         .map(|item| item.entry.location.clone())
         .collect();

@@ -16,7 +16,8 @@
 {"fs":{"path":"empty-icons","mkdir":true}}
 {"wait":{"entry":"empty-icons"},"message":"the entry 'empty-icons' to appear"}
 {"key":"F5"}
-{"select":{"entry":"empty-icons"}}
+{"click":{"entry":"empty-icons"}}
+{"wait":{"focused":"empty-icons"},"message":"keyboard focus to reach 'empty-icons'"}
 {"key":"o"}
 {"wait":{"directory":"empty-icons"},"message":"the browser to be working in 'empty-icons'"}
 {"settle":{"pane":"empty-icons"}}
@@ -44,14 +45,16 @@
 {"key":"BackSpace"}
 {"wait":{"directory":"$start"},"message":"the browser to be working in '$start'"}
 {"settle":{"pane":"$start"}}
-{"select":{"entry":"documents"}}
+{"click":{"entry":"documents"}}
+{"wait":{"focused":"documents"},"message":"keyboard focus to reach 'documents'"}
 {"key":"i"}
 {"wait":{"peek":true},"message":"i to open the folder peek"}
 {"expect":{"directory":"$start"}}
 {"expect":{"focused":"documents"}}
 {"key":"i"}
 {"wait":{"peek":false},"message":"a second i to close the folder peek"}
-{"select":{"entry":"readme.md"}}
+{"click":{"entry":"readme.md"}}
+{"wait":{"focused":"readme.md"},"message":"keyboard focus to reach 'readme.md'"}
 {"key":"i"}
 {"wait":{"preview":true},"message":"i to open the file preview"}
 {"expect":{"peek":false}}

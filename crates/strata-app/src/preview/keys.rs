@@ -356,7 +356,11 @@ fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) ->
     } else if let Some(view) = shell::shown_view(app)
         && let Some(position) = (view.rows.position)(app, (depth, id))
     {
-        app.browser.preview(depth, position);
+        if crate::tenxer::focus_pointer_at(app, depth) {
+            app.browser.preview_keeping_selection(depth, position);
+        } else {
+            app.browser.preview(depth, position);
+        }
     }
     shell::settle(app, tx);
     Outcome::Ran
@@ -389,11 +393,13 @@ fn preview_or_enter_filtered(
 }
 
 fn enter_folder_from_space(app: &mut App, depth: usize, position: usize, tx: &mut Tx) {
-    if session::browsing_columns(app) {
-        let _ = (depth, position);
-        app.browser.activate_focused();
-    } else {
-        app.browser.activate_focused_in_place();
+    let preserve = crate::tenxer::focus_pointer_at(app, depth);
+    let _ = position;
+    match (session::browsing_columns(app), preserve) {
+        (true, true) => app.browser.activate_focused_keeping_selection(),
+        (true, false) => app.browser.activate_focused(),
+        (false, true) => app.browser.activate_focused_in_place_keeping_selection(),
+        (false, false) => app.browser.activate_focused_in_place(),
     }
     shell::settle(app, tx);
 }

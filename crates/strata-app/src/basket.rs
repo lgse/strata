@@ -13,20 +13,17 @@ use std::{
 
 use rune::Tx;
 use strata_core::model::{FileEntry, Location, MetadataValue};
-use strata_desktop::keys::{
-    Modifiers,
-    bindings::{ADD_TO_BASKET, OPEN_BASKET},
-};
 
 use crate::{
     App,
     chooser::floating,
-    commands::{Action, Call, Holds, Keys, Outcome, Stage},
+    commands::Holds,
     slots::{Later, Part, Place, Scope, Setup, TabKey},
-    transfer,
 };
 
-pub(crate) use selection::{clear_selection, operation_targets, sync_pending, targets, toggle};
+pub(crate) use selection::{
+    clear_selection, on_pane_selection_edit, operation_targets, sync_pending, targets, toggle,
+};
 pub(crate) use view::counter;
 
 struct Item {
@@ -64,11 +61,10 @@ struct Added {
 
 pub(crate) struct Basket {
     items: Vec<Item>,
-    stashed: Vec<Item>,
     next_item_id: u64,
     open: bool,
     mounted: bool,
-    selecting: bool,
+    in_toggle: bool,
     pane: Option<selection::Pane>,
     touched_panes: HashSet<(TabKey, Location)>,
     revision: u64,
@@ -85,11 +81,10 @@ impl Part for Basket {
     fn new(setup: &Setup<'_>) -> Self {
         Self {
             items: Vec::new(),
-            stashed: Vec::new(),
             next_item_id: 0,
             open: false,
             mounted: false,
-            selecting: false,
+            in_toggle: false,
             pane: None,
             touched_panes: HashSet::new(),
             revision: 0,
@@ -107,39 +102,6 @@ impl Part for Basket {
     fn keyboard(app: &App) -> Option<Holds> {
         app.basket.open.then_some(Holds::Modal { field: false })
     }
-
-    const COMMANDS: &'static [Action<App>] = &[
-        Action::new("add-to-basket", add)
-            .command(ADD_TO_BASKET)
-            .keys(&[Keys::at(
-                Stage::FileCommands,
-                &[ADD_TO_BASKET.ignoring(Modifiers::empty())],
-            )
-            .when(|_, at| !at.text() && !at.within("preview"))]),
-        Action::new("open-basket", |app, _, _| {
-            open(app);
-            Outcome::Ran
-        })
-        .command(OPEN_BASKET)
-        .keys(&[Keys::at(
-            Stage::FileCommands,
-            &[OPEN_BASKET.ignoring(Modifiers::empty())],
-        )
-        .when(|_, at| !at.text())]),
-    ];
-}
-
-fn add(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    if app.browser.is_chooser_mode() || crate::shell::preferences(app).tenxer_mode {
-        return Outcome::Declined;
-    }
-    let entries = transfer::selected_entries(app, &call.on);
-    if entries.is_empty() {
-        return Outcome::Declined;
-    }
-    app.basket.extend(entries);
-    refresh_capabilities(app);
-    Outcome::Ran
 }
 
 pub(crate) fn cached_capabilities_map(
@@ -148,25 +110,19 @@ pub(crate) fn cached_capabilities_map(
     app.basket
         .items
         .iter()
-        .chain(&app.basket.stashed)
         .map(|item| (&item.entry.location, item.capabilities))
         .collect()
 }
 
 pub(crate) fn refresh_capabilities(app: &mut App) {
-    if app.basket.items.is_empty() && app.basket.stashed.is_empty() {
+    if app.basket.items.is_empty() {
         return;
     }
     let live = crate::trash::open_folder_capabilities(app);
     if live.is_empty() {
         return;
     }
-    for item in app
-        .basket
-        .items
-        .iter_mut()
-        .chain(app.basket.stashed.iter_mut())
-    {
+    for item in &mut app.basket.items {
         let Some((trash, delete)) =
             crate::trash::lookup_folder_capabilities(&live, &item.entry.location)
         else {
@@ -186,7 +142,7 @@ pub(crate) fn defer_reconcile(app: &mut App) {
 }
 
 pub(crate) fn open(app: &mut App) {
-    if app.browser.is_chooser_mode() {
+    if !crate::shell::preferences(app).tenxer_mode || app.browser.is_chooser_mode() {
         return;
     }
     selection::sync_pending(app);
@@ -196,20 +152,11 @@ pub(crate) fn open(app: &mut App) {
     app.basket.measure();
 }
 
-/// Keeps Default-mode explicit staging separate from 10xer transient Space selection.
-pub(crate) fn on_mode_change(app: &mut App, tenxer: bool) {
-    if tenxer {
-        if !app.basket.selecting && !app.basket.items.is_empty() {
-            app.basket.stashed = std::mem::take(&mut app.basket.items);
-            app.basket.open = false;
-            app.basket.changed();
-        }
-        return;
-    }
-    selection::clear_selection(app);
-    if !app.basket.stashed.is_empty() {
-        app.basket.items = std::mem::take(&mut app.basket.stashed);
-        app.basket.changed();
+pub(crate) fn exit_tenxer(app: &mut App) {
+    if app.basket.is_active() {
+        clear(app);
+    } else if app.basket.open {
+        close(app);
     }
 }
 
@@ -219,7 +166,7 @@ fn close(app: &mut App) {
 }
 
 fn clear(app: &mut App) {
-    if app.basket.selecting {
+    if app.basket.is_active() {
         selection::clear_fills(app);
     }
     app.basket.items.clear();
@@ -235,30 +182,23 @@ pub(super) fn remove_exact(app: &mut App, location: &Location) -> bool {
         return false;
     }
     app.basket.pane = None;
-    if app.basket.selecting {
-        if app.basket.items.is_empty() {
-            selection::clear_fills(app);
-        } else {
-            selection::sync_all_fills(app);
-        }
+    if app.basket.items.is_empty() {
+        selection::clear_fills(app);
+    } else {
+        selection::sync_all_fills(app);
     }
     app.basket.changed();
     true
 }
 
 pub(crate) fn forget_locations(app: &mut App, moved: &[Location]) -> bool {
-    let was_selecting = app.basket.selecting;
-    let active_changed = app.basket.remove_moved(moved);
-    let stashed_changed = remove_moved_from(&mut app.basket.stashed, moved);
-    if !active_changed {
-        return stashed_changed;
+    if !app.basket.remove_moved(moved) {
+        return false;
     }
-    if was_selecting {
-        if app.basket.items.is_empty() {
-            selection::clear_fills(app);
-        } else {
-            selection::sync_all_fills(app);
-        }
+    if app.basket.items.is_empty() {
+        selection::clear_fills(app);
+    } else {
+        selection::sync_all_fills(app);
     }
     app.basket.changed();
     true
@@ -300,7 +240,6 @@ pub(crate) fn broadcast_forget_trash() {
                 .basket
                 .items
                 .iter()
-                .chain(&app.basket.stashed)
                 .filter(|item| crate::clipboard::paths::is_trash(&item.entry.location))
                 .map(|item| item.entry.location.clone())
                 .collect();
@@ -330,18 +269,8 @@ fn choose(app: &mut App, moving: bool) {
 }
 
 impl Basket {
-    pub(crate) fn can_add(&self, entries: &[FileEntry]) -> bool {
-        if self.selecting || entries.is_empty() {
-            return false;
-        }
-        if self.items.is_empty() {
-            return true;
-        }
-        let staged: HashSet<_> = self.items.iter().map(|item| &item.entry.location).collect();
-        let folders = self.folders();
-        entries.iter().any(|entry| {
-            !staged.contains(&entry.location) && !has_ancestor(&entry.location, &folders)
-        })
+    pub(super) fn is_active(&self) -> bool {
+        !self.items.is_empty()
     }
 
     fn folders(&self) -> HashSet<Location> {
@@ -408,7 +337,6 @@ impl Basket {
         self.revision = self.revision.wrapping_add(1);
         if self.items.is_empty() {
             self.open = false;
-            self.selecting = false;
             self.pane = None;
             self.touched_panes.clear();
         }

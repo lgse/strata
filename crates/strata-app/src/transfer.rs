@@ -735,7 +735,7 @@ fn focused_transfer_entries(app: &App) -> Vec<FileEntry> {
         .unwrap_or_default()
 }
 
-pub(crate) fn selected_entries(app: &App, on: &On) -> Vec<FileEntry> {
+fn selected_entries(app: &App, on: &On) -> Vec<FileEntry> {
     match *on {
         On::Row((depth, id)) => menus::context_entries(app, depth, id)
             .map(|(_, entries)| entries)

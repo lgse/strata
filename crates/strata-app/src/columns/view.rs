@@ -8,7 +8,7 @@ use rune::{El, col};
 use strata_components::{
     collection::{
         element::{Collection, RowMarks},
-        pointer::PointerSettings,
+        pointer::{PointerSelection, PointerSettings},
     },
     columns::{ColumnsLabels, ColumnsParts, ColumnsPartsMut, ColumnsView},
     contract::EntryId,
@@ -119,12 +119,18 @@ pub(crate) fn view(app: &App) -> ColumnsView<App> {
     })
     .close_buttons(|app: &App| !shell::preferences(app).tenxer_mode)
     .collection(column_collection)
-    .pointer_settings(|app: &App| {
+    .pointer_for(|app: &App, depth: usize| {
         let chooser = app.browser.is_chooser_mode();
         let modes =
             crate::clicks::for_chooser(crate::clicks::columns(shell::preferences(app)), chooser);
+        let selection = if crate::tenxer::focus_pointer_at(app, depth) {
+            PointerSelection::Focus
+        } else {
+            PointerSelection::Select
+        };
         PointerSettings::default()
             .modes(modes)
+            .selection(selection)
             .rename(!chooser)
             .drags(!chooser)
             .multiple(app.chooser.allows_multiple())

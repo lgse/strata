@@ -1098,7 +1098,6 @@
   "New tab (tab chord)": "新しいタブ（タブのキーシーケンス）",
   "Close tab (tab chord)": "タブを閉じる（タブのキーシーケンス）",
   "Previous tab (tab chord)": "前のタブ（タブのキーシーケンス）",
-  "Open file basket (action chord)": "ファイルのかごを開く（アクションのキーシーケンス）",
   "In text boxes with several lines, %{keys} does not start a new line or insert a tab.": "複数行のテキスト欄では、%{keys} で改行やタブの入力はできません。",
   "%{keys} always works here as well.": "ここでは %{keys} も常に使えます。",
   "Add a key for “%{action}”": "「%{action}」にキーを追加",

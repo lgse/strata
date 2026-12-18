@@ -1,8 +1,6 @@
 {
   "Basket": "Koszyk",
   "File basket": "Koszyk plików",
-  "Add to basket": "Dodaj do koszyka",
-  "Choose Add to basket from a file or folder’s menu.": "Wybierz „Dodaj do koszyka” z menu pliku lub folderu.",
   "%{keys} Shortcuts": "%{keys} Skróty",
   "%{keys} categories": "%{keys} kategorie",
   "%{keys} close": "%{keys} zamknij",

@@ -142,6 +142,7 @@ fn select_all(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
         return Outcome::Declined;
     };
     (view.rows.select_all)(app, depth);
+    crate::basket::on_pane_selection_edit(app, Some(depth));
     Outcome::Ran
 }
 

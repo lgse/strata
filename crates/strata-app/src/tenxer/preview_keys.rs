@@ -30,7 +30,6 @@ const PASSES_THROUGH_PREVIEW: &[Command] = &[
     TEXT_RESET,
     SIDEBAR_FOCUS,
     TENXER_MODE,
-    OPEN_BASKET,
     UNDO,
     REDO,
     MEDIA_PLAY_PAUSE,
