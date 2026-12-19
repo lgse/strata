@@ -405,6 +405,46 @@ fn dnd_rules_activation_row_drag_resize_grip_and_scrollbar() {
 }
 
 #[test]
+fn location_help_keeps_names_on_the_rail_and_leaves_places_alone() {
+    let mut h = Host::new(Look::default());
+    h.places = vec![Place::folder("home", "Home", IconName::Home).description("/home/me")];
+    h.pins = vec![
+        Pin::new("same", "/srv/work").description("/srv/work"),
+        Pin::new("docs", "Docs").description("/srv/docs"),
+        Pin::remote("share", "Work").description("smb://nas/work"),
+    ];
+    h.devices = vec![Device::new("usb", "Backup", IconName::Drive, "/media/usb")];
+    let mut r = Rig::new(h, (460.0, 500.0));
+    let rows = [
+        ("places-pin-same", "/srv/work", "/srv/work"),
+        ("places-pin-docs", "/srv/docs", "Docs — /srv/docs"),
+        (
+            "places-pin-share",
+            "smb://nas/work",
+            "Work — smb://nas/work",
+        ),
+        ("places-device-usb", "/media/usb", "Backup — /media/usb"),
+    ];
+    let hover = |r: &mut Rig, key: &str| {
+        let (x, y) = r.mid(key);
+        r.0.pointer_move(x, y);
+        r.0.frame(DT);
+        r.0.frame(r.0.help_delay + 0.1);
+        r.0.help_tooltip().map(|(text, _)| text.to_owned())
+    };
+    for (key, path, _) in rows {
+        assert_eq!(hover(&mut r, key).as_deref(), Some(path));
+    }
+    assert!(hover(&mut r, "places-place-home").is_none());
+
+    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
+    r.settle(40);
+    for (key, _, help) in rows {
+        assert_eq!(hover(&mut r, key).as_deref(), Some(help));
+    }
+}
+
+#[test]
 fn dividers_focus_tenxer_pending_rail_and_zero_pins_drop_zone() {
     let mut h = Host::new(Look::default());
     h.pins.clear();
