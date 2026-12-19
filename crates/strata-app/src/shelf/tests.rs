@@ -1138,6 +1138,45 @@ fn shelf_footer_captures_all_staged_rows_and_stays_in_place() {
     );
 }
 
+fn wait_for_shelf_checks(host: &mut Offscreen) {
+    assert!(host.run_until(PATIENCE, |h| {
+        let shelf = &h.app().shelf;
+        shelf.items.iter().all(|item| !shelf.checking(item.id))
+    }));
+}
+
+/// Drop the source watches after the last check, simulating a missed notification.
+fn stop_watching_shelf(host: &mut Offscreen) {
+    wait_for_shelf_checks(host);
+    assert_eq!(focused(host).as_deref(), Some(LIST_KEY));
+    host.app_mut().shelf.refresh = Default::default();
+}
+
+#[test]
+fn drawer_uses_the_rebound_refresh_shortcut() {
+    hosted_with(
+        MODULE,
+        "list",
+        "tenxer_mode = true\n[keymap.tenxer]\nrefresh = [\"F7\"]\n".into(),
+        "drawer_uses_the_rebound_refresh_shortcut",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("todo.txt");
+            focus_folder(&mut host, &root.path().join("archive"));
+            super::add_locations(host.app_mut(), vec![Location::local(&file)]);
+            wait_added(&mut host);
+            show_or_hide(&mut host);
+            stop_watching_shelf(&mut host);
+            fs::remove_file(file).unwrap();
+            press(&mut host, Key::Function(5), Mods::default());
+            wait_for_shelf_checks(&mut host);
+            assert_eq!(names(&host), ["todo.txt"]);
+            press(&mut host, Key::Function(7), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| names(h).is_empty()));
+        },
+    );
+}
+
 #[test]
 fn edit_refreshes_shelf_description_and_total_after_navigation() {
     hosted_tenxer(
@@ -1163,9 +1202,16 @@ fn edit_refreshes_shelf_description_and_total_after_navigation() {
             assert!(host.run_until(PATIENCE, |h| shows(h, 5)));
             fs::write(&file, [1; 35]).unwrap();
             assert!(host.run_until(PATIENCE, |h| shows(h, 35)));
+            stop_watching_shelf(&mut host);
             fs::write(&file, "").unwrap();
+            key(&mut host, "b");
+            press(&mut host, Key::Function(5), Mods::default());
+            assert_eq!(flash(&host).as_deref(), Some("Unknown chord"));
+            wait_for_shelf_checks(&mut host);
+            assert!(shows(&host, 35));
             press(&mut host, Key::Function(5), Mods::default());
             assert!(host.run_until(PATIENCE, |h| shows(h, 0)));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
             show_or_hide(&mut host);
             fs::write(&file, "abc").unwrap();
             show_or_hide(&mut host);

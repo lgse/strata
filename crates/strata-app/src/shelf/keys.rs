@@ -5,11 +5,11 @@
 use rune::Tx;
 use strata_core::i18n::{count, tr};
 use strata_desktop::keys::{
-    self as key_catalog, Command, KeyPress, Keys, Map, Modifiers,
+    self as key_catalog, Command, KeyPress, Keys, Map, Modifiers, SHORTCUT_MODIFIERS,
     bindings::{
         BACKSPACE, DOWN, ENTER_ANY_SHIFT, ESCAPE_ANY_SHIFT, FOCUS_NEXT, FOCUS_PREVIOUS, LEFT,
-        MOVE_TO_TRASH, SHELF, SHELF_ADD, SHELF_COPY_HERE, SHELF_COPY_TO, SHELF_EMPTY, SHELF_ENTER,
-        SHELF_MOVE_HERE, SHELF_MOVE_TO, SPACE, UP,
+        MOVE_TO_TRASH, REFRESH, SHELF, SHELF_ADD, SHELF_COPY_HERE, SHELF_COPY_TO, SHELF_EMPTY,
+        SHELF_ENTER, SHELF_MOVE_HERE, SHELF_MOVE_TO, SPACE, UP,
     },
 };
 
@@ -138,8 +138,12 @@ fn choose(app: &mut App, moving: bool, tx: &mut Tx) {
 }
 
 /// A 10xer key while the drawer has the keyboard. `None` leaves the key to the window's own
-/// shortcuts; `Declined` hands it to the drawer's list or the button under focus.
+/// shortcuts; `Declined` lets later commands or the focused widget handle it.
 pub(crate) fn in_drawer(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    // The browser's Refresh command also rechecks every shelf source.
+    if press.is(REFRESH.ignoring(SHORTCUT_MODIFIERS)) {
+        return Some(Outcome::Declined);
+    }
     let held = press.modifiers();
     if held.intersects(Modifiers::CONTROL_MASK | Modifiers::ALT_MASK | Modifiers::SUPER_MASK) {
         return None;
