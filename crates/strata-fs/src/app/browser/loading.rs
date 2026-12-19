@@ -310,7 +310,7 @@ impl Browser {
             false => self.note_listing_unfinished(depth, refused),
         }
         for (watched, change) in deltas {
-            self.handle_directory_change(depth, &watched, change);
+            self.replay_directory_change(depth, &watched, change);
         }
         if let Some(location) = self.location_at(depth).filter(|location| {
             failed
