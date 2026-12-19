@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use std::{fs, path::Path};
+use std::{
+    cell::Cell,
+    fs,
+    path::Path,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use rune::{Key, Mods};
 use strata_components::{
@@ -774,6 +780,141 @@ fn drawer_buttons_keep_the_second_shelf_key() {
         chord(&mut host, "b l");
         assert!(in_files(&host) && !super::is_open(host.app()));
     });
+}
+
+fn stall_first_lookup(
+    host: &mut Offscreen,
+    locations: Vec<Location>,
+    budget: Duration,
+) -> Rc<Cell<bool>> {
+    let started = Rc::new(Cell::new(false));
+    let signal = started.clone();
+    let first = locations[0].clone();
+    let metadata = super::admission::Metadata {
+        budget,
+        query: async move |loc| {
+            if loc == first {
+                signal.set(true);
+                std::future::pending::<()>().await;
+            }
+            strata_fs::adapters::query_file_entry(loc).await
+        },
+    };
+    let offered = locations.into_iter().map(|loc| (loc, None)).collect();
+    assert!(super::admission::enqueue_with(
+        host.app_mut(),
+        offered,
+        None,
+        metadata
+    ));
+    started
+}
+
+#[test]
+fn a_metadata_timeout_releases_later_drops() {
+    hosted_tenxer("a_metadata_timeout_releases_later_drops", |mut host| {
+        let root = fixture();
+        let path = |name: &str| Location::local(root.path().join(name));
+        let started =
+            stall_first_lookup(&mut host, vec![path("documents/notes.txt")], Duration::ZERO);
+        super::add_locations(host.app_mut(), vec![path("pictures/photo.txt")]);
+        wait_added(&mut host);
+        assert!(started.get());
+        assert!(crate::error_dialog::shown_details(host.app()).is_some());
+        assert_eq!(names(&host), ["photo.txt"]);
+        assert!(super::snapshot(host.app()).is_some());
+    });
+}
+
+#[test]
+fn forgetting_one_lookup_preserves_its_siblings_and_submission_order() {
+    hosted_tenxer(
+        "forgetting_one_lookup_preserves_its_siblings_and_submission_order",
+        |mut host| {
+            let root = fixture();
+            let path = |name: &str| Location::local(root.path().join(name));
+            std::os::unix::fs::symlink("documents", root.path().join("alias")).unwrap();
+            let first = path("alias/notes.txt");
+            let last = path("pictures/photo.txt");
+            let started = stall_first_lookup(
+                &mut host,
+                vec![
+                    first.clone(),
+                    path("todo.txt"),
+                    path("documents/report.md"),
+                    path("readme.md"),
+                ],
+                PATIENCE * 2,
+            );
+            super::add_locations(host.app_mut(), vec![last.clone()]);
+            assert!(host.run_until(PATIENCE, |h| started.get()
+                && h.app().shelf.pending.finished(&last)));
+            assert!(names(&host).is_empty());
+            assert!(super::forget_locations(
+                host.app_mut(),
+                &[path("documents")]
+            ));
+            assert!(!host.app().shelf.pending.contains(&first));
+            wait_added(&mut host);
+            assert_eq!(names(&host), ["todo.txt", "readme.md", "photo.txt"]);
+            assert!(crate::error_dialog::shown_details(host.app()).is_none());
+        },
+    );
+}
+
+#[test]
+fn forgetting_the_head_drains_ready_drops_without_another_completion() {
+    hosted_tenxer(
+        "forgetting_the_head_drains_ready_drops_without_another_completion",
+        |mut host| {
+            let root = fixture();
+            let path = |name: &str| Location::local(root.path().join(name));
+            let first = path("documents/notes.txt");
+            let last = path("pictures/photo.txt");
+            let started = stall_first_lookup(&mut host, vec![first.clone()], PATIENCE * 2);
+            super::add_locations(host.app_mut(), vec![last.clone()]);
+            assert!(host.run_until(PATIENCE, |h| started.get()
+                && h.app().shelf.pending.finished(&last)));
+            host.runtime().update_if(shell::settle);
+            assert!(names(&host).is_empty());
+            assert!(super::forget_locations(host.app_mut(), &[first]));
+            host.runtime().update_if(shell::settle);
+            assert_eq!(names(&host), ["photo.txt"]);
+            assert!(super::snapshot(host.app()).is_some());
+        },
+    );
+}
+
+#[test]
+fn forgetting_a_queued_completion_cannot_claim_a_new_reservation() {
+    hosted_tenxer(
+        "forgetting_a_queued_completion_cannot_claim_a_new_reservation",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("todo.txt");
+            let location = Location::local(&file);
+            super::add_locations(host.app_mut(), vec![location.clone()]);
+            // Dispatch GLib only, leaving the completed result in the window inbox.
+            let deadline = Instant::now() + PATIENCE;
+            while !host.app().shelf.pending.finished(&location) {
+                assert!(Instant::now() < deadline);
+                host.wait_glib(Duration::from_millis(5));
+            }
+            let mut old = super::Departures::default();
+            old.record(std::slice::from_ref(&location));
+            assert!(old.apply(host.app_mut()));
+            assert!(!host.app().shelf.pending.any());
+            fs::rename(&file, root.path().join("saved")).unwrap();
+            fs::write(&file, "replacement").unwrap();
+            super::add_locations(host.app_mut(), vec![location]);
+            assert!(!old.apply(host.app_mut()));
+            host.runtime().update_if(shell::settle);
+            assert!(names(&host).is_empty() && host.app().shelf.pending.any());
+            wait_added(&mut host);
+            assert_eq!(names(&host), ["todo.txt"]);
+            assert_eq!(host.app().shelf.items[0].size.unwrap().bytes(), 11);
+        },
+    );
 }
 
 #[test]

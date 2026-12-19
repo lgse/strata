@@ -2,12 +2,15 @@
 
 use crate::{App, shell, slots::TabKey};
 use gio::prelude::CancellableExt;
-use std::collections::HashMap;
-use std::collections::{HashSet, VecDeque};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet, VecDeque},
+    rc::Rc,
+    time::Duration,
+};
 use strata_core::model::{FileEntry, Location};
-use strata_fs::adapters::query_file_entry;
 use strata_fs::{
-    adapters::probes,
+    adapters::{mount_lanes, probes, query_file_entry},
     services::{ExpectedSources, Proof},
 };
 
@@ -18,89 +21,169 @@ pub(super) struct Pending {
 
 struct Batch {
     id: u64,
-    reserved: HashSet<Location>,
+    reserved: Reservations,
     task: glib::JoinHandle<()>,
+    cancel: gio::Cancellable,
     ready: Option<Vec<Candidate>>,
     tab: TabKey,
-    cancel: gio::Cancellable,
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        self.task.abort();
+    }
+}
+
+// The worker and the window share reservations until the result reaches the inbox.
+// Only an unlisted entry needs its own cancellable, while reading its metadata.
+type Reservations = Rc<RefCell<HashMap<Location, Reservation>>>;
+
+struct Reservation {
+    hint: Option<FileEntry>,
+    key: Option<Location>,
+    lookup: Option<gio::Cancellable>,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if let Some(cancel) = &self.lookup {
+            cancel.cancel();
+        }
+    }
 }
 
 impl Pending {
     pub(super) fn contains(&self, loc: &Location) -> bool {
-        self.queue.iter().any(|b| b.reserved.contains(loc))
+        self.queue
+            .iter()
+            .any(|b| b.reserved.borrow().contains_key(loc))
     }
+
     pub(super) fn any(&self) -> bool {
         !self.queue.is_empty()
     }
 
     pub(super) fn clear(&mut self) -> bool {
         let was_pending = self.any();
-        for batch in self.queue.drain(..) {
-            batch.cancel.cancel();
-            batch.task.abort();
-        }
+        self.queue.clear();
         was_pending
     }
 
-    pub(super) fn forget(&mut self, moved: &super::Departures) {
-        for batch in &mut self.queue {
-            batch.reserved.retain(|loc| !moved.affects(loc, batch.id));
-        }
+    pub(super) fn forget(&mut self, moved: &super::Departures) -> bool {
+        let mut changed = false;
+        self.queue.retain(|batch| {
+            let mut reserved = batch.reserved.borrow_mut();
+            let before = reserved.len();
+            reserved.retain(|loc, entry| {
+                !moved.affects(loc, batch.id)
+                    && entry
+                        .key
+                        .as_ref()
+                        .is_none_or(|key| !moved.affects(key, batch.id))
+            });
+            changed |= before != reserved.len();
+            !reserved.is_empty()
+        });
+        changed
     }
-}
 
-impl Drop for Pending {
-    fn drop(&mut self) {
-        self.clear();
+    pub(super) fn ready(&self) -> bool {
+        self.queue
+            .front()
+            .is_some_and(|batch| batch.ready.is_some())
+    }
+
+    #[cfg(test)]
+    pub(super) fn finished(&self, loc: &Location) -> bool {
+        self.queue.iter().any(|batch| {
+            batch.reserved.borrow().contains_key(loc) && batch.task.source().is_destroyed()
+        })
     }
 }
 
 type Candidate = (FileEntry, probes::Source);
 
-async fn resolve(
-    locations: Vec<Location>,
-    mut hints: HashMap<Location, FileEntry>,
-    expected: Option<ExpectedSources>,
-    cancel: gio::Cancellable,
-) -> Vec<Candidate> {
-    let answers = probes::sources(&locations, &cancel).await;
-    let mut entries = Vec::new();
-    for (loc, result) in locations.into_iter().zip(answers) {
-        let Ok(mut source) = result else {
-            continue;
-        };
-        if let Some(guards) = &expected
-            && !guards
-                .get(&loc)
-                .is_some_and(|old| old.proof(&source.expected) == Proof::Same)
-        {
-            continue;
-        }
-        let entry = if let Some(entry) = source.entry.take().or_else(|| hints.remove(&loc)) {
-            entry
-        } else {
-            let Ok(entry) = query_file_entry(loc.clone()).await else {
-                continue;
-            };
-            let Some(Ok(check)) = probes::sources(std::slice::from_ref(&loc), &cancel)
+pub(super) struct Metadata<F> {
+    pub(super) query: F,
+    pub(super) budget: Duration,
+}
+
+impl<F: AsyncFn(Location) -> Result<FileEntry, glib::Error>> Metadata<F> {
+    async fn lookup(
+        &self,
+        loc: &Location,
+        source: &probes::Source,
+        reserved: &Reservations,
+    ) -> Option<FileEntry> {
+        let cancel = reserved
+            .borrow_mut()
+            .get_mut(loc)?
+            .lookup
+            .insert(gio::Cancellable::new())
+            .clone();
+        let work = async {
+            let entry = (self.query)(loc.clone()).await.ok()?;
+            let check = probes::sources(std::slice::from_ref(loc), &cancel)
                 .await
-                .pop()
-            else {
-                continue;
-            };
-            if check.expected.proof(&source.expected) != Proof::Same {
-                continue;
-            }
-            entry
+                .pop()?
+                .ok()?;
+            (check.expected.proof(&source.expected) == Proof::Same).then_some(entry)
         };
-        if entry.location == loc
-            && entry.is_symbolic_link() == source.expected.link
-            && (entry.is_directory() && !entry.is_symbolic_link()) == source.expected.folder
-        {
-            entries.push((entry, source));
-        }
+        let result = gio::CancellableFuture::new(work, cancel.clone()).await;
+        reserved.borrow_mut().get_mut(loc)?.lookup = None;
+        result.ok().flatten()
     }
-    entries
+
+    async fn resolve(
+        self,
+        mut locations: Vec<Location>,
+        reserved: Reservations,
+        expected: Option<ExpectedSources>,
+        cancel: gio::Cancellable,
+    ) -> Vec<Candidate> {
+        locations.retain(|loc| reserved.borrow().contains_key(loc));
+        let answers = probes::sources(&locations, &cancel).await;
+        let mut sources: Vec<_> = locations
+            .into_iter()
+            .zip(answers)
+            .filter_map(|(loc, result)| {
+                let mut source = result.ok()?;
+                if let Some(guards) = &expected
+                    && guards.get(&loc)?.proof(&source.expected) != Proof::Same
+                {
+                    return None;
+                }
+                let mut held = reserved.borrow_mut();
+                let reservation = held.get_mut(&loc)?;
+                if source.expected.key != loc {
+                    reservation.key = Some(source.expected.key.clone());
+                }
+                source.entry = source.entry.or(reservation.hint.take());
+                Some((loc, source))
+            })
+            .collect();
+
+        // A single deadline covers all follow-up queries and identity rechecks.
+        // Dropping the query cancels its GIO work. Keep completed and listed entries.
+        let _ = glib::future_with_timeout(self.budget, async {
+            for (loc, source) in &mut sources {
+                if source.entry.is_none() {
+                    source.entry = self.lookup(loc, source, &reserved).await;
+                }
+            }
+        })
+        .await;
+        sources.into_iter().filter_map(candidate).collect()
+    }
+}
+
+fn candidate((loc, mut source): (Location, probes::Source)) -> Option<Candidate> {
+    let entry = source.entry.take()?;
+    (entry.location == loc
+        && entry.is_symbolic_link() == source.expected.link
+        && (entry.is_directory() && !entry.is_symbolic_link()) == source.expected.folder)
+        .then_some((entry, source))
 }
 
 pub(super) fn enqueue(
@@ -108,27 +191,48 @@ pub(super) fn enqueue(
     offered: Vec<(Location, Option<FileEntry>)>,
     expected: Option<ExpectedSources>,
 ) -> bool {
+    enqueue_with(
+        app,
+        offered,
+        expected,
+        Metadata {
+            query: query_file_entry,
+            budget: mount_lanes::NOT_RESPONDING_AFTER,
+        },
+    )
+}
+
+pub(super) fn enqueue_with(
+    app: &mut App,
+    offered: Vec<(Location, Option<FileEntry>)>,
+    expected: Option<ExpectedSources>,
+    metadata: Metadata<impl AsyncFn(Location) -> Result<FileEntry, glib::Error> + 'static>,
+) -> bool {
     if app.browser.is_chooser_mode() {
         return false;
     }
     let tab = shell::tabs::shown_tab(app);
     let later = app.shelf.later.downgrade();
     let pending = &mut app.shelf.pending;
-    let mut reserved = HashSet::new();
-    let mut hints = HashMap::new();
+    let mut reserved = HashMap::new();
     let mut locations = Vec::new();
     let staged: HashSet<_> = app.shelf.items.iter().map(|i| &i.entry.location).collect();
     for (loc, hint) in offered {
         if crate::clipboard::paths::is_trash(&loc)
             || pending.contains(&loc)
             || staged.contains(&loc)
-            || !reserved.insert(loc.clone())
+            || reserved.contains_key(&loc)
         {
             continue;
         }
-        if let Some(entry) = hint {
-            hints.insert(loc.clone(), entry);
-        }
+        reserved.insert(
+            loc.clone(),
+            Reservation {
+                hint,
+                key: None,
+                lookup: None,
+            },
+        );
         locations.push(loc);
     }
     if locations.is_empty() {
@@ -137,8 +241,10 @@ pub(super) fn enqueue(
     let id = super::next_admission();
     let cancel = gio::Cancellable::new();
     let worker = cancel.clone();
+    let reserved = Rc::new(RefCell::new(reserved));
+    let held = Rc::clone(&reserved);
     let task = glib::MainContext::default().spawn_local(async move {
-        let entries = resolve(locations, hints, expected, worker).await;
+        let entries = metadata.resolve(locations, held, expected, worker).await;
         if let Some(later) = later.upgrade() {
             later.then(move |app, tx| finish(app, id, entries, tx));
             crate::host::queues::wake_pending();
@@ -160,24 +266,22 @@ fn finish(app: &mut App, id: u64, entries: Vec<Candidate>, tx: &mut rune::Tx) ->
         return false;
     };
     batch.ready = Some(entries);
-    while app
-        .shelf
-        .pending
-        .queue
-        .front()
-        .is_some_and(|b| b.ready.is_some())
-    {
-        let Some(batch) = app.shelf.pending.queue.pop_front() else {
+    drain(app, tx)
+}
+
+pub(super) fn drain(app: &mut App, tx: &mut rune::Tx) -> bool {
+    let ready = app.shelf.pending.ready();
+    while app.shelf.pending.ready() {
+        let Some(mut batch) = app.shelf.pending.queue.pop_front() else {
             break;
         };
-        if batch.reserved.is_empty() {
-            continue;
-        }
+        let reserved = batch.reserved.borrow();
         let items: Vec<_> = batch
             .ready
+            .take()
             .unwrap_or_default()
             .into_iter()
-            .filter(|(e, _)| batch.reserved.contains(&e.location))
+            .filter(|(e, _)| reserved.contains_key(&e.location))
             .map(|(entry, source)| {
                 super::Item::new(
                     (batch.id, shell::fresh_id(app)),
@@ -187,7 +291,7 @@ fn finish(app: &mut App, id: u64, entries: Vec<Candidate>, tx: &mut rune::Tx) ->
                 )
             })
             .collect();
-        let failed = items.len() < batch.reserved.len();
+        let failed = items.len() < reserved.len();
         let added = app.shelf.add_items(items);
         if added > 0 {
             app.shelf.changed();
@@ -200,5 +304,5 @@ fn finish(app: &mut App, id: u64, entries: Vec<Candidate>, tx: &mut rune::Tx) ->
             }
         }
     }
-    true
+    ready
 }

@@ -555,14 +555,19 @@ impl Departures {
 
     fn apply(&self, app: &mut App) -> bool {
         let shelf = &mut app.shelf;
-        shelf.pending.forget(self);
+        let cancelled = shelf.pending.forget(self);
+        if cancelled && shelf.pending.ready() {
+            // Measurement can report a departure without a Tx. The inbox supplies
+            // one even when every remaining worker has already finished.
+            shelf.later.then(admission::drain);
+        }
         let before = shelf.items.len();
         shelf.items.retain(|item| {
             !self.affects(&item.entry.location, item.admission)
                 && !self.affects(&item.expected.key, item.admission)
         });
         if shelf.items.len() == before {
-            return false;
+            return cancelled;
         }
         shelf.changed();
         true
@@ -597,11 +602,12 @@ pub(crate) fn broadcast_forget_locations(moved: &[Location]) {
                 let batch = Rc::clone(&batch);
                 later.then(move |app, tx| {
                     let here = drawer::has_keys(app, tx);
-                    let removed = batch.apply(app);
-                    if removed && here {
+                    let before = app.shelf.items.len();
+                    let changed = batch.apply(app);
+                    if here && app.shelf.items.len() < before {
                         drawer::keep_keys(app, tx);
                     }
-                    removed
+                    changed
                 });
             });
             crate::host::queues::wake_pending();
