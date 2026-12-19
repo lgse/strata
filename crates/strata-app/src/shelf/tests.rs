@@ -742,3 +742,23 @@ fn drawer_buttons_keep_the_second_shelf_key() {
         assert!(in_files(&host) && !super::is_open(host.app()));
     });
 }
+
+#[test]
+fn empty_revokes_even_a_queued_drop_on_an_empty_shelf() {
+    hosted_tenxer(
+        "empty_revokes_even_a_queued_drop_on_an_empty_shelf",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            let path = |s: &str| Location::local(root.path().join(s));
+            host.runtime().update(|app, _| {
+                super::add_locations(app, vec![path("documents/notes.txt")]);
+                assert!(super::empty(app));
+                super::add_locations(app, vec![path("pictures/photo.txt")]);
+            });
+            assert!(host.run_until(PATIENCE, |h| !h.app().shelf.pending.any()));
+            assert_eq!(names(&host), ["photo.txt"]);
+            assert!(!staged(&host, &root.path().join("documents/notes.txt")));
+        },
+    );
+}

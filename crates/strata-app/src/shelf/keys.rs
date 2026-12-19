@@ -40,8 +40,10 @@ fn chord_rows(app: &App, tx: &Tx) -> Vec<(String, String)> {
             step(SHELF_MOVE_HERE, "Move shelf here"),
             step(SHELF_COPY_TO, "Copy shelf to…"),
             step(SHELF_MOVE_TO, "Move shelf to…"),
-            step(SHELF_EMPTY, "Empty the shelf"),
         ]);
+    }
+    if !app.shelf.items.is_empty() || app.shelf.pending.any() {
+        rows.push(step(SHELF_EMPTY, "Empty the shelf"));
     }
     let drawer_action = if toggle_closes(app, tx) {
         "Close the shelf"

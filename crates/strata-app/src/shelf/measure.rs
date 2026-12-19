@@ -5,12 +5,9 @@ use strata_core::{
     i18n::{file_size, tr},
     model::{Location, MetadataValue},
 };
-use strata_fs::adapters::{
-    directory_summary::summarize_directory, gio_file_for_location, query_file_entry,
-};
+use strata_fs::adapters::{directory_summary::summarize_directory, gio_file_for_location};
 
-use super::{Shelf, add, forget_locations};
-use crate::{App, slots::Later};
+use super::{Shelf, forget_locations};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Size {
@@ -99,24 +96,6 @@ async fn measure(location: &Location, folder: bool) -> Measured {
             missing: error.matches(gio::IOErrorEnum::NotFound),
         },
     }
-}
-
-/// Asks each of `locations` what it is and puts those that answer on the shelf.
-pub(super) fn add_queried(later: &Later<App>, locations: Vec<Location>) {
-    let later = later.downgrade();
-    glib::MainContext::default().spawn_local(async move {
-        let mut entries = Vec::with_capacity(locations.len());
-        for location in locations {
-            if let Ok(entry) = query_file_entry(location).await {
-                entries.push(entry);
-            }
-        }
-        if !entries.is_empty()
-            && let Some(later) = later.upgrade()
-        {
-            later.then(move |app, _| add(app, entries).added > 0);
-        }
-    });
 }
 
 impl Shelf {

@@ -6,6 +6,7 @@
 //! selection is never the shelf, and adding to one leaves the other alone. The drawer at the
 //! window's trailing edge lists it; rows drag out of the drawer and files drag in.
 
+mod admission;
 mod drawer;
 mod keys;
 mod measure;
@@ -119,6 +120,7 @@ pub(crate) struct Shelf {
     drawer: ShelfState,
     /// A drag the shelf would take is over the header's pill.
     counter_hover: bool,
+    pending: admission::Pending,
     measure_generation: u64,
     later: Later<App>,
     measurement: Option<glib::JoinHandle<()>>,
@@ -136,6 +138,7 @@ impl Part for Shelf {
             staged: HashSet::new(),
             drawer: ShelfState::new(),
             counter_hover: false,
+            pending: admission::Pending::default(),
             measure_generation: 0,
             later: setup.later.clone(),
             measurement: None,
@@ -261,7 +264,7 @@ pub(crate) fn add_locations(app: &mut App, locations: Vec<Location>) -> Added {
     let unknown: Vec<Location> = unknown.into_iter().filter_map(Result::err).collect();
     let added = add(app, known);
     if !unknown.is_empty() {
-        measure::add_queried(&app.shelf.later, unknown);
+        admission::enqueue(app, unknown);
     }
     added
 }
@@ -302,7 +305,8 @@ fn take_out_targets(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn empty(app: &mut App) -> bool {
-    if app.shelf.items.is_empty() {
+    let pending = app.shelf.pending.clear();
+    if app.shelf.items.is_empty() && !pending {
         return false;
     }
     app.shelf.items.clear();
@@ -453,6 +457,7 @@ pub(crate) fn can_add(app: &App, entries: &[FileEntry]) -> bool {
 
 /// Lets go of what was at `moved`: it was moved, renamed or removed.
 pub(crate) fn forget_locations(app: &mut App, moved: &[Location]) -> bool {
+    app.shelf.pending.forget(moved);
     if !app.shelf.remove_moved(moved) {
         return false;
     }
