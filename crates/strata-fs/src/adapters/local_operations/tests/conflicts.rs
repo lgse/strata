@@ -47,6 +47,54 @@ fn taking(path: &Path) -> fs_quirks::Racer {
 }
 
 #[test]
+fn guarded_replace_cannot_redirect_its_own_destination() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (root, src, dst) = dirs()?;
+    let _q = fq_at(
+        root.path(),
+        Quirks {
+            trash: fs_quirks::Trash::Unsupported,
+            ..Quirks::default()
+        },
+    );
+    let other = root.path().join("other");
+    fs::create_dir(&other)?;
+    let alias = dst.join("link");
+    symlink(".", &alias)?;
+    symlink(&other, src.join("link"))?;
+    for (folder, data) in [(&src, "new"), (&dst, "old"), (&other, "unrelated")] {
+        fs::write(folder.join("x"), data)?;
+    }
+    let items: Vec<_> = ["link", "x"]
+        .map(|name| paste_item(src.join(name), TC::ReplaceExisting))
+        .into();
+    let locations: Vec<_> = items.iter().map(|item| item.source.clone()).collect();
+    let captured = block_on(super::super::probes::sources(
+        &locations,
+        &gio::Cancellable::new(),
+    ));
+    let mut request = paste_req(86, &alias, items, true);
+    request.expected = Some(Arc::new(
+        locations
+            .into_iter()
+            .zip(
+                captured
+                    .into_iter()
+                    .map(|answer| answer.expect("staged source").expected),
+            )
+            .collect(),
+    ));
+    let events = paste_settled(request);
+    assert_eq!(fs::read(other.join("x"))?, b"unrelated");
+    assert_eq!(fs::read_link(&alias)?, Path::new("."));
+    assert_eq!(fs::read_link(src.join("link"))?, other);
+    assert_eq!(fs::read(src.join("x"))?, b"new");
+    assert_eq!(fs::read(dst.join("x"))?, b"old");
+    assert!(events.iter().any(|e| matches!(e, OperationEvent::TransferFailed {completed_locations, ..} if completed_locations.is_empty())));
+    Ok(())
+}
+
+#[test]
 fn conflict_decisions_ordering_mixed_choices_and_confirmed_names() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     // 1. FailIfExists runs before ReplaceExisting and aborts without touching replace.txt.

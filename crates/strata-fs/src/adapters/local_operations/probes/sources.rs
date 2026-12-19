@@ -347,15 +347,25 @@ pub async fn validate_sources(
 
 async fn resolved_destination(
     location: &Location,
-    avoid: Arc<HashSet<PathBuf>>,
-) -> Result<Location, glib::Error> {
+    conflicts: &[OsString],
+    mut avoid: HashSet<PathBuf>,
+) -> Result<(Location, HashSet<PathBuf>), glib::Error> {
     let Some(path) = location.native_path() else {
-        return Ok(location.clone());
+        return Ok((location.clone(), avoid));
     };
     let folder = path.to_owned();
+    let names = conflicts.to_vec();
     bounded(mount_lanes::run(path, Class::Interactive, move |_| {
         let real = folder.canonicalize().ok()?;
-        independent_folder(&folder, &real, &avoid).then_some(Location::local(real))
+        // A replaced link can be part of the route to the destination itself.
+        // Include all conflict targets before checking either side's traversal.
+        avoid.extend(names.iter().map(|name| real.join(name)));
+        if real.ancestors().any(|p| avoid.contains(p))
+            || !independent_folder(&folder, &real, &avoid)
+        {
+            return None;
+        }
+        Some((Location::local(real), avoid))
     }))
     .await
     .and_then(Result::ok)
@@ -369,34 +379,21 @@ pub(in crate::adapters::local_operations) async fn validate_batch(
     destination: Option<(&Location, &[OsString])>,
     cancel: &gio::Cancellable,
 ) -> Result<(), glib::Error> {
-    let mut avoid = Arc::new(
-        locations
-            .iter()
-            .filter_map(|loc| expected.get(loc))
-            .filter(|old| old.folder || old.link)
-            .filter_map(|old| old.key.native_path().map(Path::to_owned))
-            .collect::<HashSet<_>>(),
-    );
+    let mut avoid = locations
+        .iter()
+        .filter_map(|loc| expected.get(loc))
+        .filter(|old| old.folder || old.link)
+        .filter_map(|old| old.key.native_path().map(Path::to_owned))
+        .collect();
     let mut keys = HashSet::new();
     if let Some((folder, names)) = destination {
-        let resolved = resolved_destination(folder, avoid.clone()).await?;
-        if resolved
-            .native_path()
-            .is_some_and(|path| path.ancestors().any(|p| avoid.contains(p)))
-        {
-            return Err(source_error());
-        }
-        // Replacing or merging a destination can also break another item's
-        // access path. Check these names before the first sibling moves.
+        let resolved;
+        (resolved, avoid) = resolved_destination(folder, names, avoid).await?;
         for name in names {
-            let target = resolved.child(name).ok_or_else(source_error)?;
-            if let Some(path) = target.native_path() {
-                Arc::make_mut(&mut avoid).insert(path.to_owned());
-            }
-            keys.insert(target);
+            keys.insert(resolved.child(name).ok_or_else(source_error)?);
         }
     }
-    let current = probe_sources(locations, cancel, avoid).await;
+    let current = probe_sources(locations, cancel, Arc::new(avoid)).await;
     for (loc, answer) in locations.iter().zip(current) {
         let old = expected.get(loc).ok_or_else(source_error)?;
         let now = answer.map_err(|_| source_error())?;
