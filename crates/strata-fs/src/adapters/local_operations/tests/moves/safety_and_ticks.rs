@@ -5,6 +5,66 @@ use std::sync::{Condvar, Mutex, atomic::AtomicUsize};
 use super::*;
 
 #[test]
+fn guarded_replace_preserves_other_sources_and_their_access_paths() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for through_link in [false, true] {
+        let (root, src, dst) = dirs()?;
+        let _q = fq_at(
+            root.path(),
+            Quirks {
+                trash: fq::Trash::Unsupported,
+                ..Quirks::default()
+            },
+        );
+        let incoming = src.join("holder");
+        let holder = dst.join("holder");
+        if through_link {
+            fs::write(&incoming, b"new")?;
+            symlink(&src, &holder)?;
+        } else {
+            fs::create_dir(&incoming)?;
+            fs::create_dir(&holder)?;
+        }
+        let alias = root.path().join("alias");
+        symlink(&holder, &alias)?;
+        let nested = alias.join("child");
+        let first = src.join("first");
+        fs::write(&nested, b"nested")?;
+        fs::write(&first, b"first")?;
+        let items = vec![
+            paste_item(&first, TC::FailIfExists),
+            paste_item(&incoming, TC::ReplaceExisting),
+            paste_item(&nested, TC::ReplaceExisting),
+        ];
+        let locations: Vec<_> = items.iter().map(|i| i.source.clone()).collect();
+        let captured = block_on(super::super::super::probes::sources(
+            &locations,
+            &gio::Cancellable::new(),
+        ));
+        let mut request = paste_req(85, &dst, items, true);
+        request.expected = Some(Arc::new(
+            locations
+                .into_iter()
+                .zip(
+                    captured
+                        .into_iter()
+                        .map(|answer| answer.expect("source").expected),
+                )
+                .collect(),
+        ));
+        let events = paste_events(request);
+        assert!(events.iter().any(|e| matches!(e,
+            OperationEvent::TransferFailed { completed_locations, .. } if completed_locations.is_empty()
+        )));
+        assert_eq!(fs::read(&first)?, b"first");
+        assert_eq!(fs::read(&nested)?, b"nested");
+        assert!(incoming.exists());
+        assert!(!dst.join("first").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn cross_volume_move_safety_changes_rewrites_and_swaps() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     // 1. Deletes every copied entry (folder with hardlinks/symlink/FIFO, standalone symlink & FIFO).

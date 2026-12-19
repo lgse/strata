@@ -336,7 +336,40 @@ pub async fn validate_sources(
     destination: Option<&Location>,
     cancel: &gio::Cancellable,
 ) -> Result<(), glib::Error> {
-    let avoid = Arc::new(
+    validate_batch(
+        expected,
+        locations,
+        destination.map(|d| (d, &[][..])),
+        cancel,
+    )
+    .await
+}
+
+async fn resolved_destination(
+    location: &Location,
+    avoid: Arc<HashSet<PathBuf>>,
+) -> Result<Location, glib::Error> {
+    let Some(path) = location.native_path() else {
+        return Ok(location.clone());
+    };
+    let folder = path.to_owned();
+    bounded(mount_lanes::run(path, Class::Interactive, move |_| {
+        let real = folder.canonicalize().ok()?;
+        independent_folder(&folder, &real, &avoid).then_some(Location::local(real))
+    }))
+    .await
+    .and_then(Result::ok)
+    .flatten()
+    .ok_or_else(source_error)
+}
+
+pub(in crate::adapters::local_operations) async fn validate_batch(
+    expected: &ExpectedSources,
+    locations: &[Location],
+    destination: Option<(&Location, &[OsString])>,
+    cancel: &gio::Cancellable,
+) -> Result<(), glib::Error> {
+    let mut avoid = Arc::new(
         locations
             .iter()
             .filter_map(|loc| expected.get(loc))
@@ -344,12 +377,30 @@ pub async fn validate_sources(
             .filter_map(|old| old.key.native_path().map(Path::to_owned))
             .collect::<HashSet<_>>(),
     );
-    let current = probe_sources(locations, cancel, avoid.clone()).await;
     let mut keys = HashSet::new();
+    if let Some((folder, names)) = destination {
+        let resolved = resolved_destination(folder, avoid.clone()).await?;
+        if resolved
+            .native_path()
+            .is_some_and(|path| path.ancestors().any(|p| avoid.contains(p)))
+        {
+            return Err(source_error());
+        }
+        // Replacing or merging a destination can also break another item's
+        // access path. Check these names before the first sibling moves.
+        for name in names {
+            let target = resolved.child(name).ok_or_else(source_error)?;
+            if let Some(path) = target.native_path() {
+                Arc::make_mut(&mut avoid).insert(path.to_owned());
+            }
+            keys.insert(target);
+        }
+    }
+    let current = probe_sources(locations, cancel, avoid).await;
     for (loc, answer) in locations.iter().zip(current) {
         let old = expected.get(loc).ok_or_else(source_error)?;
         let now = answer.map_err(|_| source_error())?;
-        if old.proof(&now.expected) != Proof::Same || !keys.insert(&old.key) {
+        if old.proof(&now.expected) != Proof::Same || !keys.insert(old.key.clone()) {
             return Err(source_error());
         }
     }
@@ -360,24 +411,6 @@ pub async fn validate_sources(
             {
                 return Err(source_error());
             }
-        }
-    }
-    if let Some(path) = destination.and_then(Location::native_path) {
-        let folder = path.to_owned();
-        let resolved = bounded(mount_lanes::run(path, Class::Interactive, move |_| {
-            let real = folder.canonicalize().ok()?;
-            independent_folder(&folder, &real, &avoid).then_some(real)
-        }))
-        .await
-        .and_then(Result::ok)
-        .flatten()
-        .ok_or_else(source_error)?;
-        if keys
-            .iter()
-            .filter_map(|key| key.native_path())
-            .any(|p| resolved.starts_with(p))
-        {
-            return Err(source_error());
         }
     }
     cancel.set_error_if_cancelled()

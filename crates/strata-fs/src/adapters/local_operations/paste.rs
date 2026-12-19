@@ -84,13 +84,14 @@ async fn prepare(
         .map(|item| gio_file_for_location(&item.source))
         .collect::<Vec<_>>();
     // GIO simplifies ".." lexically. Checking the whole batch here keeps even
-    // earlier siblings in place if the native worker would see another source.
+    // earlier siblings in place if the native worker would see another path.
     if request.expected.is_some()
-        && request
-            .items
-            .iter()
-            .zip(&sources)
-            .any(|(item, source)| native_path(source).as_deref() != item.source.native_path())
+        && (native_path(&destination).as_deref() != request.destination.native_path()
+            || request
+                .items
+                .iter()
+                .zip(&sources)
+                .any(|(item, source)| native_path(source).as_deref() != item.source.native_path()))
     {
         report_unsized(&request, &emit, &probes::source_error(), affected_locations);
         return None;
@@ -143,10 +144,15 @@ async fn prepare(
     .await;
     if let Some(expected) = &request.expected {
         let locations: Vec<_> = request.items.iter().map(|i| i.source.clone()).collect();
-        if let Err(error) = probes::validate_sources(
+        let batch = (&request, targets.as_slice(), duplicate.as_slice());
+        let conflicts: Vec<_> = targets_of(batch, TransferConflict::ReplaceExisting)
+            .chain(targets_of(batch, TransferConflict::Merge))
+            .filter_map(transfer_source_name)
+            .collect();
+        if let Err(error) = probes::validate_batch(
             expected,
             &locations,
-            Some(&request.destination),
+            Some((&request.destination, &conflicts)),
             &cancellable,
         )
         .await
