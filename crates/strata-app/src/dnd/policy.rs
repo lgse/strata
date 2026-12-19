@@ -292,9 +292,51 @@ impl FileDrop {
 }
 
 /// A drop that will commit, with the files it moves or copies.
+#[derive(Clone)]
+pub(crate) struct DropSources {
+    pub(crate) locations: Vec<Location>,
+    pub(crate) expected: Option<strata_fs::services::ExpectedSources>,
+}
+
+impl From<Vec<Location>> for DropSources {
+    fn from(locations: Vec<Location>) -> Self {
+        Self {
+            locations,
+            expected: None,
+        }
+    }
+}
+
+pub(crate) fn dropped_sources(data: &DropData) -> Option<DropSources> {
+    let locations = dropped_locations(data)?;
+    let expected = data
+        .local
+        .as_ref()
+        .and_then(|p| p.context::<strata_fs::services::ExpectedSources>())
+        .cloned();
+    if let Some(map) = &expected {
+        let payload = data.local.as_ref()?;
+        if payload.uris.len() != locations.len()
+            || locations.len() != map.len()
+            || locations
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != map.len()
+            || !locations.iter().all(|loc| map.contains_key(loc))
+        {
+            return None;
+        }
+    }
+    Some(DropSources {
+        locations,
+        expected,
+    })
+}
+
 struct Commit {
     destination: Location,
-    sources: Vec<Location>,
+    sources: DropSources,
     before: Option<BeforeCommit>,
 }
 
@@ -349,11 +391,11 @@ pub(crate) fn commit(app: &mut App, drop: FileDrop, dropped: &Dropped, tx: &mut 
         }
         return content::commit(app, destination, content, tx);
     }
-    let Some(sources) = dropped_locations(&dropped.data) else {
+    let Some(mut sources) = dropped_sources(&dropped.data) else {
         return false;
     };
-    let sources = transferable_drop_sources(&destination, &sources);
-    if sources.is_empty() {
+    sources.locations = transferable_drop_sources(&destination, &sources.locations);
+    if sources.locations.is_empty() {
         return false;
     }
     let commit = Commit {
@@ -365,7 +407,7 @@ pub(crate) fn commit(app: &mut App, drop: FileDrop, dropped: &Dropped, tx: &mut 
     if choices.settled() {
         return commit_unknown_volume(app, commit, choices.unknown, tx);
     }
-    if !choices.possible(&commit.sources) {
+    if !choices.possible(&commit.sources.locations) {
         return false;
     }
     resolve_with_volume_lookup(app, commit, choices.same, tx);
@@ -379,7 +421,8 @@ fn commit_unknown_volume(
     unknown: ActionInput,
     tx: &mut Tx,
 ) -> bool {
-    let Some(action) = choose_action(unknown).filter(|&a| can_commit_action(a, &commit.sources))
+    let Some(action) =
+        choose_action(unknown).filter(|&a| can_commit_action(a, &commit.sources.locations))
     else {
         return false;
     };
@@ -407,7 +450,7 @@ fn resolve_with_volume_lookup(app: &mut App, mut commit: Commit, base: ActionInp
         shell::settle(app, tx);
         return;
     }
-    let query = DropVolumeQuery::new(&destination, &sources);
+    let query = DropVolumeQuery::new(&destination, &sources.locations);
     let volumes = app
         .dnd
         .volumes
@@ -433,7 +476,7 @@ fn resolve_with_volume_lookup(app: &mut App, mut commit: Commit, base: ActionInp
 
 fn apply_resolved_lookup(
     app: &mut App,
-    (destination, sources): (Location, Vec<Location>),
+    (destination, sources): (Location, DropSources),
     base: ActionInput,
     relation: FsVolumeRelation,
 ) {
@@ -443,7 +486,8 @@ fn apply_resolved_lookup(
         dnd_volume(relation),
         base.cross_device,
     );
-    if let Some(action) = choose_action(input).filter(|&a| can_commit_action(a, &sources)) {
+    if let Some(action) = choose_action(input).filter(|&a| can_commit_action(a, &sources.locations))
+    {
         apply_drop_action(app, destination, sources, (action, relation));
     }
 }
@@ -451,7 +495,7 @@ fn apply_resolved_lookup(
 pub(crate) fn apply_drop_action(
     app: &mut App,
     destination: Location,
-    sources: Vec<Location>,
+    sources: DropSources,
     (action, relation): (DropAction, FsVolumeRelation),
 ) {
     match action {

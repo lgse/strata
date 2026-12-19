@@ -33,13 +33,13 @@ pub(crate) fn cross_volume_drop_description(volume: VolumeRelation) -> &'static 
 
 struct Queued {
     destination: Location,
-    sources: Vec<Location>,
+    sources: crate::dnd::DropSources,
     volume: VolumeRelation,
 }
 
 struct Shown {
     destination: Location,
-    sources: Vec<Location>,
+    sources: crate::dnd::DropSources,
     volume: VolumeRelation,
     generation: u64,
     pending: bool,
@@ -103,10 +103,11 @@ fn open_next(app: &mut App) -> bool {
 pub(crate) fn prompt(
     app: &mut App,
     destination: Location,
-    sources: Vec<Location>,
+    sources: impl Into<crate::dnd::DropSources>,
     volume: VolumeRelation,
 ) {
-    if sources.is_empty() {
+    let sources = sources.into();
+    if sources.locations.is_empty() {
         return;
     }
     let dialog = &mut app.drop_dialog;
@@ -192,7 +193,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let key = format!("drop-confirm-{}", shown.generation);
     let subtitle = rust_i18n::t!(
         "%{items} to %{destination}",
-        items = count("items", shown.sources.len()),
+        items = count("items", shown.sources.locations.len()),
         destination = conflict_dialog::compact_display_path(&shown.destination)
     )
     .into_owned();

@@ -932,3 +932,32 @@ fn edit_refreshes_shelf_description_and_total_after_navigation() {
         },
     );
 }
+
+#[test]
+fn a_shelf_drag_remembers_its_sources_through_ask(){
+    use strata_components::contract::dnd::{DragPayload,DropData};
+    hosted_tenxer("a_shelf_drag_remembers_its_sources_through_ask",|mut host|{
+        let root=fixture();
+        let path=root.path().join("todo.txt");
+        let dest=root.path().join("archive");
+        focus_folder(&mut host,root.path());
+        focus_entry(&mut host,"todo.txt");
+        chord(&mut host,"b b");
+        let snapshot=super::snapshot(host.app()).unwrap();
+        let mut payload=DragPayload::new(snapshot.ids,vec![local_uri(&path).unwrap()]).with_context(snapshot.expected);
+        let drop_sources=|payload|crate::dnd::dropped_sources(&DropData::new(Vec::new()).local(payload));
+        let sources=drop_sources(payload.clone()).unwrap();
+        payload.uris[0]=local_uri(&root.path().join("readme.md")).unwrap();
+        assert!(drop_sources(payload).is_none());
+        super::empty(host.app_mut());
+        host.runtime().update(|app,_|crate::drop_dialog::prompt(app,Location::local(&dest),sources,strata_fs::services::VolumeRelation::Different));
+        idle(&mut host);
+        assert!(crate::drop_dialog::is_open(host.app()));
+        fs::rename(&path,root.path().join("saved")).unwrap();
+        fs::write(&path,"replacement").unwrap();
+        press(&mut host,Key::Enter,Mods::default());
+        assert!(host.run_until(PATIENCE,|h|crate::error_dialog::shown_details(h.app()).is_some()));
+        assert_eq!(fs::read(path).unwrap(),b"replacement");
+        assert!(!dest.join("todo.txt").exists());
+    });
+}

@@ -153,10 +153,21 @@ pub fn choose_action(input: ActionInput) -> Option<DropAction> {
     Some(action)
 }
 
+/// Opaque application data, kept alive by the local drag and never encoded into MIME data.
+#[derive(Clone, Debug)]
+struct LocalData(std::sync::Arc<dyn std::any::Any + Send + Sync>);
+impl PartialEq for LocalData {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for LocalData {}
+
 /// What a drag from a collection carries: entry ids for the in-process fast path, plus the URIs to offer other apps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DragPayload {
+    context: Option<LocalData>,
     /// The dragged entries, for a drop in this process.
     pub entries: Vec<EntryId>,
     /// The same entries as URIs (`file:///…` for local files), for other apps.
@@ -169,10 +180,20 @@ impl DragPayload {
     /// A drag of `entries`, offered outside as `uris`, allowing copy and move.
     pub fn new(entries: Vec<EntryId>, uris: Vec<String>) -> Self {
         Self {
+            context: None,
             entries,
             uris,
             actions: DropActions::COPY | DropActions::MOVE,
         }
+    }
+
+    pub fn with_context<T: Send + Sync + 'static>(mut self, value: T) -> Self {
+        self.context = Some(LocalData(std::sync::Arc::new(value)));
+        self
+    }
+
+    pub fn context<T: 'static>(&self) -> Option<&T> {
+        self.context.as_ref()?.0.downcast_ref()
     }
 
     /// The same drag, allowing `actions`.

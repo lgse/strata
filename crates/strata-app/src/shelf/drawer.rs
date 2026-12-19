@@ -11,7 +11,7 @@ use strata_core::i18n::{count, tr};
 use strata_desktop::keys::Active;
 use strata_kit::icons::IconName;
 
-use super::{PART, add_locations, close, empty, leave, reveal, take_out, transfer_here};
+use super::{PART, close, empty, leave, reveal, take_out, transfer_here};
 use crate::{App, buttons, commands, dnd, menus, shell};
 
 const COUNTER_KEY: &str = "header-shelf";
@@ -122,18 +122,22 @@ fn changed(app: &mut App, intent: ShelfIntent, tx: &mut Tx) {
         ShelfIntent::Empty => empty(app),
         ShelfIntent::TakeOut(ids) => take_out(app, &ids) > 0,
         ShelfIntent::BeginDrag(ids, _) => {
-            let items = app.shelf.items.iter();
-            let dragged = items.filter(|item| ids.contains(&item.id));
-            let entries: Vec<_> = dragged.map(|item| item.entry.clone()).collect();
-            if entries.len() != ids.len() {
+            let dragged = app
+                .shelf
+                .items
+                .iter()
+                .filter(|item| ids.contains(&item.id) && item.verified);
+            let snapshot = super::Snapshot::capture(dragged);
+            if snapshot.entries.len() != ids.len() {
+                super::unavailable(app);
                 return;
             }
-            dnd::begin_entries(app, entries, 1.0, tx);
+            dnd::begin_shelf(app, snapshot, tx);
             false
         }
         ShelfIntent::Dropped(dropped) => {
-            if let Some(locations) = dnd::dropped_locations(&dropped.data) {
-                add_locations(app, locations);
+            if let Some(sources) = dnd::dropped_sources(&dropped.data) {
+                super::add_drop(app, sources);
             }
             false
         }
@@ -170,8 +174,8 @@ pub(super) fn drop_action(app: &App, offer: &DropOffer, _: Mods) -> Option<DropA
 fn counter_zone() -> DropZone<App> {
     DropZone::new(|app: &mut App, dropped, tx: &mut Tx| {
         app.shelf.counter_hover = false;
-        if let Some(locations) = dnd::dropped_locations(&dropped.data) {
-            add_locations(app, locations);
+        if let Some(sources) = dnd::dropped_sources(&dropped.data) {
+            super::add_drop(app, sources);
         }
         shell::settle(app, tx);
     })

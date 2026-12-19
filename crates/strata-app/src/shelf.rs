@@ -281,7 +281,13 @@ fn add(app: &mut App, entries: Vec<FileEntry>, tx: &mut Tx) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn add_locations(app: &mut App, locations: Vec<Location>) {
+    add_drop(app, locations.into());
+}
+
+fn add_drop(app: &mut App, sources: crate::dnd::DropSources) {
+    let locations = sources.locations;
     let offered = locations
         .into_iter()
         .map(|loc| {
@@ -289,7 +295,7 @@ pub(crate) fn add_locations(app: &mut App, locations: Vec<Location>) {
             (loc, hint)
         })
         .collect();
-    admission::enqueue(app, offered, None);
+    admission::enqueue(app, offered, sources.expected);
 }
 
 /// The entry an open folder lists at `location`.

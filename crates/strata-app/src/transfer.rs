@@ -867,11 +867,13 @@ enum PreparedTransfer {
 pub(crate) fn start_drop_transfer(
     app: &mut App,
     destination: Location,
-    sources: Vec<Location>,
+    sources: impl Into<crate::dnd::DropSources>,
     move_sources: bool,
 ) {
     let reveal = shell::preferences(app).open_folder_after_drop;
-    let request = TransferRequest::new(destination, sources, move_sources);
+    let sources = sources.into();
+    let mut request = TransferRequest::new(destination, sources.locations, move_sources);
+    request.expected = sources.expected;
     begin_transfer_request(app, request.revealing(reveal));
 }
 
