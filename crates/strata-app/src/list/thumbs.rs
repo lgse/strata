@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::Cell, ops::Range, time::Duration};
+use std::{
+    cell::Cell,
+    hash::{DefaultHasher, Hash, Hasher},
+    ops::Range,
+    time::Duration,
+};
 
 use rune::Tx;
 use strata_components::{
-    collection::element::Slot,
+    collection::element::{RowCx, Slot},
     contract::{EntryId, EntrySource},
-    thumbnails::{Step, ThumbnailStore, icon_slot},
+    thumbnails::{CornerBadge, Step, ThumbnailStore, icon_slot},
 };
 use strata_kit::{look::Look, slots::collection::row_icon_box};
 
@@ -64,15 +69,35 @@ impl Thumbs {
                 !app.filter.pane.shows()
                     && app.list.thumbs.is_deferring(app.list.table.is_dragging())
             })
-            .badge(
-                crate::file_providers::badge_version,
-                crate::file_providers::badge_pixels,
-            )
+            .corner_badge(corner_badge_version, corner_badge)
             .into()
     }
     pub(super) fn cancel(&mut self, tickets: &[strata_components::thumbnails::Ticket]) {
         self.viewer.cancel(tickets);
     }
+}
+
+fn corner_badge_version(app: &App, rcx: &RowCx<'_>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    crate::file_providers::badge_version(app, rcx.entry.id).hash(&mut hasher);
+    if !app.filter.pane.shows() {
+        app.list
+            .single
+            .pane
+            .listing()
+            .map_or(0, |listing| app.plugins.annotation_rev(listing.location()))
+            .hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn corner_badge(app: &App, rcx: &RowCx<'_>) -> Option<CornerBadge> {
+    let item = (!app.filter.pane.shows())
+        .then(|| app.list.single.pane.listing())
+        .flatten()
+        .and_then(|listing| crate::plugins::annotations::ui::item_at(app, listing, rcx.index));
+    let provider = crate::file_providers::badge_pixels(app, rcx.entry.id);
+    crate::plugins::annotations::ui::resolve_corner_badge(&app.look, item, provider)
 }
 
 /// Where entry `id` of the folder shown is in the browser.

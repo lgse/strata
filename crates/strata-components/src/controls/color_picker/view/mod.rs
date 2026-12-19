@@ -14,8 +14,8 @@ use super::value::Srgba;
 use super::words::PickerWords;
 use crate::contract::Point;
 
-pub(super) type Get<S> = fn(&S) -> &ColorPickerState;
-pub(super) type GetMut<S> = fn(&mut S) -> &mut ColorPickerState;
+pub(super) type Get<S> = Rc<dyn Fn(&S) -> &ColorPickerState>;
+pub(super) type GetMut<S> = Rc<dyn Fn(&mut S) -> &mut ColorPickerState>;
 type Report<S> = Rc<dyn Fn(&mut S, Srgba, ColorChange, &mut Tx)>;
 type Menu<S> = Rc<dyn Fn(&mut S, Point, &mut Tx) -> bool>;
 type Closed<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
@@ -79,7 +79,7 @@ impl<S> Clone for Wire<S> {
     fn clone(&self) -> Self {
         Wire {
             button_key: self.button_key.clone(),
-            get_mut: self.get_mut,
+            get_mut: self.get_mut.clone(),
             report: self.report.clone(),
             closed: self.closed.clone(),
         }
@@ -161,11 +161,24 @@ pub struct ColorPicker<S> {
 }
 
 impl<S: 'static> ColorPicker<S> {
-    pub fn new(key: impl Into<String>, get: Get<S>, get_mut: GetMut<S>) -> Self {
+    pub fn new(
+        key: impl Into<String>,
+        get: fn(&S) -> &ColorPickerState,
+        get_mut: fn(&mut S) -> &mut ColorPickerState,
+    ) -> Self {
+        Self::new_with(key, get, get_mut)
+    }
+
+    /// Variant for dynamically keyed pickers whose state lives in a collection or map.
+    pub fn new_with(
+        key: impl Into<String>,
+        get: impl Fn(&S) -> &ColorPickerState + 'static,
+        get_mut: impl Fn(&mut S) -> &mut ColorPickerState + 'static,
+    ) -> Self {
         ColorPicker {
             key: key.into(),
-            get,
-            get_mut,
+            get: Rc::new(get),
+            get_mut: Rc::new(get_mut),
             label: None,
             words: PickerWords::default(),
             rows: Vec::new(),
@@ -223,7 +236,7 @@ impl<S: 'static> ColorPicker<S> {
     fn wire(&self) -> Wire<S> {
         Wire {
             button_key: Rc::from(format!("{}-button", self.key)),
-            get_mut: self.get_mut,
+            get_mut: self.get_mut.clone(),
             report: self.report.clone(),
             closed: self.closed.clone(),
         }

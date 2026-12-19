@@ -1,0 +1,11 @@
+diff --git a/data/plugins/strata.git-status/init.luau b/data/plugins/strata.git-status/init.luau
+--- a/data/plugins/strata.git-status/init.luau
++++ b/data/plugins/strata.git-status/init.luau
+@@ -406,6 +406,7 @@
+ end
+ 
+ function M.annotate_directory(ctx: DirectoryAnnotateCtx): DirectoryAnnotation?
++	do return nil end
+ 	local style = build_render_style(ctx.config)
+ 	local show_ignored = cfg_bool(ctx.config, "show_ignored", true)
+ 	local show_branch_pill = cfg_bool(ctx.config, "show_branch_pill", true)

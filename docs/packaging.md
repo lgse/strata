@@ -108,6 +108,14 @@ The FileManager1 service starts Strata with `--gapplication-service`, and the
 FileChooser portal backend service starts it with `--portal`. Keep those service
 arguments when adapting the activation commands for a package.
 
+## Bundled plugins
+
+Strata's first-party plugins are not compiled into the binary. A release build reads them from `../share/strata/plugins` relative to its executable and then from `$XDG_DATA_DIRS/strata/plugins`; it never reads a source checkout. Every way of installing Strata must therefore install the whole `data/plugins` tree there (`/usr/share/strata/plugins` under a `/usr` prefix) with directories `0755` and files `0644`, from the same release as the binary: each manifest declares the plugin API version it needs, and a binary rejects plugins newer than it supports. Without the tree the bundled plugins are absent, including Git status and Tailscale SFTP, which are enabled by default.
+
+- The release archive carries the tree as `plugins/`. `install.sh` and the in-app updater replace `<prefix>/share/strata/plugins` with it, so files of a plugin removed in a later release do not remain, and `uninstall.sh` removes it.
+- The AUR packages copy the archive's `plugins/` to `/usr/share/strata/plugins`. Releases published before bundled plugins have no such directory and produce a package without them. Drop the conditional once the oldest release either package pins carries it.
+- The COPR spec and `package.nix` copy `data/plugins` from the source they build.
+
 ## Nix
 
 `flake.nix` exposes `packages.<system>.default` for `x86_64-linux` and `aarch64-linux`, built from `package.nix` with `nix build`, `nix run`, or a flake input in a NixOS or Home Manager configuration; the README shows the user-facing steps. Unlike the AUR packages it compiles from source, with `STRATA_UPDATER=disabled`, without the unfree `rar` feature unless `rarSupport = true`, and with the [sandbox runtime paths](preview-sandbox.md#packaging-non-fhs-runtimes) and `STRATA_TRUSTED_COMMAND_PATH` embedded so bubblewrap and the preview helpers come from the package closure rather than a system profile. `nix flake check` builds the package; the Rust test suite is not run inside the Nix build because it needs the isolated test environment described in [testing.md](testing.md).

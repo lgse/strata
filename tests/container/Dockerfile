@@ -11,14 +11,15 @@ FROM package-indexes AS runtime
 # drops it refuses to exec, even with no new privileges: it is removed.
 RUN sh /opt/strata-install-packages.sh install \
         bubblewrap ca-certificates cairo cantarell-fonts dbus diffutils ffmpeg \
-        fontconfig gdk-pixbuf2 gobject-introspection-runtime gvfs imagemagick \
-        libheif libx11 libxcursor libxi libxkbcommon libxkbcommon-x11 libxrandr \
-        pango poppler-glib python-gobject strace sway vulkan-swrast wayland \
-        xorg-xwayland \
+        fontconfig gdk-pixbuf2 git gobject-introspection-runtime gvfs \
+        imagemagick libheif libx11 libxcursor libxi libxkbcommon \
+        libxkbcommon-x11 libxrandr pango poppler-glib python-gobject strace \
+        sway vulkan-swrast wayland xorg-xwayland \
     && rm -rf /var/cache/pacman/pkg/* \
     && setcap -r /usr/bin/sway \
     && test -f /usr/lib/gio/modules/libgioremote-volume-monitor.so \
-    && command -v cmp >/dev/null
+    && command -v cmp >/dev/null \
+    && command -v git >/dev/null
 
 ARG TEST_UID=1000
 ARG TEST_GID=1000

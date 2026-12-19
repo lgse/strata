@@ -274,6 +274,9 @@ jobs:
           cp data/portal/* "dist/$package/portal/"
           mkdir -p "dist/$package/udiskie"
           cp data/udiskie/* "dist/$package/udiskie/"
+          cp -R data/plugins "dist/$package/plugins"
+          find "dist/$package/plugins" -type d -exec chmod 755 {} +
+          find "dist/$package/plugins" -type f -exec chmod 644 {} +
           install -m 644 data/io.github.lgse.Strata.desktop "dist/$package/"
           install -m 644 data/io.github.lgse.Strata.FileManager1.service "dist/$package/"
           install -m 644 data/icons/scalable/apps/io.github.lgse.Strata.svg "dist/$package/"

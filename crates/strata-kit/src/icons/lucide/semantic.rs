@@ -105,6 +105,7 @@ pub(super) const fn index(name: IconName) -> usize {
         // Status.
         IconName::Info => i::STRATA_INFO,
         IconName::Warning => i::STRATA_TRIANGLE_ALERT,
+        IconName::Exclamation => i::STRATA_KIT_EXCLAMATION,
         IconName::Error => i::STRATA_X,
         IconName::Success => i::STRATA_CIRCLE_CHECK,
         IconName::ListChecks => i::STRATA_LIST_CHECKS,
@@ -127,6 +128,7 @@ pub(super) const fn index(name: IconName) -> usize {
         IconName::Smartphone => i::STRATA_SMARTPHONE,
         IconName::GitBranch => i::STRATA_GIT_BRANCH,
         IconName::Blocks => i::STRATA_BLOCKS,
+        IconName::Puzzle => i::STRATA_KIT_PUZZLE,
         IconName::StrataLogo => i::STRATA_LOGO,
 
         // Media.

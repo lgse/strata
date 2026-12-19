@@ -13,6 +13,7 @@ use crate::{
         ForeignLabelStep, ForeignStep, HttpRequestsStep, HttpStep, LaunchStep, PortalOpenStep,
         PortalResponseStep, Relaunch, ZipCryptoStep,
     },
+    plugin_step::PluginStep,
     protocol,
     runner_steps::{EachStep, LogStep, ProcStep},
     scenario::Scenario,
@@ -607,6 +608,11 @@ pub(crate) fn check_step(step: &Value) -> Result<(), String> {
     if step.get("proc").is_some() {
         let parsed: ProcStep = serde_json::from_value(step.clone())
             .map_err(|error| format!("invalid proc step: {error}"))?;
+        return parsed.check();
+    }
+    if step.get("plugin").is_some() {
+        let parsed: PluginStep = serde_json::from_value(step.clone())
+            .map_err(|error| format!("invalid plugin step: {error}"))?;
         return parsed.check();
     }
     if step.get("fs").is_some() {
