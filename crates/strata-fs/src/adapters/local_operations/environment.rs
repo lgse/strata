@@ -24,7 +24,12 @@ use std::{
 pub(super) trait FsEnvironment: Send + Sync {
     fn can_trash(&self, path: &Path) -> bool;
     /// GLib's own result: `Ok(false)` is a failure without an error (GLib #4060).
-    fn trash(&self, path: &Path, cancellable: &gio::Cancellable) -> Result<bool, glib::Error>;
+    fn trash(
+        &self,
+        path: &Path,
+        cancellable: &gio::Cancellable,
+        revalidate: &dyn Fn() -> Result<(), glib::Error>,
+    ) -> Result<bool, glib::Error>;
     fn mount_type(&self, fd: BorrowedFd<'_>) -> Option<(MountType, MountSite)>;
     fn folder_mount(&self, path: &Path, id: Option<u64>) -> Option<(u64, MountType)>;
     fn watch(
@@ -63,11 +68,17 @@ impl FsEnvironment for System {
         unsafe_code,
         reason = "gio-rs asserts that FALSE always carries an error, which GLib #4060 breaks"
     )]
-    fn trash(&self, path: &Path, cancellable: &gio::Cancellable) -> Result<bool, glib::Error> {
+    fn trash(
+        &self,
+        path: &Path,
+        cancellable: &gio::Cancellable,
+        revalidate: &dyn Fn() -> Result<(), glib::Error>,
+    ) -> Result<bool, glib::Error> {
         use glib::translate::{ToGlibPtr, from_glib_full};
 
         assert_off_main_thread();
         let file = gio::File::for_path(path);
+        revalidate()?;
         let mut error = std::ptr::null_mut();
         // SAFETY: file and cancellable outlive the call, and error is a valid out-pointer.
         let trashed = unsafe {

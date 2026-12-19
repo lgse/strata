@@ -2,6 +2,171 @@
 
 use super::*;
 
+fn assert_guarded_failure(events: &[OperationEvent]) {
+    assert!(trashed_items(events).is_empty());
+    assert!(matches!(
+        events.last(),
+        Some(OperationEvent::CompletedWithErrors {
+            deleted_locations,
+            retryable_locations,
+            has_non_retryable_failures: true,
+            blocker: None,
+            ..
+        }) if deleted_locations.is_empty() && retryable_locations.is_empty()
+    ));
+}
+
+#[test]
+fn checked_trash_refuses_an_unverifiable_remote_id_at_dispatch() {
+    use crate::services::{ExpectedSource, SourceIdentity};
+    let uri = "resource:///strata-tests/missing";
+    let expected = ExpectedSource {
+        key: Location::uri(uri),
+        folder: false,
+        link: false,
+        identity: SourceIdentity::Remote("resource".into(), "volume".into(), "original".into()),
+    };
+    let result = crate::test_support::PrivateContext::new().block_on(
+        super::super::super::trash::trash_target(
+            &gio::File::for_uri(uri),
+            Some(expected),
+            &gio::Cancellable::new(),
+            &Deadline::default(),
+        ),
+    );
+    assert_eq!(
+        result.expect_err("missing identity").message(),
+        super::super::super::probes::source_error().message()
+    );
+}
+
+#[test]
+fn checked_trash_never_offers_a_permanent_retry_on_refusal() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let item = root.path().join("item");
+    fs::write(&item, "keep")?;
+    let q = FsQuirks::install(
+        root.path(),
+        Quirks {
+            trash: Trash::Refused,
+            ..Quirks::ext4()
+        },
+    );
+    let entry = file_entry(&item);
+    let expected = capture_source(&entry);
+    assert_guarded_failure(&delete_checked(vec![entry.clone()], false, Some(expected)));
+    let ordinary = delete_and_wait(vec![entry], false);
+    assert!(matches!(
+        ordinary.last(),
+        Some(OperationEvent::CompletedWithErrors { retryable_locations, .. })
+            if retryable_locations == &[Location::local(&item)]
+    ));
+    assert_eq!(q.count(Op::Trash), 2);
+    assert_eq!(fs::read(&item)?, b"keep");
+    Ok(())
+}
+
+#[test]
+fn checked_trash_rejects_swaps_while_pinning_and_at_dispatch() {
+    const NAME: &str = "adapters::local_operations::tests::deletion::trash::checked_trash_rejects_swaps_while_pinning_and_at_dispatch";
+    crate::test_support::isolated_test(NAME, || {
+        for op in [None, Some(Op::OpenAt), Some(Op::Trash)] {
+            let root = tempfile::tempdir().expect("root");
+            let path = root.path().join("item");
+            let saved = root.path().join("saved");
+            fs::write(&path, "original").expect("write");
+            let entry = file_entry(&path);
+            let (item, aside) = (path.clone(), saved.clone());
+            let swap: Racer = Box::new(move || {
+                fs::rename(&item, &aside).expect("save original");
+                fs::write(&item, "replacement").expect("replace");
+            });
+            let q = FsQuirks::install(
+                root.path(),
+                Quirks {
+                    before: op.map(|op| (op, "item", 0, swap)).into_iter().collect(),
+                    ..Quirks::ext4()
+                },
+            );
+            let expected = capture_source(&entry);
+            let original = numbers_at(&path);
+            let events = delete_checked(vec![entry], false, Some(expected));
+            if op.is_none() {
+                assert_eq!(trashed_items(&events), [(Location::local(&path), original)]);
+                assert!(!path.exists());
+                continue;
+            }
+            if op == Some(Op::OpenAt) {
+                assert_eq!(
+                    q.count(Op::Trash),
+                    0,
+                    "reject the wrong pin before dispatch"
+                );
+            }
+            assert_eq!(fs::read(&saved).expect("saved original"), b"original");
+            assert_eq!(
+                fs::read(&path).expect("untouched replacement"),
+                b"replacement"
+            );
+            assert_guarded_failure(&events);
+        }
+    });
+}
+
+#[test]
+fn checked_trash_revalidates_the_full_path_on_deferred_folder_retry() {
+    const NAME: &str = "adapters::local_operations::tests::deletion::trash::checked_trash_revalidates_the_full_path_on_deferred_folder_retry";
+    crate::test_support::isolated_test(NAME, || {
+        for swap_parent in [false, true] {
+            let root = tempfile::tempdir().expect("root");
+            let parent = root.path().join("parent");
+            let folder = parent.join("folder");
+            let saved = root.path().join("saved");
+            fs::create_dir_all(&folder).expect("folder");
+            fs::write(folder.join("original"), "keep").expect("original");
+            let entry = directory_entry(&folder);
+            let (item, aside) = (folder.clone(), saved.clone());
+            let swap: Racer = Box::new(move || {
+                fs::rename(&parent, &aside).expect("save parent");
+                fs::create_dir_all(&item).expect("replace folder");
+                fs::write(item.join("replacement"), "new").expect("replace");
+            });
+            let q = FsQuirks::install(
+                root.path(),
+                Quirks {
+                    fail: vec![(Op::Trash, "folder", 0, rustix::io::Errno::ACCESS)],
+                    before: swap_parent
+                        .then_some((Op::Trash, "folder", 1, swap))
+                        .into_iter()
+                        .collect(),
+                    ..Quirks::cifs()
+                },
+            );
+            let expected = capture_source(&entry);
+            let events = delete_checked(vec![entry], false, Some(expected));
+            assert_eq!(q.count(Op::Trash), 2);
+            if swap_parent {
+                assert_eq!(
+                    fs::read(saved.join("folder/original")).expect("saved"),
+                    b"keep"
+                );
+                assert_eq!(
+                    fs::read(folder.join("replacement")).expect("untouched"),
+                    b"new"
+                );
+                assert_guarded_failure(&events);
+            } else {
+                assert!(matches!(
+                    events.last(),
+                    Some(OperationEvent::Deleted { .. })
+                ));
+                assert!(!folder.exists());
+            }
+        }
+    });
+}
+
 #[test]
 fn trash_identity_roundtrip_raced_swaps_and_noop_trash() {
     crate::test_support::isolated_test(

@@ -305,14 +305,21 @@ impl TrashEnvironment for RefusingMount {
     /// Fails like GLib after it created the trash folders, which it leaves behind.
     fn trash(
         &self,
-        file: &gio::File,
+        target: TrashTarget<'_>,
         _cancellable: &gio::Cancellable,
         _deadline: &crate::adapters::local_operations::Deadline,
     ) -> Pin<Box<dyn Future<Output = Result<Option<crate::services::ItemIdentity>, glib::Error>>>>
     {
         self.attempts.set(self.attempts.get() + 1);
-        let parent = fs::canonicalize(file.path().expect("native").parent().expect("parent"))
-            .expect("parent");
+        let parent = fs::canonicalize(
+            target
+                .file
+                .path()
+                .expect("native")
+                .parent()
+                .expect("parent"),
+        )
+        .expect("parent");
         let root = self.mounts.mount_point_for(&parent).expect("mount");
         let trash = root.join(format!(".Trash-{}", rustix::process::getuid().as_raw()));
         fs::create_dir_all(trash.join("info")).expect("info");
@@ -480,7 +487,7 @@ impl TrashEnvironment for WorkingMount {
 
     fn trash(
         &self,
-        _file: &gio::File,
+        _target: TrashTarget<'_>,
         _cancellable: &gio::Cancellable,
         _deadline: &crate::adapters::local_operations::Deadline,
     ) -> Pin<Box<dyn Future<Output = Result<Option<crate::services::ItemIdentity>, glib::Error>>>>

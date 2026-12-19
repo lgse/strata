@@ -27,7 +27,7 @@ use super::{
         self, Pinned, identity_at_path, open_local_parent_directory, os_error_text,
         trashed_identity,
     },
-    run_blocking, translated_io_error,
+    probes, run_blocking, translated_io_error,
 };
 use crate::{
     adapters::{
@@ -36,20 +36,47 @@ use crate::{
         volume::{SillyNames, mount_watch},
     },
     model::hidden_names::ForeignLeftover,
-    services::{IdentityTraits, ItemIdentity},
+    services::{ExpectedSource, IdentityTraits, ItemIdentity, Proof},
 };
 
 const NOT_MOVED_REASON: &str = "Trash reported success, but the item was not moved";
 pub(super) const MAX_TRASHINFO_BYTES: usize = 64 * 1024;
 
-pub(in crate::adapters) async fn trash_entry(
+#[cfg(test)]
+pub(super) async fn trash_entry(
     file: &gio::File,
+    cancellable: &gio::Cancellable,
+    deadline: &Deadline,
+) -> Result<Option<ItemIdentity>, glib::Error> {
+    trash_target(file, None, cancellable, deadline).await
+}
+
+pub(in crate::adapters) async fn trash_target(
+    file: &gio::File,
+    expected: Option<ExpectedSource>,
     cancellable: &gio::Cancellable,
     deadline: &Deadline,
 ) -> Result<Option<ItemIdentity>, glib::Error> {
     if let Some(path) = file.path().filter(|_| file.is_native()) {
         let (cancellable, deadline) = (cancellable.clone(), deadline.clone());
-        return run_blocking(move || trash_local_blocking(&path, &cancellable, &deadline)).await;
+        return run_blocking(move || {
+            trash_local_blocking(&path, expected.as_ref(), &cancellable, &deadline)
+        })
+        .await;
+    }
+    if let Some(expected) = expected {
+        // GIO has no conditional trash. Check the remote ID at dispatch.
+        if expected.key.uri_value().is_none()
+            || !file.equal(&crate::adapters::gio_file_for_location(&expected.key))
+        {
+            return Err(probes::source_error());
+        }
+        let current = probes::sources(std::slice::from_ref(&expected.key), cancellable).await;
+        cancellable.set_error_if_cancelled()?;
+        if !matches!(current.as_slice(), [Ok(source)] if expected.proof(&source.expected) == Proof::Same)
+        {
+            return Err(probes::source_error());
+        }
     }
     await_cancellable(file, cancellable, |file, cancellable, result| {
         file.trash_async(glib::Priority::DEFAULT, Some(cancellable), move |output| {
@@ -60,8 +87,9 @@ pub(in crate::adapters) async fn trash_entry(
     .map(|()| None)
 }
 
-pub(super) fn trash_local_blocking(
+fn trash_local_blocking(
     path: &Path,
+    expected: Option<&ExpectedSource>,
     cancellable: &gio::Cancellable,
     deadline: &Deadline,
 ) -> Result<Option<ItemIdentity>, glib::Error> {
@@ -70,8 +98,20 @@ pub(super) fn trash_local_blocking(
     };
     let parent = open_local_parent_directory(parent).map_err(io_error)?;
     let at = Entry::new(&parent, name);
-    let stat = fs().stat(at, false).map_err(errno_error)?;
-    verify_trash(at, path, &Held::take(at, stat), cancellable, deadline)
+    let stat = fs().stat(at, expected.is_some()).map_err(errno_error)?;
+    let held = Held::take(at, stat, expected);
+    if expected.is_some_and(|old| !probes::matches_source(old, at, &held.stat)) {
+        return Err(source_changed());
+    }
+    verify_trash(at, path, &held, cancellable, deadline)
+}
+
+fn source_changed() -> glib::Error {
+    // A stale source isn't a refusal of the FUSE Trash protocol.
+    glib::Error::new(
+        gio::IOErrorEnum::WrongEtag,
+        probes::source_error().message(),
+    )
 }
 
 pub(super) fn trash_verified(
@@ -80,7 +120,7 @@ pub(super) fn trash_verified(
     stat: &EntryStat,
     cancellable: &gio::Cancellable,
 ) -> Result<Option<ItemIdentity>, TrashError> {
-    let held = Held::take(at, *stat);
+    let held = Held::take(at, *stat, None);
     if !native_fs::unchanged(
         held.traits,
         stat.identity,
@@ -102,40 +142,67 @@ pub(super) fn trash_verified(
     Ok(trashed)
 }
 
-struct Held {
+struct Held<'a> {
     stat: EntryStat,
     pin: Pinned,
     traits: IdentityTraits,
+    expected: Option<&'a ExpectedSource>,
 }
 
-impl Held {
-    fn take(at: Entry<'_>, stat: EntryStat) -> Self {
+impl<'a> Held<'a> {
+    fn take(at: Entry<'_>, stat: EntryStat, expected: Option<&'a ExpectedSource>) -> Self {
         let (_, capabilities) = known_mount(fs(), at.dir);
         let traits = capabilities.identity;
-        if capabilities.silly_names == Some(SillyNames::Renamed(ForeignLeftover::Nfs)) {
-            let pin = Pinned::at(fs(), at, &stat, traits);
-            return Self { stat, pin, traits };
+        let (stat, pin) =
+            if capabilities.silly_names == Some(SillyNames::Renamed(ForeignLeftover::Nfs)) {
+                (stat, Pinned::at(fs(), at, &stat, traits))
+            } else {
+                Pinned::hold(fs(), at).unwrap_or_else(|| (stat, Pinned::default()))
+            };
+        Self {
+            stat,
+            pin,
+            traits,
+            expected,
         }
-        let (stat, pin) = Pinned::hold(fs(), at).unwrap_or_else(|| (stat, Pinned::default()));
-        Self { stat, pin, traits }
+    }
+
+    fn revalidate(&self, path: &Path) -> Result<(), glib::Error> {
+        let Some(expected) = self.expected else {
+            return Ok(());
+        };
+        // GIO resolves the path again, so the original parent fd alone cannot vouch
+        // for the entry after an ancestor was renamed or a symlink retargeted.
+        let parent = open_local_parent_directory(path.parent().ok_or_else(source_changed)?)
+            .map_err(|_| source_changed())?;
+        let at = Entry::new(&parent, path.file_name().ok_or_else(source_changed)?);
+        let current = fs().stat(at, true).map_err(|_| source_changed())?;
+        if !probes::matches_source(expected, at, &current)
+            || self.pin.holds(fs(), &current) == Some(false)
+        {
+            return Err(source_changed());
+        }
+        Ok(())
     }
 }
 
 fn verify_trash(
     at: Entry<'_>,
     path: &Path,
-    held: &Held,
+    held: &Held<'_>,
     cancellable: &gio::Cancellable,
     deadline: &Deadline,
 ) -> Result<Option<ItemIdentity>, glib::Error> {
-    let Held { stat, pin, traits } = held;
+    let Held {
+        stat, pin, traits, ..
+    } = held;
     let trashed = deferred_close::retry_folder_rename(
         fs(),
         at,
         deadline,
         &|| cancellable.is_cancelled(),
         |error: &glib::Error| error.matches(gio::IOErrorEnum::PermissionDenied),
-        || fs().trash(path, cancellable),
+        || fs().trash(path, cancellable, &|| held.revalidate(path)),
     );
     let trashed = match trashed {
         Ok(Ok(trashed)) => trashed,

@@ -60,13 +60,7 @@ fn delete_and_wait(entries: Vec<FileEntry>, permanent: bool) -> Vec<OperationEve
     delete_checked(entries, permanent, None)
 }
 
-#[test]
-fn checked_trash_rejects_a_replacement_and_permanent_escalation() -> Result<(), Box<dyn Error>> {
-    let _serial = serial()?;
-    let root = tempfile::tempdir()?;
-    let path = root.path().join("file");
-    fs::write(&path, "first")?;
-    let entry = file_entry(&path);
+fn capture_source(entry: &FileEntry) -> crate::services::ExpectedSources {
     let answer = glib::MainContext::default()
         .block_on(super::super::probes::sources(
             std::slice::from_ref(&entry.location),
@@ -75,8 +69,17 @@ fn checked_trash_rejects_a_replacement_and_permanent_escalation() -> Result<(), 
         .pop()
         .expect("source answer")
         .expect("capture original");
-    let expected: crate::services::ExpectedSources =
-        std::sync::Arc::new([(entry.location.clone(), answer.expected)].into());
+    Arc::new([(entry.location.clone(), answer.expected)].into())
+}
+
+#[test]
+fn checked_trash_rejects_a_replacement_and_permanent_escalation() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("file");
+    fs::write(&path, "first")?;
+    let entry = file_entry(&path);
+    let expected = capture_source(&entry);
     for permanent in [true, false] {
         if !permanent {
             fs::rename(&path, root.path().join("saved"))?;

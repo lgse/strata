@@ -22,7 +22,7 @@ use super::{
     local_operations::Deadline,
     volume::{MountTable, TrashMountKey as MountKey, is_fuse_fs_type},
 };
-use crate::services::ItemIdentity;
+use crate::services::{ExpectedSource, ItemIdentity};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TrashFailure {
@@ -100,13 +100,19 @@ impl From<glib::Error> for TrashError {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct TrashTarget<'a> {
+    pub file: &'a gio::File,
+    pub expected: Option<&'a ExpectedSource>,
+}
+
 pub(crate) trait TrashEnvironment {
     fn mounts(&self) -> MountTable;
     /// Only stat-ed off the main thread.
     fn home(&self) -> PathBuf;
     fn trash(
         &self,
-        file: &gio::File,
+        target: TrashTarget<'_>,
         cancellable: &gio::Cancellable,
         deadline: &Deadline,
     ) -> Pin<Box<dyn Future<Output = Result<Option<ItemIdentity>, glib::Error>>>>;
@@ -125,13 +131,15 @@ impl TrashEnvironment for SystemTrash {
 
     fn trash(
         &self,
-        file: &gio::File,
+        target: TrashTarget<'_>,
         cancellable: &gio::Cancellable,
         deadline: &Deadline,
     ) -> Pin<Box<dyn Future<Output = Result<Option<ItemIdentity>, glib::Error>>>> {
-        let (file, cancellable, deadline) = (file.clone(), cancellable.clone(), deadline.clone());
+        let (file, expected) = (target.file.clone(), target.expected.cloned());
+        let (cancellable, deadline) = (cancellable.clone(), deadline.clone());
         Box::pin(async move {
-            super::local_operations::trash::trash_entry(&file, &cancellable, &deadline).await
+            super::local_operations::trash::trash_target(&file, expected, &cancellable, &deadline)
+                .await
         })
     }
 }
@@ -149,7 +157,11 @@ pub(crate) async fn trash_with_cleanup_in(
     cancellable: &gio::Cancellable,
 ) -> Result<Option<ItemIdentity>, TrashError> {
     let mut leftovers = LeftoverWatch::observe(environment, native_path(file)).await;
-    let result = attempt(environment, file, cancellable, &Deadline::default()).await;
+    let target = TrashTarget {
+        file,
+        expected: None,
+    };
+    let result = attempt(environment, target, cancellable, &Deadline::default()).await;
     if let Some(path) = native_path(file) {
         leftovers.note(&path, result.as_ref().err());
     }
@@ -160,14 +172,15 @@ pub(crate) async fn trash_with_cleanup_in(
 /// Trashes and classifies without cleanup; batch callers own one [`LeftoverWatch`].
 pub(crate) async fn attempt(
     environment: &dyn TrashEnvironment,
-    file: &gio::File,
+    target: TrashTarget<'_>,
     cancellable: &gio::Cancellable,
     deadline: &Deadline,
 ) -> Result<Option<ItemIdentity>, TrashError> {
-    let error = match environment.trash(file, cancellable, deadline).await {
+    let error = match environment.trash(target, cancellable, deadline).await {
         Ok(identity) => return Ok(identity),
         Err(error) => error,
     };
+    let file = target.file;
     let child = refused_child(file, &error).await;
     // A refusal to remove a child is not a refusal of the Trash protocol.
     let (decided, mount) = if child.is_some() {
