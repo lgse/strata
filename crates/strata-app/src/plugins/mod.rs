@@ -154,12 +154,20 @@ struct ServicePaths {
 }
 
 impl ServicePaths {
+    /// A hosted test that installs no service of its own gets no bundled plugins and no watcher:
+    /// the plugins enabled by default would run `git` and query the host's tailscaled in every
+    /// test, and their sidebar section would depend on what the machine has installed.
     fn standard() -> Self {
+        let hosted_test = cfg!(test);
         Self {
             user_dir: plugins_dir(),
-            bundled_dirs: bundled_plugins_dirs(),
+            bundled_dirs: if hosted_test {
+                Vec::new()
+            } else {
+                bundled_plugins_dirs()
+            },
             config_path: plugins_config_path(),
-            enable_watcher: true,
+            enable_watcher: !hosted_test,
         }
     }
 
