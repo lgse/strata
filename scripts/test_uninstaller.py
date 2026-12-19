@@ -273,12 +273,15 @@ class UninstallerTests(unittest.TestCase):
     def test_purge_only_removes_files_listed_in_the_plan(self) -> None:
         with UninstallerFixture() as fixture:
             owned = [
-                "config/strata/settings.toml", "data/strata/letter-bookmarks.json",
+                "config/strata/settings.toml", "config/strata/plugins.toml",
+                "data/strata/letter-bookmarks.json",
                 "data/strata/file-manager-install/state.toml",
                 "state/strata/folder-views.toml", "cache/strata/update-check.toml",
             ]
+            # Plugins the user wrote are their files, not Strata's settings.
             other = [
-                "config/strata/profiles/other.json", "data/strata/terminal/current/bin/strata",
+                "config/strata/profiles/other.json", "config/strata/plugins/mine/init.luau",
+                "data/strata/terminal/current/bin/strata",
                 "state/strata/runtime/log", "cache/strata/other",
             ]
             for relative in owned + other:

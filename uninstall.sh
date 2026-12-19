@@ -666,7 +666,7 @@ purgeable() {
 plan_purge() {
   local path
   for path in \
-    "$CONFIG_HOME/strata/"{settings.toml,tabs.toml,overrides.toml,portal-opt-in-v1} \
+    "$CONFIG_HOME/strata/"{settings.toml,plugins.toml,tabs.toml,overrides.toml,portal-opt-in-v1} \
     "$DATA_HOME/strata/"{letter-bookmarks.json,recent-apps.toml,file-manager-install/state.toml} \
     "$STATE_HOME/strata/"{folder-views.toml,navigation-history.json,chooser-last-folders.toml} \
     "$CACHE_HOME/strata/"{update-check.toml,release-notes.toml}; do

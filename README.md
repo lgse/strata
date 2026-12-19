@@ -273,7 +273,7 @@ portal and udiskie integrations it enabled. It asks before changing anything, an
 your settings and files unless you pass `--purge`. Use `--dry-run --purge` to
 preview the exact file list. Purging removes known file-manager settings, state
 and cache files, not entire `strata` directories. It leaves custom themes,
-actions, providers, symlinked settings and unrelated files in place.
+actions, providers, your own plugins, symlinked settings and unrelated files in place.
 Use `--yes` to skip the confirmation. Installs owned by a package
 manager (COPR, AUR, Nix) are refused with a hint to remove them there.
 
