@@ -127,6 +127,12 @@ fn image_and_metadata_mode_renders_viewport_and_emits_copy_and_action_intents() 
     assert!(
         elements
             .iter()
+            .all(|e| e.key.as_deref() != Some("simple-img-dimensions")),
+        "the plugin says what its picture shows; the decoded size is not drawn under it"
+    );
+    assert!(
+        elements
+            .iter()
             .any(|e| e.key.as_deref() == Some("simple-badge-0"))
     );
     assert!(

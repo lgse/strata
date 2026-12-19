@@ -247,6 +247,7 @@ fn build_image_area<S: 'static>(
         let mut iv = ImageView::new_with(&st.viewport, move |s: &mut S| &mut get_mut(s).viewport)
             .key(format!("{key}-img"))
             .name(caption)
+            .size_caption(false)
             .transparent(st.has_alpha)
             .labels(labels.image_labels);
         if let Some(px) = &st.pixels {

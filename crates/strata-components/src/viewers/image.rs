@@ -38,6 +38,7 @@ pub struct ImageView<'a, S> {
     pixels: Option<&'a Pixels>,
     name: String,
     size_px: Option<[u32; 2]>,
+    size_caption: bool,
     transparent: bool,
     labels: ImageLabels,
     on_zoom: Option<ZoomFn<S>>,
@@ -61,6 +62,7 @@ impl<'a, S: 'static> ImageView<'a, S> {
             pixels: None,
             name: String::new(),
             size_px: None,
+            size_caption: true,
             transparent: true,
             labels: ImageLabels::default(),
             on_zoom: None,
@@ -88,6 +90,13 @@ impl<'a, S: 'static> ImageView<'a, S> {
     /// The image's size in pixels, as the decoder reported it.
     pub fn size_px(mut self, size: [u32; 2]) -> Self {
         self.size_px = Some(size);
+        self
+    }
+
+    /// Whether the size also shows under the picture (on unless set). A plugin's picture need not
+    /// be the file's own, and the plugin says what it shows.
+    pub(crate) fn size_caption(mut self, on: bool) -> Self {
+        self.size_caption = on;
         self
     }
 
@@ -157,7 +166,7 @@ impl<'a, S: 'static> ImageView<'a, S> {
                     .padding(look.space.lg)
                     .child(picture),
             );
-        if let Some(d) = dimensions {
+        if let Some(d) = dimensions.filter(|_| self.size_caption) {
             view = view.child(
                 col()
                     .w_full()

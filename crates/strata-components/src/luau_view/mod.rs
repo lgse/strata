@@ -671,6 +671,7 @@ fn render_image_viewport<S: 'static>(
 
     let mut iv = ImageView::new_with(vp_state, move |s: &mut S| get_mut(s).viewport_mut(&vp_key))
         .key(key.to_owned())
+        .size_caption(false)
         .transparent(checkerboard)
         .labels(rctx.ctrl.labels.image_labels)
         .name(caption.unwrap_or(&rctx.ctrl.labels.image_alt));

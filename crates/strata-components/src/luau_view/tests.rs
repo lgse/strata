@@ -658,6 +658,12 @@ fn image_viewport_code_block_and_layout_variants_mount_cleanly() {
     assert!(
         elements
             .iter()
+            .all(|e| e.key.as_deref() != Some("vp-page-dimensions")),
+        "the plugin lays out its own captions; the decoded size is not drawn under the picture"
+    );
+    assert!(
+        elements
+            .iter()
             .any(|e| e.key.as_deref() == Some("cb-sql-gutter"))
     );
     assert!(
