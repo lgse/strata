@@ -217,6 +217,7 @@ impl Part for Shelf {
             leave(app, tx);
             Outcome::Ran
         })
+        .command(LEFT)
         .keys(&[
             Keys::at(Stage::DirectCommands, &[LEFT.ignoring(Modifiers::empty())]).when(
                 |app, at| {
