@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use rune::{AppSpec, Env, Mods, PhysicalInput, Runtime, WindowOptions};
+use rune::{AppSpec, Env, Mods, PhysicalInput, Runtime};
 use strata_kit::fonts::{FAMILIES, FONTS};
 
 use crate::{App, commands, menus, settings::Saved, shell, slots::Entry, startup::UiThread};
@@ -31,7 +31,7 @@ fn build_runtime(app: Box<App>, size: (f32, f32)) -> Box<Runtime<App>> {
         .on_field_menu(menus::open_field_menu)
         .on_modifiers(shell::modifiers)
         .on_visibility(shell::window_shown)
-        .window_options(WindowOptions::default().borderless(true).transparent(true))
+        .window_options(super::window_options())
         .headless_runtime(size, Env::new(true, 1.0)),
     )
 }

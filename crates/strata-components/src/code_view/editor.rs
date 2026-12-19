@@ -7,14 +7,13 @@ use std::time::Duration;
 
 use rune::{
     Align, El, Key, KeyEvent, Mods, PointerPress, ScrollSpec, TextEdit, TextStyle, Tx, col, row,
-    text,
+    text, text_input,
 };
 use strata_kit::look::Look;
 
 use super::highlight::{CodeDoc, Highlighter, LineEdit, Mode, OVERSCAN, Source};
 use super::render::{Paint, gutter_width};
 use super::rows::{TAB, columns_of};
-use crate::controls::text_field::text_input;
 use crate::scroll::{Bar, BarLook, BarMode, overlay};
 
 const BAR_INSET: f32 = 2.0;

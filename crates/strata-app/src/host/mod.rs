@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use rune::WindowOptions;
+
 // The tests run on it, and the `--qa` mode.
 pub(crate) mod chooser_window;
 pub(crate) mod floating;
@@ -13,3 +15,15 @@ pub(crate) mod queues;
 pub(crate) mod windowed;
 
 pub(crate) const DISPATCH_BUDGET: Duration = Duration::from_millis(8);
+
+/// What every Strata window starts from.
+///
+/// Rune's own text drag-and-drop is off. With it on, a text field makes Rune bind a Wayland data
+/// device beside the `strata-platform` drop shim's, and Rune's refuses a drag that offers text
+/// with its files, as file managers do, after the shim accepted it.
+pub(crate) fn window_options() -> WindowOptions {
+    WindowOptions::default()
+        .borderless(true)
+        .transparent(true)
+        .text_drag_and_drop(false)
+}

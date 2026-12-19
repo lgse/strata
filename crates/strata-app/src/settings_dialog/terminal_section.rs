@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use rune::{El, TextEdit};
 use rune_kit::TextInput;
-use strata_components::controls::text_field::without_text_drag;
 use strata_core::i18n::tr;
 use strata_desktop::settings::Preferences;
 
@@ -155,8 +154,7 @@ fn command_row(ctx: PageCtx<'_>) -> Option<El> {
     if fill {
         field = field.width(None);
     }
-    let field = without_text_drag(field.build(&entry_kit(&look.kit)));
-    let input = entry_surface(look, field.key(INPUT_KEY));
+    let input = entry_surface(look, field.build(&entry_kit(&look.kit)).key(INPUT_KEY));
     let control = if fill {
         input.w_full().min_w(0.0)
     } else {

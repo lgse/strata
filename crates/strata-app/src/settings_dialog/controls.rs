@@ -7,7 +7,6 @@ use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon,
 use rune_kit::{
     ControlSize, FieldMetrics, IconButton, IconButtonVariant, Placement, TextInput, popover,
 };
-use strata_components::controls::text_field::without_text_drag;
 use strata_components::{
     controls::{
         number_field::{NumberField, NumberFieldState},
@@ -905,7 +904,7 @@ pub(super) fn finish_search_input(
     input: TextInput,
 ) -> El {
     let kit = &look.kit;
-    let mut field = without_text_drag(input.build(&entry_kit(kit))).key(key);
+    let mut field = input.build(&entry_kit(kit)).key(key);
     if !edit.focused && kit.forced.is_none() {
         let metrics = kit.metrics.field.unwrap_or_else(|| FieldMetrics::kit(kit));
         field = field

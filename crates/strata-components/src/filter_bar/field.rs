@@ -2,11 +2,10 @@
 
 use std::rc::Rc;
 
-use rune::{El, KeyEvent, PointerPress, TextEdit, TextStyle, Tx, row};
+use rune::{El, KeyEvent, PointerPress, TextEdit, TextStyle, Tx, row, text_input};
 use strata_kit::look::Look;
 
 use crate::contract::Point;
-use crate::controls::text_field::text_input;
 
 pub(crate) type EditFn<S> = Rc<dyn Fn(&mut S) -> &mut TextEdit>;
 pub(crate) type KeyFn<S> = Rc<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;

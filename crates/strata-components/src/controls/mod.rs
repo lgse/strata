@@ -12,4 +12,3 @@ pub mod settings_search;
 pub mod slider;
 pub mod switch;
 pub mod tabbed_form;
-pub mod text_field;
