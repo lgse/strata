@@ -383,8 +383,6 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx) {
     if !app.shelf.drawer.is_open() {
         app.shelf.drawer.set_open(true);
         refresh(app);
-        app.shelf.invalidate_measurements();
-        app.shelf.changed();
         swap_at_once(tx);
     }
     drawer::take_keys(app, tx);

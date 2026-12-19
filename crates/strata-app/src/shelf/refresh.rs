@@ -119,18 +119,12 @@ impl Shelf {
                     let shelf = &mut app.shelf;
                     shelf.refresh.running = None;
                     shelf.refresh.checking.clear();
-                    let mut answers: HashMap<_, _> = ids.into_iter().zip(results).collect();
-                    shelf.items.retain_mut(|i| {
-                        answers
-                            .remove(&i.id)
-                            .is_none_or(|answer| i.update_source(answer))
-                    });
-                    shelf.changed();
+                    let changed = shelf.apply_sources(ids.into_iter().zip(results).collect());
                     shelf.start_refresh();
-                    if focused && shelf.items.is_empty() {
+                    if changed && focused && shelf.items.is_empty() {
                         drawer::keep_keys(app, tx);
                     }
-                    true
+                    changed
                 });
                 crate::host::queues::wake_pending();
             }
@@ -139,6 +133,28 @@ impl Shelf {
             cancel.cancel();
             task.abort();
         }));
+    }
+
+    fn apply_sources(
+        &mut self,
+        mut answers: HashMap<EntryId, Result<probes::Source, probes::SourceError>>,
+    ) -> bool {
+        // A parent watch also reports unrelated siblings. Keep any folder walk
+        // running when revalidation leaves the staged items unchanged.
+        let mut changed = false;
+        self.items.retain_mut(|item| {
+            let Some(answer) = answers.remove(&item.id) else {
+                return true;
+            };
+            let before = (item.verified, item.size);
+            let keep = item.update_source(answer);
+            changed |= !keep || before != (item.verified, item.size);
+            keep
+        });
+        if changed {
+            self.changed();
+        }
+        changed
     }
 }
 
@@ -173,4 +189,8 @@ pub(crate) fn refresh(app: &mut App) {
     let shelf = &mut app.shelf;
     shelf.refresh.dirty.extend(shelf.items.iter().map(|i| i.id));
     shelf.start_refresh();
+    if shelf.drawer.is_open() {
+        shelf.invalidate_measurements();
+        shelf.changed();
+    }
 }

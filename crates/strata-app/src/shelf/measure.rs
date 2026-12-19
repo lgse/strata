@@ -9,7 +9,7 @@ use strata_fs::adapters::{directory_summary::summarize_directory, gio_file_for_l
 
 use super::{Shelf, forget_locations};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Size {
     bytes: u64,
     pub(super) incomplete: bool,
@@ -118,7 +118,7 @@ impl Shelf {
         }
     }
 
-    /// Forgets what was measured: the drawer measures afresh each time it opens.
+    /// Source probes cannot tell whether a folder's contents changed.
     pub(super) fn invalidate_measurements(&mut self) {
         for item in &mut self.items {
             if item.folder && item.verified {

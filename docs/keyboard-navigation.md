@@ -494,7 +494,8 @@ Wait for **Checking…** to finish before copying or moving the whole shelf.
 **Empty the shelf** cancels pending additions. The shelf rechecks each source
 before transfer and when you press **Enter** to show a row in its folder.
 A missing or replaced item leaves the shelf. If an item cannot be verified,
-check the connection and refresh with **F5**.
+check the connection and refresh with **F5**. To update the total after
+editing files inside a staged folder, press **F5** or reopen the drawer.
 When a folder covers an item reached through another path, the folder takes
 that item with it. A symbolic link added directly stays a separate link.
 

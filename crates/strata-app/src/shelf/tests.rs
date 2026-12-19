@@ -1178,6 +1178,130 @@ fn drawer_uses_the_rebound_refresh_shortcut() {
 }
 
 #[test]
+fn folder_measurement_survives_unrelated_parent_refreshes() {
+    hosted_tenxer(
+        "folder_measurement_survives_unrelated_parent_refreshes",
+        |mut host| {
+            let root = fixture();
+            let folder = root.path().join("archive");
+            let busy = root.path().join("documents");
+            let file = busy.join("notes.txt");
+            fs::write(folder.join("child"), "hello").unwrap();
+            fs::write(&file, "abc").unwrap();
+            super::add_locations(
+                host.app_mut(),
+                vec![Location::local(folder), Location::local(file)],
+            );
+            wait_added(&mut host);
+            show_or_hide(&mut host);
+            wait_for_shelf_checks(&mut host);
+
+            // Hold the real measurement's result while parent notifications overtake it.
+            let delayed = crate::slots::Inbox::new();
+            let shelf = &mut host.app_mut().shelf;
+            let normal = std::mem::replace(&mut shelf.later, delayed.later());
+            shelf.invalidate_measurements();
+            shelf.measure();
+            shelf.later = normal;
+            assert!(host.run_until(PATIENCE, |_| !delayed.is_empty()));
+            for _ in 0..2 {
+                host.app_mut().shelf.refresh_parent(&Location::local(&busy));
+                let shelf = &host.app().shelf;
+                assert!(shelf.checking(shelf.items[1].id));
+                wait_for_shelf_checks(&mut host);
+            }
+
+            assert!(host.runtime().update_if(delayed.pop().unwrap().update));
+            assert_eq!(
+                host.app().shelf.size_label(),
+                strata_core::i18n::file_size(8)
+            );
+            assert_eq!(
+                host.app().shelf.items[0].detail(),
+                crate::details::item_count(1)
+            );
+        },
+    );
+}
+
+#[test]
+fn folder_total_recovers_after_source_verification_fails() {
+    hosted_tenxer(
+        "folder_total_recovers_after_source_verification_fails",
+        |mut host| {
+            let root = fixture();
+            let parent = Location::local(root.path());
+            let folder = root.path().join("archive");
+            let child = folder.join("child");
+            fs::write(&child, "old").unwrap();
+            super::add_locations(host.app_mut(), vec![Location::local(&folder)]);
+            wait_added(&mut host);
+            show_or_hide(&mut host);
+            let shows = |h: &Offscreen, bytes| {
+                h.app().shelf.size_label() == strata_core::i18n::file_size(bytes)
+            };
+            assert!(host.run_until(PATIENCE, |h| shows(h, 3)));
+            wait_for_shelf_checks(&mut host);
+
+            let unstable = FsQuirks::install(root.path(), Quirks::exfat());
+            host.app_mut().shelf.refresh_parent(&parent);
+            wait_for_shelf_checks(&mut host);
+            assert_eq!(names(&host), ["archive"]);
+            assert_eq!(host.app().shelf.size_label(), "unknown size");
+            assert_eq!(
+                host.app().shelf.items[0].detail(),
+                "The item's location could not be verified."
+            );
+
+            fs::write(child, "updated").unwrap();
+            drop(unstable);
+            host.app_mut().shelf.refresh_parent(&parent);
+            assert!(host.run_until(PATIENCE, |h| shows(h, 7)));
+            assert_eq!(
+                host.app().shelf.items[0].detail(),
+                crate::details::item_count(1)
+            );
+        },
+    );
+}
+
+#[test]
+fn folder_contents_are_remeasured_on_refresh_and_reopen() {
+    hosted_tenxer(
+        "folder_contents_are_remeasured_on_refresh_and_reopen",
+        |mut host| {
+            let root = fixture();
+            let folder = root.path().join("archive");
+            let draft = folder.join("draft.txt");
+            let file = root.path().join("documents/notes.txt");
+            fs::write(&draft, [0; 10]).unwrap();
+            fs::write(&file, [0; 5]).unwrap();
+            super::add_locations(
+                host.app_mut(),
+                vec![Location::local(&folder), Location::local(&file)],
+            );
+            wait_added(&mut host);
+            show_or_hide(&mut host);
+            let shows = |h: &Offscreen, bytes, count| {
+                h.app().shelf.size_label() == strata_core::i18n::file_size(bytes)
+                    && h.app().shelf.items[0].detail() == crate::details::item_count(count)
+            };
+            assert!(host.run_until(PATIENCE, |h| shows(h, 15, 1)));
+            fs::write(&file, [0; 8]).unwrap();
+            assert!(host.run_until(PATIENCE, |h| shows(h, 18, 1)));
+            stop_watching_shelf(&mut host);
+            fs::write(&draft, [0; 14]).unwrap();
+            press(&mut host, Key::Function(5), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| shows(h, 22, 1)));
+            show_or_hide(&mut host);
+            fs::remove_file(draft).unwrap();
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| shows(h, 8, 0)));
+        },
+    );
+}
+
+#[test]
 fn edit_refreshes_shelf_description_and_total_after_navigation() {
     hosted_tenxer(
         "edit_refreshes_shelf_description_and_total_after_navigation",
