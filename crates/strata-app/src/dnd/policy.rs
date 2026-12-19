@@ -17,11 +17,12 @@ use strata_components::{
 use strata_core::{i18n::tr, model::Location};
 use strata_fs::{
     adapters::{
-        DropVolumeQuery, DropVolumes, location_for_file, lookup_drop_volumes, query_file_entry,
+        DropVolumeQuery, DropVolumes, location_for_file, lookup_drop_volumes, probes,
+        query_file_entry,
     },
     services::{
-        CrossVolumeDropStrategy, VolumeRelation as FsVolumeRelation, has_web_scheme,
-        transferable_drop_sources,
+        CrossVolumeDropStrategy, ExpectedSources, VolumeRelation as FsVolumeRelation,
+        has_web_scheme, transferable_drop_sources,
     },
 };
 
@@ -295,7 +296,7 @@ impl FileDrop {
 #[derive(Clone)]
 pub(crate) struct DropSources {
     pub(crate) locations: Vec<Location>,
-    pub(crate) expected: Option<strata_fs::services::ExpectedSources>,
+    pub(crate) expected: Option<ExpectedSources>,
 }
 
 impl From<Vec<Location>> for DropSources {
@@ -307,13 +308,13 @@ impl From<Vec<Location>> for DropSources {
     }
 }
 
+pub(crate) fn shelf_sources(data: &DropData) -> Option<&ExpectedSources> {
+    data.local.as_ref()?.context::<ExpectedSources>()
+}
+
 pub(crate) fn dropped_sources(data: &DropData) -> Option<DropSources> {
     let locations = dropped_locations(data)?;
-    let expected = data
-        .local
-        .as_ref()
-        .and_then(|p| p.context::<strata_fs::services::ExpectedSources>())
-        .cloned();
+    let expected = shelf_sources(data).cloned();
     if let Some(map) = &expected {
         let payload = data.local.as_ref()?;
         if payload.uris.len() != locations.len()
@@ -332,6 +333,42 @@ pub(crate) fn dropped_sources(data: &DropData) -> Option<DropSources> {
         locations,
         expected,
     })
+}
+
+/// Opening and pinning bypass the transfer pipeline. Verify the entire Shelf drop before
+/// using any of its paths, even when the drag has already ended.
+pub(crate) fn validate_shelf_folders(
+    app: &App,
+    data: &DropData,
+    commit: impl FnOnce(&mut App, Vec<Location>, &mut Tx) -> bool + 'static,
+) -> bool {
+    let Some(DropSources {
+        locations,
+        expected: Some(expected),
+    }) = dropped_sources(data)
+    else {
+        return false;
+    };
+    let later = app.dnd.later.downgrade();
+    glib::MainContext::default().spawn_local(async move {
+        let result =
+            probes::validate_sources(&expected, &locations, None, &gio::Cancellable::new()).await;
+        let Some(later) = later.upgrade() else {
+            return;
+        };
+        later.then(move |app, tx| {
+            if shell::modal_open(app) {
+                return false;
+            }
+            if let Err(error) = result {
+                error_dialog::show(app, Error::new(tr("Shelf"), error.message()));
+                return true;
+            }
+            commit(app, locations, tx)
+        });
+        crate::host::queues::wake_pending();
+    });
+    true
 }
 
 struct Commit {

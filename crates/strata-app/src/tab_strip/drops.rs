@@ -9,7 +9,7 @@ use strata_core::model::Location;
 
 use crate::{
     App, clipboard,
-    dnd::FileDrop,
+    dnd::{self, FileDrop},
     shell::{self, tabs as tabs_of},
     slots::{Setup, TabKey},
 };
@@ -63,7 +63,7 @@ pub(super) fn drop_action(
     mods: Mods,
 ) -> Option<DropAction> {
     let dest = destination(app, super::key(id))?;
-    crate::dnd::tab_drop_action(app, &dest, offer, mods)
+    dnd::tab_drop_action(app, &dest, offer, mods)
 }
 
 pub(super) fn drop_into(app: &mut App, id: TabId, dropped: Dropped, tx: &mut Tx) -> bool {
@@ -75,16 +75,26 @@ pub(super) fn drop_into(app: &mut App, id: TabId, dropped: Dropped, tx: &mut Tx)
         .before(move |app: &mut App, tx: &mut Tx| {
             super::select(app, super::key(id), tx);
         });
-    crate::dnd::commit(app, drop, &dropped, tx)
+    dnd::commit(app, drop, &dropped, tx)
 }
 
 pub(super) fn open_tabs(app: &mut App, at: usize, dropped: Dropped, tx: &mut Tx) -> bool {
     if blocked(app) {
         return false;
     }
-    let Some(locations) = crate::dnd::dropped_locations(&dropped.data) else {
+    if dnd::shelf_sources(&dropped.data).is_some() {
+        // Shelf folders always target the end of the strip, even if other tabs changed.
+        return dnd::validate_shelf_folders(app, &dropped.data, |app, locations, tx| {
+            open_folders(app, tabs_of::tabs(app).len(), locations, tx)
+        });
+    }
+    let Some(locations) = dnd::dropped_locations(&dropped.data) else {
         return false;
     };
+    open_folders(app, at, locations, tx)
+}
+
+fn open_folders(app: &mut App, at: usize, locations: Vec<Location>, tx: &mut Tx) -> bool {
     let last = locations.len().saturating_sub(1);
     for (offset, location) in locations.into_iter().enumerate() {
         if offset == last {

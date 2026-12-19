@@ -137,7 +137,28 @@ pub(super) fn pin_drop(app: &mut App, gap: Gap, dropped: Dropped, _tx: &mut Tx) 
         section: gap.section,
         around: (after, before),
     };
-    match known_pin_folders(app, &dropped) {
+    let known = known_pin_folders(app, &dropped);
+    if dnd::shelf_sources(&dropped.data).is_some() {
+        let Some(Some(folders)) = known else {
+            return;
+        };
+        dnd::validate_shelf_folders(app, &dropped.data, move |app, locations, _| {
+            if !locations.iter().eq(folders.iter().map(|(loc, _)| loc)) {
+                return false;
+            }
+            if let Section::Custom(id) = spot.section
+                && !shell::preferences(app)
+                    .sidebar_sections
+                    .iter()
+                    .any(|s| s.id == id)
+            {
+                return false;
+            }
+            save_pinned_folders(app, folders, spot)
+        });
+        return;
+    }
+    match known {
         Some(Some(folders)) => {
             save_pinned_folders(app, folders, spot);
         }
