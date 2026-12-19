@@ -779,7 +779,7 @@ export type StrataModule = {
 	clipboard: {
 		copy: (text: string) -> (),
 	},
-	--- Requires capability `"fs"` (read-only companion/sidecar access).
+	--- Requires capability `"fs"` (read-only access to any path the user can read).
 	fs: {
 		exists: (path: string) -> boolean,
 		read_text: (path: string, max_bytes: number?) -> string,

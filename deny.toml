@@ -87,7 +87,7 @@ deny = [
   { crate = "strata-preview", wrappers = ["strata-app", "strata-desktop", "strata-fs"] },
   { crate = "strata-fs", wrappers = ["strata-app", "strata-desktop"] },
   { crate = "strata-desktop", wrappers = ["strata-app"] },
-  { crate = "strata-plugin-ir", wrappers = ["strata-app", "strata-components", "strata-desktop", "strata-gallery", "strata-luau"] },
+  { crate = "strata-plugin-ir", wrappers = ["strata-app", "strata-components", "strata-gallery", "strata-luau"] },
   { crate = "strata-luau", wrappers = ["strata-app"] },
   { crate = "strata-qa", wrappers = ["strata", "strata-app"] },
   { crate = "rune", wrappers = ["rune-headless", "rune-kit-core", "strata-app", "strata-components", "strata-gallery", "strata-kit", "strata-platform"] },

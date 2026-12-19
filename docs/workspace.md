@@ -33,7 +33,8 @@ and `gstreamer-app` workspace-wide:
 - **`strata-platform` depends on `rune` alone** (never on `rune-kit`, `strata-kit`, or any
   shared crate), carries no Strata names in its API, and gates each shim behind its own cargo
   feature (`mise run compile-features` verifies each feature in isolation).
-- **`strata-components` never depends on `strata-platform` or a shared crate.** Components
+- **`strata-components` never depends on `strata-platform` or a shared crate other than the
+  pure-data `strata-plugin-ir`.** Components
   take their state through accessors and own no I/O or user-facing strings.
 - **Shared crates (`strata-core`, `strata-plugin-ir`, `strata-luau`, `strata-preview`, `strata-fs`, `strata-desktop`) never
   depend on Rune or on any Rune-side crate.** (`strata-components` depends only on `strata-kit` and pure data `strata-plugin-ir`.)
