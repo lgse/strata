@@ -672,3 +672,69 @@ fn a_file_removed_outside_strata_leaves_the_shelf() {
         },
     );
 }
+
+#[test]
+fn preview_grip_shelf_copy_preserves_the_clipboard_cut() {
+    hosted_tenxer(
+        "preview_grip_shelf_copy_preserves_the_clipboard_cut",
+        |mut host| {
+            let root = fixture();
+            let archive = root.path().join("archive");
+            let cut = root.path().join("documents/notes.txt");
+            let staged = root.path().join("todo.txt");
+            fs::write(archive.join("view.txt"), "view").unwrap();
+            focus_folder(&mut host, cut.parent().unwrap());
+            focus_entry(&mut host, "notes.txt");
+            key(&mut host, "x");
+            assert!(copied_or_cut(&host, &cut));
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            focus_folder(&mut host, &archive);
+            focus_entry(&mut host, "view.txt");
+            key(&mut host, "l");
+            assert!(host.run_until(PATIENCE, |h| previews(h, "view.txt")));
+            press(&mut host, Key::Function(8), Mods::default());
+            assert_eq!(focused(&host).as_deref(), Some("preview-grip"));
+            chord(&mut host, "b p");
+            assert!(
+                host.run_until(PATIENCE, |_| archive.join("todo.txt").exists()
+                    || !cut.exists())
+            );
+            assert!(cut.exists() && !archive.join("notes.txt").exists());
+            assert!(
+                clipboard::marks(host.app(), shell::id_of(host.app(), &Location::local(cut))).cut
+            );
+            assert_eq!(
+                fs::read(archive.join("todo.txt")).unwrap(),
+                fs::read(staged).unwrap()
+            );
+            chord(&mut host, "b X b p");
+            assert_eq!(flash(&host).as_deref(), Some("The shelf is empty"));
+        },
+    );
+}
+
+#[test]
+fn drawer_buttons_keep_the_second_shelf_key() {
+    hosted_tenxer("drawer_buttons_keep_the_second_shelf_key", |mut host| {
+        let root = fixture();
+        focus_folder(&mut host, root.path());
+        focus_entry(&mut host, "todo.txt");
+        chord(&mut host, "b b b l d");
+        assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+        for k in [
+            Key::Escape,
+            Key::Enter,
+            Key::Text(" ".into()),
+            Key::Text("d".into()),
+        ] {
+            key(&mut host, "b");
+            press(&mut host, k, Mods::default());
+            assert!(super::is_open(host.app()));
+            assert!(host.app().tenxer.armed.is_none());
+        }
+        chord(&mut host, "b l");
+        assert!(in_files(&host) && !super::is_open(host.app()));
+    });
+}

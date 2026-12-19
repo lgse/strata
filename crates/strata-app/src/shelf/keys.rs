@@ -22,6 +22,9 @@ use crate::{
 
 /// Arms the `b` chord, listing what it can do with the shelf as it stands.
 pub(crate) fn arm(app: &mut App, tx: &Tx) {
+    if !crate::commands::Situation::of(app, tx).allows_shelf_chord(app) {
+        return;
+    }
     let rows = chord_rows(app, tx);
     tenxer::arm_chord(app, ChordKind::Shelf, rows);
 }
@@ -72,7 +75,11 @@ pub(crate) fn complete(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
 }
 
 fn empty_all(app: &mut App, tx: &mut Tx) {
+    let here = crate::commands::Situation::of(app, tx).within(super::PART);
     if empty(app) {
+        if here {
+            super::drawer::keep_keys(app, tx);
+        }
         app.tenxer.flash.show(tr("Shelf emptied"), tx);
     } else {
         flash_empty(app, tx);
