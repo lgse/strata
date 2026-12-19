@@ -314,7 +314,7 @@ impl DropItem {
 #[non_exhaustive]
 pub struct DropData {
     /// The payload of a drag from this process.
-    pub local: Option<DragPayload>,
+    pub local: Option<std::sync::Arc<DragPayload>>,
     /// Each MIME type read, in the zone's order of preference.
     pub items: Vec<DropItem>,
     /// Each MIME type whose read failed, and why.
@@ -349,7 +349,7 @@ impl DropData {
 
     /// The same data, with the payload of a drag from this process.
     pub fn local(mut self, payload: DragPayload) -> Self {
-        self.local = Some(payload);
+        self.local = Some(std::sync::Arc::new(payload));
         self
     }
 
