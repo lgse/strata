@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(test)]
+mod tests;
+
 use super::{Item, Shelf, drawer, measure::Size};
 use crate::{App, slots::Later};
 use gio::prelude::CancellableExt;
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
 };
 use strata_components::contract::EntryId;
@@ -16,14 +19,83 @@ use strata_fs::{
 };
 
 const MAX_WATCHES: usize = 64;
+// Match probes::sources' worker limit, reserving one slot for native work.
+const MAX_CHECKS: usize = 8;
+
+type Batch = HashMap<EntryId, Location>;
+type BatchAnswers = HashMap<EntryId, Result<probes::Source, probes::SourceError>>;
 
 #[derive(Default)]
 pub(super) struct Refresh {
     watches: HashMap<Location, LoadHandle>,
-    running: Option<LoadHandle>,
-    serial: u64,
-    dirty: HashSet<EntryId>,
-    checking: HashSet<EntryId>,
+    running: HashMap<Location, LoadHandle>,
+    waiting: VecDeque<Location>,
+    dirty: HashMap<Location, Batch>,
+    // Includes queued and in-flight rows until their latest check returns.
+    checking: HashMap<EntryId, Location>,
+}
+
+impl Refresh {
+    fn request(&mut self, item: &Item) {
+        let location = &item.entry.location;
+        // A native probe shares an open directory across siblings. Each URI
+        // has its own GIO query, even when two URIs have the same parent.
+        let key = location
+            .native_path()
+            .and_then(|path| path.parent())
+            .map(Location::local)
+            .unwrap_or_else(|| location.clone());
+        self.checking.insert(item.id, key.clone());
+        let batch = self.dirty.entry(key.clone()).or_default();
+        if batch.is_empty() {
+            self.waiting.push_back(key);
+        }
+        batch.insert(item.id, location.clone());
+    }
+
+    fn retain_items(&mut self, items: &[Item]) {
+        if self.checking.is_empty() {
+            return;
+        }
+        let live: HashSet<_> = items.iter().map(|item| item.id).collect();
+        self.checking.retain(|id, _| live.contains(id));
+        self.dirty.retain(|_, batch| {
+            batch.retain(|id, _| live.contains(id));
+            !batch.is_empty()
+        });
+        self.waiting.retain(|key| self.dirty.contains_key(key));
+        self.running
+            .retain(|key, _| self.checking.values().any(|queued| queued == key));
+    }
+
+    fn next(&mut self) -> Option<(Location, Batch)> {
+        if self.running.len() >= MAX_CHECKS {
+            return None;
+        }
+        let reserve_native = self.running.len() == MAX_CHECKS - 1
+            && self.running.keys().all(|key| key.native_path().is_none());
+        let index = self.waiting.iter().position(|key| {
+            (!reserve_native || key.native_path().is_some()) && !self.running.contains_key(key)
+        })?;
+        let key = self.waiting.remove(index)?;
+        let batch = self.dirty.remove(&key)?;
+        Some((key, batch))
+    }
+
+    fn finish(&mut self, key: &Location, mut answers: BatchAnswers) -> BatchAnswers {
+        self.running.remove(key);
+        let pending = self.dirty.get(key);
+        // Probes for a row finish in order. Publish each sample even under
+        // continuous writes, but keep the drag blocked until its last check.
+        answers.retain(|id, _| {
+            if pending.is_some_and(|batch| batch.contains_key(id)) {
+                self.checking.contains_key(id)
+            } else {
+                self.checking.remove(id).is_some()
+            }
+        });
+        answers
+    }
 }
 
 fn watch(later: &Later<App>, parent: &Location) -> LoadHandle {
@@ -66,60 +138,51 @@ impl Shelf {
                 .entry(parent.clone())
                 .or_insert_with(|| watch(&self.later, &parent));
         }
-        if self.items.is_empty() {
-            self.refresh.running = None;
-            self.refresh.dirty.clear();
-            self.refresh.checking.clear();
-            self.refresh.serial += 1;
-        }
+        self.refresh.retain_items(&self.items);
+        self.start_refresh();
     }
 
     pub(super) fn refresh_parent(&mut self, parent: &Location) {
-        self.refresh.dirty.extend(
-            self.items
-                .iter()
-                .filter(|i| i.entry.location.parent().as_ref() == Some(parent))
-                .map(|i| i.id),
-        );
+        for item in &self.items {
+            if item.entry.location.parent().as_ref() == Some(parent) {
+                self.refresh.request(item);
+            }
+        }
         self.start_refresh();
     }
 
     pub(super) fn checking(&self, id: EntryId) -> bool {
-        self.refresh.dirty.contains(&id) || self.refresh.checking.contains(&id)
+        self.refresh.checking.contains_key(&id)
     }
 
     fn start_refresh(&mut self) {
-        if self.refresh.running.is_some() || self.refresh.dirty.is_empty() {
-            return;
+        while let Some((key, batch)) = self.refresh.next() {
+            let handle = self.probe(key.clone(), batch);
+            self.refresh.running.insert(key, handle);
         }
-        let dirty = std::mem::take(&mut self.refresh.dirty);
-        let (ids, locations): (Vec<_>, Vec<_>) = self
-            .items
-            .iter()
-            .filter(|i| dirty.contains(&i.id))
-            .map(|i| (i.id, i.entry.location.clone()))
-            .unzip();
-        if ids.is_empty() {
-            return;
-        }
-        self.refresh.serial += 1;
-        self.refresh.checking = dirty;
-        let serial = self.refresh.serial;
+    }
+
+    fn probe(&self, key: Location, batch: Batch) -> LoadHandle {
+        let (ids, locations): (Vec<_>, Vec<_>) = batch.into_iter().unzip();
         let later = self.later.downgrade();
         let cancel = gio::Cancellable::new();
         let worker = cancel.clone();
         let task = glib::MainContext::default().spawn_local(async move {
+            #[cfg(test)]
+            tests::before_probe(&locations).await;
             let results = probes::sources(&locations, &worker).await;
             if let Some(later) = later.upgrade() {
                 later.then(move |app, tx| {
-                    if serial != app.shelf.refresh.serial {
+                    // The handle can expire after the worker posts its reply.
+                    if worker.is_cancelled() {
                         return false;
                     }
                     let focused = drawer::has_keys(app, tx);
                     let shelf = &mut app.shelf;
-                    shelf.refresh.running = None;
-                    shelf.refresh.checking.clear();
-                    let changed = shelf.apply_sources(ids.into_iter().zip(results).collect());
+                    let answers = shelf
+                        .refresh
+                        .finish(&key, ids.into_iter().zip(results).collect());
+                    let changed = !answers.is_empty() && shelf.apply_sources(answers);
                     shelf.start_refresh();
                     if changed && focused && shelf.items.is_empty() {
                         drawer::keep_keys(app, tx);
@@ -129,16 +192,13 @@ impl Shelf {
                 crate::host::queues::wake_pending();
             }
         });
-        self.refresh.running = Some(LoadHandle::new(move || {
+        LoadHandle::new(move || {
             cancel.cancel();
             task.abort();
-        }));
+        })
     }
 
-    fn apply_sources(
-        &mut self,
-        mut answers: HashMap<EntryId, Result<probes::Source, probes::SourceError>>,
-    ) -> bool {
+    fn apply_sources(&mut self, mut answers: BatchAnswers) -> bool {
         let mut remeasure = false;
         let mut resized = false;
         self.items.retain_mut(|item| {
@@ -191,7 +251,9 @@ impl Item {
 
 pub(crate) fn refresh(app: &mut App) {
     let shelf = &mut app.shelf;
-    shelf.refresh.dirty.extend(shelf.items.iter().map(|i| i.id));
+    for item in &shelf.items {
+        shelf.refresh.request(item);
+    }
     shelf.start_refresh();
     if shelf.drawer.is_open() {
         shelf.invalidate_measurements();
