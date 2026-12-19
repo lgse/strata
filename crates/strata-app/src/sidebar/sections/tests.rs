@@ -203,12 +203,20 @@ fn sections_are_made_filled_renamed_moved_folded_and_removed_from_the_sidebar_me
             click_key(&mut host, &heading(1), false);
             assert_eq!(folded(&host), [false, false]);
 
-            // An unpinned folder leaves its section, which stays, empty.
-            wait_key(&mut host, &row("work"));
+            // Renaming a pin changes only the sidebar. Unpinning forgets the alias too.
+            let before = bookmarks::current();
+            choose(&mut host, &row("work"), &["sidebar-menu-item-pin-rename"]);
+            idle(&mut host);
+            type_name(&mut host, "Backups");
+            press(&mut host, Key::Enter, Mods::default());
+            assert_eq!(text(&wait_key(&mut host, &row("work")), "name"), "Backups");
+            assert_eq!(bookmarks::current(), before);
+            assert!(home().join("work").is_dir());
             choose(&mut host, &row("work"), &["sidebar-menu-item-unpin"]);
             assert!(
                 host.run_until(PATIENCE, |h| shown(h) == [pin("music"), pin("notes")]
-                    && saved(h)[1].2.is_empty()),
+                    && saved(h)[1].2.is_empty()
+                    && shell::preferences(h.app()).pin_aliases.is_empty()),
                 "{:?}",
                 saved(&host)
             );

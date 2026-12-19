@@ -36,6 +36,7 @@ mod keys;
 mod menu;
 mod pin;
 mod places;
+pub(crate) use pin::{pin_alias, set_pin_alias};
 mod reorder;
 pub(crate) mod sections;
 mod trash;
@@ -362,7 +363,10 @@ fn start(app: &mut App, mut tx: Option<&mut Tx>) {
     sidebar.recent_watch = places::RecentTrackingWatch::start(move || {
         heard_recent_tracking(&later);
     });
-    sidebar.pins = bookmarks::current();
+    if let Ok(pins) = bookmarks::try_current() {
+        sidebar.pins = pins;
+        pin::forget_missing_aliases(app);
+    }
     relist(app, tx.as_deref_mut());
     devices::start(app, tx);
     trash::start(app);

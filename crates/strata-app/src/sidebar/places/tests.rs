@@ -308,6 +308,12 @@ fn pins_group_under_saved_sections_and_number_in_draw_order() {
         .map(|(location, name)| (location.clone(), name.to_owned()))
         .collect();
     let saved = Preferences {
+        pin_aliases: [
+            ("file:///srv/a".into(), "Backups".into()),
+            ("sftp://host/b".into(), "Backups".into()),
+            ("file:///srv/c".into(), "invalid\nname".into()),
+        ]
+        .into(),
         sidebar_sections: vec![
             SidebarSection {
                 id: 2,
@@ -338,7 +344,7 @@ fn pins_group_under_saved_sections_and_number_in_draw_order() {
 
     // PINNED keeps the pins outside every section. A section lists its pins in bookmark
     // order, numbered on from PINNED's, and an empty one is still listed.
-    assert_eq!(shown(&out.pins), [pair("A", "1"), pair("C", "2")]);
+    assert_eq!(shown(&out.pins), [pair("Backups", "1"), pair("C", "2")]);
     let sections: Vec<_> = out
         .sections
         .iter()
@@ -347,7 +353,12 @@ fn pins_group_under_saved_sections_and_number_in_draw_order() {
     assert_eq!(
         sections,
         [
-            (2, "WORK", "Work", vec![pair("B", "3"), pair("D", "4")]),
+            (
+                2,
+                "WORK",
+                "Work",
+                vec![pair("Backups", "3"), pair("D", "4")]
+            ),
             (5, "LATER", "Later", Vec::new()),
         ]
     );

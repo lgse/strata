@@ -3,6 +3,7 @@
 use rune::Tx;
 use strata_core::model::{FileEntry, Location};
 use strata_desktop::keys::{Map, Modifiers, bindings::PIN};
+use strata_desktop::settings::Preferences;
 use strata_fs::adapters::bookmarks;
 
 use super::{PinState, places::Environment};
@@ -12,6 +13,54 @@ use crate::{
     filter, menus, shell,
     slots::Later,
 };
+
+pub(crate) fn pin_alias<'a>(settings: &'a Preferences, location: &Location) -> Option<&'a str> {
+    if settings.pin_aliases.is_empty() {
+        return None;
+    }
+    let alias = settings
+        .pin_aliases
+        .get(&super::places::pin_uri(location)?)?;
+    crate::device_labels::is_shown_label(alias).then_some(alias.as_str())
+}
+
+/// A bookmark may have been removed by another app while Strata was closed.
+pub(super) fn forget_missing_aliases(app: &mut App) {
+    let aliases = &shell::preferences(app).pin_aliases;
+    if aliases.is_empty() {
+        return;
+    }
+    let pinned: std::collections::HashSet<_> = app
+        .sidebar
+        .pins
+        .iter()
+        .filter_map(|(location, _)| super::places::pin_uri(location))
+        .collect();
+    // KDE Solid bookmarks only resolve to an MTP address while the phone is connected.
+    let keep = |uri: &str| uri.starts_with("mtp:") || pinned.contains(uri);
+    if aliases.keys().any(|uri| !keep(uri)) {
+        shell::saved(app).change(|settings| settings.pin_aliases.retain(|uri, _| keep(uri)));
+    }
+}
+
+pub(crate) fn set_pin_alias(app: &mut App, location: &Location, text: &str) {
+    let Some(uri) = super::places::pin_uri(location) else {
+        return;
+    };
+    // Another window may have unpinned the folder while the dialog was open.
+    if !bookmarks::current().iter().any(|(pin, _)| pin == location) {
+        return;
+    }
+    let alias = text.trim().to_owned();
+    shell::saved(app).change(move |settings| {
+        if alias.is_empty() {
+            settings.pin_aliases.remove(&uri);
+        } else {
+            settings.pin_aliases.insert(uri, alias);
+        }
+    });
+    super::relist_if_started(app);
+}
 
 pub(super) const ACTION: Action<App> = Action::new("pin", run).command(PIN).keys(&[
     Keys::at(Stage::DirectCommands, &[PIN.in_map(Map::Tenxer)])
