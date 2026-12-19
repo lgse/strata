@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use rune::{
     Color, Cursor, El, KeyEvent, LiveRegion, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text,
+    text_input,
 };
-use strata_components::controls::text_field::text_input;
 use strata_components::{
     code_view::editor::CodeEditor,
     controls::{

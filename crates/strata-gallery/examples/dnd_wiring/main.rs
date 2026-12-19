@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rune::{App, AppHandle, AppSpec, Tx, WindowHandle, WindowSpec};
+use rune::{App, AppHandle, AppSpec, Tx, WindowHandle, WindowOptions, WindowSpec};
 use serde_json::{Value, json};
 use strata_platform::dnd::Dnd;
 
@@ -78,6 +78,8 @@ fn window_app(
     let mut spec = spec;
     spec.poll = Some(host::poll);
     let app = App::new(spec)
+        // The shim owns drops: see "Supported systems" in the strata-platform README.
+        .window_options(WindowOptions::default().text_drag_and_drop(false))
         .init(move || Win::new(name, root, apply, wiring))
         .on_close(on_close)
         .on_quit(on_quit);

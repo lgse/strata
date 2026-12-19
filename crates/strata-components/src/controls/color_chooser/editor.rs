@@ -5,14 +5,13 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use rune::{Color, Cursor, Drag, El, Key, KeyEvent, Tx, col, el, row};
+use rune::{Color, Cursor, Drag, El, Key, KeyEvent, Tx, col, el, row, text_input};
 use strata_kit::look::Look;
 
 use super::super::color_picker::{Hsv, Srgba};
 use super::palette::is_light;
 use super::state::ColorChooserState;
 use super::view::{ColorChooser, pill};
-use crate::controls::text_field::text_input;
 use crate::dialog::form::{self, EntryState};
 
 const PLANE: f32 = 300.0;

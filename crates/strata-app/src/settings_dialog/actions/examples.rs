@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use crate::settings_dialog::fonts;
-use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text};
+use rune::{
+    Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text, text_input,
+};
 use rune_kit::{Placement, popover};
-use strata_components::controls::text_field::text_input;
 use strata_components::{
     contract::search_fold,
     dialog::form::{self, EntryState},

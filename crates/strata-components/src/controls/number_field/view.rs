@@ -2,14 +2,15 @@
 
 use std::rc::Rc;
 
-use rune::{Align, Cursor, El, Key, KeyEvent, PointerPress, Tx, WheelEvent, el, icon, row, text};
+use rune::{
+    Align, Cursor, El, Key, KeyEvent, PointerPress, Tx, WheelEvent, el, icon, row, text, text_input,
+};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
 use super::state::NumberFieldState;
 use crate::contract::Point;
 use crate::controls::slider::takes_wheel;
-use crate::controls::text_field::text_input;
 
 type Get<S> = Rc<dyn Fn(&S) -> &NumberFieldState>;
 type GetMut<S> = Rc<dyn Fn(&mut S) -> &mut NumberFieldState>;

@@ -96,9 +96,10 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 # them together, on purpose (AGENTS.md, "Rune").
 # Keep CPU fallback, native windowing and the full text and effects pipelines.
 # Strata supplies its own fonts and window chrome. Tests enable Rune's embedded fonts.
-rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8e7693e72a687b49be1b656619df70789d31025a", default-features = false, features = ["accessibility", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "retained-paint", "svg", "svg-raster", "text-edit", "virtual-list", "wgsl-compiler", "x11"] }
-rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8e7693e72a687b49be1b656619df70789d31025a" }
-rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8e7693e72a687b49be1b656619df70789d31025a" }
+# Font hinting and AAT shaping are named because no other feature implies them.
+rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c", default-features = false, features = ["aat", "accessibility", "autohint", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler", "x11"] }
+rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
+rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
 
 strata-app = { version = "0.0.1", path = "crates/strata-app", default-features = false }
 strata-components = { version = "0.0.1", path = "crates/strata-components" }

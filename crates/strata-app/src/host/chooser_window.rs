@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{AppHandle, AppSpec, Tx, WindowHandle, WindowOptions};
+use rune::{AppHandle, AppSpec, Tx, WindowHandle};
 use strata_kit::fonts::{FAMILIES, FONTS};
 
 use crate::{App, commands, menus, portal::CHOOSER_APPLICATION_ID, shell};
@@ -36,12 +36,7 @@ pub(crate) fn chooser_app(window: ChooserWindow) -> rune::App<App> {
     })
     .app_id(CHOOSER_APPLICATION_ID)
     .float_on_open()
-    .window_options(
-        WindowOptions::default()
-            .borderless(true)
-            .visible(window.visible)
-            .transparent(true),
-    )
+    .window_options(super::window_options().visible(window.visible))
     .centered()
     .on_field_menu(menus::open_field_menu)
     .on_modifiers(shell::modifiers)

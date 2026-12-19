@@ -17,4 +17,5 @@ modal-dialog-blocks-window-shortcuts
 
 # Real headless Wayland (sway): portal file chooser + foreign DnD, and clipboard formats
 chooser-sidebar-drops-survive-resize
+foreign-drop-lands-beside-open-text-field
 copy-offers-file-manager-formats

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use rune::{Align, Color, El, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::TextInput;
 use serde_json::{Value, json};
-use strata_components::controls::{switch::Switch, text_field::without_text_drag};
+use strata_components::controls::switch::Switch;
 use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::ENTER;
 use strata_kit::{icons::IconName, look::Look};
@@ -659,7 +659,7 @@ fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>) -> El {
             false
         })
         .build(&entry_kit(kit));
-    let input = without_text_drag(field).key(format!("{}-draft", spec.element_prefix));
+    let input = field.key(format!("{}-draft", spec.element_prefix));
     let add_btn = form_button(tr("Add"))
         .on_press(move |app: &mut App, _: &mut Tx| add_handler(app))
         .build(kit);

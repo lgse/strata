@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Chord, ChordMod, El, Key, KeyEvent, PointerPress, Tx};
+use rune::{Chord, ChordMod, El, Key, KeyEvent, PointerPress, Tx, text_input};
 use strata_kit::look::Look;
 
 use super::intent::PaletteIntent;
@@ -8,7 +8,6 @@ use super::mode::PaletteMode;
 use super::state::{PaletteState, Polled};
 use super::view::{Ctx, route};
 use crate::contract::Point;
-use crate::controls::text_field::text_input;
 
 pub(super) fn field<S: 'static>(
     cx: &Ctx<S>,

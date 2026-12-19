@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rune::{
     Align, Color, Cursor, Drag, El, GesturePhase, Key, KeyEvent, Phase, PointerPress, TextEdit, Tx,
-    WheelEvent, col, el, icon, row, text,
+    WheelEvent, col, el, icon, row, text, text_input,
 };
 use rune_kit::{Placement, popover, scrim};
 use serde_json::{Value, json};
@@ -17,7 +17,6 @@ use strata_plugin_ir::{
 use crate::controls::number_field::{NumberFieldState, key_step};
 use crate::controls::slider::{Range, SliderChange, SliderState, takes_wheel};
 use crate::controls::switch::Switch;
-use crate::controls::text_field::text_input;
 
 use super::LuauViewLabels;
 use super::state::{LuauViewState, number_range, slider_range};

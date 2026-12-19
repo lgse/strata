@@ -8,7 +8,7 @@
 {"select":{"entry":"todo.txt"},"variants":["rename"]}
 {"key":"F2","variants":["rename"]}
 {"wait":{"field":{"name":"Rename","focused":true}},"message":"the rename editor to take focus","variants":["rename"]}
-{"foreign":{"paths":["$environment/dropped.txt"]},"as":"foreign","message":"the external drag source"}
+{"foreign":{"paths":["$environment/dropped.txt"],"offers":[{"mime":"text/plain;charset=utf-8","path":"$environment/dropped.txt"}]},"as":"foreign","message":"the external drag source, offering the file and plain text as file managers do"}
 {"drag":{"from":{"kept":"foreign"},"to":{"sidebar":"Home"}},"steps":8}
 {"foreign_label":"Foreign drag finished","message":"the external drag protocol to finish"}
 {"fs":{"path":"$home/dropped.txt","text":"dropped\n"},"message":"the external drop on Home to copy the file while a text field is open"}
