@@ -99,27 +99,46 @@ pub(crate) fn badge_size(points: f32) -> f32 {
     (points * 0.55).clamp(floor, 24.0).max(1.0)
 }
 
-/// Overlays a corner danger error chip (`IconName::Error`) in the bottom-right of `(inset, slot_points)`.
-pub(crate) fn overlay_error_chip(look: &Look, el: El, (inset, slot_points): (f32, f32)) -> El {
-    let size = (slot_points * 0.52).clamp(10.0, 20.0).min(slot_points);
-    let glyph = (size - 2.0).max(7.0);
-    let edge = inset + slot_points - size;
-    el.child(
+/// Anchor the alert on the folder's lower-right corner, inside the glyph's padding.
+pub(crate) fn overlay_error_chip(look: &Look, base: El, (inset, side): (f32, f32)) -> El {
+    let (diameter, ring) = if side > 30.0 {
+        (22.0, 2.0)
+    } else {
+        (11.5, 1.0)
+    };
+    let radius = diameter / 2.0;
+    let x = inset + side * 0.91 - radius;
+    let y = inset + side * 0.84 - radius;
+    let fill = look.kit.c.danger.icon;
+    base.child(
         row()
             .key(ERROR_CHIP)
-            .absolute(edge, edge)
-            .w(size)
-            .h(size)
-            .radius(size / 2.0)
-            .fill(look.kit.c.bg_base)
+            .absolute(x, y)
+            .size(diameter, diameter)
             .center()
+            .radius(radius)
+            .fill(fill)
+            .border(ring, look.kit.c.bg_base)
             .a11y_hidden()
-            .child(
-                icon(look.icon(IconName::Error), glyph)
-                    .color(look.kit.c.danger.icon)
-                    .a11y_hidden(),
-            ),
+            .child(exclamation_mark(diameter * 0.56, look.ink_on(fill))),
     )
+}
+
+// Keep the stem and dot distinct even at sidebar size, independent of the UI font.
+fn exclamation_mark(size: f32, ink: Color) -> El {
+    let stroke = (size * 0.21).max(1.4);
+    let x = (size - stroke) / 2.0;
+    let segment = |top, height| {
+        el().absolute(x, top)
+            .size(stroke, height)
+            .radius(stroke / 2.0)
+            .fill(ink)
+    };
+    row()
+        .size(size, size)
+        .a11y_hidden()
+        .child(segment(0.0, size * 0.58))
+        .child(segment(size - stroke, stroke))
 }
 
 /// Overlays `badge` in the bottom-right corner of a `(inset, slot_points)` box.

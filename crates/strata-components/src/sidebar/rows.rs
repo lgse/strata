@@ -54,25 +54,8 @@ fn icon_slot(look: &Look, icon_el: El, dimmed: bool, error: bool) -> El {
         .child(icon_el)
         .a11y_hidden();
     if error {
-        let chip = (size * 0.48).clamp(9.0, 12.0).min(size);
-        let glyph = (chip - 2.0).max(7.0);
-        let edge = size - chip;
-        slot = slot.child(
-            row()
-                .key(crate::thumbnails::ERROR_CHIP)
-                .absolute(edge, edge)
-                .w(chip)
-                .h(chip)
-                .radius(chip / 2.0)
-                .fill(look.kit.c.surface_raised)
-                .center()
-                .a11y_hidden()
-                .child(
-                    icon(look.icon(IconName::Error), glyph)
-                        .color(look.kit.c.danger.icon)
-                        .a11y_hidden(),
-                ),
-        );
+        let glyph = slot::icon_glyph(look);
+        slot = crate::thumbnails::overlay_error_chip(look, slot, ((size - glyph) / 2.0, glyph));
     }
     if dimmed {
         slot.layer_opacity(DISABLED_CONTENT_OPACITY)
