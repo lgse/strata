@@ -21,7 +21,7 @@ pub(super) async fn before_probe(locations: &[Location]) {
     }
 }
 
-fn drag_row(host: &mut Offscreen, id: EntryId) {
+pub(in crate::shelf) fn drag_row(host: &mut Offscreen, id: EntryId) {
     let key = row_key(id);
     let [x, y, w, h] = host
         .elements()

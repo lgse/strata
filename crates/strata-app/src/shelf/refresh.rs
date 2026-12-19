@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::{Item, Shelf, drawer, measure::Size};
 use crate::{App, slots::Later};
@@ -153,6 +153,18 @@ impl Shelf {
 
     pub(super) fn checking(&self, id: EntryId) -> bool {
         self.refresh.checking.contains_key(&id)
+            || self.revealing.as_ref().is_some_and(|(row, _)| *row == id)
+    }
+
+    /// Even a refused drag cancels navigation. Keep the source blocked on
+    /// retry until a regular refresh has checked it without navigating.
+    pub(super) fn supersede_reveal(&mut self) {
+        if let Some((id, _)) = self.revealing.take()
+            && let Some(item) = self.items.iter().find(|item| item.id == id)
+        {
+            self.refresh.request(item);
+            self.start_refresh();
+        }
     }
 
     fn start_refresh(&mut self) {

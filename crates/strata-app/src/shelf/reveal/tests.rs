@@ -8,9 +8,12 @@ use strata_core::model::Location;
 use strata_fs::adapters::{FsQuirks, Quirks};
 
 use crate::{
+    App, dnd, error_dialog,
     filter::Where,
     host::offscreen::Offscreen,
-    shelf, shell,
+    shelf::{self, refresh::tests::drag_row},
+    shell,
+    slots::{Inbox, Update},
     test_support::{
         PATIENCE, fixture, send_key,
         view::{hosted_in, idle, press},
@@ -49,6 +52,77 @@ fn start_reveal(host: &mut Offscreen) {
     send_key(host, KeyEvent::from(Key::Enter));
     host.runtime().frame(0.0);
     assert!(host.app().shelf.revealing.is_some());
+}
+
+fn queued_reveal(host: &mut Offscreen) -> Update<App> {
+    let delayed = Inbox::new();
+    let normal = std::mem::replace(&mut host.app_mut().shelf.later, delayed.later());
+    start_reveal(host);
+    host.app_mut().shelf.later = normal;
+    assert!(host.run_until(PATIENCE, |_| !delayed.is_empty()));
+    delayed.pop().expect("reveal reply").update
+}
+
+#[test]
+fn dragging_a_rechecking_row_blocks_launch_and_supersedes_reveal() {
+    hosted_in(
+        MODULE,
+        "list",
+        "dragging_a_rechecking_row_blocks_launch_and_supersedes_reveal",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("documents/report.md");
+            let archive = stage_in(&mut host, &root.path().join("archive"), &file);
+            let id = host.app().shelf.items[0].id;
+            let reply = queued_reveal(&mut host);
+            drag_row(&mut host, id);
+            assert!(dnd::drag_sources(host.app()).is_none());
+            assert!(error_dialog::shown_details(host.app()).is_some());
+
+            // Restore the same focus and cursor before the old reply arrives.
+            press(&mut host, Key::Escape, Mods::default());
+            host.runtime().update(shelf::open);
+            idle(&mut host);
+            assert!(focused(&host, LIST_KEY));
+            assert_eq!(host.app().shelf.drawer.cursor(), Some(id));
+            assert!(!host.runtime().update_if(reply));
+            idle(&mut host);
+            assert_eq!(host.app().browser().active_location(), Some(archive));
+        },
+    );
+}
+
+#[test]
+fn dragging_another_verified_row_supersedes_reveal() {
+    hosted_in(
+        MODULE,
+        "list",
+        "dragging_another_verified_row_supersedes_reveal",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("documents/report.md");
+            let archive = stage_in(&mut host, &root.path().join("archive"), &file);
+            let other = Location::local(root.path().join("todo.txt"));
+            shelf::add_locations(host.app_mut(), vec![other.clone()]);
+            assert!(host.run_until(PATIENCE, |h| !h.app().shelf.pending.any()));
+            idle(&mut host);
+            let shelf = &host.app().shelf;
+            assert_eq!(shelf.drawer.cursor(), Some(shelf.items[0].id));
+            let id = shelf.items[1].id;
+            // A missed replacement must still retire the first row even when
+            // the drag supersedes its navigation.
+            host.app_mut().shelf.refresh = Default::default();
+            fs::rename(&file, root.path().join("saved")).unwrap();
+            fs::write(&file, "replacement").unwrap();
+            let reply = queued_reveal(&mut host);
+            drag_row(&mut host, id);
+            assert_eq!(dnd::drag_sources(host.app()), Some([other].as_slice()));
+            assert!(!host.runtime().update_if(reply));
+            assert!(host.run_until(PATIENCE, |h| h.app().shelf.items.len() == 1));
+            assert_eq!(host.app().shelf.items[0].id, id);
+            assert_eq!(host.app().browser().active_location(), Some(archive));
+        },
+    );
 }
 
 fn filtered_reveal(mut host: Offscreen, missing: bool) {

@@ -499,9 +499,10 @@ editing files inside a staged folder, press **F5** or reopen the drawer.
 When a folder covers an item reached through another path, the folder takes
 that item with it. A symbolic link added directly stays a separate link.
 
-A drag out carries just the dragged rows. Strata rechecks staged folders
-before opening them in new tabs or pinning them in the sidebar. It can give
-other applications paths only for local items it can verify on request. A failed check sends no
+A drag out carries just the dragged rows. Wait for checks on those rows to
+finish before dragging. Strata rechecks staged folders before opening them
+in new tabs or pinning them in the sidebar. It can give other applications
+paths only for local items it can verify on request. A failed check sends no
 paths. After handoff, the receiving application controls how it uses them.
 A shelf drop on Trash stops if Trash is unavailable; it never offers permanent
 deletion.

@@ -126,6 +126,7 @@ fn changed(app: &mut App, intent: ShelfIntent, tx: &mut Tx) {
                 ids.contains(&item.id) && item.verified && !app.shelf.checking(item.id)
             });
             let snapshot = super::Snapshot::capture(dragged);
+            app.shelf.supersede_reveal();
             if snapshot.entries.len() != ids.len() {
                 super::unavailable(app);
                 return;
