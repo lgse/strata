@@ -103,6 +103,16 @@ pub(super) fn spawn(start: &Start<'_>) -> ServiceWorkers {
     let (annotator_tx, annotator_handle) = spawn_annotations(start, &descriptors, &active_cancel);
     let sidebar_cancel = Arc::new(SidebarCancel::new(start.globally_enabled));
     let (sidebar_tx, sidebar_handle) = spawn_sidebar(start, &descriptors, &sidebar_cancel);
+    // A worker that could not start never publishes, and the list would wait for it for good.
+    if worker_handle.is_none() {
+        descriptors.update_preview(Vec::new());
+    }
+    if annotator_handle.is_none() {
+        descriptors.update_annotations(Vec::new());
+    }
+    if sidebar_handle.is_none() {
+        descriptors.update_sidebar(Vec::new());
+    }
     ServiceWorkers {
         descriptors,
         active_cancel,
@@ -272,6 +282,12 @@ impl PluginService {
             },
             plugins_enabled,
         )
+    }
+
+    /// Makes the service answer as it does while a worker is still on its first discovery, or
+    /// as it does once they all have published.
+    pub(crate) fn set_discovered_for_test(&self, discovered: bool) {
+        self.descriptors.set_discovered_for_test(discovered);
     }
 
     /// Returns once each worker has handled every command sent to it so far, its first discovery

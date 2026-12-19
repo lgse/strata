@@ -111,7 +111,8 @@ pub(super) fn build_installed_section(
     let searching = ctx.app.settings_dialog.search.searching();
 
     if visible.is_empty() {
-        if searching {
+        // While the workers are still looking, "No plugins installed" would be a guess.
+        if searching || !crate::plugins::service(ctx.app).discovered() {
             return Vec::new();
         }
         return build_empty_installed_section(ctx);

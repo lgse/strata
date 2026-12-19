@@ -10,6 +10,7 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use rune::{El, TextEdit, Tx};
 use strata_components::controls::{
@@ -27,12 +28,13 @@ use super::slider_field::SliderFieldState;
 use crate::{
     App,
     error_dialog::{self, Error},
-    plugins::PluginChange,
-    slots::Later,
+    plugins::{PluginChange, PluginService},
+    slots::{Later, WeakLater},
 };
 
 pub(super) const GLOBAL_ENABLE_KEY: &str = "plugins-enabled";
 pub(super) const PLUGINS_FOLDER_KEY: &str = "plugins-folder";
+const DISCOVERY_RECHECK: Duration = Duration::from_millis(50);
 
 type PluginChangeCallback = Rc<dyn Fn(PluginChange)>;
 pub(super) type NumericCommitFn = Rc<dyn Fn(&mut App, f64)>;
@@ -194,22 +196,39 @@ pub(super) fn ensure_observing(app: &mut App) {
     if !app.settings_dialog.plugins.is_observing() {
         let service = crate::plugins::service(app);
         let weak = app.settings_dialog.plugins.later.downgrade();
-        let guard = service.observe(Rc::new(move |_| {
-            if let Some(later) = weak.upgrade() {
-                later.then(|app, _| {
-                    if !app.settings_dialog.is_open() {
-                        return false;
-                    }
-                    super::sync_search_index(app);
-                    sync_selected_plugin_state(app);
-                    true
-                });
-                crate::host::queues::wake_pending();
-            }
-        }));
+        if !service.discovered() {
+            refresh_once_discovered(Rc::clone(&service), weak.clone());
+        }
+        let guard = service.observe(Rc::new(move |_| refresh_page(&weak)));
         app.settings_dialog.plugins.observer = Some(guard);
     }
     sync_selected_plugin_state(app);
+}
+
+fn refresh_page(page: &WeakLater<App>) {
+    if let Some(later) = page.upgrade() {
+        later.then(|app, _| {
+            if !app.settings_dialog.is_open() {
+                return false;
+            }
+            super::sync_search_index(app);
+            sync_selected_plugin_state(app);
+            true
+        });
+        crate::host::queues::wake_pending();
+    }
+}
+
+/// A worker with no plugin of its kind reports nothing when its first discovery is done, so a
+/// page opened before that looks again itself, until the list it shows is the whole one.
+fn refresh_once_discovered(service: Rc<PluginService>, page: WeakLater<App>) {
+    glib::timeout_add_local(DISCOVERY_RECHECK, move || {
+        if page.is_live() && !service.discovered() {
+            return glib::ControlFlow::Continue;
+        }
+        refresh_page(&page);
+        glib::ControlFlow::Break
+    });
 }
 
 pub(super) fn select_plugin(app: &mut App, plugin_id: &str) {

@@ -245,6 +245,12 @@ impl PluginService {
         self.descriptors.snapshot()
     }
 
+    /// Whether every worker has finished its first discovery, so that no descriptors means no
+    /// plugin is installed.
+    pub(crate) fn discovered(&self) -> bool {
+        self.descriptors.discovered()
+    }
+
     /// Whether the user turned this user plugin on and its manifest has since asked for more.
     pub(crate) fn awaits_consent(&self, desc: &PluginDescriptor) -> bool {
         desc.source == PluginSource::User

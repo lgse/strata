@@ -320,9 +320,8 @@ impl SidebarWorker {
     /// has published, so starting the service waits for no plugin directory and no entry script.
     fn discover_initial(&mut self) {
         self.load_all();
-        if self.manager.descriptors().is_empty() {
-            return;
-        }
+        // Published even with no plugin, and then without a word: the store counts the workers
+        // that have looked.
         self.publish_descriptors();
         self.announce_health();
     }

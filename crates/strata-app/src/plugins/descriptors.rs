@@ -8,7 +8,7 @@
 //! independently and recomputes a deterministically sorted merged snapshot on every publication.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use strata_desktop::settings::plugins::{PluginOrigin, PluginsConfig};
@@ -34,16 +34,18 @@ pub(crate) fn enabled_in(config: &PluginsConfig, desc: &PluginDescriptor) -> boo
     }
 }
 
+/// Each worker's plugins, `None` until that worker has published its first discovery.
 struct DescriptorSnapshots {
-    preview: Vec<PluginDescriptor>,
-    annotations: Vec<PluginDescriptor>,
-    sidebar: Vec<PluginDescriptor>,
+    preview: Option<Vec<PluginDescriptor>>,
+    annotations: Option<Vec<PluginDescriptor>>,
+    sidebar: Option<Vec<PluginDescriptor>>,
 }
 
 pub(crate) struct DescriptorStore {
     inner: Mutex<DescriptorSnapshots>,
     merged: RwLock<Arc<Vec<PluginDescriptor>>>,
     revision: AtomicU64,
+    discovered: AtomicBool,
 }
 
 impl DescriptorStore {
@@ -52,40 +54,57 @@ impl DescriptorStore {
     pub(crate) fn empty() -> Self {
         Self {
             inner: Mutex::new(DescriptorSnapshots {
-                preview: Vec::new(),
-                annotations: Vec::new(),
-                sidebar: Vec::new(),
+                preview: None,
+                annotations: None,
+                sidebar: None,
             }),
             merged: RwLock::new(Arc::new(Vec::new())),
             revision: AtomicU64::new(1),
+            discovered: AtomicBool::new(false),
         }
+    }
+
+    /// Whether every worker has published its first discovery. Before that an empty list means
+    /// the plugins are not known yet, not that there are none.
+    pub(crate) fn discovered(&self) -> bool {
+        self.discovered.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_discovered_for_test(&self, discovered: bool) {
+        self.discovered.store(discovered, Ordering::Release);
     }
 
     pub(crate) fn update_preview(&self, preview: Vec<PluginDescriptor>) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.preview = preview;
+        guard.preview = Some(preview);
         self.republish_locked(&guard);
     }
 
     pub(crate) fn update_annotations(&self, annotations: Vec<PluginDescriptor>) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.annotations = annotations;
+        guard.annotations = Some(annotations);
         self.republish_locked(&guard);
     }
 
     pub(crate) fn update_sidebar(&self, sidebar: Vec<PluginDescriptor>) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.sidebar = sidebar;
+        guard.sidebar = Some(sidebar);
         self.republish_locked(&guard);
     }
 
     fn republish_locked(&self, guard: &DescriptorSnapshots) {
+        let [preview, annotations, sidebar] =
+            [&guard.preview, &guard.annotations, &guard.sidebar].map(Option::as_deref);
         let next = Arc::new(merge_descriptors(
-            &guard.preview,
-            &guard.annotations,
-            &guard.sidebar,
+            preview.unwrap_or_default(),
+            annotations.unwrap_or_default(),
+            sidebar.unwrap_or_default(),
         ));
         *self.merged.write().unwrap_or_else(PoisonError::into_inner) = next;
+        if preview.is_some() && annotations.is_some() && sidebar.is_some() {
+            self.discovered.store(true, Ordering::Release);
+        }
         self.revision.fetch_add(1, Ordering::Release);
     }
 

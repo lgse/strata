@@ -103,6 +103,10 @@ fn starting_does_not_wait_for_an_entry_script_that_never_returns() {
                 service.descriptors().is_empty(),
                 "starting the service discovered plugins itself"
             );
+            assert!(
+                !service.discovered(),
+                "an empty list is not yet the answer while a worker is still looking"
+            );
             assert_eq!(
                 service.candidates_for(&sample, mime),
                 (Vec::new(), Vec::new())
@@ -131,6 +135,27 @@ fn starting_does_not_wait_for_an_entry_script_that_never_returns() {
                 service.candidates_for(&sample, mime),
                 (Vec::new(), vec!["acme.b-fine".to_owned()])
             );
+            assert!(
+                pump_until(PATIENCE, || service.discovered()),
+                "the workers with no plugin of their kind never published"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_service_with_no_plugins_says_so_once_every_worker_has_looked() {
+    on_ui_thread(
+        "a_service_with_no_plugins_says_so_once_every_worker_has_looked",
+        || {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let service = PluginService::start_for_test(
+                tmp.path().join("plugins"),
+                tmp.path().join("plugins.toml"),
+                true,
+            );
+            assert!(pump_until(PATIENCE, || service.discovered()));
+            assert!(service.descriptors().is_empty());
         },
     );
 }
