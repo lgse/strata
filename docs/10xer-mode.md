@@ -501,7 +501,7 @@ While the drawer has the keys, an accent bar runs across the top of its header.
 | --- | --- |
 | **j** / **k**, **↓** / **↑** | Move through the items |
 | **Shift+↓** / **Shift+↑** | Extend the selection |
-| **Enter** | Show the item in its folder |
+| **Enter** | Show the item in its folder, clearing that folder’s filter after the check succeeds |
 | **F5** | Refresh the listing and recheck shelf items while keeping focus in the drawer |
 | **d** / **Delete** | Take the selected items (or the focused one) out. Nothing is trashed. |
 | **b** | The shelf chord, as from the listing; **b b** still adds from the listing |

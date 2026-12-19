@@ -512,7 +512,7 @@ item count. The header gives the total and has **Take off the shelf**,
 | --- | --- |
 | **Up** / **Down**, **Home** / **End**, **Page Up** / **Page Down** | Move through the items |
 | **Shift** with those keys, **Ctrl+Space**, **Ctrl+A** | Extend, toggle, or select everything |
-| **Enter** | Show the item in its folder |
+| **Enter** | Show the item in its folder, clearing that folder’s filter after the check succeeds |
 | **Delete** | Take the selected items off the shelf. Nothing is trashed. |
 | **Left** | From a row or button, return the keyboard to the files; the drawer stays open |
 | **Tab** / **Shift+Tab** | Move through the drawer's buttons |

@@ -71,6 +71,9 @@ fn finish(app: &mut App, id: EntryId, answer: Option<Result<Source, SourceError>
     }
     let target = item.entry.location.clone();
     if let Some(folder) = target.parent() {
+        if let Some(depth) = app.browser.open_depth(&folder) {
+            crate::filter::clear_for_reveal(app, depth, tx);
+        }
         app.browser.reveal_locations(folder, vec![target]);
     }
 }
