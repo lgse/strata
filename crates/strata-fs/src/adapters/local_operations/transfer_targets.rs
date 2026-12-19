@@ -34,11 +34,13 @@ pub struct TransferTarget {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Collision {
     pub mergeable: bool,
-    /// Both items are folders or neither is: a file and a folder never replace one another.
+    /// Matching kinds can replace one another unless the target holds the incoming item.
     pub replaceable: bool,
     /// The name reaches another item only through its 8.3 alias, so replacing or merging it
     /// would change that unrelated item.
     pub short_alias: bool,
+    /// The destination folder contains the source, or ancestry could not be checked.
+    pub may_hold_source: bool,
 }
 
 impl Collision {
@@ -47,6 +49,7 @@ impl Collision {
             mergeable: incoming_folder && existing_folder,
             replaceable: incoming_folder == existing_folder,
             short_alias: false,
+            may_hold_source: false,
         }
     }
 
@@ -55,12 +58,15 @@ impl Collision {
             mergeable: false,
             replaceable: false,
             short_alias: true,
+            may_hold_source: false,
         }
     }
 
     fn holding_incoming(self) -> Self {
         Self {
             mergeable: false,
+            replaceable: false,
+            may_hold_source: true,
             ..self
         }
     }
@@ -163,28 +169,40 @@ pub async fn transfer_targets(
     with_collisions((destination, incoming), targets, collisions).await
 }
 
+fn holds_incoming(holder: &gio::File, item: &gio::File) -> bool {
+    if item.has_prefix(holder) || target_is_within_source(holder, item) != Some(false) {
+        return true;
+    }
+    // A parent symlink can jump straight into a subfolder of the holder.
+    let Some(path) = item.path() else {
+        return false;
+    };
+    let Ok(resolved) = path.canonicalize() else {
+        return true;
+    };
+    resolved != path
+        && target_is_within_source(holder, &gio::File::for_path(resolved)) != Some(false)
+}
+
 async fn with_collisions(
     (destination, incoming): (gio::File, Vec<gio::File>),
     targets: Vec<TransferTarget>,
     collisions: Vec<Option<Collision>>,
 ) -> Result<Vec<TransferTarget>, glib::Error> {
     run_blocking(move || {
-        let holds = |name: &OsStr, item: &gio::File| {
-            target_is_within_source(&destination.child(name), item) != Some(false)
-        };
         Ok(targets
             .into_iter()
             .zip(collisions)
             .zip(&incoming)
             .map(|((target, collision), item)| {
-                let merges_into_holder = collision.is_some_and(|met| met.mergeable)
+                let holds_source = collision.is_some_and(|met| met.mergeable)
                     && target
                         .name
                         .as_ref()
-                        .is_some_and(|shown| holds(&shown.name, item));
+                        .is_some_and(|shown| holds_incoming(&destination.child(&shown.name), item));
                 TransferTarget {
                     collision: collision.map(|met| {
-                        if merges_into_holder {
+                        if holds_source {
                             met.holding_incoming()
                         } else {
                             met

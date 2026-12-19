@@ -262,3 +262,34 @@ fn unwatched_rescan_queued_tree_relocations_and_reentrant_batch_selection() {
         }
     ));
 }
+
+#[test]
+fn monitor_departure_is_published_once_even_when_listing_updates_are_deferred() {
+    let _serial = lock_async();
+    let root = loc("/fixture");
+    for busy in [false, true] {
+        let (browser, events, _) = scripted_browser(ScriptedSource {
+            watched: true,
+            ..ScriptedSource::scripted(vec!["alpha", "beta"], vec![])
+        });
+        browser.navigate(root.clone());
+        assert_eq!(column_names(&browser, 0).len(), 2);
+        let operation = busy.then(|| {
+            let id = browser.begin_operation();
+            browser.transfer_operation.set(Some(false));
+            browser.transfer_destination.replace(Some(root.clone()));
+            (id, browser.operation_callback(id, false, HashSet::new()))
+        });
+        events.borrow_mut().clear();
+        let removed = browser.entry_at(0, 0).expect("listed entry").location;
+        browser.handle_directory_change(0, &root, DirectoryChange::Remove(removed.clone()));
+        if let Some((id, cb)) = operation {
+            cb(op_pasted(id, Vec::new()));
+        }
+        assert_eq!(column_names(&browser, 0).len(), 1);
+        let departures=events.borrow().iter().filter(|event| {
+            matches!(event,BrowserEvent::ExternalItemRemoved{location} if *location == removed)
+        }).count();
+        assert_eq!(departures, 1);
+    }
+}

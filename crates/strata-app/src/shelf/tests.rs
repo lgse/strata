@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use std::{fs, path::Path};
+use std::{
+    cell::Cell,
+    fs,
+    path::Path,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use rune::{Key, Mods};
 use strata_components::{
@@ -9,8 +15,9 @@ use strata_components::{
     shelf_drawer::LIST_KEY,
 };
 use strata_core::model::Location;
+use strata_fs::adapters::{FsQuirks, Quirks};
 
-use super::{Added, drawer};
+use super::drawer;
 use crate::{
     clipboard,
     host::offscreen::Offscreen,
@@ -19,7 +26,7 @@ use crate::{
     test_support::{
         PATIENCE, fixture,
         remote::remote_file_entry,
-        view::{hosted_in, hosted_with, idle, press},
+        view::{all, hosted_in, hosted_with, idle, press, text},
     },
 };
 
@@ -68,7 +75,13 @@ fn key(host: &mut Offscreen, text: &str) {
 fn chord(host: &mut Offscreen, keys: &str) {
     for text in keys.split(' ') {
         key(host, text);
+        wait_added(host);
     }
+}
+
+fn wait_added(host: &mut Offscreen) {
+    assert!(host.run_until(PATIENCE, |h| !h.app().shelf.pending.any()));
+    idle(host);
 }
 
 /// Fills `rows` rows from the cursor down: Space toggles one and moves on.
@@ -384,6 +397,7 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
                 ..Mods::default()
             };
             press(&mut host, Key::Command('s'), add);
+            wait_added(&mut host);
             assert_eq!(names(&host), ["photo.txt"]);
             let selected = host.app().browser().selected_entries();
             assert_eq!(selected.len(), 1);
@@ -413,18 +427,20 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
             assert_eq!(names(&host), Vec::<String>::new());
             assert!(photo.exists() && !staged(&host, &photo));
             assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+            press(&mut host, Key::Command('n'), add);
+            assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+            press(&mut host, Key::Left, Mods::default());
+            assert!(in_files(&host) && super::is_open(host.app()));
 
-            press(&mut host, Key::Escape, Mods::default());
+            show_or_hide(&mut host);
             assert!(!super::is_open(host.app()) && in_files(&host));
 
             // What is in Trash is refused: it cannot be copied out as it is.
             let trashed = Location::uri("trash:///gone.txt");
-            let refused = super::add(host.app_mut(), vec![remote_file_entry(trashed, "gone.txt")]);
-            let expected = Added {
-                added: 0,
-                refused: 1,
-            };
-            assert_eq!(refused, expected);
+            let entry = remote_file_entry(trashed, "gone.txt");
+            host.runtime()
+                .update(|app, tx| super::add(app, vec![entry], tx));
+            assert!(names(&host).is_empty() && !host.app().shelf.pending.any());
         },
     );
 }
@@ -449,6 +465,7 @@ fn the_drawer_takes_the_previews_place_and_a_preview_key_takes_it_back() {
                 ..Mods::default()
             };
             press(&mut host, Key::Command('s'), add);
+            wait_added(&mut host);
 
             show_or_hide(&mut host);
             assert!(host.run_until(PATIENCE, |h| !drawn(h, "preview-drawer")));
@@ -503,6 +520,7 @@ fn in_columns_the_drawer_takes_the_slot_a_closed_preview_keeps() {
                 ..Mods::default()
             };
             press(&mut host, Key::Command('s'), add);
+            wait_added(&mut host);
 
             // An empty slot beside the drawer would only push the parent columns out.
             show_or_hide(&mut host);
@@ -629,6 +647,7 @@ fn a_drop_on_the_shelf_never_moves_the_files() {
                 ..Mods::default()
             };
             press(&mut host, Key::Command('s'), add);
+            wait_added(&mut host);
             let held = local_uri(&root.path().join("todo.txt")).unwrap();
             let new = local_uri(&root.path().join("readme.md")).unwrap();
             let uri_list = ["text/uri-list".into()];
@@ -669,6 +688,800 @@ fn a_file_removed_outside_strata_leaves_the_shelf() {
 
             fs::remove_file(documents.join("notes.txt")).unwrap();
             assert!(host.run_until(PATIENCE, |h| names(h) == ["report.md"]));
+        },
+    );
+}
+
+#[test]
+fn preview_grip_shelf_copy_preserves_the_clipboard_cut() {
+    hosted_tenxer(
+        "preview_grip_shelf_copy_preserves_the_clipboard_cut",
+        |mut host| {
+            let root = fixture();
+            let archive = root.path().join("archive");
+            let cut = root.path().join("documents/notes.txt");
+            let staged = root.path().join("todo.txt");
+            fs::write(archive.join("view.txt"), "view").unwrap();
+            focus_folder(&mut host, cut.parent().unwrap());
+            focus_entry(&mut host, "notes.txt");
+            key(&mut host, "x");
+            assert!(copied_or_cut(&host, &cut));
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            focus_folder(&mut host, &archive);
+            focus_entry(&mut host, "view.txt");
+            key(&mut host, "l");
+            assert!(host.run_until(PATIENCE, |h| previews(h, "view.txt")));
+            press(&mut host, Key::Function(8), Mods::default());
+            assert_eq!(focused(&host).as_deref(), Some("preview-grip"));
+            chord(&mut host, "b p");
+            assert!(
+                host.run_until(PATIENCE, |_| archive.join("todo.txt").exists()
+                    || !cut.exists())
+            );
+            assert!(cut.exists() && !archive.join("notes.txt").exists());
+            assert!(
+                clipboard::marks(host.app(), shell::id_of(host.app(), &Location::local(cut))).cut
+            );
+            assert_eq!(
+                fs::read(archive.join("todo.txt")).unwrap(),
+                fs::read(staged).unwrap()
+            );
+            chord(&mut host, "b X b p");
+            assert_eq!(flash(&host).as_deref(), Some("The shelf is empty"));
+        },
+    );
+}
+
+#[test]
+fn drawer_buttons_keep_the_second_shelf_key() {
+    hosted_tenxer("drawer_buttons_keep_the_second_shelf_key", |mut host| {
+        let root = fixture();
+        focus_folder(&mut host, root.path());
+        focus_entry(&mut host, "todo.txt");
+        chord(&mut host, "b b b l");
+        for control in [
+            LIST_KEY,
+            "shelf-copy-here",
+            "shelf-move-here",
+            "shelf-close",
+        ] {
+            host.runtime().update(|_, tx| tx.focus(control, true));
+            idle(&mut host);
+            assert_eq!(focused(&host).as_deref(), Some(control));
+            press(
+                &mut host,
+                Key::Command('n'),
+                Mods {
+                    ctrl: true,
+                    shift: true,
+                    ..Mods::default()
+                },
+            );
+            assert_eq!(focused(&host).as_deref(), Some(control));
+            key(&mut host, "b");
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(super::is_open(host.app()));
+            assert_eq!(names(&host), ["todo.txt"]);
+        }
+        key(&mut host, "d");
+        assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+        for k in [
+            Key::Escape,
+            Key::Enter,
+            Key::Text(" ".into()),
+            Key::Text("d".into()),
+        ] {
+            key(&mut host, "b");
+            press(&mut host, k, Mods::default());
+            assert!(super::is_open(host.app()));
+            assert!(host.app().tenxer.armed.is_none());
+        }
+        chord(&mut host, "b l");
+        assert!(in_files(&host) && !super::is_open(host.app()));
+    });
+}
+
+fn stall_first_lookup(
+    host: &mut Offscreen,
+    locations: Vec<Location>,
+    budget: Duration,
+) -> Rc<Cell<bool>> {
+    let started = Rc::new(Cell::new(false));
+    let signal = started.clone();
+    let first = locations[0].clone();
+    let metadata = super::admission::Metadata {
+        budget,
+        query: async move |loc| {
+            if loc == first {
+                signal.set(true);
+                std::future::pending::<()>().await;
+            }
+            strata_fs::adapters::query_file_entry(loc).await
+        },
+    };
+    let offered = locations.into_iter().map(|loc| (loc, None)).collect();
+    assert!(super::admission::enqueue_with(
+        host.app_mut(),
+        offered,
+        None,
+        metadata
+    ));
+    started
+}
+
+#[test]
+fn an_unlisted_exfat_drop_is_for_inspection_only() {
+    hosted_tenxer(
+        "an_unlisted_exfat_drop_is_for_inspection_only",
+        |mut host| {
+            let root = fixture();
+            let folder = root.path().join("documents");
+            let _mount = FsQuirks::install(&folder, Quirks::exfat());
+            let source = folder.join("notes.txt");
+            let dest = root.path().join("archive");
+            focus_folder(&mut host, &dest);
+
+            super::add_locations(host.app_mut(), vec![Location::local(&source)]);
+            wait_added(&mut host);
+            assert_eq!(names(&host), ["notes.txt"]);
+            let warning = "The item's location could not be verified.";
+            assert_eq!(host.app().shelf.items[0].detail(), warning);
+            assert!(crate::error_dialog::shown_details(host.app()).is_none());
+            for moving in [false, true] {
+                assert!(super::transfer_here(host.app_mut(), moving));
+                assert!(host.run_until(PATIENCE, |h| {
+                    crate::error_dialog::shown_details(h.app()).is_some_and(|d| d.4 == warning)
+                }));
+                assert!(source.exists());
+                assert!(!dest.join("notes.txt").exists());
+                press(&mut host, Key::Escape, Mods::default());
+                assert!(crate::error_dialog::shown_details(host.app()).is_none());
+            }
+
+            let snapshot = super::snapshot(host.app()).unwrap();
+            assert!(super::empty(host.app_mut()));
+            let guarded = crate::dnd::DropSources {
+                locations: snapshot.locations(),
+                expected: Some(snapshot.expected),
+            };
+            super::add_drop(host.app_mut(), guarded);
+            wait_added(&mut host);
+            assert!(names(&host).is_empty());
+        },
+    );
+}
+
+#[test]
+fn a_guarded_drop_must_stay_verified_through_metadata_lookup() {
+    hosted_tenxer(
+        "a_guarded_drop_must_stay_verified_through_metadata_lookup",
+        |mut host| {
+            let root = fixture();
+            let folder = root.path().join("documents");
+            let source = Location::local(folder.join("notes.txt"));
+            super::add_locations(host.app_mut(), vec![source.clone()]);
+            wait_added(&mut host);
+            let guard = super::snapshot(host.app()).unwrap().expected;
+            assert!(super::empty(host.app_mut()));
+
+            // Lose stable identity only after the initial guard check succeeds.
+            let mount = Rc::new(std::cell::OnceCell::new());
+            let lookup = mount.clone();
+            let metadata = super::admission::Metadata {
+                budget: PATIENCE,
+                query: async move |loc| {
+                    lookup.get_or_init(|| FsQuirks::install(&folder, Quirks::vfat()));
+                    strata_fs::adapters::query_file_entry(loc).await
+                },
+            };
+            assert!(super::admission::enqueue_with(
+                host.app_mut(),
+                vec![(source, None)],
+                Some(guard),
+                metadata,
+            ));
+            wait_added(&mut host);
+            assert!(mount.get().is_some());
+            assert!(names(&host).is_empty());
+            assert!(crate::error_dialog::shown_details(host.app()).is_some());
+        },
+    );
+}
+
+#[test]
+fn a_metadata_timeout_releases_later_drops() {
+    hosted_tenxer("a_metadata_timeout_releases_later_drops", |mut host| {
+        let root = fixture();
+        let path = |name: &str| Location::local(root.path().join(name));
+        let started =
+            stall_first_lookup(&mut host, vec![path("documents/notes.txt")], Duration::ZERO);
+        super::add_locations(host.app_mut(), vec![path("pictures/photo.txt")]);
+        wait_added(&mut host);
+        assert!(started.get());
+        assert!(crate::error_dialog::shown_details(host.app()).is_some());
+        assert_eq!(names(&host), ["photo.txt"]);
+        assert!(super::snapshot(host.app()).is_some());
+    });
+}
+
+#[test]
+fn forgetting_one_lookup_preserves_its_siblings_and_submission_order() {
+    hosted_tenxer(
+        "forgetting_one_lookup_preserves_its_siblings_and_submission_order",
+        |mut host| {
+            let root = fixture();
+            let path = |name: &str| Location::local(root.path().join(name));
+            std::os::unix::fs::symlink("documents", root.path().join("alias")).unwrap();
+            let first = path("alias/notes.txt");
+            let last = path("pictures/photo.txt");
+            let started = stall_first_lookup(
+                &mut host,
+                vec![
+                    first.clone(),
+                    path("todo.txt"),
+                    path("documents/report.md"),
+                    path("readme.md"),
+                ],
+                PATIENCE * 2,
+            );
+            super::add_locations(host.app_mut(), vec![last.clone()]);
+            assert!(host.run_until(PATIENCE, |h| started.get()
+                && h.app().shelf.pending.finished(&last)));
+            assert!(names(&host).is_empty());
+            assert!(super::forget_locations(
+                host.app_mut(),
+                &[path("documents")]
+            ));
+            assert!(!host.app().shelf.pending.contains(&first));
+            wait_added(&mut host);
+            assert_eq!(names(&host), ["todo.txt", "readme.md", "photo.txt"]);
+            assert!(crate::error_dialog::shown_details(host.app()).is_none());
+        },
+    );
+}
+
+#[test]
+fn forgetting_the_head_drains_ready_drops_without_another_completion() {
+    hosted_tenxer(
+        "forgetting_the_head_drains_ready_drops_without_another_completion",
+        |mut host| {
+            let root = fixture();
+            let path = |name: &str| Location::local(root.path().join(name));
+            let first = path("documents/notes.txt");
+            let last = path("pictures/photo.txt");
+            let started = stall_first_lookup(&mut host, vec![first.clone()], PATIENCE * 2);
+            super::add_locations(host.app_mut(), vec![last.clone()]);
+            assert!(host.run_until(PATIENCE, |h| started.get()
+                && h.app().shelf.pending.finished(&last)));
+            host.runtime().update_if(shell::settle);
+            assert!(names(&host).is_empty());
+            assert!(super::forget_locations(host.app_mut(), &[first]));
+            host.runtime().update_if(shell::settle);
+            assert_eq!(names(&host), ["photo.txt"]);
+            assert!(super::snapshot(host.app()).is_some());
+        },
+    );
+}
+
+#[test]
+fn forgetting_a_queued_completion_cannot_claim_a_new_reservation() {
+    hosted_tenxer(
+        "forgetting_a_queued_completion_cannot_claim_a_new_reservation",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("todo.txt");
+            let location = Location::local(&file);
+            super::add_locations(host.app_mut(), vec![location.clone()]);
+            // Dispatch GLib only, leaving the completed result in the window inbox.
+            let deadline = Instant::now() + PATIENCE;
+            while !host.app().shelf.pending.finished(&location) {
+                assert!(Instant::now() < deadline);
+                host.wait_glib(Duration::from_millis(5));
+            }
+            let mut old = super::Departures::default();
+            old.record(std::slice::from_ref(&location));
+            assert!(old.apply(host.app_mut()));
+            assert!(!host.app().shelf.pending.any());
+            fs::rename(&file, root.path().join("saved")).unwrap();
+            fs::write(&file, "replacement").unwrap();
+            super::add_locations(host.app_mut(), vec![location]);
+            assert!(!old.apply(host.app_mut()));
+            host.runtime().update_if(shell::settle);
+            assert!(names(&host).is_empty() && host.app().shelf.pending.any());
+            wait_added(&mut host);
+            assert_eq!(names(&host), ["todo.txt"]);
+            assert_eq!(host.app().shelf.items[0].size.unwrap().bytes(), 11);
+        },
+    );
+}
+
+#[test]
+fn empty_revokes_even_a_queued_drop_on_an_empty_shelf() {
+    hosted_tenxer(
+        "empty_revokes_even_a_queued_drop_on_an_empty_shelf",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            let path = |s: &str| Location::local(root.path().join(s));
+            host.runtime().update(|app, _| {
+                super::add_locations(app, vec![path("documents/notes.txt")]);
+                assert!(super::empty(app));
+                super::add_locations(app, vec![path("pictures/photo.txt")]);
+            });
+            assert!(host.run_until(PATIENCE, |h| !h.app().shelf.pending.any()));
+            assert_eq!(names(&host), ["photo.txt"]);
+            assert!(!staged(&host, &root.path().join("documents/notes.txt")));
+        },
+    );
+}
+
+#[test]
+fn moving_a_parent_covers_a_child_reached_through_a_link_and_undo_restores_both() {
+    hosted_tenxer(
+        "moving_a_parent_covers_a_child_reached_through_a_link_and_undo_restores_both",
+        |mut host| {
+            let root = fixture();
+            let alias = root.path().join("alias");
+            std::os::unix::fs::symlink("documents", &alias).unwrap();
+            let child = alias.join("notes.txt");
+            let bytes = fs::read(&child).unwrap();
+            let parent = Location::local(root.path().join("documents"));
+            for batch in [
+                vec![parent.clone(), Location::local(&child)],
+                vec![Location::local(&child), parent.clone()],
+            ] {
+                super::add_locations(host.app_mut(), batch);
+                wait_added(&mut host);
+                assert_eq!(names(&host), ["documents"]);
+                super::empty(host.app_mut());
+            }
+            super::add_locations(host.app_mut(), vec![Location::local(&child)]);
+            wait_added(&mut host);
+            super::add_locations(host.app_mut(), vec![parent]);
+            wait_added(&mut host);
+            assert_eq!(names(&host), ["documents"]);
+            let archive = root.path().join("archive");
+            focus_folder(&mut host, &archive);
+            chord(&mut host, "b m");
+            assert!(host.run_until(PATIENCE, |h| names(h).is_empty()
+                && !h.app().browser().has_foreground_operation()));
+            assert!(!archive.join("notes.txt").exists());
+            assert_eq!(
+                fs::read(archive.join("documents/notes.txt")).unwrap(),
+                bytes
+            );
+            press(
+                &mut host,
+                Key::Command('z'),
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            );
+            assert!(host.run_until(PATIENCE, |_| child.exists()));
+            assert_eq!(fs::read(child).unwrap(), bytes);
+        },
+    );
+}
+
+#[test]
+fn replacing_a_staged_file_while_replace_is_focused_aborts_the_batch() {
+    hosted_tenxer(
+        "replacing_a_staged_file_while_replace_is_focused_aborts_the_batch",
+        |mut host| {
+            let root = fixture();
+            let source = root.path().join("todo.txt");
+            let dest = root.path().join("archive");
+            let target = dest.join("todo.txt");
+            fs::write(&source, "first").unwrap();
+            fs::write(&target, "keep").unwrap();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            focus_folder(&mut host, &dest);
+            chord(&mut host, "b m");
+            assert!(host.run_until(PATIENCE, |h| crate::conflict_dialog::is_open(h.app())));
+            assert_eq!(fs::read(&target).unwrap(), b"keep");
+            fs::rename(&source, root.path().join("saved")).unwrap();
+            fs::write(&source, "other").unwrap();
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                crate::error_dialog::shown_details(h.app()).is_some()
+            }));
+            assert_eq!(fs::read(target).unwrap(), b"keep");
+            assert_eq!(fs::read(source).unwrap(), b"other");
+        },
+    );
+}
+
+#[test]
+fn shelf_footer_captures_all_staged_rows_and_stays_in_place() {
+    hosted_tenxer(
+        "shelf_footer_captures_all_staged_rows_and_stays_in_place",
+        |mut host| {
+            use crate::tenxer::PromptKind;
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "readme.md");
+            super::add_locations(
+                host.app_mut(),
+                vec![
+                    Location::local(root.path().join("documents/notes.txt")),
+                    Location::local(root.path().join("todo.txt")),
+                ],
+            );
+            wait_added(&mut host);
+            chord(&mut host, "b l b M");
+            assert_eq!(host.app().tenxer.prompt.kind(), Some(PromptKind::MoveTo));
+            press(&mut host, Key::Escape, Mods::default());
+            assert_eq!(names(&host).len(), 2);
+            chord(&mut host, "b C");
+            assert_eq!(host.app().tenxer.prompt.kind(), Some(PromptKind::CopyTo));
+            for c in "./archive/".chars() {
+                key(&mut host, &c.to_string());
+            }
+            press(&mut host, Key::Enter, Mods::default());
+            let archive = root.path().join("archive");
+            assert!(
+                host.run_until(PATIENCE, |_| archive.join("todo.txt").exists()
+                    && archive.join("notes.txt").exists())
+            );
+            assert!(!archive.join("readme.md").exists());
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(Location::local(root.path()))
+            );
+            assert_eq!(names(&host).len(), 2);
+        },
+    );
+}
+
+fn wait_for_shelf_checks(host: &mut Offscreen) {
+    assert!(host.run_until(PATIENCE, |h| {
+        let shelf = &h.app().shelf;
+        shelf.items.iter().all(|item| !shelf.checking(item.id))
+    }));
+}
+
+/// Drop the source watches after the last check, simulating a missed notification.
+fn stop_watching_shelf(host: &mut Offscreen) {
+    wait_for_shelf_checks(host);
+    assert_eq!(focused(host).as_deref(), Some(LIST_KEY));
+    host.app_mut().shelf.refresh = Default::default();
+}
+
+#[test]
+fn drawer_uses_the_rebound_refresh_shortcut() {
+    hosted_with(
+        MODULE,
+        "list",
+        "tenxer_mode = true\n[keymap.tenxer]\nrefresh = [\"F7\"]\n".into(),
+        "drawer_uses_the_rebound_refresh_shortcut",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("todo.txt");
+            focus_folder(&mut host, &root.path().join("archive"));
+            super::add_locations(host.app_mut(), vec![Location::local(&file)]);
+            wait_added(&mut host);
+            show_or_hide(&mut host);
+            stop_watching_shelf(&mut host);
+            fs::remove_file(file).unwrap();
+            press(&mut host, Key::Function(5), Mods::default());
+            wait_for_shelf_checks(&mut host);
+            assert_eq!(names(&host), ["todo.txt"]);
+            press(&mut host, Key::Function(7), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| names(h).is_empty()));
+        },
+    );
+}
+
+#[test]
+fn folder_measurement_survives_parent_refreshes_and_file_growth() {
+    hosted_tenxer(
+        "folder_measurement_survives_parent_refreshes_and_file_growth",
+        |mut host| {
+            let root = fixture();
+            let folder = root.path().join("archive");
+            let busy = root.path().join("documents");
+            let file = busy.join("notes.txt");
+            fs::write(folder.join("child"), "hello").unwrap();
+            fs::write(&file, "abc").unwrap();
+            super::add_locations(
+                host.app_mut(),
+                vec![Location::local(folder), Location::local(&file)],
+            );
+            wait_added(&mut host);
+            show_or_hide(&mut host);
+            wait_for_shelf_checks(&mut host);
+
+            // Hold the real measurement's result while parent notifications overtake it.
+            let delayed = crate::slots::Inbox::new();
+            let shelf = &mut host.app_mut().shelf;
+            let normal = std::mem::replace(&mut shelf.later, delayed.later());
+            shelf.invalidate_measurements();
+            shelf.measure();
+            shelf.later = normal;
+            assert!(host.run_until(PATIENCE, |_| !delayed.is_empty()));
+            for growth in [None, None, Some("abcdef"), Some("abcdefghi")] {
+                if let Some(contents) = growth {
+                    fs::write(&file, contents).unwrap();
+                }
+                host.app_mut().shelf.refresh_parent(&Location::local(&busy));
+                let shelf = &host.app().shelf;
+                assert!(shelf.checking(shelf.items[1].id));
+                wait_for_shelf_checks(&mut host);
+            }
+            idle(&mut host);
+            let size = strata_core::i18n::file_size(9);
+            assert!(
+                all(&host.tree(), &|row| row["name"] == "notes.txt")
+                    .iter()
+                    .any(|row| text(row, "description").contains(&size))
+            );
+
+            assert!(host.runtime().update_if(delayed.pop().unwrap().update));
+            assert_eq!(
+                host.app().shelf.size_label(),
+                strata_core::i18n::file_size(14)
+            );
+            assert_eq!(
+                host.app().shelf.items[0].detail(),
+                crate::details::item_count(1)
+            );
+        },
+    );
+}
+
+#[test]
+fn folder_total_recovers_after_source_verification_fails() {
+    hosted_tenxer(
+        "folder_total_recovers_after_source_verification_fails",
+        |mut host| {
+            let root = fixture();
+            let parent = Location::local(root.path());
+            let folder = root.path().join("archive");
+            let child = folder.join("child");
+            fs::write(&child, "old").unwrap();
+            super::add_locations(host.app_mut(), vec![Location::local(&folder)]);
+            wait_added(&mut host);
+            show_or_hide(&mut host);
+            let shows = |h: &Offscreen, bytes| {
+                h.app().shelf.size_label() == strata_core::i18n::file_size(bytes)
+            };
+            assert!(host.run_until(PATIENCE, |h| shows(h, 3)));
+            wait_for_shelf_checks(&mut host);
+
+            let unstable = FsQuirks::install(root.path(), Quirks::exfat());
+            host.app_mut().shelf.refresh_parent(&parent);
+            wait_for_shelf_checks(&mut host);
+            assert_eq!(names(&host), ["archive"]);
+            assert_eq!(host.app().shelf.size_label(), "unknown size");
+            assert_eq!(
+                host.app().shelf.items[0].detail(),
+                "The item's location could not be verified."
+            );
+
+            fs::write(child, "updated").unwrap();
+            drop(unstable);
+            host.app_mut().shelf.refresh_parent(&parent);
+            assert!(host.run_until(PATIENCE, |h| shows(h, 7)));
+            assert_eq!(
+                host.app().shelf.items[0].detail(),
+                crate::details::item_count(1)
+            );
+        },
+    );
+}
+
+#[test]
+fn folder_contents_are_remeasured_on_refresh_and_reopen() {
+    hosted_tenxer(
+        "folder_contents_are_remeasured_on_refresh_and_reopen",
+        |mut host| {
+            let root = fixture();
+            let folder = root.path().join("archive");
+            let draft = folder.join("draft.txt");
+            let file = root.path().join("documents/notes.txt");
+            fs::write(&draft, [0; 10]).unwrap();
+            fs::write(&file, [0; 5]).unwrap();
+            super::add_locations(
+                host.app_mut(),
+                vec![Location::local(&folder), Location::local(&file)],
+            );
+            wait_added(&mut host);
+            show_or_hide(&mut host);
+            let shows = |h: &Offscreen, bytes, count| {
+                h.app().shelf.size_label() == strata_core::i18n::file_size(bytes)
+                    && h.app().shelf.items[0].detail() == crate::details::item_count(count)
+            };
+            assert!(host.run_until(PATIENCE, |h| shows(h, 15, 1)));
+            fs::write(&file, [0; 8]).unwrap();
+            assert!(host.run_until(PATIENCE, |h| shows(h, 18, 1)));
+            stop_watching_shelf(&mut host);
+            fs::write(&draft, [0; 14]).unwrap();
+            press(&mut host, Key::Function(5), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| shows(h, 22, 1)));
+            show_or_hide(&mut host);
+            fs::remove_file(draft).unwrap();
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| shows(h, 8, 0)));
+        },
+    );
+}
+
+#[test]
+fn edit_refreshes_shelf_description_and_total_after_navigation() {
+    hosted_tenxer(
+        "edit_refreshes_shelf_description_and_total_after_navigation",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("todo.txt");
+            fs::write(&file, "first").unwrap();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            focus_folder(&mut host, &root.path().join("archive"));
+            show_or_hide(&mut host);
+            let shows = |h: &Offscreen, bytes: u64| {
+                let size = strata_core::i18n::file_size(bytes);
+                h.app().shelf.size_label() == size
+                    && h.app()
+                        .shelf
+                        .items
+                        .first()
+                        .is_some_and(|item| item.row().described.contains(&size))
+            };
+            assert!(host.run_until(PATIENCE, |h| shows(h, 5)));
+            fs::write(&file, [1; 35]).unwrap();
+            assert!(host.run_until(PATIENCE, |h| shows(h, 35)));
+            stop_watching_shelf(&mut host);
+            fs::write(&file, "").unwrap();
+            key(&mut host, "b");
+            press(&mut host, Key::Function(5), Mods::default());
+            assert_eq!(flash(&host).as_deref(), Some("Unknown chord"));
+            wait_for_shelf_checks(&mut host);
+            assert!(shows(&host, 35));
+            press(&mut host, Key::Function(5), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| shows(h, 0)));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+            show_or_hide(&mut host);
+            fs::write(&file, "abc").unwrap();
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| shows(h, 3)));
+            show_or_hide(&mut host);
+            fs::rename(&file, root.path().join("old")).unwrap();
+            fs::write(&file, "xyz").unwrap();
+            assert!(host.run_until(PATIENCE, |h| names(h).is_empty()));
+            assert!(in_files(&host));
+        },
+    );
+}
+
+#[test]
+fn a_shelf_drag_remembers_its_sources_through_ask() {
+    use strata_components::contract::dnd::{DragPayload, DropData};
+    hosted_tenxer(
+        "a_shelf_drag_remembers_its_sources_through_ask",
+        |mut host| {
+            let root = fixture();
+            let path = root.path().join("todo.txt");
+            let dest = root.path().join("archive");
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            let snapshot = super::snapshot(host.app()).unwrap();
+            let mut payload = DragPayload::new(snapshot.ids, vec![local_uri(&path).unwrap()])
+                .with_context(snapshot.expected);
+            let drop_sources =
+                |payload| crate::dnd::dropped_sources(&DropData::new(Vec::new()).local(payload));
+            let sources = drop_sources(payload.clone()).unwrap();
+            payload.uris[0] = local_uri(&root.path().join("readme.md")).unwrap();
+            assert!(drop_sources(payload).is_none());
+            super::empty(host.app_mut());
+            host.runtime().update(|app, _| {
+                crate::drop_dialog::prompt(
+                    app,
+                    Location::local(&dest),
+                    sources,
+                    strata_fs::services::VolumeRelation::Different,
+                )
+            });
+            idle(&mut host);
+            assert!(crate::drop_dialog::is_open(host.app()));
+            fs::rename(&path, root.path().join("saved")).unwrap();
+            fs::write(&path, "replacement").unwrap();
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                crate::error_dialog::shown_details(h.app()).is_some()
+            }));
+            assert_eq!(fs::read(path).unwrap(), b"replacement");
+            assert!(!dest.join("todo.txt").exists());
+        },
+    );
+}
+
+#[test]
+fn delayed_departure_cannot_take_a_later_drop_at_the_same_path() {
+    hosted_tenxer(
+        "delayed_departure_cannot_take_a_later_drop_at_the_same_path",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("todo.txt");
+            let location = Location::local(&file);
+            focus_folder(&mut host, &root.path().join("archive"));
+            super::add_locations(host.app_mut(), vec![location.clone()]);
+            wait_added(&mut host);
+            let mut old = super::Departures::default();
+            old.record(std::slice::from_ref(&location));
+            assert!(old.apply(host.app_mut()));
+            super::add_locations(host.app_mut(), vec![location]);
+            assert!(!old.apply(host.app_mut()));
+            wait_added(&mut host);
+            assert!(!old.apply(host.app_mut()));
+            assert_eq!(names(&host), ["todo.txt"]);
+            chord(&mut host, "b p");
+            assert!(host.run_until(PATIENCE, |_| root.path().join("archive/todo.txt").exists()));
+        },
+    );
+}
+
+#[test]
+fn a_shelf_conflict_waits_for_confirmation_and_escape_preserves_both_files() {
+    hosted_tenxer(
+        "a_shelf_conflict_waits_for_confirmation_and_escape_preserves_both_files",
+        |mut host| {
+            let root = fixture();
+            let dest = root.path().join("archive");
+            let file = root.path().join("todo.txt");
+            let target = dest.join("todo.txt");
+            fs::write(&file, "staged").unwrap();
+            fs::write(&target, "keep").unwrap();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            focus_folder(&mut host, &dest);
+            for choice in [Key::Escape, Key::Enter] {
+                chord(&mut host, "b p");
+                assert!(host.run_until(PATIENCE, |h| crate::conflict_dialog::is_open(h.app())));
+                assert_eq!(fs::read(&target).unwrap(), b"keep");
+                press(&mut host, choice, Mods::default());
+                assert!(host.run_until(PATIENCE, |h| !crate::conflict_dialog::is_open(h.app())));
+                assert_eq!(fs::read(&file).unwrap(), b"staged");
+                assert_eq!(names(&host), ["todo.txt"]);
+            }
+            assert!(host.run_until(PATIENCE, |_| {
+                fs::read(&target).is_ok_and(|bytes| bytes == b"staged")
+            }));
+        },
+    );
+}
+
+#[test]
+fn the_footer_rejects_a_new_row_at_the_captured_path() {
+    hosted_tenxer(
+        "the_footer_rejects_a_new_row_at_the_captured_path",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b b M");
+            assert!(super::empty(host.app_mut()));
+            super::add_locations(
+                host.app_mut(),
+                vec![Location::local(root.path().join("todo.txt"))],
+            );
+            wait_added(&mut host);
+            for c in "./archive/".chars() {
+                key(&mut host, &c.to_string());
+            }
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| h.app().tenxer.prompt.hint()
+                == Some("The item's location could not be verified.")));
+            assert_eq!(names(&host), ["todo.txt"]);
+            assert!(root.path().join("todo.txt").exists());
+            assert!(!root.path().join("archive/todo.txt").exists());
         },
     );
 }

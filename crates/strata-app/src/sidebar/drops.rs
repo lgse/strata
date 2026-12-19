@@ -68,6 +68,17 @@ pub(super) fn drop_into(app: &mut App, item: &ItemId, dropped: Dropped, tx: &mut
     dnd::commit_file_drop(app, destination, &dropped, tx);
 }
 
+pub(super) fn pin_verdict(app: &App, offer: &DropOffer) -> Option<PinVerdict> {
+    let local_only = app.browser.is_chooser_mode();
+    dnd::shelf_folder_offer(offer, |loc| dnd::can_pin_location(loc, local_only)).map(|folders| {
+        if folders {
+            PinVerdict::Folders
+        } else {
+            PinVerdict::Refused
+        }
+    })
+}
+
 pub(super) struct PinHover {
     pub(super) serial: u64,
     pub(super) uris: Option<Vec<String>>,
@@ -137,6 +148,34 @@ pub(super) fn pin_drop(app: &mut App, gap: Gap, dropped: Dropped, _tx: &mut Tx) 
         section: gap.section,
         around: (after, before),
     };
+    if let Some(expected) = dnd::shelf_sources(&dropped.data) {
+        let local_only = app.browser.is_chooser_mode();
+        if !expected
+            .keys()
+            .all(|loc| dnd::can_pin_location(loc, local_only))
+        {
+            return;
+        }
+        dnd::validate_shelf_folders(app, &dropped.data, move |app, locations, _| {
+            if let Section::Custom(id) = spot.section
+                && !shell::preferences(app)
+                    .sidebar_sections
+                    .iter()
+                    .any(|s| s.id == id)
+            {
+                return false;
+            }
+            let folders = locations
+                .into_iter()
+                .map(|loc| {
+                    let name = loc.display_name();
+                    (loc, name)
+                })
+                .collect();
+            save_pinned_folders(app, folders, spot)
+        });
+        return;
+    }
     match known_pin_folders(app, &dropped) {
         Some(Some(folders)) => {
             save_pinned_folders(app, folders, spot);

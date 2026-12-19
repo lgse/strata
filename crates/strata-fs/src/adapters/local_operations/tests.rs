@@ -824,6 +824,12 @@ fn run_paste_collecting_created(
 }
 
 fn run_paste(request: PasteRequest) -> Vec<OperationEvent> {
+    let events = paste_events(request);
+    assert!(matches!(events.last(), Some(OperationEvent::Pasted { .. })));
+    events
+}
+
+fn paste_events(request: PasteRequest) -> Vec<OperationEvent> {
     let events = Rc::new(RefCell::new(Vec::new()));
     let emitted = events.clone();
     let _operation = LocalOperationProvider.paste(
@@ -838,10 +844,6 @@ fn run_paste(request: PasteRequest) -> Vec<OperationEvent> {
         )
     });
 
-    assert!(matches!(
-        events.borrow().last(),
-        Some(OperationEvent::Pasted { .. })
-    ));
     events.take()
 }
 

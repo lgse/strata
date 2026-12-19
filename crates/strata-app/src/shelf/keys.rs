@@ -5,11 +5,11 @@
 use rune::Tx;
 use strata_core::i18n::{count, tr};
 use strata_desktop::keys::{
-    self as key_catalog, Command, KeyPress, Keys, Map, Modifiers,
+    self as key_catalog, Command, KeyPress, Keys, Map, Modifiers, SHORTCUT_MODIFIERS,
     bindings::{
         BACKSPACE, DOWN, ENTER_ANY_SHIFT, ESCAPE_ANY_SHIFT, FOCUS_NEXT, FOCUS_PREVIOUS, LEFT,
-        MOVE_TO_TRASH, SHELF, SHELF_ADD, SHELF_COPY_HERE, SHELF_COPY_TO, SHELF_EMPTY, SHELF_ENTER,
-        SHELF_MOVE_HERE, SHELF_MOVE_TO, SPACE, UP,
+        MOVE_TO_TRASH, REFRESH, SHELF, SHELF_ADD, SHELF_COPY_HERE, SHELF_COPY_TO, SHELF_EMPTY,
+        SHELF_ENTER, SHELF_MOVE_HERE, SHELF_MOVE_TO, SPACE, UP,
     },
 };
 
@@ -22,6 +22,9 @@ use crate::{
 
 /// Arms the `b` chord, listing what it can do with the shelf as it stands.
 pub(crate) fn arm(app: &mut App, tx: &Tx) {
+    if !crate::commands::Situation::of(app, tx).allows_shelf_chord(app) {
+        return;
+    }
     let rows = chord_rows(app, tx);
     tenxer::arm_chord(app, ChordKind::Shelf, rows);
 }
@@ -37,8 +40,10 @@ fn chord_rows(app: &App, tx: &Tx) -> Vec<(String, String)> {
             step(SHELF_MOVE_HERE, "Move shelf here"),
             step(SHELF_COPY_TO, "Copy shelf to…"),
             step(SHELF_MOVE_TO, "Move shelf to…"),
-            step(SHELF_EMPTY, "Empty the shelf"),
         ]);
+    }
+    if !app.shelf.items.is_empty() || app.shelf.pending.any() {
+        rows.push(step(SHELF_EMPTY, "Empty the shelf"));
     }
     let drawer_action = if toggle_closes(app, tx) {
         "Close the shelf"
@@ -72,7 +77,11 @@ pub(crate) fn complete(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
 }
 
 fn empty_all(app: &mut App, tx: &mut Tx) {
+    let here = crate::commands::Situation::of(app, tx).within(super::PART);
     if empty(app) {
+        if here {
+            super::drawer::keep_keys(app, tx);
+        }
         app.tenxer.flash.show(tr("Shelf emptied"), tx);
     } else {
         flash_empty(app, tx);
@@ -86,8 +95,7 @@ fn add_targets(app: &mut App, tx: &mut Tx) {
         app.tenxer.flash.show(tr("Nothing to add"), tx);
         return;
     }
-    let added = add(app, entries);
-    flash_added(app, added, tx);
+    add(app, entries, tx);
 }
 
 /// Says what adding did, where 10xer mode has somewhere to say it.
@@ -110,7 +118,9 @@ fn flash_empty(app: &mut App, tx: &mut Tx) {
 }
 
 fn transfer(app: &mut App, moving: bool, tx: &mut Tx) {
-    if app.shelf.items.is_empty() {
+    if app.shelf.pending.any() {
+        app.tenxer.flash.show(tr("Checking…"), tx);
+    } else if app.shelf.items.is_empty() {
         flash_empty(app, tx);
     } else if !super::transfer_here(app, moving) {
         app.tenxer
@@ -120,14 +130,20 @@ fn transfer(app: &mut App, moving: bool, tx: &mut Tx) {
 }
 
 fn choose(app: &mut App, moving: bool, tx: &mut Tx) {
-    if !super::transfer_to(app, moving) {
+    if app.shelf.pending.any() {
+        app.tenxer.flash.show(tr("Checking…"), tx);
+    } else if !super::transfer_to(app, moving, tx) {
         flash_empty(app, tx);
     }
 }
 
 /// A 10xer key while the drawer has the keyboard. `None` leaves the key to the window's own
-/// shortcuts; `Declined` hands it to the drawer's list or the button under focus.
+/// shortcuts; `Declined` lets later commands or the focused widget handle it.
 pub(crate) fn in_drawer(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    // The browser's Refresh command also rechecks every shelf source.
+    if press.is(REFRESH.ignoring(SHORTCUT_MODIFIERS)) {
+        return Some(Outcome::Declined);
+    }
     let held = press.modifiers();
     if held.intersects(Modifiers::CONTROL_MASK | Modifiers::ALT_MASK | Modifiers::SUPER_MASK) {
         return None;

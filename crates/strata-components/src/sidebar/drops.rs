@@ -24,13 +24,14 @@ pub fn pin_action(offer: &DropOffer, verdict: PinVerdict) -> Option<DropAction> 
 }
 
 pub(crate) fn gap<S: 'static>(
-    access: fn(&mut S) -> &mut SidebarState,
-    emit: &Emit<S>,
+    ctx: &super::rows::Ctx<'_, S>,
     gap: Gap,
     verdict: PinVerdict,
-    check: &super::PinCheck,
 ) -> DropZone<S> {
-    let takes = check.takes(verdict);
+    let access = ctx.access;
+    let emit = &ctx.emit;
+    let check = ctx.state.pin_check.clone();
+    let pin_verdict = ctx.pin_verdict;
     let site = DropSite::Gap(gap.section, gap.index);
     let on_drop = emit.clone();
     let on_hover = emit.clone();
@@ -71,8 +72,9 @@ pub(crate) fn gap<S: 'static>(
             tx,
         );
     })
-    .action(move |_: &S, offer, _: Mods| {
-        if takes {
+    .action(move |s: &S, offer, _: Mods| {
+        let verdict = pin_verdict.and_then(|f| f(s, offer)).unwrap_or(verdict);
+        if check.takes(verdict) {
             pin_action(offer, verdict)
         } else {
             None

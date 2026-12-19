@@ -362,7 +362,7 @@ struct Offer<'a> {
 }
 
 fn cancel_stale_chord(app: &mut App, at: &Situation) {
-    if crate::tenxer::has_armed_chord(app) && !at.keeps_armed_chord() {
+    if crate::tenxer::has_armed_chord(app) && !at.keeps_armed_chord(app) {
         crate::tenxer::cancel_chord(app);
     }
 }
@@ -371,7 +371,15 @@ fn cancel_stale_chord(app: &mut App, at: &Situation) {
 /// chord and an unclaimed structural alias is translated first.
 pub(crate) fn key_preview(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::tenxer::has_armed_chord(app) {
-        cancel_stale_chord(app, &Situation::of(app, tx));
+        let at = Situation::of(app, tx);
+        cancel_stale_chord(app, &at);
+        // A focused button may otherwise activate before the chord sees Enter or Space.
+        if app.tenxer.armed == Some(crate::tenxer::ChordKind::Shelf)
+            && at.beside_files()
+            && dispatch_with_preview_wake(app, event, Heard::Element, tx)
+        {
+            return true;
+        }
     }
     alias::key_preview(app, event, tx)
 }

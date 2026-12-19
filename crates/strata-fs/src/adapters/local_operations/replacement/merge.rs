@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use super::super::moving::validate_transfer_source as validate_merge_source;
 use super::*;
 
 mod classify;
@@ -57,6 +58,7 @@ pub(in crate::adapters::local_operations) fn trash_stage_overwrite(
 
 pub(in crate::adapters::local_operations) struct MergeHooks<'a> {
     pub(in crate::adapters::local_operations) names: NamePolicy,
+    pub(in crate::adapters::local_operations) operation: Option<Rc<ActiveOperation>>,
     pub(in crate::adapters::local_operations) copy_into_target: CopyStep,
     pub(in crate::adapters::local_operations) stage_overwrite: StageOverwrite,
     pub(in crate::adapters::local_operations) on_merged: &'a dyn Fn(MergePlan),
@@ -78,24 +80,11 @@ pub(in crate::adapters::local_operations) fn progress_merge_hooks(
     MergeHooks {
         names: names.clone(),
         copy_into_target: merge_copy(progress.clone(), names),
-        stage_overwrite: releasing_stage_overwrite(operation),
+        stage_overwrite: Rc::new(trash_stage_overwrite),
+        operation,
         on_merged,
         progress,
     }
-}
-
-fn releasing_stage_overwrite(operation: Option<Rc<ActiveOperation>>) -> StageOverwrite {
-    Rc::new(move |location, cancellable| {
-        let operation = operation.clone();
-        Box::pin(async move {
-            if let (Some(operation), Some(path)) = (operation, location.native_path()) {
-                operation
-                    .release(vec![path.to_path_buf()], &cancellable)
-                    .await;
-            }
-            trash_stage_overwrite(location, cancellable).await
-        })
-    })
 }
 
 /// How a merge runs, and the hooks that copy, stage and report it.
@@ -154,6 +143,7 @@ pub(in crate::adapters::local_operations) async fn merge_local_with(
     affected_locations: Option<&mut HashSet<Location>>,
     hooks: MergeHooks<'_>,
 ) -> Result<(), glib::Error> {
+    let progress = hooks.progress.clone();
     let merging = Merging {
         move_source,
         cancellable: &cancellable,
@@ -163,7 +153,7 @@ pub(in crate::adapters::local_operations) async fn merge_local_with(
     };
     merge_owing(source, target, merging)
         .await?
-        .settle(None, &cancellable)
+        .settle(progress.as_deref(), &cancellable)
         .await
 }
 
@@ -332,6 +322,13 @@ impl Merge<'_> {
         location: &Location,
         staged: &mut Staged,
     ) -> Result<(), glib::Error> {
+        if let (Some(operation), Some(path)) = (&self.hooks.operation, location.native_path()) {
+            operation
+                .release(vec![path.to_path_buf()], self.cancellable)
+                .await;
+        }
+        let progress = self.hooks.progress.as_deref();
+        validate_merge_source(progress, &self.source, self.cancellable).await?;
         let error =
             match (self.hooks.stage_overwrite)(location.clone(), self.cancellable.clone()).await {
                 Ok(identity) => {
@@ -345,6 +342,7 @@ impl Merge<'_> {
             };
         match (self.target_path.as_deref(), location.native_path()) {
             (Some(root), Some(path)) if is_trash_unsupported_failure(false, &error) => {
+                validate_merge_source(progress, &self.source, self.cancellable).await?;
                 merge_aside::set_aside(&mut staged.aside, root, path, location.display_name()).await
             }
             _ if was_cancelled(&error.error) => Err(error.error),

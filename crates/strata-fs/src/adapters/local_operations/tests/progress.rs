@@ -147,6 +147,7 @@ fn bulk_stage_and_streaming_progress_with_links() -> Result<(), Box<dyn Error>> 
     let ev = Rc::new(RefCell::new(Vec::new()));
     let em = ev.clone();
     let req = PasteRequest {
+        expected: None,
         id: OperationRequestId(30),
         destination: Location::local(&dst),
         items,

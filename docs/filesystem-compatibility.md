@@ -410,6 +410,38 @@ Limits of the rule:
   with `subtree_check`, or another server, changes a file's handle as it moves between folders, a
   moved item counts as another and is kept, the safe side.
 
+### Shelf references
+
+The first successful asynchronous probe establishes the shelf reference.
+A change between listing and this first read can go undetected. On native
+storage the resolved parent plus the original leaf name determines coverage.
+The identity check uses no-follow metadata, so a link remains a link and
+different hard-link names stay distinct. On a volume that renumbers entries,
+the shelf requires matching file handles. A coarse creation time can belong
+to several files. This limits the shelf to inspection on volumes such as
+vfat and exFAT where no stable handle is available. URI-only sources require both
+filesystem and file IDs from the backend. Backend aliases and reused IDs
+can limit detection. Unverifiable references can be inspected but cannot
+authorize a transfer.
+
+Checks run before preparing targets, again on the accepted batch after
+conflict resolution, and at each item. Before the first write, Strata
+checks whether moving a staged item or replacing a target would break
+the path to another source or redirect the destination. For example,
+if `out/link` points back to `out`, a batch going into `out/link` cannot
+replace `link` along the way.
+
+Guarded GIO moves use a direct move or let Strata manage the copy and
+recheck the source before deletion. For a Shelf move that replaces an
+administrator-owned target via `admin://`, the backend must support a
+direct move. If it cannot, Strata refuses the operation.
+
+Guarded transfers process top-level items sequentially. A late failure
+can leave earlier items complete. Verification identifies the selected
+root of a folder, without freezing its contents. A concurrent rename
+can still race a path-based operation. Another application can use a
+dragged URI after the file has changed.
+
 ## Replace and merge
 
 Before copying anything, Replace chooses how to remove the original, in this order:
@@ -510,8 +542,9 @@ How the incoming items are placed is described under [Merges](#merges).
 
 A move can merge too, and its prompt says it can't be undone: the source folder is deleted once its
 items are in place, so a merged move adds no Undo entry, and the originals it overwrote stay in
-Trash. Merge is not offered where the target folder holds the source, as when `a/Photos/Photos` is
-moved or copied into `a`. Staging what the merge overwrites would take the source's own files.
+Trash. When the target folder holds the source, the prompt offers Keep Both and disables
+Replace and Merge. For example, moving `a/Photos/Photos` into `a` and replacing the outer
+`Photos` would send the source to Trash along with its parent.
 
 ## Copying
 

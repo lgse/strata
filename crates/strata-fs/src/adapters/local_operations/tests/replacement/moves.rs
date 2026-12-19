@@ -243,7 +243,7 @@ fn plan_replace_is_some(src: &Path, tgt: &Path, mv: bool) -> Result<bool, glib::
     use super::super::super::replacement::plan_replace;
 
     let (src, tgt) = (src.to_path_buf(), tgt.to_path_buf());
-    std::thread::spawn(move || plan_replace(&src, &tgt, mv).map(|plan| plan.is_some()))
+    std::thread::spawn(move || plan_replace(&src, &tgt, mv, None).map(|plan| plan.is_some()))
         .join()
         .expect("plan_replace thread")
 }
@@ -315,11 +315,11 @@ fn distinct_files_and_hardlinks_remain_replaceable_alongside_alias_inodes()
     fs::hard_link(&photo, &link)?;
     let orig = inode(&photo)?;
     let _scope = FsQuirks::install(root.path(), alias_inode_quirks(Trash::Unsupported));
-    assert!(plan_replace(&photo, &photo_lower, true)?.is_none());
-    assert!(plan_replace(&photo_lower, &photo, true)?.is_none());
-    assert!(plan_replace(&photo_upper, &photo_lower, true)?.is_none());
-    assert!(plan_replace(&photo, &link, true)?.is_some());
-    assert!(plan_replace(&photo, &link_alias, true)?.is_some());
+    assert!(plan_replace(&photo, &photo_lower, true, None)?.is_none());
+    assert!(plan_replace(&photo_lower, &photo, true, None)?.is_none());
+    assert!(plan_replace(&photo_upper, &photo_lower, true, None)?.is_none());
+    assert!(plan_replace(&photo, &link, true, None)?.is_some());
+    assert!(plan_replace(&photo, &link_alias, true, None)?.is_some());
     let (res, rep) = replace_reporting(&photo, &link, false);
     assert!(res.is_ok() && rep == [ReplacedOriginal::Deleted]);
     assert_eq!(inode(&photo)?, orig);
@@ -338,8 +338,8 @@ fn distinct_files_and_hardlinks_remain_replaceable_alongside_alias_inodes()
     fs::write(&a_photo, b"shared")?;
     fs::hard_link(&a_photo, &b_photo)?;
     let _scope = FsQuirks::install(root.path(), alias_inode_quirks(Trash::Unsupported));
-    assert!(plan_replace(&a_photo, &b_photo, true)?.is_some());
-    assert!(plan_replace(&a_photo, &b_alias, true)?.is_some());
+    assert!(plan_replace(&a_photo, &b_photo, true, None)?.is_some());
+    assert!(plan_replace(&a_photo, &b_alias, true, None)?.is_some());
 
     // Case-sensitive twins with equal size and mtime stay distinct.
     for hardlinked in [false, true] {
@@ -361,7 +361,7 @@ fn distinct_files_and_hardlinks_remain_replaceable_alongside_alias_inodes()
             root.path(),
             without_trash(NFS_SUPER_MAGIC, Quirks::default()),
         );
-        assert!(plan_replace(&upper, &lower, true)?.is_some());
+        assert!(plan_replace(&upper, &lower, true, None)?.is_some());
         assert_eq!(scope.count(Op::Names), 1);
         let (res, rep) = replace_reporting(&upper, &lower, true);
         assert!(res.is_ok() && rep == [ReplacedOriginal::Deleted]);
@@ -384,7 +384,7 @@ fn same_dir_plan_replace_skips_alias_probes_for_unrelated_names_and_handles_fold
         root.path(),
         without_trash(NFS_SUPER_MAGIC, Quirks::default()),
     );
-    assert!(plan_replace(&src, &tgt, true)?.is_some());
+    assert!(plan_replace(&src, &tgt, true, None)?.is_some());
     assert_eq!(
         scope
             .calls()
@@ -413,7 +413,7 @@ fn same_dir_plan_replace_skips_alias_probes_for_unrelated_names_and_handles_fold
             },
         ),
     );
-    assert!(plan_replace(&folder, &alias, true)?.is_none());
-    assert!(plan_replace(&alias, &folder, true)?.is_none());
+    assert!(plan_replace(&folder, &alias, true, None)?.is_none());
+    assert!(plan_replace(&alias, &folder, true, None)?.is_none());
     Ok(())
 }

@@ -26,8 +26,47 @@ pub(in crate::adapters::local_operations) fn copy_tree(
     target: gio::File,
     copy: GioCopy,
 ) -> Pin<Box<dyn Future<Output = Result<(), glib::Error>>>> {
-    Box::pin(async move {
-        let info = await_cancellable(&source, &copy.cancellable, |source, cancellable, result| {
+    let source = CopySource {
+        root: source.clone(),
+        file: source,
+    };
+    Box::pin(copy_entry(source, target, copy))
+}
+
+/// GIO opens each child by path. The selected root can change while the
+/// destination creates a stage or accepts an earlier child.
+struct CopySource {
+    file: gio::File,
+    root: gio::File,
+}
+
+impl CopySource {
+    async fn validate(&self, copy: &GioCopy) -> Result<(), glib::Error> {
+        copy.cancellable.set_error_if_cancelled()?;
+        validate_transfer_source(copy.progress.as_deref(), &self.root, &copy.cancellable).await
+    }
+
+    async fn copy_to(
+        self,
+        target: gio::File,
+        flags: gio::FileCopyFlags,
+        copy: &GioCopy,
+        reporter: Option<FileProgressReporter>,
+    ) -> Result<(), glib::Error> {
+        self.validate(copy).await?;
+        copy_file_with_progress(self.file, target, flags, copy.cancellable.clone(), reporter).await
+    }
+}
+
+async fn copy_entry(
+    source: CopySource,
+    target: gio::File,
+    copy: GioCopy,
+) -> Result<(), glib::Error> {
+    let info = await_cancellable(
+        &source.file,
+        &copy.cancellable,
+        |source, cancellable, result| {
             source.query_info_async(
                 "standard::type,standard::size,unix::device",
                 gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
@@ -35,42 +74,44 @@ pub(in crate::adapters::local_operations) fn copy_tree(
                 Some(cancellable),
                 move |output| result.resolve(output),
             );
-        })
-        .await?;
-        if info.file_type() == gio::FileType::Directory {
-            copy_folder(&source, &target, &info, copy).await
-        } else {
-            copy_file(source, target, &info, copy).await
-        }
-    })
+        },
+    )
+    .await?;
+    if info.file_type() == gio::FileType::Directory {
+        copy_folder(&source, &target, &info, copy).await
+    } else {
+        copy_file(source, target, &info, copy).await
+    }
 }
 
 async fn copy_folder(
-    source: &gio::File,
+    source: &CopySource,
     target: &gio::File,
     info: &gio::FileInfo,
     copy: GioCopy,
 ) -> Result<(), glib::Error> {
     let existing = copy.into.existing_folder(target, &copy.cancellable).await;
     if existing.is_none() {
+        source.validate(&copy).await?;
         let created_root = match &copy.record {
             CopyRecord::Root(root) => Some(root.clone()),
             CopyRecord::Nothing => None,
         };
         make_copy_folder(target, &copy.cancellable, &created_root).await?;
     }
-    let source_folder = (source, device(source, info));
+    let source_folder = (&source.file, device(&source.file, info));
     let folder = copy
         .names
         .of(source_folder, target, existing, &copy.cancellable)
         .await?;
+    source.validate(&copy).await?;
     let record = match copy.record {
         CopyRecord::Root(_) => CopyRecord::Nothing,
         record => record,
     };
     let placing = copy.placing.filter(|_| existing.is_some());
     let enumerator = gio_close::enumerate_children(
-        source,
+        &source.file,
         "standard::name,standard::type",
         gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
         Some(&copy.cancellable),
@@ -101,7 +142,7 @@ async fn copy_folder(
 
 /// Copies the children of one folder, noting those saved under another name.
 struct FolderCopy<'a> {
-    source: &'a gio::File,
+    source: &'a CopySource,
     target: &'a gio::File,
     links: bool,
     copy: GioCopy,
@@ -131,7 +172,7 @@ impl FolderCopy<'_> {
         kind: gio::FileType,
         planned: &Planned,
     ) -> Result<(), glib::Error> {
-        let (source, target) = (self.source, self.target);
+        let (source, target) = (&self.source.file, self.target);
         let link = kind == gio::FileType::SymbolicLink;
         if link && self.leaves_links_out() {
             self.copy
@@ -140,11 +181,14 @@ impl FolderCopy<'_> {
                 .add(source.child(name), target.child(name));
             return Ok(());
         }
-        let copied = copy_tree(
-            source.child(name),
+        let copied = Box::pin(copy_entry(
+            CopySource {
+                file: source.child(name),
+                root: self.source.root.clone(),
+            },
             target.child(&planned.target),
             self.copy.clone(),
-        )
+        ))
         .await;
         if link && copied.as_ref().is_err_and(|error| unheld(error).is_some()) {
             self.copy.names.left.refused.set(true);
@@ -172,7 +216,7 @@ impl FolderCopy<'_> {
 }
 
 async fn copy_file(
-    source: gio::File,
+    source: CopySource,
     target: gio::File,
     info: &gio::FileInfo,
     copy: GioCopy,
@@ -184,7 +228,7 @@ async fn copy_file(
     let track_bytes = source_size.is_none_or(|size| size >= BYTE_PROGRESS_MIN_FILE_SIZE);
     let file_progress = copy.progress.as_ref().map(|progress| {
         progress.begin_file(
-            transfer_source_name(&source)
+            transfer_source_name(&source.file)
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
@@ -194,9 +238,10 @@ async fn copy_file(
     let reporter = file_progress
         .as_ref()
         .and_then(FileTransferProgress::reporter);
-    let link = (info.file_type() == gio::FileType::SymbolicLink).then(|| source.clone());
+    let link = (info.file_type() == gio::FileType::SymbolicLink).then(|| source.file.clone());
     let over_aside = copy
         .placing
+        .as_ref()
         .zip(native_path(&target))
         .filter(|(placing, path)| placing.is_aside(path));
     let result = match over_aside {
@@ -204,12 +249,13 @@ async fn copy_file(
             let aside = AsideTarget {
                 source,
                 target_path,
-                placing,
+                placing: placing.clone(),
                 link,
             };
-            copy_file_over_aside(aside, copy.cancellable, reporter).await
+            copy_file_over_aside(aside, &copy, reporter).await
         }
-        None => copy_file_with_progress(source, target, flags, copy.cancellable, reporter)
+        None => source
+            .copy_to(target, flags, &copy, reporter)
             .await
             .map_err(|error| refused_link(link, error)),
     };
@@ -222,7 +268,7 @@ async fn copy_file(
 }
 
 struct AsideTarget {
-    source: gio::File,
+    source: CopySource,
     target_path: PathBuf,
     placing: Arc<copy_engine::Placing>,
     link: Option<gio::File>,
@@ -230,23 +276,19 @@ struct AsideTarget {
 
 async fn copy_file_over_aside(
     aside: AsideTarget,
-    cancellable: gio::Cancellable,
+    copy: &GioCopy,
     reporter: Option<FileProgressReporter>,
 ) -> Result<(), glib::Error> {
-    cancellable.set_error_if_cancelled()?;
+    copy.cancellable.set_error_if_cancelled()?;
     let (staged, stage_path, target_name) = create_aside_stage(&aside.target_path).await?;
     let staged = OffMain::new(staged);
     let flags = gio::FileCopyFlags::ALL_METADATA | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
-    let copied = copy_file_with_progress(
-        aside.source,
-        gio::File::for_path(stage_path),
-        flags,
-        cancellable.clone(),
-        reporter,
-    )
-    .await
-    .map_err(|error| refused_link(aside.link, error))
-    .and_then(|()| cancellable.set_error_if_cancelled());
+    let copied = aside
+        .source
+        .copy_to(gio::File::for_path(stage_path), flags, copy, reporter)
+        .await
+        .map_err(|error| refused_link(aside.link, error))
+        .and_then(|()| copy.cancellable.set_error_if_cancelled());
     if let Err(error) = copied {
         let cleanup = discard_incomplete_staged(staged.into_inner()).await;
         return Err(copy_failure_after_cleanup(error, cleanup));

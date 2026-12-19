@@ -38,6 +38,7 @@ impl Reported {
 }
 
 pub(super) struct TransferProgressTracker {
+    pub(super) expected: Option<crate::services::ExpectedSources>,
     pub(super) request_id: OperationRequestId,
     pub(super) completed_items: Cell<usize>,
     pub(super) completed_files: Cell<usize>,
@@ -52,13 +53,39 @@ pub(super) struct TransferProgressTracker {
 }
 
 impl TransferProgressTracker {
+    /// A guarded root needs native evidence for the exact path the worker will use.
+    pub(super) fn checked_expected_at(
+        progress: Option<&Self>,
+        path: &std::path::Path,
+    ) -> Result<Option<crate::services::ExpectedSource>, glib::Error> {
+        progress
+            .and_then(|p| p.expected.as_ref())
+            .map(|sources| {
+                sources
+                    .get(&Location::local(path))
+                    .cloned()
+                    .ok_or_else(super::probes::source_error)
+            })
+            .transpose()
+    }
+
     pub(super) fn new(
         request_id: OperationRequestId,
         total_bytes: Option<u64>,
         total_files: Option<usize>,
         emit: Rc<dyn Fn(OperationEvent)>,
     ) -> Rc<Self> {
+        Self::for_request(request_id, (total_bytes, total_files), emit, None)
+    }
+
+    pub(super) fn for_request(
+        request_id: OperationRequestId,
+        (total_bytes, total_files): (Option<u64>, Option<usize>),
+        emit: Rc<dyn Fn(OperationEvent)>,
+        expected: Option<crate::services::ExpectedSources>,
+    ) -> Rc<Self> {
         Rc::new(Self {
+            expected,
             request_id,
             completed_items: Cell::new(0),
             completed_files: Cell::new(0),

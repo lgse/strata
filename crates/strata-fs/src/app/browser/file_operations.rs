@@ -303,7 +303,7 @@ impl Browser {
         reveal: bool,
     ) {
         let transfer = Transfer::new(destination, items, move_sources, reveal);
-        self.start_transfer(transfer, false);
+        self.start_transfer(transfer, false, None);
     }
 
     pub fn transfer_replacing_cursor(
@@ -314,10 +314,29 @@ impl Browser {
         reveal: bool,
     ) {
         let transfer = Transfer::new(destination, items, move_sources, reveal);
-        self.start_transfer(transfer, true);
+        self.start_transfer(transfer, true, None);
     }
 
-    fn start_transfer(self: &Rc<Self>, transfer: Transfer, replace_cursor: bool) {
+    pub fn transfer_checked(
+        self: &Rc<Self>,
+        destination: Location,
+        items: Vec<PasteItem>,
+        mode: (bool, bool),
+        expected: crate::services::ExpectedSources,
+    ) {
+        self.start_transfer(
+            Transfer::new(destination, items, mode.0, mode.1),
+            false,
+            Some(expected),
+        );
+    }
+
+    fn start_transfer(
+        self: &Rc<Self>,
+        transfer: Transfer,
+        replace_cursor: bool,
+        expected: Option<crate::services::ExpectedSources>,
+    ) {
         let Transfer {
             destination,
             items,
@@ -362,6 +381,7 @@ impl Browser {
         }
         let load = provider.paste(
             PasteRequest {
+                expected,
                 id: request_id,
                 destination,
                 items,
@@ -378,7 +398,7 @@ impl Browser {
         } else {
             OperationDestination::Trash
         };
-        self.delete_to(entries, destination);
+        self.delete_to(entries, destination, None);
     }
 
     /// `remote` names the operation for storage that may keep its own copy.
@@ -388,10 +408,23 @@ impl Browser {
         } else {
             OperationDestination::PermanentDeletion
         };
-        self.delete_to(entries, destination);
+        self.delete_to(entries, destination, None);
     }
 
-    fn delete_to(self: &Rc<Self>, entries: Vec<FileEntry>, destination: OperationDestination) {
+    pub fn trash_checked(
+        self: &Rc<Self>,
+        entries: Vec<FileEntry>,
+        expected: crate::services::ExpectedSources,
+    ) {
+        self.delete_to(entries, OperationDestination::Trash, Some(expected));
+    }
+
+    fn delete_to(
+        self: &Rc<Self>,
+        entries: Vec<FileEntry>,
+        destination: OperationDestination,
+        expected: Option<crate::services::ExpectedSources>,
+    ) {
         let permanent = !matches!(destination, OperationDestination::Trash);
         if entries.is_empty() {
             return;
@@ -416,6 +449,7 @@ impl Browser {
         self.emit(BrowserEvent::DeletionStarted { total });
         let load = provider.delete(
             DeleteRequest {
+                expected,
                 id: request_id,
                 entries,
                 permanent,

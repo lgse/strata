@@ -663,10 +663,33 @@ impl OperationProvider for LocalOperationProvider {
                 .collect();
             let operation = ActiveOperation::begin(release::parents(&roots));
             operation.release(roots, &operation_cancellable).await;
+            if let Some(expected) = &request.expected {
+                let locations: Vec<_> = request
+                    .entries
+                    .iter()
+                    .map(|entry| entry.location.clone())
+                    .collect();
+                if request.permanent
+                    || probes::validate_sources(expected, &locations, None, &operation_cancellable)
+                        .await
+                        .is_err()
+                {
+                    emit(OperationEvent::Failed {
+                        request_id: request.id,
+                        message: probes::source_error().to_string(),
+                        password_failure: None,
+                    });
+                    return;
+                }
+            }
             let targets = request
                 .entries
                 .iter()
-                .map(DeletionTarget::from_entry)
+                .map(|entry| {
+                    let mut target = DeletionTarget::from_entry(entry);
+                    target.expected = request.expected.clone();
+                    target
+                })
                 .collect();
             run_deletion(
                 request.id,

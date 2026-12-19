@@ -146,6 +146,7 @@ fn item(source: &Path, conflict: TransferConflict) -> PasteItem {
 
 fn request(id: u64, dest: &Path, items: Vec<PasteItem>, move_sources: bool) -> PasteRequest {
     PasteRequest {
+        expected: None,
         id: OperationRequestId(id),
         destination: Location::local(dest),
         items,

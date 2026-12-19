@@ -26,10 +26,15 @@ impl FsEnvironment for Scoped {
         }
     }
 
-    fn trash(&self, path: &Path, cancellable: &gio::Cancellable) -> Result<bool, glib::Error> {
+    fn trash(
+        &self,
+        path: &Path,
+        cancellable: &gio::Cancellable,
+        revalidate: &dyn Fn() -> Result<(), glib::Error>,
+    ) -> Result<bool, glib::Error> {
         assert_off_main_thread();
         let Some(scope) = scope_for_path(path) else {
-            return System.trash(path, cancellable);
+            return System.trash(path, cancellable, revalidate);
         };
         let name = path.file_name().unwrap_or_default();
         let mut outcome = Ok(true);
@@ -39,7 +44,7 @@ impl FsEnvironment for Scoped {
                 return Err(Errno::ACCESS);
             }
             outcome = match scope.quirk(|quirks| quirks.trash) {
-                Trash::Supported => System.trash(path, cancellable),
+                Trash::Supported => System.trash(path, cancellable, revalidate),
                 Trash::Unsupported | Trash::Refused => Err(glib::Error::new(
                     gio::IOErrorEnum::NotSupported,
                     "Trash is not supported here",

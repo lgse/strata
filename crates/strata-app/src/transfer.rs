@@ -53,6 +53,7 @@ pub(crate) use words::translated as progress_words;
 
 #[derive(Clone, PartialEq, Eq)]
 struct PreparingKey {
+    expected: Option<strata_fs::services::ExpectedSources>,
     origin_tab: TabKey,
     destination: Location,
     sources: Vec<Location>,
@@ -508,6 +509,7 @@ fn queue_outcome_event(tab: TabKey, event: &BrowserEvent, later: &Later<App>) ->
                 report: report.clone(),
             };
             queue_for_tab(later, tab, move |app, tx| {
+                crate::shelf::refresh(app);
                 dock::on_operation_failed(app, tab, None, outcome, tx)
             });
             true
@@ -791,6 +793,7 @@ pub(crate) fn later(app: &App) -> Later<App> {
 }
 
 struct TransferRequest {
+    expected: Option<strata_fs::services::ExpectedSources>,
     destination: Location,
     sources: Vec<Location>,
     move_sources: bool,
@@ -809,6 +812,7 @@ impl TransferRequest {
             destination,
             sources,
             move_sources,
+            expected: None,
             reveal: true,
             replace_cursor: false,
             focus: ConflictFocus::Replace,
@@ -863,11 +867,13 @@ enum PreparedTransfer {
 pub(crate) fn start_drop_transfer(
     app: &mut App,
     destination: Location,
-    sources: Vec<Location>,
+    sources: impl Into<crate::dnd::DropSources>,
     move_sources: bool,
 ) {
     let reveal = shell::preferences(app).open_folder_after_drop;
-    let request = TransferRequest::new(destination, sources, move_sources);
+    let sources = sources.into();
+    let mut request = TransferRequest::new(destination, sources.locations, move_sources);
+    request.expected = sources.expected;
     begin_transfer_request(app, request.revealing(reveal));
 }
 
@@ -875,13 +881,12 @@ pub(crate) fn start_drop_transfer(
 pub(crate) fn start_shelf_transfer(
     app: &mut App,
     destination: Location,
-    sources: Vec<Location>,
-    move_sources: bool,
+    snapshot: crate::shelf::Snapshot,
+    (moving, reveal): (bool, bool),
 ) {
-    begin_transfer_request(
-        app,
-        TransferRequest::new(destination, sources, move_sources),
-    );
+    let mut req = TransferRequest::new(destination, snapshot.locations(), moving).revealing(reveal);
+    req.expected = Some(snapshot.expected);
+    begin_transfer_request(app, req);
 }
 
 pub(crate) fn move_into_group_folder(app: &mut App, destination: Location, sources: Vec<Location>) {
@@ -916,6 +921,7 @@ fn begin_transfer_request(app: &mut App, req: TransferRequest) {
 
 fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRequest) {
     let TransferRequest {
+        expected,
         destination,
         sources,
         move_sources,
@@ -940,7 +946,13 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         .first()
         .map(Location::display_name)
         .unwrap_or_default();
+    let expected = expected.map(|mut map| {
+        let retained: std::collections::HashSet<_> = sources.iter().collect();
+        std::sync::Arc::make_mut(&mut map).retain(|location, _| retained.contains(location));
+        map
+    });
     let key = PreparingKey {
+        expected,
         origin_tab,
         destination: destination.clone(),
         sources: sources.clone(),
@@ -1015,6 +1027,17 @@ async fn prepare_transfer_targets(
             remembered,
             targets: Vec::new(),
         };
+    }
+    if let Some(expected) = &task.key.expected
+        && let Err(error) = strata_fs::adapters::probes::validate_sources(
+            expected,
+            &sources,
+            Some(&destination),
+            &task.cancellable,
+        )
+        .await
+    {
+        return PreparedTransfer::Failed(error.message().to_owned());
     }
     match transfer_targets(&destination, &sources, move_sources, &task.cancellable).await {
         Ok(targets) => PreparedTransfer::Ready {
@@ -1126,6 +1149,9 @@ fn finish_preparing(app: &mut App, task: &PreparingTask, prepared: PreparedTrans
         dismiss_preparing(app, task.op_id);
         return;
     }
+    if key.expected.is_some() && matches!(prepared, PreparedTransfer::Failed(_)) {
+        crate::shelf::refresh(app);
+    }
     let Some((destination, remembered, targets)) = ready_targets(app, task.op_id, prepared) else {
         return;
     };
@@ -1148,6 +1174,7 @@ fn finish_preparing(app: &mut App, task: &PreparingTask, prepared: PreparedTrans
         .unzip();
     let (accepted, collisions) = collisions::sort_transfer_targets(sources, facts);
     let plan = collisions::TransferPlan {
+        expected: key.expected.clone(),
         origin_tab,
         destination,
         move_sources: key.move_sources,

@@ -49,3 +49,29 @@ fn writer_is_lazy_runs_once_concurrently_and_handles_panic() {
     );
     assert_eq!(panic_w.get(), None);
 }
+
+#[test]
+fn repeated_requests_can_withdraw_a_representation() {
+    let offered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let flag = offered.clone();
+    let writer = super::Writer::fresh(move || {
+        if flag.load(std::sync::atomic::Ordering::Acquire) {
+            b"file:///example".to_vec()
+        } else {
+            Vec::new()
+        }
+    });
+    assert_eq!(
+        &*writer.get().expect("requested representation"),
+        b"file:///example"
+    );
+    offered.store(false, std::sync::atomic::Ordering::Release);
+    assert!(writer.ready().is_none());
+    assert!(
+        writer
+            .clone()
+            .get()
+            .expect("requested representation")
+            .is_empty()
+    );
+}

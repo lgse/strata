@@ -147,6 +147,7 @@ pub(super) fn paste_item(src: impl AsRef<Path>, conflict: TransferConflict) -> P
 
 pub(super) fn paste_req(id: u64, dst: &Path, items: Vec<PasteItem>, moving: bool) -> PasteRequest {
     PasteRequest {
+        expected: None,
         id: OperationRequestId(id),
         destination: Location::local(dst),
         items,

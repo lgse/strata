@@ -1,0 +1,8 @@
+diff --git a/crates/strata-app/src/new_item.rs b/crates/strata-app/src/new_item.rs
+--- a/crates/strata-app/src/new_item.rs
++++ b/crates/strata-app/src/new_item.rs
+@@ -114,3 +114,3 @@
+             )
+-            .when(|_, at| !at.within(crate::shelf::PART))]),
++            .when(|_, _| true)]),
+         Action::new("new-file", new_file),

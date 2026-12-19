@@ -15,7 +15,7 @@ use super::{
         ITEM_ERROR_DETAIL_LIMIT, await_cancellable, cancelled_event, deletion_error_message,
         deletion_error_summary, deletion_undone_when_cancelled, foreign_owner_explanation,
         is_trash_unsupported_failure, join_local_tasks, leftovers::Deadline, permission_denied,
-        run_blocking, translated_io_error,
+        probes, run_blocking, translated_io_error,
     },
     parallel::{DeleteWorkers, permanently_delete_maybe_local_with_workers},
     workers::deletion_worker_count,
@@ -26,22 +26,49 @@ use crate::{
         gio_file_for_location,
         trash_support::{
             self, LeftoverWatch, SystemTrash, TrashEnvironment, TrashError, TrashFailure,
+            TrashTarget,
         },
     },
     model::{FileEntry, Location},
-    services::{DeleteBlocker, ItemIdentity, OperationEvent, OperationRequestId},
+    services::{DeleteBlocker, ExpectedSource, ItemIdentity, OperationEvent, OperationRequestId},
 };
 
 #[derive(Clone)]
 pub(in crate::adapters::local_operations) struct DeletionTarget {
+    pub(in crate::adapters::local_operations) expected: Option<crate::services::ExpectedSources>,
     pub(in crate::adapters::local_operations) location: Location,
     pub(in crate::adapters::local_operations) display_name: String,
     pub(in crate::adapters::local_operations) is_directory: bool,
 }
 
 impl DeletionTarget {
+    async fn trash_source(
+        &self,
+        cancellable: &gio::Cancellable,
+    ) -> Result<Option<&ExpectedSource>, TrashError> {
+        let Some(expected) = &self.expected else {
+            return Ok(None);
+        };
+        // Remote sources are queried at GIO dispatch, with no native worker in between.
+        if self.location.native_path().is_some() {
+            probes::validate_sources(
+                expected,
+                std::slice::from_ref(&self.location),
+                None,
+                cancellable,
+            )
+            .await
+            .map_err(TrashError::permanent)?;
+        }
+        expected
+            .get(&self.location)
+            .map(Some)
+            .ok_or_else(|| TrashError::permanent(probes::source_error()))
+    }
+
     pub(in crate::adapters::local_operations) fn from_entry(entry: &FileEntry) -> Self {
         Self {
+            expected: None,
             location: entry.location.clone(),
             display_name: entry.display_name.clone(),
             is_directory: entry.is_directory(),
@@ -65,6 +92,7 @@ impl DeletionTarget {
         .await
         .is_ok_and(|info| info.file_type() == gio::FileType::Directory);
         Self {
+            expected: None,
             location: location.clone(),
             display_name: location.display_name(),
             is_directory,
@@ -245,9 +273,13 @@ impl Deleter {
     async fn delete(self, target: DeletionTarget) -> DeleteResult {
         let file = gio_file_for_location(&target.location);
         if !self.permanent {
+            let expected = target.trash_source(&self.cancellable).await?;
             return trash_support::attempt(
                 self.environment.as_ref(),
-                &file,
+                TrashTarget {
+                    file: &file,
+                    expected,
+                },
                 &self.cancellable,
                 &self.deadline,
             )
@@ -440,7 +472,8 @@ impl Deletion {
     }
 
     async fn record_failure(&mut self, target: &DeletionTarget, error: &TrashError) {
-        if is_trash_unsupported_failure(self.deleter.permanent, error) {
+        if target.expected.is_none() && is_trash_unsupported_failure(self.deleter.permanent, error)
+        {
             self.outcome
                 .retryable_locations
                 .push(target.location.clone());
@@ -463,7 +496,9 @@ impl Deletion {
         let Some(child) = &error.child else {
             return target.display_name.as_str().into();
         };
-        if self.outcome.errors.len() < ITEM_ERROR_DETAIL_LIMIT
+        // A blocker can offer an administrator retry without the original evidence.
+        if target.expected.is_none()
+            && self.outcome.errors.len() < ITEM_ERROR_DETAIL_LIMIT
             && let Some(root) = target.location.native_path()
         {
             self.outcome.blockers.push(DeleteBlocker {

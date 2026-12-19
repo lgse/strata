@@ -1,0 +1,7 @@
+diff --git a/crates/strata-app/src/preview/keys.rs b/crates/strata-app/src/preview/keys.rs
+--- a/crates/strata-app/src/preview/keys.rs
++++ b/crates/strata-app/src/preview/keys.rs
+@@ -359,3 +359,2 @@
+     {
+-        session::uncover(app, tx);
+         app.browser.preview(depth, position);

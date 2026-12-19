@@ -32,6 +32,7 @@ fn deletion_pin_cleanup_on_failure_cancel_browser_drop_and_bookmark_error() {
                 );
                 let (em, opc) = (ev.clone(), op.clone());
                 let req = DeleteRequest {
+                    expected: None,
                     id: OperationRequestId(1),
                     entries: vec![directory_entry(&a), directory_entry(&b)],
                     permanent: true,

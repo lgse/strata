@@ -47,6 +47,54 @@ fn taking(path: &Path) -> fs_quirks::Racer {
 }
 
 #[test]
+fn guarded_replace_cannot_redirect_its_own_destination() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (root, src, dst) = dirs()?;
+    let _q = fq_at(
+        root.path(),
+        Quirks {
+            trash: fs_quirks::Trash::Unsupported,
+            ..Quirks::default()
+        },
+    );
+    let other = root.path().join("other");
+    fs::create_dir(&other)?;
+    let alias = dst.join("link");
+    symlink(".", &alias)?;
+    symlink(&other, src.join("link"))?;
+    for (folder, data) in [(&src, "new"), (&dst, "old"), (&other, "unrelated")] {
+        fs::write(folder.join("x"), data)?;
+    }
+    let items: Vec<_> = ["link", "x"]
+        .map(|name| paste_item(src.join(name), TC::ReplaceExisting))
+        .into();
+    let locations: Vec<_> = items.iter().map(|item| item.source.clone()).collect();
+    let captured = block_on(super::super::probes::sources(
+        &locations,
+        &gio::Cancellable::new(),
+    ));
+    let mut request = paste_req(86, &alias, items, true);
+    request.expected = Some(Arc::new(
+        locations
+            .into_iter()
+            .zip(
+                captured
+                    .into_iter()
+                    .map(|answer| answer.expect("staged source").expected),
+            )
+            .collect(),
+    ));
+    let events = paste_settled(request);
+    assert_eq!(fs::read(other.join("x"))?, b"unrelated");
+    assert_eq!(fs::read_link(&alias)?, Path::new("."));
+    assert_eq!(fs::read_link(src.join("link"))?, other);
+    assert_eq!(fs::read(src.join("x"))?, b"new");
+    assert_eq!(fs::read(dst.join("x"))?, b"old");
+    assert!(events.iter().any(|e| matches!(e, OperationEvent::TransferFailed {completed_locations, ..} if completed_locations.is_empty())));
+    Ok(())
+}
+
+#[test]
 fn conflict_decisions_ordering_mixed_choices_and_confirmed_names() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     // 1. FailIfExists runs before ReplaceExisting and aborts without touching replace.txt.
@@ -399,17 +447,22 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
             mergeable: m,
             replaceable: r,
             short_alias: false,
+            may_hold_source: false,
         })
     };
-    let (file, folder, f_on_d) = (col(false, true), col(true, true), col(false, false));
+    let (file, folder, keep_only) = (col(false, true), col(true, true), col(false, false));
+    let holder = Some(Collision {
+        may_hold_source: true,
+        ..Collision::between(false, true)
+    });
     let rows = [
         ("a:b", ("a_b", file), ("a:b", None), false),
         ("Photo.jpg", ("Photo.jpg", file), ("Photo.jpg", None), false),
         ("x:y", ("x_y", folder), ("x:y", None), true),
         ("folder", ("folder", folder), ("folder", folder), true),
         ("same", ("same", folder), ("same", folder), false),
-        ("holder", ("holder", file), ("holder", file), false),
-        ("data", ("data", f_on_d), ("data", f_on_d), false),
+        ("holder", ("holder", holder), ("holder", holder), false),
+        ("data", ("data", keep_only), ("data", keep_only), false),
         ("link", ("link", None), ("link", file), false),
         ("new.txt", ("new.txt", None), ("new.txt", None), false),
         ("own.txt", ("own.txt", None), ("own.txt", None), false),

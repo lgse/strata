@@ -52,16 +52,17 @@ impl<'a> FileCopy<'a> {
 
     pub(super) fn copy_from(
         &mut self,
-        at: Entry<'_>,
+        item: &Source,
         seen: &EntryStat,
         target: FileTarget<'_>,
-        recorded_in: Option<&manifest::Folder>,
     ) -> Result<(OsString, LocalFileIdentity), Failure> {
         let fs = self.copy.fs;
         self.copy.check_cancelled()?;
-        let source = self.open(at, seen)?;
+        let source = self.open(item.entry(), seen)?;
+        item.verify(&source.stat)?;
+        let recorded_in = item.recorded_in.as_deref();
         if let Some(folder) = recorded_in {
-            folder.note_link(at.name, &source.stat);
+            folder.note_link(&item.name, &source.stat);
         }
         let parent = fs.stat_fd(self.dir)?;
         let mut tmpfile = None;
@@ -89,7 +90,7 @@ impl<'a> FileCopy<'a> {
         }?;
         if let (Some(folder), Some(read)) = (recorded_in, self.read.take()) {
             self.copy.wrote(copied.1, &read);
-            folder.file(at.name, read);
+            folder.file(&item.name, read);
         }
         Ok(copied)
     }

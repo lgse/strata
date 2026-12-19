@@ -32,12 +32,12 @@ use crate::{
             io_error,
             leftovers::{self, Deadline, Refused},
             native_fs::{self, LocalFileIdentity},
-            translated_io_error,
+            probes, translated_io_error,
             work_queue::{self, Group, Job, WorkQueue},
         },
         volume::{CoarseTimes, Family},
     },
-    services::{Attributes, IdentityTraits, InodeNumbers, KeptCause, Proof},
+    services::{Attributes, ExpectedSource, IdentityTraits, InodeNumbers, KeptCause, Proof},
 };
 
 pub(in crate::adapters::local_operations) use deletion::Removed;
@@ -894,10 +894,14 @@ pub(super) fn snapshot(
     fs: &dyn FsOps,
     parent: Arc<OwnedFd>,
     name: &OsStr,
+    expected: Option<&ExpectedSource>,
     cancelled: &AtomicBool,
 ) -> Result<Manifest, Failure> {
     let root = Folder::root();
-    let listing = Listing::of(fs, parent.as_fd(), false, false);
+    let listing = Listing {
+        expected,
+        ..Listing::of(fs, parent.as_fd(), false, false)
+    };
     record(fs, listing, name, &root, cancelled, None, None)?;
     Ok(Manifest {
         parent: OffMain::new(parent),
@@ -1030,6 +1034,7 @@ struct Listing<'a> {
     dir: BorrowedFd<'a>,
     forced: bool,
     traits: Option<IdentityTraits>,
+    expected: Option<&'a ExpectedSource>,
 }
 
 impl<'a> Listing<'a> {
@@ -1043,6 +1048,7 @@ impl<'a> Listing<'a> {
             dir,
             forced,
             traits,
+            expected: None,
         }
     }
 }
@@ -1077,7 +1083,14 @@ fn record(
         dir: listing.dir,
         name,
     };
-    let stat = fs.stat(at, listing.forced)?;
+    let stat = fs.stat(at, listing.forced || listing.expected.is_some())?;
+    // GIO reopens the path later. Check the pinned parent and the very stat
+    // that authorizes deletion, even when another parent has a hard link.
+    if let Some(expected) = listing.expected
+        && !probes::matches_source(expected, at, &stat)
+    {
+        return Err(Failure::Changed);
+    }
     if let Some((owned, path)) = ownership
         && !owned.unchanged(path, &stat, listing.traits.unwrap_or_default())
     {

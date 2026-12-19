@@ -7,6 +7,7 @@ use strata_components::contract::dnd::{
     DragPayload, DropAction, DropActions, DropData, DropHover, DropItem, DropOffer, DropZone,
     Dropped, ReadFailure, URI_LIST, parse_uri_list,
 };
+use strata_fs::services::ExpectedSources;
 use strata_platform::{
     dnd::{
         Actions, DragAction, DragIcon, DragItem, DropData as P1Data, DropOffer as P1Offer,
@@ -49,12 +50,39 @@ pub(crate) fn encode_gnome_copied_files(uris: &[String]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn drag_item(payload: &DragPayload, icon: Option<DragIcon>) -> DragItem {
+pub(super) fn checked_bytes(payload: &DragPayload, encode: fn(&[String]) -> Vec<u8>) -> Vec<u8> {
+    let data = DropData::new(Vec::new()).local(payload.clone());
+    let Some(super::DropSources {
+        expected: Some(expected),
+        ..
+    }) = super::dropped_sources(&data)
+    else {
+        return Vec::new();
+    };
+    if !strata_fs::adapters::probes::exportable(&expected) {
+        return Vec::new();
+    }
+    encode(&payload.uris)
+}
+
+fn representations(payload: &DragPayload) -> DragItem {
+    if payload.context::<ExpectedSources>().is_some() {
+        let (a, b) = (payload.clone(), payload.clone());
+        return DragItem::new()
+            .fresh(URI_LIST, move || checked_bytes(&a, encode_uri_list))
+            .fresh(GNOME_COPIED_FILES, move || {
+                checked_bytes(&b, encode_gnome_copied_files)
+            });
+    }
     let uris: Arc<[String]> = payload.uris.clone().into();
     let (a, b) = (uris.clone(), uris);
-    let mut item = DragItem::new()
+    DragItem::new()
         .lazy(URI_LIST, move || encode_uri_list(&a))
         .lazy(GNOME_COPIED_FILES, move || encode_gnome_copied_files(&b))
+}
+
+pub(crate) fn drag_item(payload: &DragPayload, icon: Option<DragIcon>) -> DragItem {
+    let mut item = representations(payload)
         .data(KDE_CUT_SELECTION, b"0".to_vec())
         .actions(actions_to_p1(payload.actions))
         .local(payload.clone());
@@ -123,11 +151,10 @@ pub(crate) fn offer_of_p1(offer: &P1Offer) -> DropOffer {
     let mut w1 = DropOffer::new(mimes, actions)
         .local(offer.local)
         .serial(offer.serial);
-    let uris = match local {
-        Some(payload) => Some(payload.uris),
-        None => offer.peeked(URI_LIST).map(parse_uri_list),
-    };
-    if let Some(uris) = uris {
+    if let Some(payload) = local {
+        return w1.with_payload(&payload);
+    }
+    if let Some(uris) = offer.peeked(URI_LIST).map(parse_uri_list) {
         w1 = w1.uris(uris);
     }
     w1
@@ -153,7 +180,7 @@ pub(crate) fn dropped_of_p1(data: &P1Data, held_mods: Mods) -> Dropped {
         .collect();
     let mut body = DropData::new(items).failed(failures_of_p1(&data.failed));
     if let Some(payload) = data.local::<DragPayload>() {
-        offer = offer.uris(payload.uris.clone());
+        offer = offer.with_payload(payload);
         body = body.local(payload.clone());
     } else if offer.uris.is_none() {
         let uris = body.uris();

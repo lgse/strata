@@ -39,8 +39,9 @@ mod tests;
 
 pub(crate) use content::{CONTENT_TYPES, png_of};
 pub(crate) use policy::{
-    FileDrop, commit, commit_file_drop, commit_trash_drop, drop_action, dropped_locations,
-    locations_from_uris, tab_drop_action, trash_action,
+    DropSources, FileDrop, commit, commit_file_drop, commit_trash_drop, drop_action,
+    dropped_locations, dropped_sources, locations_from_uris, shelf_folder_offer, shelf_sources,
+    tab_drop_action, trash_action, validate_shelf_folders,
 };
 pub(crate) use registry::PointZone;
 
@@ -279,11 +280,27 @@ fn build_entries_payload(app: &App, entries: &[FileEntry]) -> Option<(DragPayloa
 }
 
 pub(crate) fn begin_entries(app: &mut App, entries: Vec<FileEntry>, scale: f32, tx: &mut Tx) {
-    let Some((payload, active)) = build_entries_payload(app, &entries) else {
+    launch_entries(app, (&entries, None), scale, tx);
+}
+
+pub(crate) fn begin_shelf(app: &mut App, snapshot: crate::shelf::Snapshot, tx: &mut Tx) {
+    launch_entries(app, (&snapshot.entries, Some(snapshot.expected)), 1.0, tx);
+}
+
+fn launch_entries(
+    app: &mut App,
+    (entries, expected): (&[FileEntry], Option<strata_fs::services::ExpectedSources>),
+    scale: f32,
+    tx: &mut Tx,
+) {
+    let Some((mut payload, active)) = build_entries_payload(app, entries) else {
         return;
     };
     let all_folders = entries.iter().all(FileEntry::is_directory);
-    let icon = icon::drag_icon(&app.look, &entries, scale);
+    if let Some(expected) = expected {
+        payload = payload.with_context(expected);
+    }
+    let icon = icon::drag_icon(&app.look, entries, scale);
     let wiring = app.dnd.wiring.clone();
     install_active_drag(app, active, all_folders.then_some(TabOpen::AtEnd));
     let launch = drag::Launch::new(payload, |app, _, tx| on_drag_ended(app, tx)).icon(icon);

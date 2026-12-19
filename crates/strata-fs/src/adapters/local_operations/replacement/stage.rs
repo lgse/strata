@@ -49,7 +49,7 @@ pub(in crate::adapters::local_operations) async fn set_aside_and_publish(
     let step_name = name.clone();
     let aside = run_blocking(move || {
         let target = Entry::new(&*parent, &step_plan.target_name);
-        let current = ensure_unchanged(target, &step_plan.target, &step_plan.target_pin)?;
+        let current = step_plan.before_displacement(target)?;
         placement::set_aside(fs(), target, current.identity, current.kept_attributes())
             .map_err(|error| set_aside_failure(error, &step_name))
     })
@@ -362,7 +362,7 @@ fn trash_or_displace(
     cancellable: &gio::Cancellable,
 ) -> Result<Removal, glib::Error> {
     let target = Entry::new(parent, &plan.target_name);
-    let current = ensure_unchanged(target, &plan.target, &plan.target_pin)?;
+    let current = plan.before_displacement(target)?;
     match trash::trash_verified(target, path, &current, cancellable) {
         Ok(trashed) => Ok(Removal::Trashed(trashed)),
         Err(error) if is_trash_unsupported_failure(false, &error) => {
@@ -380,7 +380,7 @@ fn exchange_with_stage(
     copy: Recorded,
 ) -> Result<Result<Swapped, Removal>, glib::Error> {
     let target = Entry::new(parent, &plan.target_name);
-    let current = ensure_unchanged(target, &plan.target, &plan.target_pin)?;
+    let current = plan.before_displacement(target)?;
     let name = plan.target_display();
     let stage = Entry::new(parent, stage_name);
     match placement::exchange_through(fs(), stage, target, copy.identity, copy.attributes) {

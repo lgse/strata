@@ -6,13 +6,21 @@
 //! selection is never the shelf, and adding to one leaves the other alone. The drawer at the
 //! window's trailing edge lists it; rows drag out of the drawer and files drag in.
 
+mod admission;
 mod drawer;
 mod keys;
 mod measure;
+mod refresh;
+mod reveal;
+pub(crate) use refresh::refresh;
 #[cfg(test)]
 mod tests;
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use rune::Tx;
 use strata_components::{
@@ -27,12 +35,12 @@ use strata_core::{
 };
 use strata_desktop::keys::{
     KeyPress, Map, Modifiers,
-    bindings::{ADD_TO_SHELF, ESCAPE, ESCAPE_ANY_SHIFT, MOVE_TO_TRASH, OPEN_SHELF},
+    bindings::{ADD_TO_SHELF, ESCAPE, ESCAPE_ANY_SHIFT, LEFT, MOVE_TO_TRASH, OPEN_SHELF},
 };
+use strata_fs::{adapters::probes, services::ExpectedSource};
 
 use crate::{
     App,
-    chooser::floating,
     clipboard::paths,
     commands::{Action, Call, Keys, On, Outcome, Reads, Situation, Stage},
     details, listing, menus, shell,
@@ -47,36 +55,54 @@ pub(crate) use keys::{arm, complete, in_drawer};
 pub(crate) const PART: &str = shelf_drawer::PANEL_KEY;
 
 struct Item {
+    admission: u64,
     /// This item's row in the drawer. Its own id and not the listing's for the same file: the
     /// two rows can be drawn in one frame, and the views take one id for one row.
     id: EntryId,
     /// The id the listing knows the file by, which is how its row there gets the shelf's mark.
     listed: EntryId,
     entry: FileEntry,
+    expected: ExpectedSource,
+    verified: bool,
     folder: bool,
     size: Option<measure::Size>,
 }
 
 impl Item {
-    fn new(id: EntryId, listed: EntryId, entry: FileEntry) -> Self {
-        let folder = entry.is_directory() && !entry.is_symbolic_link();
-        let size = match entry.size {
-            MetadataValue::Known(bytes) if !folder && !entry.is_symbolic_link() => {
-                Some(measure::Size::known(bytes))
-            }
-            _ => None,
+    fn new(
+        (admission, id): (u64, EntryId),
+        listed: EntryId,
+        mut entry: FileEntry,
+        source: probes::Source,
+    ) -> Self {
+        let expected = source.expected;
+        let folder = expected.folder;
+        let verified = expected.verified();
+        let size = if folder {
+            None
+        } else {
+            entry.size = source
+                .size
+                .map_or(MetadataValue::Unavailable, MetadataValue::Known);
+            source.size.map(measure::Size::known)
         };
         Self {
+            admission,
             id,
             listed,
             entry,
             folder,
+            expected,
+            verified,
             size,
         }
     }
 
     /// A folder's item count, or a file's size, once known.
     fn detail(&self) -> String {
+        if !self.verified {
+            return strata_core::i18n::tr("The item's location could not be verified.");
+        }
         if self.folder {
             return listing::known(&self.entry.child_count)
                 .map(details::item_count)
@@ -119,6 +145,9 @@ pub(crate) struct Shelf {
     drawer: ShelfState,
     /// A drag the shelf would take is over the header's pill.
     counter_hover: bool,
+    refresh: refresh::Refresh,
+    revealing: Option<(EntryId, strata_fs::services::LoadHandle)>,
+    pending: admission::Pending,
     measure_generation: u64,
     later: Later<App>,
     measurement: Option<glib::JoinHandle<()>>,
@@ -136,11 +165,31 @@ impl Part for Shelf {
             staged: HashSet::new(),
             drawer: ShelfState::new(),
             counter_hover: false,
+            refresh: refresh::Refresh::default(),
+            revealing: None,
+            pending: admission::Pending::default(),
             measure_generation: 0,
             later: setup.later.clone(),
             measurement: None,
             total: measure::Size::default(),
         }
+    }
+
+    fn listen(_: &Setup<'_>) -> Option<crate::slots::Listener<App>> {
+        Some(Box::new(|event, browser, heard| {
+            if let strata_fs::app::BrowserEvent::LoadFinished { depth, .. } = event
+                && let Some(parent) = browser.location_at(*depth)
+            {
+                heard.then(move |app, _| {
+                    app.shelf.refresh_parent(&parent);
+                    false
+                });
+            }
+        }))
+    }
+
+    fn tab_hidden(app: &mut App, _: &mut Tx) {
+        app.shelf.revealing = None;
     }
 
     fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
@@ -171,6 +220,20 @@ impl Part for Shelf {
         })
         .command(ESCAPE)
         .keys(&[Keys::at(Stage::DirectCommands, &[ESCAPE_ANY_SHIFT]).when(in_shelf)]),
+        Action::new("shelf-leave", |app, _, tx| {
+            leave(app, tx);
+            Outcome::Ran
+        })
+        .command(LEFT)
+        .keys(&[
+            Keys::at(Stage::DirectCommands, &[LEFT.ignoring(Modifiers::empty())]).when(
+                |app, at| {
+                    in_shelf(app, at)
+                        && !shell::preferences(app).tenxer_mode
+                        && at.focused() != Some(shelf_drawer::LIST_KEY)
+                },
+            ),
+        ]),
         Action::new("shelf-take-out", |app, _, tx| {
             take_out_targets(app, tx);
             Outcome::Ran
@@ -203,54 +266,55 @@ fn add_command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     if entries.is_empty() {
         return Outcome::Declined;
     }
-    let added = add(app, entries);
-    keys::flash_added(app, added, tx);
+    add(app, entries, tx);
     Outcome::Ran
 }
 
-/// Whether the shelf takes `entry`: anything but what is in Trash, which cannot be copied out
-/// as it is and would be moved by restoring it.
-fn stageable(entry: &FileEntry) -> bool {
-    !paths::is_trash(&entry.location)
+fn unavailable(app: &mut App) {
+    use crate::error_dialog::{self, Error};
+    use strata_core::i18n::tr;
+    error_dialog::show(
+        app,
+        Error::new(
+            tr("Shelf"),
+            tr("The item's location could not be verified."),
+        ),
+    );
 }
 
-/// Puts `entries` on the shelf. One already there, or inside a folder already there, is
-/// skipped; a folder taken in replaces what the shelf held from inside it.
-pub(crate) fn add(app: &mut App, entries: Vec<FileEntry>) -> Added {
-    if app.browser.is_chooser_mode() {
-        return Added::default();
-    }
-    let offered = entries.len();
-    let items: Vec<Item> = entries
+fn add(app: &mut App, entries: Vec<FileEntry>, tx: &mut Tx) {
+    let refused = entries
+        .iter()
+        .filter(|e| paths::is_trash(&e.location))
+        .count();
+    let offered = entries
         .into_iter()
-        .filter(stageable)
-        .map(|entry| {
-            let listed = shell::id_of(app, &entry.location);
-            Item::new(shell::fresh_id(app), listed, entry)
+        .map(|e| (e.location.clone(), Some(e)))
+        .collect();
+    if !admission::enqueue(app, offered, None) {
+        keys::flash_added(app, Added { added: 0, refused }, tx);
+    } else if shell::preferences(app).tenxer_mode {
+        app.tenxer
+            .flash
+            .show(strata_core::i18n::tr("Checking…"), tx);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn add_locations(app: &mut App, locations: Vec<Location>) {
+    add_drop(app, locations.into());
+}
+
+fn add_drop(app: &mut App, sources: crate::dnd::DropSources) {
+    let locations = sources.locations;
+    let offered = locations
+        .into_iter()
+        .map(|loc| {
+            let hint = listed_entry(app, &loc);
+            (loc, hint)
         })
         .collect();
-    let refused = offered - items.len();
-    let added = app.shelf.add_items(items);
-    if added > 0 {
-        app.shelf.changed();
-    }
-    Added { added, refused }
-}
-
-/// Puts what is at `locations` on the shelf: what an open folder lists goes in now, the rest
-/// once its file has been asked what it is.
-pub(crate) fn add_locations(app: &mut App, locations: Vec<Location>) -> Added {
-    let (known, unknown): (Vec<_>, Vec<_>) = locations
-        .into_iter()
-        .map(|location| listed_entry(app, &location).ok_or(location))
-        .partition(Result::is_ok);
-    let known = known.into_iter().filter_map(Result::ok).collect();
-    let unknown: Vec<Location> = unknown.into_iter().filter_map(Result::err).collect();
-    let added = add(app, known);
-    if !unknown.is_empty() {
-        measure::add_queried(&app.shelf.later, unknown);
-    }
-    added
+    admission::enqueue(app, offered, sources.expected);
 }
 
 /// The entry an open folder lists at `location`.
@@ -289,7 +353,8 @@ fn take_out_targets(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn empty(app: &mut App) -> bool {
-    if app.shelf.items.is_empty() {
+    let pending = app.shelf.pending.clear();
+    if app.shelf.items.is_empty() && !pending {
         return false;
     }
     app.shelf.items.clear();
@@ -317,8 +382,7 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx) {
     }
     if !app.shelf.drawer.is_open() {
         app.shelf.drawer.set_open(true);
-        app.shelf.invalidate_measurements();
-        app.shelf.changed();
+        refresh(app);
         swap_at_once(tx);
     }
     drawer::take_keys(app, tx);
@@ -330,6 +394,7 @@ pub(crate) fn close(app: &mut App, tx: &mut Tx) {
         return;
     }
     let here = Situation::of(app, tx).within(PART);
+    app.shelf.revealing = None;
     app.shelf.drawer.set_open(false);
     app.shelf.stop_measurement();
     swap_at_once(tx);
@@ -359,6 +424,7 @@ pub(super) fn toggle(app: &mut App, tx: &mut Tx) {
 
 /// Gives the keyboard back to the files; the drawer stays.
 pub(crate) fn leave(app: &mut App, tx: &mut Tx) {
+    app.shelf.revealing = None;
     if let Some(view) = shell::view_focus(app) {
         tx.focus(view, true);
     }
@@ -377,47 +443,64 @@ pub(crate) fn destination(app: &App) -> Option<Location> {
     transfer::resolve_paste_location(app, &On::Focus)
 }
 
-fn sources(app: &App) -> Vec<Location> {
-    app.shelf
-        .items
-        .iter()
-        .map(|item| item.entry.location.clone())
-        .collect()
+#[derive(Clone)]
+pub(crate) struct Snapshot {
+    pub(crate) entries: Vec<FileEntry>,
+    ids: Vec<EntryId>,
+    pub(crate) expected: strata_fs::services::ExpectedSources,
 }
 
+impl Snapshot {
+    fn capture<'a>(items: impl Iterator<Item = &'a Item>) -> Self {
+        let mut entries = Vec::new();
+        let mut ids = Vec::new();
+        let mut expected = std::collections::HashMap::new();
+        for item in items {
+            entries.push(item.entry.clone());
+            ids.push(item.id);
+            expected.insert(item.entry.location.clone(), item.expected.clone());
+        }
+        Self {
+            entries,
+            ids,
+            expected: expected.into(),
+        }
+    }
+
+    pub(crate) fn locations(&self) -> Vec<Location> {
+        self.entries.iter().map(|e| e.location.clone()).collect()
+    }
+
+    pub(crate) fn still_staged(&self, app: &App) -> bool {
+        let held: HashSet<_> = app.shelf.items.iter().map(|i| i.id).collect();
+        self.ids.iter().all(|id| held.contains(id))
+    }
+}
+
+fn snapshot(app: &App) -> Option<Snapshot> {
+    (!app.shelf.pending.any() && !app.shelf.items.is_empty())
+        .then(|| Snapshot::capture(app.shelf.items.iter()))
+}
 /// Copies or moves everything on the shelf into the folder shown. A copy leaves the shelf as
 /// it is; what a move takes leaves it when the move reports it.
 pub(crate) fn transfer_here(app: &mut App, moving: bool) -> bool {
     let Some(destination) = destination(app) else {
         return false;
     };
-    let sources = sources(app);
-    if sources.is_empty() {
+    let Some(sources) = snapshot(app) else {
         return false;
-    }
-    transfer::start_shelf_transfer(app, destination, sources, moving);
+    };
+    transfer::start_shelf_transfer(app, destination, sources, (moving, true));
     true
 }
 
 /// Asks for a folder, then copies or moves everything on the shelf there.
-pub(crate) fn transfer_to(app: &mut App, moving: bool) -> bool {
-    let sources = sources(app);
-    if sources.is_empty() {
+fn transfer_to(app: &mut App, moving: bool, tx: &mut Tx) -> bool {
+    let Some(snapshot) = snapshot(app) else {
         return false;
-    }
-    floating::choose_transfer(app, sources, moving);
-    true
-}
-
-/// Shows the row `id` where its file is.
-fn reveal(app: &mut App, id: EntryId) {
-    let Some(item) = app.shelf.items.iter().find(|item| item.id == id) else {
-        return;
     };
-    let target = item.entry.location.clone();
-    if let Some(folder) = target.parent() {
-        app.browser.clone().reveal_locations(folder, vec![target]);
-    }
+    crate::tenxer::open_shelf_transfer(app, snapshot, moving, tx);
+    true
 }
 
 /// Adds the shelf's mark for the listing's entry `id` onto `marks`.
@@ -438,17 +521,59 @@ pub(crate) fn can_add(app: &App, entries: &[FileEntry]) -> bool {
     !app.browser.is_chooser_mode() && app.shelf.takes(&locations)
 }
 
-/// Lets go of what was at `moved`: it was moved, renamed or removed.
-pub(crate) fn forget_locations(app: &mut App, moved: &[Location]) -> bool {
-    if !app.shelf.remove_moved(moved) {
-        return false;
-    }
-    app.shelf.changed();
-    true
+// A notification can sit in GLib and then in a window inbox while a later drop
+// reserves the same name. Order both events on the common UI thread.
+thread_local! {
+    static ADMISSION:Cell<u64>=const{Cell::new(0)};
+    static PENDING_FORGET:RefCell<Departures>=RefCell::default();
 }
 
-thread_local! {
-    static PENDING_FORGET: RefCell<Vec<Location>> = const { RefCell::new(Vec::new()) };
+fn next_admission() -> u64 {
+    let next = ADMISSION.get() + 1;
+    ADMISSION.set(next);
+    next
+}
+
+#[derive(Default)]
+struct Departures(HashMap<Location, u64>);
+
+impl Departures {
+    fn record(&mut self, locations: &[Location]) {
+        let cutoff = ADMISSION.get();
+        self.0
+            .extend(locations.iter().cloned().map(|loc| (loc, cutoff)));
+    }
+
+    fn affects(&self, loc: &Location, admission: u64) -> bool {
+        let gone = |p: &Location| self.0.get(p).is_some_and(|id| admission <= *id);
+        gone(loc) || std::iter::successors(loc.parent(), Location::parent).any(|p| gone(&p))
+    }
+
+    fn apply(&self, app: &mut App) -> bool {
+        let shelf = &mut app.shelf;
+        let cancelled = shelf.pending.forget(self);
+        if cancelled && shelf.pending.ready() {
+            // Measurement can report a departure without a Tx. The inbox supplies
+            // one even when every remaining worker has already finished.
+            shelf.later.then(admission::drain);
+        }
+        let before = shelf.items.len();
+        shelf.items.retain(|item| {
+            !self.affects(&item.entry.location, item.admission)
+                && !self.affects(&item.expected.key, item.admission)
+        });
+        if shelf.items.len() == before {
+            return cancelled;
+        }
+        shelf.changed();
+        true
+    }
+}
+
+pub(crate) fn forget_locations(app: &mut App, moved: &[Location]) -> bool {
+    let mut departures = Departures::default();
+    departures.record(moved);
+    departures.apply(app)
 }
 
 /// Tells every window's shelf that what was at `moved` is no longer there.
@@ -458,88 +583,70 @@ pub(crate) fn broadcast_forget_locations(moved: &[Location]) {
     }
     let schedule = PENDING_FORGET.with(|pending| {
         let mut pending = pending.borrow_mut();
-        let was_empty = pending.is_empty();
-        pending.extend(moved.iter().cloned());
+        let was_empty = pending.0.is_empty();
+        pending.record(moved);
         was_empty
     });
     if schedule {
         glib::idle_add_local_once(|| {
-            let batch: Vec<Location> = PENDING_FORGET.with(|pending| pending.take());
-            if batch.is_empty() {
+            let batch = PENDING_FORGET.with(|pending| pending.take());
+            if batch.0.is_empty() {
                 return;
             }
-            let batch: Rc<[Location]> = batch.into();
+            let batch = Rc::new(batch);
             shell::for_each_window(|later| {
                 let batch = Rc::clone(&batch);
-                later.then(move |app, _| forget_locations(app, &batch));
+                later.then(move |app, tx| {
+                    let here = drawer::has_keys(app, tx);
+                    let before = app.shelf.items.len();
+                    let changed = batch.apply(app);
+                    if here && app.shelf.items.len() < before {
+                        drawer::keep_keys(app, tx);
+                    }
+                    changed
+                });
             });
+            crate::host::queues::wake_pending();
         });
     }
 }
 
 impl Shelf {
-    /// Whether anything at `locations` would go in: not in Trash, not here already, and not
-    /// inside a folder that is.
+    /// Only exact paths are known before the worker resolves parent links.
     fn takes(&self, locations: &[Location]) -> bool {
         let staged: HashSet<_> = self.items.iter().map(|item| &item.entry.location).collect();
-        let folders = self.folders();
-        locations.iter().any(|location| {
-            !paths::is_trash(location)
-                && !staged.contains(location)
-                && !has_ancestor(location, &folders)
+        locations.iter().any(|loc| {
+            !paths::is_trash(loc) && !staged.contains(loc) && !self.pending.contains(loc)
         })
     }
 
-    fn folders(&self) -> HashSet<Location> {
-        self.items
-            .iter()
-            .filter(|item| item.folder)
-            .map(|item| item.entry.location.clone())
-            .collect()
-    }
-
-    /// Adds `items` and answers how many of them the shelf now holds.
     fn add_items(&mut self, items: Vec<Item>) -> usize {
-        let mut known: HashSet<_> = self
+        let held: HashSet<_> = self.items.iter().map(|item| item.id).collect();
+        let mut keys: HashSet<_> = self.items.iter().map(|i| i.expected.key.clone()).collect();
+        self.items.extend(
+            items
+                .into_iter()
+                .filter(|i| keys.insert(i.expected.key.clone())),
+        );
+        let folders = self
             .items
             .iter()
-            .map(|item| item.entry.location.clone())
+            .filter(|i| i.folder)
+            .map(|i| i.expected.key.clone())
             .collect();
-        let held = known.clone();
-        let existing_folders = self.folders();
-        for item in items {
-            if !has_ancestor(&item.entry.location, &existing_folders)
-                && known.insert(item.entry.location.clone())
-            {
-                self.items.push(item);
-            }
-        }
-        // A transfer must never move a folder and then try to move one of its children.
-        let folders = self.folders();
-        if !folders.is_empty() {
-            self.items
-                .retain(|item| !has_ancestor(&item.entry.location, &folders));
-        }
         self.items
-            .iter()
-            .filter(|item| !held.contains(&item.entry.location))
-            .count()
-    }
-
-    fn remove_moved(&mut self, moved: &[Location]) -> bool {
-        if self.items.is_empty() || moved.is_empty() {
-            return false;
-        }
-        let before = self.items.len();
-        let moved: HashSet<_> = moved.iter().cloned().collect();
-        self.items.retain(|item| {
-            !moved.contains(&item.entry.location) && !has_ancestor(&item.entry.location, &moved)
-        });
-        self.items.len() != before
+            .retain(|item| !has_ancestor(&item.expected.key, &folders));
+        self.items.iter().filter(|i| !held.contains(&i.id)).count()
     }
 
     /// What the shelf holds changed: the drawer lists it again and measures it while open.
     fn changed(&mut self) {
+        if let Some((id, _)) = &self.revealing
+            && !self.items.iter().any(|item| item.id == *id)
+        {
+            self.revealing = None;
+        }
+        self.sync_watches();
         self.sync_rows();
         if self.drawer.is_open() {
             self.measure();

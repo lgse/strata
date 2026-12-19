@@ -471,8 +471,32 @@ fn leave_folder_being_deleted(browser: &strata_fs::app::Browser, entries: &[File
     }
 }
 
-pub(crate) fn trash_dropped(app: &mut App, entries: Vec<FileEntry>, tx: &mut Tx) {
-    let _ = request(app, entries, false, tx);
+pub(crate) fn trash_dropped(
+    app: &mut App,
+    entries: Vec<FileEntry>,
+    expected: Option<strata_fs::services::ExpectedSources>,
+    tx: &mut Tx,
+) {
+    let Some(expected) = expected else {
+        let _ = request(app, entries, false, tx);
+        return;
+    };
+    if entries.iter().any(|e| {
+        !can_remove(&e.location)
+            || parent_depth(&app.browser, e)
+                .is_some_and(|d| app.browser.can_trash_at(d) == Some(false))
+    }) {
+        error_dialog::show(
+            app,
+            Error::new(
+                tr("Unable to move to Trash"),
+                tr("This location doesn't support Trash."),
+            ),
+        );
+        return;
+    }
+    let tab = shell::tabs::shown_tab(app);
+    trash_entries(app, tab, (entries, Some(expected)), tx);
 }
 
 pub(crate) fn request_restore(app: &mut App, entries: Vec<FileEntry>) {
@@ -526,6 +550,15 @@ pub(crate) fn forget_docked_trashing(app: &mut App, tab: TabKey, request_id: Ope
 
 /// `move_to_trash`.
 fn move_to_trash(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, tx: &mut Tx) {
+    trash_entries(app, origin_tab, (entries, None), tx);
+}
+
+fn trash_entries(
+    app: &mut App,
+    origin_tab: TabKey,
+    (entries, expected): (Vec<FileEntry>, Option<strata_fs::services::ExpectedSources>),
+    tx: &mut Tx,
+) {
     let Some(browser) = shell::tabs::tab_browser(app, origin_tab).cloned() else {
         return;
     };
@@ -542,7 +575,11 @@ fn move_to_trash(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, tx:
     }
     leave_folder_being_deleted(&browser, &entries);
     let before = browser.last_started_operation();
-    browser.delete(entries.clone(), false);
+    if let Some(expected) = expected {
+        browser.trash_checked(entries.clone(), expected);
+    } else {
+        browser.delete(entries.clone(), false);
+    }
     if let Some(request_id) = browser
         .last_started_operation()
         .filter(|&id| Some(id) != before)

@@ -11,7 +11,7 @@ use strata_core::i18n::{count, tr};
 use strata_desktop::keys::Active;
 use strata_kit::icons::IconName;
 
-use super::{PART, add_locations, close, empty, leave, reveal, take_out, transfer_here};
+use super::{PART, close, empty, leave, reveal, take_out, transfer_here};
 use crate::{App, buttons, commands, dnd, menus, shell};
 
 const COUNTER_KEY: &str = "header-shelf";
@@ -43,6 +43,9 @@ fn labels(app: &App) -> ShelfLabels {
             rust_i18n::t!("Into %{folder}", folder = menus::compact_path(&folder)).into_owned()
         })
         .unwrap_or_default();
+    if shelf.pending.any() || shelf.revealing.is_some() {
+        labels.status = tr("Checking…");
+    }
     labels.copy_here = tr("Copy here");
     labels.move_here = tr("Move here");
     labels.take_out = tr("Take off the shelf");
@@ -54,11 +57,12 @@ fn labels(app: &App) -> ShelfLabels {
 
 fn view(app: &App) -> ShelfDrawer<App> {
     let letters = !shell::live_keys(app).type_to_search_active();
-    let ready = super::destination(app).is_some();
+    let ready = super::destination(app).is_some() && !app.shelf.pending.any();
     ShelfDrawer::new(state, state_mut, |app: &App| &app.look)
         .labels(labels(app))
         .letters(letters)
         .transfers(ready, ready)
+        .pending(app.shelf.pending.any())
         .drops(dnd::binder(app), drop_action)
         .before_keys(commands::before_view)
         .on_drag_phase(|app: &mut App, d, key, tx| dnd::drag_phase(app, d, key, tx))
@@ -100,7 +104,7 @@ fn heard(app: &mut App, intent: ShelfIntent, tx: &mut Tx) {
     match intent {
         ShelfIntent::Close => close(app, tx),
         ShelfIntent::Leave => leave(app, tx),
-        ShelfIntent::Reveal(id) => reveal(app, id),
+        ShelfIntent::Reveal(id) => reveal::start(app, id),
         ShelfIntent::CopyHere => {
             transfer_here(app, false);
         }
@@ -118,15 +122,21 @@ fn changed(app: &mut App, intent: ShelfIntent, tx: &mut Tx) {
         ShelfIntent::Empty => empty(app),
         ShelfIntent::TakeOut(ids) => take_out(app, &ids) > 0,
         ShelfIntent::BeginDrag(ids, _) => {
-            let items = app.shelf.items.iter();
-            let dragged = items.filter(|item| ids.contains(&item.id));
-            let entries = dragged.map(|item| item.entry.clone()).collect();
-            dnd::begin_entries(app, entries, 1.0, tx);
+            let dragged = app.shelf.items.iter().filter(|item| {
+                ids.contains(&item.id) && item.verified && !app.shelf.checking(item.id)
+            });
+            let snapshot = super::Snapshot::capture(dragged);
+            app.shelf.supersede_reveal();
+            if snapshot.entries.len() != ids.len() {
+                super::unavailable(app);
+                return;
+            }
+            dnd::begin_shelf(app, snapshot, tx);
             false
         }
         ShelfIntent::Dropped(dropped) => {
-            if let Some(locations) = dnd::dropped_locations(&dropped.data) {
-                add_locations(app, locations);
+            if let Some(sources) = dnd::dropped_sources(&dropped.data) {
+                super::add_drop(app, sources);
             }
             false
         }
@@ -163,8 +173,8 @@ pub(super) fn drop_action(app: &App, offer: &DropOffer, _: Mods) -> Option<DropA
 fn counter_zone() -> DropZone<App> {
     DropZone::new(|app: &mut App, dropped, tx: &mut Tx| {
         app.shelf.counter_hover = false;
-        if let Some(locations) = dnd::dropped_locations(&dropped.data) {
-            add_locations(app, locations);
+        if let Some(sources) = dnd::dropped_sources(&dropped.data) {
+            super::add_drop(app, sources);
         }
         shell::settle(app, tx);
     })
@@ -183,7 +193,7 @@ pub(crate) fn counter(app: &App) -> Option<El> {
     }
     let total = app.shelf.items.len();
     let open = app.shelf.drawer.is_open();
-    if total == 0 && !open && !dnd::dragging_files(app) {
+    if total == 0 && !app.shelf.pending.any() && !open && !dnd::dragging_files(app) {
         return None;
     }
     let kit = app.look.accent_icon_kit();
@@ -199,24 +209,28 @@ pub(crate) fn counter(app: &App) -> Option<El> {
     } else {
         tr("Open the shelf")
     };
-    let button = Button::new(total.to_string())
-        .icon(app.look.icon(IconName::PackagePlus))
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
-        .pressed(open)
-        .on_press(|app: &mut App, tx: &mut Tx| {
-            if super::is_open(app) {
-                close(app, tx);
-            } else {
-                super::open(app, tx);
-            }
-            shell::settle(app, tx);
-        })
-        .build(&kit)
-        .fill(kit.alpha(accent, fill))
-        .border(1.0, kit.alpha(accent, border))
-        .label(rust_i18n::t!("Shelf: %{items}", items = count("items", total)).into_owned())
-        .description(described);
+    let button = Button::new(if app.shelf.pending.any() {
+        tr("Checking…")
+    } else {
+        total.to_string()
+    })
+    .icon(app.look.icon(IconName::PackagePlus))
+    .variant(ButtonVariant::Ghost)
+    .control_size(ControlSize::Small)
+    .pressed(open)
+    .on_press(|app: &mut App, tx: &mut Tx| {
+        if super::is_open(app) {
+            close(app, tx);
+        } else {
+            super::open(app, tx);
+        }
+        shell::settle(app, tx);
+    })
+    .build(&kit)
+    .fill(kit.alpha(accent, fill))
+    .border(1.0, kit.alpha(accent, border))
+    .label(rust_i18n::t!("Shelf: %{items}", items = count("items", total)).into_owned())
+    .description(described);
     let button = buttons::on_return(COUNTER_KEY, button);
     Some(dnd::binder(app).drop_zone_keyed(button, COUNTER_KEY, counter_zone()))
 }

@@ -144,13 +144,24 @@ pub(in crate::adapters::local_operations) async fn copy_in_place(
     Ok((manifest, left_report(&target, followed.left)))
 }
 
+#[cfg(test)]
 pub(in crate::adapters::local_operations) async fn snapshot(
     source: PathBuf,
     cancellable: &gio::Cancellable,
 ) -> Result<Manifest, glib::Error> {
+    snapshot_for_move(&source, None, cancellable).await
+}
+
+pub(in crate::adapters::local_operations) async fn snapshot_for_move(
+    source: &Path,
+    progress: Option<&TransferProgressTracker>,
+    cancellable: &gio::Cancellable,
+) -> Result<Manifest, glib::Error> {
+    let expected = TransferProgressTracker::checked_expected_at(progress, source)?;
+    let source = source.to_owned();
     let recorded = run_cancellable(cancellable, move |cancelled| {
         let (parent, name) = split(&source)?;
-        manifest::snapshot(fs(), parent, &name, &cancelled)
+        manifest::snapshot(fs(), parent, &name, expected.as_ref(), &cancelled)
             .map_err(|failure| failure.into_error(&name))
     })
     .await;

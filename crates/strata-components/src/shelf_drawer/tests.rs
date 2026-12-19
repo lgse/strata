@@ -275,3 +275,49 @@ fn the_list_takes_the_keyboard_and_reads_each_row_with_where_it_is() {
     assert!(keys.iter().any(|key| key == "shelf-hint"));
     assert!(!keys.iter().any(|key| key == LIST_KEY));
 }
+
+#[test]
+fn a_relisted_drag_resolves_the_pressed_id_or_cancels() {
+    for (remove, expected) in [(0, vec!["drag [2]"]), (1, vec![]), (2, vec!["drag [2]"])] {
+        let mut rt = mount(three_rows(), (true, true));
+        let (x, y) = centre(&rt, |e| e.label.as_deref() == Some("notes.txt"));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(DT);
+        rt.update(|host, _| {
+            host.shelf.set_rows({
+                let mut rows = three_rows();
+                rows.remove(remove);
+                rows
+            })
+        });
+        frames(&mut rt, 4);
+        for travel in [30.0, 60.0] {
+            rt.pointer_move(x - travel, y);
+            rt.frame(DT);
+        }
+        rt.pointer_up(x - 60.0, y);
+        frames(&mut rt, 3);
+        assert_eq!(rt.state.heard, expected);
+    }
+}
+
+#[test]
+fn release_after_a_relist_does_not_select_the_successor() {
+    let mut rt = mount(three_rows(), (true, true));
+    click_row(&mut rt, "Photos");
+    let (x, y) = centre(&rt, |e| e.label.as_deref() == Some("notes.txt"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.update(|host, _| {
+        let mut rows = three_rows();
+        rows.remove(1);
+        host.shelf.set_rows(rows);
+    });
+    frames(&mut rt, 4);
+    rt.pointer_up(x, y);
+    frames(&mut rt, 3);
+    assert_eq!(ids(&rt.state.shelf.selected()), [PHOTOS]);
+    assert!(rt.state.heard.is_empty());
+}

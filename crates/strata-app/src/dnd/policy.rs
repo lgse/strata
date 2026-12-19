@@ -17,11 +17,12 @@ use strata_components::{
 use strata_core::{i18n::tr, model::Location};
 use strata_fs::{
     adapters::{
-        DropVolumeQuery, DropVolumes, location_for_file, lookup_drop_volumes, query_file_entry,
+        DropVolumeQuery, DropVolumes, location_for_file, lookup_drop_volumes, probes,
+        query_file_entry,
     },
     services::{
-        CrossVolumeDropStrategy, VolumeRelation as FsVolumeRelation, has_web_scheme,
-        transferable_drop_sources,
+        CrossVolumeDropStrategy, ExpectedSources, VolumeRelation as FsVolumeRelation,
+        has_web_scheme, transferable_drop_sources,
     },
 };
 
@@ -292,9 +293,109 @@ impl FileDrop {
 }
 
 /// A drop that will commit, with the files it moves or copies.
+#[derive(Clone)]
+pub(crate) struct DropSources {
+    pub(crate) locations: Vec<Location>,
+    pub(crate) expected: Option<ExpectedSources>,
+}
+
+impl From<Vec<Location>> for DropSources {
+    fn from(locations: Vec<Location>) -> Self {
+        Self {
+            locations,
+            expected: None,
+        }
+    }
+}
+
+pub(crate) fn shelf_sources(data: &DropData) -> Option<&ExpectedSources> {
+    data.local.as_ref()?.context::<ExpectedSources>()
+}
+
+pub(crate) fn dropped_sources(data: &DropData) -> Option<DropSources> {
+    let expected = shelf_sources(data).cloned();
+    let locations = match &expected {
+        Some(map) => shelf_locations(&data.local.as_ref()?.uris, map)?,
+        None => dropped_locations(data)?,
+    };
+    Some(DropSources {
+        locations,
+        expected,
+    })
+}
+
+fn shelf_locations(uris: &[String], expected: &ExpectedSources) -> Option<Vec<Location>> {
+    let locations = locations_from_uris(uris)?;
+    let mut seen = std::collections::HashSet::new();
+    (uris.len() == locations.len()
+        && locations.len() == expected.len()
+        && locations
+            .iter()
+            .all(|loc| expected.contains_key(loc) && seen.insert(loc)))
+    .then_some(locations)
+}
+
+fn verified_folders(expected: &ExpectedSources) -> bool {
+    expected
+        .values()
+        .all(|source| source.folder && !source.link && source.verified())
+}
+
+/// For a process-local offer, distinguish an ineligible Shelf drag from an ordinary drag.
+pub(crate) fn shelf_folder_offer(
+    offer: &DropOffer,
+    allowed: impl Fn(&Location) -> bool,
+) -> Option<bool> {
+    let expected = offer.context::<ExpectedSources>()?;
+    Some(
+        verified_folders(expected)
+            && expected.keys().all(allowed)
+            && shelf_locations(offer.uris.as_deref()?, expected).is_some(),
+    )
+}
+
+/// Opening and pinning bypass the transfer pipeline. Verify the entire Shelf drop before
+/// using any of its paths, even when the drag has already ended.
+pub(crate) fn validate_shelf_folders(
+    app: &App,
+    data: &DropData,
+    commit: impl FnOnce(&mut App, Vec<Location>, &mut Tx) -> bool + 'static,
+) -> bool {
+    let Some(DropSources {
+        locations,
+        expected: Some(expected),
+    }) = dropped_sources(data)
+    else {
+        return false;
+    };
+    if !verified_folders(&expected) {
+        return false;
+    }
+    let later = app.dnd.later.downgrade();
+    glib::MainContext::default().spawn_local(async move {
+        let result =
+            probes::validate_sources(&expected, &locations, None, &gio::Cancellable::new()).await;
+        let Some(later) = later.upgrade() else {
+            return;
+        };
+        later.then(move |app, tx| {
+            if shell::modal_open(app) {
+                return false;
+            }
+            if let Err(error) = result {
+                error_dialog::show(app, Error::new(tr("Shelf"), error.message()));
+                return true;
+            }
+            commit(app, locations, tx)
+        });
+        crate::host::queues::wake_pending();
+    });
+    true
+}
+
 struct Commit {
     destination: Location,
-    sources: Vec<Location>,
+    sources: DropSources,
     before: Option<BeforeCommit>,
 }
 
@@ -349,11 +450,11 @@ pub(crate) fn commit(app: &mut App, drop: FileDrop, dropped: &Dropped, tx: &mut 
         }
         return content::commit(app, destination, content, tx);
     }
-    let Some(sources) = dropped_locations(&dropped.data) else {
+    let Some(mut sources) = dropped_sources(&dropped.data) else {
         return false;
     };
-    let sources = transferable_drop_sources(&destination, &sources);
-    if sources.is_empty() {
+    sources.locations = transferable_drop_sources(&destination, &sources.locations);
+    if sources.locations.is_empty() {
         return false;
     }
     let commit = Commit {
@@ -365,7 +466,7 @@ pub(crate) fn commit(app: &mut App, drop: FileDrop, dropped: &Dropped, tx: &mut 
     if choices.settled() {
         return commit_unknown_volume(app, commit, choices.unknown, tx);
     }
-    if !choices.possible(&commit.sources) {
+    if !choices.possible(&commit.sources.locations) {
         return false;
     }
     resolve_with_volume_lookup(app, commit, choices.same, tx);
@@ -379,7 +480,8 @@ fn commit_unknown_volume(
     unknown: ActionInput,
     tx: &mut Tx,
 ) -> bool {
-    let Some(action) = choose_action(unknown).filter(|&a| can_commit_action(a, &commit.sources))
+    let Some(action) =
+        choose_action(unknown).filter(|&a| can_commit_action(a, &commit.sources.locations))
     else {
         return false;
     };
@@ -407,7 +509,7 @@ fn resolve_with_volume_lookup(app: &mut App, mut commit: Commit, base: ActionInp
         shell::settle(app, tx);
         return;
     }
-    let query = DropVolumeQuery::new(&destination, &sources);
+    let query = DropVolumeQuery::new(&destination, &sources.locations);
     let volumes = app
         .dnd
         .volumes
@@ -433,7 +535,7 @@ fn resolve_with_volume_lookup(app: &mut App, mut commit: Commit, base: ActionInp
 
 fn apply_resolved_lookup(
     app: &mut App,
-    (destination, sources): (Location, Vec<Location>),
+    (destination, sources): (Location, DropSources),
     base: ActionInput,
     relation: FsVolumeRelation,
 ) {
@@ -443,7 +545,8 @@ fn apply_resolved_lookup(
         dnd_volume(relation),
         base.cross_device,
     );
-    if let Some(action) = choose_action(input).filter(|&a| can_commit_action(a, &sources)) {
+    if let Some(action) = choose_action(input).filter(|&a| can_commit_action(a, &sources.locations))
+    {
         apply_drop_action(app, destination, sources, (action, relation));
     }
 }
@@ -451,7 +554,7 @@ fn apply_resolved_lookup(
 pub(crate) fn apply_drop_action(
     app: &mut App,
     destination: Location,
-    sources: Vec<Location>,
+    sources: DropSources,
     (action, relation): (DropAction, FsVolumeRelation),
 ) {
     match action {
@@ -489,7 +592,11 @@ pub(crate) fn commit_trash_drop(app: &mut App, dropped: &Dropped, tx: &mut Tx) -
     if drops_blocked(app) {
         return false;
     }
-    let Some(sources) = dropped_locations(&dropped.data) else {
+    let Some(DropSources {
+        locations: sources,
+        expected,
+    }) = dropped_sources(&dropped.data)
+    else {
         return false;
     };
     if !can_trash_sources(&sources) {
@@ -513,7 +620,7 @@ pub(crate) fn commit_trash_drop(app: &mut App, dropped: &Dropped, tx: &mut Tx) -
         }
         later.then(move |app, tx| {
             shell::publish(app);
-            crate::trash::trash_dropped(app, entries, tx);
+            crate::trash::trash_dropped(app, entries, expected, tx);
             shell::settle(app, tx);
             true
         });

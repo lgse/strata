@@ -191,6 +191,7 @@ fn paste_destination_and_conflict_explanations() {
     assert!(paste_destination(&[], Some(Location::uri("trash:///")), false).is_none());
 
     let plan = TransferPlan {
+        expected: None,
         origin_tab: TabKey(1),
         destination: Location::uri("admin:///etc"),
         move_sources: false,

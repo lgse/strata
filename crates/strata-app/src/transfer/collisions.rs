@@ -46,6 +46,7 @@ impl TransferCollision {
 /// The parts of a transfer that stay fixed while its collisions are resolved one by one.
 #[derive(Clone)]
 pub(super) struct TransferPlan {
+    pub(super) expected: Option<strata_fs::services::ExpectedSources>,
     pub(super) origin_tab: TabKey,
     pub(super) destination: Location,
     pub(super) move_sources: bool,
@@ -122,6 +123,11 @@ pub(super) fn conflict_explanation(
             folder = folder
         )
         .into_owned()
+    } else if collision.kinds.may_hold_source {
+        join_sentences(
+            &rust_i18n::t!("A folder named “%{name}” already exists", name = name),
+            &tr("Safe replacement is unavailable at this destination"),
+        )
     } else if !collision.kinds.replaceable {
         unreplaceable_explanation(&name, &folder)
     } else {
@@ -244,7 +250,19 @@ pub(super) fn start_resolved_transfer(
     });
     let started = shell::tabs::with_tab_transfer(app, plan.origin_tab, |browser, transfer| {
         let before = browser.last_started_operation();
-        if plan.replace_cursor {
+        if let Some(expected) = plan.expected {
+            let selected = accepted
+                .iter()
+                .filter_map(|item| expected.get_key_value(&item.source))
+                .map(|(loc, guard)| (loc.clone(), guard.clone()))
+                .collect();
+            browser.transfer_checked(
+                destination,
+                accepted,
+                (plan.move_sources, plan.reveal),
+                std::sync::Arc::new(selected),
+            );
+        } else if plan.replace_cursor {
             browser.transfer_replacing_cursor(
                 destination,
                 accepted,

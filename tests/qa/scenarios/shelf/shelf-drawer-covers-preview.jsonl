@@ -1,4 +1,4 @@
-{"scenario":"shelf-drawer-covers-preview","modes":["columns","list"],"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":2,"coverage":2,"criticality":3,"diagnostic":3,"score":10,"note":"shelf drawer covers the preview and gives the place back; shelf::tests pin the swap, only the pill and Escape routes and Columns are unique"}}
+{"scenario":"shelf-drawer-covers-preview","modes":["columns","list"],"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":3,"coverage":4,"criticality":4,"diagnostic":4,"score":49,"note":"Selection while covered and explicit Quick preview via menu; Rust tests also exercise keyboard swaps"}}
 {"select":{"entry":"readme.md","dir":"$root"}}
 {"wait":{"selected":["readme.md"],"dir":"$root"},"message":"only readme.md to be selected"}
 {"key":"space"}
@@ -29,3 +29,12 @@
 {"wait":{"absent":{"role":"grouping","name":"Shelf"}},"message":"a preview key to close the drawer first"}
 {"wait":{"preview":"todo.txt"},"message":"the preview to return on the file selected meanwhile"}
 {"expect":{"present":{"role":"toggle button","name":"Shelf: 1 item"}},"message":"the shelf to keep its item after giving the place back","timeout_ms":0}
+{"click":{"role":"toggle button","name":"Shelf: 1 item"}}
+{"wait":{"present":{"role":"grouping","name":"Shelf"}},"message":"the pill to cover todo.txt"}
+{"click":{"entry":"readme.md","dir":"$root"},"button":3}
+{"wait":{"present":{"menu_item":"Quick preview"}},"message":"readme.md to offer Quick preview"}
+{"settle":{"menu_item":"Quick preview"}}
+{"click":{"menu_item":"Quick preview"}}
+{"wait":{"preview":"readme.md"},"message":"Quick preview to uncover the requested file immediately"}
+{"expect":{"absent":{"role":"grouping","name":"Shelf"}},"message":"the drawer must give up the slot","timeout_ms":0}
+{"expect":{"present":{"role":"toggle button","name":"Shelf: 1 item"}},"message":"the staged item must remain","timeout_ms":0}

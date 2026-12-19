@@ -2,11 +2,14 @@
 
 pub(crate) mod actions;
 mod dropped_content;
+mod expected_source;
 #[cfg(test)]
 mod file_activity_tests;
 pub mod file_providers;
 mod file_source;
 mod item_identity;
+pub(crate) use expected_source::SourceIdentity;
+pub use expected_source::{ExpectedSource, ExpectedSources};
 pub(crate) mod jobs;
 pub mod letter_bookmarks;
 mod listeners;

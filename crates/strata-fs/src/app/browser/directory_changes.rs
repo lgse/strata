@@ -77,6 +77,12 @@ pub(super) fn removed_location(change: &DirectoryChange) -> Option<&Location> {
     }
 }
 
+enum Delivery {
+    Direct,
+    Monitor,
+    Replay,
+}
+
 impl Browser {
     pub(super) fn handle_directory_change(
         self: &Rc<Self>,
@@ -84,9 +90,7 @@ impl Browser {
         watched: &Location,
         change: DirectoryChange,
     ) {
-        if let Some(change) = self.accept_directory_change(depth, watched, change) {
-            self.apply_or_queue_change(depth, watched, change);
-        }
+        self.receive_change(depth, watched, change, Delivery::Direct);
     }
 
     /// A monitor's changes can arrive in bursts, which are batched.
@@ -96,9 +100,42 @@ impl Browser {
         watched: &Location,
         change: DirectoryChange,
     ) {
-        if let Some(change) = self.accept_directory_change(depth, watched, change) {
-            self.spend_live_change_budget(depth);
+        self.receive_change(depth, watched, change, Delivery::Monitor);
+    }
+
+    pub(super) fn replay_directory_change(
+        self: &Rc<Self>,
+        depth: usize,
+        watched: &Location,
+        change: DirectoryChange,
+    ) {
+        self.receive_change(depth, watched, change, Delivery::Replay);
+    }
+
+    fn receive_change(
+        self: &Rc<Self>,
+        depth: usize,
+        watched: &Location,
+        change: DirectoryChange,
+        delivery: Delivery,
+    ) {
+        let Some(change) = self.accept_directory_change(depth, watched, change) else {
+            return;
+        };
+        let removed = (!matches!(delivery, Delivery::Replay) && !watched.is_recent_root())
+            .then(|| removed_location(&change).cloned())
+            .flatten();
+        if self.file_operation_defers_changes() {
+            self.defer_directory_change(depth, watched.clone(), change);
+        } else {
+            if matches!(delivery, Delivery::Monitor) {
+                self.spend_live_change_budget(depth);
+            }
             self.apply_or_queue_change(depth, watched, change);
+        }
+        if let Some(location) = removed {
+            self.retire_recent_target(&location);
+            self.emit(BrowserEvent::ExternalItemRemoved { location });
         }
     }
 
@@ -122,11 +159,7 @@ impl Browser {
         if !rescan {
             Self::refresh_search_indexes_for(watched, Some(&change));
         }
-        if self.file_operation_defers_changes() {
-            self.defer_directory_change(depth, watched.clone(), change);
-            return None;
-        }
-        if rescan {
+        if rescan && !self.file_operation_defers_changes() {
             // The batch path would hold a queued rescan until an operation ends.
             self.publish_queued_live_changes();
             self.refresh_column(depth);
@@ -154,9 +187,6 @@ impl Browser {
         watched: &Location,
         change: DirectoryChange,
     ) {
-        let removed = (!watched.is_recent_root())
-            .then(|| removed_location(&change).cloned())
-            .flatten();
         if self.queues_live_change() {
             self.defer_directory_change(depth, watched.clone(), change);
         } else {
@@ -166,10 +196,6 @@ impl Browser {
             } else if let Some((from, to)) = relocation {
                 self.relocate_open_columns(&from, &to);
             }
-        }
-        if let Some(removed) = removed {
-            self.retire_recent_target(&removed);
-            self.emit(BrowserEvent::ExternalItemRemoved { location: removed });
         }
     }
 

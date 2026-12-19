@@ -210,7 +210,7 @@ impl Browser {
             BatchAction::Refresh => self.refresh_column(batch.depth),
             BatchAction::Replay => {
                 for (watched, change) in batch.changes {
-                    self.handle_directory_change(batch.depth, &watched, change);
+                    self.replay_directory_change(batch.depth, &watched, change);
                 }
             }
             BatchAction::Restore(path) => self.restore_path(path),

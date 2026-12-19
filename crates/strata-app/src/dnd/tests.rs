@@ -554,3 +554,166 @@ fn run_spring_loading(mut host: Offscreen) {
     leave_offer(&mut host, &p1);
     assert_eq!(host.app().browser().active_location(), Some(root_loc));
 }
+
+fn shelf_evidence(location: Location) -> strata_fs::services::ExpectedSources {
+    let source = glib::MainContext::default()
+        .block_on(strata_fs::adapters::probes::sources(
+            std::slice::from_ref(&location),
+            &gio::Cancellable::new(),
+        ))
+        .pop()
+        .unwrap()
+        .unwrap();
+    std::sync::Arc::new([(location, source.expected)].into())
+}
+
+fn hover_shelf(host: &mut Offscreen, path: &Path, zone: &str) -> Dropped {
+    let p1 = bind_p1(host);
+    let location = Location::local(path);
+    let entry = glib::MainContext::default()
+        .block_on(strata_fs::adapters::query_file_entry(location.clone()))
+        .unwrap();
+    let expected = shelf_evidence(location);
+    let (payload, _) = super::build_entries_payload(host.app(), &[entry]).unwrap();
+    let payload = payload.with_context(expected);
+    // Only the source window has an active drag. The destination sees the platform offer.
+    assert!(!super::is_dragging(host.app()));
+    super::adapter::set_running(Some(payload.clone()));
+    let _guard = DragGuard;
+    let mut offer = ext_offer(path, 1);
+    offer.local = true;
+    let at = key_xy(host, zone);
+    let mut statuses = None;
+    upd(host, |app, tx| {
+        statuses = Some(p1.enter_for_test(offer.clone(), at, app, tx));
+    });
+    idle(host);
+    let statuses = statuses.unwrap();
+    let expected = path.is_dir().then_some(P1Action::Copy);
+    let statuses = statuses.lock().unwrap();
+    assert!(
+        !statuses.is_empty() && statuses.iter().all(|(_, action)| *action == expected),
+        "{zone}: {statuses:?}"
+    );
+    drop(statuses);
+    let offer = super::adapter::offer_of_p1(&offer);
+    leave_offer(host, &p1);
+    Dropped::new(offer, DropData::default().local(payload), Mods::default())
+}
+
+fn drop_shelf_folder(host: &mut Offscreen, path: &Path, zone: &str, replace: bool) {
+    let dropped = hover_shelf(host, path, zone);
+    if replace {
+        std::fs::rename(path, path.with_extension("saved")).unwrap();
+        std::fs::create_dir(path).unwrap();
+    }
+    // The source has ended and a monitor may have missed the rename.
+    upd(host, |app, tx| {
+        let zone = super::drop_zone_for_test(app, zone).unwrap();
+        zone.deliver(app, dropped, tx);
+    });
+}
+
+#[test]
+fn shelf_folder_drop_on_new_tab_refuses_a_replacement() {
+    hosted(
+        MODULE,
+        "shelf_folder_drop_on_new_tab_refuses_a_replacement",
+        |mut host| {
+            let root = fixture();
+            open_listed(&mut host, root.path());
+            let good = root.path().join("documents");
+            hover_shelf(&mut host, &root.path().join("todo.txt"), "header-new-tab");
+            drop_shelf_folder(&mut host, &good, "header-new-tab", false);
+            wait_loc(&mut host, &Location::local(&good));
+            let tabs = shell::tabs::tabs(host.app()).to_vec();
+
+            drop_shelf_folder(&mut host, &root.path().join("archive"), "tabs-new", true);
+            assert!(
+                host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_some()
+                    || shell::tabs::tabs(h.app()) != tabs)
+            );
+            assert_eq!(shell::tabs::tabs(host.app()), tabs);
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(Location::local(good))
+            );
+        },
+    );
+}
+
+#[test]
+fn shelf_folder_drop_in_pin_gap_refuses_a_replacement() {
+    use strata_fs::adapters::bookmarks::pinned_places_path;
+    crate::test_support::hosted_after(
+        MODULE,
+        "shelf_folder_drop_in_pin_gap_refuses_a_replacement",
+        || {
+            let bookmarks = pinned_places_path();
+            std::fs::create_dir_all(bookmarks.parent().unwrap()).unwrap();
+            let anchor = glib::user_config_dir().join("anchor");
+            std::fs::create_dir(&anchor).unwrap();
+            std::fs::write(bookmarks, format!("{} Anchor\n", file_uri(&anchor))).unwrap();
+        },
+        |mut host| {
+            let root = fixture();
+            open_listed(&mut host, root.path());
+            assert!(host.run_until(PATIENCE, |h| {
+                super::drop_zone_for_test(h.app(), "sidebar-band-0").is_some()
+            }));
+            let good = root.path().join("documents");
+            hover_shelf(&mut host, &root.path().join("todo.txt"), "sidebar-band-0");
+            drop_shelf_folder(&mut host, &good, "sidebar-band-0", false);
+            let pins = [
+                Location::local(good),
+                Location::local(glib::user_config_dir().join("anchor")),
+            ];
+            assert!(host.run_until(PATIENCE, |h| crate::sidebar::visible_pins(h.app()) == pins));
+            let saved = std::fs::read(pinned_places_path()).unwrap();
+
+            drop_shelf_folder(
+                &mut host,
+                &root.path().join("archive"),
+                "sidebar-band-0",
+                true,
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_some()
+                    || crate::sidebar::visible_pins(h.app()) != pins)
+            );
+            assert_eq!(crate::sidebar::visible_pins(host.app()), pins);
+            assert_eq!(std::fs::read(pinned_places_path()).unwrap(), saved);
+        },
+    );
+}
+
+#[test]
+fn shelf_export_rechecks_both_representations_after_an_earlier_read() {
+    use super::adapter::{checked_bytes, encode_gnome_copied_files, encode_uri_list};
+    hosted(
+        MODULE,
+        "shelf_export_rechecks_both_representations_after_an_earlier_read",
+        |_host| {
+            let root = fixture();
+            let path = root.path().join("todo.txt");
+            let expected = shelf_evidence(Location::local(&path));
+            let payload = DragPayload::new(
+                vec![EntryId::new(1)],
+                vec![crate::portal::local_uri(&path).unwrap()],
+            )
+            .with_context(expected);
+            let formats = [
+                encode_uri_list as fn(&[String]) -> Vec<u8>,
+                encode_gnome_copied_files,
+            ];
+            for encode in formats {
+                assert_eq!(checked_bytes(&payload, encode), encode(&payload.uris));
+            }
+            std::fs::rename(&path, root.path().join("saved")).unwrap();
+            std::fs::write(&path, "other").unwrap();
+            for encode in formats {
+                assert!(checked_bytes(&payload, encode).is_empty());
+            }
+        },
+    );
+}

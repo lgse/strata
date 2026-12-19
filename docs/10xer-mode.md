@@ -484,8 +484,14 @@ icon in every listing that shows it.
 
 A copy leaves the shelf as it is, so the same items can go to several folders.
 A move takes each item out as it lands, and an item that is renamed, moved,
-trashed or deleted any other way leaves the shelf too. Name conflicts ask as
-they do for a paste. With nothing on the shelf, **b p** / **b m** / **b C** /
+trashed or deleted any other way leaves the shelf too.
+Wait for **Checking…** to finish before transferring.
+**b X** also cancels pending additions. If verification fails, check the
+source and refresh. **b C** and **b M** take the entire shelf as it stood
+when the footer opened, accept local paths, and leave you in the current
+folder. Shelf conflicts focus **Replace** when available; ordinary **p**
+prefers **Keep Both**. Confirm a choice to proceed or press Esc to cancel.
+With nothing on the shelf, **b p** / **b m** / **b C** /
 **b M** / **b X** flash `The shelf is empty`; where a paste cannot land,
 **b p** / **b m** flash `The shelf can’t be copied or moved here`.
 
@@ -495,7 +501,8 @@ While the drawer has the keys, an accent bar runs across the top of its header.
 | --- | --- |
 | **j** / **k**, **↓** / **↑** | Move through the items |
 | **Shift+↓** / **Shift+↑** | Extend the selection |
-| **Enter** | Show the item in its folder |
+| **Enter** | Show the item in its folder, clearing that folder’s filter after the check succeeds |
+| **F5** | Refresh the listing and recheck shelf items while keeping focus in the drawer |
 | **d** / **Delete** | Take the selected items (or the focused one) out. Nothing is trashed. |
 | **b** | The shelf chord, as from the listing; **b b** still adds from the listing |
 | **Tab** / **Shift+Tab** | Move to the drawer's buttons and back |
@@ -504,11 +511,15 @@ While the drawer has the keys, an accent bar runs across the top of its header.
 
 Every other plain key is swallowed there, so no listing verb runs on the files
 behind the drawer; window commands on **Ctrl** and **Alt** still work.
-**Ctrl+Alt+B** shows the drawer and moves into it from anywhere, and closes it
-from inside. The shelf and the preview take turns in the same place: **i**, or
-**l** / **→** on a file, closes the drawer and shows the preview, and **b l**
-(from the listing or from inside the preview) shows the drawer in the preview's
-place. Closing the drawer brings a preview it hid back as it was.
+**Ctrl+Alt+B** and **b l** open the drawer, enter it from outside if it
+holds items, and close it from inside or when it is already open and empty.
+The header pill toggles visibility regardless of focus. The **b** chord works
+on preview controls and drawer buttons too. **b Esc** cancels just the chord.
+
+The drawer shares the preview slot. **i** uncovers a hidden preview or the
+empty space Columns reserved for it. In that empty slot, press **i** again
+to enable preview. **l** / **→** on a file and **Quick preview** show the
+requested file immediately. Moving the selection leaves the drawer open.
 
 ## Places
 

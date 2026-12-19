@@ -10,7 +10,7 @@ use crate::{
     icons::Icons,
     shelf, shell,
     slots::{Part, Place},
-    test_support::{PATIENCE, fixture, hosted, remote::remote_file_entry},
+    test_support::{PATIENCE, fixture, hosted},
 };
 
 #[test]
@@ -93,9 +93,17 @@ fn a_shelved_file_keeps_its_mark_when_it_is_listed_after_pruning() {
         "a_shelved_file_keeps_its_mark_when_it_is_listed_after_pruning",
         |mut host| {
             // On the shelf from a folder no view lists: only the shelf holds the file's id.
-            let shelved = Location::uri("sftp://host/reports/summary.txt");
-            let entry = remote_file_entry(shelved.clone(), "summary.txt");
-            assert_eq!(shelf::add(host.app_mut(), vec![entry]).added, 1);
+            let folder = fixture();
+            let shelved = Location::local(folder.path().join("documents/notes.txt"));
+            shelf::add_locations(host.app_mut(), vec![shelved.clone()]);
+            assert!(host.run_until(PATIENCE, |h| {
+                shelf::with_marks(
+                    h.app(),
+                    shell::id_of(h.app(), &shelved),
+                    RowMarks::default(),
+                )
+                .staged
+            }));
 
             prune_now(host.app());
 

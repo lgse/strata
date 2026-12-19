@@ -47,6 +47,7 @@ fn paste1(dest: &Path, src: &Path, conflict: TransferConflict, mv: bool) -> Vec<
         target_name: None,
     };
     run_paste(PasteRequest {
+        expected: None,
         id: OperationRequestId(1590),
         destination: Location::local(dest),
         items: vec![item],

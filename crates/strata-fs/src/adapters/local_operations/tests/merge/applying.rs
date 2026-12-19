@@ -1,9 +1,253 @@
 // SPDX-License-Identifier: MIT
 
+use super::super::replacement::guarded_progress;
 use super::*;
 use crate::services::RenameCause;
 
 fn no_plan(_: MergePlan) {}
+
+fn replace_after_gio_unlink(
+    src: &Path,
+    arrival: &Path,
+    files: &[&str],
+    link: Option<&str>,
+) -> PathBuf {
+    use crate::adapters::local_operations::{
+        deletion::delete_gio_move_source,
+        owed::{Deletion, Owed},
+    };
+
+    let saved = src.with_file_name("saved");
+    let progress = guarded_progress(src);
+    let cancel = gio::Cancellable::new();
+    let mut cleanup = std::pin::pin!(async {
+        if let Some(link) = link {
+            let mut owed = Owed::default();
+            owed.owe(Deletion::Source(gf(src), vec![gf(src.join(link))]));
+            owed.settle(Some(&progress), &cancel).await
+        } else {
+            // Exercise the URI-only path on a local fixture without native pinning.
+            delete_gio_move_source(&gf(src), &[], Some(&progress), &cancel).await
+        }
+    });
+    block_on(std::future::poll_fn(|cx| {
+        // Replace the root after GIO unlinks the first file, before cleanup resumes.
+        if !saved.exists() && files.iter().any(|name| !src.join(name).exists()) {
+            fs::rename(src, &saved).expect("save original");
+            fs::rename(arrival, src).expect("replace source");
+        }
+        cleanup.as_mut().poll(cx)
+    }))
+    .expect_err("source changed between deletions");
+    saved
+}
+
+#[test]
+fn guarded_gio_move_cleanup_handles_a_file_without_listing_it() -> Result<(), Box<dyn Error>> {
+    use crate::adapters::local_operations::deletion::delete_gio_move_source;
+
+    let _serial = serial()?;
+    for substitute in [false, true] {
+        let (root, file, _) = dirs()?;
+        fs::write(&file, b"selected")?;
+        let progress = guarded_progress(&file);
+        if substitute {
+            fs::rename(&file, root.path().join("saved"))?;
+            fs::write(&file, b"arrival")?;
+        }
+        let outcome = block_on(delete_gio_move_source(
+            &gf(&file),
+            &[],
+            Some(&progress),
+            &gio::Cancellable::new(),
+        ));
+        if substitute {
+            assert!(outcome.is_err());
+            assert_eq!(fs::read(&file)?, b"arrival");
+        } else {
+            outcome?;
+            assert!(!file.exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn gio_move_cleanup_rechecks_the_root_between_child_deletions() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for link in [None, Some("link"), Some("nested/link")] {
+        let (_root, src, arrival) = dirs()?;
+        let files = ["nested/a", "nested/b"];
+        write_files(&src, &files.map(|name| (name, "original")))?;
+        write_files(&arrival, &files.map(|name| (name, "arrival")))?;
+        if let Some(link) = link {
+            std::os::unix::fs::symlink("a", src.join(link))?;
+        }
+        let saved = replace_after_gio_unlink(&src, &arrival, &files, link);
+        if let Some(link) = link {
+            assert!(saved.join(link).is_symlink());
+        }
+        let remaining = files
+            .iter()
+            .filter(|name| saved.join(name).exists())
+            .count();
+        assert_eq!(remaining, 1);
+        assert_files(&src, &files.map(|name| (name, "arrival")), "replacement")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn gio_move_cleanup_preserves_an_empty_replacement_after_the_last_child()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (_root, src, arrival) = dirs()?;
+    write_files(&src, &[("item", "original")])?;
+    fs::create_dir(&arrival)?;
+    let saved = replace_after_gio_unlink(&src, &arrival, &["item"], None);
+    assert!(saved.is_dir() && src.is_dir());
+    Ok(())
+}
+
+#[test]
+fn guarded_merge_rechecks_the_source_after_flushing_before_gio_cleanup()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for (skip_link, replace) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (root, src, dst) = dirs()?;
+        write_files(&src, &[("item", "original")])?;
+        write_files(&dst, &[("existing", "keep")])?;
+        if skip_link {
+            std::os::unix::fs::symlink("item", src.join("link"))?;
+        }
+        let (source, saved) = (src.clone(), root.path().join("saved"));
+        let _scope = fq_at(
+            root.path(),
+            q_before(qd(), Op::SyncFs, "*", 0, move || {
+                if replace {
+                    fs::rename(&source, &saved).expect("save source");
+                    write_files(&source, &[("item", "arrival")]).expect("replace source");
+                }
+            }),
+        );
+        let mut hooks = super::super::super::progress_merge_hooks(
+            Some(guarded_progress(&src)),
+            NamePolicy::default(),
+            None,
+            &no_plan,
+        );
+        // Model the result of a URI-only copy: no native manifest, only skipped links.
+        hooks.copy_into_target = Rc::new(move |source, target, _, _| {
+            Box::pin(async move {
+                source.child("item").copy(
+                    &target.child("item"),
+                    gio::FileCopyFlags::NONE,
+                    gio::Cancellable::NONE,
+                    None,
+                )?;
+                Ok(MergeCopied {
+                    left: skip_link
+                        .then(|| source.child("link"))
+                        .into_iter()
+                        .collect(),
+                    ..MergeCopied::default()
+                })
+            })
+        });
+        let result = block_on(merge_local_with(
+            gf(&src),
+            gf(&dst),
+            true,
+            gio::Cancellable::new(),
+            None,
+            hooks,
+        ));
+        assert_files(&dst, &[("existing", "keep"), ("item", "original")], "merge")?;
+        if replace {
+            result.expect_err("source changed during flush");
+            assert_eq!(fs::read(src.join("item"))?, b"arrival");
+            assert_eq!(fs::read(root.path().join("saved/item"))?, b"original");
+        } else {
+            result?;
+            assert_eq!(src.exists(), skip_link);
+            assert_eq!(src.join("link").is_symlink(), skip_link);
+            assert!(!src.join("item").exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn guarded_merge_rechecks_after_classification_before_staging() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (root, src, dst) = dirs()?;
+    write_files(&src, &[("same", "new")])?;
+    write_files(&dst, &[("same", "old")])?;
+    let (source, saved) = (src.clone(), root.path().join("saved"));
+    let _scope = fq_at(
+        root.path(),
+        q_before(qd(), Op::ListChunks, "source", 0, move || {
+            fs::rename(&source, &saved).expect("save source");
+            write_files(&source, &[("same", "arrival")]).expect("new source");
+        }),
+    );
+    let (stage, calls) = rename_stage(root.path().join("staging"));
+    let mut hooks = super::super::super::progress_merge_hooks(
+        Some(guarded_progress(&src)),
+        NamePolicy::default(),
+        None,
+        &no_plan,
+    );
+    hooks.stage_overwrite = stage;
+    merge_hooked(gf(&src), &dst, hooks).expect_err("source changed during classification");
+    assert!(calls.borrow().is_empty());
+    assert_eq!(fs::read(dst.join("same"))?, b"old");
+    assert_eq!(fs::read(src.join("same"))?, b"arrival");
+    Ok(())
+}
+
+#[test]
+fn guarded_merge_checks_the_opened_directory_even_if_the_name_is_restored()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (root, src, dst) = dirs()?;
+    let (saved, arrival) = (root.path().join("saved"), root.path().join("arrival"));
+    write_files(&src, &[("item", "new")])?;
+    write_files(&arrival, &[("item", "other")])?;
+    fs::create_dir(&dst)?;
+    let (s, original, other) = (src.clone(), saved.clone(), arrival.clone());
+    let q = q_before(qd(), Op::OpenDir, "source", 0, move || {
+        fs::rename(&s, &original).expect("save source");
+        fs::rename(&other, &s).expect("substitute source");
+    });
+    let (s, other) = (src.clone(), arrival.clone());
+    let _scope = fq_at(
+        root.path(),
+        q_after(q, Op::OpenDir, "source", 0, move || {
+            fs::rename(&s, &other).expect("remove substitute");
+            fs::rename(&saved, &s).expect("restore source");
+        }),
+    );
+    let hooks = super::super::super::progress_merge_hooks(
+        Some(guarded_progress(&src)),
+        NamePolicy::default(),
+        None,
+        &no_plan,
+    );
+    block_on(merge_local_with(
+        gf(&src),
+        gf(&dst),
+        true,
+        gio::Cancellable::new(),
+        None,
+        hooks,
+    ))
+    .expect_err("opened a different directory");
+    assert!(names(&dst)?.is_empty());
+    assert_eq!(fs::read(src.join("item"))?, b"new");
+    assert_eq!(fs::read(arrival.join("item"))?, b"other");
+    Ok(())
+}
 
 fn engine_copy(names: NamePolicy) -> CopyStep {
     super::super::super::merge_copy(None, names)

@@ -147,8 +147,16 @@ impl Situation {
         self.text() || matches!(self.holds(), Some(Holds::Menu | Holds::Popover))
     }
 
-    /// Chords arm only from the listing or a preview body; a press anywhere else cancels them.
-    pub(super) fn keeps_armed_chord(&self) -> bool {
+    pub(crate) fn allows_shelf_chord(&self, app: &App) -> bool {
+        self.holds().is_none()
+            && !app.chooser.is_active()
+            && (self.in_view() || self.nowhere() || self.beside_files())
+    }
+
+    pub(super) fn keeps_armed_chord(&self, app: &App) -> bool {
+        if app.tenxer.armed == Some(crate::tenxer::ChordKind::Shelf) {
+            return self.allows_shelf_chord(app);
+        }
         self.holds().is_none()
             && (self.in_view()
                 || self.nowhere()

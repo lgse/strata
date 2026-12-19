@@ -1,4 +1,4 @@
-{"scenario":"shelf-drags-in-and-out-across-folders","modes":["columns","icons","list"],"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":4,"coverage":4,"criticality":4,"diagnostic":2,"score":47,"note":"shelf drag in keeps the file, drag out onto a folder moves, Ctrl copies, Delete never trashes; only real-pointer route through the shelf"}}
+{"scenario":"shelf-drags-in-and-out-across-folders","modes":["columns","icons","list"],"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":4,"coverage":5,"criticality":4,"diagnostic":3,"score":69,"note":"Drag into and out of the shelf, guard folder creation and return from Copy here; only real-pointer route across all three views"}}
 {"wait":{"entries":{"contains":["archive","documents","readme.md","todo.txt"]},"dir":"$root"},"message":"the fixture to be listed"}
 {"select":{"entry":"todo.txt","dir":"$root"}}
 {"wait":{"selected":["todo.txt"],"dir":"$root"},"message":"only todo.txt to be selected"}
@@ -41,6 +41,15 @@
 {"wait":{"absent":{"role":"list item","name":"todo.txt","within":{"role":"list","name":"Shelf items"}}},"message":"Delete in the drawer to take the row out"}
 {"fs":{"path":"todo.txt","text":"todo\n"},"message":"Delete in the drawer must never trash the file","timeout_ms":0}
 {"expect":{"present":{"role":"toggle button","name":"Shelf: 1 item"}},"message":"the pill to count the one item left","timeout_ms":0}
+{"key":"Tab"}
+{"wait":{"focused_widget":"Copy here"},"message":"Tab from the shelf list to reach Copy here"}
+{"key":"ctrl+shift+n"}
+{"expect":{"focused_widget":"Copy here"},"timeout_ms":0,"message":"New Folder must leave the drawer button focused"}
+{"key":"Left"}
+{"wait":{"focused_pane":true},"message":"Left on Copy here to return to the listing"}
+{"expect":{"present":{"role":"grouping","name":"Shelf"}},"timeout_ms":0,"message":"Left must leave the shelf open"}
+{"key":"ctrl+alt+b"}
+{"wait":{"focus_within":{"role":"grouping","name":"Shelf"}},"message":"the shortcut to re-enter the populated shelf"}
 {"key":"Escape"}
 {"wait":{"absent":{"role":"grouping","name":"Shelf"}},"message":"Escape to close the drawer"}
 {"wait":{"focused_pane":true},"message":"the keyboard to return to the files"}
