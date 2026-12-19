@@ -491,9 +491,10 @@ When names conflict, **Replace** has focus if available. Review the choice:
 nothing is overwritten until you confirm.
 
 Wait for **Checking…** to finish before copying or moving the whole shelf.
-**Empty the shelf** cancels pending additions. The shelf checks each source
-again before transfer. A missing or replaced item leaves the shelf; if an
-item cannot be verified, check the connection and refresh with **F5**.
+**Empty the shelf** cancels pending additions. The shelf rechecks each source
+before transfer and when you press **Enter** to show a row in its folder.
+A missing or replaced item leaves the shelf. If an item cannot be verified,
+check the connection and refresh with **F5**.
 When a folder covers an item reached through another path, the folder takes
 that item with it. A symbolic link added directly stays a separate link.
 

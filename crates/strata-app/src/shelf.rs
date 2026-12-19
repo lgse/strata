@@ -11,6 +11,7 @@ mod drawer;
 mod keys;
 mod measure;
 mod refresh;
+mod reveal;
 pub(crate) use refresh::refresh;
 #[cfg(test)]
 mod tests;
@@ -145,6 +146,7 @@ pub(crate) struct Shelf {
     /// A drag the shelf would take is over the header's pill.
     counter_hover: bool,
     refresh: refresh::Refresh,
+    revealing: Option<(EntryId, strata_fs::services::LoadHandle)>,
     pending: admission::Pending,
     measure_generation: u64,
     later: Later<App>,
@@ -164,6 +166,7 @@ impl Part for Shelf {
             drawer: ShelfState::new(),
             counter_hover: false,
             refresh: refresh::Refresh::default(),
+            revealing: None,
             pending: admission::Pending::default(),
             measure_generation: 0,
             later: setup.later.clone(),
@@ -183,6 +186,10 @@ impl Part for Shelf {
                 });
             }
         }))
+    }
+
+    fn tab_hidden(app: &mut App, _: &mut Tx) {
+        app.shelf.revealing = None;
     }
 
     fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
@@ -389,6 +396,7 @@ pub(crate) fn close(app: &mut App, tx: &mut Tx) {
         return;
     }
     let here = Situation::of(app, tx).within(PART);
+    app.shelf.revealing = None;
     app.shelf.drawer.set_open(false);
     app.shelf.stop_measurement();
     swap_at_once(tx);
@@ -418,6 +426,7 @@ pub(super) fn toggle(app: &mut App, tx: &mut Tx) {
 
 /// Gives the keyboard back to the files; the drawer stays.
 pub(crate) fn leave(app: &mut App, tx: &mut Tx) {
+    app.shelf.revealing = None;
     if let Some(view) = shell::view_focus(app) {
         tx.focus(view, true);
     }
@@ -494,17 +503,6 @@ fn transfer_to(app: &mut App, moving: bool, tx: &mut Tx) -> bool {
     };
     crate::tenxer::open_shelf_transfer(app, snapshot, moving, tx);
     true
-}
-
-/// Shows the row `id` where its file is.
-fn reveal(app: &mut App, id: EntryId) {
-    let Some(item) = app.shelf.items.iter().find(|item| item.id == id) else {
-        return;
-    };
-    let target = item.entry.location.clone();
-    if let Some(folder) = target.parent() {
-        app.browser.clone().reveal_locations(folder, vec![target]);
-    }
 }
 
 /// Adds the shelf's mark for the listing's entry `id` onto `marks`.
@@ -645,6 +643,11 @@ impl Shelf {
 
     /// What the shelf holds changed: the drawer lists it again and measures it while open.
     fn changed(&mut self) {
+        if let Some((id, _)) = &self.revealing
+            && !self.items.iter().any(|item| item.id == *id)
+        {
+            self.revealing = None;
+        }
         self.sync_watches();
         self.sync_rows();
         if self.drawer.is_open() {

@@ -43,7 +43,7 @@ fn labels(app: &App) -> ShelfLabels {
             rust_i18n::t!("Into %{folder}", folder = menus::compact_path(&folder)).into_owned()
         })
         .unwrap_or_default();
-    if shelf.pending.any() {
+    if shelf.pending.any() || shelf.revealing.is_some() {
         labels.status = tr("Checking…");
     }
     labels.copy_here = tr("Copy here");
@@ -104,7 +104,7 @@ fn heard(app: &mut App, intent: ShelfIntent, tx: &mut Tx) {
     match intent {
         ShelfIntent::Close => close(app, tx),
         ShelfIntent::Leave => leave(app, tx),
-        ShelfIntent::Reveal(id) => reveal(app, id),
+        ShelfIntent::Reveal(id) => reveal::start(app, id),
         ShelfIntent::CopyHere => {
             transfer_here(app, false);
         }
