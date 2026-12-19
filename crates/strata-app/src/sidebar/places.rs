@@ -397,7 +397,8 @@ fn build_pin(
     (location, name): &(Location, String),
     settings: &Preferences,
 ) -> Pin {
-    let pin = Pin::new(id, name.as_str())
+    let label = super::pin_alias(settings, location).unwrap_or(name);
+    let pin = Pin::new(id, label)
         .accepts_drops(location.native_path().is_some())
         .description(location.display_path());
     let pin = match pin_keycap(ordinal) {

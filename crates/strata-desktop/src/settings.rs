@@ -252,6 +252,9 @@ pub struct Preferences {
     /// The sections the user made, in the order the sidebar lists them under PINNED.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sidebar_sections: Vec<SidebarSection>,
+    /// Sidebar names keyed by bookmark URI. The shared bookmark keeps its own label.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub pin_aliases: HashMap<String, String>,
     #[serde(default)]
     pub sidebar_compact: bool,
     #[serde(default)]

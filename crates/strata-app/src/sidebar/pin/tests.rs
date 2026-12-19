@@ -75,6 +75,25 @@ fn write_settings(contents: &str) {
 }
 
 #[test]
+fn unreadable_bookmarks_keep_pin_aliases() {
+    hosted_after(
+        MODULE,
+        "unreadable_bookmarks_keep_pin_aliases",
+        || {
+            write_settings("[pin_aliases]\n\"file:///srv/work\" = \"Projects\"\n");
+            std::fs::create_dir_all(bm_file()).unwrap();
+        },
+        |mut host| {
+            wait_key(&mut host, "sidebar-place-home");
+            assert_eq!(
+                shell::preferences(host.app()).pin_aliases["file:///srv/work"],
+                "Projects"
+            );
+        },
+    );
+}
+
+#[test]
 fn pin_context_menu_shortcuts_gating_and_tenxer_rebind() {
     hosted_after(
         MODULE,
@@ -178,7 +197,10 @@ fn pin_propagates_across_windows_respects_chooser_and_reports_save_error() {
         &format!("{MODULE}::pin_propagates_across_windows_respects_chooser_and_reports_save_error"),
         &[],
         || {
-            write_settings("type_to_search = false\n");
+            write_settings(
+                "type_to_search = false\n[pin_aliases]\n\"file:///srv/removed\" = \"Stale\"\n\
+                 \"mtp://[usb:001,002]/\" = \"Phone\"\n",
+            );
             seed_pins("file:///srv/existing Existing\n");
             let folder = fixture();
             let ui = UiThread::claim().unwrap();
@@ -212,6 +234,19 @@ fn pin_propagates_across_windows_respects_chooser_and_reports_save_error() {
             press(&mut first, Key::Text("p".into()), Mods::default());
             assert!(first.run_until(PATIENCE, |h| pin_names(h) == ["Existing", "archive"]));
             assert!(second.run_until(PATIENCE, |h| pin_names(h) == ["Existing", "archive"]));
+
+            let aliases = &shell::preferences(first.app()).pin_aliases;
+            assert!(!aliases.contains_key("file:///srv/removed"));
+            assert_eq!(aliases["mtp://[usb:001,002]/"], "Phone");
+            let existing = Location::local("/srv/existing");
+            for (alias, expected) in [("Backups", "Backups"), ("", "Existing")] {
+                first
+                    .runtime()
+                    .update(|app, _| super::set_pin_alias(app, &existing, alias));
+                for host in [&mut first, &mut second, &mut chooser] {
+                    assert!(host.run_until(PATIENCE, |h| pin_names(h) == [expected, "archive"]));
+                }
+            }
 
             let dir = bm_file().parent().unwrap().to_path_buf();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
