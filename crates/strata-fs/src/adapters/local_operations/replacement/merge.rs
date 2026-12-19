@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use super::super::moving::validate_transfer_source as validate_merge_source;
 use super::*;
 
 mod classify;
@@ -86,18 +87,6 @@ pub(in crate::adapters::local_operations) fn progress_merge_hooks(
     }
 }
 
-async fn validate_merge_source(
-    progress: Option<&TransferProgressTracker>,
-    source: &gio::File,
-    cancellable: &gio::Cancellable,
-) -> Result<(), glib::Error> {
-    let Some(expected) = progress.and_then(|p| p.expected.as_ref()) else {
-        return Ok(());
-    };
-    let location = location_for_file(source).ok_or_else(probes::source_error)?;
-    probes::validate_sources(expected, &[location], None, cancellable).await
-}
-
 /// How a merge runs, and the hooks that copy, stage and report it.
 pub(in crate::adapters::local_operations) struct Merging<'a> {
     pub(in crate::adapters::local_operations) move_source: bool,
@@ -154,6 +143,7 @@ pub(in crate::adapters::local_operations) async fn merge_local_with(
     affected_locations: Option<&mut HashSet<Location>>,
     hooks: MergeHooks<'_>,
 ) -> Result<(), glib::Error> {
+    let progress = hooks.progress.clone();
     let merging = Merging {
         move_source,
         cancellable: &cancellable,
@@ -163,7 +153,7 @@ pub(in crate::adapters::local_operations) async fn merge_local_with(
     };
     merge_owing(source, target, merging)
         .await?
-        .settle(None, &cancellable)
+        .settle(progress.as_deref(), &cancellable)
         .await
 }
 

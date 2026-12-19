@@ -36,6 +36,18 @@ pub(super) fn native_path(file: &gio::File) -> Option<PathBuf> {
     file.is_native().then(|| file.path()).flatten()
 }
 
+pub(super) async fn validate_transfer_source(
+    progress: Option<&TransferProgressTracker>,
+    source: &gio::File,
+    cancellable: &gio::Cancellable,
+) -> Result<(), glib::Error> {
+    let Some(expected) = progress.and_then(|p| p.expected.as_ref()) else {
+        return Ok(());
+    };
+    let location = location_for_file(source).ok_or_else(probes::source_error)?;
+    probes::validate_sources(expected, &[location], None, cancellable).await
+}
+
 pub(super) struct Transferred {
     pub(super) target: gio::File,
     pub(super) reported: Reported,

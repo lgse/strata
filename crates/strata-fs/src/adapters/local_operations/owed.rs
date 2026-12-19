@@ -15,6 +15,7 @@ use super::{
     deletion::{permanently_delete_keeping, permanently_delete_maybe_local},
     device_flush_failure, io_error,
     merge_aside::MergeAside,
+    moving::validate_transfer_source,
     progress::TransferProgressTracker,
     removable_roots_for_paths,
     replacement::{DisplacedOriginal, original_not_removed, remove_displaced_original},
@@ -162,10 +163,15 @@ impl Deletion {
                 delete_moved_sources(&source, manifest, unlinks.clone(), progress, cancellable)
                     .await
             }
-            Self::Source(source, kept) if kept.is_empty() => {
-                permanently_delete_maybe_local(source, true, cancellable.clone()).await
-            }
             Self::Source(source, kept) => {
+                // A URI can name a different folder by the time the destination flushes.
+                validate_transfer_source(progress, &source, cancellable).await?;
+                if kept.is_empty() {
+                    return permanently_delete_maybe_local(source, true, cancellable.clone()).await;
+                }
+                let kept = Rc::new(kept);
+                let deleted =
+                    permanently_delete_keeping(source, kept.clone(), cancellable.clone()).await;
                 if let Some(progress) = progress {
                     progress.report(TransferReport {
                         kept: kept
@@ -180,7 +186,7 @@ impl Deletion {
                         ..TransferReport::default()
                     });
                 }
-                permanently_delete_keeping(source, Rc::new(kept), cancellable.clone()).await
+                deleted
             }
             Self::Displaced(original, target) => {
                 let kept_in = original.kept_in().to_os_string();

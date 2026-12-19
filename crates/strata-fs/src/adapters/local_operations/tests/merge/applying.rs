@@ -7,6 +7,74 @@ use crate::services::RenameCause;
 fn no_plan(_: MergePlan) {}
 
 #[test]
+fn guarded_merge_rechecks_the_source_after_flushing_before_gio_cleanup()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for (skip_link, replace) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (root, src, dst) = dirs()?;
+        write_files(&src, &[("item", "original")])?;
+        write_files(&dst, &[("existing", "keep")])?;
+        if skip_link {
+            std::os::unix::fs::symlink("item", src.join("link"))?;
+        }
+        let (source, saved) = (src.clone(), root.path().join("saved"));
+        let _scope = fq_at(
+            root.path(),
+            q_before(qd(), Op::SyncFs, "*", 0, move || {
+                if replace {
+                    fs::rename(&source, &saved).expect("save source");
+                    write_files(&source, &[("item", "arrival")]).expect("replace source");
+                }
+            }),
+        );
+        let mut hooks = super::super::super::progress_merge_hooks(
+            Some(guarded_progress(&src)),
+            NamePolicy::default(),
+            None,
+            &no_plan,
+        );
+        // Model the result of a URI-only copy: no native manifest, only skipped links.
+        hooks.copy_into_target = Rc::new(move |source, target, _, _| {
+            Box::pin(async move {
+                source.child("item").copy(
+                    &target.child("item"),
+                    gio::FileCopyFlags::NONE,
+                    gio::Cancellable::NONE,
+                    None,
+                )?;
+                Ok(MergeCopied {
+                    left: skip_link
+                        .then(|| source.child("link"))
+                        .into_iter()
+                        .collect(),
+                    ..MergeCopied::default()
+                })
+            })
+        });
+        let result = block_on(merge_local_with(
+            gf(&src),
+            gf(&dst),
+            true,
+            gio::Cancellable::new(),
+            None,
+            hooks,
+        ));
+        assert_files(&dst, &[("existing", "keep"), ("item", "original")], "merge")?;
+        if replace {
+            result.expect_err("source changed during flush");
+            assert_eq!(fs::read(src.join("item"))?, b"arrival");
+            assert_eq!(fs::read(root.path().join("saved/item"))?, b"original");
+        } else {
+            result?;
+            assert_eq!(src.exists(), skip_link);
+            assert_eq!(src.join("link").is_symlink(), skip_link);
+            assert!(!src.join("item").exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn guarded_merge_rechecks_after_classification_before_staging() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     let (root, src, dst) = dirs()?;
