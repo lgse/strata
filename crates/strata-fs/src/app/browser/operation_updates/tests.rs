@@ -281,12 +281,15 @@ fn monitor_departure_is_published_once_even_when_listing_updates_are_deferred() 
             (id, browser.operation_callback(id, false, HashSet::new()))
         });
         events.borrow_mut().clear();
-        let removed = browser.entry_at(0, 0).unwrap().location;
+        let removed = browser.entry_at(0, 0).expect("listed entry").location;
         browser.handle_directory_change(0, &root, DirectoryChange::Remove(removed.clone()));
         if let Some((id, cb)) = operation {
             cb(op_pasted(id, Vec::new()));
         }
         assert_eq!(column_names(&browser, 0).len(), 1);
-        assert_eq!(events.borrow().iter().filter(|event| matches!(event,BrowserEvent::ExternalItemRemoved{location} if *location == removed)).count(),1);
+        let departures=events.borrow().iter().filter(|event| {
+            matches!(event,BrowserEvent::ExternalItemRemoved{location} if *location == removed)
+        }).count();
+        assert_eq!(departures, 1);
     }
 }

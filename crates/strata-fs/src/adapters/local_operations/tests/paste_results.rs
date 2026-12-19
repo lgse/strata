@@ -295,7 +295,11 @@ fn guarded_paste_checks_every_source_before_displacing_any_target() -> Result<()
         ));
         let expected = locations
             .into_iter()
-            .zip(answers.into_iter().map(|r| r.unwrap().expected))
+            .zip(
+                answers
+                    .into_iter()
+                    .map(|r| r.expect("capture source").expected),
+            )
             .collect();
         fs::write(dest.join("item0"), b"keep")?;
         fs::rename(dir.join("item35"), dir.join("original"))?;
@@ -307,7 +311,9 @@ fn guarded_paste_checks_every_source_before_displacing_any_target() -> Result<()
             move_sources: moving,
             expected: Some(Arc::new(expected)),
         });
-        assert!(events.iter().any(|e|matches!(e,OperationEvent::TransferFailed{completed_locations,..} if completed_locations.is_empty())));
+        assert!(events.iter().any(|e| {
+            matches!(e, OperationEvent::TransferFailed { completed_locations, .. } if completed_locations.is_empty())
+        }));
         assert_eq!(fs::read(dest.join("item0"))?, b"keep");
         assert_eq!(fs::read(dir.join("item35"))?, b"other");
         assert_eq!(fs::read(dir.join("item0"))?, b"first");

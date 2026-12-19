@@ -73,8 +73,8 @@ fn checked_trash_rejects_a_replacement_and_permanent_escalation() -> Result<(), 
             &gio::Cancellable::new(),
         ))
         .pop()
-        .unwrap()
-        .unwrap();
+        .expect("source answer")
+        .expect("capture original");
     let expected: crate::services::ExpectedSources =
         std::sync::Arc::new([(entry.location.clone(), answer.expected)].into());
     for permanent in [true, false] {

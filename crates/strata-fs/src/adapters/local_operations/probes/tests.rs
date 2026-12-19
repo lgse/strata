@@ -323,14 +323,14 @@ fn folder_deletion_and_worker_panic_localization() {
 #[test]
 fn source_proof_survives_edits_but_not_an_equal_length_replacement() {
     use crate::services::Proof;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().expect("temporary source root");
     let real = tmp.path().join("real");
-    fs::create_dir(&real).unwrap();
+    fs::create_dir(&real).expect("create source folder");
     let alias = tmp.path().join("link");
-    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    std::os::unix::fs::symlink(&real, &alias).expect("create link");
     let name = OsStr::from_bytes(b"report\xff");
     let file = real.join(name);
-    fs::write(&file, "one").unwrap();
+    fs::write(&file, "one").expect("write fixture");
     let cancel = gio::Cancellable::new();
     let probe = || {
         answer(super::sources(
@@ -338,21 +338,21 @@ fn source_proof_survives_edits_but_not_an_equal_length_replacement() {
             &cancel,
         ))
         .into_iter()
-        .map(Result::unwrap)
+        .map(|r| r.expect("present entry"))
         .collect::<Vec<_>>()
     };
     let before = probe();
     assert_eq!(before[0].expected.key, Location::local(&file));
     assert!(before[1].expected.link && !before[1].expected.folder);
-    fs::write(&file, "another").unwrap();
+    fs::write(&file, "another").expect("write fixture");
     assert_eq!(before[0].expected.proof(&probe()[0].expected), Proof::Same);
-    fs::rename(&file, real.join("old")).unwrap();
-    fs::write(&file, "two").unwrap();
+    fs::rename(&file, real.join("old")).expect("move original aside");
+    fs::write(&file, "two").expect("write fixture");
     assert_eq!(
         before[0].expected.proof(&probe()[0].expected),
         Proof::Different
     );
-    fs::remove_file(&file).unwrap();
+    fs::remove_file(&file).expect("remove fixture");
     assert!(matches!(
         answer(super::sources(&[Location::local(&file)], &cancel))[0],
         Err(super::SourceError::Missing)
@@ -372,7 +372,7 @@ fn remote_identity_needs_both_backend_ids() {
             info.set_attribute_string("id::file", id);
         }
         super::sources::remote_info(&Location::uri("sftp://host/one"), info)
-            .unwrap()
+            .expect("source probe")
             .expected
     };
     let a = get(Some("A"));
@@ -385,38 +385,50 @@ fn remote_identity_needs_both_backend_ids() {
 fn resolved_keys_keep_hard_link_names_and_reject_redirected_parents() {
     use crate::services::Proof;
     use std::os::unix::fs::symlink;
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().expect("temporary source root");
     let root = root.path();
     let alias = root.join("link");
     let first = root.join("first");
     let next = root.join("next");
-    fs::create_dir(&first).unwrap();
-    fs::create_dir(&next).unwrap();
-    fs::write(first.join("one"), "sample").unwrap();
-    fs::hard_link(first.join("one"), next.join("one")).unwrap();
-    fs::hard_link(first.join("one"), first.join("two")).unwrap();
-    symlink("first", &alias).unwrap();
-    symlink("missing", first.join("broken")).unwrap();
-    symlink("loop", root.join("loop")).unwrap();
+    fs::create_dir(&first).expect("create source folder");
+    fs::create_dir(&next).expect("create source folder");
+    fs::write(first.join("one"), "sample").expect("write fixture");
+    fs::hard_link(first.join("one"), next.join("one")).expect("create hard link");
+    fs::hard_link(first.join("one"), first.join("two")).expect("create hard link");
+    symlink("first", &alias).expect("create link");
+    symlink("missing", first.join("broken")).expect("create link");
+    symlink("loop", root.join("loop")).expect("create link");
     let cancel = gio::Cancellable::new();
     let paths = ["link/one", "link/two", "link/broken", "loop/child"]
         .map(|p| Location::local(root.join(p)));
     let mut batch = answer(super::sources(&paths, &cancel)).into_iter();
-    let one = batch.next().unwrap().unwrap().expected;
-    let two = batch.next().unwrap().unwrap().expected;
+    let one = batch
+        .next()
+        .expect("probe answer")
+        .expect("present entry")
+        .expected;
+    let two = batch
+        .next()
+        .expect("probe answer")
+        .expect("present entry")
+        .expected;
     assert_ne!(one.key, two.key);
-    let broken = batch.next().unwrap().unwrap().expected;
+    let broken = batch
+        .next()
+        .expect("probe answer")
+        .expect("present entry")
+        .expected;
     assert!(broken.link && !broken.folder);
     assert!(matches!(
         batch.next(),
         Some(Err(super::SourceError::Unavailable(_)))
     ));
-    fs::remove_file(&alias).unwrap();
-    symlink("next", &alias).unwrap();
+    fs::remove_file(&alias).expect("remove fixture");
+    symlink("next", &alias).expect("create link");
     let other = answer(super::sources(&paths[..1], &cancel))
         .pop()
-        .unwrap()
-        .unwrap();
+        .expect("source probe")
+        .expect("source probe");
     assert_eq!(one.proof(&other.expected), Proof::Different);
     gio::prelude::CancellableExt::cancel(&cancel);
     assert!(

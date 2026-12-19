@@ -61,8 +61,17 @@ fn repeated_requests_can_withdraw_a_representation() {
             Vec::new()
         }
     });
-    assert_eq!(&*writer.get().unwrap(), b"file:///example");
+    assert_eq!(
+        &*writer.get().expect("requested representation"),
+        b"file:///example"
+    );
     offered.store(false, std::sync::atomic::Ordering::Release);
     assert!(writer.ready().is_none());
-    assert!(writer.clone().get().unwrap().is_empty());
+    assert!(
+        writer
+            .clone()
+            .get()
+            .expect("requested representation")
+            .is_empty()
+    );
 }
