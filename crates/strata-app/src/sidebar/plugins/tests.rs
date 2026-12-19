@@ -200,9 +200,20 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
 
 #[test]
 fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser() {
+    #[derive(Clone, Copy)]
+    struct Shown {
+        claim: bool,
+        collapsed: bool,
+        disabled: bool,
+    }
     let mut sections = PluginSections::default();
     let mut state = SidebarState::default();
-    let make_composed = |claim: bool| {
+    let shown = Shown {
+        claim: true,
+        collapsed: false,
+        disabled: false,
+    };
+    let make_composed = |shown: Shown| {
         Arc::new(vec![ComposedSidebarSection {
             key: "strata.tailscale-sftp:tailscale".to_owned(),
             plugin_id: "strata.tailscale-sftp".to_owned(),
@@ -210,9 +221,9 @@ fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser
             title: "TAILSCALE".to_owned(),
             priority: 50,
             default_collapsed: false,
-            collapsed: false,
+            collapsed: shown.collapsed,
             hide_when_empty: true,
-            claim_mounted_shares: claim,
+            claim_mounted_shares: shown.claim,
             has_clipboard_cap: true,
             items: vec![SidebarItem {
                 id: "peer1".to_owned(),
@@ -225,7 +236,7 @@ fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser
                     "sftp://[fd7a:115c:a1e0::10]/".to_owned(),
                 ],
                 badge: None,
-                disabled: false,
+                disabled: shown.disabled,
                 actions: Vec::new(),
             }],
             empty_text: None,
@@ -233,16 +244,43 @@ fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser
         }])
     };
 
-    // With claim_mounted_shares = false, nothing is claimed.
-    sections.sync(make_composed(false), false, &mut state);
-    assert!(!sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), false));
+    let unclaimed = [
+        Shown {
+            claim: false,
+            ..shown
+        },
+        Shown {
+            collapsed: true,
+            ..shown
+        },
+        Shown {
+            disabled: true,
+            ..shown
+        },
+    ];
+    for (case, hidden_row) in unclaimed.into_iter().enumerate() {
+        sections.sync(make_composed(hidden_row), false, &mut state);
+        assert!(
+            !sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), false),
+            "case {case}: the mount would show nowhere"
+        );
+    }
+
+    sections.sync(
+        make_composed(Shown {
+            claim: false,
+            ..shown
+        }),
+        false,
+        &mut state,
+    );
     assert_eq!(
         sections.match_claimed_location(&Location::uri("sftp://alice@peer1.ts.net/"), false),
         None
     );
 
     // With claim_mounted_shares = true, primary MagicDNS, IPv4, IPv6, and user@ mounts are claimed.
-    sections.sync(make_composed(true), false, &mut state);
+    sections.sync(make_composed(shown), false, &mut state);
     assert!(sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), false));
     assert!(sections.claims_network_share(&Location::uri("sftp://alice@peer1.ts.net/"), false));
     assert!(sections.claims_network_share(&Location::uri("sftp://100.64.0.10/"), false));

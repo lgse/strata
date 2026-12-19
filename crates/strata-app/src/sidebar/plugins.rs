@@ -131,8 +131,9 @@ impl PluginSections {
             .is_some_and(|sec| is_section_visible(sec, local_only))
     }
 
-    /// Returns `true` when any visible item in a `claim_mounted_shares` section matches the
-    /// mounted network share `root` by normalized origin/prefix across its `uri` and `match_uris`.
+    /// Whether a row of a `claim_mounted_shares` section stands in for the mounted share `root`.
+    /// Only a row the user can see and open does: a collapsed section or a disabled item would
+    /// take the mount out of Devices and leave it nowhere.
     pub(super) fn claims_network_share(&self, root: &Location, local_only: bool) -> bool {
         let Some(root_uri) = root.uri_value() else {
             return false;
@@ -140,15 +141,16 @@ impl PluginSections {
         let Some(mount_origin) = parse_network_origin(root_uri) else {
             return false;
         };
+        let claims = |item: &SidebarItem| {
+            item.all_uris().any(|raw_uri| {
+                parse_network_origin(raw_uri)
+                    .is_some_and(|item_origin| uri_matches_mount(&item_origin, &mount_origin))
+            })
+        };
         self.composed.iter().any(|sec| {
             sec.claim_mounted_shares
-                && visible_items(sec, local_only).any(|item| {
-                    item.all_uris().any(|raw_uri| {
-                        parse_network_origin(raw_uri).is_some_and(|item_origin| {
-                            uri_matches_mount(&item_origin, &mount_origin)
-                        })
-                    })
-                })
+                && !sec.collapsed
+                && visible_items(sec, local_only).any(|item| !item.disabled && claims(item))
         })
     }
 
