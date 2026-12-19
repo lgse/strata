@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::accesskit::{Role, Toggled};
+use rune::rune_a11y::{Role, Toggled};
 use rune::{Cx, DragItem, El, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx};
 use strata_kit::look::Look;
 
@@ -290,7 +290,7 @@ impl Rig {
         let r = self.rect(k);
         (r[0] + r[2] * fx, r[1] + r[3] * fy)
     }
-    fn a11y(&self, k: &str) -> Option<rune::accesskit::Node> {
+    fn a11y(&self, k: &str) -> Option<rune::rune_a11y::Node> {
         self.0
             .accessibility_tree()
             .nodes

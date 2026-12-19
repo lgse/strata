@@ -1040,7 +1040,7 @@ fn compact_search_button(app: &App) -> El {
                 .color(kit.alpha(c.icon_accent, 0.65))
                 .a11y_hidden(),
         )
-        .on_press_tx(|app: &mut App, tx: &mut Tx| {
+        .on_press(|app: &mut App, tx: &mut Tx| {
             if app.settings_dialog.search_popover_open {
                 app.settings_dialog.search_popover_open = false;
             } else {
@@ -1147,7 +1147,7 @@ fn nav_button(app: &App, entry: &NavEntry, compact: bool) -> El {
         .focusable(true)
         .focus_ring(2.0, -2.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_nav_press(app, page, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| on_nav_press(app, page, tx));
     if entry.id == app.settings_dialog.page {
         btn = btn.autofocus();
     }
@@ -1267,7 +1267,7 @@ fn close_button(look: &strata_kit::look::Look) -> El {
                     .color(kit.alpha(c.icon_accent, 0.65))
                     .a11y_hidden(),
             )
-            .on_press_tx(|app: &mut App, _: &mut Tx| close_settings(app)),
+            .on_press(|app: &mut App, _: &mut Tx| close_settings(app)),
     )
 }
 

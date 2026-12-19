@@ -124,7 +124,7 @@ fn action_button(look: &Look, key: String, label: String, index: usize, action: 
     Button::new(label)
         .variant(ButtonVariant::Ghost)
         .label_with(move |_, _| text(shown.clone()).font(font).color(ink))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             super::run_review_action(app, index, action, tx);
         })
         .build(kit)

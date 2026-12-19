@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 mod gallery {
+    use rune::rune_json::Value;
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
-    use serde_json::Value;
     use strata_components::contract::EntrySource;
     use strata_gallery::{Gallery, scenes};
 

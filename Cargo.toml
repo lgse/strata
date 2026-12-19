@@ -94,13 +94,11 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 # The Rune side.
 # Rune is pre-release and not on crates.io. Every Rune crate pins the same `dev` rev; move
 # them together, on purpose (AGENTS.md, "Rune").
-# Rune's defaults minus `embedded-fonts` (strata-kit supplies JetBrains Mono; tests enable it),
-# `wayland-csd-frame` and `wayland-csd-title` (Strata windows are borderless with custom chrome),
-# the macOS-only `metal-backend`, the web-only `jspi` and `web-video`, `hunspell`, `png`, and
-# `audio-decode` and `ogg-audio` (MPL-2.0 decoders).
-rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec", default-features = false, features = ["accessibility", "dbus", "svg", "x11"] }
-rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
-rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
+# Keep CPU fallback, native windowing and the full text and effects pipelines.
+# Strata supplies its own fonts and window chrome. Tests enable Rune's embedded fonts.
+rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8e7693e72a687b49be1b656619df70789d31025a", default-features = false, features = ["accessibility", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "retained-paint", "svg", "svg-raster", "text-edit", "virtual-list", "wgsl-compiler", "x11"] }
+rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8e7693e72a687b49be1b656619df70789d31025a" }
+rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8e7693e72a687b49be1b656619df70789d31025a" }
 
 strata-app = { version = "0.0.1", path = "crates/strata-app", default-features = false }
 strata-components = { version = "0.0.1", path = "crates/strata-components" }
@@ -122,7 +120,6 @@ wayland-client = "0.31"
 wayland-protocols = "0.32"
 wayland-protocols-misc = "0.3"
 wayland-protocols-wlr = "0.3"
-wgpu = { version = "30.0.1", default-features = false }
 x11rb = "0.13"
 xkbcommon = "0.9"
 zbus = { version = "6", default-features = false }
@@ -181,7 +178,7 @@ path = "tests/qa.rs"
 required-features = ["qa"]
 harness = false
 
-# Built without debug info so linking test binaries against Rune + wgpu stays well below
+# Built without debug info so linking test binaries against Rune stays well below
 # multi-gigabyte memory spikes and all dev/clippy/test commands share one cache fingerprint.
 [profile.dev]
 debug = 0
@@ -218,18 +215,3 @@ todo = "warn"
 undocumented_unsafe_blocks = "deny"
 unimplemented = "warn"
 unwrap_used = "warn"
-
-# Patches Rune's root Cargo.toml carries ("Depending on Rune" in crates/rune/README.md).
-# Cargo does not inherit a dependency's [patch] table; move these revs with `rune` above.
-# Rune's `sctk-adwaita` patch is left out: only `wayland-csd-frame` and `wayland-csd-title` build
-# that crate, and an unused patch breaks offline builds from vendored sources (the source RPM).
-# Add it back with either feature.
-[patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "6d488408af517569e0aaabf7e122e61d09cba4ec" }

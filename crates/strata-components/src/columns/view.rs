@@ -624,7 +624,7 @@ fn attach_column_dnd<S: 'static>(
                     ColumnsIntent::Dropped {
                         depth,
                         target,
-                        dropped,
+                        dropped: Box::new(dropped),
                     },
                     tx,
                 );

@@ -28,9 +28,13 @@ pub(crate) fn dimensions((width, height): (u32, u32)) -> String {
 
 /// How many entries a folder holds: "No items", or the count with its plural.
 pub(crate) fn items(facts: &Facts) -> Option<String> {
-    match facts.child_count? {
-        0 => Some(tr("No items")),
-        count => Some(count_u64("items", count)),
+    facts.child_count.map(item_count)
+}
+
+pub(crate) fn item_count(children: u64) -> String {
+    match children {
+        0 => tr("No items"),
+        count => count_u64("items", count),
     }
 }
 

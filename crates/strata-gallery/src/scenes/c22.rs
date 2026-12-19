@@ -689,7 +689,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
         // A menu's outside-press scrim over the window, and the menu over the rows.
         layer.push(
             rune_kit::scrim("c22-scrim", |_: &mut Gallery| {})
-                .on_press_tx(|g: &mut Gallery, tx| g.c22.show_menu(false, tx)),
+                .on_press(|g: &mut Gallery, tx: &mut rune::Tx| g.c22.show_menu(false, tx)),
         );
         layer.push(
             col()

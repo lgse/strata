@@ -129,7 +129,7 @@ fn language_controls(ctx: PageCtx<'_>, current: Language, menu_layer: &mut Vec<E
     };
     if shell::language_restart_required(app) {
         let restart = form_button(tr("Restart now"))
-            .on_press_tx(super::restart_process)
+            .on_press(super::restart_process)
             .build(&app.look.kit);
         lang_col = lang_col.child(buttons::on_return(
             "settings-language-restart",
@@ -337,7 +337,7 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
     };
     let clear = form_button(tr("Clear"))
         .disabled(!folder_views::has_saved(app))
-        .on_press_tx(folder_views::forget_all)
+        .on_press(folder_views::forget_all)
         .build(&app.look.kit)
         .label(tr("Forget all folder settings"));
     let clear = form_surface(&app.look, clear);
@@ -769,7 +769,7 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
                 .group_color(c.text_base)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             shell::saved(app).change(|s| write(s, !on));
             sidebar::relist_if_started(app);
         });

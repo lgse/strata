@@ -2,7 +2,8 @@
 
 //! Set label… dialog: edit or clear a Strata-only display label stored in preferences.
 
-use rune::{El, LiveRegion, TextEdit, Tx, col, row, text, text_input};
+use rune::{El, LiveRegion, TextEdit, Tx, col, row, text};
+use strata_components::controls::text_field::text_input;
 use strata_components::dialog::{
     Focus, Measure, StrataDialog, Tone,
     form::{self, EntryState},

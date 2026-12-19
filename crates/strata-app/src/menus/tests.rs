@@ -57,6 +57,7 @@ fn of(e: &FileEntry, es: &[FileEntry], typing: bool) -> EntryTarget<'static> {
         entries: Box::leak(es.to_vec().into_boxed_slice()),
         folder: e.location.parent().map(|p| &*Box::leak(Box::new(p))),
         filtering: false,
+        can_stage: true,
         can_create: true,
         can_trash: None,
         can_delete: None,

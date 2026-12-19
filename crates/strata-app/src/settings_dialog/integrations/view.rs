@@ -203,7 +203,7 @@ pub(super) fn icon_label_button(look: &Look, spec: IconLabelButton) -> El {
     btn = action_states(look, btn)
         .cursor(Cursor::Pointer)
         .focus_ring(2.0, 1.0, kit.alpha(c.border_focus, 0.50))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
     buttons::on_return(spec.key, btn)
 }
 

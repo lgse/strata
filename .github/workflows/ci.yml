@@ -417,6 +417,8 @@ jobs:
       - name: Check advisories, licenses, bans, and sources
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
+          # The action's bundled Cargo 1.85 cannot resolve the pinned Rune workspace.
+          rust-version: "1.99.1"
           command: check
           # The whole workspace, with every crate feature enabled.
           arguments: --all-features --workspace

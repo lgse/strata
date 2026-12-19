@@ -367,7 +367,7 @@ hosted_test!(
     run_scroll_and_handoff
 );
 fn run_scroll_and_handoff(mut h: Offscreen) {
-    use rune::accesskit::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
+    use rune::rune_a11y::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
     let long_code: String = (0..250).map(|i| format!("let line_{i} = {i};\n")).collect();
     let long_md: String = (0..120)
         .map(|i| format!("## Section {i}\n\nParagraph {i}.\n\n"))

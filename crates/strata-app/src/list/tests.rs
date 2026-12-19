@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rune::{Key, Mods, accesskit::SortDirection as A11ySort};
+use rune::{Key, Mods, rune_a11y::SortDirection as A11ySort};
 use strata_components::{contract::EntrySource, thumbnails::State};
 use strata_core::model::Location;
 

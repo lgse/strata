@@ -131,7 +131,7 @@ pub(crate) fn heading<S: 'static>(ctx: &Ctx<'_, S>, spec: Heading<'_>) -> El {
     };
     let press_emit = ctx.emit.clone();
     let press = toggle.clone();
-    let mut h = h.on_press_tx(move |s: &mut S, tx: &mut Tx| press(s, tx, &press_emit));
+    let mut h = h.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, &press_emit));
     if ctx.tenxer {
         let key_emit = ctx.emit.clone();
         h = h.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {

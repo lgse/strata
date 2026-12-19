@@ -347,7 +347,7 @@ fn toolbar(g: &Gallery) -> El {
         )
         .child(
             Button::new(theme_label)
-                .on_press_tx(cycle_theme)
+                .on_press(cycle_theme)
                 .build(kit)
                 .key("ann-cycle-theme"),
         )

@@ -58,7 +58,7 @@ pub(crate) fn play<S: 'static>(
         tooltip,
     )
     .disabled(st.error().is_some())
-    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+    .on_press(move |s: &mut S, tx: &mut Tx| {
         access(s).toggle();
         commit_after(s, access, &emit, tx);
     })
@@ -106,7 +106,7 @@ pub(crate) fn step<S: 'static>(
         tooltip,
     )
     .disabled(!enabled)
-    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+    .on_press(move |s: &mut S, tx: &mut Tx| {
         access(s).command(command);
         commit_after(s, access, &emit, tx);
     })
@@ -222,7 +222,7 @@ pub(crate) fn volume<S: 'static>(
         labels.mute.clone(),
         mute_tooltip,
     )
-    .on_press_tx({
+    .on_press({
         let emit = emit.clone();
         move |s: &mut S, tx: &mut Tx| {
             access(s).toggle_mute();

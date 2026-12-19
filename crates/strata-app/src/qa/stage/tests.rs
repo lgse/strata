@@ -34,6 +34,7 @@ fn parts() -> Vec<Entry<App>> {
                 .child(
                     text_input(&edit, app.look.kit.ty.ui)
                         .key("made-notes")
+                        .focusable(true)
                         .label("Notes")
                         .size(200.0, 80.0),
                 ),

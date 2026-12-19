@@ -193,7 +193,7 @@ impl Part for Trash {
                     .in_map(Map::Default)
                     .ignoring(DELETE_MODIFIERS)],
             )
-            .when(|_, at| !at.text() && !at.within("preview"))]),
+            .when(|_, at| !at.text() && !at.beside_files())]),
         Action::new("delete", deleted)
             .command(DELETE_PERMANENTLY)
             .keys(&[Keys::at(
@@ -202,7 +202,7 @@ impl Part for Trash {
                     .in_map(Map::Default)
                     .ignoring(DELETE_MODIFIERS)],
             )
-            .when(|_, at| !at.text() && !at.within("preview"))]),
+            .when(|_, at| !at.text() && !at.beside_files())]),
         // No key empties the Trash: the sidebar's Trash menu asks for it.
         Action::new("empty-trash", empty::run),
         // No default key restores from Trash: Trash menus and 10xer's R verb ask for it.

@@ -54,7 +54,7 @@ impl<S: 'static> IconPicker<S> {
                     .radius(k.radius.sm)
                     .border_sides([0.0, 0.0, UNDERLINE, 0.0], underline)
                     .child(art.map_or_else(rune::el, |c| glyph(look, &small(m), &c)))
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| picker.show(s, page, tx))
+                    .on_press(move |s: &mut S, tx: &mut Tx| picker.show(s, page, tx))
             }));
         Some(strip)
     }

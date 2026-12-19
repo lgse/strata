@@ -106,7 +106,7 @@ fn attach_pointer_events<S: 'static>(
         let intent = ctx.intent.clone();
         element = element
             .cursor(Cursor::Pointer)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| emit_action(&intent, s, &act, None, tx));
+            .on_press(move |s: &mut S, tx: &mut Tx| emit_action(&intent, s, &act, None, tx));
     }
     if let Some(act) = events.on_secondary_press.clone() {
         let intent = ctx.intent.clone();
@@ -116,7 +116,7 @@ fn attach_pointer_events<S: 'static>(
     }
     if let Some(act) = events.on_double_press.clone() {
         let intent = ctx.intent.clone();
-        element = element.on_double_press_tx(move |s: &mut S, tx: &mut Tx| {
+        element = element.on_double_press(move |s: &mut S, tx: &mut Tx| {
             emit_action(&intent, s, &act, None, tx);
         });
     }
@@ -691,7 +691,7 @@ fn build_dropdown_trigger<S: 'static>(
         .hover(c.hover)
         .press(c.pressed)
         .press_on_return()
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let st = get_mut(s);
             if st.open_dropdown.as_deref() == Some(key_owned.as_str()) {
                 st.open_dropdown = None;
@@ -805,7 +805,7 @@ fn build_dropdown_option<S: 'static>(
         .hover(c.hover)
         .press(c.pressed)
         .press_on_return()
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             get_mut(s).open_dropdown = None;
             if let Some(a) = &act {
                 emit_action(&intent, s, a, Some(json!({ "value": val })), tx);
@@ -913,7 +913,7 @@ fn build_segment_button<S: 'static>(
         .hover(c.hover)
         .press(c.pressed)
         .press_on_return()
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             if let Some(a) = &act {
                 emit_action(&intent, s, a, Some(json!({ "value": val })), tx);
             }
@@ -1287,7 +1287,7 @@ fn number_stepper<S: 'static>(
     btn.cursor(Cursor::Pointer)
         .hit()
         .hover(c.hover)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let moved = get_mut(s)
                 .number_field_mut(&key, val, min, max, step, unit.as_deref())
                 .step(if up { 1 } else { -1 });

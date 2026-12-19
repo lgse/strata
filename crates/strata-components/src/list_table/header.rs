@@ -157,7 +157,7 @@ fn heading<S: 'static>(shared: &Rc<Shared<S>>, resolved: &Rc<Resolved>, s: &S, p
             .hover_group()
             .hover(kit.c.hover)
             .press(kit.c.pressed)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let dir = next_direction_with(
                     (sort_shared.parts)(s).sort.as_ref(),
                     &sort_id,

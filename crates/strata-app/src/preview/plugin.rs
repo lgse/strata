@@ -762,7 +762,7 @@ fn build_error_actions(
         let label = tr("Open Settings");
         let pid = plugin_id.to_owned();
         let btn = Button::new(&label)
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+            .on_press(move |app: &mut App, tx: &mut Tx| {
                 crate::settings_dialog::open_plugins_settings_tx(app, Some(&pid), tx);
             })
             .build(&look.kit);

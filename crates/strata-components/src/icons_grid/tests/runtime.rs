@@ -193,7 +193,9 @@ fn serve(s: &mut Host) -> usize {
 
 #[test]
 fn incremental_rebuilds_poll_shared_size_and_scroll_restore() {
-    let mut rt = runtime(host(400, 900.0, 600.0), 1.0);
+    // Keep the scrollable fixture inside Rune’s initial overscan, so newly mounted
+    // tiles do not count as rebuilds when the details change.
+    let mut rt = runtime(host(60, 900.0, 600.0), 1.0);
     let shown = rt.state.coll.visible_range();
     assert!(shown.len() > 8);
 

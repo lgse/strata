@@ -188,7 +188,7 @@ impl<S: 'static> DocumentView<S> {
                 tx.live_only();
                 pos_vp.viewport(rect);
             })
-            .on_background_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_background_press(move |s: &mut S, tx: &mut Tx| {
                 if !get_mut(s).on_pointer_press() {
                     tx.live_only();
                 }
@@ -249,7 +249,7 @@ impl<S: 'static> DocumentView<S> {
                     .w_full()
                     .px(look.space.lg)
                     .pt(look.space.md)
-                    .on_background_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_background_press(move |s: &mut S, tx: &mut Tx| {
                         if !get_mut(s).on_pointer_press() {
                             tx.live_only();
                         }

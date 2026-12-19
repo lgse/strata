@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::accesskit::{Role, Toggled};
+use rune::rune_a11y::{Role, Toggled};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 use strata_kit::look::{Look, LookParams};
 

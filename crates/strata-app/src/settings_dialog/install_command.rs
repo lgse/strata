@@ -46,7 +46,7 @@ pub(super) fn command_box(look: &Look, spec: CommandBoxSpec) -> El {
     let run_btn = IconButton::new(look.icon(IconName::Play))
         .variant(IconButtonVariant::Ghost)
         .label(run_label.clone())
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_run(app, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| on_run(app, tx))
         .build(&accent_kit)
         .help(run_label);
     let run_btn = command_button_states(look, run_btn);
@@ -64,7 +64,7 @@ pub(super) fn command_box(look: &Look, spec: CommandBoxSpec) -> El {
     let copy_btn = IconButton::new(look.icon(copy_icon))
         .variant(IconButtonVariant::Ghost)
         .label(copy_label.clone())
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_copy(app, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| on_copy(app, tx))
         .build(&accent_kit)
         .help(copy_label);
     let copy_btn = command_button_states(look, copy_btn);

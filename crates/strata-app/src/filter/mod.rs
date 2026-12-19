@@ -1085,7 +1085,7 @@ pub(crate) fn column_actions(app: &App, depth: usize) -> Vec<El> {
         strata_kit::icons::IconName::Filter,
         &column_name(),
     )
-    .on_press_tx(move |app: &mut App, tx: &mut Tx| toggled(app, depth, tx))
+    .on_press(move |app: &mut App, tx: &mut Tx| toggled(app, depth, tx))
     .build(&look.accent_icon_kit())
     .checked(open_here);
     vec![crate::buttons::on_return(format!("columns-filter-{depth}"), toggle).tab_index(-1)]
@@ -1463,7 +1463,7 @@ impl Part for Filter {
                 Stage::FilterAndLocationCommands,
                 &[FILTER.in_map(Map::Default)],
             )
-            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.within("preview"))]),
+            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.beside_files())]),
         Action::new("filter-dismiss", dismiss)
             .command(ESCAPE)
             .keys(&[

@@ -40,12 +40,12 @@ pub(super) fn build_global_section(ctx: PageCtx<'_>) -> Vec<El> {
     let dir_display = general_more::abbreviate_home(&crate::plugins::service(app).plugins_dir());
 
     let reload_btn = form_button(tr("Reload plugins"))
-        .on_press_tx(|app: &mut App, _: &mut Tx| {
+        .on_press(|app: &mut App, _: &mut Tx| {
             crate::plugins::service(app).reload_all();
         })
         .build(&look.kit);
     let open_btn = form_button(tr("Open plugins folder"))
-        .on_press_tx(|app: &mut App, _: &mut Tx| open_plugins_folder(app))
+        .on_press(|app: &mut App, _: &mut Tx| open_plugins_folder(app))
         .build(&look.kit);
     let mut actions = row()
         .gap(8.0)
@@ -142,7 +142,7 @@ fn build_empty_installed_section(ctx: PageCtx<'_>) -> Vec<El> {
     let dir_display =
         general_more::abbreviate_home(&crate::plugins::service(ctx.app).plugins_dir());
     let open_btn = form_button(tr("Open plugins folder"))
-        .on_press_tx(|app: &mut App, _: &mut Tx| open_plugins_folder(app))
+        .on_press(|app: &mut App, _: &mut Tx| open_plugins_folder(app))
         .build(&look.kit);
     let empty_body = col()
         .key("settings-plugins-empty")

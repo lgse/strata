@@ -5,63 +5,30 @@ use std::{ffi::OsString, fs, os::unix::ffi::OsStringExt as _};
 use super::*;
 use crate::portal::local_uri;
 
-fn saved_and_reloaded(memory: &FolderMemory) -> FolderMemory {
+#[test]
+fn the_folder_accepted_last_is_kept_across_restarts() {
     let dir = tempfile::tempdir().expect("state dir");
     let path = dir.path().join("strata").join(FILE_NAME);
-    save_to(&path, memory);
-    load_from(&path)
+    let docs = dir.path().join("docs");
+    let raw = dir.path().join(OsString::from_vec(b"pics-\xff".to_vec()));
+    assert_eq!(load_from(&path), None);
+
+    save_to(&path, &docs);
+    assert_eq!(load_from(&path), Some(docs));
+    save_to(&path, &raw);
+    assert_eq!(load_from(&path), Some(raw));
 }
 
 #[test]
-fn history_keeps_per_app_folders_with_a_global_fallback_across_restarts() {
-    let root = tempfile::tempdir().expect("root");
-    let docs = root.path().join("docs");
-    let raw = root.path().join(OsString::from_vec(b"pics-\xff".to_vec()));
-    let mut memory = FolderMemory::default();
-    memory.record(normalize_app_id("org.gnome.Reco"), docs.clone());
-    memory.record(normalize_app_id(" org.mozilla.firefox "), raw.clone());
-    memory.record(normalize_app_id(""), raw.clone());
-
-    let reloaded = saved_and_reloaded(&memory);
-    assert_eq!(reloaded, memory);
-    assert_eq!(
-        reloaded.candidates(Some("org.gnome.Reco")),
-        [docs, raw.clone()]
-    );
-    assert_eq!(
-        reloaded.candidates(Some("org.mozilla.firefox")),
-        std::slice::from_ref(&raw)
-    );
-    assert_eq!(
-        reloaded.candidates(Some("com.example.Other")),
-        std::slice::from_ref(&raw)
-    );
-    assert_eq!(reloaded.candidates(None), [raw]);
-}
-
-#[test]
-fn app_history_is_bounded_and_keeps_the_most_recent_apps() {
-    let root = tempfile::tempdir().expect("root");
-    let mut memory = FolderMemory::default();
-    for index in 0..MAX_APP_ENTRIES {
-        memory.record(
-            Some(format!("app.{index}")),
-            root.path().join(format!("{index}")),
-        );
-    }
-    memory.record(Some("app.0".into()), root.path().join("again"));
-    memory.record(Some("app.new".into()), root.path().join("new"));
-
-    let reloaded = saved_and_reloaded(&memory);
-    let newest = root.path().join("new");
-    assert_eq!(
-        reloaded.candidates(Some("app.1")),
-        std::slice::from_ref(&newest)
-    );
-    assert_eq!(
-        reloaded.candidates(Some("app.0")),
-        [root.path().join("again"), newest]
-    );
+fn history_from_per_app_versions_keeps_its_last_folder() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(FILE_NAME);
+    fs::write(
+        &path,
+        "version = 1\nglobal = \"file:///srv/last\"\n\n[[apps]]\napp_id = \"com.google.Chrome\"\nuri = \"file:///srv/chrome\"\n",
+    )
+    .expect("history");
+    assert_eq!(load_from(&path), Some(PathBuf::from("/srv/last")));
 }
 
 #[test]
@@ -74,18 +41,7 @@ fn unreadable_history_starts_empty() {
         "version = 1\nglobal = \"https://example.com/folder\"\n",
     ] {
         fs::write(&path, contents).expect("history");
-        assert_eq!(load_from(&path), FolderMemory::default(), "{contents}");
-    }
-    assert_eq!(
-        load_from(&dir.path().join("missing.toml")),
-        FolderMemory::default()
-    );
-}
-
-#[test]
-fn untrusted_app_ids_are_not_remembered() {
-    for app_id in ["", "   ", "bad\napp", &"a".repeat(MAX_APP_ID_BYTES + 1)] {
-        assert_eq!(normalize_app_id(app_id), None, "{app_id:?}");
+        assert_eq!(load_from(&path), None, "{contents}");
     }
 }
 

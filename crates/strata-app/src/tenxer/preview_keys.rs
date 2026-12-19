@@ -30,6 +30,7 @@ const PASSES_THROUGH_PREVIEW: &[Command] = &[
     TEXT_RESET,
     SIDEBAR_FOCUS,
     TENXER_MODE,
+    OPEN_SHELF,
     UNDO,
     REDO,
     MEDIA_PLAY_PAUSE,
@@ -132,6 +133,10 @@ pub(super) fn in_preview(
     }
     if press.is(GO) && preview::has_top(app) && !preview::is_control_focus(at) {
         arm_default_chord(app, ChordKind::PreviewTop);
+        return Some(Outcome::Ran);
+    }
+    if press.is(SHELF) && !app.chooser.is_active() {
+        crate::shelf::arm(app, tx);
         return Some(Outcome::Ran);
     }
     if let Some(outcome) = archive_key(app, press, at, tx)

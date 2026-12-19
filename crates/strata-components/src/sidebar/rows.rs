@@ -291,7 +291,7 @@ fn activate<S: 'static>(ctx: &Ctx<'_, S>, el: El, handlers: RowHandlers) -> El {
             access(s).boxes.insert(laid_out.clone(), rect);
             tx.live_only();
         })
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let cancelled = access(s).cancelled_press.take();
             if !tx.by_keys() && cancelled.as_ref() == Some(&press_item) {
                 return;
@@ -806,7 +806,7 @@ fn device_action_button<S: 'static>(ctx: &Ctx<'_, S>, nav: &RowNav, spec: Action
         .keyboard_focus_only()
         .preserve_focus_on_press(true)
         .press_on_return()
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| press_emit(s, press_intent.clone(), tx))
+        .on_press(move |s: &mut S, tx: &mut Tx| press_emit(s, press_intent.clone(), tx))
         .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
             device_action_key(s, ev, tx, &action_key)
         })

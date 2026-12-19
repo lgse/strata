@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
+    ffi::OsStr,
     fs,
+    os::unix::ffi::OsStrExt as _,
     time::{Duration, Instant},
 };
 
 use rustix::io::Errno;
 
 use super::{
-    Presence, child_folders, destination_folder, folder, folder_was_deleted, presence,
+    Presence, child_folders, children, destination_folder, folder, folder_was_deleted, presence,
     writable_folder,
 };
 use crate::{
@@ -151,6 +153,38 @@ fn presence_folder_destination_writable_child_prefix_and_stalls()
     assert_eq!(listed("ind", false, 100), ["İndirilenler"]);
     assert_eq!(listed("ışı", false, 100), ["Işıklar"]);
     assert!(listed("", true, 2).len() <= 2);
+    // children() lists files beside the folders, says which a link leads to, and leaves
+    // out a name that text cannot spell.
+    fs::write(cf.path().join("donut.txt"), b"c")?;
+    fs::write(cf.path().join(OsStr::from_bytes(b"do\xff.txt")), b"c")?;
+    fs::write(cf.path().join(".dotfile"), b"c")?;
+    std::os::unix::fs::symlink(cf.path().join("donut.txt"), cf.path().join("done.txt"))?;
+    let both = |prefix, hidden| {
+        let mut found: Vec<_> = answer(children(cf.path(), prefix, hidden, 100))
+            .into_iter()
+            .map(|child| (child.name, child.folder))
+            .collect();
+        found.sort();
+        found
+    };
+    let named = |pairs: &[(&str, bool)]| -> Vec<(String, bool)> {
+        pairs.iter().map(|(n, f)| ((*n).to_owned(), *f)).collect()
+    };
+    assert_eq!(
+        both("do", false),
+        named(&[
+            ("Docs", true),
+            ("Downloads", true),
+            ("documents", true),
+            ("done.txt", false),
+            ("donut.txt", false),
+        ])
+    );
+    assert_eq!(
+        both(".dot", true),
+        named(&[(".dotfile", false), (".dotfiles", true)])
+    );
+    assert!(both(".dot", false).is_empty());
     let op = file_activity::begin(file_activity::OperationScope::default());
     let fence = op.fence([cf.path()]);
     assert!(listed("do", false, 100).is_empty());

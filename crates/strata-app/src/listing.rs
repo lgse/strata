@@ -10,7 +10,9 @@ use std::{
     rc::Rc,
 };
 
-use strata_components::contract::{Entry, EntryId, EntryKind, EntrySource, LinkTarget, ThumbKey};
+use strata_components::contract::{
+    Entry, EntryId, EntryKind, EntrySource, LinkTarget, ListEntry, ThumbKey,
+};
 use strata_core::{
     i18n::tr,
     model::{EntryKind as Kind, FileEntry, Location, MetadataValue, ViewPreferences},
@@ -104,6 +106,12 @@ fn kinds(entry: &FileEntry) -> (EntryKind, Described) {
         true => (kind, described.locked()),
         false => (kind, described),
     }
+}
+
+/// `entry` as a row of a list that is not one of the browser's own listings.
+pub(crate) fn list_entry(entry: &FileEntry, id: EntryId) -> ListEntry {
+    let icon = crate::entry_icon::entry_icon(entry);
+    ListEntry::new(id, entry.display_name.clone(), kinds(entry).0, icon)
 }
 
 pub(crate) struct Words([String; 8]);

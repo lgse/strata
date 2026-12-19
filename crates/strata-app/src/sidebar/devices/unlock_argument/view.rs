@@ -23,7 +23,7 @@ pub(super) fn waiting(look: &Look) -> El {
         CANCEL_KEY,
         Button::new(tr("Cancel"))
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(super::cancel)
+            .on_press(super::cancel)
             .build(kit),
     );
     let content = row()
@@ -56,7 +56,7 @@ pub(super) fn not_found(look: &Look) -> El {
         IconButton::new(look.icon(IconName::Close))
             .variant(IconButtonVariant::Ghost)
             .label(dismiss_label.clone())
-            .on_press_tx(super::dismiss)
+            .on_press(super::dismiss)
             .build(kit)
             .help(dismiss_label),
     );

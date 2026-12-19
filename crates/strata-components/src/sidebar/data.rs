@@ -253,6 +253,8 @@ pub enum Release {
     Eject,
     /// It can only unmount: "Unmount".
     Unmount,
+    /// Its drive can power off: "Safely Remove".
+    SafelyRemove,
 }
 
 /// An encrypted device's state, which names its lock button after its action.
@@ -526,6 +528,8 @@ pub struct DeviceLabels<'a> {
     pub eject: &'a str,
     /// The release button of a device that can only unmount.
     pub unmount: &'a str,
+    /// The release button of a device whose drive can power off.
+    pub safely_remove: &'a str,
     /// The lock button of a locked device.
     pub unlock: &'a str,
     /// The lock button of an unlocked device.
@@ -539,6 +543,7 @@ impl DeviceLabels<'_> {
         match release {
             Release::Eject => self.eject,
             Release::Unmount => self.unmount,
+            Release::SafelyRemove => self.safely_remove,
         }
     }
 }

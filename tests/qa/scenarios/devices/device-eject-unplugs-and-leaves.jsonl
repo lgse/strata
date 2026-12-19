@@ -1,12 +1,17 @@
-{"scenario":"device-eject-unplugs-and-leaves","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"session_bus":true,"volume_monitor":true,"setup":[{"fs":{"path":"$environment/media/stick","mkdir":true,"parents":true}},{"fs":{"path":"$environment/media/stick/photo-list.txt","write":"stick\n"}}],"quality":{"impact":3,"coverage":3,"criticality":4,"diagnostic":4,"score":33,"note":"Eject sends DriveEject without mount, drops row, leaves open folder; Unmount is device-mount-and-unmount; leave logic unit-tested"}}
+{"scenario":"device-eject-unplugs-and-leaves","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"session_bus":true,"volume_monitor":true,"variants":[{"id":"eject","vars":{"extra":"","release":"Eject","call":"DriveEject"}},{"id":"safely-remove","vars":{"extra":",\"can_eject\":false,\"can_stop\":true","release":"Safely Remove","call":"DriveStop"}}],"setup":[{"fs":{"path":"$environment/media/stick","mkdir":true,"parents":true}},{"fs":{"path":"$environment/media/stick/photo-list.txt","write":"stick\n"}}],"quality":{"impact":3,"coverage":4,"criticality":3,"diagnostic":4,"score":42,"note":"Eject button sends DriveEject, Safely Remove menu item DriveStop, no mount call; row goes, folder left; Unmount: device-mount-and-unmount"}}
 {"wait":{"panes":["$root"]},"message":"the fixture to be listed"}
-{"dbus_send":["--print-reply","--dest=org.strata.QaVolumeMonitor","/org/strata/QaVolumeMonitor","org.strata.QaVolumeMonitor.Add","string:{\"id\":\"stick\",\"name\":\"QA Stick\",\"root\":\"$environment/media/stick\",\"mounted\":true}"]}
+{"dbus_send":["--print-reply","--dest=org.strata.QaVolumeMonitor","/org/strata/QaVolumeMonitor","org.strata.QaVolumeMonitor.Add","string:{\"id\":\"stick\",\"name\":\"QA Stick\",\"root\":\"$environment/media/stick\",\"mounted\":true$extra}"]}
 {"wait":{"present":{"sidebar":"QA Stick"}},"message":"the mounted stick to be listed"}
 {"click":{"sidebar":"QA Stick"}}
 {"wait":{"entries":["photo-list.txt"],"dir":"stick"},"message":"clicking the mounted stick to open its root"}
-{"expect":{"absent":{"role":"button","name":"Unmount"}},"message":"an ejectable stick to offer Eject, not Unmount"}
-{"click":{"role":"button","name":"Eject"}}
-{"fs":{"path":"$environment/volume-monitor.calls","lines_equal":["DriveEject stick"]},"message":"Eject to eject the stick's drive, with no mount call first"}
-{"wait":{"absent":{"sidebar":"QA Stick"}},"message":"the ejected stick's row to go"}
-{"wait":{"directory":"home"},"message":"ejecting the open stick to send the browser Home"}
+{"expect":{"absent":{"role":"button","name":"Unmount"}},"message":"the stick to offer $release, not Unmount"}
+{"click":{"role":"button","name":"Eject"},"variants":["eject"]}
+{"expect":{"present":{"role":"button","name":"Safely Remove"}},"variants":["safely-remove"],"message":"a drive that powers off to offer Safely Remove on its row"}
+{"click":{"sidebar":"QA Stick"},"button":3,"variants":["safely-remove"]}
+{"wait":{"present":{"menu_item":"Safely Remove"}},"variants":["safely-remove"],"message":"the stick's context menu to offer Safely Remove"}
+{"settle":{"menu_item":"Safely Remove"},"variants":["safely-remove"]}
+{"click":{"menu_item":"Safely Remove"},"variants":["safely-remove"]}
+{"fs":{"path":"$environment/volume-monitor.calls","lines_equal":["$call stick"]},"message":"$release to call $call on the stick's drive, with no mount call first"}
+{"wait":{"absent":{"sidebar":"QA Stick"}},"message":"the released stick's row to go"}
+{"wait":{"directory":"home"},"message":"releasing the open stick to send the browser Home"}
 {"wait":{"absent":{"role":"button","name":"DEVICES"}},"message":"the DEVICES heading to go with the only device"}

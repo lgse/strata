@@ -6,12 +6,13 @@ use rune::{
 };
 use strata_kit::icons::IconName;
 
-use super::build::{Ctx, crumb_key, pressed_inside, route};
+use super::build::{Ctx, crumb_key, route};
 use super::data::{CRUMB_CHARS, Crumb, elide_middle};
 use super::drops;
 use super::intent::{LocationIntent, Via};
 use super::state::COPIED_FOR;
 use crate::contract::dnd::DropHover;
+use crate::suggestions::pressed_inside;
 
 const RING: f32 = 1.0;
 /// GTK's `.breadcrumb` button: 5 px padding inside its 1 px border.
@@ -262,7 +263,7 @@ fn ancestor_handlers<S: 'static>(cx: &Ctx<'_, S>, button: El, i: usize, id: &str
     let mut button = button
         .press_on_return()
         .on_hover_change(move |s: &mut S, over: bool, _: &mut Tx| access(s).hover_crumb(i, over))
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             emit(
                 s,
                 LocationIntent::Open {
@@ -322,7 +323,7 @@ fn copy_path_button<S: 'static>(cx: &Ctx<'_, S>, fade: Anim) -> El {
         .focus_ring(RING, 0.0, k.c.border_focus)
         .group_opacity(rest, 1.0)
         .opacity_motion(fade)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             access(s).show_copied(tx.clock());
             // A window at rest polls only at the wakes it asked for.
             tx.wake_at(tx.clock() + COPIED_FOR);
@@ -367,7 +368,7 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
         .gap(look.space.xxs)
         .items_center()
         .cursor(Cursor::Pointer)
-        .on_press_tx(opens_the_entry(cx));
+        .on_press(opens_the_entry(cx));
     let max_w = current_max_width(cx, n);
     if let Some(max_w) = max_w {
         name = name.max_w(max_w).min_w(0.0);

@@ -106,7 +106,7 @@ pub(crate) struct Held {
     /// The browser's events outran what is held: they were dropped, and the view is rebuilt.
     outran: bool,
     #[cfg_attr(
-        not(feature = "qa"),
+        not(any(test, feature = "qa")),
         expect(dead_code, reason = "only the QA backend's invariant reads it")
     )]
     since: u64,
@@ -158,7 +158,7 @@ impl Held {
         self.outran
     }
 
-    #[cfg(feature = "qa")]
+    #[cfg(any(test, feature = "qa"))]
     pub(crate) fn accounted(&self, (queued, waiting): (u64, u64)) -> bool {
         let kept = self.updates.len() as u64 + self.dropped == self.routed;
         kept && queued == self.since + self.routed + waiting
@@ -276,7 +276,7 @@ impl Tabs {
     }
 
     /// The hidden tabs, each with what is held for it.
-    #[cfg(feature = "qa")]
+    #[cfg(any(test, feature = "qa"))]
     pub(crate) fn held(&self) -> impl Iterator<Item = (TabKey, &Held)> {
         self.parked.iter().map(|(key, parked)| (*key, &parked.held))
     }

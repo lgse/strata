@@ -400,7 +400,7 @@ fn option(look: &Look, row_of: Row) -> El {
             .hover(kit.c.hover)
             .press(kit.c.pressed)
             .focus_ring(2.0, -2.0, kit.alpha(kit.c.border_focus, 0.6))
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| press(app, tx))
+            .on_press(move |app: &mut App, tx: &mut Tx| press(app, tx))
     } else {
         built.disabled(true).layer_opacity(0.5)
     };

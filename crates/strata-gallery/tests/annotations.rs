@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use rune::rune_json::Value;
 use rune::{Env, Runtime};
-use serde_json::Value;
 use strata_components::columns::keys::SUBTLE_BADGE;
 use strata_components::list_table::{ColumnId, SortDir};
 use strata_components::thumbnails::BADGE;

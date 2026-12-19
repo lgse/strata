@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use rune::accesskit::{Action, Live};
+use rune::rune_a11y::{Action, Live};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, PointerButton, Runtime, Tx};
 use strata_kit::look::Look;
 

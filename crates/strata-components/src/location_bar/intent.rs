@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use super::data::CompletionQuery;
 use crate::contract::dnd::{DropHover, Dropped};
+use crate::suggestions::CompletionQuery;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Via {
@@ -41,7 +41,7 @@ pub enum LocationIntent {
     /// Files were dropped on an ancestor crumb: transfer them into its folder.
     DropInto {
         id: String,
-        dropped: Dropped,
+        dropped: Box<Dropped>,
     },
     /// A drag's hover over an ancestor crumb changed.
     DropHover {

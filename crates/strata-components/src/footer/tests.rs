@@ -426,7 +426,7 @@ mod bar_layout {
         assert_eq!(
             (st.role(), st.label(), st.children().is_empty()),
             (
-                rune::accesskit::Role::Status,
+                rune::rune_a11y::Role::Status,
                 Some(count.text.as_str()),
                 true
             )
@@ -497,7 +497,7 @@ mod bar_layout {
             assert_eq!(
                 (node.role(), node.label(), node.children().is_empty()),
                 (
-                    rune::accesskit::Role::Status,
+                    rune::rune_a11y::Role::Status,
                     Some(indicator.accessible.as_str()),
                     true
                 )

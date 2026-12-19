@@ -303,7 +303,7 @@ fn strip_close(app: &App, chrome: &WindowChrome) -> Option<El> {
     }
     let look = &app.look;
     let close = header::action(look, IconName::Close, &app.window.labels.window.close)
-        .on_press_tx(|app: &mut App, tx: &mut Tx| {
+        .on_press(|app: &mut App, tx: &mut Tx| {
             on_window_action(app, WindowAction::Close, tx);
         })
         .build(&look.accent_icon_kit());
@@ -344,7 +344,7 @@ fn build_header_action(app: &App, button: &Button) -> El {
         None => header::action(look, icon, &face.name),
     };
     let action = action
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             commands::run(app, command, On::Focus, tx);
         })
         .build(&look.accent_icon_kit());
@@ -398,7 +398,7 @@ fn chooser_bar(app: &App, location: Option<El>) -> El {
     let close = buttons::on_return(
         "header-chooser-close".to_owned(),
         header::action(look, IconName::Close, &cancel_label)
-            .on_press_tx(|app: &mut App, tx: &mut Tx| {
+            .on_press(|app: &mut App, tx: &mut Tx| {
                 crate::chooser::cancel(app, tx);
             })
             .build(&look.accent_icon_kit()),
@@ -485,6 +485,10 @@ fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
                 .children(pills),
         ),
         (None, true) => header,
+    };
+    let header = match crate::shelf::counter(app) {
+        Some(counter) => header.action(counter),
+        None => header,
     };
     let header = match build_activity_indicator(app) {
         Some(activity) => header.action(activity),
@@ -638,7 +642,7 @@ pub(crate) fn files_boundary(app: &App) -> &'static str {
     }
 }
 
-/// Under the header: the sidebar, then the files.
+/// Under the header: the sidebar, then the files, then the shelf's drawer while it is open.
 fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     let body = col()
         .key("body")
@@ -670,7 +674,8 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .children(sidebar)
-        .child(files);
+        .child(files)
+        .children(crate::shelf::panel(app));
     body.child(beside)
 }
 

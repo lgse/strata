@@ -70,7 +70,7 @@ impl<'a> Header<'a> {
             let on_action = on_action.clone();
             self.window.push(
                 action(look, icon, label)
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| on_action(s, act, tx))
+                    .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, act, tx))
                     .build(&accent_kit)
                     .key(format!("{}-{suffix}", self.key))
                     .press_on_return(),
@@ -271,7 +271,7 @@ impl<'a> HeaderPill<'a> {
             .press(k.c.pressed)
             .focus_ring(2.0, -2.0, k.c.border_focus)
             .press_on_return()
-            .on_press_tx(on_press)
+            .on_press(on_press)
     }
 }
 

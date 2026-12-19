@@ -131,7 +131,7 @@ fn make_rt(
             if s.with_sibling {
                 let mut other = rune::el().key("other").size(s.width, 24.0).focusable(true);
                 if let Some(f) = s.on_other_press {
-                    other = other.on_press_tx(move |s: &mut Host, tx: &mut Tx| f(s, tx));
+                    other = other.on_press(move |s: &mut Host, tx: &mut Tx| f(s, tx));
                 }
                 col()
                     .w_full()

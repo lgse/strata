@@ -64,8 +64,8 @@ pub(crate) use preferences::{
 pub(crate) use preferences::{reload_omarchy, reload_overrides};
 pub(crate) use presence::window_shown;
 pub(crate) use siblings::{
-    all_browsers, live_update_preferences, register_formatting, share_settings, window_id,
-    window_later,
+    all_browsers, for_each_window, live_update_preferences, register_formatting, share_settings,
+    window_id, window_later,
 };
 use tabs::{Here, Tabs};
 
@@ -572,7 +572,7 @@ impl App {
     }
 }
 
-#[cfg(feature = "qa")]
+#[cfg(any(test, feature = "qa"))]
 pub(crate) fn hidden_tabs(app: &App) -> impl Iterator<Item = (TabKey, bool)> {
     let events = &app.window.events;
     let held = app.window.tabs.held();
@@ -611,7 +611,7 @@ pub(crate) fn saved_previewing(app: &App) -> bool {
 }
 
 /// Turns off motion for the host (`Offscreen::without_animations`), overriding `reduce_motion`.
-#[cfg(feature = "qa")]
+#[cfg(any(test, feature = "qa"))]
 pub(crate) fn disable_animations(app: &mut App) {
     app.window.animations_allowed = false;
     app.look.animations = false;
@@ -1082,6 +1082,12 @@ pub(crate) fn regroup(app: &mut App, tx: &mut Tx) {
 /// The id the components know the entry at `location` by.
 pub(crate) fn id_of(app: &App, location: &Location) -> EntryId {
     app.window.ids.of(location)
+}
+
+/// A new id that stands for no location: a row the components must tell apart from the listing's
+/// row for the same file.
+pub(crate) fn fresh_id(app: &App) -> EntryId {
+    app.window.ids.fresh()
 }
 
 /// The id the entry at `location` has been given, if any, without issuing one.

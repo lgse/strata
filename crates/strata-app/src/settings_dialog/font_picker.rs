@@ -381,7 +381,7 @@ fn toggle_button(
         ChoiceWidth::Roomy
     };
     let toggle =
-        choice_face(look, (title, current), (width, false, is_open)).on_press_tx(toggle_popover);
+        choice_face(look, (title, current), (width, false, is_open)).on_press(toggle_popover);
     buttons::open_on_down(
         toggle,
         |app: &App| app.settings_dialog.font_picker.open,
@@ -589,7 +589,7 @@ fn build_option_row(data: &FontListData, idx: usize) -> El {
         .label(label.clone())
         .checked(selected)
         .focus_selected(is_active)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             select_font(
                 app,
                 family_for_pick.clone(),

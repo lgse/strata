@@ -583,7 +583,7 @@ fn run_doc_sheet_and_image(mut h: Offscreen) {
         .nodes
         .iter()
         .find(|(_, n)| {
-            n.role() == rune::accesskit::Role::Image
+            n.role() == rune::rune_a11y::Role::Image
                 && n.author_id() == Some("preview-image-picture")
         })
         .and_then(|(_, n)| n.description().map(str::to_owned));

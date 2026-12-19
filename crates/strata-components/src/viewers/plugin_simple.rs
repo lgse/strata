@@ -532,7 +532,7 @@ fn build_copy_button<S: 'static>(
         .press(c.pressed)
         .focus_ring(2.0, 0.0, c.border_focus)
         .press_on_return()
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             if let Some(emit) = &emit_fn {
                 emit(s, PluginSimpleIntent::CopyValue(value.clone()), tx);
             }
@@ -609,7 +609,7 @@ fn build_action_button<S: 'static>(
     let emit_fn = intent.clone();
     let handler = act.action.handler.clone();
     let payload = act.action.payload.clone().unwrap_or(Value::Null);
-    btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+    btn.on_press(move |s: &mut S, tx: &mut Tx| {
         if let Some(emit) = &emit_fn {
             emit(
                 s,

@@ -942,15 +942,16 @@ impl Columns {
     }
 }
 
-#[cfg(feature = "qa")]
 impl Columns {
     /// The key of each column's entry list in the tree, the first column's first.
+    #[cfg(any(test, feature = "qa"))]
     pub(crate) fn list_keys(&self) -> Vec<String> {
         (0..)
             .map_while(|depth| self.state.column_key(depth))
             .collect()
     }
 
+    #[cfg(feature = "qa")]
     pub(crate) fn presented(&self) -> handover::Presented<'_> {
         let shown = (0..self.open())
             .filter_map(|depth| {

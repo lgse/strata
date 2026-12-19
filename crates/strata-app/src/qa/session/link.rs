@@ -37,7 +37,7 @@ pub(super) struct Frames {
 
 impl Frames {
     pub(super) fn record(&self, runtime: &rune::Runtime<App>) {
-        let tree = runtime.accessibility_json();
+        let tree = crate::host::offscreen::snapshot_json(runtime.accessibility_json());
         let drawn = stage::drawn_with_busy(
             &runtime.elements(),
             &runtime.state,

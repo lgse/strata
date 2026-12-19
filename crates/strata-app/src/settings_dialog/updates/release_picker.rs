@@ -412,7 +412,7 @@ fn toggle_button(
         return toggle;
     }
     buttons::open_on_down(
-        toggle.on_press_tx(toggle_popover),
+        toggle.on_press(toggle_popover),
         |app: &App| app.settings_dialog.updates.release_picker.open,
         open_popover,
     )
@@ -490,7 +490,7 @@ fn error_state(look: &Look, message: &str) -> El {
     let retry = action_surface(
         look,
         form_button(tr("Retry"))
-            .on_press_tx(retry_load)
+            .on_press(retry_load)
             .build(&look.kit),
     );
     col()
@@ -584,7 +584,7 @@ fn release_option(look: &Look, key: &str, choice: &ReleaseChoice, is_installed: 
         .label(name)
         .description(detail)
         .checked(is_installed)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             pick_release(app, choice.clone(), is_installed, tx);
         })
         .child(copy)

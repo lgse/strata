@@ -4,10 +4,10 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 
 use rune::{
-    Color, El, KeyEvent, LineCap, LiveRegion, Shape, Tx, canvas, col, el, icon, row, text,
-    text_input,
+    Color, El, HasPopup, KeyEvent, LineCap, LiveRegion, Shape, Tx, canvas, col, el, icon, row, text,
 };
-use rune_kit::{IconButton, IconButtonVariant, Spinner};
+use rune_kit::{IconButton, IconButtonVariant, Placement, Spinner};
+use strata_components::controls::text_field::text_input;
 use strata_components::{
     controls::form_check::FormCheck,
     dialog::{
@@ -15,6 +15,7 @@ use strata_components::{
         form::{self, EntryState},
         outline_button,
     },
+    suggestions::{SuggestionList, option_key},
 };
 use strata_core::i18n::{list, tr};
 use strata_desktop::keys::{
@@ -31,6 +32,7 @@ use super::{
     options::ChoiceControl,
     select::{IndexedSelect, SelectHandlers, build_indexed_select},
     state::{self, ActiveChooser},
+    suggest,
 };
 use crate::{
     App, buttons,
@@ -50,6 +52,8 @@ const DOWNLOAD_RING_CENTER: f32 = DOWNLOAD_RING_SIZE / 2.0;
 const DOWNLOAD_RING_TRACK_OPACITY: f32 = 0.2;
 const DOWNLOAD_RING_SEGMENTS: u16 = 48;
 const FILTER_KEY: &str = "chooser-filter";
+/// The Name field's frame, which its suggestions hang from.
+const NAME_FRAME_KEY: &str = "chooser-name-frame";
 const READ_ONLY_KEY: &str = "chooser-read-only";
 /// GTK's `.chooser-details` and `.chooser-actions` side padding.
 const PAD_X: f32 = 16.0;
@@ -91,6 +95,9 @@ pub(crate) fn build_footer(app: &App, frame: &mut crate::slots::Frame<'_, App>) 
     let active = app.chooser.active.as_ref()?;
     let look = &app.look;
     let details = build_details(active, look, frame.layer);
+    if name_suggestions_open(active) {
+        build_name_suggestions(active, look, frame);
+    }
     let actions = build_actions(active, look, shell::preferences(app).tenxer_mode);
     Some(
         col()
@@ -166,9 +173,33 @@ fn build_name_or_files(active: &ActiveChooser, look: &Look) -> Option<El> {
     Some(labeled_row(look, &tr("Files"), files))
 }
 
+fn name_suggestions_open(active: &ActiveChooser) -> bool {
+    active.has_name && active.name.focused && active.suggestions.is_open()
+}
+
+/// The typed name's suggestions. They open upwards: the footer is the window's bottom edge.
+fn build_name_suggestions(
+    active: &ActiveChooser,
+    look: &Look,
+    frame: &mut crate::slots::Frame<'_, App>,
+) {
+    let width = frame.cx.layout(NAME_FRAME_KEY).map_or(0.0, |rect| rect[2]);
+    SuggestionList::new(
+        NAME_KEY,
+        NAME_FRAME_KEY,
+        active.suggestions.model(),
+        suggest::choose,
+    )
+    .label(tr("Name"))
+    .placement(Placement::TopStart)
+    .width(width)
+    .build(look, frame.layer);
+}
+
 fn build_name_input(active: &ActiveChooser, look: &Look) -> El {
     let kit = &look.kit;
     let invalid = active.name_error.is_some();
+    let suggesting = name_suggestions_open(active);
     let ink = if invalid && kit.invalid_text {
         kit.c.danger.fg
     } else {
@@ -187,14 +218,31 @@ fn build_name_input(active: &ActiveChooser, look: &Look) -> El {
         .shrink()
         .min_w(0.0)
         .invalid(invalid)
+        .has_popup(HasPopup::Listbox)
+        .expanded(suggesting)
         .on_edit(|app: &mut App| &mut app.chooser.active.as_mut().expect("chooser name edit").name)
-        .on_input_change(|app: &mut App, _: &mut Tx| state::name_changed(app))
+        .on_input_change(|app: &mut App, _: &mut Tx| {
+            state::name_changed(app);
+            suggest::edited(app);
+        })
+        .on_input_selection(|app: &mut App, _: &mut Tx| suggest::caret_moved(app))
+        .chain_on_focus_change(|app: &mut App, focused, _: &mut Tx| {
+            if !focused {
+                suggest::blurred(app);
+            }
+        })
         .on_input_key(on_name_key);
     if let Some(error) = &active.name_error {
         input = input.description(error.clone());
     }
+    if suggesting {
+        let highlighted = active.suggestions.model().highlighted();
+        input = input
+            .controls(format!("{NAME_KEY}-suggestions"))
+            .active_descendant(highlighted.map_or_else(String::new, |i| option_key(NAME_KEY, i)));
+    }
     let inner = row()
-        .key("chooser-name-frame")
+        .key(NAME_FRAME_KEY)
         .items_center()
         .min_w(0.0)
         .child(input);
@@ -215,7 +263,7 @@ fn on_name_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let at = Situation::of(app, tx);
     let press = commands::read(app, ev, &at, tx).untyped();
-    if super::keys::name_tab(app, &press, &at, tx) {
+    if suggest::key(app, &press, tx) || super::keys::name_tab(app, &press, &at, tx) {
         return true;
     }
     let action: fn(&mut App, &mut Tx) = if press.is(ENTER) {

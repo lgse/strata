@@ -206,7 +206,7 @@ fn build_error_action_bar(look: &Look, plugin_id: &str, traceback: &str) -> El {
     if !traceback.trim().is_empty() {
         let copied = traceback.to_owned();
         let copy_btn = form_button(tr("Copy traceback"))
-            .on_press_tx(move |app: &mut App, _: &mut Tx| {
+            .on_press(move |app: &mut App, _: &mut Tx| {
                 app.clipboard.write_text(&copied);
             })
             .build(&look.kit);
@@ -217,7 +217,7 @@ fn build_error_action_bar(look: &Look, plugin_id: &str, traceback: &str) -> El {
     }
     let pid = plugin_id.to_owned();
     let reload_btn = form_button(tr("Reload"))
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             crate::plugins::service(app).reload_plugin(&pid);
         })
         .build(&look.kit);
@@ -268,7 +268,7 @@ fn build_behavior_section(
     if has_overrides {
         let pid = id.clone();
         let reset_btn = form_button(tr("Reset to defaults"))
-            .on_press_tx(move |app: &mut App, _: &mut Tx| {
+            .on_press(move |app: &mut App, _: &mut Tx| {
                 crate::plugins::service(app).reset_settings(&pid);
                 app.settings_dialog.plugins.prune_transient_fields();
                 super::sync_selected_plugin_state(app);
@@ -663,7 +663,7 @@ fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>) -> El {
         .build(&entry_kit(kit))
         .key(format!("{}-draft", spec.element_prefix));
     let add_btn = form_button(tr("Add"))
-        .on_press_tx(move |app: &mut App, _: &mut Tx| add_handler(app))
+        .on_press(move |app: &mut App, _: &mut Tx| add_handler(app))
         .build(kit);
     row()
         .w_full()
@@ -818,7 +818,7 @@ fn render_object_list_row(
     let add_path = spec.path.clone();
     let add_fields = item_fields.to_vec();
     let add_btn = form_button(tr("Add entry"))
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             mutate_array_at_path(app, &add_path, |items| {
                 items.push(Value::Object(default_object_for_fields(&add_fields)));
             });

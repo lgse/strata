@@ -816,7 +816,7 @@ fn render_info_row<S: 'static>(
                 .press(c.pressed)
                 .focus_ring(2.0, 0.0, c.border_focus)
                 .press_on_return()
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     if let Some(emit) = &intent {
                         emit(s, LuauViewIntent::CopyText(val.clone()), tx);
                     }

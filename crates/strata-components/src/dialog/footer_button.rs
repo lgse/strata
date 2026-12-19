@@ -71,7 +71,7 @@ pub fn icon_button<S: 'static>(
     Button::new(label.clone())
         .variant(ButtonVariant::Ghost)
         .label_with(move |_, _| icon(art, ICON_GLYPH).key("icon").color(ink))
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .build(kit)
         .help(label)
         .hover(Color::TRANSPARENT)
@@ -158,7 +158,7 @@ pub(super) fn build<S: 'static>(look: &Look, spec: FooterButton<S>) -> El {
                 .shrink()
         });
     button = match spec.on_press {
-        Some(f) => button.on_press_tx(move |s: &mut S, tx: &mut Tx| f(s, tx)),
+        Some(f) => button.on_press(move |s: &mut S, tx: &mut Tx| f(s, tx)),
         None => button.disabled(true),
     };
     let built = button

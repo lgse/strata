@@ -813,8 +813,8 @@ impl<S: 'static> Collection<S> {
 
 fn header_and_empty<S>(cfg: &Config<S>, s: &S, len: usize) -> (Option<El>, Option<El>) {
     let empty = cfg.empty.as_ref().filter(|_| len == 0).and_then(|f| f(s));
-    if empty.is_some() && cfg.empty_covers_header {
-        // An empty header keeps the list's place in the tree, and with it the focus.
+    if empty.is_some() && cfg.empty_covers_header && cfg.header.is_some() {
+        // Only replace an existing header: adding a wrapper would move focus off the grid.
         return (Some(col()), empty);
     }
     (cfg.header.as_ref().and_then(|f| f(s)), empty)
@@ -824,9 +824,11 @@ fn attach_pointer_handlers<S: 'static>(el: El, cfg: &Rc<Config<S>>) -> El {
     let drag_cfg = cfg.clone();
     let secondary_cfg = cfg.clone();
     let move_cfg = cfg.clone();
+    // `touch_drag_axis(true)`: a vertical touch swipe pans the viewport instead of this drag.
     let mut el = el
         .pointer_buttons([PointerButton::Middle])
         .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))
+        .touch_drag_axis(true)
         .on_secondary_press_local(move |s: &mut S, e, tx| {
             route::on_secondary(&secondary_cfg, s, e, tx)
         })
@@ -907,6 +909,7 @@ fn wrap_with_header<S: 'static>(
     let header_box = col()
         .w_full()
         .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))
+        .touch_drag_axis(true)
         .on_layout_tx(move |s: &mut S, r, tx| {
             (header_cfg.get_mut)(s).1.header.set(Rect::from(r));
             tx.live_only();

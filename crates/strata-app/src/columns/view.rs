@@ -180,6 +180,7 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
         marks
     };
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = crate::shelf::with_marks(app, id, marks);
     let mut marks = crate::motion::with_marks(app, id, marks);
     if let Some(column) = app.columns.annotatable_shown(depth)
         && let Some(item) = crate::plugins::annotations::ui::item_for_id(app, column, id)

@@ -3,8 +3,9 @@
 {"wait":{"entry":"photo.png","dir":"$root"},"message":"the generated photo"}
 {"select":{"entry":"photo.png","dir":"$root"}}
 {"wait":{"preview":"photo.png"},"message":"the image preview"}
-{"expect":{"blank":{"target":{"preview":true},"at":["50%",-30]}},"message":"the blank preview point lands on a control"}
-{"click":{"preview":true},"at":["50%",-30]}
+{"wait":{"present":{"role":"image","name":"photo.png","within":{"preview":true}}},"message":"the image has loaded before targeting the blank padding"}
+{"expect":{"blank":{"target":{"preview":true},"at":["50%",-6]}},"message":"the blank preview point lands on a control"}
+{"click":{"preview":true},"at":["50%",-6]}
 {"settle":{"pane":"$root"}}
 {"expect":{"selected":["photo.png"],"dir":"$root"}}
 {"expect":{"preview":"photo.png"}}
@@ -13,6 +14,7 @@
 {"wait":{"all":[{"preview":null},{"selected":[],"dir":"$root"}]},"message":"the same click outside the image dismisses it and clears the file selection"}
 {"select":{"entry":"photo.png","dir":"$root"}}
 {"wait":{"preview":"photo.png"},"message":"a normal file click opens the image again"}
+{"wait":{"present":{"role":"image","name":"photo.png","within":{"preview":true}}},"message":"the image has loaded before targeting the blank padding"}
 {"wait":{"entry":"readme.md","dir":"$root"},"message":"the entry 'readme.md' in '$root' to appear"}
-{"drag":{"from":{"preview":true},"from_at":["50%",-30],"to":{"entry":"readme.md","dir":"$root"}}}
+{"drag":{"from":{"preview":true},"from_at":["50%",-6],"to":{"entry":"readme.md","dir":"$root"}}}
 {"wait":{"selected":{"contains":["readme.md"],"excludes":["photo.png"]},"dir":"$root"},"message":"a plain marquee from the preview to replace the selection"}

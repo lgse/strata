@@ -34,7 +34,7 @@ impl<S: 'static> ColorPicker<S> {
             .variant(ButtonVariant::Ghost)
             .label_with(move |_, _| swatch)
             .disabled(self.disabled)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 if get_mut_press(s).is_open() {
                     w.close(s, false, tx);
                 } else {
@@ -95,7 +95,7 @@ impl<S: 'static> ColorPicker<S> {
             if !self.words.done.is_empty() {
                 let done = Button::new(self.words.done.as_ref())
                     .variant(ButtonVariant::Submit)
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
                         confirm.confirm(s, tx);
                     })
                     .build(k)

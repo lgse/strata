@@ -1,0 +1,14 @@
+{"scenario":"foreign-drop-lands-beside-open-text-field","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"variants":[{"id":"filter"},{"id":"location"},{"id":"rename"}],"session_bus":true,"host":"session"}
+{"fs":{"path":"$environment/dropped.txt","write":"dropped\n"}}
+{"key":"ctrl+f","variants":["filter"]}
+{"type":"spr","variants":["filter"]}
+{"wait":{"present":{"search_result":"spreadsheet.csv"}},"message":"the filter to list 'spreadsheet.csv' while its field stays open","variants":["filter"]}
+{"key":"ctrl+l","variants":["location"]}
+{"wait":{"field":{"name":"Location (Ctrl+L)","focused":true}},"message":"the location editor to take focus","variants":["location"]}
+{"select":{"entry":"todo.txt"},"variants":["rename"]}
+{"key":"F2","variants":["rename"]}
+{"wait":{"field":{"name":"Rename","focused":true}},"message":"the rename editor to take focus","variants":["rename"]}
+{"foreign":{"paths":["$environment/dropped.txt"]},"as":"foreign","message":"the external drag source"}
+{"drag":{"from":{"kept":"foreign"},"to":{"sidebar":"Home"}},"steps":8}
+{"foreign_label":"Foreign drag finished","message":"the external drag protocol to finish"}
+{"fs":{"path":"$home/dropped.txt","text":"dropped\n"},"message":"the external drop on Home to copy the file while a text field is open"}

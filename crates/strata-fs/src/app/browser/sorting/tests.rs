@@ -57,7 +57,13 @@ fn staged_sort_worker_stale_filtering_failure_orphan_and_background_publish() {
         } else {
             browser.finish_staged_sort(task(RequestId(1)), vec![batch_entry("stale")]);
         }
-        assert!(events.borrow().is_empty() && browser.column_snapshot(0).expect("ok").loading);
+        // The stale worker publishes nothing: the monitor's removal notice is all there is.
+        let removed = batch_entry("removed").location;
+        assert!(matches!(
+            events.borrow().as_slice(),
+            [BrowserEvent::ExternalItemRemoved { location }] if *location == removed
+        ));
+        assert!(browser.column_snapshot(0).expect("ok").loading);
         browser.finish_staged_sort(
             task(RequestId(2)),
             vec![batch_entry("kept"), batch_entry("removed")],

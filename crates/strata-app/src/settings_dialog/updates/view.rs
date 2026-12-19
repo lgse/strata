@@ -229,7 +229,7 @@ fn check_status_row(
 
     let action = form_button(presentation.button_label)
         .disabled(presentation.button_disabled)
-        .on_press_tx(on_action_press)
+        .on_press(on_action_press)
         .build(&look.kit);
     let action = check_surface(look, action);
     let summary = status_summary_row(ctx, copy, buttons::on_return(ACTION_BUTTON_KEY, action));

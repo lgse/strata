@@ -69,6 +69,9 @@ pub(super) fn toggle_panel(
     depth: Option<usize>,
     tx: &mut Tx,
 ) {
+    if uncover(app, tx) {
+        return;
+    }
     let active = app.preview.enabled || app.preview.reserves_column_space(app);
     if active {
         app.preview.reserve_columns = false;
@@ -79,7 +82,22 @@ pub(super) fn toggle_panel(
     }
 }
 
+/// A preview command while the shelf's drawer has the slot takes the slot back. A preview that
+/// was only hidden under the drawer shows again, and that is all a toggle does then: `true`.
+pub(super) fn uncover(app: &mut App, tx: &mut Tx) -> bool {
+    if !layout::covered(app) {
+        return false;
+    }
+    let hidden = app.preview.enabled || app.preview.reserves_column_space(app);
+    crate::shelf::close(app, tx);
+    layout::sync_column_width_cap_cached(app);
+    hidden
+}
+
 pub(super) fn toggle(app: &mut App, entry: Option<FileEntry>, depth: Option<usize>, tx: &mut Tx) {
+    if uncover(app, tx) {
+        return;
+    }
     if app.preview.enabled {
         close(app, tx);
         return;

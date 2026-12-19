@@ -42,7 +42,7 @@ color.bg_base = "#101018"
 
 ## Settings that are gone
 
-Rune draws Strata's window itself, through the GPU (wgpu), so two settings for GTK's
+Rune draws Strata's window itself, using Vulkan or its CPU fallback, so two settings for GTK's
 renderers have nothing left to control. Strata ignores a saved value and removes it on the
 next save.
 

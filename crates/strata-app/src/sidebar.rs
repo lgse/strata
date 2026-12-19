@@ -702,9 +702,10 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         return None;
     }
     let (pinned, devices) = (tr("PINNED"), tr("DEVICES"));
-    let [eject, unmount, unlock, lock, releasing] = [
+    let [eject, unmount, safely_remove, unlock, lock, releasing] = [
         "Eject",
         "Unmount",
+        "Safely Remove",
         "Unlock",
         "Lock",
         "Writing data to the drive. Do not unplug it.",
@@ -723,6 +724,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
             device: DeviceLabels {
                 eject: &eject,
                 unmount: &unmount,
+                safely_remove: &safely_remove,
                 unlock: &unlock,
                 lock: &lock,
                 releasing: &releasing,

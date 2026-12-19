@@ -370,11 +370,12 @@ pub(crate) fn invalid_argument<T>(message: impl Into<String>) -> Result<T, Porta
     Err(PortalError::InvalidArgument(message.into()))
 }
 
+/// The folder a request opens in: the one accepted last, then the application's hint.
 pub(crate) async fn accessible_folder(
+    remembered: Option<PathBuf>,
     suggestion: Option<PathBuf>,
-    remembered: Vec<PathBuf>,
 ) -> PathBuf {
-    let candidates = suggestion.into_iter().chain(remembered).collect();
+    let candidates = remembered.into_iter().chain(suggestion).collect();
     glib::future_with_timeout(PATH_IO_TIMEOUT, first_accessible_folder(candidates))
         .await
         .unwrap_or_else(|_| default_save_folder())
@@ -404,7 +405,7 @@ pub(crate) async fn save_file_suggestion(
     current_file: Option<PathBuf>,
     current_folder: Option<PathBuf>,
     current_name: Option<String>,
-    remembered: Vec<PathBuf>,
+    remembered: Option<PathBuf>,
 ) -> (PathBuf, Option<OsString>) {
     let fallback = (default_save_folder(), None);
     glib::future_with_timeout(
@@ -419,19 +420,22 @@ async fn resolve_save_file_suggestion(
     current_file: Option<PathBuf>,
     current_folder: Option<PathBuf>,
     current_name: Option<String>,
-    remembered: Vec<PathBuf>,
+    remembered: Option<PathBuf>,
 ) -> (PathBuf, Option<OsString>) {
     if let Some(file) = current_file {
         return match suggested_file(&file).await {
             Some(suggestion) => suggestion,
-            None => (first_accessible_folder(remembered).await, None),
+            None => (
+                first_accessible_folder(remembered.into_iter().collect()).await,
+                None,
+            ),
         };
     }
     let name = current_name
         .as_deref()
         .filter(|name| validate_basename(name).is_ok())
         .map(OsString::from);
-    let candidates = current_folder.into_iter().chain(remembered).collect();
+    let candidates = remembered.into_iter().chain(current_folder).collect();
     (first_accessible_folder(candidates).await, name)
 }
 

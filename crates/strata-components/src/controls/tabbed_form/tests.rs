@@ -68,7 +68,7 @@ fn view(h: &Host, _: &mut Cx<Host>) -> El {
         .label("Save")
         .size(60.0, 20.0)
         .focusable(true)
-        .on_press_tx(|h: &mut Host, tx: &mut Tx| {
+        .on_press(|h: &mut Host, tx: &mut Tx| {
             if h.name.text.is_empty() {
                 h.tabs.show_error(0, "name", tx);
             }

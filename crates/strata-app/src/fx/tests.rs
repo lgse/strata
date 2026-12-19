@@ -3,9 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use rune::{
-    App as RuneApp, AppSpec, Cx, El, Tx,
+    App as RuneApp, AppSpec, CpuFirst, Cx, El, Tx,
     color::hex,
-    compose::{Compositor, Frame},
+    compose::{Compositor, CpuFrame, Frame},
     effect, el,
     render::{Instance, KIND_EFFECT, NO_CLIP},
 };
@@ -130,18 +130,31 @@ fn decode_layer_validation_marks_hidpi_contrast_and_theme_colors() {
     assert!(warm[0] > warm[2] && cool[2] > cool[0]);
 }
 
+#[derive(Debug, PartialEq)]
+enum Paint {
+    Cpu,
+    Gpu { active: bool, animating: bool },
+}
+
 struct Spy<S> {
     inner: FxCompositor<S>,
-    hist: Arc<Mutex<Vec<(bool, bool)>>>,
+    hist: Arc<Mutex<Vec<Paint>>>,
 }
 
 impl<S: 'static> Compositor<S> for Spy<S> {
     fn render(&mut self, f: &mut Frame<'_, S>) {
         self.inner.render(f);
-        self.hist
-            .lock()
-            .unwrap()
-            .push((self.draws_own(), self.animating()));
+        self.hist.lock().unwrap().push(Paint::Gpu {
+            active: self.draws_own(),
+            animating: self.animating(),
+        });
+    }
+    fn supports_cpu(&self) -> bool {
+        self.inner.supports_cpu()
+    }
+    fn render_cpu(&mut self, f: &mut CpuFrame<'_, S>) {
+        self.inner.render_cpu(f);
+        self.hist.lock().unwrap().push(Paint::Cpu);
     }
     fn animating(&self) -> bool {
         <FxCompositor<S> as Compositor<S>>::animating(&self.inner)
@@ -185,8 +198,7 @@ fn toggle_scene(state: &(bool, u32), _: &mut Cx<(bool, u32)>) -> El {
     root
 }
 
-#[test]
-fn headless_gpu_compositor_renders_effects_and_flushes_to_idle() {
+fn render_transition(mode: CpuFirst) -> Vec<Paint> {
     let dir = tempfile::tempdir().unwrap();
     let hist = Arc::new(Mutex::new(Vec::new()));
     let out = dir.path().join("frames").to_string_lossy().into_owned();
@@ -194,6 +206,7 @@ fn headless_gpu_compositor_renders_effects_and_flushes_to_idle() {
         poll: Some(toggle_poll),
         ..AppSpec::new("fx-transition", (240.0, 180.0), || (true, 0), toggle_scene)
     })
+    .cpu_first(mode)
     .compositor(Spy {
         inner: FxCompositor::new(),
         hist: Arc::clone(&hist),
@@ -208,10 +221,34 @@ fn headless_gpu_compositor_renders_effects_and_flushes_to_idle() {
     ])
     .run();
 
-    let rec = hist.lock().unwrap();
+    std::mem::take(&mut *hist.lock().unwrap())
+}
+
+#[test]
+fn headless_gpu_compositor_renders_effects_and_flushes_to_idle() {
+    let rec = render_transition(CpuFirst::Off);
+    assert_eq!(
+        rec.first(),
+        Some(&Paint::Gpu {
+            active: true,
+            animating: true
+        })
+    );
+    let idle = Paint::Gpu {
+        active: false,
+        animating: false,
+    };
     assert!(
-        rec.first().copied() == Some((true, true))
-            && rec.len() >= 3
-            && rec[1..].iter().all(|&s| s == (false, false))
+        rec.len() >= 3 && rec[1..].iter().all(|p| *p == idle),
+        "{rec:?}"
+    );
+}
+
+#[test]
+fn cpu_only_paints_through_effect_transitions_without_starting_vulkan() {
+    let rec = render_transition(CpuFirst::Only);
+    assert!(
+        rec.len() >= 3 && rec.iter().all(|p| *p == Paint::Cpu),
+        "{rec:?}"
     );
 }

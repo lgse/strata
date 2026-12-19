@@ -809,7 +809,7 @@ fn secret_toggle_button(look: &Look, state_key: &str, element_key: &str, reveale
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(tip.clone())
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             let secrets = &mut app.settings_dialog.plugins.revealed_secrets;
             if !secrets.remove(&sk) {
                 secrets.insert(sk.clone());
@@ -849,7 +849,7 @@ pub(super) fn keyed_choice_menu(
     let id_check = spec.id.clone();
     let first_press = first_opt_key.clone();
     let first_down = first_opt_key;
-    let toggle = face.on_press_tx(move |app: &mut App, tx: &mut Tx| {
+    let toggle = face.on_press(move |app: &mut App, tx: &mut Tx| {
         toggle_choice_popup(app, &id_press, &first_press, tx);
     });
     let toggle = buttons::open_on_down(
@@ -1009,7 +1009,7 @@ fn build_choice_option(look: &Look, key: &str, opt: &ChoiceOption, anchor_key: &
     .role("menuitemradio")
     .label(opt.label.clone())
     .checked(opt.selected)
-    .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+    .on_press(move |app: &mut App, tx: &mut Tx| {
         app.settings_dialog.plugins.close_popovers();
         on_pick(app, tx);
         tx.focus(anchor.clone(), true);
@@ -1094,7 +1094,7 @@ pub(super) fn icon_action_button(look: &Look, spec: IconActionSpec) -> El {
                 .color(ink)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
     buttons::on_return(spec.key, btn)
 }
 

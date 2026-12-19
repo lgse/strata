@@ -3,7 +3,7 @@
 use std::cell::{Cell as StdCell, RefCell};
 use std::rc::Rc;
 
-use rune::accesskit::{Action, Role, SortDirection};
+use rune::rune_a11y::{Action, Role, SortDirection};
 use rune::runtime::ElementInfo;
 use rune::{
     Cursor, Cx, El, Env, GesturePhase, Key, KeyEvent, Runtime, ScrollSpec, WheelEvent, col, el,
