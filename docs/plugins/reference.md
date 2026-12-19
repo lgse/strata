@@ -614,7 +614,7 @@ When an interactive control or event supplies dynamic `event_data`, Strata merge
 | `ui.stack` | `children?: ViewNode[]` | Layered container for overlapping children (combine with `x`, `y` positioning). |
 | `ui.box` | `children?: ViewNode[]` | Styled vertical container wrapper. |
 | `ui.scroll` | `axis?: "vertical" \| "horizontal" \| "both"`, `children?: ViewNode[]` | `axis` defaults to `"vertical"`. Renders native Strata overlay scrollbars. |
-| `ui.grid` | `columns?: number`, `row_gap?: number`, `col_gap?: number`, `children?: ViewNode[]` | `columns` defaults to `2` (min `1`), equal-fraction tracks (`1fr`). `row_gap` / `col_gap` default to `look.space.sm`. |
+| `ui.grid` | `columns?: number`, `row_gap?: number`, `col_gap?: number`, `children?: ViewNode[]` | `columns` defaults to `2` and is clamped to `1..=64`, equal-fraction tracks (`1fr`). `row_gap` / `col_gap` default to `look.space.sm`. |
 | `ui.spacer` | `flex?: number` | `flex` defaults to `1.0` (clamped `>= 0.0`). |
 
 #### Display & preview primitives (11)

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use rune::{Cx, El, Env, ImageCache, Key, KeyEvent, Mods, Runtime, TextEdit, col, text_input};
 use serde_json::json;
 use strata_kit::look::Look;
+use strata_kit::theme::Rgba8;
 use strata_plugin_ir::{
     ActionBinding, ActionRef, BadgeTone, ButtonVariant, CanvasOp, CanvasPoint, ChoiceOption,
     EdgeInsets, IconSource, ImageFit, ImageSource, NodeProps, NodeStyle, ScrollAxis, SliderTick,
@@ -107,12 +108,18 @@ fn semantic_color_tokens_follow_theme_and_parse_data_viz_colors() {
         resolve_color("bg_base", &light)
     );
 
-    let hex = resolve_color("#ff880080", &dark).expect("valid 8-digit hex");
-    assert!((hex.r - 1.0).abs() < 1e-3 && (hex.a - 128.0 / 255.0).abs() < 1e-3);
-
-    let rgba = resolve_color("rgba(10, 20, 30, 0.5)", &dark).expect("valid rgba()");
-    assert!((rgba.b - 30.0 / 255.0).abs() < 1e-3 && (rgba.a - 0.5).abs() < 1e-3);
-    assert!(resolve_color("not_a_token", &dark).is_none());
+    let literal = |token: &str| resolve_color(token, &dark).map(Rgba8::from_color);
+    let translucent = |r, g, b, a| Some(Rgba8 { r, g, b, a });
+    assert_eq!(literal("#ff880080"), translucent(0xff, 0x88, 0x00, 0x80));
+    assert_eq!(literal("#808080"), Some(Rgba8::rgb(0x80, 0x80, 0x80)));
+    assert_eq!(literal("#f80"), Some(Rgba8::rgb(0xff, 0x88, 0x00)));
+    assert_eq!(
+        literal("rgba(10, 20, 30, 0.5)"),
+        translucent(10, 20, 30, 128)
+    );
+    for unknown in ["not_a_token", "red", "#a\u{e9}123", "#12345", "rgb(1, 2)"] {
+        assert_eq!(literal(unknown), None, "{unknown}");
+    }
 
     assert!(resolve_named_icon("puzzle", &dark).is_some());
     assert!(resolve_named_icon("zoom-in", &dark).is_some());
@@ -1066,6 +1073,16 @@ fn extreme_and_non_finite_numeric_inputs_render_without_panic() {
                 disabled: false,
                 on_change: None,
             },
+            ViewNode::Grid {
+                props: props_with_key("grid-wild"),
+                columns: u32::MAX,
+                row_gap: Some(f32::NAN),
+                col_gap: Some(f32::INFINITY),
+                children: vec![ViewNode::Spacer {
+                    props: NodeProps::default(),
+                    flex: f32::NAN,
+                }],
+            },
             ViewNode::Canvas {
                 props: props_with_key("cv-wild"),
                 width: 120.0,
@@ -1096,19 +1113,8 @@ fn extreme_and_non_finite_numeric_inputs_render_without_panic() {
     };
 
     let rt = mount(node, true);
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some("sl-wild"))
-    );
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some("nf-wild"))
-    );
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some("cv-wild"))
-    );
+    let mounted: Vec<_> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+    for key in ["sl-wild", "nf-wild", "grid-wild", "cv-wild"] {
+        assert!(mounted.iter().any(|k| k == key), "{key}");
+    }
 }

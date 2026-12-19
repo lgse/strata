@@ -44,7 +44,7 @@ use controls::{
     render_toggle,
 };
 use state::{
-    MAX_IMAGE_DIMENSION, MAX_IMAGE_RGBA_BYTES, node_key, plugin_image_limits,
+    MAX_GRID_COLUMNS, MAX_IMAGE_DIMENSION, MAX_IMAGE_RGBA_BYTES, node_key, plugin_image_limits,
     validate_encoded_image, validate_rgba_buffer,
 };
 use style::{apply_node_style, surface_fit, text_style_for};
@@ -278,7 +278,8 @@ fn render_layout<S: 'static>(
             col_gap,
             children,
         } => {
-            let tracks = vec![GridTrack::new(0.0, 1.0); (*columns).max(1) as usize];
+            let columns = (*columns).clamp(1, MAX_GRID_COLUMNS) as usize;
+            let tracks = vec![GridTrack::new(0.0, 1.0); columns];
             let rg = row_gap
                 .filter(|v| v.is_finite())
                 .unwrap_or(look.space.sm)

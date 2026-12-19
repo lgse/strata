@@ -6,6 +6,7 @@ use std::sync::{Mutex, OnceLock};
 use rune::{Color, El, Family, Icon, SurfaceFit, TextStyle};
 use strata_kit::icons::{IconName, catppuccin, lucide};
 use strata_kit::look::Look;
+use strata_kit::theme::Rgba8;
 use strata_plugin_ir::{
     Align as NodeAlign, BadgeTone, EdgeInsets, FontWeight, ImageFit, Justify, NodeStyle,
 };
@@ -23,10 +24,17 @@ pub fn resolve_color(token: &str, look: &Look) -> Option<Color> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.starts_with('#') {
-        return parse_hex_color(trimmed);
-    }
-    resolve_semantic_token(trimmed, look).or_else(|| parse_rgb_function(trimmed))
+    resolve_semantic_token(trimmed, look).or_else(|| literal_color(trimmed))
+}
+
+/// Only the documented literal forms, so a CSS colour name never shadows a semantic token.
+fn literal_color(raw: &str) -> Option<Color> {
+    let lower = raw.to_ascii_lowercase();
+    let literal = lower.starts_with('#') || lower.starts_with("rgb(") || lower.starts_with("rgba(");
+    literal
+        .then(|| Rgba8::parse(raw))
+        .flatten()
+        .map(Rgba8::color)
 }
 
 fn resolve_semantic_token(token: &str, look: &Look) -> Option<Color> {
@@ -67,80 +75,6 @@ fn resolve_semantic_token(token: &str, look: &Look) -> Option<Color> {
         "transparent" | "none" => Some(Color::TRANSPARENT),
         "white" => Some(c.white),
         "black" => Some(c.black),
-        _ => None,
-    }
-}
-
-fn parse_hex_color(raw: &str) -> Option<Color> {
-    let hex = raw.strip_prefix('#')?;
-    let bytes = match hex.len() {
-        3 => {
-            let r = parse_hex_nibble(hex.as_bytes()[0])?;
-            let g = parse_hex_nibble(hex.as_bytes()[1])?;
-            let b = parse_hex_nibble(hex.as_bytes()[2])?;
-            [r * 17, g * 17, b * 17, 255]
-        }
-        4 => {
-            let r = parse_hex_nibble(hex.as_bytes()[0])?;
-            let g = parse_hex_nibble(hex.as_bytes()[1])?;
-            let b = parse_hex_nibble(hex.as_bytes()[2])?;
-            let a = parse_hex_nibble(hex.as_bytes()[3])?;
-            [r * 17, g * 17, b * 17, a * 17]
-        }
-        6 => [
-            u8::from_str_radix(&hex[0..2], 16).ok()?,
-            u8::from_str_radix(&hex[2..4], 16).ok()?,
-            u8::from_str_radix(&hex[4..6], 16).ok()?,
-            255,
-        ],
-        8 => [
-            u8::from_str_radix(&hex[0..2], 16).ok()?,
-            u8::from_str_radix(&hex[2..4], 16).ok()?,
-            u8::from_str_radix(&hex[4..6], 16).ok()?,
-            u8::from_str_radix(&hex[6..8], 16).ok()?,
-        ],
-        _ => return None,
-    };
-    Some(Color {
-        r: f32::from(bytes[0]) / 255.0,
-        g: f32::from(bytes[1]) / 255.0,
-        b: f32::from(bytes[2]) / 255.0,
-        a: f32::from(bytes[3]) / 255.0,
-    })
-}
-
-fn parse_hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn parse_rgb_function(raw: &str) -> Option<Color> {
-    let lower = raw.to_ascii_lowercase();
-    let inner = lower
-        .strip_prefix("rgba(")
-        .or_else(|| lower.strip_prefix("rgb("))?
-        .strip_suffix(')')?;
-    let parts: Vec<f32> = inner
-        .split(',')
-        .map(|s| s.trim().parse::<f32>().ok().filter(|v| v.is_finite()))
-        .collect::<Option<Vec<_>>>()?;
-    match parts.as_slice() {
-        [r, g, b] => Some(Color {
-            r: (r / 255.0).clamp(0.0, 1.0),
-            g: (g / 255.0).clamp(0.0, 1.0),
-            b: (b / 255.0).clamp(0.0, 1.0),
-            a: 1.0,
-        }),
-        [r, g, b, a] => Some(Color {
-            r: (r / 255.0).clamp(0.0, 1.0),
-            g: (g / 255.0).clamp(0.0, 1.0),
-            b: (b / 255.0).clamp(0.0, 1.0),
-            a: a.clamp(0.0, 1.0),
-        }),
         _ => None,
     }
 }

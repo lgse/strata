@@ -32,6 +32,8 @@ pub const MAX_SVG_BYTES: usize = 256 * 1024;
 pub const MAX_CANVAS_PIXELS_DIM: u32 = 2048;
 /// Maximum byte length for inline `CanvasOp::Pixels` overlays (16 MiB).
 pub const MAX_CANVAS_PIXELS_BYTES: usize = 16 * 1024 * 1024;
+/// A plugin's column count sizes an allocation on every view build.
+pub const MAX_GRID_COLUMNS: u32 = 64;
 
 /// Returns strict per-load [`ImageLimits`] enforced on plugin-supplied images and SVGs.
 #[must_use]
