@@ -43,6 +43,36 @@ fn replace_after_gio_unlink(
 }
 
 #[test]
+fn guarded_gio_move_cleanup_handles_a_file_without_listing_it() -> Result<(), Box<dyn Error>> {
+    use crate::adapters::local_operations::deletion::delete_gio_move_source;
+
+    let _serial = serial()?;
+    for substitute in [false, true] {
+        let (root, file, _) = dirs()?;
+        fs::write(&file, b"selected")?;
+        let progress = guarded_progress(&file);
+        if substitute {
+            fs::rename(&file, root.path().join("saved"))?;
+            fs::write(&file, b"arrival")?;
+        }
+        let outcome = block_on(delete_gio_move_source(
+            &gf(&file),
+            &[],
+            Some(&progress),
+            &gio::Cancellable::new(),
+        ));
+        if substitute {
+            assert!(outcome.is_err());
+            assert_eq!(fs::read(&file)?, b"arrival");
+        } else {
+            outcome?;
+            assert!(!file.exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn gio_move_cleanup_rechecks_the_root_between_child_deletions() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     for link in [None, Some("link"), Some("nested/link")] {

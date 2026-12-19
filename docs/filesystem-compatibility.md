@@ -431,6 +431,11 @@ the path to another source or redirect the destination. For example,
 if `out/link` points back to `out`, a batch going into `out/link` cannot
 replace `link` along the way.
 
+Guarded GIO moves use a direct move or let Strata manage the copy and
+recheck the source before deletion. For a Shelf move that replaces an
+administrator-owned target via `admin://`, the backend must support a
+direct move. If it cannot, Strata refuses the operation.
+
 Guarded transfers process top-level items sequentially. A late failure
 can leave earlier items complete. Verification identifies the selected
 root of a folder, without freezing its contents. A concurrent rename

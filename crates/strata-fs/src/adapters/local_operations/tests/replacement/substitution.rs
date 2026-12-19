@@ -37,6 +37,38 @@ fn guarded_move_file(
 }
 
 #[test]
+fn guarded_admin_move_does_not_delegate_cross_device_deletion() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let Some((src, dst)) = crate::test_support::distinct_device_dirs("guarded_admin_move") else {
+        return Ok(());
+    };
+    let source = src.path().join("item");
+    let target = dst.path().join("item");
+    fs::write(&source, "selected")?;
+    fs::write(&target, "keep")?;
+    let replaced = Cell::new(false);
+    let replacing = Replacing {
+        move_source: true,
+        cancellable: &gio::Cancellable::new(),
+        affected_locations: None,
+        copying: Copying {
+            progress: Some(guarded_progress(&source)),
+            ..Copying::default()
+        },
+        on_replaced: &|_, _| replaced.set(true),
+    };
+    let result = glib::MainContext::default().block_on(replace_as_administrator(
+        gio::File::for_path(&source),
+        gio::File::for_path(&target),
+        replacing,
+    ));
+    assert!(result.is_err() && !replaced.get());
+    assert_eq!(fs::read(source)?, b"selected");
+    assert_eq!(fs::read(target)?, b"keep");
+    Ok(())
+}
+
+#[test]
 fn administrator_replace_rechecks_source_after_target_query() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     for move_source in [false, true] {

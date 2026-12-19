@@ -42,7 +42,18 @@ pub(in crate::adapters::local_operations) async fn delete_gio_move_source(
 ) -> Result<(), glib::Error> {
     let mut tree = DeleteTree::new(cancellable);
     tree.source = progress.map(|progress| (root, progress));
-    tree.delete(root, true, kept)
+    // A guarded cross-backend move can fall back to copying a single
+    // file or symlink. Only enumerate roots staged as directories.
+    let directory = match progress.and_then(|p| p.expected.as_ref()) {
+        Some(expected) => {
+            crate::adapters::location_for_file(root)
+                .and_then(|location| expected.get(&location))
+                .ok_or_else(super::super::probes::source_error)?
+                .folder
+        }
+        None => true,
+    };
+    tree.delete(root, directory, kept)
         .await
         .map_err(|error| error.error)
 }

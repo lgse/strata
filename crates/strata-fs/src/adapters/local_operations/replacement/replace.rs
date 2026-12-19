@@ -37,8 +37,13 @@ pub(in crate::adapters::local_operations) async fn replace_as_administrator(
             &crate::i18n::tr("Safe replacement is unavailable at this destination"),
         ));
     }
-    let flags = gio::FileCopyFlags::OVERWRITE | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
-    validate_transfer_source(replacing.copying.progress.as_deref(), &source, cancellable).await?;
+    let progress = replacing.copying.progress.as_deref();
+    let mut flags = gio::FileCopyFlags::OVERWRITE | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
+    if replacing.move_source && progress.is_some_and(|p| p.expected.is_some()) {
+        // A GIO copy-and-delete fallback cannot recheck the source before unlinking.
+        flags |= gio::FileCopyFlags::NO_FALLBACK_FOR_MOVE;
+    }
+    validate_transfer_source(progress, &source, cancellable).await?;
     if replacing.move_source {
         super::super::progress::move_file_with_progress(
             source,
