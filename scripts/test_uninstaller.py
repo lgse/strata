@@ -96,6 +96,13 @@ class UninstallerFixture:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("installed\n", encoding="utf-8")
 
+    def add_bundled_plugins(self) -> pathlib.Path:
+        plugins = self.home / ".local/share/strata/plugins"
+        manifest = plugins / "strata.git-status/manifest.toml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text('id = "strata.git-status"\n', encoding="utf-8")
+        return plugins
+
     def add_bindings(self, suffix: str = "lua") -> pathlib.Path:
         prefix = "--" if suffix == "lua" else "#"
         path = self.home / f".config/hypr/bindings.{suffix}"
@@ -112,6 +119,7 @@ class UninstallerFixture:
 
     def install_everything(self) -> None:
         self.install_binary()
+        self.add_bundled_plugins()
         self.add_desktop_files()
         self.add_portal()
         self.add_udiskie()
@@ -172,6 +180,9 @@ class UninstallerTests(unittest.TestCase):
             self.assertIn("Uninstall plan", result.stdout)
             self.assertIn("Dry run: nothing was changed.", result.stdout)
             self.assertTrue((fixture.home / ".local/bin/strata").exists())
+            plugins = fixture.home / ".local/share/strata/plugins"
+            self.assertIn(f"Remove {plugins}", result.stdout)
+            self.assertTrue((plugins / "strata.git-status/manifest.toml").exists())
             self.assertTrue((fixture.home / "data/applications" / DESKTOP_ID).exists())
             self.assertTrue((fixture.home / "data/strata/portal-install/state.toml").exists())
             self.assertFalse(any(call.startswith("xdg-mime default") for call in fixture.recorded_calls()))
@@ -185,6 +196,7 @@ class UninstallerTests(unittest.TestCase):
                 '  --uninstall-udiskie-unlock) rm -rf "$HOME/data/strata/udiskie-install" ;;\n'
                 "esac\n"
             )
+            fixture.add_bundled_plugins()
             fixture.add_desktop_files()
             fixture.add_portal()
             fixture.add_udiskie()
@@ -197,6 +209,7 @@ class UninstallerTests(unittest.TestCase):
             binary = fixture.home / ".local/bin/strata"
             self.assertFalse(binary.exists())
             for relative in (
+                ".local/share/strata",
                 "data/applications/io.github.lgse.Strata.desktop",
                 "data/icons/hicolor/scalable/apps/io.github.lgse.Strata.svg",
                 "data/dbus-1/services/io.github.lgse.Strata.FileManager1.service",
@@ -216,6 +229,17 @@ class UninstallerTests(unittest.TestCase):
             self.assertIn("xdg-mime default org.gnome.Nautilus.desktop inode/directory", fixture.recorded_calls())
             self.assertIn("Settings and user data were kept", result.stderr)
             self.assertIn("Strata was uninstalled.", result.stdout)
+
+    def test_bundled_plugins_left_without_a_binary_are_removed_alone(self) -> None:
+        with UninstallerFixture() as fixture:
+            plugins = fixture.add_bundled_plugins()
+            other = plugins.parent / "terminal/current/bin/strata"
+            other.parent.mkdir(parents=True)
+            other.write_text("another program\n", encoding="utf-8")
+            result = fixture.run("--yes")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(plugins.exists())
+            self.assertEqual(other.read_text(encoding="utf-8"), "another program\n")
 
     def test_integrations_are_left_alone_without_their_state(self) -> None:
         with UninstallerFixture() as fixture:

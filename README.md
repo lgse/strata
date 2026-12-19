@@ -267,9 +267,9 @@ access, follow [Connecting phones](#connecting-phones) after installation.
 
 ### Uninstalling
 
-`uninstall.sh` removes what `install.sh` installed: the binary, launcher entry,
-icon, FileManager1 service, Omarchy file-manager shortcuts, and the portal and
-udiskie integrations it enabled. It asks before changing anything, and keeps
+`uninstall.sh` removes what `install.sh` installed: the binary, its bundled plugins,
+launcher entry, icon, FileManager1 service, Omarchy file-manager shortcuts, and the
+portal and udiskie integrations it enabled. It asks before changing anything, and keeps
 your settings and files unless you pass `--purge`. Use `--dry-run --purge` to
 preview the exact file list. Purging removes known file-manager settings, state
 and cache files, not entire `strata` directories. It leaves custom themes,
@@ -315,6 +315,9 @@ Then:
   archive, and do not fall back to the .sha256 file.
 - Extract it and install `strata` to ~/.local/bin/strata without overwriting an
   unrelated file. Ensure ~/.local/bin is on PATH.
+- Replace ~/.local/share/strata/plugins with the archive's plugins directory.
+  Strata reads its bundled plugins from ../share/strata/plugins beside its
+  binary, so both must come from the same release.
 - Ask whether I want a per-user desktop entry and inode/directory association;
   if yes, install the archive's io.github.lgse.Strata.desktop and io.github.lgse.Strata.svg
   under ~/.local/share, pointing Exec at the installed binary, then refresh the
@@ -415,11 +418,14 @@ that `~/.local/bin/strata` is absent or is your existing file manager. The
 ```bash
 tar -xzf "$archive"
 install -Dm755 "${archive%.tar.gz}/strata" "$HOME/.local/bin/strata"
+rm -rf "$HOME/.local/share/strata/plugins"
+mkdir -p "$HOME/.local/share/strata"
+cp -R "${archive%.tar.gz}/plugins" "$HOME/.local/share/strata/plugins"
 command -v strata
 strata
 ```
 
-If `command -v` fails, add `$HOME/.local/bin` to your shell's `PATH`. Every archive contains `SOURCE_COMMIT`, identifying the exact source revision used by GitHub Actions.
+Strata reads its bundled plugins from `../share/strata/plugins` relative to its binary, whatever `XDG_DATA_HOME` is, so the archive's `plugins` directory replaces the installed one together with the binary. If `command -v` fails, add `$HOME/.local/bin` to your shell's `PATH`. Every archive contains `SOURCE_COMMIT`, identifying the exact source revision used by GitHub Actions.
 
 #### Debug a release crash
 
@@ -429,7 +435,7 @@ Download the matching `strata-<version>-<target>.debug` asset from the same rele
 
 In-app updates verify [signed release manifests](docs/signed-updates.md) inside Strata, without `gh`, a GitHub account, or a token. Releases published before signed manifests were introduced require manual installation; the updater never falls back to checksum-only verification.
 
-For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and `install` steps for a newer release. An in-app update also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update restarts the portal frontend so subsequent dialogs use the newly installed build. Package-managed installations are updated only by their system package manager.
+For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and installation steps for a newer release. An in-app update replaces the bundled plugins beside the binary with those of the new release. It also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update restarts the portal frontend so subsequent dialogs use the newly installed build. Package-managed installations are updated only by their system package manager.
 
 For a per-user installation, prefer the [uninstaller](#uninstalling). To remove
 it manually, first verify that `~/.local/bin/strata` is still the file manager.
@@ -441,6 +447,7 @@ rm -f ~/.local/bin/strata \
   ~/.local/share/applications/io.github.lgse.Strata.desktop \
   ~/.local/share/dbus-1/services/io.github.lgse.Strata.FileManager1.service \
   ~/.local/share/icons/hicolor/scalable/apps/io.github.lgse.Strata.svg
+rm -rf ~/.local/share/strata/plugins
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 gtk-update-icon-cache -qtf ~/.local/share/icons/hicolor 2>/dev/null || true
 ```
@@ -491,7 +498,7 @@ xdg-mime query default inode/directory
 
 The final command should print `io.github.lgse.Strata.desktop`. The desktop entry's filename matches the `io.github.lgse.Strata` application ID that Strata's windows report, so desktop shells match a running window to this entry and draw its `Icon` value. Log out and back in if a shell caches launcher icons.
 
-When building from source, `mise run install-local` installs the binary, icon, and desktop entry in the same locations, and `mise run uninstall-local` removes them.
+When building from source, `mise run install-local` installs the binary, bundled plugins, icon, and desktop entry in the same locations, and `mise run uninstall-local` removes them.
 
 ### "Open file location" from other applications
 

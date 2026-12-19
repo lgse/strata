@@ -50,6 +50,14 @@ package() {
       "${pkgdir}/usr/share/strata/io.github.lgse.Strata.FileManager1.service"
   fi
 
+  # Older release archives predate bundled plugins.
+  if [[ -d "${dist}/plugins" ]]; then
+    install -d "${pkgdir}/usr/share/strata"
+    cp -r "${dist}/plugins" "${pkgdir}/usr/share/strata/plugins"
+    find "${pkgdir}/usr/share/strata/plugins" -type d -exec chmod 755 {} +
+    find "${pkgdir}/usr/share/strata/plugins" -type f -exec chmod 644 {} +
+  fi
+
   install -Dm644 /dev/stdin "${pkgdir}/usr/share/strata/install-source.toml" <<'MARKER'
 manager = "pacman"
 package = "@PKGNAME@"

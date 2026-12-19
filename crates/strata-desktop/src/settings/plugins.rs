@@ -20,6 +20,10 @@ use crate::storage::{
     writer::{self, Policy},
 };
 
+mod embedded;
+
+pub use embedded::restore_missing_bundled_plugins;
+
 const PLUGINS_DIR_NAME: &str = "plugins";
 const PLUGINS_CONFIG_FILE: &str = "plugins.toml";
 const BUNDLED_PLUGINS_ENV: &str = "STRATA_BUNDLED_PLUGINS_DIR";
@@ -264,11 +268,17 @@ fn push_unique(dirs: &mut Vec<PathBuf>, candidate: PathBuf) {
     }
 }
 
+/// Where every install path and the in-app updater put the bundled plugins of the binary in
+/// `exe_dir`.
+pub(crate) fn installed_bundled_plugins_dir(exe_dir: &Path) -> PathBuf {
+    exe_dir.join("../share/strata/plugins")
+}
+
 fn push_exe_relative_bundled_dirs(dirs: &mut Vec<PathBuf>, exe_path: &Path, source_checkout: bool) {
     let Some(exe_dir) = exe_path.parent() else {
         return;
     };
-    let installed_share = exe_dir.join("../share/strata/plugins");
+    let installed_share = installed_bundled_plugins_dir(exe_dir);
     if installed_share.is_dir() {
         push_unique(
             dirs,
