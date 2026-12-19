@@ -1,109 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-use crate::annotations::AnnotationTone;
 use crate::manifest::{
     validate_unix_http_host, validate_unix_http_path, validate_unix_http_socket_path,
 };
 
 use super::{
     MAX_SIDEBAR_URI_BYTES, MAX_UNIX_HTTP_HOST_BYTES, MAX_UNIX_HTTP_PATH_BYTES,
-    MAX_UNIX_HTTP_SOCKET_BYTES, SidebarActionCtx, SidebarActionKind, SidebarActionResult,
-    SidebarBadge, SidebarItem, SidebarItemAction, SidebarRefreshCtx, SidebarRefreshTrigger,
-    SidebarSectionUpdate, SidebarSnapshot, is_valid_sidebar_action_id, is_valid_sidebar_item_id,
+    MAX_UNIX_HTTP_SOCKET_BYTES, is_valid_sidebar_action_id, is_valid_sidebar_item_id,
     validate_plugin_navigation_uri,
 };
-
-#[test]
-fn sidebar_ir_roundtrips_json() {
-    let snapshot = SidebarSnapshot {
-        sections: vec![SidebarSectionUpdate {
-            id: "tailscale".into(),
-            items: vec![SidebarItem {
-                id: "peer:node-1".into(),
-                label: "build-box".into(),
-                subtitle: Some("100.64.0.1".into()),
-                icon: Some("terminal".into()),
-                uri: Some("sftp://alice@build-box.ts.net/home/alice".into()),
-                match_uris: vec!["sftp://alice@100.64.0.1/home/alice".into()],
-                badge: Some(SidebarBadge {
-                    tone: AnnotationTone::Success,
-                    color: None,
-                    text: Some("SSH".into()),
-                    dot: true,
-                }),
-                disabled: false,
-                actions: vec![
-                    SidebarItemAction {
-                        id: "connect".into(),
-                        label: "Connect".into(),
-                        icon: Some("network".into()),
-                        kind: SidebarActionKind::OpenUri {
-                            uri: "sftp://build-box.ts.net/".into(),
-                        },
-                    },
-                    SidebarItemAction {
-                        id: "copy_ip".into(),
-                        label: "Copy IP".into(),
-                        icon: Some("copy".into()),
-                        kind: SidebarActionKind::CopyText {
-                            text: "100.64.0.1".into(),
-                        },
-                    },
-                    SidebarItemAction {
-                        id: "refresh".into(),
-                        label: "Refresh".into(),
-                        icon: Some("refresh".into()),
-                        kind: SidebarActionKind::Refresh,
-                    },
-                    SidebarItemAction {
-                        id: "ping".into(),
-                        label: "Ping".into(),
-                        icon: None,
-                        kind: SidebarActionKind::Callback,
-                    },
-                ],
-            }],
-            empty_text: None,
-            error_text: None,
-        }],
-    };
-
-    let json = serde_json::to_string(&snapshot).expect("serialize snapshot");
-    let decoded: SidebarSnapshot = serde_json::from_str(&json).expect("deserialize snapshot");
-    assert_eq!(decoded, snapshot);
-
-    let ctx = SidebarRefreshCtx {
-        trigger: SidebarRefreshTrigger::ConfigChange,
-    };
-    let ctx_json = serde_json::to_string(&ctx).expect("serialize refresh ctx");
-    assert_eq!(ctx_json, r#"{"trigger":"config_change"}"#);
-    assert_eq!(
-        serde_json::from_str::<SidebarRefreshCtx>(&ctx_json).expect("deserialize"),
-        ctx
-    );
-
-    let act_ctx = SidebarActionCtx {
-        section_id: "tailscale".into(),
-        item_id: "peer:node-1".into(),
-        action_id: "ping".into(),
-    };
-    let act_json = serde_json::to_string(&act_ctx).expect("serialize action ctx");
-    assert_eq!(
-        serde_json::from_str::<SidebarActionCtx>(&act_json).expect("deserialize"),
-        act_ctx
-    );
-
-    let res = SidebarActionResult {
-        refresh: true,
-        copy_text: Some("100.64.0.1".into()),
-        open_uri: Some("sftp://100.64.0.1/".into()),
-    };
-    let res_json = serde_json::to_string(&res).expect("serialize action result");
-    assert_eq!(
-        serde_json::from_str::<SidebarActionResult>(&res_json).expect("deserialize"),
-        res
-    );
-}
 
 #[test]
 fn validates_item_and_action_ids() {

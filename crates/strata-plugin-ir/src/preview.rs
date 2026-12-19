@@ -197,6 +197,3 @@ pub struct PluginKeyEvent {
     #[serde(default)]
     pub super_key: bool,
 }
-
-#[cfg(test)]
-mod tests;

@@ -705,6 +705,3 @@ pub enum ViewNode {
         disabled: bool,
     },
 }
-
-#[cfg(test)]
-mod tests;

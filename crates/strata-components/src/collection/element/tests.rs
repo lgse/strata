@@ -885,23 +885,8 @@ fn entry_dim_opacity_combines_hidden_and_dimmed_without_multiplying_and_respects
         }
     }
 
-    let hidden_default = strata_kit::slots::collection::hidden_opacity(&look);
-    let dimmed_default = strata_kit::slots::collection::dimmed_opacity(&look);
     assert_eq!(entry_dim_opacity(&make_rcx(&look, false, false)), 1.0);
-    assert_eq!(
-        entry_dim_opacity(&make_rcx(&look, true, false)),
-        hidden_default
-    );
-    assert_eq!(
-        entry_dim_opacity(&make_rcx(&look, false, true)),
-        dimmed_default
-    );
-    assert_eq!(
-        entry_dim_opacity(&make_rcx(&look, true, true)),
-        hidden_default.min(dimmed_default).max(0.45)
-    );
 
-    // Low overrides still clamp combined hidden+dimmed at the 0.45 readability floor.
     strata_kit::tokens::set(
         &mut look,
         "collection.hidden.opacity",

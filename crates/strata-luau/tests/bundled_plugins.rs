@@ -717,7 +717,7 @@ fn cert_preview_parses_openssl_and_copies_fingerprint() {
 subject=CN = example.org, O = Strata Test
 issuer=CN = Strata Root CA
 notBefore=Jan  1 00:00:00 2025 GMT
-notAfter=Dec 31 23:59:59 2035 GMT
+notAfter=Dec 31 23:59:59 2999 GMT
 serial=01AB23CD
 SHA256 Fingerprint=AA:BB:CC:DD:EE:FF
 X509v3 Subject Alternative Name:
