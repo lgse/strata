@@ -32,6 +32,20 @@ extensions = ["grow"]
     )
 }
 
+const TWO_SOCKETS: &str = r#"
+api_version = 3
+id = "user.grows"
+name = "Grows"
+version = "1.0.0"
+kinds = ["preview"]
+capabilities = ["unix_http"]
+[preview]
+extensions = ["grow"]
+[unix_http]
+allowed_sockets = ["/run/mine/agent.sock", "/run/theirs/agent.sock"]
+allowed_paths = ["/status"]
+"#;
+
 fn switched_on(host: &Offscreen) -> bool {
     let tree = host.tree();
     view::all(&tree, &|n| n["key"] == SWITCH)
@@ -111,6 +125,36 @@ fn a_user_plugin_stays_off_until_what_it_asks_for_is_allowed_in_settings() {
             assert!(host.run_until(PATIENCE, |_| {
                 saved_grant(&env) == grant(&["clipboard", "run", "timer"])
             }));
+        },
+    );
+}
+
+#[test]
+fn a_plugin_that_is_off_names_each_socket_it_asks_for_by_its_whole_path() {
+    hosted_with(
+        MODULE,
+        "list",
+        String::new(),
+        "a_plugin_that_is_off_names_each_socket_it_asks_for_by_its_whole_path",
+        |mut host| {
+            let env = mount_plugins(&mut host, |_bundled, _user| {});
+            write_plugin(
+                &env.service.plugins_dir(),
+                "user.grows",
+                TWO_SOCKETS,
+                "return {}",
+            );
+            env.service.reload_all();
+            env.service.settle_workers();
+
+            click(&mut host, "header-settings");
+            click(&mut host, "settings-nav-plugins");
+            assert!(host.run_until(PATIENCE, |h| {
+                is_mounted(h, "settings-plugin-row-user.grows")
+            }));
+            for socket in ["/run/mine/agent.sock", "/run/theirs/agent.sock"] {
+                assert!(shows(&host, socket), "{socket}");
+            }
         },
     );
 }

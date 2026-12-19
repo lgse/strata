@@ -508,24 +508,18 @@ fn push_unix_http_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El
     let Some(policy) = &desc.manifest.unix_http else {
         return;
     };
-    let mut sockets = Vec::new();
-    for sock in &policy.allowed_sockets {
-        let trimmed = sock.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let label = std::path::Path::new(trimmed)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|n| !n.is_empty())
-            .unwrap_or(trimmed);
-        if !sockets.contains(&label) {
-            sockets.push(label);
+    // The whole path: a file name alone does not say whose socket it is.
+    let mut sockets: Vec<&str> = Vec::new();
+    for socket in policy.allowed_sockets.iter().map(|socket| socket.trim()) {
+        if !socket.is_empty() && !sockets.contains(&socket) {
+            sockets.push(socket);
         }
     }
-    if !sockets.is_empty() {
-        chips.push(badge_pill(look, sockets.join(", "), BadgeTone::Warning));
-    }
+    chips.extend(
+        sockets
+            .into_iter()
+            .map(|socket| badge_pill(look, socket.to_owned(), BadgeTone::Warning)),
+    );
     let paths: Vec<&str> = policy
         .allowed_paths
         .iter()

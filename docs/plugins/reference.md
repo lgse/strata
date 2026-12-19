@@ -57,7 +57,7 @@ Within each existing root directory, subdirectories are scanned in lexicographic
 
 ### Consent for user plugins
 
-A user plugin runs no code until the user turns it on in **Settings → Plugins**. Its row lists what its manifest asks for before the switch is flipped: capabilities, the programs and mount scope of `[process]`, and the sockets and request paths of `[unix_http]`.
+A user plugin runs no code until the user turns it on in **Settings → Plugins**. Its row lists what its manifest asks for before the switch is flipped: capabilities, the programs and mount scope of `[process]`, and the sockets, each by its whole path, and request paths of `[unix_http]`.
 
 Turning the plugin on records that list under `granted` in `plugins.toml`:
 
