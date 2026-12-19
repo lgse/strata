@@ -128,9 +128,15 @@ impl LocalReplace<'_> {
         self.cancellable.set_error_if_cancelled()?;
         let (planned_source, planned_target) = (self.source_path.clone(), self.target_path.clone());
         let move_source = self.move_source;
-        let Some(plan) =
-            run_blocking(move || plan_replace(&planned_source, &planned_target, move_source))
-                .await?
+        let expected = self
+            .copying
+            .progress
+            .as_ref()
+            .and_then(|p| p.expected_at(&planned_source));
+        let Some(plan) = run_blocking(move || {
+            plan_replace(&planned_source, &planned_target, move_source, expected)
+        })
+        .await?
         else {
             return Ok(Owed::default());
         };

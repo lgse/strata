@@ -113,7 +113,8 @@ pub(super) fn fill(
     let parent = fs.stat_fd(root.parent.as_fd())?;
     let mount = copy.mount(root.parent.as_fd());
     let folder = tree::Folder {
-        source: (source.parent.clone(), source.name.clone(), Some(expected)),
+        source: source.clone(),
+        expected: Some(expected),
         target: (root.parent.clone(), root.name.clone(), root.identity),
         parent,
         path: PathBuf::new(),
@@ -121,7 +122,6 @@ pub(super) fn fill(
         site: copy.site(&mount, root.parent.as_fd()),
         mount,
         scope: 0,
-        recorded_in: source.recorded_in.clone(),
         completion: None,
     };
     let (
@@ -351,10 +351,9 @@ pub(super) fn merge(
     let (parent, name) = split(folder).map_err(Failure::Error)?;
     let workers = workers.unwrap_or_else(|| worker_count(source, &parent));
     let merged = tree::Merged {
-        source: (source.parent.clone(), source.name.clone()),
+        source: source.clone(),
         target: (parent.clone(), name.clone(), None),
         path: PathBuf::new(),
-        recorded_in: source.recorded_in.clone(),
         placing,
         parent: None,
     };

@@ -1,9 +1,82 @@
 // SPDX-License-Identifier: MIT
 
+use super::super::replacement::guarded_progress;
 use super::*;
 use crate::services::RenameCause;
 
 fn no_plan(_: MergePlan) {}
+
+#[test]
+fn guarded_merge_rechecks_after_classification_before_staging() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (root, src, dst) = dirs()?;
+    write_files(&src, &[("same", "new")])?;
+    write_files(&dst, &[("same", "old")])?;
+    let (source, saved) = (src.clone(), root.path().join("saved"));
+    let _scope = fq_at(
+        root.path(),
+        q_before(qd(), Op::ListChunks, "source", 0, move || {
+            fs::rename(&source, &saved).expect("save source");
+            write_files(&source, &[("same", "arrival")]).expect("new source");
+        }),
+    );
+    let (stage, calls) = rename_stage(root.path().join("staging"));
+    let mut hooks = super::super::super::progress_merge_hooks(
+        Some(guarded_progress(&src)),
+        NamePolicy::default(),
+        None,
+        &no_plan,
+    );
+    hooks.stage_overwrite = stage;
+    merge_hooked(gf(&src), &dst, hooks).expect_err("source changed during classification");
+    assert!(calls.borrow().is_empty());
+    assert_eq!(fs::read(dst.join("same"))?, b"old");
+    assert_eq!(fs::read(src.join("same"))?, b"arrival");
+    Ok(())
+}
+
+#[test]
+fn guarded_merge_checks_the_opened_directory_even_if_the_name_is_restored()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (root, src, dst) = dirs()?;
+    let (saved, arrival) = (root.path().join("saved"), root.path().join("arrival"));
+    write_files(&src, &[("item", "new")])?;
+    write_files(&arrival, &[("item", "other")])?;
+    fs::create_dir(&dst)?;
+    let (s, original, other) = (src.clone(), saved.clone(), arrival.clone());
+    let q = q_before(qd(), Op::OpenDir, "source", 0, move || {
+        fs::rename(&s, &original).expect("save source");
+        fs::rename(&other, &s).expect("substitute source");
+    });
+    let (s, other) = (src.clone(), arrival.clone());
+    let _scope = fq_at(
+        root.path(),
+        q_after(q, Op::OpenDir, "source", 0, move || {
+            fs::rename(&s, &other).expect("remove substitute");
+            fs::rename(&saved, &s).expect("restore source");
+        }),
+    );
+    let hooks = super::super::super::progress_merge_hooks(
+        Some(guarded_progress(&src)),
+        NamePolicy::default(),
+        None,
+        &no_plan,
+    );
+    block_on(merge_local_with(
+        gf(&src),
+        gf(&dst),
+        true,
+        gio::Cancellable::new(),
+        None,
+        hooks,
+    ))
+    .expect_err("opened a different directory");
+    assert!(names(&dst)?.is_empty());
+    assert_eq!(fs::read(src.join("item"))?, b"new");
+    assert_eq!(fs::read(arrival.join("item"))?, b"other");
+    Ok(())
+}
 
 fn engine_copy(names: NamePolicy) -> CopyStep {
     super::super::super::merge_copy(None, names)

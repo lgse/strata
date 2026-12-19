@@ -101,6 +101,7 @@ impl GioMergeCopy {
             }
             None => None,
         };
+        validate_merge_source(self.progress.as_deref(), &source, &self.cancellable).await?;
         let left = LeftOut::default();
         let copy = GioCopy {
             into: CopyInto::Existing,

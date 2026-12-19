@@ -3,12 +3,10 @@
 use super::*;
 
 pub(in crate::adapters::local_operations::copy_engine) struct Merged {
-    pub(in crate::adapters::local_operations::copy_engine) source: (Arc<OwnedFd>, OsString),
+    pub(in crate::adapters::local_operations::copy_engine) source: Source,
     pub(in crate::adapters::local_operations::copy_engine) target:
         (Arc<OwnedFd>, OsString, Option<LocalFileIdentity>),
     pub(in crate::adapters::local_operations::copy_engine) path: PathBuf,
-    pub(in crate::adapters::local_operations::copy_engine) recorded_in:
-        Option<Arc<manifest::Folder>>,
     pub(in crate::adapters::local_operations::copy_engine) placing: Option<Arc<Placing>>,
     pub(in crate::adapters::local_operations::copy_engine) parent: Option<MergedNames>,
 }
@@ -25,17 +23,15 @@ type Children = Vec<(OsString, FileType, Planned)>;
 impl Merged {
     pub(super) fn run(self, tree: &Arc<Tree>, queue: &Queue) {
         if let Err(failure) = self.merge(tree, queue) {
-            queue.fail(failure.into_error(&self.source.1));
+            queue.fail(failure.into_error(&self.source.name));
         }
     }
 
     fn merge(&self, tree: &Arc<Tree>, queue: &Queue) -> Result<(), Failure> {
         let copy = &tree.copy;
         let fs = copy.fs;
-        let (source_parent, source_name) = &self.source;
-        let source = fs
-            .open_dir(Entry::new(&**source_parent, source_name))
-            .map_err(|error| open_failure(source_name, error))?;
+        let source_name = &self.source.name;
+        let (source, source_stat) = self.source.open_directory(fs)?;
         tree.source_in(fs, source.as_fd());
         let (target, target_stat, mount) = self.open_target(tree)?;
         let (target_parent, target_name, _) = &self.target;
@@ -47,9 +43,9 @@ impl Merged {
         if copy.durable {
             tree.reach(&mount, target.as_fd(), &self.path)?;
         }
-        let source_stat = fs.stat_fd(source.as_fd())?;
         let names = self.names(tree, &mount, (&source_stat, &target_stat, target.as_fd()));
         let recorded = self
+            .source
             .recorded_in
             .as_ref()
             .map(|folder| folder.folder(source_name, source_stat.identity));
@@ -158,10 +154,14 @@ impl Live {
         queue.enqueue(TreeJob::Merge(
             tree.clone(),
             Merged {
-                source: (self.source.clone(), name),
+                source: Source {
+                    expected: None,
+                    parent: self.source.clone(),
+                    name,
+                    recorded_in: self.recorded.clone(),
+                },
                 target: (self.dir.clone(), target_name.clone(), Some(existing)),
                 path: self.path.join(target_name),
-                recorded_in: self.recorded.clone(),
                 placing: self.placing.clone(),
                 parent: Some(names),
             },

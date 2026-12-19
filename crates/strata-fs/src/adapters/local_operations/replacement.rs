@@ -8,7 +8,8 @@ use crate::{
     },
     model::{Location, hidden_names::HiddenName},
     services::{
-        ItemIdentity, KeptCause, KeptItem, PlacedSnapshot, ReplacedOriginal, TransferReport,
+        ExpectedSource, ItemIdentity, KeptCause, KeptItem, PlacedSnapshot, ReplacedOriginal,
+        TransferReport,
     },
 };
 use gio::prelude::*;
@@ -45,6 +46,7 @@ use super::{
         LocalFileIdentity, Pinned, Recorded, open_local_parent_directory, os_error_detail,
     },
     native_path, os_io_error, placement, placement_error_kind, placement_failure, placement_reason,
+    probes,
     progress::TransferProgressTracker,
     release::ActiveOperation,
     run_blocking, translated_io_error, trash, was_cancelled,

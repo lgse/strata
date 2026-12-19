@@ -19,6 +19,7 @@ pub(in crate::adapters::local_operations) struct ReplacePlan {
     pub(in crate::adapters::local_operations) source_parent: Arc<OwnedFd>,
     pub(in crate::adapters::local_operations) source_name: OsString,
     pub(in crate::adapters::local_operations) source: EntryStat,
+    expected: Option<ExpectedSource>,
     pub(in crate::adapters::local_operations) target_parent: Arc<OwnedFd>,
     pub(in crate::adapters::local_operations) target_name: OsString,
     pub(in crate::adapters::local_operations) target: EntryStat,
@@ -33,6 +34,30 @@ impl ReplacePlan {
 
     pub(in crate::adapters::local_operations) fn target_entry(&self) -> Entry<'_> {
         Entry::new(&*self.target_parent, &self.target_name)
+    }
+
+    fn checked_source(&self) -> Result<LocalFileIdentity, glib::Error> {
+        match &self.expected {
+            Some(expected) => guarded_stat(self.source_entry(), expected).map(|stat| stat.identity),
+            None => Ok(self.source.identity),
+        }
+    }
+
+    pub(super) fn before_displacement(&self, target: Entry<'_>) -> Result<EntryStat, glib::Error> {
+        let current = ensure_unchanged(target, &self.target, &self.target_pin)?;
+        self.checked_source()?;
+        Ok(current)
+    }
+
+    fn place(&self) -> Result<(), PlaceError> {
+        let identity = self.checked_source().map_err(|_| PlaceError::Changed)?;
+        placement::place(
+            fs(),
+            self.source_entry(),
+            self.target_entry(),
+            Some(identity),
+        )
+        .map(drop)
     }
 
     pub(in crate::adapters::local_operations) fn target_display(&self) -> String {
@@ -64,8 +89,9 @@ pub(in crate::adapters::local_operations) fn plan_replace(
     source_path: &Path,
     target_path: &Path,
     move_source: bool,
+    expected: Option<ExpectedSource>,
 ) -> Result<Option<ReplacePlan>, glib::Error> {
-    let inspected = Inspected::of(source_path, target_path)?;
+    let inspected = Inspected::of(source_path, target_path, expected.as_ref())?;
     if inspected.source.is_directory() != inspected.target.is_directory() {
         return Err(glib::Error::new(
             gio::IOErrorEnum::NotSupported,
@@ -77,7 +103,7 @@ pub(in crate::adapters::local_operations) fn plan_replace(
         return Ok(None);
     }
     let strategy = inspected.strategy(move_source, target_path, target_directory)?;
-    Ok(Some(inspected.into_plan(strategy)))
+    Ok(Some(inspected.into_plan(strategy, expected)))
 }
 
 /// Both items of a replace, stated through their pinned parents.
@@ -100,13 +126,28 @@ fn inspect(parent: &OwnedFd, name: &OsStr, path: &Path) -> Result<EntryStat, gli
     })
 }
 
+fn guarded_stat(entry: Entry<'_>, expected: &ExpectedSource) -> Result<EntryStat, glib::Error> {
+    let stat = fs().stat(entry, true).map_err(os_io_error)?;
+    if !probes::matches_source(expected, entry, &stat) {
+        return Err(probes::source_error());
+    }
+    Ok(stat)
+}
+
 impl Inspected {
-    fn of(source_path: &Path, target_path: &Path) -> Result<Self, glib::Error> {
+    fn of(
+        source_path: &Path,
+        target_path: &Path,
+        expected: Option<&ExpectedSource>,
+    ) -> Result<Self, glib::Error> {
         let (source_parent_path, source_name) = split_local_path(source_path)?;
         let (target_parent_path, target_name) = split_local_path(target_path)?;
         let source_parent = open_local_parent_directory(&source_parent_path).map_err(io_error)?;
         let target_parent = open_local_parent_directory(&target_parent_path).map_err(io_error)?;
-        let source = inspect(&source_parent, &source_name, source_path)?;
+        let source = match expected {
+            Some(expected) => guarded_stat(Entry::new(&source_parent, &source_name), expected)?,
+            None => inspect(&source_parent, &source_name, source_path)?,
+        };
         let target = inspect(&target_parent, &target_name, target_path)?;
         Ok(Self {
             source_parent,
@@ -179,7 +220,7 @@ impl Inspected {
         Ok(ReplaceStrategy::Staged(Removal::Without(displacement)))
     }
 
-    fn into_plan(self, strategy: ReplaceStrategy) -> ReplacePlan {
+    fn into_plan(self, strategy: ReplaceStrategy, expected: Option<ExpectedSource>) -> ReplacePlan {
         let target_pin = Pinned::at(
             fs(),
             self.target_entry(),
@@ -187,6 +228,7 @@ impl Inspected {
             known_mount(fs(), self.target_parent.as_fd()).1.identity,
         );
         ReplacePlan {
+            expected,
             source_parent: Arc::new(self.source_parent),
             source_name: self.source_name,
             source: self.source,
@@ -199,7 +241,7 @@ impl Inspected {
     }
 }
 
-pub(in crate::adapters::local_operations) fn ensure_unchanged(
+fn ensure_unchanged(
     entry: Entry<'_>,
     recorded: &EntryStat,
     pin: &Pinned,
@@ -290,7 +332,7 @@ pub(in crate::adapters::local_operations) fn place_source(
     cancellable: &gio::Cancellable,
 ) -> Result<SourcePlaced, glib::Error> {
     let target = plan.target_entry();
-    let current = ensure_unchanged(target, &plan.target, &plan.target_pin)?;
+    let current = plan.before_displacement(target)?;
     match trash::trash_verified(target, target_path, &current, cancellable) {
         Ok(trashed) => return Ok(place_after_trash(plan, trashed)),
         Err(error) if is_trash_unsupported_failure(false, &error) => {}
@@ -300,8 +342,7 @@ pub(in crate::adapters::local_operations) fn place_source(
 }
 
 fn place_after_trash(plan: &ReplacePlan, trashed: Option<ItemIdentity>) -> SourcePlaced {
-    let expected = Some(plan.source.identity);
-    match placement::place(fs(), plan.source_entry(), plan.target_entry(), expected) {
+    match plan.place() {
         Ok(_) => SourcePlaced::Trashed(trashed),
         Err(
             error @ (PlaceError::Exists
@@ -326,15 +367,16 @@ fn place_beside_original(
     plan: &ReplacePlan,
     current: &EntryStat,
 ) -> Result<SourcePlaced, glib::Error> {
-    let (target, source) = (plan.target_entry(), plan.source_entry());
+    let target = plan.target_entry();
     let name = plan.target_display();
     displacement_or_refusal(
         placement::set_aside_if_safe(fs(), plan.target_parent.as_fd(), plan.directory()),
         &name,
     )?;
+    plan.checked_source()?;
     let aside = placement::set_aside(fs(), target, current.identity, current.kept_attributes())
         .map_err(|error| set_aside_failure(error, &name))?;
-    let error = match placement::place(fs(), source, target, Some(plan.source.identity)) {
+    let error = match plan.place() {
         Ok(_) => return Ok(SourcePlaced::SetAside(aside)),
         Err(error) => error,
     };

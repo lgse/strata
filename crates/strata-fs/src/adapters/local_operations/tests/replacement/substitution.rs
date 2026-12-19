@@ -5,6 +5,198 @@ use std::sync::atomic::Ordering;
 use super::fs_quirks::{autodisable_serverino, evict};
 use super::*;
 
+fn guarded_move(
+    src: &Path,
+    tgt: &Path,
+    progress: Rc<TransferProgressTracker>,
+) -> Result<(), glib::Error> {
+    glib::MainContext::default().block_on(replace_local_with(
+        gio::File::for_path(src),
+        gio::File::for_path(tgt),
+        true,
+        gio::Cancellable::new(),
+        None,
+        Copying {
+            progress: Some(progress),
+            ..Copying::default()
+        },
+        &|_, _| panic!("original was displaced"),
+    ))
+}
+
+#[test]
+fn guarded_move_replace_rejects_a_different_native_path_after_gio_normalization()
+-> Result<(), Box<dyn Error>> {
+    use super::super::copy::{paste_item, paste_req};
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    let _scope = FsQuirks::install(dir, without_trash(TMPFS_MAGIC, Quirks::default()));
+    let dst = dir.join("out");
+    fs::create_dir(&dst)?;
+    fs::create_dir_all(dir.join("real/nested"))?;
+    std::os::unix::fs::symlink("real/nested", dir.join("alias"))?;
+    let src = dir.join("alias/../source");
+    fs::write(&src, b"selected")?;
+    fs::write(dir.join("source"), b"other")?;
+    fs::write(dst.join("source"), b"old")?;
+    let item = paste_item(&src, TransferConflict::ReplaceExisting);
+    let mut request = paste_req(84, &dst, vec![item], true);
+    request.expected = guarded_progress(&src).expected.clone();
+    let events = paste_events(request);
+    assert!(matches!(
+        events.last(),
+        Some(OperationEvent::TransferFailed { .. })
+    ));
+    assert_eq!(fs::read(&src)?, b"selected");
+    assert_eq!(fs::read(dir.join("source"))?, b"other");
+    assert_eq!(fs::read(dst.join("source"))?, b"old");
+    Ok(())
+}
+
+#[test]
+fn guarded_move_replace_rechecks_before_displacing_the_original() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for during_inspection in [false, true] {
+        let root = tempfile::tempdir()?;
+        let (src, tgt) = setup_pair(root.path(), false)?;
+        let saved = root.path().join("saved");
+        let mut q = without_trash(TMPFS_MAGIC, Quirks::default());
+        if during_inspection {
+            q = with_before(q, Op::Stat, "target", 0, substitute(&src, &saved));
+        }
+        let scope = FsQuirks::install(root.path(), q);
+        let progress = guarded_progress(&src);
+        if !during_inspection {
+            substitute(&src, &saved)();
+        }
+        guarded_move(&src, &tgt, progress).expect_err("source changed");
+        assert_eq!(scope.count(Op::Trash), 0);
+        assert_eq!(scope.count(Op::Rename), 0);
+        assert_eq!(fs::read(&src)?, b"new arrival");
+        assert_eq!(fs::read(&saved)?, b"new");
+        assert_eq!(fs::read(&tgt)?, b"old");
+    }
+    Ok(())
+}
+
+#[test]
+fn guarded_move_replace_restores_aside_if_the_pinned_source_parent_moves()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let parent = root.path().join("from");
+    let moved = root.path().join("moved");
+    fs::create_dir(&parent)?;
+    let src = parent.join("source");
+    let tgt = root.path().join("target");
+    fs::write(&src, b"new")?;
+    fs::write(&tgt, b"old")?;
+    let new_parent = moved.clone();
+    let racer = Box::new(move || fs::rename(&parent, &new_parent).expect("move source parent"));
+    let _scope = FsQuirks::install(
+        root.path(),
+        without_trash(
+            NFS_SUPER_MAGIC,
+            with_before(Quirks::default(), Op::Rename, "target", 0, racer),
+        ),
+    );
+    guarded_move(&src, &tgt, guarded_progress(&src)).expect_err("source parent moved");
+    assert_eq!(fs::read(moved.join("source"))?, b"new");
+    assert_eq!(fs::read(&tgt)?, b"old");
+    assert!(originals_folder(root.path())?.is_none());
+    Ok(())
+}
+
+#[test]
+fn guarded_move_replace_discards_cross_device_stage_when_source_changes()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let (from, to) = (root.path().join("from"), root.path().join("to"));
+    fs::create_dir(&from)?;
+    fs::create_dir(&to)?;
+    let (src, tgt) = (from.join("source"), to.join("target"));
+    let saved = from.join("saved");
+    fs::write(&src, b"new")?;
+    fs::write(&tgt, b"old")?;
+    let _source = FsQuirks::install(&from, Quirks::default());
+    let target = FsQuirks::install(
+        &to,
+        with_before(
+            without_trash(TMPFS_MAGIC, Quirks::default()),
+            Op::Write,
+            "*",
+            0,
+            substitute(&src, &saved),
+        ),
+    );
+    guarded_move(&src, &tgt, guarded_progress(&src)).expect_err("source changed during copy");
+    assert_eq!(target.count(Op::Exchange), 0);
+    assert_eq!(fs::read(&saved)?, b"new");
+    assert_eq!(fs::read(&src)?, b"new arrival");
+    expect_left(&tgt, false, b"old", &["target"]);
+    Ok(())
+}
+
+#[test]
+fn guarded_copy_replace_checks_the_opened_file_even_if_the_name_is_restored()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for op in [Op::OpenSource, Op::OpenAt] {
+        let root = tempfile::tempdir()?;
+        let (src, tgt) = setup_pair(root.path(), false)?;
+        if op == Op::OpenAt {
+            fs::remove_file(&src)?;
+            std::os::unix::fs::symlink("missing", &src)?;
+        }
+        let saved = root.path().join("saved");
+        let mut q = with_before(
+            without_trash(TMPFS_MAGIC, Quirks::default()),
+            op,
+            "source",
+            0,
+            substitute(&src, &saved),
+        );
+        let (s, other) = (src.clone(), root.path().join("other"));
+        q.after.push((
+            op,
+            "source",
+            0,
+            Box::new(move || {
+                fs::rename(&s, &other).expect("remove substitute");
+                fs::rename(&saved, &s).expect("restore original");
+            }),
+        ));
+        let _scope = FsQuirks::install(root.path(), q);
+        let progress = guarded_progress(&src);
+        let replace = || {
+            glib::MainContext::default().block_on(replace_local_with(
+                gio::File::for_path(&src),
+                gio::File::for_path(&tgt),
+                false,
+                gio::Cancellable::new(),
+                None,
+                Copying {
+                    progress: Some(progress.clone()),
+                    ..Copying::default()
+                },
+                &|_, _| {},
+            ))
+        };
+        replace().expect_err("opened substitute");
+        assert_eq!(fs::read(&tgt)?, b"old");
+        assert_eq!(fs::read(root.path().join("other"))?, b"new arrival");
+        replace()?;
+        if op == Op::OpenAt {
+            assert_eq!(fs::read_link(&tgt)?, Path::new("missing"));
+        } else {
+            assert_eq!(fs::read(&tgt)?, b"new");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn substituted_source_target_and_taken_name_safety() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;

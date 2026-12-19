@@ -3,8 +3,8 @@
 use super::*;
 
 pub(in crate::adapters::local_operations::copy_engine) struct Folder {
-    pub(in crate::adapters::local_operations::copy_engine) source:
-        (Arc<OwnedFd>, OsString, Option<LocalFileIdentity>),
+    pub(in crate::adapters::local_operations::copy_engine) source: Source,
+    pub(in crate::adapters::local_operations::copy_engine) expected: Option<LocalFileIdentity>,
     pub(in crate::adapters::local_operations::copy_engine) target:
         (Arc<OwnedFd>, OsString, LocalFileIdentity),
     pub(in crate::adapters::local_operations::copy_engine) parent: EntryStat,
@@ -13,14 +13,12 @@ pub(in crate::adapters::local_operations::copy_engine) struct Folder {
     pub(in crate::adapters::local_operations::copy_engine) site: Site,
     pub(in crate::adapters::local_operations::copy_engine) mount: Mount,
     pub(in crate::adapters::local_operations::copy_engine) scope: usize,
-    pub(in crate::adapters::local_operations::copy_engine) recorded_in:
-        Option<Arc<manifest::Folder>>,
     pub(in crate::adapters::local_operations::copy_engine) completion: Completion,
 }
 
 impl Folder {
     pub(super) fn run(self, tree: &Arc<Tree>, queue: &Queue) {
-        let name = self.source.1.clone();
+        let name = self.source.name.clone();
         if let Err(failure) = self.fill(tree, queue) {
             queue.fail(failure.into_error(&name));
         }
@@ -29,13 +27,13 @@ impl Folder {
     pub(super) fn fill(self, tree: &Arc<Tree>, queue: &Queue) -> Result<(), Failure> {
         let copy = &tree.copy;
         let fs = copy.fs;
-        let (source_parent, source_name, expected) = &self.source;
-        let source = fs
-            .open_dir(Entry::new(&**source_parent, source_name))
-            .map_err(|error| open_failure(source_name, error))?;
-        let source_stat = fs.stat_fd(source.as_fd())?;
+        let source_name = &self.source.name;
+        let (source, source_stat) = self.source.open_directory(fs)?;
         let (source_mount, _) = tree.source_in(fs, source.as_fd());
-        if expected.is_some_and(|expected| !source_mount.may_be(expected, &source_stat)) {
+        if self
+            .expected
+            .is_some_and(|expected| !source_mount.may_be(expected, &source_stat))
+        {
             return Err(Failure::Changed);
         }
         let (target_parent, target_name, created) = &self.target;
@@ -63,6 +61,7 @@ impl Folder {
             mount: self.mount,
             scope: self.scope,
             recorded: self
+                .source
                 .recorded_in
                 .map(|folder| folder.folder(source_name, source_stat.identity)),
         };
@@ -217,7 +216,13 @@ impl Making<'_> {
         self.queue.enqueue(TreeJob::Folder(
             self.tree.clone(),
             Folder {
-                source: (self.source.clone(), name.to_os_string(), None),
+                source: Source {
+                    expected: None,
+                    parent: self.source.clone(),
+                    name: name.to_os_string(),
+                    recorded_in: made.recorded.clone(),
+                },
+                expected: None,
                 target: (made.dir.clone(), file_name(&path), created),
                 parent: made.stat,
                 path,
@@ -225,7 +230,6 @@ impl Making<'_> {
                 site: made.site,
                 mount: made.mount,
                 scope: made.scope,
-                recorded_in: made.recorded.clone(),
                 completion: Some(self.group.clone()),
             },
         ));

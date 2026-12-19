@@ -320,6 +320,7 @@ fn hooks<'a>(
 ) -> MergeHooks<'a> {
     MergeHooks {
         names,
+        operation: None,
         copy_into_target,
         stage_overwrite,
         on_merged,

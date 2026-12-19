@@ -2,8 +2,9 @@
 
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct Source {
-    pub(super) expected: Option<crate::services::ExpectedSource>,
+    pub(super) expected: Option<Arc<crate::services::ExpectedSource>>,
     pub(super) parent: Arc<OwnedFd>,
     pub(super) name: OsString,
     pub(super) recorded_in: Option<Arc<manifest::Folder>>,
@@ -11,13 +12,31 @@ pub(super) struct Source {
 
 impl Source {
     pub(super) fn checked_stat(&self, copy: &Copy) -> Result<EntryStat, Failure> {
-        let stat = copy.source_stat(self.entry())?;
+        let stat = if self.expected.is_some() {
+            copy.fs.stat(self.entry(), true)?
+        } else {
+            copy.source_stat(self.entry())?
+        };
+        self.verify(&stat)?;
+        Ok(stat)
+    }
+
+    pub(super) fn open_directory(&self, fs: &dyn FsOps) -> Result<(OwnedFd, EntryStat), Failure> {
+        let dir = fs
+            .open_dir(self.entry())
+            .map_err(|error| open_failure(&self.name, error))?;
+        let stat = fs.stat_fd(dir.as_fd())?;
+        self.verify(&stat)?;
+        Ok((dir, stat))
+    }
+
+    pub(super) fn verify(&self, stat: &EntryStat) -> Result<(), Failure> {
         if let Some(old) = &self.expected
-            && !super::super::probes::matches_source(old, self.entry(), &stat)
+            && !super::super::probes::matches_source(old, self.entry(), stat)
         {
             return Err(Failure::Changed);
         }
-        Ok(stat)
+        Ok(())
     }
 
     pub(super) fn entry(&self) -> Entry<'_> {
@@ -96,18 +115,12 @@ pub(super) fn copy_new(
         NewItem::InPlace(expected) if expected == stat.identity => Taken::Fail,
         NewItem::InPlace(_) => return Err(Failure::Changed),
     };
-    let recorded_in = source.recorded_in.as_deref();
     match stat.kind {
         FileType::RegularFile if in_place => FileCopy::new(copy, parent.as_fd())
-            .in_place(source.entry(), &stat, name, recorded_in)
+            .in_place(source.entry(), &stat, name, source.recorded_in.as_deref())
             .map(|identity| (name.to_os_string(), copy.ownership(identity))),
         FileType::RegularFile => FileCopy::new(copy, parent.as_fd())
-            .copy_from(
-                source.entry(),
-                &stat,
-                FileTarget::Final(name, &taken),
-                recorded_in,
-            )
+            .copy_from(source, &stat, FileTarget::Final(name, &taken))
             .map(|(name, identity)| (name, copy.ownership(identity))),
         FileType::Symlink | FileType::Fifo => {
             copy_special(copy, source, (parent, name), (&stat, &taken))
@@ -165,7 +178,20 @@ fn checked_link(copy: &Copy, source: &Source, site: &Site) -> Result<OsString, F
     if !copy.names.profiles.holds_links(site) {
         return Err(Failure::LinkRefused(Errno::OPNOTSUPP));
     }
-    let target = tree::read_link(copy.fs, source.entry())?;
+    let target = if source.expected.is_some() {
+        // An empty readlinkat path reads the symlink held by this descriptor.
+        use rustix::fs::OFlags;
+        let link = copy.fs.open_at(
+            source.entry(),
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            None,
+        )?;
+        source.verify(&copy.fs.stat_fd(link.as_fd())?)?;
+        tree::read_link(copy.fs, Entry::new(&link, OsStr::new("")))?
+    } else {
+        tree::read_link(copy.fs, source.entry())?
+    };
     if !copy.names.profiles.holds_link_to(site, &target) {
         return Err(Failure::LinkRefused(Errno::ILSEQ));
     }
@@ -339,15 +365,10 @@ pub(super) fn copy_stage(
 ) -> Result<StagedSibling, Failure> {
     let (parent, _) = split(target).map_err(Failure::Error)?;
     let stat = source.checked_stat(copy)?;
-    let recorded_in = source.recorded_in.as_deref();
     match stat.kind {
         FileType::RegularFile => {
-            let (name, identity) = FileCopy::new(copy, parent.as_fd()).copy_from(
-                source.entry(),
-                &stat,
-                FileTarget::Hidden,
-                recorded_in,
-            )?;
+            let (name, identity) =
+                FileCopy::new(copy, parent.as_fd()).copy_from(source, &stat, FileTarget::Hidden)?;
             Ok(StagedSibling {
                 ownership: Some(copy.ownership(identity)),
                 parent,

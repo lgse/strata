@@ -59,6 +59,21 @@ fn replace(src: &Path, tgt: &Path, mv: bool) -> Result<(), glib::Error> {
     replace_cancel(src, tgt, mv, gio::Cancellable::new())
 }
 
+pub(super) fn guarded_progress(src: &Path) -> Rc<TransferProgressTracker> {
+    let location = Location::local(src);
+    let mut answers = glib::MainContext::default().block_on(super::super::probes::sources(
+        std::slice::from_ref(&location),
+        &gio::Cancellable::new(),
+    ));
+    let source = answers.pop().expect("one answer").expect("capture source");
+    TransferProgressTracker::for_request(
+        OperationRequestId(1),
+        (None, None),
+        Rc::new(|_| {}),
+        Some(Arc::new(HashMap::from([(location, source.expected)]))),
+    )
+}
+
 fn replace_reporting(
     src: &Path,
     tgt: &Path,

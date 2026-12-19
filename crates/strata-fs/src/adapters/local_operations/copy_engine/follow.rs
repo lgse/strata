@@ -109,7 +109,7 @@ pub(super) async fn following<T: Send + 'static>(
             .zip(unlinks)
             .map(|(root, unlinks)| unlinks.guard(root.owner()));
         let source = Source {
-            expected,
+            expected: expected.map(Arc::new),
             parent,
             name,
             recorded_in,

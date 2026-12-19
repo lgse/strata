@@ -135,6 +135,11 @@ impl<'a> Sequential<'a> {
     ) -> Transferred {
         let plan = self.plan;
         if let Some(expected) = &plan.request.expected {
+            // GIO simplifies ".." lexically. A different spelling can resolve
+            // to another item and would also miss the native worker's evidence.
+            if native_path(&item.source).as_deref() != item.entry.source.native_path() {
+                return Err(probes::source_error());
+            }
             probes::validate_sources(
                 expected,
                 std::slice::from_ref(&item.entry.source),
