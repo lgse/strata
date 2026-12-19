@@ -128,7 +128,13 @@ impl<F: AsyncFn(Location) -> Result<FileEntry, glib::Error>> Metadata<F> {
                 .await
                 .pop()?
                 .ok()?;
-            (check.expected.proof(&source.expected) == Proof::Same).then_some(entry)
+            match source.expected.proof(&check.expected) {
+                Proof::Same => Some(entry),
+                // Only a reference already limited to inspection may lack proof.
+                // Keep the first probe: it cannot authorize a transfer.
+                Proof::Unproven if !source.expected.verified() => Some(entry),
+                Proof::Different | Proof::Unproven => None,
+            }
         };
         let result = gio::CancellableFuture::new(work, cancel.clone()).await;
         reserved.borrow_mut().get_mut(loc)?.lookup = None;

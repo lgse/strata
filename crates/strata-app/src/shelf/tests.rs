@@ -15,6 +15,7 @@ use strata_components::{
     shelf_drawer::LIST_KEY,
 };
 use strata_core::model::Location;
+use strata_fs::adapters::{FsQuirks, Quirks};
 
 use super::drawer;
 use crate::{
@@ -808,6 +809,85 @@ fn stall_first_lookup(
         metadata
     ));
     started
+}
+
+#[test]
+fn an_unlisted_exfat_drop_is_for_inspection_only() {
+    hosted_tenxer(
+        "an_unlisted_exfat_drop_is_for_inspection_only",
+        |mut host| {
+            let root = fixture();
+            let folder = root.path().join("documents");
+            let _mount = FsQuirks::install(&folder, Quirks::exfat());
+            let source = folder.join("notes.txt");
+            let dest = root.path().join("archive");
+            focus_folder(&mut host, &dest);
+
+            super::add_locations(host.app_mut(), vec![Location::local(&source)]);
+            wait_added(&mut host);
+            assert_eq!(names(&host), ["notes.txt"]);
+            let warning = "The item's location could not be verified.";
+            assert_eq!(host.app().shelf.items[0].detail(), warning);
+            assert!(crate::error_dialog::shown_details(host.app()).is_none());
+            for moving in [false, true] {
+                assert!(super::transfer_here(host.app_mut(), moving));
+                assert!(host.run_until(PATIENCE, |h| {
+                    crate::error_dialog::shown_details(h.app()).is_some_and(|d| d.4 == warning)
+                }));
+                assert!(source.exists());
+                assert!(!dest.join("notes.txt").exists());
+                press(&mut host, Key::Escape, Mods::default());
+                assert!(crate::error_dialog::shown_details(host.app()).is_none());
+            }
+
+            let snapshot = super::snapshot(host.app()).unwrap();
+            assert!(super::empty(host.app_mut()));
+            let guarded = crate::dnd::DropSources {
+                locations: snapshot.locations(),
+                expected: Some(snapshot.expected),
+            };
+            super::add_drop(host.app_mut(), guarded);
+            wait_added(&mut host);
+            assert!(names(&host).is_empty());
+        },
+    );
+}
+
+#[test]
+fn a_guarded_drop_must_stay_verified_through_metadata_lookup() {
+    hosted_tenxer(
+        "a_guarded_drop_must_stay_verified_through_metadata_lookup",
+        |mut host| {
+            let root = fixture();
+            let folder = root.path().join("documents");
+            let source = Location::local(folder.join("notes.txt"));
+            super::add_locations(host.app_mut(), vec![source.clone()]);
+            wait_added(&mut host);
+            let guard = super::snapshot(host.app()).unwrap().expected;
+            assert!(super::empty(host.app_mut()));
+
+            // Lose stable identity only after the initial guard check succeeds.
+            let mount = Rc::new(std::cell::OnceCell::new());
+            let lookup = mount.clone();
+            let metadata = super::admission::Metadata {
+                budget: PATIENCE,
+                query: async move |loc| {
+                    lookup.get_or_init(|| FsQuirks::install(&folder, Quirks::vfat()));
+                    strata_fs::adapters::query_file_entry(loc).await
+                },
+            };
+            assert!(super::admission::enqueue_with(
+                host.app_mut(),
+                vec![(source, None)],
+                Some(guard),
+                metadata,
+            ));
+            wait_added(&mut host);
+            assert!(mount.get().is_some());
+            assert!(names(&host).is_empty());
+            assert!(crate::error_dialog::shown_details(host.app()).is_some());
+        },
+    );
 }
 
 #[test]
