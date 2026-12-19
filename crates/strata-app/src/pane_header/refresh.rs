@@ -20,7 +20,7 @@ pub(super) fn built(app: &App, depth: usize) -> El {
         Keys::One(REFRESH.shown()),
     );
     header::action(look, IconName::Refresh, &name)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             commands::run(app, "refresh", On::Column(depth), tx);
         })
         .build(&look.accent_icon_kit())

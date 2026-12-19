@@ -728,7 +728,7 @@ fn close_button<S: 'static>(spec: CloseSpec<'_, S>, look: &Look) -> El {
         .label(spec.label)
         .focusable(false)
         .no_focus_ring()
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             if let Some(cap) = lock_cap {
                 access(s).reorder.width_lock = Some(cap);
             }
@@ -941,7 +941,7 @@ fn bind_tab_handlers<S: 'static>(tab: El, b: TabBind<'_, S>) -> El {
     let press_emit = b.emit.clone();
     let press_scroll = scroll_k.clone();
     let press_tab = tab_k.clone();
-    let tab = tab.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+    let tab = tab.on_press(move |s: &mut S, tx: &mut Tx| {
         if access(s).reorder.take_swallowed_click() {
             tx.live_only();
             return;

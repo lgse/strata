@@ -207,7 +207,7 @@ fn navigation(app: &App, view: &str, button: &Button) -> El {
     let command = button.command;
     let built = header::action(look, button.icon, &name)
         .disabled(!(button.able)(app))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| pressed(app, command, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| pressed(app, command, tx))
         .build(&look.accent_icon_kit());
     let key = format!("{view}-{}", button.suffix);
     if button.suffix != "back" {

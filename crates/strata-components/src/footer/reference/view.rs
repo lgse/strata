@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use rune::{
     Align, El, GrowthSpec, KeyEvent, LiveRegion, ScrollSpec, TextStyle, Tx, col, el, row, text,
-    text_input,
 };
 use strata_kit::look::Look;
 
@@ -15,6 +14,7 @@ use super::keys::Route;
 use super::search::{Index, Line, Lines, fold_query};
 use super::{RESULTS_HEIGHT, SIDEBAR_WIDTH, ShortcutReference};
 use crate::contract::MatchedText;
+use crate::controls::text_field::text_input;
 
 pub const CATEGORY_CHOSEN_ALPHA: f32 = 0.16;
 pub const CATEGORY_HOVER_ALPHA: f32 = 0.1;
@@ -209,7 +209,7 @@ fn category_tab<S: 'static>(
             }
             tx.live_only();
         })
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             get_mut(s).set_category(pick.clone());
             tx.scroll_to_instant(results.clone(), 0.0, 0.0);
         });

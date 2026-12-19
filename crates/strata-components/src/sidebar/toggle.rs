@@ -58,7 +58,7 @@ impl<'a, S: 'static> WidthToggle<'a, S> {
             .variant(IconButtonVariant::Ghost)
             .label(format!("Toggle sidebar ({shortcut})"))
             .help(format!("{} ({shortcut})", self.state.width.next_label()))
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let state = access(s);
                 let step = state.width.advance();
                 state.scroll_bar.release();

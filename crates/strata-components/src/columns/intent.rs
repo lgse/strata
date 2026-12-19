@@ -60,7 +60,7 @@ pub enum ColumnsIntent {
         /// The folder row, if any.
         target: Option<EntryId>,
         /// What was dropped.
-        dropped: Dropped,
+        dropped: Box<Dropped>,
     },
     /// A plain primary press landed on a single-click folder row in column `depth` (before the active column moves).
     FolderPressStarted {

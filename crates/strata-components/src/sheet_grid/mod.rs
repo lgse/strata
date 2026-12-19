@@ -111,7 +111,7 @@ fn grid<S: 'static>(
             }
         })
         .on_a11y_action(move |s: &mut S, target, action, tx| {
-            if action != rune::accesskit::Action::Click {
+            if action != rune::rune_a11y::Action::Click {
                 return false;
             }
             let Some(pos) = parse_cell_key(&grid_key, target) else {

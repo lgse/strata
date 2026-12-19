@@ -7,6 +7,7 @@ use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, icon,
 use rune_kit::{
     ControlSize, FieldMetrics, IconButton, IconButtonVariant, Placement, TextInput, popover,
 };
+use strata_components::controls::text_field::without_text_drag;
 use strata_components::{
     controls::{
         number_field::{NumberField, NumberFieldState},
@@ -634,7 +635,7 @@ fn choice_toggle_button(
     }
     let first_opt_key = first_opt_key.to_owned();
     let down_opt_key = first_opt_key.clone();
-    let toggle = toggle.on_press_tx(move |app: &mut App, tx: &mut Tx| {
+    let toggle = toggle.on_press(move |app: &mut App, tx: &mut Tx| {
         toggle_choice_popup(app, id, &first_opt_key, tx);
     });
     buttons::open_on_down(
@@ -800,7 +801,7 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
         .role("menuitemradio")
         .label(opt.label)
         .checked(selected)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             close_choice(app);
             on_pick(app, tx);
             tx.focus(anchor.clone(), true);
@@ -891,7 +892,7 @@ pub(super) fn search_clear_button(
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(tr("Clear search"))
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .build(kit);
     let clear = clear_states(look, clear).focus_ring(2.0, -2.0, kit.c.border_focus);
     buttons::on_return(key, clear)
@@ -904,7 +905,7 @@ pub(super) fn finish_search_input(
     input: TextInput,
 ) -> El {
     let kit = &look.kit;
-    let mut field = input.build(&entry_kit(kit)).key(key);
+    let mut field = without_text_drag(input.build(&entry_kit(kit))).key(key);
     if !edit.focused && kit.forced.is_none() {
         let metrics = kit.metrics.field.unwrap_or_else(|| FieldMetrics::kit(kit));
         field = field
@@ -1021,7 +1022,7 @@ pub(super) fn segmented_toggles_named(
                 .focus_ring(2.0, -2.0, c.border_focus)
                 .cursor(Cursor::Pointer)
                 .child(label)
-                .on_press_tx(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
+                .on_press(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
             buttons::on_return(keys[idx].clone(), btn)
         })
         .collect();

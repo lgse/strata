@@ -6,6 +6,7 @@ use strata_kit::icons::IconName;
 
 use super::build::{Ctx, field_key, route};
 use super::state::Polled;
+use crate::controls::text_field::without_text_drag;
 use crate::header;
 use crate::suggestions::{Command, SuggestionList, option_key, pressed_inside};
 
@@ -45,6 +46,7 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
             taken
         })
         .build(k);
+    let field = without_text_drag(field);
     row()
         .key(format!("{}-entry", cx.key))
         .role("combobox")
@@ -103,7 +105,7 @@ fn entry_button<S: 'static>(cx: &Ctx<'_, S>, icon: IconName, suffix: &str, cance
     };
     // The header's action look; its tooltip names it.
     header::action(cx.look, icon, label)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let st = access(s);
             let polled = if cancel {
                 st.cancel()

@@ -19,15 +19,15 @@ stack live in layered crates under `crates/`.
 | `strata-components` | Pure, accessor-driven file-manager UI components: collections, views (Columns, Icons, List), chrome, previews, dialogs, and controls | `strata-kit` | `rune`, `rune-kit`, `syntect` |
 | `strata-gallery` | Component showcase scenes and integration demos | `strata-kit`, `strata-components` (`strata-platform`, `strata-test-peer` dev) | `rune`, `rune-kit` |
 | `strata-test-peer` | Second process for compositor session tests (`crates/strata-platform/tests/support/strata-test-peer`) | none | `wayland-client`, `x11rb`, `xkbcommon` |
-| `strata-app` | The Strata application on Rune: shell, slots, parts, startup, settings UI, file chooser portal, sandboxed thumbnail worker (`--browser-worker`), windowed/offscreen hosts, and (behind `qa`) the `strata-qa` backend | `strata-platform`, `strata-kit`, `strata-components`, `strata-core`, `strata-preview`, `strata-fs`, `strata-desktop`, optional `strata-qa` (`strata-test-support` dev) | `rune`, `rune-kit`, `rune-fx`, `gio`, `glib`, `wgpu`, `xkbcommon` |
+| `strata-app` | The Strata application on Rune: shell, slots, parts, startup, settings UI, file chooser portal, sandboxed thumbnail worker (`--browser-worker`), windowed/offscreen hosts, and (behind `qa`) the `strata-qa` backend | `strata-platform`, `strata-kit`, `strata-components`, `strata-core`, `strata-preview`, `strata-fs`, `strata-desktop`, optional `strata-qa` (`strata-test-support` dev) | `rune`, `rune-kit`, `rune-fx`, `gio`, `glib`, `xkbcommon` |
 | `strata` (root) | The `strata` binary (`src/main.rs`), integration QA runner (`tests/qa.rs`), and windowed session tests (`tests/window.rs`) | `strata-app` (`strata-qa`, `strata-test-peer` dev) | — |
 
 `cargo deny --workspace check` (`deny.toml`) enforces the layering, restricts `gdk-pixbuf` to
 `strata-preview`, and bans `gtk4`, `gdk4`, `gdk4-wayland`, `gdk4-x11`, `sourceview5`, `gstreamer`,
 and `gstreamer-app` workspace-wide:
 
-- **Rune is pinned once.** `rune`, `rune-kit`, `rune-fx`, and Rune's `[patch.crates-io]`
-  entries pin one git rev in the root `Cargo.toml`. Move them together in a dedicated change.
+- **Rune is pinned once.** `rune`, `rune-kit`, and `rune-fx` pin one git rev in the root
+  `Cargo.toml`. Move them together in a dedicated change.
 - **`strata-platform` depends on `rune` alone** (never on `rune-kit`, `strata-kit`, or any
   shared crate), carries no Strata names in its API, and gates each shim behind its own cargo
   feature (`mise run compile-features` verifies each feature in isolation).

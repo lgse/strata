@@ -200,10 +200,14 @@ impl PaletteState {
             // Not built yet: nothing to scroll.
             _ if key.is_empty() => {}
             Follow::Stay | Follow::Keep => {}
-            Follow::Top => tx.scroll_into_view_in(results, super::option_key(&key, 0)),
+            Follow::Top => {
+                tx.scroll_into_view_in(results, super::option_key(&key, &self.items()[0].id))
+            }
             // A list the user is scrolling (a fling, a wheel's motion) keeps moving.
             Follow::Reveal(_) if self.moving.get() => {}
-            Follow::Reveal(i) => tx.scroll_into_view_in(results, super::option_key(&key, i)),
+            Follow::Reveal(i) => {
+                tx.scroll_into_view_in(results, super::option_key(&key, &self.items()[i].id))
+            }
         }
         Polled::changed()
     }

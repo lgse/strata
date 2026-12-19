@@ -2,15 +2,14 @@
 
 use std::rc::Rc;
 
-use rune::{
-    Align, Cursor, El, Key, KeyEvent, PointerPress, Tx, WheelEvent, el, icon, row, text, text_input,
-};
+use rune::{Align, Cursor, El, Key, KeyEvent, PointerPress, Tx, WheelEvent, el, icon, row, text};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
 use super::state::NumberFieldState;
 use crate::contract::Point;
 use crate::controls::slider::takes_wheel;
+use crate::controls::text_field::text_input;
 
 type Get<S> = fn(&S) -> &NumberFieldState;
 type GetMut<S> = fn(&mut S) -> &mut NumberFieldState;
@@ -283,7 +282,7 @@ impl<S: 'static> NumberField<S> {
             .cursor(Cursor::Pointer)
             .hit()
             .hover_passes_below()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 let moved = get_mut(s).step(if up { 1 } else { -1 });
                 tell(s, moved, tx);
             })

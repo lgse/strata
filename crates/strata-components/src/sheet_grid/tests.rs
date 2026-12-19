@@ -339,7 +339,7 @@ fn clipboard_selection_keyboard_autoscroll_headers_and_wide_a11y() {
                 == 4
     );
     key(&mut rt, Key::End, cmd());
-    assert!(rt.accessibility_action("g-r399-c1", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("g-r399-c1", rune::rune_a11y::Action::Click, None));
     settle(&mut rt);
     assert!(
         rt.state.grid.cursor() == Some(CellPos::new(399, 1))

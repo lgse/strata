@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use rune::{KeyEvent, PointerButton, WheelEvent, accesskit::Action};
+use rune::{KeyEvent, PointerButton, WheelEvent, rune_a11y::Action};
 use serde_json::{Value, json};
 use strata_components::contract::EntryId;
 use strata_qa::{Chord, EnvUpdate, Keymap, Modifier};

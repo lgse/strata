@@ -757,7 +757,7 @@ fn empty_reserved_slot<S: 'static>(
                 }
             })
     } else {
-        slot.on_background_press_tx(move |s: &mut S, tx: &mut Tx| {
+        slot.on_background_press(move |s: &mut S, tx: &mut Tx| {
             empty_slot_press(&empty, s, tx);
         })
     };

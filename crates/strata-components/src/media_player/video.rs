@@ -234,7 +234,7 @@ fn frame<S: 'static>(
         .focusable(true)
         .no_focus_ring()
         .child_exit(rune::Transition::none())
-        .on_press_tx({
+        .on_press({
             let emit = emit.clone();
             move |s: &mut S, tx: &mut Tx| {
                 access(s).toggle();

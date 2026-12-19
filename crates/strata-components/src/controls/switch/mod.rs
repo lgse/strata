@@ -139,7 +139,7 @@ impl<S: 'static> Switch<S> {
         } else {
             track = track.cursor(Cursor::Pointer);
             if let Some(on_toggle) = self.on_toggle {
-                track = track.on_press_tx(move |s: &mut S, tx: &mut Tx| on_toggle(s, tx));
+                track = track.on_press(move |s: &mut S, tx: &mut Tx| on_toggle(s, tx));
             }
         }
 

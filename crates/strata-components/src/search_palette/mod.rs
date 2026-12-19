@@ -59,6 +59,7 @@ pub fn results_key(key: &str) -> String {
     format!("{key}-results")
 }
 
-pub fn option_key(key: &str, index: usize) -> String {
-    format!("{key}-option-{index}")
+/// Rune scopes row memos by virtual row key. Follow the result across reordered batches.
+pub fn option_key(key: &str, id: &str) -> String {
+    format!("{key}-option-{}", view::escape(id))
 }

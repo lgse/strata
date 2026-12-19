@@ -212,7 +212,7 @@ fn copy_button(look: &Look, copied: bool, on_copy: fn(&mut App, &mut Tx)) -> El 
     IconButton::new(look.icon(glyph))
         .variant(IconButtonVariant::Ghost)
         .label(label.clone())
-        .on_press_tx(on_copy)
+        .on_press(on_copy)
         .build(&look.accent_icon_kit())
         .help(label)
         .w(COPY_SIZE)

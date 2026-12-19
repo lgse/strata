@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, LiveRegion, Tx, col, row, text_input};
+use rune::{El, LiveRegion, Tx, col, row};
+use strata_components::controls::text_field::text_input;
 use strata_components::{
     controls::form_check::FormCheck,
     dialog::{

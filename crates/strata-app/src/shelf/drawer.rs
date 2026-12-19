@@ -217,7 +217,7 @@ pub(crate) fn counter(app: &App) -> Option<El> {
     .variant(ButtonVariant::Ghost)
     .control_size(ControlSize::Small)
     .pressed(open)
-    .on_press_tx(|app: &mut App, tx: &mut Tx| {
+    .on_press(|app: &mut App, tx: &mut Tx| {
         if super::is_open(app) {
             close(app, tx);
         } else {

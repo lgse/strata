@@ -195,7 +195,7 @@ impl<'a, S: 'static> RouteView<'a, S> {
         }))
         .variant(IconButtonVariant::Ghost)
         .disabled(!st.playable())
-        .on_press_tx(move |s: &mut S, _tx: &mut Tx| access(s).toggle());
+        .on_press(move |s: &mut S, _tx: &mut Tx| access(s).toggle());
         play = if labels.play_tooltip.is_empty() {
             play.label(labels.play.clone())
         } else if labels.play_tooltip == labels.play {

@@ -344,13 +344,13 @@ fn startup_section(ctx: PageCtx<'_>) -> Option<El> {
     );
     let look = &app.look;
     let choose = form_button(default_dir_label.clone())
-        .on_press_tx(choose_default_directory)
+        .on_press(choose_default_directory)
         .build(&look.kit)
         .label(tr("Default directory"))
         .description(default_dir_label);
     let reset = form_button(tr("Reset"))
         .disabled(prefs.default_directory.is_none())
-        .on_press_tx(|app: &mut App, _: &mut Tx| {
+        .on_press(|app: &mut App, _: &mut Tx| {
             shell::saved(app).change(|s| s.default_directory = None);
         })
         .build(&look.kit)

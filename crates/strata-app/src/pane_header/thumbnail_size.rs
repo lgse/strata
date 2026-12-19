@@ -68,7 +68,7 @@ pub(crate) fn button(app: &App) -> El {
     let look = &app.look;
     let state = &app.pane_header.thumbnails;
     let built = header::action(look, IconName::Pictures, &state.labels.title)
-        .on_press_tx(toggle)
+        .on_press(toggle)
         .build(&look.accent_icon_kit())
         .expanded(state.open);
     buttons::on_return(BUTTON, built)
@@ -227,7 +227,7 @@ fn actions(app: &App, labels: &Labels) -> El {
                     .min_w(0.0)
                     .truncate()
             })
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+            .on_press(move |app: &mut App, tx: &mut Tx| {
                 close(app);
                 act(app, tx);
             })

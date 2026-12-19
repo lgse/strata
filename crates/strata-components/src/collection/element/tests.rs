@@ -380,7 +380,7 @@ fn pointer_vanished_scroll_a11y_and_single_selection_origin_drag() {
         Env::new(false, 1.0),
     );
     frames(&mut rt, 3);
-    assert!(rt.accessibility_action("row-3", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("row-3", rune::rune_a11y::Action::Click, None));
     rt.frame(DT);
     assert!(
         cur(&rt) == Some(id(3))
@@ -647,9 +647,9 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
     assert_eq!(
         st,
         Some((
-            rune::accesskit::Role::Status,
+            rune::rune_a11y::Role::Status,
             Some("200 items selected".into()),
-            Some(rune::accesskit::Live::Polite)
+            Some(rune::rune_a11y::Live::Polite)
         ))
     );
     assert!(

@@ -18,7 +18,7 @@
 {"button_up":1}
 {"during":{"all":[{"file":{"path":"$fixture/$payload","exists":true}},{"file":{"path":"$fixture/documents/$entry","exists":false}}]},"ms":500,"message":"Escape after hover-switching cancels $entry without transferring it when the mouse is released"}
 {"key":"ctrl+shift+1"}
-{"wait":{"all":[{"state":{"target":{"role":"page tab","name":"$root"},"selected":true}},{"selected":["$entry"],"dir":"$root"}]},"message":"returning to the source after cancellation preserves its selection"}
+{"wait":{"all":[{"state":{"target":{"role":"page tab","nth":0},"selected":true}},{"selected":["$entry"],"dir":"$root"}]},"message":"returning to the source after cancellation preserves its selection"}
 {"drag":{"from":{"entry":"$entry","dir":"$root"},"to":{"role":"page tab","name":"documents"}},"release":false}
 {"move":{"role":"page tab","name":"documents"},"variants":["folder"]}
 {"wait":{"state":{"target":{"role":"page tab","name":"documents"},"selected":true}},"message":"a fresh drag can still hover-activate the destination after cancellation"}

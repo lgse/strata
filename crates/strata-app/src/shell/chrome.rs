@@ -300,7 +300,7 @@ fn strip_close(app: &App, chrome: &WindowChrome) -> Option<El> {
     }
     let look = &app.look;
     let close = header::action(look, IconName::Close, &app.window.labels.window.close)
-        .on_press_tx(|app: &mut App, tx: &mut Tx| {
+        .on_press(|app: &mut App, tx: &mut Tx| {
             on_window_action(app, WindowAction::Close, tx);
         })
         .build(&look.accent_icon_kit());
@@ -341,7 +341,7 @@ fn build_header_action(app: &App, button: &Button) -> El {
         None => header::action(look, icon, &face.name),
     };
     let action = action
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             commands::run(app, command, On::Focus, tx);
         })
         .build(&look.accent_icon_kit());
@@ -395,7 +395,7 @@ fn chooser_bar(app: &App, location: Option<El>) -> El {
     let close = buttons::on_return(
         "header-chooser-close".to_owned(),
         header::action(look, IconName::Close, &cancel_label)
-            .on_press_tx(|app: &mut App, tx: &mut Tx| {
+            .on_press(|app: &mut App, tx: &mut Tx| {
                 crate::chooser::cancel(app, tx);
             })
             .build(&look.accent_icon_kit()),

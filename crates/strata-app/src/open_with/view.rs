@@ -5,10 +5,11 @@ use std::sync::Arc;
 use gio::prelude::*;
 use rune::{
     Color, Cursor, El, ImageCache, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col,
-    el, icon, row, text, text_input,
+    el, icon, row, text,
 };
 use strata_components::contract::search_fold;
 use strata_components::controls::form_check::FormCheck;
+use strata_components::controls::text_field::text_input;
 use strata_components::dialog::{Focus, StrataDialog};
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look, typography::gtk_ui};
@@ -482,7 +483,7 @@ fn app_row(look: &Look, icons: &RowIcons<'_>, form: &Form, index: usize) -> El {
             icon_key(form.generation, index),
         ))
         .child(app_labels(look, entry))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| super::select_row(app, index, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| super::select_row(app, index, tx))
         .on_double_press(move |app: &mut App| super::activate_row(app, index))
         .on_key(move |app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             super::list_key_pressed(app, index, ev, tx)

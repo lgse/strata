@@ -452,6 +452,10 @@ fn x11_meta_multiple_failure_and_manager_handoff() {
     peer.set_selection(CLIP, X11, &offers);
     assert_eq!(chg(&d, at, "offered", None)["mimes"], json!([UTF8]));
 
+    // An immediate clear can cancel the pending take before X11 grants ownership.
+    // Start empty so the previous peer's offer cannot survive that race.
+    peer.disown("CLIPBOARD");
+    wait_targets(&peer, CLIP, X11, None);
     let j =
         json!({"cmd": "copy-then-clear", "selection": CLIP, "offers": [Offer::text(UTF8, "x")]});
     let at = d.send(j);

@@ -218,7 +218,7 @@ fn suggestion<S: 'static>(look: &Look, c: &Candidate, at: Slot, handler: &Handle
             Color::TRANSPARENT
         })
         .hover(k.c.hover)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             if let Some(choose) = handler.get::<Choose<S>>() {
                 choose(s, i, tx);
             }

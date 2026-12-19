@@ -28,7 +28,7 @@ pub(super) fn connecting(look: &Look) -> El {
         CANCEL_KEY,
         Button::new(tr("Cancel"))
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(super::cancel)
+            .on_press(super::cancel)
             .build(kit),
     );
     let mut card = row()

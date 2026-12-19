@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::accesskit::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
+use rune::rune_a11y::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, Span, TextEdit, Tx, clipboard};
 use strata_kit::look::Look;
 use strata_kit::theme::syntax::syntect_theme;

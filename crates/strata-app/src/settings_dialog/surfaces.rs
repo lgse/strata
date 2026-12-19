@@ -142,7 +142,7 @@ pub(super) fn dialog_button(look: &Look, spec: DialogButton) -> El {
     };
     let built = button
         .disabled(spec.disabled)
-        .on_press_tx(spec.on_press)
+        .on_press(spec.on_press)
         .build(&look.kit);
     match (spec.disabled, spec.primary) {
         (true, _) => disabled_surface(look, built),

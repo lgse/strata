@@ -586,7 +586,7 @@ fn result_menu(g: &Gallery, look: &Look) -> Option<El> {
     let (id, at) = g.c17.menu.clone()?;
     let k = &look.kit;
     let item = Button::new("Open containing folder")
-        .on_press_tx(move |g: &mut Gallery, tx: &mut Tx| {
+        .on_press(move |g: &mut Gallery, tx: &mut Tx| {
             let d = demo(g);
             d.menu = None;
             let polled = d.palette.reveal(&id, tx);
@@ -614,7 +614,7 @@ fn window(g: &Gallery, look: &Look) -> El {
     let k = &look.kit;
     let d = &g.c17;
     let search = header::action(look, IconName::Search, "Search (Ctrl+K)")
-        .on_press_tx(|g: &mut Gallery, tx: &mut Tx| {
+        .on_press(|g: &mut Gallery, tx: &mut Tx| {
             demo(g).toggle(search_mode(), tx);
         })
         .build(k)

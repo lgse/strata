@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rune::{Align, Cx, El, Env, Key, KeyEvent, Mods, Runtime, accesskit::Role, col, el};
+use rune::{Align, Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el, rune_a11y::Role};
 use strata_kit::look::Look;
 
 use super::*;

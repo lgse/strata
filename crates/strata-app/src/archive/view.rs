@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, LiveRegion, Tx, row, text_input};
+use rune::{El, LiveRegion, Tx, row};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant};
+use strata_components::controls::text_field::text_input;
 use strata_components::dialog::{
     Focus, StrataDialog,
     form::{self, EntryState},
