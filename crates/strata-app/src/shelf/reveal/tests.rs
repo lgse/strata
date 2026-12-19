@@ -4,8 +4,8 @@ use std::{fs, path::Path};
 
 use rune::{Key, KeyEvent, Mods};
 use strata_components::{collection::element::row_key, shelf_drawer::LIST_KEY};
-use strata_core::model::Location;
-use strata_fs::adapters::{FsQuirks, Quirks};
+use strata_core::model::{Location, MetadataValue};
+use strata_fs::adapters::{FsOp, FsQuirks, Quirks};
 
 use crate::{
     App, dnd, error_dialog,
@@ -54,13 +54,166 @@ fn start_reveal(host: &mut Offscreen) {
     assert!(host.app().shelf.revealing.is_some());
 }
 
-fn queued_reveal(host: &mut Offscreen) -> Update<App> {
+fn queued_check(host: &mut Offscreen, start: impl FnOnce(&mut Offscreen)) -> Update<App> {
     let delayed = Inbox::new();
     let normal = std::mem::replace(&mut host.app_mut().shelf.later, delayed.later());
-    start_reveal(host);
+    start(host);
     host.app_mut().shelf.later = normal;
     assert!(host.run_until(PATIENCE, |_| !delayed.is_empty()));
-    delayed.pop().expect("reveal reply").update
+    delayed.pop().expect("source check reply").update
+}
+
+fn queued_reveal(host: &mut Offscreen) -> Update<App> {
+    queued_check(host, start_reveal)
+}
+
+fn failed_recheck(mut host: Offscreen, quirks: Quirks) {
+    let root = fixture();
+    let docs = root.path().join("documents");
+    let file = docs.join("report.md");
+    let archive = stage_in(&mut host, &root.path().join("archive"), &file);
+    let id = host.app().shelf.items[0].id;
+    assert!(host.app().shelf.items[0].verified);
+    host.app_mut().shelf.refresh = Default::default();
+    let mount = FsQuirks::install(&docs, quirks);
+    start_reveal(&mut host);
+    assert!(host.run_until(PATIENCE, |h| !h.app().shelf.checking(id)));
+    idle(&mut host);
+    assert_eq!(host.app().browser().active_location(), Some(archive));
+    assert!(error_dialog::shown_details(host.app()).is_some());
+    press(&mut host, Key::Escape, Mods::default());
+    assert!(error_dialog::shown_details(host.app()).is_none());
+    drag_row(&mut host, id);
+    assert!(dnd::drag_sources(host.app()).is_none());
+    assert!(error_dialog::shown_details(host.app()).is_some());
+    assert_eq!(host.app().shelf.size_label(), "unknown size");
+    assert_eq!(
+        host.app().shelf.items[0].entry.size,
+        MetadataValue::Unavailable
+    );
+    assert_eq!(
+        host.app().shelf.items[0].detail(),
+        "The item's location could not be verified."
+    );
+
+    host.runtime().pointer_up(0.0, 0.0);
+    press(&mut host, Key::Escape, Mods::default());
+    drop(mount);
+    fs::write(&file, [0; 47]).unwrap();
+    shelf::refresh(host.app_mut());
+    assert!(host.run_until(PATIENCE, |h| !h.app().shelf.checking(id)));
+    idle(&mut host);
+    let size = strata_core::i18n::file_size(47);
+    assert_eq!(host.app().shelf.items[0].detail(), size);
+    assert_eq!(host.app().shelf.size_label(), size);
+    drag_row(&mut host, id);
+    assert_eq!(
+        dnd::drag_sources(host.app()),
+        Some([Location::local(file)].as_slice())
+    );
+}
+
+#[test]
+fn failed_enter_blocks_drag_until_refresh() {
+    hosted_in(
+        MODULE,
+        "list",
+        "failed_enter_blocks_drag_until_refresh",
+        |host| {
+            failed_recheck(
+                host,
+                Quirks {
+                    fail: vec![(FsOp::Stat, "report.md", 0, rustix::io::Errno::IO)],
+                    ..Quirks::default()
+                },
+            );
+        },
+    );
+}
+
+#[test]
+fn unproven_enter_blocks_drag_until_refresh() {
+    hosted_in(
+        MODULE,
+        "list",
+        "unproven_enter_blocks_drag_until_refresh",
+        |host| {
+            failed_recheck(host, Quirks::exfat());
+        },
+    );
+}
+
+#[test]
+fn newer_successful_refresh_preserves_the_reveal_request() {
+    hosted_in(
+        MODULE,
+        "list",
+        "newer_successful_refresh_preserves_the_reveal_request",
+        |mut host| {
+            let root = fixture();
+            let docs = root.path().join("documents");
+            let file = docs.join("report.md");
+            stage_in(&mut host, &root.path().join("archive"), &file);
+            host.app_mut().shelf.refresh = Default::default();
+            let enter = queued_reveal(&mut host);
+            fs::write(&file, [0; 61]).expect("edit the staged file");
+            let newer = queued_check(&mut host, |h| {
+                h.app_mut().shelf.refresh_parent(&Location::local(&docs));
+            });
+            host.runtime().update_if(newer);
+            host.runtime().update_if(enter);
+            assert_eq!(
+                host.app().shelf.size_label(),
+                strata_core::i18n::file_size(61)
+            );
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location() == Some(Location::local(&docs))
+            }));
+        },
+    );
+}
+
+#[test]
+fn delayed_checks_cannot_undo_a_newer_verification_or_navigate() {
+    hosted_in(
+        MODULE,
+        "list",
+        "delayed_checks_cannot_undo_a_newer_verification_or_navigate",
+        |mut host| {
+            let root = fixture();
+            let docs = root.path().join("documents");
+            let file = docs.join("report.md");
+            let archive = stage_in(&mut host, &root.path().join("archive"), &file);
+            let refresh =
+                |h: &mut Offscreen| h.app_mut().shelf.refresh_parent(&Location::local(&docs));
+            host.app_mut().shelf.refresh = Default::default();
+            let old_reveal = queued_reveal(&mut host);
+            let mount = FsQuirks::install(&docs, Quirks::exfat());
+            let failed = queued_check(&mut host, refresh);
+            host.runtime().update_if(failed);
+            host.runtime().update_if(old_reveal);
+            idle(&mut host);
+            assert!(!host.app().shelf.items[0].verified);
+            assert_eq!(host.app().browser().active_location(), Some(archive));
+
+            assert!(error_dialog::shown_details(host.app()).is_some());
+            press(&mut host, Key::Escape, Mods::default());
+            let old_refresh = queued_check(&mut host, refresh);
+            drop(mount);
+            fs::write(&file, [0; 73]).unwrap();
+            let recovered = queued_reveal(&mut host);
+            host.runtime().update_if(recovered);
+            host.runtime().update_if(old_refresh);
+            // Inspect Enter's result before the destination listing can trigger a refresh.
+            let shelf = &host.app().shelf;
+            assert!(shelf.items[0].verified);
+            assert_eq!(shelf.items[0].entry.size, MetadataValue::Known(73));
+            assert_eq!(shelf.size_label(), strata_core::i18n::file_size(73));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location() == Some(Location::local(&docs))
+            }));
+        },
+    );
 }
 
 #[test]

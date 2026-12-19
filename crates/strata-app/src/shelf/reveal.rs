@@ -4,11 +4,11 @@ use gio::prelude::CancellableExt;
 use rune::Tx;
 use strata_components::{contract::EntryId, shelf_drawer::LIST_KEY};
 use strata_fs::{
-    adapters::probes::{self, Source, SourceError},
-    services::{LoadHandle, Proof},
+    adapters::probes::{self, SourceError},
+    services::LoadHandle,
 };
 
-use super::{drawer, take_out, unavailable};
+use super::{drawer, unavailable};
 use crate::App;
 
 #[cfg(test)]
@@ -20,12 +20,16 @@ pub(super) fn start(app: &mut App, id: EntryId) {
         return;
     };
     let target = item.entry.location.clone();
+    let check = app.shelf.refresh.begin_probe();
     let navigation = app.browser.navigation_generation();
     let later = app.shelf.later.downgrade();
     let cancel = gio::Cancellable::new();
     let worker = cancel.clone();
     let task = glib::MainContext::default().spawn_local(async move {
-        let answer = probes::sources(&[target], &worker).await.pop();
+        let answer = probes::sources(&[target], &worker)
+            .await
+            .pop()
+            .unwrap_or(Err(SourceError::Cancelled));
         if let Some(later) = later.upgrade() {
             later.then(move |app, tx| {
                 // A newer activation or a tab change can supersede an already queued reply.
@@ -33,11 +37,18 @@ pub(super) fn start(app: &mut App, id: EntryId) {
                     return false;
                 }
                 app.shelf.revealing = None;
-                if app.browser.navigation_generation() == navigation
+                let active = app.browser.navigation_generation() == navigation
                     && tx.focused() == Some(LIST_KEY)
-                    && app.shelf.drawer.cursor() == Some(id)
-                {
-                    finish(app, id, answer, tx);
+                    && app.shelf.drawer.cursor() == Some(id);
+                // A background refresh can supersede the metadata, but only a
+                // change of user intent should cancel a verified navigation.
+                let current = app.shelf.accept_probe(id, check);
+                let found = current && answer.is_ok();
+                if current {
+                    app.shelf.apply_sources([(id, answer)].into());
+                }
+                if active {
+                    finish(app, id, found, tx);
                 }
                 true
             });
@@ -51,22 +62,13 @@ pub(super) fn start(app: &mut App, id: EntryId) {
     app.shelf.revealing = Some((id, handle));
 }
 
-fn finish(app: &mut App, id: EntryId, answer: Option<Result<Source, SourceError>>, tx: &mut Tx) {
+fn finish(app: &mut App, id: EntryId, found: bool, tx: &mut Tx) {
     let Some(item) = app.shelf.items.iter().find(|item| item.id == id) else {
-        return;
-    };
-    let proof = match answer {
-        Some(Ok(now)) => item.expected.proof(&now.expected),
-        Some(Err(SourceError::Missing)) => Proof::Different,
-        _ => return unavailable(app),
-    };
-    if proof == Proof::Different {
-        take_out(app, &[id]);
         drawer::keep_keys(app, tx);
         return;
-    }
+    };
     // A source admitted without stable identity remains available for inspection.
-    if proof == Proof::Unproven && item.expected.verified() {
+    if !item.verified && (!found || item.expected.verified()) {
         return unavailable(app);
     }
     let target = item.entry.location.clone();

@@ -33,9 +33,17 @@ pub(super) struct Refresh {
     dirty: HashMap<Location, Batch>,
     // Includes queued and in-flight rows until their latest check returns.
     checking: HashMap<EntryId, Location>,
+    // Enter probes can overlap the otherwise serial refreshes for a row.
+    sequence: u64,
+    published: HashMap<EntryId, u64>,
 }
 
 impl Refresh {
+    pub(super) fn begin_probe(&mut self) -> u64 {
+        self.sequence += 1;
+        self.sequence
+    }
+
     fn request(&mut self, item: &Item) {
         let location = &item.entry.location;
         // A native probe shares an open directory across siblings. Each URI
@@ -54,10 +62,11 @@ impl Refresh {
     }
 
     fn retain_items(&mut self, items: &[Item]) {
-        if self.checking.is_empty() {
+        if self.checking.is_empty() && self.published.is_empty() {
             return;
         }
         let live: HashSet<_> = items.iter().map(|item| item.id).collect();
+        self.published.retain(|id, _| live.contains(id));
         self.checking.retain(|id, _| live.contains(id));
         self.dirty.retain(|_, batch| {
             batch.retain(|id, _| live.contains(id));
@@ -174,7 +183,8 @@ impl Shelf {
         }
     }
 
-    fn probe(&self, key: Location, batch: Batch) -> LoadHandle {
+    fn probe(&mut self, key: Location, batch: Batch) -> LoadHandle {
+        let check = self.refresh.begin_probe();
         let (ids, locations): (Vec<_>, Vec<_>) = batch.into_iter().unzip();
         let later = self.later.downgrade();
         let cancel = gio::Cancellable::new();
@@ -191,9 +201,10 @@ impl Shelf {
                     }
                     let focused = drawer::has_keys(app, tx);
                     let shelf = &mut app.shelf;
-                    let answers = shelf
+                    let mut answers = shelf
                         .refresh
                         .finish(&key, ids.into_iter().zip(results).collect());
+                    answers.retain(|&id, _| shelf.accept_probe(id, check));
                     let changed = !answers.is_empty() && shelf.apply_sources(answers);
                     shelf.start_refresh();
                     if changed && focused && shelf.items.is_empty() {
@@ -210,27 +221,37 @@ impl Shelf {
         })
     }
 
-    fn apply_sources(&mut self, mut answers: BatchAnswers) -> bool {
+    /// Remember which answer won only while another check can still reply.
+    pub(super) fn accept_probe(&mut self, id: EntryId, check: u64) -> bool {
+        let previous = self.refresh.published.remove(&id).unwrap_or_default();
+        if self.checking(id) {
+            self.refresh.published.insert(id, previous.max(check));
+        }
+        check > previous
+    }
+
+    pub(super) fn apply_sources(&mut self, mut answers: BatchAnswers) -> bool {
         let mut remeasure = false;
-        let mut resized = false;
+        let mut updated = false;
         self.items.retain_mut(|item| {
             let Some(answer) = answers.remove(&item.id) else {
                 return true;
             };
             let (verified, size) = (item.verified, item.size);
             let keep = item.update_source(answer);
-            remeasure |= !keep || verified != item.verified;
-            resized |= size != item.size;
+            let status_changed = verified != item.verified;
+            remeasure |= !keep || (item.folder && status_changed);
+            updated |= status_changed || size != item.size;
             keep
         });
         if remeasure {
             self.changed();
-        } else if resized {
-            // A growing file must not keep restarting an unrelated folder walk.
+        } else if updated {
+            // File checks supply their own size. Leave watches and unrelated folder walks alone.
             self.recalculate_total();
             self.sync_rows();
         }
-        remeasure || resized
+        remeasure || updated
     }
 }
 
@@ -248,6 +269,7 @@ impl Item {
         let was_verified = self.verified;
         self.verified = proof == Proof::Same;
         if !self.verified {
+            self.entry.size = MetadataValue::Unavailable;
             self.entry.child_count = MetadataValue::Unavailable;
             self.size = Some(Size::unknown());
         } else if !self.folder {
