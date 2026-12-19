@@ -441,11 +441,12 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
         // No focus ring while a drag is over the sidebar.
         el = el.focus_ring(0.0, 0.0, rune::Color::TRANSPARENT);
     }
+    let detail = spec
+        .description
+        .filter(|desc| !matches!(spec.item, ItemId::Place(_)) && !desc.is_empty());
     if ctx.rail {
-        let help = match spec.description {
-            Some(desc) if spec.disabled && !desc.is_empty() => {
-                format!("{} — {desc}", spec.label)
-            }
+        let help = match detail {
+            Some(desc) if desc != spec.label => format!("{} — {desc}", spec.label),
             _ => spec.label.to_owned(),
         };
         el = el
@@ -454,6 +455,12 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
         if spec.description.is_none_or(str::is_empty) {
             el = el.description("");
         }
+    } else if !spec.disabled
+        && let Some(path) = detail
+    {
+        el = el
+            .help(crate::tooltip::wrappable(path).into_owned())
+            .help_side(Side::Right);
     }
     el
 }
