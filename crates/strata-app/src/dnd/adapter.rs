@@ -49,12 +49,42 @@ pub(crate) fn encode_gnome_copied_files(uris: &[String]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn drag_item(payload: &DragPayload, icon: Option<DragIcon>) -> DragItem {
+pub(super) fn checked_bytes(payload: &DragPayload, encode: fn(&[String]) -> Vec<u8>) -> Vec<u8> {
+    let data = DropData::new(Vec::new()).local(payload.clone());
+    let Some(super::DropSources {
+        expected: Some(expected),
+        ..
+    }) = super::dropped_sources(&data)
+    else {
+        return Vec::new();
+    };
+    if !strata_fs::adapters::probes::exportable(&expected) {
+        return Vec::new();
+    }
+    encode(&payload.uris)
+}
+
+fn representations(payload: &DragPayload) -> DragItem {
+    if payload
+        .context::<strata_fs::services::ExpectedSources>()
+        .is_some()
+    {
+        let (a, b) = (payload.clone(), payload.clone());
+        return DragItem::new()
+            .fresh(URI_LIST, move || checked_bytes(&a, encode_uri_list))
+            .fresh(GNOME_COPIED_FILES, move || {
+                checked_bytes(&b, encode_gnome_copied_files)
+            });
+    }
     let uris: Arc<[String]> = payload.uris.clone().into();
     let (a, b) = (uris.clone(), uris);
-    let mut item = DragItem::new()
+    DragItem::new()
         .lazy(URI_LIST, move || encode_uri_list(&a))
         .lazy(GNOME_COPIED_FILES, move || encode_gnome_copied_files(&b))
+}
+
+pub(crate) fn drag_item(payload: &DragPayload, icon: Option<DragIcon>) -> DragItem {
+    let mut item = representations(payload)
         .data(KDE_CUT_SELECTION, b"0".to_vec())
         .actions(actions_to_p1(payload.actions))
         .local(payload.clone());

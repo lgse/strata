@@ -122,11 +122,9 @@ fn changed(app: &mut App, intent: ShelfIntent, tx: &mut Tx) {
         ShelfIntent::Empty => empty(app),
         ShelfIntent::TakeOut(ids) => take_out(app, &ids) > 0,
         ShelfIntent::BeginDrag(ids, _) => {
-            let dragged = app
-                .shelf
-                .items
-                .iter()
-                .filter(|item| ids.contains(&item.id) && item.verified);
+            let dragged = app.shelf.items.iter().filter(|item| {
+                ids.contains(&item.id) && item.verified && !app.shelf.checking(item.id)
+            });
             let snapshot = super::Snapshot::capture(dragged);
             if snapshot.entries.len() != ids.len() {
                 super::unavailable(app);

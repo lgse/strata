@@ -533,7 +533,11 @@ pub(crate) fn commit_trash_drop(app: &mut App, dropped: &Dropped, tx: &mut Tx) -
     if drops_blocked(app) {
         return false;
     }
-    let Some(sources) = dropped_locations(&dropped.data) else {
+    let Some(DropSources {
+        locations: sources,
+        expected,
+    }) = dropped_sources(&dropped.data)
+    else {
         return false;
     };
     if !can_trash_sources(&sources) {
@@ -557,7 +561,7 @@ pub(crate) fn commit_trash_drop(app: &mut App, dropped: &Dropped, tx: &mut Tx) -
         }
         later.then(move |app, tx| {
             shell::publish(app);
-            crate::trash::trash_dropped(app, entries, tx);
+            crate::trash::trash_dropped(app, entries, expected, tx);
             shell::settle(app, tx);
             true
         });

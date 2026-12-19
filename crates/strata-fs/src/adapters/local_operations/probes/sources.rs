@@ -287,3 +287,35 @@ pub(in crate::adapters::local_operations) fn matches_source(
 ) -> bool {
     at_source(entry.dir, entry.name, stat).is_ok_and(|now| old.proof(&now) == Proof::Same)
 }
+
+/// A synchronous handoff for a platform data writer. The reader must not be left waiting
+/// on a stalled mount. At most two blocked workers can outlive their requests.
+pub fn exportable(expected: &ExpectedSources) -> bool {
+    use std::sync::{Mutex, mpsc};
+    static LANES: [Mutex<()>; 2] = [Mutex::new(()), Mutex::new(())];
+    if expected.is_empty() || expected.keys().any(|loc| loc.native_path().is_none()) {
+        return false;
+    }
+    let (send, recv) = mpsc::sync_channel(1);
+    let expected = expected.clone();
+    let worker = std::thread::Builder::new()
+        .name("check-export".into())
+        .spawn(move || {
+            let Some(_slot) = LANES.iter().find_map(|lock| lock.try_lock().ok()) else {
+                return;
+            };
+            let valid = expected.iter().all(|(loc, old)| {
+                let Some(path) = loc.native_path() else {
+                    return false;
+                };
+                let Some((dir, name)) = path.parent().zip(path.file_name()) else {
+                    return false;
+                };
+                open_folder(dir).is_ok_and(|fd| {
+                    native(&fd, name).is_ok_and(|now| old.proof(&now.expected) == Proof::Same)
+                })
+            });
+            let _ = send.send(valid);
+        });
+    worker.is_ok() && recv.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+}

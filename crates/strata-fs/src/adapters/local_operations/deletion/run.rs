@@ -34,6 +34,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(in crate::adapters::local_operations) struct DeletionTarget {
+    pub(in crate::adapters::local_operations) expected: Option<crate::services::ExpectedSources>,
     pub(in crate::adapters::local_operations) location: Location,
     pub(in crate::adapters::local_operations) display_name: String,
     pub(in crate::adapters::local_operations) is_directory: bool,
@@ -42,6 +43,7 @@ pub(in crate::adapters::local_operations) struct DeletionTarget {
 impl DeletionTarget {
     pub(in crate::adapters::local_operations) fn from_entry(entry: &FileEntry) -> Self {
         Self {
+            expected: None,
             location: entry.location.clone(),
             display_name: entry.display_name.clone(),
             is_directory: entry.is_directory(),
@@ -65,6 +67,7 @@ impl DeletionTarget {
         .await
         .is_ok_and(|info| info.file_type() == gio::FileType::Directory);
         Self {
+            expected: None,
             location: location.clone(),
             display_name: location.display_name(),
             is_directory,
@@ -245,6 +248,16 @@ impl Deleter {
     async fn delete(self, target: DeletionTarget) -> DeleteResult {
         let file = gio_file_for_location(&target.location);
         if !self.permanent {
+            if let Some(expected) = &target.expected {
+                super::super::probes::validate_sources(
+                    expected,
+                    std::slice::from_ref(&target.location),
+                    None,
+                    &self.cancellable,
+                )
+                .await
+                .map_err(TrashError::permanent)?;
+            }
             return trash_support::attempt(
                 self.environment.as_ref(),
                 &file,
@@ -440,7 +453,8 @@ impl Deletion {
     }
 
     async fn record_failure(&mut self, target: &DeletionTarget, error: &TrashError) {
-        if is_trash_unsupported_failure(self.deleter.permanent, error) {
+        if target.expected.is_none() && is_trash_unsupported_failure(self.deleter.permanent, error)
+        {
             self.outcome
                 .retryable_locations
                 .push(target.location.clone());

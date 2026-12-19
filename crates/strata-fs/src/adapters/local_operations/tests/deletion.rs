@@ -57,9 +57,50 @@ fn delete_settled(event: &OperationEvent) -> bool {
 }
 
 fn delete_and_wait(entries: Vec<FileEntry>, permanent: bool) -> Vec<OperationEvent> {
+    delete_checked(entries, permanent, None)
+}
+
+#[test]
+fn checked_trash_rejects_a_replacement_and_permanent_escalation() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("file");
+    fs::write(&path, "first")?;
+    let entry = file_entry(&path);
+    let answer = glib::MainContext::default()
+        .block_on(super::super::probes::sources(
+            std::slice::from_ref(&entry.location),
+            &gio::Cancellable::new(),
+        ))
+        .pop()
+        .unwrap()
+        .unwrap();
+    let expected: crate::services::ExpectedSources =
+        std::sync::Arc::new([(entry.location.clone(), answer.expected)].into());
+    for permanent in [true, false] {
+        if !permanent {
+            fs::rename(&path, root.path().join("saved"))?;
+            fs::write(&path, "other")?;
+        }
+        let events = delete_checked(vec![entry.clone()], permanent, Some(expected.clone()));
+        assert!(matches!(events.last(), Some(OperationEvent::Failed { .. })));
+        assert_eq!(
+            fs::read(&path)?,
+            if permanent { b"first" } else { b"other" }
+        );
+    }
+    Ok(())
+}
+
+fn delete_checked(
+    entries: Vec<FileEntry>,
+    permanent: bool,
+    expected: Option<crate::services::ExpectedSources>,
+) -> Vec<OperationEvent> {
     let ev = Rc::new(RefCell::new(Vec::new()));
     let em = ev.clone();
     let req = DeleteRequest {
+        expected,
         id: OperationRequestId(20),
         entries,
         permanent,

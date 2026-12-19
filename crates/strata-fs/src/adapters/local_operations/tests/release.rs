@@ -105,6 +105,7 @@ fn preview_release_on_nfs_unresponsive_mount_merge_trash_and_symlink_rename()
     );
     let pv = Preview::of(&dir.join("song.ogg"));
     let req = DeleteRequest {
+        expected: None,
         id: OperationRequestId(1),
         entries: vec![directory_entry(&dir)],
         permanent: true,
@@ -139,6 +140,7 @@ fn preview_release_on_nfs_unresponsive_mount_merge_trash_and_symlink_rename()
     let (ev, t0) = (Rc::new(RefCell::new(Vec::new())), Instant::now());
     let em = ev.clone();
     let req = DeleteRequest {
+        expected: None,
         id: OperationRequestId(2),
         entries: vec![directory_entry(&dir)],
         permanent: true,

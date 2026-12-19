@@ -125,6 +125,15 @@ impl DragItem {
         self.with(mime.into(), Writer::bytes(bytes))
     }
 
+    /// Make a new representation on each request, without sharing cached bytes.
+    pub fn fresh(
+        self,
+        mime: impl Into<String>,
+        make: impl Fn() -> Vec<u8> + Send + Sync + 'static,
+    ) -> Self {
+        self.with(mime.into(), Writer::fresh(make))
+    }
+
     pub fn lazy(
         self,
         mime: impl Into<String>,

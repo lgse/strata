@@ -12,6 +12,7 @@ type Make = Box<dyn FnOnce() -> Vec<u8> + Send>;
 pub struct Writer(Arc<Inner>);
 
 struct Inner {
+    fresh: Option<Box<dyn Fn() -> Vec<u8> + Send + Sync>>,
     make: Mutex<Option<Make>>,
     bytes: OnceLock<Option<Arc<[u8]>>>,
 }
@@ -20,7 +21,17 @@ impl Writer {
     /// Produces the bytes when first asked for.
     pub fn lazy(make: impl FnOnce() -> Vec<u8> + Send + 'static) -> Self {
         Writer(Arc::new(Inner {
+            fresh: None,
             make: Mutex::new(Some(Box::new(make))),
+            bytes: OnceLock::new(),
+        }))
+    }
+
+    /// Re-evaluate on the writer thread for each request, including repeated reads.
+    pub(crate) fn fresh(make: impl Fn() -> Vec<u8> + Send + Sync + 'static) -> Self {
+        Writer(Arc::new(Inner {
+            fresh: Some(Box::new(make)),
+            make: Mutex::new(None),
             bytes: OnceLock::new(),
         }))
     }
@@ -28,12 +39,16 @@ impl Writer {
     /// Bytes already at hand.
     pub fn bytes(bytes: impl Into<Arc<[u8]>>) -> Self {
         Writer(Arc::new(Inner {
+            fresh: None,
             make: Mutex::new(None),
             bytes: OnceLock::from(Some(bytes.into())),
         }))
     }
 
     pub(crate) fn get(&self) -> Option<Arc<[u8]>> {
+        if let Some(make) = &self.0.fresh {
+            return catch_unwind(AssertUnwindSafe(make)).ok().map(Arc::from);
+        }
         self.0
             .bytes
             .get_or_init(|| {

@@ -398,7 +398,7 @@ impl Browser {
         } else {
             OperationDestination::Trash
         };
-        self.delete_to(entries, destination);
+        self.delete_to(entries, destination, None);
     }
 
     /// `remote` names the operation for storage that may keep its own copy.
@@ -408,10 +408,23 @@ impl Browser {
         } else {
             OperationDestination::PermanentDeletion
         };
-        self.delete_to(entries, destination);
+        self.delete_to(entries, destination, None);
     }
 
-    fn delete_to(self: &Rc<Self>, entries: Vec<FileEntry>, destination: OperationDestination) {
+    pub fn trash_checked(
+        self: &Rc<Self>,
+        entries: Vec<FileEntry>,
+        expected: crate::services::ExpectedSources,
+    ) {
+        self.delete_to(entries, OperationDestination::Trash, Some(expected));
+    }
+
+    fn delete_to(
+        self: &Rc<Self>,
+        entries: Vec<FileEntry>,
+        destination: OperationDestination,
+        expected: Option<crate::services::ExpectedSources>,
+    ) {
         let permanent = !matches!(destination, OperationDestination::Trash);
         if entries.is_empty() {
             return;
@@ -436,6 +449,7 @@ impl Browser {
         self.emit(BrowserEvent::DeletionStarted { total });
         let load = provider.delete(
             DeleteRequest {
+                expected,
                 id: request_id,
                 entries,
                 permanent,

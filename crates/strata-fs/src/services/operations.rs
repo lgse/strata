@@ -277,6 +277,7 @@ pub struct PasteRequest {
 
 #[derive(Clone, Debug)]
 pub struct DeleteRequest {
+    pub expected: Option<super::ExpectedSources>,
     pub id: OperationRequestId,
     pub entries: Vec<FileEntry>,
     pub permanent: bool,

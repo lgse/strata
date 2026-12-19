@@ -23,6 +23,7 @@ pub(super) struct Refresh {
     running: Option<LoadHandle>,
     serial: u64,
     dirty: HashSet<EntryId>,
+    checking: HashSet<EntryId>,
 }
 
 fn watch(later: &Later<App>, parent: &Location) -> LoadHandle {
@@ -68,6 +69,7 @@ impl Shelf {
         if self.items.is_empty() {
             self.refresh.running = None;
             self.refresh.dirty.clear();
+            self.refresh.checking.clear();
             self.refresh.serial += 1;
         }
     }
@@ -80,6 +82,10 @@ impl Shelf {
                 .map(|i| i.id),
         );
         self.start_refresh();
+    }
+
+    pub(super) fn checking(&self, id: EntryId) -> bool {
+        self.refresh.dirty.contains(&id) || self.refresh.checking.contains(&id)
     }
 
     fn start_refresh(&mut self) {
@@ -97,6 +103,7 @@ impl Shelf {
             return;
         }
         self.refresh.serial += 1;
+        self.refresh.checking = dirty;
         let serial = self.refresh.serial;
         let later = self.later.downgrade();
         let cancel = gio::Cancellable::new();
@@ -111,6 +118,7 @@ impl Shelf {
                     let focused = drawer::has_keys(app, tx);
                     let shelf = &mut app.shelf;
                     shelf.refresh.running = None;
+                    shelf.refresh.checking.clear();
                     let mut answers: HashMap<_, _> = ids.into_iter().zip(results).collect();
                     shelf.items.retain_mut(|i| {
                         answers

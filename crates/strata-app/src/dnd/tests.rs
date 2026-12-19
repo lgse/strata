@@ -554,3 +554,44 @@ fn run_spring_loading(mut host: Offscreen) {
     leave_offer(&mut host, &p1);
     assert_eq!(host.app().browser().active_location(), Some(root_loc));
 }
+
+#[test]
+fn shelf_export_rechecks_both_representations_after_an_earlier_read() {
+    use super::adapter::{checked_bytes, encode_gnome_copied_files, encode_uri_list};
+    hosted(
+        MODULE,
+        "shelf_export_rechecks_both_representations_after_an_earlier_read",
+        |_host| {
+            let root = fixture();
+            let path = root.path().join("todo.txt");
+            let loc = Location::local(&path);
+            let evidence = glib::MainContext::default()
+                .block_on(strata_fs::adapters::probes::sources(
+                    std::slice::from_ref(&loc),
+                    &gio::Cancellable::new(),
+                ))
+                .pop()
+                .unwrap()
+                .unwrap();
+            let expected: strata_fs::services::ExpectedSources =
+                std::sync::Arc::new([(loc, evidence.expected)].into());
+            let payload = DragPayload::new(
+                vec![EntryId::new(1)],
+                vec![crate::portal::local_uri(&path).unwrap()],
+            )
+            .with_context(expected);
+            let formats = [
+                encode_uri_list as fn(&[String]) -> Vec<u8>,
+                encode_gnome_copied_files,
+            ];
+            for encode in formats {
+                assert_eq!(checked_bytes(&payload, encode), encode(&payload.uris));
+            }
+            std::fs::rename(&path, root.path().join("saved")).unwrap();
+            std::fs::write(&path, "other").unwrap();
+            for encode in formats {
+                assert!(checked_bytes(&payload, encode).is_empty());
+            }
+        },
+    );
+}
