@@ -1217,5 +1217,21 @@
   "Reload %{name}": "%{name} neu laden",
   "Entry %{index}": "Eintrag %{index}",
   "Sorted by %{column}": "Sortiert nach %{column}",
-  "Copied “%{text}”": "„%{text}“ kopiert"
+  "Copied “%{text}”": "„%{text}“ kopiert",
+  "%{algorithm} FINGERPRINT": "%{algorithm}-FINGERABDRUCK",
+  "%{count} PEM block(s)": "PEM-Blöcke: %{count}",
+  "%{decoder} (sandboxed)": "%{decoder} (isoliert)",
+  "%{count} glyphs": "Glyphen: %{count}",
+  "%{count} tables": "Tabellen: %{count}",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Oberlänge %{ascender} · Unterlänge %{descender} · Zeilenabstand %{gap}",
+  "Entropy %{value} b/B": "Entropie %{value} b/B",
+  "Page %{page} / %{pages}": "Seite %{page} / %{pages}",
+  "Match %{current} / %{total} at %{offset}": "Treffer %{current} / %{total} bei %{offset}",
+  "Page %{page}/%{pages}": "Seite %{page}/%{pages}",
+  "%{count} B/row": "%{count} B/Zeile",
+  "%{size} B pages": "Seiten zu %{size} B",
+  "%{count} table(s)": "Tabellen: %{count}",
+  "%{name} (view)": "%{name} (Sicht)",
+  "Rows %{first}–%{last}": "Zeilen %{first}–%{last}",
+  "%{size} B page": "Seitengröße %{size} B"
 }

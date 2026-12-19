@@ -5,6 +5,15 @@ local specimen = require("./specimen")
 
 local M = {}
 
+-- Fills the %{name} placeholders of a translated message.
+local function fill(message: string, values: { [string]: string | number }): string
+	local filled = string.gsub(message, "%%{([%w_]+)}", function(name: string): string
+		local value = values[name]
+		return if type(value) == "number" then string.format("%d", value) else (value or "%{" .. name .. "}")
+	end)
+	return filled
+end
+
 local function cfg_string(cfg: JsonObject, key: string, default: string): string
 	local v = cfg[key]
 	if type(v) == "string" and #v > 0 then
@@ -53,57 +62,69 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 
 	local header_details: { string } = { meta.format }
 	if meta.num_glyphs then
-		table.insert(header_details, string.format("%d glyphs", meta.num_glyphs))
+		table.insert(header_details, fill(strata.i18n.tr("%{count} glyphs"), { count = meta.num_glyphs }))
 	else
-		table.insert(header_details, string.format("%d tables", meta.num_tables))
+		table.insert(header_details, fill(strata.i18n.tr("%{count} tables"), { count = meta.num_tables }))
 	end
 	if meta.units_per_em then
 		table.insert(header_details, string.format("%d UPM", meta.units_per_em))
 	end
 
 	local info: { InfoEntry } = {
-		{ label = "FAMILY", value = display_family, copyable = true },
+		{ label = strata.i18n.tr("FAMILY"), value = display_family, copyable = true },
 	}
 	if meta.subfamily then
-		table.insert(info, { label = "STYLE", value = meta.subfamily })
+		table.insert(info, { label = strata.i18n.tr("STYLE"), value = meta.subfamily })
 	end
 	if meta.full_name and meta.full_name ~= display_family then
-		table.insert(info, { label = "FULL NAME", value = meta.full_name })
+		table.insert(info, { label = strata.i18n.tr("FULL NAME"), value = meta.full_name })
 	end
 	if meta.version then
-		table.insert(info, { label = "VERSION", value = meta.version, monospace = true })
+		table.insert(info, { label = strata.i18n.tr("VERSION"), value = meta.version, monospace = true })
 	end
 	table.insert(info, {
-		label = "FORMAT",
+		label = strata.i18n.tr("FORMAT"),
 		value = if meta.flavor then meta.format .. " (" .. meta.flavor .. ")" else meta.format,
 	})
 	table.insert(info, {
-		label = "TABLES",
+		label = strata.i18n.tr("TABLES"),
 		value = tostring(meta.num_tables),
 		monospace = true,
 	})
 
 	if show_metrics then
 		if meta.num_glyphs then
-			table.insert(info, { label = "GLYPHS", value = tostring(meta.num_glyphs), monospace = true })
+			table.insert(info, {
+				label = strata.i18n.tr("GLYPHS"),
+				value = tostring(meta.num_glyphs),
+				monospace = true,
+			})
 		end
 		if meta.units_per_em then
-			table.insert(info, { label = "UNITS / EM", value = tostring(meta.units_per_em), monospace = true })
+			table.insert(info, {
+				label = strata.i18n.tr("UNITS / EM"),
+				value = tostring(meta.units_per_em),
+				monospace = true,
+			})
 		end
 		if meta.ascender and meta.descender then
 			local gap = meta.line_gap or 0
 			table.insert(info, {
-				label = "METRICS",
-				value = string.format("Asc %d · Desc %d · Gap %d", meta.ascender, meta.descender, gap),
+				label = strata.i18n.tr("METRICS"),
+				value = fill(strata.i18n.tr("Asc %{ascender} · Desc %{descender} · Gap %{gap}"), {
+					ascender = meta.ascender,
+					descender = meta.descender,
+					gap = gap,
+				}),
 				monospace = true,
 			})
 		end
 		if meta.bbox then
-			table.insert(info, { label = "BOUNDING BOX", value = meta.bbox, monospace = true })
+			table.insert(info, { label = strata.i18n.tr("BOUNDING BOX"), value = meta.bbox, monospace = true })
 		end
 		if meta.total_sfnt_size then
 			table.insert(info, {
-				label = "UNCOMPRESSED SFNT",
+				label = strata.i18n.tr("UNCOMPRESSED SFNT"),
 				value = string.format("%d B", meta.total_sfnt_size),
 				monospace = true,
 			})
@@ -111,12 +132,15 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 	end
 
 	if meta.license then
-		table.insert(info, { label = "LICENSE", value = specimen.truncate_utf8(meta.license, 140, "…") })
+		table.insert(info, {
+			label = strata.i18n.tr("LICENSE"),
+			value = specimen.truncate_utf8(meta.license, 140, "…"),
+		})
 	end
 
 	local notices: { string } = {}
 	if meta.compressed_tables and not meta.family then
-		table.insert(notices, "Webfont tables are compressed; showing container header metadata.")
+		table.insert(notices, strata.i18n.tr("Webfont tables are compressed; showing container header metadata."))
 	end
 
 	local image: SimpleImage? = nil
@@ -147,7 +171,7 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 				rgba = rgba,
 				fit = "contain",
 				zoomable = true,
-				caption = string.format("%s · Metric specimen", display_family),
+				caption = display_family .. " · " .. strata.i18n.tr("Metric specimen"),
 			}
 		end
 	end

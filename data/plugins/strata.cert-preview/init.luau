@@ -36,6 +36,15 @@ local function trim(s: string): string
 	return out
 end
 
+-- Fills the %{name} placeholders of a translated message.
+local function fill(message: string, values: { [string]: string | number }): string
+	local filled = string.gsub(message, "%%{([%w_]+)}", function(name: string): string
+		local value = values[name]
+		return if type(value) == "number" then string.format("%d", value) else (value or "%{" .. name .. "}")
+	end)
+	return filled
+end
+
 local function cfg_string(cfg: JsonObject, key: string, default: string): string
 	local v = cfg[key]
 	if type(v) == "string" and #v > 0 then
@@ -93,17 +102,17 @@ local function validity_badge(not_before: string?, not_after: string?): PreviewB
 	local nb = parse_openssl_time(not_before)
 	local na = parse_openssl_time(not_after)
 	if na and now > na then
-		return { label = "Expired", tone = "danger" }
+		return { label = strata.i18n.tr("Expired"), tone = "danger" }
 	end
 	if nb and now < nb then
-		return { label = "Not yet valid", tone = "warning" }
+		return { label = strata.i18n.tr("Not yet valid"), tone = "warning" }
 	end
 	if na then
 		local remaining_days = (na - now) / 86400
 		if remaining_days <= 30 then
-			return { label = "Expiring soon", tone = "warning" }
+			return { label = strata.i18n.tr("Expiring soon"), tone = "warning" }
 		end
-		return { label = "Valid", tone = "success" }
+		return { label = strata.i18n.tr("Valid"), tone = "success" }
 	end
 	return nil
 end
@@ -243,7 +252,7 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 	end
 	table.insert(badges, { label = structure.encoding, tone = "muted" })
 	if structure.has_private_key then
-		table.insert(badges, { label = "Private Key", tone = "warning" })
+		table.insert(badges, { label = strata.i18n.tr("Private Key"), tone = "warning" })
 	end
 
 	local details: OpenSslDetails? = nil
@@ -264,27 +273,37 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 		end
 
 		if details.subject then
-			table.insert(info, { label = "SUBJECT", value = details.subject, copyable = true })
+			table.insert(info, { label = strata.i18n.tr("SUBJECT"), value = details.subject, copyable = true })
 		end
 		if details.issuer then
-			table.insert(info, { label = "ISSUER", value = details.issuer, copyable = true })
+			table.insert(info, { label = strata.i18n.tr("ISSUER"), value = details.issuer, copyable = true })
 		end
 		if details.not_before then
-			table.insert(info, { label = "VALID FROM", value = details.not_before, monospace = true })
+			table.insert(info, {
+				label = strata.i18n.tr("VALID FROM"),
+				value = details.not_before,
+				monospace = true,
+			})
 		end
 		if details.not_after then
-			table.insert(info, { label = "VALID UNTIL", value = details.not_after, monospace = true })
+			table.insert(info, {
+				label = strata.i18n.tr("VALID UNTIL"),
+				value = details.not_after,
+				monospace = true,
+			})
 		end
 		if details.serial then
 			table.insert(info, {
-				label = "SERIAL",
+				label = strata.i18n.tr("SERIAL"),
 				value = details.serial,
 				monospace = true,
 				copyable = true,
 			})
 		end
 		if details.fingerprint then
-			local fp_label = (details.fingerprint_label or string.upper(hash_alg)) .. " FINGERPRINT"
+			local fp_label = fill(strata.i18n.tr("%{algorithm} FINGERPRINT"), {
+				algorithm = details.fingerprint_label or string.upper(hash_alg),
+			})
 			table.insert(info, {
 				label = fp_label,
 				value = details.fingerprint,
@@ -292,7 +311,7 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 				copyable = true,
 			})
 			table.insert(actions, {
-				label = "Copy fingerprint",
+				label = strata.i18n.tr("Copy fingerprint"),
 				icon = "strata-copy",
 				handler = "copy_fingerprint",
 				payload = details.fingerprint,
@@ -300,37 +319,47 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 		end
 		if show_extensions and #details.extensions > 0 then
 			table.insert(info, {
-				label = "EXTENSIONS",
+				label = strata.i18n.tr("EXTENSIONS"),
 				value = table.concat(details.extensions, " · "),
 				monospace = true,
 			})
 		end
 	elseif structure.has_certificate then
-		table.insert(badges, { label = "Header Summary", tone = "muted" })
-		table.insert(notices, "OpenSSL was unavailable; showing pure-Luau PEM/ASN.1 structural summary.")
+		table.insert(badges, { label = strata.i18n.tr("Header Summary"), tone = "muted" })
+		table.insert(
+			notices,
+			strata.i18n.tr("OpenSSL was unavailable; showing pure-Luau PEM/ASN.1 structural summary.")
+		)
 	else
-		table.insert(notices, "No X.509 certificate block found; showing PEM container summary.")
+		table.insert(notices, strata.i18n.tr("No X.509 certificate block found; showing PEM container summary."))
 	end
 
 	if show_pem_details or not details then
 		if structure.x509_version then
-			table.insert(info, { label = "X.509 VERSION", value = structure.x509_version, monospace = true })
+			table.insert(info, {
+				label = strata.i18n.tr("X.509 VERSION"),
+				value = structure.x509_version,
+				monospace = true,
+			})
 		end
 		if structure.encoding == "PEM" then
 			table.insert(info, {
-				label = "PEM BLOCKS",
+				label = strata.i18n.tr("PEM BLOCKS"),
 				value = tostring(#structure.blocks),
 				monospace = true,
 			})
 			table.insert(info, {
-				label = "BLOCK TYPES",
+				label = strata.i18n.tr("BLOCK TYPES"),
 				value = summarize_block_labels(structure.blocks),
 			})
-			table.insert(header_details, string.format("%d PEM block(s)", #structure.blocks))
+			table.insert(
+				header_details,
+				fill(strata.i18n.tr("%{count} PEM block(s)"), { count = #structure.blocks })
+			)
 		end
 		if structure.der_size > 0 then
 			table.insert(info, {
-				label = "DER SIZE",
+				label = strata.i18n.tr("DER SIZE"),
 				value = string.format("%d B", structure.der_size),
 				monospace = true,
 			})

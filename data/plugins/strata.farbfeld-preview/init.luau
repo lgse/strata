@@ -10,6 +10,15 @@ local MAX_HEADER_EDGE = 65535
 local MAX_FF2PNG_STDIN_BYTES = 16 * 1024 * 1024
 local PNG_SIGNATURE = "\137PNG\r\n\26\n"
 
+-- Fills the %{name} placeholders of a translated message.
+local function fill(message: string, values: { [string]: string | number }): string
+	local filled = string.gsub(message, "%%{([%w_]+)}", function(name: string): string
+		local value = values[name]
+		return if type(value) == "number" then string.format("%d", value) else (value or "%{" .. name .. "}")
+	end)
+	return filled
+end
+
 local function read_u32_be(buf: buffer, offset: number): number
 	local b0 = buffer.readu8(buf, offset)
 	local b1 = buffer.readu8(buf, offset + 1)
@@ -166,47 +175,47 @@ function M.preview(ctx: PreviewCtx): SimplePreview?
 		table.insert(badges, { label = decoder, tone = "muted" })
 	end
 	if force_opaque and decoder and decoder ~= "ff2png" then
-		table.insert(badges, { label = "Opaque view", tone = "warning" })
+		table.insert(badges, { label = strata.i18n.tr("Opaque view"), tone = "warning" })
 	end
 	if downsampled and png_bytes then
-		table.insert(badges, { label = "Thumbnail", tone = "muted" })
+		table.insert(badges, { label = strata.i18n.tr("Thumbnail"), tone = "muted" })
 	end
 
 	local info: { InfoEntry } = {}
 	if show_metadata then
 		table.insert(info, {
-			label = "DIMENSIONS",
+			label = strata.i18n.tr("DIMENSIONS"),
 			value = string.format("%d × %d px", width, height),
 			copyable = true,
 		})
 		table.insert(info, {
-			label = "BIT DEPTH",
-			value = "16-bit/channel RGBA (64 bpp)",
+			label = strata.i18n.tr("BIT DEPTH"),
+			value = strata.i18n.tr("16-bit/channel RGBA (64 bpp)"),
 		})
 		table.insert(info, {
-			label = "PIXEL COUNT",
+			label = strata.i18n.tr("PIXEL COUNT"),
 			value = format_int(width * height),
 		})
 		table.insert(info, {
-			label = "RAW DATA",
+			label = strata.i18n.tr("RAW DATA"),
 			value = format_bytes(expected_bytes),
 		})
 		if decoder then
 			table.insert(info, {
-				label = "DECODER",
-				value = decoder .. " (sandboxed)",
+				label = strata.i18n.tr("DECODER"),
+				value = fill(strata.i18n.tr("%{decoder} (sandboxed)"), { decoder = decoder }),
 			})
 		end
 	end
 
 	local notices: { string } = {}
 	if truncated then
-		table.insert(notices, "File is smaller than the declared farbfeld header dimensions.")
+		table.insert(notices, strata.i18n.tr("File is smaller than the declared farbfeld header dimensions."))
 	end
 	if not png_bytes then
 		table.insert(
 			notices,
-			"Install ImageMagick (magick) or farbfeld (ff2png) to render image previews."
+			strata.i18n.tr("Install ImageMagick (magick) or farbfeld (ff2png) to render image previews.")
 		)
 	end
 

@@ -1217,5 +1217,21 @@
   "Reload %{name}": "Reload %{name}",
   "Entry %{index}": "Entry %{index}",
   "Sorted by %{column}": "Sorted by %{column}",
-  "Copied “%{text}”": "Copied “%{text}”"
+  "Copied “%{text}”": "Copied “%{text}”",
+  "%{algorithm} FINGERPRINT": "%{algorithm} FINGERPRINT",
+  "%{count} PEM block(s)": "%{count} PEM block(s)",
+  "%{decoder} (sandboxed)": "%{decoder} (sandboxed)",
+  "%{count} glyphs": "%{count} glyphs",
+  "%{count} tables": "%{count} tables",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Asc %{ascender} · Desc %{descender} · Gap %{gap}",
+  "Entropy %{value} b/B": "Entropy %{value} b/B",
+  "Page %{page} / %{pages}": "Page %{page} / %{pages}",
+  "Match %{current} / %{total} at %{offset}": "Match %{current} / %{total} at %{offset}",
+  "Page %{page}/%{pages}": "Page %{page}/%{pages}",
+  "%{count} B/row": "%{count} B/row",
+  "%{size} B pages": "%{size} B pages",
+  "%{count} table(s)": "%{count} table(s)",
+  "%{name} (view)": "%{name} (view)",
+  "Rows %{first}–%{last}": "Rows %{first}–%{last}",
+  "%{size} B page": "%{size} B page"
 }

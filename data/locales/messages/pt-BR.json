@@ -1217,5 +1217,21 @@
   "Reload %{name}": "Recarregar %{name}",
   "Entry %{index}": "Entrada %{index}",
   "Sorted by %{column}": "Ordenado por %{column}",
-  "Copied “%{text}”": "“%{text}” copiado"
+  "Copied “%{text}”": "“%{text}” copiado",
+  "%{algorithm} FINGERPRINT": "IMPRESSÃO DIGITAL %{algorithm}",
+  "%{count} PEM block(s)": "Blocos PEM: %{count}",
+  "%{decoder} (sandboxed)": "%{decoder} (isolado)",
+  "%{count} glyphs": "Glifos: %{count}",
+  "%{count} tables": "Tabelas: %{count}",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Asc. %{ascender} · Desc. %{descender} · Entrelinha %{gap}",
+  "Entropy %{value} b/B": "Entropia %{value} b/B",
+  "Page %{page} / %{pages}": "Página %{page} / %{pages}",
+  "Match %{current} / %{total} at %{offset}": "Ocorrência %{current} / %{total} em %{offset}",
+  "Page %{page}/%{pages}": "Página %{page}/%{pages}",
+  "%{count} B/row": "%{count} B/linha",
+  "%{size} B pages": "Páginas de %{size} B",
+  "%{count} table(s)": "Tabelas: %{count}",
+  "%{name} (view)": "%{name} (visão)",
+  "Rows %{first}–%{last}": "Linhas %{first}–%{last}",
+  "%{size} B page": "Página de %{size} B"
 }

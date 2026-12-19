@@ -1217,5 +1217,21 @@
   "Reload %{name}": "Перезагрузить %{name}",
   "Entry %{index}": "Запись %{index}",
   "Sorted by %{column}": "Сортировка: %{column}",
-  "Copied “%{text}”": "Скопировано «%{text}»"
+  "Copied “%{text}”": "Скопировано «%{text}»",
+  "%{algorithm} FINGERPRINT": "ОТПЕЧАТОК %{algorithm}",
+  "%{count} PEM block(s)": "Блоков PEM: %{count}",
+  "%{decoder} (sandboxed)": "%{decoder} (изолированно)",
+  "%{count} glyphs": "Глифов: %{count}",
+  "%{count} tables": "Таблиц: %{count}",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Верх. %{ascender} · Нижн. %{descender} · Интерлиньяж %{gap}",
+  "Entropy %{value} b/B": "Энтропия %{value} b/B",
+  "Page %{page} / %{pages}": "Стр. %{page} / %{pages}",
+  "Match %{current} / %{total} at %{offset}": "Совпадение %{current} / %{total} по смещению %{offset}",
+  "Page %{page}/%{pages}": "Стр. %{page}/%{pages}",
+  "%{count} B/row": "%{count} B/строка",
+  "%{size} B pages": "Страницы по %{size} B",
+  "%{count} table(s)": "Таблиц: %{count}",
+  "%{name} (view)": "%{name} (представление)",
+  "Rows %{first}–%{last}": "Строки %{first}–%{last}",
+  "%{size} B page": "Страница %{size} B"
 }

@@ -1217,5 +1217,21 @@
   "Reload %{name}": "Ricarica %{name}",
   "Entry %{index}": "Voce %{index}",
   "Sorted by %{column}": "Ordinato per %{column}",
-  "Copied “%{text}”": "Copiato “%{text}”"
+  "Copied “%{text}”": "Copiato “%{text}”",
+  "%{algorithm} FINGERPRINT": "IMPRONTA DIGITALE %{algorithm}",
+  "%{count} PEM block(s)": "Blocchi PEM: %{count}",
+  "%{decoder} (sandboxed)": "%{decoder} (isolato)",
+  "%{count} glyphs": "Glifi: %{count}",
+  "%{count} tables": "Tabelle: %{count}",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Asc. %{ascender} · Disc. %{descender} · Interlinea %{gap}",
+  "Entropy %{value} b/B": "Entropia %{value} b/B",
+  "Page %{page} / %{pages}": "Pagina %{page} / %{pages}",
+  "Match %{current} / %{total} at %{offset}": "Corrispondenza %{current} / %{total} a %{offset}",
+  "Page %{page}/%{pages}": "Pagina %{page}/%{pages}",
+  "%{count} B/row": "%{count} B/riga",
+  "%{size} B pages": "Pagine da %{size} B",
+  "%{count} table(s)": "Tabelle: %{count}",
+  "%{name} (view)": "%{name} (vista)",
+  "Rows %{first}–%{last}": "Righe %{first}–%{last}",
+  "%{size} B page": "Pagina da %{size} B"
 }

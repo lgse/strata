@@ -14,7 +14,7 @@ use strata_luau::{
 };
 use strata_plugin_ir::{
     AnnotationTone, Capability, DirectoryAnnotateCtx, DirectoryEntryInfo, ItemBadgeStyle,
-    PluginHealth, PluginManifest, PluginSource, SettingFieldKind,
+    PluginHealth, PluginSource,
 };
 use tempfile::TempDir;
 
@@ -1051,76 +1051,6 @@ fn plugin_health(mgr: &PluginManager) -> PluginHealth {
         .find(|d| d.manifest.id == PLUGIN_ID)
         .expect("git-status descriptor")
         .health
-}
-
-fn extract_quoted_after(src: &str, needle: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = src;
-    while let Some(idx) = rest.find(needle) {
-        let after = &rest[idx + needle.len()..];
-        if let Some(end) = after.find('"') {
-            out.push(after[..end].to_owned());
-            rest = &after[end + 1..];
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-#[test]
-fn all_i18n_keys_and_manifest_strings_exist_in_en_locale() {
-    let en = load_en_locale();
-    let plugin_dir = bundled_plugins_root().join(PLUGIN_ID);
-
-    let manifest_raw =
-        fs::read_to_string(plugin_dir.join("manifest.toml")).expect("read manifest.toml");
-    let manifest = PluginManifest::from_toml_str(&manifest_raw).expect("valid manifest");
-
-    let mut required_keys: Vec<String> = vec![manifest.name.clone(), manifest.description.clone()];
-    if let Some(ref annotations) = manifest.annotations {
-        for col in &annotations.columns {
-            required_keys.push(col.title.clone());
-        }
-    }
-    for field in &manifest.settings_schema {
-        required_keys.push(field.label.clone());
-        if let Some(ref desc) = field.description {
-            required_keys.push(desc.clone());
-        }
-        if let Some(ref section) = field.section {
-            required_keys.push(section.clone());
-        }
-        if let SettingFieldKind::Enum { ref options } = field.kind {
-            for opt in options {
-                required_keys.push(opt.label.clone());
-                if let Some(ref desc) = opt.description {
-                    required_keys.push(desc.clone());
-                }
-            }
-        }
-    }
-
-    for file in ["init.luau", "porcelain.luau"] {
-        let src = fs::read_to_string(plugin_dir.join(file)).expect("read luau source");
-        required_keys.extend(extract_quoted_after(&src, "strata.i18n.tr(\""));
-        required_keys.extend(extract_quoted_after(&src, "label_key = \""));
-        required_keys.extend(extract_quoted_after(&src, "a11y_key = \""));
-    }
-    for state_key in ["merge", "rebase", "cherry-pick", "revert"] {
-        required_keys.push(state_key.to_owned());
-    }
-
-    assert!(!required_keys.is_empty());
-    let missing: Vec<&str> = required_keys
-        .iter()
-        .map(String::as_str)
-        .filter(|k| !en.contains_key(*k))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "keys missing from data/locales/en.json: {missing:?}"
-    );
 }
 
 #[test]

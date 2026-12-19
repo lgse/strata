@@ -1217,5 +1217,21 @@
   "Reload %{name}": "%{name} eklentisini yeniden yükle",
   "Entry %{index}": "Kayıt %{index}",
   "Sorted by %{column}": "Sıralama ölçütü: %{column}",
-  "Copied “%{text}”": "“%{text}” kopyalandı"
+  "Copied “%{text}”": "“%{text}” kopyalandı",
+  "%{algorithm} FINGERPRINT": "%{algorithm} PARMAK İZİ",
+  "%{count} PEM block(s)": "%{count} PEM bloğu",
+  "%{decoder} (sandboxed)": "%{decoder} (korumalı alanda)",
+  "%{count} glyphs": "%{count} glif",
+  "%{count} tables": "%{count} tablo",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Yükselen %{ascender} · Alçalan %{descender} · Satır boşluğu %{gap}",
+  "Entropy %{value} b/B": "Entropi %{value} b/B",
+  "Page %{page} / %{pages}": "Sayfa %{page} / %{pages}",
+  "Match %{current} / %{total} at %{offset}": "Eşleşme %{current} / %{total}, konum %{offset}",
+  "Page %{page}/%{pages}": "Sayfa %{page}/%{pages}",
+  "%{count} B/row": "%{count} B/satır",
+  "%{size} B pages": "%{size} B sayfalar",
+  "%{count} table(s)": "%{count} tablo",
+  "%{name} (view)": "%{name} (görünüm)",
+  "Rows %{first}–%{last}": "Satır %{first}–%{last}",
+  "%{size} B page": "%{size} B sayfa"
 }

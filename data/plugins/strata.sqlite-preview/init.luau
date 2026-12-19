@@ -42,6 +42,15 @@ local SQLITE_MAGIC = "SQLite format 3\0"
 
 local M = {}
 
+-- Fills the %{name} placeholders of a translated message.
+local function fill(message: string, values: { [string]: string | number }): string
+	local filled = string.gsub(message, "%%{([%w_]+)}", function(name: string): string
+		local value = values[name]
+		return if type(value) == "number" then string.format("%d", value) else (value or "%{" .. name .. "}")
+	end)
+	return filled
+end
+
 local function read_u16_be(buf: buffer, off: number): number
 	return buffer.readu8(buf, off) * 256 + buffer.readu8(buf, off + 1)
 end
@@ -78,14 +87,16 @@ local function parse_sqlite_header(buf: buffer): SqliteHeader?
 		then "UTF-8"
 		elseif enc_code == 2 then "UTF-16le"
 		elseif enc_code == 3 then "UTF-16be"
-		else "Unknown"
+		else strata.i18n.tr("Unknown")
 	local user_version = read_u32_be(buf, 60)
 
 	local ver_num = read_u32_be(buf, 96)
 	local major = math.floor(ver_num / 1000000)
 	local minor = math.floor((ver_num % 1000000) / 1000)
 	local patch = ver_num % 1000
-	local sqlite_version = if ver_num > 0 then string.format("%d.%d.%d", major, minor, patch) else "Unknown"
+	local sqlite_version = if ver_num > 0
+		then string.format("%d.%d.%d", major, minor, patch)
+		else strata.i18n.tr("Unknown")
 
 	return {
 		page_size = page_size,
@@ -149,10 +160,10 @@ local function run_sqlite_json(file_path: string, sql: string): ({ any }?, boole
 		return nil, false, nil
 	end
 	if out.timed_out then
-		return nil, true, "Query timed out."
+		return nil, true, strata.i18n.tr("Query timed out.")
 	end
 	if out.exit_code ~= 0 then
-		local msg = if #out.stderr > 0 then out.stderr else "sqlite3 exited with error"
+		local msg = if #out.stderr > 0 then out.stderr else strata.i18n.tr("sqlite3 exited with error")
 		return nil, true, msg
 	end
 	local trimmed = string.gsub(out.stdout, "^%s+", "")
@@ -162,7 +173,7 @@ local function run_sqlite_json(file_path: string, sql: string): ({ any }?, boole
 	end
 	local decoded, err = json.decode(trimmed)
 	if err or type(decoded) ~= "table" then
-		return nil, true, err or "failed to parse sqlite3 JSON output"
+		return nil, true, err or strata.i18n.tr("failed to parse sqlite3 JSON output")
 	end
 	return decoded :: { any }, true, nil
 end
@@ -236,7 +247,7 @@ local function load_table_rows(state: SqliteState)
 		decoded, available, err = run_sqlite_json(state.file_path, fallback_sql)
 	end
 	if err or not decoded then
-		state.query_error = err or "Unable to query table rows."
+		state.query_error = err or strata.i18n.tr("Unable to query table rows.")
 		return
 	end
 
@@ -309,11 +320,11 @@ end
 
 local function format_rows_table(state: SqliteState): string
 	if #state.rows == 0 then
-		return "(no rows)"
+		return strata.i18n.tr("(no rows)")
 	end
 	local cols = state.columns
 	if #cols == 0 then
-		return "(no columns)"
+		return strata.i18n.tr("(no columns)")
 	end
 
 	local widths: { number } = {}
@@ -433,17 +444,19 @@ local function build_header_summary(state: SqliteState, show_notice: boolean): V
 			ui.badge(h.encoding, { tone = "muted" }),
 			ui.badge(h.journal_mode, { tone = "muted" }),
 		}),
-		ui.info_row("PAGE SIZE", string.format("%d B", h.page_size), { monospace = true }),
-		ui.info_row("PAGES", tostring(h.page_count), { monospace = true }),
-		ui.info_row("TEXT ENCODING", h.encoding),
-		ui.info_row("JOURNAL MODE", h.journal_mode),
-		ui.info_row("SQLITE VERSION", h.sqlite_version, { monospace = true }),
-		ui.info_row("USER VERSION", tostring(h.user_version), { monospace = true }),
+		ui.info_row(strata.i18n.tr("PAGE SIZE"), string.format("%d B", h.page_size), { monospace = true }),
+		ui.info_row(strata.i18n.tr("PAGES"), tostring(h.page_count), { monospace = true }),
+		ui.info_row(strata.i18n.tr("TEXT ENCODING"), h.encoding),
+		ui.info_row(strata.i18n.tr("JOURNAL MODE"), h.journal_mode),
+		ui.info_row(strata.i18n.tr("SQLITE VERSION"), h.sqlite_version, { monospace = true }),
+		ui.info_row(strata.i18n.tr("USER VERSION"), tostring(h.user_version), { monospace = true }),
 	}
 	if show_notice then
 		table.insert(
 			items,
-			ui.text("Install sqlite3 to browse tables, schemas, and query rows.", { color = "text_muted" })
+			ui.text(strata.i18n.tr("Install sqlite3 to browse tables, schemas, and query rows."), {
+				color = "text_muted",
+			})
 		)
 	end
 	return ui.col({ gap = 8, padding = 12 }, items)
@@ -452,11 +465,11 @@ end
 function M.render(state: SqliteState, _panel_ctx: PanelCtx): PanelResult
 	local h = state.header
 	local header_details: { string } = {
-		string.format("%d B pages", h.page_size),
+		fill(strata.i18n.tr("%{size} B pages"), { size = h.page_size }),
 		h.encoding,
 	}
 	if state.sqlite_available then
-		table.insert(header_details, string.format("%d table(s)", #state.tables))
+		table.insert(header_details, fill(strata.i18n.tr("%{count} table(s)"), { count = #state.tables }))
 	end
 
 	if not state.sqlite_available then
@@ -470,7 +483,9 @@ function M.render(state: SqliteState, _panel_ctx: PanelCtx): PanelResult
 
 	local table_options: { ChoiceOption } = {}
 	for _, tbl in state.tables do
-		local label = if tbl.kind == "view" then tbl.name .. " (view)" else tbl.name
+		local label = if tbl.kind == "view"
+			then fill(strata.i18n.tr("%{name} (view)"), { name = tbl.name })
+			else tbl.name
 		table.insert(table_options, { value = tbl.name, label = label })
 	end
 
@@ -478,15 +493,15 @@ function M.render(state: SqliteState, _panel_ctx: PanelCtx): PanelResult
 		ui.dropdown({
 			value = state.selected_table or "",
 			options = table_options,
-			placeholder = "Select table",
+			placeholder = strata.i18n.tr("Select table"),
 			disabled = #table_options == 0,
 			on_change = "select_table",
 		}),
 		ui.segmented({
 			value = state.view_mode,
 			options = {
-				{ value = "rows", label = "Rows" },
-				{ value = "schema", label = "Schema" },
+				{ value = "rows", label = strata.i18n.tr("Rows") },
+				{ value = "schema", label = strata.i18n.tr("Schema") },
 			},
 			on_change = "set_view",
 		}),
@@ -495,12 +510,15 @@ function M.render(state: SqliteState, _panel_ctx: PanelCtx): PanelResult
 
 	if state.view_mode == "rows" then
 		local range_text = if #state.rows > 0
-			then string.format("Rows %d–%d", state.row_offset + 1, state.row_offset + #state.rows)
-			else "0 rows"
+			then fill(strata.i18n.tr("Rows %{first}–%{last}"), {
+				first = state.row_offset + 1,
+				last = state.row_offset + #state.rows,
+			})
+			else strata.i18n.tr("0 rows")
 		table.insert(
 			toolbar_children,
 			ui.button({
-				label = "Prev",
+				label = strata.i18n.tr("Prev"),
 				disabled = state.row_offset <= 0,
 				on_press = "prev_page",
 			})
@@ -509,7 +527,7 @@ function M.render(state: SqliteState, _panel_ctx: PanelCtx): PanelResult
 		table.insert(
 			toolbar_children,
 			ui.button({
-				label = "Next",
+				label = strata.i18n.tr("Next"),
 				disabled = not state.has_more,
 				on_press = "next_page",
 			})
@@ -519,7 +537,7 @@ function M.render(state: SqliteState, _panel_ctx: PanelCtx): PanelResult
 		table.insert(
 			toolbar_children,
 			ui.button({
-				label = "Copy SQL",
+				label = strata.i18n.tr("Copy SQL"),
 				icon = "strata-copy",
 				disabled = not active_meta or #active_meta.sql == 0,
 				on_press = "copy_ddl",
@@ -538,7 +556,7 @@ function M.render(state: SqliteState, _panel_ctx: PanelCtx): PanelResult
 		}, toolbar_children),
 		ui.row({ gap = 6, padding = { v = 2, h = 10 }, align = "center" }, {
 			ui.badge("SQLite 3", { tone = "accent" }),
-			ui.badge(string.format("%d B page", h.page_size), { tone = "muted" }),
+			ui.badge(fill(strata.i18n.tr("%{size} B page"), { size = h.page_size }), { tone = "muted" }),
 			ui.badge(h.encoding, { tone = "muted" }),
 			ui.badge(h.journal_mode, { tone = "muted" }),
 		}),
@@ -548,7 +566,7 @@ function M.render(state: SqliteState, _panel_ctx: PanelCtx): PanelResult
 		table.insert(
 			children,
 			ui.col({ padding = 12, gap = 6 }, {
-				ui.badge("Query error", { tone = "danger" }),
+				ui.badge(strata.i18n.tr("Query error"), { tone = "danger" }),
 				ui.text(state.query_error, { color = "text_muted", monospace = true }),
 			})
 		)
@@ -556,13 +574,16 @@ function M.render(state: SqliteState, _panel_ctx: PanelCtx): PanelResult
 		table.insert(children, build_header_summary(state, false))
 		table.insert(
 			children,
-			ui.text("Database contains no user tables or views.", { color = "text_muted", padding = { v = 4, h = 12 } })
+			ui.text(strata.i18n.tr("Database contains no user tables or views."), {
+				color = "text_muted",
+				padding = { v = 4, h = 12 },
+			})
 		)
 	elseif state.view_mode == "schema" then
 		local active_meta = find_table_meta(state, state.selected_table)
 		local ddl = if active_meta and #active_meta.sql > 0
 			then active_meta.sql .. ";"
-			else "-- No SQL definition available."
+			else "-- " .. strata.i18n.tr("No SQL definition available.")
 		table.insert(
 			children,
 			ui.scroll({ axis = "both", flex = 1 }, {

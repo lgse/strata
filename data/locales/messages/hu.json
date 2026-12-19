@@ -1217,5 +1217,21 @@
   "Reload %{name}": "%{name} újratöltése",
   "Entry %{index}": "%{index}. bejegyzés",
   "Sorted by %{column}": "%{column} szerint rendezve",
-  "Copied “%{text}”": "„%{text}” másolva"
+  "Copied “%{text}”": "„%{text}” másolva",
+  "%{algorithm} FINGERPRINT": "%{algorithm}-UJJLENYOMAT",
+  "%{count} PEM block(s)": "%{count} PEM-blokk",
+  "%{decoder} (sandboxed)": "%{decoder} (homokozóban)",
+  "%{count} glyphs": "%{count} glif",
+  "%{count} tables": "%{count} tábla",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Felnyúló %{ascender} · Lenyúló %{descender} · Sorköz %{gap}",
+  "Entropy %{value} b/B": "Entrópia: %{value} b/B",
+  "Page %{page} / %{pages}": "%{page} / %{pages}. oldal",
+  "Match %{current} / %{total} at %{offset}": "%{current} / %{total}. találat, helye: %{offset}",
+  "Page %{page}/%{pages}": "%{page}/%{pages}. oldal",
+  "%{count} B/row": "%{count} B/sor",
+  "%{size} B pages": "%{size} B méretű lapok",
+  "%{count} table(s)": "%{count} tábla",
+  "%{name} (view)": "%{name} (nézet)",
+  "Rows %{first}–%{last}": "%{first}–%{last}. sor",
+  "%{size} B page": "%{size} B méretű lap"
 }

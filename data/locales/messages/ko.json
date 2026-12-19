@@ -1217,5 +1217,21 @@
   "Reload %{name}": "%{name} 새로 고침",
   "Entry %{index}": "항목 %{index}",
   "Sorted by %{column}": "%{column} 기준 정렬",
-  "Copied “%{text}”": "“%{text}” 복사됨"
+  "Copied “%{text}”": "“%{text}” 복사됨",
+  "%{algorithm} FINGERPRINT": "%{algorithm} 지문",
+  "%{count} PEM block(s)": "PEM 블록 %{count}개",
+  "%{decoder} (sandboxed)": "%{decoder}(샌드박스)",
+  "%{count} glyphs": "글리프 %{count}개",
+  "%{count} tables": "테이블 %{count}개",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "어센더 %{ascender} · 디센더 %{descender} · 줄 간격 %{gap}",
+  "Entropy %{value} b/B": "엔트로피 %{value} b/B",
+  "Page %{page} / %{pages}": "%{page} / %{pages} 페이지",
+  "Match %{current} / %{total} at %{offset}": "일치 항목 %{current} / %{total}, 위치 %{offset}",
+  "Page %{page}/%{pages}": "%{page}/%{pages} 페이지",
+  "%{count} B/row": "%{count} B/행",
+  "%{size} B pages": "%{size} B 페이지",
+  "%{count} table(s)": "테이블 %{count}개",
+  "%{name} (view)": "%{name}(뷰)",
+  "Rows %{first}–%{last}": "%{first}~%{last}행",
+  "%{size} B page": "페이지 %{size} B"
 }

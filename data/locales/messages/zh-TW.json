@@ -1217,5 +1217,21 @@
   "Reload %{name}": "重新載入 %{name}",
   "Entry %{index}": "條目 %{index}",
   "Sorted by %{column}": "依 %{column} 排序",
-  "Copied “%{text}”": "已複製“%{text}”"
+  "Copied “%{text}”": "已複製“%{text}”",
+  "%{algorithm} FINGERPRINT": "%{algorithm} 指紋",
+  "%{count} PEM block(s)": "%{count} 個 PEM 區塊",
+  "%{decoder} (sandboxed)": "%{decoder}（沙箱）",
+  "%{count} glyphs": "%{count} 個字符",
+  "%{count} tables": "%{count} 個表格",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "上伸 %{ascender} · 下伸 %{descender} · 行距 %{gap}",
+  "Entropy %{value} b/B": "熵 %{value} b/B",
+  "Page %{page} / %{pages}": "第 %{page} / %{pages} 頁",
+  "Match %{current} / %{total} at %{offset}": "符合項 %{current} / %{total}，位於 %{offset}",
+  "Page %{page}/%{pages}": "第 %{page}/%{pages} 頁",
+  "%{count} B/row": "%{count} B/列",
+  "%{size} B pages": "%{size} B 頁面",
+  "%{count} table(s)": "%{count} 個資料表",
+  "%{name} (view)": "%{name}（檢視表）",
+  "Rows %{first}–%{last}": "第 %{first}–%{last} 列",
+  "%{size} B page": "頁面大小 %{size} B"
 }

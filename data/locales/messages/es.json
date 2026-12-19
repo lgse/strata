@@ -1217,5 +1217,21 @@
   "Reload %{name}": "Recargar %{name}",
   "Entry %{index}": "Entrada %{index}",
   "Sorted by %{column}": "Ordenado por %{column}",
-  "Copied “%{text}”": "Se copió «%{text}»"
+  "Copied “%{text}”": "Se copió «%{text}»",
+  "%{algorithm} FINGERPRINT": "HUELLA DIGITAL %{algorithm}",
+  "%{count} PEM block(s)": "Bloques PEM: %{count}",
+  "%{decoder} (sandboxed)": "%{decoder} (aislado)",
+  "%{count} glyphs": "Glifos: %{count}",
+  "%{count} tables": "Tablas: %{count}",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Asc. %{ascender} · Desc. %{descender} · Interlineado %{gap}",
+  "Entropy %{value} b/B": "Entropía %{value} b/B",
+  "Page %{page} / %{pages}": "Página %{page} / %{pages}",
+  "Match %{current} / %{total} at %{offset}": "Coincidencia %{current} / %{total} en %{offset}",
+  "Page %{page}/%{pages}": "Página %{page}/%{pages}",
+  "%{count} B/row": "%{count} B/fila",
+  "%{size} B pages": "Páginas de %{size} B",
+  "%{count} table(s)": "Tablas: %{count}",
+  "%{name} (view)": "%{name} (vista)",
+  "Rows %{first}–%{last}": "Filas %{first}–%{last}",
+  "%{size} B page": "Página de %{size} B"
 }

@@ -1217,5 +1217,21 @@
   "Reload %{name}": "Tải lại %{name}",
   "Entry %{index}": "Bản ghi %{index}",
   "Sorted by %{column}": "Đã sắp xếp theo %{column}",
-  "Copied “%{text}”": "Đã sao chép “%{text}”"
+  "Copied “%{text}”": "Đã sao chép “%{text}”",
+  "%{algorithm} FINGERPRINT": "DẤU VÂN TAY %{algorithm}",
+  "%{count} PEM block(s)": "%{count} khối PEM",
+  "%{decoder} (sandboxed)": "%{decoder} (trong sandbox)",
+  "%{count} glyphs": "%{count} glyph",
+  "%{count} tables": "%{count} bảng",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Nhô lên %{ascender} · Nhô xuống %{descender} · Giãn dòng %{gap}",
+  "Entropy %{value} b/B": "Entropy: %{value} b/B",
+  "Page %{page} / %{pages}": "Trang %{page} / %{pages}",
+  "Match %{current} / %{total} at %{offset}": "Kết quả %{current} / %{total} tại %{offset}",
+  "Page %{page}/%{pages}": "Trang %{page}/%{pages}",
+  "%{count} B/row": "%{count} B/hàng",
+  "%{size} B pages": "Trang %{size} B",
+  "%{count} table(s)": "%{count} bảng",
+  "%{name} (view)": "%{name} (khung nhìn)",
+  "Rows %{first}–%{last}": "Hàng %{first}–%{last}",
+  "%{size} B page": "Cỡ trang %{size} B"
 }

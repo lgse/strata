@@ -29,6 +29,15 @@ type DumpColumns = {
 
 local M = {}
 
+-- Fills the %{name} placeholders of a translated message.
+local function fill(message: string, values: { [string]: string | number }): string
+	local filled = string.gsub(message, "%%{([%w_]+)}", function(name: string): string
+		local value = values[name]
+		return if type(value) == "number" then string.format("%d", value) else (value or "%{" .. name .. "}")
+	end)
+	return filled
+end
+
 local function parse_bytes_per_row(cfg: JsonObject): number
 	local raw = cfg["bytes_per_row"]
 	local n = if type(raw) == "string" then tonumber(raw) elseif type(raw) == "number" then raw else 16
@@ -290,9 +299,15 @@ local function build_histogram_view(buf: buffer): ViewNode
 
 	return ui.col({ gap = 6, padding = { v = 8, h = 10 }, bg = "surface", border_color = "border_muted", border_width = 1, radius = 6 }, {
 		ui.row({ align = "center", gap = 8 }, {
-			ui.text("Byte Distribution (0x00–0xFF)", { color = "text_muted", font_weight = "semibold" }),
+			ui.text(strata.i18n.tr("Byte Distribution (0x00–0xFF)"), {
+				color = "text_muted",
+				font_weight = "semibold",
+			}),
 			ui.spacer(1),
-			ui.badge(string.format("Entropy %.2f b/B", entropy), { tone = tone }),
+			ui.badge(
+				fill(strata.i18n.tr("Entropy %{value} b/B"), { value = string.format("%.2f", entropy) }),
+				{ tone = tone }
+			),
 		}),
 		ui.canvas({
 			width = canvas_w,
@@ -326,11 +341,11 @@ end
 
 local function extra_column_label(kind: ExtraColumn): string?
 	if kind == "decimal" then
-		return "DECIMAL"
+		return strata.i18n.tr("DECIMAL")
 	elseif kind == "octal" then
-		return "OCTAL"
+		return strata.i18n.tr("OCTAL")
 	elseif kind == "binary" then
-		return "BINARY"
+		return strata.i18n.tr("BINARY")
 	end
 	return nil
 end
@@ -428,11 +443,11 @@ end
 local function build_split_dump(state: HexState): ViewNode
 	local cols = format_columns(state)
 	if not cols then
-		return ui.text("(no bytes in page)", { color = "text_muted", monospace = true, padding = 12 })
+		return ui.text(strata.i18n.tr("(no bytes in page)"), { color = "text_muted", monospace = true, padding = 12 })
 	end
 
 	local row_children: { ViewNode } = {
-		build_dump_column("hex-col-offset", " OFFSET", cols.offsets, "text_muted"),
+		build_dump_column("hex-col-offset", " " .. strata.i18n.tr("OFFSET"), cols.offsets, "text_muted"),
 	}
 
 	if state.view_mode == "hex" or state.view_mode == "both" then
@@ -485,7 +500,9 @@ end
 function M.render(state: HexState, _panel_ctx: PanelCtx): PanelResult
 	local pages = total_pages(state)
 	local off_fmt = if state.uppercase_hex then "0x%08X" else "0x%08x"
-	local page_label = string.format("Page %d / %d · " .. off_fmt, state.page, pages, state.offset)
+	local page_label = fill(strata.i18n.tr("Page %{page} / %{pages}"), { page = state.page, pages = pages })
+		.. " · "
+		.. string.format(off_fmt, state.offset)
 
 	local toolbar = ui.row({
 		gap = 8,
@@ -496,19 +513,19 @@ function M.render(state: HexState, _panel_ctx: PanelCtx): PanelResult
 		border_width = 1,
 	}, {
 		ui.button({
-			label = "Start",
+			label = strata.i18n.tr("Start"),
 			variant = "ghost",
 			disabled = state.page <= 1,
 			on_press = "jump_start",
 		}),
 		ui.button({
-			label = "Prev",
+			label = strata.i18n.tr("Prev"),
 			disabled = state.page <= 1,
 			on_press = "prev_page",
 		}),
 		ui.text(page_label, { color = "text_muted", monospace = true }),
 		ui.button({
-			label = "Next",
+			label = strata.i18n.tr("Next"),
 			disabled = state.page >= pages,
 			on_press = "next_page",
 		}),
@@ -518,7 +535,7 @@ function M.render(state: HexState, _panel_ctx: PanelCtx): PanelResult
 			options = {
 				{ value = "hex", label = "Hex" },
 				{ value = "ascii", label = "ASCII" },
-				{ value = "both", label = "Both" },
+				{ value = "both", label = strata.i18n.tr("Both") },
 			},
 			on_change = "set_view",
 		}),
@@ -530,8 +547,8 @@ function M.render(state: HexState, _panel_ctx: PanelCtx): PanelResult
 		table.insert(
 			body_children,
 			ui.col({ padding = 16, gap = 8 }, {
-				ui.badge("Empty file", { tone = "muted" }),
-				ui.text("This file contains 0 bytes.", { color = "text_muted" }),
+				ui.badge(strata.i18n.tr("Empty file"), { tone = "muted" }),
+				ui.text(strata.i18n.tr("This file contains 0 bytes."), { color = "text_muted" }),
 			})
 		)
 	else
@@ -541,17 +558,16 @@ function M.render(state: HexState, _panel_ctx: PanelCtx): PanelResult
 
 		if state.find_query and #state.find_query > 0 then
 			local match_text = if #state.find_matches > 0
-				then string.format(
-					"Match %d / %d at " .. off_fmt,
-					state.find_index,
-					#state.find_matches,
-					state.offset + state.find_matches[state.find_index]
-				)
-				else "No matches in current page"
+				then fill(strata.i18n.tr("Match %{current} / %{total} at %{offset}"), {
+					current = state.find_index,
+					total = #state.find_matches,
+					offset = string.format(off_fmt, state.offset + state.find_matches[state.find_index]),
+				})
+				else strata.i18n.tr("No matches in current page")
 			table.insert(
 				body_children,
 				ui.row({ gap = 8, padding = { v = 4, h = 10 }, align = "center", bg = "surface" }, {
-					ui.badge("Find", { tone = "accent" }),
+					ui.badge(strata.i18n.tr("Find"), { tone = "accent" }),
 					ui.text(match_text, { color = "text_muted", monospace = true }),
 				})
 			)
@@ -569,8 +585,8 @@ function M.render(state: HexState, _panel_ctx: PanelCtx): PanelResult
 		node = ui.col({ flex = 1, gap = 8 }, body_children),
 		header_details = {
 			string.format("%d B", state.file_size),
-			string.format("Page %d/%d", state.page, pages),
-			string.format("%d B/row", state.bytes_per_row),
+			fill(strata.i18n.tr("Page %{page}/%{pages}"), { page = state.page, pages = pages }),
+			fill(strata.i18n.tr("%{count} B/row"), { count = state.bytes_per_row }),
 		},
 		searchable = true,
 	}

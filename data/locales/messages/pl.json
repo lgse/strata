@@ -1217,5 +1217,21 @@
   "Reload %{name}": "Wczytaj ponownie %{name}",
   "Entry %{index}": "Wpis %{index}",
   "Sorted by %{column}": "Posortowano według kolumny %{column}",
-  "Copied “%{text}”": "Skopiowano „%{text}”"
+  "Copied “%{text}”": "Skopiowano „%{text}”",
+  "%{algorithm} FINGERPRINT": "ODCISK %{algorithm}",
+  "%{count} PEM block(s)": "Bloki PEM: %{count}",
+  "%{decoder} (sandboxed)": "%{decoder} (w piaskownicy)",
+  "%{count} glyphs": "Glify: %{count}",
+  "%{count} tables": "Tabele: %{count}",
+  "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Wydł. górne %{ascender} · Wydł. dolne %{descender} · Odstęp %{gap}",
+  "Entropy %{value} b/B": "Entropia %{value} b/B",
+  "Page %{page} / %{pages}": "Strona %{page} / %{pages}",
+  "Match %{current} / %{total} at %{offset}": "Dopasowanie %{current} / %{total} w pozycji %{offset}",
+  "Page %{page}/%{pages}": "Strona %{page}/%{pages}",
+  "%{count} B/row": "%{count} B/wiersz",
+  "%{size} B pages": "Strony po %{size} B",
+  "%{count} table(s)": "Tabele: %{count}",
+  "%{name} (view)": "%{name} (widok)",
+  "Rows %{first}–%{last}": "Wiersze %{first}–%{last}",
+  "%{size} B page": "Strona %{size} B"
 }
