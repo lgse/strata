@@ -318,7 +318,6 @@ fn body<S: 'static>(
     )
 }
 
-/// The result list: virtual rows keyed by result identity.
 fn results<S: 'static>(
     cx: &Ctx<S>,
     look: &Look,
