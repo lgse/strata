@@ -312,7 +312,7 @@ async fn file_type(
     Ok(info.file_type())
 }
 
-async fn copy_remote_file(
+pub(super) async fn copy_remote_file(
     source: gio::File,
     target: gio::File,
     copy: NewCopy,

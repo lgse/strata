@@ -2,7 +2,11 @@
 
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
-use super::super::super::{RemoteFileStageCommit, RemoteFileStageCopy};
+use super::super::super::{
+    CopyInto, CopyRecord, GioNames, NewCopy, RemoteFileStageCommit, RemoteFileStageCopy,
+    copy_recursively_with_progress, copy_remote_file, probes,
+};
+use super::super::replacement::guarded_progress;
 use super::*;
 use crate::services::SpecialKind;
 
@@ -223,6 +227,82 @@ fn recursive_copy_worker_budget_symlinks_cancellation_and_stage_races() -> Resul
             .contains("changed")
             && names(&outside)? == ["secret.txt"]
     );
+    Ok(())
+}
+
+fn guarded_gio_copy(
+    source: &Path,
+    target: &Path,
+    folder: bool,
+    progress: Rc<TransferProgressTracker>,
+) -> Result<(), glib::Error> {
+    if folder {
+        block_on(copy_recursively_with_progress(
+            gf(source),
+            gf(target),
+            CopyInto::New,
+            gio::Cancellable::new(),
+            CopyRecord::Nothing,
+            Some(progress),
+            GioNames::default(),
+        ))
+    } else {
+        let copy = NewCopy {
+            taken: Taken::Fail,
+            cancellable: gio::Cancellable::new(),
+            progress: Some(progress),
+            names: NamePolicy::default(),
+            left: None,
+        };
+        block_on(copy_remote_file(gf(source), gf(target), copy)).map(drop)
+    }
+}
+
+#[test]
+fn guarded_gio_copy_rechecks_the_selected_item_before_reading() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for (folder, substitute) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (root, src, dst) = dirs()?;
+        let source = src.join("item");
+        let arrival = src.join("arrival");
+        let target = dst.join("item");
+        if folder {
+            write_files(&source, &[("child", "selected")])?;
+            write_files(&arrival, &[("child", "substitute")])?;
+        } else {
+            fs::write(&source, "selected")?;
+            fs::write(&arrival, "substitute")?;
+        }
+        let mut progress = guarded_progress(&source);
+        let (original, saved, output) = (source.clone(), root.path().join("saved"), dst.clone());
+        Rc::get_mut(&mut progress).expect("sole tracker").emit = Rc::new(move |_| {
+            if substitute && !saved.exists() {
+                // GIO announces the first file after creating the stage or destination folder.
+                assert_eq!(names(&output).expect("destination").len(), 1);
+                fs::rename(&original, &saved).expect("keep selected item");
+                fs::rename(&arrival, &original).expect("replace source");
+            }
+        });
+        let result = guarded_gio_copy(&source, &target, folder, progress.clone());
+        if !substitute {
+            result?;
+            assert_eq!(
+                fs::read(if folder { target.join("child") } else { target })?,
+                b"selected"
+            );
+            continue;
+        }
+        assert_eq!(
+            result.expect_err("substituted source").message(),
+            probes::source_error().message()
+        );
+        assert_eq!(progress.completed_files.get(), 0);
+        assert!(names(if folder { &target } else { &dst })?.is_empty());
+        assert_eq!(
+            fs::read(if folder { source.join("child") } else { source })?,
+            b"substitute"
+        );
+    }
     Ok(())
 }
 
