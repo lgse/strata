@@ -363,8 +363,9 @@ fn start(app: &mut App, mut tx: Option<&mut Tx>) {
     sidebar.recent_watch = places::RecentTrackingWatch::start(move || {
         heard_recent_tracking(&later);
     });
-    if let Ok(pins) = bookmarks::try_current() {
-        sidebar.pins = pins;
+    let (pins, read) = bookmarks::current_and_whether_read();
+    sidebar.pins = pins;
+    if read {
         pin::forget_missing_aliases(app);
     }
     relist(app, tx.as_deref_mut());

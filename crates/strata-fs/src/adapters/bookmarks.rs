@@ -27,7 +27,7 @@ const RETRIES: usize = 2;
 
 thread_local! {
     static WATCHERS: RefCell<Vec<Weak<BookmarkCallback>>> = const { RefCell::new(Vec::new()) };
-    static CURRENT: RefCell<Option<Result<Pins, io::ErrorKind>>> = const { RefCell::new(None) };
+    static CURRENT: RefCell<Option<Pins>> = const { RefCell::new(None) };
     static QUEUED: Cell<u64> = const { Cell::new(0) };
     static ADOPTED: Cell<u64> = const { Cell::new(0) };
 }
@@ -48,21 +48,24 @@ pub fn pinned_places_path() -> PathBuf {
 }
 
 pub fn current() -> Pins {
-    try_current().unwrap_or_default()
+    current_and_whether_read().0
 }
 
-/// A failed read must not be mistaken for an empty list when pruning local pin settings.
-pub fn try_current() -> Result<Pins, io::ErrorKind> {
+/// The pins, and whether this call read them from the file. Settings kept per pin are pruned only
+/// against such a list: a cached one may predate another process's pins, and a failed read lists none.
+pub fn current_and_whether_read() -> (Pins, bool) {
     if let Some(pins) = CURRENT.with_borrow(Clone::clone) {
         refresh();
-        return pins;
+        return (pins, false);
     }
-    let pins = {
+    let read = {
         let _startup = ui_thread::allow(ui_thread::Exception::Startup);
-        read_pins(&pinned_places_path()).map_err(|error| error.kind())
+        read_pins(&pinned_places_path())
     };
+    let was_read = read.is_ok();
+    let pins = read.unwrap_or_default();
     CURRENT.replace(Some(pins.clone()));
-    pins
+    (pins, was_read)
 }
 
 pub async fn update(edit: impl Fn(&[u8]) -> Option<Vec<u8>> + Send + 'static) -> io::Result<bool> {
@@ -88,7 +91,7 @@ fn adopt(order: u64, pins: Pins) {
         return;
     }
     ADOPTED.set(order);
-    CURRENT.replace(Some(Ok(pins.clone())));
+    CURRENT.replace(Some(pins.clone()));
     notify(Ok(&pins));
 }
 

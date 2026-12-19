@@ -265,3 +265,41 @@ fn pin_propagates_across_windows_respects_chooser_and_reports_save_error() {
         },
     );
 }
+
+#[test]
+fn a_chooser_opened_on_a_stale_bookmark_list_keeps_new_aliases() {
+    in_own_process(
+        &format!("{MODULE}::a_chooser_opened_on_a_stale_bookmark_list_keeps_new_aliases"),
+        &[],
+        || {
+            seed_pins("file:///srv/existing Existing\n");
+            let folder = fixture();
+            let ui = UiThread::claim().unwrap();
+            let mut first = new_chooser(
+                ui,
+                startup::load_settings(),
+                folder.path(),
+                (1200.0, 800.0),
+                Box::new(|_| {}),
+            );
+            assert!(first.run_until(PATIENCE, |h| pin_names(h) == ["Existing"]));
+
+            // The portal daemon loads the settings again for each chooser, but lists the
+            // bookmarks it read for an earlier one until they are read again.
+            seed_pins("file:///srv/existing Existing\nfile:///srv/late Late\n");
+            write_settings("[pin_aliases]\n\"file:///srv/late\" = \"Renamed\"\n");
+            let mut second = new_chooser(
+                ui,
+                startup::load_settings(),
+                folder.path(),
+                (1200.0, 800.0),
+                Box::new(|_| {}),
+            );
+            assert!(
+                second.run_until(PATIENCE, |h| pin_names(h) == ["Existing", "Renamed"]),
+                "{:?}",
+                pin_names(&second)
+            );
+        },
+    );
+}
