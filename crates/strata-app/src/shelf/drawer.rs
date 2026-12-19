@@ -120,7 +120,10 @@ fn changed(app: &mut App, intent: ShelfIntent, tx: &mut Tx) {
         ShelfIntent::BeginDrag(ids, _) => {
             let items = app.shelf.items.iter();
             let dragged = items.filter(|item| ids.contains(&item.id));
-            let entries = dragged.map(|item| item.entry.clone()).collect();
+            let entries: Vec<_> = dragged.map(|item| item.entry.clone()).collect();
+            if entries.len() != ids.len() {
+                return;
+            }
             dnd::begin_entries(app, entries, 1.0, tx);
             false
         }
