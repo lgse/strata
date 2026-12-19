@@ -42,9 +42,12 @@ selected architecture and exact asset name. Files inside the archive may evolve;
 the package directory, executable, and `SOURCE_COMMIT` remain required. After
 replacing the executable, the updater replaces `../share/strata/plugins` beside it
 with the archive's `plugins` directory, or removes it when the archive has none,
-so the bundled plugins come from the same release as the binary. Release
-archives use `tar --format=ustar` so long prerelease portal paths do not introduce
-GNU/PAX extension records, which the bounded extractor rejects.
+so the bundled plugins come from the same release as the binary. When the new
+version fails to start and the restart falls back to the previous binary, it
+removes those plugins, and the previous version writes back the ones it was
+built with. Release archives use `tar --format=ustar` so long prerelease portal
+paths do not introduce GNU/PAX extension records, which the bounded extractor
+rejects.
 
 The signature envelope has `schema: 1` and a `signatures` array. Each entry has
 only `key_id` (64 lowercase hex characters) and `signature` (128 hex characters).

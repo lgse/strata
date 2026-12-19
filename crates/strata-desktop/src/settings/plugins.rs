@@ -287,7 +287,7 @@ fn push_unique(dirs: &mut Vec<PathBuf>, candidate: PathBuf) {
 
 /// Where every install path and the in-app updater put the bundled plugins of the binary in
 /// `exe_dir`.
-pub(crate) fn installed_bundled_plugins_dir(exe_dir: &Path) -> PathBuf {
+pub fn installed_bundled_plugins_dir(exe_dir: &Path) -> PathBuf {
     exe_dir.join("../share/strata/plugins")
 }
 

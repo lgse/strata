@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 //! The bundled plugins as compiled into this binary. An updater older than bundled plugins
-//! replaces only the binary, which then finds no plugins beside it. This writes them where an
-//! installer would have, and later updates replace them like any other install's.
+//! replaces only the binary, which then finds no plugins beside it, and so does a binary a
+//! failed update fell back to, whose restart removed that release's plugins. This writes them
+//! where an installer would have, and later updates replace them like any other install's.
 
 use std::{
     fs, io,
