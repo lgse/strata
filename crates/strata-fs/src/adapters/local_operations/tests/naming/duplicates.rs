@@ -4,6 +4,7 @@ use super::*;
 
 fn dup(dest: &Path, src: &Path) {
     run_paste(PasteRequest {
+        expected: None,
         id: OperationRequestId(11),
         destination: Location::local(dest),
         items: vec![PasteItem {

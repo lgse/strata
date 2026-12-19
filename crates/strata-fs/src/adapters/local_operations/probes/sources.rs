@@ -279,3 +279,11 @@ pub async fn validate_sources(
     }
     cancel.set_error_if_cancelled()
 }
+
+pub(in crate::adapters::local_operations) fn matches_source(
+    old: &ExpectedSource,
+    entry: Entry<'_>,
+    stat: &EntryStat,
+) -> bool {
+    at_source(entry.dir, entry.name, stat).is_ok_and(|now| old.proof(&now) == Proof::Same)
+}

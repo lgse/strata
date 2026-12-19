@@ -265,6 +265,7 @@ impl Live {
     ) -> Result<(), Failure> {
         let copy = &tree.copy;
         let source = Source {
+            expected: None,
             parent: self.source.clone(),
             name: name.to_os_string(),
             recorded_in: self.recorded.clone(),

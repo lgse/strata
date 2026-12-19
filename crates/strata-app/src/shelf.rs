@@ -401,34 +401,63 @@ pub(crate) fn destination(app: &App) -> Option<Location> {
     transfer::resolve_paste_location(app, &On::Focus)
 }
 
-fn sources(app: &App) -> Vec<Location> {
-    app.shelf
-        .items
-        .iter()
-        .map(|item| item.entry.location.clone())
-        .collect()
+#[derive(Clone)]
+pub(crate) struct Snapshot {
+    pub(crate) entries: Vec<FileEntry>,
+    ids: Vec<EntryId>,
+    pub(crate) expected: strata_fs::services::ExpectedSources,
 }
 
+impl Snapshot {
+    fn capture<'a>(items: impl Iterator<Item = &'a Item>) -> Self {
+        let mut entries = Vec::new();
+        let mut ids = Vec::new();
+        let mut expected = std::collections::HashMap::new();
+        for item in items {
+            entries.push(item.entry.clone());
+            ids.push(item.id);
+            expected.insert(item.entry.location.clone(), item.expected.clone());
+        }
+        Self {
+            entries,
+            ids,
+            expected: expected.into(),
+        }
+    }
+
+    pub(crate) fn locations(&self) -> Vec<Location> {
+        self.entries.iter().map(|e| e.location.clone()).collect()
+    }
+
+    pub(crate) fn still_staged(&self, app: &App) -> bool {
+        let held: HashSet<_> = app.shelf.items.iter().map(|i| i.id).collect();
+        self.ids.iter().all(|id| held.contains(id))
+    }
+}
+
+fn snapshot(app: &App) -> Option<Snapshot> {
+    (!app.shelf.pending.any() && !app.shelf.items.is_empty())
+        .then(|| Snapshot::capture(app.shelf.items.iter()))
+}
 /// Copies or moves everything on the shelf into the folder shown. A copy leaves the shelf as
 /// it is; what a move takes leaves it when the move reports it.
 pub(crate) fn transfer_here(app: &mut App, moving: bool) -> bool {
     let Some(destination) = destination(app) else {
         return false;
     };
-    if app.shelf.pending.any() {
+    let Some(sources) = snapshot(app) else {
         return false;
-    }
-    let sources = sources(app);
-    if sources.is_empty() {
-        return false;
-    }
-    transfer::start_shelf_transfer(app, destination, sources, moving);
+    };
+    transfer::start_shelf_transfer(app, destination, sources, (moving, true));
     true
 }
 
 /// Asks for a folder, then copies or moves everything on the shelf there.
 pub(crate) fn transfer_to(app: &mut App, moving: bool) -> bool {
-    let sources = sources(app);
+    let Some(snapshot) = snapshot(app) else {
+        return false;
+    };
+    let sources = snapshot.locations();
     if sources.is_empty() {
         return false;
     }

@@ -309,7 +309,8 @@ pub(super) fn attempt_move(progress: Option<Rc<TransferProgressTracker>>) -> Mov
     Rc::new(move |source, target, taken, cancellable| {
         if let (Some(source_path), Some(target_path)) = (native_path(&source), native_path(&target))
         {
-            return move_local_path(source_path, target_path, taken, cancellable);
+            let expected = progress.as_ref().and_then(|p| p.expected_at(&source_path));
+            return move_local_path((source_path, expected), target_path, taken, cancellable);
         }
         // GIO would delete a native source itself, without checking what it copied.
         if source.is_native() {

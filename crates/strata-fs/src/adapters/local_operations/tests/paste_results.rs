@@ -14,6 +14,7 @@ fn pitem(p: &Path, conflict: TransferConflict) -> PasteItem {
 
 fn paste(dest: &Path, items: Vec<PasteItem>, mv: bool) -> Vec<OperationEvent> {
     run_paste(PasteRequest {
+        expected: None,
         id: OperationRequestId(74),
         destination: Location::local(dest),
         items,
@@ -270,5 +271,47 @@ fn skipped_noop_move_in_mixed_batch_reports_only_relocated_items() -> Result<(),
     assert_eq!(created_in(&ev), [landed_loc]);
     assert_eq!(pasted_locations(&ev), &[skipped_loc, moved_loc]);
     assert!(!inner.join("pictures").exists() && fs::read(&landed_todo)? == b"todo");
+    Ok(())
+}
+
+#[test]
+fn guarded_paste_checks_every_source_before_displacing_any_target() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for moving in [false, true] {
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        let dest = dir.join("out");
+        fs::create_dir(&dest)?;
+        let mut items = Vec::new();
+        for i in 0..36 {
+            let path = dir.join(format!("item{i}"));
+            fs::write(&path, b"first")?;
+            items.push(pitem(&path, TransferConflict::ReplaceExisting));
+        }
+        let locations: Vec<_> = items.iter().map(|item| item.source.clone()).collect();
+        let answers = glib::MainContext::default().block_on(super::super::probes::sources(
+            &locations,
+            &gio::Cancellable::new(),
+        ));
+        let expected = locations
+            .into_iter()
+            .zip(answers.into_iter().map(|r| r.unwrap().expected))
+            .collect();
+        fs::write(dest.join("item0"), b"keep")?;
+        fs::rename(dir.join("item35"), dir.join("original"))?;
+        fs::write(dir.join("item35"), b"other")?;
+        let events = paste_events(PasteRequest {
+            id: OperationRequestId(82),
+            destination: Location::local(&dest),
+            items,
+            move_sources: moving,
+            expected: Some(Arc::new(expected)),
+        });
+        assert!(events.iter().any(|e|matches!(e,OperationEvent::TransferFailed{completed_locations,..} if completed_locations.is_empty())));
+        assert_eq!(fs::read(dest.join("item0"))?, b"keep");
+        assert_eq!(fs::read(dir.join("item35"))?, b"other");
+        assert_eq!(fs::read(dir.join("item0"))?, b"first");
+        assert!(!dest.join("item35").exists());
+    }
     Ok(())
 }

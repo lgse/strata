@@ -3,12 +3,23 @@
 use super::*;
 
 pub(super) struct Source {
+    pub(super) expected: Option<crate::services::ExpectedSource>,
     pub(super) parent: Arc<OwnedFd>,
     pub(super) name: OsString,
     pub(super) recorded_in: Option<Arc<manifest::Folder>>,
 }
 
 impl Source {
+    pub(super) fn checked_stat(&self, copy: &Copy) -> Result<EntryStat, Failure> {
+        let stat = copy.source_stat(self.entry())?;
+        if let Some(old) = &self.expected
+            && !super::super::probes::matches_source(old, self.entry(), &stat)
+        {
+            return Err(Failure::Changed);
+        }
+        Ok(stat)
+    }
+
     pub(super) fn entry(&self) -> Entry<'_> {
         Entry::new(&*self.parent, &self.name)
     }
@@ -78,7 +89,7 @@ pub(super) fn copy_new(
     new: NewItem,
     workers: Option<usize>,
 ) -> Result<(OsString, Ownership), Failure> {
-    let stat = copy.source_stat(source.entry())?;
+    let stat = source.checked_stat(copy)?;
     let in_place = matches!(new, NewItem::InPlace(_));
     let taken = match new {
         NewItem::Published(taken) => taken,
@@ -327,7 +338,7 @@ pub(super) fn copy_stage(
     workers: Option<usize>,
 ) -> Result<StagedSibling, Failure> {
     let (parent, _) = split(target).map_err(Failure::Error)?;
-    let stat = copy.source_stat(source.entry())?;
+    let stat = source.checked_stat(copy)?;
     let recorded_in = source.recorded_in.as_deref();
     match stat.kind {
         FileType::RegularFile => {

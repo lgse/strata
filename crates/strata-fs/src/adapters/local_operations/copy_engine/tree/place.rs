@@ -216,6 +216,7 @@ impl Place {
         candidate: &OsStr,
     ) -> Result<manifest::Ownership, Failure> {
         let source = Source {
+            expected: None,
             parent: self.stage.clone(),
             name: name.to_os_string(),
             recorded_in: None,

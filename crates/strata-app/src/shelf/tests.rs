@@ -819,3 +819,33 @@ fn moving_a_parent_covers_a_child_reached_through_a_link_and_undo_restores_both(
         },
     );
 }
+
+#[test]
+fn replacing_a_staged_file_while_replace_is_focused_aborts_the_batch() {
+    hosted_tenxer(
+        "replacing_a_staged_file_while_replace_is_focused_aborts_the_batch",
+        |mut host| {
+            let root = fixture();
+            let source = root.path().join("todo.txt");
+            let dest = root.path().join("archive");
+            let target = dest.join("todo.txt");
+            fs::write(&source, "first").unwrap();
+            fs::write(&target, "keep").unwrap();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            focus_folder(&mut host, &dest);
+            chord(&mut host, "b m");
+            assert!(host.run_until(PATIENCE, |h| crate::conflict_dialog::is_open(h.app())));
+            assert_eq!(fs::read(&target).unwrap(), b"keep");
+            fs::rename(&source, root.path().join("saved")).unwrap();
+            fs::write(&source, "other").unwrap();
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                crate::error_dialog::shown_details(h.app()).is_some()
+            }));
+            assert_eq!(fs::read(target).unwrap(), b"keep");
+            assert_eq!(fs::read(source).unwrap(), b"other");
+        },
+    );
+}

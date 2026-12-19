@@ -53,6 +53,7 @@ pub(crate) use words::translated as progress_words;
 
 #[derive(Clone, PartialEq, Eq)]
 struct PreparingKey {
+    expected: Option<strata_fs::services::ExpectedSources>,
     origin_tab: TabKey,
     destination: Location,
     sources: Vec<Location>,
@@ -791,6 +792,7 @@ pub(crate) fn later(app: &App) -> Later<App> {
 }
 
 struct TransferRequest {
+    expected: Option<strata_fs::services::ExpectedSources>,
     destination: Location,
     sources: Vec<Location>,
     move_sources: bool,
@@ -809,6 +811,7 @@ impl TransferRequest {
             destination,
             sources,
             move_sources,
+            expected: None,
             reveal: true,
             replace_cursor: false,
             focus: ConflictFocus::Replace,
@@ -875,13 +878,12 @@ pub(crate) fn start_drop_transfer(
 pub(crate) fn start_shelf_transfer(
     app: &mut App,
     destination: Location,
-    sources: Vec<Location>,
-    move_sources: bool,
+    snapshot: crate::shelf::Snapshot,
+    (moving, reveal): (bool, bool),
 ) {
-    begin_transfer_request(
-        app,
-        TransferRequest::new(destination, sources, move_sources),
-    );
+    let mut req = TransferRequest::new(destination, snapshot.locations(), moving).revealing(reveal);
+    req.expected = Some(snapshot.expected);
+    begin_transfer_request(app, req);
 }
 
 pub(crate) fn move_into_group_folder(app: &mut App, destination: Location, sources: Vec<Location>) {
@@ -916,6 +918,7 @@ fn begin_transfer_request(app: &mut App, req: TransferRequest) {
 
 fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRequest) {
     let TransferRequest {
+        expected,
         destination,
         sources,
         move_sources,
@@ -941,6 +944,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         .map(Location::display_name)
         .unwrap_or_default();
     let key = PreparingKey {
+        expected,
         origin_tab,
         destination: destination.clone(),
         sources: sources.clone(),
@@ -1015,6 +1019,17 @@ async fn prepare_transfer_targets(
             remembered,
             targets: Vec::new(),
         };
+    }
+    if let Some(expected) = &task.key.expected
+        && let Err(error) = strata_fs::adapters::probes::validate_sources(
+            expected,
+            &sources,
+            Some(&destination),
+            &task.cancellable,
+        )
+        .await
+    {
+        return PreparedTransfer::Failed(error.message().to_owned());
     }
     match transfer_targets(&destination, &sources, move_sources, &task.cancellable).await {
         Ok(targets) => PreparedTransfer::Ready {
@@ -1148,6 +1163,7 @@ fn finish_preparing(app: &mut App, task: &PreparingTask, prepared: PreparedTrans
         .unzip();
     let (accepted, collisions) = collisions::sort_transfer_targets(sources, facts);
     let plan = collisions::TransferPlan {
+        expected: key.expected.clone(),
         origin_tab,
         destination,
         move_sources: key.move_sources,

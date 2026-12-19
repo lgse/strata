@@ -203,6 +203,7 @@ fn preview_release_on_nfs_unresponsive_mount_merge_trash_and_symlink_rename()
         target_name: None,
     };
     run_paste(PasteRequest {
+        expected: None,
         id: OperationRequestId(3),
         destination: into,
         items: vec![item],

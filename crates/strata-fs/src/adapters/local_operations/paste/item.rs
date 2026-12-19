@@ -134,6 +134,15 @@ impl<'a> Sequential<'a> {
         default_location: Option<Location>,
     ) -> Transferred {
         let plan = self.plan;
+        if let Some(expected) = &plan.request.expected {
+            probes::validate_sources(
+                expected,
+                std::slice::from_ref(&item.entry.source),
+                None,
+                &plan.cancellable,
+            )
+            .await?;
+        }
         if plan.refuses_link(item.index) {
             return Err(glib::Error::new(Unheld::Symlink, ""));
         }

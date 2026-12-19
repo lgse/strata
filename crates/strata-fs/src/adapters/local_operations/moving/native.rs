@@ -51,7 +51,7 @@ pub(in crate::adapters::local_operations) async fn rename_native(
 }
 
 pub(in crate::adapters::local_operations) fn move_local_path(
-    source_path: PathBuf,
+    (source_path, expected): (PathBuf, Option<crate::services::ExpectedSource>),
     target_path: PathBuf,
     taken: Taken,
     cancellable: gio::Cancellable,
@@ -60,7 +60,8 @@ pub(in crate::adapters::local_operations) fn move_local_path(
         if cancellable.is_cancelled() {
             return Err(cancelled_local_operation());
         }
-        let paths = MovePaths::of(&source_path, &target_path)?;
+        let mut paths = MovePaths::of(&source_path, &target_path)?;
+        paths.expected = expected;
         let display_name = paths.source_name.to_string_lossy().into_owned();
         let stopped = cancellable.clone();
         run_local_fs_step(move || paths.place(taken, &stopped, &display_name)).await?
@@ -68,6 +69,7 @@ pub(in crate::adapters::local_operations) fn move_local_path(
 }
 
 struct MovePaths {
+    expected: Option<crate::services::ExpectedSource>,
     source_parent: PathBuf,
     source_name: OsString,
     target_parent: PathBuf,
@@ -91,6 +93,7 @@ impl MovePaths {
             return Err(translated_io_error("Invalid move destination"));
         };
         Ok(Self {
+            expected: None,
             source_parent,
             source_name,
             target_parent,
@@ -159,7 +162,21 @@ impl LocalMove<'_> {
                 &deadline,
                 &|| self.stopped.is_cancelled(),
                 |error| matches!(error, PlaceError::Io(rustix::io::Errno::ACCESS)),
-                || placement::place(fs(), self.from, to, None),
+                || {
+                    let identity = self
+                        .paths
+                        .expected
+                        .as_ref()
+                        .map(|old| {
+                            let stat = fs().stat(self.from, true).map_err(PlaceError::Io)?;
+                            if !probes::matches_source(old, self.from, &stat) {
+                                return Err(PlaceError::Changed);
+                            }
+                            Ok(stat.identity)
+                        })
+                        .transpose()?;
+                    placement::place(fs(), self.from, to, identity)
+                },
             )?;
             if self.taken.numbers() && matches!(placed, Err(PlaceError::Exists)) {
                 continue;

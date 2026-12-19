@@ -303,7 +303,7 @@ impl Browser {
         reveal: bool,
     ) {
         let transfer = Transfer::new(destination, items, move_sources, reveal);
-        self.start_transfer(transfer, false);
+        self.start_transfer(transfer, false, None);
     }
 
     pub fn transfer_replacing_cursor(
@@ -314,10 +314,29 @@ impl Browser {
         reveal: bool,
     ) {
         let transfer = Transfer::new(destination, items, move_sources, reveal);
-        self.start_transfer(transfer, true);
+        self.start_transfer(transfer, true, None);
     }
 
-    fn start_transfer(self: &Rc<Self>, transfer: Transfer, replace_cursor: bool) {
+    pub fn transfer_checked(
+        self: &Rc<Self>,
+        destination: Location,
+        items: Vec<PasteItem>,
+        mode: (bool, bool),
+        expected: crate::services::ExpectedSources,
+    ) {
+        self.start_transfer(
+            Transfer::new(destination, items, mode.0, mode.1),
+            false,
+            Some(expected),
+        );
+    }
+
+    fn start_transfer(
+        self: &Rc<Self>,
+        transfer: Transfer,
+        replace_cursor: bool,
+        expected: Option<crate::services::ExpectedSources>,
+    ) {
         let Transfer {
             destination,
             items,
@@ -362,6 +381,7 @@ impl Browser {
         }
         let load = provider.paste(
             PasteRequest {
+                expected,
                 id: request_id,
                 destination,
                 items,

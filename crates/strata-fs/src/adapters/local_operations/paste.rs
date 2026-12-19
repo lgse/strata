@@ -19,6 +19,10 @@ async fn run(
     let Some((plan, state)) = prepare(request, emit, cancellable).await else {
         return;
     };
+    if plan.request.expected.is_some() {
+        item::Sequential::new(&plan, state).await.run().await;
+        return;
+    }
     let parallel = parallel_copy_plans(PastePlan {
         request: &plan.request,
         sources: &plan.sources,
@@ -125,14 +129,32 @@ async fn prepare(
         &cancellable,
     )
     .await;
+    if let Some(expected) = &request.expected {
+        let locations: Vec<_> = request.items.iter().map(|i| i.source.clone()).collect();
+        if let Err(error) = probes::validate_sources(
+            expected,
+            &locations,
+            Some(&request.destination),
+            &cancellable,
+        )
+        .await
+        {
+            report_unsized(&request, &emit, &error, affected_locations);
+            return None;
+        }
+    }
     let variants = CaseVariants::new(
         planned
             .iter()
             .enumerate()
             .filter_map(|(index, planned)| Some((index, planned.as_ref()?.target.clone()))),
     );
-    let progress =
-        TransferProgressTracker::new(request.id, sizes.total, sizes.total_files, emit.clone());
+    let progress = TransferProgressTracker::for_request(
+        request.id,
+        (sizes.total, sizes.total_files),
+        emit.clone(),
+        request.expected.clone(),
+    );
     progress.emit();
     let settling = Settling::paste(&request, emit.clone(), progress.clone());
     let copying = Copying {

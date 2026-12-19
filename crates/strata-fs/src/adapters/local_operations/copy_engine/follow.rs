@@ -77,6 +77,10 @@ pub(super) async fn following<T: Send + 'static>(
     work: impl FnOnce(&Arc<Copy>, &Source) -> Result<T, Failure> + Send + 'static,
 ) -> Result<Followed<T>, glib::Error> {
     let shared = Arc::new(SharedProgress::default());
+    let expected = match &item {
+        Item::Path(path) => progress.as_ref().and_then(|p| p.expected_at(path)),
+        Item::Pinned(..) => None,
+    };
     let follower = progress.map(|progress| {
         let name = match &item {
             Item::Path(path) => path.file_name(),
@@ -105,6 +109,7 @@ pub(super) async fn following<T: Send + 'static>(
             .zip(unlinks)
             .map(|(root, unlinks)| unlinks.guard(root.owner()));
         let source = Source {
+            expected,
             parent,
             name,
             recorded_in,
@@ -155,6 +160,7 @@ pub(in crate::adapters::local_operations) async fn copy_from_stage(
     cancellable: &gio::Cancellable,
 ) -> Result<Ownership, glib::Error> {
     let source = Source {
+        expected: None,
         parent: staged.parent.clone(),
         name: staged.name.clone(),
         recorded_in: None,

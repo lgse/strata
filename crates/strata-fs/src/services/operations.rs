@@ -268,6 +268,7 @@ pub struct CreateFileRequest {
 
 #[derive(Clone, Debug)]
 pub struct PasteRequest {
+    pub expected: Option<super::ExpectedSources>,
     pub id: OperationRequestId,
     pub destination: Location,
     pub items: Vec<PasteItem>,
