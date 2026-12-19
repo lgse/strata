@@ -4,6 +4,8 @@ use std::sync::{Condvar, Mutex, atomic::AtomicUsize};
 
 use super::*;
 
+mod gio_manifest;
+
 #[test]
 fn guarded_replace_preserves_other_sources_and_their_access_paths() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;

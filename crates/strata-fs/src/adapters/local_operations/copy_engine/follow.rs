@@ -78,7 +78,9 @@ pub(super) async fn following<T: Send + 'static>(
 ) -> Result<Followed<T>, glib::Error> {
     let shared = Arc::new(SharedProgress::default());
     let expected = match &item {
-        Item::Path(path) => progress.as_ref().and_then(|p| p.expected_at(path)),
+        Item::Path(path) => {
+            TransferProgressTracker::checked_expected_at(progress.as_deref(), path)?
+        }
         Item::Pinned(..) => None,
     };
     let follower = progress.map(|progress| {

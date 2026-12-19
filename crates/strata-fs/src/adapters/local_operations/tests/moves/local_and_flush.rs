@@ -196,6 +196,90 @@ fn local_move_fallbacks_self_containment_flags_symlinks_and_errors() -> Result<(
 }
 
 #[test]
+fn guarded_gio_move_rechecks_the_source_after_target_lookup_and_collisions()
+-> Result<(), Box<dyn Error>> {
+    use super::super::super::{Moved, attempt_gio_move, probes};
+    use super::super::replacement::guarded_progress;
+
+    let _serial = serial()?;
+    for (retry, substitute) in [(false, true), (true, true), (true, false)] {
+        let (_root, src, dst) = dirs()?;
+        let source = src.join("report.txt");
+        let saved = src.join("saved");
+        fs::write(&source, b"selected")?;
+        fs::write(dst.join("report (1).txt"), b"occupied")?;
+        let raced = dst.join("report (2).txt");
+        let (original, backup, claimed) = (source.clone(), saved.clone(), raced.clone());
+        let race = move || {
+            if retry {
+                fs::write(&claimed, b"claimed").expect("take the first free name");
+            }
+            if substitute {
+                fs::rename(&original, &backup).expect("save selected file");
+                fs::write(&original, b"replacement").expect("replace source");
+            }
+        };
+        let _scope = if retry {
+            // After capture and the first attempt's stat, force Exists and a new lookup.
+            fq_at(&src, q_after(qd(), Op::Stat, "report.txt", 1, race))
+        } else {
+            fq_at(&dst, q_before(qd(), Op::MountKey, "*", 0, race))
+        };
+        let progress = guarded_progress(&source);
+        // Drive the GIO branch with local files so the substitutions are deterministic.
+        let result = block_on(attempt_gio_move(
+            (gf(&source), gf(dst.join("report.txt"))),
+            Taken::Number,
+            gio::Cancellable::new(),
+            Some(progress.clone()),
+        ));
+        assert_eq!(fs::read(dst.join("report (1).txt"))?, b"occupied");
+        if retry {
+            assert_eq!(fs::read(&raced)?, b"claimed");
+        }
+        let next = dst.join("report (3).txt");
+        if substitute {
+            assert!(matches!(result, Err(e) if e.message() == probes::source_error().message()));
+            assert_eq!(fs::read(&source)?, b"replacement");
+            assert_eq!(fs::read(saved)?, b"selected");
+            assert!(!next.exists() && raced.exists() == retry);
+            assert_eq!(progress.completed_files.get(), 0);
+        } else {
+            assert!(matches!(result?, Moved::Done(file) if file.equal(&gf(&next))));
+            assert_eq!(fs::read(next)?, b"selected");
+            assert!(!source.exists());
+            assert_eq!(progress.completed_files.get(), 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn guarded_gio_move_leaves_cross_device_copy_and_deletion_to_strata() -> Result<(), Box<dyn Error>>
+{
+    use super::super::super::{Moved, attempt_gio_move};
+    use super::super::replacement::guarded_progress;
+
+    let _serial = serial()?;
+    let Some((src, dst)) = crate::test_support::distinct_device_dirs("guarded_gio_move") else {
+        return Ok(());
+    };
+    let source = src.path().join("item");
+    let target = dst.path().join("item");
+    fs::write(&source, b"selected")?;
+    let result = block_on(attempt_gio_move(
+        (gf(&source), gf(&target)),
+        Taken::Fail,
+        gio::Cancellable::new(),
+        Some(guarded_progress(&source)),
+    ))?;
+    assert!(matches!(result, Moved::Copy));
+    assert_eq!(fs::read(source)?, b"selected");
+    assert!(!target.exists());
+    Ok(())
+}
+
+#[test]
 fn flushing_removable_mounts_and_keep_both_races() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     // 1. Cross-volume moves flush destination before deleting source (Fail/Replace/Merge × ok/fail).

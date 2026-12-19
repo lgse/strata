@@ -96,9 +96,14 @@ impl GioMergeCopy {
     ) -> Result<MergeCopied, glib::Error> {
         // Recorded before GIO copies it, so a change during the copy shows.
         let sources = match self.source_path.as_ref().filter(|_| self.moving) {
-            Some(source_path) => {
-                Some(copy_engine::snapshot(source_path.clone(), &self.cancellable).await?)
-            }
+            Some(source_path) => Some(
+                copy_engine::snapshot_for_move(
+                    source_path,
+                    self.progress.as_deref(),
+                    &self.cancellable,
+                )
+                .await?,
+            ),
             None => None,
         };
         validate_merge_source(self.progress.as_deref(), &source, &self.cancellable).await?;

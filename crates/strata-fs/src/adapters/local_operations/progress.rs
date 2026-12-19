@@ -59,16 +59,14 @@ impl TransferProgressTracker {
         path: &std::path::Path,
     ) -> Result<Option<crate::services::ExpectedSource>, glib::Error> {
         progress
-            .filter(|p| p.expected.is_some())
-            .map(|p| p.expected_at(path).ok_or_else(super::probes::source_error))
+            .and_then(|p| p.expected.as_ref())
+            .map(|sources| {
+                sources
+                    .get(&Location::local(path))
+                    .cloned()
+                    .ok_or_else(super::probes::source_error)
+            })
             .transpose()
-    }
-
-    pub(super) fn expected_at(
-        &self,
-        path: &std::path::Path,
-    ) -> Option<crate::services::ExpectedSource> {
-        self.expected.as_ref()?.get(&Location::local(path)).cloned()
     }
 
     pub(super) fn new(

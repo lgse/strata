@@ -173,7 +173,12 @@ impl MoveCopy {
         source_path: PathBuf,
         target: gio::File,
     ) -> Result<MoveCopied, glib::Error> {
-        let sources = copy_engine::snapshot(source_path.clone(), &self.cancellable).await?;
+        let sources = copy_engine::snapshot_for_move(
+            &source_path,
+            self.copying.progress.as_deref(),
+            &self.cancellable,
+        )
+        .await?;
         let left = LeftOut::default();
         let target = (self.remote_copy)(
             source.clone(),
@@ -321,72 +326,103 @@ pub(super) fn attempt_move(progress: Option<Rc<TransferProgressTracker>>) -> Mov
     Rc::new(move |source, target, taken, cancellable| {
         if let (Some(source_path), Some(target_path)) = (native_path(&source), native_path(&target))
         {
-            let expected = progress.as_ref().and_then(|p| p.expected_at(&source_path));
+            let expected = match TransferProgressTracker::checked_expected_at(
+                progress.as_deref(),
+                &source_path,
+            ) {
+                Ok(expected) => expected,
+                Err(error) => return Box::pin(async move { Err(error) }),
+            };
             return move_local_path((source_path, expected), target_path, taken, cancellable);
         }
         // GIO would delete a native source itself, without checking what it copied.
         if source.is_native() {
             return Box::pin(async { Ok(Moved::Copy) });
         }
-        let move_progress = progress.as_ref().map(|progress| {
-            progress.begin_file(
-                transfer_source_name(&source)
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                true,
-            )
-        });
-        Box::pin(async move {
-            let is_directory = taken.numbers()
-                && await_cancellable(&source, &cancellable, |source, cancellable, result| {
-                    source.query_info_async(
-                        "standard::type",
-                        gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-                        glib::Priority::DEFAULT,
-                        Some(cancellable),
-                        move |output| result.resolve(output),
-                    );
-                })
-                .await?
-                .file_type()
-                    == gio::FileType::Directory;
-            let flags = gio::FileCopyFlags::ALL_METADATA | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
-            let moved = first_free_target(&target, (taken, is_directory), &cancellable, |target| {
-                let reporter = move_progress
-                    .as_ref()
-                    .and_then(FileTransferProgress::reporter);
-                move_file_with_progress(
-                    source.clone(),
-                    target,
-                    flags,
-                    cancellable.clone(),
-                    reporter,
-                )
-            })
-            .await;
-            match moved {
-                Ok((target, ())) => {
-                    if let Some(move_progress) = move_progress {
-                        move_progress.finish(None);
-                    }
-                    Ok(Moved::Done(target))
-                }
-                Err(error) if error.matches(gio::IOErrorEnum::WouldRecurse) => {
-                    let (guard_source, guard_target) = (source.clone(), target.clone());
-                    let within = run_local_fs_step(move || {
-                        Ok(target_is_within_source(&guard_source, &guard_target))
-                    })
-                    .await?;
-                    if within != Some(false) {
-                        return Err(placement_error(PlaceError::IntoItself));
-                    }
-                    Ok(Moved::Copy)
-                }
-                Err(error) => Err(error),
-            }
-        })
+        Box::pin(attempt_gio_move(
+            (source, target),
+            taken,
+            cancellable,
+            progress.clone(),
+        ))
     })
+}
+
+async fn gio_move_is_directory(
+    source: &gio::File,
+    cancellable: &gio::Cancellable,
+) -> Result<bool, glib::Error> {
+    let info = await_cancellable(source, cancellable, |source, cancellable, result| {
+        source.query_info_async(
+            gio::FILE_ATTRIBUTE_STANDARD_TYPE,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            glib::Priority::DEFAULT,
+            Some(cancellable),
+            move |output| result.resolve(output),
+        );
+    })
+    .await?;
+    Ok(info.file_type() == gio::FileType::Directory)
+}
+
+pub(super) async fn attempt_gio_move(
+    (source, target): (gio::File, gio::File),
+    taken: Taken,
+    cancellable: gio::Cancellable,
+    progress: Option<Rc<TransferProgressTracker>>,
+) -> Result<Moved, glib::Error> {
+    let move_progress = progress.as_ref().map(|progress| {
+        progress.begin_file(
+            transfer_source_name(&source)
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            true,
+        )
+    });
+    let is_directory = taken.numbers() && gio_move_is_directory(&source, &cancellable).await?;
+    let guarded = progress.as_ref().is_some_and(|p| p.expected.is_some());
+    let mut flags = gio::FileCopyFlags::ALL_METADATA | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
+    if guarded {
+        // Strata must verify the source again before deleting it after a copy.
+        flags |= gio::FileCopyFlags::NO_FALLBACK_FOR_MOVE;
+    }
+    let moved = first_free_target(
+        &target,
+        (taken, is_directory),
+        &cancellable,
+        |target| async {
+            // Finding a free name can take many round trips, including after an Exists race.
+            cancellable.set_error_if_cancelled()?;
+            validate_transfer_source(progress.as_deref(), &source, &cancellable).await?;
+            let reporter = move_progress
+                .as_ref()
+                .and_then(FileTransferProgress::reporter);
+            move_file_with_progress(source.clone(), target, flags, cancellable.clone(), reporter)
+                .await
+        },
+    )
+    .await;
+    match moved {
+        Ok((target, ())) => {
+            if let Some(move_progress) = move_progress {
+                move_progress.finish(None);
+            }
+            Ok(Moved::Done(target))
+        }
+        Err(error)
+            if error.matches(gio::IOErrorEnum::WouldRecurse)
+                || guarded && error.matches(gio::IOErrorEnum::NotSupported) =>
+        {
+            let within =
+                run_local_fs_step(move || Ok(target_is_within_source(&source, &target))).await?;
+            if within != Some(false) {
+                return Err(placement_error(PlaceError::IntoItself));
+            }
+            Ok(Moved::Copy)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) fn remote_copy(copying: Copying) -> RemoteCopy {
