@@ -6,6 +6,79 @@ use crate::services::RenameCause;
 
 fn no_plan(_: MergePlan) {}
 
+fn replace_after_gio_unlink(
+    src: &Path,
+    arrival: &Path,
+    files: &[&str],
+    link: Option<&str>,
+) -> PathBuf {
+    use crate::adapters::local_operations::{
+        deletion::delete_gio_move_source,
+        owed::{Deletion, Owed},
+    };
+
+    let saved = src.with_file_name("saved");
+    let progress = guarded_progress(src);
+    let cancel = gio::Cancellable::new();
+    let mut cleanup = std::pin::pin!(async {
+        if let Some(link) = link {
+            let mut owed = Owed::default();
+            owed.owe(Deletion::Source(gf(src), vec![gf(src.join(link))]));
+            owed.settle(Some(&progress), &cancel).await
+        } else {
+            // Exercise the URI-only path on a local fixture without native pinning.
+            delete_gio_move_source(&gf(src), &[], Some(&progress), &cancel).await
+        }
+    });
+    block_on(std::future::poll_fn(|cx| {
+        // Replace the root after GIO unlinks the first file, before cleanup resumes.
+        if !saved.exists() && files.iter().any(|name| !src.join(name).exists()) {
+            fs::rename(src, &saved).expect("save original");
+            fs::rename(arrival, src).expect("replace source");
+        }
+        cleanup.as_mut().poll(cx)
+    }))
+    .expect_err("source changed between deletions");
+    saved
+}
+
+#[test]
+fn gio_move_cleanup_rechecks_the_root_between_child_deletions() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for link in [None, Some("link"), Some("nested/link")] {
+        let (_root, src, arrival) = dirs()?;
+        let files = ["nested/a", "nested/b"];
+        write_files(&src, &files.map(|name| (name, "original")))?;
+        write_files(&arrival, &files.map(|name| (name, "arrival")))?;
+        if let Some(link) = link {
+            std::os::unix::fs::symlink("a", src.join(link))?;
+        }
+        let saved = replace_after_gio_unlink(&src, &arrival, &files, link);
+        if let Some(link) = link {
+            assert!(saved.join(link).is_symlink());
+        }
+        let remaining = files
+            .iter()
+            .filter(|name| saved.join(name).exists())
+            .count();
+        assert_eq!(remaining, 1);
+        assert_files(&src, &files.map(|name| (name, "arrival")), "replacement")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn gio_move_cleanup_preserves_an_empty_replacement_after_the_last_child()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (_root, src, arrival) = dirs()?;
+    write_files(&src, &[("item", "original")])?;
+    fs::create_dir(&arrival)?;
+    let saved = replace_after_gio_unlink(&src, &arrival, &["item"], None);
+    assert!(saved.is_dir() && src.is_dir());
+    Ok(())
+}
+
 #[test]
 fn guarded_merge_rechecks_the_source_after_flushing_before_gio_cleanup()
 -> Result<(), Box<dyn Error>> {
