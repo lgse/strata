@@ -7,6 +7,7 @@ mod bridge;
 mod descriptors;
 pub(crate) mod images;
 mod part;
+mod shutdown;
 pub(crate) mod sidebar;
 mod theme_sync;
 mod unix_http;
@@ -1587,15 +1588,17 @@ impl Drop for PluginService {
         let _ = self.worker_tx.send(WorkerCmd::Shutdown);
         let _ = self.annotator_tx.send(AnnotatorCmd::Shutdown);
         let _ = self.sidebar_tx.send(SidebarCmd::Shutdown);
-        if let Some(handle) = self.worker_handle.borrow_mut().take() {
-            let _ = handle.join();
-        }
-        if let Some(handle) = self.annotator_handle.borrow_mut().take() {
-            let _ = handle.join();
-        }
-        if let Some(handle) = self.sidebar_handle.borrow_mut().take() {
-            let _ = handle.join();
-        }
+        let workers = [
+            &self.worker_handle,
+            &self.annotator_handle,
+            &self.sidebar_handle,
+        ];
+        shutdown::join_within(
+            workers
+                .into_iter()
+                .filter_map(|worker| worker.borrow_mut().take()),
+            shutdown::GRACE,
+        );
         let id = self.id;
         let _ = SERVICES.try_with(|map| {
             if let Ok(mut map) = map.try_borrow_mut() {
