@@ -65,7 +65,7 @@ use remote::*;
 use stamps::*;
 
 const LIST_ATTRIBUTES: &str = "standard::display-name,standard::name,standard::type,standard::is-hidden,standard::is-symlink,standard::target-uri,access::can-trash,access::can-delete";
-const FULL_ATTRIBUTES: &str = "standard::display-name,standard::name,standard::type,standard::is-hidden,standard::is-symlink,standard::size,standard::target-uri,time::created,time::modified,unix::mode,access::can-trash,access::can-delete";
+pub(super) const FULL_ATTRIBUTES: &str = "standard::display-name,standard::name,standard::type,standard::is-hidden,standard::is-symlink,standard::size,standard::target-uri,time::created,time::modified,unix::mode,access::can-trash,access::can-delete";
 const RECENT_ATTRIBUTES: &str = "standard::display-name,standard::name,standard::type,standard::is-hidden,standard::target-uri,recent::modified";
 const METADATA_ATTRIBUTES: &str = "standard::type,standard::size,time::created,time::modified,time::modified-nsec,time::changed,time::changed-nsec,unix::mode";
 const STAMP_ATTRIBUTES: &str =
@@ -236,7 +236,7 @@ pub(super) fn info_file_type(info: &gio::FileInfo) -> gio::FileType {
     }
 }
 
-fn entry_from_info(location: Location, info: gio::FileInfo) -> FileEntry {
+pub(super) fn entry_from_info(location: Location, info: gio::FileInfo) -> FileEntry {
     let native = location.native_path().is_some();
     let file_type = info_file_type(&info);
     let location = if matches!(

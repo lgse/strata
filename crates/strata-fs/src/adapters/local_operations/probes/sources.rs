@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: MIT
+
+use super::super::{fs_ops::EntryStat, mount_profile, native_fs};
+use super::*;
+use crate::{
+    adapters::local_files,
+    model::FileEntry,
+    services::{ExpectedSource, ExpectedSources, Proof, SourceIdentity},
+};
+use std::{
+    ffi::OsStr,
+    os::fd::{AsFd, BorrowedFd},
+    time::Duration,
+};
+
+#[derive(Debug)]
+pub struct Source {
+    pub expected: ExpectedSource,
+    pub size: Option<u64>,
+    pub entry: Option<FileEntry>,
+}
+
+#[derive(Debug)]
+pub enum SourceError {
+    Missing,
+    Unavailable(io::Error),
+    Cancelled,
+}
+
+type Answer = Result<Source, SourceError>;
+
+fn unavailable() -> SourceError {
+    SourceError::Unavailable(io::ErrorKind::Unsupported.into())
+}
+
+fn classify(error: Errno) -> SourceError {
+    if absent(error) {
+        SourceError::Missing
+    } else {
+        SourceError::Unavailable(error.into())
+    }
+}
+
+pub(in crate::adapters::local_operations) fn at_source(
+    parent: BorrowedFd<'_>,
+    name: &OsStr,
+    stat: &EntryStat,
+) -> Result<ExpectedSource, SourceError> {
+    let path = native_fs::opened_path(parent).map_err(SourceError::Unavailable)?;
+    let identity = ItemIdentity {
+        traits: mount_profile::identity_at(fs(), parent),
+        evidence: stat.identity.evidence(stat.file_attributes()),
+    };
+    Ok(ExpectedSource {
+        key: Location::local(path.join(name)),
+        folder: stat.is_directory(),
+        link: stat.kind == FileType::Symlink,
+        identity: SourceIdentity::Native(identity),
+    })
+}
+
+fn native(parent: &OwnedFd, name: &OsStr) -> Answer {
+    let stat = fs()
+        .stat(Entry::new(parent, name), true)
+        .map_err(classify)?;
+    let expected = at_source(parent.as_fd(), name, &stat)?;
+    Ok(Source {
+        expected,
+        size: Some(stat.size),
+        entry: None,
+    })
+}
+
+fn local_batch(
+    folder: &Path,
+    names: Vec<(usize, OsString)>,
+    cancel: &gio::Cancellable,
+    progress: &Progress,
+) -> Vec<(usize, Answer)> {
+    let dir = open_folder(folder);
+    progress.answered(&dir);
+    names
+        .into_iter()
+        .map(|(i, name)| {
+            let result = if cancel.is_cancelled() {
+                Err(SourceError::Cancelled)
+            } else {
+                match &dir {
+                    Ok(fd) => native(fd, &name),
+                    Err(e) => Err(classify(*e)),
+                }
+            };
+            (i, result)
+        })
+        .collect()
+}
+
+pub(super) fn remote_info(location: &Location, info: gio::FileInfo) -> Answer {
+    let attr = |key| {
+        info.attribute_string(key)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    let identity = match (attr("id::filesystem"), attr("id::file")) {
+        (Some(volume), Some(file)) => SourceIdentity::Remote(
+            mount_lanes::authority(location.uri_value().ok_or_else(unavailable)?),
+            volume,
+            file,
+        ),
+        _ => SourceIdentity::Unsupported,
+    };
+    let link = info.is_symlink() || info.file_type() == gio::FileType::SymbolicLink;
+    let folder = !link && info.file_type() == gio::FileType::Directory;
+    let size = info
+        .has_attribute("standard::size")
+        .then(|| u64::try_from(info.size()).ok())
+        .flatten();
+    let entry = local_files::entry_from_info(location.clone(), info);
+    if entry.location != *location {
+        return Err(unavailable());
+    }
+    Ok(Source {
+        expected: ExpectedSource {
+            key: location.clone(),
+            folder,
+            link,
+            identity,
+        },
+        size,
+        entry: Some(entry),
+    })
+}
+
+async fn remote(location: &Location, cancel: &gio::Cancellable) -> Answer {
+    let uri = location.uri_value().ok_or_else(unavailable)?;
+    let file = gio::File::for_uri(uri);
+    let attrs = format!("{},id::filesystem,id::file", local_files::FULL_ATTRIBUTES);
+    let query = gio::CancellableFuture::new(
+        file.query_info_future(
+            &attrs,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            glib::Priority::DEFAULT,
+        ),
+        cancel.clone(),
+    );
+    match mount_lanes::run_remote(mount_lanes::authority(uri), Class::Interactive, query).await {
+        Ok(Ok(Ok(info))) => remote_info(location, info),
+        Ok(Ok(Err(e)))
+            if e.matches(gio::IOErrorEnum::NotFound)
+                || e.matches(gio::IOErrorEnum::NotDirectory) =>
+        {
+            Err(SourceError::Missing)
+        }
+        Ok(Ok(Err(e))) => Err(SourceError::Unavailable(io::Error::other(e))),
+        Ok(Err(_)) => Err(SourceError::Cancelled),
+        Err(e) => Err(SourceError::Unavailable(unanswered(e))),
+    }
+}
+
+async fn bounded<T>(work: impl Future<Output = T>) -> Option<T> {
+    futures_lite::future::race(async { Some(work.await) }, async {
+        glib::timeout_future(Duration::from_secs(10)).await;
+        None
+    })
+    .await
+}
+
+/// Read one parent per worker, with a bounded number of outstanding calls. The returned
+/// slots have the same order as the request, including failures.
+pub async fn sources(locations: &[Location], cancel: &gio::Cancellable) -> Vec<Answer> {
+    let mut groups = BTreeMap::<PathBuf, Vec<(usize, OsString)>>::new();
+    let mut jobs = Vec::new();
+    let mounts = mount_watch::latest();
+    let points: HashSet<&Path> = mounts.points().map(|(_, p)| p).collect();
+    for (i, location) in locations.iter().enumerate() {
+        if let Some(path) = location.native_path() {
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+                && path.is_absolute()
+                && !points.contains(path)
+            {
+                groups
+                    .entry(parent.to_owned())
+                    .or_default()
+                    .push((i, name.to_owned()));
+            }
+        } else {
+            jobs.push((None, vec![(i, OsString::new())]));
+        }
+    }
+    jobs.extend(groups.into_iter().map(|(p, n)| (Some(p), n)));
+    let mut results: Vec<Answer> = locations.iter().map(|_| Err(unavailable())).collect();
+    let context = glib::MainContext::ref_thread_default();
+    let mut jobs = jobs.into_iter();
+    loop {
+        let mut workers = Vec::new();
+        for (folder, names) in jobs.by_ref().take(8) {
+            let i = names[0].0;
+            let loc = locations[i].clone();
+            let cancel = cancel.clone();
+            workers.push(context.spawn_local(async move {
+                if cancel.is_cancelled() {
+                    return None;
+                }
+                if let Some(folder) = folder {
+                    let work =
+                        mount_lanes::run(&folder.clone(), Class::Interactive, move |progress| {
+                            local_batch(&folder, names, &cancel, progress)
+                        });
+                    bounded(work).await?.ok()
+                } else {
+                    Some(vec![(i, bounded(remote(&loc, &cancel)).await?)])
+                }
+            }));
+        }
+        if workers.is_empty() {
+            break;
+        }
+        for task in workers {
+            if let Ok(Some(batch)) = task.await {
+                for (i, result) in batch {
+                    results[i] = result;
+                }
+            }
+        }
+    }
+    if cancel.is_cancelled() {
+        results.fill_with(|| Err(SourceError::Cancelled));
+    }
+    results
+}
+
+pub fn source_error() -> glib::Error {
+    glib::Error::new(
+        gio::IOErrorEnum::Failed,
+        &crate::i18n::tr("The item's location could not be verified."),
+    )
+}
+
+pub async fn validate_sources(
+    expected: &ExpectedSources,
+    locations: &[Location],
+    destination: Option<&Location>,
+    cancel: &gio::Cancellable,
+) -> Result<(), glib::Error> {
+    let current = sources(locations, cancel).await;
+    let mut keys = HashSet::new();
+    for (loc, answer) in locations.iter().zip(current) {
+        let old = expected.get(loc).ok_or_else(source_error)?;
+        let now = answer.map_err(|_| source_error())?;
+        if old.proof(&now.expected) != Proof::Same || !keys.insert(&old.key) {
+            return Err(source_error());
+        }
+    }
+    for loc in locations {
+        for path in [loc, &expected[loc].key] {
+            if std::iter::successors(path.parent(), Location::parent)
+                .any(|p| keys.contains(&p) || expected.contains_key(&p))
+            {
+                return Err(source_error());
+            }
+        }
+    }
+    if let Some(path) = destination.and_then(Location::native_path) {
+        let folder = path.to_owned();
+        let resolved = bounded(mount_lanes::run(path, Class::Interactive, move |_| {
+            std::fs::canonicalize(folder)
+        }))
+        .await
+        .and_then(Result::ok)
+        .and_then(Result::ok)
+        .ok_or_else(source_error)?;
+        if keys
+            .iter()
+            .filter_map(|key| key.native_path())
+            .any(|p| resolved.starts_with(p))
+        {
+            return Err(source_error());
+        }
+    }
+    cancel.set_error_if_cancelled()
+}

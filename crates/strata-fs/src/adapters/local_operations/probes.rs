@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 
+mod sources;
 #[cfg(test)]
 mod tests;
+pub use sources::*;
 
 use std::{
     borrow::Cow,

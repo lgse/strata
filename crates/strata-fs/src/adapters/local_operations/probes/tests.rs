@@ -319,3 +319,64 @@ fn folder_deletion_and_worker_panic_localization() {
         },
     );
 }
+
+#[test]
+fn source_proof_survives_edits_but_not_an_equal_length_replacement() {
+    use crate::services::Proof;
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("real");
+    fs::create_dir(&real).unwrap();
+    let alias = tmp.path().join("link");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let name = OsStr::from_bytes(b"report\xff");
+    let file = real.join(name);
+    fs::write(&file, "one").unwrap();
+    let cancel = gio::Cancellable::new();
+    let probe = || {
+        answer(super::sources(
+            &[Location::local(alias.join(name)), Location::local(&alias)],
+            &cancel,
+        ))
+        .into_iter()
+        .map(Result::unwrap)
+        .collect::<Vec<_>>()
+    };
+    let before = probe();
+    assert_eq!(before[0].expected.key, Location::local(&file));
+    assert!(before[1].expected.link && !before[1].expected.folder);
+    fs::write(&file, "another").unwrap();
+    assert_eq!(before[0].expected.proof(&probe()[0].expected), Proof::Same);
+    fs::rename(&file, real.join("old")).unwrap();
+    fs::write(&file, "two").unwrap();
+    assert_eq!(
+        before[0].expected.proof(&probe()[0].expected),
+        Proof::Different
+    );
+    fs::remove_file(&file).unwrap();
+    assert!(matches!(
+        answer(super::sources(&[Location::local(&file)], &cancel))[0],
+        Err(super::SourceError::Missing)
+    ));
+}
+
+#[test]
+fn remote_identity_needs_both_backend_ids() {
+    use crate::services::Proof;
+    let get = |id: Option<&str>| {
+        let info = gio::FileInfo::new();
+        info.set_file_type(gio::FileType::Regular);
+        info.set_display_name("one");
+        info.set_name("one");
+        info.set_attribute_string("id::filesystem", "volume");
+        if let Some(id) = id {
+            info.set_attribute_string("id::file", id);
+        }
+        super::sources::remote_info(&Location::uri("sftp://host/one"), info)
+            .unwrap()
+            .expected
+    };
+    let a = get(Some("A"));
+    assert_eq!(a.proof(&get(Some("A"))), Proof::Same);
+    assert_eq!(a.proof(&get(Some("B"))), Proof::Different);
+    assert_eq!(a.proof(&get(None)), Proof::Unproven);
+}
