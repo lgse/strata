@@ -105,7 +105,7 @@ The source distribution retains this notice for builds that enable RAR support.
 ## Rune
 
 - Project: <https://github.com/anomalyco/rune>
-- Revision: `8e7693e72a687b49be1b656619df70789d31025a` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
+- Revision: `13c3fb5fa7fa2832750038710c40b3d07cf7cb9c` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
 - Copyright: 2026 Anomaly
 - License: MIT
 
