@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use rune::{
     Align, Color, El, KeyEvent, LiveRegion, PointerPress, Shadow, Side, TextStyle, Tx, col, row,
-    text, text_input,
+    text,
 };
 use strata_kit::look::Look;
 
@@ -15,6 +15,7 @@ use super::keys::{EDITOR, FIELD, MESSAGE, MESSAGE_TEXT};
 use super::state::RenameState;
 use crate::collection::element::{RowCx, Slot};
 use crate::contract::{EntryId, Point};
+use crate::controls::text_field::text_input;
 
 type GetFn<S> = Rc<dyn Fn(&S) -> &RenameState>;
 type GetMutFn<S> = Rc<dyn Fn(&mut S) -> &mut RenameState>;

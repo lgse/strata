@@ -7,6 +7,8 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
+use crate::controls::text_field::without_text_drag;
+
 /// The prompt's field and its last error.
 #[derive(Debug)]
 pub struct PromptState {
@@ -220,8 +222,7 @@ impl<'a, S: 'static> ArchivePrompt<'a, S> {
         if let Some(on_key) = self.on_field_key.clone() {
             field = field.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| on_key(s, ev, tx));
         }
-        let field = field
-            .build(k)
+        let field = without_text_drag(field.build(k))
             .key(format!("{key}-field"))
             .shrink()
             .min_w(look.space.xxl * 4.0);

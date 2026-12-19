@@ -7,6 +7,7 @@ use rune::{
     Color, Cursor, El, KeyEvent, LiveRegion, ScrollSpec, TextEdit, Tx, col, icon, row, text,
 };
 use rune_kit::TextInput;
+use strata_components::controls::text_field::without_text_drag;
 use strata_components::scroll::Bar;
 use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::ENTER;
@@ -146,7 +147,7 @@ fn input_row(ctx: PageCtx<'_>, state: &ExclusionsState) -> El {
     if let Some(error) = &state.error {
         field = field.description(error.clone());
     }
-    let input = field.build(&entry_kit(kit)).key(INPUT_KEY);
+    let input = without_text_drag(field.build(&entry_kit(kit))).key(INPUT_KEY);
     let input = entry_surface(look, input);
 
     let browse = form_button(tr("Browse…"))

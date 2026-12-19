@@ -3,6 +3,7 @@
 use crate::settings_dialog::fonts;
 use rune::{Color, Cursor, El, KeyEvent, LiveRegion, Tx, col, el, icon, row, text};
 use rune_kit::TextInput;
+use strata_components::controls::text_field::without_text_drag;
 use strata_components::{
     controls::color_picker::{PickerWords, Swatch, SwatchRow},
     dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone},
@@ -173,7 +174,7 @@ fn editor_panel(ctx: PageCtx<'_>, disabled: bool, menu_layer: &mut Vec<El>) -> E
 fn name_input(app: &App, disabled: bool) -> El {
     let look = &app.look;
     let state = &app.settings_dialog.theme_editor;
-    let input = TextInput::new(&state.name)
+    let field = TextInput::new(&state.name)
         .label(tr("Theme name"))
         .placeholder(tr("Theme name"))
         .width(None)
@@ -183,8 +184,8 @@ fn name_input(app: &App, disabled: bool) -> El {
             app.settings_dialog.theme_editor.error = None;
         })
         .on_key(handle_name_key)
-        .build(&entry_kit(&look.kit))
-        .key(NAME_KEY);
+        .build(&entry_kit(&look.kit));
+    let input = without_text_drag(field).key(NAME_KEY);
     entry_surface(look, input).w_full().min_w(0.0)
 }
 

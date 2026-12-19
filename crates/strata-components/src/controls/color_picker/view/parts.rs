@@ -6,7 +6,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use rune::{
     Align, Color, Cursor, Drag, El, Key, KeyEvent, Phase, PointerPress, Shape, Tx, col, el, row,
-    text, text_input,
+    text,
 };
 use strata_kit::look::Look;
 
@@ -15,6 +15,7 @@ use super::super::swatch::SwatchRow;
 use super::super::value::{Hsv, Srgba};
 use super::{ColorPicker, Metrics, enter_key, escape_key};
 use crate::contract::Point;
+use crate::controls::text_field::text_input;
 
 fn hue_stops() -> [(f32, Color); 7] {
     let at = |i: u8| {

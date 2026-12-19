@@ -6,6 +6,7 @@ use strata_kit::icons::IconName;
 
 use super::build::{Ctx, field_key, route};
 use super::state::Polled;
+use crate::controls::text_field::without_text_drag;
 use crate::header;
 use crate::suggestions::{Command, SuggestionList, option_key, pressed_inside};
 
@@ -45,6 +46,7 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
             taken
         })
         .build(k);
+    let field = without_text_drag(field);
     row()
         .key(format!("{}-entry", cx.key))
         .role("combobox")
