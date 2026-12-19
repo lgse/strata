@@ -439,13 +439,13 @@ fn streaming_json_decode_handles_semantics_and_enforces_size_depth_and_value_lim
         local M = {{}}
         function M.sidebar_items(_)
             -- Basic types, Unicode, 1-indexed sparse array with null, duplicate keys last-wins
-            local obj = strata.json.decode('{{"n":42,"big":9007199254740991,"f":1.5,"b":true,"nil_v":null,"u":"caf\\u00e9","arr":[10,null,30],"dup":1,"dup":2,"drop":1,"drop":null}}')
+            local obj = strata.json.decode('{{"n":42,"big":9007199254740991,"f":1.5,"b":true,"nil_v":null,"u":"\\u00e9t\\u00e9","arr":[10,null,30],"dup":1,"dup":2,"drop":1,"drop":null}}')
             assert(obj.n == 42)
             assert(obj.big == 9007199254740991)
             assert(obj.f == 1.5)
             assert(obj.b == true)
             assert(obj.nil_v == nil)
-            assert(obj.u == "café")
+            assert(obj.u == "été")
             assert(obj.arr[1] == 10 and obj.arr[2] == nil and obj.arr[3] == 30)
             assert(obj.dup == 2)
             assert(obj.drop == nil)

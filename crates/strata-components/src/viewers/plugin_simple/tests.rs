@@ -91,7 +91,7 @@ fn image_and_metadata_mode_renders_viewport_and_emits_copy_and_action_intents() 
             },
             InfoEntry {
                 label: "CHECKSUM".into(),
-                value: "a94a8fe5ccb19ba6".into(),
+                value: "5f3c9e7d1a08b462".into(),
                 monospace: true,
                 copyable: true,
             },
@@ -148,7 +148,7 @@ fn image_and_metadata_mode_renders_viewport_and_emits_copy_and_action_intents() 
     click_key(&mut rt, "simple-info-1-copy");
     assert_eq!(
         rt.state.intents.last(),
-        Some(&PluginSimpleIntent::CopyValue("a94a8fe5ccb19ba6".into()))
+        Some(&PluginSimpleIntent::CopyValue("5f3c9e7d1a08b462".into()))
     );
 
     click_key(&mut rt, "simple-action-0");

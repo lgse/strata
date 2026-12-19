@@ -59,17 +59,17 @@ impl From<Pixels> for CornerBadge {
 
 /// Composites straight-alpha foreground `fg` over background `bg` (Porter-Duff src-over).
 pub fn src_over(fg: Color, bg: Color) -> Color {
-    let fa = fg.a.clamp(0.0, 1.0);
-    let ba = bg.a.clamp(0.0, 1.0);
-    let inv = 1.0 - fa;
-    let out_a = fa + ba * inv;
+    let fg_a = fg.a.clamp(0.0, 1.0);
+    let bg_a = bg.a.clamp(0.0, 1.0);
+    let inv = 1.0 - fg_a;
+    let out_a = fg_a + bg_a * inv;
     if out_a <= 0.0 {
         return Color::TRANSPARENT;
     }
     Color {
-        r: (fg.r * fa + bg.r * ba * inv) / out_a,
-        g: (fg.g * fa + bg.g * ba * inv) / out_a,
-        b: (fg.b * fa + bg.b * ba * inv) / out_a,
+        r: (fg.r * fg_a + bg.r * bg_a * inv) / out_a,
+        g: (fg.g * fg_a + bg.g * bg_a * inv) / out_a,
+        b: (fg.b * fg_a + bg.b * bg_a * inv) / out_a,
         a: out_a,
     }
 }

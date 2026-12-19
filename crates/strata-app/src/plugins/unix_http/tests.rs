@@ -20,7 +20,7 @@ use crate::plugins::bridge::{StrataHostBridge, TimerRegistry, UnixHttpPolicyCont
 fn make_temp_dir() -> tempfile::TempDir {
     // Keep socket paths short (< 107 bytes) by using a short prefix under /tmp.
     tempfile::Builder::new()
-        .prefix("suh-")
+        .prefix("sock-")
         .tempdir_in("/tmp")
         .expect("create tempdir in /tmp")
 }

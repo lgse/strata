@@ -120,7 +120,7 @@ local function parse_openssl_output(stdout: string): OpenSslDetails
 		local iss = string.match(line, "^issuer%s*=%s*(.+)$")
 		local nb = string.match(line, "^notBefore%s*=%s*(.+)$")
 		local na = string.match(line, "^notAfter%s*=%s*(.+)$")
-		local ser = string.match(line, "^serial%s*=%s*(.+)$")
+		local serial = string.match(line, "^serial%s*=%s*(.+)$")
 		local fp_label, fp_val = string.match(line, "^([A-Za-z0-9%-]+)%s+[Ff]ingerprint%s*=%s*(.+)$")
 
 		if subj then
@@ -135,8 +135,8 @@ local function parse_openssl_output(stdout: string): OpenSslDetails
 		elseif na then
 			details.not_after = trim(na)
 			in_ext = false
-		elseif ser then
-			details.serial = trim(ser)
+		elseif serial then
+			details.serial = trim(serial)
 			in_ext = false
 		elseif fp_label and fp_val then
 			details.fingerprint_label = string.upper(fp_label)
