@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cursor, El, Key, KeyEvent, PointerPress, Side, Tx, el, icon, row, text};
+use rune::{Cursor, El, Key, KeyEvent, PointerPress, Side, Tx, col, el, icon, row, text};
 use rune_kit::{Keybind, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -889,24 +889,11 @@ pub(crate) fn trash_full(kind: PlaceKind) -> Option<bool> {
 
 fn activate_disabled<S: 'static>(ctx: &Ctx<'_, S>, el: El, item: ItemId) -> El {
     let access = ctx.access;
-    let menu_emit = ctx.emit.clone();
     let laid_out = item.clone();
-    let menu_item = item.clone();
-    let mut el = el
-        .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
-            access(s).boxes.insert(laid_out.clone(), rect);
-            tx.live_only();
-        })
-        .on_secondary_press(move |s: &mut S, point: PointerPress, tx: &mut Tx| {
-            menu_emit(
-                s,
-                SidebarIntent::ContextMenu {
-                    item: Some(menu_item.clone()),
-                    point,
-                },
-                tx,
-            );
-        });
+    let mut el = el.on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
+        access(s).boxes.insert(laid_out.clone(), rect);
+        tx.live_only();
+    });
     if ctx.tenxer {
         let key_emit = ctx.emit.clone();
         let row_key = item.key(ctx.key);
@@ -918,6 +905,24 @@ fn activate_disabled<S: 'static>(ctx: &Ctx<'_, S>, el: El, item: ItemId) -> El {
         });
     }
     el
+}
+
+/// Rune sends no secondary press, from the pointer or the Menu key, to an `aria_disabled`
+/// element, so a disabled row's menu opens from an enabled element around it.
+fn disabled_row_menu<S: 'static>(ctx: &Ctx<'_, S>, row: El, item: ItemId) -> El {
+    let emit = ctx.emit.clone();
+    col().w_full().child(row).on_secondary_press(
+        move |s: &mut S, point: PointerPress, tx: &mut Tx| {
+            emit(
+                s,
+                SidebarIntent::ContextMenu {
+                    item: Some(item.clone()),
+                    point,
+                },
+                tx,
+            );
+        },
+    )
 }
 
 fn custom_badge(look: &Look, badge: &CustomBadge) -> Option<El> {
@@ -987,24 +992,24 @@ pub(crate) fn custom_row<S: 'static>(
             },
         )
     };
-    let el = if entry.disabled {
+    if entry.disabled {
         // Keep disabled custom rows focusable via `aria_disabled(true)` so keyboard users
         // can inspect and open context menus on them without clickable press highlights.
         let el = el
             .focusable(true)
             .focus_selected(focus_selected)
             .aria_disabled(true);
-        activate_disabled(ctx, el, item)
-    } else {
-        activate(
-            ctx,
-            el,
-            RowHandlers {
-                item,
-                new_tab: spec.new_tab,
-                first_action: None,
-            },
-        )
-    };
+        let row = dress(ctx, activate_disabled(ctx, el, item.clone()), &spec);
+        return disabled_row_menu(ctx, row, item);
+    }
+    let el = activate(
+        ctx,
+        el,
+        RowHandlers {
+            item,
+            new_tab: spec.new_tab,
+            first_action: None,
+        },
+    );
     dress(ctx, el, &spec)
 }

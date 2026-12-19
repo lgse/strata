@@ -1055,11 +1055,18 @@ fn custom_rows_handle_enabled_and_disabled_interactions_and_a11y() {
     r.focus(off_key);
     r.press(Key::Enter, false);
     assert!(r.0.state.intents.is_empty());
-    r.button_click(off_key, PointerButton::Secondary);
-    assert!(matches!(
-        r.0.state.intents.as_slice(),
-        [SidebarIntent::ContextMenu { item: Some(item), .. }] if item == &off_item
-    ));
+    for open_menu in [
+        (|r: &mut Rig| r.button_click("places-custom-plug:net/off", PointerButton::Secondary))
+            as fn(&mut Rig),
+        |r: &mut Rig| r.press(Key::ContextMenu, false),
+    ] {
+        open_menu(&mut r);
+        assert!(matches!(
+            r.0.state.intents.as_slice(),
+            [SidebarIntent::ContextMenu { item: Some(item), .. }] if item == &off_item
+        ));
+        r.0.state.intents.clear();
+    }
 }
 
 #[test]
