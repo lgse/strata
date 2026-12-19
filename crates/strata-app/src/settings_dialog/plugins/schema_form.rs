@@ -7,7 +7,7 @@ use std::rc::Rc;
 use rune::{Align, Color, El, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::TextInput;
 use serde_json::{Value, json};
-use strata_components::controls::switch::Switch;
+use strata_components::controls::{switch::Switch, text_field::without_text_drag};
 use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::ENTER;
 use strata_kit::{icons::IconName, look::Look};
@@ -641,7 +641,7 @@ fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>) -> El {
     let add_handler = make_string_list_adder(draft_key.clone(), spec.path.clone());
     let add_on_enter = Rc::clone(&add_handler);
     let dk_edit = draft_key;
-    let input = TextInput::new(draft_edit)
+    let field = TextInput::new(draft_edit)
         .label(manifest_text(spec.source, &spec.field.label))
         .placeholder(tr("Add item…"))
         .width(None)
@@ -660,8 +660,8 @@ fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>) -> El {
             }
             false
         })
-        .build(&entry_kit(kit))
-        .key(format!("{}-draft", spec.element_prefix));
+        .build(&entry_kit(kit));
+    let input = without_text_drag(field).key(format!("{}-draft", spec.element_prefix));
     let add_btn = form_button(tr("Add"))
         .on_press(move |app: &mut App, _: &mut Tx| add_handler(app))
         .build(kit);

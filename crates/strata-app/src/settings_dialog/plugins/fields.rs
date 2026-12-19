@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use strata_components::controls::{
     number_field::{NumberField, NumberFieldState, Range},
     slider::{Slider, SliderChange},
+    text_field::without_text_drag,
 };
 use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::ESCAPE_ANY;
@@ -788,7 +789,7 @@ pub(super) fn keyed_text_input(app: &App, spec: KeyedTextSpec) -> El {
             revealed,
         ));
     }
-    let field = input.build(&entry_kit(kit)).key(spec.element_key);
+    let field = without_text_drag(input.build(&entry_kit(kit))).key(spec.element_key);
     entry_surface(look, field)
 }
 
