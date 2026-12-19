@@ -189,8 +189,15 @@ fn attach_key_events<S: 'static>(
             if let Some(emit) = &intent {
                 emit(s, LuauViewIntent::KeyPressed(pk), tx);
             }
-            true
+            !host_keeps(ev)
         })
+}
+
+/// A plugin that consumed these would trap keyboard focus in its panel and switch off the
+/// application's shortcuts while one of its nodes is focused.
+fn host_keeps(ev: &KeyEvent) -> bool {
+    let chord = ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo;
+    chord || matches!(ev.key, Key::Tab | Key::Escape | Key::Function(_))
 }
 
 pub(crate) struct ButtonSpec<'a> {

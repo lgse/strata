@@ -23,6 +23,7 @@ struct Host {
     intents: Vec<LuauViewIntent>,
     look: Look,
     last_has_focused_input: bool,
+    left_to_host: Vec<Key>,
 }
 
 fn view(h: &Host, cx: &mut Cx<Host>) -> El {
@@ -43,6 +44,7 @@ fn mount(node: ViewNode, dark: bool) -> Runtime<Host> {
         intents: Vec::new(),
         look: Look::fallback(dark),
         last_has_focused_input: false,
+        left_to_host: Vec::new(),
     };
     let mut rt = Runtime::new(host, view, (640.0, 480.0), Env::new(dark, 1.0));
     rt.frame(0.0);
@@ -354,6 +356,77 @@ fn text_field_tracks_focus_and_emits_change_and_submit() {
             handler: "jump_go".into(),
             payload: json!({ "value": "a" }),
         })
+    );
+}
+
+#[test]
+fn key_node_hears_every_key_and_leaves_navigation_and_shortcuts_to_the_host() {
+    let keyed = ViewNode::Col {
+        props: NodeProps {
+            style: NodeStyle::default(),
+            events: ActionBinding {
+                key: Some("keys".into()),
+                on_key: Some(ActionRef::new("nav")),
+                ..ActionBinding::default()
+            },
+        },
+        children: vec![ViewNode::Text {
+            props: NodeProps::default(),
+            text: "Rows".into(),
+            align: TextAlign::Left,
+            selectable: false,
+        }],
+    };
+    let next_stop = ViewNode::Button {
+        props: props_with_key("next-stop"),
+        label: Some("Next".into()),
+        icon: None,
+        variant: ButtonVariant::Default,
+        disabled: false,
+        active: false,
+    };
+    let mut rt = mount(
+        ViewNode::Col {
+            props: NodeProps::default(),
+            children: vec![keyed, next_stop],
+        },
+        true,
+    );
+    rt.on_key = Some(|h, ev, _tx| {
+        h.left_to_host.push(ev.key.clone());
+        false
+    });
+    click_key(&mut rt, "keys");
+
+    let ctrl = Mods {
+        cmd: true,
+        ctrl: true,
+        ..Mods::default()
+    };
+    let while_focused = [
+        (Key::Down, Mods::default()),
+        (Key::Text("j".into()), Mods::default()),
+        (Key::Escape, Mods::default()),
+        (Key::Command('w'), ctrl),
+        (Key::Function(2), Mods::default()),
+        (Key::Tab, Mods::default()),
+    ];
+    let after_tab = (Key::Down, Mods::default());
+    for (key, mods) in while_focused.iter().cloned().chain([after_tab]) {
+        rt.key(KeyEvent { key, mods });
+        step(&mut rt);
+    }
+
+    let heard = rt
+        .state
+        .intents
+        .iter()
+        .filter(|intent| matches!(intent, LuauViewIntent::KeyPressed(_)))
+        .count();
+    assert_eq!(heard, while_focused.len(), "Tab moved focus off the node");
+    assert_eq!(
+        rt.state.left_to_host,
+        [Key::Escape, Key::Command('w'), Key::Function(2), Key::Down]
     );
 }
 

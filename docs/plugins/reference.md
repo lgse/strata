@@ -594,7 +594,7 @@ When an interactive control or event supplies dynamic `event_data`, Strata merge
 | `on_wheel` | Layout, Display, `button`, `menu_row` | `{ dx: number, dy: number }` | Integer detent steps (`-1`/`0`/`+1` per discrete notch; precise touchpads accumulate against a `24.0` logical-px threshold). Not emitted when `dx == 0 and dy == 0`. |
 | `on_hover_change` | Layout, Display, `button`, `menu_row` | `{ hovered: boolean }` | Fires on pointer enter (`true`) and leave (`false`). |
 | `on_drag` | Layout, Display, `button`, `menu_row` | `{ phase: "down" \| "move" \| "up", x: number, y: number, dx: number, dy: number, cancelled: boolean }` | Pointer drag lifecycle. |
-| `on_key` | Layout, Display, `button`, `menu_row` | `{ key: string, ctrl: boolean, alt: boolean, shift: boolean, super: boolean }` | Makes node `focusable(true)`. Also emits `KeyPressed`, invoking `M.on_key(state, { key, ctrl, alt, shift, super_key })`. |
+| `on_key` | Layout, Display, `button`, `menu_row` | `{ key: string, ctrl: boolean, alt: boolean, shift: boolean, super: boolean }` | Makes node `focusable(true)`. Also emits `KeyPressed`, invoking `M.on_key(state, { key, ctrl, alt, shift, super_key })`. The plugin hears every key, but `Tab`, `Escape`, function keys, and any chord with `Ctrl`, `Alt`, or `Super` also reach Strata, so focus can always leave the node and application shortcuts keep working. |
 | `on_change` | `toggle` | `{ checked: boolean }` | New toggled state (`not checked`). |
 | `on_change` | `slider` | `{ value: number, phase: "live" \| "commit" \| "cancel" }` | `"live"` while dragging, `"commit"` on release / step / wheel, `"cancel"` on cancelled drag. |
 | `on_change` | `dropdown`, `segmented`, `text_field` | `{ value: string }` | Selected option `value` or edited text. |
