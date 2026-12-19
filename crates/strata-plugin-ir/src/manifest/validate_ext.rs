@@ -33,8 +33,18 @@ pub(super) fn validate_annotations_and_process(
     if let Some(ref annotations) = manifest.annotations {
         validate_annotation_matcher(&manifest.id, annotations, &manifest.settings_schema)?;
     }
-    if let Some(ref process) = manifest.process {
-        validate_process_policy(manifest, process)?;
+    match (
+        manifest.has_capability(Capability::Process),
+        manifest.process.as_ref(),
+    ) {
+        (_, Some(process)) => validate_process_policy(manifest, process)?,
+        (true, None) => {
+            return Err(validation_err(
+                &manifest.id,
+                "'process' capability requires a [process] table that lists allowed_programs",
+            ));
+        }
+        (false, None) => {}
     }
     Ok(())
 }
@@ -275,6 +285,12 @@ fn validate_process_policy(
             "[process] section requires 'process' in capabilities",
         ));
     }
+    if process.allowed_programs.is_empty() {
+        return Err(validation_err(
+            &manifest.id,
+            "[process].allowed_programs must name at least one program",
+        ));
+    }
     if process.scope == ProcessScope::AncestorRoot {
         let has_markers = manifest
             .annotations
@@ -507,13 +523,34 @@ const RESERVED_SOCKET_ROOTS: &[&str] = &[
 
 fn is_sensitive_ipc_component(segment: &str) -> bool {
     let lower = segment.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "bus" | "pulse" | "gnupg" | "keyring" | "gcr" | "at-spi"
-    ) || lower.starts_with("wayland-")
-        || lower.starts_with("pipewire-")
-        || lower.starts_with("ssh-agent")
-        || lower.starts_with("at-spi")
+    const NAMES: &[&str] = &[
+        "bus",
+        "pulse",
+        "gnupg",
+        "keyring",
+        "gcr",
+        "at-spi",
+        "dbus",
+        "systemd",
+        ".x11-unix",
+        "snapd.socket",
+        "snapd-snap.socket",
+    ];
+    // Container and VM runtimes answer a GET with secrets and are root-equivalent to talk to.
+    const PREFIXES: &[&str] = &[
+        "wayland-",
+        "pipewire-",
+        "ssh-",
+        "at-spi",
+        "docker",
+        "podman",
+        "containerd",
+        "crio",
+        "libvirt",
+        "lxd",
+        "incus",
+    ];
+    NAMES.contains(&lower.as_str()) || PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
 }
 
 /// Validates a Unix domain socket path for `[unix_http].allowed_sockets` and runtime socket

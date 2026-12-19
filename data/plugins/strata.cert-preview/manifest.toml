@@ -13,6 +13,9 @@ mime_types = ["application/x-x509-ca-cert", "application/pkix-cert"]
 priority = 10
 override_builtin = false
 
+[process]
+allowed_programs = ["openssl"]
+
 [defaults]
 fingerprint_hash = "sha256"
 show_extensions = false

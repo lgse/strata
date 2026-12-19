@@ -13,6 +13,9 @@ mime_types = ["font/*"]
 priority = 10
 override_builtin = false
 
+[process]
+allowed_programs = ["magick", "convert"]
+
 [defaults]
 sample_text = "The quick brown fox jumps over the lazy dog"
 font_size = 28

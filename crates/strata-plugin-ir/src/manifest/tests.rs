@@ -4,6 +4,7 @@ use super::{
     CURRENT_PLUGIN_API_VERSION, Capability, ColumnAlign, ColumnSortDir, EnumOption,
     MAX_SCHEMA_DEPTH, MIN_SUPPORTED_PLUGIN_API_VERSION, ManifestError, PluginKind, PluginManifest,
     PreviewMatcher, ProcessScope, SettingFieldKind, SettingFieldSchema,
+    validate_unix_http_socket_path,
 };
 
 const VALID_MANIFEST: &str = r#"
@@ -716,6 +717,32 @@ fn rejects_invalid_annotations_and_process_manifests() {
             capabilities = ["process"]
             [process]
             scope = "ancestor_root"
+            allowed_programs = ["git"]
+            "#,
+        ),
+        (
+            "process capability without a [process] table",
+            r#"
+            id = "a.p"
+            name = "P"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            capabilities = ["process"]
+            "#,
+        ),
+        (
+            "empty allowed_programs",
+            r#"
+            id = "a.p"
+            name = "P"
+            version = "1.0.0"
+            api_version = 2
+            kinds = ["annotations"]
+            capabilities = ["process"]
+            [process]
+            scope = "directory"
+            allowed_programs = []
             "#,
         ),
         (
@@ -1018,4 +1045,128 @@ fn rejects_invalid_v3_sidebar_and_unix_http_manifests() {
             "expected validation error for '{label}', got: {err}"
         );
     }
+}
+
+#[test]
+fn misspelt_keys_are_errors_not_silent_defaults() {
+    let cases = [
+        (
+            "top-level key",
+            "id = \"a.p\"\nname = \"P\"\nversion = \"1.0.0\"\napi_version = 2\ncapabilites = [\"process\"]\n",
+        ),
+        (
+            "[process] key",
+            "id = \"a.p\"\nname = \"P\"\nversion = \"1.0.0\"\napi_version = 2\nkinds = [\"annotations\"]\ncapabilities = [\"process\"]\n[process]\nallowed_program = [\"git\"]\n",
+        ),
+        (
+            "[unix_http] key",
+            "id = \"a.u\"\nname = \"U\"\nversion = \"1.0.0\"\napi_version = 3\nkinds = [\"sidebar\"]\ncapabilities = [\"unix_http\"]\n[unix_http]\nallowed_socket = [\"/run/demo/daemon.sock\"]\nallowed_paths = [\"/status\"]\n",
+        ),
+    ];
+    for (label, src) in cases {
+        let err = PluginManifest::from_toml_str(src)
+            .expect_err(&format!("a misspelt {label} must be rejected"));
+        assert!(
+            matches!(err, ManifestError::Parse { .. }),
+            "expected a parse error for a misspelt {label}, got: {err}"
+        );
+    }
+}
+
+#[test]
+fn sockets_of_privileged_daemons_are_refused_and_ordinary_ones_accepted() {
+    for refused in [
+        "/run/docker.sock",
+        "/var/run/docker.sock",
+        "/run/user/1000/podman/podman.sock",
+        "/run/containerd/containerd.sock",
+        "/run/libvirt/libvirt-sock",
+        "/var/lib/incus/unix.socket",
+        "/run/dbus/system_bus_socket",
+        "/run/systemd/private",
+        "/tmp/ssh-AbCdEf/agent.4242",
+        "/tmp/.X11-unix/X0",
+    ] {
+        assert!(
+            validate_unix_http_socket_path(refused).is_err(),
+            "{refused} must be refused"
+        );
+    }
+    for accepted in ["/run/tailscale/tailscaled.sock", "/run/demo/daemon.sock"] {
+        assert_eq!(validate_unix_http_socket_path(accepted), Ok(()));
+    }
+}
+
+#[test]
+fn a_manifest_that_asks_for_more_is_not_covered_by_an_earlier_consent() {
+    const ANNOTATOR: &str = r#"
+        id = "acme.status"
+        name = "Status"
+        version = "1.0.0"
+        api_version = 2
+        kinds = ["annotations"]
+        capabilities = ["process"]
+        [annotations]
+        ancestor_markers = [".git"]
+        [process]
+        scope = "ancestor_root"
+        allowed_programs = ["git", "hg"]
+    "#;
+    const SIDEBAR: &str = r#"
+        id = "acme.peers"
+        name = "Peers"
+        version = "1.0.0"
+        api_version = 3
+        kinds = ["sidebar"]
+        capabilities = ["unix_http"]
+        [[sidebar.sections]]
+        id = "peers"
+        title = "PEERS"
+        [unix_http]
+        allowed_sockets = ["/run/demo/daemon.sock"]
+        allowed_paths = ["/status"]
+    "#;
+    let permissions = |source: &str| {
+        PluginManifest::from_toml_str(source)
+            .unwrap_or_else(|error| panic!("{error}: {source}"))
+            .permissions()
+    };
+
+    for (base, asks_for, from, to) in [
+        (
+            ANNOTATOR,
+            "another program",
+            r#"["git", "hg"]"#,
+            r#"["git", "curl"]"#,
+        ),
+        (ANNOTATOR, "another root", r#"[".git"]"#, r#"[".config"]"#),
+        (
+            ANNOTATOR,
+            "a capability",
+            r#"["process"]"#,
+            r#"["process", "fs"]"#,
+        ),
+        (
+            SIDEBAR,
+            "another socket",
+            "/run/demo/daemon.sock",
+            "/run/other/daemon.sock",
+        ),
+        (
+            SIDEBAR,
+            "another request",
+            r#"["/status"]"#,
+            r#"["/status", "/peers"]"#,
+        ),
+    ] {
+        assert!(base.contains(from), "{asks_for}: fixture lacks {from}");
+        let grown = permissions(&base.replace(from, to));
+        assert!(
+            !grown.is_subset(&permissions(base)),
+            "{asks_for} must need consent again"
+        );
+    }
+
+    let fewer_programs = permissions(&ANNOTATOR.replace(r#"["git", "hg"]"#, r#"["git"]"#));
+    assert!(fewer_programs.is_subset(&permissions(ANNOTATOR)));
 }

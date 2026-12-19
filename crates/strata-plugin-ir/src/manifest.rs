@@ -6,7 +6,7 @@ pub use validate_ext::{
     validate_unix_http_host, validate_unix_http_path, validate_unix_http_socket_path,
 };
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::path::{Component, Path};
 
@@ -64,7 +64,7 @@ pub enum Capability {
     /// Write text to the system clipboard (`strata.clipboard`).
     #[serde(alias = "Clipboard")]
     Clipboard,
-    /// Read-only access to any path the user can read (`strata.fs`); the host applies no path scoping.
+    /// Read files beside the plugin and beside what a hook was called for (`strata.fs`).
     #[serde(alias = "Fs")]
     Fs,
     /// Execute a `bwrap`-jailed subprocess (`strata.process`).
@@ -100,6 +100,7 @@ impl fmt::Display for Capability {
 
 /// File matching rules and precedence metadata for `[preview]` manifests.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PreviewMatcher {
     /// Case-insensitive file extensions without a leading dot (e.g. `"ttf"`, `"sqlite3"`).
     #[serde(default)]
@@ -192,6 +193,7 @@ fn default_true() -> bool {
 
 /// Declarative List view column definition under `[[annotations.columns]]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ColumnDeclaration {
     /// ASCII identifier (`[a-z0-9_-]`, `1..=32` chars), unique within the plugin.
     pub id: String,
@@ -229,6 +231,7 @@ impl ColumnDeclaration {
 
 /// Directory matching, invalidation, and column metadata for `[annotations]` manifests.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AnnotationMatcher {
     /// Conflict tie-breaker across active annotation plugins (higher wins; ties broken by `id ASC`).
     #[serde(default)]
@@ -267,16 +270,19 @@ pub enum ProcessScope {
 
 /// Subprocess execution scope and allowlist policy declared under `[process]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProcessPolicy {
     #[serde(default)]
     pub scope: ProcessScope,
-    /// Optional explicit allowlist of single command names (empty = unrestricted within sandbox).
+    /// The only programs `strata.process.run` may start, as single command names. Never empty in a
+    /// valid manifest: no list means no program.
     #[serde(default)]
     pub allowed_programs: Vec<String>,
 }
 
 /// Declarative sidebar section definition under `[[sidebar.sections]]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SidebarSectionDeclaration {
     /// ASCII identifier (`[a-z0-9_-]`, `1..=32` bytes), unique within the plugin.
     pub id: String,
@@ -296,6 +302,7 @@ pub struct SidebarSectionDeclaration {
 
 /// Configuration and section declarations for `[sidebar]` manifests (`api_version >= 3`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SidebarManifest {
     /// Ordering priority across sidebar plugins (higher appears earlier; tie-break: `plugin_id ASC`).
     #[serde(default)]
@@ -310,6 +317,7 @@ pub struct SidebarManifest {
 
 /// Read-only local Unix-socket HTTP GET allowlist declared under `[unix_http]` (`api_version >= 3`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnixHttpPolicy {
     /// Exact absolute Unix domain socket paths this plugin may query (`1..=8`).
     #[serde(default)]
@@ -320,6 +328,7 @@ pub struct UnixHttpPolicy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EnumOption {
     /// Wire value stored in `plugins.toml` and passed to Luau `config`.
     pub value: String,
@@ -396,6 +405,7 @@ fn default_entry() -> String {
 /// Metadata from a plugin's `manifest.toml`; only [`PluginManifest::from_toml_str`] and
 /// [`PluginManifest::validate`] enforce the rules, `Deserialize` alone does not.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginManifest {
     /// Unique reverse-DNS or kebab-case plugin identifier (ASCII `[A-Za-z0-9._-]`).
     pub id: String,
@@ -489,6 +499,47 @@ impl PluginManifest {
     #[must_use]
     pub fn has_capability(&self, cap: Capability) -> bool {
         self.capabilities.contains(&cap)
+    }
+
+    /// Everything enabling this plugin lets it do, as the strings a user's consent is recorded
+    /// with. A manifest that later holds a string its recorded consent lacks asks for more.
+    ///
+    /// `run` is always among them, so no consent is empty: a user plugin that takes the id of a
+    /// bundled one is not covered by that plugin's switch, which records none.
+    #[must_use]
+    pub fn permissions(&self) -> BTreeSet<String> {
+        let mut permissions: BTreeSet<String> = self
+            .capabilities
+            .iter()
+            .map(|capability| capability.as_str().to_owned())
+            .collect();
+        permissions.insert("run".to_owned());
+        if let Some(process) = &self.process {
+            permissions.extend(
+                process
+                    .allowed_programs
+                    .iter()
+                    .map(|program| format!("process:{program}")),
+            );
+            match process.scope {
+                ProcessScope::ActiveFile => {}
+                ProcessScope::Directory => {
+                    permissions.insert("process-scope:directory".to_owned());
+                }
+                ProcessScope::AncestorRoot => {
+                    permissions.insert("process-scope:ancestor_root".to_owned());
+                    let markers = self.annotations.iter().flat_map(|a| &a.ancestor_markers);
+                    permissions.extend(markers.map(|marker| format!("process-root:{marker}")));
+                }
+            }
+        }
+        if let Some(unix_http) = &self.unix_http {
+            let sockets = unix_http.allowed_sockets.iter();
+            permissions.extend(sockets.map(|socket| format!("unix-socket:{socket}")));
+            let paths = unix_http.allowed_paths.iter();
+            permissions.extend(paths.map(|path| format!("unix-path:{path}")));
+        }
+        permissions
     }
 }
 

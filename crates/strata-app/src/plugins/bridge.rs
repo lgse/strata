@@ -690,11 +690,11 @@ pub(crate) fn build_sandbox_process_request(
             "no active [process] policy bound for plugin".to_owned(),
         ));
     };
-    if !policy.allowed_programs.is_empty()
-        && !policy
-            .allowed_programs
-            .iter()
-            .any(|a| a == &request.program)
+    // An empty list permits nothing: the manifest rules refuse one, and this holds if they change.
+    if !policy
+        .allowed_programs
+        .iter()
+        .any(|allowed| allowed == &request.program)
     {
         return Err(HostError::Denied(format!(
             "program '{}' is not permitted by manifest [process].allowed_programs",

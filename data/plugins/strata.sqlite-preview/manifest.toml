@@ -13,6 +13,9 @@ mime_types = ["application/vnd.sqlite3", "application/x-sqlite3"]
 priority = 10
 override_builtin = false
 
+[process]
+allowed_programs = ["sqlite3"]
+
 [defaults]
 max_rows = 50
 show_rowids = false

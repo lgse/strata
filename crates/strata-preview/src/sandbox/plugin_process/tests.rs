@@ -211,7 +211,7 @@ fn validates_programs_input_paths_and_safe_filenames() {
 }
 
 #[test]
-fn fails_closed_when_bwrap_or_runtime_root_is_missing_or_cancelled() {
+fn fails_closed_when_bwrap_runtime_root_or_prlimit_is_missing_or_cancelled() {
     let rt = runtime::current();
     let req = PluginProcessRequest::new("true", Vec::new());
     let cancel = Cancellation::default();
@@ -233,6 +233,17 @@ fn fails_closed_when_bwrap_or_runtime_root_is_missing_or_cancelled() {
     };
     assert!(matches!(
         run_sandboxed_with_bwrap(Some(Path::new("/bin/sh")), &missing_root, &req, &cancel),
+        Err(PluginProcessError::SandboxUnavailable(_))
+    ));
+
+    let missing_prlimit = Runtime {
+        path: rt.path.clone(),
+        root: rt.root.clone(),
+        prlimit: "/nonexistent-strata-prlimit".to_owned(),
+        gdk_pixbuf_module_file: None,
+    };
+    assert!(matches!(
+        run_sandboxed_with_bwrap(Some(Path::new("/bin/sh")), &missing_prlimit, &req, &cancel),
         Err(PluginProcessError::SandboxUnavailable(_))
     ));
 

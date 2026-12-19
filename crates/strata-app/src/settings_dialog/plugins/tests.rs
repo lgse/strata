@@ -185,6 +185,9 @@ extensions = ["fspec"]
 priority = 10
 override_builtin = false
 
+[process]
+allowed_programs = ["magick"]
+
 [defaults]
 show_metrics = false
 font_size = 24

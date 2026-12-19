@@ -325,6 +325,8 @@ fn host_cancellation_cannot_be_swallowed_by_pcall_and_preserves_active_health() 
         api_version = 2
         kinds = ["annotations"]
         capabilities = ["process"]
+        [process]
+        allowed_programs = ["git"]
         "#,
         r#"
         local M = {}
@@ -376,6 +378,8 @@ fn wall_clock_budget_aborts_repeated_paused_host_io_even_inside_pcall() {
         api_version = 2
         kinds = ["annotations"]
         capabilities = ["process"]
+        [process]
+        allowed_programs = ["git"]
         "#,
         r#"
         local M = {}

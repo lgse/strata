@@ -13,6 +13,9 @@ mime_types = ["image/x-farbfeld"]
 priority = 10
 override_builtin = false
 
+[process]
+allowed_programs = ["magick", "convert", "ff2png"]
+
 [defaults]
 max_preview_edge = 1024
 alpha_mode = "preserve"

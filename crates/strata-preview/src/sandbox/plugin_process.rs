@@ -693,15 +693,13 @@ fn build_bwrap_command(
         }
     }
     append_sandbox_binds(&mut command, runtime, mount_scope);
-    command.arg("--");
-    if Path::new(&runtime.prlimit).is_file() {
-        command
-            .arg(&runtime.prlimit)
-            .arg(format!("--as={ADDRESS_SPACE_LIMIT_BYTES}"))
-            .arg(format!("--cpu={}", MAX_PLUGIN_PROCESS_TIMEOUT.as_secs()))
-            .arg(format!("--fsize={PLUGIN_FILE_SIZE_LIMIT_BYTES}"))
-            .arg("--");
-    }
+    command
+        .arg("--")
+        .arg(&runtime.prlimit)
+        .arg(format!("--as={ADDRESS_SPACE_LIMIT_BYTES}"))
+        .arg(format!("--cpu={}", MAX_PLUGIN_PROCESS_TIMEOUT.as_secs()))
+        .arg(format!("--fsize={PLUGIN_FILE_SIZE_LIMIT_BYTES}"))
+        .arg("--");
     command.arg(&request.program);
     command.args(&rewritten_args);
     Ok(command)
@@ -709,8 +707,8 @@ fn build_bwrap_command(
 
 /// Runs `request` inside a strict `bwrap` sandbox, enforcing cancellation, timeout, and output caps.
 ///
-/// Always fails closed with [`PluginProcessError::SandboxUnavailable`] if `bwrap` or the sandbox
-/// runtime root is missing.
+/// Always fails closed with [`PluginProcessError::SandboxUnavailable`] if `bwrap`, the sandbox
+/// runtime root or `prlimit` is missing: a program never runs without its resource limits.
 pub fn run_sandboxed(
     request: &PluginProcessRequest,
     cancel: &Cancellation,
@@ -739,6 +737,12 @@ fn run_sandboxed_with_bwrap(
         return Err(PluginProcessError::SandboxUnavailable(format!(
             "sandbox runtime root `{}` is unavailable",
             runtime.root
+        )));
+    }
+    if !Path::new(&runtime.prlimit).is_file() {
+        return Err(PluginProcessError::SandboxUnavailable(format!(
+            "resource limiter `{}` is unavailable",
+            runtime.prlimit
         )));
     }
 
