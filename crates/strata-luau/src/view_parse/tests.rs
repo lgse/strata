@@ -245,3 +245,44 @@ fn rejects_zero_dimension_rgba_pixels_and_f32_overflow() {
     let err = parse_view_node(&huge_f32).expect_err("1e300 f32 overflow must fail");
     assert!(err.to_string().contains("overflows finite f32"));
 }
+
+#[test]
+fn output_that_expands_past_the_host_budget_is_refused() {
+    let lua = lua_with_ui();
+    let shared_children: Table = lua
+        .load(
+            r#"
+            local node = ui.text("x")
+            for _ = 1, 24 do
+                node = ui.col({ node, node })
+            end
+            return node
+            "#,
+        )
+        .eval()
+        .expect("a few dozen tables");
+    let one_big_string: Table = lua
+        .load(
+            r#"
+            local big = string.rep("x", 8 * 1024 * 1024)
+            local rows = table.create(32, ui.text(big))
+            return ui.col(rows)
+            "#,
+        )
+        .eval()
+        .expect("one string, referenced by every row");
+
+    for (case, table) in [("nodes", shared_children), ("bytes", one_big_string)] {
+        let err = parse_view_node(&table).expect_err(case).to_string();
+        assert!(err.contains("too large"), "{case}: {err}");
+    }
+
+    let modest: Table = lua
+        .load(r#"return ui.col(table.create(2000, ui.text("row")))"#)
+        .eval()
+        .expect("eval");
+    assert!(matches!(
+        parse_view_node(&modest),
+        Ok(ViewNode::Col { children, .. }) if children.len() == 2000
+    ));
+}

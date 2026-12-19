@@ -5,6 +5,7 @@ use strata_plugin_ir::{ChoiceOption, IconSource, ImageSource, NodeProps, SliderT
 
 use crate::error::LuauError;
 
+use super::budget;
 use super::canvas::parse_canvas_ops;
 use super::style::{
     parse_action_ref_opt, parse_badge_tone, parse_button_variant, parse_image_fit,
@@ -265,8 +266,9 @@ fn parse_children(table: &Table, path: &str, depth: usize) -> Result<Vec<ViewNod
     match raw_get_value(table, "children", path)? {
         Value::Nil => Ok(Vec::new()),
         Value::Table(arr) => {
-            let mut out = Vec::with_capacity(arr.raw_len());
+            let mut out = Vec::new();
             for i in 1..=arr.raw_len() {
+                budget::read(&children_path)?;
                 let child_path = format!("{children_path}[{i}]");
                 match arr
                     .raw_get::<Value>(i)
@@ -377,7 +379,7 @@ fn parse_choice_options(table: &Table, path: &str) -> Result<Vec<ChoiceOption>, 
     match raw_get_value(table, "options", path)? {
         Value::Nil => Ok(Vec::new()),
         Value::Table(arr) => {
-            let mut out = Vec::with_capacity(arr.raw_len());
+            let mut out = Vec::new();
             for i in 1..=arr.raw_len() {
                 let item_path = format!("{opts_path}[{i}]");
                 let Value::Table(item) = arr
@@ -407,7 +409,7 @@ fn parse_slider_ticks(table: &Table, path: &str) -> Result<Vec<SliderTick>, Luau
     match raw_get_value(table, "ticks", path)? {
         Value::Nil => Ok(Vec::new()),
         Value::Table(arr) => {
-            let mut out = Vec::with_capacity(arr.raw_len());
+            let mut out = Vec::new();
             for i in 1..=arr.raw_len() {
                 let item_path = format!("{ticks_path}[{i}]");
                 match arr

@@ -2,6 +2,7 @@
 
 //! Luau `ui` / `ui.draw` module registration and lowering into `strata-plugin-ir` types.
 
+mod budget;
 mod canvas;
 mod constructors;
 mod nodes;
@@ -18,6 +19,7 @@ pub use preview::{parse_panel_output, parse_simple_preview};
 
 /// Lowers a Luau table produced by `ui.*` into a [`ViewNode`].
 pub fn parse_view_node(table: &Table) -> Result<ViewNode, LuauError> {
+    let _lowering = budget::Lowering::begin();
     nodes::parse_node_at(table, "root")
 }
 
@@ -29,6 +31,7 @@ pub(crate) fn lower_err(path: &str, message: impl Into<String>) -> LuauError {
 }
 
 pub(crate) fn raw_get_value(table: &Table, key: &str, path: &str) -> Result<Value, LuauError> {
+    budget::read(path)?;
     table
         .raw_get::<Value>(key)
         .map_err(|e| lower_err(path, e.to_string()))
@@ -41,15 +44,19 @@ pub(crate) fn opt_string(
 ) -> Result<Option<String>, LuauError> {
     match raw_get_value(table, key, path)? {
         Value::Nil => Ok(None),
-        Value::String(s) => s
-            .to_str()
-            .map(|v| Some(v.to_owned()))
-            .map_err(|e| lower_err(&format!("{path}.{key}"), e.to_string())),
+        Value::String(s) => copied_string(&s, &format!("{path}.{key}")).map(Some),
         other => Err(lower_err(
             &format!("{path}.{key}"),
             format!("expected string, got {}", other.type_name()),
         )),
     }
+}
+
+fn copied_string(s: &mlua::String, path: &str) -> Result<String, LuauError> {
+    budget::copy(s.as_bytes().len(), path)?;
+    s.to_str()
+        .map(|text| text.to_owned())
+        .map_err(|e| lower_err(path, e.to_string()))
 }
 
 pub(crate) fn req_string(table: &Table, key: &str, path: &str) -> Result<String, LuauError> {
@@ -130,8 +137,15 @@ pub(crate) fn opt_u32(table: &Table, key: &str, path: &str) -> Result<Option<u32
 
 pub(crate) fn value_to_bytes(val: Value, path: &str) -> Result<Vec<u8>, LuauError> {
     match val {
-        Value::Buffer(buf) => Ok(buf.to_vec()),
-        Value::String(s) => Ok(s.as_bytes().to_vec()),
+        Value::Buffer(buf) => {
+            budget::copy(buf.len(), path)?;
+            Ok(buf.to_vec())
+        }
+        Value::String(s) => {
+            let bytes = s.as_bytes();
+            budget::copy(bytes.len(), path)?;
+            Ok(bytes.to_vec())
+        }
         other => Err(lower_err(
             path,
             format!("expected Luau buffer or string, got {}", other.type_name()),
@@ -148,17 +162,14 @@ pub(crate) fn parse_string_list(
     match raw_get_value(table, key, path)? {
         Value::Nil => Ok(Vec::new()),
         Value::Table(arr) => {
-            let mut out = Vec::with_capacity(arr.raw_len());
+            let mut out = Vec::new();
             for i in 1..=arr.raw_len() {
+                budget::read(&list_path)?;
                 match arr
                     .raw_get::<Value>(i)
                     .map_err(|e| lower_err(&list_path, e.to_string()))?
                 {
-                    Value::String(s) => out.push(
-                        s.to_str()
-                            .map_err(|e| lower_err(&format!("{list_path}[{i}]"), e.to_string()))?
-                            .to_owned(),
-                    ),
+                    Value::String(s) => out.push(copied_string(&s, &format!("{list_path}[{i}]"))?),
                     other => {
                         return Err(lower_err(
                             &format!("{list_path}[{i}]"),
@@ -186,6 +197,7 @@ pub(crate) fn lua_value_to_json(
     if depth > MAX_JSON_DEPTH {
         return Err(lower_err(path, "nested JSON payload exceeds maximum depth"));
     }
+    budget::read(path)?;
     match val {
         Value::Nil => Ok(serde_json::Value::Null),
         Value::Boolean(b) => Ok(serde_json::Value::Bool(b)),
@@ -193,10 +205,7 @@ pub(crate) fn lua_value_to_json(
         Value::Number(n) => serde_json::Number::from_f64(n)
             .map(serde_json::Value::Number)
             .ok_or_else(|| lower_err(path, format!("non-finite JSON number {n}"))),
-        Value::String(s) => s
-            .to_str()
-            .map(|st| serde_json::Value::String(st.to_owned()))
-            .map_err(|e| lower_err(path, e.to_string())),
+        Value::String(s) => copied_string(&s, path).map(serde_json::Value::String),
         Value::Table(t) => lua_table_to_json(&t, path, depth + 1),
         other => Err(lower_err(
             path,
@@ -214,6 +223,7 @@ fn lua_table_to_json(
     let mut pairs_count = 0usize;
     let mut is_array = seq_len > 0;
     for pair in table.pairs::<Value, Value>() {
+        budget::read(path)?;
         let (k, _) = pair.map_err(|e| lower_err(path, e.to_string()))?;
         pairs_count += 1;
         let is_seq_key = match k {
@@ -226,7 +236,7 @@ fn lua_table_to_json(
         }
     }
     if is_array && pairs_count == seq_len {
-        let mut items = Vec::with_capacity(seq_len);
+        let mut items = Vec::new();
         for i in 1..=seq_len {
             let v = table
                 .raw_get::<Value>(i)
@@ -240,10 +250,7 @@ fn lua_table_to_json(
     for pair in table.pairs::<Value, Value>() {
         let (k, v) = pair.map_err(|e| lower_err(path, e.to_string()))?;
         let key = match k {
-            Value::String(s) => s
-                .to_str()
-                .map_err(|e| lower_err(path, e.to_string()))?
-                .to_owned(),
+            Value::String(s) => copied_string(&s, path)?,
             Value::Integer(i) => i.to_string(),
             Value::Number(n) => n.to_string(),
             other => {

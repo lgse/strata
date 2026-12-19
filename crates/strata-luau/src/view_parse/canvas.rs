@@ -5,6 +5,7 @@ use strata_plugin_ir::{CanvasOp, CanvasPoint};
 
 use crate::error::LuauError;
 
+use super::budget;
 use super::style::parse_text_align;
 use super::{
     lower_err, opt_bool, opt_f32, opt_string, opt_u32, raw_get_value, req_string, value_to_bytes,
@@ -15,8 +16,9 @@ pub(crate) fn parse_canvas_ops(table: &Table, path: &str) -> Result<Vec<CanvasOp
     match raw_get_value(table, "ops", path)? {
         Value::Nil => Ok(Vec::new()),
         Value::Table(arr) => {
-            let mut ops = Vec::with_capacity(arr.raw_len());
+            let mut ops = Vec::new();
             for i in 1..=arr.raw_len() {
+                budget::read(&ops_path)?;
                 let op_path = format!("{ops_path}[{i}]");
                 match arr
                     .raw_get::<Value>(i)
@@ -186,8 +188,9 @@ fn parse_points(table: &Table, path: &str) -> Result<Vec<CanvasPoint>, LuauError
     let Value::Table(arr) = raw_get_value(table, "points", path)? else {
         return Err(lower_err(&pts_path, "missing required points array"));
     };
-    let mut points = Vec::with_capacity(arr.raw_len());
+    let mut points = Vec::new();
     for i in 1..=arr.raw_len() {
+        budget::read(&pts_path)?;
         let pt_path = format!("{pts_path}[{i}]");
         let Value::Table(pt) = arr
             .raw_get::<Value>(i)

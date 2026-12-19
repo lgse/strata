@@ -7,6 +7,7 @@ use strata_plugin_ir::{
 
 use crate::error::LuauError;
 
+use super::budget::Lowering;
 use super::nodes::{parse_image_source, parse_node_at};
 use super::style::{
     parse_action_ref_opt, parse_action_ref_table, parse_badge_tone, parse_button_variant,
@@ -16,6 +17,7 @@ use super::{lower_err, opt_bool, opt_string, parse_string_list, raw_get_value, r
 
 /// Lowers a Luau table produced by `ui.simple_preview(...)` (or plain table) into [`SimplePreview`].
 pub fn parse_simple_preview(table: &Table) -> Result<SimplePreview, LuauError> {
+    let _lowering = Lowering::begin();
     let path = "simple_preview";
     let image = match raw_get_value(table, "image", path)? {
         Value::Nil => None,
@@ -41,6 +43,7 @@ pub fn parse_simple_preview(table: &Table) -> Result<SimplePreview, LuauError> {
 /// Lowers a Luau `M.render` return value (either a bare `ViewNode` or a `{ node, ... }` panel result)
 /// into a [`PanelPreview`].
 pub fn parse_panel_output(value: &Value) -> Result<PanelPreview, LuauError> {
+    let _lowering = Lowering::begin();
     let path = "panel_output";
     let Value::Table(table) = value else {
         return Err(lower_err(
@@ -88,7 +91,7 @@ fn parse_badges(table: &Table, path: &str) -> Result<Vec<PreviewBadge>, LuauErro
     match raw_get_value(table, "badges", path)? {
         Value::Nil => Ok(Vec::new()),
         Value::Table(arr) => {
-            let mut out = Vec::with_capacity(arr.raw_len());
+            let mut out = Vec::new();
             for i in 1..=arr.raw_len() {
                 let item_path = format!("{badges_path}[{i}]");
                 let Value::Table(item) = arr
@@ -117,7 +120,7 @@ fn parse_info_entries(table: &Table, path: &str) -> Result<Vec<InfoEntry>, LuauE
     match raw_get_value(table, "info", path)? {
         Value::Nil => Ok(Vec::new()),
         Value::Table(arr) => {
-            let mut out = Vec::with_capacity(arr.raw_len());
+            let mut out = Vec::new();
             for i in 1..=arr.raw_len() {
                 let item_path = format!("{info_path}[{i}]");
                 let Value::Table(item) = arr
@@ -147,7 +150,7 @@ fn parse_simple_actions(table: &Table, path: &str) -> Result<Vec<SimpleAction>, 
     match raw_get_value(table, "actions", path)? {
         Value::Nil => Ok(Vec::new()),
         Value::Table(arr) => {
-            let mut out = Vec::with_capacity(arr.raw_len());
+            let mut out = Vec::new();
             for i in 1..=arr.raw_len() {
                 let item_path = format!("{actions_path}[{i}]");
                 let Value::Table(item) = arr
