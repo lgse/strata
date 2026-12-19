@@ -405,11 +405,14 @@ presentation.
 ### Shelf
 
 The window owns staged rows, ordered pending additions and up to 64 shared
-parent watches. Watches prompt a fresh metadata check; reopening, refresh,
+parent watches. Cancelling an addition releases its place in the queue.
+Metadata lookups for an unlisted drop share a ten-second deadline, so
+an unresponsive backend cannot block later additions indefinitely.
+Watches prompt a fresh metadata check; reopening, refresh,
 focus and transfer checks also work without a watch. A tab starts a transfer
 with a fixed set of sources. Local drags carry that evidence through drop
 choices, even across windows. The filesystem layer checks it independently
-of the drawer and clipboard. See [identity](filesystem-compatibility.md#identity).
+of the drawer and clipboard. See [Shelf references](filesystem-compatibility.md#shelf-references).
 
 ## Capability boundaries
 

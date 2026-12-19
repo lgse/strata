@@ -425,10 +425,16 @@ can limit detection. Unverifiable references can be inspected but cannot
 authorize a transfer.
 
 Checks run before preparing targets, again on the accepted batch after
-conflict resolution, and at each item. Guarded transfers process top-level
-items sequentially. A late failure can leave earlier items complete. These
-checks reduce exposure to replacement; they cannot make a path-based
-operation atomic with a concurrent rename. Another application can use a
+conflict resolution, and at each item. Before the first write, Strata
+checks whether moving a staged item or replacing a target would break
+the path to another source or redirect the destination. For example,
+if `out/link` points back to `out`, a batch going into `out/link` cannot
+replace `link` along the way.
+
+Guarded transfers process top-level items sequentially. A late failure
+can leave earlier items complete. Verification identifies the selected
+root of a folder, without freezing its contents. A concurrent rename
+can still race a path-based operation. Another application can use a
 dragged URI after the file has changed.
 
 ## Replace and merge
@@ -531,8 +537,9 @@ How the incoming items are placed is described under [Merges](#merges).
 
 A move can merge too, and its prompt says it can't be undone: the source folder is deleted once its
 items are in place, so a merged move adds no Undo entry, and the originals it overwrote stay in
-Trash. Merge is not offered where the target folder holds the source, as when `a/Photos/Photos` is
-moved or copied into `a`. Staging what the merge overwrites would take the source's own files.
+Trash. When the target folder holds the source, the prompt offers Keep Both and disables
+Replace and Merge. For example, moving `a/Photos/Photos` into `a` and replacing the outer
+`Photos` would send the source to Trash along with its parent.
 
 ## Copying
 
