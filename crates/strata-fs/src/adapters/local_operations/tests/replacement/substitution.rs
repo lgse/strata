@@ -25,6 +25,50 @@ fn guarded_move(
 }
 
 #[test]
+fn guarded_move_replace_never_trashes_a_folder_holding_the_source() {
+    crate::test_support::isolated_test(
+        "adapters::local_operations::tests::replacement::substitution::guarded_move_replace_never_trashes_a_folder_holding_the_source",
+        || {
+            for aliased in [false, true] {
+                let root = tempfile::tempdir_in(glib::home_dir()).expect("tempdir");
+                let target = root.path().join("X");
+                let parent = if aliased {
+                    fs::create_dir_all(target.join("nested")).expect("nested");
+                    let alias = root.path().join("alias");
+                    std::os::unix::fs::symlink(target.join("nested"), &alias).expect("alias");
+                    alias
+                } else {
+                    fs::create_dir(&target).expect("target");
+                    target.clone()
+                };
+                let source = parent.join("X");
+                write_item(&source, true, b"selected").expect("source");
+                fs::write(target.join("keep"), b"old").expect("sibling");
+                let scope = FsQuirks::install(root.path(), Quirks::default());
+                let targets = glib::MainContext::default()
+                    .block_on(super::super::super::transfer_targets(
+                        &Location::local(root.path()),
+                        &[Location::local(&source)],
+                        true,
+                        &gio::Cancellable::new(),
+                    ))
+                    .expect("transfer targets");
+                let collision = targets[0].collision.expect("folder collision");
+                assert!(!collision.allows(TransferConflict::ReplaceExisting));
+                assert!(!collision.allows(TransferConflict::Merge));
+                assert!(collision.allows(TransferConflict::KeepBoth));
+                guarded_move(&source, &target, guarded_progress(&source))
+                    .expect_err("must refuse before displacement");
+                assert_eq!(scope.count(Op::Trash), 0);
+                assert_eq!(scope.count(Op::Rename), 0);
+                assert_eq!(read_item(&source, true).expect("source"), b"selected");
+                assert_eq!(fs::read(target.join("keep")).expect("sibling"), b"old");
+            }
+        },
+    );
+}
+
+#[test]
 fn guarded_move_replace_rejects_a_different_native_path_after_gio_normalization()
 -> Result<(), Box<dyn Error>> {
     use super::super::copy::{paste_item, paste_req};

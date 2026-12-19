@@ -123,6 +123,11 @@ pub(super) fn conflict_explanation(
             folder = folder
         )
         .into_owned()
+    } else if collision.kinds.may_hold_source {
+        join_sentences(
+            &rust_i18n::t!("A folder named “%{name}” already exists", name = name),
+            &tr("Safe replacement is unavailable at this destination"),
+        )
     } else if !collision.kinds.replaceable {
         unreplaceable_explanation(&name, &folder)
     } else {

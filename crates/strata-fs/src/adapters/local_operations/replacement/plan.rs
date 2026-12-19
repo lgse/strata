@@ -45,6 +45,7 @@ impl ReplacePlan {
 
     pub(super) fn before_displacement(&self, target: Entry<'_>) -> Result<EntryStat, glib::Error> {
         let current = ensure_unchanged(target, &self.target, &self.target_pin)?;
+        ensure_source_outside_target(&self.source_parent, &current)?;
         self.checked_source()?;
         Ok(current)
     }
@@ -102,8 +103,21 @@ pub(in crate::adapters::local_operations) fn plan_replace(
     if inspected.same_item(target_directory) {
         return Ok(None);
     }
+    ensure_source_outside_target(&inspected.source_parent, &inspected.target)?;
     let strategy = inspected.strategy(move_source, target_path, target_directory)?;
     Ok(Some(inspected.into_plan(strategy, expected)))
+}
+
+fn ensure_source_outside_target(parent: &OwnedFd, target: &EntryStat) -> Result<(), glib::Error> {
+    if target.is_directory()
+        && placement::contains(fs(), target.identity, parent.as_fd()) != Some(false)
+    {
+        return Err(glib::Error::new(
+            gio::IOErrorEnum::NotSupported,
+            &crate::i18n::tr("Safe replacement is unavailable at this destination"),
+        ));
+    }
+    Ok(())
 }
 
 /// Both items of a replace, stated through their pinned parents.

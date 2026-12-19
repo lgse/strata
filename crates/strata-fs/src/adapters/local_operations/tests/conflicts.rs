@@ -399,17 +399,22 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
             mergeable: m,
             replaceable: r,
             short_alias: false,
+            may_hold_source: false,
         })
     };
-    let (file, folder, f_on_d) = (col(false, true), col(true, true), col(false, false));
+    let (file, folder, keep_only) = (col(false, true), col(true, true), col(false, false));
+    let holder = Some(Collision {
+        may_hold_source: true,
+        ..Collision::between(false, true)
+    });
     let rows = [
         ("a:b", ("a_b", file), ("a:b", None), false),
         ("Photo.jpg", ("Photo.jpg", file), ("Photo.jpg", None), false),
         ("x:y", ("x_y", folder), ("x:y", None), true),
         ("folder", ("folder", folder), ("folder", folder), true),
         ("same", ("same", folder), ("same", folder), false),
-        ("holder", ("holder", file), ("holder", file), false),
-        ("data", ("data", f_on_d), ("data", f_on_d), false),
+        ("holder", ("holder", holder), ("holder", holder), false),
+        ("data", ("data", keep_only), ("data", keep_only), false),
         ("link", ("link", None), ("link", file), false),
         ("new.txt", ("new.txt", None), ("new.txt", None), false),
         ("own.txt", ("own.txt", None), ("own.txt", None), false),
