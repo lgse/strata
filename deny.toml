@@ -105,5 +105,6 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Rune is pinned by git rev until it is on crates.io.
-allow-git = ["https://github.com/anomalyco/rune"]
+# Rune is pinned by git rev until it is on crates.io. Darkline is pinned for reader-core (the
+# PDF preview engine) and its vendored hayro/zune-jpeg patches, which are not on crates.io.
+allow-git = ["https://github.com/anomalyco/rune", "https://github.com/anomalyco/darkline"]

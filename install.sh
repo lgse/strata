@@ -9,7 +9,7 @@ MIN_GLIBC="2.39"
 # Vulkan loader, and PulseAudio's client library for sound in previews.
 REQUIRED_PACKAGES=(
   bubblewrap cairo desktop-file-utils ffmpeg ffmpegthumbnailer fontconfig gdk-pixbuf2 glib2
-  gvfs libpulse libx11 libxcursor libxi libxkbcommon libxkbcommon-x11 libxrandr pango
+  gvfs libpulse libx11 libxcursor libxi libxkbcommon libxkbcommon-x11 libxrandr pango poppler-glib
   vulkan-icd-loader wayland xdg-utils
 )
 # This script is served from `main` and installs the latest release, which is a 1.x GTK
@@ -1939,7 +1939,7 @@ main() {
   choose_installation "$arch_based" "$omarchy_major"
   show_installation_plan
   if [[ $arch_based != yes ]]; then
-    printf '\nStrata needs Pango, Cairo, GDK Pixbuf, Fontconfig, libxkbcommon,\n'
+    printf '\nStrata needs Poppler GLib, Pango, Cairo, GDK Pixbuf, Fontconfig, libxkbcommon,\n'
     printf 'the Wayland or X11 client libraries, Bubblewrap, FFmpeg, ffmpegthumbnailer, and the\n'
     printf 'GVfs UDisks2 volume monitor. A Vulkan driver and PulseAudio or ALSA are optional.\n'
     printf 'A 1.x release also needs GTK 4.12+, GtkSourceView 5, and GStreamer plugins.\n'

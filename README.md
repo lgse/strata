@@ -298,7 +298,7 @@ Before changing anything:
    my default file-manager association.
 
 Then:
-- Install the required Fontconfig, GDK Pixbuf, Bubblewrap, FFmpeg,
+- Install the required Poppler GLib, Fontconfig, GDK Pixbuf, Bubblewrap, FFmpeg,
   and desktop-integration (GVfs) runtime dependencies using the system package
   manager. Add gvfs-smb only if I want SMB support.
 - Ask whether I want phone access. On Arch/Omarchy, add gvfs-afc and usbmuxd for
@@ -353,7 +353,7 @@ On Arch Linux or Omarchy:
 
 ```bash
 sudo pacman -S --needed bubblewrap cairo ffmpeg ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libpulse libxkbcommon pango \
+  gdk-pixbuf2 glib2 gvfs libpulse libxkbcommon pango poppler-glib \
   vulkan-icd-loader wayland
 # On an X11 session:
 sudo pacman -S --needed libx11 libxcursor libxi libxkbcommon-x11
@@ -365,7 +365,7 @@ On Fedora (prefer the [COPR package](#fedora), which installs these itself):
 
 ```bash
 sudo dnf install bubblewrap cairo ffmpeg-free ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libwayland-client libxkbcommon pango \
+  gdk-pixbuf2 glib2 gvfs libwayland-client libxkbcommon pango poppler-glib \
   pulseaudio-libs vulkan-loader
 # On an X11 session:
 sudo dnf install libX11 libXcursor libXi libxkbcommon-x11

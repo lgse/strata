@@ -209,10 +209,11 @@ fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
     let surf = cairo::PdfSurface::new(612.0, 792.0, &multi).expect("pdf");
     {
         let ctx = cairo::Context::new(&surf).expect("ctx");
-        for text in [Some("First alpha"), None, Some("Third needle")] {
-            if let Some(t) = text {
+        let pages: [&[&str]; 3] = [&["First alpha"], &[], &["Third needle", "hyph-", "enated"]];
+        for lines in pages {
+            for (row, t) in lines.iter().enumerate() {
                 ctx.set_font_size(18.0);
-                ctx.move_to(72.0, 96.0);
+                ctx.move_to(72.0, 96.0 + 30.0 * row as f64);
                 ctx.show_text(t).expect("t");
             }
             ctx.show_page().expect("p");
@@ -244,6 +245,8 @@ fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
         serde_json::from_slice(&std::fs::read(dir.path().join("result.text")).expect("text"))
             .expect("layer");
     assert!(layer.text.contains("Third needle"));
+    // Selection and search must read the same text, or a find's hits land on the wrong glyphs.
+    assert_eq!(Some(layer.text.as_str()), idx.pages[2].as_deref());
     assert_eq!(layer.glyphs.len(), layer.text.chars().count());
     assert_eq!((layer.width as i32, layer.height as i32), png);
     assert!(layer.glyphs.iter().all(|&[x0, y0, x1, y1]| {

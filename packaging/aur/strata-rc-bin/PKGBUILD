@@ -18,6 +18,7 @@ depends=(
   'gtk4>=4.12'
   'gtksourceview5'
   'gvfs'
+  'poppler-glib'
 )
 optdepends=(
   'ffmpeg: video previews'

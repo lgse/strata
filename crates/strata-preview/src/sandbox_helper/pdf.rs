@@ -51,19 +51,32 @@ fn render_pdf_page(
     Ok((png, page_index, pages, text_layer))
 }
 
-/// The page's characters in reading order, one box per character in pixels; lines are joined by
-/// a `\n` whose box is the zero-width right edge of the line before.
+/// The page's characters in reading order, one box per character in pixels, joined as
+/// [`TextPage::text`] joins them so selection and search read the same text: a word split by a
+/// line-ending hyphen loses the hyphen and runs on, and other lines are joined by a `\n` whose box
+/// is the zero-width right edge of the line before.
 fn page_glyphs(text: &TextPage, scale: f32) -> (String, Vec<[f32; 4]>) {
     let mut chars = String::new();
     let mut glyphs: Vec<[f32; 4]> = Vec::with_capacity(text.chars.len() + text.lines.len());
+    let mut join = false;
     for line in &text.lines {
-        let Some(line_chars) = text.chars.get(line.chars.clone()) else {
+        let Some(line_chars) = text
+            .chars
+            .get(line.chars.clone())
+            .filter(|line_chars| !line_chars.is_empty())
+        else {
             continue;
         };
-        if let Some(&[_, top, right, bottom]) = glyphs.last() {
+        if join {
+            if chars.ends_with('-') {
+                chars.pop();
+                glyphs.pop();
+            }
+        } else if let Some(&[_, top, right, bottom]) = glyphs.last() {
             chars.push('\n');
             glyphs.push([right, top, right, bottom]);
         }
+        join = line.hyphenated;
         for glyph in line_chars {
             let bounds = glyph.quad.bbox();
             chars.push(glyph.c);
@@ -125,6 +138,10 @@ fn render_pdf_surface(
     let bitmap = document
         .render(&request, &CancelToken::default())
         .map_err(|error| error.to_string())?;
+    // reader-core stops a page past its drawing budget and returns what it drew so far.
+    if bitmap.truncated {
+        return Err("The PDF page is too complex to render completely".to_owned());
+    }
     let image = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.data)
         .ok_or_else(|| "The PDF renderer returned a short bitmap".to_owned())?;
     let mut png = std::io::Cursor::new(Vec::new());

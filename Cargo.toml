@@ -52,7 +52,7 @@ pango = "0.22.9"
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41.0"
 # Darkline v1.1.3. Single-threaded: the preview helper runs under seccomp and prlimit.
-reader-core = { git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe", default-features = false, features = ["system-fonts"] }
+reader-core = { version = "0.1.0", git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe", default-features = false, features = ["system-fonts"] }
 regex = "1.13.1"
 resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts"] }
 ring = "0.17.14"
