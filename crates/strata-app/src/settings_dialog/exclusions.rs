@@ -7,6 +7,7 @@ use rune::{
     Color, Cursor, El, KeyEvent, LiveRegion, ScrollSpec, TextEdit, Tx, col, icon, row, text,
 };
 use rune_kit::TextInput;
+use strata_components::controls::text_field::without_text_drag;
 use strata_components::scroll::Bar;
 use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::ENTER;
@@ -146,14 +147,14 @@ fn input_row(ctx: PageCtx<'_>, state: &ExclusionsState) -> El {
     if let Some(error) = &state.error {
         field = field.description(error.clone());
     }
-    let input = field.build(&entry_kit(kit)).key(INPUT_KEY);
+    let input = without_text_drag(field.build(&entry_kit(kit))).key(INPUT_KEY);
     let input = entry_surface(look, input);
 
     let browse = form_button(tr("Browse…"))
-        .on_press_tx(browse_folder)
+        .on_press(browse_folder)
         .build(kit);
     let add = form_button(tr("Add"))
-        .on_press_tx(|app: &mut App, _: &mut Tx| add_exclusion(app))
+        .on_press(|app: &mut App, _: &mut Tx| add_exclusion(app))
         .build(kit);
     let browse_btn = buttons::on_return(BROWSE_KEY, action_surface(look, browse));
     let add_btn = buttons::on_return(ADD_KEY, action_surface(look, add));
@@ -296,7 +297,7 @@ fn remove_button(look: &Look, idx: usize, item: &str) -> El {
                 .color(c.danger.icon)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             let item = target.clone();
             shell::saved(app).change(|s| s.search_exclusions.retain(|c| c != &item));
         });

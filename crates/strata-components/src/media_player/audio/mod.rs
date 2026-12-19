@@ -203,7 +203,7 @@ fn art<S: 'static>(
     };
     e.role("image")
         .label(st.labels().artwork.clone())
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             access(s).toggle();
             commit_after(s, access, &emit, tx);
         })
@@ -389,7 +389,7 @@ fn spectrum_el<S: 'static>(
         .label(st.labels().spectrum.clone())
         .w_full()
         .h(h)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             access(s).toggle();
             commit_after(s, access, &emit, tx);
         });

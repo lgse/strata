@@ -117,7 +117,10 @@ fn wayland_parenting_fallbacks_parent_exit_and_quit() {
         node(&s.tree(), pw.id).is_some_and(|n| n["fullscreen_mode"] == 1)
     });
     no(&apply(&p, "open", "f1", "", true), "NoParent", "Compositor");
-    let alone = chooser(&s, &p, "f1", false);
+    // Sway may leave the hidden window unallocated while its sibling is fullscreen.
+    let alone = s.wait_window_where("chooser f1", |w| {
+        w.pid == p.pid() && w.title == "chooser f1"
+    });
     ok(&apply(&p, "open", "f2", &handle, true));
     let over = chooser(&s, &p, "f2", false);
     wait_until("vis", || {
@@ -125,6 +128,7 @@ fn wayland_parenting_fallbacks_parent_exit_and_quit() {
     });
     assert_eq!(node(&s.tree(), alone.id).unwrap()["visible"], false);
     quit(p, true);
+    s.sway_command(&format!("[con_id={}] fullscreen disable", pw.id));
 
     let p = probe(&s, Display::Wayland, &["--as-if-no-shared-display"]);
     no(
@@ -235,7 +239,7 @@ fn x11_transient_modal_late_reapply_and_invalid_parents() {
             (x.tr(xid), x.atoms(xid, "_NET_WM_WINDOW_TYPE")),
             (vec![par], vec![dlg])
         );
-        assert_eq!(x.atoms(xid, "_NET_WM_STATE").contains(&modal), is_m);
+        x.wait_modal(xid, is_m);
     }
 
     let scr = &x.0.setup().roots[0];

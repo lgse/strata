@@ -3,7 +3,8 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Align, Cursor, El, Key, KeyEvent, TextEdit, Tx, icon, row, text, text_input};
+use crate::controls::text_field::text_input;
+use rune::{Align, Cursor, El, Key, KeyEvent, TextEdit, Tx, icon, row, text};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 
@@ -155,7 +156,7 @@ pub(crate) fn build<S: 'static>(ctx: &Rc<Ctx<S>>, st: &PdfState, look: &Look) ->
         .radius(look.round(PILL_RADIUS))
         .cursor(Cursor::Default)
         .keeps_text_selection()
-        .on_background_press_tx(|_: &mut S, tx: &mut Tx| tx.live_only())
+        .on_background_press(|_: &mut S, tx: &mut Tx| tx.live_only())
         .on_drag(|_: &mut S, _, tx: &mut Tx| tx.live_only())
         .on_middle_press(|_: &mut S, tx: &mut Tx| tx.live_only())
         .on_secondary_press(|_: &mut S, _, tx: &mut Tx| tx.live_only())
@@ -332,7 +333,7 @@ fn step_button<S: 'static>(ctx: &Rc<Ctx<S>>, spec: StepButton<'_>, look: &Look) 
         .press(k.c.pressed)
         .focusable(true)
         .focus_ring(2.0, -2.0, k.c.border_focus)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let st = get_mut(s);
             let target = st.current_page().saturating_add_signed(delta);
             st.jump_to_page(target, tx);

@@ -62,7 +62,7 @@ pub(crate) fn build<S: 'static>(
     let on_key = ctx.intent.clone();
     let button = Button::new(ctx.labels.open.clone())
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             if let Some(f) = &on_open {
                 f(s, PdfIntent::Open, tx);
             }

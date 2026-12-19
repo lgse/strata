@@ -69,7 +69,7 @@ pub(crate) fn heading<S: 'static>(ctx: &Ctx<'_, S>, spec: Heading<'_>) -> El {
         emit(s, SidebarIntent::SectionToggled { section, collapsed }, tx);
     };
     let press_emit = ctx.emit.clone();
-    let mut h = h.on_press_tx(move |s: &mut S, tx: &mut Tx| toggle(s, tx, &press_emit));
+    let mut h = h.on_press(move |s: &mut S, tx: &mut Tx| toggle(s, tx, &press_emit));
     if ctx.tenxer {
         let key_emit = ctx.emit.clone();
         h = h.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {

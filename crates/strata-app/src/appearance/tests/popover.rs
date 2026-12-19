@@ -3,8 +3,8 @@
 use rune::{GesturePhase, Key, Mods, WheelEvent};
 
 use super::{
-    BUTTON, LIST, MODULE, ctrl, focused, has_state, node, open_in_columns, open_popover,
-    popover_open, return_on, shown, wait_popover_closed,
+    BUTTON, LIST, MODULE, assert_shown, ctrl, focused, has_state, node, open_in_columns,
+    open_popover, popover_open, return_on, wait_popover_closed,
 };
 use crate::{
     App,
@@ -102,7 +102,8 @@ fn popover_rows_shortcuts_stepper_sizes_and_view_switching() {
 
             // Window view shortcuts blocked while open; Escape closes to button.
             press(&mut host, Key::Command('3'), ctrl());
-            assert!(shown(&host) == Some("Columns") && popover_open(&host));
+            assert_shown(&host, "columns");
+            assert!(popover_open(&host));
             press(&mut host, Key::Escape, Mods::default());
             wait_popover_closed(&mut host, "Escape");
             assert_eq!(focused(&mut host).as_deref(), Some(BUTTON));
@@ -132,10 +133,8 @@ fn popover_rows_shortcuts_stepper_sizes_and_view_switching() {
             open_popover(&mut host);
             return_on(&mut host, "appearance-list");
             wait_popover_closed(&mut host, "List");
-            assert!(
-                shown(&host) == Some("List")
-                    && shell::preferences(host.app()).browser_mode == "list"
-            );
+            assert_shown(&host, "list");
+            assert!(shell::preferences(host.app()).browser_mode == "list");
             assert_eq!(focused(&mut host).as_deref(), shell::view_focus(host.app()));
             open_popover(&mut host);
             assert!(node(&host, "appearance-column-sizes").is_none());

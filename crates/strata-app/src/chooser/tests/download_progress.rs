@@ -23,19 +23,6 @@ fn find_key<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
     all(tree, &|n| n["key"] == key).into_iter().next()
 }
 
-fn has_spinner(h: &Offscreen) -> bool {
-    let els = h.runtime_ref().elements();
-    let Some(anchor) = els
-        .iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some("chooser-download"))
-    else {
-        return false;
-    };
-    let prefix = format!("{}/", anchor.path);
-    els.iter()
-        .any(|e| !e.exiting && e.path.starts_with(&prefix) && e.key.as_deref() == Some("d0"))
-}
-
 fn set_progress(h: &mut Offscreen, p: DownloadProgress) {
     h.runtime()
         .update(move |a, _| a.chooser.active.as_mut().unwrap().download_progress = Some(p));
@@ -44,7 +31,7 @@ fn set_progress(h: &mut Offscreen, p: DownloadProgress) {
 
 fn assert_spinner(h: &Offscreen) {
     let tree = h.tree();
-    assert!(find_key(&tree, "chooser-download-ring").is_none() && has_spinner(h));
+    assert!(find_key(&tree, "chooser-download-ring").is_none());
     let inds = all(find_key(&tree, "chooser-download").unwrap(), &|n| {
         n["role"] == "progress-indicator"
     });
@@ -64,7 +51,8 @@ fn assert_ring(h: &Offscreen, pct: f64, val: &str) {
             &json!([pct, 0.0, 100.0, null])
         )
     );
-    assert!(!has_spinner(h));
+    let status = find_key(&tree, "chooser-download").unwrap();
+    assert_eq!(all(status, &|n| n["role"] == "progress-indicator"), [ring]);
 }
 
 fn partial_http_server(headers: &'static str, chunk: Vec<u8>) -> (String, mpsc::Sender<()>) {

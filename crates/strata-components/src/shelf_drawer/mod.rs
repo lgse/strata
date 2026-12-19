@@ -60,7 +60,7 @@ pub enum ShelfIntent {
     /// Left at the list's leading edge: the keyboard goes back to the files.
     Leave,
     /// Something was dropped on the panel.
-    Dropped(Dropped),
+    Dropped(Box<Dropped>),
 }
 
 /// The panel's text, which the host localizes.
@@ -318,7 +318,7 @@ impl<S: 'static> ShelfDrawer<S> {
         let emit = self.emitter();
         let mut zone = DropZone::new(move |s: &mut S, dropped, tx: &mut Tx| {
             get_mut(s).set_drop_hover(false);
-            emit(s, ShelfIntent::Dropped(dropped), tx);
+            emit(s, ShelfIntent::Dropped(Box::new(dropped)), tx);
         })
         .on_hover(move |s: &mut S, hover, _: &DropOffer, _: &mut Tx| {
             get_mut(s).set_drop_hover(hover == DropHover::Accepting);
@@ -426,7 +426,7 @@ impl<S: 'static> ShelfDrawer<S> {
                 .variant(variant)
                 .control_size(ControlSize::Small)
                 .disabled(!enabled)
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| emit(s, what.clone(), tx))
+                .on_press(move |s: &mut S, tx: &mut Tx| emit(s, what.clone(), tx))
                 .build(k)
                 .key(key.to_owned())
                 .grow(1.0)

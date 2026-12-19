@@ -190,7 +190,7 @@ fn column_row<S: 'static>(shared: &Rc<Shared<S>>, spec: ColumnRowSpec<'_, S>) ->
         .pr(6.0)
         .focusable(true)
         .focus_highlight(c.hover)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let layout = (toggle.parts)(s).layout;
             let next = layout.with_visible(&id, !layout.is_visible(&id));
             if let Some(f) = &toggle.on_layout {
@@ -228,7 +228,7 @@ fn reset_row<S: 'static>(
         .center_y()
         .focusable(true)
         .focus_highlight(c.hover)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let layout = ColumnLayout::new(reset.columns.iter().map(|col| col.id.clone()));
             if let Some(f) = &reset.on_layout {
                 f(
@@ -389,7 +389,7 @@ fn mount_overlay<S: 'static>(
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .on_background_press_tx(move |s: &mut S, tx: &mut Tx| close(&close_primary, s, tx))
+        .on_background_press(move |s: &mut S, tx: &mut Tx| close(&close_primary, s, tx))
         .on_secondary_press(move |s: &mut S, _: PointerPress, tx: &mut Tx| {
             close(&close_secondary, s, tx);
         });
@@ -461,7 +461,7 @@ pub(super) fn button<S: 'static>(shared: &Rc<Shared<S>>, s: &S, layer: &mut Vec<
     let trigger = IconButton::new(look.icon(IconName::ViewColumns))
         .variant(IconButtonVariant::Ghost)
         .help(shared.labels.button.clone())
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             if (open_shared.parts)(s).table.menu == Some(MenuAt::Button) {
                 close(&open_shared, s, tx);
             } else {

@@ -638,7 +638,7 @@ fn theme_card(app: &App, theme: &Theme, state: ThemeCardState) -> El {
         if !state.selected {
             card = card.hover_fill(kit.alpha(c.bg_accent, 0.10));
         }
-        card = card.on_press_tx(move |app: &mut App, tx: &mut Tx| select_theme_id(app, &id, tx));
+        card = card.on_press(move |app: &mut App, tx: &mut Tx| select_theme_id(app, &id, tx));
     }
     buttons::on_return(format!("settings-theme-card-{}", theme.id), card)
 }

@@ -2,13 +2,12 @@
 
 //! Foreign parenting shim for XDG portal dialogs (`wayland:<xdg-foreign>` / `x11:<xid>`).
 //!
-//! Rune lacks transient-for parenting to another app's exported window handle, a pre-map native
-//! window hook (on X11, windows must be created hidden and shown from `on_window`), and
-//! `xdg_toplevel` access for Wayland modality
+//! Rune supports initial transient hints. The shim also handles reparenting mapped
+//! windows, reporting invalid parents and notifying the caller when a Wayland parent is lost.
 //! ([anomalyco/rune#524](https://github.com/anomalyco/rune/issues/524)).
 //!
 //! Call [`release`] from `on_close` and [`shutdown`] on the UI thread before the event loop
-//! ends (or from `App::on_display_close`) so `zxdg_imported_v2` handles tear down while winit's
+//! ends (or from `App::on_display_close`) so `zxdg_imported_v2` handles tear down while Rune's
 //! display is still alive.
 
 mod outcome;
@@ -103,7 +102,19 @@ pub fn apply<S: 'static>(
         Ok(Ok(native)) => native,
     };
     if let Some(xid) = native {
-        return x11::apply(window, xid, parent, options.modal);
+        let outcome = x11::apply(window, xid, parent, options.modal);
+        if options.modal && matches!(outcome, Outcome::Parented { late: false, .. }) {
+            // XWayland can replace the pre-map state while managing a new dialog.
+            // Reassert the modal hint once the window manager owns that state.
+            app.update(move |_, tx| {
+                tx.after_presented(move |_: &mut S, result, _| {
+                    if result.is_presented() {
+                        let _ = x11::confirm_modal(xid);
+                    }
+                });
+            });
+        }
+        return outcome;
     }
     match parent {
         Parent::Wayland(handle) => {

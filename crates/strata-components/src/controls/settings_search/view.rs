@@ -326,7 +326,7 @@ impl<S: 'static> SettingsSearch<S> {
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
             .label(self.labels.clear.clone())
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| clear.clear(s, tx))
+            .on_press(move |s: &mut S, tx: &mut Tx| clear.clear(s, tx))
             .build(k)
             .hover(Color::TRANSPARENT)
             .press(Color::TRANSPARENT)

@@ -524,7 +524,7 @@ impl<S: 'static> ArchiveView<S> {
                     .variant(IconButtonVariant::Ghost)
                     .label(a.labels.up.clone())
                     .help(a.labels.up.clone())
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
                         let ring = tx.focus_visible() || tx.by_keys();
                         let a = get_mut(s);
                         a.up(tx);
@@ -551,7 +551,7 @@ impl<S: 'static> ArchiveView<S> {
                     Button::new(name.to_owned())
                         .variant(ButtonVariant::Ghost)
                         .control_size(ControlSize::Regular)
-                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
                             let ring = tx.focus_visible() || tx.by_keys();
                             let a = get_mut(s);
                             a.go_to(level, tx);

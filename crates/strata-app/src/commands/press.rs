@@ -10,7 +10,7 @@ pub(crate) struct Origin {
     pub(crate) base: Option<char>,
 }
 
-#[cfg(any(test, feature = "qa"))]
+#[cfg(feature = "qa")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct XKey {
     pub(crate) keycode: u32,
@@ -26,7 +26,7 @@ impl Origin {
         }
     }
 
-    #[cfg(any(test, feature = "qa"))]
+    #[cfg(feature = "qa")]
     pub(crate) fn from_x(key: XKey) -> Self {
         let physical = MAIN_BLOCK_ROWS.iter().find_map(|(first, keys)| {
             let along = usize::try_from(key.keycode.checked_sub(*first)?).ok()?;

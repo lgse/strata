@@ -27,7 +27,7 @@ pub(super) fn built(app: &App, depth: usize) -> Option<El> {
     let look = &app.look;
     let built = header::action(look, IconName::Trash, &app.pane_header.labels.empty_trash)
         .disabled(!listed)
-        .on_press_tx(|app: &mut App, tx: &mut Tx| {
+        .on_press(|app: &mut App, tx: &mut Tx| {
             commands::run(app, "empty-trash", On::Focus, tx);
         })
         .build(&look.accent_icon_kit());

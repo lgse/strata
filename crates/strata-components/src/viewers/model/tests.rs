@@ -197,7 +197,7 @@ fn element_drag_out_1x_gcode_cap_and_busy_a11y() {
             .nodes
             .iter()
             .find(|(_, n)| {
-                n.role() == rune::accesskit::Role::Image && n.label() == Some("Model preview")
+                n.role() == rune::rune_a11y::Role::Image && n.label() == Some("Model preview")
             })
             .unwrap()
             .1

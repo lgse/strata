@@ -49,7 +49,7 @@ syntect = { workspace = true, features = ["regex-fancy"] }
 two-face = { workspace = true, features = ["syntect-fancy"] }
 
 [dev-dependencies]
-rune = { workspace = true, features = ["embedded-fonts"] }
+rune = { workspace = true, features = ["embedded-fonts", "headless", "json"] }
 
 [lints]
 workspace = true

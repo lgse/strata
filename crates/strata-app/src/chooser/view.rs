@@ -4,10 +4,10 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 
 use rune::{
-    Color, El, HasPopup, KeyEvent, LineCap, LiveRegion, Shape, Tx, canvas, col, el, icon, row,
-    text, text_input,
+    Color, El, HasPopup, KeyEvent, LineCap, LiveRegion, Shape, Tx, canvas, col, el, icon, row, text,
 };
 use rune_kit::{IconButton, IconButtonVariant, Placement, Spinner};
+use strata_components::controls::text_field::text_input;
 use strata_components::{
     controls::form_check::FormCheck,
     dialog::{

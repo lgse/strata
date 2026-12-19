@@ -151,7 +151,7 @@ impl<S: 'static> Dropdown<S> {
                     .color(c.text_base)
                     .a11y_hidden(),
             )
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 toggle(s, tx);
                 if opening {
                     let ring = tx.focus_visible() || tx.by_keys();
@@ -247,7 +247,7 @@ impl<S: 'static> Dropdown<S> {
                     .color(check)
                     .a11y_hidden(),
             )
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 choose(s, i, tx);
                 close(s);
                 tx.focus(face.clone(), tx.focus_visible() || tx.by_keys());

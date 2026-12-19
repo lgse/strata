@@ -54,7 +54,11 @@ fn fresh_normal_launch_does_not_open_portal_offer_popup() {
             }
             assert!(
                 !shell::modal_open(&rt.state)
-                    && view::all(&rt.accessibility_json(), &|n| n["role"] == "dialog").is_empty()
+                    && view::all(
+                        &crate::host::offscreen::snapshot_json(rt.accessibility_json()),
+                        &|n| n["role"] == "dialog"
+                    )
+                    .is_empty()
                     && !marker.exists()
             );
         },

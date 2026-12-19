@@ -641,7 +641,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
         .child(
             Button::new("Refresh")
                 .variant(ButtonVariant::Ghost)
-                .on_press_tx(|g: &mut Gallery, tx: &mut Tx| g.c1.refresh(tx))
+                .on_press(|g: &mut Gallery, tx: &mut Tx| g.c1.refresh(tx))
                 .build(kit)
                 .key("c1-refresh"),
         )

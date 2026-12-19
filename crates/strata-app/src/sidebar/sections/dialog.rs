@@ -2,7 +2,8 @@
 
 //! New section and Rename section: one dialog that asks for a section's name.
 
-use rune::{El, LiveRegion, TextEdit, Tx, col, row, text, text_input};
+use rune::{El, LiveRegion, TextEdit, Tx, col, row, text};
+use strata_components::controls::text_field::text_input;
 use strata_components::{
     dialog::{
         Focus, Measure, StrataDialog, Tone,

@@ -804,8 +804,8 @@ impl<S: 'static> Collection<S> {
 
 fn header_and_empty<S>(cfg: &Config<S>, s: &S, len: usize) -> (Option<El>, Option<El>) {
     let empty = cfg.empty.as_ref().filter(|_| len == 0).and_then(|f| f(s));
-    if empty.is_some() && cfg.empty_covers_header {
-        // An empty header keeps the list's place in the tree, and with it the focus.
+    if empty.is_some() && cfg.empty_covers_header && cfg.header.is_some() {
+        // Only replace an existing header: adding a wrapper would move focus off the grid.
         return (Some(col()), empty);
     }
     (cfg.header.as_ref().and_then(|f| f(s)), empty)

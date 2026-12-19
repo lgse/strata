@@ -6,7 +6,7 @@ optional dependencies of its own behind its own cargo feature. Its API carries n
 names.
 
 In Strata's workspace the crate is a workspace member pinned to the same Rune rev as the root
-`Cargo.toml` (`6d488408af517569e0aaabf7e122e61d09cba4ec`). Most shims correspond to upstream
+`Cargo.toml` (`8e7693e72a687b49be1b656619df70789d31025a`). Most shims correspond to upstream
 Rune asks and are deprecated once Rune ships the capability natively; the GLib shims are outside
 Rune's scope.
 
@@ -28,7 +28,7 @@ Each module's Rustdoc documents its exact contract and limits.
 ## Supported systems
 
 On Wayland, shared-display shims (`dnd`, `clipboard`, `foreign-parent`) reach
-winit's `wl_display` directly through Rune's `WindowHandle::with_raw_display_handle` and
+the window's `wl_display` directly through Rune's `WindowHandle::with_raw_display_handle` and
 dispatch their secondary queue on the UI thread via `rune::watch_display_queue`, working
 across `libwayland-client` versions (including 1.22 on Ubuntu 24.04).
 
@@ -36,7 +36,7 @@ across `libwayland-client` versions (including 1.22 on Ubuntu 24.04).
 
 | Workspace | Rune rev | Rust |
 | --- | --- | --- |
-| `strata` | [`6d488408af517569e0aaabf7e122e61d09cba4ec`](https://github.com/anomalyco/rune/commit/6d488408af517569e0aaabf7e122e61d09cba4ec) | 1.99.1 |
+| `strata` | [`8e7693e72a687b49be1b656619df70789d31025a`](https://github.com/anomalyco/rune/commit/8e7693e72a687b49be1b656619df70789d31025a) | 1.99.1 |
 
 ## Shim lifecycle
 

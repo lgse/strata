@@ -72,7 +72,7 @@ pub(super) fn build<S: 'static>(look: &Look, spec: ToolButton<S>) -> El {
                 )
         });
     button = match spec.on_press {
-        Some(f) => button.on_press_tx(move |s: &mut S, tx: &mut Tx| f(s, tx)),
+        Some(f) => button.on_press(move |s: &mut S, tx: &mut Tx| f(s, tx)),
         None => button.disabled(true),
     };
     let rest_border = kit.alpha(c.std_border, c.std_border.a * 0.42);

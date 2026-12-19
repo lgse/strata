@@ -270,7 +270,7 @@ fn mounted_memoization_a11y_middle_click_return_focus_footer_and_icons() {
         }),
         1
     );
-    let (_, name, _, no_lbl) = find_a11y(&rt, &option_key("p", 1));
+    let (_, name, _, no_lbl) = find_a11y(&rt, &option_key("p", "a"));
     assert!(name.as_deref() == Some("/home/u/a") && no_lbl);
 
     // Middle click on/off.
@@ -284,7 +284,7 @@ fn mounted_memoization_a11y_middle_click_return_focus_footer_and_icons() {
         h.middle_click = middle;
         let mut rt = Runtime::new(h, host_view, (960.0, 640.0), Env::new(false, 1.0));
         rt.frame(0.0);
-        let [x, y, w, h] = find(&rt, &option_key("p", 1)).visible;
+        let [x, y, w, h] = find(&rt, &option_key("p", "readme.md")).visible;
         rt.button_down(x + w / 2.0, y + h / 2.0, PointerButton::Middle);
         rt.button_up(x + w / 2.0, y + h / 2.0, PointerButton::Middle);
         rt.frame(1.0 / 60.0);
@@ -374,7 +374,7 @@ fn mounted_memoization_a11y_middle_click_return_focus_footer_and_icons() {
             && find(&rt, "p-footer").rect[3] > FOOTER_HEIGHT
     );
     let row = |rt: &Runtime<Host>, i: usize| -> Vec<rune::ElementInfo> {
-        let needle = format!("/p-option-{i}/");
+        let needle = format!("/{}/", option_key("p", &rt.state.palette.items()[i].id));
         rt.elements()
             .into_iter()
             .filter(|e| !e.exiting && e.path.contains(&needle))
@@ -485,7 +485,7 @@ fn field_menu_and_context_menu_keys_keep_result_row_right_click_separate() {
         rt.state.heard.clear();
         let _ = rt.resolve_popup(None);
         rt.frame(1.0 / 60.0);
-        rclick(&mut rt, &option_key("p", 1));
+        rclick(&mut rt, &option_key("p", "readme.md"));
         assert!(
             rt.state
                 .heard

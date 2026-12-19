@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, fs, os::unix::fs::PermissionsExt, path::Path, rc::Rc};
 
-use rune::{Key, KeyEvent, Mods, Tx, accesskit::Role};
+use rune::{Key, KeyEvent, Mods, Tx, rune_a11y::Role};
 use strata_components::{
     contract::{EntryKind, OwnedGlyph},
     thumbnails::GLYPH,

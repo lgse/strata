@@ -150,7 +150,7 @@ impl<'a, S: 'static> ModelView<'a, S> {
                 .label(name.to_owned())
                 .help(name.to_owned())
                 .disabled(!st.can_step())
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     if let Some(view) = access(s).step(step)
                         && let Some(f) = &on_camera
                     {

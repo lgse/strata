@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{GesturePhase, Key, KeyEvent, Mods, Tx, WheelEvent, accesskit::Role};
+use rune::{GesturePhase, Key, KeyEvent, Mods, Tx, WheelEvent, rune_a11y::Role};
 use strata_components::list_table::MenuAt;
 
 use super::{MODULE, settle};
