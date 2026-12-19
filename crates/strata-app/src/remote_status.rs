@@ -249,9 +249,11 @@ fn is_network_entry_errored(app: &App, depth: usize, id: EntryId) -> bool {
 }
 
 fn notify_windows() {
-    shell::notify_all_windows(|app: &mut App, _: &mut Tx| {
-        sidebar::relist_if_started(app);
-        true
+    shell::for_each_window(|later| {
+        later.then(|app: &mut App, _: &mut Tx| {
+            sidebar::relist_if_started(app);
+            true
+        });
     });
 }
 

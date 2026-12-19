@@ -203,7 +203,10 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         kind: Kind::Dialog,
         label: state.labels.appearance.clone(),
         min_width: 260.0,
-        stops: stops(app),
+        stops: stops(app)
+            .into_iter()
+            .map(std::borrow::Cow::Borrowed)
+            .collect(),
         own_arrows: &[FRAME.keys[0], CONTENT.keys[0]],
         listing: shell::view_focus(app),
         viewports: shell::listing_viewports(app),
@@ -315,7 +318,7 @@ fn style_option(
         .cursor(Cursor::Pointer)
         .focus_ring(2.0, -2.0, kit.alpha(kit.c.border_focus, 0.6))
         .press(kit.c.pressed)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| press(app, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| press(app, tx));
     if row_of.tinted_checked && row_of.checked {
         interactive
             .fill(kit.alpha(kit.c.bg_accent, 0.10))

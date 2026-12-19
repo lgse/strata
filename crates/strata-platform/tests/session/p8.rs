@@ -271,17 +271,20 @@ fn forwarding_io_races_handover_and_bus_fallbacks() {
     let l = s.spawn("van", pcmd(&s, &["vanished"], &[]));
     let msg = bc
         .rt
-        .block_on(tokio::time::timeout(timeout(), async {
-            loop {
-                let m = next_msg(&mut st).await;
-                if m.header()
-                    .member()
-                    .is_some_and(|m| m.as_str() == "CommandLine")
-                {
-                    return m;
+        .block_on(async {
+            tokio::time::timeout(timeout(), async {
+                loop {
+                    let m = next_msg(&mut st).await;
+                    if m.header()
+                        .member()
+                        .is_some_and(|m| m.as_str() == "CommandLine")
+                    {
+                        return m;
+                    }
                 }
-            }
-        }))
+            })
+            .await
+        })
         .unwrap();
     assert_eq!(msg.body().signature().to_string(), "(oaaya{sv})");
     bc.rt.block_on(async move {
@@ -586,9 +589,7 @@ fn sway_second_window_focus_and_bare_launch_raise() {
         assert_eq!(out.status.code(), Some(0));
         assert!(String::from_utf8_lossy(&out.stdout).contains("opened in the running instance"));
         let l = p.wait_json("fwd", |v| {
-            v["ev"] == "launch"
-                && v["remote"] == true
-                && v["args"].as_array().is_some_and(|a| a.len() > 1)
+            v["ev"] == "launch" && v["remote"] == true && v["args"] == json!(["c"])
         });
         assert_eq!(l["token"].as_str(), tok.as_deref());
         p.wait_json("w2", |v| v["ev"] == "ready" && v["key"] == "launch-2");

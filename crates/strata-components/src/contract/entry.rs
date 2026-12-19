@@ -41,6 +41,11 @@ impl EntryKind {
     pub const fn is_folder_like(self) -> bool {
         matches!(self, Self::Folder | Self::Symlink(LinkTarget::Folder))
     }
+
+    /// Whether the entry is a symbolic link, whatever it points to.
+    pub const fn is_symlink(self) -> bool {
+        matches!(self, Self::Symlink(_))
+    }
 }
 
 /// What a symbolic link points to.
@@ -127,6 +132,8 @@ pub struct Entry<'a> {
     pub glyph: Option<EntryGlyph<'a>>,
     /// A custom colour worn over the view's default icon colour.
     pub color: Option<rune::Color>,
+    /// Whether this entry is hidden (e.g. a dotfile or listed in `.hidden`).
+    pub hidden: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -141,6 +148,7 @@ impl<'a> Entry<'a> {
             thumbnail: None,
             glyph: None,
             color: None,
+            hidden: false,
         }
     }
 
@@ -193,6 +201,12 @@ impl<'a> Entry<'a> {
         self.color = color;
         self
     }
+
+    /// The same entry, marked hidden (or not).
+    pub const fn hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
+        self
+    }
 }
 
 /// The entries a collection shows, in display order, read by index so that 100,000 rows never copy into the view.
@@ -232,6 +246,8 @@ pub struct ListEntry {
     pub glyph: Option<OwnedGlyph>,
     /// A custom icon colour, if any; see [`Entry::color`].
     pub color: Option<rune::Color>,
+    /// Whether this entry is hidden; see [`Entry::hidden`].
+    pub hidden: bool,
 }
 
 impl ListEntry {
@@ -250,6 +266,7 @@ impl ListEntry {
             thumbnail: None,
             glyph: None,
             color: None,
+            hidden: false,
         }
     }
 }
@@ -320,6 +337,7 @@ impl EntrySource for ListSource {
     fn entry(&self, index: usize) -> Entry<'_> {
         let e = &self.entries[index];
         let entry = Entry::new(e.id, &e.name, e.kind, &e.icon)
+            .hidden(e.hidden)
             .maybe_glyph(e.glyph.as_ref().map(OwnedGlyph::as_glyph))
             .maybe_color(e.color);
         match e.thumbnail {

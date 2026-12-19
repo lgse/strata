@@ -84,7 +84,7 @@ SETTINGS_PLACES = (
     ("install", ""),
 )
 TOOLKIT_PLACES = (
-    ("config", "gtk-4.0"), ("config", "gtk-3.0/settings.ini"), ("config", "fontconfig"),
+    ("config", "gtk-3.0/settings.ini"), ("config", "fontconfig"),
     ("config", "dconf"), ("config", "user-dirs.dirs"), ("config", "mimeapps.list*"),
     ("config", "*-mimeapps.list"), ("config", "pulse"), ("config", "alsa"),
     ("cache", "fontconfig"), ("cache", "mesa_shader_cache"), ("cache", "mesa_shader_cache_db"),
@@ -220,8 +220,7 @@ class Launch:
                     return category
         if any(self.below(root, place, path)
                for root, place in (
-                   ("fixture", ""), ("home", ""), ("data", "Trash"), ("data", "gtksourceview-5"),
-                   ("cache", "gstreamer-1.0"), ("data", "gstreamer-1.0"))):
+                   ("fixture", ""), ("home", ""), ("data", "Trash"))):
             return USER
         if self.below("environment", "", path):
             return UNCLASSIFIED

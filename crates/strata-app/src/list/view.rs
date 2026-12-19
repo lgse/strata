@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use rune::{El, col, text};
 use strata_components::{
-    collection::element::{Collection, LABEL, Roles, RowCx, Slot},
+    collection::element::{Collection, LABEL, Roles, RowCx, Slot, dim_hidden},
     list_table::{ListParts, ListTable},
     scroll::WheelHandoff,
 };
@@ -18,7 +18,7 @@ use crate::{App, details, single, slots::Frame};
 pub(super) fn table(app: &App) -> ListTable<App> {
     ListTable::new(
         VIEW,
-        columns::columns(&app.list.headings),
+        columns::columns_for(app),
         |app: &App| ListParts {
             source: app.list.single.pane.source(),
             collection: app.list.single.pane.collection(),
@@ -37,7 +37,7 @@ pub(super) fn table(app: &App) -> ListTable<App> {
     .on_viewport(crate::peek::constrain_list_viewport)
     .on_layout(|app: &mut App, change, _| columns::keep_layout(app, change))
     .on_widths(|app: &mut App, widths, _| columns::keep_widths(app, widths))
-    .on_sort(|app: &mut App, intent, _| crate::sort::headings::pressed(app, intent))
+    .on_sort(|app: &mut App, intent, tx| crate::sort::headings::pressed(app, intent, tx))
 }
 
 /// The pane's collection, with the rows the viewport shows recorded for the fills.
@@ -141,7 +141,7 @@ fn results_label(app: &App, rcx: &RowCx<'_>) -> El {
             .help(tip)
             .help_delay(strata_components::tooltip::ENTRY_DELAY_SECS);
     }
-    label
+    dim_hidden(label, rcx)
 }
 
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {

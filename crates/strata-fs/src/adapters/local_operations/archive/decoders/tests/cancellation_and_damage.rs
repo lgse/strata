@@ -278,7 +278,7 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
             .run(p, d)
     };
     let bad = root.path().join("bad.tar.gz");
-    write_tar_entries(&bad, &two, true)?;
+    write_tar_entries(&bad, &two, crate::model::ArchiveCompression::Gzip)?;
     corrupt_gzip_trailer(&bad, 8)?;
     let d = tempfile::tempdir()?;
     assert_failed_keeping(&run_tgz(&bad, d.path()), "content", "");
@@ -288,7 +288,7 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
     )?;
 
     let cut = root.path().join("cut.tar.gz");
-    write_tar_entries(&cut, &two[..1], true)?;
+    write_tar_entries(&cut, &two[..1], crate::model::ArchiveCompression::Gzip)?;
     let len = fs::metadata(&cut)?.len();
     fs::OpenOptions::new()
         .write(true)
@@ -298,7 +298,7 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
 
     for corrupt_second in [false, true] {
         let a = root.path().join(format!("m-{corrupt_second}.tar.gz"));
-        write_tar_entries(&a, &two, false)?;
+        write_tar_entries(&a, &two, crate::model::ArchiveCompression::None)?;
         split_into_gzip_members(&a, 1024)?;
         if corrupt_second {
             corrupt_gzip_trailer(&a, 8)?;
@@ -312,7 +312,7 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
     }
     for (padding, ok) in [(vec![0, 0, b'x'], false), (vec![0; 10_240], true)] {
         let a = root.path().join(format!("p-{ok}.tar.gz"));
-        write_tar_entries(&a, &two, true)?;
+        write_tar_entries(&a, &two, crate::model::ArchiveCompression::Gzip)?;
         let mut bytes = fs::read(&a)?;
         bytes.extend_from_slice(&padding);
         fs::write(&a, bytes)?;
@@ -372,6 +372,48 @@ fn damaged_lying_gzip_trailer_and_error_translation_cases() -> Result<(), Box<dy
         archive_read_error(io::Error::new(io::ErrorKind::PermissionDenied, "d"), false).kind(),
         io::ErrorKind::PermissionDenied
     );
+    Ok(())
+}
+
+#[test]
+fn junk_after_compressed_tar_and_xz_payload_damage_report_a_damaged_archive()
+-> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    // Junk after the compressed stream lies past TAR's end marker; only the tail check reads it.
+    for (format, name) in [
+        (ArchiveFormat::TarXz, "content.tar.xz"),
+        (ArchiveFormat::TarZst, "content.tar.zst"),
+        (ArchiveFormat::TarBz2, "content.tar.bz2"),
+    ] {
+        let a = root.path().join(format!("junk-{name}"));
+        write_files(&a, format, &[("a.txt", b"a"), ("b.txt", b"b")])?;
+        let mut bytes = fs::read(&a)?;
+        bytes.extend_from_slice(b"junk");
+        fs::write(&a, bytes)?;
+        let res = Decoder::new(format)
+            .named(name)
+            .run(&a, tempfile::tempdir()?.path());
+        assert_failed_keeping(&res, "content", name);
+    }
+
+    // The xz decoder words payload damage itself; none of that text may reach the user.
+    let filler: Vec<u8> = (0..64 * 1024_u32)
+        .map(|i| b'a' + (i.wrapping_mul(2_654_435_761) >> 28) as u8)
+        .collect();
+    let intact = root.path().join("intact.tar.xz");
+    write_files(&intact, ArchiveFormat::TarXz, &[("filler.txt", &filler)])?;
+    let intact = fs::read(&intact)?;
+    for eighth in 1..8 {
+        let mut bytes = intact.clone();
+        bytes[intact.len() * eighth / 8] ^= 1;
+        let a = root.path().join(format!("flip-{eighth}.tar.xz"));
+        fs::write(&a, bytes)?;
+        let res = Decoder::new(ArchiveFormat::TarXz).run(&a, tempfile::tempdir()?.path());
+        assert!(
+            matches!(&res, Err(ArchiveError::Failed(m)) if m.starts_with(INVALID_ARCHIVE)),
+            "byte {eighth}/8: {res:?}"
+        );
+    }
     Ok(())
 }
 

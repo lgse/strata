@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use crate::contract::EntrySource;
+use crate::contract::{EntrySource, search_lowercase};
 
 /// The prefix typed so far, and when its last character came.
 #[derive(Clone, Debug, Default)]
@@ -37,7 +37,7 @@ impl TypeAhead {
             self.typed.clear();
         }
         self.last = now;
-        self.typed.extend(c.to_lowercase());
+        self.typed.extend(search_lowercase(c));
         let len = source.len();
         if len == 0 {
             return None;
@@ -75,6 +75,6 @@ fn first_char(s: &str) -> &str {
 }
 
 fn starts_with_folded(name: &str, query: &str) -> bool {
-    let mut name = name.chars().flat_map(char::to_lowercase);
+    let mut name = name.chars().flat_map(search_lowercase);
     query.chars().all(|q| name.next() == Some(q))
 }

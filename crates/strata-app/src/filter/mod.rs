@@ -53,7 +53,7 @@ mod typing;
 
 pub(crate) use hits::HitsUpdate;
 use pane::PaneHits;
-use place::Where;
+pub(crate) use place::Where;
 use renamed::RenamedResult;
 use session::{Batch, Input, Scope, Session};
 pub(crate) use status::{pane_partial_notice, partial_notice, status, status_element};
@@ -607,10 +607,14 @@ fn build_hits(
     let mut rows = Vec::with_capacity(items.len());
     let mut found = HashMap::with_capacity(items.len());
     for item in items {
-        let entry = hits::entry_of(item);
+        let mut entry = hits::entry_of(item);
         let id = ids.of(&entry.location);
+        let existing = listing.and_then(|column| column.row_of(id));
+        if existing.is_some_and(Row::is_hidden) {
+            entry.is_hidden = true;
+        }
         let mut row = Row::of_with_id(&entry, id);
-        if let Some(existing) = listing.and_then(|column| column.row_of(id)) {
+        if let Some(existing) = existing {
             row.keep_key_of(existing);
         }
         rows.push(row);
@@ -1085,7 +1089,7 @@ pub(crate) fn column_actions(app: &App, depth: usize) -> Vec<El> {
         strata_kit::icons::IconName::Filter,
         &column_name(),
     )
-    .on_press_tx(move |app: &mut App, tx: &mut Tx| toggled(app, depth, tx))
+    .on_press(move |app: &mut App, tx: &mut Tx| toggled(app, depth, tx))
     .build(&look.accent_icon_kit())
     .checked(open_here);
     vec![crate::buttons::on_return(format!("columns-filter-{depth}"), toggle).tab_index(-1)]
@@ -1463,7 +1467,7 @@ impl Part for Filter {
                 Stage::FilterAndLocationCommands,
                 &[FILTER.in_map(Map::Default)],
             )
-            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.within("preview"))]),
+            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.beside_files())]),
         Action::new("filter-dismiss", dismiss)
             .command(ESCAPE)
             .keys(&[

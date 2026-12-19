@@ -134,14 +134,21 @@ impl Inspected {
             .stat_fd(self.source_parent.as_fd())
             .ok()
             .map(|dir| dir.identity);
-        if source_directory != Some(target_directory.identity)
-            || self.source.identity != self.target.identity
+        if source_directory != Some(target_directory.identity) {
+            return false;
+        }
+        if self.source_name == self.target_name {
+            return self.source.identity == self.target.identity;
+        }
+        // Only case-matching spellings can alias with distinct inode numbers (FUSE without
+        // `use_ino`); avoid forced stats and directory scans for unrelated names.
+        if self.source.identity != self.target.identity
+            && !placement::same_ignoring_case(&self.source_name, &self.target_name)
         {
             return false;
         }
         // A hard link elsewhere in the folder is a separate name and is replaced.
-        self.source_name == self.target_name
-            || placement::alias_of(fs(), self.source_entry(), self.target_entry()).is_some()
+        placement::same_alias(fs(), self.source_entry(), self.target_entry())
     }
 
     fn renames_within(&self, target_directory: Option<EntryStat>) -> bool {
@@ -272,6 +279,7 @@ pub(in crate::adapters::local_operations) enum SourcePlaced {
     Trashed(Option<ItemIdentity>),
     SetAside(placement::SetAside),
     CopyAfterTrash(Option<ItemIdentity>),
+    FailedAfterTrash(Option<ItemIdentity>, glib::Error),
     /// The original is back at its name, and the source must be copied.
     PutBack,
 }
@@ -284,32 +292,33 @@ pub(in crate::adapters::local_operations) fn place_source(
     let target = plan.target_entry();
     let current = ensure_unchanged(target, &plan.target, &plan.target_pin)?;
     match trash::trash_verified(target, target_path, &current, cancellable) {
-        Ok(trashed) => return place_after_trash(plan, trashed),
+        Ok(trashed) => return Ok(place_after_trash(plan, trashed)),
         Err(error) if is_trash_unsupported_failure(false, &error) => {}
         Err(error) => return Err(error.error),
     }
     place_beside_original(plan, &current)
 }
 
-fn place_after_trash(
-    plan: &ReplacePlan,
-    trashed: Option<ItemIdentity>,
-) -> Result<SourcePlaced, glib::Error> {
+fn place_after_trash(plan: &ReplacePlan, trashed: Option<ItemIdentity>) -> SourcePlaced {
     let expected = Some(plan.source.identity);
     match placement::place(fs(), plan.source_entry(), plan.target_entry(), expected) {
-        Ok(_) => Ok(SourcePlaced::Trashed(trashed)),
+        Ok(_) => SourcePlaced::Trashed(trashed),
         Err(
             error @ (PlaceError::Exists
             | PlaceError::Changed
             | PlaceError::Unconfirmed
             | PlaceError::IntoItself),
-        ) => Err(original_in_trash(&crate::services::error_detail(
-            placement_reason(error),
-        ))),
-        Err(_) if !plan.copy_stays_outside_source() => Err(original_in_trash(
-            &crate::services::error_detail(placement_reason(PlaceError::IntoItself)),
-        )),
-        Err(_) => Ok(SourcePlaced::CopyAfterTrash(trashed)),
+        ) => SourcePlaced::FailedAfterTrash(
+            trashed,
+            original_in_trash(&crate::services::error_detail(placement_reason(error))),
+        ),
+        Err(_) if !plan.copy_stays_outside_source() => SourcePlaced::FailedAfterTrash(
+            trashed,
+            original_in_trash(&crate::services::error_detail(placement_reason(
+                PlaceError::IntoItself,
+            ))),
+        ),
+        Err(_) => SourcePlaced::CopyAfterTrash(trashed),
     }
 }
 
@@ -319,6 +328,10 @@ fn place_beside_original(
 ) -> Result<SourcePlaced, glib::Error> {
     let (target, source) = (plan.target_entry(), plan.source_entry());
     let name = plan.target_display();
+    displacement_or_refusal(
+        placement::set_aside_if_safe(fs(), plan.target_parent.as_fd(), plan.directory()),
+        &name,
+    )?;
     let aside = placement::set_aside(fs(), target, current.identity, current.kept_attributes())
         .map_err(|error| set_aside_failure(error, &name))?;
     let error = match placement::place(fs(), source, target, Some(plan.source.identity)) {

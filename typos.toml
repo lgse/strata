@@ -10,10 +10,12 @@ extend-exclude = [
   "data/locales/**/fr.json",
   "data/locales/**/hu.json",
   "data/locales/**/it.json",
+  "data/locales/**/tr.json",
   "data/locales/**/ja.json",
   "data/locales/**/ko.json",
   "data/locales/**/pt-BR.json",
   "data/locales/**/ru.json",
+  "data/locales/**/pl.json",
   "data/locales/**/vi.json",
   "data/locales/**/zh-CN.json",
   "data/locales/**/zh-TW.json",
@@ -39,11 +41,11 @@ extend-ignore-re = [
   # German F1 row exercised by the localized shortcut reference regression.
   '"Ausgewählte Elemente kopieren / ausschneiden"',
   # Non-English values in the multilingual count and calendar catalogs.
-  '(?m)^\s*"(?:fr|hu|de|es|ja|pt-BR|ko|vi|it|ru|zh-CN|zh-TW)": ".*"',
-  # Non-English installer messages generated from data/locales/installer.json.
-  '(?s)\n  (?:fr|hu|de|es|ja|pt-BR|ko|vi|it|ru|zh-CN|zh-TW)\) INSTALLER_MESSAGES=\(.*?\n  \) ;;',
+  '(?m)^\s*"(?:fr|hu|de|es|ja|pt-BR|ko|vi|it|tr|ru|pl|zh-CN|zh-TW)": ".*"',
+  # Non-English installer and uninstaller messages generated from data/locales/installer.json.
+  '(?s)\n  (?:fr|hu|de|es|ja|pt-BR|ko|vi|it|tr|ru|pl|zh-CN|zh-TW)\) (?:UN)?INSTALLER_MESSAGES=\(.*?\n  \) ;;',
   # Localized desktop-entry values.
-  '(?m)^\w+\[(?:fr|hu|de|es|ja|pt_BR|ko|vi|it|ru|zh_CN|zh_TW)\]=.*$',
+  '(?m)^\w+\[(?:fr|hu|de|es|ja|pt_BR|ko|vi|it|tr|ru|pl|zh_CN|zh_TW)\]=.*$',
   # An X key name, spelled as libxkbcommon and the X headers spell it.
   '"Calculater"',
   # "café" fixtures spelled as raw, escaped or percent-encoded bytes, and the name they fix to.
@@ -59,6 +61,9 @@ falt = "falt"
 ODF = "ODF"
 fo = "fo"
 FO = "FO"
+# The EPUB Open Packaging Format (OPF) package document, and its `.opf` extension.
+OPF = "OPF"
+opf = "opf"
 Omarchy = "Omarchy"
 Hyprland = "Hyprland"
 JetBrains = "JetBrains"
@@ -79,6 +84,8 @@ criticals = "criticals"
 shft = "shft"
 # Yann Collet, named in the bundled zstd notice.
 Collet = "Collet"
+# GLib's `glib::FileError::Acces` (EACCES) enum variant.
+Acces = "Acces"
 
 # Patch files (the QA mutation patches and the toolkit patches): `git diff` writes an `index`
 # line of abbreviated hashes and copies the hunk's enclosing line, cut, after each `@@` header.

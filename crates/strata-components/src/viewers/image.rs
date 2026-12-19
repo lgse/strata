@@ -1,55 +1,72 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cx, El, Pixels, Tx, col, text};
+use std::rc::Rc;
+
+use rune::{Cx, El, KeyEvent, Pixels, Tx, col, text};
 use strata_kit::look::Look;
 
 use crate::contract::{Dnd, DragSource};
-use crate::viewers::viewport::{Viewport, ViewportState, ZoomReport};
+use crate::viewers::viewport::{Labels, Viewport, ViewportState, ZoomKey, ZoomReport, zoom_key};
 
-/// The words the image view shows and reads.
+/// The words the image view reads.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct ImageLabels {
     /// "1200 × 800".
     pub dimensions: fn([u32; 2]) -> String,
+    /// The zoom level read to assistive technology, as [`Labels::level`].
+    pub level: fn(f32) -> String,
 }
 
 impl Default for ImageLabels {
     fn default() -> Self {
         ImageLabels {
             dimensions: |[w, h]| format!("{w} × {h}"),
+            level: Labels::default().level,
         }
     }
 }
 
 type ZoomFn<S> = Box<dyn Fn(&mut S, ZoomReport, &mut Tx)>;
+type AccessFn<S> = Rc<dyn Fn(&mut S) -> &mut ViewportState>;
 
 /// The image view: `ImageView::new(&s.image, access) … .build(look, cx)`. It fills its parent.
 pub struct ImageView<'a, S> {
     state: &'a ViewportState,
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     key: String,
     pixels: Option<&'a Pixels>,
     name: String,
     size_px: Option<[u32; 2]>,
+    size_caption: bool,
     transparent: bool,
     labels: ImageLabels,
     on_zoom: Option<ZoomFn<S>>,
+    keys: fn(&KeyEvent) -> Option<ZoomKey>,
     drag: Option<(Dnd<S>, DragSource<S>)>,
 }
 
 impl<'a, S: 'static> ImageView<'a, S> {
     pub fn new(state: &'a ViewportState, access: fn(&mut S) -> &mut ViewportState) -> Self {
+        Self::new_with(state, access)
+    }
+
+    pub(crate) fn new_with(
+        state: &'a ViewportState,
+        access: impl Fn(&mut S) -> &mut ViewportState + 'static,
+    ) -> Self {
         ImageView {
             state,
-            access,
+            access: Rc::new(access),
             key: "image".into(),
             pixels: None,
             name: String::new(),
             size_px: None,
+            size_caption: true,
             transparent: true,
             labels: ImageLabels::default(),
             on_zoom: None,
+            keys: zoom_key,
             drag: None,
         }
     }
@@ -64,7 +81,7 @@ impl<'a, S: 'static> ImageView<'a, S> {
         self
     }
 
-    /// The file's display name: the caption, and the picture's accessible name.
+    /// The file's display name: the picture's accessible name.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
@@ -73,6 +90,13 @@ impl<'a, S: 'static> ImageView<'a, S> {
     /// The image's size in pixels, as the decoder reported it.
     pub fn size_px(mut self, size: [u32; 2]) -> Self {
         self.size_px = Some(size);
+        self
+    }
+
+    /// Whether the size also shows under the picture (on unless set). A plugin's picture need not
+    /// be the file's own, and the plugin says what it shows.
+    pub(crate) fn size_caption(mut self, on: bool) -> Self {
+        self.size_caption = on;
         self
     }
 
@@ -93,6 +117,12 @@ impl<'a, S: 'static> ImageView<'a, S> {
         self
     }
 
+    /// As [`Viewport::zoom_keys`].
+    pub fn zoom_keys(mut self, keys: fn(&KeyEvent) -> Option<ZoomKey>) -> Self {
+        self.keys = keys;
+        self
+    }
+
     /// As [`Viewport::drag_source`].
     pub fn drag_source(mut self, dnd: Dnd<S>, source: DragSource<S>) -> Self {
         self.drag = Some((dnd, source));
@@ -100,12 +130,15 @@ impl<'a, S: 'static> ImageView<'a, S> {
     }
 
     pub fn build(self, look: &Look, cx: &mut Cx<S>) -> El {
-        let k = &look.kit;
-        let dimensions = self.size_px.map(self.labels.dimensions);
-        let mut viewport = Viewport::new(self.state, self.access)
+        let access = self.access;
+        let mut viewport = Viewport::new_with(self.state, move |s| access(s))
             .key(format!("{}-picture", self.key))
-            .label(self.name.clone())
-            .transparent(self.transparent);
+            .label(self.name)
+            .transparent(self.transparent)
+            .labels(Labels {
+                level: self.labels.level,
+            })
+            .zoom_keys(self.keys);
         if let Some(px) = self.pixels {
             viewport = viewport.pixels(px);
         }
@@ -116,35 +149,12 @@ impl<'a, S: 'static> ImageView<'a, S> {
             viewport = viewport.drag_source(dnd, source);
         }
         let mut picture = viewport.build(look, cx);
+        let dimensions = self.size_px.map(self.labels.dimensions);
         if let Some(d) = &dimensions {
             picture = picture.description(d.clone());
         }
-        let mut caption = col()
-            .key(format!("{}-caption", self.key))
-            .w_full()
-            .px(look.space.xl)
-            .py(look.space.md)
-            .gap(look.space.xxs)
-            .items_center()
-            .child(
-                text(self.name)
-                    .key(format!("{}-name", self.key))
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base)
-                    .truncate_middle()
-                    .a11y_hidden(),
-            );
-        if let Some(d) = dimensions {
-            caption = caption.child(
-                text(d)
-                    .key(format!("{}-dimensions", self.key))
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .a11y_hidden(),
-            );
-        }
-        col()
-            .key(self.key)
+        let mut view = col()
+            .key(self.key.clone())
             .w_full()
             .h_full()
             .min_h(0.0)
@@ -155,7 +165,23 @@ impl<'a, S: 'static> ImageView<'a, S> {
                     .min_h(0.0)
                     .padding(look.space.lg)
                     .child(picture),
-            )
-            .child(caption)
+            );
+        if let Some(d) = dimensions.filter(|_| self.size_caption) {
+            view = view.child(
+                col()
+                    .w_full()
+                    .px(look.space.xl)
+                    .py(look.space.md)
+                    .items_center()
+                    .child(
+                        text(d)
+                            .key(format!("{}-dimensions", self.key))
+                            .font(look.kit.ty.small)
+                            .color(look.kit.c.text_muted)
+                            .a11y_hidden(),
+                    ),
+            );
+        }
+        view
     }
 }

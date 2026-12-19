@@ -65,6 +65,10 @@ pub struct Evidence {
     pub attributes: Option<Attributes>,
 }
 
+fn reported_birth(birth: Option<(i64, u32)>) -> Option<(i64, u32)> {
+    birth.filter(|&birth| birth != (0, 0))
+}
+
 impl Evidence {
     pub fn compare(&self, traits: IdentityTraits, current: &Self) -> Proof {
         let handles = self.handle.zip(current.handle);
@@ -75,9 +79,8 @@ impl Evidence {
             return Proof::Different;
         }
         let folder = self.kind == FileType::Directory;
-        let reported = |birth: Option<(i64, u32)>| birth.filter(|&birth| birth != (0, 0));
-        let births = reported(self.birth)
-            .zip(reported(current.birth))
+        let births = reported_birth(self.birth)
+            .zip(reported_birth(current.birth))
             .filter(|_| !folder || traits.folder_births);
         if births.is_some_and(|(recorded, now)| recorded != now) {
             return Proof::Different;
@@ -117,9 +120,8 @@ impl ItemIdentity {
             Proof::Unproven => {
                 let (recorded, now) = (self.evidence, other.evidence);
                 recorded.inode == now.inode
-                    && recorded
-                        .birth
-                        .zip(now.birth)
+                    && reported_birth(recorded.birth)
+                        .zip(reported_birth(now.birth))
                         .is_none_or(|(recorded, now)| recorded == now)
             }
         }

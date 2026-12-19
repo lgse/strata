@@ -4,35 +4,6 @@ use super::*;
 use crate::app::{Browser, BrowserEvent};
 use fq::{Aside, Silly};
 
-fn aside_folder(target: &Path) -> io::Result<Option<String>> {
-    Ok(names(target)?
-        .into_iter()
-        .find(|n| n.starts_with(".strata-merge-")))
-}
-
-fn merge_through_trash(
-    src: &Path,
-    dst: &Path,
-    moving: bool,
-    copy: CopyStep,
-) -> (Result<(), glib::Error>, Vec<MergePlan>) {
-    let (plans, on_merged) = recorded_plans();
-    let res = block_on(merge_local_with(
-        gf(src),
-        gf(dst),
-        moving,
-        gio::Cancellable::new(),
-        None,
-        hooks(
-            NamePolicy::default(),
-            copy,
-            Rc::new(trash_stage_overwrite),
-            &on_merged,
-        ),
-    ));
-    (res, plans.take())
-}
-
 fn reported_kept(events: &[OperationEvent]) -> Vec<KeptItem> {
     events
         .iter()
@@ -135,7 +106,14 @@ fn merge_without_trash_set_aside_rollback_flush_and_still_open() -> Result<(), B
         let (res, _) = merge_through_trash(&src, &dst, moving, real_copy());
         if matches!(row, "put back fails" | "name taken") {
             let aside = aside_folder(&dst)?.ok_or("aside")?;
-            assert!(res.is_err() && fs::read(dst.join(&aside).join("x"))? == b"original");
+            let err = res.expect_err("put-back failure should fail merge");
+            let msg = err.message();
+            assert!(
+                msg.contains(&aside)
+                    && msg.contains("originals that could not be put back")
+                    && fs::read(dst.join(&aside).join("x"))? == b"original",
+                "{row}: unexpected error {msg:?}"
+            );
             if row == "name taken" {
                 assert_eq!(fs::read(dst.join("x"))?, b"theirs");
             }
@@ -941,6 +919,52 @@ fn no_trash_undo_created_items_paste_copies_and_recording_budgets() -> Result<()
         .flatten()
         .collect();
     assert_eq!(placed_paths(&placed), [dst.join("a/first.txt")]);
+    drop(_lim);
+
+    // vfat renumbers a staged entry when it is renamed into place; the merge still records it
+    // for Undo.
+    for is_dir in [false, true] {
+        let (_r, sources, dst) = dirs()?;
+        let name = if is_dir { "sub" } else { "notes.txt" };
+        if is_dir {
+            write_files(&sources, &[("a/sub/child.txt", "hello")])?;
+        } else {
+            write_files(&sources, &[("a/notes.txt", "hello")])?;
+        }
+        write_files(&dst, &[("a/stays.txt", "keep")])?;
+        let published = dst.join("a").join(name);
+        let published_child = published.join("child.txt");
+        let dq = without_trash(q_after(
+            Quirks {
+                tmpfile: Support::Rejected(Errno::OPNOTSUPP),
+                ..Quirks::vfat()
+            },
+            Op::Rename,
+            name,
+            0,
+            move || {
+                fq::renumbered(&published);
+                if is_dir {
+                    fq::renumbered(&published_child);
+                }
+            },
+        ));
+        let _m = fq_pair(&sources, Quirks::ext4(), &dst, dq);
+        let items = vec![paste_item(sources.join("a"), TC::Merge)];
+        let placed: HashMap<_, _> = run_paste(paste_req(1619, &dst, items, false))
+            .into_iter()
+            .filter_map(|e| match e {
+                OperationEvent::Merged { placed, .. } => Some(placed),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(
+            placed_paths(&placed),
+            [dst.join("a").join(name)],
+            "vfat renumbered merge copy must keep undo snapshot (is_dir={is_dir})"
+        );
+    }
     Ok(())
 }
 

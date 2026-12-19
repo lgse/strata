@@ -66,6 +66,12 @@ impl Wiring {
         self.0.windowed.set(true);
     }
 
+    pub(crate) fn window_focus(&self, focused: bool) {
+        if self.0.windowed.get() {
+            self.0.p1.borrow().window_focus(focused);
+        }
+    }
+
     pub(crate) fn detach(&self) {
         if self.0.windowed.get() {
             self.0.p1.borrow().detach();

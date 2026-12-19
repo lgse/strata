@@ -10,13 +10,15 @@ geometry manually with captures; do not add layout assertions.
 ## Window split
 
 `crates/strata-app/src/shell.rs` composes the window content from the sidebar slot,
-the active browser view slot (Columns, Icons, or List), and the preview drawer slot:
+the active browser view slot (Columns, Icons, or List), the preview drawer slot,
+and, while it is open, the [shelf drawer](#shelf-drawer):
 
 ```text
 window body
 ├─ sidebar slot (full, compact rail, or hidden)
 ├─ view slot (Columns, Icons, or List)
-└─ drawer slot (preview drawer, divider, and reserved space)
+├─ drawer slot (preview drawer, divider, and reserved space)
+└─ shelf drawer (only while open, in the drawer slot's place)
 ```
 
 Only the file views absorb window width changes, so the preview keeps its width.
@@ -71,12 +73,16 @@ Layout constants live in `crates/strata-components/src/preview_drawer/` and
   the scrollbar and the line is never dead. This holds while that column is
   partly scrolled out of view: its peek strip gives way to the edge.
 - **Column width** follows the pointer while a column edge is dragged. When
-  the drag ends, the window's other open columns ease to the same width.
+  the drag ends, the window's other open columns ease to the same width. The
+  strip keeps its scroll position through the drag and its release, so the
+  edge stays under the pointer and where it was let go: the strip does not
+  scroll to the focused column, and narrowing columns at the end of the strip
+  leaves spare space after the last one until the strip is scrolled back.
   Double-clicking an edge fits that column alone to its widest entry, never
-  narrower than the standard width. Neither makes a column wider than the
-  visible browser area, so its edge and header actions stay on screen and the
-  preview yields instead. Either way the width is saved for new columns; see
-  [Preferences](preferences.md).
+  narrower than the standard width, and reveals the focused column. Neither
+  makes a column wider than the visible browser area, so its edge and header
+  actions stay on screen and the preview yields instead. Either way the width
+  is saved for new columns; see [Preferences](preferences.md).
 - **The column–preview boundary** splits by side. The last 6 px inside the
   column that meets the preview resize that column, except its last pixel,
   where the divider's 1 px line is drawn. That line and the first 6 px inside
@@ -160,7 +166,8 @@ Layout constants live in `crates/strata-components/src/preview_drawer/` and
    user scrolls or resizes. Those
    scrolls reveal only as much as needed.
 6. **Priority: focused column, then preview, then peek.** The focused column
-   is always fully visible. The preview takes what remains beside it, down to
+   is always fully visible, except after a column edge drag, which leaves the
+   strip where it was. The preview takes what remains beside it, down to
    its hide threshold. A sliver of earlier columns is whatever space is left
    after those two; nothing is ever reserved for it, so it is the same for
    every selection until the window, the sidebar, or the focused column's
@@ -183,7 +190,7 @@ motion enabled, every change below is immediate.
 | A sibling folder replaces the open one | The new column only fades in, where the old one stood. The old column goes at once, and deeper columns of the old branch shrink away. |
 | A column closes with nothing replacing it | It narrows and fades out together, slowly at first, so the columns beside it reflow instead of snapping. While it leaves it takes no clicks, hovers, or drops. |
 | Another location opens, or the strip is rebuilt | The columns are replaced at once, with no exit animation. |
-| A column edge is dragged | That column follows the pointer every frame. The other open columns ease to its width when the drag ends. |
+| A column edge is dragged | That column follows the pointer every frame. The other open columns ease to its width when the drag ends. The strip does not scroll. |
 | A column edge is double-clicked | The column eases to its autofit width, up to the visible browser area. |
 | The unreserved drawer opens or closes | The divider slides. Closing takes effect at once, so input returns to the files and only the slide waits. Reopening during the slide turns the drawer back from where it is. A Columns reservation never slides. |
 
@@ -200,6 +207,27 @@ motion enabled, every change below is immediate.
 Before the first preview in a window the drawer is not dismissed, so the first
 keyboard mirror onto a previewable file opens it when single-click previews are
 on.
+
+## Shelf drawer
+
+The [shelf](keyboard-navigation.md#shelf) lists what it holds in a drawer of
+its own, 320 px wide (`shelf_drawer::WIDTH`), at the window's trailing edge. The
+shelf and the preview never show side by side: they take turns in the same
+place, so opening one never squeezes the files between two panes.
+
+| Rule | Effect |
+| --- | --- |
+| The shelf drawer opens | The preview drawer, its divider, and any reserved Columns slot take no width, in every view. The preview's content is suspended as it is in a window too narrow to show it; its state (enabled, dismissed, the reservation) is kept, and it goes on following the selection. |
+| The shelf drawer closes | The preview slot comes back as it was: an enabled preview shows the selection again and a Columns reservation returns. |
+| A preview command while the shelf shows (**Space**, **i**, **l** / **Right** onto a file, **Quick preview**, the header's preview button) | Closes the shelf drawer first. If a preview or a reservation was hidden under it, that is all a toggle does; otherwise the command then opens the preview as usual. **l** / **Right** onto a file always ends in that file's preview, with the keyboard in it. The shelf keeps its items and its header pill. |
+| A shelf command while the preview shows (**Ctrl+Alt+B**, **b l**, the header pill) | Shows the shelf drawer in the preview's place and moves the keyboard into it, from the files or from inside the preview. With nothing on the shelf, the keyboard goes back to the files, since the preview it was in no longer shows. |
+| Column maximum and sidebar rail | Computed as with no preview: the hidden slot reserves nothing, and the 320 px come out of the file view. |
+| Motion | The two swap at once, with no slide or fade. |
+
+The shelf drawer does not close when the selection changes, when another folder
+opens, or when the tab changes; only its own controls, **Ctrl+Alt+B**, **b l**
+from inside (or when empty), **Esc** inside it, and a preview command close it.
+A file chooser has no shelf drawer.
 
 ## Icons and List
 
@@ -238,11 +266,13 @@ instead.
 | A column boundary resizes the left column from either side, even when it is clipped | Manual check |
 | The column–preview boundary resizes the side it is grabbed from | `tests/qa/scenarios/quick_preview/preview-boundary-resizes-grabbed-side.jsonl` |
 | Dragged widths spread to the open columns when the drag ends; autofit is saved | `crates/strata-components/src/columns/` and `crates/strata-app/src/columns/` unit tests |
+| A dragged column edge keeps the strip's scroll position through the drag and its release | `crates/strata-components/src/columns/` unit tests |
 | Drags, autofit, and restored widths stay within the visible browser area | `tests/qa/scenarios/view_switching/column-autofit-stays-inside.jsonl` |
 | Columns open, swap, and close as described in Column motion | `crates/strata-components/src/columns/` unit tests |
 | Reservation survives closing; Appearance releases it | `tests/qa/scenarios/quick_preview/columns-preview-reopens-after-closing.jsonl` |
 | Narrow windows shrink then hide the preview; the reserved slot asks for a wider window | `tests/qa/scenarios/quick_preview/narrow-window-keeps-last-column.jsonl`, `crates/strata-components/src/preview_drawer/` unit tests |
 | Peek strips reveal clipped columns | `tests/qa/scenarios/preview_session/peek-click-reveals-column.jsonl` |
+| The shelf drawer takes the preview's place, an empty Columns slot included, and a preview command takes it back | `crates/strata-components/src/preview_drawer/` and `crates/strata-app/src/shelf/` unit tests, `tests/qa/scenarios/shelf/shelf-drawer-covers-preview.jsonl`, `tests/qa/scenarios/shelf/shelf-drags-in-and-out-across-folders.jsonl` |
 | Blank clicks and disabled controls in a showing preview keep the selection; the empty reserved slot clears; preview drags still marquee | `tests/qa/scenarios/background_selection/preview-blank-click-keeps-selection.jsonl`, `disabled-transport-click.jsonl`, `beside-last-column-clears.jsonl` |
 
 Scenarios that need several parent columns visible at once opt out of the

@@ -8,15 +8,18 @@ bus, as it would those of `gvfs-udisks2-volume-monitor`. Scenarios change them
 with `dbus_send` calls to the control interface:
 
     Add(s device)   JSON {"id", "name", "root", "mounted": false, "drive": true,
-                    "can_eject": true, "mount_error": null}; plugs the device in
+                    "can_eject": true, "can_stop": false, "mount_error": null};
+                    plugs the device in
     Remove(s id)    unplugs it, removing its mount, volume and drive
 
 `root` is the folder its mount shows. With `"can_eject": false` the drive
-reports no eject, so Strata offers Unmount. Eject unplugs the device; Unmount
-keeps its volume. A `mount_error` makes every mount fail with that GIO message
-(`G_IO_ERROR_FAILED`). Each
-call the application makes is appended to the file named by the first argument
-as `<method> <device id>`. Prints `ready` once it owns its name.
+reports no eject, so Strata offers Unmount. With `"can_stop": true` the drive
+stops by powering off, as GVfs reports a hot-plugged USB disk, so Strata offers
+Safely Remove. Eject and Stop unplug the device; Unmount keeps its volume. A
+`mount_error` makes every mount fail with that GIO message
+(`G_IO_ERROR_FAILED`). Each call the application makes is appended to the file
+named by the first argument as `<method> <device id>`. Prints `ready` once it
+owns its name.
 """
 
 import json
@@ -33,6 +36,7 @@ CONTROL_INTERFACE = "org.strata.QaVolumeMonitor"
 DRIVE = "(ssssbbbbbbbbuasa{ss}sa{sv})"
 VOLUME = "(ssssssbbssa{ss}sa{sv})"
 MOUNT = "(ssssssbsassa{sv})"
+STOP_TYPE_SHUTDOWN = int(Gio.DriveStartStopType.SHUTDOWN)
 
 
 def signal(name, struct):
@@ -78,10 +82,11 @@ def record(call, device):
 
 
 def drive_struct(device):
+    can_stop = device["can_stop"]
     return (f"drive-{device['id']}", device["name"], "drive-removable-media",
-            "drive-removable-media-symbolic", device["can_eject"], False, True, True, True,
-            False, False, False, 0, [f"volume-{device['id']}"], {}, "",
-            {"is-removable": GLib.Variant("b", True)})
+            "drive-removable-media-symbolic", device["can_eject"], False, True, not can_stop,
+            True, False, False, can_stop, STOP_TYPE_SHUTDOWN if can_stop else 0,
+            [f"volume-{device['id']}"], {}, "", {"is-removable": GLib.Variant("b", True)})
 
 
 def volume_struct(device):
@@ -161,14 +166,15 @@ def operate(name, device, invocation):
         mount(device)
     elif name == "MountUnmount":
         unmount(device)
-    elif name == "DriveEject":
+    elif name in ("DriveEject", "DriveStop"):
         unplug(device)
     invocation.return_value(None)
 
 
 def control(name, argument, invocation):
     if name == "Add":
-        device = {"mounted": False, "drive": True, "can_eject": True, "mount_error": None}
+        device = {"mounted": False, "drive": True, "can_eject": True, "can_stop": False,
+                  "mount_error": None}
         device.update(json.loads(argument))
         devices[device["id"]] = device
         plug(device)
@@ -190,7 +196,7 @@ def on_call(_connection, sender, _path, interface, name, parameters, invocation)
         invocation.return_value(listing())
     elif name == "CancelOperation":
         invocation.return_value(GLib.Variant("(b)", (False,)))
-    elif name in ("VolumeMount", "MountUnmount", "DriveEject"):
+    elif name in ("VolumeMount", "MountUnmount", "DriveEject", "DriveStop"):
         device = device_for(parameters.unpack()[0])
         if device is None:
             fail(invocation, f"no device for {parameters.unpack()[0]!r}")

@@ -12,7 +12,7 @@ const DISABLED_OPACITY: f32 = 0.46;
 const FOCUS_RING_OPACITY: f32 = 0.52;
 
 /// Configuration for a preview header or find bar icon button (`.preview-header-action`).
-pub(super) struct Action<'a> {
+pub(crate) struct Action<'a> {
     pub key: &'a str,
     pub icon: IconName,
     pub label: &'a str,
@@ -20,7 +20,7 @@ pub(super) struct Action<'a> {
     pub disabled: bool,
 }
 
-pub(super) fn action_button<S: 'static>(
+pub(crate) fn action_button<S: 'static>(
     spec: Action<'_>,
     look: &Look,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
@@ -60,7 +60,7 @@ pub(super) fn action_button<S: 'static>(
     button
         .focusable(true)
         .focus_ring(2.0, 1.0, k.alpha(k.c.border_focus, FOCUS_RING_OPACITY))
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .press_on_return()
 }
 
@@ -144,6 +144,9 @@ fn header_controls<S: 'static>(
     if let Some(busy) = &caps.busy {
         push(busy_indicator(busy, look), look.icon_size.md);
     }
+    if caps.rotatable {
+        push(rotate_button(shared, look), look.frame.control);
+    }
     if parts.open_allowed {
         push(
             open_button(shared, parts.open_disabled, look),
@@ -225,6 +228,21 @@ fn open_button<S: 'static>(shared: &Shared<S>, disabled: bool, look: &Look) -> E
     )
 }
 
+fn rotate_button<S: 'static>(shared: &Shared<S>, look: &Look) -> El {
+    let sh = shared.clone();
+    action_button(
+        Action {
+            key: "preview-rotate",
+            icon: IconName::Rotate,
+            label: &shared.labels.rotate,
+            active: false,
+            disabled: false,
+        },
+        look,
+        move |s: &mut S, tx: &mut Tx| sh.emit(s, DrawerIntent::Rotate, tx),
+    )
+}
+
 fn wrap_button<S: 'static>(shared: &Shared<S>, on: bool, look: &Look) -> El {
     let sh = shared.clone();
     action_button(
@@ -270,7 +288,7 @@ fn header_handle<S: 'static>(
     let icon_slot = look.icon_size.md + look.space.sm;
     let has_text = !info.title.is_empty() || !info.details.is_empty();
     let icon_threshold = if has_text {
-        icon_slot + measure_text("00…", k.ty.ui_medium)
+        icon_slot + measure_text("00…", title_style(look))
     } else {
         look.icon_size.md
     };
@@ -293,7 +311,7 @@ fn header_handle<S: 'static>(
             text(info.title.clone())
                 .key("preview-title")
                 .w_full()
-                .font(k.ty.ui_medium)
+                .font(title_style(look))
                 .color(k.c.text_base)
                 .truncate(),
         );
@@ -315,6 +333,13 @@ fn header_handle<S: 'static>(
         handle = dnd.drag_source_keyed(handle, "preview-handle", source.clone());
     }
     handle
+}
+
+/// A step below the UI text on a compact line, so the details sit close under it.
+fn title_style(look: &Look) -> TextStyle {
+    let ty = &look.kit.ty;
+    ty.text_xsmall_medium
+        .lh(strata_kit::typography::line_of(ty.ui_compact))
 }
 
 fn measure_text(s: &str, style: TextStyle) -> f32 {

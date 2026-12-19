@@ -96,9 +96,9 @@ pub(in crate::adapters::local_operations) fn open_local_delete_target<Fd: AsFd>(
     parent: &Fd,
     name: &OsStr,
     expected: Option<Recorded>,
-    leftovers_stay: bool,
+    in_deleted_folder: bool,
 ) -> Result<LocalDeleteStep, LocalDeleteError> {
-    let is_leftover = || leftovers_stay && leftovers::is_leftover(fs(), parent.as_fd(), name);
+    let is_leftover = || in_deleted_folder && leftovers::is_leftover(fs(), parent.as_fd(), name);
     let stat = match fs().stat(Entry::new(parent, name), false) {
         Ok(stat) => stat,
         Err(rustix::io::Errno::NOENT) if is_leftover() => return Ok(LocalDeleteStep::Leftover),
@@ -106,7 +106,7 @@ pub(in crate::adapters::local_operations) fn open_local_delete_target<Fd: AsFd>(
     };
     ensure_expected_local_identity(parent, name, &stat, expected)?;
     if stat.is_directory() {
-        return Ok(open_directory_target(parent, name, expected)?);
+        return open_directory_target(parent, name, expected, in_deleted_folder);
     }
     if is_leftover() {
         return Ok(LocalDeleteStep::Leftover);
@@ -120,15 +120,28 @@ fn open_directory_target<Fd: AsFd>(
     parent: &Fd,
     name: &OsStr,
     expected: Option<Recorded>,
-) -> Result<LocalDeleteStep, String> {
+    in_deleted_folder: bool,
+) -> Result<LocalDeleteStep, LocalDeleteError> {
     let handle = open_pinned_directory(parent, name)?;
     let opened = fs()
         .stat_fd(handle.as_fd())
         .map_err(|error| recheck_failed(name, error))?;
+    let list = || fs().names(Entry::new(&handle, OsStr::new(".")));
+    // A subvolume is no mount, so only its device number tells it apart. One the user picked
+    // is theirs to delete; one met on the way down is not, unless it is empty, as the folder
+    // a btrfs snapshot keeps in place of a nested subvolume is.
+    if in_deleted_folder {
+        let parent_stat = fs()
+            .stat_fd(parent.as_fd())
+            .map_err(|error| recheck_failed(name, error))?;
+        if opened.identity.device != parent_stat.identity.device
+            && !list().is_ok_and(|children| children.is_empty())
+        {
+            return Err(LocalDeleteError::refused(name, separate_volume()));
+        }
+    }
     ensure_expected_local_identity(parent, name, &opened, expected)?;
-    let children = fs()
-        .names(Entry::new(&handle, OsStr::new(".")))
-        .map_err(os_error_text)?;
+    let children = list().map_err(os_error_text)?;
     Ok(LocalDeleteStep::Directory { handle, children })
 }
 
@@ -141,12 +154,13 @@ fn inspect_failed(name: &OsStr, error: rustix::io::Errno) -> String {
     .into_owned()
 }
 
-/// Reject symlinks swapped in after the type check, including intermediate components.
+/// Reject symlinks swapped in after the type check, including intermediate components,
+/// and refuse to cross mount boundaries.
 ///
 /// The pin is `O_PATH`, which opens nothing on the server: an SMB server only marks a folder
 /// that this client still has open as pending deletion, and keeps listing it until the handle
 /// closes. Its children are read through a descriptor of their own, closed at once.
-fn open_pinned_directory<Fd: AsFd>(parent: &Fd, name: &OsStr) -> Result<OwnedFd, String> {
+fn open_pinned_directory<Fd: AsFd>(parent: &Fd, name: &OsStr) -> Result<OwnedFd, LocalDeleteError> {
     retry_local_open(|| {
         fs().open_at(
             Entry::new(parent, name),
@@ -155,9 +169,17 @@ fn open_pinned_directory<Fd: AsFd>(parent: &Fd, name: &OsStr) -> Result<OwnedFd,
             Some(
                 rustix::fs::ResolveFlags::BENEATH
                     | rustix::fs::ResolveFlags::NO_SYMLINKS
-                    | rustix::fs::ResolveFlags::NO_MAGICLINKS,
+                    | rustix::fs::ResolveFlags::NO_MAGICLINKS
+                    | rustix::fs::ResolveFlags::NO_XDEV,
             ),
         )
     })
-    .map_err(|error| changed_while_deleting(name, error))
+    .map_err(|error| match error {
+        rustix::io::Errno::XDEV => LocalDeleteError::refused(name, separate_volume()),
+        error => changed_while_deleting(name, error).into(),
+    })
+}
+
+fn separate_volume() -> String {
+    crate::i18n::tr("The folder is a mount point or a separate volume")
 }

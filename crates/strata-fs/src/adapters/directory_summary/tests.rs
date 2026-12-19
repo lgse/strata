@@ -33,7 +33,13 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
     let empty = ctx
         .block_on(summarize_directory(&gio::File::for_path(root.path())))
         .expect("empty");
-    assert!(empty.item_count == 0 && empty.total_size == 0 && !empty.truncated());
+    assert!(
+        empty.item_count == 0
+            && empty.child_count == 0
+            && empty.child_count_complete()
+            && empty.total_size == 0
+            && !empty.truncated()
+    );
 
     fs::create_dir(root.path().join("nested")).expect("d");
     fs::write(root.path().join("top"), b"abc").expect("f");
@@ -50,6 +56,8 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
         .expect("summary");
     assert!(
         s.item_count == 10
+            && s.child_count == 5
+            && s.child_count_complete()
             && s.total_size == 18
             && s.visible_file_count == 5
             && s.visible_folder_count == 1
@@ -64,6 +72,7 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
         timed.truncated()
             && timed.issues.timed_out
             && !timed.issues.depth_limited
+            && !timed.child_count_complete()
             && timed.item_count == 0
     );
 
@@ -86,6 +95,8 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
     assert!(
         ds.truncated()
             && ds.issues.depth_limited
+            && ds.child_count == 1
+            && ds.child_count_complete()
             && ds.item_count == 1 + siblings
             && ds.item_count == last.get().item_count
     );
@@ -102,7 +113,13 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
         .expect("inacc");
     let _ = fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755));
     if !is_root {
-        assert!(bs.truncated() && bs.issues.unreadable && bs.issues.depth_limited);
+        assert!(
+            bs.truncated()
+                && bs.issues.unreadable
+                && bs.issues.depth_limited
+                && bs.child_count == 2
+                && bs.child_count_complete()
+        );
     }
 
     let closed_root = tempfile::tempdir().expect("c");
@@ -120,6 +137,7 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
         .expect("p");
     assert!(
         cs.issues.unreadable
+            && !cs.child_count_complete()
             && cs.total_size > 0
             && cs.total_size < 600
             && cs.total_size == budget.reported.get().total_size
@@ -218,17 +236,67 @@ fn measurement_symlinks_budgets_degradation_fences_progress_and_abort() {
     );
     for kind in [gio::FileType::Regular, gio::FileType::Directory] {
         let info = gio::FileInfo::new();
-        info.set_name("entry");
+        info.set_name("nested");
         info.set_file_type(kind);
-        ctx.block_on(measure_entry(
-            gio::File::for_path(root.path()),
-            info,
-            0,
-            false,
-            MeasurementBudget::for_test(|_| {}),
-        ))
-        .expect("m");
+        let scope = WalkScope {
+            directory: gio::File::for_path(root.path()),
+            depth: 0,
+            hidden_ancestor: false,
+            budget: MeasurementBudget::for_test(|_| {}),
+        };
+        ctx.block_on(measure_entry(&scope, info));
     }
     glib::log_remove_handler(Some("GLib-GIO"), handler);
     assert!(logs.lock().expect("l").is_empty());
+}
+
+fn fill_folders(folder: &Path, levels: usize) {
+    if levels == 0 {
+        fs::write(folder.join("file"), b"1234").expect("f");
+        fs::write(folder.join(".hidden"), b"12").expect("h");
+        return;
+    }
+    for i in 0..PARALLEL_DIRECTORIES {
+        let child = folder.join(format!("d-{i}"));
+        fs::create_dir(&child).expect("d");
+        fill_folders(&child, levels - 1);
+    }
+}
+
+#[test]
+fn overlapped_folder_reads_keep_totals_under_a_descriptor_limit() {
+    crate::test_support::isolated_test(
+        "adapters::directory_summary::tests::overlapped_folder_reads_keep_totals_under_a_descriptor_limit",
+        || {
+            let ctx = PrivateContext::new();
+            let root = tempfile::tempdir().expect("fixture");
+            fill_folders(root.path(), 3);
+            fs::write(root.path().join("top"), b"abc").expect("top");
+            let fan = PARALLEL_DIRECTORIES;
+            let leaves = fan * fan * fan;
+            let folders = fan + fan * fan + leaves;
+
+            // Fewer descriptors than folders: overlapping every level's siblings at once
+            // would run out and report readable folders as unreadable.
+            let limit = 256;
+            assert!(folders > limit as usize);
+            rustix::process::setrlimit(
+                rustix::process::Resource::Nofile,
+                rustix::process::Rlimit {
+                    current: Some(limit),
+                    maximum: Some(limit),
+                },
+            )
+            .expect("limit");
+
+            let summary = ctx
+                .block_on(summarize_directory(&gio::File::for_path(root.path())))
+                .expect("summary");
+            assert!(!summary.truncated());
+            assert_eq!(summary.item_count, 1 + folders + 2 * leaves);
+            assert_eq!(summary.total_size, 3 + 6 * leaves as u64);
+            assert_eq!(summary.visible_file_count, 1 + leaves);
+            assert_eq!(summary.visible_folder_count, folders);
+        },
+    );
 }

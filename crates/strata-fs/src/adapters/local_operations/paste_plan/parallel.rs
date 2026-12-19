@@ -143,7 +143,7 @@ pub(in crate::adapters::local_operations) struct Transferring {
     pub(in crate::adapters::local_operations) copying: Copying,
 }
 
-type Task = glib::JoinHandle<Result<(Transferred, Taken), glib::Error>>;
+type Task = glib::JoinHandle<Result<(Transferred, bool), glib::Error>>;
 
 impl ParallelCopy<'_> {
     pub(in crate::adapters::local_operations) async fn run(mut self) -> ParallelCopyOutcome {
@@ -195,18 +195,18 @@ impl ParallelCopy<'_> {
             .iter()
             .cloned()
             .map(|plan| {
-                let (transferring, earlier) =
-                    (self.transferring.clone(), self.variants.earlier(plan.index));
+                let (transferring, earlier, number_taken) = (
+                    self.transferring.clone(),
+                    self.variants.earlier(plan.index),
+                    self.variants.number_taken(),
+                );
                 context.spawn_local(async move {
                     let target = gio::File::for_path(&plan.written_path);
-                    let taken = if case_variants::taken_by(&target, earlier).await {
-                        Taken::Number
-                    } else {
-                        Taken::Fail
-                    };
+                    let aliased = case_variants::taken_by(&target, earlier).await;
+                    let taken = if aliased { number_taken } else { Taken::Fail };
                     transfer_planned(&plan, taken, &transferring)
                         .await
-                        .map(|transferred| (transferred, taken))
+                        .map(|transferred| (transferred, aliased))
                 })
             })
             .collect()
@@ -221,8 +221,9 @@ impl ParallelCopy<'_> {
         let mut renamed = Vec::new();
         for (plan, task) in chunk.iter().zip(tasks) {
             match task.await {
-                Ok(Ok((transferred, taken))) => {
-                    self.settle(plan, (transferred, taken), &mut renamed).await;
+                Ok(Ok((transferred, aliased))) => {
+                    self.settle(plan, (transferred, aliased), &mut renamed)
+                        .await;
                 }
                 Ok(Err(error)) => failed.push((plan.index, error)),
                 Err(_) => failed.push((plan.index, io_error("Copy worker failed"))),
@@ -234,11 +235,10 @@ impl ParallelCopy<'_> {
     async fn settle(
         &mut self,
         plan: &ParallelCopyPlan,
-        (transferred, taken): (Transferred, Taken),
+        (transferred, aliased): (Transferred, bool),
         renamed: &mut Vec<RenamedItem>,
     ) {
         self.variants.saved(plan.index, &transferred.target).await;
-        let aliased = taken == Taken::Number;
         renamed.extend(renamed_plan(plan, &transferred.target, aliased));
         let moving = self.transferring.moving;
         if let Some(progress) = &self.transferring.copying.progress {

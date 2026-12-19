@@ -31,6 +31,8 @@ pub(crate) type MountFuture =
 pub(crate) type MountRunner =
     Rc<dyn Fn(Location, MountStrategy, gio::MountOperation) -> MountFuture>;
 
+type AfterMount = Box<dyn FnOnce(&mut App, &mut Tx)>;
+
 enum MountGoal {
     Navigate {
         generation: u64,
@@ -44,6 +46,7 @@ enum MountGoal {
         depth: usize,
         column_location: Location,
     },
+    Run(AfterMount),
 }
 
 struct PendingMount {
@@ -79,6 +82,7 @@ impl PendingMount {
                 depth,
                 column_location,
             } => app.browser.location_at(*depth).as_ref() == Some(column_location),
+            MountGoal::Run(_) => true,
         }
     }
 
@@ -149,6 +153,23 @@ pub(super) fn mount_then_retry_column(app: &mut App, depth: usize, location: Loc
             depth,
             column_location: location,
         },
+    };
+    start_mount(app, mount, None);
+}
+
+/// File operations on an unmounted location fail, so `then` runs only once it is mounted. A
+/// failed mount is reported like a navigation's, and a dismissed prompt stays quiet.
+pub(crate) fn mount_then(
+    app: &mut App,
+    location: Location,
+    then: impl FnOnce(&mut App, &mut Tx) + 'static,
+) {
+    let cancellable = super::replace_active_mount(app, None);
+    let mount = PendingMount {
+        location,
+        strategy: MountStrategy::EnclosingVolume,
+        cancellable,
+        goal: MountGoal::Run(Box::new(then)),
     };
     start_mount(app, mount, None);
 }
@@ -329,6 +350,7 @@ fn complete_mount_success(
             shell::settle(app, tx);
         }
         MountGoal::RetryColumn { depth, .. } => complete_retry_column(app, depth, &target, tx),
+        MountGoal::Run(then) => then(app, tx),
     }
 }
 

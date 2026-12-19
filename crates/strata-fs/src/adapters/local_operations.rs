@@ -8,7 +8,7 @@ mod case_variants;
 mod names;
 mod native_fs;
 use case_variants::CaseVariants;
-use names::{Key, PlanEntry, Planned, Taken, fix::fix_name, numbered_names, plan_names};
+use names::{Key, PlanEntry, Planned, Taken, fix::fix_name, plan_names};
 #[cfg(test)]
 use native_fs::LocalFileIdentity;
 use native_fs::Recorded;
@@ -52,6 +52,8 @@ use replacement::MergePlan;
 #[cfg(test)]
 use replacement::StageOverwrite;
 use replacement::can_trash;
+#[cfg(test)]
+use replacement::gio_merge_copy;
 #[cfg(test)]
 use replacement::merge_copy;
 #[cfg(test)]
@@ -483,6 +485,30 @@ fn deletion_error_message(name: &str, error: &TrashError) -> String {
 
 fn item_error(name: &str, error: impl std::fmt::Display) -> String {
     rust_i18n::t!("%{name}: %{error}", name = name, error = error).into_owned()
+}
+
+/// Local delete errors are generic `Failed` errors whose message is the localized detail, so
+/// the detail is matched where no error code says so.
+fn permission_denied(error: &glib::Error) -> bool {
+    error.matches(gio::IOErrorEnum::PermissionDenied)
+        || error
+            .message()
+            .ends_with(&crate::services::io_error_detail(&io::Error::from(
+                io::ErrorKind::PermissionDenied,
+            )))
+}
+
+fn foreign_owner_explanation(owner: u32, effective: u32) -> Option<String> {
+    if owner == effective {
+        return None;
+    }
+    Some(
+        rust_i18n::t!(
+            "Owned by another user (uid %{uid}). It may have been created by a container or by root.",
+            uid = owner
+        )
+        .into_owned(),
+    )
 }
 
 fn operation_handle(cancellable: gio::Cancellable) -> LoadHandle {

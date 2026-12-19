@@ -7,7 +7,8 @@ mod tests;
 #[cfg(test)]
 pub(crate) use launcher::OMARCHY_PRESENTATION_LAUNCHER;
 pub(crate) use launcher::{
-    Emulator, no_terminal_message, omarchy_presentation_command, spawn_reaped,
+    Emulator, installed_known, no_terminal_message, omarchy_presentation_command,
+    preferred_command, spawn_reaped,
 };
 
 use rune::{El, Tx};
@@ -71,6 +72,13 @@ fn reaches_window_actions(app: &App) -> bool {
 
 pub(crate) fn can_open(location: &Location) -> bool {
     location.native_path().is_some() && !paths::is_trash(location)
+}
+
+/// The terminal preference's command line, read on the interface thread so a
+/// background launch can move it.
+pub(crate) fn preference_snapshot(app: &App) -> Option<std::ffi::OsString> {
+    let prefs = shell::preferences(app);
+    preferred_command(&prefs.terminal, &prefs.terminal_custom_command)
 }
 
 pub(crate) fn open_focused_folder(app: &mut App) -> bool {
@@ -190,10 +198,13 @@ pub(crate) fn launch_at(app: &mut App, location: &Location) {
         "opening terminal"
     );
     let later = app.terminal.later.clone();
+    let preferred = preference_snapshot(app);
     spawn_reaped(
         later,
         move || {
-            let Some(terminal) = Emulator::resolve().map(Emulator::for_directories) else {
+            let Some(terminal) =
+                Emulator::resolve(preferred.as_deref()).map(Emulator::for_directories)
+            else {
                 tracing::warn!("no terminal emulator found on PATH");
                 return Err(no_terminal_message());
             };

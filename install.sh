@@ -62,6 +62,7 @@ installer_locale() {
   for candidate in "${candidates[@]}"; do
     case ${candidate,,} in
       en* | c | c.* | posix*) printf en; return ;;
+      pl*) printf pl; return ;;
       fr*) printf fr; return ;;
       de*) printf de; return ;;
       hu*) printf hu; return ;;
@@ -71,6 +72,7 @@ installer_locale() {
       ko*) printf ko; return ;;
       vi*) printf vi; return ;;
       it*) printf it; return ;;
+      tr*) printf tr; return ;;
       ru*) printf ru; return ;;
       zh[-_]hant* | zh[-_]tw* | zh[-_]hk* | zh[-_]mo*) printf zh-TW; return ;;
       zh*) printf zh-CN; return ;;
@@ -84,6 +86,7 @@ installer_locale() {
 declare -A INSTALLER_MESSAGES=()
 case "$(installer_locale)" in
   en) INSTALLER_MESSAGES=(
+    [binary_conflict]='Cannot identify %{path} as the Strata file manager. Check what owns it and move or rename it before retrying.'
     [setup]='Interactive installer'
     [tagline]='Navigate every layer.'
     [partial]='Strata is installed, but setup did not finish.'
@@ -147,6 +150,7 @@ case "$(installer_locale)" in
     [progress]='%{percent}%'
   ) ;;
   hu) INSTALLER_MESSAGES=(
+    [binary_conflict]='Nem azonosítható a Strata fájlkezelő ezen az útvonalon: %{path}. Ellenőrizze, melyik programhoz tartozik a fájl, majd helyezze át vagy nevezze át, és próbálja újra.'
     [setup]='Interaktív telepítő'
     [tagline]='Böngéssze a könyvtárait akadálytalanul.'
     [partial]='A Strata telepítve van, de a beállítás nem fejeződött be.'
@@ -210,6 +214,7 @@ case "$(installer_locale)" in
     [progress]='%{percent}%'
   ) ;;
   fr) INSTALLER_MESSAGES=(
+    [binary_conflict]='Impossible d’identifier %{path} comme le gestionnaire de fichiers Strata. Vérifiez à quel programme ce fichier appartient, puis déplacez-le ou renommez-le avant de réessayer.'
     [setup]='Programme d’installation interactif'
     [tagline]='Parcourez chaque couche.'
     [partial]='Strata est installé, mais la configuration n’est pas terminée.'
@@ -273,6 +278,7 @@ case "$(installer_locale)" in
     [progress]='%{percent} %'
   ) ;;
   de) INSTALLER_MESSAGES=(
+    [binary_conflict]='%{path} konnte nicht als Strata-Dateimanager erkannt werden. Prüfen Sie, zu welchem Programm die Datei gehört, und verschieben oder benennen Sie sie um, bevor Sie es erneut versuchen.'
     [setup]='Interaktives Installationsprogramm'
     [tagline]='Jede Ebene erkunden.'
     [partial]='Strata ist installiert, aber die Einrichtung wurde nicht abgeschlossen.'
@@ -336,6 +342,7 @@ case "$(installer_locale)" in
     [progress]='%{percent} %'
   ) ;;
   es) INSTALLER_MESSAGES=(
+    [binary_conflict]='No se puede identificar %{path} como el gestor de archivos Strata. Comprueba a qué programa pertenece y muévelo o cámbiale el nombre antes de volver a intentarlo.'
     [setup]='Instalador interactivo'
     [tagline]='Navega por cada capa.'
     [partial]='Strata está instalado, pero la configuración no terminó.'
@@ -399,6 +406,7 @@ case "$(installer_locale)" in
     [progress]='%{percent} %'
   ) ;;
   ja) INSTALLER_MESSAGES=(
+    [binary_conflict]='%{path} が Strata ファイルマネージャーであることを確認できません。どのプログラムのファイルかを確認し、移動または名前を変更してから再試行してください。'
     [setup]='対話式インストーラー'
     [tagline]='すべての階層をナビゲート。'
     [partial]='Strata はインストール済みですが、設定は完了していません。'
@@ -462,6 +470,7 @@ case "$(installer_locale)" in
     [progress]='%{percent}%'
   ) ;;
   pt-BR) INSTALLER_MESSAGES=(
+    [binary_conflict]='Não foi possível identificar %{path} como o gerenciador de arquivos Strata. Verifique a qual programa o arquivo pertence e mova-o ou renomeie-o antes de tentar novamente.'
     [setup]='Instalador interativo'
     [tagline]='Navegue por todas as camadas.'
     [partial]='O Strata está instalado, mas a configuração não foi concluída.'
@@ -525,6 +534,7 @@ case "$(installer_locale)" in
     [progress]='%{percent}%'
   ) ;;
   ko) INSTALLER_MESSAGES=(
+    [binary_conflict]='%{path}이(가) Strata 파일 관리자인지 확인할 수 없습니다. 어떤 프로그램의 파일인지 확인하고 파일을 옮기거나 이름을 바꾼 후 다시 시도하세요.'
     [setup]='대화형 설치 프로그램'
     [tagline]='모든 계층을 탐색하세요.'
     [partial]='Strata는 설치되었지만 설정이 완료되지 않았습니다.'
@@ -588,6 +598,7 @@ case "$(installer_locale)" in
     [progress]='%{percent}%'
   ) ;;
   vi) INSTALLER_MESSAGES=(
+    [binary_conflict]='Không thể xác định %{path} có phải là trình quản lý tệp Strata hay không. Hãy kiểm tra tệp thuộc chương trình nào rồi di chuyển hoặc đổi tên tệp trước khi thử lại.'
     [setup]='Trình cài đặt tương tác'
     [tagline]='Duyệt qua mọi lớp.'
     [partial]='Strata đã được cài đặt nhưng chưa hoàn tất thiết lập.'
@@ -651,6 +662,7 @@ case "$(installer_locale)" in
     [progress]='%{percent}%'
   ) ;;
   it) INSTALLER_MESSAGES=(
+    [binary_conflict]='Impossibile identificare %{path} come gestore di file Strata. Verifica a quale programma appartiene e spostalo o rinominalo prima di riprovare.'
     [setup]='Programma di installazione interattivo'
     [tagline]='Naviga in ogni livello.'
     [partial]='Strata è installato, ma la configurazione non è stata completata.'
@@ -713,7 +725,72 @@ case "$(installer_locale)" in
     [udiskie_requires]='--with-udiskie-unlock richiede un sistema basato su Arch con udiskie nel PATH.'
     [progress]='%{percent}%'
   ) ;;
+  tr) INSTALLER_MESSAGES=(
+    [binary_conflict]='%{path} dosyasının Strata dosya yöneticisi olduğu doğrulanamadı. Hangi programa ait olduğunu kontrol edin ve yeniden denemeden önce dosyayı taşıyın veya yeniden adlandırın.'
+    [setup]='Etkileşimli kurulum programı'
+    [tagline]='Her katmanda gezinin.'
+    [partial]='Strata kuruldu ancak yapılandırma tamamlanmadı.'
+    [failed]='Kurulum tamamlanmadı.'
+    [details]='Ayrıntılı çıktı: %{path}'
+    [cancelled]='Kurulum iptal edildi. Hiçbir değişiklik yapılmadı.'
+    [task_failed]='Başarısız: %{task}'
+    [read_failed]='Seçiminiz okunamadı.'
+    [keys_toggle]='↑/↓ gezin · Boşluk aç/kapat · Enter kur · Esc iptal'
+    [keys_choose]='↑/↓ seç · Enter devam · Esc iptal'
+    [plain_toggle]='Bir seçeneği açıp kapatmak için numarasını yazın; kurmak için Enter'"'"'a basın, iptal için q yazın:'
+    [plain_choose]='[1] seçin ya da iptal için q yazın:'
+    [invalid_selection]='Listelenen seçeneklerden birini seçin.'
+    [standard]='Strata'"'"'yı kur (önerilen)'
+    [custom]='Kurulumu özelleştir'
+    [standard_hint]='Bu sistemin desteklediği her şey: başlatıcı, klasörler, dosya seçici ve isteğe bağlı bütünleştirmeler.'
+    [custom_hint]='Masaüstü bütünleştirmelerini ve isteğe bağlı desteği seçin.'
+    [setup_title]='Kurulum türünü seçin'
+    [launcher]='Uygulama başlatıcı'
+    [folders]='Varsayılan dosya yöneticisi'
+    [reveal]='Dosya konumunu aç'
+    [chooser]='Aç ve Kaydet pencereleri'
+    [launcher_hint]='Strata'"'"'yı uygulama menünüze ekler.'
+    [folders_hint]='Klasörler ile “Dosya konumunu aç” istekleri için Strata'"'"'yı kullanır. Başlatıcıyı da içerir.'
+    [reveal_hint]='Klasörler için varsayılan uygulamayı değiştirmeden, öteki uygulamalardan istenen dosyaları gösterir.'
+    [reveal_ready]='Strata artık “Dosya konumunu aç” isteklerini karşılıyor.'
+    [reveal_relogin]='FileManager1 hizmeti kuruldu ancak oturum veri yolu yeniden yüklenemedi. “Dosya konumunu aç” istekleri için Strata'"'"'yı kullanmak üzere oturumu kapatıp yeniden açın.'
+    [chooser_hint]='Portal pencereleri için Strata'"'"'yı kullanır. Portal hizmetini yeniden başlatır; önce dosya pencerelerini kapatın.'
+    [smb]='Windows ağ paylaşımları'
+    [smb_hint]='Ağ paylaşımlarına göz atmak için isteğe bağlı SMB desteğini kurar.'
+    [raw]='Kamera RAW desteği'
+    [raw_hint]='Daha geniş önizleme desteği için isteğe bağlı görüntü çözücüleri kurar.'
+    [omarchy]='Omarchy dosya yöneticisi kısayolları'
+    [omarchy_hint]='Dosya yöneticisi kısayollarını değiştirir. Yedek saklanır.'
+    [udiskie]='Şifreli sürücülerin kilidini açma'
+    [udiskie_hint]='udiskie ayarlarını düzenler, LUKS otomatik bağlamayı devre dışı bırakır ve udiskie'"'"'yi yeniden başlatır. Eski haline getirmek için strata --uninstall-udiskie-unlock komutunu çalıştırın.'
+    [custom_title]='Strata'"'"'yı özelleştirin'
+    [plan]='Kurulum planı'
+    [destination]='Kurulacak konum: %{path}'
+    [defaults_unchanged]='Varsayılan uygulamalarınız ve kısayollarınız değişmeden kalacak.'
+    [dependencies_ready]='Seçilen tüm çalışma zamanı paketleri zaten kurulu.'
+    [dependencies]='Bağımlılıkları kur'
+    [packages]='Kurulacak paketler: %{packages}'
+    [reinstall]='%{path} yenisiyle değiştirilecek. Kayıtlı ayarlarınız korunur.'
+    [installing]='Strata kuruluyor'
+    [download]='Strata %{version} sürümünü indir'
+    [download_manifest]='İmzalı sürüm manifestini indir'
+    [download_signatures]='Sürüm imzalarını indir'
+    [signature]='Sürüm imzasını doğrula'
+    [digest]='İmzalı SHA-256 özetini doğrula'
+    [unpack]='Doğrulanmış sürümü ayıkla'
+    [application]='Uygulamayı kur'
+    [ready]='Keşfetmeye hazır'
+    [installed_notices]='Kuruldu — yapılandırma ayrıntılarını gözden geçirin'
+    [installed_warnings]='Uyarılarla kuruldu'
+    [installed]='Strata %{version} sürümü kuruldu.'
+    [launch]='Başlamak için %{command} komutunu çalıştırın.'
+    [usage_intro]='Seçenek vermeden çalıştırırsanız önerilen kurulumu seçebilir ya da masaüstü bütünleştirmesini özelleştirebilirsiniz.'
+    [verbose_help]='Ayrıntılı indirme ve doğrulama çıktısını göster'
+    [udiskie_requires]='--with-udiskie-unlock, PATH içinde udiskie bulunan Arch tabanlı bir sistem gerektirir.'
+    [progress]='%%{percent}'
+  ) ;;
   ru) INSTALLER_MESSAGES=(
+    [binary_conflict]='Не удалось определить, является ли %{path} файловым менеджером Strata. Проверьте, какой программе принадлежит файл, и переместите или переименуйте его перед повторной попыткой.'
     [setup]='Интерактивная установка'
     [tagline]='Перемещайтесь по всем уровням.'
     [partial]='Strata установлена, но настройка не завершена.'
@@ -777,6 +854,7 @@ case "$(installer_locale)" in
     [progress]='%{percent} %'
   ) ;;
   zh-CN) INSTALLER_MESSAGES=(
+    [binary_conflict]='无法确认 %{path} 是否为 Strata 文件管理器。请检查该文件属于哪个程序，移动或重命名后再试。'
     [setup]='交互式安装程序'
     [tagline]='穿梭每一层文件夹。'
     [partial]='Strata 已安装，但设置尚未完成。'
@@ -840,6 +918,7 @@ case "$(installer_locale)" in
     [progress]='%{percent}%'
   ) ;;
   zh-TW) INSTALLER_MESSAGES=(
+    [binary_conflict]='無法確認 %{path} 是否為 Strata 檔案管理員。請檢查該檔案屬於哪個程式，移動或重新命名後再試。'
     [setup]='互動式安裝程式'
     [tagline]='穿梭每一層資料夾。'
     [partial]='Strata 已安裝，但設定尚未完成。'
@@ -900,6 +979,70 @@ case "$(installer_locale)" in
     [usage_intro]='不帶選項執行時，可選擇建議的安裝方式或自訂桌面整合。'
     [verbose_help]='顯示詳細的下載與驗證輸出'
     [udiskie_requires]='--with-udiskie-unlock 需要以 Arch 為基礎、且 PATH 中有 udiskie 的系統。'
+    [progress]='%{percent}%'
+  ) ;;
+  pl) INSTALLER_MESSAGES=(
+    [binary_conflict]='Nie można potwierdzić, że %{path} to menedżer plików Strata. Sprawdź, do którego programu należy ten plik, i przenieś go lub zmień jego nazwę przed ponowną próbą.'
+    [setup]='Instalator interaktywny'
+    [tagline]='Nawiguj po każdej warstwie.'
+    [partial]='Strata jest zainstalowana, ale konfiguracja nie została ukończona.'
+    [failed]='Instalacja nie została ukończona.'
+    [details]='Szczegółowe dane wyjściowe: %{path}'
+    [cancelled]='Instalacja anulowana. Nie wprowadzono żadnych zmian.'
+    [task_failed]='Niepowodzenie: %{task}'
+    [read_failed]='Nie można odczytać wyboru.'
+    [keys_toggle]='↑/↓ nawigacja · Spacja zaznacz/odznacz · Enter instaluj · Esc anuluj'
+    [keys_choose]='↑/↓ wybór · Enter kontynuuj · Esc anuluj'
+    [plain_toggle]='Wpisz numer opcji, aby ją zaznaczyć lub odznaczyć; Enter, aby zainstalować, q, aby anulować:'
+    [plain_choose]='Wybierz [1] lub q, aby anulować:'
+    [invalid_selection]='Wybierz jedną z wymienionych opcji.'
+    [standard]='Zainstaluj Stratę (zalecane)'
+    [custom]='Dostosuj instalację'
+    [standard_hint]='Wszystkie funkcje obsługiwane w tym systemie: skrót do aplikacji, obsługa folderów, okna wyboru plików i opcjonalne integracje.'
+    [custom_hint]='Wybierz integracje ze środowiskiem graficznym i opcjonalne funkcje.'
+    [setup_title]='Wybierz konfigurację'
+    [launcher]='Skrót do aplikacji'
+    [folders]='Domyślny menedżer plików'
+    [reveal]='Otwórz lokalizację pliku'
+    [chooser]='Okna dialogowe Otwórz i Zapisz'
+    [launcher_hint]='Dodaj Stratę do menu aplikacji.'
+    [folders_hint]='Używaj Straty do otwierania folderów i obsługi polecenia „Otwórz lokalizację pliku”. Dodaje również skrót do aplikacji.'
+    [reveal_hint]='Pokazuj lokalizację plików na żądanie innych aplikacji bez zmiany domyślnego menedżera plików.'
+    [reveal_ready]='Strata obsługuje teraz żądania „Otwórz lokalizację pliku”.'
+    [reveal_relogin]='Zainstalowano usługę FileManager1, ale nie udało się ponownie wczytać magistrali sesji. Wyloguj się i zaloguj ponownie, aby Strata obsługiwała żądania „Otwórz lokalizację pliku”.'
+    [chooser_hint]='Używaj Straty w oknach dialogowych portalu. Spowoduje to ponowne uruchomienie usługi portalu; najpierw zamknij okna dialogowe plików.'
+    [smb]='Udziały sieciowe Windows'
+    [smb_hint]='Zainstaluj opcjonalną obsługę SMB do przeglądania udziałów sieciowych.'
+    [raw]='Obsługa RAW z aparatów'
+    [raw_hint]='Zainstaluj opcjonalne dekodery obrazów, aby rozszerzyć obsługę podglądu.'
+    [omarchy]='Skróty menedżera plików Omarchy'
+    [omarchy_hint]='Zastąp skróty menedżera plików. Kopia zapasowa zostanie zachowana.'
+    [udiskie]='Odblokowywanie zaszyfrowanych dysków'
+    [udiskie_hint]='Zmień ustawienia udiskie, wyłącz automatyczne montowanie woluminów LUKS i uruchom ponownie udiskie. Aby przywrócić poprzednie ustawienia, użyj polecenia strata --uninstall-udiskie-unlock.'
+    [custom_title]='Dostosuj Stratę do siebie'
+    [plan]='Plan instalacji'
+    [destination]='Zainstaluj w %{path}'
+    [defaults_unchanged]='Domyślne aplikacje i skróty pozostaną bez zmian.'
+    [dependencies_ready]='Wszystkie wybrane pakiety środowiska uruchomieniowego są już zainstalowane.'
+    [dependencies]='Zainstaluj zależności'
+    [packages]='Pakiety do zainstalowania: %{packages}'
+    [reinstall]='Spowoduje to zastąpienie %{path}. Zapisane ustawienia zostaną zachowane.'
+    [installing]='Instalowanie Straty'
+    [download]='Pobierz Stratę %{version}'
+    [download_manifest]='Pobierz podpisany manifest wydania'
+    [download_signatures]='Pobierz podpisy wydania'
+    [signature]='Zweryfikuj podpis wydania'
+    [digest]='Zweryfikuj podpisany skrót SHA-256'
+    [unpack]='Rozpakuj zweryfikowane wydanie'
+    [application]='Zainstaluj aplikację'
+    [ready]='Gotowe do odkrywania'
+    [installed_notices]='Zainstalowano — sprawdź szczegóły konfiguracji'
+    [installed_warnings]='Zainstalowano z ostrzeżeniami'
+    [installed]='Strata %{version} jest zainstalowana.'
+    [launch]='Uruchom %{command}, aby rozpocząć.'
+    [usage_intro]='Po uruchomieniu bez opcji możesz wybrać zalecaną instalację lub dostosować integrację ze środowiskiem graficznym.'
+    [verbose_help]='Pokaż szczegółowe dane pobierania i weryfikacji'
+    [udiskie_requires]='Opcja --with-udiskie-unlock wymaga systemu opartego na Arch z udiskie w PATH.'
     [progress]='%{percent}%'
   ) ;;
 esac
@@ -1687,12 +1830,42 @@ EOF
   return 0
 }
 
+# Released binaries embed both desktop identifiers. Never run a command to identify it.
+check_binary_path() {
+  local magic LC_ALL=C
+  [[ -e $BIN_PATH || -L $BIN_PATH ]] || return 0
+  [[ ! -L $BIN_PATH && -f $BIN_PATH && -O $BIN_PATH && -x $BIN_PATH ]] \
+    && IFS= read -r -N4 magic <"$BIN_PATH" && [[ $magic == $'\x7fELF' ]] \
+    && grep -aFq -- "$APP_ID.FileManager1.service" "$BIN_PATH" \
+    && grep -aFq -- "$APP_ID.FileChooser" "$BIN_PATH" \
+    || die "$(text binary_conflict "path=$BIN_PATH")"
+}
+
 udiskie_on_path() {
   command -v udiskie >/dev/null 2>&1
 }
 
+# Desktop setup runs other programs between installing and invoking our binary.
+check_installed_binary() {
+  [[ ! -L $BIN_PATH && -f $BIN_PATH ]] && cmp -s -- "$1/strata" "$BIN_PATH" \
+    || die "$(text binary_conflict "path=$BIN_PATH")"
+}
+
+# Strata reads bundled plugins from ../share/strata/plugins beside its binary, wherever
+# XDG_DATA_HOME points. Releases before bundled plugins have no plugins directory.
+install_application() {
+  local extracted=$1 plugins=${BIN_PATH%/bin/strata}/share/strata/plugins file
+  install -DTm755 "$extracted/strata" "$BIN_PATH" || return
+  rm -rf -- "$plugins" || return
+  [[ -d $extracted/plugins ]] || return 0
+  while IFS= read -r -d '' file; do
+    install -Dm644 "$extracted/plugins/$file" "$plugins/$file" || return
+  done < <(cd "$extracted/plugins" && find . -type f -print0)
+}
+
 configure_file_chooser() {
   local extracted=$1
+  check_installed_binary "$extracted"
   if [[ $WITH_FILE_CHOOSER == yes ]]; then
     TASK_OUTPUT=notices run_task "$(text chooser)" "$BIN_PATH" --install-portal \
       || die "File chooser setup failed. Strata is installed; retry in Settings → General → Desktop integration → System file manager."
@@ -1750,11 +1923,12 @@ main() {
       || die "$(text udiskie_requires)"
   fi
   resolve_default_integrations "$arch_based" "$omarchy_major"
-  for command in curl tar sha256sum openssl wc install sed timeout; do
+  for command in curl tar sha256sum openssl wc install sed timeout cmp find; do
     command -v "$command" >/dev/null 2>&1 || die "Required command not found: $command"
   done
 
   BIN_PATH=$HOME/.local/bin/strata
+  check_binary_path
   [[ :$PATH: == *":$HOME/.local/bin:"* ]] && local_bin_on_path=yes
   printf '\n  %s%s · %s%s\n' "$COLOR_DIM" "$distro_name" "${target%%-unknown-*}" "$COLOR_RESET"
   if [[ -e $BIN_PATH ]]; then
@@ -1812,7 +1986,8 @@ main() {
   if [[ $arch_based == yes ]]; then
     install_arch_dependencies
   fi
-  run_task "$(text application)" install -Dm755 "$extracted/strata" "$BIN_PATH"
+  check_binary_path
+  run_task "$(text application)" install_application "$extracted"
   CORE_INSTALLED=yes
   export PATH="$HOME/.local/bin:$PATH"
 
@@ -1827,6 +2002,7 @@ main() {
     configure_omarchy_bindings "$omarchy_major"
   fi
   if [[ $WITH_UDISKIE_UNLOCK == yes ]]; then
+    check_installed_binary "$extracted"
     TASK_OUTPUT=notices run_task "$(text udiskie)" "$BIN_PATH" --install-udiskie-unlock \
       || die "Encrypted-volume unlock setup failed. Strata is installed; retry with: $BIN_PATH --install-udiskie-unlock"
   fi

@@ -21,4 +21,6 @@ pub use entry::{
     OwnedGlyph, ThumbKey,
 };
 pub use geometry::{CollectionGeometry, Direction, IndexRanges, Point, Rect, UniformRows};
-pub use matched::{FuzzyMatch, MatchedText, char_ranges, fuzzy, normalize_ranges};
+pub use matched::{
+    FuzzyMatch, MatchedText, char_ranges, fuzzy, normalize_ranges, search_fold, search_lowercase,
+};

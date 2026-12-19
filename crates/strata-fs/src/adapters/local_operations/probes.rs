@@ -4,6 +4,7 @@
 mod tests;
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
     io,
@@ -26,7 +27,9 @@ use crate::{
         mount_watch,
     },
     model::Location,
-    services::{ItemIdentity, LocationValidationError, file_activity, io_error_detail},
+    services::{
+        ItemIdentity, LocationValidationError, file_activity, fold_for_search, io_error_detail,
+    },
 };
 
 #[derive(Debug)]
@@ -367,21 +370,65 @@ pub async fn folder_was_deleted(path: &Path) -> bool {
     .is_ok_and(|deleted| *deleted)
 }
 
+/// A folder's child, as a typed name's completion lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Child {
+    pub name: String,
+    /// Whether it is a folder, or a link to one.
+    pub folder: bool,
+}
+
 pub async fn child_folders(
     dir: &Path,
     prefix: &str,
     include_hidden: bool,
     scanned: usize,
 ) -> Vec<String> {
-    let (folder, prefix) = (dir.to_owned(), prefix.to_lowercase());
-    let kind = format!("folders named {prefix:?}…, hidden {include_hidden}, among {scanned}");
+    let wanted = Wanted {
+        hidden: include_hidden,
+        folders_only: true,
+    };
+    let folders = children_named(dir, prefix, wanted, scanned).await;
+    folders.into_iter().map(|child| child.name).collect()
+}
+
+/// The files and folders in `dir` whose names start with `prefix`, among its first `scanned`.
+/// A name that is not UTF-8 is left out: text typed after it could not name it.
+pub async fn children(
+    dir: &Path,
+    prefix: &str,
+    include_hidden: bool,
+    scanned: usize,
+) -> Vec<Child> {
+    let wanted = Wanted {
+        hidden: include_hidden,
+        folders_only: false,
+    };
+    children_named(dir, prefix, wanted, scanned).await
+}
+
+/// Which children a scan answers with.
+#[derive(Clone, Copy)]
+struct Wanted {
+    hidden: bool,
+    folders_only: bool,
+}
+
+async fn children_named(dir: &Path, prefix: &str, wanted: Wanted, scanned: usize) -> Vec<Child> {
+    let (folder, prefix) = (dir.to_owned(), fold_for_search(prefix));
+    let Wanted {
+        hidden,
+        folders_only,
+    } = wanted;
+    let what = if folders_only { "folders" } else { "children" };
+    let kind = format!("{what} named {prefix:?}…, hidden {hidden}, among {scanned}");
     mount_lanes::run_joined(dir, kind, move |progress, cancellable| {
         let real = folder.canonicalize().unwrap_or_else(|_| folder.clone());
         let Ok(hold) = file_activity::hold([&folder, &real], || {}) else {
             return Vec::new();
         };
         progress.begin_reading();
-        let mut names = Vec::new();
+        let mut children = Vec::new();
         let mut seen = 0;
         let listed = list_folder(&folder, &mut |chunk| {
             progress.beat();
@@ -394,8 +441,10 @@ pub async fn child_folders(
                     return ControlFlow::Break(());
                 }
                 let shown = name.to_string_lossy();
-                if !include_hidden && shown.starts_with('.')
-                    || !shown.to_lowercase().starts_with(&prefix)
+                let inexact = matches!(shown, Cow::Owned(_));
+                if !hidden && shown.starts_with('.')
+                    || !fold_for_search(&shown).starts_with(&prefix)
+                    || inexact && !folders_only
                 {
                     continue;
                 }
@@ -411,14 +460,17 @@ pub async fn child_folders(
                     }
                     _ => false,
                 };
-                if is_folder {
-                    names.push(shown.into_owned());
+                if is_folder || !folders_only {
+                    children.push(Child {
+                        name: shown.into_owned(),
+                        folder: is_folder,
+                    });
                 }
             }
             ControlFlow::Continue(())
         });
         progress.answered(&listed);
-        names
+        children
     })
     .await
     .map_or_else(|_| Vec::new(), Arc::unwrap_or_clone)

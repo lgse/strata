@@ -25,7 +25,7 @@ pub(super) struct LoadFailure {
     pub(super) not_mounted: bool,
 }
 
-enum OpenLoad {
+pub(super) enum OpenLoad {
     Native(usize),
     Remote(usize),
 }
@@ -95,7 +95,7 @@ impl Browser {
         }
     }
 
-    fn open_load_target(&self, request_id: RequestId) -> Option<OpenLoad> {
+    pub(super) fn open_load_target(&self, request_id: RequestId) -> Option<OpenLoad> {
         // Return owned routing information so no state borrow survives a flush
         // or synchronous observer callback that navigates to another location.
         let state = self.state.borrow();

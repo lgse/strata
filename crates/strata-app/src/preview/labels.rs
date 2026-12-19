@@ -3,11 +3,13 @@
 use strata_components::{
     code_view::CodeLabels,
     document_view::DocumentLabels,
+    luau_view::LuauViewLabels,
     preview_drawer::DrawerLabels,
     sheet_grid::SheetLabels,
     viewers::{
         archive::{ArchiveLabels, PromptLabels},
         layout::Position,
+        plugin_simple::PluginSimpleLabels,
     },
 };
 use strata_core::i18n::{count, file_size, integer, tr};
@@ -28,6 +30,7 @@ pub(super) fn drawer() -> DrawerLabels {
         Keys::One(PREVIEW.shown()),
     );
     labels.open = tr("Open in default application");
+    labels.rotate = tr("Rotate right");
     labels.wrap = tr("Toggle word wrap");
     labels.view_source = tr("View source");
     labels.view_rendered = tr("View rendered");
@@ -148,6 +151,22 @@ pub(super) fn archive_prompt() -> PromptLabels {
     labels.unlock = tr("Unlock");
     labels.show_password = tr("Show password");
     labels.hide_password = tr("Hide password");
+    labels
+}
+
+pub(super) fn plugin_simple() -> PluginSimpleLabels {
+    let mut labels = PluginSimpleLabels::default();
+    labels.copy_value = tr("Copy value");
+    labels.image_alt = tr("Plugin preview");
+    labels
+}
+
+pub(super) fn luau_view() -> LuauViewLabels {
+    let mut labels = LuauViewLabels::default();
+    labels.copy_value = tr("Copy value");
+    labels.dropdown_placeholder = tr("Select…");
+    labels.image_alt = tr("Plugin preview image");
+    labels.code_labels = code();
     labels
 }
 

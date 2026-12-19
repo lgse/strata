@@ -115,7 +115,7 @@ fn add_theme_button(look: &Look, disabled: bool) -> El {
             .hover_group()
             .press_scale(PRESS_SCALE)
             .focus_ring(2.0, -2.0, c.border_focus)
-            .on_press_tx(open_create);
+            .on_press(open_create);
     }
     buttons::on_return(ADD_THEME_KEY, button)
 }
@@ -410,7 +410,7 @@ fn card_icon_button(
             .cursor(Cursor::Pointer)
             .hover(hover)
             .press(press)
-            .on_press_tx(on_press);
+            .on_press(on_press);
     }
     buttons::on_return(spec.key, btn)
 }
@@ -447,7 +447,7 @@ pub(in crate::settings_dialog) fn build_delete_dialog(app: &App, frame: &mut Fra
     .build(&app.look, frame.layer);
 }
 
-pub(super) fn picker_words() -> PickerWords {
+pub(in crate::settings_dialog) fn picker_words() -> PickerWords {
     PickerWords {
         plane: tr("Saturation and value").into(),
         hue: tr("Hue").into(),

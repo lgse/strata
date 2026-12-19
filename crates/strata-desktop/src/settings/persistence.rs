@@ -68,7 +68,8 @@ pub const RETIRED_SETTINGS: [&str; 1] = ["auto_refresh_interval"];
 pub type SettingKey = (String, Option<String>);
 
 /// Maps whose entries are merged one by one, so entries another process added survive.
-const ENTRY_MERGED_SETTINGS: [&str; 5] = [
+const ENTRY_MERGED_SETTINGS: [&str; 6] = [
+    "pin_aliases",
     "omarchy_variants",
     "folder_colors",
     "custom_icons",

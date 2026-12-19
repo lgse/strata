@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{El, Key, KeyEvent, Tx, row};
+use rune::{El, Key, KeyEvent, PointerButton, Tx, row};
 use rune_kit::TextInput;
 use strata_kit::icons::IconName;
 
-use super::build::{Ctx, field_key, option_key, route};
-use super::completion::Command;
+use super::build::{Ctx, field_key, route};
 use super::state::Polled;
 use crate::header;
+use crate::suggestions::{Command, SuggestionList, option_key, pressed_inside};
 
 pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
     let look = cx.look;
@@ -19,7 +19,7 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
         .highlighted()
         .filter(|_| open)
         .map(|i| option_key(cx.key, i));
-    let (change_emit, key_emit) = (cx.emit.clone(), cx.emit.clone());
+    let (change_emit, key_emit, outside_emit) = (cx.emit.clone(), cx.emit.clone(), cx.emit.clone());
     let complete = cx.complete.to_vec();
     let field = TextInput::new(&state.edit)
         .width(None)
@@ -63,6 +63,34 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>) -> El {
         )
         .child(entry_button(cx, IconName::Check, "navigate", false))
         .child(entry_button(cx, IconName::Close, "cancel", true))
+        .on_any_press(move |s: &mut S, button, p, tx: &mut Tx| {
+            if button != PointerButton::Primary {
+                return;
+            }
+            let polled = access(s).outside_press(pressed_inside(&p));
+            route(&outside_emit, s, polled, tx);
+        })
+}
+
+/// The suggestions under the entry's text box, `width` wide.
+pub(super) fn suggestions<S: 'static>(cx: &Ctx<'_, S>, width: f32, layer: &mut Vec<El>) {
+    let access = cx.access;
+    let emit = cx.emit.clone();
+    let anchor = field_key(cx.key);
+    SuggestionList::new(
+        cx.key,
+        &anchor,
+        cx.state.completion(),
+        move |s: &mut S, i, tx: &mut Tx| {
+            let polled = access(s).choose(i);
+            tx.blur();
+            route(&emit, s, polled, tx);
+        },
+    )
+    .label(cx.labels.suggestions.clone())
+    .width(width)
+    .on_any_press(move |s: &mut S, inside| access(s).set_popup_press(inside))
+    .build(cx.look, layer);
 }
 
 fn entry_button<S: 'static>(cx: &Ctx<'_, S>, icon: IconName, suffix: &str, cancel: bool) -> El {
@@ -75,7 +103,7 @@ fn entry_button<S: 'static>(cx: &Ctx<'_, S>, icon: IconName, suffix: &str, cance
     };
     // The header's action look; its tooltip names it.
     header::action(cx.look, icon, label)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let st = access(s);
             let polled = if cancel {
                 st.cancel()

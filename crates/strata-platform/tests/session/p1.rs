@@ -668,29 +668,61 @@ fn in_process_payload_window_detach_capture_release_and_x11_icon() {
                 .is_some_and(|e| e.contains("unsupported"))
     );
 
-    // X11 drag icon window lives only for the drag's duration.
+    // X11 drag icon window lives only for the drag's duration. Only without a compositing manager
+    // is it clipped to its opaque pixels.
     const DND: &str = "_NET_WM_WINDOW_TYPE_DND";
     let s = Session::start();
     let d = Demo::start(&s, Display::X11, false);
     let (peer, to) = peer_beside(&s, Display::X11, &d);
     d.offer(&[Offer::text(UTF8, "icon")], &["copy"], None, Some("image"));
     peer.accept_drops(&[UTF8], &[Action::Copy], Action::Copy);
+    for composited in [true, false] {
+        if !composited {
+            peer.disown("_NET_WM_CM_S0");
+        }
+        let m = d.press(&s, "tile");
+        let (t, p) = (d.at(&s, "main", "tile", 0.5, 0.5), to.at(0.5, 0.5));
+        s.input().path(((p.0 + t.0) / 2.0, p.1));
+        d.ev(m, "drag-start");
+        let mut icon = None;
+        wait_until("icon", || {
+            icon = peer.windows_of_type(DND).into_iter().find(|w| w.mapped);
+            icon.is_some()
+        });
+        let icon = icon.unwrap();
+        assert_eq!((icon.width, icon.height), (32, 24));
+        assert_eq!(icon.shaped, !composited);
+        s.input().path(p);
+        s.input().button(false);
+        d.ev(m, "drag-end");
+        wait_until("gone", || {
+            !peer.windows_of_type(DND).iter().any(|w| w.xid == icon.xid)
+        });
+    }
+    d.quit();
+}
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn x11_drag_survives_the_source_window_losing_focus() {
+    let s = Session::start();
+    let d = Demo::start(&s, Display::X11, false);
+    let (peer, pw) = peer_beside(&s, Display::X11, &d);
+    let o = vec![Offer::text(UTF8, "hello from p1")];
+    d.offer(&o, &["copy"], None, None);
+    peer.accept_drops(&[UTF8], &[Action::Copy], Action::Copy);
     let m = d.press(&s, "tile");
-    let (t, p) = (d.at(&s, "main", "tile", 0.5, 0.5), to.at(0.5, 0.5));
-    s.input().path(((p.0 + t.0) / 2.0, p.1));
+    s.input().path(pw.at(0.5, 0.5));
     d.ev(m, "drag-start");
-    let mut icon = None;
-    wait_until("icon", || {
-        icon = peer.windows_of_type(DND).into_iter().find(|w| w.mapped);
-        icon.is_some()
+    peer.wait_event("en", |e| matches!(e, Event::DropEnter { .. }));
+    // A tag switch takes focus from the source while the button is still held.
+    s.focus(&pw);
+    d.wait(m, |v| {
+        v["ev"] == "focus" && v["window"] == "main" && v["focused"] == false
     });
-    let icon = icon.unwrap();
-    assert_eq!((icon.width, icon.height), (32, 24));
-    s.input().path(p);
+    let pm = peer.line_count();
     s.input().button(false);
-    d.ev(m, "drag-end");
-    wait_until("gone", || {
-        !peer.windows_of_type(DND).iter().any(|w| w.xid == icon.xid)
-    });
+    peer.event_since(pm, "dropped", |e| matches!(e, Event::Dropped { .. }));
+    assert_eq!(d.ev(m, "drag-end")["outcome"], "copied");
     d.quit();
 }

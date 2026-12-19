@@ -13,11 +13,9 @@ use strata_desktop::{
     keys::bindings::{DOWN, ENTER, ESCAPE_ANY, FOCUS_NEXT, FOCUS_PREVIOUS, UP},
     settings::normalized_font_family,
 };
-use strata_kit::{
-    icons::IconName,
-    look::Look,
-    typography::{font_choices, font_label_matches},
-};
+#[cfg(test)]
+use strata_kit::typography::font_choices;
+use strata_kit::{icons::IconName, look::Look, typography::font_label_matches};
 
 use super::controls::{
     ChoiceWidth, PageCtx, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET, bounded_scroll_with_bar,
@@ -27,7 +25,7 @@ use super::controls::{
 use crate::{
     App, buttons,
     commands::{self, Situation},
-    shell,
+    interface_font, shell,
     slots::Later,
 };
 
@@ -232,10 +230,7 @@ fn ensure_loaded(app: &mut App) {
             if let Some(loader) = loader {
                 return font_choices(loader());
             }
-            let raw = rune::text::installed_families()
-                .iter()
-                .map(|family| family.name().to_owned());
-            font_choices(raw)
+            interface_font::installed_choices()
         })
         .await;
         let Some(later) = weak.upgrade() else {
@@ -386,7 +381,7 @@ fn toggle_button(
         ChoiceWidth::Roomy
     };
     let toggle =
-        choice_face(look, (title, current), (width, false, is_open)).on_press_tx(toggle_popover);
+        choice_face(look, (title, current), (width, false, is_open)).on_press(toggle_popover);
     buttons::open_on_down(
         toggle,
         |app: &App| app.settings_dialog.font_picker.open,
@@ -594,7 +589,7 @@ fn build_option_row(data: &FontListData, idx: usize) -> El {
         .label(label.clone())
         .checked(selected)
         .focus_selected(is_active)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             select_font(
                 app,
                 family_for_pick.clone(),

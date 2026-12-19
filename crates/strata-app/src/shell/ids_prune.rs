@@ -48,6 +48,7 @@ fn collect_live_ids(app: &App, keep: &mut HashSet<EntryId>) {
     // Window-wide state holding EntryIds.
     app.window.worn.collect_ids(keep);
     app.clipboard.collect_ids(keep);
+    crate::shelf::collect_ids(app, keep);
 }
 
 #[cfg(test)]

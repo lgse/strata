@@ -151,7 +151,7 @@ impl<S: 'static> Dropdown<S> {
                     .color(c.text_base)
                     .a11y_hidden(),
             )
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 toggle(s, tx);
                 if opening {
                     let ring = tx.focus_visible() || tx.by_keys();
@@ -169,20 +169,22 @@ impl<S: 'static> Dropdown<S> {
             .enumerate()
             .map(|(i, label)| self.option(look, i, label));
         let close = self.on_close.clone();
-        let mut list = col()
-            .key(format!("{}-list", self.key))
-            .role("listbox")
-            .label(self.label.clone())
-            .focus_group()
-            .focus_return(&self.key)
-            .w(self.popup_width)
-            .padding(POPUP_PAD)
-            .radius(POPUP_RADIUS)
-            .fill(c.bg_deep)
-            .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.6))
-            .children(rows)
-            .modal(true, move |s: &mut S| close(s))
-            .modal_wheel_outside(true);
+        let mut list = crate::key_preview::attach_modal_key_preview(
+            col()
+                .key(format!("{}-list", self.key))
+                .role("listbox")
+                .label(self.label.clone())
+                .focus_group()
+                .focus_return(&self.key)
+                .w(self.popup_width)
+                .padding(POPUP_PAD)
+                .radius(POPUP_RADIUS)
+                .fill(c.bg_deep)
+                .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.6))
+                .children(rows)
+                .modal(true, move |s: &mut S| close(s))
+                .modal_wheel_outside(true),
+        );
         if look.glow.on {
             list = list.shadow(0.0, GLOW_BLUR, look.glow.color.alpha(0.24));
         }
@@ -245,7 +247,7 @@ impl<S: 'static> Dropdown<S> {
                     .color(check)
                     .a11y_hidden(),
             )
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 choose(s, i, tx);
                 close(s);
                 tx.focus(face.clone(), tx.focus_visible() || tx.by_keys());

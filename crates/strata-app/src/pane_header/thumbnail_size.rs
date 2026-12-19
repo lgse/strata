@@ -68,7 +68,7 @@ pub(crate) fn button(app: &App) -> El {
     let look = &app.look;
     let state = &app.pane_header.thumbnails;
     let built = header::action(look, IconName::Pictures, &state.labels.title)
-        .on_press_tx(toggle)
+        .on_press(toggle)
         .build(&look.accent_icon_kit())
         .expanded(state.open);
     buttons::on_return(BUTTON, built)
@@ -152,7 +152,10 @@ pub(crate) fn build(app: &App, frame: &mut Frame<'_, App>) {
         kind: Kind::Dialog,
         label: labels.title.clone(),
         min_width: 220.0 + 2.0 * look.space.lg,
-        stops: stops(app),
+        stops: stops(app)
+            .into_iter()
+            .map(std::borrow::Cow::Borrowed)
+            .collect(),
         own_arrows: &[SLIDER],
         listing: shell::view_focus(app),
         viewports: shell::listing_viewports(app),
@@ -227,7 +230,7 @@ fn actions(app: &App, labels: &Labels) -> El {
                     .min_w(0.0)
                     .truncate()
             })
-            .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+            .on_press(move |app: &mut App, tx: &mut Tx| {
                 close(app);
                 act(app, tx);
             })

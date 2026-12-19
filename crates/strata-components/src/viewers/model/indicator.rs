@@ -2,8 +2,10 @@
 
 use std::f32::consts::TAU;
 
-use rune::{Anim, Color, CubicBezier, Curve, Easing, El, Shape, canvas, el};
+use rune::{Anim, Color, Curve, El, Shape, canvas, el};
 use strata_kit::look::Look;
+
+use crate::viewers::ROTATION_EASING;
 
 /// The map's side, in points (Strata's 64 px drawing area).
 pub const SIZE: f32 = 64.0;
@@ -44,11 +46,7 @@ pub fn indicator(
             with_alpha(k.c.text_accent, 0.8),
         );
     let motion: Anim = if sweep && look.animations {
-        Curve::tween(
-            SWEEP,
-            Easing::CubicBezier(CubicBezier::new(0.16, 1.0, 0.3, 1.0)),
-        )
-        .into()
+        Curve::tween(SWEEP, ROTATION_EASING).into()
     } else {
         Curve::Instant.into()
     };

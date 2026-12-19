@@ -80,6 +80,8 @@ pub struct LookParams {
     pub text_scale: f32,
     /// The chosen interface family, or `None` for the app's own.
     pub font: Option<String>,
+    /// The CSS weight of regular interface text ([`typography::REGULAR_WEIGHT`] by default).
+    pub font_weight: u16,
     pub app_families: Families,
     /// Strata's "Element glow" setting: `glow.on`.
     pub element_glow: bool,
@@ -98,6 +100,7 @@ impl Default for LookParams {
             text_size: typography::TEXT_SIZE.default,
             text_scale: 1.0,
             font: None,
+            font_weight: typography::REGULAR_WEIGHT,
             app_families: fonts::families(),
             element_glow: true,
             animations: true,
@@ -167,7 +170,7 @@ fn scaled_popup_row_metrics(kit: &Kit, text_factor: f32) -> Option<PopupRowMetri
     let pad = (12.0 * text_factor.clamp(0.75, 1.5)).round();
     Some(PopupRowMetrics {
         height: (line + pad).max(1.0),
-        radius: base.radius,
+        ..base
     })
 }
 
@@ -196,7 +199,7 @@ impl Look {
     pub fn apply_params(&mut self, params: &LookParams) {
         let root = typography::root_px(params.text_size, params.text_scale);
         let text_factor = typography::factor(root);
-        typography::apply(self, root, params.font.as_deref(), &params.app_families);
+        typography::apply(self, root, params);
         // Rows are sized from the scaled ramp and icons, so this follows the type step.
         density::apply(
             self,

@@ -35,6 +35,8 @@ type Labels = HashMap<String, String>;
 pub(super) enum MediaRelease {
     EjectVolume,
     EjectMount,
+    /// Unmount every volume of the drive, then power it off (`g_drive_stop`).
+    PowerOffDrive,
     UnmountMount,
 }
 
@@ -42,6 +44,7 @@ impl MediaRelease {
     pub(super) fn shown(self) -> Release {
         match self {
             Self::EjectVolume | Self::EjectMount => Release::Eject,
+            Self::PowerOffDrive => Release::SafelyRemove,
             Self::UnmountMount => Release::Unmount,
         }
     }
@@ -64,11 +67,16 @@ pub(super) struct DeviceMenuInfo {
 }
 
 pub(super) fn release_action(
+    drive_can_power_off: bool,
     can_eject_volume: bool,
     mount_can_eject: bool,
     mount_can_unmount: bool,
 ) -> Option<MediaRelease> {
-    if can_eject_volume {
+    // Thunar's order: g_drive_stop wins when the drive can stop. GVfs never lets
+    // removable-media drives stop, so card readers and optical keep Eject.
+    if drive_can_power_off {
+        Some(MediaRelease::PowerOffDrive)
+    } else if can_eject_volume {
         Some(MediaRelease::EjectVolume)
     } else if mount_can_eject {
         Some(MediaRelease::EjectMount)
@@ -144,6 +152,21 @@ impl Devices {
         &self.rows
     }
 
+    /// Returns `(device_id, mount_root)` for every mounted, disconnectable, non-pending network share.
+    pub(super) fn disconnectable_network_shares(&self) -> Vec<(String, Location)> {
+        self.seen
+            .iter()
+            .flatten()
+            .filter_map(|seen| {
+                if !seen.network || !seen.can_disconnect || release::is_pending(&seen.ids) {
+                    return None;
+                }
+                let root = seen.root.as_ref()?.clone();
+                Some((seen.id.clone(), root))
+            })
+            .collect()
+    }
+
     fn find(&self, id: &str) -> Option<&Seen> {
         self.seen.iter().flatten().find(|seen| seen.id == id)
     }
@@ -165,21 +188,32 @@ impl Devices {
         })
     }
 
-    pub(super) fn dress(&mut self, labels: &Labels) {
+    pub(super) fn dress(&mut self, labels: &Labels, is_claimed: impl Fn(&Location) -> bool) {
         let mut live_ids = Vec::new();
         let mut shown = Vec::new();
+        let mut rows = Vec::new();
         let mut has_live_group = false;
         for group in &self.seen {
             if group.is_empty() {
                 continue;
             }
-            for (index, seen) in group.iter().enumerate() {
+            let mut emitted_in_group = false;
+            for seen in group {
                 live_ids.push(seen.ids.clone());
+                if seen.network && seen.root.as_ref().is_some_and(&is_claimed) {
+                    continue;
+                }
                 let row = device(seen, labels, release::is_pending(&seen.ids))
-                    .divider_before(has_live_group && index == 0);
+                    .divider_before(has_live_group && !emitted_in_group);
                 shown.push(row);
+                if let Some(place) = place_row(seen) {
+                    rows.push(place);
+                }
+                emitted_in_group = true;
             }
-            has_live_group = true;
+            if emitted_in_group {
+                has_live_group = true;
+            }
         }
         shown.extend(
             unmatched_pending(&live_ids)
@@ -197,7 +231,7 @@ impl Devices {
                 }),
         );
         self.shown = shown;
-        self.rows = self.seen.iter().flatten().filter_map(place_row).collect();
+        self.rows = rows;
     }
 }
 
@@ -219,7 +253,8 @@ fn device(seen: &Seen, labels: &Labels, releasing: bool) -> Device {
     if let Some(lock) = seen.lock {
         row = row.lock(lock);
     }
-    if let Some(release) = seen.release {
+    // A system mount keeps its release in the context menu and Properties only.
+    if let Some(release) = seen.release.filter(|_| !seen.system_mount) {
         row = row.release(release.shown());
     }
     row
@@ -263,6 +298,7 @@ pub(super) fn refresh(app: &mut App, tx: Option<&mut Tx>) {
     if let Some(seen) = read_listing(local_only) {
         app.sidebar.devices.seen = seen;
     }
+    app.sidebar.listed.refresh_pin_paths();
     app.sidebar.devices.generation = Some(generation);
     redress(app, tx);
 }
@@ -277,11 +313,16 @@ pub(super) fn refresh_if_stale(app: &mut App, tx: Option<&mut Tx>) -> bool {
 }
 
 /// Draws the rows again, marks the active location's row, and keeps any open device menu in sync.
-pub(super) fn redress(app: &mut App, tx: Option<&mut Tx>) {
+pub(super) fn redress(app: &mut App, mut tx: Option<&mut Tx>) {
     let labels = shell::preferences(app).device_labels.clone();
-    app.sidebar.devices.dress(&labels);
+    let local_only = app.browser.is_chooser_mode();
+    let plugins = &app.sidebar.plugins;
+    app.sidebar.devices.dress(&labels, |root| {
+        plugins.claims_network_share(root, local_only)
+    });
     app.sidebar.follow(&app.browser);
-    super::menu::devices_changed(app, tx);
+    super::menu::devices_changed(app, tx.as_deref_mut());
+    super::menu::custom_changed(app, tx);
 }
 
 struct Watch {
@@ -408,7 +449,7 @@ pub(super) fn lock(app: &mut App, id: &str) {
     }
 }
 
-/// Eject or Unmount on a device's row or context menu.
+/// Eject, Unmount or Safely Remove on a device's row or context menu.
 pub(super) fn release(app: &mut App, id: &str, tx: &mut Tx) {
     let Some(seen) = app.sidebar.devices.find(id).cloned() else {
         return;
@@ -481,6 +522,7 @@ async fn release_volume_media(
                 .eject_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
                 .await
         }
+        (MediaRelease::PowerOffDrive, _) => power_off_drive(volume.drive(), operation).await,
         (_, None) => Err(glib::Error::new(
             gio::IOErrorEnum::Failed,
             &tr("The volume is not mounted."),
@@ -500,12 +542,28 @@ async fn release_mount_media(
                 .eject_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
                 .await
         }
+        MediaRelease::PowerOffDrive => power_off_drive(mount.drive(), operation).await,
         MediaRelease::UnmountMount => {
             mount
                 .unmount_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
                 .await
         }
     }
+}
+
+async fn power_off_drive(
+    drive: Option<gio::Drive>,
+    operation: gio::MountOperation,
+) -> Result<(), glib::Error> {
+    let Some(drive) = drive else {
+        return Err(glib::Error::new(
+            gio::IOErrorEnum::Failed,
+            &tr("The drive is no longer connected."),
+        ));
+    };
+    drive
+        .stop_future(gio::MountUnmountFlags::NONE, Some(&operation))
+        .await
 }
 
 /// Opens Drive Properties for a non-network device row.
@@ -523,6 +581,7 @@ pub(super) fn open_properties(app: &mut App, id: &str, tx: &mut Tx) {
         let id = id.to_owned();
         let label = match action {
             MediaRelease::EjectVolume | MediaRelease::EjectMount => "Eject",
+            MediaRelease::PowerOffDrive => "Safely Remove",
             MediaRelease::UnmountMount => "Unmount",
         };
         crate::drive_dialogs::PropertiesRelease {
@@ -688,6 +747,7 @@ pub(super) fn seed_menu_devices_for_test(app: &mut App, items: Vec<(&str, Device
             has_properties: info.has_properties,
             network: info.network,
             can_disconnect: info.can_disconnect,
+            system_mount: false,
             source: Source::Synthetic,
         })
         .collect();

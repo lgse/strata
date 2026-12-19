@@ -32,6 +32,64 @@ PACKAGES = {
 }
 
 
+# Releases up to this one are GTK 4 builds; later ones are Rune builds.
+LAST_GTK4_RELEASE = (1, 2, 2)
+
+GTK4_DEPENDS = (
+    "bubblewrap",
+    "fontconfig",
+    "glibc>=2.39",
+    "gstreamer>=1.20",
+    "gst-plugins-base",
+    "gtk4>=4.12",
+    "gtksourceview5",
+    "gvfs",
+    "poppler-glib",
+)
+GTK4_OPTDEPENDS = (
+    "ffmpeg: video previews",
+    "ffmpegthumbnailer: video thumbnails",
+    "gst-libav: additional media format playback",
+    "gst-plugins-good: media playback in previews",
+    "gvfs-smb: SMB network locations",
+    "imagemagick: RAW image previews",
+    "libraw: RAW image previews when ImageMagick is unavailable",
+    "squashfs-tools: AppImage icon thumbnails",
+    "xdg-terminal-exec: preferred Open in Terminal launcher (AUR)",
+)
+RUNE_DEPENDS = (
+    "bubblewrap",
+    "cairo",
+    "fontconfig",
+    "gdk-pixbuf2",
+    "glib2",
+    "glibc>=2.39",
+    "gvfs",
+    "libxkbcommon",
+    "pango",
+    "poppler-glib",
+    "wayland",
+    "xdg-utils",
+)
+RUNE_OPTDEPENDS = (
+    "alsa-lib: preview sound through ALSA",
+    "ffmpeg: video previews",
+    "ffmpegthumbnailer: video thumbnails",
+    "gvfs-smb: SMB network locations",
+    "imagemagick: RAW image previews",
+    "libpulse: preview sound through PulseAudio or PipeWire",
+    "libraw: RAW image previews when ImageMagick is unavailable",
+    "libx11: X11 sessions",
+    "libxcursor: X11 sessions",
+    "libxi: X11 sessions",
+    "libxkbcommon-x11: X11 sessions",
+    "libxrandr: X11 sessions",
+    "squashfs-tools: AppImage icon thumbnails",
+    "vulkan-icd-loader: GPU rendering instead of the CPU renderer",
+    "xdg-terminal-exec: preferred Open in Terminal launcher (AUR)",
+)
+
+
 class PackagingError(ValueError):
     pass
 
@@ -123,11 +181,26 @@ def render(template: str, values: dict[str, str]) -> str:
     return rendered
 
 
+def runtime_dependencies(version: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The `depends` and `optdepends` of the toolkit that release was built with."""
+    core = release_version(version).split("-", 1)[0]
+    if tuple(int(part) for part in core.split(".")) > LAST_GTK4_RELEASE:
+        return RUNE_DEPENDS, RUNE_OPTDEPENDS
+    return GTK4_DEPENDS, GTK4_OPTDEPENDS
+
+
+def bash_array_lines(values: tuple[str, ...]) -> str:
+    return "\n".join(f"  '{value}'" for value in values)
+
+
 def package_values(
     pkgname: str, version: str, pkgrel: int, checksums: dict[str, str]
 ) -> dict[str, str]:
     package = PACKAGES[pkgname]
+    depends, optdepends = runtime_dependencies(version)
     return {
+        "DEPENDS": bash_array_lines(depends),
+        "OPTDEPENDS": bash_array_lines(optdepends),
         "PKGNAME": pkgname,
         "PKGVER": package_version(version),
         "PKGREL": str(pkgrel),

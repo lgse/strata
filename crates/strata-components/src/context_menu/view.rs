@@ -367,10 +367,10 @@ impl<S: 'static> Render<'_, S> {
         scrim = if non_modal {
             let scrim_secondary = self.on_dismiss.clone();
             scrim
-                .on_background_press_tx(move |s: &mut S, tx: &mut Tx| scrim_dismiss(s, tx))
+                .on_background_press(move |s: &mut S, tx: &mut Tx| scrim_dismiss(s, tx))
                 .on_secondary_press(move |s: &mut S, _, tx: &mut Tx| scrim_secondary(s, tx))
         } else {
-            scrim.on_press_tx(move |s: &mut S, tx: &mut Tx| scrim_dismiss(s, tx))
+            scrim.on_press(move |s: &mut S, tx: &mut Tx| scrim_dismiss(s, tx))
         };
         if let Some(handoff) = wheel_handoff {
             let scrim_wheel = self.on_dismiss.clone();
@@ -691,7 +691,7 @@ impl<S: 'static> Render<'_, S> {
                 let enterable = super::model::items(sub).any(|i| i.enabled);
                 let sub_menu = format!("{}-sub-menu", row_spec.key);
                 let (toggle, close_to) = (self.on_submenu.clone(), self.close_to.clone());
-                e.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                e.on_press(move |s: &mut S, tx: &mut Tx| {
                     if is_open && !tx.by_keys() {
                         close_to(s, at.len() - 1);
                     } else {
@@ -704,7 +704,7 @@ impl<S: 'static> Render<'_, S> {
             }
             None => {
                 let select = self.on_select.clone();
-                e.on_press_tx(move |s: &mut S, tx: &mut Tx| select(s, &at, tx))
+                e.on_press(move |s: &mut S, tx: &mut Tx| select(s, &at, tx))
             }
         }
     }
@@ -721,7 +721,7 @@ fn surface_shield(prefix: &str) -> El {
         .a11y_hidden()
         .cursor(rune::Cursor::Default)
         .preserve_focus_on_press(true)
-        .on_press_tx_any(|tx| tx.live_only())
+        .on_press(rune::TxHandler::any(|tx| tx.live_only()))
 }
 
 /// Pinned non-scrolling header block rendered above the menu's scroll viewport: GTK's
@@ -783,7 +783,7 @@ fn header_line_style(look: &Look, index: usize) -> (TextStyle, rune::Color) {
         (title, kit.c.text_accent)
     } else {
         let summary = TextStyle {
-            weight: 400.0,
+            weight: kit.ty.ui.weight,
             ..line
         };
         (summary, kit.c.text_faint)

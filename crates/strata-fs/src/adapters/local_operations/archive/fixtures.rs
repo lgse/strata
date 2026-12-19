@@ -6,7 +6,7 @@ use super::{
     extraction::ArchiveOutcome,
 };
 use crate::{
-    model::{EntryKind, FileEntry, Location, MetadataValue},
+    model::{ArchiveCompression, ArchiveLayout, EntryKind, FileEntry, Location, MetadataValue},
     services::{ArchiveFormat, TransferReport},
 };
 use std::{
@@ -166,6 +166,15 @@ pub fn write_compression_fixture(
             &cancelled,
         ),
         ArchiveFormat::Rar => return Err("RAR compression is not supported".to_owned()),
+        ArchiveFormat::TarXz
+        | ArchiveFormat::TarZst
+        | ArchiveFormat::TarBz2
+        | ArchiveFormat::Gz
+        | ArchiveFormat::Xz
+        | ArchiveFormat::Zst
+        | ArchiveFormat::Bz2 => {
+            return Err("compression fixture format is not supported".to_owned());
+        }
     }
     .map_err(|error| error.to_string())?;
     Ok(progress.load(Ordering::Relaxed))
@@ -214,37 +223,59 @@ fn append_raw_tar_entry<W: Write>(
     Ok(())
 }
 
+pub(super) fn compress_bytes(
+    contents: &[u8],
+    compression: ArchiveCompression,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    Ok(match compression {
+        ArchiveCompression::None => contents.to_vec(),
+        ArchiveCompression::Gzip => {
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(contents)?;
+            encoder.finish()?
+        }
+        ArchiveCompression::Xz => {
+            let mut encoder =
+                lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(1))?;
+            encoder.write_all(contents)?;
+            encoder.finish()?
+        }
+        ArchiveCompression::Zstd => zstd::stream::encode_all(Cursor::new(contents), 1)?,
+        ArchiveCompression::Bzip2 => {
+            let mut encoder =
+                bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+            encoder.write_all(contents)?;
+            encoder.finish()?
+        }
+    })
+}
+
 pub(super) fn write_tar(
     path: &Path,
     name: &str,
     contents: &[u8],
-    gzip: bool,
+    compression: ArchiveCompression,
 ) -> Result<(), Box<dyn Error>> {
-    write_tar_entries(path, &[(tar::EntryType::Regular, name, contents)], gzip)
+    write_tar_entries(
+        path,
+        &[(tar::EntryType::Regular, name, contents)],
+        compression,
+    )
 }
 
 pub(super) fn write_tar_entries(
     path: &Path,
     entries: &[(tar::EntryType, &str, &[u8])],
-    gzip: bool,
+    compression: ArchiveCompression,
 ) -> Result<(), Box<dyn Error>> {
-    let file = fs::File::create(path)?;
-    if gzip {
-        let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
-            file,
-            flate2::Compression::default(),
-        ));
-        for (entry_type, name, contents) in entries {
-            append_raw_tar_entry(&mut builder, *entry_type, name, contents)?;
-        }
-        builder.into_inner()?.finish()?;
-    } else {
-        let mut builder = tar::Builder::new(file);
-        for (entry_type, name, contents) in entries {
-            append_raw_tar_entry(&mut builder, *entry_type, name, contents)?;
-        }
-        builder.finish()?;
+    let mut builder = tar::Builder::new(Vec::new());
+    for (entry_type, name, contents) in entries {
+        append_raw_tar_entry(&mut builder, *entry_type, name, contents)?;
     }
+    builder.finish()?;
+    let tar = builder.into_inner()?;
+    fs::write(path, compress_bytes(&tar, compression)?)?;
     Ok(())
 }
 
@@ -418,12 +449,13 @@ pub(super) fn write_members(
     format: ArchiveFormat,
     members: &[FixtureMember<'_>],
 ) -> Result<(), Box<dyn Error>> {
-    match format {
-        ArchiveFormat::Zip => write_zip_members(path, members),
-        ArchiveFormat::Tar => write_tar_members(path, members, false),
-        ArchiveFormat::TarGz => write_tar_members(path, members, true),
-        ArchiveFormat::SevenZ => write_7z_members(path, members),
-        ArchiveFormat::Rar => Err("RAR fixtures cannot be written".into()),
+    match format.layout() {
+        ArchiveLayout::Zip => write_zip_members(path, members),
+        ArchiveLayout::Tar(compression) => write_tar_members(path, members, compression),
+        ArchiveLayout::SevenZ => write_7z_members(path, members),
+        ArchiveLayout::Rar | ArchiveLayout::Single(_) => {
+            Err("single-file or RAR fixtures cannot be written as archives".into())
+        }
     }
 }
 
@@ -533,21 +565,13 @@ fn append_tar_members<W: Write>(
 fn write_tar_members(
     path: &Path,
     members: &[FixtureMember<'_>],
-    gzip: bool,
+    compression: ArchiveCompression,
 ) -> Result<(), Box<dyn Error>> {
-    let file = fs::File::create(path)?;
-    if gzip {
-        let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
-            file,
-            flate2::Compression::default(),
-        ));
-        append_tar_members(&mut builder, members)?;
-        builder.into_inner()?.finish()?;
-    } else {
-        let mut builder = tar::Builder::new(file);
-        append_tar_members(&mut builder, members)?;
-        builder.finish()?;
-    }
+    let mut builder = tar::Builder::new(Vec::new());
+    append_tar_members(&mut builder, members)?;
+    builder.finish()?;
+    let tar = builder.into_inner()?;
+    fs::write(path, compress_bytes(&tar, compression)?)?;
     Ok(())
 }
 

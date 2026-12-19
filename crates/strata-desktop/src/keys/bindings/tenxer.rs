@@ -78,10 +78,20 @@ catalog! {
         ACTIONS_COMPRESS: Command "actions.compress" step(Actions) = Binding::plain(Key::c);
         ACTIONS_EXTRACT: Command "actions.extract" step(Actions) = Binding::plain(Key::e);
         ACTIONS_EXTRACT_TO: Command "actions.extract_to" step(Actions) = Binding::shift(Key::e);
+        ACTIONS_SIZE: Command "actions.size" step(Actions) = Binding::plain(Key::s);
         ACTIONS_FOLDER: Command "actions.folder" step(Actions) = Binding::plain(Key::period);
         ACTIONS_NUMBERS: Digits = Digits::after(ACTIONS.shown(), 9, true);
         ACTIONS_FOLDER_NUMBERS: Digits =
             Digits::after_chord(ACTIONS.shown(), ACTIONS_FOLDER.shown(), 9, true);
+
+        SHELF: Command "shelf" trigger(Shelf) = Binding::plain(Key::b);
+        SHELF_ADD: Command "shelf.add" step(Shelf) = Binding::plain(Key::b);
+        SHELF_COPY_HERE: Command "shelf.copy_here" step(Shelf) = Binding::plain(Key::p);
+        SHELF_MOVE_HERE: Command "shelf.move_here" step(Shelf) = Binding::plain(Key::m);
+        SHELF_COPY_TO: Command "shelf.copy_to" step(Shelf) = Binding::shift(Key::c);
+        SHELF_MOVE_TO: Command "shelf.move_to" step(Shelf) = Binding::shift(Key::m);
+        SHELF_ENTER: Command "shelf.enter" step(Shelf) = Binding::plain(Key::l);
+        SHELF_EMPTY: Command "shelf.empty" step(Shelf) = Binding::shift(Key::x);
 
         TAB_CHORD: Command "tabs" trigger(Tabs) = Binding::plain(Key::t);
         TAB_CHORD_NEW: Command "tabs.new" step(Tabs) = Binding::plain(Key::n);

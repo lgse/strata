@@ -106,7 +106,7 @@ pub(crate) struct Held {
     /// The browser's events outran what is held: they were dropped, and the view is rebuilt.
     outran: bool,
     #[cfg_attr(
-        not(feature = "qa"),
+        not(any(test, feature = "qa")),
         expect(dead_code, reason = "only the QA backend's invariant reads it")
     )]
     since: u64,
@@ -158,7 +158,7 @@ impl Held {
         self.outran
     }
 
-    #[cfg(feature = "qa")]
+    #[cfg(any(test, feature = "qa"))]
     pub(crate) fn accounted(&self, (queued, waiting): (u64, u64)) -> bool {
         let kept = self.updates.len() as u64 + self.dropped == self.routed;
         kept && queued == self.since + self.routed + waiting
@@ -276,7 +276,7 @@ impl Tabs {
     }
 
     /// The hidden tabs, each with what is held for it.
-    #[cfg(feature = "qa")]
+    #[cfg(any(test, feature = "qa"))]
     pub(crate) fn held(&self) -> impl Iterator<Item = (TabKey, &Held)> {
         self.parked.iter().map(|(key, parked)| (*key, &parked.held))
     }
@@ -290,6 +290,40 @@ pub(crate) fn parked_outran(app: &App, key: TabKey) -> bool {
         .iter()
         .find(|(parked, _)| *parked == key)
         .is_some_and(|(_, parked)| parked.held.outran())
+}
+
+pub(crate) fn clear_parked_plugin_sorts(app: &mut App) {
+    for (_, parked) in &mut app.window.tabs.parked {
+        if let Some(sort) = parked.parts.sort.as_mut() {
+            sort.clear_parked_plugin_sorts();
+        }
+        if let Some(list) = parked.parts.list.as_mut() {
+            list.single.pane.clear_plugin_sorts_parked();
+        }
+        if let Some(icons) = parked.parts.icons.as_mut() {
+            icons.single.pane.clear_plugin_sorts_parked();
+        }
+        if let Some(columns) = parked.parts.columns.as_mut() {
+            columns.clear_plugin_sorts_parked();
+        }
+    }
+}
+
+pub(crate) fn clear_parked_plugin_sort_for(app: &mut App, plugin_id: &str) {
+    for (_, parked) in &mut app.window.tabs.parked {
+        if let Some(sort) = parked.parts.sort.as_mut() {
+            sort.remove_parked_plugin(plugin_id);
+        }
+        if let Some(list) = parked.parts.list.as_mut() {
+            list.single.pane.clear_plugin_sorts_for_parked(plugin_id);
+        }
+        if let Some(icons) = parked.parts.icons.as_mut() {
+            icons.single.pane.clear_plugin_sorts_for_parked(plugin_id);
+        }
+        if let Some(columns) = parked.parts.columns.as_mut() {
+            columns.clear_plugin_sorts_for_parked(plugin_id);
+        }
+    }
 }
 
 /// The tabs, in the strip's order.

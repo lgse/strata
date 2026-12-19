@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::path::Path;
+
 use rune::Tx;
 use strata_components::progress_dock::Notice;
 use strata_core::{
@@ -35,6 +37,18 @@ pub(super) fn cancelled_summary(completed: usize, failed: usize, not_attempted: 
 
 fn display_name(location: &Location) -> String {
     shown_name(&location.file_name().unwrap_or_default())
+}
+
+fn display_saved_name(saved_as: &Location, requested: &Location) -> String {
+    if let (Some(saved), Some(parent)) = (
+        saved_as.native_path(),
+        requested.native_path().and_then(Path::parent),
+    ) && let Ok(relative) = saved.strip_prefix(parent)
+        && !relative.as_os_str().is_empty()
+    {
+        return shown_name(relative.as_os_str());
+    }
+    display_name(saved_as)
 }
 
 fn rename_heading(cause: RenameCause, single: bool) -> String {
@@ -106,8 +120,8 @@ fn kept_still_open(name: &str, folder: &str, holder: &Option<Holder>) -> String 
     }
 }
 
-fn kept_failure_line(name: &str, folder: &str, cause: &KeptCause) -> Option<String> {
-    match cause {
+fn kept_failure_line(item: &KeptItem, name: &str, folder: &str) -> Option<String> {
+    match &item.cause {
         KeptCause::Undeletable(error) => Some(
             rust_i18n::t!(
                 "Could not delete “%{name}”: %{error}",
@@ -129,7 +143,7 @@ fn kept_failure_line(name: &str, folder: &str, cause: &KeptCause) -> Option<Stri
         KeptCause::NameNotRestored { saved_as, error } => Some(
             rust_i18n::t!(
                 "“%{new_name}” could not be renamed back to “%{name}”: %{error}",
-                new_name = display_name(saved_as),
+                new_name = display_saved_name(saved_as, &item.location),
                 name = name,
                 error = error
             )
@@ -146,7 +160,7 @@ fn kept_line(item: &KeptItem, in_trash: bool) -> String {
         .parent()
         .map(|parent| display_name(&parent))
         .unwrap_or_default();
-    if let Some(line) = kept_failure_line(&name, &folder, &item.cause) {
+    if let Some(line) = kept_failure_line(item, &name, &folder) {
         return line;
     }
     match &item.cause {

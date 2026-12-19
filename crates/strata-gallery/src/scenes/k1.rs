@@ -280,7 +280,7 @@ fn picker(g: &Gallery, look: &Look) -> El {
             .radius(kit.radius.md)
             .hover(kit.c.hover)
             .press(kit.c.pressed)
-            .on_press_tx(move |g: &mut Gallery, tx: &mut Tx| show(g, shown, tx))
+            .on_press(move |g: &mut Gallery, tx: &mut Tx| show(g, shown, tx))
             .child(
                 text(name.to_owned())
                     .font(kit.ty.ui_compact)
@@ -726,7 +726,7 @@ fn tally(dir: &Path) -> io::Result<Tally> {
 
 fn code(look: &Look) -> El {
     let kit = &look.kit;
-    let found = rune_kit::syntax::highlight(Some("rust"), CODE);
+    let found = rune_kit::syntax::Highlighter::builtin().highlight(Some("rust"), CODE);
     let spans = look.syntax.spans(&found, 0);
     col()
         .key("k1-code")

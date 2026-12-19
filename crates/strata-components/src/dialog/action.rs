@@ -1175,7 +1175,7 @@ fn title_font(look: &Look) -> TextStyle {
 }
 
 fn subtitle_font(look: &Look) -> TextStyle {
-    header_font(look, 0.82, 400.0)
+    header_font(look, 0.82, look.kit.ty.ui.weight)
 }
 
 /// GTK's close button: a clear 36 px square with the accent cross, washed on hover.
@@ -1198,7 +1198,7 @@ fn close_button<S: 'static>(look: &Look, label: String, dismiss: Handler<S>) -> 
                 .color(c.icon_accent)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
+        .on_press(move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
 }
 
 fn subtitle_el(key: &str, sub: &str, look: &Look, expose: bool) -> El {

@@ -18,19 +18,29 @@ pub enum Via {
 pub enum Section {
     Pinned,
     Devices,
+    /// A section the user made, by the host's id for it: its pins list like PINNED's.
+    Custom(u32),
 }
 
 impl Section {
-    pub(crate) fn id(self) -> &'static str {
+    pub(crate) fn id(self) -> String {
         match self {
-            Section::Pinned => "pinned",
-            Section::Devices => "devices",
+            Section::Pinned => "pinned".into(),
+            Section::Devices => "devices".into(),
+            Section::Custom(id) => format!("custom-{id}"),
         }
+    }
+
+    /// The heading's key under the sidebar's `key`.
+    pub fn heading_key(self, key: &str) -> String {
+        format!("{key}-heading-{}", self.id())
     }
 }
 
+/// A place between two pins of `section`, or at either end of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Gap {
+    pub section: Section,
     pub index: usize,
     pub before: Option<String>,
     pub after: Option<String>,
@@ -41,8 +51,8 @@ pub struct Gap {
 pub enum DropSite {
     /// The sidebar outside any target: the drag is over the sidebar.
     Background,
-    /// A pin gap, by its full-list index.
-    Gap(usize),
+    /// A pin gap, by its section and its index in the section's full list.
+    Gap(Section, usize),
     /// A row's body.
     Item(ItemId),
 }
@@ -63,16 +73,28 @@ pub enum SidebarIntent {
         item: Option<ItemId>,
         point: PointerPress,
     },
+    /// A secondary press on a section's heading.
+    SectionMenu {
+        section: Section,
+        point: PointerPress,
+    },
     MovePlace {
         from: usize,
         to: usize,
         landing: Landing,
     },
     MovePin {
+        /// PINNED, or the section the user made that the pin moved within.
+        section: Section,
         id: String,
         from: usize,
         to: usize,
         landing: Landing,
+    },
+    /// A pin dragged out of its section was dropped at `gap`, among another section's pins.
+    MovePinAcross {
+        item: ItemId,
+        gap: Gap,
     },
     PinHover {
         serial: u64,
@@ -98,6 +120,15 @@ pub enum SidebarIntent {
     Unlock(String),
     /// Lock an encrypted device.
     Lock(String),
+    /// The context menu of a host-contributed section's heading.
+    ContributedMenu {
+        id: String,
+        point: PointerPress,
+    },
+    ContributedToggled {
+        id: String,
+        collapsed: bool,
+    },
     SectionToggled {
         section: Section,
         collapsed: bool,
@@ -113,6 +144,8 @@ pub enum SidebarIntent {
     RowDragMove {
         item: ItemId,
         landing: Option<Landing>,
+        /// Where a pin held outside its own section would land among another's pins.
+        across: Option<Gap>,
         at: [f32; 2],
     },
     RowDragEnd {

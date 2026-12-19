@@ -53,6 +53,7 @@ fn pipe_safe_writer_and_extracted_crate_filters() {
         ("strata_preview::sandbox::media", Level::INFO, true),
         ("strata_core::storage", Level::INFO, true),
         ("strata_fs::sandbox::browser", Level::DEBUG, true),
+        ("strata_luau::sandbox::browser", Level::DEBUG, true),
     ] {
         assert_eq!(
             targets.would_enable(target, &level),

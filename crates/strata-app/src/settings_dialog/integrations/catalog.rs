@@ -183,7 +183,7 @@ fn filter_chip(look: &Look, category: Option<Category>, count: usize, active: bo
                 .color(c.text_muted)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, _| select_category(app, category));
+        .on_press(move |app: &mut App| select_category(app, category));
     buttons::on_return(
         format!(
             "integration-filter-{}",
@@ -402,7 +402,7 @@ fn requirements_toggle(
         .focusable(true)
         .focus_ring(2.0, -2.0, kit.alpha(c.border_focus, 0.50))
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |app: &mut App, _| toggle_requirements(app, toggle_id.clone()));
+        .on_press(move |app: &mut App| toggle_requirements(app, toggle_id.clone()));
     if let Some(met) = met {
         btn = btn.description(tr(if met {
             "All requirements are met."

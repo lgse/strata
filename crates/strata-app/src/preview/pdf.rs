@@ -8,7 +8,6 @@ use strata_components::pdf_view::{
     RenderRequest, TextLayer, Ticket,
 };
 use strata_core::{i18n::tr, model::FileEntry};
-use strata_desktop::keys::{Modifiers, bindings::PDF_ZOOM_RESET};
 use strata_fs::services::{
     LoadHandle, MediaPreviewSize, PdfTextIndex, PdfTextLayer, Preview, PreviewContent,
     PreviewEvent, PreviewRequest, PreviewRequestId,
@@ -18,10 +17,7 @@ use super::{
     load::TEXT_BYTE_LIMIT,
     viewer::{self, Viewer},
 };
-use crate::{
-    App,
-    commands::{Action, Call, Keys, Outcome, Situation, Stage},
-};
+use crate::App;
 
 /// Key of the PDF viewer inside the preview drawer.
 pub(crate) const PDF_KEY: &str = "preview-pdf";
@@ -191,32 +187,11 @@ pub(super) fn build_view(app: &App, cx: &mut Cx<App>) -> El {
     PdfView::new(pdf_ref, pdf_mut)
         .labels(labels())
         .open_button(!app.browser.is_chooser_mode())
-        // The key map's reset is [`RESET`]'s, at the window's stage.
+        // The key map's reset is `keys::ZOOM_RESET`'s, at the window's stage.
         .reset_key(|_| false)
         .on_intent(on_intent)
         .build(app, &app.look, cx)
         .no_focus_ring()
-}
-
-pub(super) const RESET: Action<App> = Action::new("preview-pdf-reset", reset_zoom)
-    .command(PDF_ZOOM_RESET)
-    .keys(&[Keys::at(
-        Stage::ZoomShortcut,
-        &[PDF_ZOOM_RESET.ignoring(Modifiers::empty())],
-    )
-    .when(in_pages)]);
-
-fn in_pages(app: &App, at: &Situation) -> bool {
-    matches!(app.preview.viewer, Viewer::Pdf(_)) && at.within(PDF_KEY)
-}
-
-fn reset_zoom(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
-    let Viewer::Pdf(pdf) = &mut app.preview.viewer else {
-        return Outcome::Declined;
-    };
-    pdf.state.reset_zoom(tx);
-    crate::tenxer::cancel_chord(app);
-    Outcome::Ran
 }
 
 fn on_intent(app: &mut App, intent: PdfIntent, tx: &mut Tx) {
@@ -390,6 +365,7 @@ fn page_request(pdf: &mut PdfViewer, asked: &RenderRequest) -> PreviewRequest {
         render_document: false,
         pdf_page: i32::try_from(asked.page).unwrap_or(i32::MAX),
         media_size,
+        image_edge: None,
         model_palette: Default::default(),
         model_view: Default::default(),
         archive_password: None,

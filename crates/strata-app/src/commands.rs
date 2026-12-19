@@ -28,12 +28,11 @@ mod owners;
 mod press;
 
 use alias::SyntheticAliases;
-pub(crate) use alias::key_preview;
 use heard::{Asked, Heard, Span, Stamp, span};
 pub(crate) use menu_key::view_keys;
 pub(crate) use owners::{Holds, Situation};
 use owners::{Reach, reach};
-#[cfg(any(test, feature = "qa"))]
+#[cfg(feature = "qa")]
 pub(crate) use press::{Origin, XKey};
 
 macro_rules! stages {
@@ -362,28 +361,52 @@ struct Offer<'a> {
     span: Span,
 }
 
-fn walk(app: &mut App, offer: &Offer<'_>, tx: &mut Tx) -> Outcome {
-    let Offer {
-        press,
-        event,
-        at,
-        span,
-    } = *offer;
+fn cancel_stale_chord(app: &mut App, at: &Situation) {
+    if crate::tenxer::has_armed_chord(app) && !at.keeps_armed_chord() {
+        crate::tenxer::cancel_chord(app);
+    }
+}
+
+/// Runs ahead of native widgets and modal handlers, so a key they consume still cancels a stale
+/// chord and an unclaimed structural alias is translated first.
+pub(crate) fn key_preview(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::tenxer::has_armed_chord(app) {
+        cancel_stale_chord(app, &Situation::of(app, tx));
+    }
+    alias::key_preview(app, event, tx)
+}
+
+fn run_stage(app: &mut App, offer: &Offer<'_>, stage: Stage, tx: &mut Tx) -> Outcome {
     let key = Call {
         on: On::Focus,
-        press: Some(press),
-        event: Some(event),
+        press: Some(offer.press),
+        event: Some(offer.event),
     };
-    for stage in Stage::ALL.iter().filter(|stage| span.has(**stage)) {
-        for (part, action) in reading(app, press, at, *stage) {
-            let outcome = match reach(at, *stage, part) {
-                Reach::Cut => Outcome::Declined,
-                Reach::Taken => Outcome::Ran,
-                Reach::Runs => call(app, action, &key, tx),
-            };
-            if outcome != Outcome::Declined {
-                return outcome;
-            }
+    for (part, action) in reading(app, offer.press, offer.at, stage) {
+        let outcome = match reach(offer.at, stage, part) {
+            Reach::Cut => Outcome::Declined,
+            Reach::Taken => Outcome::Ran,
+            Reach::Runs => call(app, action, &key, tx),
+        };
+        if outcome == Outcome::Ran && stage < Stage::TenxerKeys {
+            crate::tenxer::cancel_chord(app);
+        }
+        if outcome != Outcome::Declined {
+            return outcome;
+        }
+    }
+    Outcome::Declined
+}
+
+fn walk(app: &mut App, offer: &Offer<'_>, tx: &mut Tx) -> Outcome {
+    for stage in Stage::ALL
+        .iter()
+        .copied()
+        .filter(|stage| offer.span.has(*stage))
+    {
+        let outcome = run_stage(app, offer, stage, tx);
+        if outcome != Outcome::Declined {
+            return outcome;
         }
     }
     Outcome::Declined
@@ -407,6 +430,7 @@ pub(crate) fn read_pressed_logically(event: &KeyEvent) -> KeyPress {
 
 fn hear(app: &mut App, event: &KeyEvent, heard: Heard, tx: &mut Tx) -> bool {
     let at = Situation::of(app, tx);
+    cancel_stale_chord(app, &at);
     let stamp = Stamp::of(event, &at, tx);
     let early = shell::live_keys(app).asked.early_for(&stamp);
     let Some(span) = span(&at, heard, early) else {
@@ -473,7 +497,7 @@ pub(crate) fn from_element(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool
 }
 
 pub(crate) fn on_key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
-    dispatch_with_preview_wake(app, event, Heard::Window, tx) || alias::key_preview(app, event, tx)
+    dispatch_with_preview_wake(app, event, Heard::Window, tx) || key_preview(app, event, tx)
 }
 
 #[cfg(test)]

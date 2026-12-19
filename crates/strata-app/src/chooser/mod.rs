@@ -8,9 +8,11 @@ pub(crate) mod image_conversion;
 mod keys;
 pub(crate) use keys::{declines_key, handoff_in_view, refuse_key};
 pub(crate) mod options;
+mod path_input;
 mod select;
 pub(crate) mod source;
 pub(crate) mod state;
+mod suggest;
 pub(crate) mod tenxer;
 mod view;
 
@@ -181,7 +183,13 @@ impl Part for Chooser {
                 BrowserEvent::FocusChanged { .. }
                 | BrowserEvent::SelectionSetChanged { .. }
                 | BrowserEvent::SelectionSynced { .. } => {
-                    heard.then(|app: &mut App, _: &mut Tx| state::update_selected_filename(app));
+                    heard.then(|app: &mut App, _: &mut Tx| {
+                        let filled = state::update_selected_filename(app);
+                        suggest::moved(app) || filled
+                    });
+                }
+                BrowserEvent::NavigationStarting { .. } | BrowserEvent::Reset => {
+                    heard.then(|app: &mut App, _: &mut Tx| suggest::moved(app));
                 }
                 _ => {}
             }

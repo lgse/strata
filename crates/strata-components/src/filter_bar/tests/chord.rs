@@ -4,15 +4,33 @@ use rune::{Chord, Cx, El, Env, Key, KeyEvent, Modifier, Mods, Runtime, Tx, col, 
 use strata_kit::look::{Look, LookParams};
 
 use crate::filter_bar::chord::{
-    self, ChordMap, ChordOption, ChordOutcome, ChordState, option_key, panel_key,
+    self, ChordMap, ChordOption, ChordOutcome, ChordState, PanelRoom, TrailingPane, option_key,
+    panel_key,
 };
 
 const CHORD_KEY: &str = "footer-chord";
+
+const PANE_KEY: &str = "trailing-pane";
+const PANE_WIDTH: f32 = 320.0;
 
 struct Scene {
     look: Look,
     chord: ChordState<()>,
     viewport_width: Option<f32>,
+    /// Whether a pane stands on the trailing edge, above the footer.
+    pane: bool,
+}
+
+impl Scene {
+    fn room(&self) -> PanelRoom<'static> {
+        PanelRoom {
+            viewport_width: self.viewport_width,
+            beside: self.pane.then_some(TrailingPane {
+                key: PANE_KEY,
+                width: PANE_WIDTH,
+            }),
+        }
+    }
 }
 
 fn look_for(text_size: u16) -> Look {
@@ -24,7 +42,7 @@ fn look_for(text_size: u16) -> Look {
 
 fn mount(scene: Scene, vp: (f32, f32)) -> Runtime<Scene> {
     fn view(s: &Scene, _: &mut Cx<Scene>) -> El {
-        let layer: Vec<_> = chord::panel_in(&s.look, CHORD_KEY, &s.chord, s.viewport_width)
+        let layer: Vec<_> = chord::panel_in(&s.look, CHORD_KEY, &s.chord, s.room())
             .into_iter()
             .collect();
         let footer = row()
@@ -35,11 +53,15 @@ fn mount(scene: Scene, vp: (f32, f32)) -> Runtime<Scene> {
             .items_center()
             .child(el().grow(1.0))
             .children(chord::pill(&s.look, CHORD_KEY, &s.chord));
-        let body = col()
+        let mut content = row()
             .w_full()
-            .h_full()
-            .child(el().w_full().grow(1.0).min_h(0.0))
-            .child(footer);
+            .grow(1.0)
+            .min_h(0.0)
+            .child(el().grow(1.0).h_full());
+        if s.pane {
+            content = content.child(el().key(PANE_KEY).w(PANE_WIDTH).h_full());
+        }
+        let body = col().w_full().h_full().child(content).child(footer);
         rune_kit::root(body, layer)
     }
     let mut rt = Runtime::new(scene, view, vp, Env::new(true, 1.0));
@@ -149,6 +171,7 @@ fn chord_routing_and_responsive_panel_layout() {
             look: look_for(33),
             chord,
             viewport_width: Some(1200.0),
+            pane: false,
         },
         (1200.0, 760.0),
     );
@@ -182,6 +205,7 @@ fn chord_routing_and_responsive_panel_layout() {
             look: look_for(33),
             chord,
             viewport_width: Some(1200.0),
+            pane: false,
         },
         (1200.0, 760.0),
     );
@@ -212,4 +236,34 @@ fn chord_routing_and_responsive_panel_layout() {
         rt.frame(1.0 / 60.0);
     }
     assert!(rt.presented(&last).unwrap().0[1] < before - 10.0);
+}
+
+#[test]
+fn the_panel_stands_beside_a_trailing_pane_instead_of_over_it() {
+    let overlaps = |a: [f32; 4], b: [f32; 4]| {
+        a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+    };
+    // The second window is too narrow for two columns of steps beside the pane.
+    for viewport in [(1200.0, 760.0), (560.0, 480.0)] {
+        let mut chord = ChordState::new();
+        chord.arm(ChordMap {
+            mark: "b-".into(),
+            name: "Keys after b".into(),
+            options: (0..9)
+                .map(|i| ChordOption::mention(format!("{i}"), format!("A long enough step {i}")))
+                .collect(),
+        });
+        let rt = mount(
+            Scene {
+                look: Look::fallback(true),
+                chord,
+                viewport_width: Some(viewport.0),
+                pane: true,
+            },
+            viewport,
+        );
+        let panel = rect_of(&rt, &panel_key(CHORD_KEY));
+        assert_in_x(panel, rect_of(&rt, &option_key(CHORD_KEY, 8)), viewport.0);
+        assert!(!overlaps(panel, rect_of(&rt, PANE_KEY)), "{viewport:?}");
+    }
 }

@@ -2,7 +2,8 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    fs, io,
+    fs,
+    io::{self, Write},
     panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
@@ -11,12 +12,15 @@ use std::{
 
 use futures_channel::oneshot;
 
-use super::{FileStamp, file_stamp};
+use super::{FileStamp, LinkPolicy, file_stamp};
 use crate::util::ui_thread;
 
 const EXIT_FLUSH_WAIT: Duration = Duration::from_secs(10);
 
 type Job = Box<dyn FnOnce() + Send>;
+
+#[cfg(test)]
+type DiskOpHook = Box<dyn FnOnce(&Path) + Send>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Policy {
@@ -24,15 +28,42 @@ pub enum Policy {
     Config,
 }
 
+impl Policy {
+    fn link_policy(self) -> LinkPolicy {
+        match self {
+            Self::State => LinkPolicy::Reject,
+            Self::Config => LinkPolicy::FollowUserOwned,
+        }
+    }
+}
+
+fn apply_save(
+    path: &Path,
+    contents: Option<Vec<u8>>,
+    policy: Policy,
+) -> io::Result<Option<FileStamp>> {
+    match contents {
+        Some(contents) => {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            super::atomic_write_with(path, policy.link_policy(), |file| file.write_all(&contents))
+                .map(Some)
+        }
+        None => super::remove_with(path, policy.link_policy()).map(|()| None),
+    }
+}
+
 type Produce = Box<dyn FnOnce() -> io::Result<Vec<u8>> + Send>;
 
 /// Also returns a lock the writer holds until the file has been replaced.
-type ProduceLocked = Box<dyn FnOnce() -> io::Result<(Vec<u8>, Option<fs::File>)> + Send>;
+type ProduceLocked = Box<dyn FnOnce(&Path) -> io::Result<(Vec<u8>, Option<fs::File>)> + Send>;
+type OnWritten = Box<dyn FnOnce(&Path, FileStamp) + Send>;
 
 enum Contents {
     Bytes(Vec<u8>),
     Produced(Produce),
-    ProducedLocked(ProduceLocked),
+    ProducedLocked(ProduceLocked, OnWritten),
     Removed,
 }
 
@@ -45,15 +76,32 @@ struct Save {
 
 enum Task {
     Run(Job),
-    Save(PathBuf),
+    Save { path: PathBuf, save: Save },
 }
 
 #[derive(Default)]
 struct Queue {
     tasks: VecDeque<Task>,
-    saves: HashMap<PathBuf, Save>,
     running: bool,
     submitted: u64,
+}
+
+impl Queue {
+    /// Finds a pending save for `path` that can absorb a newer save without
+    /// reordering across any intervening `Task::Run` barrier.
+    fn pending_save(&mut self, path: &Path) -> Option<&mut Save> {
+        for task in self.tasks.iter_mut().rev() {
+            match task {
+                Task::Run(_) => return None,
+                Task::Save {
+                    path: existing,
+                    save,
+                } if existing == path => return Some(save),
+                Task::Save { .. } => {}
+            }
+        }
+        None
+    }
 }
 
 pub struct Writer {
@@ -61,6 +109,8 @@ pub struct Writer {
     wake: Condvar,
     idle: Condvar,
     known: Mutex<HashMap<PathBuf, FileStamp>>,
+    #[cfg(test)]
+    after_disk_op: Mutex<Option<DiskOpHook>>,
 }
 
 impl Writer {
@@ -70,6 +120,8 @@ impl Writer {
             wake: Condvar::new(),
             idle: Condvar::new(),
             known: Mutex::default(),
+            #[cfg(test)]
+            after_disk_op: Mutex::default(),
         }));
         std::thread::Builder::new()
             .name(name.to_owned())
@@ -85,26 +137,21 @@ impl Writer {
     fn work(&self) {
         let mut queue = self.lock();
         loop {
-            let task = match queue.tasks.pop_front() {
-                Some(Task::Run(job)) => job,
-                Some(Task::Save(path)) => {
-                    let Some(save) = queue.saves.remove(&path) else {
-                        continue;
-                    };
-                    Box::new(move || self.write(&path, save)) as Box<dyn FnOnce() + Send + '_>
-                }
-                None => {
-                    self.idle.notify_all();
-                    queue = self
-                        .wake
-                        .wait(queue)
-                        .unwrap_or_else(PoisonError::into_inner);
-                    continue;
-                }
+            let Some(task) = queue.tasks.pop_front() else {
+                self.idle.notify_all();
+                queue = self
+                    .wake
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner);
+                continue;
             };
             queue.running = true;
             drop(queue);
-            if std::panic::catch_unwind(AssertUnwindSafe(task)).is_err() {
+            let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| match task {
+                Task::Run(job) => job(),
+                Task::Save { path, save } => self.write(&path, save),
+            }));
+            if outcome.is_err() {
                 tracing::error!("a settings file job panicked");
             }
             queue = self.lock();
@@ -114,31 +161,33 @@ impl Writer {
 
     fn write(&self, path: &Path, save: Save) {
         let mut _lock = None;
+        let mut on_written = None;
         let contents = match save.contents {
             Contents::Bytes(contents) => Ok(Some(contents)),
             Contents::Produced(produce) => produce().map(Some),
-            Contents::ProducedLocked(produce) => produce().map(|(contents, lock)| {
+            Contents::ProducedLocked(produce, written) => produce(path).map(|(contents, lock)| {
                 _lock = lock;
+                on_written = Some(written);
                 Some(contents)
             }),
             Contents::Removed => Ok(None),
         };
-        let result = contents.and_then(|contents| match contents {
-            Some(contents) => path
-                .parent()
-                .map_or(Ok(()), fs::create_dir_all)
-                .and_then(|()| match save.policy {
-                    Policy::State => super::atomic_write(path, &contents),
-                    Policy::Config => super::atomic_write_config(path, &contents),
-                }),
-            None if !path.is_file() => Ok(()),
-            None => fs::remove_file(path),
-        });
-        let result = result.map(|()| {
-            let stamp = file_stamp(path);
+        let result = contents.and_then(|contents| apply_save(path, contents, save.policy));
+        #[cfg(test)]
+        if let Some(hook) = self
+            .after_disk_op
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            hook(path);
+        }
+        if let Ok(stamp) = result {
             self.note(path, stamp);
-            stamp
-        });
+            if let (Some(written), Some(stamp)) = (on_written, stamp) {
+                written(path, stamp);
+            }
+        }
         if let (Err(error), Some(failure)) = (&result, save.failure) {
             tracing::warn!(%error, path = %path.display(), "{failure}");
         }
@@ -218,24 +267,28 @@ impl Writer {
     ) -> oneshot::Receiver<io::Result<Option<FileStamp>>> {
         let (send, receive) = oneshot::channel();
         let mut queue = self.lock();
-        if let Some(waiting) = queue.saves.get_mut(&path) {
-            waiting.contents = contents;
+        let superseded = if let Some(waiting) = queue.pending_save(&path) {
+            let previous = std::mem::replace(&mut waiting.contents, contents);
             waiting.policy = policy;
             waiting.failure = failure;
             waiting.done.push(send);
-            return receive;
-        }
-        queue.saves.insert(
-            path.clone(),
-            Save {
-                contents,
-                policy,
-                failure,
-                done: vec![send],
-            },
-        );
+            Some(previous)
+        } else {
+            queue.tasks.push_back(Task::Save {
+                path,
+                save: Save {
+                    contents,
+                    policy,
+                    failure,
+                    done: vec![send],
+                },
+            });
+            None
+        };
+        queue.submitted += 1;
         drop(queue);
-        self.submit(Task::Save(path));
+        self.wake.notify_one();
+        drop(superseded);
         receive
     }
 
@@ -254,6 +307,14 @@ impl Writer {
                 .0;
         }
         true
+    }
+
+    #[cfg(test)]
+    fn on_next_disk_op(&self, hook: impl FnOnce(&Path) + Send + 'static) {
+        *self
+            .after_disk_op
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -308,14 +369,18 @@ pub fn save_produced(
     drop(shared().save(path, contents, policy, Some(failure)));
 }
 
+/// Runs `written` after a successful replace, while the producer's lock is still
+/// held and before the next save can start. Coalesced requests only run the newest
+/// producer and its matching callback.
 pub fn save_locked(
     path: PathBuf,
     policy: Policy,
-    produce: impl FnOnce() -> io::Result<(Vec<u8>, Option<fs::File>)> + Send + 'static,
+    produce: impl FnOnce(&Path) -> io::Result<(Vec<u8>, Option<fs::File>)> + Send + 'static,
+    written: impl FnOnce(&Path, FileStamp) + Send + 'static,
 ) -> oneshot::Receiver<io::Result<Option<FileStamp>>> {
     shared().save(
         path,
-        Contents::ProducedLocked(Box::new(produce)),
+        Contents::ProducedLocked(Box::new(produce), Box::new(written)),
         policy,
         None,
     )

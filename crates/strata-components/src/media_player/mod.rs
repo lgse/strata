@@ -165,7 +165,7 @@ impl<'a, S: 'static> MediaPlayer<'a, S> {
             MediaKind::Plain | MediaKind::Animation => video::video(
                 st, access, viewport, emit, &key, pixels, drag, true, look, cx,
             ),
-            MediaKind::Audio => audio::audio(st, access, emit, &key, look),
+            MediaKind::Audio => audio::audio(st, access, emit, &key, look, cx),
         };
         st.note_built();
         e

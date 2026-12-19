@@ -51,7 +51,7 @@ use super::{
 };
 
 use super::{
-    owed, placement, placement_failure, progress::TransferProgressTracker, rename_failure_error,
+    owed, placement, placement_failure, placement_reason, progress::TransferProgressTracker,
     run_blocking, run_local_fs_step, set_display_name, translated_io_error,
 };
 

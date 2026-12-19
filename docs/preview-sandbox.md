@@ -132,6 +132,12 @@ isolation, resource limits, or the other narrow optional runtime mounts.
 - Local ODT and OTT previews stream `content.xml` and `styles.xml` through
   `quick-xml` in the same helper under the same 20 MiB input limit, and return the
   same validated HTML payload as DOCX.
+- Local EPUB previews resolve `META-INF/container.xml` and the OPF spine in the
+  same helper under the same 20 MiB input limit, streaming each chapter's XHTML
+  through `quick-xml` and returning the same validated HTML payload as DOCX.
+  Each displayed chapter image or cover is extracted from the EPUB and rendered
+  to bounded PNG by a separate helper run (`document-epub-image` or the EPUB
+  cover operation), so image bytes never reach the application process.
 - Local [Markdown, bounded HTML, RTF, CSV, and TSV previews](document-previews.md) are parsed
   in-process by pure-Rust parsers that receive only the bounded source string and
   cannot initiate filesystem access, network access, JavaScript execution, or
@@ -900,7 +906,18 @@ Image renders preserve small source dimensions so the UI can enforce its 2×
 upscaling limit. Image previews do not use normalized shared-thumbnail
 placeholders, which can already be enlarged and lack reliable native dimensions;
 they request the bounded full render immediately. PDFs likewise wait for a bounded
-page render with verified page count. File-list thumbnail storage/reuse is unchanged.
+page render with verified page count.
+
+A still image zoomed past its 800-pixel preview asks for a sharper render once the
+zoom has rested for 150 ms: the one-shot `preview-image-at` operation renders the
+local file into a box between 800 and 2,560 pixels a side, sized to the zoomed
+picture and never larger than the source (an SVG's own size). 2,560² RGBA stays
+within the 32 MiB output limit even uncompressed. These renders take a
+heavy-preview permit, bypass the preview cache and never replace the shared
+thumbnail; the viewer drops one that is superseded by a closer zoom, and does not
+ask again after one fails or comes back no sharper than what it shows. Camera RAW,
+cover and model previews, and remote files, keep their single render. File-list
+thumbnail storage/reuse is unchanged.
 
 ## Scheduling and deadlines
 

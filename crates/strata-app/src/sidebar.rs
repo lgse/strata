@@ -13,6 +13,7 @@ use strata_core::{
     i18n::{count, tr},
     model::Location,
 };
+use strata_desktop::settings::sidebar_sections;
 use strata_fs::{
     adapters::bookmarks::{self, BookmarkWatch},
     app::{Browser, BrowserEvent},
@@ -35,7 +36,10 @@ mod keys;
 mod menu;
 mod pin;
 mod places;
+mod plugins;
+pub(crate) use pin::{pin_alias, set_pin_alias};
 mod reorder;
+pub(crate) mod sections;
 mod trash;
 pub(crate) mod update_notice;
 mod width;
@@ -44,6 +48,7 @@ pub(crate) use devices::unlock_argument;
 pub(crate) use drops::spring_open;
 pub(crate) use keys::restore_focus;
 pub(crate) use menu::open_focused as open_focused_context_menu;
+pub(crate) use plugins::resolve_plugin_uri;
 pub(crate) use width::toggle_face;
 
 pub(crate) fn refresh_trash(app: &mut App) {
@@ -121,6 +126,9 @@ pub(crate) struct Sidebar {
     foreign_pins: drops::ForeignPinCache,
     /// DEVICES ([`devices`]).
     devices: devices::Devices,
+    plugins: plugins::PluginSections,
+    /// Mirrors `app.browser.is_chooser_mode()` for keyboard focus and custom section visibility.
+    local_only: bool,
     last_fit: Option<SidebarFit>,
     started: bool,
 }
@@ -176,6 +184,8 @@ impl Part for Sidebar {
             trash: trash::Probe::default(),
             foreign_pins: drops::ForeignPinCache::default(),
             devices: devices::Devices::default(),
+            plugins: plugins::PluginSections::default(),
+            local_only: false,
             last_fit: None,
             started: false,
         }
@@ -213,6 +223,7 @@ impl Part for Sidebar {
         sync_preferences(app, tx);
         relist(app, Some(tx));
         devices::refresh_if_stale(app, Some(tx));
+        let _ = sync_plugin_sections(app, Some(tx));
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
@@ -278,6 +289,7 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
         saved.sidebar_pinned_collapsed,
         saved.sidebar_devices_collapsed,
     );
+    let custom_collapsed = sections::collapsed(saved);
     let sync_width = !app.browser.is_chooser_mode() && app.sidebar.state.width.chosen() != step;
     let state = &mut app.sidebar.state;
     if sync_width {
@@ -285,11 +297,29 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
         state.scroll_bar.release();
     }
     (state.pinned_collapsed, state.devices_collapsed) = collapsed;
+    state.custom_collapsed = custom_collapsed;
     if sync_width && step == Step::Hidden {
         leave_hidden_sidebar(app, tx);
     }
     menu::places_changed(app, Some(tx));
     devices::redress(app, Some(tx));
+}
+
+pub(crate) fn sync_plugin_sections(app: &mut App, mut tx: Option<&mut Tx>) -> bool {
+    let local_only = app.browser.is_chooser_mode();
+    app.sidebar.local_only = local_only;
+    let sections = app.plugins.service().composed_sidebar_sections();
+    let changed = app
+        .sidebar
+        .plugins
+        .sync(sections, local_only, &mut app.sidebar.state);
+    if changed {
+        devices::redress(app, tx.as_deref_mut());
+        return true;
+    }
+    let followed = app.sidebar.follow(&app.browser);
+    menu::custom_changed(app, tx);
+    followed
 }
 
 /// Refreshes sidebar device display names (e.g. after updating Strata device labels).
@@ -344,6 +374,7 @@ fn start(app: &mut App, mut tx: Option<&mut Tx>) {
     state.width.choose(initial);
     state.pinned_collapsed = saved.sidebar_pinned_collapsed;
     state.devices_collapsed = saved.sidebar_devices_collapsed;
+    state.custom_collapsed = sections::collapsed(saved);
     let sidebar = &mut app.sidebar;
     state.pin_check = sidebar.state.pin_check.clone();
     sidebar.state = state;
@@ -357,9 +388,14 @@ fn start(app: &mut App, mut tx: Option<&mut Tx>) {
     sidebar.recent_watch = places::RecentTrackingWatch::start(move || {
         heard_recent_tracking(&later);
     });
-    sidebar.pins = bookmarks::current();
+    let (pins, read) = bookmarks::current_and_whether_read();
+    sidebar.pins = pins;
+    if read {
+        pin::forget_missing_aliases(app);
+    }
     relist(app, tx.as_deref_mut());
-    devices::start(app, tx);
+    devices::start(app, tx.as_deref_mut());
+    let _ = sync_plugin_sections(app, tx);
     trash::start(app);
 }
 
@@ -378,17 +414,29 @@ fn heard_pins(later: &Later<App>, pins: Result<&Vec<(Location, String)>, &io::Er
     match pins {
         Ok(pins) => {
             let pins = pins.clone();
-            later.then(move |app: &mut App, tx: &mut Tx| {
-                if app.sidebar.pins == pins {
-                    return false;
-                }
-                app.sidebar.pins = pins;
-                relist(app, Some(tx));
-                true
-            });
+            later.then(move |app: &mut App, tx: &mut Tx| adopt_pins(app, pins, Some(tx)));
         }
         Err(error) => tracing::warn!(%error, "the pinned folders could not be read"),
     }
+}
+
+/// Takes the store's pins and lists them. False when they are the ones already listed.
+fn adopt_pins(app: &mut App, pins: Vec<(Location, String)>, tx: Option<&mut Tx>) -> bool {
+    if app.sidebar.pins == pins {
+        return false;
+    }
+    let unpinned: Vec<Location> = app
+        .sidebar
+        .pins
+        .iter()
+        .map(|(location, _)| location)
+        .filter(|location| !pins.iter().any(|(kept, _)| kept == *location))
+        .cloned()
+        .collect();
+    app.sidebar.pins = pins;
+    sections::forget_unpinned(app, &unpinned);
+    relist(app, tx);
+    true
 }
 
 fn relist_environment(app: &App) -> Environment {
@@ -411,11 +459,13 @@ fn relist_environment(app: &App) -> Environment {
 
 fn relist(app: &mut App, mut tx: Option<&mut Tx>) {
     let env = relist_environment(app);
+    app.sidebar.local_only = env.local_only;
     let listed = places::listed(shell::preferences(app), &app.sidebar.pins, &env);
+    let custom_collapsed = sections::collapsed(shell::preferences(app));
     app.sidebar.listed = listed;
+    app.sidebar.state.custom_collapsed = custom_collapsed;
     // A drag held across the change would carry a row that may no longer be where it was.
-    app.sidebar.state.places_reorder.cancel();
-    app.sidebar.state.pins_reorder.cancel();
+    app.sidebar.state.cancel_reorders();
     menu::places_changed(app, tx.as_deref_mut());
     // A device's label is a setting too.
     devices::redress(app, tx);
@@ -506,24 +556,6 @@ impl Sidebar {
         changed
     }
 
-    pub(crate) fn visible_pins(&self) -> Vec<Location> {
-        if self.started {
-            return self
-                .listed
-                .rows
-                .iter()
-                .filter(|row| matches!(row.item, ItemId::Pin(_)))
-                .map(|row| row.location.clone())
-                .collect();
-        }
-        let env = Environment::directories();
-        bookmarks::current()
-            .into_iter()
-            .map(|(location, _)| location)
-            .filter(|location| !env.is_standard(location))
-            .collect()
-    }
-
     #[cfg(test)]
     pub(super) fn watch_recent_tracking_in(
         &mut self,
@@ -561,9 +593,35 @@ impl Sidebar {
         self.rows().find(|row| &row.item == item)
     }
 
+    /// Whether a place or pin row is drawn: a folded section keeps only the open pin.
+    fn row_shown(&self, item: &ItemId) -> bool {
+        match self.listed.section_of(item) {
+            Some(section) => !self.state.collapsed(section) || self.current.as_ref() == Some(item),
+            None => true,
+        }
+    }
+
+    /// The headings drawn over pins, in order: PINNED while it lists one, then the user's.
+    fn pin_headings(&self) -> impl Iterator<Item = Section> + '_ {
+        let pinned = (!self.listed.pins.is_empty()).then_some(Section::Pinned);
+        let custom = self.listed.sections.iter().map(|section| section.section());
+        pinned.into_iter().chain(custom)
+    }
+
+    fn heading_shown(&self, section: Section) -> bool {
+        match section {
+            Section::Devices => !self.devices.shown().is_empty(),
+            pins => self.pin_headings().any(|shown| shown == pins),
+        }
+    }
+
     /// Every row that opens a location, in the order they are drawn.
     fn rows(&self) -> impl Iterator<Item = &places::Row> {
-        self.listed.rows.iter().chain(self.devices.rows())
+        self.listed
+            .rows
+            .iter()
+            .chain(self.devices.rows())
+            .chain(self.plugins.rows())
     }
 
     fn follow(&mut self, browser: &Browser) -> bool {
@@ -580,13 +638,27 @@ impl Sidebar {
             .filter(|row| at(row));
         let current = kept
             .or_else(|| self.rows().find(|row| at(row)))
-            .map(|row| row.item.clone());
+            .map(|row| row.item.clone())
+            .or_else(|| {
+                active
+                    .as_ref()
+                    .and_then(|loc| self.plugins.match_claimed_location(loc, self.local_only))
+            });
         if current == self.current {
             return false;
         }
         self.current = current;
         true
     }
+}
+
+/// Where the pins go, in the order they are drawn and numbered: PINNED's, then each section's.
+pub(crate) fn visible_pins(app: &App) -> Vec<Location> {
+    if app.sidebar.started {
+        return app.sidebar.listed.pin_locations();
+    }
+    let env = Environment::directories();
+    places::listed(shell::preferences(app), &bookmarks::current(), &env).pin_locations()
 }
 
 #[cfg(test)]
@@ -615,6 +687,15 @@ impl Sidebar {
     pub(crate) fn keycaps_shown(&self) -> bool {
         self.state.keycaps
     }
+
+    /// The sections the user made, as listed: each one's name and whether it is folded.
+    pub(crate) fn user_sections(&self) -> Vec<(String, bool)> {
+        let folded = &self.state.custom_collapsed;
+        let listed = self.listed.sections.iter();
+        listed
+            .map(|section| (section.name.clone(), folded.contains(&section.id)))
+            .collect()
+    }
 }
 
 fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
@@ -624,9 +705,10 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         return None;
     }
     let (pinned, devices) = (tr("PINNED"), tr("DEVICES"));
-    let [eject, unmount, unlock, lock, releasing] = [
+    let [eject, unmount, safely_remove, unlock, lock, releasing] = [
         "Eject",
         "Unmount",
+        "Safely Remove",
         "Unlock",
         "Lock",
         "Writing data to the drive. Do not unplug it.",
@@ -635,6 +717,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     let data = SidebarData {
         places: &sidebar.listed.places,
         pins: &sidebar.listed.pins,
+        sections: &sidebar.listed.sections,
         devices: sidebar.devices.shown(),
         current: sidebar.current.as_ref(),
         labels: SidebarLabels {
@@ -644,22 +727,32 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
             device: DeviceLabels {
                 eject: &eject,
                 unmount: &unmount,
+                safely_remove: &safely_remove,
                 unlock: &unlock,
                 lock: &lock,
                 releasing: &releasing,
             },
         },
     };
+    let custom_sections = sidebar
+        .plugins
+        .build_custom_sections(&app.look, app.browser.is_chooser_mode());
     let menu = menu::element(app, frame.layer);
-    Some(element(app, &app.look, data).child(menu))
+    Some(element(app, &app.look, data, &custom_sections).child(menu))
 }
 
-fn element(app: &App, look: &Look, data: SidebarData<'_>) -> El {
+fn element(
+    app: &App,
+    look: &Look,
+    data: SidebarData<'_>,
+    custom_sections: &[strata_components::sidebar::CustomSection],
+) -> El {
     let mut sidebar = PlacesSidebar::new(
         &app.sidebar.state,
         |app: &mut App| &mut app.sidebar.state,
         data,
     )
+    .custom_sections(custom_sections)
     .key(KEY)
     .dnd(crate::dnd::binder(app))
     .content_types(crate::dnd::CONTENT_TYPES)
@@ -699,7 +792,19 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
         SidebarIntent::Eject(id) => devices::release(app, &id, tx),
         SidebarIntent::LeaveToFiles => restore_focus(app, tx),
         SidebarIntent::MovePlace { from, landing, .. } => reorder::move_place(app, from, landing),
-        SidebarIntent::MovePin { from, landing, .. } => reorder::move_pin(app, from, landing),
+        SidebarIntent::MovePin {
+            section,
+            from,
+            landing,
+            ..
+        } => reorder::move_pin(app, section, from, landing),
+        SidebarIntent::MovePinAcross { item, gap } => reorder::move_pin_across(app, &item, &gap),
+        SidebarIntent::ContextMenu { item: None, point } => {
+            menu::open_heading(app, None, Some(point), tx);
+        }
+        SidebarIntent::SectionMenu { section, point } => {
+            menu::open_heading(app, Some(section), Some(point), tx);
+        }
         SidebarIntent::DropInto { item, dropped } => drops::drop_into(app, &item, dropped, tx),
         SidebarIntent::PinHover {
             serial,
@@ -715,13 +820,9 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
             tx,
         ),
         SidebarIntent::PinDrop { gap, dropped } => drops::pin_drop(app, gap, dropped, tx),
-        SidebarIntent::RowDragStart { item } => drops::row_drag_start(app, &item),
-        SidebarIntent::RowDragMove { landing, at, .. } => {
-            drops::row_drag_move(app, landing, at, tx)
-        }
-        SidebarIntent::RowDragEnd {
-            dropped_outside, ..
-        } => drops::row_drag_end(app, dropped_outside, tx),
+        SidebarIntent::RowDragStart { .. }
+        | SidebarIntent::RowDragMove { .. }
+        | SidebarIntent::RowDragEnd { .. } => drops::row_drag(app, intent, tx),
         SidebarIntent::DropHover {
             site: DropSite::Background,
             hover,
@@ -730,14 +831,30 @@ fn heard(app: &mut App, intent: SidebarIntent, tx: &mut Tx) {
             // the next frame; repick so the empty pin drop zone underneath activates immediately.
             crate::dnd::repick(app, tx);
         }
+        SidebarIntent::ContributedToggled { id, collapsed } => {
+            if let Some((plugin_id, section_id)) = plugins::split_section_key(&id) {
+                crate::plugins::service(app)
+                    .set_sidebar_section_collapsed(plugin_id, section_id, collapsed);
+            }
+        }
+        SidebarIntent::ContributedMenu { id, point } => {
+            menu::open_section(app, &id, Some(point), tx);
+        }
         SidebarIntent::SectionToggled { section, collapsed } => {
-            shell::saved(app).change(|settings| match section {
-                Section::Pinned => settings.sidebar_pinned_collapsed = collapsed,
-                Section::Devices => settings.sidebar_devices_collapsed = collapsed,
-            });
+            save_fold(app, section, collapsed);
         }
         _ => {}
     }
+}
+
+fn save_fold(app: &mut App, section: Section, collapsed: bool) {
+    shell::saved(app).change(|settings| match section {
+        Section::Pinned => settings.sidebar_pinned_collapsed = collapsed,
+        Section::Devices => settings.sidebar_devices_collapsed = collapsed,
+        Section::Custom(id) => {
+            sidebar_sections::set_collapsed(&mut settings.sidebar_sections, id, collapsed);
+        }
+    });
 }
 
 pub(crate) fn show_keycaps(app: &mut App, shown: bool) {
@@ -751,11 +868,7 @@ pub(crate) fn sync_pins_from_store(app: &mut App) {
     if !app.sidebar.started {
         return;
     }
-    let pins = bookmarks::current();
-    if app.sidebar.pins != pins {
-        app.sidebar.pins = pins;
-        relist(app, None);
-    }
+    adopt_pins(app, bookmarks::current(), None);
 }
 
 /// Persists a bookmarks edit via the shared store, showing an error dialog if saving fails.

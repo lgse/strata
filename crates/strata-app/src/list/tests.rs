@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rune::{Key, Mods, accesskit::SortDirection as A11ySort};
+use rune::{Key, Mods, rune_a11y::SortDirection as A11ySort};
 use strata_components::{contract::EntrySource, thumbnails::State};
 use strata_core::model::Location;
 
@@ -165,7 +165,7 @@ fn grouped_ordering_shift_range_tab_rename_sort_headers_and_thumbnails() {
             assert_eq!(header(&mut host, "head-name"), Some((None, None)));
             assert_eq!(
                 header(&mut host, "head-size"),
-                Some((Some("Sorted ascending".into()), Some(A11ySort::Ascending)))
+                Some((Some("Sorted descending".into()), Some(A11ySort::Descending)))
             );
 
             // 4) Image rows request thumbnails in each opened folder.
@@ -195,6 +195,7 @@ fn grouped_ordering_shift_range_tab_rename_sort_headers_and_thumbnails() {
 }
 
 mod menu;
+mod plugin_columns;
 mod refresh;
 mod saved;
 mod tooltips;

@@ -37,7 +37,7 @@ impl Suggestion {
 }
 
 /// The bytes of the first `chars` characters of `text`, if any.
-fn matched_bytes(text: &str, chars: usize) -> Option<Range<usize>> {
+pub(crate) fn matched_bytes(text: &str, chars: usize) -> Option<Range<usize>> {
     if chars == 0 {
         return None;
     }

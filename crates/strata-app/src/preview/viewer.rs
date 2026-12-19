@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cx, El, Tx, col, text};
+use rune::{Align, Cx, El, Tx, col, text};
 use rune_kit::{Button, Spinner};
 use strata_components::{
     code_view::{CodeIntent, CodeState, CodeView, highlight::Highlighter},
     contract::EntryId,
+    dialog::confirm_button,
     document_view::DocumentState,
+    luau_view::LuauViewState,
     preview_drawer::{DocumentView, FindStatus, HostedPreview},
     sheet_grid::SheetGridState,
     viewers::{
         archive::{ArchiveDir, ArchiveState, ArchiveTree, PromptState},
+        plugin_simple::PluginSimpleState,
         viewport::ViewportState,
     },
 };
@@ -24,6 +27,7 @@ use super::{
     media::{self, MediaViewer},
     model::{self, ModelViewer},
     pdf::{self, PdfViewer},
+    plugin::{self, PluginBody, PluginViewer},
     route::{self, RouteViewer},
     sheet,
 };
@@ -40,6 +44,8 @@ pub(super) struct Detached {
     sheet: SheetGridState,
     archive: ArchiveState,
     prompt: PromptState,
+    plugin_simple: PluginSimpleState,
+    luau_view: LuauViewState,
 }
 
 impl Default for Detached {
@@ -57,6 +63,8 @@ impl Default for Detached {
             sheet: SheetGridState::new("preview-detached-sheet"),
             archive: ArchiveState::new("preview-detached-archive", tree),
             prompt: PromptState::default(),
+            plugin_simple: PluginSimpleState::new(),
+            luau_view: LuauViewState::new(),
         }
     }
 }
@@ -89,6 +97,7 @@ pub(super) struct DocumentViewer {
 pub(super) const MESSAGE_KEY: &str = "preview-message";
 /// The key of the external `Open` action button on a message preview card.
 pub(super) const OPEN_EXTERNAL_KEY: &str = "preview-open-external";
+pub(super) const DIAGNOSTICS_KEY: &str = "preview-open-diagnostics";
 
 pub(super) enum Viewer {
     Empty,
@@ -104,6 +113,7 @@ pub(super) enum Viewer {
     Decoding(u64),
     Archive(Box<ArchiveState>),
     ArchivePrompt(Box<PromptState>),
+    Plugin(Box<PluginViewer>),
     Message {
         title: String,
         detail: Option<String>,
@@ -146,7 +156,8 @@ impl Viewer {
             | Self::Route(_)
             | Self::Media(_)
             | Self::Archive(_)
-            | Self::ArchivePrompt(_) => true,
+            | Self::ArchivePrompt(_)
+            | Self::Plugin(_) => true,
             Self::Message { can_open, .. } => *can_open,
             Self::Empty | Self::Loading | Self::Decoding(_) => false,
         }
@@ -170,11 +181,37 @@ impl Viewer {
         matches!(self, Self::Pdf(pdf) if pdf.state.is_page_input_focused())
     }
 
+    pub(super) fn is_plugin_text_focused(&self) -> bool {
+        matches!(self, Self::Plugin(plugin) if plugin.is_text_input_focused())
+    }
+
+    pub(super) fn is_plugin_text_focused_tx(&self, tx: &Tx) -> bool {
+        matches!(self, Self::Plugin(plugin) if plugin.is_text_input_focused_tx(tx))
+    }
+
+    pub(super) fn is_plugin_dropdown_open(&self) -> bool {
+        matches!(self, Self::Plugin(plugin) if plugin.is_dropdown_open())
+    }
+
+    pub(super) fn owns_plugin_focus(&self, focused: Option<&str>) -> bool {
+        matches!(self, Self::Plugin(plugin) if plugin.owns_focus_key(focused))
+    }
+
+    pub(super) fn header_details_override(&self) -> Option<&[String]> {
+        match self {
+            Self::Plugin(plugin) if !plugin.header_details.is_empty() => {
+                Some(&plugin.header_details)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn leaves_on_left(&self) -> bool {
         match self {
             Self::Archive(state) => state.at_root(),
             Self::ArchivePrompt(prompt) => !prompt.edit.focused,
             Self::Pdf(pdf) => !pdf.state.is_page_input_focused(),
+            Self::Plugin(plugin) => plugin.leaves_on_left(),
             _ => true,
         }
     }
@@ -266,6 +303,7 @@ impl Viewer {
             Self::Model(model) => model.stop(),
             Self::Route(route) => route.stop(),
             Self::Media(media) => media.stop(),
+            Self::Plugin(plugin) => plugin.stop(),
             _ => {}
         }
     }
@@ -423,9 +461,32 @@ impl Viewer {
         true
     }
 
+    /// The key of the viewer that zooms, if this one does.
+    pub(super) fn zoom_key(&self) -> Option<&'static str> {
+        match self {
+            Self::Image(_) => Some(image::IMAGE_KEY),
+            Self::Pdf(_) => Some(pdf::PDF_KEY),
+            _ => None,
+        }
+    }
+
+    /// Back to the fitted zoom: false when this viewer does not zoom.
+    pub(super) fn reset_zoom(&mut self, tx: &mut Tx) -> bool {
+        match self {
+            Self::Image(img) => img.reset(),
+            Self::Pdf(pdf) => {
+                pdf.state.reset_zoom(tx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn reset_viewport(&mut self, tx: &mut Tx) {
-        if let Self::Image(img) = self {
-            img.reset();
+        match self {
+            Self::Image(img) => img.reset(),
+            Self::Plugin(plugin) => plugin.reset_viewport(),
+            _ => {}
         }
         tx.clear_text_selection();
         for key in [
@@ -487,6 +548,8 @@ impl Viewer {
             }
             Self::Code(code) => code.poll(tx),
             Self::Document(doc) => doc.poll(clock, look, tx),
+            Self::Plugin(plugin) => plugin.poll(tx),
+            Self::Image(img) => img.viewport.tick_picture_rotation(look.animations, tx),
             _ => false,
         }
     }
@@ -495,6 +558,7 @@ impl Viewer {
         match self {
             Self::Code(code) => code.poll(tx),
             Self::Document(doc) => doc.poll_async(tx),
+            Self::Plugin(plugin) => plugin.poll_async(tx),
             _ => false,
         }
     }
@@ -503,6 +567,7 @@ impl Viewer {
         match self {
             Self::Code(code) => code.set_wrap(wrap),
             Self::Document(doc) => doc.set_wrap(wrap),
+            Self::Plugin(plugin) => plugin.set_wrap(wrap),
             _ => {}
         }
     }
@@ -519,6 +584,7 @@ impl Viewer {
             Self::Code(code) => Some(&mut **code),
             Self::Document(doc) => doc.active_hosted_mut(),
             Self::Pdf(pdf) => Some(&mut pdf.state),
+            Self::Plugin(plugin) => Some(&mut **plugin),
             _ => None,
         }
     }
@@ -538,6 +604,21 @@ impl Viewer {
             Self::ArchivePrompt(prompt) => {
                 Some(archive::build_prompt_view(prompt, &app.look, prompt_mut))
             }
+            Self::Plugin(plugin) => Some(plugin::build_view(
+                plugin,
+                app,
+                cx,
+                plugin::PluginViewAccess {
+                    simple: plugin::SimpleAccess {
+                        get: plugin_simple_ref,
+                        get_mut: plugin_simple_mut,
+                    },
+                    panel: plugin::PanelAccess {
+                        get: plugin_panel_ref,
+                        get_mut: plugin_panel_mut,
+                    },
+                },
+            )),
             Self::Message {
                 title,
                 detail,
@@ -875,8 +956,13 @@ impl HostedPreview for Viewer {
         match self {
             Self::Code(code) => code.wrap(),
             Self::Document(doc) => doc.active_hosted()?.wrap(),
+            Self::Plugin(plugin) => plugin.wrap(),
             _ => None,
         }
+    }
+
+    fn rotatable(&self) -> bool {
+        matches!(self, Self::Image(img) if img.rotatable)
     }
 
     fn searchable(&self) -> bool {
@@ -884,6 +970,7 @@ impl HostedPreview for Viewer {
             Self::Code(code) => code.searchable(),
             Self::Document(doc) => doc.active_hosted().is_some_and(HostedPreview::searchable),
             Self::Pdf(pdf) => pdf.state.searchable(),
+            Self::Plugin(plugin) => plugin.searchable(),
             _ => false,
         }
     }
@@ -905,6 +992,7 @@ impl HostedPreview for Viewer {
             Self::Code(code) => code.find_status(),
             Self::Document(doc) => doc.active_hosted()?.find_status(),
             Self::Pdf(pdf) => pdf.state.find_status(),
+            Self::Plugin(plugin) => plugin.find_status(),
             _ => None,
         }
     }
@@ -933,6 +1021,7 @@ impl HostedPreview for Viewer {
             Self::Model(model) => model.state.busy(),
             Self::Document(doc) => doc.active_hosted()?.busy(),
             Self::Pdf(pdf) => pdf.state.busy(),
+            Self::Plugin(plugin) => plugin.busy(),
             _ => None,
         }
     }
@@ -1093,6 +1182,50 @@ fn prompt_mut(app: &mut App) -> &mut PromptState {
     shown_mut(app, "archive prompt", pick, |spare| &mut spare.prompt)
 }
 
+fn plugin_simple_ref(app: &App) -> &PluginSimpleState {
+    let pick: fn(&Viewer) -> Option<&PluginSimpleState> = |viewer| match viewer {
+        Viewer::Plugin(plugin) => match &plugin.body {
+            PluginBody::Simple { state, .. } => Some(state),
+            _ => None,
+        },
+        _ => None,
+    };
+    shown(app, "plugin simple", pick, |spare| &spare.plugin_simple)
+}
+
+fn plugin_simple_mut(app: &mut App) -> &mut PluginSimpleState {
+    let pick: fn(&mut Viewer) -> Option<&mut PluginSimpleState> = |viewer| match viewer {
+        Viewer::Plugin(plugin) => match &mut plugin.body {
+            PluginBody::Simple { state, .. } => Some(state),
+            _ => None,
+        },
+        _ => None,
+    };
+    shown_mut(app, "plugin simple", pick, |spare| &mut spare.plugin_simple)
+}
+
+fn plugin_panel_ref(app: &App) -> &LuauViewState {
+    let pick: fn(&Viewer) -> Option<&LuauViewState> = |viewer| match viewer {
+        Viewer::Plugin(plugin) => match &plugin.body {
+            PluginBody::Panel { state, .. } => Some(state),
+            _ => None,
+        },
+        _ => None,
+    };
+    shown(app, "plugin panel", pick, |spare| &spare.luau_view)
+}
+
+fn plugin_panel_mut(app: &mut App) -> &mut LuauViewState {
+    let pick: fn(&mut Viewer) -> Option<&mut LuauViewState> = |viewer| match viewer {
+        Viewer::Plugin(plugin) => match &mut plugin.body {
+            PluginBody::Panel { state, .. } => Some(state),
+            _ => None,
+        },
+        _ => None,
+    };
+    shown_mut(app, "plugin panel", pick, |spare| &mut spare.luau_view)
+}
+
 fn code_view(
     app: &App,
     cx: &mut Cx<App>,
@@ -1158,8 +1291,18 @@ fn message_view(app: &App, title: &str, detail: Option<&str>, can_open: bool) ->
         card = card.child(
             text(detail.to_owned())
                 .font(look.kit.ty.ui)
-                .color(look.kit.c.text_muted),
+                .color(look.kit.c.text_muted)
+                .align(Align::Center)
+                .wrap(),
         );
+    }
+    if detail.is_some_and(strata_preview::sandbox::points_to_diagnostics) {
+        let button = confirm_button(
+            look,
+            tr("Open Diagnostics"),
+            Some(crate::settings_dialog::open_diagnostics_tx),
+        );
+        card = card.child(buttons::on_return(DIAGNOSTICS_KEY, button));
     }
     if can_open {
         let open_label = tr("Open");

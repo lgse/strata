@@ -46,7 +46,7 @@ pub(super) fn command_box(look: &Look, spec: CommandBoxSpec) -> El {
     let run_btn = IconButton::new(look.icon(IconName::Play))
         .variant(IconButtonVariant::Ghost)
         .label(run_label.clone())
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_run(app, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| on_run(app, tx))
         .build(&accent_kit)
         .help(run_label);
     let run_btn = command_button_states(look, run_btn);
@@ -64,7 +64,7 @@ pub(super) fn command_box(look: &Look, spec: CommandBoxSpec) -> El {
     let copy_btn = IconButton::new(look.icon(copy_icon))
         .variant(IconButtonVariant::Ghost)
         .label(copy_label.clone())
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_copy(app, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| on_copy(app, tx))
         .build(&accent_kit)
         .help(copy_label);
     let copy_btn = command_button_states(look, copy_btn);
@@ -95,13 +95,15 @@ pub(super) fn command_box(look: &Look, spec: CommandBoxSpec) -> El {
 pub(super) fn run_in_terminal(
     weak: WeakLater<App>,
     command: &str,
+    preferred: Option<std::ffi::OsString>,
     on_done: impl FnOnce(&mut App, Result<(), String>) -> bool + 'static,
 ) {
     let arguments = terminal_install_arguments(command);
     spawn_reaped(
         weak,
         move || {
-            let terminal = Emulator::resolve().ok_or_else(no_terminal_message)?;
+            let terminal =
+                Emulator::resolve(preferred.as_deref()).ok_or_else(no_terminal_message)?;
             terminal
                 .exec_command(&arguments)
                 .spawn()

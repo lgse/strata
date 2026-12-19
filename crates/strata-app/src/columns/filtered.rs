@@ -46,6 +46,14 @@ impl Columns {
         self.listings.shown(depth)
     }
 
+    /// Column `depth`'s shown listing when its entries are direct children of its directory
+    /// (returns `None` for recursive subfolder search hits to avoid basename misattribution).
+    pub(crate) fn annotatable_shown(&self, depth: usize) -> Option<&Column> {
+        (!self.listings.hits_are_recursive_at(depth))
+            .then(|| self.listings.shown(depth))
+            .flatten()
+    }
+
     /// Number of currently open columns.
     pub(crate) fn column_count(&self) -> usize {
         self.listings.columns.len()
@@ -91,11 +99,22 @@ impl Columns {
         self.listings.describe_hits(paths, details);
     }
 
-    pub(crate) fn show_hits(&mut self, depth: usize, update: HitsUpdate, tx: &mut Tx) {
+    pub(crate) fn show_hits(&mut self, depth: usize, mut update: HitsUpdate, tx: &mut Tx) {
         if depth >= self.open() {
             return;
         }
         let revealed = self.relocate_hit(depth, &update);
+        if self.listings.is_recursive_hits() {
+            update.hits.set_plugin_sort(None);
+        } else if let Some(plan) = self
+            .listings
+            .columns
+            .get(depth)
+            .and_then(Column::plugin_sort)
+            .cloned()
+        {
+            update.hits.set_plugin_sort(Some(plan));
+        }
         self.listings.show_hits(depth, update.hits);
         if let Some(state) = self.state.column_mut(depth) {
             state.collection.cancel_restore();
@@ -237,7 +256,7 @@ impl Columns {
         Some(&self.state.column(depth)?.collection)
     }
 
-    fn note(&mut self, depth: usize) {
+    pub(super) fn note(&mut self, depth: usize) {
         if let (Some(shown), Some(state)) =
             (self.listings.shown(depth), self.state.column_mut(depth))
         {

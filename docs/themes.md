@@ -27,7 +27,7 @@ Strata draws its entire interface with Rune and `strata-kit::Look` tokens rather
 
 `strata-app` currently applies built-in and custom themes, system light/dark mode, Omarchy following, and **Settings → Appearance** controls (corner roundness, density, text size, element glow, and surface transparency).
 
-At the kit layer, `crates/strata-kit/src/overrides/` implements `overrides.toml` parsing, token application onto `strata-kit::Look`, and `migrate_css` for converting legacy 1.x `style.css` rules (documented in `crates/strata-kit/src/overrides/MIGRATION.md`). `strata-app` runs the one-time `style.css` → `overrides.toml` migration on startup, loads and applies `~/.config/strata/overrides.toml` on top of the resolved look, and watches it (including resolved symlink targets and missing config ancestors) with a 75 ms debounce, logging warnings on invalid rules while preserving partial apply and resetting cleanly on deletion. Override diagnostics in **Settings → Appearance** are not yet wired.
+At the kit layer, `crates/strata-kit/src/overrides/` implements `overrides.toml` parsing and token application onto `strata-kit::Look` (documented in `crates/strata-kit/src/overrides/MIGRATION.md`). `strata-app` loads and applies `~/.config/strata/overrides.toml` on top of the resolved look, and watches it (including resolved symlink targets and missing config ancestors) with a 75 ms debounce, logging warnings on invalid rules while preserving partial apply and resetting cleanly on deletion. Strata no longer reads `~/.config/strata/style.css`; while that file exists in its config directory, Strata shows a startup notice saying so and leaves the file unchanged. Override diagnostics in **Settings → Appearance** are not yet wired.
 
 The `strata-kit::overrides` TOML format targets semantic look and component tokens:
 
@@ -167,7 +167,7 @@ The application maps Quattro's `background`, `dark_background`, `lighter_backgro
 Under **Settings → Appearance → Follow Omarchy**, **Omarchy variant** offers:
 
 - **Lighter**: the mapping above. File columns use `background`; the sidebar, headers, and preview use `dark_background`.
-- **Darker** (default): file columns move onto `dark_background`, so the whole window, including the sidebar, headers, and preview, uses the darker color.
+- **Darker** (default): the whole window, including the file columns, sidebar, headers, and preview, uses the darker of `background` and `dark_background`. That is `dark_background` in most themes; a pure-black theme whose `background` is the darker of the two stays on `background`.
 - **Contrast**: the Darker layout with foregrounds raised to contrast targets, retaining a light palette's light appearance or a dark palette's dark appearance (`mode`, or the background's brightness when `mode` is absent).
 
 Lighter and Darker use the theme's colors as authored; Darker only changes which surface each area uses. Contrast keeps the theme's surfaces and selection and raises text to 7:1, dim text, accents, and errors to 4.5:1, and borders to 3:1 against the window, pane, hover, and selection surfaces, adapting preview syntax colors to 4.5:1. A mid-tone surface is darkened or lightened only when no foreground could reach the text target on it. These are semantic-token targets, not a guarantee for every composited or disabled widget state.

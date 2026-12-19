@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, symlink};
 
 use super::super::transfer_targets::{
-    Collision, LOOKUPS_WITHOUT_LISTING, TransferTarget, transfer_targets,
+    Collision, LOOKUPS_WITHOUT_LISTING, Occupant, TransferTarget, remote_entries, transfer_targets,
 };
 use super::copy::{block_on, dirs, fq_at, gf, paste_item, paste_req, qd};
 use super::*;
@@ -398,6 +398,7 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
         Some(Collision {
             mergeable: m,
             replaceable: r,
+            short_alias: false,
         })
     };
     let (file, folder, f_on_d) = (col(false, true), col(true, true), col(false, false));
@@ -548,5 +549,230 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
                 && names(&disk.join("sub"))?.is_empty()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn transfer_noop_distinguishes_hardlinks_from_same_entry() -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let (d1, d2, alias_d1) = (
+        root.path().join("d1"),
+        root.path().join("d2"),
+        root.path().join("alias_d1"),
+    );
+    fs::create_dir(&d1)?;
+    fs::create_dir(&d2)?;
+    symlink(&d1, &alias_d1)?;
+    fs::write(d1.join("f"), b"shared")?;
+    fs::hard_link(d1.join("f"), d2.join("f"))?;
+    fs::hard_link(d1.join("f"), d1.join("other"))?;
+    fs::write(d1.join("Photo.txt"), b"photo")?;
+    fs::hard_link(d1.join("Photo.txt"), d1.join("photo.txt"))?;
+    symlink("f", d1.join("sym"))?;
+    fs::hard_link(d1.join("sym"), d2.join("sym"))?;
+
+    let (d1_f, d2_f, alias_f) = (gf(&d1), gf(&d2), gf(&alias_d1));
+    for (src, dst, tgt, expected) in [
+        (d1_f.child("f"), &d2_f, d2_f.child("f"), false),
+        (d1_f.child("f"), &d1_f, d1_f.child("other"), false),
+        (
+            d1_f.child("Photo.txt"),
+            &d1_f,
+            d1_f.child("photo.txt"),
+            false,
+        ),
+        (d1_f.child("sym"), &d2_f, d2_f.child("sym"), false),
+        (d1_f.child("f"), &d1_f, d1_f.child("f"), true),
+        (alias_f.child("f"), &d1_f, d1_f.child("f"), true),
+        (d1_f.child("f"), &alias_f, alias_f.child("f"), true),
+    ] {
+        assert_eq!(transfer_is_noop(&src, dst, &tgt), expected);
+    }
+
+    let _serial = serial()?;
+    for alias_inodes in [false, true] {
+        let ci_root = tempfile::tempdir()?;
+        let (ci_d1, ci_d2, ci_alias) = (
+            ci_root.path().join("d1"),
+            ci_root.path().join("d2"),
+            ci_root.path().join("alias_d1"),
+        );
+        fs::create_dir(&ci_d1)?;
+        fs::create_dir(&ci_d2)?;
+        symlink(&ci_d1, &ci_alias)?;
+        fs::write(ci_d1.join("Report.txt"), b"report")?;
+        fs::hard_link(ci_d1.join("Report.txt"), ci_d2.join("Report.txt"))?;
+        fs::hard_link(ci_d1.join("Report.txt"), ci_d1.join("link.txt"))?;
+        fs::write(ci_d1.join("other.txt"), b"other")?;
+        let _q = fq_at(
+            ci_root.path(),
+            Quirks {
+                case_insensitive: true,
+                alias_inodes,
+                ..Quirks::default()
+            },
+        );
+        let (ci_d1_f, ci_d2_f, ci_alias_f) = (gf(&ci_d1), gf(&ci_d2), gf(&ci_alias));
+        for (src, dst, tgt, expected) in [
+            (
+                ci_d1_f.child("Report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("report.txt"),
+                true,
+            ),
+            (
+                ci_d1_f.child("report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("Report.txt"),
+                true,
+            ),
+            (
+                ci_d1_f.child("REPORT.TXT"),
+                &ci_d1_f,
+                ci_d1_f.child("report.txt"),
+                true,
+            ),
+            (
+                ci_alias_f.child("Report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("report.txt"),
+                true,
+            ),
+            (
+                ci_alias_f.child("report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("Report.txt"),
+                true,
+            ),
+            (
+                ci_d1_f.child("Report.txt"),
+                &ci_d2_f,
+                ci_d2_f.child("report.txt"),
+                false,
+            ),
+            (
+                ci_d1_f.child("Report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("link.txt"),
+                false,
+            ),
+            (
+                ci_d1_f.child("Report.txt"),
+                &ci_d1_f,
+                ci_d1_f.child("other.txt"),
+                false,
+            ),
+        ] {
+            assert_eq!(transfer_is_noop(&src, dst, &tgt), expected);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn paste_hardlinks_in_separate_directories_is_not_noop() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (_r, d1, d2) = dirs()?;
+    fs::write(d1.join("f"), b"shared")?;
+    fs::hard_link(d1.join("f"), d2.join("f"))?;
+    let ev = paste_settled(paste_req(
+        3356,
+        &d2,
+        vec![paste_item(d1.join("f"), TC::FailIfExists)],
+        false,
+    ));
+    assert!(matches!(
+        ev.last(),
+        Some(OperationEvent::TransferFailed { .. })
+    ));
+
+    let ev = paste_settled(paste_req(
+        3357,
+        &d2,
+        vec![paste_item(d1.join("f"), TC::KeepBoth)],
+        false,
+    ));
+    assert!(matches!(ev.last(), Some(OperationEvent::Pasted { .. })));
+    assert_eq!(fs::read(d2.join("f (1)"))?, b"shared");
+
+    let (_r, d1, d2) = dirs()?;
+    fs::write(d1.join("f"), b"shared")?;
+    fs::hard_link(d1.join("f"), d2.join("f"))?;
+    let orig_ino = fs::symlink_metadata(d1.join("f"))?.ino();
+    let ev = paste_settled(paste_req(
+        3358,
+        &d2,
+        vec![paste_item(d1.join("f"), TC::ReplaceExisting)],
+        false,
+    ));
+    assert!(matches!(ev.last(), Some(OperationEvent::Pasted { .. })));
+    let target_meta = fs::symlink_metadata(d2.join("f"))?;
+    assert!(
+        fs::symlink_metadata(d1.join("f"))?.ino() == orig_ino
+            && target_meta.ino() != orig_ino
+            && target_meta.nlink() == 1
+            && fs::read(d2.join("f"))? == b"shared"
+    );
+
+    let (_r, d1, d2) = dirs()?;
+    fs::write(d1.join("f"), b"shared")?;
+    fs::hard_link(d1.join("f"), d2.join("f"))?;
+    let ev = paste_settled(paste_req(
+        3359,
+        &d2,
+        vec![paste_item(d1.join("f"), TC::ReplaceExisting)],
+        true,
+    ));
+    assert!(matches!(ev.last(), Some(OperationEvent::Pasted { .. })));
+    assert!(!d1.join("f").exists() && fs::read(d2.join("f"))? == b"shared");
+    Ok(())
+}
+
+#[test]
+fn a_vfat_short_name_alias_collides_but_never_offers_replace() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (_r, src, disk) = dirs()?;
+    fs::write(disk.join("Program Notes.txt"), b"unrelated")?;
+    fs::write(disk.join("REAL~1.TXT"), b"its own name")?;
+    let replaceable = Some(Collision::between(false, false));
+    let rows = [
+        ("PROGRA~1.TXT", Some(Collision::short_alias())),
+        ("REAL~1.TXT", replaceable),
+        ("program notes.txt", replaceable),
+    ];
+    for (name, _) in rows {
+        fs::write(src.join(name), name)?;
+    }
+    let _q = fq_at(
+        &disk,
+        Quirks {
+            short_names: &[("PROGRA~1.TXT", "Program Notes.txt")],
+            ..Quirks::vfat()
+        },
+    );
+    let sources: Vec<_> = rows
+        .iter()
+        .map(|(name, _)| Location::local(src.join(name)))
+        .collect();
+    let targets = block_on(transfer_targets(
+        &Location::local(&disk),
+        &sources,
+        false,
+        &gio::Cancellable::new(),
+    ))?;
+    for ((name, expected), target) in rows.iter().zip(&targets) {
+        assert_eq!(target.collision, *expected, "{name}");
+    }
+    // A remote item that is listed under an alias-like name keeps Replace and Merge.
+    let remote = block_on(remote_entries(
+        &gio::File::for_path(&disk),
+        &[Some("REAL~1.TXT".into()), Some("ABSENT~1.TXT".into())],
+        &gio::Cancellable::new(),
+    ))?;
+    let own_name = Occupant {
+        folder: false,
+        short_alias: false,
+    };
+    assert_eq!(remote, [Some(own_name), None]);
     Ok(())
 }

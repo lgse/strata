@@ -2,17 +2,15 @@
 
 //! [`LocationBarState`]: the bar's state, held by the host and reached by accessor.
 
-use std::any::Any;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use rune::{ScrollPos, ScrollSource, TextEdit, Tx};
 
-use super::completion::{Command, Completion, Out};
-use super::data::{Candidate, Completions};
 use super::intent::{LocationIntent, Via};
 use crate::contract::dnd::DropHover;
 use crate::scroll::{Bar, ScrollFeed};
+use crate::suggestions::{Candidate, Command, Completion, Completions, Out};
 
 /// How long the Copy path button says "Path copied" (Strata's 2 s).
 pub const COPIED_FOR: f64 = 2.0;
@@ -113,6 +111,11 @@ pub struct LocationBarState {
     spring: Option<Spring>,
     /// When "Path copied" showed, on `Tx::clock`.
     copied: Option<f64>,
+    /// Where the press that opened the entry from the crumbs' empty space began, in window points.
+    space_press: Option<(f32, f32)>,
+    /// The press being observed landed on the completion popup, whose observer runs before the
+    /// entry's (Rune notifies the topmost first).
+    popup_press: bool,
     reveal: bool,
     /// Navigations so far: the crumb row's key, so each new trail mounts afresh.
     trail_generation: u64,
@@ -122,26 +125,6 @@ pub struct LocationBarState {
     pub(crate) pin: EndPin,
     pub(crate) bar: Bar,
     pub(crate) quiet_scroll: Rc<Cell<bool>>,
-    pub(crate) handler: HandlerSlot,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct HandlerSlot(Rc<RefCell<Option<Rc<dyn Any>>>>);
-
-impl HandlerSlot {
-    pub fn set<T: 'static>(&self, handler: T) {
-        *self.0.borrow_mut() = Some(Rc::new(handler));
-    }
-
-    pub fn get<T: Clone + 'static>(&self) -> Option<T> {
-        self.0.borrow().as_ref()?.downcast_ref::<T>().cloned()
-    }
-}
-
-impl std::fmt::Debug for HandlerSlot {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("HandlerSlot")
-    }
 }
 
 impl Default for LocationBarState {
@@ -158,6 +141,8 @@ impl Default for LocationBarState {
             drop: None,
             spring: None,
             copied: None,
+            space_press: None,
+            popup_press: false,
             reveal: true,
             trail_generation: 0,
             strip_width: 0.0,
@@ -165,7 +150,6 @@ impl Default for LocationBarState {
             pin: EndPin::new(),
             bar: Bar::new(),
             quiet_scroll: Rc::new(Cell::new(false)),
-            handler: HandlerSlot::default(),
         }
     }
 }
@@ -189,8 +173,8 @@ impl LocationBarState {
         self.completion.shown()
     }
 
-    pub(crate) fn suggestions_generation(&self) -> u64 {
-        self.completion.shown_generation()
+    pub(crate) fn completion(&self) -> &Completion {
+        &self.completion
     }
 
     /// Whether the suggestion list shows.
@@ -244,6 +228,7 @@ impl LocationBarState {
     pub fn begin_edit(&mut self, text: &str) -> Polled {
         let mut out = Polled::changed();
         self.menu = None;
+        self.space_press = None;
         if self.editing {
             self.edit.set_selection(0, self.edit.text.len());
             self.edit.break_history_group();
@@ -424,6 +409,43 @@ impl LocationBarState {
         self.copied = Some(now);
     }
 
+    /// Opens the entry on the press, as Rune's press observers see no release;
+    /// [`Self::space_moved`] closes it again if the press turns into a window drag.
+    pub(crate) fn begin_space_edit(&mut self, text: &str, x: f32, y: f32) -> Polled {
+        let out = self.begin_edit(text);
+        self.space_press = Some((x, y));
+        out
+    }
+
+    pub(crate) fn space_moved(&mut self, x: f32, y: f32, pressing: bool) -> Polled {
+        if !pressing {
+            self.space_press = None;
+            return Polled::default();
+        }
+        let dragging = self.space_press.is_some_and(|(px, py)| {
+            (x - px).abs() >= rune::drag_out::DRAG_THRESHOLD
+                || (y - py).abs() >= rune::drag_out::DRAG_THRESHOLD
+        });
+        if self.editing && dragging {
+            return self.cancel();
+        }
+        Polled::default()
+    }
+
+    pub(crate) fn set_popup_press(&mut self, inside: bool) {
+        self.popup_press = inside;
+    }
+
+    /// A primary press anywhere in the window: outside the entry and its popup, it cancels the edit.
+    pub(crate) fn outside_press(&mut self, inside_entry: bool) -> Polled {
+        self.space_press = None;
+        let inside_popup = std::mem::take(&mut self.popup_press);
+        if !self.editing || inside_entry || inside_popup {
+            return Polled::default();
+        }
+        self.cancel()
+    }
+
     pub(crate) fn drag_over(
         &mut self,
         index: usize,
@@ -532,6 +554,8 @@ impl LocationBarState {
         self.reveal = true;
         self.pin.pin();
         self.menu = None;
+        self.space_press = None;
+        self.popup_press = false;
         self.completion.clear()
     }
 }

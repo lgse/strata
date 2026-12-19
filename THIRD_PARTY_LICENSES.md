@@ -60,9 +60,9 @@ The bundled catalog contains curated Base16 palettes derived from this project, 
 
 - JetBrains Mono 2.304, unmodified: `crates/strata-kit/fonts/`, with
   [`LICENSE-JetBrains-Mono-OFL-1.1.txt`](crates/strata-kit/fonts/LICENSE-JetBrains-Mono-OFL-1.1.txt).
-- Lucide 1.35.0: the icons under `crates/strata-kit/icons/lucide/`, copied from
-  `data/icons/scalable/actions/`, and eleven more under `crates/strata-kit/icons/lucide-extra/`,
-  taken from the same Lucide tag and renamed `strata-kit-<name>.svg`. The two chevrons under
+- Lucide 1.35.0: the icons under `crates/strata-kit/icons/lucide/`, and twelve more
+  under `crates/strata-kit/icons/lucide-extra/`, taken from the same Lucide tag and
+  renamed `strata-kit-<name>.svg`. The two chevrons under
   `crates/strata-kit/icons/own/` are Lucide chevrons turned half a turn. Licence:
   [`LICENSE-Lucide-ISC.txt`](crates/strata-kit/icons/LICENSE-Lucide-ISC.txt).
 - Catppuccin VSCode Icons at `b6915da9f6889b683a110aa747de96c2820a537d`:
@@ -85,18 +85,6 @@ copy's source revision and what the build changes.
 
 The icon picker in `strata-components` reads this data.
 
-## GTK and GStreamer media-runtime patch kit
-
-- Projects: <https://gitlab.gnome.org/GNOME/gtk> and <https://gitlab.freedesktop.org/gstreamer/gstreamer>
-- Source versions: GTK 4.22.4 and gst-plugins-bad 1.28.6
-- License of the patched source files: LGPL-2.0-or-later (GTK's project license is LGPL-2.1-or-later)
-- Included material: source-context patches under `packaging/media-runtime/patches/`
-- Full licenses: [GTK](packaging/media-runtime/licenses/GTK-COPYING) and [GStreamer](packaging/media-runtime/licenses/GSTREAMER-COPYING)
-
-The experimental patch kit preserves upstream source notices and identifies pinned
-source archives. It does not bundle toolkit binaries or alter Strata's release
-artifacts. See its [build and redistribution requirements](packaging/media-runtime/README.md).
-
 ## UnRAR
 
 - Project: <https://www.rarlab.com/rar_add.htm>
@@ -117,7 +105,7 @@ The source distribution retains this notice for builds that enable RAR support.
 ## Rune
 
 - Project: <https://github.com/anomalyco/rune>
-- Revision: `657ec3e90ec15812630dc2107ba9dc0866eae9e1` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
+- Revision: `13c3fb5fa7fa2832750038710c40b3d07cf7cb9c` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
 - Copyright: 2026 Anomaly
 - License: MIT
 
@@ -125,7 +113,7 @@ Strata's UI stack links `rune`, `rune-kit`, and `rune-fx` from this pinned git r
 `rune` also embeds PNG cursor images derived from Chromium's Windows cursor resources
 (<https://chromium.googlesource.com/chromium/src>, `ui/resources/cursors/*.cur`),
 including the 11 middle-click autoscroll pan cursors compiled on Linux
-(`crates/rune/src/input/cursor/*.png`). Because binary release archives and packages
+(`crates/rune-el/src/input/cursor/*.png`). Because binary release archives and packages
 ship this document rather than Rune's repository files, Chromium's BSD-3-Clause notice
 is reproduced in full below:
 
@@ -159,77 +147,17 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Patched upstream crates in Rune
+### SVG strokes (`rune-svg`)
 
-Because Cargo does not inherit `[patch.crates-io]` from a dependency, Strata's root
-`Cargo.toml` mirrors Rune's `[patch.crates-io]` table at the same pinned revision
-(and `rune-text` depends on Rune's vendored `rune-tiny-skia-path`). Each vendored
-crate starts from the published upstream version and applies the matching patch under
-`vendor/` in Rune:
-
-- **`winit` 0.30.13** (<https://github.com/rust-windowing/winit>, Apache-2.0):
-  skips redundant Windows taskbar COM initialization, creates positioned windows at
-  their target display's scale, loads Windows system DLLs with
-  `LOAD_LIBRARY_SEARCH_SYSTEM32`, adds `WindowExtWayland::content_corner_radius`, and
-  starts Wayland CSD system configuration reads with the event loop
-  (`sctk_adwaita::read_system_config_early`).
-- **`sctk-adwaita` 0.10.1** (<https://github.com/PolyMeilex/sctk-adwaita>, Copyright
-  2022 Bartłomiej Maryńczak, MIT): rounds the 1 pt Wayland client-side frame border
-  around bottom corners, exposes `AdwaitaFrame::content_corner_radius`, and runs
-  initial system configuration reads (`read_system_config_early`) on background
-  threads.
-- **`parley_engine` 0.12.0** (<https://github.com/linebender/parley>, Copyright 2025
-  the Parley Authors, Apache-2.0 OR MIT): implements UAX #9 rule L1 for trailing
-  whitespace and isolates, reuses ICU segmenters across analyses, and caches font
-  metrics per font instance and size.
-- **`wgpu-hal` 30.0.1** (<https://github.com/gfx-rs/wgpu>, Copyright 2025 The gfx-rs
-  developers, MIT OR Apache-2.0): adds DX12 single-adapter exposure, lazy FXC loading,
-  partial presents (`Surface::set_present_rects`), `LOAD_LIBRARY_SEARCH_SYSTEM32` for
-  Windows system DLLs, removed-device pending tracking and software-adapter (WARP) GPU
-  drain markers, Linux `vulkan::Instance::with_direct_drivers`, and GLES lazy shader
-  compile-status checks plus opt-in `KHR_parallel_shader_compile` deferred program
-  linking.
-- **`naga` 30.0.1** (<https://github.com/gfx-rs/wgpu>, Copyright 2025 The gfx-rs
-  developers, MIT OR Apache-2.0): remaps `Statement::Emit` ranges in
-  `back::pipeline_constants::process_function` from newly appended expression spans so
-  constant folding does not produce overlapping or inverted `Emit` ranges
-  (`gfx-rs/wgpu#7793`).
-- **`accesskit_windows` 0.35.2** (<https://github.com/AccessKit/accesskit>, Copyright
-  2021 The AccessKit Authors, MIT OR Apache-2.0): exposes headings and landmarks to UI
-  Automation, preserves text patterns past Rune's 64 KiB text-run limit, reads
-  item-level `size_of_set` before container fallback, disconnects its cached UIA
-  providers on window teardown, and gives tables and their cells UIA's Grid and
-  GridItem patterns (present in `[patch.crates-io]` to match Rune; not compiled on
-  Linux).
-- **`accesskit_atspi_common` 0.21.1** (<https://github.com/AccessKit/accesskit>,
-  Copyright 2022 The AccessKit Authors, MIT OR Apache-2.0): reads item-level
-  `size_of_set` before falling back to `size_of_set_from_container` so levelled items
-  in a flat tree report their level's `setsize` to AT-SPI, maps `aria_current` to the
-  AT-SPI2 `current` object attribute, exposes custom accessibility actions on the
-  `Action` interface, and lists the TableCell interface for a table cell that has its
-  row and column.
-- **`accesskit_unix` 0.24.1** (<https://github.com/AccessKit/accesskit>, Copyright
-  2022 The AccessKit Authors, MIT OR Apache-2.0): implements and registers the
-  `org.a11y.atspi.TableCell` D-Bus interface (`TableCellInterface`) on the AT-SPI
-  bus so screen readers such as Orca can read a cell's position, row/column span,
-  and owning table.
-- **`accesskit_macos` 0.27.2** (<https://github.com/AccessKit/accesskit>, Copyright
-  2022 The AccessKit Authors, MIT OR Apache-2.0): maps headings to `AXHeading` with
-  level for VoiceOver, avoids off-main-thread adapter borrows, preserves text
-  ranges past Rune's 64 KiB text-run limit, maps scroll views to `AXScrollArea`,
-  exposes `aria_current` and custom actions, keeps native AppKit subviews reachable,
-  and reports a table cell's row and column ranges (present in `[patch.crates-io]` to
-  match Rune; not compiled on Linux).
-- **`rune-tiny-skia-path` 0.11.4** (vendored fork of `tiny-skia-path` 0.11.4,
-  <https://github.com/RazrFalcon/tiny-skia/tree/master/path>, Copyright 2011 Google
-  Inc. and 2020 Yevhenii Reizner, BSD-3-Clause): pulled in by `rune-text`; restores
-  Skia's conic splitting and stroker steps for icon coverage, and renames the package
-  so it does not collide with crates.io `tiny-skia-path` used by `resvg`. Full
-  BSD-3-Clause notice:
+Rune's SVG path stroker derives from Skia and `tiny-skia-path`. Rune includes
+this notice in `crates/rune-svg/LICENSE-BSD-3-CLAUSE`:
 
 ```text
+Copyright (c) 2006 The Android Open Source Project. All rights reserved.
+Copyright (c) 2008 The Android Open Source Project. All rights reserved.
 Copyright (c) 2011 Google Inc. All rights reserved.
-Copyright (c) 2020 Yevhenii Reizner All rights reserved.
+Copyright (c) 2014 Google Inc. All rights reserved.
+Copyright (c) 2020 Yevhenii Reizner. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -262,24 +190,20 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### `@pierre/highlights` (via `rune-highlights`)
 
-- Package: `@pierre/highlights` 0.2.0 (`dist/highlights.wasm`)
+- Package: `@pierre/highlights` 0.7.0 (`dist/highlights.wasm`)
 - Copyright: 2025 Pierre Computer Company
 - License: Apache License, Version 2.0 (`rune-highlights` crate code is MIT; package
   metadata declares `MIT AND Apache-2.0`; standard Apache-2.0 license text is also
   in [`data/licenses/MathJax-Apache-2.0.txt`](data/licenses/MathJax-Apache-2.0.txt)
   and at <https://www.apache.org/licenses/LICENSE-2.0>)
 - Vendored asset in Rune: `crates/rune-highlights/vendor/highlights.wasm` (SHA-256
-  `cf5fc4d83e7c1ddab19d163de096f787f87efe61504909aa469434f61ef51e2e`), accompanied by
+  `522209e3b15305ec34483a671a7b6771f3597460aff473048b64dd7377f0c4d4`), accompanied by
   the Apache License 2.0 text and `Copyright 2025 Pierre Computer Company` notice in
   Rune's `crates/rune-highlights/vendor/LICENSE.md`
 
 `rune-kit` enables its `syntax` feature by default, pulling in `rune-highlights`
-0.0.1. At build time, `crates/rune-highlights/build.rs` translates
-`vendor/highlights.wasm` into Rust source (`$OUT_DIR/highlights.rs`) using
-`wasmparser`, compiling the 80 hand-written lexers directly into the native binary
-with no WebAssembly runtime. `crates/rune-highlights/src/langs.rs` derives its
-language names, aliases, and Zed token capture types from the package's
-`languages.js` and `token-types.js`.
+0.0.1. Rune translates the lexers offline with `codegen/translate.rs`. Native
+builds compile the generated Rust source without a WebAssembly runtime.
 
 ## Syntax definitions (`two-face` and `bat`)
 
@@ -302,6 +226,17 @@ bundled themes. Individual syntax definitions retain their upstream licenses; th
 full per-syntax attribution list for this version is published at
 <https://codeberg.org/CosmicHarper/two-face/src/tag/v0.5.2+bat-0.26.1/generated/acknowledgements_full.md>
 and is also accessible programmatically through `two_face::acknowledgement::listing()`.
+
+### Luau syntax definition (`luau-goodies`)
+
+- Project: <https://github.com/vivainio/luau-goodies>
+- Revision: `134815413568f5149a1828d4ea0dd2e9053ac6a3`
+- Copyright: 2026 vivainio (derived from `sublimehq/Packages` Lua syntax)
+- Licenses: MIT (`luau-goodies`) and permissive `sublimehq/Packages` license
+- Included asset: `crates/strata-components/src/code_view/highlight/syntaxes/Luau.sublime-syntax`
+- Full licenses: [`data/licenses/Luau-Goodies-MIT.txt`](data/licenses/Luau-Goodies-MIT.txt) and [`data/licenses/Luau-Goodies-SublimeHQ-Packages.txt`](data/licenses/Luau-Goodies-SublimeHQ-Packages.txt)
+
+The syntax definition is distributed unmodified and loaded alongside `two-face`'s bundled definitions in `strata-components`.
 
 ## Rust dependencies
 

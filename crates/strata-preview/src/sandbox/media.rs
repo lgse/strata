@@ -179,6 +179,9 @@ fn spawn_helper(
     );
     if let Some(start_tick) = start_tick {
         command.arg(start_tick.to_string());
+        if let Some(duration_us) = source.known_audio_duration_us {
+            command.arg(duration_us.to_string());
+        }
     }
     command
         .stdin(Stdio::null())
@@ -190,6 +193,23 @@ fn spawn_helper(
     let child =
         spawn_renderer(&mut command).map_err(|error| super::sandbox_start_failed(&error))?;
     Ok((child, output, hold))
+}
+
+fn consume_error(
+    namespace_reported: bool,
+    cancellation: &Cancellation,
+    error: io::Error,
+) -> String {
+    if cancellation.is_cancelled() {
+        return crate::error_text::io_error_message(&error);
+    }
+    if let Some(error) = runtime_configuration_error(true) {
+        return error;
+    }
+    if !namespace_reported {
+        return sandbox_could_not_start();
+    }
+    crate::error_text::io_error_message(&error)
 }
 
 fn render(
@@ -205,12 +225,13 @@ fn render(
     };
     let (mut child, _output, hold) =
         spawn_helper(source, operation, Some(start_tick), cancellation)?;
+    let namespace_reported = child.namespace_reported();
     let result = consume(&mut child, source, start_tick, cancellation, sender);
     // Also tear down descendants which keep a pipe open or outlive their leader.
     if result.is_err() {
         terminate(&mut child);
     }
-    hold.settle(result.map_err(|error| crate::error_text::io_error_message(&error)))
+    hold.settle(result.map_err(|error| consume_error(namespace_reported, cancellation, error)))
 }
 
 fn consume(
@@ -331,11 +352,12 @@ fn render_peaks(
 ) -> Result<(), String> {
     let (mut child, _output, _hold) =
         spawn_helper(source, ParseOperation::AudioPeaks, None, cancellation)?;
+    let namespace_reported = child.namespace_reported();
     let result = consume_peaks(&mut child, cancellation, sender);
     if result.is_err() {
         terminate(&mut child);
     }
-    result.map_err(|error| crate::error_text::io_error_message(&error))
+    result.map_err(|error| consume_error(namespace_reported, cancellation, error))
 }
 
 fn consume_peaks(
@@ -442,11 +464,12 @@ fn render_storyboard(
         None,
         cancellation,
     )?;
+    let namespace_reported = child.namespace_reported();
     let result = consume_storyboard(&mut child, cancellation, sender);
     if result.is_err() {
         terminate(&mut child);
     }
-    result.map_err(|error| crate::error_text::io_error_message(&error))
+    result.map_err(|error| consume_error(namespace_reported, cancellation, error))
 }
 
 fn consume_storyboard(

@@ -58,9 +58,12 @@ mod undo;
 
 use folder_sorts::SortOrigin;
 pub use freshness::{FreshnessInput, Presence, VisibleDepths};
+pub use location_input::{
+    ParsedLocationInput, UNSUPPORTED_HOME_SHORTHAND, is_path_like_input, parse_location_input,
+    typed_location_uri,
+};
 #[cfg(test)]
-use location_input::location_from_input_with_home;
-pub use location_input::typed_location_uri;
+use location_input::{location_from_input_with_home, parse_location_input_with_home};
 pub use operation_start::{folder_destination_texts, trash_destination_texts};
 use publication::{PublicationPlan, PublishTerminal, StagedPublish};
 #[cfg(test)]
@@ -69,8 +72,8 @@ use remote::RemoteState;
 #[cfg(test)]
 use undo::{
     MAX_UNDO_HISTORY, PENDING_UNDO, UndoState, claim_pending_undo, claim_replay, finish_undo,
-    peek_replay, pending_redo_entry, pending_undo_entry, retain_replay_merge_items,
-    retain_replay_move_items, undo_move_parents,
+    peek_replay, pending_redo_entry, pending_undo_entry, retain_replay_locations,
+    retain_replay_merge_items, retain_replay_move_items, undo_move_parents,
 };
 use undo::{
     MergeUndoState, UndoEntry, completed_replay_items, finish_replay, mark_replay_item_completed,
@@ -321,6 +324,10 @@ pub enum BrowserEvent {
         location: Location,
         trash_identity: Option<ItemIdentity>,
     },
+    /// A directory monitor reported `location` removed or moved away outside this browser.
+    ExternalItemRemoved {
+        location: Location,
+    },
     /// An item an operation of this browser brought back from Trash to `location`.
     ItemRestored {
         location: Location,
@@ -385,7 +392,6 @@ pub enum BrowserEvent {
     LocationRevealFailed {
         location: Location,
     },
-    EmptyTrashRequested,
     LeftoverReviewRequested {
         depth: usize,
     },

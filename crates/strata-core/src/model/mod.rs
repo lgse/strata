@@ -19,10 +19,10 @@ mod load_handle;
 pub use action::{
     ACTION_SCHEMA_VERSION, ActionConditions, ActionDefinition, ActionError, ActionInput,
     ActionRuntime, ArgumentToken, ErrorPolicy, ExecutionMode, FOLDER_CONTENT_TYPE, InputKind,
-    InterpreterFamily, MAX_ACTION_ID_CHARS, MAX_ACTION_NAME_CHARS, MenuPlacement, RunSpec,
-    WorkingDirectory, expand_arguments, interpreter_family, suggest_id, valid_action_id,
+    InterpreterFamily, JobsPanel, MAX_ACTION_ID_CHARS, MAX_ACTION_NAME_CHARS, MenuPlacement,
+    RunSpec, WorkingDirectory, expand_arguments, interpreter_family, suggest_id, valid_action_id,
 };
-pub use archive::ArchiveFormat;
+pub use archive::{ArchiveCompression, ArchiveFormat, ArchiveLayout};
 pub use gvfs_uri::{BracketedDeviceUri, authority_host_span, restore_authority_host};
 pub use load_handle::LoadHandle;
 
@@ -673,6 +673,21 @@ impl SortKey {
         matches!(self, Self::Size | Self::Modified | Self::Created)
     }
 
+    /// The direction a newly chosen field sorts in: largest, newest, and longest first.
+    pub fn natural_direction(self) -> SortDirection {
+        match self {
+            Self::Recency
+            | Self::Size
+            | Self::Modified
+            | Self::Created
+            | Self::Duration
+            | Self::Dimensions => SortDirection::Descending,
+            Self::DeviceOrder | Self::Name | Self::Type | Self::Extension | Self::Unsorted => {
+                SortDirection::Ascending
+            }
+        }
+    }
+
     pub fn from_stored(value: &str) -> Option<Self> {
         match value {
             "name" => Some(Self::Name),
@@ -795,6 +810,15 @@ pub enum EntryKind {
     Other,
 }
 
+impl EntryKind {
+    pub fn is_symbolic_link(self) -> bool {
+        matches!(
+            self,
+            Self::DirectorySymbolicLink | Self::FileSymbolicLink | Self::SymbolicLink
+        )
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MetadataValue<T> {
     Unknown,
@@ -849,12 +873,7 @@ impl FileEntry {
     }
 
     pub fn is_symbolic_link(&self) -> bool {
-        matches!(
-            self.kind,
-            EntryKind::DirectorySymbolicLink
-                | EntryKind::FileSymbolicLink
-                | EntryKind::SymbolicLink
-        )
+        self.kind.is_symbolic_link()
     }
 
     pub fn is_broken_symbolic_link(&self) -> bool {

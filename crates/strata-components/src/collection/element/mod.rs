@@ -36,7 +36,10 @@ use lines::LineMap;
 pub use lines::{Group, GroupStyle, GroupedRows, Groups, Lines, OnePerLine};
 pub use matches::NameMatches;
 pub(crate) use route::KeyTaken;
-pub use row::{ContentSlot, Describe, Rest, RestReport, RestView, RowCx, RowMarks, RowState, Slot};
+pub use row::{
+    ContentSlot, Describe, NameColorSlot, Rest, RestReport, RestView, RowCx, RowMarks, RowState,
+    Slot, dim_hidden, entry_dim_opacity,
+};
 pub use seam::{
     Activation, Controllers, Ctx, Effect, Flow, Hit, Intent, KeyController, KeyInput,
     MarqueeController, PointerController, PointerInput, PointerPhase, Region, Settings,
@@ -102,6 +105,7 @@ pub(crate) struct Config<S> {
     on_drop: Option<row::DropFn<S>>,
     icon: Option<Slot<S>>,
     label: Option<Slot<S>>,
+    name_color: Option<NameColorSlot<S>>,
     content: Option<ContentSlot<S>>,
     describe: Option<Describe<S>>,
     rename: Option<RenameFn<S>>,
@@ -192,6 +196,7 @@ impl<S: 'static> Collection<S> {
                 on_drop: None,
                 icon: None,
                 label: None,
+                name_color: None,
                 content: None,
                 describe: None,
                 rename: None,
@@ -331,6 +336,12 @@ impl<S: 'static> Collection<S> {
         self
     }
 
+    /// Tints the default label only: a `label` slot ignores it.
+    pub fn name_color(mut self, slot: NameColorSlot<S>) -> Self {
+        self.cfg.name_color = Some(slot);
+        self
+    }
+
     /// The row's content, from its icon and label.
     pub fn content(mut self, slot: ContentSlot<S>) -> Self {
         self.cfg.content = Some(slot);
@@ -377,8 +388,9 @@ impl<S: 'static> Collection<S> {
         self
     }
 
-    /// Blank space above the first line, inside the scrolled content, for a list of one entry
-    /// per line, such as a Columns column.
+    /// Blank space above the first line, inside the scrolled content, for an ungrouped list of
+    /// one entry per line, such as a Columns column or ungrouped List view. Ignored when grouped
+    /// so the first group header sits flush with the top of the viewport.
     pub fn top_pad(mut self, pad: f32) -> Self {
         self.cfg.top_pad = pad.max(0.0);
         self
@@ -603,17 +615,18 @@ impl<S: 'static> Collection<S> {
         let per = per_line(&cfg, st.viewport.w, st.per_line.get());
         st.per_line.set(per);
         let map = LineMap::new(per, Some(&st.groups), len);
+        let top_pad = map.top_pad(cfg.top_pad);
         let lines = map.count(len);
         let row_height = cfg.row_height_of(s);
         let shown = st
             .top_line
             .get()
             .and_then(|line| map.group_at_line(line))
-            .or_else(|| map.top_group(st.scroll.get() - cfg.top_pad, row_height))
+            .or_else(|| map.top_group(st.scroll.get(), row_height))
             .filter(|_| len > 0);
         st.stuck_shown.set(shown);
         let bar_shown = cfg.vertical_bar.is_some_and(|bar| {
-            let content_h = lines as f32 * row_height + cfg.top_pad;
+            let content_h = lines as f32 * row_height + top_pad;
             let shown = vertical_bar_shown(content_h, st.viewport.h, bar);
             st.v_bar_shown.set(shown);
             shown
@@ -649,7 +662,7 @@ impl<S: 'static> Collection<S> {
         let rows = col()
             .key(ROWS)
             .w_full()
-            .pt(cfg.top_pad)
+            .pt(top_pad)
             .growth(GrowthSpec::default())
             .instant_changes()
             .virtual_rows(
@@ -672,7 +685,6 @@ impl<S: 'static> Collection<S> {
         let stuck = shown.map(|shown| Stuck {
             map: map.clone(),
             h: row_height,
-            top: cfg.top_pad,
             push: st.stuck_offset.clone(),
             shown,
         });
@@ -744,7 +756,7 @@ impl<S: 'static> Collection<S> {
         if let Some(part) = stuck_part {
             let part = col()
                 .pin(Some(0.0), Some(0.0), Some(0.0), None)
-                .h(row_height + cfg.top_pad)
+                .h(row_height)
                 .clip_soft(0.0)
                 .a11y_hidden()
                 .inert()
@@ -801,8 +813,8 @@ impl<S: 'static> Collection<S> {
 
 fn header_and_empty<S>(cfg: &Config<S>, s: &S, len: usize) -> (Option<El>, Option<El>) {
     let empty = cfg.empty.as_ref().filter(|_| len == 0).and_then(|f| f(s));
-    if empty.is_some() && cfg.empty_covers_header {
-        // An empty header keeps the list's place in the tree, and with it the focus.
+    if empty.is_some() && cfg.empty_covers_header && cfg.header.is_some() {
+        // Only replace an existing header: adding a wrapper would move focus off the grid.
         return (Some(col()), empty);
     }
     (cfg.header.as_ref().and_then(|f| f(s)), empty)
@@ -812,9 +824,11 @@ fn attach_pointer_handlers<S: 'static>(el: El, cfg: &Rc<Config<S>>) -> El {
     let drag_cfg = cfg.clone();
     let secondary_cfg = cfg.clone();
     let move_cfg = cfg.clone();
+    // `touch_drag_axis(true)`: a vertical touch swipe pans the viewport instead of this drag.
     let mut el = el
         .pointer_buttons([PointerButton::Middle])
         .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))
+        .touch_drag_axis(true)
         .on_secondary_press_local(move |s: &mut S, e, tx| {
             route::on_secondary(&secondary_cfg, s, e, tx)
         })
@@ -895,6 +909,7 @@ fn wrap_with_header<S: 'static>(
     let header_box = col()
         .w_full()
         .on_drag(move |s: &mut S, d, tx| route::on_drag(&drag_cfg, s, d, tx))
+        .touch_drag_axis(true)
         .on_layout_tx(move |s: &mut S, r, tx| {
             (header_cfg.get_mut)(s).1.header.set(Rect::from(r));
             tx.live_only();
@@ -946,15 +961,13 @@ fn trailing_inset(look: &Look, base: f32, bar: Option<BarLook>, shown: bool) -> 
 struct Stuck {
     map: LineMap,
     h: f32,
-    /// The blank above the first line: until it scrolls away the header sits on its line.
-    top: f32,
     push: Live<[f32; 2]>,
     shown: usize,
 }
 
 impl Stuck {
     fn follow(&self, offset: f32) {
-        let dy = self.map.stuck_shift(offset, self.top, self.h, self.shown);
+        let dy = self.map.stuck_shift(offset, self.h, self.shown);
         self.push.set([0.0, dy]);
     }
 }

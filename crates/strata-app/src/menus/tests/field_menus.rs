@@ -154,7 +154,11 @@ fn check_palettes(h: &mut Offscreen, board: &MemoryClipboard, visited: &std::pat
     );
 
     // Right-clicking a result row still opens the result's "Open containing folder" menu.
-    click(h, "palette-option-0", true);
+    let first = strata_components::search_palette::option_key(
+        "palette",
+        &h.app().palette.state().items()[0].id,
+    );
+    click(h, &first, true);
     assert!(
         h.runtime().find("palette-menu-menu").is_some()
             && h.runtime().find("field-menu-menu").is_none()

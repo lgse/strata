@@ -27,7 +27,9 @@ struct Host {
     look: Look,
     places: Vec<Place>,
     pins: Vec<Pin>,
+    sections: Vec<PinSection>,
     devices: Vec<Device>,
+    custom_sections: Vec<CustomSection>,
     current: Option<ItemId>,
     reorder: bool,
     tenxer: bool,
@@ -45,10 +47,12 @@ impl Host {
             look,
             places: vec![Place::folder("home", "Home", IconName::Home)],
             pins: vec![Pin::new("docs", "Docs")],
+            sections: Vec::new(),
             devices: vec![
                 dev("mounted").mounted(true),
                 dev("unmounted").mounted(false),
             ],
+            custom_sections: Vec::new(),
             current: None,
             reorder: false,
             tenxer: false,
@@ -72,6 +76,7 @@ impl Rig {
                 let data = SidebarData {
                     places: &h.places,
                     pins: &h.pins,
+                    sections: &h.sections,
                     devices: &h.devices,
                     current: h.current.as_ref(),
                     labels: SidebarLabels {
@@ -81,6 +86,7 @@ impl Rig {
                         device: DeviceLabels {
                             eject: "Eject",
                             unmount: "Unmount",
+                            safely_remove: "Safely Remove",
                             unlock: "Unlock",
                             lock: "Lock",
                             releasing: h.releasing,
@@ -88,6 +94,7 @@ impl Rig {
                     },
                 };
                 let sb = PlacesSidebar::new(&h.sb, |h: &mut Host| &mut h.sb, data)
+                    .custom_sections(&h.custom_sections)
                     .reorder(h.reorder)
                     .tenxer(h.tenxer)
                     .confined_grip(h.confined)
@@ -154,6 +161,13 @@ impl Rig {
         self.0.pointer_up(x, y);
         self.0.frame(DT);
     }
+    fn button_click(&mut self, k: &str, button: PointerButton) {
+        let (x, y) = self.mid(k);
+        self.0.pointer_move(x, y);
+        self.0.button_down(x, y, button);
+        self.0.button_up(x, y, button);
+        self.0.frame(DT);
+    }
     fn foc(&self) -> Option<String> {
         self.0
             .elements()
@@ -190,6 +204,20 @@ impl Rig {
         self.0.frame(DT);
         self.0.pointer_up(b, 250.0);
         self.0.frame(DT);
+    }
+    /// Drags `pin`'s row straight up or down to `y`, and gives back what the host heard.
+    fn drag_pin(&mut self, pin: &str, y: f32) -> Vec<SidebarIntent> {
+        let (x, from) = self.mid(&format!("places-pin-{pin}"));
+        self.0.state.intents.clear();
+        self.0.pointer_move(x, from);
+        self.0.pointer_down(x, from);
+        for step in [from + 9.0_f32.copysign(y - from), y] {
+            self.0.pointer_move(x, step);
+            self.0.frame(DT);
+        }
+        self.0.pointer_up(x, y);
+        self.settle(40);
+        std::mem::take(&mut self.0.state.intents)
     }
     fn start_drag(&mut self, verdict: PinVerdict, site: DropSite) {
         self.0.update(move |h, _| {
@@ -387,6 +415,46 @@ fn dnd_rules_activation_row_drag_resize_grip_and_scrollbar() {
 }
 
 #[test]
+fn location_help_keeps_names_on_the_rail_and_leaves_places_alone() {
+    let mut h = Host::new(Look::default());
+    h.places = vec![Place::folder("home", "Home", IconName::Home).description("/home/me")];
+    h.pins = vec![
+        Pin::new("same", "/srv/work").description("/srv/work"),
+        Pin::new("docs", "Docs").description("/srv/docs"),
+        Pin::remote("share", "Work").description("smb://nas/work"),
+    ];
+    h.devices = vec![Device::new("usb", "Backup", IconName::Drive, "/media/usb")];
+    let mut r = Rig::new(h, (460.0, 500.0));
+    let rows = [
+        ("places-pin-same", "/srv/work", "/srv/work"),
+        ("places-pin-docs", "/srv/docs", "Docs — /srv/docs"),
+        (
+            "places-pin-share",
+            "smb://nas/work",
+            "Work — smb://nas/work",
+        ),
+        ("places-device-usb", "/media/usb", "Backup — /media/usb"),
+    ];
+    let hover = |r: &mut Rig, key: &str| {
+        let (x, y) = r.mid(key);
+        r.0.pointer_move(x, y);
+        r.0.frame(DT);
+        r.0.frame(r.0.help_delay + 0.1);
+        r.0.help_tooltip().map(|(text, _)| text.to_owned())
+    };
+    for (key, path, _) in rows {
+        assert_eq!(hover(&mut r, key).as_deref(), Some(path));
+    }
+    assert!(hover(&mut r, "places-place-home").is_none());
+
+    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
+    r.settle(40);
+    for (key, _, help) in rows {
+        assert_eq!(hover(&mut r, key).as_deref(), Some(help));
+    }
+}
+
+#[test]
 fn dividers_focus_tenxer_pending_rail_and_zero_pins_drop_zone() {
     let mut h = Host::new(Look::default());
     h.pins.clear();
@@ -425,7 +493,7 @@ fn dividers_focus_tenxer_pending_rail_and_zero_pins_drop_zone() {
             && tree
                 .nodes
                 .iter()
-                .any(|(_, n)| n.role() == rune::accesskit::Role::ProgressIndicator)
+                .any(|(_, n)| n.role() == rune::rune_a11y::Role::ProgressIndicator)
     );
 
     // Focus: Tab/Shift+Tab, arrows skipping pending, Enter, click keeps focus, tenxer, Rail omit.
@@ -515,7 +583,7 @@ fn dividers_focus_tenxer_pending_rail_and_zero_pins_drop_zone() {
         !r.0.state.sb.scroll_bar.overflows()
             && r.hit(hx + hw / 2.0, sy + sh - 10.0, "places-band-0")
     );
-    r.start_drag(PinVerdict::Folders, DropSite::Gap(0));
+    r.start_drag(PinVerdict::Folders, DropSite::Gap(Section::Pinned, 0));
     let [_, ly, _, lh] = r.rect("line");
     assert!(ly >= hy + hh && ly + lh <= hy + hh + strata_kit::slots::sidebar::gap_open(&look));
     r.0.update(|h, _| h.sb.end_drag());
@@ -700,4 +768,444 @@ fn errored_remote_pin_renders_corner_error_chip_in_full_and_rail_modes() {
     r.0.update(|h, _| h.pins[1].error = false);
     r.settle(4);
     assert_eq!(chip_count(&r), 0, "clearing error removes the chip");
+}
+
+/// PINNED's `docs`, then Work with `alpha` and the open `beta`, then the empty Later.
+fn with_user_sections() -> Rig {
+    let mut h = Host::new(Look::default());
+    h.reorder = true;
+    h.devices.clear();
+    h.current = Some(ItemId::Pin("beta".into()));
+    h.sections = vec![
+        PinSection::new(
+            7,
+            "WORK",
+            vec![Pin::new("alpha", "Alpha"), Pin::new("beta", "Beta")],
+        )
+        .name("Work"),
+        PinSection::new(9, "LATER", Vec::new()).name("Later"),
+    ];
+    Rig::new(h, (260.0, 600.0))
+}
+
+#[test]
+fn user_sections_list_in_order_ask_for_their_menu_and_fold_to_the_open_pin() {
+    let mut r = with_user_sections();
+
+    // The heading is named as typed, and the arrows walk the groups in draw order: an empty
+    // section keeps its heading.
+    assert_eq!(
+        r.el("places-heading-custom-7").unwrap().label.as_deref(),
+        Some("Work")
+    );
+    r.focus("places-place-home");
+    for want in [
+        "places-heading-pinned",
+        "places-pin-docs",
+        "places-heading-custom-7",
+        "places-pin-alpha",
+        "places-pin-beta",
+        "places-heading-custom-9",
+    ] {
+        r.press(Key::Down, false);
+        assert_eq!(r.foc().as_deref(), Some(want));
+    }
+
+    // A secondary press asks for the heading's menu; a press folds the section down to its
+    // open pin, leaving PINNED alone.
+    let (x, y) = r.mid("places-heading-custom-7");
+    r.0.pointer_move(x, y);
+    r.0.secondary_down(x, y);
+    r.0.secondary_up(x, y);
+    r.0.frame(DT);
+    r.click("places-heading-custom-7");
+    r.settle(4);
+    let custom = Section::Custom(7);
+    assert!(
+        matches!(
+            r.0.state.intents[..],
+            [
+                SidebarIntent::SectionMenu { section, .. },
+                SidebarIntent::SectionToggled {
+                    section: toggled,
+                    collapsed: true
+                }
+            ] if section == custom && toggled == custom
+        ),
+        "{:?}",
+        r.0.state.intents
+    );
+    let shown =
+        |r: &Rig| ["alpha", "beta", "docs"].map(|p| r.el(&format!("places-pin-{p}")).is_some());
+    assert_eq!(shown(&r), [false, true, true]);
+    r.click("places-heading-custom-7");
+    r.settle(4);
+    assert_eq!(shown(&r), [true, true, true]);
+    assert!(r.0.state.sb.custom_collapsed.is_empty());
+}
+
+#[test]
+fn a_user_section_reorders_its_own_pins_and_opens_a_drop_gap_while_empty() {
+    let mut r = with_user_sections();
+
+    // A pin dragged past its neighbour moves within its own section.
+    let ((ax, ay), (_, by)) = (r.mid("places-pin-alpha"), r.mid("places-pin-beta"));
+    r.0.pointer_move(ax, ay);
+    r.0.pointer_down(ax, ay);
+    for y in [ay + 8.0, (ay + by) / 2.0, by + 6.0] {
+        r.0.pointer_move(ax, y);
+        r.0.frame(DT);
+    }
+    r.0.pointer_up(ax, by + 6.0);
+    r.settle(4);
+    assert!(
+        r.0.state.intents.iter().any(|i| matches!(
+            i,
+            SidebarIntent::MovePin { section: Section::Custom(7), id, from: 0, to: 1, .. }
+                if id == "alpha"
+        )),
+        "{:?}",
+        r.0.state.intents
+    );
+
+    // A drag over the sidebar opens a drop gap under the empty section's heading.
+    let gap = |r: &Rig| r.el("places-band-custom-9-0").is_some();
+    assert!(!gap(&r));
+    r.start_drag(PinVerdict::Folders, DropSite::Gap(Section::Custom(9), 0));
+    assert!(gap(&r) && r.el("line").is_some());
+    r.0.update(|h, _| h.sb.end_drag());
+    r.settle(40);
+    assert!(!gap(&r) && r.el("line").is_none());
+}
+
+#[test]
+fn a_pin_dragged_out_of_its_section_lands_among_another_sections_pins() {
+    let mut r = with_user_sections();
+    let y = |r: &Rig, key: &str| r.mid(key).1;
+    let gap = |section, index, before: Option<&str>, after: Option<&str>| Gap {
+        section,
+        index,
+        before: before.map(str::to_owned),
+        after: after.map(str::to_owned),
+    };
+    let (work, later) = (Section::Custom(7), Section::Custom(9));
+    let between = (y(&r, "places-pin-alpha") + y(&r, "places-pin-beta")) / 2.0;
+    let work_heading = y(&r, "places-heading-custom-7");
+
+    // Over another section's rows the pin lands between them, over its heading before them,
+    // and an empty section takes it under its heading.
+    let cases = [
+        ("docs", between, gap(work, 1, Some("alpha"), Some("beta"))),
+        ("docs", work_heading, gap(work, 0, None, Some("alpha"))),
+        (
+            "alpha",
+            y(&r, "places-heading-custom-9"),
+            gap(later, 0, None, None),
+        ),
+        (
+            "beta",
+            y(&r, "places-heading-pinned"),
+            gap(Section::Pinned, 0, None, Some("docs")),
+        ),
+    ];
+    for (pin, to, want) in cases {
+        let heard = r.drag_pin(pin, to);
+        let item = ItemId::Pin(pin.into());
+        let held_over = |i: &SidebarIntent| matches!(i, SidebarIntent::RowDragMove { across: Some(over), .. } if *over == want);
+        let ended = SidebarIntent::RowDragEnd {
+            item: item.clone(),
+            dropped_outside: None,
+        };
+        let moved = SidebarIntent::MovePinAcross {
+            item,
+            gap: want.clone(),
+        };
+        assert!(
+            heard.iter().any(held_over) && heard.ends_with(&[ended, moved]),
+            "{pin}: {heard:?}"
+        );
+    }
+
+    // Over its own heading the pin lands nowhere in the sidebar.
+    let heard = r.drag_pin("alpha", work_heading);
+    assert!(
+        matches!(
+            heard.last(),
+            Some(SidebarIntent::RowDragEnd {
+                dropped_outside: Some(_),
+                ..
+            })
+        ),
+        "{heard:?}"
+    );
+
+    // Folded, a section takes the pin after its last.
+    r.click("places-heading-custom-7");
+    r.settle(4);
+    let heard = r.drag_pin("docs", y(&r, "places-heading-custom-7"));
+    let item = ItemId::Pin("docs".into());
+    let gap = gap(work, 2, Some("beta"), None);
+    assert_eq!(
+        heard.last(),
+        Some(&SidebarIntent::MovePinAcross { item, gap }),
+        "{heard:?}"
+    );
+}
+
+#[test]
+fn custom_section_visibility_collapse_state_and_keys() {
+    let cases = [
+        (CustomSection::new("a", "A").hide_when_empty(true), false),
+        (
+            CustomSection::new("a", "A")
+                .hide_when_empty(true)
+                .empty_text("Empty"),
+            false,
+        ),
+        (
+            CustomSection::new("a", "A")
+                .hide_when_empty(true)
+                .error_text("Daemon offline"),
+            true,
+        ),
+        (
+            CustomSection::new("a", "A")
+                .hide_when_empty(true)
+                .items(vec![CustomItem::new(
+                    "node",
+                    "Node",
+                    RowIcon::Named("terminal".into()),
+                )]),
+            true,
+        ),
+        (CustomSection::new("a", "A").hide_when_empty(false), true),
+    ];
+    for (section, want_visible) in cases {
+        assert_eq!(section.is_visible(), want_visible);
+    }
+
+    let mut state = SidebarState::default();
+    let sec_a = "plug:net";
+    let sec_b = "plug:other";
+    assert!(!state.contributed_is_collapsed(sec_a));
+    assert!(state.toggle_contributed(sec_a));
+    assert!(state.contributed_is_collapsed(sec_a));
+    assert!(!state.contributed_is_collapsed(sec_b));
+    assert!(!state.toggle_contributed(sec_a));
+    state.set_custom_collapsed("plug:net", true);
+    assert!(state.contributed_is_collapsed(sec_a));
+
+    let item = ItemId::Custom {
+        section: "plug:net".into(),
+        id: "srv-1".into(),
+    };
+    assert_eq!(item.id(), "srv-1");
+    assert_eq!(item.key("places"), "places-custom-plug:net/srv-1");
+}
+
+fn sample_custom_sections(look: &Look) -> Vec<CustomSection> {
+    let online = CustomItem::new("srv", "Server", RowIcon::Named("terminal".into()))
+        .badge(CustomBadge::dot(look.kit.c.success.fg).text("SSH"))
+        .description("100.64.0.1");
+    let offline = CustomItem::new("off", "Laptop", RowIcon::Named("nonexistent-icon".into()))
+        .disabled(true)
+        .badge(CustomBadge::dot(look.kit.c.text_faint))
+        .description("Offline");
+    vec![
+        CustomSection::new("plug:hidden", "HIDDEN").hide_when_empty(true),
+        CustomSection::new("plug:net", "MESH")
+            .hide_when_empty(true)
+            .items(vec![online, offline]),
+        CustomSection::new("plug:err", "STATUS")
+            .hide_when_empty(true)
+            .empty_text("No peers")
+            .error_text("Daemon stopped"),
+    ]
+}
+
+#[test]
+fn custom_heading_emits_toggle_and_context_menu() {
+    let look = Look::default();
+    let work = PinSection::new(7, "Work", vec![Pin::new("alpha", "Alpha")]);
+    let mut h = Host::new(look.clone());
+    h.pins.clear();
+    h.devices.clear();
+    h.sections.push(work);
+    h.custom_sections = sample_custom_sections(&look);
+    let mut r = Rig::new(h, (260.0, 560.0));
+
+    assert!(r.el("places-section-custom-plug:hidden").is_none());
+    assert!(r.el("places-heading-custom-plug:net").is_some());
+    assert!(r.el("places-custom-status-plug:err").is_some());
+    assert!(r.0.state.sb.contributed_heading_box("plug:net").is_some());
+
+    r.button_click("places-heading-custom-plug:net", PointerButton::Secondary);
+    assert!(matches!(
+        r.0.state.intents.as_slice(),
+        [SidebarIntent::ContributedMenu {
+            id,
+            ..
+        }] if id == "plug:net"
+    ));
+    r.0.state.intents.clear();
+
+    r.click("places-heading-custom-plug:net");
+    assert_eq!(
+        r.0.state.intents,
+        [SidebarIntent::ContributedToggled {
+            id: "plug:net".into(),
+            collapsed: true,
+        }]
+    );
+    assert!(r.el("places-custom-plug:net/srv").is_none());
+    assert!(r.el("places-pin-alpha").is_some());
+    r.click("places-heading-custom-7");
+    r.click("places-heading-custom-plug:net");
+    assert!(r.el("places-custom-plug:net/srv").is_some());
+    assert!(r.el("places-pin-alpha").is_none());
+}
+
+#[test]
+fn custom_rows_handle_enabled_and_disabled_interactions_and_a11y() {
+    let look = Look::default();
+    let mut h = Host::new(look.clone());
+    h.pins.clear();
+    h.devices.clear();
+    h.custom_sections = sample_custom_sections(&look);
+    let mut r = Rig::new(h, (260.0, 560.0));
+
+    let srv_key = "places-custom-plug:net/srv";
+    let srv_item = ItemId::Custom {
+        section: "plug:net".into(),
+        id: "srv".into(),
+    };
+    let srv_el = r.el(srv_key).expect("enabled custom row");
+    assert!(srv_el.focusable && srv_el.help.is_none());
+    assert!(r.el("badge").is_some() && r.el("badge-dot").is_some() && r.el("badge-text").is_some());
+    r.click(srv_key);
+    r.button_click(srv_key, PointerButton::Middle);
+    assert_eq!(
+        r.0.state.intents,
+        [
+            SidebarIntent::Open {
+                item: srv_item.clone(),
+                via: Via::Pointer,
+            },
+            SidebarIntent::OpenInNewTab { item: srv_item },
+        ]
+    );
+    r.0.state.intents.clear();
+
+    let off_key = "places-custom-plug:net/off";
+    let off_item = ItemId::Custom {
+        section: "plug:net".into(),
+        id: "off".into(),
+    };
+    let off_el = r.el(off_key).expect("disabled custom row");
+    let tree = r.0.accessibility_tree();
+    let (_, off_a11y) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some(off_key))
+        .expect("disabled custom row a11y node");
+    assert!(
+        off_el.focusable
+            && off_el.help.is_none()
+            && off_a11y.is_disabled()
+            && off_a11y.description() == Some("Offline")
+            && r.0.state.sb.row_box(&off_item).is_some()
+    );
+    r.click(off_key);
+    r.button_click(off_key, PointerButton::Middle);
+    r.focus(off_key);
+    r.press(Key::Enter, false);
+    assert!(r.0.state.intents.is_empty());
+    for open_menu in [
+        (|r: &mut Rig| r.button_click("places-custom-plug:net/off", PointerButton::Secondary))
+            as fn(&mut Rig),
+        |r: &mut Rig| r.press(Key::ContextMenu, false),
+    ] {
+        open_menu(&mut r);
+        assert!(matches!(
+            r.0.state.intents.as_slice(),
+            [SidebarIntent::ContextMenu { item: Some(item), .. }] if item == &off_item
+        ));
+        r.0.state.intents.clear();
+    }
+}
+
+#[test]
+fn custom_section_focus_order_tenxer_and_rail_tooltips() {
+    let look = Look::default();
+    let mut h = Host::new(look.clone());
+    h.pins.clear();
+    h.tenxer = true;
+    h.devices = vec![dev("usb").mounted(true).release(Release::Eject)];
+    h.custom_sections = sample_custom_sections(&look);
+    let mut r = Rig::new(h, (260.0, 560.0));
+
+    r.focus("places-device-usb-eject");
+    for want in [
+        "places-heading-custom-plug:net",
+        "places-custom-plug:net/srv",
+        "places-custom-plug:net/off",
+    ] {
+        r.press(Key::Down, false);
+        assert_eq!(r.foc().as_deref(), Some(want));
+    }
+    r.focus("places-device-usb-eject");
+    r.press(Key::End, false);
+    assert_eq!(r.foc().as_deref(), Some("places-heading-custom-plug:err"));
+
+    r.0.state.intents.clear();
+    r.focus("places-custom-plug:net/off");
+    r.press(Key::Text("l".into()), false);
+    assert!(r.0.state.intents.is_empty());
+    r.press(Key::Text("k".into()), false);
+    // `tenxer_key` dispatches `Key::Up`/`Key::Down` via `Tx::send_key`, which drains on the next
+    // frame when the test runtime has no `poll` hook.
+    r.0.frame(DT);
+    assert_eq!(r.foc().as_deref(), Some("places-custom-plug:net/srv"));
+    r.focus("places-custom-plug:net/off");
+    r.press(Key::Text("j".into()), false);
+    r.0.frame(DT);
+    assert_eq!(r.foc().as_deref(), Some("places-heading-custom-plug:err"));
+    r.focus("places-custom-plug:net/off");
+    r.press(Key::Text("h".into()), false);
+    assert_eq!(r.0.state.intents, [SidebarIntent::LeaveToFiles]);
+
+    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
+    r.settle(40);
+    assert!(
+        r.el("badge").is_none()
+            && r.el("places-custom-status-plug:err").is_none()
+            && r.el("places-custom-plug:net/srv").unwrap().help.as_deref() == Some("Server")
+            && r.el("places-custom-plug:net/off").unwrap().help.as_deref()
+                == Some("Laptop — Offline")
+            && r.el("places-custom-plug:net/off").unwrap().focusable
+    );
+}
+
+#[test]
+fn visible_custom_section_prevents_empty_pins_from_filling_viewport() {
+    let look = Look::default();
+    let mut h = Host::new(look);
+    h.pins.clear();
+    h.devices.clear();
+    h.custom_sections = vec![
+        CustomSection::new("plug:empty", "EMPTY")
+            .hide_when_empty(false)
+            .empty_text("Nothing connected"),
+    ];
+    let mut r = Rig::new(h, (420.0, 600.0));
+    assert!(r.el("places-custom-status-plug:empty").is_some());
+
+    r.start_drag(PinVerdict::Folders, DropSite::Background);
+    let [hx, hy, hw, _] = r.rect("places-heading-custom-plug:empty");
+    let [_, sy, _, sh] = r.rect("places-scroll");
+    let band = r.rect("places-band-0");
+    assert!(
+        band[1] + band[3] <= hy + 12.0 && !r.hit(hx + hw / 2.0, sy + sh - 10.0, "places-band-0"),
+        "empty pin band {band:?} must not fill past custom heading y={hy}"
+    );
 }

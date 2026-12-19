@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use strata_components::controls::settings_search::{IndexPage, IndexRow, SearchIndex};
 use strata_desktop::{
@@ -13,12 +14,17 @@ use strata_desktop::{
     },
 };
 use strata_fs::services::ActionCatalog;
+use strata_plugin_ir::{
+    PluginDescriptor, PluginKind, PluginSource, SettingFieldKind, SettingFieldSchema,
+};
 
 #[cfg(test)]
 mod tests;
 
 pub(super) const CUSTOM_ACTIONS: &str = "custom-actions";
 pub(super) const KEYBOARD_SHORTCUTS: &str = "keyboard-shortcuts";
+const PLUGINS_ENABLE_DESCRIPTION: &str =
+    "Run custom Luau plugins for file previews and folder annotations.";
 
 struct TargetDef {
     id: &'static str,
@@ -50,7 +56,7 @@ const TARGETS: &[TargetDef] = &[
         "general",
         "language-units",
         "Language",
-        "locale translation auto detect restart English Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Русский 简体中文 正體中文",
+        "locale translation auto detect restart English Polski Polish Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Türkçe Turkish Русский 简体中文 正體中文",
     ),
     row!(
         "units",
@@ -207,6 +213,13 @@ const TARGETS: &[TargetDef] = &[
         "single double click activation columns icons list files folders",
     ),
     row!(
+        "terminal",
+        "general",
+        "terminal",
+        "Terminal",
+        "terminal emulator console shell command prompt custom auto detect xdg-terminal-exec",
+    ),
+    row!(
         "transfers",
         "general",
         "transfers",
@@ -340,6 +353,13 @@ const TARGETS: &[TargetDef] = &[
         "appearance font typeface family typography",
     ),
     row!(
+        "font-weight",
+        "theme",
+        "text-group",
+        "Font weight",
+        "appearance font weight bold light thin thick heavy typography",
+    ),
+    row!(
         "text",
         "theme",
         "text-group",
@@ -459,6 +479,20 @@ const TARGETS: &[TargetDef] = &[
         "share copy actions folder",
     ),
     row!(
+        "plugins-enabled",
+        "plugins",
+        "plugins-general",
+        "Enable plugins",
+        "plugins extensions luau previews annotations enable disable",
+    ),
+    row!(
+        "plugins-folder",
+        "plugins",
+        "plugins-general",
+        "Plugins folder",
+        "plugins folder directory reload luau manifest",
+    ),
+    row!(
         KEYBOARD_SHORTCUTS,
         "keyboard",
         "keyboard-group",
@@ -512,7 +546,7 @@ const TARGETS: &[TargetDef] = &[
         "diagnostics",
         "diagnostics-group",
         "Run diagnostics",
-        "troubleshoot troubleshooting problems health check dependencies missing packages report bug sandbox bubblewrap ffmpeg gstreamer gvfs sftp smb udisks portal",
+        "troubleshoot troubleshooting problems health check dependencies missing packages report bug sandbox bubblewrap ffmpeg gvfs sftp smb udisks portal",
     ),
     row!(
         "version",
@@ -558,6 +592,7 @@ pub(super) fn section_heading(section: &str) -> Option<&'static str> {
         "search" => Some("SEARCH & FILTERING"),
         "sidebar" => Some("SIDEBAR"),
         "opening" => Some("OPENING ITEMS"),
+        "terminal" => Some("TERMINAL"),
         "transfers" => Some("FILE TRANSFERS"),
         "date-time" => Some("DATE & TIME"),
         "performance" => Some("PERFORMANCE"),
@@ -573,6 +608,9 @@ pub(super) fn section_heading(section: &str) -> Option<&'static str> {
         "transparency" => Some("TRANSPARENCY"),
         "motion-group" => Some("MOTION"),
         "actions-group" => Some("CUSTOM ACTIONS"),
+        "plugins-general" => Some("PLUGINS"),
+        "plugins-installed" => Some("INSTALLED"),
+        "plugins-settings" => Some("SETTINGS"),
         "updates-status" => Some("STATUS"),
         "updates-preferences" => Some("PREFERENCES"),
         "updates-notes" => Some("RELEASE NOTES"),
@@ -616,6 +654,8 @@ pub(super) struct IndexInputs<'a> {
     pub(super) avail: Availability,
     pub(super) keymap: &'a Rc<Keymap>,
     pub(super) catalog: Option<&'a Rc<ActionCatalog>>,
+    pub(super) plugins: Option<&'a Arc<Vec<PluginDescriptor>>>,
+    pub(super) plugins_revision: u64,
 }
 
 pub(super) struct IndexStamp {
@@ -624,6 +664,7 @@ pub(super) struct IndexStamp {
     avail: Availability,
     keymap: Option<Rc<Keymap>>,
     catalog: Option<Rc<ActionCatalog>>,
+    plugins_revision: u64,
 }
 
 impl IndexStamp {
@@ -632,6 +673,7 @@ impl IndexStamp {
         avail: Availability,
         keymap: Option<Rc<Keymap>>,
         catalog: Option<Rc<ActionCatalog>>,
+        plugins_revision: u64,
     ) -> Self {
         Self {
             locale,
@@ -639,6 +681,7 @@ impl IndexStamp {
             avail,
             keymap,
             catalog,
+            plugins_revision,
         }
     }
 
@@ -650,6 +693,7 @@ impl IndexStamp {
         self.locale == locale
             && self.updater == updater_enabled()
             && self.avail == inputs.avail
+            && self.plugins_revision == inputs.plugins_revision
             && self
                 .keymap
                 .as_ref()
@@ -667,9 +711,10 @@ pub(super) fn build_index(
     avail: Availability,
     keymap: &Keymap,
     catalog: Option<&ActionCatalog>,
+    plugins: Option<&[PluginDescriptor]>,
 ) -> SearchIndex {
     let locale = rust_i18n::locale();
-    build_index_in(&locale, revision, avail, keymap, catalog)
+    build_index_in(&locale, revision, avail, keymap, catalog, plugins)
 }
 
 fn build_index_in(
@@ -678,12 +723,14 @@ fn build_index_in(
     avail: Availability,
     keymap: &Keymap,
     catalog: Option<&ActionCatalog>,
+    plugins: Option<&[PluginDescriptor]>,
 ) -> SearchIndex {
     let settings_words = format!("settings {}", translate_plain(locale, "Settings"));
     let mut pages = vec![
         IndexPage::new("general", translate_plain(locale, "General")).keywords(&settings_words),
         IndexPage::new("theme", translate_plain(locale, "Appearance")).keywords(&settings_words),
         IndexPage::new("actions", translate_plain(locale, "Actions")).keywords(&settings_words),
+        IndexPage::new("plugins", translate_plain(locale, "Plugins")).keywords(&settings_words),
         IndexPage::new("keyboard", translate_plain(locale, "Keyboard")).keywords(&settings_words),
         IndexPage::new("integrations", translate_plain(locale, "Integrations"))
             .keywords(&settings_words),
@@ -726,10 +773,21 @@ fn build_index_in(
                 }
             }
         }
+        if target.id == "plugins-enabled" {
+            push_localized_keyword(
+                &mut entry.keywords,
+                locale,
+                PluginSource::Bundled,
+                PLUGINS_ENABLE_DESCRIPTION,
+            );
+        }
         rows.push(entry);
     }
     if let Some(catalog) = catalog {
         append_custom_actions(&mut rows, locale, catalog);
+    }
+    if let Some(plugins) = plugins {
+        append_plugins(&mut rows, locale, plugins);
     }
     for target in super::keyboard::search_targets(keymap, catalog) {
         rows.push(
@@ -784,6 +842,226 @@ fn append_custom_actions(rows: &mut Vec<IndexRow>, locale: &str, catalog: &Actio
             entry = entry.keywords(english_error);
         }
         rows.push(entry);
+    }
+}
+
+fn localize_manifest_text(locale: &str, source: PluginSource, raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    match source {
+        PluginSource::Bundled => translate_plain(locale, raw),
+        PluginSource::User => raw.to_owned(),
+    }
+}
+
+fn push_localized_keyword(buf: &mut String, locale: &str, source: PluginSource, raw: &str) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let localized = localize_manifest_text(locale, source, trimmed);
+    push_keyword(buf, &localized);
+    if source == PluginSource::Bundled && localized != trimmed {
+        push_keyword(buf, trimmed);
+    }
+}
+
+fn append_plugins(rows: &mut Vec<IndexRow>, locale: &str, plugins: &[PluginDescriptor]) {
+    for desc in plugins {
+        let shown_name = localize_manifest_text(locale, desc.source, &desc.manifest.name);
+        rows.push(build_plugin_row(locale, desc, &shown_name));
+        append_plugin_setting_rows(rows, locale, desc, &shown_name);
+    }
+}
+
+fn build_plugin_row(locale: &str, desc: &PluginDescriptor, shown_name: &str) -> IndexRow {
+    let mut plugin_row = IndexRow::new(
+        super::plugins::plugin_target_id(&desc.manifest.id),
+        "plugins",
+        shown_name.to_owned(),
+    )
+    .section("plugins-installed")
+    .keywords(&desc.manifest.id);
+    if desc.source == PluginSource::Bundled && shown_name != desc.manifest.name {
+        plugin_row = plugin_row.source_title(&desc.manifest.name);
+    }
+    push_localized_keyword(
+        &mut plugin_row.keywords,
+        locale,
+        desc.source,
+        &desc.manifest.description,
+    );
+    append_plugin_kind_keywords(&mut plugin_row, locale, desc);
+    append_plugin_preview_keywords(&mut plugin_row, desc);
+    append_plugin_annotation_keywords(&mut plugin_row, locale, desc);
+    append_plugin_sidebar_keywords(&mut plugin_row, locale, desc);
+    append_plugin_capability_keywords(&mut plugin_row, locale, desc);
+    plugin_row
+}
+
+fn append_plugin_kind_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
+    if desc.manifest.has_kind(PluginKind::Preview) {
+        push_localized_keyword(&mut row.keywords, locale, PluginSource::Bundled, "Preview");
+    }
+    if desc.manifest.has_kind(PluginKind::Annotations) {
+        push_localized_keyword(
+            &mut row.keywords,
+            locale,
+            PluginSource::Bundled,
+            "Annotations",
+        );
+    }
+    if desc.manifest.has_kind(PluginKind::Sidebar) {
+        push_localized_keyword(&mut row.keywords, locale, PluginSource::Bundled, "Sidebar");
+    }
+}
+
+fn append_plugin_preview_keywords(row: &mut IndexRow, desc: &PluginDescriptor) {
+    let Some(matcher) = &desc.manifest.preview else {
+        return;
+    };
+    for ext in &matcher.extensions {
+        let clean = ext.trim().trim_start_matches('.');
+        if !clean.is_empty() {
+            push_keyword(&mut row.keywords, clean);
+            push_keyword(&mut row.keywords, &format!(".{clean}"));
+        }
+    }
+    for mime in &matcher.mime_types {
+        push_keyword(&mut row.keywords, mime.trim());
+    }
+    for glob in &matcher.filename_globs {
+        push_keyword(&mut row.keywords, glob);
+    }
+}
+
+fn append_plugin_annotation_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
+    let Some(annotations) = &desc.manifest.annotations else {
+        return;
+    };
+    for col in &annotations.columns {
+        push_localized_keyword(&mut row.keywords, locale, desc.source, &col.title);
+        push_keyword(&mut row.keywords, &col.id);
+    }
+}
+
+fn append_plugin_sidebar_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
+    let Some(sidebar) = &desc.manifest.sidebar else {
+        return;
+    };
+    for sec in &sidebar.sections {
+        push_localized_keyword(&mut row.keywords, locale, desc.source, &sec.title);
+        push_keyword(&mut row.keywords, &sec.id);
+    }
+}
+
+fn append_plugin_capability_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
+    for cap in &desc.manifest.capabilities {
+        push_keyword(&mut row.keywords, cap.as_str());
+        if *cap == strata_plugin_ir::Capability::UnixHttp {
+            push_localized_keyword(
+                &mut row.keywords,
+                locale,
+                PluginSource::Bundled,
+                "plugin_capability.unix_http",
+            );
+            push_keyword(&mut row.keywords, "socket");
+        }
+    }
+    if let Some(process) = &desc.manifest.process {
+        for prog in &process.allowed_programs {
+            push_keyword(&mut row.keywords, prog.trim());
+        }
+    }
+    if let Some(unix_http) = &desc.manifest.unix_http {
+        for sock in &unix_http.allowed_sockets {
+            let trimmed = sock.trim();
+            push_keyword(&mut row.keywords, trimmed);
+            if let Some(leaf) = std::path::Path::new(trimmed)
+                .file_name()
+                .and_then(|n| n.to_str())
+            {
+                push_keyword(&mut row.keywords, leaf);
+            }
+        }
+        for path in &unix_http.allowed_paths {
+            push_keyword(&mut row.keywords, path.trim());
+        }
+    }
+}
+
+fn append_plugin_setting_rows(
+    rows: &mut Vec<IndexRow>,
+    locale: &str,
+    desc: &PluginDescriptor,
+    shown_name: &str,
+) {
+    for field in &desc.manifest.settings_schema {
+        let shown_label = localize_manifest_text(locale, desc.source, &field.label);
+        let mut field_row = IndexRow::new(
+            super::plugins::setting_target_id(&desc.manifest.id, &field.key),
+            "plugins",
+            shown_label.clone(),
+        )
+        .section("plugins-settings")
+        .keywords(shown_name)
+        .keywords(&desc.manifest.id)
+        .keywords(&field.key);
+        if desc.source == PluginSource::Bundled && shown_label != field.label {
+            field_row = field_row.source_title(&field.label);
+        }
+        if desc.source == PluginSource::Bundled && shown_name != desc.manifest.name {
+            push_keyword(&mut field_row.keywords, &desc.manifest.name);
+        }
+        if let Some(desc_text) = field.description.as_deref() {
+            push_localized_keyword(&mut field_row.keywords, locale, desc.source, desc_text);
+        }
+        if let Some(sec) = field.section.as_deref() {
+            push_localized_keyword(&mut field_row.keywords, locale, desc.source, sec);
+        }
+        append_schema_field_keywords(&mut field_row, locale, desc.source, field);
+        rows.push(field_row);
+    }
+}
+
+fn push_keyword(buf: &mut String, word: &str) {
+    if word.is_empty() {
+        return;
+    }
+    if !buf.is_empty() {
+        buf.push(' ');
+    }
+    buf.push_str(word);
+}
+
+fn append_schema_field_keywords(
+    row: &mut IndexRow,
+    locale: &str,
+    source: PluginSource,
+    field: &SettingFieldSchema,
+) {
+    match &field.kind {
+        SettingFieldKind::Enum { options } => {
+            for opt in options {
+                push_localized_keyword(&mut row.keywords, locale, source, &opt.label);
+                push_keyword(&mut row.keywords, &opt.value);
+                if let Some(desc) = opt.description.as_deref() {
+                    push_localized_keyword(&mut row.keywords, locale, source, desc);
+                }
+            }
+        }
+        SettingFieldKind::ObjectList { item_fields } => {
+            for sub in item_fields {
+                push_localized_keyword(&mut row.keywords, locale, source, &sub.label);
+                push_keyword(&mut row.keywords, &sub.key);
+                if let Some(desc) = sub.description.as_deref() {
+                    push_localized_keyword(&mut row.keywords, locale, source, desc);
+                }
+                append_schema_field_keywords(row, locale, source, sub);
+            }
+        }
+        _ => {}
     }
 }
 

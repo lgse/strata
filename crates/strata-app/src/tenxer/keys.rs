@@ -10,8 +10,8 @@ use strata_core::{i18n::tr, model::FileEntry};
 use strata_desktop::keys::{self as key_catalog, KeyPress, Map, Modifiers, bindings::*};
 
 use super::{
-    ChordKind, arm_default_chord, bookmarks, cancel_chord, chords, end_active_range, preview_keys,
-    prompts::find, run_collection_command, shows, verbs,
+    ChordKind, arm_default_chord, bookmarks, chords, end_active_range, preview_keys, prompts::find,
+    run_collection_command, shows, verbs,
 };
 use crate::{
     App,
@@ -79,7 +79,7 @@ fn in_tenxer_browser_tab(app: &App, at: &Situation) -> bool {
     !app.chooser.is_active()
         && shell::preferences(app).tenxer_mode
         && at.holds().is_none()
-        && !at.within("preview")
+        && !at.beside_files()
 }
 
 fn tenxer_tab_next(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
@@ -146,7 +146,6 @@ fn tenxer_stage(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     };
     let at = Situation::of(app, tx);
     if at.text() {
-        cancel_chord(app);
         return Outcome::Declined;
     }
     let input = preview_keys::Input {
@@ -166,11 +165,6 @@ fn window_or_chord(
     tx: &mut Tx,
 ) -> Option<Outcome> {
     if app.tenxer.armed.is_some() {
-        if at.within("sidebar")
-            && let Some(outcome) = open_sidebar_context_menu(app, press, tx)
-        {
-            return Some(outcome);
-        }
         return Some(chords::handle_armed_chord(app, press, tx));
     }
     if let Some(outcome) = crate::chooser::refuse_key(app, press, at, tx) {
@@ -196,6 +190,11 @@ fn chrome_or_escape(
     }
     if in_tenxer_header(at)
         && let Some(outcome) = tenxer_header(app, input.press, tx)
+    {
+        return Some(outcome);
+    }
+    if at.within(crate::shelf::PART)
+        && let Some(outcome) = crate::shelf::in_drawer(app, input.press, tx)
     {
         return Some(outcome);
     }
@@ -247,11 +246,7 @@ fn open_sidebar_context_menu(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Op
     if !press.is(CONTEXT_MENU) {
         return None;
     }
-    if crate::sidebar::open_focused_context_menu(app, tx) {
-        cancel_chord(app);
-        return Some(Outcome::Ran);
-    }
-    None
+    crate::sidebar::open_focused_context_menu(app, tx).then_some(Outcome::Ran)
 }
 
 fn tenxer_sidebar(app: &mut App, input: preview_keys::Input<'_>, tx: &mut Tx) -> Option<Outcome> {
@@ -343,7 +338,7 @@ fn listing_or_unbound(
         return Some(outcome);
     }
     if !in_view
-        && !at.within("preview")
+        && !at.beside_files()
         && let Some(outcome) = chrome_browser_keys(app, press, tx)
     {
         return Some(outcome);
@@ -368,7 +363,7 @@ fn chrome_browser_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<O
 }
 
 fn routes_typing_to_listing(in_view: bool, at: &Situation, press: &KeyPress) -> bool {
-    !in_view && !at.within("preview") && filter::is_typing_key(press)
+    !in_view && !at.beside_files() && filter::is_typing_key(press)
 }
 
 fn escape_ladder(app: &mut App, tx: &mut Tx) {
@@ -446,10 +441,17 @@ fn file_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
         arm_default_chord(app, ChordKind::Copy);
     } else if arms_tab_chord(app, press) {
         arm_default_chord(app, ChordKind::Tabs);
+    } else if arms_shelf_chord(app, press) {
+        crate::shelf::arm(app, tx);
     } else {
         return None;
     }
     Some(Outcome::Ran)
+}
+
+/// `b` arms the shelf chord outside a chooser, which has no shelf.
+fn arms_shelf_chord(app: &App, press: &KeyPress) -> bool {
+    press.is(SHELF) && !app.chooser.is_active()
 }
 
 /// `t` arms the tab chord outside a chooser, which has no tabs (`tenxer_file_keys`).
@@ -574,6 +576,7 @@ fn preview_at_cursor(app: &mut App, tx: &mut Tx) {
 }
 
 fn enter_or_open_folder(app: &mut App, tx: &mut Tx) {
+    shell::publish(app);
     let search = filter::targets::selected(app).is_some();
     let (depth, entry) = if search {
         match filter::targets::under_cursor(app) {

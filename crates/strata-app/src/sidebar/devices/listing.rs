@@ -7,6 +7,7 @@ use strata_components::sidebar::LockState;
 use strata_core::model::Location;
 use strata_fs::adapters::location_for_file;
 
+use super::super::places::location_description;
 use super::{
     MediaRelease,
     crypto::{
@@ -14,7 +15,7 @@ use super::{
         orphaned_password_drives,
     },
     order::{DeviceHome, DevicePlacement, DriveRank, group_by_drive},
-    probes::is_exclusively_held,
+    probes::{is_exclusively_held, is_system_mount},
     release::{DeviceIds, ids_for_drive, ids_for_mount, ids_for_volume},
     release_action,
 };
@@ -52,6 +53,8 @@ pub(super) struct Seen {
     pub(super) has_properties: bool,
     pub(super) network: bool,
     pub(super) can_disconnect: bool,
+    /// Mounted from `/etc/fstab` for the system: releasing it takes an administrator.
+    pub(super) system_mount: bool,
     pub(super) ids: DeviceIds,
     pub(super) source: Source,
 }
@@ -128,7 +131,7 @@ fn volume_row(volume: &gio::Volume) -> Seen {
     let uri = mount.as_ref().map(|mount| mount.root().uri());
     let description = root
         .as_ref()
-        .map(Location::display_path)
+        .map(location_description)
         .or_else(|| unix_device(volume).map(String::from))
         .unwrap_or_default();
     let lock = gio_volume_is_encrypted(volume).then_some(if gio_volume_is_locked(volume) {
@@ -137,6 +140,7 @@ fn volume_row(volume: &gio::Volume) -> Seen {
         LockState::Unlocked
     });
     let removable = crate::drive_ops::is_eligible(Some(volume));
+    let system_mount = root.as_ref().is_some_and(mounted_by_system);
     Seen {
         id: row_id_for_volume_with_mount(volume, mount.as_ref()),
         name: volume.name().to_string(),
@@ -146,10 +150,16 @@ fn volume_row(volume: &gio::Volume) -> Seen {
         has_properties: true,
         root,
         description,
-        release: release_action(volume.can_eject(), mount_can_eject, mount_can_unmount),
+        release: release_action(
+            drive_can_power_off(volume.drive()),
+            volume.can_eject(),
+            mount_can_eject,
+            mount_can_unmount,
+        ),
         lock,
         network: false,
         can_disconnect: false,
+        system_mount,
         ids: ids_for_volume(volume),
         source: Source::Volume(volume.clone()),
     }
@@ -159,17 +169,18 @@ fn password_drive_row(drive: gio::Drive) -> Seen {
     let name = drive.name().to_string();
     Seen {
         id: drive_identity(&drive).unwrap_or_else(|| format!("drive:{name}")),
-        description: name.clone(),
+        description: String::new(),
         name,
         label_id: None,
         root: None,
-        release: release_action(drive.can_eject(), false, false),
+        release: release_action(false, drive.can_eject(), false, false),
         lock: Some(LockState::Locked),
         can_mount: false,
         can_format: false,
         has_properties: false,
         network: false,
         can_disconnect: false,
+        system_mount: false,
         ids: ids_for_drive(&drive),
         source: Source::PasswordDrive(drive),
     }
@@ -178,27 +189,43 @@ fn password_drive_row(drive: gio::Drive) -> Seen {
 pub(super) fn mount_release_capabilities(
     network: bool,
     can_eject: bool,
+    can_power_off: bool,
     can_unmount: bool,
 ) -> (Option<MediaRelease>, bool) {
     if network {
         // A share is disconnected from its menu, never ejected (`append_network_share`).
         (None, can_unmount)
     } else {
-        (release_action(false, can_eject, can_unmount), false)
+        (
+            release_action(can_power_off, false, can_eject, can_unmount),
+            false,
+        )
     }
+}
+
+/// GVfs's "Safely Remove": a drive that stops by shutting down (UDisks2 `CanPowerOff`).
+fn drive_can_power_off(drive: Option<gio::Drive>) -> bool {
+    drive.is_some_and(|drive| {
+        drive.can_stop() && drive.start_stop_type() == gio::DriveStartStopType::Shutdown
+    })
 }
 
 fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
     let uri = mount.root().uri();
-    let (release, can_disconnect) =
-        mount_release_capabilities(network, mount.can_eject(), mount.can_unmount());
+    let (release, can_disconnect) = mount_release_capabilities(
+        network,
+        mount.can_eject(),
+        drive_can_power_off(mount.drive()),
+        mount.can_unmount(),
+    );
     let lock = (!network && gio_mount_is_encrypted(&mount)).then_some(LockState::Unlocked);
     let can_format = !network && crate::drive_ops::is_eligible(mount.volume().as_ref());
+    let system_mount = !network && mounted_by_system(&location);
     Seen {
         id: uri.to_string(),
         name: mount.name().to_string(),
         label_id: label_identity(mount.uuid().as_deref(), Some(&uri)),
-        description: location.display_path(),
+        description: location_description(&location),
         root: Some(location),
         release,
         lock,
@@ -207,9 +234,14 @@ fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
         has_properties: !network,
         network,
         can_disconnect,
+        system_mount,
         ids: ids_for_mount(&mount),
         source: Source::Mount(mount),
     }
+}
+
+fn mounted_by_system(root: &Location) -> bool {
+    root.native_path().is_some_and(is_system_mount)
 }
 
 pub(super) fn deduplicate_mount_roots<T>(

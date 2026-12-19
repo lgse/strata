@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use super::super::super::names::fix::refusal;
+use std::os::unix::ffi::OsStrExt;
+
+use super::super::super::names::fix::{refusal, units};
 use super::*;
+use crate::adapters::volume::{NameLimit, Strip};
 
 #[test]
 fn cut_names_device_names_and_smb_private_use_mappings() {
@@ -137,6 +140,155 @@ fn fixing_a_fixed_name_changes_nothing() {
             }
             if let Some(s) = out.to_str() {
                 assert_eq!(refusal(s, p, dir), None);
+            }
+        }
+    }
+}
+
+fn assert_fixed_within_limit(name: &OsStr, p: &NameProfile, dir: bool) {
+    let max_bytes = p
+        .limit
+        .folder_bytes
+        .filter(|_| dir)
+        .into_iter()
+        .chain(p.limit.bytes)
+        .min()
+        .map(usize::from);
+    let max_units = p.limit.units.map(usize::from);
+    let out = fix_name(name, p, dir).name.into_owned();
+    let bytes = out.as_encoded_bytes();
+    assert!(
+        !bytes.is_empty() && bytes != b"." && bytes != b"..",
+        "invalid fallback {out:?} for {name:?} ({p:?}, dir={dir})"
+    );
+    assert!(
+        max_bytes.is_none_or(|b| bytes.len() <= b) && max_units.is_none_or(|u| units(bytes) <= u),
+        "{out:?} ({} B, {} U) exceeds ({max_bytes:?} B, {max_units:?} U) for {name:?}",
+        bytes.len(),
+        units(bytes)
+    );
+    if let Some(text) = out.to_str() {
+        assert_eq!(refusal(text, p, dir), None, "{out:?} refused for {name:?}");
+    }
+    if let Some(raw) = name.to_str() {
+        assert_eq!(refusal(raw, p, dir).is_none(), out == name);
+    }
+    let again = fix_name(&out, p, dir);
+    assert_eq!((again.name.as_ref(), again.cause), (out.as_os_str(), None));
+}
+
+#[test]
+fn tiny_limits_never_overflow_or_leak_reserved_names() {
+    let byte_lim = |b| NameLimit {
+        bytes: Some(b),
+        ..NameLimit::default()
+    };
+    let unit_lim = |u| NameLimit {
+        units: Some(u),
+        ..NameLimit::default()
+    };
+    let win_full = |limit| NameProfile {
+        limit,
+        ..NameProfile::windows(Reserved::Full, NameEncoding::Utf8)
+    };
+    assert_eq!(
+        fixed(OsStr::new("CON"), &win_full(byte_lim(3)), false).0,
+        "CO_"
+    );
+    assert_eq!(
+        fixed(OsStr::new("CON.ab"), &win_full(byte_lim(6)), false).0,
+        "CO_.ab"
+    );
+    assert_eq!(
+        fixed(OsStr::new("COM\u{b9}"), &win_full(unit_lim(4)), false).0,
+        "COM_"
+    );
+
+    let limits = [
+        byte_lim(1),
+        byte_lim(2),
+        byte_lim(3),
+        byte_lim(4),
+        byte_lim(5),
+        byte_lim(6),
+        byte_lim(7),
+        byte_lim(14),
+        unit_lim(1),
+        unit_lim(3),
+        unit_lim(4),
+        NameLimit {
+            bytes: Some(5),
+            units: Some(4),
+            folder_bytes: Some(3),
+        },
+    ];
+    let names: &[&[u8]] = &[
+        b"CON",
+        b"PRN",
+        b"AUX",
+        b"NUL",
+        b"con",
+        b"CON.txt",
+        b"NUL.txt",
+        b"CON.ab",
+        b"CONx.aa",
+        b"CON ",
+        b" CON",
+        b"CON  .a",
+        b"COM1",
+        b"COM9",
+        "COM\u{b9}".as_bytes(),
+        "COM\u{b9}.a".as_bytes(),
+        b"LPT1",
+        b"LPT1.tar.gz",
+        b"CONIN$",
+        b"CONOUT$",
+        b"CONOUT$x.abcdef",
+        "CON\u{301}x".as_bytes(),
+        "CON_\u{301}".as_bytes(),
+        "\u{1f600}".as_bytes(),
+        "\u{1f600}.c".as_bytes(),
+        "\u{1f600}abc".as_bytes(),
+        "\u{4e2d}.txt".as_bytes(),
+        "\u{1f1eb}\u{1f1f7}".as_bytes(),
+        "a\u{301}b".as_bytes(),
+        b".a",
+        b".abc",
+        b"..a",
+        b"..abc",
+        ".\u{1f600}".as_bytes(),
+        "..\u{1f600}".as_bytes(),
+        b"...",
+        b"   ",
+        b"CON\xff",
+        b"CON.\xff",
+        b"\xff\xff\xff\xff",
+    ];
+    for limit in limits {
+        let profiles = [
+            NameProfile {
+                limit,
+                ..NameProfile::posix(None)
+            },
+            NameProfile {
+                limit,
+                ..NameProfile::windows(Reserved::Bare, NameEncoding::Utf8)
+            },
+            win_full(limit),
+            NameProfile {
+                strip: Strip::Ends,
+                ..win_full(limit)
+            },
+            NameProfile {
+                encoding: NameEncoding::AnyBytes,
+                ..win_full(limit)
+            },
+        ];
+        for p in &profiles {
+            for dir in [false, true] {
+                for raw in names {
+                    assert_fixed_within_limit(OsStr::from_bytes(raw), p, dir);
+                }
             }
         }
     }

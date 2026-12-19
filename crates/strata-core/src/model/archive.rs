@@ -3,11 +3,38 @@
 use super::FileEntry;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArchiveCompression {
+    None,
+    Gzip,
+    Xz,
+    Zstd,
+    Bzip2,
+}
+
+/// Which decoder an [`ArchiveFormat`] needs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArchiveLayout {
+    Zip,
+    SevenZ,
+    Rar,
+    Tar(ArchiveCompression),
+    /// One compressed file that is not a tarball.
+    Single(ArchiveCompression),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArchiveFormat {
     Zip,
     SevenZ,
     TarGz,
+    TarXz,
+    TarZst,
+    TarBz2,
     Tar,
+    Gz,
+    Xz,
+    Zst,
+    Bz2,
     Rar,
 }
 
@@ -16,7 +43,18 @@ impl ArchiveFormat {
     pub(super) const SUFFIXES: &[(&str, Self)] = &[
         (".tar.gz", Self::TarGz),
         (".tgz", Self::TarGz),
+        (".tar.xz", Self::TarXz),
+        (".txz", Self::TarXz),
+        (".tar.zst", Self::TarZst),
+        (".tzst", Self::TarZst),
+        (".tar.bz2", Self::TarBz2),
+        (".tbz", Self::TarBz2),
+        (".tbz2", Self::TarBz2),
         (".tar", Self::Tar),
+        (".gz", Self::Gz),
+        (".xz", Self::Xz),
+        (".zst", Self::Zst),
+        (".bz2", Self::Bz2),
         (".zip", Self::Zip),
         (".skill", Self::Zip),
         (".7z", Self::SevenZ),
@@ -28,13 +66,37 @@ impl ArchiveFormat {
             Self::Zip => "zip",
             Self::SevenZ => "7z",
             Self::TarGz => "tar.gz",
+            Self::TarXz => "tar.xz",
+            Self::TarZst => "tar.zst",
+            Self::TarBz2 => "tar.bz2",
             Self::Tar => "tar",
+            Self::Gz => "gz",
+            Self::Xz => "xz",
+            Self::Zst => "zst",
+            Self::Bz2 => "bz2",
             Self::Rar => "rar",
         }
     }
 
     pub fn supports_password(self) -> bool {
         matches!(self, Self::Zip | Self::SevenZ | Self::Rar)
+    }
+
+    pub fn layout(self) -> ArchiveLayout {
+        match self {
+            Self::Zip => ArchiveLayout::Zip,
+            Self::SevenZ => ArchiveLayout::SevenZ,
+            Self::Rar => ArchiveLayout::Rar,
+            Self::Tar => ArchiveLayout::Tar(ArchiveCompression::None),
+            Self::TarGz => ArchiveLayout::Tar(ArchiveCompression::Gzip),
+            Self::TarXz => ArchiveLayout::Tar(ArchiveCompression::Xz),
+            Self::TarZst => ArchiveLayout::Tar(ArchiveCompression::Zstd),
+            Self::TarBz2 => ArchiveLayout::Tar(ArchiveCompression::Bzip2),
+            Self::Gz => ArchiveLayout::Single(ArchiveCompression::Gzip),
+            Self::Xz => ArchiveLayout::Single(ArchiveCompression::Xz),
+            Self::Zst => ArchiveLayout::Single(ArchiveCompression::Zstd),
+            Self::Bz2 => ArchiveLayout::Single(ArchiveCompression::Bzip2),
+        }
     }
 
     pub fn from_extension(name: &str) -> Option<Self> {

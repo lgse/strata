@@ -5,6 +5,7 @@ use std::{
     ffi::{OsStr, OsString},
     os::unix::ffi::OsStrExt,
     path::Path,
+    sync::Arc,
 };
 
 use super::{
@@ -138,24 +139,41 @@ pub(super) fn numbered_name(
     )
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Taken {
     Fail,
     Number,
+    NumberAvoiding(Arc<HashSet<OsString>>),
 }
 
 impl Taken {
-    pub(super) fn names(
-        self,
-        name: &OsStr,
+    pub(super) fn numbers(&self) -> bool {
+        !matches!(self, Self::Fail)
+    }
+
+    pub(super) fn avoids(&self, name: &OsStr) -> bool {
+        match self {
+            Self::NumberAvoiding(reserved) => reserved.contains(&stage::collision_key(name)),
+            Self::Fail | Self::Number => false,
+        }
+    }
+
+    pub(super) fn names<'a>(
+        &'a self,
+        name: &'a OsStr,
         is_directory: bool,
         limit: impl FnOnce() -> NameLimit,
-    ) -> impl Iterator<Item = OsString> + '_ {
+    ) -> impl Iterator<Item = OsString> + 'a {
         let (plain, numbered) = match self {
             Self::Fail => (Some(name.to_os_string()), None),
-            Self::Number => (None, Some(numbered_names(name, is_directory, limit()))),
+            Self::Number | Self::NumberAvoiding(_) => {
+                (None, Some(numbered_names(name, is_directory, limit())))
+            }
         };
-        plain.into_iter().chain(numbered.into_iter().flatten())
+        plain
+            .into_iter()
+            .chain(numbered.into_iter().flatten())
+            .filter(|candidate| !self.avoids(candidate))
     }
 }
 

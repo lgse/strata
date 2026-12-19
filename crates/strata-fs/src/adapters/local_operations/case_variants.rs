@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::HashMap, ffi::OsString, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsString,
+    path::PathBuf,
+    sync::Arc,
+};
 
 use gio::prelude::*;
 
 use super::{
     copy_engine::stage::collision_key,
     fs_ops::{Entry, fs},
+    names::Taken,
     native_fs::{LocalFileIdentity, open_local_parent_directory},
     placement,
 };
@@ -16,6 +22,8 @@ pub(super) type Saved = (PathBuf, LocalFileIdentity);
 pub(super) struct CaseVariants {
     /// The other items of each one, by index, whose names differ only in case.
     others: HashMap<usize, Vec<usize>>,
+    /// Folded keys of every planned sibling, so alias numbering never steals a sibling's name.
+    reserved: Arc<HashSet<OsString>>,
     saved: HashMap<usize, Saved>,
 }
 
@@ -41,10 +49,16 @@ impl CaseVariants {
                 }
             }
         }
+        let reserved = Arc::new(keyed.into_keys().collect());
         Self {
             others,
+            reserved,
             saved: HashMap::new(),
         }
+    }
+
+    pub(super) fn number_taken(&self) -> Taken {
+        Taken::NumberAvoiding(Arc::clone(&self.reserved))
     }
 
     pub(super) fn follows(&self, index: usize, earlier: usize) -> bool {

@@ -23,6 +23,7 @@ fn dates_follow_app_language_without_system_locales() {
                 ("fr", "7 septembre 2026, 14:30", "lundi"),
                 ("de", "7. September 2026, 14:30", "Montag"),
                 ("hu", "2026. szeptember 7. 14:30", "hétfő"),
+                ("tr", "7 Eylül 2026 14:30", "Pazartesi"),
                 ("ja", "2026年9月7日 14:30", "月曜日"),
                 ("ru", "7 сентября 2026 г., 14:30", "понедельник"),
             ] {

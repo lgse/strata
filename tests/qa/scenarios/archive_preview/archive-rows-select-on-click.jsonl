@@ -1,4 +1,4 @@
-{"scenario":"archive-rows-select-on-click","modes":["list"],"prefs":{"browser_mode":"list","type_to_search":false},"layout":"us","mutation":null,"known_bug":null,"tree":{"a.txt":"before","bundle.zip":"","z.txt":"after"},"setup":[{"fs":{"path":"bundle.zip","zip":[["docs/inside.txt","inside"],["docs/inner/deep.txt","deep"],["docs/more/a.txt","a"],["docs/more/b.txt","b"],["top.txt","top"],["zz.txt","last"]]}}],"cost":{"list":2.6},"quality":{"impact":2,"coverage":4,"criticality":4,"diagnostic":3,"score":38,"note":"Pointer hover, click, Ctrl+click and double-click in list archive preview; only QA guard of these routes, origin archive-hover fix"}}
+{"scenario":"archive-rows-select-on-click","modes":["list"],"prefs":{"browser_mode":"list","type_to_search":false},"layout":"us","mutation":null,"known_bug":null,"tree":{"a.txt":"before","bundle.zip":"","output":{},"z.txt":"after"},"setup":[{"fs":{"path":"bundle.zip","zip":[["docs/inside.txt","inside"],["docs/inner/deep.txt","deep"],["docs/more/a.txt","a"],["docs/more/b.txt","b"],["top.txt","top"],["zz.txt","last"]]}}],"cost":{"list":2.6},"quality":{"impact":2,"coverage":4,"criticality":4,"diagnostic":3,"score":38,"note":"Pointer hover, click, Ctrl+click and double-click in list archive preview; only QA guard of these routes, origin archive-hover fix"}}
 {"select":{"entry":"bundle.zip"}}
 {"key":"space"}
 {"wait":{"preview":"docs/"},"message":"the archive contents"}
@@ -17,9 +17,10 @@
 {"key":"Down"}
 {"wait":{"state":{"target":{"role":"list item","name":"zz.txt","within":{"preview":true}},"selected":true}},"message":"Down from the clicked file"}
 {"click":{"role":"list item","name":"docs/","within":{"preview":true}},"mods":["ctrl"]}
-{"wait":{"preview":"inside.txt"},"message":"a Ctrl+click to open the folder"}
-{"key":"Left"}
-{"wait":{"preview":"top.txt"},"message":"Left to return to the archive root"}
+{"wait":{"state":{"target":{"role":"list item","name":"docs/","within":{"preview":true}},"selected":true}},"message":"Ctrl+click to add the folder without entering it"}
+{"expect":{"state":{"target":{"role":"list item","name":"zz.txt","within":{"preview":true}},"selected":true}},"message":"Ctrl+click lost the previous selection"}
+{"click":{"role":"list item","name":"top.txt","within":{"preview":true}}}
+{"wait":{"state":{"target":{"role":"list item","name":"zz.txt","within":{"preview":true}},"selected":false}},"message":"a plain click to replace the multiple selection"}
 {"click":{"role":"list item","name":"docs/","within":{"preview":true}},"at":["50%",1]}
 {"wait":{"preview":"inside.txt"},"message":"a click on the row's edge to open the folder"}
 {"key":"Left"}
@@ -36,4 +37,13 @@
 {"expect":{"state":{"target":{"role":"list item","name":"a.txt","within":{"preview":true}},"selected":true}},"message":"the double-click's second release moved the highlight"}
 {"key":"Escape"}
 {"wait":{"preview":null},"message":"Escape to close the archive preview"}
-{"fs":{"path":".","names":["a.txt","bundle.zip","z.txt"]},"timeout_ms":0}
+{"key":"space"}
+{"wait":{"preview":"top.txt"},"message":"the reopened archive"}
+{"click":{"role":"list item","name":"docs/","within":{"preview":true}}}
+{"wait":{"preview":"more/"},"message":"the nested folder"}
+{"click":{"role":"list item","name":"more/","within":{"preview":true}}}
+{"wait":{"preview":"b.txt"},"message":"the two files in more/"}
+{"drag":{"from":{"role":"list item","name":"a.txt","within":{"preview":true}},"to":{"entry":"output"}}}
+{"fs":{"path":"output/a.txt","text":"a"},"message":"the dragged member directly inside the target folder"}
+{"fs":{"path":"output","names":["a.txt"]},"timeout_ms":0}
+{"fs":{"path":".","names":["a.txt","bundle.zip","output","z.txt"]},"timeout_ms":0}

@@ -49,6 +49,29 @@ impl Runtime {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ConfigurationProblem {
+    PrlimitMissing { path: String },
+    RootMissing { path: String },
+}
+
+pub(crate) fn configuration_problem(
+    runtime: &Runtime,
+    needs_prlimit: bool,
+) -> Option<ConfigurationProblem> {
+    if needs_prlimit && !Path::new(&runtime.prlimit).is_file() {
+        return Some(ConfigurationProblem::PrlimitMissing {
+            path: runtime.prlimit.clone(),
+        });
+    }
+    if !Path::new(&runtime.root).is_dir() {
+        return Some(ConfigurationProblem::RootMissing {
+            path: runtime.root.clone(),
+        });
+    }
+    None
+}
+
 pub fn current() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| resolve(|name| std::env::var_os(name)))

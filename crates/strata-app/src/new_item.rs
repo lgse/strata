@@ -120,7 +120,7 @@ impl Part for NewItem {
                 Stage::FileCommands,
                 &[NEW_FOLDER_WITH_SELECTION.ignoring(Modifiers::empty())],
             )
-            .when(|_, at| !at.within("preview"))]),
+            .when(|_, at| !at.beside_files())]),
         // `inline_editing`: Escape gives up a naming that waits (`cancel_new_entry`).
         Action::new("new-item-cancel", cancelled)
             .command(ESCAPE)

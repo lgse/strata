@@ -299,6 +299,7 @@ cursor or **v** then motion → **y** / **x** → **h** / **l** / **g h** / **g 
 | **; t** | Open a terminal in the keyboard-focused folder |
 | **; c** | Compress the selection (or the focused item) |
 | **; e** / **; E** | Extract the archive here / to a folder typed in the footer |
+| **; s** | Calculate size of the selection, or the current folder |
 | **.** / **Ctrl+H** / **Ctrl+.** | Show or hide hidden files |
 | **, a** / **, m** / **, s** / **, e** | Sort by name / modified / size / type. Shift reverses. |
 | **Ctrl+Z** | Undo the last file operation |
@@ -325,7 +326,7 @@ folder changes before the digit, it flashes `Folder changed` and runs nothing.
 
 **; t** opens a terminal in the keyboard-focused folder, the pane holding the
 cursor, whatever the cursor or selection is on. After the actions, the panel
-lists **; .**, this command, **; c**, **; e**, and **; E**. In Trash and other non-local places it flashes
+lists **; .**, this command, **; c**, **; e**, **; E**, and **; s**. In Trash and other non-local places it flashes
 `Can’t open a terminal here`. **Ctrl+Alt+T** in regular mode keeps its own rule and prefers a
 single selected folder.
 
@@ -340,6 +341,13 @@ not a local archive extracts nothing and flashes `Can’t extract these items`.
 `Extract one archive at a time`. One item that is not a local archive flashes
 `Not an archive` for either chord. Empty folders flash `Nothing to compress` /
 `Nothing to extract`.
+
+**; s** opens Properties for the filled selection, listing each item's size
+when more than one is filled, or for the keyboard-focused folder when nothing
+is filled; a folder's Properties also show the free space on its drive. In
+Recent with nothing filled it flashes `Can’t calculate size here`. In regular
+mode the command ships unbound and can be assigned in Settings → Keyboard
+Shortcuts.
 
 **M** (`move to ›`) and **C** (`copy to ›`) fix the fill, or the cursor item
 when nothing is filled, when the prompt opens; **Up** / **Down** choose among the
@@ -446,14 +454,73 @@ Unreadable files and broken links flash an error instead of guessing a type from
 the first item, and so does a selection no application can open. An empty
 folder flashes `Nothing to open`.
 
+## Shelf
+
+The shelf sets files and folders aside from any number of folders so they can
+be copied or moved together. It is its own container: **Space**, **v** and the
+fill stay per folder as before, and adding to the shelf leaves them alone. Each
+window has one shelf, it holds references only, and it is empty again when the
+window closes. How it shares the window is in
+[keyboard navigation](keyboard-navigation.md#shelf).
+
+From the listing, press **b**, then a second key. The footer shows **b-** and
+the panel over it lists what the shelf can do as it stands. Escape cancels the
+chord; text fields, menus, and file-chooser requests do not arm it.
+
+| Chord | Action |
+| --- | --- |
+| **b b** | Add the selection (or the focused item) to the shelf |
+| **b p** / **b m** | Copy / move everything on the shelf into the keyboard-focused folder, where **p** would paste |
+| **b C** / **b M** | Copy / move everything on the shelf to a folder typed in the footer |
+| **b l** | Show the shelf's drawer and move the keys into it, or close it from inside |
+| **b X** | Empty the shelf |
+
+**b b** flashes `Added to shelf: 3 items`. An item already there, or inside a
+folder already there, is skipped (`Already on the shelf`), and a folder taken
+in replaces what the shelf held from inside it. Items in Trash are refused
+(`Items in Trash can’t go on the shelf`), and an empty folder flashes
+`Nothing to add`. A row on the shelf shows the shelf mark in place of its
+icon in every listing that shows it.
+
+A copy leaves the shelf as it is, so the same items can go to several folders.
+A move takes each item out as it lands, and an item that is renamed, moved,
+trashed or deleted any other way leaves the shelf too. Name conflicts ask as
+they do for a paste. With nothing on the shelf, **b p** / **b m** / **b C** /
+**b M** / **b X** flash `The shelf is empty`; where a paste cannot land,
+**b p** / **b m** flash `The shelf can’t be copied or moved here`.
+
+While the drawer has the keys, an accent bar runs across the top of its header.
+
+| Key | In the drawer |
+| --- | --- |
+| **j** / **k**, **↓** / **↑** | Move through the items |
+| **Shift+↓** / **Shift+↑** | Extend the selection |
+| **Enter** | Show the item in its folder |
+| **d** / **Delete** | Take the selected items (or the focused one) out. Nothing is trashed. |
+| **b** | The shelf chord, as from the listing; **b b** still adds from the listing |
+| **Tab** / **Shift+Tab** | Move to the drawer's buttons and back |
+| **h** / **←** / **Backspace** | Return the keys to the files; the drawer stays open |
+| **Esc** | Narrow a selection of several items to the focused one; otherwise close the drawer |
+
+Every other plain key is swallowed there, so no listing verb runs on the files
+behind the drawer; window commands on **Ctrl** and **Alt** still work.
+**Ctrl+Alt+B** shows the drawer and moves into it from anywhere, and closes it
+from inside. The shelf and the preview take turns in the same place: **i**, or
+**l** / **→** on a file, closes the drawer and shows the preview, and **b l**
+(from the listing or from inside the preview) shows the drawer in the preview's
+place. Closing the drawer brings a preview it hid back as it was.
+
 ## Places
 
 Press **g**, then a second key. The chord stays armed while the footer **g-**
 pill is showing beside the **10X** pill, and a panel over the pill lists the valid second keys; it
-never takes focus, so the next key still completes the chord. Sidebar keycaps
+never takes focus, so the next key still completes the chord. A key pressed
+while the sidebar, header, a preview control, a text field, a menu, or a dialog
+has the keyboard cancels the chord instead. Sidebar keycaps
 appear on Home (**h**), Downloads (**d**), Trash (**t**), Network (**n**),
 Recent (**r**), Documents (**k**), Pictures (**p**), Videos (**v**), and
-visible PINNED rows (**1**–**9** in display order). **,**, **c**, and **;** show
+visible pinned rows (**1**–**9** in display order: PINNED's, then those of
+each section of your own). **,**, **c**, and **;** show
 the same kind of list (sort options / copy path or name / matching custom
 actions) while armed. The second key completes only that chord: **, a** /
 **, m** / **, s** / **, e** sort instead of create / search, and search-result
@@ -473,7 +540,7 @@ actions) while armed. The second key completes only that chord: **, a** /
 | **k** | Documents. Missing: `No Documents folder`. |
 | **p** | Pictures. Missing: `No Pictures folder`. |
 | **v** | Videos. Missing: `No Videos folder`. |
-| **1**–**9** | Visible PINNED rows in sidebar order. Missing: `No pin N`. |
+| **1**–**9** | Visible pinned rows in sidebar order: PINNED's, then those of each section of your own. Missing: `No pin N`. |
 | **+** / **-** | Pin / unpin the folder under the cursor, or the focused pane's folder when the cursor is on a file or the pane is empty |
 | **Space** | Footer `go ›` — pick a folder with the [folder picker](#folder-picker), or type a path or URI |
 | **Esc** | Cancel |
@@ -767,7 +834,10 @@ automatic first-row selection never counts. A Save request always saves in the
 current folder, and moving the cursor changes neither the name nor the
 destination. While the name or location field has focus, every key but **F1**,
 **Ctrl+K**, **Ctrl+Shift+M**, and **Esc** is typed, except that **Tab** and **Shift+Tab**
-leave the name field; **Ctrl+A** selects the text. Every request starts with
+leave the name field; **Ctrl+A** selects the text. While the name field shows
+suggestions for the typed name, **Tab** completes it instead of leaving, the
+arrows and **Enter** pick a suggestion, and **Esc** closes the list and stays in
+the field. Every request starts with
 focus in the files. **Tab** goes from the files to the header, from the header
 to the name field, then through the request's options (file type, choices the
 application offers, and **Open files read-only**) and back to the files. With
@@ -795,6 +865,7 @@ These GUI conventions stay available alongside the Yazi verbs:
 | **Ctrl+1** / **2** / **3** | Columns / Icons / List |
 | **Ctrl+Shift+N** | New folder |
 | **Ctrl+Alt+N** | New folder containing the selection |
+| **Ctrl+Alt+B** | Show or hide the [shelf](#shelf) |
 | **Alt+Enter** | Properties |
 | **Menu** / **Shift+F10** | Context menu |
 | **Ctrl++** / **Ctrl+−** / **Ctrl+0** | Text size |

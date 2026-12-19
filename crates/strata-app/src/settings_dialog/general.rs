@@ -60,6 +60,8 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
         section_heading(ctx, "opening", "OPENING ITEMS"),
         opening_description(ctx),
         opening_section(ctx),
+        section_heading(ctx, "terminal", "TERMINAL"),
+        super::terminal_section::build_section(ctx, menu_layer),
     ];
     blocks.extend(general_more::build(ctx, menu_layer));
     blocks.into_iter().flatten().collect()
@@ -127,7 +129,7 @@ fn language_controls(ctx: PageCtx<'_>, current: Language, menu_layer: &mut Vec<E
     };
     if shell::language_restart_required(app) {
         let restart = form_button(tr("Restart now"))
-            .on_press_tx(super::restart_process)
+            .on_press(super::restart_process)
             .build(&app.look.kit);
         lang_col = lang_col.child(buttons::on_return(
             "settings-language-restart",
@@ -335,7 +337,7 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
     };
     let clear = form_button(tr("Clear"))
         .disabled(!folder_views::has_saved(app))
-        .on_press_tx(folder_views::forget_all)
+        .on_press(folder_views::forget_all)
         .build(&app.look.kit)
         .label(tr("Forget all folder settings"));
     let clear = form_surface(&app.look, clear);
@@ -400,8 +402,13 @@ fn default_sort_key_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
                 .into_iter()
                 .map(|(label, key)| {
                     ChoiceOption::new(tr(label), current_key == key, move |app, tx| {
-                        let (_, dir, cmp) =
+                        let (previous, dir, cmp) =
                             sort_preferences(shell::preferences(app)).sort_options();
+                        let dir = if previous == key {
+                            dir
+                        } else {
+                            key.natural_direction()
+                        };
                         folder_views::set_default_sort(app, (key, dir, cmp), tx);
                     })
                 })
@@ -762,7 +769,7 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
                 .group_color(c.text_base)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             shell::saved(app).change(|s| write(s, !on));
             sidebar::relist_if_started(app);
         });

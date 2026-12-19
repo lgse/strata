@@ -8,8 +8,11 @@ use std::{
 
 use gio::prelude::*;
 use glib::UserDirectory;
-use strata_components::sidebar::{ItemId, Pin, Place};
-use strata_core::{i18n::tr, model::Location};
+use strata_components::sidebar::{ItemId, Pin, PinSection, Place, Section};
+use strata_core::{
+    i18n::{tr, uppercase},
+    model::Location,
+};
 use strata_desktop::{
     keys::{
         self as key_catalog, Command, Keys, Map,
@@ -18,7 +21,7 @@ use strata_desktop::{
             GO_TRASH, GO_VIDEOS, PIN_NUMBERS,
         },
     },
-    settings::Preferences,
+    settings::{Preferences, SidebarSection, sidebar_sections},
 };
 use strata_kit::icons::IconName;
 
@@ -55,8 +58,79 @@ pub(super) struct Row {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Listed {
     pub(super) places: Vec<Place>,
+    /// The pins under PINNED: those no section the user made lists.
     pub(super) pins: Vec<Pin>,
+    pub(super) sections: Vec<PinSection>,
+    /// Every place and pin, in the order they are drawn.
     pub(super) rows: Vec<Row>,
+}
+
+impl Listed {
+    fn pins_in(&self, section: Section) -> &[Pin] {
+        match section {
+            Section::Pinned => &self.pins,
+            Section::Devices => &[],
+            Section::Custom(id) => self
+                .sections
+                .iter()
+                .find(|listed| listed.id == id)
+                .map_or(&[], |listed| &listed.pins),
+        }
+    }
+
+    pub(super) fn section_of(&self, item: &ItemId) -> Option<Section> {
+        let ItemId::Pin(id) = item else {
+            return None;
+        };
+        std::iter::once(Section::Pinned)
+            .chain(self.sections.iter().map(PinSection::section))
+            .find(|section| self.pins_in(*section).iter().any(|pin| &pin.id == id))
+    }
+
+    pub(super) fn locations_in(&self, section: Section) -> Vec<Location> {
+        self.pins_in(section)
+            .iter()
+            .filter_map(|pin| {
+                let item = pin.item();
+                self.rows.iter().find(|row| row.item == item)
+            })
+            .map(|row| row.location.clone())
+            .collect()
+    }
+
+    pub(super) fn refresh_pin_paths(&mut self) {
+        let pins = self.pins.iter_mut().chain(
+            self.sections
+                .iter_mut()
+                .flat_map(|section| &mut section.pins),
+        );
+        // list_pins appends the rows in the same order as the sections.
+        let rows = self
+            .rows
+            .iter()
+            .filter(|row| matches!(row.item, ItemId::Pin(_)));
+        for (pin, row) in pins.zip(rows) {
+            if row.location.uri_value().is_some() {
+                update_pin_status(pin, &row.location);
+            }
+        }
+    }
+
+    pub(super) fn pin_locations(&self) -> Vec<Location> {
+        self.rows
+            .iter()
+            .filter(|row| matches!(row.item, ItemId::Pin(_)))
+            .map(|row| row.location.clone())
+            .collect()
+    }
+}
+
+/// A pin's key in the sections the user made: its URI, as the bookmarks file writes it.
+pub(super) fn pin_uri(location: &Location) -> Option<String> {
+    location
+        .native_path()
+        .map(|path| gio::File::for_path(path).uri().to_string())
+        .or_else(|| location.uri_value().map(str::to_owned))
 }
 
 pub(super) struct Environment {
@@ -232,23 +306,66 @@ pub(super) fn listed(
             listed.places.push(place);
         }
     }
+    list_pins(&mut listed, settings, pins, environment);
+    listed
+}
+
+/// The pins `environment` shows, grouped as they are drawn and numbered: PINNED's first, then
+/// each section's the user made.
+fn grouped_pins<'a>(
+    sections: &[SidebarSection],
+    pins: &'a [(Location, String)],
+    environment: &Environment,
+) -> Vec<Vec<&'a (Location, String)>> {
+    let homes: HashMap<&str, usize> = sections
+        .iter()
+        .enumerate()
+        .flat_map(|(index, section)| section.pins.iter().map(move |uri| (uri.as_str(), index)))
+        .collect();
+    let mut groups = vec![Vec::new(); sections.len() + 1];
     let shown = pins.iter().filter(|(location, _)| {
         !environment.is_standard(location)
             && (!environment.local_only || location.native_path().is_some())
     });
+    for entry in shown {
+        let home = pin_uri(&entry.0).and_then(|uri| homes.get(uri.as_str()).copied());
+        groups[home.map_or(0, |index| index + 1)].push(entry);
+    }
+    groups
+}
+
+fn list_pins(
+    listed: &mut Listed,
+    settings: &Preferences,
+    pins: &[(Location, String)],
+    environment: &Environment,
+) {
+    let sections = sidebar_sections::listed(&settings.sidebar_sections);
     let mut used_ids = HashSet::new();
     let mut next_suffix = HashMap::new();
-    for (ordinal, entry) in shown.enumerate() {
-        let id = unique_pin_id(&entry.0, &mut used_ids, &mut next_suffix);
-        let pin = build_pin(ordinal, id, entry, settings);
-        listed.rows.push(Row {
-            item: pin.item(),
-            location: entry.0.clone(),
-            navigation: Navigation::Validate,
-        });
-        listed.pins.push(pin);
+    let mut ordinal = 0;
+    let groups = grouped_pins(&sections, pins, environment);
+    for (group, entries) in groups.into_iter().enumerate() {
+        let mut built = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let id = unique_pin_id(&entry.0, &mut used_ids, &mut next_suffix);
+            let pin = build_pin(ordinal, id, entry, settings);
+            ordinal += 1;
+            listed.rows.push(Row {
+                item: pin.item(),
+                location: entry.0.clone(),
+                navigation: Navigation::Validate,
+            });
+            built.push(pin);
+        }
+        match group.checked_sub(1).map(|index| &sections[index]) {
+            None => listed.pins = built,
+            Some(section) => listed.sections.push(
+                PinSection::new(section.id, uppercase(&section.name), built)
+                    .name(section.name.as_str()),
+            ),
+        }
     }
-    listed
 }
 
 /// Stable component ID for a pinned location, independent of list position.
@@ -292,22 +409,40 @@ fn unique_pin_id(
     }
 }
 
+// GVfs can expose a local mount path while navigation still needs the original URI.
+pub(super) fn location_description(location: &Location) -> String {
+    let Some(uri) = location.uri_value() else {
+        return location.display_path();
+    };
+    if let Some(path) = gio::File::for_uri(uri).path() {
+        return path.to_string_lossy().into_owned();
+    }
+    // Keep account names, but omit any query tokens or fragments.
+    match uri.split_once(['?', '#']) {
+        Some((address, _)) => Location::uri(address).display_path(),
+        None => location.display_path(),
+    }
+}
+
+fn update_pin_status(pin: &mut Pin, location: &Location) {
+    let description = location_description(location);
+    pin.error = crate::remote_status::is_errored(location);
+    pin.description = Some(if pin.error {
+        format!("{description} — {}", tr("Disconnected"))
+    } else {
+        description
+    });
+}
+
 fn build_pin(
     ordinal: usize,
     id: String,
     (location, name): &(Location, String),
     settings: &Preferences,
 ) -> Pin {
-    let errored = crate::remote_status::is_errored(location);
-    let description = if errored {
-        format!("{} — {}", location.display_path(), tr("Disconnected"))
-    } else {
-        location.display_path()
-    };
-    let pin = Pin::new(id, name.as_str())
-        .accepts_drops(location.native_path().is_some())
-        .description(description)
-        .error(errored);
+    let label = super::pin_alias(settings, location).unwrap_or(name);
+    let mut pin = Pin::new(id, label).accepts_drops(location.native_path().is_some());
+    update_pin_status(&mut pin, location);
     let pin = match pin_keycap(ordinal) {
         Some(cap) => pin.keycap(cap),
         None => pin,

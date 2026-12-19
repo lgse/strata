@@ -6,6 +6,7 @@ use rune::{
 };
 use rune_kit::{Placement, popover};
 use strata_components::{
+    contract::search_fold,
     dialog::form::{self, EntryState},
     scroll::Bar,
 };
@@ -86,7 +87,7 @@ pub(super) fn library_button(look: &Look, open: bool) -> El {
         .cursor(Cursor::Pointer)
         .child(icon(glyph, 15.0).color(c.icon_accent).a11y_hidden())
         .child(text(tr("Library")).font(kit.ty.ui).color(ink).a11y_hidden())
-        .on_press_tx(|app: &mut App, tx: &mut Tx| toggle_popover(app, tx));
+        .on_press(|app: &mut App, tx: &mut Tx| toggle_popover(app, tx));
     let btn = buttons::open_on_down(
         btn,
         |app: &App| {
@@ -147,7 +148,7 @@ pub(super) fn build_popover(look: &Look, session: &EditorSession, layer: &mut Ve
     let kit = &look.kit;
     let c = &kit.c;
     let divider = kit.alpha(c.std_border, c.std_border.a * 0.35);
-    let query = session.examples_query.text.to_lowercase();
+    let query = search_fold(&session.examples_query.text);
     let visible: Vec<&'static ActionExample> = ACTION_EXAMPLES
         .iter()
         .filter(|example| matches(example, &query, session.examples_category))
@@ -435,7 +436,7 @@ fn template_row(look: &Look, example: &'static ActionExample) -> El {
         .focus_ring(2.0, -2.0, c.border_focus)
         .cursor(Cursor::Pointer)
         .child(content)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| pick_example(app, example, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| pick_example(app, example, tx));
     buttons::on_return(example_key(example), btn)
 }
 
@@ -488,7 +489,7 @@ fn replace_confirmation(look: &Look, pending: &'static ActionExample, divider: C
         "settings-action-library-replace",
         tr("Replace script"),
     )
-    .on_press_tx(move |app: &mut App, tx: &mut Tx| apply_confirmed(app, pending, tx));
+    .on_press(move |app: &mut App, tx: &mut Tx| apply_confirmed(app, pending, tx));
     col()
         .key("settings-action-library-confirm")
         .w_full()
@@ -577,8 +578,8 @@ pub(super) fn matches(example: &ActionExample, query: &str, category: &str) -> b
         .flat_map(|field| [(*field).to_owned(), tr(field)])
         .chain([example.runtime().label().to_owned()])
         .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+        .join(" ");
+    let text = search_fold(&text);
     query.split_whitespace().all(|word| text.contains(word))
 }
 

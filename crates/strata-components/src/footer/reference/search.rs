@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::data::{Section, Shortcut, ShortcutData};
-use crate::contract::char_ranges;
+use crate::contract::{char_ranges, search_lowercase};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Folded {
@@ -11,7 +11,7 @@ pub(super) struct Folded {
     origin: Vec<usize>,
 }
 
-/// Lowercase, with − (U+2212) and – (U+2013) as `-`.
+/// Lowercase for search, with − (U+2212) and – (U+2013) as `-`.
 pub(super) fn fold(text: &str) -> Folded {
     let mut out = Folded::default();
     for (i, c) in text.chars().enumerate() {
@@ -21,7 +21,7 @@ pub(super) fn fold(text: &str) -> Folded {
         };
         match c {
             '\u{2212}' | '\u{2013}' => push('-'),
-            c => c.to_lowercase().for_each(&mut push),
+            c => search_lowercase(c).for_each(&mut push),
         }
     }
     out

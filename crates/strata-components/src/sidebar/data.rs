@@ -13,32 +13,39 @@ pub enum ItemId {
     Pin(String),
     /// A volume, mount or network share under DEVICES.
     Device(String),
+    /// A row of a host-contributed [`CustomSection`].
+    Custom { section: String, id: String },
 }
 
 impl ItemId {
     /// The id inside.
     pub fn id(&self) -> &str {
         match self {
-            ItemId::Place(id) | ItemId::Pin(id) | ItemId::Device(id) => id,
+            ItemId::Place(id)
+            | ItemId::Pin(id)
+            | ItemId::Device(id)
+            | ItemId::Custom { id, .. } => id,
         }
     }
 
     /// The row's key under the sidebar's `key`.
     pub fn key(&self, key: &str) -> String {
-        let kind = match self {
-            ItemId::Place(_) => "place",
-            ItemId::Pin(_) => "pin",
-            ItemId::Device(_) => "device",
-        };
-        format!("{key}-{kind}-{}", self.id())
+        match self {
+            ItemId::Place(id) => format!("{key}-place-{id}"),
+            ItemId::Pin(id) => format!("{key}-pin-{id}"),
+            ItemId::Device(id) => format!("{key}-device-{id}"),
+            ItemId::Custom { section, id } => format!("{key}-custom-{section}/{id}"),
+        }
     }
 }
 
-/// A row's icon: a semantic one, or a folder's custom icon or emoji badge.
+/// A row's icon: a semantic one, a standalone named catalog icon, or a folder's custom badge.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowIcon {
     /// A semantic icon from [`IconName`].
     Name(IconName),
+    /// A standalone named icon from the Lucide/catalog icon sets (not wrapped in a folder badge).
+    Named(String),
     Catalog(String),
     /// An emoji sequence drawn inside a filled folder.
     Emoji(String),
@@ -212,6 +219,41 @@ impl Pin {
     }
 }
 
+/// A section the user made: its heading, and the pins listed under it.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PinSection {
+    /// The host's id for the section ([`Section::Custom`]).
+    pub id: u32,
+    /// What the heading shows.
+    pub label: String,
+    /// The heading's accessible name and rail tooltip: the name as the user typed it.
+    pub name: String,
+    pub pins: Vec<Pin>,
+}
+
+impl PinSection {
+    /// A section whose heading shows and is named `label`.
+    pub fn new(id: u32, label: impl Into<String>, pins: Vec<Pin>) -> PinSection {
+        let label = label.into();
+        PinSection {
+            id,
+            name: label.clone(),
+            label,
+            pins,
+        }
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> PinSection {
+        self.name = name.into();
+        self
+    }
+
+    pub fn section(&self) -> Section {
+        Section::Custom(self.id)
+    }
+}
+
 /// How a device row's release button reads, from what the volume or mount allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Release {
@@ -219,6 +261,8 @@ pub enum Release {
     Eject,
     /// It can only unmount: "Unmount".
     Unmount,
+    /// Its drive can power off: "Safely Remove".
+    SafelyRemove,
 }
 
 /// An encrypted device's state, which names its lock button after its action.
@@ -311,11 +355,150 @@ impl Device {
     }
 }
 
+/// A compact trailing status indicator on a [`CustomItem`] (full sidebar only).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomBadge {
+    pub text: Option<String>,
+    pub dot: bool,
+    pub color: Color,
+}
+
+impl CustomBadge {
+    pub fn new(color: Color) -> Self {
+        Self {
+            text: None,
+            dot: false,
+            color,
+        }
+    }
+
+    pub fn dot(color: Color) -> Self {
+        Self {
+            text: None,
+            dot: true,
+            color,
+        }
+    }
+
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    pub fn with_dot(mut self, dot: bool) -> Self {
+        self.dot = dot;
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomItem {
+    pub id: String,
+    pub label: String,
+    pub icon: RowIcon,
+    pub tint: Option<Color>,
+    pub disabled: bool,
+    pub badge: Option<CustomBadge>,
+    /// Accessible description (full mode) and secondary detail in rail tooltips when disabled.
+    pub description: Option<String>,
+}
+
+impl CustomItem {
+    pub fn new(id: impl Into<String>, label: impl Into<String>, icon: RowIcon) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon,
+            tint: None,
+            disabled: false,
+            badge: None,
+            description: None,
+        }
+    }
+
+    pub fn tint(mut self, tint: Option<Color>) -> Self {
+        self.tint = tint;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn badge(mut self, badge: CustomBadge) -> Self {
+        self.badge = Some(badge);
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn item(&self, section: &str) -> ItemId {
+        ItemId::Custom {
+            section: section.to_owned(),
+            id: self.id.clone(),
+        }
+    }
+}
+
+/// A host-contributed collapsible section rendered below DEVICES.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomSection {
+    pub id: String,
+    pub title: String,
+    pub items: Vec<CustomItem>,
+    pub empty_text: Option<String>,
+    pub error_text: Option<String>,
+    pub hide_when_empty: bool,
+}
+
+impl CustomSection {
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            items: Vec::new(),
+            empty_text: None,
+            error_text: None,
+            hide_when_empty: false,
+        }
+    }
+
+    pub fn items(mut self, items: Vec<CustomItem>) -> Self {
+        self.items = items;
+        self
+    }
+
+    pub fn empty_text(mut self, text: impl Into<String>) -> Self {
+        self.empty_text = Some(text.into());
+        self
+    }
+
+    pub fn error_text(mut self, text: impl Into<String>) -> Self {
+        self.error_text = Some(text.into());
+        self
+    }
+
+    pub fn hide_when_empty(mut self, hide: bool) -> Self {
+        self.hide_when_empty = hide;
+        self
+    }
+
+    pub fn is_visible(&self) -> bool {
+        !self.hide_when_empty || !self.items.is_empty() || self.error_text.is_some()
+    }
+}
+
 /// Everything the sidebar lists this frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SidebarData<'a> {
     pub places: &'a [Place],
     pub pins: &'a [Pin],
+    /// The sections the user made, between PINNED and DEVICES. Each shows even with no pins.
+    pub sections: &'a [PinSection],
     pub devices: &'a [Device],
     pub current: Option<&'a ItemId>,
     /// What the sidebar says, in the host's language.
@@ -349,6 +532,8 @@ pub struct DeviceLabels<'a> {
     pub eject: &'a str,
     /// The release button of a device that can only unmount.
     pub unmount: &'a str,
+    /// The release button of a device whose drive can power off.
+    pub safely_remove: &'a str,
     /// The lock button of a locked device.
     pub unlock: &'a str,
     /// The lock button of an unlocked device.
@@ -362,24 +547,16 @@ impl DeviceLabels<'_> {
         match release {
             Release::Eject => self.eject,
             Release::Unmount => self.unmount,
-        }
-    }
-}
-
-impl SidebarLabels<'_> {
-    pub(crate) fn heading(&self, section: Section) -> &str {
-        match section {
-            Section::Pinned => self.pinned,
-            Section::Devices => self.devices,
+            Release::SafelyRemove => self.safely_remove,
         }
     }
 }
 
 impl SidebarData<'_> {
-    /// The index of the open pin, if the open location is a pin.
-    pub fn current_pin(&self) -> Option<usize> {
+    /// The index of the open pin in `pins`, one section's.
+    pub(crate) fn current_in(&self, pins: &[Pin]) -> Option<usize> {
         match self.current {
-            Some(ItemId::Pin(id)) => self.pins.iter().position(|p| &p.id == id),
+            Some(ItemId::Pin(id)) => pins.iter().position(|p| &p.id == id),
             _ => None,
         }
     }

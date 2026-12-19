@@ -15,26 +15,27 @@ user-defined names, or the locale environment inherited by other programs.
 - `data/locales/dates.json`: month/weekday names and date presentation patterns,
   also multilingual. ISO 8601 remains language-independent.
 - `data/locales/installer.json`: multilingual setup screens and status messages
-  shared with the standalone Bash installer. After editing, regenerate its
-  embedded catalog with `python3 scripts/installer_messages.py --write`.
+  shared with the standalone Bash installer and uninstaller. After editing,
+  regenerate their embedded catalogs with
+  `python3 scripts/installer_messages.py --write`.
 
-Locales are `en`, `fr`, `hu`, `de`, `es`, `ja`, `pt-BR`, `ko`, `vi`, `it`, `ru`,
-`zh-CN`, and `zh-TW`.
+Locales are `en`, `pl`, `fr`, `hu`, `de`, `es`, `ja`, `pt-BR`, `ko`, `vi`, `it`,
+`tr`, `ru`, `zh-CN`, and `zh-TW`.
 JSON keys normally contain the original English message. Semantic keys are used
 for grammatical count forms and calendar data, and for an English word that needs
 a different translation in one context. Those context keys are prefixed with their
 use and their English value is the plain word: `completion.complete`,
 `chooser.filter`, `permissions.group`, `archive.format`, `properties.pinned`,
 `release_channel.preview`, `build_kind.nightly`, `pasted_image.name`,
-`dropped_text.name`, and `action_icon.*`.
+`dropped_text.name`, `sidebar_section.pinned`, and `action_icon.*`.
 `settings_keywords.<target id>` keys hold space-separated search synonyms for a
 Settings search target; their English value is the English alias list. All catalogs
 are build inputs: `crates/strata-core/build.rs` embeds them as static tables served by the
 `i18n::Catalogs` backend, so changing only a translation still rebuilds them.
-The installer embeds its messages from the same rust-i18n source catalog so it
-needs no translation files, Python, or installed Strata binary at runtime. It
-uses the system locale with the same `LANGUAGE` and POSIX precedence rules as the
-application; the saved application language does not affect installation.
+The installer and uninstaller embed their messages from the same rust-i18n source
+catalog so they need no translation files, Python, or installed Strata binary at
+runtime. They use the system locale with the same `LANGUAGE` and POSIX precedence
+rules as the application; the saved application language does not affect them.
 The `--install-udiskie-unlock` and `--uninstall-udiskie-unlock` command-line
 modes, whose output the installer shows, print in the same system locale.
 
@@ -130,7 +131,7 @@ reason continues a sentence after a colon, as the `%{error}` value of a template
 such as "Could not open “%{path}”: %{error}", use `services::io_error_detail`,
 `services::gio_error_detail`, or `services::error_detail` for an already
 localized reason: they lower-case the first letter in French, Spanish, Italian,
-Brazilian Portuguese, Russian and Vietnamese, and leave acronyms such as "HTTP"
+Brazilian Portuguese, Turkish, Russian and Vietnamese, and leave acronyms such as "HTTP"
 alone. Network failures go through `NetworkError`
 (`crates/strata-fs/src/services/network_error.rs`), which reduces a `ureq` error to
 language-neutral data: an HTTP status, an English catalog reason, or
@@ -151,7 +152,8 @@ Format numbers shown to users with the shared helpers rather than `format!`:
 decimal separator (`count` already groups its number), `i18n::file_size` and
 `i18n::transfer_rate` produce byte sizes and rates with localized unit symbols,
 `i18n::percent` produces whole percentages with the language's spacing (a narrow
-no-break space in French, a no-break space in German), and `i18n::duration`
+no-break space in French, a no-break space in German) and sign position (Turkish
+writes "%42", so its catalog value is `%%{value}`), and `i18n::duration`
 produces compact elapsed times such as "2m 5s". Exact byte counts use the
 `bytes` count message.
 

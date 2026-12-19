@@ -12,7 +12,7 @@ use rustix::{fs::AtFlags, io::Errno};
 
 use super::{
     Copy, Created, Failure, FileCopy, Mount, is_fatal, lock,
-    manifest::{Contents, Pending},
+    manifest::{Pending, SourceSnapshot},
     metadata::Snapshot,
     restrictive,
     tree::{self, Names},
@@ -49,11 +49,19 @@ pub(super) struct Name {
     pub(super) recorded: Option<Pending>,
 }
 
-#[derive(Default)]
-struct First {
-    written: Option<(PathBuf, LocalFileIdentity)>,
-    contents: Option<Contents>,
-    torn: bool,
+#[derive(Clone, Default)]
+enum First {
+    #[default]
+    Pending,
+    Written(Box<WrittenFirst>),
+    Torn,
+}
+
+#[derive(Clone)]
+struct WrittenFirst {
+    path: PathBuf,
+    identity: LocalFileIdentity,
+    snapshot: SourceSnapshot,
 }
 
 /// Linking another name changes its parent's modification time.
@@ -128,17 +136,20 @@ impl Links {
         key: Key,
         path: PathBuf,
         identity: LocalFileIdentity,
-        contents: Option<Contents>,
+        snapshot: SourceSnapshot,
     ) {
         if let Some(first) = lock(&self.state).firsts.get_mut(&key) {
-            first.written = Some((path, identity));
-            first.contents = contents;
+            *first = First::Written(Box::new(WrittenFirst {
+                path,
+                identity,
+                snapshot,
+            }));
         }
     }
 
     pub(super) fn torn(&self, key: Key) {
         if let Some(first) = lock(&self.state).firsts.get_mut(&key) {
-            first.torn = true;
+            *first = First::Torn;
         }
     }
 
@@ -193,46 +204,39 @@ impl Links {
             state.retimed = others;
             let firsts = later
                 .iter()
-                .filter_map(|name| {
-                    let first = state.firsts.get(&name.key)?;
-                    Some((
-                        name.key,
-                        (first.written.clone(), first.contents.clone(), first.torn),
-                    ))
-                })
+                .filter_map(|name| Some((name.key, state.firsts.get(&name.key)?.clone())))
                 .collect::<HashMap<_, _>>();
             (later, firsts, retimed)
         };
         later.sort_by(|left, right| left.path.cmp(&right.path));
+        let target = Target {
+            root,
+            base,
+            created,
+        };
         let mut linking = true;
         for mut name in later {
             copy.check_cancelled()?;
-            let made = match firsts.get(&name.key) {
-                Some((Some((path, identity)), _, _)) => {
-                    make(copy, (root, base), (path, *identity), &name, &mut linking)
-                }
-                Some((None, _, true)) => {
-                    leave(copy, (root, base), &name)
-                        .map_err(|failure| failure.named(&name.source))?;
+            let (made, snapshot) = match firsts.get(&name.key) {
+                Some(First::Written(written)) => (
+                    make(copy, target, written, (&name, &mut linking)),
+                    &written.snapshot,
+                ),
+                Some(First::Torn) => {
+                    leave(copy, target, &name).map_err(|failure| failure.named(&name.source))?;
                     if let Some(recorded) = name.recorded.take() {
                         recorded.keep(KeptCause::Changed);
                     }
-                    if let Some(created) = created {
-                        lock(&created.0).retain(|(path, _)| path != &name.path);
-                    }
                     continue;
                 }
-                _ => Err(Failure::Changed),
+                _ => return Err(Failure::Changed.named(&name.source)),
             };
             let (path, made) = made.map_err(|failure| failure.named(&name.source))?;
             if let Some(created) = created {
                 created.add(path, made);
             }
             if let Some(recorded) = name.recorded.take() {
-                let contents = firsts
-                    .get(&name.key)
-                    .and_then(|(_, contents, _)| contents.clone());
-                recorded.made(contents);
+                recorded.made(snapshot.clone());
             }
             copy.add_file(name.size);
         }
@@ -248,35 +252,32 @@ impl Links {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    root: BorrowedFd<'a>,
+    base: &'a Path,
+    created: Option<&'a Created>,
+}
+
 fn beneath<'a>(base: &Path, path: &'a Path) -> Result<&'a Path, Failure> {
     path.strip_prefix(base).map_err(|_| Failure::Changed)
 }
 
 fn make(
     copy: &Copy,
-    (root, base): (BorrowedFd<'_>, &Path),
-    (first, identity): (&Path, LocalFileIdentity),
-    name: &Name,
-    linking: &mut bool,
+    target: Target<'_>,
+    first: &WrittenFirst,
+    (name, linking): (&Name, &mut bool),
 ) -> Result<(PathBuf, LocalFileIdentity), Failure> {
     let fs = copy.fs;
-    let (Some(first_name), Some(file_name)) = (first.file_name(), name.path.file_name()) else {
+    let identity = first.identity;
+    let (Some(first_name), Some(_)) = (first.path.file_name(), name.path.file_name()) else {
         return Err(Failure::Changed);
     };
-    let first_dir = parent(fs, root, beneath(base, first)?)?;
-    let dir = parent(fs, root, beneath(base, &name.path)?)?;
+    let first_dir = parent(fs, target.root, beneath(target.base, &first.path)?)?;
+    let dir = parent(fs, target.root, beneath(target.base, &name.path)?)?;
     let from = Entry::new(&first_dir, first_name);
-    if let Some(claimed) = name.claimed
-        && !placement::remove_if_unchanged(
-            fs,
-            Entry::new(&dir, file_name),
-            claimed,
-            None,
-            AtFlags::empty(),
-        )
-    {
-        return Err(Failure::Place(PlaceError::Changed));
-    }
+    unclaim(fs, dir.as_fd(), name, target.created)?;
     tree::make_numbered(
         copy,
         &name.names,
@@ -316,18 +317,36 @@ fn make(
     )
 }
 
-fn leave(copy: &Copy, (root, base): (BorrowedFd<'_>, &Path), name: &Name) -> Result<(), Failure> {
+fn leave(copy: &Copy, target: Target<'_>, name: &Name) -> Result<(), Failure> {
+    if name.claimed.is_none() || name.path.file_name().is_none() {
+        return Ok(());
+    }
+    let dir = parent(copy.fs, target.root, beneath(target.base, &name.path)?)?;
+    unclaim(copy.fs, dir.as_fd(), name, target.created)
+}
+
+fn unclaim(
+    fs: &dyn FsOps,
+    dir: BorrowedFd<'_>,
+    name: &Name,
+    created: Option<&Created>,
+) -> Result<(), Failure> {
     let (Some(claimed), Some(file_name)) = (name.claimed, name.path.file_name()) else {
         return Ok(());
     };
-    let dir = parent(copy.fs, root, beneath(base, &name.path)?)?;
-    if placement::remove_if_unchanged(
-        copy.fs,
+    let removed = placement::try_remove_if_unchanged(
+        fs,
         Entry::new(&dir, file_name),
         claimed,
         None,
         AtFlags::empty(),
-    ) {
+    )?;
+    // Drop the placeholder from `Created` once it is unlinked or no longer ours;
+    // keep it tracked on OS errors so rollback can still remove it.
+    if let Some(created) = created {
+        created.remove_path(&name.path);
+    }
+    if removed {
         Ok(())
     } else {
         Err(Failure::Place(PlaceError::Changed))

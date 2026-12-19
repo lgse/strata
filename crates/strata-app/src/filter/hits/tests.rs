@@ -63,4 +63,6 @@ fn paths_strips_filtered_folder_prefix_and_matches_non_native_parity() {
         relative_display_path(&remote_root, &Location::local("/tmp/strata-root/a.md")),
         None
     );
+    assert!(local_entry("/tmp/strata-root/.hidden.md").is_hidden);
+    assert!(!local_entry("/tmp/strata-root/.config/settings.toml").is_hidden);
 }

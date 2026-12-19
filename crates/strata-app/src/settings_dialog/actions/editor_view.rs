@@ -21,7 +21,9 @@ use strata_components::{
 };
 use strata_core::{
     i18n::tr,
-    model::{ActionRuntime, ErrorPolicy, ExecutionMode, MenuPlacement, WorkingDirectory},
+    model::{
+        ActionRuntime, ErrorPolicy, ExecutionMode, JobsPanel, MenuPlacement, WorkingDirectory,
+    },
 };
 use strata_kit::look::Look;
 
@@ -485,7 +487,7 @@ fn arguments_box(look: &Look, edit: &TextEdit) -> El {
             stick_bottom: false,
         })
         .cursor(Cursor::Text)
-        .on_press_tx(|_: &mut App, tx: &mut Tx| tx.focus(EDITOR_ARGUMENTS_KEY, false))
+        .on_press(|_: &mut App, tx: &mut Tx| tx.focus(EDITOR_ARGUMENTS_KEY, false))
         .child(field);
     let ring = if edit.focused {
         c.bg_accent
@@ -508,6 +510,7 @@ fn behavior_tab(look: &Look, session: &EditorSession) -> El {
     let rows = [
         run_mode_row(look, session),
         failure_policy_row(look, session),
+        jobs_panel_row(look, session),
         working_dir_row(look, session),
         placement_row(look, session),
         applies_to_row(look, session),
@@ -606,6 +609,35 @@ fn failure_policy_row(look: &Look, session: &EditorSession) -> El {
                     tr("Stop"),
                     session.policy == ErrorPolicy::Stop,
                     Rc::new(|app, _| editor_mut(app).policy = ErrorPolicy::Stop),
+                ),
+            ],
+        },
+    )
+}
+
+fn jobs_panel_row(look: &Look, session: &EditorSession) -> El {
+    behavior_choice_row(
+        look,
+        BehaviorChoice {
+            key_prefix: "settings-action-editor-jobs",
+            title: "Show Jobs panel",
+            description: "You can always open Jobs from the footer",
+            disabled: false,
+            choices: vec![
+                (
+                    tr("Always"),
+                    session.jobs_panel == JobsPanel::Always,
+                    Rc::new(|app, _| editor_mut(app).jobs_panel = JobsPanel::Always),
+                ),
+                (
+                    tr("On error"),
+                    session.jobs_panel == JobsPanel::OnError,
+                    Rc::new(|app, _| editor_mut(app).jobs_panel = JobsPanel::OnError),
+                ),
+                (
+                    tr("Never"),
+                    session.jobs_panel == JobsPanel::Never,
+                    Rc::new(|app, _| editor_mut(app).jobs_panel = JobsPanel::Never),
                 ),
             ],
         },
@@ -916,9 +948,10 @@ struct SegmentItemSpec<'a> {
 
 /// The Behavior tab's segmented controls share the widest one's width.
 fn behavior_control_width(look: &Look) -> f32 {
-    const CHOICES: [&[&str]; 4] = [
+    const CHOICES: [&[&str]; 5] = [
         &["Whole selection", "Per item"],
         &["Continue", "Stop"],
+        &["Always", "On error", "Never"],
         &["Invoking", "Home", "Action"],
         &["Menu item", "Actions submenu"],
     ];
@@ -1035,7 +1068,7 @@ fn segment_item(look: &Look, spec: SegmentItemSpec<'_>) -> El {
         .press_fill(kit.alpha(c.bg_accent, 0.28))
         .focus_ring(2.0, -2.0, c.bg_accent)
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
     buttons::on_return(format!("{key_prefix}-{idx}"), btn)
 }
 

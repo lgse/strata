@@ -37,9 +37,9 @@ pub use process::run_command_with_timeout;
 use process::{bounded_output, bounded_output_with_timeout, read_limited, stop_child};
 #[cfg(test)]
 use raster::{
-    exceeds_decoded_frame_budget, image_dimensions, imagemagick_input, read_exif_thumbnail,
-    read_png_dimensions, render_camera_raw, render_camera_raw_preview, render_imagemagick,
-    render_raw, scale_embedded_thumbnail,
+    exceeds_decoded_frame_budget, image_dimensions, read_exif_thumbnail, read_png_dimensions,
+    render_camera_raw, render_camera_raw_preview, render_imagemagick, render_raw,
+    scale_embedded_thumbnail,
 };
 
 /// Lists an archive's members without extracting them.
@@ -84,19 +84,25 @@ fn extract_rar(input: &str, rest: &[String]) -> Result<(), String> {
     archive_rar::run(Path::new(input), password.as_deref(), &mut stdout)
 }
 
-/// Splits the trailing seek position off a media preview's arguments.
-fn split_start_tick(arguments: &[String]) -> Result<(&[String], u32), String> {
+/// Splits a media preview's trailing seek position, and any known audio-only duration, off its
+/// arguments.
+fn split_start_tick(arguments: &[String]) -> Result<(&[String], u32, Option<u64>), String> {
     match arguments {
         [operation, ..]
             if matches!(operation.as_str(), "preview-media" | "preview-audio")
-                && arguments.len() == 6 =>
+                && matches!(arguments.len(), 6 | 7) =>
         {
             let start_tick = arguments[5]
                 .parse::<u32>()
                 .map_err(|_| "Invalid media seek position".to_owned())?;
-            Ok((&arguments[..5], start_tick))
+            let known_audio_us = arguments
+                .get(6)
+                .map(|duration| duration.parse::<u64>())
+                .transpose()
+                .map_err(|_| "Invalid known media duration".to_owned())?;
+            Ok((&arguments[..5], start_tick, known_audio_us))
         }
-        _ => Ok((arguments, 0)),
+        _ => Ok((arguments, 0, None)),
     }
 }
 
@@ -127,7 +133,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
     {
         return extract_rar(input, rest);
     }
-    let (arguments, start_tick) = split_start_tick(arguments)?;
+    let (arguments, start_tick, known_audio_us) = split_start_tick(arguments)?;
     let secret_fd = secret_descriptor(arguments)?;
     let [operation, input, output, value, media_backend] = &arguments[..5] else {
         return Err("Invalid preview helper arguments".to_owned());
@@ -140,6 +146,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         media_backend: MediaPreviewBackend::from_argument(media_backend)
             .ok_or_else(|| "Invalid media preview backend".to_owned())?,
         start_tick,
+        known_audio_us,
         secret_fd,
     };
     // Decoders inherit the helper's lowered priority.
@@ -161,6 +168,9 @@ fn run_archive_list(
         "7z" => ArchiveFormat::SevenZ,
         "tar" => ArchiveFormat::Tar,
         "tar.gz" => ArchiveFormat::TarGz,
+        "tar.xz" => ArchiveFormat::TarXz,
+        "tar.zst" => ArchiveFormat::TarZst,
+        "tar.bz2" => ArchiveFormat::TarBz2,
         _ => return Err("Unknown archive format for preview.".to_owned()),
     };
     let password = secret_fd.map(read_password).transpose()?;

@@ -39,7 +39,7 @@ enum GoTarget {
 
 /// Whether `press` completes a `g` chord.
 pub(super) fn is_target(app: &App, press: &KeyPress) -> bool {
-    go_target(press, &app.sidebar.visible_pins()).is_some()
+    go_target(press, &sidebar::visible_pins(app)).is_some()
 }
 
 fn go_target(press: &KeyPress, pins: &[Location]) -> Option<GoTarget> {
@@ -124,7 +124,7 @@ fn pin_number_target(press: &KeyPress, pins: &[Location]) -> Option<GoTarget> {
 }
 
 pub(super) fn complete(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
-    let pins = app.sidebar.visible_pins();
+    let pins = sidebar::visible_pins(app);
     let Some(target) = go_target(press, &pins) else {
         return false;
     };
@@ -285,9 +285,7 @@ fn save_pin(later: Later<App>, location: Location, name: String) {
 }
 
 fn pinned_feedback(app: &App, location: &Location, name: &str) -> String {
-    let keys = app
-        .sidebar
-        .visible_pins()
+    let keys = sidebar::visible_pins(app)
         .iter()
         .position(|pinned| pinned == location)
         .filter(|index| *index < 9)

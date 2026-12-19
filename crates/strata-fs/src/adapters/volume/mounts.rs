@@ -227,6 +227,14 @@ impl MountType {
         self.fs_type != "fuseblk" && is_remote_fs_type(&self.fs_type)
     }
 
+    /// Other FUSE types, such as AppImages and the document portal, are usually local.
+    fn is_network_share(&self) -> bool {
+        matches!(
+            family(&self.fs_type),
+            Family::Nfs | Family::Nfs4 | Family::Smb
+        ) || matches!(self.fs_type.as_str(), "fuse.sshfs" | "fuse.rclone")
+    }
+
     pub(crate) fn renames_folders_in_steps(&self) -> bool {
         family(&self.fs_type) == Family::Fuse
             && !matches!(self.fs_type.as_str(), "fuseblk" | "fuse.sshfs")
@@ -485,6 +493,13 @@ impl MountTable {
         })
     }
 
+    pub fn network_share_mounts(&self) -> impl Iterator<Item = &Path> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.mount_type.is_network_share())
+            .map(|entry| entry.site.point.as_path())
+    }
+
     pub fn has_mount_inside(&self, directory: &Path) -> bool {
         self.entries
             .iter()
@@ -519,6 +534,18 @@ impl MountTable {
     pub fn non_virtual_mounts(&self) -> impl Iterator<Item = &Path> {
         self.entries.iter().filter_map(|entry| {
             (!is_virtual_fs_type(&entry.mount_type.fs_type)).then_some(entry.site.point.as_path())
+        })
+    }
+
+    pub(crate) fn is_kernel_pseudo_fs(&self, path: &Path) -> bool {
+        self.innermost(path)
+            .is_some_and(|entry| is_kernel_pseudo_fs_type(&entry.mount_type.fs_type))
+    }
+
+    pub(crate) fn kernel_pseudo_mounts(&self) -> impl Iterator<Item = &Path> {
+        self.entries.iter().filter_map(|entry| {
+            is_kernel_pseudo_fs_type(&entry.mount_type.fs_type)
+                .then_some(entry.site.point.as_path())
         })
     }
 
@@ -561,21 +588,20 @@ fn is_trash_scan_fs_type(fs_type: &str) -> bool {
     !is_remote_fs_type(fs_type) && !is_virtual_fs_type(fs_type)
 }
 
-fn is_virtual_fs_type(fs_type: &str) -> bool {
+/// Kernel pseudo-filesystems whose entries expose synthetic views (such as `/proc/kcore`)
+/// rather than stored files; excludes `tmpfs`, `ramfs`, and `overlay`, which hold real files,
+/// and `autofs`, whose mount point is shared by the real filesystem it mounts.
+fn is_kernel_pseudo_fs_type(fs_type: &str) -> bool {
     matches!(
         fs_type,
         "proc"
             | "sysfs"
             | "devtmpfs"
-            | "tmpfs"
             | "cgroup"
             | "cgroup2"
-            | "overlay"
-            | "autofs"
             | "securityfs"
             | "debugfs"
             | "tracefs"
-            | "ramfs"
             | "hugetlbfs"
             | "mqueue"
             | "bpf"
@@ -587,7 +613,12 @@ fn is_virtual_fs_type(fs_type: &str) -> bool {
             | "binfmt_misc"
             | "devpts"
             | "efivarfs"
+            | "selinuxfs"
     )
+}
+
+fn is_virtual_fs_type(fs_type: &str) -> bool {
+    is_kernel_pseudo_fs_type(fs_type) || matches!(fs_type, "tmpfs" | "ramfs" | "overlay" | "autofs")
 }
 
 /// Includes FUSE because an unavailable userspace daemon can block filesystem calls.

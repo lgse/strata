@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use super::super::trash::read_trashinfo_at;
 use super::*;
 
 fn vouched(expected: &ItemIdentity, path: &Path) -> Option<bool> {
@@ -170,7 +171,6 @@ impl GvfsLookup<'_> {
         let entry = gvfs_trash_entry(location, info, &original_path);
         let candidate = Candidate {
             rank: (vouched, deletion_date),
-            recorded: recorded.is_some(),
             entry,
         };
         keep_newest(newest, original_path, candidate);
@@ -200,20 +200,15 @@ struct Newest {
 
 struct Candidate {
     rank: (bool, String),
-    recorded: bool,
     entry: RestoreEntry,
 }
 
 fn keep_newest(newest: &mut HashMap<PathBuf, Newest>, original: PathBuf, candidate: Candidate) {
-    let Candidate {
-        rank,
-        recorded,
-        entry,
-    } = candidate;
+    let Candidate { rank, entry } = candidate;
     if let Some(kept) = newest.get_mut(&original)
         && kept.rank >= rank
     {
-        kept.tied |= recorded && rank.0 && kept.rank == rank;
+        kept.tied |= kept.rank == rank;
         return;
     }
     newest.insert(
@@ -338,7 +333,7 @@ impl MetadataScan<'_> {
     ) -> Option<(PathBuf, Candidate)> {
         let name = info_path.file_name()?;
         let file_name = name.as_bytes().strip_suffix(b".trashinfo")?;
-        let contents = std::fs::read_to_string(&info_path).ok()?;
+        let contents = read_trashinfo_at(&info_path)?;
         let encoded_path = contents.lines().find_map(|line| line.strip_prefix("Path="));
         let deletion_date = contents
             .lines()
@@ -360,7 +355,6 @@ impl MetadataScan<'_> {
         }?;
         let candidate = Candidate {
             rank: (vouched, deletion_date.to_owned()),
-            recorded: recorded.is_some(),
             entry: trashinfo_entry(source_path, &original_path, info_path),
         };
         Some((original_path, candidate))

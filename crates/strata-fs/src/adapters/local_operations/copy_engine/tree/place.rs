@@ -25,18 +25,20 @@ impl Place {
     fn place(self, tree: &Tree) -> Result<(), Failure> {
         let copy = &tree.copy;
         let fs = copy.fs;
+        let created = tree.take_created(self.scope).unwrap_or_default();
         tree.links.make(
             self.scope,
             copy,
             self.stage.as_fd(),
             &self.path,
             &self.mount,
-            None,
+            Some(&created),
         )?;
         let mut children = fs.list(self.stage.as_fd())?;
+        self.ensure_stage(fs, &created, &children)?;
         children.sort_by(|(left, _), (right, _)| left.cmp(right));
         let mut restrictive = tree.take_restrictive(self.scope);
-        let (placed, result) = self.place_children(tree, &children, &mut restrictive);
+        let (placed, result) = self.place_children(tree, &created, &children, &mut restrictive);
         self.record_placed(tree, &placed);
         let placed = placed.into_iter().map(|(path, _)| path).collect::<Vec<_>>();
         let tightened = self.tighten(fs, restrictive, &placed);
@@ -46,17 +48,44 @@ impl Place {
         self.remove_stage(tree)
     }
 
+    /// A stage that was unlinked, replaced, or emptied lists less than was copied into it,
+    /// so placing it would report success and let a move delete the source.
+    fn ensure_stage(
+        &self,
+        fs: &dyn FsOps,
+        created: &Created,
+        children: &[(OsString, FileType)],
+    ) -> Result<(), Failure> {
+        let held = fs.stat_fd(self.stage.as_fd())?;
+        let current = fs.stat(Entry::new(&*self.live, &self.staged.0), false)?;
+        if !self.mount.may_be(held.identity, &current) {
+            return Err(Failure::Place(PlaceError::Changed));
+        }
+        let listed = children
+            .iter()
+            .map(|(name, _)| name.as_os_str())
+            .collect::<HashSet<_>>();
+        for name in created.names_in(&self.path) {
+            // Some filesystems list a name in another spelling than it was made with.
+            if !listed.contains(name.as_os_str()) {
+                fs.stat(Entry::new(&*self.stage, &name), false)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Stops at the first child that cannot be placed.
     fn place_children(
         &self,
         tree: &Tree,
+        created: &Created,
         children: &[(OsString, FileType)],
         restrictive: &mut [Restrictive],
     ) -> (Vec<PlacedChild>, Result<(), Failure>) {
         let copy = &tree.copy;
         let mut placed = Vec::new();
         for (name, kind) in children {
-            match self.place_child(copy, name, *kind == FileType::Directory) {
+            match self.place_child(copy, created, name, *kind == FileType::Directory) {
                 Ok((path, ownership)) => {
                     self.relocated(copy, (name, &path), restrictive);
                     placed.push((path, ownership));
@@ -142,6 +171,7 @@ impl Place {
     fn place_child(
         &self,
         copy: &Arc<Copy>,
+        created: &Created,
         name: &OsStr,
         is_directory: bool,
     ) -> Result<PlacedChild, Failure> {
@@ -149,7 +179,10 @@ impl Place {
         let fs = copy.fs;
         let staged = Entry::new(&*self.stage, name);
         let identity = fs.stat(staged, false)?.identity;
-        let ownership = manifest::Ownership::capture(fs, staged, identity)?;
+        let ownership = match created.child(&self.path, name, identity) {
+            Some((recorded, descendants)) => copy.created_ownership(recorded, descendants),
+            None => manifest::Ownership::unproven(),
+        };
         let link = (identity.kind == FileType::Symlink)
             .then(|| read_link(fs, staged))
             .transpose()?;

@@ -4,25 +4,25 @@ use super::{
     Binding, CUSTOM_ACTIONS, Command, CommandKind, DIRECT_IN_TENXER, Digits, Group, Key, Keymap,
     Map, Modifiers, SHORTCUT_MODIFIERS, alias,
     bindings::{
-        ACTIONS_NUMBERS, ARROW_SCOPE, BACKSPACE, CHOOSE_FOLDER, COMPLETE, CONTEXT_MENU, COPY,
-        COPY_PATH, CUT, DELETE_PERMANENTLY, DOWN, END_KEY, ENTER, ESCAPE, EXTEND_DOWN, EXTEND_LEFT,
-        EXTEND_PAGE_DOWN, EXTEND_PAGE_UP, EXTEND_RIGHT, EXTEND_TO_FIRST, EXTEND_TO_LAST, EXTEND_UP,
-        FILTER, FILTER_SLASH, FIND_IN_PREVIEW, FOCUS_NEXT, FOCUS_PREVIOUS, GO_PROMPT, HIDDEN_FILES,
-        HISTORY_BACK, HISTORY_FORWARD, HOME_FOLDER, HOME_KEY, JUMP_TO_FOLDER, LEFT, LOCATION,
-        MEDIA_MUTE, MEDIA_NEXT, MEDIA_PLAY_PAUSE, MEDIA_PREVIOUS, MEDIA_SEEK_BACK,
-        MEDIA_SEEK_BACK_PAGE, MEDIA_SEEK_END, MEDIA_SEEK_FORWARD, MEDIA_SEEK_FORWARD_PAGE,
-        MEDIA_SEEK_START, MEDIA_VOLUME_DOWN, MEDIA_VOLUME_STEP_DOWN, MEDIA_VOLUME_STEP_UP,
-        MEDIA_VOLUME_UP, MOVE_TO_TRASH, NEW_FOLDER, NEW_FOLDER_WITH_SELECTION,
-        OPEN_CONTAINING_FOLDER, OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW, PAGE_DOWN, PAGE_DOWN_KEY,
-        PAGE_UP, PAGE_UP_KEY, PARENT_FOLDER, PASTE, PDF_ZOOM_RESET, PIN_NUMBERS, PREVIEW,
-        PREVIOUS_MATCH, PROPERTIES, REDO, REFERENCE, REFERENCE_CATEGORIES, REFERENCE_LIST,
-        REFERENCE_SEARCH, REFRESH, RENAME, RIGHT, SCROLL_PREVIEW_DOWN, SCROLL_PREVIEW_UP, SEARCH,
-        SELECT_ALL, SELECTION_TOGGLE, SETTINGS, SIDEBAR, SIDEBAR_FOCUS, SPACE, TAB_CHORD_NUMBERS,
-        TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_NUMBERS, TAB_PREVIOUS,
-        TAB_REOPEN, TENXER_DELETE_CONFIRM, TENXER_MEDIA_MUTE, TENXER_MEDIA_NEXT,
-        TENXER_MEDIA_PREVIOUS, TENXER_MODE, TERMINAL, TEXT_LARGER, TEXT_RESET, TEXT_SMALLER,
-        THUMBNAILS_LARGER, THUMBNAILS_RESET, THUMBNAILS_SMALLER, UNDO, UP, VIEW_COLUMNS,
-        VIEW_ICONS, VIEW_LIST,
+        ACTIONS_NUMBERS, ADD_TO_SHELF, ARROW_SCOPE, BACKSPACE, CHOOSE_FOLDER, COMPLETE,
+        CONTEXT_MENU, COPY, COPY_PATH, CUT, DELETE_PERMANENTLY, DOWN, END_KEY, ENTER, ESCAPE,
+        EXTEND_DOWN, EXTEND_LEFT, EXTEND_PAGE_DOWN, EXTEND_PAGE_UP, EXTEND_RIGHT, EXTEND_TO_FIRST,
+        EXTEND_TO_LAST, EXTEND_UP, EXTRACT_PICKED, FILTER, FILTER_SLASH, FIND_IN_PREVIEW,
+        FOCUS_NEXT, FOCUS_PREVIOUS, GO_PROMPT, HIDDEN_FILES, HISTORY_BACK, HISTORY_FORWARD,
+        HOME_FOLDER, HOME_KEY, JUMP_TO_FOLDER, LEFT, LOCATION, MEDIA_MUTE, MEDIA_NEXT,
+        MEDIA_PLAY_PAUSE, MEDIA_PREVIOUS, MEDIA_SEEK_BACK, MEDIA_SEEK_BACK_PAGE, MEDIA_SEEK_END,
+        MEDIA_SEEK_FORWARD, MEDIA_SEEK_FORWARD_PAGE, MEDIA_SEEK_START, MEDIA_VOLUME_DOWN,
+        MEDIA_VOLUME_STEP_DOWN, MEDIA_VOLUME_STEP_UP, MEDIA_VOLUME_UP, MOVE_TO_TRASH, NEW_FOLDER,
+        NEW_FOLDER_WITH_SELECTION, OPEN_CONTAINING_FOLDER, OPEN_IN_NEW_TAB, OPEN_IN_NEW_WINDOW,
+        OPEN_SHELF, PAGE_DOWN, PAGE_DOWN_KEY, PAGE_UP, PAGE_UP_KEY, PARENT_FOLDER, PASTE,
+        PDF_ZOOM_RESET, PIN_NUMBERS, PREVIEW, PREVIOUS_MATCH, PROPERTIES, REDO, REFERENCE,
+        REFERENCE_CATEGORIES, REFERENCE_LIST, REFERENCE_SEARCH, REFRESH, RENAME, RIGHT,
+        SCROLL_PREVIEW_DOWN, SCROLL_PREVIEW_UP, SEARCH, SELECT_ALL, SELECTION_TOGGLE, SETTINGS,
+        SIDEBAR, SIDEBAR_FOCUS, SPACE, TAB_CHORD_NUMBERS, TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT,
+        TAB_NEW, TAB_NEXT, TAB_NUMBERS, TAB_PREVIOUS, TAB_REOPEN, TENXER_DELETE_CONFIRM,
+        TENXER_MEDIA_MUTE, TENXER_MEDIA_NEXT, TENXER_MEDIA_PREVIOUS, TENXER_MODE, TERMINAL,
+        TEXT_LARGER, TEXT_RESET, TEXT_SMALLER, THUMBNAILS_LARGER, THUMBNAILS_RESET,
+        THUMBNAILS_SMALLER, UNDO, UP, VIEW_COLUMNS, VIEW_ICONS, VIEW_LIST,
     },
     digit_value, direct_commands, registry,
 };
@@ -51,7 +51,7 @@ pub enum Kind {
     TypeToSearchShadowed,
     TextFieldLimit(FieldLimit),
     ContextOverlap(Command),
-    ReservedByGtk,
+    ReservedByFileList,
     /// A key an input method needs while a text field has focus.
     InputMethodKey,
     ChooserMnemonic,
@@ -87,7 +87,7 @@ impl Kind {
             Self::Duplicate(_)
             | Self::ShadowsChordGroup(_)
             | Self::ShiftedSortStep
-            | Self::ReservedByGtk
+            | Self::ReservedByFileList
             | Self::InputMethodKey
             | Self::FixedKey(_)
             | Self::NeverMatches
@@ -193,8 +193,8 @@ fn top_level_findings(mine: Side, scope: Scope, policy: Policy, findings: &mut F
     if type_to_search_shadows(mine, scope, policy, shipped) {
         findings.add(Kind::TypeToSearchShadowed);
     }
-    if in_list_views && GTK_OWNED.iter().any(|key| overlaps(*key, candidate)) {
-        findings.add(Kind::ReservedByGtk);
+    if in_list_views && SELECTION_KEYS.iter().any(|key| overlaps(*key, candidate)) {
+        findings.add(Kind::ReservedByFileList);
     }
     if in_text_fields && needs_input_method(candidate, shipped) {
         findings.add(Kind::InputMethodKey);
@@ -371,6 +371,7 @@ const SCOPES: &[(Command, Scope)] = &[
     (MEDIA_VOLUME_STEP_UP, Scope::Preview),
     (MEDIA_VOLUME_STEP_DOWN, Scope::Preview),
     (FIND_IN_PREVIEW, Scope::Preview),
+    (EXTRACT_PICKED, Scope::Preview),
     (PDF_ZOOM_RESET, Scope::Preview),
     (PREVIOUS_MATCH, Scope::Preview),
     (REFERENCE_CATEGORIES, Scope::Reference),
@@ -455,7 +456,7 @@ fn chooser_declines(command: Command) -> bool {
         || DIRECT_IN_TENXER.contains(&command)
 }
 
-const CHOOSER_REFUSES: [Command; 3] = [COPY, CUT, PASTE];
+const CHOOSER_REFUSES: [Command; 5] = [COPY, CUT, PASTE, ADD_TO_SHELF, OPEN_SHELF];
 
 const TENXER_PASSES: &[Command] = &[
     LOCATION,
@@ -466,6 +467,7 @@ const TENXER_PASSES: &[Command] = &[
     COPY,
     CUT,
     PASTE,
+    OPEN_SHELF,
     HOME_FOLDER,
     COPY_PATH,
     VIEW_COLUMNS,
@@ -602,7 +604,7 @@ const IN_DEFAULT_TEXT_FIELDS: &[Command] = &[
 
 const READ_UNBOUND: &[(Command, Map)] = &[(COPY_PATH, Map::Tenxer)];
 
-const GTK_OWNED: [Binding; 9] = [
+const SELECTION_KEYS: [Binding; 9] = [
     SELECTION_TOGGLE,
     EXTEND_UP,
     EXTEND_DOWN,
@@ -938,7 +940,7 @@ fn step_digits(group: Group) -> Option<Digits> {
         Group::Go => Some(PIN_NUMBERS),
         Group::Actions => Some(ACTIONS_NUMBERS),
         Group::Tabs => Some(TAB_CHORD_NUMBERS),
-        Group::CopyAs | Group::Sort | Group::BookmarkSet | Group::BookmarkGo => None,
+        Group::Shelf | Group::CopyAs | Group::Sort | Group::BookmarkSet | Group::BookmarkGo => None,
     }
 }
 

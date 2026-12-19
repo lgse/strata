@@ -7,6 +7,7 @@ use rune::{
     Color, Cursor, El, ImageCache, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col,
     el, icon, row, text, text_input,
 };
+use strata_components::contract::search_fold;
 use strata_components::controls::form_check::FormCheck;
 use strata_components::dialog::{Focus, StrataDialog};
 use strata_core::i18n::tr;
@@ -85,8 +86,8 @@ impl AppEntry {
             description.as_deref().unwrap_or_default(),
             app.executable().unwrap_or_default().to_string_lossy(),
             app.id().unwrap_or_default(),
-        )
-        .to_lowercase();
+        );
+        let haystack = search_fold(&haystack);
         Self {
             app,
             icon,
@@ -149,7 +150,7 @@ impl Form {
     }
 
     pub(super) fn filtered_indices(&self) -> Vec<usize> {
-        let query = self.search.text.trim().to_lowercase();
+        let query = search_fold(self.search.text.trim());
         (0..self.entries.len())
             .filter(|&index| query.is_empty() || self.entries[index].haystack.contains(&query))
             .collect()
@@ -481,7 +482,7 @@ fn app_row(look: &Look, icons: &RowIcons<'_>, form: &Form, index: usize) -> El {
             icon_key(form.generation, index),
         ))
         .child(app_labels(look, entry))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| super::select_row(app, index, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| super::select_row(app, index, tx))
         .on_double_press(move |app: &mut App| super::activate_row(app, index))
         .on_key(move |app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             super::list_key_pressed(app, index, ev, tx)

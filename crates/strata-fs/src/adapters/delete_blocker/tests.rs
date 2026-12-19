@@ -98,6 +98,7 @@ fn blocker_in(folder: &Path) -> DeleteBlocker {
         root: folder.join("to-delete"),
         child: PathBuf::from("nested/blocked.txt"),
         one_of_several: false,
+        permission_denied: false,
     }
 }
 

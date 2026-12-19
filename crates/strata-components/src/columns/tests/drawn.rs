@@ -11,6 +11,7 @@ use strata_kit::slots::collection::{
 
 use super::super::*;
 use crate::collection::element::{DropOver, Slot};
+use crate::collection::pointer::{ClickCount, ClickModes, PointerSettings};
 use crate::collection::selection::Listing;
 use crate::contract::{EntryId, EntryKind, EntrySource, ListEntry, ListSource, Point};
 use crate::scroll::Autoscroll;
@@ -50,6 +51,7 @@ struct Host {
     width: f32,
     height: f32,
     on_other_press: Option<fn(&mut Host, &mut Tx)>,
+    pointer: PointerSettings,
 }
 
 fn listing(depth: u64) -> ListSource {
@@ -79,6 +81,7 @@ fn view_of(built: Rc<Cell<usize>>) -> ColumnsView<Host> {
             look: &s.look,
         },
     )
+    .pointer_settings(|s: &Host| s.pointer)
     .collection(move |_, _, c| {
         let built = built.clone();
         c.before_keys(|s: &mut Host, _, _| s.takes_keys)
@@ -106,6 +109,7 @@ fn make_rt(
         width,
         height: H,
         on_other_press: None,
+        pointer: PointerSettings::default(),
     };
     let mut tx = Tx::default();
     for d in 0..cols {
@@ -127,7 +131,7 @@ fn make_rt(
             if s.with_sibling {
                 let mut other = rune::el().key("other").size(s.width, 24.0).focusable(true);
                 if let Some(f) = s.on_other_press {
-                    other = other.on_press_tx(move |s: &mut Host, tx: &mut Tx| f(s, tx));
+                    other = other.on_press(move |s: &mut Host, tx: &mut Tx| f(s, tx));
                 }
                 col()
                     .w_full()
@@ -230,6 +234,37 @@ fn click_empty(rt: &mut Runtime<Host>, depth: usize) {
     rt.frame(DT);
     rt.pointer_up(x, y);
     rt.frame(DT);
+}
+
+/// Drags `column`'s edge by `dx` and returns the strip's offset while it is held.
+/// `release_width` narrows the strip in the release's frame, as a host fitting the new widths does.
+fn drag_column_edge(
+    rt: &mut Runtime<Host>,
+    column: &str,
+    dx: f32,
+    release_width: Option<f32>,
+) -> f32 {
+    let r = rect_of(rt, &keys::edge_line(column));
+    let (x, y) = (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+    rt.pointer_move(x, y);
+    rt.frame(DT);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    for step in 1..=5 {
+        rt.pointer_move(x + dx * step as f32 / 5.0, y);
+        rt.frame(DT);
+    }
+    let held = rt.state.columns.strip_offset();
+    rt.pointer_up(x + dx, y);
+    if let Some(width) = release_width {
+        rt.update(move |s, tx| {
+            tx.instant();
+            s.width = width;
+        });
+    }
+    rt.frame(DT);
+    settle(rt);
+    held
 }
 
 #[test]
@@ -492,6 +527,30 @@ fn open_path_and_parent_row_fills_hover_and_context_menu() {
     assert!((painted_alpha(&rt) - generic.a).abs() < 1e-3);
 }
 
+#[test]
+fn edge_drag_holds_the_strip_offset() {
+    let mut look = Look::fallback(false);
+    look.animations = false;
+    let mut rt = make_rt(2, 760.0, look, Some(1), false);
+    let col0 = rt.state.columns.column_key(0).unwrap();
+    let state = |rt: &Runtime<Host>| {
+        let columns = &rt.state.columns;
+        (columns.column(1).unwrap().width(), columns.strip_offset())
+    };
+
+    // Widening the columns past the strip does not scroll to the active one on release.
+    assert_eq!(drag_column_edge(&mut rt, &col0, 200.0, None), 0.0);
+    assert_eq!(state(&rt), (500.0, 0.0));
+
+    // At the strip's end, the columns narrow to less than the offset needs, and the host
+    // narrows the strip on release.
+    rt.update(|_, tx| tx.scroll_to_instant(keys::strip("t"), 10_000.0, 0.0));
+    rt.frame(DT);
+    assert_eq!(state(&rt), (500.0, 240.0));
+    assert_eq!(drag_column_edge(&mut rt, &col0, -200.0, Some(600.0)), 240.0);
+    assert_eq!(state(&rt), (300.0, 240.0));
+}
+
 fn set_strip_width(rt: &mut Runtime<Host>, width: f32) {
     rt.update(move |s, tx| {
         tx.instant();
@@ -554,6 +613,16 @@ fn strip_shrink_keeps_active_column_visible() {
     assert_eq!(rt.state.columns.strip_offset(), 300.0);
     set_strip_width(&mut rt, 350.0);
     assert_eq!(rt.state.columns.strip_offset(), 300.0);
+
+    // 5. An edge's release holds the strip for its own layout only, not for a later shrink.
+    let mut look = Look::fallback(false);
+    look.animations = false;
+    let mut rt = make_rt(4, 700.0, look, Some(3), false);
+    let col2 = rt.state.columns.column_key(2).unwrap();
+    drag_column_edge(&mut rt, &col2, 0.0, None);
+    rt.frame(0.6);
+    set_strip_width(&mut rt, 620.0);
+    assert_eq!(rt.state.columns.strip_offset(), 580.0);
 }
 
 #[test]
@@ -631,4 +700,57 @@ fn pending_reveal_and_inflight_glide_preserve_layout_timing() {
     }
     set_strip_width(&mut rt, 600.0);
     assert_eq!(rt.state.columns.strip_offset(), 600.0);
+}
+
+#[test]
+fn single_click_folder_press_keeps_active_column_and_strip_still() {
+    let mut rt = make_rt(3, 500.0, Look::fallback(false), Some(2), false);
+    rt.update(|s, _| {
+        s.pointer =
+            PointerSettings::default().modes(ClickModes::new(ClickCount::One, ClickCount::One));
+    });
+    rt.frame(0.6);
+    let markers = |rt: &Runtime<Host>| {
+        (
+            rt.state.columns.active(),
+            rt.state.columns.targeted(),
+            rt.state.columns.strip_offset(),
+        )
+    };
+    assert_eq!(markers(&rt), (2, 2, 400.0));
+    let col1 = rt.state.columns.column_key(1).unwrap();
+    // The open child, then a sibling folder.
+    for id in [EntryId::new(101), EntryId::new(102)] {
+        let row = row_in_col(&rt, &col1, id).unwrap().rect;
+        let (x, y) = (row[0] + row[2] * 0.5, row[1] + row[3] * 0.5);
+        rt.pointer_move(x, y);
+        rt.frame(DT);
+        rt.pointer_down(x, y);
+        rt.frame(DT);
+        assert_eq!(
+            markers(&rt),
+            (2, 2, 400.0),
+            "press on {id:?} moved the strip"
+        );
+        rt.pointer_up(x, y);
+        rt.frame(DT);
+        settle(&mut rt);
+        assert_eq!(
+            markers(&rt),
+            (2, 2, 400.0),
+            "release on {id:?} moved the strip"
+        );
+    }
+}
+
+#[test]
+fn replace_with_empty_sources_resets_active_and_targeted() {
+    let look = Look::fallback(false);
+    let mut tx = Tx::default();
+    let mut columns = ColumnsState::new("t", Autoscroll::new());
+    let sources = Sources((0..3).map(listing).collect());
+    columns.replace(&sources, 2, &|_| None, &look, &mut tx);
+    assert_eq!(columns.active(), 2);
+    columns.replace(&Sources(vec![]), 0, &|_| None, &look, &mut tx);
+    assert_eq!((columns.active(), columns.targeted()), (0, 0));
 }

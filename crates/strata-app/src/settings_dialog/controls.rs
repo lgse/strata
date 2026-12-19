@@ -117,6 +117,14 @@ fn on_search_navigate(app: &mut App, to: Navigate, tx: &mut Tx) {
     match page {
         PageId::General => super::desktop_integration::on_page_selected(app, page),
         PageId::Actions => super::actions::ensure_observing(app),
+        PageId::Plugins => {
+            super::plugins::ensure_observing(app);
+            if let Some(row) = to.row.as_deref()
+                && let Some(plugin_id) = super::plugins::plugin_id_from_target(row)
+            {
+                super::plugins::select_plugin(app, plugin_id);
+            }
+        }
         PageId::Keyboard => {
             super::keyboard::on_shown(app, to.row.is_some());
         }
@@ -634,7 +642,7 @@ fn choice_toggle_button(
     }
     let first_opt_key = first_opt_key.to_owned();
     let down_opt_key = first_opt_key.clone();
-    let toggle = toggle.on_press_tx(move |app: &mut App, tx: &mut Tx| {
+    let toggle = toggle.on_press(move |app: &mut App, tx: &mut Tx| {
         toggle_choice_popup(app, id, &first_opt_key, tx);
     });
     buttons::open_on_down(
@@ -659,6 +667,7 @@ fn open_choice_popup(
     app.settings_dialog.search_popover_open = false;
     app.settings_dialog.font_picker.close();
     app.settings_dialog.updates.close_release_picker();
+    app.settings_dialog.plugins.close_popovers();
     app.settings_dialog.choice_bar.release();
     app.settings_dialog.open_choice = Some(id);
     if !first_opt_key.is_empty() {
@@ -772,7 +781,7 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
     let on_pick = opt.on_pick;
     let anchor = anchor_key.to_owned();
     let mut copy = col()
-        .grow(1.0)
+        .shrink()
         .min_w(0.0)
         .gap(2.0)
         .child(text(name).font(kit.ty.ui).color(c.text_base));
@@ -781,6 +790,7 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
             text(sub)
                 .font(fonts::description(look))
                 .color(c.text_muted)
+                .wrap()
                 .a11y_hidden(),
         );
     }
@@ -791,6 +801,7 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
         .py(look.space.xs)
         .gap(10.0)
         .items_center()
+        .justify_between()
         .radius(kit.radius.sm);
     let mut item = menu_row_states(look, item)
         .focus_ring(2.0, -2.0, c.border_focus)
@@ -798,7 +809,7 @@ fn build_choice_option(look: &Look, key: &str, opt: ChoiceOption, anchor_key: &s
         .role("menuitemradio")
         .label(opt.label)
         .checked(selected)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             close_choice(app);
             on_pick(app, tx);
             tx.focus(anchor.clone(), true);
@@ -889,7 +900,7 @@ pub(super) fn search_clear_button(
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(tr("Clear search"))
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .build(kit);
     let clear = clear_states(look, clear).focus_ring(2.0, -2.0, kit.c.border_focus);
     buttons::on_return(key, clear)
@@ -1019,7 +1030,7 @@ pub(super) fn segmented_toggles_named(
                 .focus_ring(2.0, -2.0, c.border_focus)
                 .cursor(Cursor::Pointer)
                 .child(label)
-                .on_press_tx(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
+                .on_press(move |app: &mut App, tx: &mut Tx| on_pick(app, tx));
             buttons::on_return(keys[idx].clone(), btn)
         })
         .collect();
@@ -1063,6 +1074,7 @@ pub(super) fn sync_search_index_if_needed(
         inputs.avail,
         inputs.keymap,
         inputs.catalog.map(Rc::as_ref),
+        inputs.plugins.map(|list| list.as_slice()),
     );
     let same_locale = stamp.locale() == now_locale;
     if index_changed(index, &fresh, same_locale) {
@@ -1075,5 +1087,6 @@ pub(super) fn sync_search_index_if_needed(
         inputs.avail,
         Some(Rc::clone(inputs.keymap)),
         inputs.catalog.cloned(),
+        inputs.plugins_revision,
     );
 }

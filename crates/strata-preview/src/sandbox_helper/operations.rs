@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 //! The helper's file-producing operations, looked up by their argument name.
 
-use std::{fs, os::fd::RawFd, path::Path};
+use std::{fs, io::Write as _, os::fd::RawFd, path::Path};
 
 use super::{
     appimage, archive_cover, document_media, image_conversion, media, model, pdf,
     raster::{render_camera_raw, render_camera_raw_preview, render_raw},
     raw_metadata, render_media, route, run_archive_list, write_media_metadata,
 };
-use crate::sandbox::{CoverFormat, DocumentFormat, MAX_OUTPUT_BYTES, MediaPreviewBackend};
+use crate::sandbox::{
+    CoverFormat, DocumentFormat, ImageRenderEdge, MAX_OUTPUT_BYTES, MediaPreviewBackend,
+};
 
 /// One parsed `[operation, input, output, value, media_backend]` invocation.
 pub(super) struct Request<'a> {
@@ -18,6 +20,8 @@ pub(super) struct Request<'a> {
     pub(super) value: &'a str,
     pub(super) media_backend: MediaPreviewBackend,
     pub(super) start_tick: u32,
+    /// A media preview's audio-only duration from an earlier decode, so it skips probing.
+    pub(super) known_audio_us: Option<u64>,
     pub(super) secret_fd: Option<RawFd>,
 }
 
@@ -98,14 +102,19 @@ fn convert_image(request: &Request<'_>) -> Result<(), String> {
 }
 
 fn preview_media(request: &Request<'_>) -> Result<(), String> {
-    let audio_only = request.operation == "preview-audio";
+    let known = match request.known_audio_us {
+        Some(duration_us) => media::Known::Audio { duration_us },
+        None => media::Known::Probe {
+            audio_only: request.operation == "preview-audio",
+        },
+    };
     media::run(
         request.input,
         request.output,
         request.value,
         request.media_backend,
         request.start_tick,
-        audio_only,
+        known,
     )
 }
 
@@ -139,6 +148,7 @@ fn preview_document(request: &Request<'_>) -> Result<(), String> {
         match DocumentFormat::from_argument(request.value).ok_or("Invalid document format")? {
             DocumentFormat::Docx => crate::services::docx::read_document(request.input)?,
             DocumentFormat::Odt => crate::services::odt::read_document(request.input)?,
+            DocumentFormat::Epub => crate::services::epub::read_document(request.input)?,
         };
     write_bounded_json(request.output, &document, "Document output budget exceeded")
 }
@@ -215,6 +225,8 @@ const RENDERS: &[(&[&str], Render)] = &[
         Ok(archive_cover::render(request.input, request.cover_format()?, 800)?.into())
     }),
     (&["preview-image", "document-image"], preview_image),
+    (&["preview-image-at"], preview_image_at),
+    (&["document-epub-image"], preview_epub_image),
     (&["document-mermaid"], |request| {
         Ok(document_media::mermaid(request.input)?.into())
     }),
@@ -239,7 +251,39 @@ fn size_metadata(size: Option<(i32, i32)>) -> Option<String> {
 }
 
 fn preview_image(request: &Request<'_>) -> Result<Rendered, String> {
-    let rendered = document_media::image_with_size(request.input, 800)?;
+    image_preview(request, ImageRenderEdge::DEFAULT)
+}
+
+fn preview_image_at(request: &Request<'_>) -> Result<Rendered, String> {
+    let edge = request
+        .value
+        .parse::<u32>()
+        .map_err(|_| "Invalid preview helper size or page".to_owned())?;
+    image_preview(request, ImageRenderEdge::new(edge).get())
+}
+
+fn image_preview(request: &Request<'_>, edge: u32) -> Result<Rendered, String> {
+    let rendered = document_media::image_with_size(request.input, edge)?;
+    Ok(Rendered {
+        png: rendered.png,
+        metadata: size_metadata(rendered.source_size),
+        text_layer: None,
+    })
+}
+
+fn preview_epub_image(request: &Request<'_>) -> Result<Rendered, String> {
+    let index = request
+        .value
+        .parse::<usize>()
+        .map_err(|_| "Invalid EPUB image index".to_owned())?;
+    let (bytes, extension) = crate::services::epub::read_image(request.input, index)?;
+    let mut input = tempfile::Builder::new()
+        .prefix("strata-epub-image-")
+        .suffix(&extension)
+        .tempfile()
+        .map_err(|error| error.to_string())?;
+    input.write_all(&bytes).map_err(|error| error.to_string())?;
+    let rendered = document_media::image_with_size(input.path(), 800)?;
     Ok(Rendered {
         png: rendered.png,
         metadata: size_metadata(rendered.source_size),

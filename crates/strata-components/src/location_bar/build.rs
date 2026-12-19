@@ -10,7 +10,7 @@ use strata_kit::look::Look;
 use super::data::{LocationLabels, Trail};
 use super::intent::LocationIntent;
 use super::state::{LocationBarState, Polled, SPRING_DELAY};
-use super::{crumbs, entry, menu, popup};
+use super::{crumbs, entry, menu};
 use crate::contract::dnd::{Dnd, DropAction, DropOffer};
 use crate::scroll::BarLook;
 
@@ -38,11 +38,6 @@ pub fn crumb_key(key: &str, i: usize) -> String {
 /// The key of the entry's text box (what the suggestions hang under).
 pub fn field_key(key: &str) -> String {
     format!("{key}-field")
-}
-
-/// The key of suggestion `i`.
-pub fn option_key(key: &str, i: usize) -> String {
-    format!("{key}-option-{i}")
 }
 
 pub struct LocationBar<'a, S> {
@@ -153,12 +148,13 @@ impl<'a, S: 'static> LocationBar<'a, S> {
                     .layout(&field_key(&self.key))
                     .or_else(|| cx.layout(&self.key))
                     .map_or(0.0, |r| r[2]);
-                popup::view(&ctx, width, layer);
+                entry::suggestions(&ctx, width, layer);
             }
             entry
         } else {
             crumbs::view(&ctx)
         };
+        let (move_access, move_emit) = (self.access, self.emit.clone());
         let mut bar = el()
             .key(self.key.clone())
             .role("navigation")
@@ -166,6 +162,14 @@ impl<'a, S: 'static> LocationBar<'a, S> {
             .grow(1.0)
             .min_w(0.0)
             .h(ctx.row())
+            .window_drag()
+            .on_pointer_move_local(move |s: &mut S, p, tx: &mut Tx| {
+                let polled = move_access(s).space_moved(p.window_x, p.window_y, p.pressing);
+                if !polled.changed {
+                    tx.live_only();
+                }
+                route(&move_emit, s, polled, tx);
+            })
             .child(body);
         if !self.state.editing() && self.state.menu().is_some() {
             bar = bar.child(menu::view(&ctx, layer));

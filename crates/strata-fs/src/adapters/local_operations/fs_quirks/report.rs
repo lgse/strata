@@ -102,6 +102,7 @@ impl Scope {
             .and_then(|path| state.cached.get(path).copied());
         state.report_identity(path.as_deref(), key, &mut stat);
         state.report_attributes(path.as_deref(), &mut stat);
+        state.report_twin_folder(path.as_deref(), &mut stat);
         state.report_reused_inode(path, &mut stat);
         state.report_times(key, &mut stat);
         if let Some((inode, birth)) = cached {
@@ -233,7 +234,7 @@ impl State {
         }
     }
 
-    /// The link count, mode, group and size an entry reports.
+    /// The link count, mode, owner, group and size an entry reports.
     fn report_attributes(&self, path: Option<&Path>, stat: &mut EntryStat) {
         if self.quirks.single_link_count {
             stat.nlink = 1;
@@ -244,11 +245,27 @@ impl State {
         {
             stat.mode = mode;
         }
+        if let (Some((pattern, uid)), Some(name)) =
+            (self.quirks.reported_owner, path.and_then(Path::file_name))
+            && matches(pattern, &[name])
+        {
+            stat.uid = uid;
+        }
         if self.quirks.foreign_group {
             stat.gid = stat.gid.wrapping_add(1);
         }
         if self.quirks.virtual_sizes && stat.kind == FileType::RegularFile {
             stat.size = 0;
+        }
+    }
+
+    fn report_twin_folder(&mut self, path: Option<&Path>, stat: &mut EntryStat) {
+        if let (Some(pattern), Some(name)) =
+            (self.quirks.twin_folders, path.and_then(Path::file_name))
+            && stat.is_directory()
+            && matches(pattern, &[name])
+        {
+            stat.identity = *self.twin.get_or_insert(stat.identity);
         }
     }
 

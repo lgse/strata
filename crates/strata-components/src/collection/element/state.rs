@@ -74,7 +74,7 @@ pub struct CollectionState {
     pub(super) per_line: Cell<usize>,
     /// The row height, as last laid out.
     pub(super) row_height: f32,
-    /// The blank space above the first row, as last laid out.
+    /// The blank space above the first ungrouped row, as last laid out.
     pub(super) top_pad: f32,
     pub(super) gesture: Option<Hit>,
     /// The selection as last announced: its revision, how many were selected and of how many.
@@ -92,6 +92,9 @@ pub struct CollectionState {
     pub(super) top_line: Cell<Option<usize>>,
     pub(super) header: Cell<Rect>,
     pub(super) deferred: Option<super::seam::PointerInput>,
+    pub(super) touch_pending: Option<super::seam::PointerInput>,
+    pub(super) touch_pan_from: Option<f32>,
+    pub(super) touch_scrolling: bool,
     pub(crate) origin_press: Option<(Point, rune::Mods)>,
     pub(super) v_bar_shown: Cell<bool>,
 }
@@ -136,6 +139,9 @@ impl Default for CollectionState {
             top_line: Cell::new(None),
             header: Cell::new(Rect::default()),
             deferred: None,
+            touch_pending: None,
+            touch_pan_from: None,
+            touch_scrolling: false,
             origin_press: None,
             v_bar_shown: Cell::new(false),
         }
@@ -207,7 +213,8 @@ impl CollectionState {
         if h <= 0.0 || index >= len {
             return false;
         }
-        let top = self.line_top(self.line_map(len).line_of(index));
+        let map = self.line_map(len);
+        let top = self.line_top(&map, map.line_of(index));
         let offset = self.scroll.get();
         top < offset + self.viewport.h && top + h > offset
     }
@@ -409,7 +416,7 @@ impl CollectionState {
             return false;
         }
         let map = self.line_map(len);
-        let top = self.line_top(map.line_of(index));
+        let top = self.line_top(&map, map.line_of(index));
         let offset = self.scroll.get();
         let covered = if map.groups().is_some() { h } else { 0.0 };
         top >= offset + covered && top + h <= offset + self.viewport.h
@@ -466,20 +473,24 @@ impl CollectionState {
     }
 
     /// Where line `line` starts in the scrolled content.
-    fn line_top(&self, line: usize) -> f32 {
-        self.top_pad + line as f32 * self.row_height
+    fn line_top(&self, map: &LineMap, line: usize) -> f32 {
+        map.top_pad(self.top_pad) + line as f32 * self.row_height
     }
 
     fn reveal_offset(&self, len: usize, index: usize) -> Option<f32> {
         let h = self.row_height;
         let map = self.line_map(len);
         let line = map.line_of(index);
-        let top = self.line_top(line);
+        let top = self.line_top(&map, line);
         let offset = self.scroll.get();
         let covered = if map.groups().is_some() { h } else { 0.0 };
         if top < offset + covered {
             // The first line scrolls the pad above it back into view too.
-            let above = if line == 0 { self.top_pad } else { 0.0 };
+            let above = if line == 0 {
+                map.top_pad(self.top_pad)
+            } else {
+                0.0
+            };
             Some((top - covered - above).max(0.0))
         } else if top + h > offset + self.viewport.h {
             Some(top + h - self.viewport.h)
@@ -514,6 +525,7 @@ impl CollectionState {
         self.controllers.reset();
         self.gesture = None;
         self.deferred = None;
+        self.clear_touch_gesture();
         self.origin_press = None;
         self.keyboard = false;
         // Entries loaded beneath a stationary pointer must not highlight or pop tooltips until it moves.
@@ -594,10 +606,17 @@ impl CollectionState {
     /// Ends the pointer's gesture: the press held, the click run and a rename a click left pending.
     pub fn end_gestures(&mut self) {
         self.gesture = None;
+        self.clear_touch_gesture();
         self.origin_press = None;
         if let Some(pointer) = self.controllers.pointer.as_mut() {
             pointer.reset();
         }
+    }
+
+    pub(super) fn clear_touch_gesture(&mut self) {
+        self.touch_pending = None;
+        self.touch_pan_from = None;
+        self.touch_scrolling = false;
     }
 
     fn apply_position(

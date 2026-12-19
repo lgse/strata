@@ -18,11 +18,11 @@ use std::{
     cell::OnceCell,
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
-use rune::{AppHandle, AppSpec, CloseResponse, Tx, WindowHandle, WindowOptions, WindowSpec};
+use rune::{AppHandle, AppSpec, CloseResponse, Tx, WindowHandle, WindowSpec};
 use strata_kit::fonts::{FAMILIES, FONTS};
 use strata_platform::glib_loop::GlibLoop;
 
@@ -59,6 +59,7 @@ fn unused() -> App {
 }
 
 pub(super) fn pump(app: &mut App, tx: &mut Tx) -> bool {
+    note_window_presented(tx);
     shell::publish(app);
     GLIB.with(|glib| {
         if let Some(glib) = glib.get() {
@@ -69,6 +70,22 @@ pub(super) fn pump(app: &mut App, tx: &mut Tx) -> bool {
     super::queues::wake_pending();
     let _ = open_asked(app);
     settled
+}
+
+static WINDOW_PRESENTED_ARMED: AtomicBool = AtomicBool::new(false);
+
+fn note_window_presented(tx: &mut Tx) {
+    if WINDOW_PRESENTED_ARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    tx.after_presented(|_: &mut App, outcome, _| {
+        if outcome.is_presented() {
+            strata_core::metrics::mark_window_presented();
+        } else {
+            // A discarded frame was never shown: re-arm for the next one.
+            WINDOW_PRESENTED_ARMED.store(false, Ordering::Relaxed);
+        }
+    });
 }
 
 fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
@@ -130,6 +147,7 @@ fn closed(id: u64) -> bool {
 }
 
 fn focused(app: &mut App, focused: bool, _: &mut Tx) {
+    crate::dnd::window_focus(app, focused);
     let id = shell::window_id(app);
     if focused {
         ACTIVE.store(id, Ordering::Relaxed);
@@ -139,6 +157,7 @@ fn focused(app: &mut App, focused: bool, _: &mut Tx) {
 }
 
 fn shut_down_subsystems() {
+    crate::plugins::shutdown();
     crate::settings_dialog::shutdown_updates();
     crate::file_providers::shutdown();
     crate::dnd::shutdown();
@@ -425,11 +444,7 @@ fn window(mut launch: WindowLaunch) -> rune::App<App> {
     .on_rest(on_rest)
     // Empty for normal browser launches so Rune ignores Strata's CLI; populated by `strata --rune`.
     .args(rune_args)
-    .window_options(WindowOptions {
-        borderless: true,
-        transparent: true,
-        ..WindowOptions::default()
-    });
+    .window_options(super::window_options());
     let handle = app.handle();
     // A window whose app's handle has the token is created with it.
     if let Some(token) = activation_token.filter(|token| !token.is_empty()) {

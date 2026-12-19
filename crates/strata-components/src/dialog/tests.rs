@@ -424,7 +424,7 @@ fn closing_shield_swallows_events_skips_instant_reopens_supersedes_and_isolates_
                     .key("under-home")
                     .size(120.0, 40.0)
                     .on_secondary_press(|s: &mut S, _, _| s.leaked += 1)
-                    .on_middle_press(|s: &mut S, _| s.leaked += 1);
+                    .on_middle_press(|s: &mut S| s.leaked += 1);
                 let base = col()
                     .size(800.0, 600.0)
                     .gap(8.0)

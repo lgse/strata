@@ -3,8 +3,8 @@
 use std::{collections::HashMap, ffi::OsString, os::unix::ffi::OsStringExt, path::Path};
 
 use super::{
-    ALLOWED_RUNTIME_ROOTS, GDK_PIXBUF_MODULE_FILE_VARIABLE, PATH_VARIABLE, PRLIMIT_VARIABLE,
-    ROOT_VARIABLE, Runtime, resolve,
+    ALLOWED_RUNTIME_ROOTS, ConfigurationProblem, GDK_PIXBUF_MODULE_FILE_VARIABLE, PATH_VARIABLE,
+    PRLIMIT_VARIABLE, ROOT_VARIABLE, Runtime, configuration_problem, resolve,
 };
 
 fn resolve_with(vars: &[(&str, &str)]) -> Runtime {
@@ -96,4 +96,47 @@ fn runtime_overrides_merge_with_embedded_defaults_and_reject_unsafe_values() {
             .then(|| OsString::from_vec(vec![b'/', b'u', 0xff]))
     });
     assert_eq!(bad_utf8, emb);
+}
+
+#[test]
+fn configuration_problem_names_the_missing_runtime_piece() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("root");
+    let bin = temp.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    std::fs::create_dir(&root).expect("root");
+    let prlimit = bin.join("prlimit");
+    std::fs::write(&prlimit, b"#!/bin/sh\n").expect("prlimit");
+    let path = bin.display().to_string();
+    let runtime = || Runtime {
+        path: path.clone(),
+        root: root.display().to_string(),
+        prlimit: prlimit.display().to_string(),
+        gdk_pixbuf_module_file: None,
+    };
+    assert_eq!(configuration_problem(&runtime(), true), None);
+    assert_eq!(configuration_problem(&runtime(), false), None);
+
+    let missing_prlimit = Runtime {
+        prlimit: bin.join("missing").display().to_string(),
+        ..runtime()
+    };
+    assert_eq!(
+        configuration_problem(&missing_prlimit, true),
+        Some(ConfigurationProblem::PrlimitMissing {
+            path: missing_prlimit.prlimit.clone(),
+        })
+    );
+    assert_eq!(configuration_problem(&missing_prlimit, false), None);
+
+    let missing_root = Runtime {
+        root: temp.path().join("missing-root").display().to_string(),
+        ..runtime()
+    };
+    assert_eq!(
+        configuration_problem(&missing_root, true),
+        Some(ConfigurationProblem::RootMissing {
+            path: missing_root.root.clone(),
+        })
+    );
 }

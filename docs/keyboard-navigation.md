@@ -63,8 +63,10 @@ window-close controls move into it and return to the normal header when only
 one tab remains. Scroll the strip horizontally (or use the wheel) when it
 outgrows the window; selecting a tab brings it into view without a scrollbar.
 Drag a tab label to reorder tabs; an accent-colored insertion line shows where
-it will land. Sidebar locations offer **Open in New Tab** in their context menu
-and open in a new tab on middle-click, as do the folders in the path bar.
+it will land. The folder background menu offers **Open in New Tab** for the
+folder shown there. Sidebar locations offer **Open in New Tab** in their
+context menu and open in a new tab on middle-click, as do the folders in the
+path bar.
 Dragging a sidebar location marks on the strip where a new tab will open;
 drop there to create a tab at that position. Folders dragged from a file view
 open in new tabs when dropped onto unused tab-bar space or **+**, not onto an
@@ -317,7 +319,11 @@ and column header indicator without changing the listing's selection.
 Inside the preview, **Up/Down** (or **k/j**) move the highlight, **Right/l/Enter**
 opens the highlighted folder, and **Left/h** returns to the parent. A single
 click highlights a member and opens a folder; hovering never changes the
-highlight or the keyboard cursor. **Left** at the archive root returns focus to
+highlight or the keyboard cursor. **Ctrl+click** and **Shift+click** select
+several members of the folder shown without opening a folder. **Ctrl+E** asks
+for a folder and extracts the selected members there; see
+[selected members of an archive](archives.md#selected-members-of-an-archive).
+**Left** at the archive root returns focus to
 the listing without closing the preview. Up/Down then move through listing
 items; Right enters the preview again. In Columns mode, another Left from the
 listing moves to the parent column. Right/Enter on a member file does nothing.
@@ -356,9 +362,10 @@ as URIs. If a local filename is not valid UTF-8, Strata copies a `file://` URI
 instead so the clipboard text still identifies the exact file. When pasting a
 path into a shell command, quote it for that shell yourself.
 
-Click the current folder name or press **Ctrl+L** to edit the location. Drag
-from the empty space beside the breadcrumbs to move the window without opening
-the editor.
+Click the current folder name or the empty space beside the breadcrumbs, or
+press **Ctrl+L**, to edit the location. Click anywhere outside the editor or
+press **Esc** to close it without navigating. Dragging from the empty space
+moves the window instead of editing.
 
 The location bar also accepts a path as a terminal writes it.
 Backslash escapes and `'…'`, `"…"` or `$'…'` quoting are read as a shell would,
@@ -449,6 +456,62 @@ In Columns, the pane to the right mirrors keyboard selection like Finder: moving
 Switching views with **Ctrl+1**, **Ctrl+2**, or **Ctrl+3** keeps keyboard focus in the visible tab. Hidden tabs follow the saved view preference without taking focus. A newer keyboard navigation action supersedes any queued cursor-focus restoration.
 
 During a List heading drag, **Escape** cancels the reorder without clearing the file selection or changing the sort. Releasing the mouse afterward does not save a new column order. The file chooser uses the same behavior: Escape cancels the heading drag, not the chooser.
+
+## Shelf
+
+The shelf sets files and folders aside from any number of folders, to copy or
+move together later. It is not a dialog: its drawer sits at the window's
+trailing edge, beside the files, and browsing goes on while it is open. Each
+window has its own shelf. It holds references, not copies, and is empty again
+when the window closes. The selection is never the shelf: adding leaves the
+selection as it is, and selecting does not add.
+
+| Input | Effect |
+| --- | --- |
+| **Ctrl+Shift+S**, or **Add to shelf** in a file's or folder's menu | Add the selection |
+| Drag onto the drawer, or onto the header's shelf pill | Add what is dragged, from this window, another window or another application. The files stay where they are. |
+| **Ctrl+Alt+B**, or the shelf pill | Show the drawer and move the keyboard into it. Pressed from inside, or with nothing on the shelf, it hides the drawer. |
+| Drag rows out of the drawer | Drop them on a folder, a tab, a sidebar place, another window or another application, as a drag from a file list. Dragging several selected rows carries them all. |
+| **Copy here** / **Move here** | Copy or move everything on the shelf into the folder a paste would use, named above the buttons |
+
+The pill shows how many items the shelf holds. It appears while the shelf
+holds anything, while the drawer is open, and while files are being dragged in
+the window, so an empty shelf still has somewhere to drop. An item already on
+the shelf, or inside a folder already there, is not added twice, and a folder
+taken in replaces what the shelf held from inside it. Items in Trash are
+refused. A row on the shelf shows the shelf mark in place of its icon wherever
+a listing shows it.
+
+A copy leaves the shelf as it is, so the same items can go to several folders.
+A move takes each item out as it lands, and an item that is renamed, moved,
+trashed or deleted by anything else leaves the shelf too. Name conflicts ask as
+they do for a paste. Closing the drawer keeps what the shelf holds.
+
+In the drawer, each row names the item and the folder it is in, with its size or
+item count. The header gives the total and has **Take off the shelf**,
+**Empty the shelf** and **Close the shelf**.
+
+| Key | In the drawer |
+| --- | --- |
+| **Up** / **Down**, **Home** / **End**, **Page Up** / **Page Down** | Move through the items |
+| **Shift** with those keys, **Ctrl+Space**, **Ctrl+A** | Extend, toggle, or select everything |
+| **Enter** | Show the item in its folder |
+| **Delete** | Take the selected items off the shelf. Nothing is trashed. |
+| **Left** | Return the keyboard to the files; the drawer stays open |
+| **Tab** / **Shift+Tab** | Move through the drawer's buttons |
+| **Esc** | Narrow a selection of several items to the focused one; otherwise close the drawer |
+
+While the keyboard is in the drawer, the commands that act on the file list
+(copy, cut, paste, rename, trash, new folder, filter, Properties and copy path)
+do not run, so nothing happens to the files behind it. Window commands such as
+**Ctrl+T**, **F5** and the view shortcuts still work. With **Type to search**
+off, **j** / **k** move and **h** returns to the files.
+
+The drawer takes the preview's place while it is open, and a preview key
+takes the place back; see
+[Preview panel and column layout](preview-panel-layout.md#shelf-drawer). The
+file chooser has no shelf. [10xer mode](10xer-mode.md#shelf) adds the **b**
+chord, which fills and empties the shelf without leaving the file list.
 
 ## Closing dialogs and overlays
 

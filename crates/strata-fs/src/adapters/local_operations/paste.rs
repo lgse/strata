@@ -138,6 +138,7 @@ async fn prepare(
     let copying = Copying {
         progress: Some(progress.clone()),
         names: names.clone(),
+        unlinks: Some(settling.unlinks()),
         ..Copying::default()
     };
     let state = State {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 mod actions;
+mod drive_space;
+mod items;
 mod measure;
 mod media;
 mod permissions;
@@ -20,7 +22,10 @@ use strata_core::{
     util::{DateDisplay, modified_date_for_seconds},
 };
 use strata_desktop::{
-    keys::{Modifiers, bindings::PROPERTIES},
+    keys::{
+        Map, Modifiers,
+        bindings::{ACTIONS_SIZE, PROPERTIES},
+    },
     settings::Preferences,
 };
 use strata_fs::{
@@ -32,28 +37,30 @@ use strata_fs::{
     services::{LocationValidationError, refine_reported_content_type},
 };
 
+use self::{drive_space::DriveSpace, items::Item};
 use crate::{
     App,
-    clipboard::paths::is_trash_root,
+    clipboard::paths::{is_trash, is_trash_root},
     commands::{Action, Call, Holds, Keys, On, Outcome, Stage},
     filter, menus, shell,
     slots::{Heard, Later, Listener, Part, Place, SavedGlyph, Setup, path_customization},
+    tenxer::focused_listing_depth,
 };
 
 #[derive(Default)]
 struct Tasks {
     info: Option<glib::JoinHandle<()>>,
     measure: Option<glib::JoinHandle<()>>,
+    drive: Option<glib::JoinHandle<()>>,
     media: media::ActiveLoad,
 }
 
 impl Tasks {
     fn abort_all(&mut self) {
-        if let Some(handle) = self.info.take() {
-            handle.abort();
-        }
-        if let Some(handle) = self.measure.take() {
-            handle.abort();
+        for handle in [&mut self.info, &mut self.measure, &mut self.drive] {
+            if let Some(handle) = handle.take() {
+                handle.abort();
+            }
         }
         self.media.abort();
     }
@@ -78,6 +85,8 @@ struct Single {
     spinning: bool,
     contains: Option<String>,
     warning: Option<String>,
+    /// The free space of the folder's drive; files and Trash show none.
+    drive_space: Option<DriveSpace>,
     modified_unix_seconds: Option<i64>,
     modified: String,
     opens_with: String,
@@ -94,6 +103,7 @@ struct Selection {
     spinning: bool,
     contains: String,
     warning: Option<String>,
+    items: Vec<Item>,
 }
 
 enum Dialog {
@@ -158,13 +168,22 @@ impl Part for Properties {
         dismiss(app);
     }
 
-    const COMMANDS: &'static [Action<App>] = &[Action::new("properties", command)
-        .command(PROPERTIES)
-        .keys(&[Keys::at(
-            Stage::PropertiesCommand,
-            &[PROPERTIES.ignoring(Modifiers::SUPER_MASK)],
-        )
-        .when(|_, at| !at.text())])];
+    const COMMANDS: &'static [Action<App>] = &[
+        Action::new("properties", command)
+            .command(PROPERTIES)
+            .keys(&[Keys::at(
+                Stage::PropertiesCommand,
+                &[PROPERTIES.ignoring(Modifiers::SUPER_MASK)],
+            )
+            .when(|_, at| !at.text() && !at.within(crate::shelf::PART))]),
+        Action::new("properties-size", size_command)
+            .command(ACTIONS_SIZE)
+            .keys(&[
+                Keys::at(Stage::DirectCommands, &[ACTIONS_SIZE.in_map(Map::Default)]).when(
+                    |app, at| !shell::preferences(app).tenxer_mode && !at.text() && at.in_view(),
+                ),
+            ]),
+    ];
 }
 
 fn dismiss(app: &mut App) {
@@ -221,11 +240,7 @@ fn show_focused(app: &mut App) -> Outcome {
         if selected.is_empty() {
             return Outcome::Declined;
         }
-        if selected.len() == 1 {
-            show_entry(app, selected.into_iter().next().expect("one"), Some(depth));
-        } else {
-            show_selection(app, selected);
-        }
+        show_entries(app, selected, depth);
         return Outcome::Ran;
     }
     let selected = app.browser.selected_entries();
@@ -239,6 +254,48 @@ fn show_focused(app: &mut App) -> Outcome {
     let depth = app.browser.focused_item().map(|(depth, _, _)| depth);
     show_entry(app, entry, depth);
     Outcome::Ran
+}
+
+fn size_command(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
+    if show_selection_or_folder(app) {
+        Outcome::Ran
+    } else {
+        Outcome::Declined
+    }
+}
+
+/// Opens Properties for the selection, or for the keyboard-focused folder when nothing is
+/// selected; `false` when that folder has no size to show.
+pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
+    if let Some((selected, depth)) = filter::targets::selected_with_depth(app)
+        && !selected.is_empty()
+    {
+        show_entries(app, selected, depth);
+        return true;
+    }
+    shell::publish(app);
+    let Some(depth) = focused_listing_depth(app) else {
+        return false;
+    };
+    let filled = app.browser.filled_entries(depth);
+    if !filled.is_empty() {
+        show_entries(app, filled, depth);
+        return true;
+    }
+    let folder = app.browser.location_at(depth);
+    let Some(folder) = folder.filter(|folder| !folder.is_recent_location()) else {
+        return false;
+    };
+    show_location(app, folder, Some(depth));
+    true
+}
+
+fn show_entries(app: &mut App, mut entries: Vec<FileEntry>, depth: usize) {
+    if entries.len() == 1 {
+        show_entry(app, entries.remove(0), Some(depth));
+    } else {
+        show_selection(app, entries);
+    }
 }
 
 /// Arms Properties to open once `directory` finishes loading in this tab.
@@ -403,6 +460,7 @@ pub(crate) fn show_selection(app: &mut App, entries: Vec<FileEntry>) {
         spinning: true,
         contains: tr("Calculating…"),
         warning: None,
+        items: entries.iter().map(Item::new).collect(),
     }));
     state.open = true;
     state.tasks.measure = Some(measure::spawn_selection(
@@ -420,6 +478,7 @@ fn open_single(
 ) {
     let is_directory = entry.as_ref().is_none_or(FileEntry::is_directory);
     let measuring = is_directory || is_trash_root(&location);
+    let on_drive = is_directory && !is_trash(&location);
     let name = entry.as_ref().map_or_else(
         || location.display_name(),
         |entry| entry.display_name.clone(),
@@ -458,6 +517,7 @@ fn open_single(
         spinning: measuring,
         contains: measuring.then(|| measure::directory_counts_label(&DirectorySummary::default())),
         warning: None,
+        drive_space: on_drive.then_some(DriveSpace::Pending),
         modified_unix_seconds,
         modified,
         opens_with: "—".to_owned(),
@@ -469,13 +529,10 @@ fn open_single(
     })));
     state.open = true;
     state.tasks.media = media_load;
-    if measuring {
-        state.tasks.measure = Some(measure::spawn_folder(
-            state.later.clone(),
-            generation,
-            location.clone(),
-        ));
-    }
+    state.tasks.measure =
+        measuring.then(|| measure::spawn_folder(state.later.clone(), generation, location.clone()));
+    state.tasks.drive =
+        on_drive.then(|| drive_space::spawn(state.later.clone(), generation, location.clone()));
     state.tasks.info = Some(spawn_info_query(state.later.clone(), generation, location));
 }
 

@@ -86,6 +86,13 @@ fn sort_restored(
                 });
                 continue;
             }
+            Err(NameKept::Stranded { saved_as, error }) => {
+                report.kept.push(KeptItem {
+                    location: requested,
+                    cause: KeptCause::NameNotRestored { saved_as, error },
+                });
+                continue;
+            }
         };
         report.renamed.push(RenamedItem {
             requested,
@@ -112,6 +119,7 @@ pub(in crate::adapters::local_operations) enum NameKept {
     Gone,
     Refused,
     Failed(String),
+    Stranded { saved_as: Location, error: String },
 }
 
 type OpenFolder = Result<Arc<OwnedFd>, String>;
@@ -154,9 +162,13 @@ fn restore_native_name<'a>(
         Err(RenameFailure::Place(PlaceError::Exists)) => Err(NameKept::Taken),
         Err(RenameFailure::Place(error)) if error.refuses_name() => Err(NameKept::Refused),
         Err(RenameFailure::Place(PlaceError::Io(rustix::io::Errno::NOENT))) => Err(NameKept::Gone),
-        Err(failure) => Err(NameKept::Failed(crate::services::gio_error_detail(
-            &rename_failure_error(failure, from, to),
+        Err(RenameFailure::Place(error)) => Err(NameKept::Failed(crate::services::error_detail(
+            placement_reason(error),
         ))),
+        Err(RenameFailure::Stranded { temporary, error }) => Err(NameKept::Stranded {
+            saved_as: Location::local(from_folder.join(temporary)),
+            error: crate::services::error_detail(placement_reason(error)),
+        }),
     }
 }
 

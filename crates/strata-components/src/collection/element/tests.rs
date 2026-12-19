@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::runtime::ElementInfo;
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el, row};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, TouchPhase, col, el, row};
 use strata_kit::look::Look;
 
 use self::fixture::FastSource;
@@ -380,7 +380,7 @@ fn pointer_vanished_scroll_a11y_and_single_selection_origin_drag() {
         Env::new(false, 1.0),
     );
     frames(&mut rt, 3);
-    assert!(rt.accessibility_action("row-3", rune::accesskit::Action::Click, None));
+    assert!(rt.accessibility_action("row-3", rune::rune_a11y::Action::Click, None));
     rt.frame(DT);
     assert!(
         cur(&rt) == Some(id(3))
@@ -647,9 +647,9 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
     assert_eq!(
         st,
         Some((
-            rune::accesskit::Role::Status,
+            rune::rune_a11y::Role::Status,
             Some("200 items selected".into()),
-            Some(rune::accesskit::Live::Polite)
+            Some(rune::rune_a11y::Live::Polite)
         ))
     );
     assert!(
@@ -792,4 +792,239 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
         s.o.rests.iter().any(|r| r.id == id(10) && !r.inside)
     });
     assert!(rt.state.o.rests.iter().any(|r| r.id == id(10) && !r.inside));
+}
+
+#[test]
+fn touch_tap_selects_swipe_scrolls_without_selecting() {
+    let mut rt = mount(40, |h| {
+        h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
+    });
+    let (x, y) = mid(&rt, "row-2");
+    assert_eq!(off(&rt), 0.0);
+
+    rt.touch(1, TouchPhase::Started, x, y, 0.0);
+    for i in 1..=6 {
+        rt.touch(
+            1,
+            TouchPhase::Moved,
+            x + i as f32,
+            y - 20.0 * i as f32,
+            i as f64 * 0.01,
+        );
+    }
+    rt.touch(1, TouchPhase::Ended, x + 6.0, y - 120.0, 0.07);
+    rt.frame(DT);
+    let panned = off(&rt);
+    assert!(
+        panned >= 80.0,
+        "vertical touch swipe must pan the listing, got {panned}"
+    );
+    assert!(sel(&rt).is_empty(), "swiped touch must not select a row");
+
+    let mut rt = mount(40, |h| {
+        h.o.parts = true;
+        h.coll.controllers.pointer = Some(Box::new(PointerIntent::new()));
+    });
+    let (x, y) = mid(&rt, "row-5");
+    rt.touch(2, TouchPhase::Started, x, y, 1.0);
+    rt.touch(2, TouchPhase::Moved, x + 50.0, y + 4.0, 1.02);
+    rt.touch(2, TouchPhase::Ended, x + 50.0, y + 4.0, 1.04);
+    rt.frame(DT);
+    assert!(
+        sel(&rt).is_empty(),
+        "horizontal touch swipe must not select (scroll only): {:?}",
+        sel(&rt)
+    );
+
+    let (x, y) = mid(&rt, "row-8");
+    rt.touch(3, TouchPhase::Started, x, y, 2.0);
+    rt.touch(3, TouchPhase::Moved, x + 1.0, y + 1.0, 2.01);
+    rt.touch(3, TouchPhase::Ended, x + 1.0, y + 1.0, 2.02);
+    rt.frame(DT);
+    assert_eq!(sel(&rt), [id(8)], "touch tap within slop must still select");
+
+    let [hx, hy, hw, hh] = vis(&rt, "head");
+    let (x, y) = (hx + hw - 40.0, hy + hh / 2.0);
+    rt.touch(4, TouchPhase::Started, x, y, 3.0);
+    rt.touch(4, TouchPhase::Ended, x, y, 3.02);
+    rt.frame(DT);
+    assert_eq!(
+        sel(&rt),
+        [id(8)],
+        "a header tap is a header click, not a blank press"
+    );
+}
+
+#[test]
+fn entry_dim_opacity_combines_hidden_and_dimmed_without_multiplying_and_respects_floor() {
+    let mut look = Look::fallback(false);
+    fn make_rcx(look: &Look, hidden: bool, dimmed: bool) -> RowCx<'_> {
+        RowCx {
+            index: 0,
+            entry: crate::contract::Entry {
+                id: id(1),
+                name: ".env",
+                display_name: None,
+                kind: crate::contract::EntryKind::File,
+                icon: "",
+                thumbnail: None,
+                glyph: None,
+                color: None,
+                hidden,
+            },
+            state: RowState {
+                marks: RowMarks {
+                    dimmed,
+                    ..RowMarks::default()
+                },
+                ..RowState::default()
+            },
+            look,
+            scope: "list",
+            hover_live: false,
+        }
+    }
+
+    assert_eq!(entry_dim_opacity(&make_rcx(&look, false, false)), 1.0);
+
+    strata_kit::tokens::set(
+        &mut look,
+        "collection.hidden.opacity",
+        strata_kit::tokens::Value::Number(0.30),
+    )
+    .unwrap();
+    strata_kit::tokens::set(
+        &mut look,
+        "collection.dimmed.opacity",
+        strata_kit::tokens::Value::Number(0.35),
+    )
+    .unwrap();
+    assert!((entry_dim_opacity(&make_rcx(&look, true, false)) - 0.30).abs() < 1e-6);
+    assert!((entry_dim_opacity(&make_rcx(&look, false, true)) - 0.35).abs() < 1e-6);
+    assert!((entry_dim_opacity(&make_rcx(&look, true, true)) - 0.45).abs() < 1e-6);
+}
+
+#[test]
+fn name_color_tints_labels_across_selection_and_active_path_and_preserves_matches() {
+    use crate::contract::{EntryKind, ListEntry, ListSource};
+
+    struct TintHost {
+        src: ListSource,
+        coll: CollectionState,
+        look: Look,
+        active_path: Option<EntryId>,
+        tint_version: u64,
+        tint_active: bool,
+    }
+
+    let entries = vec![
+        ListEntry::new(id(1), "modified.rs", EntryKind::File, ""),
+        ListEntry::new(id(2), "selected.rs", EntryKind::File, ""),
+        ListEntry::new(id(3), "active_dir", EntryKind::Folder, ""),
+    ];
+    let mut coll = CollectionState::new();
+    let src = ListSource::new(entries);
+    coll.selection.select_only(&src, 1);
+    let host = TintHost {
+        src,
+        coll,
+        look: Look::fallback(false),
+        active_path: Some(id(3)),
+        tint_version: 1,
+        tint_active: true,
+    };
+    let mut rt = Runtime::new(
+        host,
+        |s: &TintHost, _: &mut Cx<TintHost>| {
+            Collection::new(
+                "tint",
+                |s: &TintHost| (&s.src, &s.coll),
+                |s: &mut TintHost| (&s.src, &mut s.coll),
+                |s: &TintHost| &s.look,
+                |_: &TintHost| 1,
+            )
+            .marks(|s: &TintHost, entry_id| RowMarks {
+                active_path: s.active_path == Some(entry_id),
+                name_matches: NameMatches::new(std::iter::once(0..3)),
+                ..RowMarks::default()
+            })
+            .name_color(NameColorSlot::new(
+                |s: &TintHost, _| s.tint_version,
+                |s: &TintHost, rcx| s.tint_active.then_some(rcx.look.kit.c.warning.fg),
+            ))
+            .build(s)
+        },
+        (400.0, 200.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(DT);
+
+    let glyph_colors_in = |rt: &Runtime<TintHost>, row_id: u64| -> Vec<[f32; 4]> {
+        let needle = format!("/row-{row_id}/");
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(LABEL) && e.path.contains(&needle))
+            .expect("label");
+        let [x, y, w, h] = label.rect;
+        rt.instances
+            .iter()
+            .filter(|i| {
+                i.params[1] == rune::render::KIND_GLYPH
+                    && i.rect[0] >= x - 1.0
+                    && i.rect[0] <= x + w + 1.0
+                    && i.rect[1] >= y - 1.0
+                    && i.rect[1] <= y + h + 1.0
+            })
+            .map(|i| i.fill)
+            .collect()
+    };
+    let to_srgb = |c: f32| {
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let matches_color = |got: [f32; 4], want: rune::Color| {
+        (got[0] - to_srgb(want.r)).abs() < 0.02
+            && (got[1] - to_srgb(want.g)).abs() < 0.02
+            && (got[2] - to_srgb(want.b)).abs() < 0.02
+    };
+
+    let warn = rt.state.look.kit.c.warning.fg;
+    let base = rt.state.look.kit.c.text_base;
+    let match_ink = rt
+        .state
+        .look
+        .transparency
+        .opaque(rt.state.look.kit.c.bg_base);
+
+    let c1 = glyph_colors_in(&rt, 1);
+    assert!(
+        c1.iter().any(|&c| matches_color(c, warn))
+            && c1.iter().any(|&c| matches_color(c, match_ink)),
+        "unselected row must preserve match highlight alongside semantic name tint; got={c1:?} warn={warn:?} match_ink={match_ink:?}"
+    );
+    for row_id in [2, 3] {
+        let cs = glyph_colors_in(&rt, row_id);
+        assert!(
+            cs.iter().any(|&c| matches_color(c, warn))
+                && cs.iter().any(|&c| matches_color(c, match_ink)),
+            "row {row_id} must preserve semantic name tint alongside match highlight; got={cs:?}"
+        );
+    }
+
+    rt.update(|s, tx| {
+        tx.instant();
+        s.tint_active = false;
+        s.tint_version += 1;
+    });
+    rt.frame(DT);
+    let c1_after = glyph_colors_in(&rt, 1);
+    assert!(
+        c1_after.iter().any(|&c| matches_color(c, base))
+            && !c1_after.iter().any(|&c| matches_color(c, warn))
+    );
 }

@@ -168,8 +168,8 @@ pub(super) fn close_other_windows(except_id: u64) {
     crate::host::queues::wake_pending();
 }
 
-/// Runs `update` on every live open window in the process and wakes pending queues.
-pub(crate) fn notify_all_windows(update: impl Fn(&mut App, &mut Tx) -> bool + Clone + 'static) {
+/// Queues `make` on every live window in the process.
+pub(crate) fn for_each_window(mut enqueue: impl FnMut(&Later<App>)) {
     let targets: Vec<Later<App>> = OPEN.with(|open| {
         let mut open = open.borrow_mut();
         open.retain(|window| window.later.is_live());
@@ -177,9 +177,11 @@ pub(crate) fn notify_all_windows(update: impl Fn(&mut App, &mut Tx) -> bool + Cl
             .filter_map(|window| window.later.upgrade())
             .collect()
     });
+    if targets.is_empty() {
+        return;
+    }
     for later in targets {
-        let update = update.clone();
-        later.then(move |app: &mut App, tx: &mut Tx| update(app, tx));
+        enqueue(&later);
     }
     crate::host::queues::wake_pending();
 }

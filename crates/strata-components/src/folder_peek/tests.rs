@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use super::*;
 use crate::collection::element::{RestReport, RestView};
-use crate::contract::{EntryId, Rect};
+use crate::contract::{EntryId, EntryKind, ListEntry, ListSource, Rect};
 
 const VIEWPORT: Rect = Rect::new(200.0, 50.0, 600.0, 500.0);
 
@@ -340,4 +340,59 @@ fn mounted_slide_directions_mid_slide_click_switch_close_and_reduced_motion() {
                 && !rt.frame(1.0 / 60.0)
         );
     }
+
+    // 5. Hidden entries inside a peek card dim at hidden_opacity without double-dimming icons.
+    let mut hidden_file = ListEntry::new(EntryId::new(11), ".env", EntryKind::File, "");
+    hidden_file.hidden = true;
+    let mut hidden_dir = ListEntry::new(EntryId::new(12), ".git", EntryKind::Folder, "");
+    hidden_dir.hidden = true;
+    let entries = ListSource::new(vec![
+        ListEntry::new(EntryId::new(10), "notes.txt", EntryKind::File, ""),
+        hidden_file,
+        hidden_dir,
+    ]);
+    let mut look = Look::fallback(false);
+    look.animations = false;
+    let mut peek = PeekState::new();
+    peek.set_enabled(true);
+    let mut rt = rune::Runtime::new(
+        SlideHost {
+            peek,
+            look,
+            entries,
+            opened: Vec::new(),
+        },
+        slide_view,
+        (800.0, 600.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|s, _| {
+        s.peek
+            .open("files", EntryId::new(1), Origin::Hover, left_tile, vp);
+    });
+    rt.frame(0.0);
+    let hidden_op = strata_kit::slots::collection::hidden_opacity(&rt.state.look);
+    let file_op = strata_kit::slots::collection::file_icon_opacity(&rt.state.look);
+    let peek_op = |id: u64, key: Option<&str>| {
+        let row = format!("peek-row-{id}");
+        rt.elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && match key {
+                        Some(k) => {
+                            e.path.contains(&format!("{row}/")) && e.key.as_deref() == Some(k)
+                        }
+                        None => e.key.as_deref() == Some(row.as_str()),
+                    }
+            })
+            .expect("peek element")
+            .opacity
+    };
+    assert!((peek_op(10, None) - 1.0).abs() < 1e-4);
+    assert!((peek_op(10, Some(crate::thumbnails::GLYPH)) - file_op).abs() < 1e-4);
+    assert!((peek_op(11, None) - hidden_op).abs() < 1e-4);
+    assert!((peek_op(11, Some(crate::thumbnails::GLYPH)) - hidden_op).abs() < 1e-4);
+    assert!((peek_op(12, None) - hidden_op).abs() < 1e-4);
+    assert!((peek_op(12, Some(crate::thumbnails::GLYPH)) - hidden_op).abs() < 1e-4);
 }

@@ -31,7 +31,7 @@ use super::{
         forget_failure_from_search, lock_encrypted_device, luks_password_lookups,
     },
     order::{DeviceHome, DevicePlacement, DriveRank, group_by_drive},
-    probes::{clear_held_for_test, held_known_for_test, record_held_for_test},
+    probes::{clear_held_for_test, held_known_for_test, needs_administrator, record_held_for_test},
     release::{
         DeviceIds, ReleaseKey, ReleaseKind, ReleaseTarget, begin_release_with,
         clear_pending_for_test, collect_all_browsers, device_matches, leave_device_across_all,
@@ -121,6 +121,7 @@ fn dev(
         has_properties: true,
         network: false,
         can_disconnect: false,
+        system_mount: false,
         source: Source::Synthetic,
     }
 }
@@ -195,11 +196,17 @@ fn cloned_row(
 
 #[test]
 fn unit_device_crypto_udisks2_release_guards_and_grouping() {
-    assert_eq!(mount_release_capabilities(true, false, true), (None, true));
-    assert_eq!(
-        mount_release_capabilities(false, true, true),
-        (Some(MediaRelease::EjectMount), false)
-    );
+    let power_off = Some(MediaRelease::PowerOffDrive);
+    for (network, eject, stop, release) in [
+        (true, false, true, None),
+        (false, true, true, power_off),
+        (false, true, false, Some(MediaRelease::EjectMount)),
+        (false, false, true, power_off),
+        (false, false, false, Some(MediaRelease::UnmountMount)),
+    ] {
+        let want = (release, network);
+        assert_eq!(mount_release_capabilities(network, eject, stop, true), want);
+    }
     let stick = Location::local("/run/media/me/stick");
     assert!(
         leaves(&Location::local("/run/media/me/stick/a"), &stick)
@@ -706,6 +713,67 @@ fn run_cross_window_release() {
     );
 }
 
+#[test]
+fn fstab_entry_needs_an_administrator_unless_it_names_users() {
+    for (options, expected) in [
+        (None, true),
+        (Some("rw,relatime,x-gvfs-show"), true),
+        (Some("defaults,nofail,user_xattr"), true),
+        (Some("rw,user,noauto"), false),
+        (Some("users"), false),
+    ] {
+        assert_eq!(needs_administrator(options), expected, "{options:?}");
+    }
+}
+
+#[test]
+fn system_mount_offers_unmount_from_its_menu_only() {
+    hosted(
+        MODULE,
+        "system_mount_offers_unmount_from_its_menu_only",
+        run_system_mount_row,
+    );
+}
+fn run_system_mount_row(mut host: Offscreen) {
+    let folder = fixture();
+    open_local(&mut host, folder.path());
+    wait(&mut host, |h| h.app().sidebar.is_started());
+    let ev: Events = Rc::default();
+    let disk = |id: &str, system_mount, lock| {
+        let root = folder.path().join(id);
+        std::fs::create_dir_all(&root).unwrap();
+        let unmount = Some(MediaRelease::UnmountMount);
+        let mut seen = dev(id, id, Some(Location::local(&root)), lock, unmount);
+        seen.system_mount = system_mount;
+        seen.source = Source::SyntheticObserved {
+            tag: id.into(),
+            events: Rc::clone(&ev),
+        };
+        seen
+    };
+    seed(
+        &mut host,
+        vec![vec![
+            disk("fstab", true, None),
+            disk("vault", true, Some(LockState::Unlocked)),
+            disk("usb", false, None),
+        ]],
+    );
+    let tree = host.tree();
+    let drawn = |key: &str| keyed(&tree, key).is_some();
+    assert!(
+        !drawn("sidebar-device-fstab-eject")
+            && !drawn("sidebar-device-vault-eject")
+            && drawn("sidebar-device-vault-lock")
+            && drawn("sidebar-device-usb-eject")
+    );
+
+    click_key(&mut host, "sidebar-device-fstab", true);
+    assert!(menu_items(&host).contains(&"Unmount".to_owned()));
+    click_key(&mut host, "sidebar-menu-item-device-unmount", false);
+    assert_eq!(*ev.borrow(), vec![("fstab".into(), "release")]);
+}
+
 #[derive(Clone)]
 struct Slot<T>(Rc<RefCell<(Option<T>, Option<std::task::Waker>)>>);
 impl<T> Slot<T> {
@@ -945,4 +1013,50 @@ fn follow_highlights_mounted_bracketed_device_across_trailing_slash() {
             );
         },
     );
+}
+
+#[test]
+fn dress_hides_claimed_network_shares_but_preserves_local_drives_and_disconnect_info() {
+    let ev: Events = Rc::new(RefCell::new(Vec::new()));
+    let mut devices = super::Devices {
+        seen: vec![
+            vec![dev(
+                "usb",
+                "USB Drive",
+                Some(Location::local("/mnt/usb")),
+                None,
+                EJV,
+            )],
+            vec![
+                net_dev("ts-box", "sftp://alice@box.tail1.ts.net/", true, &ev),
+                net_dev("nas", "smb://nas.local/share", true, &ev),
+            ],
+        ],
+        ..Default::default()
+    };
+    let labels = HashMap::new();
+
+    devices.dress(&labels, |loc| {
+        loc == &Location::uri("sftp://alice@box.tail1.ts.net/")
+            || loc == &Location::local("/mnt/usb")
+    });
+    let shown_ids: Vec<&str> = devices.shown().iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(shown_ids, vec!["usb", "nas"]);
+    assert!(
+        devices.shown()[1].divider_before,
+        "remaining share in second group still gets its leading divider"
+    );
+    let row_ids: Vec<&str> = devices.rows().iter().map(|r| r.item.id()).collect();
+    assert_eq!(row_ids, vec!["usb", "nas"]);
+    let disconnectable: Vec<String> = devices
+        .disconnectable_network_shares()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(disconnectable, vec!["ts-box", "nas"]);
+    assert!(devices.menu_info("ts-box").is_some());
+
+    devices.dress(&labels, |_| false);
+    let restored_ids: Vec<&str> = devices.shown().iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(restored_ids, vec!["usb", "ts-box", "nas"]);
 }

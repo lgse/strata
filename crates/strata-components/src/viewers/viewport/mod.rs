@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 mod checker;
+mod rotation;
 mod state;
 pub mod zoom;
 
@@ -9,10 +10,13 @@ mod tests;
 
 use std::rc::Rc;
 
-use rune::{Cursor, Cx, Drag, El, KeyEvent, MagnifyEvent, Pixels, SurfaceFit, Tx, WheelEvent, el};
+use rune::{
+    Cursor, Curve, Cx, Drag, El, KeyEvent, MagnifyEvent, Pixels, SurfaceFit, Tx, WheelEvent, el,
+};
 use strata_kit::look::Look;
 
 use crate::contract::{Dnd, DragSource};
+use rotation::PictureMotion;
 
 pub use checker::checkerboard;
 pub use state::ViewportState;
@@ -79,11 +83,12 @@ impl ContentMap {
 }
 
 type ZoomFn<S> = Rc<dyn Fn(&mut S, ZoomReport, &mut Tx)>;
+type AccessFn<S> = Rc<dyn Fn(&mut S) -> &mut ViewportState>;
 type OverlayFn<'a> = Box<dyn FnOnce(&ContentMap) -> El + 'a>;
 
 pub struct Viewport<'a, S> {
     state: &'a ViewportState,
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     key: String,
     pixels: Option<&'a Pixels>,
     label: Option<String>,
@@ -100,9 +105,16 @@ pub struct Viewport<'a, S> {
 impl<'a, S: 'static> Viewport<'a, S> {
     /// The viewport for `state`, which `access` finds in the app's state.
     pub fn new(state: &'a ViewportState, access: fn(&mut S) -> &mut ViewportState) -> Self {
+        Self::new_with(state, access)
+    }
+
+    pub(crate) fn new_with(
+        state: &'a ViewportState,
+        access: impl Fn(&mut S) -> &mut ViewportState + 'static,
+    ) -> Self {
         Viewport {
             state,
-            access,
+            access: Rc::new(access),
             key: "viewport".into(),
             pixels: None,
             label: None,
@@ -193,6 +205,11 @@ impl<'a, S: 'static> Viewport<'a, S> {
         } = self;
         // Handlers are built here, so each one carries the scale this frame draws at.
         let scale = cx.env().scale;
+        let motion = if look.animations && !cx.is_reduced_motion() {
+            st.picture_motion()
+        } else {
+            None
+        };
         let full = interaction == Interaction::Full;
         let placed = match (st.frame(), st.content(), st.level_at(scale)) {
             (Some(frame), Some(content), Some(level)) => Some((frame, content, level)),
@@ -214,6 +231,7 @@ impl<'a, S: 'static> Viewport<'a, S> {
             frame = frame.label(label);
         }
         {
+            let access = access.clone();
             let on_zoom = on_zoom.clone();
             frame = frame.on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
                 let st = access(s);
@@ -232,16 +250,17 @@ impl<'a, S: 'static> Viewport<'a, S> {
         match placed {
             Some((frame_size, content, level)) => {
                 let drawn = zoom::drawn_size(content, level, scale);
-                let exact_pixels = pixels.filter(|px| aspect_matches(content, px));
-                let backdrop_drawn = match (pixels, exact_pixels) {
-                    (Some(px), None) => fitted_size(drawn, px, scale),
-                    _ => drawn,
-                };
+                let fitted = pixels
+                    .map(|px| st.orient(px.size().into()))
+                    .filter(|&size| !aspect_matches(content, size))
+                    .map(|size| fitted_size(drawn, size, scale));
+                let placement = PicturePlacement { drawn, fitted };
+                let backdrop_drawn = placement.visible();
                 let visible = [
                     backdrop_drawn[0].min(frame_size[0]),
                     backdrop_drawn[1].min(frame_size[1]),
                 ];
-                if transparent && visible[0] > 0.0 && visible[1] > 0.0 {
+                if motion.is_none() && transparent && visible[0] > 0.0 && visible[1] > 0.0 {
                     frame = frame.child(checkerboard(format!("{key}-checker"), visible, look).pin(
                         Some((frame_size[0] - visible[0]) / 2.0),
                         Some((frame_size[1] - visible[1]) / 2.0),
@@ -265,13 +284,18 @@ impl<'a, S: 'static> Viewport<'a, S> {
                     .size(drawn[0], drawn[1])
                     .live_offset(&st.live_pan);
                 if let Some(px) = pixels {
-                    // When the uploaded texture matches `content`'s aspect ratio, fill `body`'s
-                    // already-aspect-sized box directly so device-pixel rounding on a narrow axis
-                    // cannot trigger `SurfaceFit::Fit` letterboxing along the tall axis.
-                    body = if exact_pixels.is_some() {
-                        body.pixels(px)
+                    body = if let Some(motion) = motion {
+                        let upright = st.orient(placement.visible());
+                        let checker = transparent
+                            .then(|| checkerboard(format!("{key}-turned-checker"), upright, look));
+                        body.child(animated_picture(
+                            placement.centered(upright),
+                            px,
+                            motion,
+                            checker,
+                        ))
                     } else {
-                        body.pixels_fit(px, SurfaceFit::Fit)
+                        paint_picture(body, px, st, placement)
                     };
                 }
                 if let Some(overlay) = overlay {
@@ -288,7 +312,7 @@ impl<'a, S: 'static> Viewport<'a, S> {
                     frame = frame.a11y_value((labels.level)(level));
                 }
             }
-            None if st.mode().is_fit() => {
+            None if st.mode().is_fit() && !st.picture_is_rotated() => {
                 if let (Some(px), Some(content)) = (pixels, st.content()) {
                     let mut stand_in = el()
                         .key(format!("{key}-content"))
@@ -325,18 +349,19 @@ impl<'a, S: 'static> Viewport<'a, S> {
             .focusable(true)
             .no_focus_ring()
             .on_key(key_handler(
-                access,
+                access.clone(),
                 on_zoom.clone(),
                 keys,
                 scale,
                 look.space.xxl,
             ))
-            .on_wheel(wheel_handler(access, on_zoom.clone(), scale));
+            .on_wheel(wheel_handler(access.clone(), on_zoom.clone(), scale));
         let on_zoom_drag = on_zoom.clone();
         if cfg!(target_os = "macos") {
-            frame = frame.on_magnify(magnify_handler(access, on_zoom, scale));
+            frame = frame.on_magnify(magnify_handler(access.clone(), on_zoom, scale));
         }
         if pans {
+            let access = access.clone();
             let on_zoom = on_zoom_drag;
             frame =
                 frame
@@ -355,9 +380,61 @@ impl<'a, S: 'static> Viewport<'a, S> {
     }
 }
 
-/// Whether `pixels` has positive dimensions matching `content`'s aspect ratio within rounding.
-fn aspect_matches(content: [f32; 2], pixels: &Pixels) -> bool {
-    let (pw, ph) = pixels.size();
+struct PicturePlacement {
+    drawn: [f32; 2],
+    fitted: Option<[f32; 2]>,
+}
+
+impl PicturePlacement {
+    fn visible(&self) -> [f32; 2] {
+        self.fitted.unwrap_or(self.drawn)
+    }
+
+    /// The texture keeps its upright box even when Rune turns it around its centre.
+    fn centered(&self, [w, h]: [f32; 2]) -> El {
+        el().pin(
+            Some((self.drawn[0] - w) / 2.0),
+            Some((self.drawn[1] - h) / 2.0),
+            None,
+            None,
+        )
+        .size(w, h)
+        .a11y_hidden()
+    }
+}
+
+fn animated_picture(layer: El, pixels: &Pixels, motion: &PictureMotion, checker: Option<El>) -> El {
+    let layer = layer.live_rotation(&motion.angle).live_scale(&motion.scale);
+    if let Some(checker) = checker {
+        layer.child(checker).child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pixels(pixels),
+        )
+    } else {
+        layer.pixels(pixels)
+    }
+}
+
+fn paint_picture(body: El, pixels: &Pixels, state: &ViewportState, place: PicturePlacement) -> El {
+    if !state.picture_is_rotated() {
+        // Avoid letterboxing due to device-pixel rounding when the aspects already match.
+        return if place.fitted.is_none() {
+            body.pixels(pixels)
+        } else {
+            body.pixels_fit(pixels, SurfaceFit::Fit)
+        };
+    }
+    body.child(
+        place
+            .centered(state.orient(place.visible()))
+            .pixels(pixels)
+            .rotate(state.rotation())
+            .rotate_motion(Curve::Instant),
+    )
+}
+
+/// Whether the texture dimensions match `content`'s aspect ratio within rounding.
+fn aspect_matches(content: [f32; 2], [pw, ph]: [u32; 2]) -> bool {
     if pw == 0 || ph == 0 || content[0] <= 0.0 || content[1] <= 0.0 {
         return false;
     }
@@ -367,8 +444,7 @@ fn aspect_matches(content: [f32; 2], pixels: &Pixels) -> bool {
 }
 
 /// Largest device-pixel-floored size inside `bounds` preserving `pixels`'s aspect ratio.
-fn fitted_size(bounds: [f32; 2], pixels: &Pixels, scale: f32) -> [f32; 2] {
-    let (pw, ph) = pixels.size();
+fn fitted_size(bounds: [f32; 2], [pw, ph]: [u32; 2], scale: f32) -> [f32; 2] {
     if pw == 0 || ph == 0 || bounds[0] <= 0.0 || bounds[1] <= 0.0 {
         return bounds;
     }
@@ -389,7 +465,7 @@ fn emit<S>(f: &Option<ZoomFn<S>>, s: &mut S, report: Option<ZoomReport>, tx: &mu
 }
 
 fn key_handler<S: 'static>(
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     on_zoom: Option<ZoomFn<S>>,
     keys: fn(&KeyEvent) -> Option<ZoomKey>,
     scale: f32,
@@ -433,7 +509,7 @@ fn key_handler<S: 'static>(
 }
 
 fn wheel_handler<S: 'static>(
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     on_zoom: Option<ZoomFn<S>>,
     scale: f32,
 ) -> impl Fn(&mut S, WheelEvent, &mut Tx) -> bool + 'static {
@@ -473,7 +549,7 @@ fn wheel_handler<S: 'static>(
 }
 
 fn magnify_handler<S: 'static>(
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     on_zoom: Option<ZoomFn<S>>,
     scale: f32,
 ) -> impl Fn(&mut S, MagnifyEvent, &mut Tx) -> bool + 'static {

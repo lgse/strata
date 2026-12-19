@@ -170,3 +170,219 @@ fn staged_replacement_cancellation() -> Result<(), Box<dyn Error>> {
     assert!(fs::read(tgt.join("new/item.txt"))? == b"new" && src.exists());
     Ok(())
 }
+
+fn ntfs_3g_stage_unlink_eio() -> Quirks {
+    with_fail(
+        Quirks {
+            rename_flags: Support::Rejected(Errno::INVAL),
+            links: Support::Rejected(Errno::OPNOTSUPP),
+            ..Quirks::ntfs_3g()
+        },
+        Op::Unlink,
+        ".strata-copy-*",
+        0,
+        Errno::IO,
+    )
+}
+
+#[test]
+fn copy_from_stage_cleanup_eio_keeps_live_replacement_without_put_back()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let target_name = "x".repeat(240);
+    let long_pair = [OsString::from(&target_name), OsString::from(&target_name)];
+
+    // A 240-byte name on ntfs-3g refuses rename and link, so publication falls back to
+    // `copy_from_stage`.
+    for (moving, separate_vol) in [(false, false), (true, true)] {
+        let root = tempfile::tempdir()?;
+        let (s_dir, d_dir) = if separate_vol {
+            let (s, d) = (root.path().join("s"), root.path().join("d"));
+            fs::create_dir(&s)?;
+            fs::create_dir(&d)?;
+            (s, d)
+        } else {
+            (root.path().to_path_buf(), root.path().to_path_buf())
+        };
+        let _vol = separate_vol.then(|| separate_volumes(&s_dir, &d_dir));
+        let (src, tgt) = (s_dir.join("source"), d_dir.join(&target_name));
+        fs::write(&src, b"new")?;
+        fs::write(&tgt, b"old")?;
+
+        let scope = FsQuirks::install(
+            &d_dir,
+            without_trash(FUSE_SUPER_MAGIC, ntfs_3g_stage_unlink_eio()),
+        );
+        let (res, rep) = replace_reporting(&src, &tgt, moving);
+
+        assert_eq!(fs::read(&tgt)?, b"new");
+        assert_eq!(rep, [ReplacedOriginal::Deleted]);
+        assert!(
+            originals_folder(&d_dir)?.is_none(),
+            "set-aside .strata-originals-* must be cleaned up, not stranded"
+        );
+        let target_self_renames = scope
+            .calls()
+            .into_iter()
+            .filter(|call| call.op == Op::Rename && call.names == long_pair)
+            .count();
+        assert_eq!(
+            target_self_renames, 1,
+            "put_back must not be attempted once copy_from_stage published target"
+        );
+        let err = res.expect_err("leftover staging cleanup EIO must still be reported");
+        let msg = err.message();
+        assert!(
+            msg.contains("staging copy could not be removed"),
+            "unexpected error message: {msg}"
+        );
+        assert!(
+            !msg.contains("Could not replace") && !msg.contains("kept as"),
+            "error must not contradict live replacement: {msg}"
+        );
+        assert!(
+            names(&d_dir)?
+                .iter()
+                .any(|name| name.starts_with(".strata-copy-")),
+            "failed-unlink staging file should remain on disk"
+        );
+        assert_eq!(fs::read(&src)?, b"new");
+    }
+    Ok(())
+}
+
+#[test]
+fn copy_from_stage_cleanup_eio_after_trash_invokes_on_replaced_without_contradictory_error() {
+    crate::test_support::isolated_test(
+        "adapters::local_operations::tests::replacement::staging::copy_from_stage_cleanup_eio_after_trash_invokes_on_replaced_without_contradictory_error",
+        || {
+            let root = tempfile::tempdir_in(glib::home_dir()).expect("tempdir");
+            let target_name = "x".repeat(240);
+            let (src, tgt) = (root.path().join("source"), root.path().join(&target_name));
+            fs::write(&src, b"new").expect("write src");
+            fs::write(&tgt, b"old").expect("write tgt");
+            let _scope = FsQuirks::install(root.path(), ntfs_3g_stage_unlink_eio());
+            let (res, rep) = replace_reporting(&src, &tgt, false);
+            assert_eq!(fs::read(&tgt).expect("read tgt"), b"new");
+            assert!(
+                matches!(rep.as_slice(), [ReplacedOriginal::Trashed(_)]),
+                "expected on_replaced(Trashed), got {rep:?}"
+            );
+            let err = res.expect_err("leftover staging cleanup EIO must still be reported");
+            let msg = err.message();
+            assert!(
+                msg.contains("staging copy could not be removed"),
+                "unexpected error message: {msg}"
+            );
+            assert!(
+                !msg.contains("Could not finish placing"),
+                "error must not claim placement failed: {msg}"
+            );
+        },
+    );
+}
+
+#[test]
+fn post_trash_failures_preserve_in_trash_notice_and_report_trashed_original() {
+    crate::test_support::isolated_test(
+        "adapters::local_operations::tests::replacement::staging::post_trash_failures_preserve_in_trash_notice_and_report_trashed_original",
+        || {
+            let cases: [(&str, bool, Quirks, Option<&str>, bool); 4] = [
+                (
+                    "copy_after_trash barrier EIO",
+                    true,
+                    with_fail(
+                        with_fail(Quirks::default(), Op::Rename, "source", 0, Errno::XDEV),
+                        Op::OpenDir,
+                        ".",
+                        0,
+                        Errno::IO,
+                    ),
+                    Some("Could not safely open"),
+                    false,
+                ),
+                (
+                    "copy_after_trash copy_to_stage EIO",
+                    true,
+                    with_fail(
+                        with_fail(Quirks::default(), Op::Rename, "source", 0, Errno::XDEV),
+                        Op::OpenSource,
+                        "source",
+                        0,
+                        Errno::IO,
+                    ),
+                    None,
+                    false,
+                ),
+                (
+                    "place_after_trash exists",
+                    true,
+                    with_fail(Quirks::default(), Op::Rename, "source", 0, Errno::EXIST),
+                    None,
+                    false,
+                ),
+                (
+                    "staged publish_trashed EIO",
+                    false,
+                    with_fail(
+                        Quirks::default(),
+                        Op::Rename,
+                        ".strata-copy-*",
+                        0,
+                        Errno::IO,
+                    ),
+                    None,
+                    true,
+                ),
+            ];
+            for (label, moving, quirks, detail, expects_stage) in cases {
+                let root = tempfile::tempdir_in(glib::home_dir()).expect("tempdir");
+                let (src, tgt) = setup_pair(root.path(), false).expect("pair");
+                let scope = FsQuirks::install(root.path(), quirks);
+                let (res, rep) = replace_reporting(&src, &tgt, moving);
+                let err = res.expect_err(&format!("{label}: expected post-trash failure"));
+                let msg = err.message();
+                assert!(
+                    msg.contains("the original is in Trash"),
+                    "{label}: dropped in-Trash notice: {msg}"
+                );
+                if let Some(detail) = detail {
+                    assert!(
+                        msg.contains(detail),
+                        "{label}: missing detail {detail:?} in {msg}"
+                    );
+                }
+                let [ReplacedOriginal::Trashed(Some(identity))] = rep.as_slice() else {
+                    panic!("{label}: expected single on_replaced(Trashed(Some)), got {rep:?}");
+                };
+                assert!(
+                    !tgt.exists() && fs::read(&src).expect("src") == b"new",
+                    "{label}: unexpected post-failure files"
+                );
+                assert_eq!(
+                    scope.used_name(".strata-copy-*"),
+                    expects_stage,
+                    "{label}: unexpected staging usage"
+                );
+                assert_eq!(
+                    names(root.path()).expect("names"),
+                    ["source"],
+                    "{label}: leftover files in target folder"
+                );
+                let target_loc = Location::local(&tgt);
+                let staged = glib::MainContext::default()
+                    .block_on(crate::adapters::local_operations::trashed_merge_original(
+                        target_loc.clone(),
+                        gio::Cancellable::new(),
+                        HashMap::from([(target_loc, *identity)]),
+                    ))
+                    .expect("trashed original must be recoverable from Trash");
+                assert_eq!(
+                    fs::read(staged.physical_path.expect("physical path")).expect("read trashed"),
+                    b"old",
+                    "{label}: trashed content mismatch"
+                );
+            }
+        },
+    );
+}

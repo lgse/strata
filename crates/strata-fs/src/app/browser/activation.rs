@@ -67,10 +67,6 @@ impl Browser {
         self.emit(BrowserEvent::OpenRequested { location });
     }
 
-    pub fn request_empty_trash(&self) {
-        self.emit(BrowserEvent::EmptyTrashRequested);
-    }
-
     pub fn activate(self: &Rc<Self>, depth: usize, position: usize) {
         let entry = self.entry_at(depth, position);
         let open_child = entry.as_ref().is_some_and(|entry| {

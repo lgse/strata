@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use strata_components::contract::search_fold;
 use strata_core::i18n::tr;
 use strata_desktop::keys::{self, Command, Keymap, Keys, Map, bindings::*};
 use strata_fs::services::ActionCatalog;
@@ -69,7 +70,7 @@ pub(super) fn slot_action(command: Command, catalog: Option<&ActionCatalog>) -> 
 pub(super) fn search_names(command: Command, catalog: Option<&ActionCatalog>) -> String {
     let mut names = vec![title(command), title_in(command, "en")];
     names.extend(slot_action(command, catalog));
-    names.join("\n").to_lowercase()
+    search_fold(&names.join("\n"))
 }
 
 pub(super) fn name(command: Command) -> &'static str {
@@ -110,6 +111,8 @@ const NAMES: &[(Command, &str)] = &[
     (COPY, "Copy"),
     (CUT, "Cut"),
     (PASTE, "Paste"),
+    (ADD_TO_SHELF, "Add to shelf"),
+    (OPEN_SHELF, "Show or hide the shelf"),
     (SELECT_ALL, "Select all"),
     (UNDO, "Undo"),
     (REDO, "Redo"),
@@ -226,11 +229,23 @@ const NAMES: &[(Command, &str)] = &[
     ),
     (ACTIONS_EXTRACT, "Extract here"),
     (ACTIONS_EXTRACT_TO, "Extract to a typed folder"),
+    (
+        ACTIONS_SIZE,
+        "Calculate size of the selection, or the current folder",
+    ),
     (ACTIONS_FOLDER, "Actions for the focused folder"),
     (TAB_CHORD, "Tab chord"),
     (TAB_CHORD_NEW, "New tab (tab chord)"),
     (TAB_CHORD_CLOSE, "Close tab (tab chord)"),
     (TAB_CHORD_PREVIOUS, "Previous tab (tab chord)"),
+    (SHELF, "Shelf chord"),
+    (SHELF_ADD, "Add to shelf (shelf chord)"),
+    (SHELF_COPY_HERE, "Copy shelf here (shelf chord)"),
+    (SHELF_MOVE_HERE, "Move shelf here (shelf chord)"),
+    (SHELF_COPY_TO, "Copy shelf to a typed folder (shelf chord)"),
+    (SHELF_MOVE_TO, "Move shelf to a typed folder (shelf chord)"),
+    (SHELF_ENTER, "Show the shelf (shelf chord)"),
+    (SHELF_EMPTY, "Empty the shelf (shelf chord)"),
     (MEDIA_PLAY_PAUSE, "Play / pause"),
     (MEDIA_SEEK_BACK, "Seek back 5 seconds"),
     (MEDIA_SEEK_FORWARD, "Seek forward 5 seconds"),
@@ -254,6 +269,10 @@ const NAMES: &[(Command, &str)] = &[
     (SCROLL_PREVIEW_DOWN, "Scroll the preview down"),
     (SCROLL_PREVIEW_UP, "Scroll the preview up"),
     (FIND_IN_PREVIEW, "Find in preview"),
+    (
+        EXTRACT_PICKED,
+        "Extract the archive items selected in the preview",
+    ),
     (PDF_ZOOM_RESET, "Reset zoom"),
     (PREVIOUS_MATCH, "Previous match"),
     (CUSTOM_ACTION_1, CUSTOM_ACTION),

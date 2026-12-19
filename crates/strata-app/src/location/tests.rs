@@ -92,9 +92,26 @@ fn click(host: &mut Offscreen, key: &str) {
     idle(host);
 }
 
+/// Lets Rune's double-click interval pass, so the next press on a drag region starts a new
+/// gesture instead of pairing with the last one as a titlebar double-click.
+fn outlast_double_click(host: &mut Offscreen) {
+    let interval = host.runtime_ref().double_click_interval;
+    let _ = host.step_virtual(interval + 0.05);
+    idle(host);
+}
+
 fn crumb_space_drags_the_window_and_the_current_name_edits(host: &mut Offscreen) {
     let (x, y) = hover(host, "location-crumbs-space");
     assert_eq!(host.runtime().cursor(), Cursor::Default);
+    host.runtime().pointer_down(x, y);
+    host.turn();
+    host.runtime().pointer_up(x, y);
+    idle(host);
+    assert!(host.app().location.state.entry_focused());
+    tap(host, Key::Escape);
+    assert!(!host.app().location.state.editing());
+
+    outlast_double_click(host);
     host.runtime().pointer_down(x, y);
     host.turn();
     host.runtime().pointer_move(x + 12.0, y);
@@ -104,12 +121,18 @@ fn crumb_space_drags_the_window_and_the_current_name_edits(host: &mut Offscreen)
     );
     host.runtime().pointer_up(x + 12.0, y);
     idle(host);
+    assert!(!host.app().location.state.editing());
+
+    outlast_double_click(host);
     host.runtime().pointer_down(x, y);
     host.turn();
     host.runtime().pointer_move(x + 4.0, y + 2.0);
     host.runtime().pointer_up(x + 4.0, y + 2.0);
     idle(host);
+    assert!(host.app().location.state.entry_focused());
+    tap(host, Key::Escape);
     assert!(!host.app().location.state.editing());
+
     hover(host, "location-current");
     assert_eq!(host.runtime().cursor(), Cursor::Pointer);
     click(host, "location-current");

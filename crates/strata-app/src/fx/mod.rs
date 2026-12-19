@@ -42,7 +42,7 @@ pub(crate) const fn electric_arc_mark(a: [f32; 2], b: [f32; 2]) -> u32 {
 
 struct GpuFx {
     device_key: DeviceKey,
-    format: wgpu::TextureFormat,
+    format: rune::gpu::TextureFormat,
     renderer: FxRenderer,
 }
 
@@ -161,9 +161,9 @@ impl<S> FxCompositor<S> {
 
     fn renderer_for(
         &mut self,
-        device: &wgpu::Device,
+        device: &rune::gpu::Device,
         device_key: DeviceKey,
-        format: wgpu::TextureFormat,
+        format: rune::gpu::TextureFormat,
     ) -> &mut FxRenderer {
         let rebuild = self
             .gpu
@@ -179,7 +179,7 @@ impl<S> FxCompositor<S> {
             );
             renderer.add_format(device, format.remove_srgb_suffix());
             renderer.add_format(device, format.add_srgb_suffix());
-            renderer.add_format(device, wgpu::TextureFormat::Rgba16Float);
+            renderer.add_format(device, rune::gpu::TextureFormat::Rgba16Float);
             self.gpu = Some(GpuFx {
                 device_key,
                 format,
@@ -197,7 +197,7 @@ impl<S> FxCompositor<S> {
 impl<S: 'static> Compositor<S> for FxCompositor<S> {
     fn render(&mut self, f: &mut Frame<'_, S>) {
         let look = self.look.map(|get| get(&f.rt.state));
-        let slots = collect_slots(&f.rt.instances, &f.rt.marks, look);
+        let slots = collect_slots(f.rt.instances(), f.rt.marks(), look);
         if slots.is_empty() {
             self.flush_on_idle(f);
             self.active = false;
@@ -230,7 +230,7 @@ impl<S: 'static> Compositor<S> for FxCompositor<S> {
         );
 
         let clear = f.rt.clear_color();
-        f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
+        f.prepare_ui();
         f.ui.draw_with_backdrop(
             f.encoder,
             f.target,
@@ -251,6 +251,18 @@ impl<S: 'static> Compositor<S> for FxCompositor<S> {
                 }
             },
         );
+    }
+
+    // Rune's default CPU pass paints the UI without the decorative effect slots.
+    // Keep the window usable before GPU handover and on CPU-only systems.
+    fn supports_cpu(&self) -> bool {
+        true
+    }
+
+    fn release_gpu(&mut self) {
+        self.gpu = None;
+        self.active = false;
+        self.animating = false;
     }
 
     fn animating(&self) -> bool {
@@ -510,12 +522,12 @@ fn electric_charged_params(p: &SlotParams, palette: ElectricPalette) -> Electric
     }
 }
 
-fn is_8bit_format(format: wgpu::TextureFormat) -> bool {
+fn is_8bit_format(format: rune::gpu::TextureFormat) -> bool {
     matches!(
         format,
-        wgpu::TextureFormat::Rgba8Unorm
-            | wgpu::TextureFormat::Rgba8UnormSrgb
-            | wgpu::TextureFormat::Bgra8Unorm
-            | wgpu::TextureFormat::Bgra8UnormSrgb
+        rune::gpu::TextureFormat::Rgba8Unorm
+            | rune::gpu::TextureFormat::Rgba8UnormSrgb
+            | rune::gpu::TextureFormat::Bgra8Unorm
+            | rune::gpu::TextureFormat::Bgra8UnormSrgb
     )
 }

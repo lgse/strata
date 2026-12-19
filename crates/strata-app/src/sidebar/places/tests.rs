@@ -10,9 +10,9 @@ use std::{
 
 use gio::prelude::SettingsExt;
 use glib::UserDirectory;
-use strata_components::sidebar::{ItemId, RowIcon};
+use strata_components::sidebar::{ItemId, Pin, RowIcon, Section};
 use strata_core::model::{FolderColor, FolderColorValue, Location};
-use strata_desktop::settings::Preferences;
+use strata_desktop::settings::{Preferences, SidebarSection};
 use strata_kit::icons::IconName;
 
 use super::{Environment, Navigation, RecentTrackingWatch, listed, pin_id, resolve_place_order};
@@ -137,6 +137,11 @@ fn places_and_pins_order_visibility_navigation_tints_keycaps_and_stable_ids() {
         ),
         (color_of(&custom), &RowIcon::Emoji("🚀".into()), true)
     );
+    assert_eq!(out.pins[0].description.as_deref(), Some("/srv/work"));
+    assert_eq!(
+        out.pins[1].description.as_deref(),
+        Some("sftp://host/share")
+    );
     assert!(
         !out.pins[1].accepts_drops
             && !out.pins[1].id.contains("secret")
@@ -219,6 +224,49 @@ fn places_and_pins_order_visibility_navigation_tints_keycaps_and_stable_ids() {
     );
 }
 
+#[test]
+fn pin_prefers_a_local_path_without_changing_its_destination() {
+    for (uri, expected) in [
+        ("file:///mnt/My%20Share", "/mnt/My Share"),
+        ("smb://D;alice@nas/work", "smb://D;alice@nas/work"),
+        (
+            "sftp://bob@nas/work?token=secret#part",
+            "sftp://bob@nas/work",
+        ),
+    ] {
+        let location = Location::uri(uri);
+        let pins = [(location.clone(), "Work".into())];
+        let out = list(&Preferences::default(), &pins, &env(false, false));
+        assert_eq!(out.pins[0].description.as_deref(), Some(expected));
+        assert_eq!(out.pin_locations(), [location]);
+    }
+}
+
+#[test]
+fn disconnected_pin_keeps_its_alias_and_redacted_path_across_mount_changes() {
+    let uri = "sftp://bob@nas/work?token=secret#part";
+    let location = Location::uri(uri);
+    let prefs = Preferences {
+        pin_aliases: [(uri.into(), "Studio".into())].into(),
+        ..Preferences::default()
+    };
+    let pins = [(location.clone(), "Work".into())];
+    crate::remote_status::mark_error(&location);
+    let mut out = list(&prefs, &pins, &env(false, false));
+    assert_eq!(out.pins[0].label, "Studio");
+    assert!(out.pins[0].error);
+    let expected = format!("sftp://bob@nas/work — {}", super::tr("Disconnected"));
+    assert_eq!(out.pins[0].description.as_deref(), Some(expected.as_str()));
+
+    crate::remote_status::clear_error(&location);
+    out.refresh_pin_paths();
+    assert!(!out.pins[0].error);
+    assert_eq!(
+        out.pins[0].description.as_deref(),
+        Some("sftp://bob@nas/work")
+    );
+}
+
 fn compiled_schema(xml: &str) -> (tempfile::TempDir, gio::SettingsSchemaSource) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("test.gschema.xml"), xml).unwrap();
@@ -291,5 +339,85 @@ fn recent_tracking_watch_schema_disconnect_and_live_sidebar_toggle() {
             writer.set_boolean("remember-recent-files", true).unwrap();
             assert!(host.run_until(PATIENCE, has));
         },
+    );
+}
+
+#[test]
+fn pins_group_under_saved_sections_and_number_in_draw_order() {
+    let [a, b, c, d] = [
+        Location::local("/srv/a"),
+        Location::uri("sftp://host/b"),
+        Location::local("/srv/c"),
+        Location::local("/srv/d"),
+    ];
+    let pins: Vec<(Location, String)> = [&a, &b, &c, &d]
+        .into_iter()
+        .zip(["A", "B", "C", "D"])
+        .map(|(location, name)| (location.clone(), name.to_owned()))
+        .collect();
+    let saved = Preferences {
+        pin_aliases: [
+            ("file:///srv/a".into(), "Backups".into()),
+            ("sftp://host/b".into(), "Backups".into()),
+            ("file:///srv/c".into(), "invalid\nname".into()),
+        ]
+        .into(),
+        sidebar_sections: vec![
+            SidebarSection {
+                id: 2,
+                name: "Work".into(),
+                // Saved out of bookmark order, with a folder no longer pinned.
+                pins: vec![
+                    "file:///srv/d".into(),
+                    "sftp://host/b".into(),
+                    "file:///srv/gone".into(),
+                ],
+                ..SidebarSection::default()
+            },
+            SidebarSection {
+                id: 5,
+                name: "Later".into(),
+                ..SidebarSection::default()
+            },
+        ],
+        ..Preferences::default()
+    };
+    let out = list(&saved, &pins, &env(false, false));
+    let shown = |pins: &[Pin]| {
+        pins.iter()
+            .map(|p| (p.label.clone(), p.keycap.clone().unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+    let pair = |label: &str, keycap: &str| (label.to_owned(), keycap.to_owned());
+
+    // PINNED keeps the pins outside every section. A section lists its pins in bookmark
+    // order, numbered on from PINNED's, and an empty one is still listed.
+    assert_eq!(shown(&out.pins), [pair("Backups", "1"), pair("C", "2")]);
+    let sections: Vec<_> = out
+        .sections
+        .iter()
+        .map(|s| (s.id, s.label.as_str(), s.name.as_str(), shown(&s.pins)))
+        .collect();
+    assert_eq!(
+        sections,
+        [
+            (
+                2,
+                "WORK",
+                "Work",
+                vec![pair("Backups", "3"), pair("D", "4")]
+            ),
+            (5, "LATER", "Later", Vec::new()),
+        ]
+    );
+    assert_eq!(
+        out.pin_locations(),
+        [a.clone(), c.clone(), b.clone(), d.clone()]
+    );
+    assert_eq!(out.locations_in(Section::Pinned), [a, c]);
+    assert_eq!(out.locations_in(Section::Custom(2)), [b, d]);
+    assert_eq!(
+        out.section_of(&out.sections[0].pins[1].item()),
+        Some(Section::Custom(2))
     );
 }

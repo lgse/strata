@@ -9,8 +9,13 @@ use strata_kit::slots::icons as tokens;
 use super::Shared;
 use super::caption::{Cut, DrawnCut};
 use super::metrics::TileMetrics;
-use crate::collection::element::{ContentSlot, ICON, LABEL, RowCx, Slot};
-use crate::thumbnails::{Step, THUMB, entry_glyph_in, icon_opacity};
+use crate::collection::element::{
+    ContentSlot, ICON, LABEL, RowCx, Slot, dim_hidden, entry_dim_opacity,
+};
+use crate::thumbnails::{
+    ChipSpec, CornerBadge, Step, THUMB, entry_glyph_in, file_icon_opacity, overlay_badge,
+    overlay_chip, src_over,
+};
 
 /// The key of a tile's details line, under its cell (`row-{id}/details`).
 pub const DETAILS: &str = "details";
@@ -99,6 +104,12 @@ pub(super) fn name_look(rcx: &RowCx<'_>) -> (Option<Color>, Color, Option<Color>
     }
 }
 
+fn placeholder_opacity(rcx: &RowCx<'_>) -> f32 {
+    let marked = crate::thumbnails::mark_icon(rcx.state.marks).is_some();
+    let base = file_icon_opacity(rcx.look, rcx.entry.kind, marked, true);
+    base.min(entry_dim_opacity(rcx))
+}
+
 fn placeholder(rcx: &RowCx<'_>, points: f32) -> El {
     use strata_kit::icons::{IconStrokeContext, stroke_scale};
 
@@ -121,9 +132,10 @@ fn placeholder(rcx: &RowCx<'_>, points: f32) -> El {
             IconStrokeContext::Grid,
         ),
     };
-    match icon_opacity(rcx, true) {
-        opacity if opacity < 1.0 => glyph.opacity(opacity),
-        _ => glyph,
+    let opacity = placeholder_opacity(rcx);
+    match opacity < 1.0 {
+        true => glyph.opacity(opacity),
+        false => glyph,
     }
 }
 
@@ -133,6 +145,7 @@ fn tile_icon_version<S>(shared: &Shared<S>, key: u64, s: &S, rcx: &RowCx<'_>) ->
     let mut h = std::hash::DefaultHasher::new();
     key.hash(&mut h);
     mark.hash(&mut h);
+    placeholder_opacity(rcx).to_bits().hash(&mut h);
     let parts = (shared.parts)(s);
     if mark.is_none()
         && let (Some(k), Some((store, _))) = (thumb, parts.thumbs)
@@ -147,10 +160,118 @@ fn tile_icon_version<S>(shared: &Shared<S>, key: u64, s: &S, rcx: &RowCx<'_>) ->
     shared
         .badge
         .as_ref()
-        .map_or(0, |(ver, _)| ver(s, rcx.entry.id))
+        .map_or(0, |(ver, _)| ver(s, rcx))
         .hash(&mut h);
     rcx.state.marks.error_chip.hash(&mut h);
+    rcx.entry.kind.is_symlink().hash(&mut h);
     h.finish()
+}
+
+const CARD_CHIP_RING: f32 = 1.5;
+
+struct TileFrameCtx<'a> {
+    m: &'a TileMetrics,
+    fill: Option<Color>,
+}
+
+fn attach_tile_badge<S>(
+    shared: &Shared<S>,
+    (s, rcx): (&S, &RowCx<'_>),
+    ctx: TileFrameCtx<'_>,
+    frame: El,
+) -> El {
+    let m = ctx.m;
+    match shared.badge.as_ref().and_then(|(_, f)| f(s, rcx)) {
+        Some(CornerBadge::Pixels(px)) => overlay_badge(
+            frame,
+            Some(px),
+            (m.frame_pad, m.slot),
+            entry_dim_opacity(rcx),
+        ),
+        Some(CornerBadge::Chip(chip)) => {
+            let is_icon = !chip.dot && chip.icon.is_some();
+            let diameter = if is_icon {
+                (m.frame * 0.24).clamp(14.0, 22.0)
+            } else {
+                (m.frame * 0.14).clamp(8.0, 12.0)
+            };
+            let cutout = chip.cutout.unwrap_or_else(|| match ctx.fill {
+                Some(fill) => src_over(fill, rcx.look.kit.c.bg_base),
+                None => rcx.look.kit.c.bg_base,
+            });
+            overlay_chip(
+                frame,
+                chip,
+                ChipSpec {
+                    container: m.frame,
+                    diameter,
+                    ring: CARD_CHIP_RING,
+                    glyph: if is_icon {
+                        (diameter * 0.60).round()
+                    } else {
+                        0.0
+                    },
+                    cutout,
+                },
+            )
+        }
+        None => frame,
+    }
+}
+
+fn attach_tile_media<S>(
+    shared: &Shared<S>,
+    (s, rcx): (&S, &RowCx<'_>),
+    ctx: TileFrameCtx<'_>,
+    frame: El,
+) -> El {
+    let m = ctx.m;
+    let marked = crate::thumbnails::mark_icon(rcx.state.marks).is_some();
+    let glyph = placeholder(rcx, m.slot);
+    let parts = (shared.parts)(s);
+    let thumb = rcx.entry.thumbnail.filter(|_| rcx.entry.glyph.is_none());
+    let resolved = match (thumb, parts.thumbs) {
+        (Some(key), Some((store, _))) if store.enabled() && !marked => {
+            if parts.grid.thumbs_deferred() {
+                store.existing_thumb(key)
+            } else {
+                Some(store.thumb(key))
+            }
+        }
+        _ => None,
+    };
+    let frame = match resolved {
+        Some(thumb) => frame
+            .child(
+                row()
+                    .w(m.slot)
+                    .h(m.slot)
+                    .center()
+                    .live_opacity(thumb.icon_alpha())
+                    .a11y_hidden()
+                    .child(glyph),
+            )
+            .child(dim_hidden(
+                el().key(THUMB)
+                    .absolute(m.frame_pad, m.frame_pad)
+                    .w(m.slot)
+                    .h(m.slot)
+                    .pixels_fit(thumb.pixels(), SurfaceFit::Fit),
+                rcx,
+            )),
+        None => frame.child(glyph),
+    };
+    let frame = crate::thumbnails::overlay_symlink(
+        frame,
+        rcx.entry,
+        rcx.look,
+        (m.frame_pad, m.slot),
+        entry_dim_opacity(rcx),
+    );
+    if rcx.state.marks.error_chip {
+        return crate::thumbnails::overlay_error_chip(rcx.look, frame, (m.frame_pad, m.slot));
+    }
+    attach_tile_badge(shared, (s, rcx), ctx, frame)
 }
 
 pub(super) fn icon_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Slot<S> {
@@ -161,49 +282,16 @@ pub(super) fn icon_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Slot<S>
         move |s: &S, rcx: &RowCx<'_>| {
             let m = &b.m;
             let look = rcx.look;
-            let marked = crate::thumbnails::mark_icon(rcx.state.marks).is_some();
-            let glyph = placeholder(rcx, m.slot);
             let (fill, ring, hover) = frame_look(rcx);
-            let mut frame = row()
+            let frame = row()
                 .key(ICON)
                 .w(m.frame)
                 .h(m.frame)
                 .center()
                 .radius(tokens::frame_radius(look))
                 .a11y_hidden();
-            let parts = (build_shared.parts)(s);
-            let thumb = rcx.entry.thumbnail.filter(|_| rcx.entry.glyph.is_none());
-            let resolved = match (thumb, parts.thumbs) {
-                (Some(key), Some((store, _))) if store.enabled() && !marked => {
-                    if parts.grid.thumbs_deferred() {
-                        store.existing_thumb(key)
-                    } else {
-                        Some(store.thumb(key))
-                    }
-                }
-                _ => None,
-            };
-            frame = match resolved {
-                Some(thumb) => frame.child(glyph.live_opacity(thumb.icon_alpha())).child(
-                    el().key(THUMB)
-                        .absolute(m.frame_pad, m.frame_pad)
-                        .w(m.slot)
-                        .h(m.slot)
-                        .pixels_fit(thumb.pixels(), SurfaceFit::Fit),
-                ),
-                None => frame.child(glyph),
-            };
-            let px = build_shared
-                .badge
-                .as_ref()
-                .and_then(|(_, f)| f(s, rcx.entry.id));
-            frame = crate::thumbnails::overlay_badge(frame, px, (m.frame_pad, m.slot));
-            frame = crate::thumbnails::overlay_error_chip(
-                look,
-                frame,
-                rcx.state.marks.error_chip,
-                (m.frame_pad, m.slot),
-            );
+            let mut frame =
+                attach_tile_media(&build_shared, (s, rcx), TileFrameCtx { m, fill }, frame);
             if let Some(fill) = fill {
                 frame = frame.fill(fill);
             }
@@ -252,7 +340,7 @@ pub(super) fn label_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Slot<S
             if let Some(hover) = hover {
                 name = name.hover(hover);
             }
-            name
+            dim_hidden(name, rcx)
         },
     )
 }
@@ -345,7 +433,7 @@ pub(super) fn content_slot<S: 'static>(shared: &Rc<Shared<S>>, b: Built) -> Cont
                         .help_delay(crate::tooltip::ENTRY_DELAY_SECS)
                         .description("");
                 }
-                card = card.child(line);
+                card = card.child(dim_hidden(line, rcx));
             }
             card
         },

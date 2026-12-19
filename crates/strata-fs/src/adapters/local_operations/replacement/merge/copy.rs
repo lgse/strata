@@ -55,6 +55,7 @@ async fn merge_copy_into(
             let copy = GioMergeCopy {
                 source_path,
                 moving,
+                placing: placing.filter(|placing| placing.has_aside()),
                 cancellable,
                 progress,
             };
@@ -63,10 +64,26 @@ async fn merge_copy_into(
     }
 }
 
+#[cfg(test)]
+pub(in crate::adapters::local_operations) fn gio_merge_copy(names: NamePolicy) -> CopyStep {
+    Rc::new(move |source, target, copy, cancellable| {
+        let names = names.clone();
+        let copy = GioMergeCopy {
+            source_path: native_path(&source),
+            moving: copy.moving,
+            placing: copy.placing.filter(|placing| placing.has_aside()),
+            cancellable,
+            progress: None,
+        };
+        Box::pin(copy.run((source, target), names))
+    })
+}
+
 /// A merge GIO copies, where the source has no local path or the target has none.
 struct GioMergeCopy {
     source_path: Option<PathBuf>,
     moving: bool,
+    placing: Option<Arc<copy_engine::Placing>>,
     cancellable: gio::Cancellable,
     progress: Option<Rc<TransferProgressTracker>>,
 }
@@ -90,6 +107,7 @@ impl GioMergeCopy {
             cancellable: self.cancellable,
             // GIO provides no creation provenance for destructive undo.
             record: CopyRecord::Nothing,
+            placing: self.placing,
             progress: self.progress.clone(),
             names: GioNames::new(names, left.clone()),
         };

@@ -10,7 +10,7 @@ use strata_core::i18n::tr;
 use crate::{
     App,
     commands::Holds,
-    device_labels, drive_ops,
+    drive_ops,
     missing_tools::MissingToolsDialog,
     mount_prompts::operation::{BoundOperation, OperationOptions},
     shell,
@@ -29,6 +29,7 @@ mod tests;
 pub(crate) use facts::{
     DriveFacts, DriveFactsRequest, DriveTarget, FormatFacts, PropertiesRelease,
 };
+pub(crate) use properties::capacity_meter;
 
 enum ActiveDialog {
     Properties(properties::PropertiesState),
@@ -141,10 +142,30 @@ pub(super) fn open_set_label_for_target(app: &mut App, target: DriveTarget, tx: 
         return;
     };
     let return_focus = shell::view_focus(app).map(str::to_owned);
-    let current =
-        device_labels::device_label(shell::preferences(app), &label_id).unwrap_or_default();
+    open_label(
+        app,
+        label::Target::Device {
+            id: label_id,
+            name: target.name,
+        },
+        return_focus,
+        tx,
+    );
+}
+
+pub(crate) fn open_pin_label(
+    app: &mut App,
+    location: &strata_core::model::Location,
+    anchor: String,
+    tx: &mut Tx,
+) {
+    open_label(app, label::Target::Pin(location.clone()), Some(anchor), tx);
+}
+
+fn open_label(app: &mut App, target: label::Target, return_focus: Option<String>, tx: &mut Tx) {
+    let current = target.saved(app);
     let generation = app.drive_dialogs.next_generation();
-    let state = label::LabelState::new(generation, label_id, target.name, current, return_focus);
+    let state = label::LabelState::new(generation, target, current, return_focus);
     let input_key = state.input_key();
     app.drive_dialogs.dialog = Some(ActiveDialog::Label(state));
     app.drive_dialogs.open = true;

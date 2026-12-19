@@ -6,7 +6,8 @@ use rune::TextStyle;
 use rune_kit::{Kit, Type};
 
 use crate::look::{Families, IconSizes, Look, Ramp};
-use crate::shape::Steps;
+use crate::search::search_fold;
+use crate::shape::{LookParams, Steps};
 
 mod gtk;
 #[cfg(test)]
@@ -24,6 +25,9 @@ pub const TEXT_SIZE: Steps = Steps {
 
 /// The text size the base ramp and icon sizes are drawn at.
 pub const BASE_PX: f32 = 13.0;
+
+/// The CSS weight of regular interface text; the ramp's other weights keep their distance from it.
+pub const REGULAR_WEIGHT: u16 = 400;
 
 pub fn root_px(text_size: u16, scale: f32) -> f32 {
     let size = f32::from(TEXT_SIZE.clamp(text_size));
@@ -111,6 +115,43 @@ pub fn scale_icons(factor: f32) -> IconSizes {
     }
 }
 
+fn shift_weight(style: TextStyle, delta: f32) -> TextStyle {
+    TextStyle {
+        weight: (style.weight + delta).clamp(100.0, 900.0),
+        ..style
+    }
+}
+
+/// The ramp's interface styles moved from [`REGULAR_WEIGHT`] to `weight`, so emphasis keeps
+/// its step above body text. `mono`, which previews use, keeps its weight.
+pub fn weigh_ramp((ty, ramp): (Type, Ramp), weight: u16) -> (Type, Ramp) {
+    let delta = f32::from(weight) - f32::from(REGULAR_WEIGHT);
+    if delta == 0.0 {
+        return (ty, ramp);
+    }
+    let w = |style| shift_weight(style, delta);
+    (
+        Type {
+            ui: w(ty.ui),
+            ui_medium: w(ty.ui_medium),
+            ui_compact: w(ty.ui_compact),
+            small: w(ty.small),
+            small_medium: w(ty.small_medium),
+            body: w(ty.body),
+            body_medium: w(ty.body_medium),
+            text_small: w(ty.text_small),
+            text_small_medium: w(ty.text_small_medium),
+            text_xsmall: w(ty.text_xsmall),
+            text_xsmall_medium: w(ty.text_xsmall_medium),
+            mono: ty.mono,
+        },
+        Ramp {
+            title: w(ramp.title),
+            heading: w(ramp.heading),
+        },
+    )
+}
+
 pub fn quote_family(name: &str) -> Option<String> {
     let name = name.trim();
     if name.is_empty() || name.chars().any(char::is_control) {
@@ -153,7 +194,7 @@ pub fn font_choices(installed: impl IntoIterator<Item = String>) -> Vec<String> 
 }
 
 pub fn font_label_matches(label: &str, query: &str) -> bool {
-    label.to_lowercase().contains(&query.trim().to_lowercase())
+    search_fold(label).contains(&search_fold(query.trim()))
 }
 
 /// The choices that [`font_label_matches`] `query`. An empty query keeps them all.
@@ -165,11 +206,11 @@ pub fn filter_fonts<'a>(choices: &'a [String], query: &str) -> Vec<&'a str> {
         .collect()
 }
 
-pub(crate) fn apply(look: &mut Look, root: f32, font: Option<&str>, app: &Families) {
+pub(crate) fn apply(look: &mut Look, root: f32, params: &LookParams) {
     let factor = factor(root);
-    let (ty, ramp) = scale_ramp(factor);
+    let (ty, ramp) = weigh_ramp(scale_ramp(factor), params.font_weight);
     look.kit.ty = ty;
     look.ty = ramp;
     look.icon_size = scale_icons(factor);
-    look.font = families(font, app);
+    look.font = families(params.font.as_deref(), &params.app_families);
 }

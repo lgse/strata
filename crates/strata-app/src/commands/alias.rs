@@ -75,7 +75,7 @@ pub(crate) fn key_preview(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool 
     let Some((key, modifiers)) = press.unclaimed_alias() else {
         return false;
     };
-    if app.tenxer.armed.is_some() && key != Key::Escape {
+    if crate::tenxer::has_armed_chord(app) && key != Key::Escape {
         return false;
     }
     // `Tx::send_key` dispatches synthetic keys as non-repeat; swallow repeats of activation/dismiss

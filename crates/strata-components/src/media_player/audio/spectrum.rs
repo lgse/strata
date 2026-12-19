@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::cell::Cell;
+use std::cell::{Cell, Ref, RefCell};
 
 use rune::{Color, Live};
 
@@ -104,14 +104,14 @@ pub(crate) struct BarLive {
 /// The spectrum: ballistics, the latest feed, and the bars' live values.
 #[derive(Clone, Default)]
 pub struct Spectrum {
-    ballistics: Ballistics,
+    ballistics: RefCell<Ballistics>,
     fed: Option<Vec<f32>>,
-    pub(crate) bars: Vec<BarLive>,
+    bars: RefCell<Vec<BarLive>>,
     /// The spectrum's size in points, from its layout.
-    size: [f32; 2],
+    size: Cell<[f32; 2]>,
     /// The bar colours at the build that made the live values (base, bright).
     colors: Cell<(Color, Color)>,
-    gap: f32,
+    gap: Cell<f32>,
 }
 
 /// How many bars a width holds (`bar_count`), within Strata's limits.
@@ -124,28 +124,37 @@ impl Spectrum {
         self.fed = Some(bands.to_vec());
     }
 
-    pub fn ballistics(&self) -> &Ballistics {
-        &self.ballistics
+    pub fn ballistics(&self) -> Ref<'_, Ballistics> {
+        self.ballistics.borrow()
     }
 
-    pub(crate) fn set_size(&mut self, size: [f32; 2], bar: f32, gap: f32) -> bool {
-        self.size = size;
-        self.gap = gap;
+    pub(crate) fn bars(&self) -> Ref<'_, Vec<BarLive>> {
+        self.bars.borrow()
+    }
+
+    pub(crate) fn set_size(&self, size: [f32; 2], bar: f32, gap: f32) {
         let count = bar_count(size[0], bar, gap);
-        let changed = self.bars.len() != count;
-        if changed {
-            self.ballistics.resize(count);
-            self.bars = (0..count)
-                .map(|_| BarLive {
-                    bar: Live::new([0.0, 0.0, 0.0, 0.0]),
-                    top: Live::new(self.colors.get().0),
-                    peak: Live::new([0.0, 0.0, 0.0, 0.0]),
-                    reflection: Live::new([0.0, 0.0, 0.0, 0.0]),
-                })
-                .collect();
+        if self.size.get() == size && self.gap.get() == gap && self.count() == count {
+            return;
+        }
+        self.size.set(size);
+        self.gap.set(gap);
+        {
+            let mut ballistics = self.ballistics.borrow_mut();
+            let mut bars = self.bars.borrow_mut();
+            if bars.len() != count {
+                ballistics.resize(count);
+                *bars = (0..count)
+                    .map(|_| BarLive {
+                        bar: Live::new([0.0, 0.0, 0.0, 0.0]),
+                        top: Live::new(self.colors.get().0),
+                        peak: Live::new([0.0, 0.0, 0.0, 0.0]),
+                        reflection: Live::new([0.0, 0.0, 0.0, 0.0]),
+                    })
+                    .collect();
+            }
         }
         self.place();
-        changed
     }
 
     /// The build's bar colours: a theme change recolours the bars.
@@ -156,42 +165,47 @@ impl Spectrum {
         }
     }
 
-    /// The number of laid-out bars (0 before the first layout).
+    /// The number of sized bars (0 before the first laid-out build).
     pub fn count(&self) -> usize {
-        self.bars.len()
+        self.bars.borrow().len()
     }
 
     /// One tick, `elapsed` seconds on. True while anything still moves.
     pub(crate) fn tick(&mut self, elapsed: f32) -> bool {
         let fed = self.fed.take();
-        let count = self.bars.len();
+        let count = self.bars.get_mut().len();
         let targets = fed.map(|bands| map_bands(&bands, count));
-        self.ballistics.update(targets.as_deref(), elapsed);
+        self.ballistics
+            .get_mut()
+            .update(targets.as_deref(), elapsed);
         self.place();
         targets.is_some() || !self.is_settled()
     }
 
     pub(crate) fn is_settled(&self) -> bool {
-        self.ballistics.is_settled() && self.ballistics.bars().iter().all(|b| *b <= SETTLED_LEVEL)
+        let ballistics = self.ballistics.borrow();
+        ballistics.is_settled() && ballistics.bars().iter().all(|b| *b <= SETTLED_LEVEL)
     }
 
     fn place(&self) {
-        let [w, h] = self.size;
-        let n = self.bars.len();
+        let [w, h] = self.size.get();
+        let bars = self.bars.borrow();
+        let n = bars.len();
         if n == 0 || w <= 0.0 || h <= 0.0 {
             return;
         }
-        let bar_w = ((w - self.gap * (n as f32 - 1.0)) / n as f32).max(1.0);
-        let pitch = bar_w + self.gap;
+        let gap = self.gap.get();
+        let bar_w = ((w - gap * (n as f32 - 1.0)) / n as f32).max(1.0);
+        let pitch = bar_w + gap;
         let baseline = (h * (1.0 - REFLECTION)).floor();
         let reflection_top = baseline + 2.0;
         let reflection_h = (h - reflection_top).max(0.0);
         let (base, bright) = self.colors.get();
-        for (i, ((live, level), peak)) in self
-            .bars
+        let ballistics = self.ballistics.borrow();
+        for (i, ((live, level), peak)) in bars
             .iter()
-            .zip(self.ballistics.bars())
-            .zip(self.ballistics.peaks())
+            .zip(ballistics.bars())
+            .zip(ballistics.peaks())
             .enumerate()
         {
             let x = i as f32 * pitch;

@@ -1,7 +1,8 @@
-{"scenario":"pane-menu-directory-actions","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"cost":{"columns":0.4},"quality":{"impact":3,"coverage":2,"criticality":3,"diagnostic":4,"score":14,"note":"Pane background right-click lists directory actions in order; unit test a_panes_menu_lists_the_gtk_menus_rows pins the same order"}}
+{"scenario":"pane-menu-directory-actions","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"cost":{"columns":0.4},"quality":{"impact":3,"coverage":3,"criticality":3,"diagnostic":4,"score":28,"note":"Pane menu order plus the only GUI click-through that opens its folder in a new tab; Rust tests pin gating and dispatch"}}
 {"click":{"background":true},"button":3}
 {"wait":{"menu_items":{}},"message":"the pane context menu"}
 {"expect":{"menu_items":{"contains":["New Folder","Select All","Refresh"]}},"message":"unexpected pane menu"}
-{"expect":{"menu_items":{"in_order":["New Folder","New File","Paste","Open With…","Open in Terminal","Select All","Refresh","Customize…","Properties"]}},"message":"unexpected action order"}
-{"key":"Escape"}
-{"wait":{"menu_items":null},"message":"the menu to close"}
+{"expect":{"menu_items":{"in_order":["New Folder","New File","Paste","Open With…","Open in Terminal","Open in New Tab","Select All","Refresh","Customize…","Properties"]}},"message":"unexpected action order"}
+{"click":{"menu_item":"Open in New Tab"}}
+{"wait":{"all":[{"directory":"$root"},{"state":{"target":{"role":"page tab","name":"$root","nth":1},"selected":true}}]},"message":"Open in New Tab opens the pane location in a new tab"}
+{"expect":{"compare":{"left":{"count":{"role":"page tab"}},"op":"==","right":2}},"message":"the action keeps the original tab and adds one"}

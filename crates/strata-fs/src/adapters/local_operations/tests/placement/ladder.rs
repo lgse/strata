@@ -226,3 +226,99 @@ fn placement_errors_capability_learning_and_link_races() -> Result<(), Box<dyn E
     );
     Ok(())
 }
+
+#[derive(Clone, Copy)]
+enum SourceFault {
+    UnlinkReplyLost,
+    UnlinkRefused,
+    /// The source cannot be read once the new name exists.
+    Unreadable,
+}
+
+#[test]
+fn a_source_that_cannot_be_confirmed_gone_never_drops_the_placed_item() -> Result<(), Box<dyn Error>>
+{
+    use SourceFault::{UnlinkRefused, UnlinkReplyLost, Unreadable};
+    let rows: [(bool, SourceFault, bool, _, &[&str]); 6] = [
+        (
+            true,
+            UnlinkReplyLost,
+            false,
+            Ok(Placed::RecreatedSymlink),
+            &["target"],
+        ),
+        (
+            true,
+            UnlinkRefused,
+            false,
+            Err(PlaceError::Io(Errno::IO)),
+            &["source"],
+        ),
+        (
+            true,
+            UnlinkReplyLost,
+            true,
+            Err(PlaceError::Unconfirmed),
+            &["source", "target"],
+        ),
+        (
+            true,
+            Unreadable,
+            false,
+            Err(PlaceError::Unconfirmed),
+            &["source", "target"],
+        ),
+        (
+            false,
+            UnlinkReplyLost,
+            false,
+            Ok(Placed::Linked),
+            &["other", "target"],
+        ),
+        (
+            false,
+            UnlinkReplyLost,
+            true,
+            Err(PlaceError::Unconfirmed),
+            &["other", "source", "target"],
+        ),
+    ];
+    for (symlink, fault, replaced, want, left) in rows {
+        let r = tempfile::tempdir()?;
+        let src = r.path().join("source");
+        let mut q = without_flags(Errno::NOSYS);
+        if symlink {
+            std::os::unix::fs::symlink("elsewhere", &src)?;
+            q.links = Support::Rejected(Errno::OPNOTSUPP);
+        } else {
+            fs::write(&src, b"data")?;
+            fs::hard_link(&src, r.path().join("other"))?;
+        }
+        q = match fault {
+            UnlinkReplyLost => q_lost(q, Op::Unlink, "source", Errno::IO),
+            UnlinkRefused => q_fail(q, Op::Unlink, "source", 0, Errno::IO),
+            Unreadable => q_fail(q, Op::Stat, "source", 2, Errno::IO),
+        };
+        if replaced {
+            let theirs = src.clone();
+            q = q_after(
+                q,
+                Op::Unlink,
+                "source",
+                0,
+                Box::new(move || fs::write(&theirs, b"theirs").expect("ok")),
+            );
+        }
+        let orig = identity(&src);
+        let _s = FsQuirks::install(r.path(), q);
+        assert_eq!(place_in(r.path(), "source", "target", Some(orig)), want);
+        assert_eq!(names(r.path())?, left);
+        let kept = r.path().join(left.last().expect("a name is left"));
+        if symlink {
+            assert_eq!(fs::read_link(kept)?, Path::new("elsewhere"));
+        } else {
+            assert_eq!(identity(&kept), orig);
+        }
+    }
+    Ok(())
+}

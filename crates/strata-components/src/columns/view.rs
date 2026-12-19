@@ -5,16 +5,20 @@ use std::rc::Rc;
 use rune::{Cx, Drag, El, Key, KeyEvent, Mods, Phase, PointerButton, Tx, col, row};
 use strata_kit::look::Look;
 
+use super::badge::SubtleBadge;
 use super::column;
 use super::drag_scroll::{ColumnGeometry, Scroll, StripGeometry};
 use super::fit;
 use super::intent::ColumnsIntent;
 use super::keys;
-use super::pointer::{BackgroundClick, FolderPressEnded, PeekClick, PeekGate};
+use super::pointer::{
+    BackgroundClick, BlankClickLost, FolderPressEnded, PeekClick, PeekGate, is_blank_press,
+};
 use super::sources::ColumnSources;
 use super::state::{ColumnState, ColumnsState, HeaderPeek};
 use crate::collection::element::{
-    Activation, Collection, Intent, KeyTaken, PointerInput, RowMarks, viewport_path,
+    Activation, Collection, Intent, KeyTaken, NameColorSlot, PointerInput, RowCx, RowMarks,
+    viewport_path,
 };
 use crate::collection::keyboard::{KeySettings, Rested};
 use crate::collection::pointer::{ClickCount, ClickModes, PointerSettings};
@@ -112,6 +116,14 @@ type ExtraDescriptionFn<S> = (
     Rc<dyn Fn(&S, EntryId) -> u64>,
     Rc<dyn Fn(&S, EntryId) -> Option<String>>,
 );
+type NameColorFn<S> = (
+    Rc<dyn Fn(&S, usize, &RowCx<'_>) -> u64>,
+    Rc<dyn Fn(&S, usize, &RowCx<'_>) -> Option<rune::Color>>,
+);
+type SubtleBadgeFn<S> = (
+    Rc<dyn Fn(&S, usize, &RowCx<'_>) -> u64>,
+    Rc<dyn Fn(&S, usize, &RowCx<'_>) -> Option<SubtleBadge>>,
+);
 
 /// What the view was built with, shared by its parts' handlers.
 pub(super) struct Shared<S> {
@@ -122,6 +134,8 @@ pub(super) struct Shared<S> {
     pub(super) band: Option<ActionsFn<S>>,
     marks: Option<MarksFn<S>>,
     pub(super) extra_description: Option<ExtraDescriptionFn<S>>,
+    name_color: Option<NameColorFn<S>>,
+    pub(super) subtle_badge: Option<SubtleBadgeFn<S>>,
     pointer: PointerFn<S>,
     escape_closes: FlagFn<S>,
     pub(super) close_buttons: FlagFn<S>,
@@ -145,6 +159,8 @@ impl<S> Clone for Shared<S> {
             band: self.band.clone(),
             marks: self.marks.clone(),
             extra_description: self.extra_description.clone(),
+            name_color: self.name_color.clone(),
+            subtle_badge: self.subtle_badge.clone(),
             pointer: self.pointer.clone(),
             escape_closes: self.escape_closes.clone(),
             close_buttons: self.close_buttons.clone(),
@@ -216,6 +232,8 @@ impl<S: 'static> ColumnsView<S> {
                 band: None,
                 marks: None,
                 extra_description: None,
+                name_color: None,
+                subtle_badge: None,
                 pointer: Rc::new(|_| PointerSettings::default()),
                 escape_closes: Rc::new(|_| true),
                 close_buttons: Rc::new(|_| true),
@@ -272,6 +290,25 @@ impl<S: 'static> ColumnsView<S> {
         text: impl Fn(&S, EntryId) -> Option<String> + 'static,
     ) -> Self {
         self.with(|sh| sh.extra_description = Some((Rc::new(version), Rc::new(text))))
+    }
+
+    /// Tints item names in column `depth`, selected rows included; re-read when `version` changes.
+    pub fn name_color(
+        self,
+        version: impl Fn(&S, usize, &RowCx<'_>) -> u64 + 'static,
+        color: impl Fn(&S, usize, &RowCx<'_>) -> Option<rune::Color> + 'static,
+    ) -> Self {
+        self.with(|sh| sh.name_color = Some((Rc::new(version), Rc::new(color))))
+    }
+
+    /// Optional subtle trailing monochrome indicator drawn immediately before a folder's chevron
+    /// in column `depth` (hidden during inline rename).
+    pub fn subtle_badge(
+        self,
+        version: impl Fn(&S, usize, &RowCx<'_>) -> u64 + 'static,
+        badge: impl Fn(&S, usize, &RowCx<'_>) -> Option<SubtleBadge> + 'static,
+    ) -> Self {
+        self.with(|sh| sh.subtle_badge = Some((Rc::new(version), Rc::new(badge))))
     }
 
     /// Whether Escape with nothing selected in the active column closes the deepest one: on by default.
@@ -543,6 +580,15 @@ pub(super) fn collection<S: 'static>(sh: &Rc<Shared<S>>, s: &S, serial: u64) -> 
         .describe(super::badge::describe(sh, serial))
         .viewport_bottom_pad(strip_bottom_pad(p.state, look))
         .vertical_bar_clearance(BarLook::column(look));
+    let c = if let Some((ver, color)) = sh.name_color.clone() {
+        let (v_sh, c_sh) = (sh.clone(), sh.clone());
+        c.name_color(NameColorSlot::new(
+            move |s: &S, rcx: &RowCx<'_>| depth_of(&v_sh, s, serial).map_or(0, |d| ver(s, d, rcx)),
+            move |s: &S, rcx: &RowCx<'_>| depth_of(&c_sh, s, serial).and_then(|d| color(s, d, rcx)),
+        ))
+    } else {
+        c
+    };
     let c = attach_column_dnd(sh, serial, c);
     attach_column_scroll(sh, column, &key, c)
 }
@@ -578,7 +624,7 @@ fn attach_column_dnd<S: 'static>(
                     ColumnsIntent::Dropped {
                         depth,
                         target,
-                        dropped,
+                        dropped: Box::new(dropped),
                     },
                     tx,
                 );
@@ -711,6 +757,9 @@ fn column_intent<S: 'static>(
         Intent::Other(any) if any.downcast_ref::<BackgroundClick>().is_some() => {
             background_click(sh, s, depth, tx);
         }
+        Intent::Other(any) if any.downcast_ref::<BlankClickLost>().is_some() => {
+            blank_click_lost(sh, s, depth, tx);
+        }
         Intent::Other(any) if any.downcast_ref::<FolderPressEnded>().is_some() => {
             let p = (sh.parts_mut)(s);
             p.state.folder_press = false;
@@ -810,6 +859,19 @@ fn background_click<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx:
     if more {
         sh.emit(s, ColumnsIntent::CloseFrom(depth + 1), tx);
     }
+    if !was_active {
+        sh.emit(s, ColumnsIntent::Active { depth }, tx);
+    }
+}
+
+/// The press left its column inactive for [`background_click`] to activate on release.
+fn blank_click_lost<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, tx: &mut Tx) {
+    let p = (sh.parts_mut)(s);
+    if p.state.active == depth {
+        return;
+    }
+    p.state.set_active_quiet(depth);
+    sh.emit(s, ColumnsIntent::Active { depth }, tx);
 }
 
 fn column_press<S: 'static>(
@@ -828,7 +890,7 @@ fn column_press<S: 'static>(
         let stale = std::mem::take(&mut p.state.folder_press);
         reset_other_columns(p.state, depth);
         p.state.press_was_active = p.state.active == depth;
-        p.state.targeted = Some(depth);
+        let was_targeted = p.state.targeted.replace(depth);
         if input.button == PointerButton::Middle
             || classify_peek_press(&mut p, depth, input)
             || is_opening_second_click(&p, depth, input)
@@ -840,7 +902,14 @@ fn column_press<S: 'static>(
                 p.state.folder_press = true;
                 p.state.columns[depth].folder_press.set(true);
             }
-            (stale, folder, p.state.active != depth)
+            // A folder opens on release, and a blank press activates its column on release
+            // (`background_click`) so the reveal runs with the close of the columns after
+            // it; taking the markers now would move the strip and preview slot mid-gesture.
+            let deferred = folder.is_some() || inactive_blank_press(&p, depth, input);
+            if deferred {
+                p.state.targeted = was_targeted;
+            }
+            (stale, folder, !deferred && p.state.active != depth)
         }
     };
     if let Some(id) = folder_press {
@@ -854,6 +923,15 @@ fn column_press<S: 'static>(
             p.state.set_active_quiet(depth);
         }
     }
+}
+
+fn inactive_blank_press(p: &ColumnsPartsMut<'_>, depth: usize, input: &PointerInput) -> bool {
+    p.state.active != depth
+        && is_blank_press(input)
+        && p.state.columns[depth]
+            .collection
+            .viewport()
+            .contains(input.window)
 }
 
 fn single_click_folder(
@@ -1152,7 +1230,7 @@ pub(super) fn columns_row<S: 'static>(sh: &Rc<Shared<S>>, s: &S) -> El {
     let blank_el = col()
         .key(blank_key.clone())
         .grow(1.0)
-        .min_w(0.0)
+        .min_w(p.state.resize_pad)
         .h_full()
         .a11y_hidden()
         .on_background_press(move |s: &mut S| blank_press(&blank, s));

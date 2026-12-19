@@ -30,7 +30,7 @@ fn chooser_new_folder(app: &App, depth: usize) -> Option<El> {
     );
     let button = header::action(look, IconName::FolderPlus, &tooltip)
         .label(tr("New Folder"))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             commands::run(app, "new-folder", On::Column(depth), tx);
         })
         .build(&look.accent_icon_kit());

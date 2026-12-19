@@ -41,6 +41,7 @@ pub(crate) const STRATA_IDS: &[&str] = &[
     "jsx",
     "kotlin",
     "lua",
+    "luau",
     "makefile",
     "markdown",
     "latex",

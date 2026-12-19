@@ -121,7 +121,7 @@ impl<S: 'static> FormCheck<S> {
         }
         check = check.cursor(Cursor::Pointer);
         if let Some(on_toggle) = self.on_toggle {
-            check = check.on_press_tx(move |s: &mut S, tx: &mut Tx| on_toggle(s, tx));
+            check = check.on_press(move |s: &mut S, tx: &mut Tx| on_toggle(s, tx));
         }
         check
     }

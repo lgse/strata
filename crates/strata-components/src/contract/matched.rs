@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use rune::{Color, El, Span, TextStyle};
 use rune_kit::Kit;
+pub use strata_kit::search::{search_fold, search_lowercase};
 
 #[cfg(test)]
 mod tests;
@@ -148,7 +149,7 @@ pub struct FuzzyMatch {
 
 /// Matches `query` against `text` as rune-kit's Combobox ranks its options, and says which characters matched.
 pub fn fuzzy(query: &str, text: &str) -> Option<FuzzyMatch> {
-    let needle: Vec<char> = query.trim().to_lowercase().chars().collect();
+    let needle: Vec<char> = search_fold(query.trim()).chars().collect();
     if needle.is_empty() {
         return Some(FuzzyMatch {
             score: 0,
@@ -159,7 +160,7 @@ pub fn fuzzy(query: &str, text: &str) -> Option<FuzzyMatch> {
     let (mut previous, mut boundary) = (false, true);
     let mut ranges = Vec::new();
     for (at, original) in text.char_indices() {
-        for c in original.to_lowercase() {
+        for c in search_lowercase(original) {
             if n < needle.len() && c == needle[n] {
                 score += 10 + if previous { 12 } else { 0 } + if boundary { 8 } else { 0 };
                 previous = true;

@@ -22,6 +22,7 @@ pub mod width;
 #[cfg(test)]
 mod tests;
 
+pub use badge::SubtleBadge;
 pub use intent::ColumnsIntent;
 pub use sources::ColumnSources;
 pub use state::{ColumnState, ColumnsState, Focus, Opening};

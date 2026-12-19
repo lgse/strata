@@ -10,14 +10,13 @@ use std::{
 
 use super::{
     ARCHIVE_TOO_LARGE_MESSAGE, ARCHIVE_UNSUPPORTED_MESSAGE, ArchiveListingStatus, BudgetReader,
-    INVALID_ARCHIVE, MAX_ARCHIVE_ENTRIES, MAX_TAR_GZ_COMPRESSED_BYTES,
-    MAX_TAR_GZ_DECOMPRESSED_BYTES, collect_tar_seekable, decode_archive_listing,
-    ensure_entry_budget, list_archive_entries_direct,
+    INVALID_ARCHIVE, MAX_ARCHIVE_ENTRIES, MAX_TAR_COMPRESSED_BYTES, MAX_TAR_DECOMPRESSED_BYTES,
+    collect_tar_seekable, decode_archive_listing, ensure_entry_budget, list_archive_entries_direct,
 };
 use crate::{
     adapters::local_operations::archive::fixtures::{
-        always_cancelled, never_cancelled, patch_zip_entry_count, write_7z, write_7z_stored,
-        write_compression_fixture, write_tar, write_tar_entries, write_zip_stored,
+        always_cancelled, compress_bytes, never_cancelled, patch_zip_entry_count, write_7z,
+        write_7z_stored, write_compression_fixture, write_tar, write_tar_entries, write_zip_stored,
     },
     sandbox::archive_listing::encode_archive_result,
     services::ArchiveFormat,
@@ -90,11 +89,80 @@ fn format_listings_seeking_passwords_and_wire_contract() {
     );
 
     let tgz = dir.path().join("sample.tar.gz");
-    write_tar(&tgz, "hello.txt", b"hi", true).expect("tgz");
+    write_tar(
+        &tgz,
+        "hello.txt",
+        b"hi",
+        crate::model::ArchiveCompression::Gzip,
+    )
+    .expect("tgz");
     assert_eq!(
         list_entries(&tgz, ArchiveFormat::TarGz),
         [("hello.txt".into(), false, 2)]
     );
+    for (name, compression, format) in [
+        (
+            "sample.tar.xz",
+            crate::model::ArchiveCompression::Xz,
+            ArchiveFormat::TarXz,
+        ),
+        (
+            "sample.tar.zst",
+            crate::model::ArchiveCompression::Zstd,
+            ArchiveFormat::TarZst,
+        ),
+        (
+            "sample.tar.bz2",
+            crate::model::ArchiveCompression::Bzip2,
+            ArchiveFormat::TarBz2,
+        ),
+    ] {
+        let compressed = dir.path().join(name);
+        write_tar(&compressed, "hello.txt", b"hi", compression).expect("compressed tar");
+        assert_eq!(
+            list_entries(&compressed, format),
+            [("hello.txt".into(), false, 2)],
+            "{format:?}"
+        );
+    }
+
+    let plain = dir.path().join("concat-source.tar");
+    write_tar(
+        &plain,
+        "joined.txt",
+        b"joined",
+        crate::model::ArchiveCompression::None,
+    )
+    .expect("plain");
+    let tar_bytes = std::fs::read(&plain).expect("read tar");
+    let split = tar_bytes.len() / 2;
+    for (name, compression, format) in [
+        (
+            "concat.tar.xz",
+            crate::model::ArchiveCompression::Xz,
+            ArchiveFormat::TarXz,
+        ),
+        (
+            "concat.tar.zst",
+            crate::model::ArchiveCompression::Zstd,
+            ArchiveFormat::TarZst,
+        ),
+        (
+            "concat.tar.bz2",
+            crate::model::ArchiveCompression::Bzip2,
+            ArchiveFormat::TarBz2,
+        ),
+    ] {
+        let mut bytes = compress_bytes(&tar_bytes[..split], compression).expect("first");
+        bytes.extend(compress_bytes(&tar_bytes[split..], compression).expect("second"));
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).expect("concat");
+        assert_eq!(
+            list_entries(&path, format),
+            [("joined.txt".into(), false, 6)],
+            "{format:?}"
+        );
+    }
 
     let sz = dir.path().join("sample.7z");
     write_7z(&sz, "folder/child.txt", b"x").expect("7z");
@@ -123,7 +191,7 @@ fn format_listings_seeking_passwords_and_wire_contract() {
             (tar::EntryType::Regular, "big.bin", &payload),
             (tar::EntryType::Regular, "small.txt", b"hi"),
         ],
-        false,
+        crate::model::ArchiveCompression::None,
     )
     .expect("big");
     struct Counted<R>(R, Rc<Cell<u64>>, Rc<Cell<u64>>);
@@ -251,7 +319,9 @@ fn entry_size_decompression_caps_and_error_classification() {
         match fmt {
             ArchiveFormat::Zip => write_zip_stored(&p, &pairs).expect("z"),
             ArchiveFormat::SevenZ => write_7z_stored(&p, &pairs).expect("7"),
-            ArchiveFormat::TarGz => write_tar_entries(&p, &tpairs, true).expect("g"),
+            ArchiveFormat::TarGz => {
+                write_tar_entries(&p, &tpairs, crate::model::ArchiveCompression::Gzip).expect("g")
+            }
             _ => unreachable!(),
         }
         assert_eq!(list_err(&p, fmt), ARCHIVE_TOO_LARGE_MESSAGE, "{fmt:?}");
@@ -281,10 +351,19 @@ fn entry_size_decompression_caps_and_error_classification() {
     let over_gz = dir.path().join("over.tar.gz");
     std::fs::File::create(&over_gz)
         .expect("f")
-        .set_len(MAX_TAR_GZ_COMPRESSED_BYTES + 1)
+        .set_len(MAX_TAR_COMPRESSED_BYTES + 1)
         .expect("len");
     assert_eq!(
         list_err(&over_gz, ArchiveFormat::TarGz),
+        ARCHIVE_TOO_LARGE_MESSAGE
+    );
+
+    let over_xz = dir.path().join("over.tar.xz");
+    let file = std::fs::File::create(&over_xz).expect("create sparse xz");
+    file.set_len(MAX_TAR_COMPRESSED_BYTES + 1)
+        .expect("sparse len");
+    assert_eq!(
+        list_err(&over_xz, ArchiveFormat::TarXz),
         ARCHIVE_TOO_LARGE_MESSAGE
     );
 
@@ -294,13 +373,13 @@ fn entry_size_decompression_caps_and_error_classification() {
         flate2::Compression::default(),
     ));
     let mut h = tar::Header::new_gnu();
-    h.set_size(MAX_TAR_GZ_DECOMPRESSED_BYTES + 1);
+    h.set_size(MAX_TAR_DECOMPRESSED_BYTES + 1);
     h.set_entry_type(tar::EntryType::Regular);
     h.set_mode(0o644);
     b.append_data(
         &mut h,
         "big.bin",
-        std::io::repeat(0).take(MAX_TAR_GZ_DECOMPRESSED_BYTES + 1),
+        std::io::repeat(0).take(MAX_TAR_DECOMPRESSED_BYTES + 1),
     )
     .expect("app");
     b.into_inner().expect("in").finish().expect("fin");

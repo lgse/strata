@@ -186,7 +186,12 @@ impl FsOps for Scoped {
                         scope.reported(path, scope.cached(stat, force_sync))
                     })
             }
-            None => System.stat(at, force_sync),
+            None => System.stat(at, force_sync).map(|mut stat| {
+                if let Some(device) = own_device_at(at.dir, at.name) {
+                    stat.identity.device = device;
+                }
+                stat
+            }),
         }
     }
 

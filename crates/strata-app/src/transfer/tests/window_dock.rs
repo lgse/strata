@@ -400,6 +400,7 @@ fn run_parked_tab_routing(mut host: Offscreen) {
                 root: root.join("to-delete"),
                 child: PathBuf::from("nested/blocked.txt"),
                 one_of_several: false,
+                permission_denied: false,
             }),
         },
     );

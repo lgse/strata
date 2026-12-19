@@ -19,9 +19,9 @@ pub(super) fn field<S: 'static>(
     let k = &look.kit;
     let access = cx.access;
     let active = state
-        .highlighted()
+        .highlighted_item()
         .filter(|_| editable)
-        .map_or_else(String::new, |i| super::option_key(&cx.key, i));
+        .map_or_else(String::new, |item| super::option_key(&cx.key, &item.id));
     let mut field = text_input(&state.edit, k.ty.ui)
         .single_line()
         .key(super::field_key(&cx.key))
@@ -129,9 +129,9 @@ pub(super) fn on_key(
             let mut polled = Polled::default();
             if st.step(delta) {
                 polled.changed = true;
-                if let Some(i) = st.highlighted() {
+                if let Some(item) = st.highlighted_item() {
                     st.mark_own_scroll();
-                    tx.scroll_into_view_in(results, super::option_key(key, i));
+                    tx.scroll_into_view_in(results, super::option_key(key, &item.id));
                 }
             }
             (polled, true)

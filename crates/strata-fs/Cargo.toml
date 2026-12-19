@@ -24,12 +24,15 @@ test-support = [
     "dep:strata-test-support",
     "strata-core/test-support",
     "strata-preview/test-support",
+    # Archive fixtures write xz streams.
+    "lzma-rust2/encoder",
 ]
 
 [dependencies]
 strata-core.workspace = true
 strata-preview.workspace = true
 strata-test-support = { workspace = true, optional = true }
+bzip2.workspace = true
 flate2.workspace = true
 frizbee.workspace = true
 futures-channel.workspace = true
@@ -40,6 +43,7 @@ glib.workspace = true
 ignore.workspace = true
 image.workspace = true
 libc.workspace = true
+lzma-rust2.workspace = true
 pango.workspace = true
 png.workspace = true
 ring.workspace = true
@@ -54,6 +58,7 @@ tracing.workspace = true
 unicode-normalization.workspace = true
 ureq.workspace = true
 zip.workspace = true
+zstd.workspace = true
 
 [build-dependencies]
 glib-build-tools = { workspace = true, optional = true }
@@ -63,4 +68,5 @@ strata-core = { workspace = true, features = ["test-support"] }
 strata-preview = { workspace = true, features = ["test-support"] }
 strata-test-support.workspace = true
 cairo-rs.workspace = true
+lzma-rust2 = { workspace = true, features = ["encoder"] }
 resvg.workspace = true

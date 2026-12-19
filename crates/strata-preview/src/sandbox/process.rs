@@ -21,13 +21,27 @@ const NAMESPACE_WAIT: Duration = Duration::from_secs(1);
 pub struct Renderer {
     pub(super) child: Child,
     pub(super) init: Option<rustix::fd::OwnedFd>,
+    namespace_reported: bool,
     /// Held open so bubblewrap's closing write to the info pipe cannot raise SIGPIPE.
     _info: Option<rustix::fd::OwnedFd>,
+    /// Holds bubblewrap's own startup errors too, but never the helper's stderr: bubblewrap
+    /// closes the info pipe inside the sandbox.
+    info_report: Vec<u8>,
 }
 
 impl Renderer {
     pub(super) fn id(&self) -> u32 {
         self.child.id()
+    }
+
+    pub(super) fn namespace_reported(&self) -> bool {
+        self.namespace_reported
+    }
+
+    pub(super) fn info_report(&self) -> String {
+        String::from_utf8_lossy(&self.info_report)
+            .trim_end()
+            .to_owned()
     }
 
     pub(super) fn stdout(&mut self) -> Option<std::process::ChildStdout> {
@@ -68,13 +82,18 @@ pub(super) fn spawn_renderer(command: &mut Command) -> io::Result<Renderer> {
     // Drops the parent's write end, or the pipe never reports bubblewrap's exit.
     command.stderr(Stdio::null());
     let child = spawned?;
-    let init = namespace_init(&info, &child).and_then(|pid| {
+    let mut report = Vec::new();
+    let namespace_pid = namespace_init(&info, &child, &mut report);
+    let namespace_reported = namespace_pid.is_some();
+    let init = namespace_pid.and_then(|pid| {
         rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).ok()
     });
     Ok(Renderer {
         child,
         init,
+        namespace_reported,
         _info: Some(info),
+        info_report: report,
     })
 }
 
@@ -123,19 +142,18 @@ fn poll_info(
     }
 }
 
-fn namespace_init(info: &rustix::fd::OwnedFd, child: &Child) -> Option<Pid> {
+fn namespace_init(info: &rustix::fd::OwnedFd, child: &Child, report: &mut Vec<u8>) -> Option<Pid> {
     let deadline = Instant::now() + NAMESPACE_WAIT;
     let bwrap = child_pidfd(child);
-    let mut report = Vec::new();
     loop {
-        if let Some(pid) = reported_init(&report) {
+        if let Some(pid) = reported_init(report) {
             return Some(pid);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() || report.len() > 4096 {
             return None;
         }
-        if let ControlFlow::Break(pid) = poll_info(info, bwrap.as_ref(), remaining, &mut report) {
+        if let ControlFlow::Break(pid) = poll_info(info, bwrap.as_ref(), remaining, report) {
             return pid;
         }
     }

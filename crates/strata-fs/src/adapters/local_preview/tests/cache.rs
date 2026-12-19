@@ -86,6 +86,7 @@ fn preview_cache_stores_evicts_lru_replaces_and_accounts_bytes() {
                 backend: MediaPreviewBackend::Software,
                 input_owner: None,
                 audio_only: false,
+                known_audio_duration_us: None,
             },
         },
     );
@@ -142,6 +143,45 @@ fn pdf_pages_beyond_first_skip_cache_and_evict_clears_first_page() {
         let _ = load_page(provider, context, &req, &[9; 16], true);
         provider.evict(&path);
         let _ = load_page(provider, context, &req, &[9; 16], false);
+        provider.evict(&path);
+    });
+}
+
+#[test]
+fn zoomed_image_renders_ask_for_their_edge_and_bypass_the_preview_cache() {
+    with_default_main_context(|provider, context| {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("photo.png");
+        fs::write(&path, b"\x89PNG\r\n\x1a\n").expect("png");
+        provider.evict(&path);
+
+        let mut req = preview_request(crate::model::Location::local(&path), "photo.png");
+        req.entry.modified_unix_seconds = crate::model::MetadataValue::Known(42);
+        let edge = crate::sandbox::ImageRenderEdge::new(1600);
+        let zoomed = PreviewRequest {
+            image_edge: Some(edge),
+            ..req.clone()
+        };
+        let shown = |events: &[PreviewEvent]| match events {
+            [PreviewEvent::Ready(p)] => match &p.content {
+                PreviewContent::Rasterized { png, .. } => png.clone(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        };
+        for _ in 0..2 {
+            let events =
+                load_until_first_event(provider, context, zoomed.clone(), move |_, op, _, _, _| {
+                    assert_eq!(op, ParseOperation::PreviewImageAt(edge));
+                    Ok(parse_output(vec![7; 32], 0, 0))
+                });
+            assert_eq!(shown(&events), vec![7; 32]);
+        }
+
+        for cached in [false, true] {
+            let events = load_page(provider, context, &req, &[9; 16], cached);
+            assert_eq!(shown(&events), vec![9; 16]);
+        }
         provider.evict(&path);
     });
 }

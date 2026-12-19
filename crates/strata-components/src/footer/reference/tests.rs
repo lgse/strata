@@ -81,6 +81,24 @@ fn search_folding_caching_routing_and_keymap_rows() {
     ] {
         assert_eq!(shown(&d, q, cat), want, "q={q:?}");
     }
+    let tr = ShortcutData {
+        sections: vec![Section {
+            title: "Sütun görünümünde gezinme".into(),
+            rows: vec![
+                Shortcut::new("Görünen kenar çubuğuna odaklan", Keys::one("İlk bölmede ←")),
+                Shortcut::new("Sıralama ölçütü", Keys::one("Ctrl+S")),
+            ],
+        }],
+        revision: 1,
+    };
+    for q in ["ilk bölme", "İLK", "sıralama", "SIRALAMA", "siralama"] {
+        assert_eq!(shown(&tr, q, None).len(), 1, "q={q:?}");
+    }
+    let txt = "İlk bölmede";
+    assert_eq!(
+        &txt[fold(txt).ranges(txt, &fold_query("ilk"))[0].clone()],
+        "İlk"
+    );
     let txt = "Größe ändern";
     assert_eq!(
         &txt[fold(txt).ranges(txt, &fold_query("ÄND"))[0].clone()],
@@ -431,9 +449,9 @@ fn mounted_live_scroll_paste_ime_large_text_pills_and_status_a11y() {
     assert_eq!(
         status(&lt),
         (
-            rune::accesskit::Role::Status,
+            rune::rune_a11y::Role::Status,
             None,
-            Some(rune::accesskit::Live::Polite)
+            Some(rune::rune_a11y::Live::Polite)
         )
     );
     for (q, want) in [

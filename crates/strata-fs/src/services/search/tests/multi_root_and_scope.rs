@@ -90,13 +90,7 @@ fn multi_root_ranking_dedup_budgets_missing_hidden_limit_and_drop() {
             && lit.iter().any(|i| i.path.starts_with(&fu))
     );
     drop(ls);
-    let dl = std::time::Instant::now() + Duration::from_secs(2);
-    while !matches!(
-        le.recv_timeout(Duration::from_millis(50)),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
-    ) {
-        assert!(std::time::Instant::now() < dl);
-    }
+    assert_worker_stopped(&le);
 }
 
 #[test]

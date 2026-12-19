@@ -25,7 +25,7 @@ if '--list' in args:
 if '-Z' in args and 'RUSTC_BOOTSTRAP' not in os.environ: sys.exit('nightly only')
 open(os.environ['RECORD'], 'a').write(json.dumps(dict(display=os.environ.get('DISPLAY'), selected=sel,
     wayland=os.environ.get('WAYLAND_DISPLAY'), bus=os.environ.get('DBUS_SESSION_BUS_ADDRESS'),
-    gtk_a11y=os.environ.get('GTK_A11Y'), bin_exe=os.environ.get('CARGO_BIN_EXE_strata'),
+    bin_exe=os.environ.get('CARGO_BIN_EXE_strata'),
     threads=next((a for a in args if a.startswith('--test-threads=')), None))) + '\\n')
 if os.environ.get('FAIL_TEST') in sel: print("thread 'x' panicked at src/fixture.rs:1:1:\\nboom"); sys.exit(101)
 if '--report-time' in args:
@@ -74,8 +74,8 @@ class QualityCiTests(unittest.TestCase):
         runs = [json.loads(l) for l in self.record.read_text().splitlines()]
         self.assertEqual(sorted(n for r in runs for n in r["selected"]), self.plan["binaries"][0]["tests"])
         for r in runs:
-            self.assertEqual((r["display"], r["wayland"], r["bus"], r["gtk_a11y"], r["threads"]),
-                             (None, "strata-test-no-wayland", "unix:path=/nonexistent/strata-test-no-bus", None, "--test-threads=1"))
+            self.assertEqual((r["display"], r["wayland"], r["bus"], r["threads"]),
+                             (None, "strata-test-no-wayland", "unix:path=/nonexistent/strata-test-no-bus", "--test-threads=1"))
         self.assertEqual(json.loads((self.reports / "shard-0.json").read_text())["binaries"][0]["passed"], ["a"])
         self.assertEqual(json.loads((self.reports / "shard-1.json").read_text())["binaries"][0]["ignored"], ["ignored"])
         names = ["a", *[f"t_{i}" for i in range(20)]]

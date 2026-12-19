@@ -6,8 +6,8 @@ use strata_core::model::FileEntry;
 use strata_desktop::keys::{
     Active, Binding, Key as DesktopKey, KeyPress, Map, Matcher, Modifiers,
     bindings::{
-        DOWN, ENTER, ESCAPE, ESCAPE_ANY_SHIFT, FIND_IN_PREVIEW, FIRST_ITEM, FOCUS_PREVIOUS,
-        LAST_ITEM, LEFT, PREVIEW, RIGHT, SPACE, UP,
+        DOWN, ENTER, ESCAPE, ESCAPE_ANY_SHIFT, EXTRACT_PICKED, FIND_IN_PREVIEW, FIRST_ITEM,
+        FOCUS_PREVIOUS, LAST_ITEM, LEFT, PDF_ZOOM_RESET, PREVIEW, RIGHT, SPACE, UP,
     },
 };
 
@@ -27,8 +27,31 @@ const RETURN_IGNORED: Modifiers = Modifiers::CONTROL_MASK
 /// 10xer's Shift+Tab: the keys go back to the listing, the drawer stays.
 pub(super) const TENXER_RETURN: Matcher = FOCUS_PREVIOUS.ignoring(RETURN_IGNORED);
 
+/// The key map's zoom reset on a focused picture or PDF, read ahead of the window's text size.
+const ZOOM_RESET: Action<App> = Action::new("preview-zoom-reset", reset_zoom)
+    .command(PDF_ZOOM_RESET)
+    .keys(&[Keys::at(
+        Stage::ZoomShortcut,
+        &[PDF_ZOOM_RESET.ignoring(Modifiers::empty())],
+    )
+    .when(in_zoomable)]);
+
+fn in_zoomable(app: &App, at: &Situation) -> bool {
+    app.preview
+        .viewer
+        .zoom_key()
+        .is_some_and(|key| at.within(key))
+}
+
+fn reset_zoom(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if !app.preview.viewer.reset_zoom(tx) {
+        return Outcome::Declined;
+    }
+    Outcome::Ran
+}
+
 pub(super) const COMMANDS: &[Action<App>] = &[
-    super::pdf::RESET,
+    ZOOM_RESET,
     super::transport::PLAY_PAUSE,
     super::transport::SEEK_BACK,
     super::transport::SEEK_FORWARD,
@@ -104,6 +127,13 @@ pub(super) const COMMANDS: &[Action<App>] = &[
             &[LEFT.ignoring(Modifiers::empty())],
         )
         .when(in_preview_body_outside_find)]),
+    Action::new("preview-extract-picked", extract_picked)
+        .command(EXTRACT_PICKED)
+        .keys(&[Keys::at(
+            Stage::PreviewNavigation,
+            &[EXTRACT_PICKED.ignoring(Modifiers::empty())],
+        )
+        .when(super::in_archive_tree)]),
     Action::new("preview-archive-first", archive_first)
         .command(FIRST_ITEM)
         .keys(&[Keys::at(
@@ -175,15 +205,19 @@ fn opens_archive_on_enter_in_columns(app: &App, at: &Situation) -> bool {
 }
 
 fn in_preview_outside_find(app: &App, at: &Situation) -> bool {
+    let in_drawer = at.within("preview") || app.preview.viewer.owns_plugin_focus(at.focused());
     app.preview.enabled
-        && at.within("preview")
+        && in_drawer
         && !app.preview.drawer.is_find_focused()
         && !app.preview.viewer.is_prompt_focused()
         && !app.preview.viewer.is_page_input_focused()
+        && !app.preview.viewer.is_plugin_text_focused()
 }
 
 fn in_tenxer_preview(app: &App, at: &Situation) -> bool {
-    let in_drawer = at.within("preview") || app.preview.viewer.is_prompt_focused();
+    let in_drawer = at.within("preview")
+        || app.preview.viewer.is_prompt_focused()
+        || app.preview.viewer.owns_plugin_focus(at.focused());
     shell::preferences(app).tenxer_mode && app.preview.enabled && in_drawer
 }
 
@@ -383,6 +417,8 @@ fn open_archive_in_columns(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outco
 }
 
 pub(super) fn enter_entry(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &mut Tx) {
+    // Entering a file shows it whatever the slot held: the shelf's drawer gives the slot up.
+    let _ = session::uncover(app, tx);
     app.preview.loader.focus_archive_on_ready = true;
     session::show(app, entry, depth, tx);
     let _ = focus_loaded_or_pending(app, tx);
@@ -394,7 +430,11 @@ fn focus_loaded_or_pending(app: &mut App, tx: &mut Tx) -> bool {
         return true;
     }
     if app.preview.viewer.can_focus() {
-        app.preview.drawer.focus_content();
+        if app.preview.drawer.is_suspended() {
+            app.preview.drawer.focus_content_when_shown(tx);
+        } else {
+            app.preview.drawer.focus_content();
+        }
         super::arm_focus_handoff(app, tx);
         return true;
     }
@@ -406,6 +446,11 @@ fn focus_loaded_or_pending(app: &mut App, tx: &mut Tx) -> bool {
     }
     if let Some(request_id) = app.preview.loader.current_request {
         app.preview.loader.focus_archive_request = Some(request_id);
+        app.preview.drawer.focus_content_when_shown(tx);
+        super::arm_focus_handoff(app, tx);
+        return true;
+    }
+    if app.preview.loader.defer_on_resume {
         app.preview.drawer.focus_content_when_shown(tx);
         super::arm_focus_handoff(app, tx);
         return true;
@@ -441,6 +486,11 @@ fn leave_preview(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     }
     super::return_to_files(app);
     tx.wake_after(std::time::Duration::ZERO);
+    Outcome::Ran
+}
+
+fn extract_picked(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
+    crate::archive::members::extract_to(app);
     Outcome::Ran
 }
 

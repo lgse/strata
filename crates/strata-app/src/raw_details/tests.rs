@@ -56,7 +56,7 @@ fn check_french(_: crate::host::offscreen::Offscreen) {
 
     let mut rt = make_rt(populated);
     rt.frame(1.0 / 60.0);
-    let tree = rt.accessibility_json();
+    let tree = crate::host::offscreen::snapshot_json(rt.accessibility_json());
     let names: Vec<_> = all(&tree, &|n| !text(n, "name").is_empty())
         .into_iter()
         .map(|n| text(n, "name"))

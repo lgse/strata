@@ -223,6 +223,7 @@ impl Live {
             return Err(Failure::Place(PlaceError::Changed));
         }
         let scope = tree.scopes.fetch_add(1, Ordering::Relaxed);
+        tree.track_created(scope);
         let made = Made {
             naming: self.naming,
             dir: Arc::new(dir),

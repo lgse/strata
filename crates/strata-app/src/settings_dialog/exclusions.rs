@@ -150,10 +150,10 @@ fn input_row(ctx: PageCtx<'_>, state: &ExclusionsState) -> El {
     let input = entry_surface(look, input);
 
     let browse = form_button(tr("Browse…"))
-        .on_press_tx(browse_folder)
+        .on_press(browse_folder)
         .build(kit);
     let add = form_button(tr("Add"))
-        .on_press_tx(|app: &mut App, _: &mut Tx| add_exclusion(app))
+        .on_press(|app: &mut App, _: &mut Tx| add_exclusion(app))
         .build(kit);
     let browse_btn = buttons::on_return(BROWSE_KEY, action_surface(look, browse));
     let add_btn = buttons::on_return(ADD_KEY, action_surface(look, add));
@@ -296,7 +296,7 @@ fn remove_button(look: &Look, idx: usize, item: &str) -> El {
                 .color(c.danger.icon)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             let item = target.clone();
             shell::saved(app).change(|s| s.search_exclusions.retain(|c| c != &item));
         });

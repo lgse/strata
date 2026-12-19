@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{
-    Anim, Cursor, Curve, Easing, El, PointerEvent, ScrollSource, TextStyle, Tx, WheelEvent, col,
-    el, icon, row, text,
+    Anim, Cursor, Curve, Easing, El, PointerButton, PointerEvent, ScrollSource, TextStyle, Tx,
+    WheelEvent, col, el, icon, row, text,
 };
 use strata_kit::icons::IconName;
 
@@ -12,6 +12,7 @@ use super::drops;
 use super::intent::{LocationIntent, Via};
 use super::state::COPIED_FOR;
 use crate::contract::dnd::DropHover;
+use crate::suggestions::pressed_inside;
 
 const RING: f32 = 1.0;
 /// GTK's `.breadcrumb` button: 5 px padding inside its 1 px border.
@@ -98,13 +99,22 @@ fn trail_content<S: 'static>(cx: &Ctx<'_, S>, viewport: &str) -> El {
             content = content.child(gap(cx, format!("gap-{i}")));
         }
     }
-    // Bare so a press there drags the window from the header.
+    // An observer leaves the space bare, so a drag from it still moves the window.
+    let (space_access, space_emit, space_text) =
+        (cx.access, cx.emit.clone(), cx.trail.text.clone());
     content = content.child(
         el().key(format!("{}-crumbs-space", cx.key))
             .grow(1.0)
             .min_w(look.space.xl)
             .h(cx.row())
-            .a11y_hidden(),
+            .a11y_hidden()
+            .on_any_press(move |s: &mut S, button, p, tx: &mut Tx| {
+                if button != PointerButton::Primary || !pressed_inside(&p) {
+                    return;
+                }
+                let polled = space_access(s).begin_space_edit(&space_text, p.window_x, p.window_y);
+                route(&space_emit, s, polled, tx);
+            }),
     );
     let access = cx.access;
     let reveal_key = viewport.to_owned();
@@ -253,7 +263,7 @@ fn ancestor_handlers<S: 'static>(cx: &Ctx<'_, S>, button: El, i: usize, id: &str
     let mut button = button
         .press_on_return()
         .on_hover_change(move |s: &mut S, over: bool, _: &mut Tx| access(s).hover_crumb(i, over))
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             emit(
                 s,
                 LocationIntent::Open {
@@ -313,7 +323,7 @@ fn copy_path_button<S: 'static>(cx: &Ctx<'_, S>, fade: Anim) -> El {
         .focus_ring(RING, 0.0, k.c.border_focus)
         .group_opacity(rest, 1.0)
         .opacity_motion(fade)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             access(s).show_copied(tx.clock());
             // A window at rest polls only at the wakes it asked for.
             tx.wake_at(tx.clock() + COPIED_FOR);
@@ -358,7 +368,7 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
         .gap(look.space.xxs)
         .items_center()
         .cursor(Cursor::Pointer)
-        .on_press_tx(opens_the_entry(cx));
+        .on_press(opens_the_entry(cx));
     let max_w = current_max_width(cx, n);
     if let Some(max_w) = max_w {
         name = name.max_w(max_w).min_w(0.0);

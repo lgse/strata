@@ -2,7 +2,7 @@
 
 use std::{
     cell::OnceCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::{Path, PathBuf},
@@ -30,7 +30,7 @@ use super::{
     names::numbered_names,
     native_fs::{open_local_parent_directory, os_error_detail},
     operation_error_summary, operation_handle,
-    placement::{self, PlaceError},
+    placement::{self, AsideFs, OpsFs, PlaceEntry, PlaceError, PlacementFs},
     placement_reason,
     release::{self, ActiveOperation},
     run_blocking,
@@ -45,8 +45,8 @@ use crate::{
         hidden_names::{Leftover, classify, foreign_leftover},
     },
     services::{
-        Holder, KeptCause, KeptItem, LeftoverInside, LoadHandle, OperationEvent, RecoverRequest,
-        RenameCause, RenamedItem, ReviewedLeftover, TransferReport,
+        Holder, InodeNumbers, KeptCause, KeptItem, LeftoverInside, LoadHandle, OperationEvent,
+        RecoverRequest, RenameCause, RenamedItem, ReviewedLeftover, TransferReport,
     },
 };
 
@@ -54,7 +54,47 @@ const LINGERS: Duration = Duration::from_secs(2);
 const PROBES_STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 const REVIEWED_ENTRIES: usize = 1_000;
 
-static SWEPT: LazyLock<Mutex<HashSet<(PathBuf, OsString)>>> = LazyLock::new(Mutex::default);
+#[derive(Clone, Copy)]
+pub(super) enum SweepProbeOutcome {
+    Done,
+    Young { stale_at: SystemTime },
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum ProbeSlot {
+    #[default]
+    Fresh,
+    InFlight,
+    YoungUntil(SystemTime),
+    Done,
+}
+
+impl ProbeSlot {
+    fn claim(&mut self, now: SystemTime) -> Option<Self> {
+        let previous = *self;
+        match previous {
+            Self::Fresh => {
+                *self = Self::InFlight;
+                Some(previous)
+            }
+            Self::YoungUntil(stale_at) if now > stale_at => {
+                *self = Self::InFlight;
+                Some(previous)
+            }
+            Self::InFlight | Self::YoungUntil(_) | Self::Done => None,
+        }
+    }
+
+    fn finish(&mut self, outcome: SweepProbeOutcome) {
+        *self = match outcome {
+            SweepProbeOutcome::Done => Self::Done,
+            SweepProbeOutcome::Young { stale_at } => Self::YoungUntil(stale_at),
+        };
+    }
+}
+
+static SWEPT: LazyLock<Mutex<HashMap<(PathBuf, OsString), ProbeSlot>>> =
+    LazyLock::new(Mutex::default);
 
 #[derive(Clone, Default)]
 pub(crate) struct Deadline {
@@ -102,6 +142,9 @@ pub(super) fn remove_folder(
     stopped: &dyn Fn() -> bool,
     unchanged: &dyn Fn() -> bool,
 ) -> Result<(), Refused> {
+    if stopped() {
+        return Err(Refused::Stopped(Errno::CANCELED));
+    }
     let mut wait = None;
     let mut at_once = false;
     loop {
@@ -113,7 +156,11 @@ pub(super) fn remove_folder(
             return Err(Refused::Os(errno));
         };
         at_once = held.emptied && !at_once;
-        if !at_once {
+        if at_once {
+            if stopped() {
+                return Err(Refused::Stopped(errno));
+            }
+        } else {
             let wait = wait.get_or_insert_with(|| deadline.wait(held.budget));
             match wait.pause(stopped) {
                 Pause::Retry => {}
@@ -289,6 +336,53 @@ pub(super) fn start_recovery(
     operation_handle(cancellable)
 }
 
+pub(super) struct PutSource<'a, 'd, D: Copy> {
+    pub entry: PlaceEntry<'a, D>,
+    pub stat: &'d EntryStat,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum PutOutcome<N> {
+    Restored,
+    Renamed(N),
+    Failed(PlaceError),
+}
+
+pub(super) fn put_item_with<F: AsideFs, N: AsRef<OsStr>>(
+    fs: &F,
+    source: PutSource<'_, '_, F::Dir<'_>>,
+    to: PlaceEntry<'_, F::Dir<'_>>,
+    numbered: impl IntoIterator<Item = N>,
+) -> PutOutcome<N> {
+    let place = |name: &OsStr| {
+        placement::place_back_with(
+            fs,
+            source.entry,
+            PlaceEntry::new(to.dir, name),
+            (source.stat.identity, source.stat.kept_attributes()),
+        )
+    };
+    match place(to.name) {
+        Ok(_) => return PutOutcome::Restored,
+        Err(PlaceError::Exists) if same_inode_with(fs, source.entry, to) => {
+            return match fs.unlink(source.entry, AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT) => PutOutcome::Restored,
+                Err(error) => PutOutcome::Failed(PlaceError::Io(error)),
+            };
+        }
+        Err(PlaceError::Exists) => {}
+        Err(error) => return PutOutcome::Failed(error),
+    }
+    for name in numbered {
+        match place(name.as_ref()) {
+            Ok(_) => return PutOutcome::Renamed(name),
+            Err(PlaceError::Exists) => {}
+            Err(error) => return PutOutcome::Failed(error),
+        }
+    }
+    PutOutcome::Failed(PlaceError::Exists)
+}
+
 #[derive(Default)]
 pub(super) struct Recovered {
     pub restored: Vec<Location>,
@@ -327,10 +421,8 @@ pub(super) fn recover(
     };
     let destination = Destination::Folder(folder.as_fd());
     recovery.empty(&held, names, &destination, Path::new(""), mirrors);
-    if !stopped() {
-        recovery.recovered.removed =
-            recovery.remove(Entry::new(&folder, name), &held, Path::new(""), 0);
-    }
+    recovery.recovered.removed =
+        recovery.remove(Entry::new(&folder, name), &held, Path::new(""), 0);
     Ok(recovery.recovered)
 }
 
@@ -435,51 +527,35 @@ impl Recovery<'_> {
             opened: OnceCell::new(),
         };
         self.empty(&held, names, &destination, relative, true);
-        if !(self.stopped)() {
-            self.remove(mirror, &held, relative, reported);
-        }
+        self.remove(mirror, &held, relative, reported);
     }
 
     fn put(&mut self, from: Entry<'_>, stat: &EntryStat, to: Entry<'_>, relative: &Path) {
         let fs = self.fs;
         let requested = relative.join(to.name);
-        let place = |name: &OsStr| {
-            placement::place_back(
-                fs,
-                from,
-                Entry { dir: to.dir, name },
-                stat.identity,
-                stat.kept_attributes(),
-            )
-        };
-        match place(to.name) {
-            Ok(_) => return self.restored(&requested),
-            Err(PlaceError::Exists) if same_inode(fs, from, to) => {
-                return match fs.unlink(from, AtFlags::empty()) {
-                    Ok(()) | Err(Errno::NOENT) => self.restored(&requested),
-                    Err(error) => self.failed(&requested, PlaceError::Io(error), to.dir),
-                };
-            }
-            Err(PlaceError::Exists) => {}
-            Err(error) => return self.failed(&requested, error, to.dir),
-        }
         let limit = name_limit(fs, to.dir);
-        for name in numbered_names(to.name, stat.is_directory(), limit) {
-            match place(&name) {
-                Ok(_) => {
-                    let saved = relative.join(&name);
-                    self.recovered.report.renamed.push(RenamedItem {
-                        requested: Location::local(self.root.join(&requested)),
-                        saved_as: Location::local(self.root.join(&saved)),
-                        cause: RenameCause::Taken,
-                    });
-                    return self.restored(&saved);
-                }
-                Err(PlaceError::Exists) => {}
-                Err(error) => return self.failed(&requested, error, to.dir),
+        let source = PutSource {
+            entry: from.into(),
+            stat,
+        };
+        match put_item_with(
+            &OpsFs(fs),
+            source,
+            to.into(),
+            numbered_names(to.name, stat.is_directory(), limit),
+        ) {
+            PutOutcome::Restored => self.restored(&requested),
+            PutOutcome::Renamed(name) => {
+                let saved = relative.join(&name);
+                self.recovered.report.renamed.push(RenamedItem {
+                    requested: Location::local(self.root.join(&requested)),
+                    saved_as: Location::local(self.root.join(&saved)),
+                    cause: RenameCause::Taken,
+                });
+                self.restored(&saved);
             }
+            PutOutcome::Failed(error) => self.failed(&requested, error, to.dir),
         }
-        self.failed(&requested, PlaceError::Exists, to.dir);
     }
 
     fn remove(
@@ -494,7 +570,16 @@ impl Recovery<'_> {
         let refused = match removed {
             Ok(()) | Err(Refused::Os(Errno::NOENT)) => return true,
             Err(Refused::Os(Errno::NOTEMPTY | Errno::EXIST) | Refused::Changed(_)) => return false,
-            Err(Refused::Stopped(_)) => return false,
+            Err(Refused::Stopped(_)) => {
+                // What was left inside is reported already; the folder counts only when the
+                // stop came after it was emptied.
+                if self.reported() == reported {
+                    self.recovered
+                        .not_attempted
+                        .push(Location::local(self.inside(relative)));
+                }
+                return false;
+            }
             Err(refused) => refused,
         };
         let cause = match refused {
@@ -577,8 +662,16 @@ fn listed(fs: &dyn FsOps, held: &OwnedFd) -> Result<Vec<OsString>, Errno> {
     Ok(names)
 }
 
-fn same_inode(fs: &dyn FsOps, aside: Entry<'_>, named: Entry<'_>) -> bool {
-    let (Ok(aside), Ok(named)) = (fs.stat(aside, false), fs.stat(named, false)) else {
+fn same_inode_with<F: PlacementFs>(
+    fs: &F,
+    aside: PlaceEntry<'_, F::Dir<'_>>,
+    named: PlaceEntry<'_, F::Dir<'_>>,
+) -> bool {
+    let traits = fs.identity_at(named.dir);
+    if traits.numbers != InodeNumbers::Kept || traits.made_up_births {
+        return false;
+    }
+    let (Ok(aside), Ok(named)) = (fs.stat(aside, true), fs.stat(named, true)) else {
         return false;
     };
     !aside.is_directory()
@@ -626,14 +719,55 @@ pub(super) fn start_sweep(folder: &Location, names: &[OsString]) {
     ));
 }
 
+pub(super) fn sweep_claimed_probe_with<F: PlacementFs>(
+    fs: &F,
+    entry: PlaceEntry<'_, F::Dir<'_>>,
+    now: SystemTime,
+    on_answer: &mut dyn FnMut(&Result<(), Errno>),
+) -> SweepProbeOutcome {
+    let stat = fs.stat(entry, true);
+    on_answer(&stat.as_ref().map(|_| ()).map_err(|&error| error));
+    let Ok(stat) = stat else {
+        return SweepProbeOutcome::Done;
+    };
+    let flags = match stat.kind {
+        FileType::RegularFile if stat.size == 0 => AtFlags::empty(),
+        FileType::Directory => AtFlags::REMOVEDIR,
+        _ => return SweepProbeOutcome::Done,
+    };
+    let (seconds, nanoseconds) = stat.mtime;
+    let modified = u64::try_from(seconds)
+        .ok()
+        .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::new(seconds, nanoseconds)));
+    let stale = modified
+        .and_then(|modified| now.duration_since(modified).ok())
+        .is_some_and(|age| age > PROBES_STALE_AFTER);
+    if stale {
+        on_answer(&fs.unlink(entry, flags));
+        SweepProbeOutcome::Done
+    } else if let Some(stale_at) = modified.and_then(|m| m.checked_add(PROBES_STALE_AFTER)) {
+        SweepProbeOutcome::Young { stale_at }
+    } else {
+        SweepProbeOutcome::Done
+    }
+}
+
 pub(super) fn sweep_probes(fs: &dyn FsOps, folder: &Path, names: &[OsString], progress: &Progress) {
-    let claimed: Vec<_> = {
+    let now = now();
+    let claimed: Vec<(&OsString, ProbeSlot)> = {
         let mut swept = SWEPT.lock().unwrap_or_else(|poison| poison.into_inner());
         names
             .iter()
-            .filter(|name| {
-                classify(name) == Some(Leftover::Probe)
-                    && swept.insert((folder.to_path_buf(), (*name).clone()))
+            .filter_map(|name| {
+                if classify(name) != Some(Leftover::Probe) {
+                    return None;
+                }
+                let key = (folder.to_path_buf(), name.clone());
+                let mut slot = swept.get(&key).copied().unwrap_or_default();
+                slot.claim(now).map(|previous| {
+                    swept.insert(key, slot);
+                    (name, previous)
+                })
             })
             .collect()
     };
@@ -641,30 +775,25 @@ pub(super) fn sweep_probes(fs: &dyn FsOps, folder: &Path, names: &[OsString], pr
         return;
     }
     let Ok(dir) = open_local_parent_directory(folder) else {
+        let mut swept = SWEPT.lock().unwrap_or_else(|poison| poison.into_inner());
+        for (name, previous) in claimed {
+            let key = (folder.to_path_buf(), name.clone());
+            if previous == ProbeSlot::Fresh {
+                swept.remove(&key);
+            } else {
+                swept.insert(key, previous);
+            }
+        }
         return;
     };
     progress.beat();
-    let now = now();
-    for name in claimed {
-        let entry = Entry::new(&dir, name);
-        let stat = fs.stat(entry, false);
-        progress.answered(&stat);
-        let Ok(stat) = stat else {
-            continue;
-        };
-        let flags = match stat.kind {
-            FileType::RegularFile if stat.size == 0 => AtFlags::empty(),
-            FileType::Directory => AtFlags::REMOVEDIR,
-            _ => continue,
-        };
-        let (seconds, nanoseconds) = stat.mtime;
-        let stale = u64::try_from(seconds)
-            .ok()
-            .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::new(seconds, nanoseconds)))
-            .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age > PROBES_STALE_AFTER);
-        if stale {
-            progress.answered(&fs.unlink(entry, flags));
+    let ops = OpsFs(fs);
+    for (name, _) in claimed {
+        let entry = PlaceEntry::new(dir.as_fd(), name.as_os_str());
+        let outcome = sweep_claimed_probe_with(&ops, entry, now, &mut |res| progress.answered(res));
+        let mut swept = SWEPT.lock().unwrap_or_else(|poison| poison.into_inner());
+        if let Some(slot) = swept.get_mut(&(folder.to_path_buf(), name.clone())) {
+            slot.finish(outcome);
         }
     }
 }

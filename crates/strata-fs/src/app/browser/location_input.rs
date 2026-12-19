@@ -18,33 +18,81 @@ mod uri;
 pub(super) use shorthand::unsupported_shorthand_message;
 use uri::{is_uri_like, location_from_uri, virtual_root};
 
+pub const UNSUPPORTED_HOME_SHORTHAND: &str =
+    "Only ~ and ~/ paths are supported for the current user's home directory.";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ParsedLocationInput {
+    pub location: Location,
+    /// The local path was written with a trailing `/` or `/.`, which normalization drops.
+    pub trailing_slash: bool,
+}
+
 /// A relative path resolves against the native folder `base`.
 pub(super) fn location_from_input(
     input: &str,
     base: Option<&Path>,
 ) -> Result<Location, LocationValidationError> {
-    location_from_input_with_home(input, base, &glib::home_dir())
+    parse_location_input(input, base).map(|parsed| parsed.location)
 }
 
-/// Reads pasted text as a terminal or Copy path would have written it: one layer of
-/// quotes, shell escapes, and `file://` URIs name the same location as the plain path.
+#[cfg(test)]
 pub(super) fn location_from_input_with_home(
     input: &str,
     base: Option<&Path>,
     home: &Path,
 ) -> Result<Location, LocationValidationError> {
+    parse_location_input_with_home(input, base, home).map(|parsed| parsed.location)
+}
+
+pub fn parse_location_input(
+    input: &str,
+    base: Option<&Path>,
+) -> Result<ParsedLocationInput, LocationValidationError> {
+    parse_location_input_with_home(input, base, &glib::home_dir())
+}
+
+/// Reads pasted text as a terminal or Copy path would have written it: one layer of
+/// quotes, shell escapes, and `file://` URIs name the same location as the plain path.
+pub(super) fn parse_location_input_with_home(
+    input: &str,
+    base: Option<&Path>,
+    home: &Path,
+) -> Result<ParsedLocationInput, LocationValidationError> {
     if let Some(uri) = typed_location_uri(input) {
         return location_from_uri(uri);
     }
-    let path = typed_path(input);
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(LocationValidationError::Empty);
+    }
+    if let Some(message) = unsupported_shorthand_message(trimmed) {
+        return Err(LocationValidationError::UnsupportedShorthand(message));
+    }
+    let path = typed_path(trimmed);
     if path.as_os_str().is_empty() {
         return Err(LocationValidationError::Empty);
     }
     if let Some(message) = path.to_str().and_then(unsupported_shorthand_message) {
         return Err(LocationValidationError::UnsupportedShorthand(message));
     }
+    let trailing_slash = has_trailing_directory_marker(&path);
     let resolved = resolved_local_path(path, base, home)?;
-    Ok(Location::local(lexically_normalized(&resolved)))
+    Ok(ParsedLocationInput {
+        location: Location::local(lexically_normalized(&resolved)),
+        trailing_slash,
+    })
+}
+
+pub(super) fn has_trailing_directory_marker(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_bytes();
+    bytes.ends_with(b"/") || bytes.ends_with(b"/.")
+}
+
+/// Whether `input` is a path rather than a single name: it holds a literal `/` or spells
+/// `~`. An escape that only decodes to `/`, as in `$'\x2f'`, does not make it one.
+pub fn is_path_like_input(input: &str) -> bool {
+    input.contains('/') || typed_path(input).as_os_str() == "~"
 }
 
 fn resolved_local_path(
@@ -62,7 +110,7 @@ fn resolved_local_path(
     }
     if bytes.starts_with(b"~") {
         return Err(LocationValidationError::UnsupportedShorthand(
-            "Only ~ and ~/ paths are supported for the current user's home directory.",
+            UNSUPPORTED_HOME_SHORTHAND,
         ));
     }
     Ok(match base.filter(|_| path.is_relative()) {

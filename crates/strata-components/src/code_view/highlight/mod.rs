@@ -21,10 +21,11 @@ use rune::{Color, Span, Waker};
 use syntect::highlighting::Theme;
 
 pub use blocks::CodeBlocks;
+pub(crate) use detect::syntaxes;
 
 /// Number of bundled syntax definitions loaded for code previews.
 pub fn language_count() -> usize {
-    detect::syntaxes().map_or(0, |set| set.syntaxes().len())
+    syntaxes().map_or(0, detect::Syntaxes::len)
 }
 
 use engine::{LineTokens, Lines, OpenArgs, Reply};

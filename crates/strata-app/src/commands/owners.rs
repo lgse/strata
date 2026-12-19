@@ -133,12 +133,27 @@ impl Situation {
             .is_some_and(|path| path.split('/').any(|seg| key_within_part(seg, part)))
     }
 
+    /// Whether the keyboard is in a pane beside the files, the preview or the shelf: commands
+    /// that act on the listing do not run from there.
+    pub(crate) fn beside_files(&self) -> bool {
+        self.within("preview") || self.within(crate::shelf::PART)
+    }
+
     pub(crate) fn in_top_bar(&self) -> bool {
         self.within("header") || self.within("location")
     }
 
     pub(super) fn typing(&self) -> bool {
         self.text() || matches!(self.holds(), Some(Holds::Menu | Holds::Popover))
+    }
+
+    /// Chords arm only from the listing or a preview body; a press anywhere else cancels them.
+    pub(super) fn keeps_armed_chord(&self) -> bool {
+        self.holds().is_none()
+            && (self.in_view()
+                || self.nowhere()
+                || (self.within("preview") && !crate::preview::is_control_focus(self))
+                || self.focused() == Some(strata_components::shelf_drawer::LIST_KEY))
     }
 }
 

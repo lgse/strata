@@ -89,11 +89,13 @@ mod media_promotion;
 mod media_tenxer;
 mod model;
 mod pdf;
+mod plugins;
 mod provider;
 mod relative_date;
 mod route;
 mod text_polish;
 mod unavailable_message;
+mod zoom;
 
 fn upd(h: &mut Offscreen, f: impl FnOnce(&mut App, &mut Tx)) {
     h.runtime().update(f);
@@ -207,12 +209,16 @@ fn element_center(h: &mut Offscreen, k: &str) -> (f32, f32) {
     (x + w * 0.5, y + hh * 0.5)
 }
 fn click_at(h: &mut Offscreen, x: f32, y: f32) {
+    click_while_playing(h, x, y);
+    while h.turn() {}
+}
+/// Does not wait for the window to go quiet, which a playing clip may never let it do.
+fn click_while_playing(h: &mut Offscreen, x: f32, y: f32) {
     let rt = h.runtime();
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     h.turn();
     h.runtime().pointer_up(x, y);
-    while h.turn() {}
 }
 fn click_key(h: &mut Offscreen, k: &str) {
     let (x, y) = element_center(h, k);
@@ -290,6 +296,7 @@ fn sandboxed_media(path: PathBuf, audio_only: bool) -> SandboxedMedia {
         backend: MediaPreviewBackend::Software,
         input_owner: None,
         audio_only,
+        known_audio_duration_us: None,
     }
 }
 fn sandboxed(path: PathBuf, audio_only: bool) -> PreviewContent {
@@ -577,7 +584,7 @@ fn run_doc_sheet_and_image(mut h: Offscreen) {
         .nodes
         .iter()
         .find(|(_, n)| {
-            n.role() == rune::accesskit::Role::Image
+            n.role() == rune::rune_a11y::Role::Image
                 && n.author_id() == Some("preview-image-picture")
         })
         .and_then(|(_, n)| n.description().map(str::to_owned));
@@ -589,8 +596,12 @@ fn run_doc_sheet_and_image(mut h: Offscreen) {
     focus_view(&mut h);
     key(&mut h, Key::Right);
     assert_eq!(focused_key(&h).as_deref(), Some("preview-image-picture"));
+    // The padding under the picture is the preview's own background, where a marquee starts.
     let slot = el_rect(&mut h, "preview-slot");
-    let (x, y) = (slot[0] + slot[2] - 24.0, slot[1] + slot[3] - 24.0);
+    let (x, y) = (
+        slot[0] + slot[2] / 2.0,
+        slot[1] + slot[3] - h.app().look.space.lg / 2.0,
+    );
     click_at(&mut h, x, y);
     assert_eq!(focused_key(&h).as_deref(), Some("preview-image-picture"));
     h.runtime().pointer_down(x, y);

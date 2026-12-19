@@ -11,9 +11,11 @@
     "ko": "항목 %{count}개",
     "vi": "%{count} mục",
     "it": "%{count} elemento",
+    "tr": "%{count} öğe",
     "ru": "%{count} элемент",
     "zh-CN": "%{count} 个项目",
-    "zh-TW": "%{count} 個項目"
+    "zh-TW": "%{count} 個項目",
+    "pl": "%{count} element"
   },
   "counts.items.other": {
     "en": "%{count} items",
@@ -26,9 +28,11 @@
     "ko": "항목 %{count}개",
     "vi": "%{count} mục",
     "it": "%{count} elementi",
+    "tr": "%{count} öğe",
     "ru": "%{count} элементов",
     "zh-CN": "%{count} 个项目",
-    "zh-TW": "%{count} 個項目"
+    "zh-TW": "%{count} 個項目",
+    "pl": "%{count} elementów"
   },
   "counts.items.few": {
     "en": "%{count} items",
@@ -41,9 +45,11 @@
     "ko": "항목 %{count}개",
     "vi": "%{count} mục",
     "it": "%{count} elementi",
+    "tr": "%{count} öğe",
     "ru": "%{count} элемента",
     "zh-CN": "%{count} 个项目",
-    "zh-TW": "%{count} 個項目"
+    "zh-TW": "%{count} 個項目",
+    "pl": "%{count} elementy"
   },
   "counts.items.many": {
     "en": "%{count} items",
@@ -56,9 +62,11 @@
     "ko": "항목 %{count}개",
     "vi": "%{count} mục",
     "it": "%{count} elementi",
+    "tr": "%{count} öğe",
     "ru": "%{count} элементов",
     "zh-CN": "%{count} 个项目",
-    "zh-TW": "%{count} 個項目"
+    "zh-TW": "%{count} 個項目",
+    "pl": "%{count} elementów"
   },
   "counts.files.one": {
     "en": "%{count} file",
@@ -71,9 +79,11 @@
     "ko": "파일 %{count}개",
     "vi": "%{count} tệp",
     "it": "%{count} file",
+    "tr": "%{count} dosya",
     "ru": "%{count} файл",
     "zh-CN": "%{count} 个文件",
-    "zh-TW": "%{count} 個檔案"
+    "zh-TW": "%{count} 個檔案",
+    "pl": "%{count} plik"
   },
   "counts.files.other": {
     "en": "%{count} files",
@@ -86,9 +96,11 @@
     "ko": "파일 %{count}개",
     "vi": "%{count} tệp",
     "it": "%{count} file",
+    "tr": "%{count} dosya",
     "ru": "%{count} файлов",
     "zh-CN": "%{count} 个文件",
-    "zh-TW": "%{count} 個檔案"
+    "zh-TW": "%{count} 個檔案",
+    "pl": "%{count} plików"
   },
   "counts.files.few": {
     "en": "%{count} files",
@@ -101,9 +113,11 @@
     "ko": "파일 %{count}개",
     "vi": "%{count} tệp",
     "it": "%{count} file",
+    "tr": "%{count} dosya",
     "ru": "%{count} файла",
     "zh-CN": "%{count} 个文件",
-    "zh-TW": "%{count} 個檔案"
+    "zh-TW": "%{count} 個檔案",
+    "pl": "%{count} pliki"
   },
   "counts.files.many": {
     "en": "%{count} files",
@@ -116,9 +130,11 @@
     "ko": "파일 %{count}개",
     "vi": "%{count} tệp",
     "it": "%{count} file",
+    "tr": "%{count} dosya",
     "ru": "%{count} файлов",
     "zh-CN": "%{count} 个文件",
-    "zh-TW": "%{count} 個檔案"
+    "zh-TW": "%{count} 個檔案",
+    "pl": "%{count} plików"
   },
   "counts.folders.one": {
     "en": "%{count} folder",
@@ -131,9 +147,11 @@
     "ko": "폴더 %{count}개",
     "vi": "%{count} thư mục",
     "it": "%{count} cartella",
+    "tr": "%{count} klasör",
     "ru": "%{count} папка",
     "zh-CN": "%{count} 个文件夹",
-    "zh-TW": "%{count} 個資料夾"
+    "zh-TW": "%{count} 個資料夾",
+    "pl": "%{count} folder"
   },
   "counts.folders.other": {
     "en": "%{count} folders",
@@ -146,9 +164,11 @@
     "ko": "폴더 %{count}개",
     "vi": "%{count} thư mục",
     "it": "%{count} cartelle",
+    "tr": "%{count} klasör",
     "ru": "%{count} папок",
     "zh-CN": "%{count} 个文件夹",
-    "zh-TW": "%{count} 個資料夾"
+    "zh-TW": "%{count} 個資料夾",
+    "pl": "%{count} folderów"
   },
   "counts.folders.few": {
     "en": "%{count} folders",
@@ -161,9 +181,11 @@
     "ko": "폴더 %{count}개",
     "vi": "%{count} thư mục",
     "it": "%{count} cartelle",
+    "tr": "%{count} klasör",
     "ru": "%{count} папки",
     "zh-CN": "%{count} 个文件夹",
-    "zh-TW": "%{count} 個資料夾"
+    "zh-TW": "%{count} 個資料夾",
+    "pl": "%{count} foldery"
   },
   "counts.folders.many": {
     "en": "%{count} folders",
@@ -176,9 +198,11 @@
     "ko": "폴더 %{count}개",
     "vi": "%{count} thư mục",
     "it": "%{count} cartelle",
+    "tr": "%{count} klasör",
     "ru": "%{count} папок",
     "zh-CN": "%{count} 个文件夹",
-    "zh-TW": "%{count} 個資料夾"
+    "zh-TW": "%{count} 個資料夾",
+    "pl": "%{count} folderów"
   },
   "%{items} selected": {
     "en": "%{items} selected",
@@ -191,9 +215,11 @@
     "ko": "%{items} 선택됨",
     "vi": "Đã chọn %{items}",
     "it": "Selezione: %{items}",
+    "tr": "%{items} seçili",
     "ru": "Выбрано: %{items}",
     "zh-CN": "已选择 %{items}",
-    "zh-TW": "已選擇 %{items}"
+    "zh-TW": "已選擇 %{items}",
+    "pl": "Wybrano: %{items}"
   },
   "%{files}, %{folders}": {
     "en": "%{files}, %{folders}",
@@ -206,9 +232,11 @@
     "ko": "%{files}, %{folders}",
     "vi": "%{files}, %{folders}",
     "it": "%{files}, %{folders}",
+    "tr": "%{files}, %{folders}",
     "ru": "%{files}, %{folders}",
     "zh-CN": "%{files}、%{folders}",
-    "zh-TW": "%{files}、%{folders}"
+    "zh-TW": "%{files}、%{folders}",
+    "pl": "%{files}, %{folders}"
   },
   "%{count}m ago": {
     "en": "%{count}m ago",
@@ -221,9 +249,11 @@
     "ko": "%{count}분 전",
     "vi": "%{count} phút trước",
     "it": "%{count} min fa",
+    "tr": "%{count} dk önce",
     "ru": "%{count} мин. назад",
     "zh-CN": "%{count} 分钟前",
-    "zh-TW": "%{count} 分鐘前"
+    "zh-TW": "%{count} 分鐘前",
+    "pl": "%{count} min temu"
   },
   "%{count}h ago": {
     "en": "%{count}h ago",
@@ -236,9 +266,11 @@
     "ko": "%{count}시간 전",
     "vi": "%{count} giờ trước",
     "it": "%{count} h fa",
+    "tr": "%{count} sa önce",
     "ru": "%{count} ч назад",
     "zh-CN": "%{count} 小时前",
-    "zh-TW": "%{count} 小時前"
+    "zh-TW": "%{count} 小時前",
+    "pl": "%{count} godz. temu"
   },
   "%{count}w ago": {
     "en": "%{count}w ago",
@@ -251,9 +283,11 @@
     "ko": "%{count}주 전",
     "vi": "%{count} tuần trước",
     "it": "%{count} sett. fa",
+    "tr": "%{count} hafta önce",
     "ru": "%{count} нед. назад",
     "zh-CN": "%{count} 周前",
-    "zh-TW": "%{count} 週前"
+    "zh-TW": "%{count} 週前",
+    "pl": "%{count} tyg. temu"
   },
   "counts.more_items.one": {
     "en": "… and %{count} more item",
@@ -266,9 +300,11 @@
     "ko": "… 외 %{count}개 항목",
     "vi": "… và %{count} mục khác",
     "it": "… e %{count} altro elemento",
+    "tr": "… ve %{count} öğe daha",
     "ru": "… и ещё %{count} элемент",
     "zh-CN": "… 还有 %{count} 个项目",
-    "zh-TW": "… 還有 %{count} 個項目"
+    "zh-TW": "… 還有 %{count} 個項目",
+    "pl": "… i jeszcze %{count} element"
   },
   "counts.more_items.other": {
     "en": "… and %{count} more items",
@@ -281,9 +317,11 @@
     "ko": "… 외 %{count}개 항목",
     "vi": "… và %{count} mục khác",
     "it": "… e %{count} altri elementi",
+    "tr": "… ve %{count} öğe daha",
     "ru": "… и ещё %{count} элементов",
     "zh-CN": "… 还有 %{count} 个项目",
-    "zh-TW": "… 還有 %{count} 個項目"
+    "zh-TW": "… 還有 %{count} 個項目",
+    "pl": "… i jeszcze %{count} elementów"
   },
   "counts.more_items.few": {
     "en": "… and %{count} more items",
@@ -296,9 +334,11 @@
     "ko": "… 외 %{count}개 항목",
     "vi": "… và %{count} mục khác",
     "it": "… e %{count} altri elementi",
+    "tr": "… ve %{count} öğe daha",
     "ru": "… и ещё %{count} элемента",
     "zh-CN": "… 还有 %{count} 个项目",
-    "zh-TW": "… 還有 %{count} 個項目"
+    "zh-TW": "… 還有 %{count} 個項目",
+    "pl": "… i jeszcze %{count} elementy"
   },
   "counts.more_items.many": {
     "en": "… and %{count} more items",
@@ -311,9 +351,11 @@
     "ko": "… 외 %{count}개 항목",
     "vi": "… và %{count} mục khác",
     "it": "… e %{count} altri elementi",
+    "tr": "… ve %{count} öğe daha",
     "ru": "… и ещё %{count} элементов",
     "zh-CN": "… 还有 %{count} 个项目",
-    "zh-TW": "… 還有 %{count} 個項目"
+    "zh-TW": "… 還有 %{count} 個項目",
+    "pl": "… i jeszcze %{count} elementów"
   },
   "counts.items_renamed.one": {
     "en": "%{count} item was saved under a new name",
@@ -326,9 +368,11 @@
     "ko": "항목 %{count}개가 새 이름으로 저장되었습니다",
     "vi": "%{count} mục đã được lưu với tên mới",
     "it": "%{count} elemento è stato salvato con un nuovo nome",
+    "tr": "%{count} öğe yeni adlarla kaydedildi",
     "ru": "%{count} элемент сохранён под новым именем",
     "zh-CN": "%{count} 个项目已用新名称保存",
-    "zh-TW": "%{count} 個項目已用新名称保存"
+    "zh-TW": "%{count} 個項目已用新名称保存",
+    "pl": "%{count} element zapisano pod nową nazwą"
   },
   "counts.items_renamed.other": {
     "en": "%{count} items were saved under new names",
@@ -341,9 +385,11 @@
     "ko": "항목 %{count}개가 새 이름으로 저장되었습니다",
     "vi": "%{count} mục đã được lưu với tên mới",
     "it": "%{count} elementi sono stati salvati con nuovi nomi",
+    "tr": "%{count} öğe yeni adlarla kaydedildi",
     "ru": "%{count} элементов сохранено под новыми именами",
     "zh-CN": "%{count} 个项目已用新名称保存",
-    "zh-TW": "%{count} 個項目已用新名称保存"
+    "zh-TW": "%{count} 個項目已用新名称保存",
+    "pl": "%{count} elementów zapisano pod nowymi nazwami"
   },
   "counts.items_renamed.few": {
     "en": "%{count} items were saved under new names",
@@ -356,9 +402,11 @@
     "ko": "항목 %{count}개가 새 이름으로 저장되었습니다",
     "vi": "%{count} mục đã được lưu với tên mới",
     "it": "%{count} elementi sono stati salvati con nuovi nomi",
+    "tr": "%{count} öğe yeni adlarla kaydedildi",
     "ru": "%{count} элемента сохранены под новыми именами",
     "zh-CN": "%{count} 个项目已用新名称保存",
-    "zh-TW": "%{count} 個項目已用新名称保存"
+    "zh-TW": "%{count} 個項目已用新名称保存",
+    "pl": "%{count} elementy zapisano pod nowymi nazwami"
   },
   "counts.items_renamed.many": {
     "en": "%{count} items were saved under new names",
@@ -371,9 +419,11 @@
     "ko": "항목 %{count}개가 새 이름으로 저장되었습니다",
     "vi": "%{count} mục đã được lưu với tên mới",
     "it": "%{count} elementi sono stati salvati con nuovi nomi",
+    "tr": "%{count} öğe yeni adlarla kaydedildi",
     "ru": "%{count} элементов сохранено под новыми именами",
     "zh-CN": "%{count} 个项目已用新名称保存",
-    "zh-TW": "%{count} 個項目已用新名称保存"
+    "zh-TW": "%{count} 個項目已用新名称保存",
+    "pl": "%{count} elementów zapisano pod nowymi nazwami"
   },
   "counts.items_kept.one": {
     "en": "%{count} item was left in its original folder",
@@ -386,9 +436,11 @@
     "ko": "항목 %{count}개가 원래 폴더에 남아 있습니다",
     "vi": "%{count} mục được giữ lại trong thư mục gốc",
     "it": "%{count} elemento è rimasto nella cartella originale",
+    "tr": "%{count} öğe özgün klasörlerinde bırakıldı",
     "ru": "%{count} элемент остался в исходной папке",
     "zh-CN": "%{count} 个项目留在了原来的文件夹中",
-    "zh-TW": "%{count} 個項目留在了原来的資料夾中"
+    "zh-TW": "%{count} 個項目留在了原来的資料夾中",
+    "pl": "%{count} element pozostał w oryginalnym folderze"
   },
   "counts.items_kept.other": {
     "en": "%{count} items were left in their original folders",
@@ -401,9 +453,11 @@
     "ko": "항목 %{count}개가 원래 폴더에 남아 있습니다",
     "vi": "%{count} mục được giữ lại trong thư mục gốc",
     "it": "%{count} elementi sono rimasti nelle cartelle originali",
+    "tr": "%{count} öğe özgün klasörlerinde bırakıldı",
     "ru": "%{count} элементов осталось в исходных папках",
     "zh-CN": "%{count} 个项目留在了原来的文件夹中",
-    "zh-TW": "%{count} 個項目留在了原来的資料夾中"
+    "zh-TW": "%{count} 個項目留在了原来的資料夾中",
+    "pl": "%{count} elementów pozostało w oryginalnych folderach"
   },
   "counts.items_kept.few": {
     "en": "%{count} items were left in their original folders",
@@ -416,9 +470,11 @@
     "ko": "항목 %{count}개가 원래 폴더에 남아 있습니다",
     "vi": "%{count} mục được giữ lại trong thư mục gốc",
     "it": "%{count} elementi sono rimasti nelle cartelle originali",
+    "tr": "%{count} öğe özgün klasörlerinde bırakıldı",
     "ru": "%{count} элемента остались в исходных папках",
     "zh-CN": "%{count} 个项目留在了原来的文件夹中",
-    "zh-TW": "%{count} 個項目留在了原来的資料夾中"
+    "zh-TW": "%{count} 個項目留在了原来的資料夾中",
+    "pl": "%{count} elementy pozostały w oryginalnych folderach"
   },
   "counts.items_kept.many": {
     "en": "%{count} items were left in their original folders",
@@ -431,9 +487,11 @@
     "ko": "항목 %{count}개가 원래 폴더에 남아 있습니다",
     "vi": "%{count} mục được giữ lại trong thư mục gốc",
     "it": "%{count} elementi sono rimasti nelle cartelle originali",
+    "tr": "%{count} öğe özgün klasörlerinde bırakıldı",
     "ru": "%{count} элементов осталось в исходных папках",
     "zh-CN": "%{count} 个项目留在了原来的文件夹中",
-    "zh-TW": "%{count} 個項目留在了原来的資料夾中"
+    "zh-TW": "%{count} 個項目留在了原来的資料夾中",
+    "pl": "%{count} elementów pozostało w oryginalnych folderach"
   },
   "counts.items_kept_in_trash.one": {
     "en": "%{count} item was left in the Trash",
@@ -446,9 +504,11 @@
     "ko": "항목 %{count}개가 휴지통에 남아 있습니다",
     "vi": "%{count} mục được giữ lại trong Thùng rác",
     "it": "%{count} elemento è rimasto nel cestino",
+    "tr": "%{count} öğe Çöp Kutusunda bırakıldı",
     "ru": "%{count} элемент остался в корзине",
     "zh-CN": "%{count} 个项目留在了回收站中",
-    "zh-TW": "%{count} 個項目留在了回收站中"
+    "zh-TW": "%{count} 個項目留在了回收站中",
+    "pl": "%{count} element pozostał w Koszu"
   },
   "counts.items_kept_in_trash.other": {
     "en": "%{count} items were left in the Trash",
@@ -461,9 +521,11 @@
     "ko": "항목 %{count}개가 휴지통에 남아 있습니다",
     "vi": "%{count} mục được giữ lại trong Thùng rác",
     "it": "%{count} elementi sono rimasti nel cestino",
+    "tr": "%{count} öğe Çöp Kutusunda bırakıldı",
     "ru": "%{count} элементов осталось в корзине",
     "zh-CN": "%{count} 个项目留在了回收站中",
-    "zh-TW": "%{count} 個項目留在了回收站中"
+    "zh-TW": "%{count} 個項目留在了回收站中",
+    "pl": "%{count} elementów pozostało w Koszu"
   },
   "counts.items_kept_in_trash.few": {
     "en": "%{count} items were left in the Trash",
@@ -476,9 +538,11 @@
     "ko": "항목 %{count}개가 휴지통에 남아 있습니다",
     "vi": "%{count} mục được giữ lại trong Thùng rác",
     "it": "%{count} elementi sono rimasti nel cestino",
+    "tr": "%{count} öğe Çöp Kutusunda bırakıldı",
     "ru": "%{count} элемента остались в корзине",
     "zh-CN": "%{count} 个项目留在了回收站中",
-    "zh-TW": "%{count} 個項目留在了回收站中"
+    "zh-TW": "%{count} 個項目留在了回收站中",
+    "pl": "%{count} elementy pozostały w Koszu"
   },
   "counts.items_kept_in_trash.many": {
     "en": "%{count} items were left in the Trash",
@@ -491,9 +555,11 @@
     "ko": "항목 %{count}개가 휴지통에 남아 있습니다",
     "vi": "%{count} mục được giữ lại trong Thùng rác",
     "it": "%{count} elementi sono rimasti nel cestino",
+    "tr": "%{count} öğe Çöp Kutusunda bırakıldı",
     "ru": "%{count} элементов осталось в корзине",
     "zh-CN": "%{count} 个项目留在了回收站中",
-    "zh-TW": "%{count} 個項目留在了回收站中"
+    "zh-TW": "%{count} 個項目留在了回收站中",
+    "pl": "%{count} elementów pozostało w Koszu"
   },
   "counts.jobs_running.one": {
     "en": "%{count} job running",
@@ -506,9 +572,11 @@
     "ko": "작업 %{count}개 실행 중",
     "vi": "Đang chạy %{count} tác vụ",
     "it": "%{count} attività in esecuzione",
+    "tr": "%{count} iş çalışıyor",
     "ru": "Выполняется %{count} задание",
     "zh-CN": "%{count} 个任务正在运行",
-    "zh-TW": "%{count} 個任務正在執行"
+    "zh-TW": "%{count} 個任務正在執行",
+    "pl": "%{count} zadanie w toku"
   },
   "counts.jobs_running.other": {
     "en": "%{count} jobs running",
@@ -521,9 +589,11 @@
     "ko": "작업 %{count}개 실행 중",
     "vi": "Đang chạy %{count} tác vụ",
     "it": "%{count} attività in esecuzione",
+    "tr": "%{count} iş çalışıyor",
     "ru": "Выполняется %{count} заданий",
     "zh-CN": "%{count} 个任务正在运行",
-    "zh-TW": "%{count} 個任務正在執行"
+    "zh-TW": "%{count} 個任務正在執行",
+    "pl": "%{count} zadań w toku"
   },
   "counts.jobs_running.few": {
     "en": "%{count} jobs running",
@@ -536,9 +606,11 @@
     "ko": "작업 %{count}개 실행 중",
     "vi": "Đang chạy %{count} tác vụ",
     "it": "%{count} attività in esecuzione",
+    "tr": "%{count} iş çalışıyor",
     "ru": "Выполняются %{count} задания",
     "zh-CN": "%{count} 个任务正在运行",
-    "zh-TW": "%{count} 個任務正在執行"
+    "zh-TW": "%{count} 個任務正在執行",
+    "pl": "%{count} zadania w toku"
   },
   "counts.jobs_running.many": {
     "en": "%{count} jobs running",
@@ -551,9 +623,11 @@
     "ko": "작업 %{count}개 실행 중",
     "vi": "Đang chạy %{count} tác vụ",
     "it": "%{count} attività in esecuzione",
+    "tr": "%{count} iş çalışıyor",
     "ru": "Выполняется %{count} заданий",
     "zh-CN": "%{count} 个任务正在运行",
-    "zh-TW": "%{count} 個任務正在執行"
+    "zh-TW": "%{count} 個任務正在執行",
+    "pl": "%{count} zadań w toku"
   },
   "counts.jobs_finished.one": {
     "en": "%{count} job finished",
@@ -566,9 +640,11 @@
     "ko": "작업 %{count}개 완료",
     "vi": "Đã hoàn tất %{count} tác vụ",
     "it": "%{count} attività completata",
+    "tr": "%{count} iş tamamlandı",
     "ru": "%{count} задание завершено",
     "zh-CN": "%{count} 个任务已完成",
-    "zh-TW": "%{count} 個任務已完成"
+    "zh-TW": "%{count} 個任務已完成",
+    "pl": "Ukończono %{count} zadanie"
   },
   "counts.jobs_finished.other": {
     "en": "%{count} jobs finished",
@@ -581,9 +657,11 @@
     "ko": "작업 %{count}개 완료",
     "vi": "Đã hoàn tất %{count} tác vụ",
     "it": "%{count} attività completate",
+    "tr": "%{count} iş tamamlandı",
     "ru": "%{count} заданий завершено",
     "zh-CN": "%{count} 个任务已完成",
-    "zh-TW": "%{count} 個任務已完成"
+    "zh-TW": "%{count} 個任務已完成",
+    "pl": "Ukończono %{count} zadań"
   },
   "counts.jobs_finished.few": {
     "en": "%{count} jobs finished",
@@ -596,9 +674,11 @@
     "ko": "작업 %{count}개 완료",
     "vi": "Đã hoàn tất %{count} tác vụ",
     "it": "%{count} attività completate",
+    "tr": "%{count} iş tamamlandı",
     "ru": "%{count} задания завершены",
     "zh-CN": "%{count} 个任务已完成",
-    "zh-TW": "%{count} 個任務已完成"
+    "zh-TW": "%{count} 個任務已完成",
+    "pl": "Ukończono %{count} zadania"
   },
   "counts.jobs_finished.many": {
     "en": "%{count} jobs finished",
@@ -611,9 +691,11 @@
     "ko": "작업 %{count}개 완료",
     "vi": "Đã hoàn tất %{count} tác vụ",
     "it": "%{count} attività completate",
+    "tr": "%{count} iş tamamlandı",
     "ru": "%{count} заданий завершено",
     "zh-CN": "%{count} 个任务已完成",
-    "zh-TW": "%{count} 個任務已完成"
+    "zh-TW": "%{count} 個任務已完成",
+    "pl": "Ukończono %{count} zadań"
   },
   "counts.selected_items.one": {
     "en": "%{count} selected item",
@@ -626,9 +708,11 @@
     "ko": "선택한 항목 %{count}개",
     "vi": "%{count} mục đã chọn",
     "it": "%{count} elemento selezionato",
+    "tr": "%{count} seçili öğe",
     "ru": "%{count} выбранного элемента",
     "zh-CN": "%{count} 个所选项目",
-    "zh-TW": "%{count} 個所選項目"
+    "zh-TW": "%{count} 個所選項目",
+    "pl": "%{count} wybrany element"
   },
   "counts.selected_items.other": {
     "en": "%{count} selected items",
@@ -641,9 +725,11 @@
     "ko": "선택한 항목 %{count}개",
     "vi": "%{count} mục đã chọn",
     "it": "%{count} elementi selezionati",
+    "tr": "%{count} seçili öğe",
     "ru": "%{count} выбранных элементов",
     "zh-CN": "%{count} 个所选项目",
-    "zh-TW": "%{count} 個所選項目"
+    "zh-TW": "%{count} 個所選項目",
+    "pl": "%{count} wybranych elementów"
   },
   "counts.selected_items.few": {
     "en": "%{count} selected items",
@@ -656,9 +742,11 @@
     "ko": "선택한 항목 %{count}개",
     "vi": "%{count} mục đã chọn",
     "it": "%{count} elementi selezionati",
+    "tr": "%{count} seçili öğe",
     "ru": "%{count} выбранных элементов",
     "zh-CN": "%{count} 个所选项目",
-    "zh-TW": "%{count} 個所選項目"
+    "zh-TW": "%{count} 個所選項目",
+    "pl": "%{count} wybrane elementy"
   },
   "counts.selected_items.many": {
     "en": "%{count} selected items",
@@ -671,9 +759,11 @@
     "ko": "선택한 항목 %{count}개",
     "vi": "%{count} mục đã chọn",
     "it": "%{count} elementi selezionati",
+    "tr": "%{count} seçili öğe",
     "ru": "%{count} выбранных элементов",
     "zh-CN": "%{count} 个所选项目",
-    "zh-TW": "%{count} 個所選項目"
+    "zh-TW": "%{count} 個所選項目",
+    "pl": "%{count} wybranych elementów"
   },
   "counts.selected_of_items.one": {
     "en": "%{selected} of %{count} item selected.",
@@ -686,9 +776,11 @@
     "ko": "항목 %{count}개 중 %{selected}개 선택됨.",
     "vi": "Đã chọn %{selected} trên %{count} mục.",
     "it": "Selezione: %{selected} di %{count} elemento.",
+    "tr": "%{count} öğeden %{selected} öğe seçildi.",
     "ru": "Выбрано %{selected} из %{count} элемента.",
     "zh-CN": "已选择 %{selected} 个，共 %{count} 个项目。",
-    "zh-TW": "已選擇 %{selected} 個，共 %{count} 個項目。"
+    "zh-TW": "已選擇 %{selected} 個，共 %{count} 個項目。",
+    "pl": "Wybrano %{selected} z %{count} elementu."
   },
   "counts.selected_of_items.few": {
     "en": "%{selected} of %{count} items selected.",
@@ -701,9 +793,11 @@
     "ko": "항목 %{count}개 중 %{selected}개 선택됨.",
     "vi": "Đã chọn %{selected} trên %{count} mục.",
     "it": "Selezione: %{selected} di %{count} elementi.",
+    "tr": "%{count} öğeden %{selected} öğe seçildi.",
     "ru": "Выбрано %{selected} из %{count} элементов.",
     "zh-CN": "已选择 %{selected} 个，共 %{count} 个项目。",
-    "zh-TW": "已選擇 %{selected} 個，共 %{count} 個項目。"
+    "zh-TW": "已選擇 %{selected} 個，共 %{count} 個項目。",
+    "pl": "Wybrano %{selected} z %{count} elementów."
   },
   "counts.selected_of_items.many": {
     "en": "%{selected} of %{count} items selected.",
@@ -716,9 +810,11 @@
     "ko": "항목 %{count}개 중 %{selected}개 선택됨.",
     "vi": "Đã chọn %{selected} trên %{count} mục.",
     "it": "Selezione: %{selected} di %{count} elementi.",
+    "tr": "%{count} öğeden %{selected} öğe seçildi.",
     "ru": "Выбрано %{selected} из %{count} элементов.",
     "zh-CN": "已选择 %{selected} 个，共 %{count} 个项目。",
-    "zh-TW": "已選擇 %{selected} 個，共 %{count} 個項目。"
+    "zh-TW": "已選擇 %{selected} 個，共 %{count} 個項目。",
+    "pl": "Wybrano %{selected} z %{count} elementów."
   },
   "counts.selected_of_items.other": {
     "en": "%{selected} of %{count} items selected.",
@@ -731,9 +827,11 @@
     "ko": "항목 %{count}개 중 %{selected}개 선택됨.",
     "vi": "Đã chọn %{selected} trên %{count} mục.",
     "it": "Selezione: %{selected} di %{count} elementi.",
+    "tr": "%{count} öğeden %{selected} öğe seçildi.",
     "ru": "Выбрано %{selected} из %{count} элементов.",
     "zh-CN": "已选择 %{selected} 个，共 %{count} 个项目。",
-    "zh-TW": "已選擇 %{selected} 個，共 %{count} 個項目。"
+    "zh-TW": "已選擇 %{selected} 個，共 %{count} 個項目。",
+    "pl": "Wybrano %{selected} z %{count} elementów."
   },
   "counts.items_completed.one": {
     "en": "%{count} item completed",
@@ -746,9 +844,11 @@
     "ko": "%{count}개 완료",
     "vi": "hoàn tất %{count} mục",
     "it": "%{count} elemento completato",
+    "tr": "%{count} öğe tamamlandı",
     "ru": "выполнено: %{count} элемент",
     "zh-CN": "已完成 %{count} 项",
-    "zh-TW": "已完成 %{count} 項"
+    "zh-TW": "已完成 %{count} 項",
+    "pl": "Ukończono %{count} element"
   },
   "counts.items_completed.few": {
     "en": "%{count} items completed",
@@ -761,9 +861,11 @@
     "ko": "%{count}개 완료",
     "vi": "hoàn tất %{count} mục",
     "it": "%{count} elementi completati",
+    "tr": "%{count} öğe tamamlandı",
     "ru": "выполнено: %{count} элемента",
     "zh-CN": "已完成 %{count} 项",
-    "zh-TW": "已完成 %{count} 項"
+    "zh-TW": "已完成 %{count} 項",
+    "pl": "Ukończono %{count} elementy"
   },
   "counts.items_completed.many": {
     "en": "%{count} items completed",
@@ -776,9 +878,11 @@
     "ko": "%{count}개 완료",
     "vi": "hoàn tất %{count} mục",
     "it": "%{count} elementi completati",
+    "tr": "%{count} öğe tamamlandı",
     "ru": "выполнено: %{count} элементов",
     "zh-CN": "已完成 %{count} 项",
-    "zh-TW": "已完成 %{count} 項"
+    "zh-TW": "已完成 %{count} 項",
+    "pl": "Ukończono %{count} elementów"
   },
   "counts.items_completed.other": {
     "en": "%{count} items completed",
@@ -791,9 +895,11 @@
     "ko": "%{count}개 완료",
     "vi": "hoàn tất %{count} mục",
     "it": "%{count} elementi completati",
+    "tr": "%{count} öğe tamamlandı",
     "ru": "выполнено: %{count} элементов",
     "zh-CN": "已完成 %{count} 项",
-    "zh-TW": "已完成 %{count} 項"
+    "zh-TW": "已完成 %{count} 項",
+    "pl": "Ukończono %{count} elementów"
   },
   "counts.items_failed.one": {
     "en": "%{count} item failed",
@@ -806,9 +912,11 @@
     "ko": "%{count}개 실패",
     "vi": "thất bại %{count} mục",
     "it": "%{count} elemento non riuscito",
+    "tr": "%{count} öğe başarısız oldu",
     "ru": "с ошибкой: %{count} элемент",
     "zh-CN": "失败 %{count} 项",
-    "zh-TW": "失敗 %{count} 項"
+    "zh-TW": "失敗 %{count} 項",
+    "pl": "%{count} element nie został przetworzony"
   },
   "counts.items_failed.few": {
     "en": "%{count} items failed",
@@ -821,9 +929,11 @@
     "ko": "%{count}개 실패",
     "vi": "thất bại %{count} mục",
     "it": "%{count} elementi non riusciti",
+    "tr": "%{count} öğe başarısız oldu",
     "ru": "с ошибкой: %{count} элемента",
     "zh-CN": "失败 %{count} 项",
-    "zh-TW": "失敗 %{count} 項"
+    "zh-TW": "失敗 %{count} 項",
+    "pl": "%{count} elementy nie zostały przetworzone"
   },
   "counts.items_failed.many": {
     "en": "%{count} items failed",
@@ -836,9 +946,11 @@
     "ko": "%{count}개 실패",
     "vi": "thất bại %{count} mục",
     "it": "%{count} elementi non riusciti",
+    "tr": "%{count} öğe başarısız oldu",
     "ru": "с ошибкой: %{count} элементов",
     "zh-CN": "失败 %{count} 项",
-    "zh-TW": "失敗 %{count} 項"
+    "zh-TW": "失敗 %{count} 項",
+    "pl": "%{count} elementów nie zostało przetworzonych"
   },
   "counts.items_failed.other": {
     "en": "%{count} items failed",
@@ -851,9 +963,11 @@
     "ko": "%{count}개 실패",
     "vi": "thất bại %{count} mục",
     "it": "%{count} elementi non riusciti",
+    "tr": "%{count} öğe başarısız oldu",
     "ru": "с ошибкой: %{count} элементов",
     "zh-CN": "失败 %{count} 项",
-    "zh-TW": "失敗 %{count} 項"
+    "zh-TW": "失敗 %{count} 項",
+    "pl": "%{count} elementów nie zostało przetworzonych"
   },
   "counts.items_not_attempted.one": {
     "en": "%{count} item not attempted",
@@ -866,9 +980,11 @@
     "ko": "%{count}개 처리 안 됨",
     "vi": "chưa xử lý %{count} mục",
     "it": "%{count} elemento non elaborato",
+    "tr": "%{count} öğe denenmedi",
     "ru": "не обработано: %{count} элемент",
     "zh-CN": "未处理 %{count} 项",
-    "zh-TW": "未處理 %{count} 項"
+    "zh-TW": "未處理 %{count} 項",
+    "pl": "%{count} element pominięto"
   },
   "counts.items_not_attempted.few": {
     "en": "%{count} items not attempted",
@@ -881,9 +997,11 @@
     "ko": "%{count}개 처리 안 됨",
     "vi": "chưa xử lý %{count} mục",
     "it": "%{count} elementi non elaborati",
+    "tr": "%{count} öğe denenmedi",
     "ru": "не обработано: %{count} элемента",
     "zh-CN": "未处理 %{count} 项",
-    "zh-TW": "未處理 %{count} 項"
+    "zh-TW": "未處理 %{count} 項",
+    "pl": "%{count} elementy pominięto"
   },
   "counts.items_not_attempted.many": {
     "en": "%{count} items not attempted",
@@ -896,9 +1014,11 @@
     "ko": "%{count}개 처리 안 됨",
     "vi": "chưa xử lý %{count} mục",
     "it": "%{count} elementi non elaborati",
+    "tr": "%{count} öğe denenmedi",
     "ru": "не обработано: %{count} элементов",
     "zh-CN": "未处理 %{count} 项",
-    "zh-TW": "未處理 %{count} 項"
+    "zh-TW": "未處理 %{count} 項",
+    "pl": "%{count} elementów pominięto"
   },
   "counts.items_not_attempted.other": {
     "en": "%{count} items not attempted",
@@ -911,9 +1031,11 @@
     "ko": "%{count}개 처리 안 됨",
     "vi": "chưa xử lý %{count} mục",
     "it": "%{count} elementi non elaborati",
+    "tr": "%{count} öğe denenmedi",
     "ru": "не обработано: %{count} элементов",
     "zh-CN": "未处理 %{count} 项",
-    "zh-TW": "未處理 %{count} 項"
+    "zh-TW": "未處理 %{count} 項",
+    "pl": "%{count} elementów pominięto"
   },
   "counts.rendering_triangles.one": {
     "en": "Rendering %{count} triangle…",
@@ -926,9 +1048,11 @@
     "ko": "삼각형 %{count}개 렌더링 중…",
     "vi": "Đang kết xuất %{count} tam giác…",
     "it": "Rendering di %{count} triangolo…",
+    "tr": "%{count} üçgen çiziliyor…",
     "ru": "Отрисовка %{count} треугольника…",
     "zh-CN": "正在渲染 %{count} 个三角形…",
-    "zh-TW": "正在渲染 %{count} 個三角形…"
+    "zh-TW": "正在渲染 %{count} 個三角形…",
+    "pl": "Renderowanie %{count} trójkąta…"
   },
   "counts.rendering_triangles.other": {
     "en": "Rendering %{count} triangles…",
@@ -941,9 +1065,11 @@
     "ko": "삼각형 %{count}개 렌더링 중…",
     "vi": "Đang kết xuất %{count} tam giác…",
     "it": "Rendering di %{count} triangoli…",
+    "tr": "%{count} üçgen çiziliyor…",
     "ru": "Отрисовка %{count} треугольника…",
     "zh-CN": "正在渲染 %{count} 个三角形…",
-    "zh-TW": "正在渲染 %{count} 個三角形…"
+    "zh-TW": "正在渲染 %{count} 個三角形…",
+    "pl": "Renderowanie %{count} trójkątów…"
   },
   "counts.rendering_triangles.few": {
     "en": "Rendering %{count} triangles…",
@@ -956,9 +1082,11 @@
     "ko": "삼각형 %{count}개 렌더링 중…",
     "vi": "Đang kết xuất %{count} tam giác…",
     "it": "Rendering di %{count} triangoli…",
+    "tr": "%{count} üçgen çiziliyor…",
     "ru": "Отрисовка %{count} треугольников…",
     "zh-CN": "正在渲染 %{count} 个三角形…",
-    "zh-TW": "正在渲染 %{count} 個三角形…"
+    "zh-TW": "正在渲染 %{count} 個三角形…",
+    "pl": "Renderowanie %{count} trójkątów…"
   },
   "counts.rendering_triangles.many": {
     "en": "Rendering %{count} triangles…",
@@ -971,9 +1099,11 @@
     "ko": "삼각형 %{count}개 렌더링 중…",
     "vi": "Đang kết xuất %{count} tam giác…",
     "it": "Rendering di %{count} triangoli…",
+    "tr": "%{count} üçgen çiziliyor…",
     "ru": "Отрисовка %{count} треугольников…",
     "zh-CN": "正在渲染 %{count} 个三角形…",
-    "zh-TW": "正在渲染 %{count} 個三角形…"
+    "zh-TW": "正在渲染 %{count} 個三角形…",
+    "pl": "Renderowanie %{count} trójkątów…"
   },
   "counts.bytes.one": {
     "en": "%{count} byte",
@@ -986,9 +1116,11 @@
     "ko": "%{count}바이트",
     "vi": "%{count} byte",
     "it": "%{count} byte",
+    "tr": "%{count} bayt",
     "ru": "%{count} байт",
     "zh-CN": "%{count} 字节",
-    "zh-TW": "%{count} 位元組"
+    "zh-TW": "%{count} 位元組",
+    "pl": "%{count} bajt"
   },
   "counts.bytes.few": {
     "en": "%{count} bytes",
@@ -1001,9 +1133,11 @@
     "ko": "%{count}바이트",
     "vi": "%{count} byte",
     "it": "%{count} byte",
+    "tr": "%{count} bayt",
     "ru": "%{count} байта",
     "zh-CN": "%{count} 字节",
-    "zh-TW": "%{count} 位元組"
+    "zh-TW": "%{count} 位元組",
+    "pl": "%{count} bajty"
   },
   "counts.bytes.many": {
     "en": "%{count} bytes",
@@ -1016,9 +1150,11 @@
     "ko": "%{count}바이트",
     "vi": "%{count} byte",
     "it": "%{count} byte",
+    "tr": "%{count} bayt",
     "ru": "%{count} байт",
     "zh-CN": "%{count} 字节",
-    "zh-TW": "%{count} 位元組"
+    "zh-TW": "%{count} 位元組",
+    "pl": "%{count} bajtów"
   },
   "counts.bytes.other": {
     "en": "%{count} bytes",
@@ -1031,9 +1167,11 @@
     "ko": "%{count}바이트",
     "vi": "%{count} byte",
     "it": "%{count} byte",
+    "tr": "%{count} bayt",
     "ru": "%{count} байта",
     "zh-CN": "%{count} 字节",
-    "zh-TW": "%{count} 位元組"
+    "zh-TW": "%{count} 位元組",
+    "pl": "%{count} bajtów"
   },
   "counts.triangles.one": {
     "en": "%{count} triangle",
@@ -1046,9 +1184,11 @@
     "ko": "삼각형 %{count}개",
     "vi": "%{count} tam giác",
     "it": "%{count} triangolo",
+    "tr": "%{count} üçgen",
     "ru": "%{count} треугольник",
     "zh-CN": "%{count} 个三角形",
-    "zh-TW": "%{count} 個三角形"
+    "zh-TW": "%{count} 個三角形",
+    "pl": "%{count} trójkąt"
   },
   "counts.triangles.other": {
     "en": "%{count} triangles",
@@ -1061,9 +1201,11 @@
     "ko": "삼각형 %{count}개",
     "vi": "%{count} tam giác",
     "it": "%{count} triangoli",
+    "tr": "%{count} üçgen",
     "ru": "%{count} треугольников",
     "zh-CN": "%{count} 个三角形",
-    "zh-TW": "%{count} 個三角形"
+    "zh-TW": "%{count} 個三角形",
+    "pl": "%{count} trójkątów"
   },
   "counts.triangles.few": {
     "en": "%{count} triangles",
@@ -1076,9 +1218,11 @@
     "ko": "삼각형 %{count}개",
     "vi": "%{count} tam giác",
     "it": "%{count} triangoli",
+    "tr": "%{count} üçgen",
     "ru": "%{count} треугольника",
     "zh-CN": "%{count} 个三角形",
-    "zh-TW": "%{count} 個三角形"
+    "zh-TW": "%{count} 個三角形",
+    "pl": "%{count} trójkąty"
   },
   "counts.triangles.many": {
     "en": "%{count} triangles",
@@ -1091,9 +1235,11 @@
     "ko": "삼각형 %{count}개",
     "vi": "%{count} tam giác",
     "it": "%{count} triangoli",
+    "tr": "%{count} üçgen",
     "ru": "%{count} треугольников",
     "zh-CN": "%{count} 个三角形",
-    "zh-TW": "%{count} 個三角形"
+    "zh-TW": "%{count} 個三角形",
+    "pl": "%{count} trójkątów"
   },
   "counts.results.one": {
     "en": "%{count} result",
@@ -1106,9 +1252,11 @@
     "ko": "결과 %{count}개",
     "vi": "%{count} kết quả",
     "it": "%{count} risultato",
+    "tr": "%{count} sonuç",
     "ru": "%{count} результат",
     "zh-CN": "%{count} 个结果",
-    "zh-TW": "%{count} 個結果"
+    "zh-TW": "%{count} 個結果",
+    "pl": "%{count} wynik"
   },
   "counts.results.other": {
     "en": "%{count} results",
@@ -1121,9 +1269,11 @@
     "ko": "결과 %{count}개",
     "vi": "%{count} kết quả",
     "it": "%{count} risultati",
+    "tr": "%{count} sonuç",
     "ru": "%{count} результатов",
     "zh-CN": "%{count} 个结果",
-    "zh-TW": "%{count} 個結果"
+    "zh-TW": "%{count} 個結果",
+    "pl": "%{count} wyników"
   },
   "counts.results.few": {
     "en": "%{count} results",
@@ -1136,9 +1286,11 @@
     "ko": "결과 %{count}개",
     "vi": "%{count} kết quả",
     "it": "%{count} risultati",
+    "tr": "%{count} sonuç",
     "ru": "%{count} результата",
     "zh-CN": "%{count} 个结果",
-    "zh-TW": "%{count} 個結果"
+    "zh-TW": "%{count} 個結果",
+    "pl": "%{count} wyniki"
   },
   "counts.results.many": {
     "en": "%{count} results",
@@ -1151,9 +1303,11 @@
     "ko": "결과 %{count}개",
     "vi": "%{count} kết quả",
     "it": "%{count} risultati",
+    "tr": "%{count} sonuç",
     "ru": "%{count} результатов",
     "zh-CN": "%{count} 个结果",
-    "zh-TW": "%{count} 個結果"
+    "zh-TW": "%{count} 個結果",
+    "pl": "%{count} wyników"
   },
   "counts.older_jobs_hidden.one": {
     "en": "%{count} older job is hidden",
@@ -1166,9 +1320,11 @@
     "ko": "이전 작업 %{count}개가 숨겨져 있습니다",
     "vi": "Đã ẩn %{count} tác vụ cũ hơn",
     "it": "%{count} attività meno recente è nascosta",
+    "tr": "%{count} eski iş gizli",
     "ru": "Скрыто %{count} более старое задание",
     "zh-CN": "已隐藏 %{count} 个较早的任务",
-    "zh-TW": "已隱藏 %{count} 個較早的任務"
+    "zh-TW": "已隱藏 %{count} 個較早的任務",
+    "pl": "%{count} starsze zadanie jest ukryte"
   },
   "counts.older_jobs_hidden.other": {
     "en": "%{count} older jobs are hidden",
@@ -1181,9 +1337,11 @@
     "ko": "이전 작업 %{count}개가 숨겨져 있습니다",
     "vi": "Đã ẩn %{count} tác vụ cũ hơn",
     "it": "%{count} attività meno recenti sono nascoste",
+    "tr": "%{count} eski iş gizli",
     "ru": "Скрыто %{count} более старых заданий",
     "zh-CN": "已隐藏 %{count} 个较早的任务",
-    "zh-TW": "已隱藏 %{count} 個較早的任務"
+    "zh-TW": "已隱藏 %{count} 個較早的任務",
+    "pl": "%{count} starszych zadań jest ukrytych"
   },
   "counts.older_jobs_hidden.few": {
     "en": "%{count} older jobs are hidden",
@@ -1196,9 +1354,11 @@
     "ko": "이전 작업 %{count}개가 숨겨져 있습니다",
     "vi": "Đã ẩn %{count} tác vụ cũ hơn",
     "it": "%{count} attività meno recenti sono nascoste",
+    "tr": "%{count} eski iş gizli",
     "ru": "Скрыто %{count} более старых задания",
     "zh-CN": "已隐藏 %{count} 个较早的任务",
-    "zh-TW": "已隱藏 %{count} 個較早的任務"
+    "zh-TW": "已隱藏 %{count} 個較早的任務",
+    "pl": "%{count} starsze zadania są ukryte"
   },
   "counts.older_jobs_hidden.many": {
     "en": "%{count} older jobs are hidden",
@@ -1211,9 +1371,11 @@
     "ko": "이전 작업 %{count}개가 숨겨져 있습니다",
     "vi": "Đã ẩn %{count} tác vụ cũ hơn",
     "it": "%{count} attività meno recenti sono nascoste",
+    "tr": "%{count} eski iş gizli",
     "ru": "Скрыто %{count} более старых заданий",
     "zh-CN": "已隐藏 %{count} 个较早的任务",
-    "zh-TW": "已隱藏 %{count} 個較早的任務"
+    "zh-TW": "已隱藏 %{count} 個較早的任務",
+    "pl": "%{count} starszych zadań jest ukrytych"
   },
   "counts.changes.one": {
     "en": "%{count} change",
@@ -1226,9 +1388,11 @@
     "ko": "변경 사항 %{count}개",
     "vi": "%{count} thay đổi",
     "it": "%{count} modifica",
+    "tr": "%{count} değişiklik",
     "ru": "%{count} изменение",
     "zh-CN": "%{count} 项更改",
-    "zh-TW": "%{count} 項更改"
+    "zh-TW": "%{count} 項更改",
+    "pl": "%{count} zmiana"
   },
   "counts.changes.few": {
     "en": "%{count} changes",
@@ -1241,9 +1405,11 @@
     "ko": "변경 사항 %{count}개",
     "vi": "%{count} thay đổi",
     "it": "%{count} modifiche",
+    "tr": "%{count} değişiklik",
     "ru": "%{count} изменения",
     "zh-CN": "%{count} 项更改",
-    "zh-TW": "%{count} 項更改"
+    "zh-TW": "%{count} 項更改",
+    "pl": "%{count} zmiany"
   },
   "counts.changes.many": {
     "en": "%{count} changes",
@@ -1256,9 +1422,11 @@
     "ko": "변경 사항 %{count}개",
     "vi": "%{count} thay đổi",
     "it": "%{count} modifiche",
+    "tr": "%{count} değişiklik",
     "ru": "%{count} изменений",
     "zh-CN": "%{count} 项更改",
-    "zh-TW": "%{count} 項更改"
+    "zh-TW": "%{count} 項更改",
+    "pl": "%{count} zmian"
   },
   "counts.changes.other": {
     "en": "%{count} changes",
@@ -1271,9 +1439,11 @@
     "ko": "변경 사항 %{count}개",
     "vi": "%{count} thay đổi",
     "it": "%{count} modifiche",
+    "tr": "%{count} değişiklik",
     "ru": "%{count} изменения",
     "zh-CN": "%{count} 项更改",
-    "zh-TW": "%{count} 項更改"
+    "zh-TW": "%{count} 項更改",
+    "pl": "%{count} zmian"
   },
   "counts.shortcuts.one": {
     "en": "%{count} shortcut",
@@ -1286,9 +1456,11 @@
     "ko": "단축키 %{count}개",
     "vi": "%{count} phím tắt",
     "it": "%{count} scorciatoia",
+    "tr": "%{count} kısayol",
     "ru": "%{count} комбинация клавиш",
     "zh-CN": "%{count} 个快捷键",
-    "zh-TW": "%{count} 個快速鍵"
+    "zh-TW": "%{count} 個快速鍵",
+    "pl": "%{count} skrót"
   },
   "counts.shortcuts.few": {
     "en": "%{count} shortcuts",
@@ -1301,9 +1473,11 @@
     "ko": "단축키 %{count}개",
     "vi": "%{count} phím tắt",
     "it": "%{count} scorciatoie",
+    "tr": "%{count} kısayol",
     "ru": "%{count} комбинации клавиш",
     "zh-CN": "%{count} 个快捷键",
-    "zh-TW": "%{count} 個快速鍵"
+    "zh-TW": "%{count} 個快速鍵",
+    "pl": "%{count} skróty"
   },
   "counts.shortcuts.many": {
     "en": "%{count} shortcuts",
@@ -1316,9 +1490,11 @@
     "ko": "단축키 %{count}개",
     "vi": "%{count} phím tắt",
     "it": "%{count} scorciatoie",
+    "tr": "%{count} kısayol",
     "ru": "%{count} комбинаций клавиш",
     "zh-CN": "%{count} 个快捷键",
-    "zh-TW": "%{count} 個快速鍵"
+    "zh-TW": "%{count} 個快速鍵",
+    "pl": "%{count} skrótów"
   },
   "counts.shortcuts.other": {
     "en": "%{count} shortcuts",
@@ -1331,9 +1507,11 @@
     "ko": "단축키 %{count}개",
     "vi": "%{count} phím tắt",
     "it": "%{count} scorciatoie",
+    "tr": "%{count} kısayol",
     "ru": "%{count} комбинаций клавиш",
     "zh-CN": "%{count} 个快捷键",
-    "zh-TW": "%{count} 個快速鍵"
+    "zh-TW": "%{count} 個快速鍵",
+    "pl": "%{count} skrótów"
   },
   "counts.matching_shortcuts.one": {
     "en": "%{count} matching shortcut",
@@ -1346,9 +1524,11 @@
     "ko": "일치하는 단축키 %{count}개",
     "vi": "%{count} phím tắt phù hợp",
     "it": "%{count} scorciatoia corrispondente",
+    "tr": "%{count} eşleşen kısayol",
     "ru": "%{count} подходящая комбинация клавиш",
     "zh-CN": "%{count} 个匹配的快捷键",
-    "zh-TW": "%{count} 個符合的快速鍵"
+    "zh-TW": "%{count} 個符合的快速鍵",
+    "pl": "%{count} pasujący skrót"
   },
   "counts.matching_shortcuts.few": {
     "en": "%{count} matching shortcuts",
@@ -1361,9 +1541,11 @@
     "ko": "일치하는 단축키 %{count}개",
     "vi": "%{count} phím tắt phù hợp",
     "it": "%{count} scorciatoie corrispondenti",
+    "tr": "%{count} eşleşen kısayol",
     "ru": "%{count} подходящие комбинации клавиш",
     "zh-CN": "%{count} 个匹配的快捷键",
-    "zh-TW": "%{count} 個符合的快速鍵"
+    "zh-TW": "%{count} 個符合的快速鍵",
+    "pl": "%{count} pasujące skróty"
   },
   "counts.matching_shortcuts.many": {
     "en": "%{count} matching shortcuts",
@@ -1376,9 +1558,11 @@
     "ko": "일치하는 단축키 %{count}개",
     "vi": "%{count} phím tắt phù hợp",
     "it": "%{count} scorciatoie corrispondenti",
+    "tr": "%{count} eşleşen kısayol",
     "ru": "%{count} подходящих комбинаций клавиш",
     "zh-CN": "%{count} 个匹配的快捷键",
-    "zh-TW": "%{count} 個符合的快速鍵"
+    "zh-TW": "%{count} 個符合的快速鍵",
+    "pl": "%{count} pasujących skrótów"
   },
   "counts.matching_shortcuts.other": {
     "en": "%{count} matching shortcuts",
@@ -1391,9 +1575,11 @@
     "ko": "일치하는 단축키 %{count}개",
     "vi": "%{count} phím tắt phù hợp",
     "it": "%{count} scorciatoie corrispondenti",
+    "tr": "%{count} eşleşen kısayol",
     "ru": "%{count} подходящих комбинаций клавиш",
     "zh-CN": "%{count} 个匹配的快捷键",
-    "zh-TW": "%{count} 個符合的快速鍵"
+    "zh-TW": "%{count} 個符合的快速鍵",
+    "pl": "%{count} pasujących skrótów"
   },
   "counts.chars_remaining.one": {
     "en": "%{count} char remaining",
@@ -1406,9 +1592,11 @@
     "ko": "%{count}자 남음",
     "vi": "Còn lại %{count} ký tự",
     "it": "%{count} carattere rimanente",
+    "tr": "%{count} karakter kaldı",
     "ru": "Остался %{count} символ",
     "zh-CN": "还可输入 %{count} 个字符",
-    "zh-TW": "還可輸入 %{count} 個字元"
+    "zh-TW": "還可輸入 %{count} 個字元",
+    "pl": "Pozostał %{count} znak"
   },
   "counts.chars_remaining.other": {
     "en": "%{count} chars remaining",
@@ -1421,9 +1609,11 @@
     "ko": "%{count}자 남음",
     "vi": "Còn lại %{count} ký tự",
     "it": "%{count} caratteri rimanenti",
+    "tr": "%{count} karakter kaldı",
     "ru": "Осталось %{count} символов",
     "zh-CN": "还可输入 %{count} 个字符",
-    "zh-TW": "還可輸入 %{count} 個字元"
+    "zh-TW": "還可輸入 %{count} 個字元",
+    "pl": "Pozostało %{count} znaków"
   },
   "counts.chars_remaining.few": {
     "en": "%{count} chars remaining",
@@ -1436,9 +1626,11 @@
     "ko": "%{count}자 남음",
     "vi": "Còn lại %{count} ký tự",
     "it": "%{count} caratteri rimanenti",
+    "tr": "%{count} karakter kaldı",
     "ru": "Осталось %{count} символа",
     "zh-CN": "还可输入 %{count} 个字符",
-    "zh-TW": "還可輸入 %{count} 個字元"
+    "zh-TW": "還可輸入 %{count} 個字元",
+    "pl": "Pozostały %{count} znaki"
   },
   "counts.chars_remaining.many": {
     "en": "%{count} chars remaining",
@@ -1451,8 +1643,10 @@
     "ko": "%{count}자 남음",
     "vi": "Còn lại %{count} ký tự",
     "it": "%{count} caratteri rimanenti",
+    "tr": "%{count} karakter kaldı",
     "ru": "Осталось %{count} символов",
     "zh-CN": "还可输入 %{count} 个字符",
-    "zh-TW": "還可輸入 %{count} 個字元"
+    "zh-TW": "還可輸入 %{count} 個字元",
+    "pl": "Pozostało %{count} znaków"
   }
 }
