@@ -275,6 +275,46 @@ fn skipped_noop_move_in_mixed_batch_reports_only_relocated_items() -> Result<(),
 }
 
 #[test]
+fn a_guarded_move_requires_more_than_vfat_creation_times() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let _volume = FsQuirks::install(root.path(), Quirks::vfat());
+    let source = root.path().join("report");
+    let dest = root.path().join("out");
+    fs::create_dir(&dest)?;
+    fs::write(&source, b"report")?;
+    let item = pitem(&source, TransferConflict::FailIfExists);
+    let evidence = glib::MainContext::default()
+        .block_on(super::super::probes::sources(
+            std::slice::from_ref(&item.source),
+            &gio::Cancellable::new(),
+        ))
+        .pop()
+        .expect("probe result")
+        .expect("read vfat source")
+        .expected;
+    let events = paste_events(PasteRequest {
+        id: OperationRequestId(83),
+        destination: Location::local(&dest),
+        expected: Some(Arc::new(HashMap::from([(item.source.clone(), evidence)]))),
+        items: vec![item.clone()],
+        move_sources: true,
+    });
+    assert!(matches!(
+        events.last(),
+        Some(OperationEvent::TransferFailed { .. })
+    ));
+    assert_eq!(fs::read(&source)?, b"report");
+    assert!(!dest.join("report").exists());
+
+    // A listing move can still use the normal short-lived operation checks.
+    paste(&dest, vec![item], true);
+    assert!(!source.exists());
+    assert_eq!(fs::read(dest.join("report"))?, b"report");
+    Ok(())
+}
+
+#[test]
 fn guarded_paste_checks_every_source_before_displacing_any_target() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     for moving in [false, true] {

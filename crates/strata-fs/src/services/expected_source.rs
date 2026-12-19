@@ -54,30 +54,24 @@ fn native_proof(a: &ItemIdentity, b: &ItemIdentity) -> Proof {
     if a.traits.numbers != InodeNumbers::Renewed && b.traits.numbers != InodeNumbers::Renewed {
         return a.proof(b);
     }
-    // An edit can change every attribute on a renumbering volume. Require independent
-    // object evidence before allowing a write, and don't evict on attributes alone.
-    if let Some((left, right)) = old.handle.zip(new.handle) {
-        return if left == right {
-            Proof::Same
-        } else {
-            Proof::Different
-        };
-    }
-    if a.traits.made_up_births
-        || b.traits.made_up_births
-        || !a.traits.folder_births
-        || !b.traits.folder_births
+    // On a renumbering mount two different files can share a coarse birth time
+    // and every recorded attribute. Only independent object evidence permits use.
+    let reliable_birth = |id: &ItemIdentity| {
+        id.evidence.birth.filter(|&birth| {
+            birth != (0, 0)
+                && !id.traits.made_up_births
+                && (id.evidence.kind != rustix::fs::FileType::Directory || id.traits.folder_births)
+        })
+    };
+    if reliable_birth(a)
+        .zip(reliable_birth(b))
+        .is_some_and(|(left, right)| left != right)
     {
-        return Proof::Unproven;
+        return Proof::Different;
     }
-    match old.birth.zip(new.birth) {
-        Some((left, right)) if left != (0, 0) && right != (0, 0) => {
-            if left != right {
-                Proof::Different
-            } else {
-                Proof::Same
-            }
-        }
-        _ => Proof::Unproven,
+    match old.handle.zip(new.handle) {
+        Some((left, right)) if left == right => Proof::Same,
+        Some(_) => Proof::Different,
+        None => Proof::Unproven,
     }
 }

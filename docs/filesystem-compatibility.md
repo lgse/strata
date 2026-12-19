@@ -416,7 +416,10 @@ The first successful asynchronous probe establishes the shelf reference.
 A change between listing and this first read can go undetected. On native
 storage the resolved parent plus the original leaf name determines coverage.
 The identity check uses no-follow metadata, so a link remains a link and
-different hard-link names stay distinct. URI-only sources require both
+different hard-link names stay distinct. On a volume that renumbers entries,
+the shelf requires matching file handles. A coarse creation time can belong
+to several files. This limits the shelf to inspection on volumes such as
+vfat and exFAT where no stable handle is available. URI-only sources require both
 filesystem and file IDs from the backend. Backend aliases and reused IDs
 can limit detection. Unverifiable references can be inspected but cannot
 authorize a transfer.

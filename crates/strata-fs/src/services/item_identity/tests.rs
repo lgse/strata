@@ -165,13 +165,23 @@ fn shelf_requires_object_evidence_on_volumes_that_renumber_entries() {
         folder: false,
         link: false,
         identity: SourceIdentity::Native(ItemIdentity {
-            traits: tr(InodeNumbers::Renewed, false, false),
+            traits: tr(InodeNumbers::Renewed, true, false),
             evidence,
         }),
     };
     let weak = file(no_b(FILE));
     assert!(!weak.verified());
     assert_eq!(weak.proof(&file(renum(no_b(FILE)))), Proof::Unproven);
+    // On vfat a different file can occupy the same creation-time tick.
+    let replacement = Evidence {
+        attributes: Some(Attributes { size: 23, ..ATTRS }),
+        ..renum(FILE)
+    };
+    let staged = file(FILE);
+    assert_eq!(staged.proof(&file(replacement)), Proof::Unproven);
+    assert_eq!(staged.proof(&file(renum(FILE))), Proof::Unproven);
+    assert_eq!(staged.proof(&file(reborn(FILE))), Proof::Different);
+    assert!(!staged.verified());
     let held = file(hdl(FILE, 1));
     assert_eq!(held.proof(&file(hdl(renum(chg(FILE)), 1))), Proof::Same);
     assert_eq!(held.proof(&file(hdl(FILE, 2))), Proof::Different);
