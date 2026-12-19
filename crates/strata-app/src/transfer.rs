@@ -509,6 +509,7 @@ fn queue_outcome_event(tab: TabKey, event: &BrowserEvent, later: &Later<App>) ->
                 report: report.clone(),
             };
             queue_for_tab(later, tab, move |app, tx| {
+                crate::shelf::refresh(app);
                 dock::on_operation_failed(app, tab, None, outcome, tx)
             });
             true
@@ -1140,6 +1141,9 @@ fn finish_preparing(app: &mut App, task: &PreparingTask, prepared: PreparedTrans
     if active.is_none() || task.cancellable.is_cancelled() {
         dismiss_preparing(app, task.op_id);
         return;
+    }
+    if key.expected.is_some() && matches!(prepared, PreparedTransfer::Failed(_)) {
+        crate::shelf::refresh(app);
     }
     let Some((destination, remembered, targets)) = ready_targets(app, task.op_id, prepared) else {
         return;

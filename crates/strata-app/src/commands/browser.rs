@@ -42,6 +42,7 @@ fn refresh(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
         On::Focus => None,
         On::Place(_) => return Outcome::Declined,
     };
+    crate::shelf::refresh(app);
     strata_fs::adapters::trash_support::forget_all();
     match column {
         Some(depth) => app.browser.retry_column(depth),

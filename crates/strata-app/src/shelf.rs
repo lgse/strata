@@ -10,6 +10,8 @@ mod admission;
 mod drawer;
 mod keys;
 mod measure;
+mod refresh;
+pub(crate) use refresh::refresh;
 #[cfg(test)]
 mod tests;
 
@@ -131,6 +133,7 @@ pub(crate) struct Shelf {
     drawer: ShelfState,
     /// A drag the shelf would take is over the header's pill.
     counter_hover: bool,
+    refresh: refresh::Refresh,
     pending: admission::Pending,
     measure_generation: u64,
     later: Later<App>,
@@ -149,12 +152,26 @@ impl Part for Shelf {
             staged: HashSet::new(),
             drawer: ShelfState::new(),
             counter_hover: false,
+            refresh: refresh::Refresh::default(),
             pending: admission::Pending::default(),
             measure_generation: 0,
             later: setup.later.clone(),
             measurement: None,
             total: measure::Size::default(),
         }
+    }
+
+    fn listen(_: &Setup<'_>) -> Option<crate::slots::Listener<App>> {
+        Some(Box::new(|event, browser, heard| {
+            if let strata_fs::app::BrowserEvent::LoadFinished { depth, .. } = event
+                && let Some(parent) = browser.location_at(*depth)
+            {
+                heard.then(move |app, _| {
+                    app.shelf.refresh_parent(&parent);
+                    false
+                });
+            }
+        }))
     }
 
     fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
@@ -340,6 +357,7 @@ pub(crate) fn open(app: &mut App, tx: &mut Tx) {
     }
     if !app.shelf.drawer.is_open() {
         app.shelf.drawer.set_open(true);
+        refresh(app);
         app.shelf.invalidate_measurements();
         app.shelf.changed();
         swap_at_once(tx);
@@ -523,8 +541,16 @@ pub(crate) fn broadcast_forget_locations(moved: &[Location]) {
             let batch: Rc<[Location]> = batch.into();
             shell::for_each_window(|later| {
                 let batch = Rc::clone(&batch);
-                later.then(move |app, _| forget_locations(app, &batch));
+                later.then(move |app, tx| {
+                    let here = drawer::has_keys(app, tx);
+                    let removed = forget_locations(app, &batch);
+                    if removed && here {
+                        drawer::keep_keys(app, tx);
+                    }
+                    removed
+                });
             });
+            crate::host::queues::wake_pending();
         });
     }
 }
@@ -574,6 +600,7 @@ impl Shelf {
 
     /// What the shelf holds changed: the drawer lists it again and measures it while open.
     fn changed(&mut self) {
+        self.sync_watches();
         self.sync_rows();
         if self.drawer.is_open() {
             self.measure();

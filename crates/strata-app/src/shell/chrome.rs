@@ -700,6 +700,9 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
             if !focused && app.window.held != rune::Mods::default() {
                 modifiers(app, rune::Mods::default(), tx);
             }
+            if focused && focus_changed {
+                crate::shelf::refresh(app);
+            }
             location::window_focused(app, focused, tx);
         })
 }

@@ -891,3 +891,44 @@ fn shelf_footer_captures_all_staged_rows_and_stays_in_place() {
         },
     );
 }
+
+#[test]
+fn edit_refreshes_shelf_description_and_total_after_navigation() {
+    hosted_tenxer(
+        "edit_refreshes_shelf_description_and_total_after_navigation",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("todo.txt");
+            fs::write(&file, "first").unwrap();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            focus_folder(&mut host, &root.path().join("archive"));
+            show_or_hide(&mut host);
+            let shows = |h: &Offscreen, bytes: u64| {
+                let size = strata_core::i18n::file_size(bytes);
+                h.app().shelf.size_label() == size
+                    && h.app()
+                        .shelf
+                        .items
+                        .first()
+                        .is_some_and(|item| item.row().described.contains(&size))
+            };
+            assert!(host.run_until(PATIENCE, |h| shows(h, 5)));
+            fs::write(&file, [1; 35]).unwrap();
+            assert!(host.run_until(PATIENCE, |h| shows(h, 35)));
+            fs::write(&file, "").unwrap();
+            press(&mut host, Key::Function(5), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| shows(h, 0)));
+            show_or_hide(&mut host);
+            fs::write(&file, "abc").unwrap();
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| shows(h, 3)));
+            show_or_hide(&mut host);
+            fs::rename(&file, root.path().join("old")).unwrap();
+            fs::write(&file, "xyz").unwrap();
+            assert!(host.run_until(PATIENCE, |h| names(h).is_empty()));
+            assert!(in_files(&host));
+        },
+    );
+}

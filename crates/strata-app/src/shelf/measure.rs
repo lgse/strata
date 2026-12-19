@@ -16,6 +16,12 @@ pub(super) struct Size {
 }
 
 impl Size {
+    pub(super) fn unknown() -> Self {
+        Self {
+            bytes: 0,
+            incomplete: true,
+        }
+    }
     pub(super) fn known(bytes: u64) -> Self {
         Self {
             bytes,
@@ -171,6 +177,7 @@ impl Shelf {
                     }
                     true
                 });
+                crate::host::queues::wake_pending();
             }
         }));
     }
