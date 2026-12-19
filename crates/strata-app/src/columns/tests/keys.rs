@@ -217,7 +217,7 @@ fn key_sequences_pointer_override_promotion_and_loading_return() {
                 Some("inner")
             );
 
-            // Alt+Down promotes focused column, preserves right panes & selection, records history, disabled in 10xer.
+            // Alt+Down promotes focused column, preserves right panes & selection, records history, and works in 10xer.
             let folder = fixture();
             let root = folder_name(folder.path());
             let nested = folder.path().join("documents/nested");
@@ -259,10 +259,10 @@ fn key_sequences_pointer_override_promotion_and_loading_return() {
             });
             idle(&mut host);
             press(&mut host, "alt+Down");
-            assert_eq!(
-                super::seen(&host).pane_names(),
-                [root.as_str(), "documents", "nested"]
-            );
+            wait(&mut host, "tenxer promoted", |s| {
+                s.pane_names() == ["nested"] && s.focused.as_deref() == Some("deep.txt")
+            });
+            assert_browser_agrees(&host, "Alt+Down in 10xer");
 
             // Return into loading mirrored column keeps first entry across empty Load marks.
             let dir2 = fixture();

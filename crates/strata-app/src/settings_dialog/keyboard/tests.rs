@@ -7,8 +7,8 @@ use strata_desktop::keys::{
     Active, Binding, Command, Key as DesktopKey, Map,
     bindings::{
         ACTIONS_FOLDER, COPY, DUPLICATE, ESCAPE, FILTER_SLASH, FIND, FOCUS_NEXT, GO, GO_HOME,
-        RENAME, SCROLL_PREVIEW_DOWN, SEARCH_SUBFOLDERS, SORT_BY_NAME, TENXER_MODE, TERMINAL, UP,
-        YANK,
+        MAKE_FIRST_COLUMN, RENAME, SCROLL_PREVIEW_DOWN, SEARCH_SUBFOLDERS, SORT_BY_NAME,
+        TENXER_MODE, TERMINAL, UP, YANK,
     },
     registry,
 };
@@ -137,6 +137,7 @@ fn tables_list_only_runnable_commands_with_unique_names() {
         under(Map::Tenxer, "Places", GO_HOME)
             && under(Map::Tenxer, "Preview", SCROLL_PREVIEW_DOWN)
             && under(Map::Tenxer, "10xer mode", TENXER_MODE)
+            && under(Map::Tenxer, "Navigation", MAKE_FIRST_COLUMN)
     );
 
     for map in [Map::Default, Map::Tenxer] {
