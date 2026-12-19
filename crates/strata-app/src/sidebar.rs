@@ -705,6 +705,7 @@ fn element(app: &App, look: &Look, data: SidebarData<'_>) -> El {
     )
     .key(KEY)
     .dnd(crate::dnd::binder(app))
+    .pin_verdict(drops::pin_verdict)
     .content_types(crate::dnd::CONTENT_TYPES)
     .drop_action(drops::drop_action)
     .reorder(true)

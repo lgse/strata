@@ -314,9 +314,8 @@ impl Wiring {
     fn in_window_drag(&self, app: &App, source_key: &str, launch: Launch) -> InWindowDrag {
         let id = self.next_serial();
         let offer = DropOffer::new(vec![Cow::Borrowed(URI_LIST)], launch.payload.actions)
-            .local(true)
             .serial(id)
-            .uris(launch.payload.uris.clone());
+            .with_payload(&launch.payload);
         InWindowDrag {
             id,
             source_key: source_key.to_owned(),

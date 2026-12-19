@@ -313,26 +313,45 @@ pub(crate) fn shelf_sources(data: &DropData) -> Option<&ExpectedSources> {
 }
 
 pub(crate) fn dropped_sources(data: &DropData) -> Option<DropSources> {
-    let locations = dropped_locations(data)?;
     let expected = shelf_sources(data).cloned();
-    if let Some(map) = &expected {
-        let payload = data.local.as_ref()?;
-        if payload.uris.len() != locations.len()
-            || locations.len() != map.len()
-            || locations
-                .iter()
-                .collect::<std::collections::HashSet<_>>()
-                .len()
-                != map.len()
-            || !locations.iter().all(|loc| map.contains_key(loc))
-        {
-            return None;
-        }
-    }
+    let locations = match &expected {
+        Some(map) => shelf_locations(&data.local.as_ref()?.uris, map)?,
+        None => dropped_locations(data)?,
+    };
     Some(DropSources {
         locations,
         expected,
     })
+}
+
+fn shelf_locations(uris: &[String], expected: &ExpectedSources) -> Option<Vec<Location>> {
+    let locations = locations_from_uris(uris)?;
+    let mut seen = std::collections::HashSet::new();
+    (uris.len() == locations.len()
+        && locations.len() == expected.len()
+        && locations
+            .iter()
+            .all(|loc| expected.contains_key(loc) && seen.insert(loc)))
+    .then_some(locations)
+}
+
+fn verified_folders(expected: &ExpectedSources) -> bool {
+    expected
+        .values()
+        .all(|source| source.folder && !source.link && source.verified())
+}
+
+/// For a process-local offer, distinguish an ineligible Shelf drag from an ordinary drag.
+pub(crate) fn shelf_folder_offer(
+    offer: &DropOffer,
+    allowed: impl Fn(&Location) -> bool,
+) -> Option<bool> {
+    let expected = offer.context::<ExpectedSources>()?;
+    Some(
+        verified_folders(expected)
+            && expected.keys().all(allowed)
+            && shelf_locations(offer.uris.as_deref()?, expected).is_some(),
+    )
 }
 
 /// Opening and pinning bypass the transfer pipeline. Verify the entire Shelf drop before
@@ -349,6 +368,9 @@ pub(crate) fn validate_shelf_folders(
     else {
         return false;
     };
+    if !verified_folders(&expected) {
+        return false;
+    }
     let later = app.dnd.later.downgrade();
     glib::MainContext::default().spawn_local(async move {
         let result =

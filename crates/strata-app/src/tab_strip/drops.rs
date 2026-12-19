@@ -51,9 +51,13 @@ pub(super) fn accepts(app: &App, key: TabKey) -> Accepts {
 }
 
 pub(super) fn tab_open(app: &App, offer: &DropOffer) -> Option<TabOpen> {
-    (!blocked(app) && offer.local)
-        .then_some(app.tab_strip.drops.open_drag)
-        .flatten()
+    if blocked(app) || !offer.local {
+        return None;
+    }
+    match dnd::shelf_folder_offer(offer, |_| true) {
+        Some(folders) => folders.then_some(TabOpen::AtEnd),
+        None => app.tab_strip.drops.open_drag,
+    }
 }
 
 pub(super) fn drop_action(

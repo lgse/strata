@@ -151,6 +151,7 @@ pub(crate) struct Ctx<'a, S> {
     pub dnd: &'a Dnd<S>,
     pub content: &'static [&'static str],
     pub action: Option<&'a ActionFn<S>>,
+    pub pin_verdict: Option<super::PinCheckFn<S>>,
     pub action_row: Option<&'a ItemId>,
     pub reorder: bool,
     pub rail: bool,

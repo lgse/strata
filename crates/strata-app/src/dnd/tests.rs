@@ -567,27 +567,50 @@ fn shelf_evidence(location: Location) -> strata_fs::services::ExpectedSources {
     std::sync::Arc::new([(location, source.expected)].into())
 }
 
-fn drop_shelf_folder(host: &mut Offscreen, path: &Path, zone: &str, replace: bool) {
+fn hover_shelf(host: &mut Offscreen, path: &Path, zone: &str) -> Dropped {
+    let p1 = bind_p1(host);
     let location = Location::local(path);
     let entry = glib::MainContext::default()
         .block_on(strata_fs::adapters::query_file_entry(location.clone()))
         .unwrap();
     let expected = shelf_evidence(location);
+    let (payload, _) = super::build_entries_payload(host.app(), &[entry]).unwrap();
+    let payload = payload.with_context(expected);
+    // Only the source window has an active drag. The destination sees the platform offer.
+    assert!(!super::is_dragging(host.app()));
+    super::adapter::set_running(Some(payload.clone()));
+    let _guard = DragGuard;
+    let mut offer = ext_offer(path, 1);
+    offer.local = true;
+    let at = key_xy(host, zone);
+    let mut statuses = None;
+    upd(host, |app, tx| {
+        statuses = Some(p1.enter_for_test(offer.clone(), at, app, tx));
+    });
+    idle(host);
+    let statuses = statuses.unwrap();
+    let expected = path.is_dir().then_some(P1Action::Copy);
+    let statuses = statuses.lock().unwrap();
+    assert!(
+        !statuses.is_empty() && statuses.iter().all(|(_, action)| *action == expected),
+        "{zone}: {statuses:?}"
+    );
+    drop(statuses);
+    let offer = super::adapter::offer_of_p1(&offer);
+    leave_offer(host, &p1);
+    Dropped::new(offer, DropData::default().local(payload), Mods::default())
+}
+
+fn drop_shelf_folder(host: &mut Offscreen, path: &Path, zone: &str, replace: bool) {
+    let dropped = hover_shelf(host, path, zone);
     if replace {
         std::fs::rename(path, path.with_extension("saved")).unwrap();
         std::fs::create_dir(path).unwrap();
     }
-    // Deliver the snapshot from before the rename, as when a monitor missed the event.
+    // The source has ended and a monitor may have missed the rename.
     upd(host, |app, tx| {
-        let (payload, active) = super::build_entries_payload(app, &[entry]).unwrap();
-        super::install_active_drag(app, active, Some(strata_components::tabs::TabOpen::AtEnd));
-        let offer = DropOffer::new(vec![URI_LIST.into()], payload.actions)
-            .local(true)
-            .uris(payload.uris.clone());
-        let data = DropData::default().local(payload.with_context(expected));
         let zone = super::drop_zone_for_test(app, zone).unwrap();
-        zone.deliver(app, Dropped::new(offer, data, Mods::default()), tx);
-        super::on_drag_ended(app, tx);
+        zone.deliver(app, dropped, tx);
     });
 }
 
@@ -600,16 +623,12 @@ fn shelf_folder_drop_on_new_tab_refuses_a_replacement() {
             let root = fixture();
             open_listed(&mut host, root.path());
             let good = root.path().join("documents");
+            hover_shelf(&mut host, &root.path().join("todo.txt"), "header-new-tab");
             drop_shelf_folder(&mut host, &good, "header-new-tab", false);
             wait_loc(&mut host, &Location::local(&good));
             let tabs = shell::tabs::tabs(host.app()).to_vec();
 
-            drop_shelf_folder(
-                &mut host,
-                &root.path().join("archive"),
-                "header-new-tab",
-                true,
-            );
+            drop_shelf_folder(&mut host, &root.path().join("archive"), "tabs-new", true);
             assert!(
                 host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_some()
                     || shell::tabs::tabs(h.app()) != tabs)
@@ -643,6 +662,7 @@ fn shelf_folder_drop_in_pin_gap_refuses_a_replacement() {
                 super::drop_zone_for_test(h.app(), "sidebar-band-0").is_some()
             }));
             let good = root.path().join("documents");
+            hover_shelf(&mut host, &root.path().join("todo.txt"), "sidebar-band-0");
             drop_shelf_folder(&mut host, &good, "sidebar-band-0", false);
             let pins = [
                 Location::local(good),

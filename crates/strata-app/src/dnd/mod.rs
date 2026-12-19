@@ -40,8 +40,8 @@ mod tests;
 pub(crate) use content::{CONTENT_TYPES, png_of};
 pub(crate) use policy::{
     DropSources, FileDrop, commit, commit_file_drop, commit_trash_drop, drop_action,
-    dropped_locations, dropped_sources, locations_from_uris, shelf_sources, tab_drop_action,
-    trash_action, validate_shelf_folders,
+    dropped_locations, dropped_sources, locations_from_uris, shelf_folder_offer, shelf_sources,
+    tab_drop_action, trash_action, validate_shelf_folders,
 };
 pub(crate) use registry::PointZone;
 

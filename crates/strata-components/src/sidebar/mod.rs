@@ -44,5 +44,8 @@ pub fn trash_target_key(key: &str) -> String {
 /// Where the sidebar's intents go.
 pub(crate) type Emit<S> = Rc<dyn Fn(&mut S, SidebarIntent, &mut Tx)>;
 
+/// Optional verdict from the current offer, before the sidebar receives a hover.
+pub(crate) type PinCheckFn<S> = fn(&S, &DropOffer) -> Option<PinVerdict>;
+
 /// The host's drop action for a row.
 pub(crate) type ActionFn<S> = Rc<dyn Fn(&S, &ItemId, &DropOffer, Mods) -> Option<DropAction>>;

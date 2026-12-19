@@ -31,6 +31,7 @@ pub struct PlacesSidebar<'a, S> {
     dnd: Dnd<S>,
     content: &'static [&'static str],
     action: Option<ActionFn<S>>,
+    pin_verdict: Option<super::PinCheckFn<S>>,
     reorder: bool,
     new_tabs: bool,
     tenxer: bool,
@@ -56,6 +57,7 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             dnd: Dnd::rune(),
             content: &[],
             action: None,
+            pin_verdict: None,
             reorder: false,
             new_tabs: true,
             tenxer: false,
@@ -89,6 +91,12 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
         f: impl Fn(&S, &ItemId, &DropOffer, Mods) -> Option<DropAction> + 'static,
     ) -> Self {
         self.action = Some(Rc::new(f));
+        self
+    }
+
+    /// Check a pin offer at hover time. Returning None keeps the state’s verdict.
+    pub fn pin_verdict(mut self, check: fn(&S, &DropOffer) -> Option<super::PinVerdict>) -> Self {
+        self.pin_verdict = Some(check);
         self
     }
 
@@ -187,6 +195,7 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             dnd: &self.dnd,
             content: self.content,
             action: self.action.as_ref(),
+            pin_verdict: self.pin_verdict,
             action_row,
             reorder: self.reorder,
             rail,
@@ -678,11 +687,9 @@ fn gap<S: 'static>(
         .absolute(0.0, -reach)
         .w_full()
         .h(band_h);
-    let band = ctx.dnd.drop_zone_keyed(
-        band,
-        band_key,
-        drops::gap(ctx.access, &ctx.emit, gap, verdict, &ctx.state.pin_check),
-    );
+    let band = ctx
+        .dnd
+        .drop_zone_keyed(band, band_key, drops::gap(ctx, gap, verdict));
     let mut g = col()
         .key(gap_key(ctx, group.section, "gap", i))
         .w_full()
@@ -722,13 +729,7 @@ fn empty_pin_gap<S: 'static>(
     let band = ctx.dnd.drop_zone_keyed(
         band,
         band_key,
-        drops::gap(
-            ctx.access,
-            &ctx.emit,
-            gap_at(section, &[], 0),
-            verdict,
-            &ctx.state.pin_check,
-        ),
+        drops::gap(ctx, gap_at(section, &[], 0), verdict),
     );
     let min_h = slot::row_height(look).max(slot::gap_open(look));
     let mut g = col()

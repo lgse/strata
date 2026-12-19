@@ -222,6 +222,7 @@ fn uri_list_only() -> MimeList {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DropOffer {
+    context: Option<LocalData>,
     /// The MIME types the drag offers.
     pub mime_types: Rc<[Cow<'static, str>]>,
     /// The actions the drag allows.
@@ -238,6 +239,7 @@ impl DropOffer {
     /// An offer from another process, with no URIs read and serial 0.
     pub fn new(mime_types: impl Into<Rc<[Cow<'static, str>]>>, actions: DropActions) -> Self {
         Self {
+            context: None,
             mime_types: mime_types.into(),
             actions,
             local: false,
@@ -250,6 +252,23 @@ impl DropOffer {
     pub fn local(mut self, local: bool) -> Self {
         self.local = local;
         self
+    }
+
+    /// Carry a local drag's URIs and opaque context together, including during hover.
+    pub fn with_payload(mut self, payload: &DragPayload) -> Self {
+        self.local = true;
+        self.uris = Some(payload.uris.clone());
+        self.context = payload.context.clone();
+        self
+    }
+
+    /// Local context supplied by the drag source, if available.
+    pub fn context<T: 'static>(&self) -> Option<&T> {
+        self.context
+            .as_ref()
+            .filter(|_| self.local)?
+            .0
+            .downcast_ref()
     }
 
     /// The same offer, with its URIs read.

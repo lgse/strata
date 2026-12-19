@@ -7,6 +7,7 @@ use strata_components::contract::dnd::{
     DragPayload, DropAction, DropActions, DropData, DropHover, DropItem, DropOffer, DropZone,
     Dropped, ReadFailure, URI_LIST, parse_uri_list,
 };
+use strata_fs::services::ExpectedSources;
 use strata_platform::{
     dnd::{
         Actions, DragAction, DragIcon, DragItem, DropData as P1Data, DropOffer as P1Offer,
@@ -65,10 +66,7 @@ pub(super) fn checked_bytes(payload: &DragPayload, encode: fn(&[String]) -> Vec<
 }
 
 fn representations(payload: &DragPayload) -> DragItem {
-    if payload
-        .context::<strata_fs::services::ExpectedSources>()
-        .is_some()
-    {
+    if payload.context::<ExpectedSources>().is_some() {
         let (a, b) = (payload.clone(), payload.clone());
         return DragItem::new()
             .fresh(URI_LIST, move || checked_bytes(&a, encode_uri_list))
@@ -153,11 +151,10 @@ pub(crate) fn offer_of_p1(offer: &P1Offer) -> DropOffer {
     let mut w1 = DropOffer::new(mimes, actions)
         .local(offer.local)
         .serial(offer.serial);
-    let uris = match local {
-        Some(payload) => Some(payload.uris),
-        None => offer.peeked(URI_LIST).map(parse_uri_list),
-    };
-    if let Some(uris) = uris {
+    if let Some(payload) = local {
+        return w1.with_payload(&payload);
+    }
+    if let Some(uris) = offer.peeked(URI_LIST).map(parse_uri_list) {
         w1 = w1.uris(uris);
     }
     w1
@@ -183,7 +180,7 @@ pub(crate) fn dropped_of_p1(data: &P1Data, held_mods: Mods) -> Dropped {
         .collect();
     let mut body = DropData::new(items).failed(failures_of_p1(&data.failed));
     if let Some(payload) = data.local::<DragPayload>() {
-        offer = offer.uris(payload.uris.clone());
+        offer = offer.with_payload(payload);
         body = body.local(payload.clone());
     } else if offer.uris.is_none() {
         let uris = body.uris();
