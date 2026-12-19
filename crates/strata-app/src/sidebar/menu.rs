@@ -78,7 +78,7 @@ pub(super) const OPEN_IN_TAB: MenuRow =
     MenuRow::new("open-in-tab", "Open in New Tab", IconName::Plus);
 pub(super) const CONNECT: MenuRow =
     MenuRow::new("connect-to-server", "Connect to server…", IconName::Plus);
-const RENAME_PIN: MenuRow = MenuRow::new("pin-rename", "Rename", IconName::Rename);
+const RENAME_PIN: MenuRow = MenuRow::new("pin-rename", "Rename…", IconName::Rename);
 pub(super) const UNPIN: MenuRow = MenuRow::new("unpin", "Unpin", IconName::Pin);
 pub(super) const CUSTOMIZE: MenuRow = MenuRow::new("customize", "Customize…", IconName::Palette);
 pub(super) const PROPERTIES: MenuRow =

@@ -194,7 +194,7 @@ fn chooser_sidebar_menus_omit_open_in_new_tab_and_suppress_empty_menus() {
                 &mut host,
                 &wk,
                 &[
-                    "Rename",
+                    "Rename…",
                     "Unpin",
                     "Customize…",
                     "Properties",

@@ -27,8 +27,8 @@
 {"wait":{"compare":{"left":{"of":{"sidebar":"pin-b"},"get":"y"},"op":">","right":{"of":{"sidebar":"pin-a"},"get":"y"}}},"message":"the pin dragged out of Pinned to list under the section, after its pin"}
 {"fs":{"path":"$config/strata/settings.toml","has":{"contains":["name = \"Work\"","/pin-a\"","/pin-b\""]}},"message":"the section to be saved with the dragged pin too"}
 {"click":{"sidebar":"pin-a"},"button":3}
-{"settle":{"menu_item":"Rename"}}
-{"click":{"menu_item":"Rename"}}
+{"settle":{"menu_item":"Rename…"}}
+{"click":{"menu_item":"Rename…"}}
 {"wait":{"dialog":"Rename pin"},"message":"the pin label editor to open"}
 {"wait":{"field":{"name":"Label shown in Strata","focused":true}},"message":"the alias field to take focus"}
 {"type":"Backups"}
@@ -48,8 +48,8 @@
 {"expect":{"present":{"sidebar":"Backups"}},"timeout_ms":0,"message":"removing a section must keep its pin, back under Pinned"}
 {"fs":{"path":"$config/gtk-3.0/bookmarks","lines_equal":["file://$fixture_quoted/pin-a pin-a","file://$fixture_quoted/pin-b pin-b"]},"timeout_ms":0,"message":"sections must not rewrite the bookmarks file"}
 {"click":{"sidebar":"Backups"},"button":3}
-{"settle":{"menu_item":"Rename"}}
-{"click":{"menu_item":"Rename"}}
+{"settle":{"menu_item":"Rename…"}}
+{"click":{"menu_item":"Rename…"}}
 {"wait":{"field":{"name":"Label shown in Strata","focused":true,"text":"Backups"}},"message":"the editor to select the saved alias"}
 {"key":"BackSpace"}
 {"key":"Return"}

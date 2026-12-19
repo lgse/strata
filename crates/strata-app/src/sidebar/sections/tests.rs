@@ -203,7 +203,8 @@ fn sections_are_made_filled_renamed_moved_folded_and_removed_from_the_sidebar_me
             click_key(&mut host, &heading(1), false);
             assert_eq!(folded(&host), [false, false]);
 
-            // Renaming a pin changes only the sidebar. Unpinning forgets the alias too.
+            // Renaming a pin changes only the sidebar. An unpinned folder loses the alias and
+            // leaves its section, which stays, empty.
             let before = bookmarks::current();
             choose(&mut host, &row("work"), &["sidebar-menu-item-pin-rename"]);
             idle(&mut host);
