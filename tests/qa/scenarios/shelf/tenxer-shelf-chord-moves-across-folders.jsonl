@@ -1,4 +1,4 @@
-{"scenario":"tenxer-shelf-chord-moves-across-folders","modes":["list"],"prefs":{"tenxer_mode":true},"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":4,"coverage":2,"criticality":3,"diagnostic":3,"score":15,"note":"10xer b chord collects across folders, drawer d takes out, b m moves the rest; shelf::tests pin the same flows in-process"}}
+{"scenario":"tenxer-shelf-chord-moves-across-folders","modes":["list"],"prefs":{"tenxer_mode":true},"layout":"us","mutation":null,"known_bug":null,"quality":{"impact":4,"coverage":3,"criticality":3,"diagnostic":3,"score":30,"note":"Cross-folder shelf move, typed copy and preview-divider clipboard isolation; Rust also covers these routes, QA observes chord feedback and fill"}}
 {"select_with_keyboard":"todo.txt","message":"the cursor to reach todo.txt"}
 {"key":"b"}
 {"wait":{"present":{"role":"status bar","name":"b-"}},"message":"b to arm the shelf chord"}
@@ -24,6 +24,21 @@
 {"wait":{"absent":{"role":"list item","name":"notes.txt","within":{"role":"list","name":"Shelf items"}}},"message":"d in the drawer to take notes.txt out"}
 {"fs":{"path":"documents/notes.txt","text":"notes\n"},"message":"d in the drawer must never trash the file","timeout_ms":0}
 {"expect":{"present":{"role":"toggle button","name":"Shelf: 2 items"}},"message":"the pill to count the two items left","timeout_ms":0}
+{"key":"b"}
+{"wait":{"present":{"role":"status bar","name":"b-"}},"message":"the shelf chord to arm on the drawer row"}
+{"key":"shift+c"}
+{"wait":{"field":{"name":"Copy shelf to…"}},"message":"b C to focus the shelf destination footer"}
+{"type":"../pictures/"}
+{"wait":{"field":{"text":"../pictures/"}},"message":"the relative destination to be entered"}
+{"key":"Return"}
+{"fs":{"path":"pictures/todo.txt","text":"todo\n"},"message":"the typed copy to include todo.txt from the first folder"}
+{"fs":{"path":"pictures/report.md","text":"# Report\n"},"message":"the typed copy to include the other staged row"}
+{"fs":{"path":"pictures/notes.txt","exists":false},"timeout_ms":0,"message":"the listing fill must not re-add the removed file"}
+{"wait":{"focused_pane":true},"message":"the typed copy to restore listing focus"}
+{"wait":{"directory":"documents"},"message":"the typed copy to stay in documents"}
+{"key":"b"}
+{"key":"l"}
+{"wait":{"focus_within":{"role":"grouping","name":"Shelf"}},"message":"b l from outside to enter the open drawer"}
 {"key":"h"}
 {"wait":{"focused_pane":true},"message":"h to hand the keyboard back to the files"}
 {"expect":{"present":{"role":"grouping","name":"Shelf"}},"message":"leaving must keep the drawer open","timeout_ms":0}
@@ -40,3 +55,26 @@
 {"fs":{"path":"documents/report.md","exists":false},"message":"the second moved file to leave its folder"}
 {"fs":{"path":"archive/notes.txt","exists":false},"message":"the item taken out must not be moved","timeout_ms":0}
 {"wait":{"absent":{"role":"list","name":"Shelf items"}},"message":"a move to take what it moved off the shelf"}
+{"key":"Escape"}
+{"wait":{"focused_pane":true},"message":"the listing to take focus after closing the empty drawer"}
+{"select":{"entry":"report.md","dir":"archive"}}
+{"key":"x"}
+{"select":{"entry":"todo.txt","dir":"archive"}}
+{"wait":{"selected":["todo.txt"],"dir":"archive"},"message":"the shelf source alone to be selected"}
+{"key":"b"}
+{"key":"b"}
+{"wait":{"present":{"role":"toggle button","name":"Shelf: 1 item"}},"message":"the shelf to hold todo.txt"}
+{"key":"h"}
+{"wait":{"directory":"$root"},"message":"the listing to leave archive"}
+{"select_with_keyboard":"readme.md","message":"the preview target to be focused"}
+{"key":"l"}
+{"wait":{"preview":"readme.md"},"message":"l to show the file"}
+{"key":"F8"}
+{"wait":{"focused_widget_is":{"role":"separator","name":"Preview panel minimum width"}},"message":"F8 to focus the divider"}
+{"key":"b"}
+{"wait":{"present":{"role":"status bar","name":"b-"}},"message":"the shelf chord to arm on the preview divider"}
+{"key":"p"}
+{"fs":{"path":"todo.txt","text":"todo\n"},"message":"b p from the divider to copy todo.txt"}
+{"fs":{"path":"archive/todo.txt","text":"todo\n"},"timeout_ms":0,"message":"the original shelf file must remain"}
+{"fs":{"path":"archive/report.md","text":"# Report\n"},"timeout_ms":0,"message":"the unrelated cut file must remain"}
+{"fs":{"path":"report.md","exists":false},"timeout_ms":0,"message":"b p must never paste the clipboard"}

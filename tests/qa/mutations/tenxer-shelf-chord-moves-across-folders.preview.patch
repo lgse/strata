@@ -1,0 +1,8 @@
+diff --git a/crates/strata-app/src/commands/owners.rs b/crates/strata-app/src/commands/owners.rs
+--- a/crates/strata-app/src/commands/owners.rs
++++ b/crates/strata-app/src/commands/owners.rs
+@@ -157,3 +157,3 @@
+         if app.tenxer.armed == Some(crate::tenxer::ChordKind::Shelf) {
+-            return self.allows_shelf_chord(app);
++            return self.allows_shelf_chord(app) && !crate::preview::is_control_focus(self);
+         }
