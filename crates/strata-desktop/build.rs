@@ -10,7 +10,9 @@ use std::{
 
 fn main() {
     println!("cargo::rerun-if-changed=../../integrations");
-    write_integration_bundle();
+    write_bundle("integrations", "integrations.rs");
+    println!("cargo::rerun-if-changed=../../data/plugins");
+    write_bundle("data/plugins", "bundled_plugins.rs");
 
     println!("cargo::rustc-check-cfg=cfg(strata_updater_disabled)");
     println!("cargo::rerun-if-env-changed=STRATA_UPDATER");
@@ -102,8 +104,9 @@ fn configure_integrations() {
     }
 }
 
-fn write_integration_bundle() {
-    let root = workspace_root().join("integrations");
+/// Embeds each directory under `directory` with its files, as `BUNDLED` in `output`.
+fn write_bundle(directory: &str, output: &str) {
+    let root = workspace_root().join(directory);
     let mut directories: Vec<PathBuf> = fs::read_dir(&root)
         .map(|entries| {
             entries
@@ -119,12 +122,12 @@ fn write_integration_bundle() {
         let id = directory
             .file_name()
             .and_then(|name| name.to_str())
-            .expect("integration directory name");
+            .expect("bundled directory name");
         if id.starts_with(['.', '_']) {
             continue;
         }
         let mut files: Vec<PathBuf> = fs::read_dir(&directory)
-            .expect("read integration directory")
+            .expect("read bundled directory")
             .filter_map(Result::ok)
             .map(|entry| entry.path())
             .filter(|path| path.is_file())
@@ -135,7 +138,7 @@ fn write_integration_bundle() {
             let name = file
                 .file_name()
                 .and_then(|name| name.to_str())
-                .expect("integration file name");
+                .expect("bundled file name");
             if name.starts_with('.') || name == "README.md" {
                 continue;
             }
@@ -149,8 +152,8 @@ fn write_integration_bundle() {
         source.push_str("]),\n");
     }
     source.push_str("];\n");
-    let output = Path::new(&env::var_os("OUT_DIR").expect("OUT_DIR")).join("integrations.rs");
-    fs::write(output, source).expect("write integration bundle");
+    let output = Path::new(&env::var_os("OUT_DIR").expect("OUT_DIR")).join(output);
+    fs::write(output, source).expect("write bundle");
 }
 
 fn git_commit() -> Option<String> {

@@ -10,12 +10,13 @@ publish = false
 [dependencies]
 rune = { workspace = true, features = ["embedded-fonts", "tooling"] }
 rune-kit = { workspace = true, features = ["markdown"] }
+serde_json.workspace = true
 strata-kit.workspace = true
 strata-components.workspace = true
+strata-plugin-ir.workspace = true
 swash.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 
 # The integration demos (examples/), one block each. Keep the blank lines: git conflicts when
 # two branches edit neighbouring lines. A crate two demos need, strata-platform with their

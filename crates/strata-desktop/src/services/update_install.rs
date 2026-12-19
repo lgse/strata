@@ -25,6 +25,7 @@ mod archive;
 mod command;
 mod download;
 mod manifest;
+mod plugins;
 
 use download::{DownloadTimeouts, describe_download_error, describe_read_error, download_agent};
 
@@ -602,10 +603,14 @@ fn try_install(
         )
         .into_owned()
     })?;
+    let bundled_plugins = plugins::stage(&package_dir, exe_dir)?;
     cancel.check()?;
     let rollback = commit_replacement(staged, current_exe, exe_dir, cancel, progress)?;
 
-    if let Err(error) = sync_directory(exe_dir).and_then(|()| confirm_replacement(current_exe)) {
+    if let Err(error) = sync_directory(exe_dir)
+        .and_then(|()| confirm_replacement(current_exe))
+        .and_then(|()| bundled_plugins.commit())
+    {
         restore_rollback(&rollback, current_exe)?;
         return Err(InstallStop::Failed(error));
     }

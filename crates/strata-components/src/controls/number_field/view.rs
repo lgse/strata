@@ -12,8 +12,8 @@ use super::state::NumberFieldState;
 use crate::contract::Point;
 use crate::controls::slider::takes_wheel;
 
-type Get<S> = fn(&S) -> &NumberFieldState;
-type GetMut<S> = fn(&mut S) -> &mut NumberFieldState;
+type Get<S> = Rc<dyn Fn(&S) -> &NumberFieldState>;
+type GetMut<S> = Rc<dyn Fn(&mut S) -> &mut NumberFieldState>;
 type Report<S> = Rc<dyn Fn(&mut S, f64, &mut Tx)>;
 type Menu<S> = Rc<dyn Fn(&mut S, Point, &mut Tx) -> bool>;
 /// Reports a step's or commit's new value, when it moved.
@@ -31,11 +31,24 @@ pub struct NumberField<S> {
 }
 
 impl<S: 'static> NumberField<S> {
-    pub fn new(key: impl Into<String>, get: Get<S>, get_mut: GetMut<S>) -> Self {
+    pub fn new(
+        key: impl Into<String>,
+        get: fn(&S) -> &NumberFieldState,
+        get_mut: fn(&mut S) -> &mut NumberFieldState,
+    ) -> Self {
+        Self::new_with(key, get, get_mut)
+    }
+
+    /// Creates a number field backed by dynamic capturing state accessors (e.g. keyed map entries).
+    pub fn new_with(
+        key: impl Into<String>,
+        get: impl Fn(&S) -> &NumberFieldState + 'static,
+        get_mut: impl Fn(&mut S) -> &mut NumberFieldState + 'static,
+    ) -> Self {
         NumberField {
             key: key.into(),
-            get,
-            get_mut,
+            get: Rc::new(get),
+            get_mut: Rc::new(get_mut),
             label: None,
             disabled: false,
             steppers: true,
@@ -107,7 +120,7 @@ impl<S: 'static> NumberField<S> {
             .iter()
             .map(|t| rune::text::advance(t, font))
             .fold(0.0f32, f32::max);
-        let get_mut = self.get_mut;
+        let get_mut = Rc::clone(&self.get_mut);
         let report = self.report.clone();
         let tell: Tell<S> = Rc::new(move |s: &mut S, moved: Option<f64>, tx: &mut Tx| {
             if let (Some(v), Some(f)) = (moved, &report) {
@@ -132,11 +145,14 @@ impl<S: 'static> NumberField<S> {
             field = field.disabled(true);
         } else {
             let t = tell.clone();
+            let gm_edit = Rc::clone(&get_mut);
+            let gm_change = Rc::clone(&get_mut);
+            let gm_key = Rc::clone(&get_mut);
             field = field
-                .on_edit(move |s: &mut S| &mut get_mut(s).edit)
-                .on_input_change(move |s: &mut S, _: &mut Tx| get_mut(s).edited())
+                .on_edit(move |s: &mut S| &mut gm_edit(s).edit)
+                .on_input_change(move |s: &mut S, _: &mut Tx| gm_change(s).edited())
                 .on_input_key(move |s: &mut S, e: &KeyEvent, tx: &mut Tx| {
-                    let Some(moved) = key_step(get_mut(s), e) else {
+                    let Some(moved) = key_step(gm_key(s), e) else {
                         return false;
                     };
                     t(s, moved, tx);
@@ -144,9 +160,10 @@ impl<S: 'static> NumberField<S> {
                 });
             if let Some(menu) = &self.menu {
                 let menu = menu.clone();
+                let gm_menu = Rc::clone(&get_mut);
                 field = field.on_secondary_press(move |s: &mut S, p: PointerPress, tx: &mut Tx| {
                     if menu(s, Point::new(p.x, p.y), tx) {
-                        get_mut(s).hold(true);
+                        gm_menu(s).hold(true);
                     }
                 });
             }
@@ -226,8 +243,9 @@ impl<S: 'static> NumberField<S> {
             return spin.disabled(true);
         }
         let t = tell.clone();
+        let gm_step = Rc::clone(&get_mut);
         spin.on_step(move |s: &mut S, steps: i32, tx: &mut Tx| {
-            let moved = get_mut(s).step(steps);
+            let moved = gm_step(s).step(steps);
             t(s, moved, tx);
         })
         // `on_step` makes it focusable: the keyboard belongs to the field inside.
@@ -278,7 +296,7 @@ impl<S: 'static> NumberField<S> {
         if off {
             return b;
         }
-        let get_mut = self.get_mut;
+        let get_mut = Rc::clone(&self.get_mut);
         b = b
             .cursor(Cursor::Pointer)
             .hit()
@@ -296,7 +314,7 @@ fn field_height(look: &Look) -> f32 {
     (look.frame.control + look.space.md).max(32.0)
 }
 
-pub(super) fn key_step(st: &mut NumberFieldState, e: &KeyEvent) -> Option<Option<f64>> {
+pub(crate) fn key_step(st: &mut NumberFieldState, e: &KeyEvent) -> Option<Option<f64>> {
     let m = e.mods;
     if m.shift || m.alt || m.logo {
         return None;

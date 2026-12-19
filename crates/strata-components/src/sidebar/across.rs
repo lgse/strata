@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use super::data::ItemId;
+use super::heading::HeadingId;
 use super::intent::{Gap, Section};
 use super::state::SidebarState;
 
@@ -55,7 +56,7 @@ impl PinSpan {
 pub(crate) struct PinSpans {
     pub spans: Vec<PinSpan>,
     /// The heading drawn under the last of them.
-    pub below: Option<Section>,
+    pub below: Option<HeadingId>,
     /// A row and the gap under it, in points.
     pub pitch: f32,
 }
@@ -82,8 +83,14 @@ impl PinSpans {
     }
 
     fn bottom(&self, state: &SidebarState, at: usize) -> f32 {
-        let next = self.spans.get(at + 1).map(|span| span.section);
-        match next.or(self.below).and_then(|next| state.heading_box(next)) {
+        let next = match self.spans.get(at + 1) {
+            Some(span) => state.heading_box(span.section),
+            None => self
+                .below
+                .as_ref()
+                .and_then(|heading| heading.bounds(state)),
+        };
+        match next {
             Some([_, top, ..]) => top,
             None => self.spans[at].rows_bottom(state) + self.pitch,
         }

@@ -31,10 +31,15 @@ pub(super) fn give(browser: &Rc<Browser>, presence: Presence) {
 /// Gives the active tab's browser the window's presence and parks every other tab as hidden.
 pub(super) fn follow(app: &App) {
     super::sync_freshness_hold(app);
-    give(&app.browser, of(&app.window));
+    let prev = app.browser.freshness_input().presence;
+    let next = of(&app.window);
+    give(&app.browser, next);
     app.window
         .tabs
         .for_each_parked(|browser, _| give(browser, Presence::Hidden));
+    if prev != Presence::Focused && next == Presence::Focused {
+        app.plugins.on_window_focused();
+    }
 }
 
 /// Rune's visibility hook: the window went off screen, or came back.

@@ -124,7 +124,7 @@ impl<S: 'static> ColorPicker<S> {
             .h(m.plane_h)
             .child(area)
             .child(self.cursor(look, m, format!("{key}-knob"), x, y, st.value().opaque()));
-        let get_mut = self.get_mut;
+        let get_mut = self.get_mut.clone();
         plane = plane.on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
             if !get_mut(s).set_size(Part::Plane, r[2], r[3]) {
                 tx.live_only();
@@ -254,7 +254,7 @@ impl<S: 'static> ColorPicker<S> {
                 m.strip_h / 2.0,
                 knob_fill,
             ));
-        let get_mut = self.get_mut;
+        let get_mut = self.get_mut.clone();
         strip = strip.on_layout_tx(move |s: &mut S, r: [f32; 4], tx: &mut Tx| {
             if !get_mut(s).set_size(part, r[2], r[3]) {
                 tx.live_only();
@@ -295,7 +295,9 @@ impl<S: 'static> ColorPicker<S> {
         } else {
             c.text_base
         };
-        let get_mut = self.get_mut;
+        let get_mut_edit = self.get_mut.clone();
+        let get_mut_change = self.get_mut.clone();
+        let get_mut_menu = self.get_mut.clone();
         let mut field = text_input(&st.edit, font)
             .single_line()
             .key(format!("{}-hex", self.key))
@@ -311,8 +313,8 @@ impl<S: 'static> ColorPicker<S> {
         } else {
             let w = self.wire();
             field = field
-                .on_edit(move |s: &mut S| &mut get_mut(s).edit)
-                .on_input_change(move |s: &mut S, _: &mut Tx| get_mut(s).edited())
+                .on_edit(move |s: &mut S| &mut get_mut_edit(s).edit)
+                .on_input_change(move |s: &mut S, _: &mut Tx| get_mut_change(s).edited())
                 .on_input_key(move |s: &mut S, e: &KeyEvent, tx: &mut Tx| {
                     if escape_key(e) {
                         return w.st(s).revert_text() || w.escape(s, tx);
@@ -336,7 +338,7 @@ impl<S: 'static> ColorPicker<S> {
                 let menu = menu.clone();
                 field = field.on_secondary_press(move |s: &mut S, p: PointerPress, tx: &mut Tx| {
                     if menu(s, Point::new(p.x, p.y), tx) {
-                        get_mut(s).hold(true);
+                        get_mut_menu(s).hold(true);
                     }
                 });
             }

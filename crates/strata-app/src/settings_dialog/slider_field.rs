@@ -67,6 +67,14 @@ impl SliderFieldState {
     pub(super) fn set_from_field(&mut self, value: f64) {
         self.slider.set_value(value);
     }
+
+    pub(super) fn poll_blur(&mut self) -> Option<Option<f64>> {
+        let outcome = self.field.poll_blur()?;
+        if let Some(value) = outcome {
+            self.slider.set_value(value);
+        }
+        Some(outcome)
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -195,7 +195,10 @@ impl super::Sidebar {
         if let Some(section) = self.pin_headings().next() {
             return Some(section.heading_key(KEY));
         }
-        (!self.devices.shown().is_empty()).then(|| DEVICES_HEADING.to_owned())
+        if !self.devices.shown().is_empty() {
+            return Some(DEVICES_HEADING.to_owned());
+        }
+        self.plugins.first_visible_heading_key(self.local_only)
     }
 }
 

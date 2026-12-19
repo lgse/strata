@@ -22,6 +22,7 @@ pub mod key_preview;
 /// Virtualized tabular list view.
 pub mod list_table;
 pub mod location_bar;
+pub mod luau_view;
 pub mod media_player;
 pub mod motion;
 pub mod mount_prompts;

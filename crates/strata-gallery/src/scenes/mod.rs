@@ -2,6 +2,7 @@
 
 use crate::{Gallery, KeyHook, PollHook, Scene, View};
 
+pub mod annotations;
 pub mod c1;
 pub mod c10;
 pub mod c10a;
@@ -39,6 +40,7 @@ pub mod k1;
 pub mod k2;
 pub mod k3;
 pub mod k4;
+pub mod plugins;
 pub mod w1;
 pub mod w2;
 pub mod x1;
@@ -296,6 +298,30 @@ pub const PAGES: &[Page] = &[
         "Viewers and archive preview",
         "phase-3-views/C14b-viewers.md"
     ),
+    Page {
+        id: "plugins",
+        wp: "P1",
+        name: "Plugin previews",
+        lane: Lane::Preview,
+        doc: None,
+        scenes: plugins::SCENES,
+        review: plugins::REVIEW,
+        view: plugins::view,
+        on_key: plugins::on_key,
+        poll: plugins::poll,
+    },
+    Page {
+        id: "annotations",
+        wp: "P2",
+        name: "Item annotations",
+        lane: Lane::Collection,
+        doc: None,
+        scenes: annotations::SCENES,
+        review: annotations::REVIEW,
+        view: annotations::view,
+        on_key: annotations::on_key,
+        poll: annotations::poll,
+    },
     page!(
         c15,
         Chrome,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rune_kit::shell::PaneState;
 use strata_kit::look::Look;
@@ -187,6 +187,9 @@ pub struct SidebarState {
     pub width: Width,
     pub pinned_collapsed: bool,
     pub devices_collapsed: bool,
+    pub contributed_collapsed: BTreeMap<String, bool>,
+    /// Each custom section heading's laid-out box, in window points: where a menu the keyboard opens on it goes.
+    pub(crate) heading_boxes: HashMap<String, [f32; 4]>,
     /// The sections the user made that are folded, by id.
     pub custom_collapsed: HashSet<u32>,
     /// The drag that reorders the built-in places.
@@ -229,6 +232,8 @@ impl Default for SidebarState {
             width: Width::default(),
             pinned_collapsed: false,
             devices_collapsed: false,
+            contributed_collapsed: BTreeMap::new(),
+            heading_boxes: HashMap::new(),
             custom_collapsed: HashSet::new(),
             places_reorder: RowDrag::default(),
             pins_reorder: RowDrag::default(),
@@ -269,6 +274,10 @@ impl SidebarState {
         self.boxes.get(item).copied()
     }
 
+    pub fn contributed_heading_box(&self, section_id: &str) -> Option<[f32; 4]> {
+        self.heading_boxes.get(section_id).copied()
+    }
+
     /// Where a drag is over the sidebar, and whether that site takes it.
     pub fn drop_over(&self) -> Option<&(DropSite, DropHover)> {
         self.drop.as_ref()
@@ -293,6 +302,20 @@ impl SidebarState {
 
     pub fn heading_box(&self, section: Section) -> Option<[f32; 4]> {
         self.headings.get(&section).copied()
+    }
+
+    pub fn contributed_is_collapsed(&self, id: &str) -> bool {
+        self.contributed_collapsed.get(id).copied().unwrap_or(false)
+    }
+
+    pub fn set_custom_collapsed(&mut self, id: impl Into<String>, collapsed: bool) {
+        self.contributed_collapsed.insert(id.into(), collapsed);
+    }
+
+    pub(crate) fn toggle_contributed(&mut self, id: &str) -> bool {
+        let collapsed = !self.contributed_is_collapsed(id);
+        self.set_custom_collapsed(id, collapsed);
+        collapsed
     }
 
     /// Whether `section` is folded.
