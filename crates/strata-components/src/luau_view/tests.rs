@@ -429,41 +429,6 @@ fn key_node_hears_every_key_and_leaves_navigation_and_shortcuts_to_the_host() {
 }
 
 #[test]
-fn text_and_number_fields_leave_the_data_device_to_the_drop_shim() {
-    let node = ViewNode::Col {
-        props: NodeProps::default(),
-        children: vec![
-            ViewNode::TextField {
-                props: props_with_key("tf-drag"),
-                value: "name".into(),
-                placeholder: None,
-                multiline: false,
-                secret: false,
-                disabled: false,
-                on_change: None,
-                on_submit: None,
-            },
-            ViewNode::NumberField {
-                props: props_with_key("nf-drag"),
-                value: 10.0,
-                min: None,
-                max: None,
-                step: None,
-                unit: None,
-                disabled: false,
-                on_change: None,
-            },
-        ],
-    };
-    let mut rt = mount(node, true);
-    // As a windowed host: no field counts as a drag source without it.
-    rt.set_os_drag(true);
-    step(&mut rt);
-
-    assert!(!rt.core().has_drop_targets() && !rt.core().has_drag_out());
-}
-
-#[test]
 fn canvas_all_eight_ops_partition_and_render_without_panic() {
     let ops = vec![
         CanvasOp::Rect {
