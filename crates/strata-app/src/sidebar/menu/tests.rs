@@ -193,7 +193,13 @@ fn chooser_sidebar_menus_omit_open_in_new_tab_and_suppress_empty_menus() {
             check_menu(
                 &mut host,
                 &wk,
-                &["Unpin", "Customize…", "Properties", "Move to Section"],
+                &[
+                    "Rename…",
+                    "Unpin",
+                    "Customize…",
+                    "Properties",
+                    "Move to Section",
+                ],
                 2,
             );
             check_menu(
