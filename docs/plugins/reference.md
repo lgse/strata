@@ -814,7 +814,7 @@ Missing capabilities raise a Luau runtime error:
 - **Capability:** `"clipboard"`
 - `strata.clipboard.copy(text: string)`: copies UTF-8 text to the system clipboard via the active UI window.
 - **Byte cap:** `MAX_CLIPBOARD_BYTES = 1 MiB` (1,048,576 bytes). Exceeding raises an invalid-argument error.
-- **Sidebar restriction:** Denied during background `M.sidebar_items` calls (`denied: clipboard access is only permitted during user-initiated actions`); permitted during user-initiated `M.on_sidebar_action` callbacks and preview hooks.
+- **Background restriction:** Denied during background `M.sidebar_items` and `M.annotate_directory` calls (`denied: clipboard access is only permitted during user-initiated actions`); permitted during user-initiated `M.on_sidebar_action` callbacks and preview hooks.
 
 ### `strata.fs` (read-only)
 

@@ -660,18 +660,18 @@ fn parse_status_line(line: &str) -> HostResult<u16> {
         .ok_or_else(|| {
             HostError::OperationFailed("unsupported or malformed HTTP status line".to_owned())
         })?;
-    if rest.len() < 3 {
+    // Checked as bytes: the line is only known to be UTF-8, and byte 3 may fall inside a character.
+    let Some(code) = rest.as_bytes().get(..3) else {
         return Err(HostError::OperationFailed(
             "malformed HTTP status code".to_owned(),
         ));
-    }
-    let code_str = &rest[..3];
-    if !code_str.bytes().all(|b| b.is_ascii_digit()) {
+    };
+    if !code.iter().all(u8::is_ascii_digit) {
         return Err(HostError::OperationFailed(
             "non-numeric HTTP status code".to_owned(),
         ));
     }
-    let tail = &rest[3..];
+    let (code_str, tail) = rest.split_at(3);
     if !tail.is_empty() && !tail.starts_with(' ') {
         return Err(HostError::OperationFailed(
             "malformed HTTP status line delimiter".to_owned(),

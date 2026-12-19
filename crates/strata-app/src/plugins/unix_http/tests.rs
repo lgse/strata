@@ -162,6 +162,24 @@ fn interim_100_continue_skipped_and_101_rejected() {
 }
 
 #[test]
+fn malformed_status_lines_are_errors() {
+    for status in ["20\u{e9} OK", "20", "2x0 OK", "200OK"] {
+        let raw = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+        let (_dir, sock, server) = spawn_single_response_server(raw.into_bytes());
+        let policy = policy_for(&sock, "/v0/status");
+        let req = request_for(&sock, "/v0/status");
+
+        let result = execute_get(Some(&policy), &req, &Cancellation::default());
+
+        assert!(
+            matches!(result, Err(HostError::OperationFailed(_))),
+            "{status:?}: {result:?}"
+        );
+        server.join().expect("server thread");
+    }
+}
+
+#[test]
 fn status_204_returns_empty_body() {
     let raw = "HTTP/1.1 204 No Content\r\nX-Extra: 1\r\n\r\n";
     let (_dir, sock, server) = spawn_single_response_server(raw.as_bytes().to_vec());

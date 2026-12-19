@@ -312,6 +312,8 @@ fn spawn_service_workers(
     let preview_bridge = build_host_bridge(service_id, theme, &timers);
     let annotator_timers = Arc::new(TimerRegistry::new());
     let annotator_bridge = build_host_bridge(service_id, theme, &annotator_timers);
+    // Annotation hooks run on navigation and file changes, never from a user action.
+    annotator_bridge.set_clipboard_allowed(false);
     let sidebar_timers = Arc::new(TimerRegistry::new());
     let sidebar_bridge = build_host_bridge(service_id, theme, &sidebar_timers);
     sidebar_bridge.set_clipboard_allowed(false);
@@ -1344,7 +1346,8 @@ impl PluginService {
                 outcome,
                 health_changed,
             } => {
-                if let Some(cb) = self.pending_opens.borrow_mut().remove(&session_id) {
+                let pending = self.pending_opens.borrow_mut().remove(&session_id);
+                if let Some(cb) = pending {
                     cb(outcome);
                 } else {
                     // Request was already cancelled/dropped before reply arrived.

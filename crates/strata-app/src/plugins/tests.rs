@@ -1096,6 +1096,7 @@ name = "Ann"
 version = "1.0.0"
 entry = "init.luau"
 kinds = ["annotations"]
+capabilities = ["clipboard"]
 [annotations]
 priority = 50
 [[annotations.columns]]
@@ -1106,9 +1107,10 @@ sortable = true
         r#"
 local M = {}
 function M.annotate_directory(ctx)
+    local copied = pcall(strata.clipboard.copy, "taken while browsing")
     return {
         active = true,
-        header_badges = { { text = "v1-badge", tone = "info" } },
+        header_badges = { { text = if copied then "copied" else "v1-badge", tone = "info" } },
         items = {
             ["alpha.txt"] = {
                 badge = { tone = "warning", style = "dot" },
