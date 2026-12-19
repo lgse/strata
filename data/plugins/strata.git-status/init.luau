@@ -194,8 +194,6 @@ local function run_git_status(show_ignored: boolean, timeout_ms: number): string
 		"{root}",
 		"--no-optional-locks",
 		"-c",
-		"safe.directory=*",
-		"-c",
 		"core.fsmonitor=false",
 		"-c",
 		"core.untrackedCache=false",

@@ -868,7 +868,7 @@ Subprocesses cannot supply arbitrary environment variables. During `M.annotate_d
 **Exact `bwrap` isolation & resource caps:**
 
 - **Namespace & session flags:** `--die-with-parent`, `--unshare-all` (no network, host PIDs, IPC, or session D-Bus), `--new-session`, `--clearenv`.
-- **Environment sanitization:** Sets `PATH=<runtime.path>` (default `/usr/bin`), `LC_ALL=C`, `HOME=/nonexistent`, `TMPDIR=/tmp`, `XDG_CACHE_HOME=/tmp/cache`, and `MALLOC_ARENA_MAX=1`. The host bridge also unconditionally injects hardened Git variables (`GIT_OPTIONAL_LOCKS=0`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`), and for Git worktrees/submodules injects `GIT_DIR`, `GIT_WORK_TREE=/workspace`, and optionally `GIT_COMMON_DIR=/git-common`.
+- **Environment sanitization:** Sets `PATH=<runtime.path>` (default `/usr/bin`), `LC_ALL=C`, `HOME=/nonexistent`, `TMPDIR=/tmp`, `XDG_CACHE_HOME=/tmp/cache`, and `MALLOC_ARENA_MAX=1`. The host bridge also unconditionally injects hardened Git variables (`GIT_OPTIONAL_LOCKS=0`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_NO_LAZY_FETCH=1`), and for Git worktrees/submodules injects `GIT_DIR`, `GIT_WORK_TREE=/workspace`, and optionally `GIT_COMMON_DIR=/git-common`.
 - **Filesystem binds:**
   - Ephemeral mounts: `--proc /proc`, `--dev /dev`, `--tmpfs /tmp` capped at **64 MiB** (`--size 67108864`), empty `--dir /input` and `--dir /etc`.
   - Read-only system runtime root (`--ro-bind` of `/usr`, or `STRATA_SANDBOX_ROOT` under `/usr`, `/nix/store`, `/gnu/store`), plus `--ro-bind-try` for `/lib`, `/lib64`, `/bin`, `/etc/fonts`, `/etc/ssl`, `/etc/ld.so.cache`, and `/var/cache/fontconfig`.

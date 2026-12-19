@@ -385,6 +385,10 @@ fn all_seven_states_and_folder_rollup() {
     assert!(req.args.iter().any(|a| a == "core.fsmonitor=false"));
     assert!(req.args.iter().any(|a| a == "core.hooksPath=/dev/null"));
     assert!(req.args.iter().any(|a| a == "protocol.ext.allow=never"));
+    assert!(
+        !req.args.iter().any(|a| a.starts_with("safe.directory")),
+        "git's ownership check stays on: another user's repository runs their configured commands"
+    );
     assert!(req.args.iter().any(|a| a == "--ignored=matching"));
 }
 
