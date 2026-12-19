@@ -7,107 +7,86 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gio::prelude::*;
+use reader_core::{CancelToken, Document, ErrorKind, PixelRect, RenderRequest, TextPage};
 
 use crate::sandbox::PdfRenderSize;
 
+/// reader-core refuses a render scale of 64 or more (pixels per point).
+const MAX_RENDER_SCALE: f64 = 63.0;
+
 pub(super) fn render_pdf_thumbnail(path: &Path, size: i32) -> Result<Vec<u8>, String> {
-    let uri = gio::File::for_path(path).uri();
-    let document = poppler::Document::from_file(&uri, None).map_err(|error| error.to_string())?;
-    let page = document
-        .page(0)
-        .ok_or_else(|| "This PDF has no pages".to_owned())?;
-    let (page_width, page_height) = page.size();
-    if page_width <= 0.0 || page_height <= 0.0 {
-        return Err("The PDF page has invalid dimensions".to_owned());
+    let document = Document::open(path).map_err(|error| error.to_string())?;
+    if document.page_count() == 0 {
+        return Err("This PDF has no pages".to_owned());
     }
-    let (width, height, scale) = bounded_surface_dimensions(
-        page_width,
-        page_height,
-        f64::from(size),
-        f64::from(size),
-        f64::from(size * size),
-    );
-    render_pdf_surface(&page, width, height, scale)
+    let size = f64::from(size);
+    render_pdf_surface(&document, 0, (size, size, size * size)).map(|(png, ..)| png)
 }
 
 type PdfPageRender = (Vec<u8>, i32, i32, Option<Vec<u8>>);
 
 fn render_pdf_page(
-    document: &poppler::Document,
+    document: &Document,
     requested_page: i32,
     size: PdfRenderSize,
 ) -> Result<PdfPageRender, String> {
-    let pages = document.n_pages();
+    let pages = i32::try_from(document.page_count()).unwrap_or(i32::MAX);
     if pages <= 0 {
         return Err("This PDF has no pages".to_owned());
     }
     let page_index = requested_page.clamp(0, pages - 1);
-    let page = document
-        .page(page_index)
-        .ok_or_else(|| "Unable to load that PDF page".to_owned())?;
+    let page = usize::try_from(page_index).unwrap_or(0);
     let size = PdfRenderSize::new(size.width, size.height);
     let (_, _, max_pixels) = size.image_limits();
-    let (page_width, page_height) = page.size();
-    if page_width <= 0.0 || page_height <= 0.0 {
-        return Err("The PDF page has invalid dimensions".to_owned());
-    }
-    let (width, height, scale) = bounded_surface_dimensions(
-        page_width,
-        page_height,
+    let bounds = (
         f64::from(size.width),
         f64::from(size.height),
         max_pixels as f64,
     );
-    let png = render_pdf_surface(&page, width, height, scale)?;
-    let text_layer = pdf_text_layer(&page, width, height, scale);
+    let (png, width, height, scale) = render_pdf_surface(document, page, bounds)?;
+    let text_layer = document
+        .text_page(page)
+        .ok()
+        .and_then(|text| pdf_text_layer(&text, width, height, scale));
     Ok((png, page_index, pages, text_layer))
 }
 
-// poppler-rs does not bind poppler_page_get_text_layout, so the glyph boxes come
-// through FFI; the returned array is g_malloc'd and freed here.
-#[expect(
-    unsafe_code,
-    reason = "poppler-rs exposes no safe binding for poppler_page_get_text_layout"
-)]
-fn pdf_text_layer(page: &poppler::Page, width: i32, height: i32, scale: f64) -> Option<Vec<u8>> {
-    use glib::translate::ToGlibPtr;
+/// The page's characters in reading order, one box per character in pixels; lines are joined by
+/// a `\n` whose box is the zero-width right edge of the line before.
+fn page_glyphs(text: &TextPage, scale: f32) -> (String, Vec<[f32; 4]>) {
+    let mut chars = String::new();
+    let mut glyphs: Vec<[f32; 4]> = Vec::with_capacity(text.chars.len() + text.lines.len());
+    for line in &text.lines {
+        let Some(line_chars) = text.chars.get(line.chars.clone()) else {
+            continue;
+        };
+        if let Some(&[_, top, right, bottom]) = glyphs.last() {
+            chars.push('\n');
+            glyphs.push([right, top, right, bottom]);
+        }
+        for glyph in line_chars {
+            let bounds = glyph.quad.bbox();
+            chars.push(glyph.c);
+            glyphs.push([
+                bounds.x0 * scale,
+                bounds.y0 * scale,
+                bounds.x1 * scale,
+                bounds.y1 * scale,
+            ]);
+        }
+    }
+    (chars, glyphs)
+}
 
-    let text = page.text()?;
+fn pdf_text_layer(text: &TextPage, width: i32, height: i32, scale: f64) -> Option<Vec<u8>> {
+    let (text, glyphs) = page_glyphs(text, scale as f32);
     if text.is_empty() {
-        return None;
-    }
-    let mut rects = std::ptr::null_mut();
-    let mut count = 0u32;
-    // SAFETY: page is a valid PopplerPage; rects/count are valid out-pointers.
-    let ok = unsafe {
-        poppler::ffi::poppler_page_get_text_layout(page.to_glib_none().0, &mut rects, &mut count)
-    };
-    if ok == glib::ffi::GFALSE || rects.is_null() {
-        return None;
-    }
-    // SAFETY: on success poppler returned a g_malloc'd array of count rectangles.
-    let layout = unsafe { std::slice::from_raw_parts(rects, count as usize) };
-    let glyphs: Vec<[f32; 4]> = layout
-        .iter()
-        .map(|rect| {
-            [
-                (rect.x1 * scale) as f32,
-                (rect.y1 * scale) as f32,
-                (rect.x2 * scale) as f32,
-                (rect.y2 * scale) as f32,
-            ]
-        })
-        .collect();
-    // SAFETY: rects came from g_malloc and is freed exactly once here.
-    unsafe { glib::ffi::g_free(rects.cast()) };
-    if glyphs.len() != text.chars().count() {
         return None;
     }
     let layer = crate::services::PdfTextLayer {
         width: width as f32,
         height: height as f32,
-        text: text.to_string(),
+        text,
         glyphs,
     };
     serde_json::to_vec(&layer)
@@ -115,25 +94,48 @@ fn pdf_text_layer(page: &poppler::Page, width: i32, height: i32, scale: f64) -> 
         .filter(|bytes| bytes.len() as u64 <= crate::sandbox::MAX_TEXT_LAYER_BYTES)
 }
 
+/// Renders `page` on white within `(max_width, max_height, max_pixels)`, as a PNG with its pixel
+/// size and the scale used.
 fn render_pdf_surface(
-    page: &poppler::Page,
-    width: i32,
-    height: i32,
-    scale: f64,
-) -> Result<Vec<u8>, String> {
-    let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height)
+    document: &Document,
+    page: usize,
+    (max_width, max_height, max_pixels): (f64, f64, f64),
+) -> Result<(Vec<u8>, i32, i32, f64), String> {
+    let page_size = document
+        .page_size(page)
         .map_err(|error| error.to_string())?;
-    let context = cairo::Context::new(&surface).map_err(|error| error.to_string())?;
-    context.set_source_rgb(1.0, 1.0, 1.0);
-    context.paint().map_err(|error| error.to_string())?;
-    context.scale(scale, scale);
-    page.render(&context);
-    surface.flush();
-    let mut png = Vec::new();
-    surface
-        .write_to_png(&mut png)
+    let (page_width, page_height) = (f64::from(page_size.w), f64::from(page_size.h));
+    if !(page_width > 0.0 && page_height > 0.0) {
+        return Err("The PDF page has invalid dimensions".to_owned());
+    }
+    let (max_width, max_height) = (
+        max_width.min(page_width * MAX_RENDER_SCALE),
+        max_height.min(page_height * MAX_RENDER_SCALE),
+    );
+    let (width, height, scale) =
+        bounded_surface_dimensions(page_width, page_height, max_width, max_height, max_pixels);
+    let (pixel_width, pixel_height) = (width.unsigned_abs(), height.unsigned_abs());
+    // The region keeps a scale that rounds up a pixel inside the surface the caller sized.
+    let request = RenderRequest::page(page, scale as f32).region(PixelRect::new(
+        0,
+        0,
+        pixel_width,
+        pixel_height,
+    ));
+    let bitmap = document
+        .render(&request, &CancelToken::default())
         .map_err(|error| error.to_string())?;
-    Ok(png)
+    let image = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.data)
+        .ok_or_else(|| "The PDF renderer returned a short bitmap".to_owned())?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    let (width, height) = (
+        i32::try_from(bitmap.width).unwrap_or(width),
+        i32::try_from(bitmap.height).unwrap_or(height),
+    );
+    Ok((png.into_inner(), width, height, scale))
 }
 
 pub(super) fn bounded_surface_dimensions(
@@ -173,10 +175,9 @@ pub(super) fn pdf_render_request(value: &str) -> Result<(i32, PdfRenderSize), St
     Ok((page, PdfRenderSize::new(parse(width)?, parse(height)?)))
 }
 
-fn open_preview_document(input: &Path, output: &Path) -> Result<poppler::Document, String> {
-    let uri = gio::File::for_path(input).uri();
-    poppler::Document::from_file(&uri, None).map_err(|error| {
-        if error.matches(poppler::Error::Encrypted)
+fn open_preview_document(input: &Path, output: &Path) -> Result<Document, String> {
+    Document::open(input).map_err(|error| {
+        if error.kind == ErrorKind::Encrypted
             && let Ok(bytes) =
                 serde_json::to_vec(&crate::sandbox::PdfPreviewError::PasswordProtected)
         {
@@ -229,14 +230,13 @@ fn json_string_bytes(text: &str) -> usize {
 }
 
 fn extract_text_from_document(
-    document: &poppler::Document,
+    document: &Document,
     budget: TextIndexBudget,
 ) -> Result<crate::services::PdfTextIndex, String> {
-    let total = document.n_pages();
-    if total <= 0 {
+    let total_usize = document.page_count();
+    if total_usize == 0 {
         return Err("This PDF has no pages".to_owned());
     }
-    let total_usize = usize::try_from(total).unwrap_or(0);
     let page_limit = total_usize.min(MAX_INDEX_PAGES);
     let mut pages = Vec::with_capacity(page_limit.min(1024));
     let mut raw_used = 0usize;
@@ -249,9 +249,9 @@ fn extract_text_from_document(
             break;
         }
         let text = document
-            .page(index as i32)
-            .and_then(|page| page.text())
-            .map(|text| text.to_string())
+            .text_page(index)
+            .ok()
+            .map(|page| page.text())
             .filter(|text| !text.is_empty());
         let Some(text) = text else {
             let entry_bytes = 5; // `null,`

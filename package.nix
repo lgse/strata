@@ -7,7 +7,6 @@
   glib,
   cairo,
   pango,
-  poppler,
   fontconfig,
   gdk-pixbuf,
   gsettings-desktop-schemas,
@@ -111,7 +110,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     glib
     cairo
     pango
-    poppler
     fontconfig
     gdk-pixbuf
     gsettings-desktop-schemas

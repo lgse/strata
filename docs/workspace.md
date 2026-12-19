@@ -9,7 +9,7 @@ stack live in layered crates under `crates/`.
 | Crate | Holds | Workspace dependencies | Key external dependencies |
 | --- | --- | --- | --- |
 | `strata-core` | Model, localization (`data/locales`), storage, I/O error text, logging, trusted commands, the UI-thread guard, file-activity tracking | none (`strata-test-support` dev) | `gio`, `glib` |
-| `strata-preview` | Sandbox launcher, the preview helper it runs, document parsers, preview types | `strata-core` (`strata-test-support` dev) | `gio`, `glib`, `poppler`, `gdk-pixbuf` |
+| `strata-preview` | Sandbox launcher, the preview helper it runs, document parsers, preview types | `strata-core` (`strata-test-support` dev) | `gio`, `glib`, `reader-core`, `gdk-pixbuf` |
 | `strata-fs` | Listing, file operations, trash, volumes, search, jobs, actions, the browser's state (`app`) | `strata-core`, `strata-preview`, optional `strata-test-support` (`test-support` feature / dev) | `gio`, `glib`, `pango` |
 | `strata-desktop` | Portal and D-Bus setup, the updater, integrations, build information, saved settings and per-folder views (`settings`), tab sessions (`tabs_session`), and the key catalog with `KeyPress`, key labels, and `xkbcommon` layout resolution (`keys`) | `strata-core`, `strata-preview`, `strata-fs` (`strata-test-support` dev) | `gio`, `glib`, `xkbcommon` |
 | `strata-qa` | The `--qa` protocol (steps, targets, predicates and their parsers) and the engine that runs a session through its `Backend` trait | none | none (toolkit- and GLib-free) |

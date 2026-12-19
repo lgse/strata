@@ -21,7 +21,6 @@ test-support = ["strata-core/test-support"]
 
 [dependencies]
 strata-core.workspace = true
-cairo-rs.workspace = true
 calamine.workspace = true
 cfb.workspace = true
 chrono.workspace = true
@@ -41,9 +40,9 @@ landlock.workspace = true
 libc.workspace = true
 mermaid-svg.workspace = true
 pango.workspace = true
-poppler.workspace = true
 pulldown-cmark.workspace = true
 quick-xml.workspace = true
+reader-core.workspace = true
 resvg.workspace = true
 rquickjs.workspace = true
 rust-i18n.workspace = true
@@ -59,6 +58,7 @@ unrar_sys = { workspace = true, optional = true }
 zip.workspace = true
 
 [dev-dependencies]
+cairo-rs.workspace = true
 strata-core = { workspace = true, features = ["test-support"] }
 strata-test-support.workspace = true
 tar.workspace = true

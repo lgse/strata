@@ -234,6 +234,21 @@ fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
     assert!(cap.truncated && cap.pages == vec![idx.pages[0].clone(), None]);
     let timed = extract_text_with_duration_limit(&multi, &json, Duration::ZERO).expect("timed");
     assert!(timed.truncated && timed.pages == vec![idx.pages[0].clone()]);
+
+    // A page past the end shows the last one, with one glyph box per character inside the image.
+    run_helper("preview-pdf", &multi, &out, "9:640x800").expect("page");
+    let meta = std::fs::read_to_string(dir.path().join("result.meta")).expect("meta");
+    assert_eq!(meta.trim(), "2 3");
+    let png = png_size(&std::fs::read(&out).expect("png")).expect("size");
+    let layer: crate::services::PdfTextLayer =
+        serde_json::from_slice(&std::fs::read(dir.path().join("result.text")).expect("text"))
+            .expect("layer");
+    assert!(layer.text.contains("Third needle"));
+    assert_eq!(layer.glyphs.len(), layer.text.chars().count());
+    assert_eq!((layer.width as i32, layer.height as i32), png);
+    assert!(layer.glyphs.iter().all(|&[x0, y0, x1, y1]| {
+        0.0 <= x0 && x0 <= x1 && x1 <= layer.width && 0.0 <= y0 && y0 <= y1 && y1 <= layer.height
+    }));
 }
 
 #[test]

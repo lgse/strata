@@ -223,12 +223,6 @@ Location: `crates/strata-preview/src/sandbox_helper/archive_rar.rs`
 
 Reason: `unrar`'s safe wrapper cannot stream member bytes without writing to disk, so the sandboxed extraction helper calls `unrar_sys` directly. FFI is confined to the sandboxed helper child process, a compile-time `offset_of!` assertion guards `HeaderDataEx`'s field layout against `unrar_sys` struct packing changes, and `Archive::drop` closes handles only after all synchronous callbacks have returned.
 
-### PDF text-layer glyph bounding boxes
-
-Location: `crates/strata-preview/src/sandbox_helper/pdf.rs::pdf_text_layer`
-
-Reason: `poppler-rs` does not bind `poppler_page_get_text_layout`. Inside the sandboxed preview helper, Strata calls `poppler::ffi::poppler_page_get_text_layout` on a valid `poppler::Page`, reads the returned `g_malloc`'d rectangle array through `std::slice::from_raw_parts`, maps coordinates into scaled glyph boxes, and frees the buffer exactly once with `glib::ffi::g_free`.
-
 ### Test-only GLib default-context task cleanup
 
 Location: `crates/strata-test-support/src/lib.rs::{source_at,task_at}`
