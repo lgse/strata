@@ -241,25 +241,36 @@ pub fn plugins_config_path() -> PathBuf {
     config_root().join(PLUGINS_CONFIG_FILE)
 }
 
-/// Candidate directories searched for bundled first-party plugins in priority order.
-///
-/// Checks `STRATA_BUNDLED_PLUGINS_DIR`, relative `data/plugins` beside the executable or
-/// workspace root (when present), and `$XDG_DATA_DIRS/strata/plugins`.
+/// Where bundled first-party plugins are looked for: `STRATA_BUNDLED_PLUGINS_DIR`, the installed
+/// `../share/strata/plugins` beside the executable, a source checkout's `data/plugins` in a
+/// development build, and `$XDG_DATA_DIRS/strata/plugins`.
 pub fn bundled_plugins_dirs() -> Vec<PathBuf> {
-    bundled_plugins_dirs_from(
-        std::env::var_os(BUNDLED_PLUGINS_ENV),
-        std::env::current_exe().ok(),
-        std::env::var_os("XDG_DATA_DIRS"),
-    )
+    bundled_plugins_dirs_from(BundledSearch {
+        env_override: std::env::var_os(BUNDLED_PLUGINS_ENV),
+        exe_path: std::env::current_exe().ok(),
+        xdg_data_dirs: std::env::var_os("XDG_DATA_DIRS"),
+        source_checkout: cfg!(debug_assertions),
+    })
 }
 
+struct BundledSearch {
+    env_override: Option<OsString>,
+    exe_path: Option<PathBuf>,
+    xdg_data_dirs: Option<OsString>,
+    /// Whether `data/plugins` above the executable counts. A plugin found in a bundled directory
+    /// is first-party and may be enabled by default, so an installed binary must not trust what
+    /// sits above it: `/usr/bin/strata` would load `/data/plugins`.
+    source_checkout: bool,
+}
+
+/// A relative entry would resolve against whatever directory Strata was started from.
 fn push_unique(dirs: &mut Vec<PathBuf>, candidate: PathBuf) {
-    if !candidate.as_os_str().is_empty() && !dirs.contains(&candidate) {
+    if candidate.is_absolute() && !dirs.contains(&candidate) {
         dirs.push(candidate);
     }
 }
 
-fn push_exe_relative_bundled_dirs(dirs: &mut Vec<PathBuf>, exe_path: &Path) {
+fn push_exe_relative_bundled_dirs(dirs: &mut Vec<PathBuf>, exe_path: &Path, source_checkout: bool) {
     let Some(exe_dir) = exe_path.parent() else {
         return;
     };
@@ -270,6 +281,9 @@ fn push_exe_relative_bundled_dirs(dirs: &mut Vec<PathBuf>, exe_path: &Path) {
             installed_share.canonicalize().unwrap_or(installed_share),
         );
     }
+    if !source_checkout {
+        return;
+    }
     for ancestor in exe_dir.ancestors().take(MAX_EXE_ANCESTORS) {
         let candidate = ancestor.join("data").join(PLUGINS_DIR_NAME);
         if candidate.is_dir() {
@@ -278,27 +292,22 @@ fn push_exe_relative_bundled_dirs(dirs: &mut Vec<PathBuf>, exe_path: &Path) {
     }
 }
 
-fn bundled_plugins_dirs_from(
-    env_override: Option<OsString>,
-    exe_path: Option<PathBuf>,
-    xdg_data_dirs: Option<OsString>,
-) -> Vec<PathBuf> {
+fn bundled_plugins_dirs_from(search: BundledSearch) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(override_dirs) = env_override.filter(|value| !value.is_empty()) {
+    if let Some(override_dirs) = search.env_override.filter(|value| !value.is_empty()) {
         for dir in std::env::split_paths(&override_dirs) {
             push_unique(&mut dirs, dir);
         }
     }
-    if let Some(exe) = exe_path {
-        push_exe_relative_bundled_dirs(&mut dirs, &exe);
+    if let Some(exe) = search.exe_path {
+        push_exe_relative_bundled_dirs(&mut dirs, &exe, search.source_checkout);
     }
-    let data_dirs = xdg_data_dirs
+    let data_dirs = search
+        .xdg_data_dirs
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| OsString::from(DEFAULT_XDG_DATA_DIRS));
     for dir in std::env::split_paths(&data_dirs) {
-        if !dir.as_os_str().is_empty() {
-            push_unique(&mut dirs, dir.join("strata").join(PLUGINS_DIR_NAME));
-        }
+        push_unique(&mut dirs, dir.join("strata").join(PLUGINS_DIR_NAME));
     }
     dirs
 }

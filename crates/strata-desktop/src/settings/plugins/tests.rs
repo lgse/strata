@@ -447,26 +447,47 @@ fn paths_and_bundled_discovery_order() {
     fs::create_dir_all(&workspace_plugins).expect("workspace plugins");
     fs::create_dir_all(&fake_exe_dir).expect("fake exe dir");
 
-    let xdg_dirs = OsString::from(format!("{}:{}", xdg_a.display(), xdg_b.display()));
-    let dirs = bundled_plugins_dirs_from(
-        Some(env_override.as_os_str().to_owned()),
-        Some(fake_exe_dir.join("strata")),
-        Some(xdg_dirs),
-    );
+    let search = |source_checkout| BundledSearch {
+        env_override: Some(OsString::from(format!(
+            "{}:relative/override",
+            env_override.display()
+        ))),
+        exe_path: Some(fake_exe_dir.join("strata")),
+        xdg_data_dirs: Some(OsString::from(format!(
+            "{}:relative/share:{}",
+            xdg_a.display(),
+            xdg_b.display()
+        ))),
+        source_checkout,
+    };
+    let workspace_plugins = workspace_plugins
+        .canonicalize()
+        .expect("canonical workspace plugins");
     assert_eq!(
-        dirs,
+        bundled_plugins_dirs_from(search(true)),
         vec![
-            env_override,
-            workspace_plugins
-                .canonicalize()
-                .expect("canonical workspace plugins"),
+            env_override.clone(),
+            workspace_plugins,
             xdg_a.join("strata/plugins"),
             xdg_b.join("strata/plugins"),
         ]
     );
+    assert_eq!(
+        bundled_plugins_dirs_from(search(false)),
+        vec![
+            env_override,
+            xdg_a.join("strata/plugins"),
+            xdg_b.join("strata/plugins"),
+        ],
+        "an installed binary trusts no data/plugins above it"
+    );
 
-    // When XDG_DATA_DIRS is unset, standard /usr/local/share and /usr/share fallbacks apply.
-    let fallback = bundled_plugins_dirs_from(None, None, None);
+    let fallback = bundled_plugins_dirs_from(BundledSearch {
+        env_override: None,
+        exe_path: None,
+        xdg_data_dirs: None,
+        source_checkout: false,
+    });
     assert_eq!(
         fallback,
         vec![
