@@ -36,7 +36,7 @@ pub const fn plugin_image_limits() -> ImageLimits {
         .with_max_alloc(MAX_IMAGE_RGBA_BYTES as u64)
 }
 
-/// Rejects oversized payloads and PNGs whose IHDR dimensions exceed the limits, before decoding.
+/// Rejects an oversized payload, and a PNG whose IHDR dimensions exceed the limits, before decoding.
 /// Other formats pass here and are bounded by [`plugin_image_limits`] in the decoder.
 #[must_use]
 pub fn validate_encoded_image(bytes: &[u8]) -> bool {
