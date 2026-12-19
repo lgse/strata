@@ -1667,6 +1667,8 @@
   "Move Section Down": "セクションを下へ移動",
   "Move to Section": "セクションへ移動",
   "New section": "新しいセクション",
+  "Rename pin": "ピン留めした項目の名前を変更",
+  "Rename…": "名前を変更…",
   "Rename section": "セクション名を変更",
   "Create section": "セクションを作成",
   "A section with that name already exists": "同じ名前のセクションがすでに存在します",

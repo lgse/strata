@@ -138,6 +138,7 @@ fn a_hand_edited_file_loads_tidied_and_owes_the_repair_a_save() {
 #[test]
 fn saved_sections_round_trip_and_salvage_valid_entries() {
     let saved = Preferences {
+        pin_aliases: [("sftp://host/srv".into(), "Production".into())].into(),
         sidebar_sections: vec![
             SidebarSection {
                 collapsed: true,
@@ -148,10 +149,9 @@ fn saved_sections_round_trip_and_salvage_valid_entries() {
         ..Preferences::default()
     };
     let text = toml::to_string(&saved).expect("serializes");
-    assert_eq!(
-        parse_preferences(&text).expect("parses").sidebar_sections,
-        saved.sidebar_sections
-    );
+    let loaded = parse_preferences(&text).expect("parses");
+    assert_eq!(loaded.sidebar_sections, saved.sidebar_sections);
+    assert_eq!(loaded.pin_aliases, saved.pin_aliases);
     assert!(
         !toml::to_string(&Preferences::default())
             .expect("serializes")

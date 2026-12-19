@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Cx, El, KeyEvent, Pixels, Tx, col};
+use rune::{Cx, El, KeyEvent, Pixels, Tx, col, text};
 use strata_kit::look::Look;
 
 use crate::contract::{Dnd, DragSource};
@@ -140,16 +140,39 @@ impl<'a, S: 'static> ImageView<'a, S> {
             viewport = viewport.drag_source(dnd, source);
         }
         let mut picture = viewport.build(look, cx);
-        if let Some(size) = self.size_px {
-            picture = picture.description((self.labels.dimensions)(size));
+        let dimensions = self.size_px.map(self.labels.dimensions);
+        if let Some(d) = &dimensions {
+            picture = picture.description(d.clone());
         }
-        col().key(self.key).w_full().h_full().min_h(0.0).child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .padding(look.space.lg)
-                .child(picture),
-        )
+        let mut view = col()
+            .key(self.key.clone())
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .padding(look.space.lg)
+                    .child(picture),
+            );
+        if let Some(d) = dimensions {
+            view = view.child(
+                col()
+                    .w_full()
+                    .px(look.space.xl)
+                    .py(look.space.md)
+                    .items_center()
+                    .child(
+                        text(d)
+                            .key(format!("{}-dimensions", self.key))
+                            .font(look.kit.ty.small)
+                            .color(look.kit.c.text_muted)
+                            .a11y_hidden(),
+                    ),
+            );
+        }
+        view
     }
 }

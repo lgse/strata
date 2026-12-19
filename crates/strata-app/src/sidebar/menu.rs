@@ -82,6 +82,7 @@ pub(super) const OPEN_IN_TAB: MenuRow =
     MenuRow::new("open-in-tab", "Open in New Tab", IconName::Plus);
 pub(super) const CONNECT: MenuRow =
     MenuRow::new("connect-to-server", "Connect to server…", IconName::Plus);
+const RENAME_PIN: MenuRow = MenuRow::new("pin-rename", "Rename…", IconName::Rename);
 pub(super) const UNPIN: MenuRow = MenuRow::new("unpin", "Unpin", IconName::Pin);
 pub(super) const CUSTOMIZE: MenuRow = MenuRow::new("customize", "Customize…", IconName::Palette);
 pub(super) const PROPERTIES: MenuRow =
@@ -131,6 +132,9 @@ pub(super) fn rows(row: &Row, trash: Contents, chooser: bool) -> Vec<Vec<MenuRow
     let mut actions = Vec::new();
     if matches!(&row.item, ItemId::Place(id) if id == "network") {
         actions.push(CONNECT);
+    }
+    if matches!(row.item, ItemId::Pin(_)) {
+        actions.push(RENAME_PIN);
     }
     actions.push(UNPIN);
     if row.location.native_path().is_some() {
@@ -856,6 +860,10 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
         Target::Place { item, location } => {
             if &*action == UNPIN.id {
                 unpin(app, item, location, tx);
+            } else if &*action == RENAME_PIN.id {
+                if let Some(anchor) = live_pin_key(app, location) {
+                    crate::drive_dialogs::open_pin_label(app, location, anchor, tx);
+                }
             } else if sections::is_move(&action) {
                 sections::move_chosen(app, (item, location), &action, tx);
             } else {

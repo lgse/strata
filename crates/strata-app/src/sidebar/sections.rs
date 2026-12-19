@@ -164,10 +164,13 @@ pub(super) fn list_under(app: &mut App, locations: &[Location], section: Section
     })
 }
 
-/// Folders the store no longer pins leave their sections: pinned again, they list under PINNED.
+/// Remove local names and section assignments only after the bookmark has gone.
 /// The caller lists the sidebar again.
 pub(super) fn forget_unpinned(app: &mut App, unpinned: &[Location]) {
-    if unpinned.is_empty() || shell::preferences(app).sidebar_sections.is_empty() {
+    let settings = shell::preferences(app);
+    if unpinned.is_empty()
+        || (settings.sidebar_sections.is_empty() && settings.pin_aliases.is_empty())
+    {
         return;
     }
     // A hidden tab hears of an unpinning late: the folder may be pinned again by now.
@@ -177,9 +180,13 @@ pub(super) fn forget_unpinned(app: &mut App, unpinned: &[Location]) {
         .filter(|location| !pinned.iter().any(|(kept, _)| kept == *location))
         .filter_map(pin_uri)
         .collect();
-    let mut sections = shell::preferences(app).sidebar_sections.clone();
-    if sidebar_sections::assign(&mut sections, &gone, None) {
-        shell::saved(app).change(move |settings| settings.sidebar_sections = sections);
+    if !gone.is_empty() {
+        shell::saved(app).change(move |settings| {
+            sidebar_sections::assign(&mut settings.sidebar_sections, &gone, None);
+            for uri in gone {
+                settings.pin_aliases.remove(&uri);
+            }
+        });
     }
 }
 

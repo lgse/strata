@@ -61,6 +61,7 @@ impl Default for Preferences {
             sidebar_pinned_collapsed: false,
             sidebar_devices_collapsed: false,
             sidebar_sections: Vec::new(),
+            pin_aliases: HashMap::new(),
             sidebar_compact: false,
             show_hidden: false,
             text_size: TextSize::default(),

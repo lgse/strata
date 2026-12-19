@@ -15,9 +15,26 @@ use strata_kit::{icons::IconName, look::Look};
 use super::{ActiveDialog, dismiss};
 use crate::{App, device_labels, shell};
 
+#[derive(Clone)]
+pub(super) enum Target {
+    Device { id: String, name: String },
+    Pin(strata_core::model::Location),
+}
+
+impl Target {
+    pub(super) fn saved(&self, app: &App) -> String {
+        let settings = shell::preferences(app);
+        match self {
+            Self::Device { id, .. } => device_labels::device_label(settings, id),
+            Self::Pin(location) => crate::sidebar::pin_alias(settings, location).map(str::to_owned),
+        }
+        .unwrap_or_default()
+    }
+}
+
 pub(super) struct LabelState {
     pub(super) generation: u64,
-    pub(super) label_id: String,
+    target: Target,
     pub(super) system_name: String,
     pub(super) edit: TextEdit,
     pub(super) return_focus: Option<String>,
@@ -26,16 +43,19 @@ pub(super) struct LabelState {
 impl LabelState {
     pub(super) fn new(
         generation: u64,
-        label_id: String,
-        system_name: String,
+        target: Target,
         current_label: String,
         return_focus: Option<String>,
     ) -> Self {
+        let system_name = match &target {
+            Target::Device { name, .. } => name.clone(),
+            Target::Pin(location) => location.display_path(),
+        };
         let mut edit = TextEdit::new(&current_label);
         edit.set_selection(0, current_label.len());
         Self {
             generation,
-            label_id,
+            target,
             system_name,
             edit,
             return_focus,
@@ -52,8 +72,7 @@ impl LabelState {
 
     fn validation(&self, app: &App) -> (Option<String>, bool) {
         let error = device_labels::validation_error(&self.edit.text);
-        let saved = device_labels::device_label(shell::preferences(app), &self.label_id)
-            .unwrap_or_default();
+        let saved = self.target.saved(app);
         let can_save = error.is_none() && self.edit.text.trim() != saved.trim();
         (error, can_save)
     }
@@ -64,7 +83,11 @@ pub(super) fn build(app: &App, state: &LabelState, open: bool, layer: &mut Vec<E
     let key = state.dialog_key();
     let (error, can_save) = state.validation(app);
 
-    let mut dialog = StrataDialog::new(&key, tr("Set label"), dismiss)
+    let title = match state.target {
+        Target::Device { .. } => tr("Set label"),
+        Target::Pin(_) => tr("Rename pin"),
+    };
+    let mut dialog = StrataDialog::new(&key, title, dismiss)
         .open(open)
         .subtitle(state.system_name.clone())
         .expose_subtitle(true)
@@ -85,18 +108,23 @@ pub(super) fn build(app: &App, state: &LabelState, open: bool, layer: &mut Vec<E
 }
 
 fn submit(app: &mut App) {
-    let (id, text) = match &app.drive_dialogs.dialog {
+    let (target, text) = match &app.drive_dialogs.dialog {
         Some(ActiveDialog::Label(state)) => {
             let (error, can_save) = state.validation(app);
             if error.is_some() || !can_save {
                 return;
             }
-            (state.label_id.clone(), state.edit.text.clone())
+            (state.target.clone(), state.edit.text.clone())
         }
         _ => return,
     };
     dismiss(app);
-    device_labels::set_device_label(app, &id, &text);
+    match target {
+        Target::Device { id, .. } => {
+            device_labels::set_device_label(app, &id, &text);
+        }
+        Target::Pin(location) => crate::sidebar::set_pin_alias(app, &location, &text),
+    }
 }
 
 /// GTK's `FormTextField` limit on a label.

@@ -298,6 +298,7 @@ pub(super) fn refresh(app: &mut App, tx: Option<&mut Tx>) {
     if let Some(seen) = read_listing(local_only) {
         app.sidebar.devices.seen = seen;
     }
+    app.sidebar.listed.refresh_pin_paths();
     app.sidebar.devices.generation = Some(generation);
     redress(app, tx);
 }

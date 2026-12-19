@@ -448,11 +448,10 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
         // No focus ring while a drag is over the sidebar.
         el = el.focus_ring(0.0, 0.0, rune::Color::TRANSPARENT);
     }
+    let (hover, rail) = help_detail(spec);
     if ctx.rail {
-        let help = match spec.description {
-            Some(desc) if spec.disabled && !desc.is_empty() => {
-                format!("{} — {desc}", spec.label)
-            }
+        let help = match rail {
+            Some(desc) if desc != spec.label => format!("{} — {desc}", spec.label),
             _ => spec.label.to_owned(),
         };
         el = el
@@ -461,8 +460,24 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
         if spec.description.is_none_or(str::is_empty) {
             el = el.description("");
         }
+    } else if let Some(path) = hover {
+        el = el
+            .help(crate::tooltip::wrappable(path).into_owned())
+            .help_side(Side::Right);
     }
     el
+}
+
+/// What a row's help adds to its name: hovered in the full sidebar, and on the rail. A pin or a
+/// device gives where it is. A plugin's row gives the plugin's words only when it is off, where
+/// they say why.
+fn help_detail<'a>(spec: &Spec<'a>) -> (Option<&'a str>, Option<&'a str>) {
+    let described = spec.description.filter(|desc| !desc.is_empty());
+    match spec.item {
+        ItemId::Place(_) => (None, None),
+        ItemId::Pin(_) | ItemId::Device(_) => (described.filter(|_| !spec.disabled), described),
+        ItemId::Custom { .. } => (None, described.filter(|_| spec.disabled)),
+    }
 }
 
 /// How a row drags to reorder.
