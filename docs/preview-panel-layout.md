@@ -219,7 +219,7 @@ place, so opening one never squeezes the files between two panes.
 | --- | --- |
 | The shelf drawer opens | The preview drawer, its divider, and any reserved Columns slot take no width, in every view. The preview's content is suspended as it is in a window too narrow to show it; its state (enabled, dismissed, the reservation) is kept, and it goes on following the selection. |
 | The shelf drawer closes | The preview slot comes back as it was: an enabled preview shows the selection again and a Columns reservation returns. |
-| A preview command while the shelf shows (**Space**, **i**, **l** / **Right** onto a file, **Quick preview**, the header's preview button) | Closes the shelf drawer first. If a preview or a reservation was hidden under it, that is all a toggle does; otherwise the command then opens the preview as usual. **l** / **Right** onto a file always ends in that file's preview, with the keyboard in it. The shelf keeps its items and its header pill. |
+| A preview command while the shelf shows (**Space**, **i**, **l** / **Right** onto a file, **Quick preview**, the header's preview button) | Closes the shelf drawer first. If a preview or a reservation was hidden under it, that is all a toggle does; otherwise the command then opens the preview as usual. **Quick preview** from the listing or filtered results immediately shows the chosen file. **l** / **Right** onto a file shows that file and puts the keyboard in its preview. The shelf keeps its items and its header pill. |
 | A shelf command while the preview shows (**Ctrl+Alt+B**, **b l**, the header pill) | Shows the shelf drawer in the preview's place and moves the keyboard into it, from the files or from inside the preview. With nothing on the shelf, the keyboard goes back to the files, since the preview it was in no longer shows. |
 | Column maximum and sidebar rail | Computed as with no preview: the hidden slot reserves nothing, and the 320 px come out of the file view. |
 | Motion | The two swap at once, with no slide or fade. |
@@ -227,6 +227,8 @@ place, so opening one never squeezes the files between two panes.
 The shelf drawer does not close when the selection changes, when another folder
 opens, or when the tab changes; only its own controls, **Ctrl+Alt+B**, **b l**
 from inside (or when empty), **Esc** inside it, and a preview command close it.
+The header pill always toggles visibility. From outside an open drawer with
+items, **Ctrl+Alt+B** and **b l** put the keyboard back in the drawer.
 A file chooser has no shelf drawer.
 
 ## Icons and List

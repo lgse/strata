@@ -402,6 +402,15 @@ browser panes. The file chooser applies a restricted chooser policy so window-wi
 `crates/strata-app/src/shortcuts/` supplies the F1 shortcut reference and keyboard settings
 presentation.
 
+### Shelf
+
+The window owns staged rows, ordered pending additions and up to 64 shared
+parent watches. Watches prompt a fresh metadata check; reopening, refresh,
+focus and transfer checks also work without a watch. A tab starts a transfer
+with a fixed set of sources. Local drags carry that evidence through drop
+choices, even across windows. The filesystem layer checks it independently
+of the drawer and clipboard. See [identity](filesystem-compatibility.md#identity).
+
 ## Capability boundaries
 
 ### File source

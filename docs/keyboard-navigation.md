@@ -470,7 +470,8 @@ selection as it is, and selecting does not add.
 | --- | --- |
 | **Ctrl+Shift+S**, or **Add to shelf** in a file's or folder's menu | Add the selection |
 | Drag onto the drawer, or onto the header's shelf pill | Add what is dragged, from this window, another window or another application. The files stay where they are. |
-| **Ctrl+Alt+B**, or the shelf pill | Show the drawer and move the keyboard into it. Pressed from inside, or with nothing on the shelf, it hides the drawer. |
+| **Ctrl+Alt+B** | Open the drawer or enter an open, populated drawer. From inside, or when the open drawer is empty, close it. |
+| Shelf pill | Toggle the drawer’s visibility, wherever the keyboard is. |
 | Drag rows out of the drawer | Drop them on a folder, a tab, a sidebar place, another window or another application, as a drag from a file list. Dragging several selected rows carries them all. |
 | **Copy here** / **Move here** | Copy or move everything on the shelf into the folder a paste would use, named above the buttons |
 
@@ -484,8 +485,23 @@ a listing shows it.
 
 A copy leaves the shelf as it is, so the same items can go to several folders.
 A move takes each item out as it lands, and an item that is renamed, moved,
-trashed or deleted by anything else leaves the shelf too. Name conflicts ask as
-they do for a paste. Closing the drawer keeps what the shelf holds.
+trashed or deleted by anything else leaves the shelf too.
+Closing the drawer keeps what the shelf holds.
+When names conflict, **Replace** has focus if available. Review the choice:
+nothing is overwritten until you confirm.
+
+Wait for **Checking…** to finish before copying or moving the whole shelf.
+**Empty the shelf** cancels pending additions. The shelf checks each source
+again before transfer. A missing or replaced item leaves the shelf; if an
+item cannot be verified, check the connection and refresh with **F5**.
+When a folder covers an item reached through another path, the folder takes
+that item with it. A symbolic link added directly stays a separate link.
+
+A drag out carries just the dragged rows. Strata can give other applications
+paths only for local items it can verify on request. A failed check sends no
+paths. After handoff, the receiving application controls how it uses them.
+A shelf drop on Trash stops if Trash is unavailable; it never offers permanent
+deletion.
 
 In the drawer, each row names the item and the folder it is in, with its size or
 item count. The header gives the total and has **Take off the shelf**,
@@ -497,7 +513,7 @@ item count. The header gives the total and has **Take off the shelf**,
 | **Shift** with those keys, **Ctrl+Space**, **Ctrl+A** | Extend, toggle, or select everything |
 | **Enter** | Show the item in its folder |
 | **Delete** | Take the selected items off the shelf. Nothing is trashed. |
-| **Left** | Return the keyboard to the files; the drawer stays open |
+| **Left** | From a row or button, return the keyboard to the files; the drawer stays open |
 | **Tab** / **Shift+Tab** | Move through the drawer's buttons |
 | **Esc** | Narrow a selection of several items to the focused one; otherwise close the drawer |
 

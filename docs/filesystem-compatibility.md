@@ -410,6 +410,24 @@ Limits of the rule:
   with `subtree_check`, or another server, changes a file's handle as it moves between folders, a
   moved item counts as another and is kept, the safe side.
 
+### Shelf references
+
+The first successful asynchronous probe establishes the shelf reference.
+A change between listing and this first read can go undetected. On native
+storage the resolved parent plus the original leaf name determines coverage.
+The identity check uses no-follow metadata, so a link remains a link and
+different hard-link names stay distinct. URI-only sources require both
+filesystem and file IDs from the backend. Backend aliases and reused IDs
+can limit detection. Unverifiable references can be inspected but cannot
+authorize a transfer.
+
+Checks run before preparing targets, again on the accepted batch after
+conflict resolution, and at each item. Guarded transfers process top-level
+items sequentially. A late failure can leave earlier items complete. These
+checks reduce exposure to replacement; they cannot make a path-based
+operation atomic with a concurrent rename. Another application can use a
+dragged URI after the file has changed.
+
 ## Replace and merge
 
 Before copying anything, Replace chooses how to remove the original, in this order:
