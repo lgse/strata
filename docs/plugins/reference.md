@@ -223,7 +223,7 @@ Required whenever `"unix_http"` is declared in `capabilities` (and rejected othe
 
 ### `[[settings_schema]]` & `plugins.toml` storage
 
-Each `[[settings_schema]]` entry defines a setting control rendered in **Settings → Plugins** and indexed by **Search settings**. For bundled plugins, `label`, `description`, `section`, `placeholder`, and enum option `label`/`description` are localized via `tr()`; user plugin strings render verbatim.
+Each `[[settings_schema]]` entry defines a setting control rendered in **Settings → Plugins** and indexed by **Search settings**. For bundled plugins, `label`, `description`, `section`, `placeholder`, a numeric `unit`, and enum option `label`/`description` are localized via `tr()`; user plugin strings render verbatim.
 
 #### Common field attributes
 

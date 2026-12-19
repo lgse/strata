@@ -73,6 +73,14 @@ fn setting_strings(field: &SettingFieldSchema, out: &mut BTreeSet<String>) {
         } if !LITERAL_PLACEHOLDERS.contains(&placeholder.as_str()) => {
             out.insert(placeholder.clone());
         }
+        SettingFieldKind::Int {
+            unit: Some(unit), ..
+        }
+        | SettingFieldKind::Float {
+            unit: Some(unit), ..
+        } => {
+            out.insert(unit.clone());
+        }
         SettingFieldKind::ObjectList { item_fields } => {
             for item in item_fields {
                 setting_strings(item, out);

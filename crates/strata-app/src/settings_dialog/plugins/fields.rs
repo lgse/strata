@@ -16,7 +16,7 @@ use strata_components::controls::{
 use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::ESCAPE_ANY;
 use strata_kit::{icons::IconName, look::Look};
-use strata_plugin_ir::{PluginDescriptor, SettingFieldKind, SettingFieldSchema};
+use strata_plugin_ir::{PluginDescriptor, PluginSource, SettingFieldKind, SettingFieldSchema};
 
 use super::super::{
     controls::{
@@ -28,7 +28,7 @@ use super::super::{
     slider_field::SliderFieldState,
 };
 use super::color_field::{ColorSyncSpec, sync_color_entry};
-use super::{NumericCommitFn, PluginsPageState};
+use super::{NumericCommitFn, PluginsPageState, manifest_text};
 use crate::{
     App, buttons,
     commands::{self, Situation},
@@ -147,14 +147,12 @@ fn default_float_step(lo: f64, hi: f64) -> f64 {
     }
 }
 
-pub(super) fn unit_suffix(unit: Option<&str>) -> String {
-    let Some(u) = unit.map(str::trim).filter(|s| !s.is_empty()) else {
-        return String::new();
-    };
-    if u.starts_with('%') || u.starts_with('\u{00D7}') {
-        u.to_owned()
+pub(super) fn unit_suffix(source: PluginSource, unit: Option<&str>) -> String {
+    let unit = manifest_text(source, unit.map_or("", str::trim));
+    if unit.is_empty() || unit.starts_with('%') || unit.starts_with('\u{00D7}') {
+        unit
     } else {
-        format!(" {u}")
+        format!(" {unit}")
     }
 }
 
@@ -328,6 +326,7 @@ pub(super) fn default_object_for_fields(item_fields: &[SettingFieldSchema]) -> M
 }
 
 struct SyncTracker {
+    source: PluginSource,
     sliders: HashSet<String>,
     numbers: HashSet<String>,
     texts: HashSet<String>,
@@ -337,8 +336,9 @@ struct SyncTracker {
 }
 
 impl SyncTracker {
-    fn new() -> Self {
+    fn new(source: PluginSource) -> Self {
         Self {
+            source,
             sliders: HashSet::new(),
             numbers: HashSet::new(),
             texts: HashSet::new(),
@@ -356,7 +356,7 @@ pub(super) fn sync_schema_fields(
     look: &Look,
     desc: &PluginDescriptor,
 ) {
-    let mut active = SyncTracker::new();
+    let mut active = SyncTracker::new(desc.source);
     let plugin_id = desc.manifest.id.as_str();
     for field in &desc.manifest.settings_schema {
         let current = desc.settings.get(&field.key);
@@ -461,7 +461,7 @@ fn sync_numeric_field(
                     #[expect(clippy::cast_possible_truncation, reason = "integer schema field")]
                     commit(app, json!(v.round() as i64));
                 });
-                (val, range, unit_suffix(unit.as_deref()), cb)
+                (val, range, unit_suffix(active.source, unit.as_deref()), cb)
             }
             SettingFieldKind::Float {
                 min,
@@ -475,7 +475,7 @@ fn sync_numeric_field(
                     .filter(|v| v.is_finite())
                     .unwrap_or_else(|| range.clamp(0.0));
                 let cb: NumericCommitFn = Rc::new(move |app, v| commit(app, json!(v)));
-                (val, range, unit_suffix(unit.as_deref()), cb)
+                (val, range, unit_suffix(active.source, unit.as_deref()), cb)
             }
             _ => return,
         };

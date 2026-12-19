@@ -1946,5 +1946,9 @@
   "Query error": "Błąd zapytania",
   "Database contains no user tables or views.": "Baza danych nie zawiera tabel ani widoków użytkownika.",
   "No SQL definition available.": "Brak definicji SQL.",
-  "New permissions": "Nowe uprawnienia"
+  "New permissions": "Nowe uprawnienia",
+  "rows": "wierszy",
+  "ms": "ms",
+  "px": "px",
+  "pt": "pt"
 }

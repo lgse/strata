@@ -1946,5 +1946,9 @@
   "Query error": "Erreur de requête",
   "Database contains no user tables or views.": "La base de données ne contient aucune table ni vue utilisateur.",
   "No SQL definition available.": "Aucune définition SQL disponible.",
-  "New permissions": "Nouvelles autorisations"
+  "New permissions": "Nouvelles autorisations",
+  "rows": "lignes",
+  "ms": "ms",
+  "px": "px",
+  "pt": "pt"
 }

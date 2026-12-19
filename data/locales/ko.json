@@ -1946,5 +1946,9 @@
   "Query error": "쿼리 오류",
   "Database contains no user tables or views.": "데이터베이스에 사용자 테이블이나 뷰가 없습니다.",
   "No SQL definition available.": "사용할 수 있는 SQL 정의가 없습니다.",
-  "New permissions": "새 권한"
+  "New permissions": "새 권한",
+  "rows": "행",
+  "ms": "밀리초",
+  "px": "px",
+  "pt": "pt"
 }

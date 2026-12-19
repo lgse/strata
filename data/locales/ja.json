@@ -1946,5 +1946,9 @@
   "Query error": "クエリエラー",
   "Database contains no user tables or views.": "データベースにユーザーテーブルやビューがありません。",
   "No SQL definition available.": "SQL 定義がありません。",
-  "New permissions": "新しい権限"
+  "New permissions": "新しい権限",
+  "rows": "行",
+  "ms": "ミリ秒",
+  "px": "px",
+  "pt": "pt"
 }

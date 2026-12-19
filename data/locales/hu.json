@@ -1946,5 +1946,9 @@
   "Query error": "Lekérdezési hiba",
   "Database contains no user tables or views.": "Az adatbázis nem tartalmaz felhasználói táblákat vagy nézeteket.",
   "No SQL definition available.": "Nincs elérhető SQL-definíció.",
-  "New permissions": "Új engedélyek"
+  "New permissions": "Új engedélyek",
+  "rows": "sor",
+  "ms": "ms",
+  "px": "px",
+  "pt": "pt"
 }

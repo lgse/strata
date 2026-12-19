@@ -30,6 +30,7 @@ use crate::{
 };
 
 mod consent;
+mod units;
 
 const PLUGIN_SETTINGS_BTN_KEY: &str = "preview-plugin-settings";
 

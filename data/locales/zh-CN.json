@@ -1946,5 +1946,9 @@
   "Query error": "查询错误",
   "Database contains no user tables or views.": "数据库不包含用户表或视图。",
   "No SQL definition available.": "没有可用的 SQL 定义。",
-  "New permissions": "新权限"
+  "New permissions": "新权限",
+  "rows": "行",
+  "ms": "毫秒",
+  "px": "px",
+  "pt": "pt"
 }

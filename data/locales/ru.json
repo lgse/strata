@@ -1946,5 +1946,9 @@
   "Query error": "Ошибка запроса",
   "Database contains no user tables or views.": "В базе данных нет пользовательских таблиц и представлений.",
   "No SQL definition available.": "Определение SQL недоступно.",
-  "New permissions": "Новые разрешения"
+  "New permissions": "Новые разрешения",
+  "rows": "строк",
+  "ms": "мс",
+  "px": "пикс.",
+  "pt": "пт"
 }
