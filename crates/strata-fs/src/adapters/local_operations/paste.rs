@@ -83,6 +83,18 @@ async fn prepare(
         .iter()
         .map(|item| gio_file_for_location(&item.source))
         .collect::<Vec<_>>();
+    // GIO simplifies ".." lexically. Checking the whole batch here keeps even
+    // earlier siblings in place if the native worker would see another source.
+    if request.expected.is_some()
+        && request
+            .items
+            .iter()
+            .zip(&sources)
+            .any(|(item, source)| native_path(source).as_deref() != item.source.native_path())
+    {
+        report_unsized(&request, &emit, &probes::source_error(), affected_locations);
+        return None;
+    }
     let names = NamePolicy::new(NameMode::Fix);
     let pasted_into = names
         .destination(&destination, &sources, &cancellable)

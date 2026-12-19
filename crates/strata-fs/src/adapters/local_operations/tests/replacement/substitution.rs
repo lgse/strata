@@ -41,13 +41,24 @@ fn guarded_move_replace_rejects_a_different_native_path_after_gio_normalization(
     fs::write(dir.join("source"), b"other")?;
     fs::write(dst.join("source"), b"old")?;
     let item = paste_item(&src, TransferConflict::ReplaceExisting);
-    let mut request = paste_req(84, &dst, vec![item], true);
-    request.expected = guarded_progress(&src).expected.clone();
+    let sibling = dir.join("sibling");
+    fs::write(&sibling, b"first")?;
+    let first = paste_item(&sibling, TransferConflict::FailIfExists);
+    let mut request = paste_req(84, &dst, vec![first, item], true);
+    let expected = [&sibling, &src].into_iter().map(|path| {
+        let location = Location::local(path);
+        let evidence = guarded_progress(path);
+        let proof = evidence.expected.as_ref().expect("guard")[&location].clone();
+        (location, proof)
+    });
+    request.expected = Some(Arc::new(expected.collect()));
     let events = paste_events(request);
     assert!(matches!(
         events.last(),
         Some(OperationEvent::TransferFailed { .. })
     ));
+    assert_eq!(fs::read(&sibling)?, b"first");
+    assert!(!dst.join("sibling").exists());
     assert_eq!(fs::read(&src)?, b"selected");
     assert_eq!(fs::read(dir.join("source"))?, b"other");
     assert_eq!(fs::read(dst.join("source"))?, b"old");
