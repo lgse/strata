@@ -16,11 +16,11 @@ pub(crate) mod windowed;
 
 pub(crate) const DISPATCH_BUDGET: Duration = Duration::from_millis(8);
 
-/// What every Strata window starts from.
+/// What every window this crate opens starts from.
 ///
 /// Rune's own text drag-and-drop is off. With it on, a text field makes Rune bind a Wayland data
 /// device beside the `strata-platform` drop shim's, and Rune's refuses a drag that offers text
-/// with its files, as file managers do, after the shim accepted it.
+/// with its files, as file managers do, after the shim accepted it (anomalyco/rune#10115).
 pub(crate) fn window_options() -> WindowOptions {
     WindowOptions::default()
         .borderless(true)

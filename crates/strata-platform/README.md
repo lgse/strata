@@ -32,6 +32,11 @@ the window's `wl_display` directly through Rune's `WindowHandle::with_raw_displa
 dispatch their secondary queue on the UI thread via `rune::watch_display_queue`, working
 across `libwayland-client` versions (including 1.22 on Ubuntu 24.04).
 
+A window that binds the `dnd` shim must turn Rune's own text drag-and-drop off with
+`WindowOptions::text_drag_and_drop(false)`. Left on, a mounted text field makes Rune bind a
+second data device, which refuses a drag that offers text with its files after the shim
+accepted it ([#10115](https://github.com/anomalyco/rune/issues/10115)).
+
 ## Supported Rune rev
 
 | Workspace | Rune rev | Rust |
