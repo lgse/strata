@@ -139,22 +139,26 @@ impl Shelf {
         &mut self,
         mut answers: HashMap<EntryId, Result<probes::Source, probes::SourceError>>,
     ) -> bool {
-        // A parent watch also reports unrelated siblings. Keep any folder walk
-        // running when revalidation leaves the staged items unchanged.
-        let mut changed = false;
+        let mut remeasure = false;
+        let mut resized = false;
         self.items.retain_mut(|item| {
             let Some(answer) = answers.remove(&item.id) else {
                 return true;
             };
-            let before = (item.verified, item.size);
+            let (verified, size) = (item.verified, item.size);
             let keep = item.update_source(answer);
-            changed |= !keep || before != (item.verified, item.size);
+            remeasure |= !keep || verified != item.verified;
+            resized |= size != item.size;
             keep
         });
-        if changed {
+        if remeasure {
             self.changed();
+        } else if resized {
+            // A growing file must not keep restarting an unrelated folder walk.
+            self.recalculate_total();
+            self.sync_rows();
         }
-        changed
+        remeasure || resized
     }
 }
 

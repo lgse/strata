@@ -26,7 +26,7 @@ use crate::{
     test_support::{
         PATIENCE, fixture,
         remote::remote_file_entry,
-        view::{hosted_in, hosted_with, idle, press},
+        view::{all, hosted_in, hosted_with, idle, press, text},
     },
 };
 
@@ -1178,9 +1178,9 @@ fn drawer_uses_the_rebound_refresh_shortcut() {
 }
 
 #[test]
-fn folder_measurement_survives_unrelated_parent_refreshes() {
+fn folder_measurement_survives_parent_refreshes_and_file_growth() {
     hosted_tenxer(
-        "folder_measurement_survives_unrelated_parent_refreshes",
+        "folder_measurement_survives_parent_refreshes_and_file_growth",
         |mut host| {
             let root = fixture();
             let folder = root.path().join("archive");
@@ -1190,7 +1190,7 @@ fn folder_measurement_survives_unrelated_parent_refreshes() {
             fs::write(&file, "abc").unwrap();
             super::add_locations(
                 host.app_mut(),
-                vec![Location::local(folder), Location::local(file)],
+                vec![Location::local(folder), Location::local(&file)],
             );
             wait_added(&mut host);
             show_or_hide(&mut host);
@@ -1204,17 +1204,27 @@ fn folder_measurement_survives_unrelated_parent_refreshes() {
             shelf.measure();
             shelf.later = normal;
             assert!(host.run_until(PATIENCE, |_| !delayed.is_empty()));
-            for _ in 0..2 {
+            for growth in [None, None, Some("abcdef"), Some("abcdefghi")] {
+                if let Some(contents) = growth {
+                    fs::write(&file, contents).unwrap();
+                }
                 host.app_mut().shelf.refresh_parent(&Location::local(&busy));
                 let shelf = &host.app().shelf;
                 assert!(shelf.checking(shelf.items[1].id));
                 wait_for_shelf_checks(&mut host);
             }
+            idle(&mut host);
+            let size = strata_core::i18n::file_size(9);
+            assert!(
+                all(&host.tree(), &|row| row["name"] == "notes.txt")
+                    .iter()
+                    .any(|row| text(row, "description").contains(&size))
+            );
 
             assert!(host.runtime().update_if(delayed.pop().unwrap().update));
             assert_eq!(
                 host.app().shelf.size_label(),
-                strata_core::i18n::file_size(8)
+                strata_core::i18n::file_size(14)
             );
             assert_eq!(
                 host.app().shelf.items[0].detail(),

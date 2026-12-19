@@ -128,18 +128,23 @@ impl Shelf {
         }
     }
 
+    pub(super) fn recalculate_total(&mut self) {
+        self.total = Size::default();
+        for size in self.items.iter().filter_map(|item| item.size) {
+            self.total.include(size);
+        }
+    }
+
     pub(super) fn measure(&mut self) {
         self.stop_measurement();
         let mut pending = Vec::new();
-        self.total = Size::default();
         for (index, item) in self.items.iter().enumerate() {
-            if let Some(size) = item.size {
-                self.total.include(size);
-            } else {
+            if item.size.is_none() {
                 pending.push((index, item.entry.location.clone(), item.folder));
             }
         }
         if pending.is_empty() {
+            self.recalculate_total();
             return;
         }
         let generation = self.measure_generation;
@@ -159,18 +164,22 @@ impl Shelf {
                     let mut missing = Vec::new();
                     // A membership change cancels the generation, so indices stay valid.
                     for (index, location, result) in measured {
+                        let item = &mut shelf.items[index];
+                        // A source probe may have supplied a newer file size during the walk.
+                        if item.size.is_some() {
+                            continue;
+                        }
                         if result.missing {
                             missing.push(location);
                             continue;
                         }
-                        let item = &mut shelf.items[index];
                         item.size = Some(result.size);
                         if let Some(count) = result.children {
                             item.entry.child_count = MetadataValue::Known(count);
                         }
-                        shelf.total.include(result.size);
                     }
                     shelf.measurement = None;
+                    shelf.recalculate_total();
                     shelf.sync_rows();
                     if !missing.is_empty() {
                         forget_locations(app, &missing);
