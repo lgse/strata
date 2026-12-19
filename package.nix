@@ -155,6 +155,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       "$out/share/strata/io.github.lgse.Strata.FileManager1.service"
     substituteInPlace "$out/share/strata/io.github.lgse.Strata.FileManager1.service" \
       --replace-fail /usr/bin/strata "$out/bin/strata"
+    cp -r data/plugins "$out/share/strata/plugins"
     install -Dm644 ${./nix/install-source.toml} "$out/share/strata/install-source.toml"
     install -Dm644 LICENSE "$out/share/licenses/strata/LICENSE"
     install -Dm644 THIRD_PARTY_LICENSES.md "$out/share/licenses/strata/THIRD_PARTY_LICENSES.md"

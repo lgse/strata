@@ -14,7 +14,7 @@ use std::{
 
 use rune::Tx;
 use strata_core::{trusted_command, util::ui_thread};
-use strata_desktop::services;
+use strata_desktop::{services, settings::plugins::installed_bundled_plugins_dir};
 
 use crate::{App, shell};
 
@@ -87,11 +87,16 @@ pub(super) fn restart_waiter(current_exe: &Path, parent_pid: u32) -> Option<Comm
     let start_time = process_start_time(parent_pid).unwrap_or_default();
     let date = trusted_command::resolve("date").ok()?;
     let mv = trusted_command::resolve("mv").ok()?;
-    let rollback = current_exe.parent().map(services::rollback_path)?;
+    let rm = trusted_command::resolve("rm").ok()?;
+    let exe_dir = current_exe.parent()?;
+    let rollback = services::rollback_path(exe_dir);
+    // The update put its own plugins beside the binary. The previous version writes back the
+    // ones it was built with when it finds none, so they are removed before it starts.
+    let plugins = installed_bundled_plugins_dir(exe_dir);
     command
         .args([
             "-c",
-            "pid=$1; binary=$2; sleeper=$3; born=$4; rollback=$5; clock=$6; mover=$7; grace=$8; while kill -0 \"$pid\" 2>/dev/null && [ -r \"/proc/$pid/stat\" ]; do IFS= read -r stat < \"/proc/$pid/stat\" || break; rest=${stat##*) }; set -- $rest; shift 19; [ \"${1:-}\" = \"$born\" ] || break; \"$sleeper\" 0.1; done; \"$sleeper\" 0.5; started=$(\"$clock\" +%s); \"$binary\" && exit 0; status=$?; [ $(($(\"$clock\" +%s) - started)) -lt \"$grace\" ] || exit \"$status\"; [ -f \"$rollback\" ] || exit \"$status\"; \"$mover\" -f -- \"$rollback\" \"$binary\" && exec \"$binary\"; exit \"$status\"",
+            "pid=$1; binary=$2; sleeper=$3; born=$4; rollback=$5; clock=$6; mover=$7; remover=$8; plugins=$9; grace=${10}; while kill -0 \"$pid\" 2>/dev/null && [ -r \"/proc/$pid/stat\" ]; do IFS= read -r stat < \"/proc/$pid/stat\" || break; rest=${stat##*) }; set -- $rest; shift 19; [ \"${1:-}\" = \"$born\" ] || break; \"$sleeper\" 0.1; done; \"$sleeper\" 0.5; started=$(\"$clock\" +%s); \"$binary\" && exit 0; status=$?; [ $(($(\"$clock\" +%s) - started)) -lt \"$grace\" ] || exit \"$status\"; [ -f \"$rollback\" ] || exit \"$status\"; \"$mover\" -f -- \"$rollback\" \"$binary\" || exit \"$status\"; \"$remover\" -rf -- \"$plugins\"; exec \"$binary\"; exit \"$status\"",
             "strata-restart",
         ])
         .arg(parent_pid.to_string())
@@ -101,6 +106,8 @@ pub(super) fn restart_waiter(current_exe: &Path, parent_pid: u32) -> Option<Comm
         .arg(rollback)
         .arg(date)
         .arg(mv)
+        .arg(rm)
+        .arg(plugins)
         .arg(RESTART_GRACE_SECONDS.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::null())

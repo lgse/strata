@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::rc::Rc;
+
 use rune::{Cx, El, KeyEvent, Pixels, Tx, col, text};
 use strata_kit::look::Look;
 
@@ -26,15 +28,17 @@ impl Default for ImageLabels {
 }
 
 type ZoomFn<S> = Box<dyn Fn(&mut S, ZoomReport, &mut Tx)>;
+type AccessFn<S> = Rc<dyn Fn(&mut S) -> &mut ViewportState>;
 
 /// The image view: `ImageView::new(&s.image, access) … .build(look, cx)`. It fills its parent.
 pub struct ImageView<'a, S> {
     state: &'a ViewportState,
-    access: fn(&mut S) -> &mut ViewportState,
+    access: AccessFn<S>,
     key: String,
     pixels: Option<&'a Pixels>,
     name: String,
     size_px: Option<[u32; 2]>,
+    size_caption: bool,
     transparent: bool,
     labels: ImageLabels,
     on_zoom: Option<ZoomFn<S>>,
@@ -44,13 +48,21 @@ pub struct ImageView<'a, S> {
 
 impl<'a, S: 'static> ImageView<'a, S> {
     pub fn new(state: &'a ViewportState, access: fn(&mut S) -> &mut ViewportState) -> Self {
+        Self::new_with(state, access)
+    }
+
+    pub(crate) fn new_with(
+        state: &'a ViewportState,
+        access: impl Fn(&mut S) -> &mut ViewportState + 'static,
+    ) -> Self {
         ImageView {
             state,
-            access,
+            access: Rc::new(access),
             key: "image".into(),
             pixels: None,
             name: String::new(),
             size_px: None,
+            size_caption: true,
             transparent: true,
             labels: ImageLabels::default(),
             on_zoom: None,
@@ -78,6 +90,13 @@ impl<'a, S: 'static> ImageView<'a, S> {
     /// The image's size in pixels, as the decoder reported it.
     pub fn size_px(mut self, size: [u32; 2]) -> Self {
         self.size_px = Some(size);
+        self
+    }
+
+    /// Whether the size also shows under the picture (on unless set). A plugin's picture need not
+    /// be the file's own, and the plugin says what it shows.
+    pub(crate) fn size_caption(mut self, on: bool) -> Self {
+        self.size_caption = on;
         self
     }
 
@@ -111,7 +130,8 @@ impl<'a, S: 'static> ImageView<'a, S> {
     }
 
     pub fn build(self, look: &Look, cx: &mut Cx<S>) -> El {
-        let mut viewport = Viewport::new(self.state, self.access)
+        let access = self.access;
+        let mut viewport = Viewport::new_with(self.state, move |s| access(s))
             .key(format!("{}-picture", self.key))
             .label(self.name)
             .transparent(self.transparent)
@@ -146,7 +166,7 @@ impl<'a, S: 'static> ImageView<'a, S> {
                     .padding(look.space.lg)
                     .child(picture),
             );
-        if let Some(d) = dimensions {
+        if let Some(d) = dimensions.filter(|_| self.size_caption) {
             view = view.child(
                 col()
                     .w_full()

@@ -19,11 +19,13 @@ use strata_fs::services::{
     ActionStoreError,
 };
 
+use strata_plugin_ir::{PluginDescriptor, PluginHealth, PluginManifest, PluginSource};
+
 use super::{
     Availability, CUSTOM_ACTIONS, IndexInputs, IndexStamp, KEYBOARD_SHORTCUTS, TARGETS,
     build_index, build_index_in, section_heading,
 };
-use crate::settings_dialog::{actions, keyboard};
+use crate::settings_dialog::{actions, keyboard, plugins};
 
 struct Harness {
     search: SettingsSearchState,
@@ -86,7 +88,7 @@ fn all_avail() -> Availability {
 #[test]
 fn shortcut_rows_never_take_a_query_from_a_setting() {
     crate::startup::install_key_library().unwrap();
-    let with = build_index(1, all_avail(), &Keymap::defaults(), None);
+    let with = build_index(1, all_avail(), &Keymap::defaults(), None, None);
     let mut only = with.clone();
     only.rows.retain(|r| r.group.is_none());
 
@@ -145,7 +147,7 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
             .collect(),
     );
     let keymap = resolve_keymap(&ov, None);
-    let idx = build_index_in("en", 1, all_avail(), &keymap, Some(&catalog));
+    let idx = build_index_in("en", 1, all_avail(), &keymap, Some(&catalog), None);
     let s = control();
 
     let (ren, copy, sort, slot, prt, bak, miss) = (
@@ -192,7 +194,7 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         update_notes: false,
         ..all_avail()
     };
-    let hidden_idx = build_index_in("en", 2, gated, &keymap, None);
+    let hidden_idx = build_index_in("en", 2, gated, &keymap, None, None);
     assert!(
         hidden_idx
             .rows
@@ -226,7 +228,7 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         ),
         ("en", "File icons", "theme", "show-thumbnails", "file-icons"),
     ] {
-        let i = build_index_in(loc, 1, gated, &keymap, None);
+        let i = build_index_in(loc, 1, gated, &keymap, None, None);
         let (p, mut h) = query(&i, text);
         assert!(
             p.as_deref() == Some(page) && s.shows_row(&h, row) && s.shows_section(&h, sec),
@@ -247,7 +249,7 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
     // "problems" / localized "PROBLÈMES" surface only failures; broad vs specific custom actions; IndexStamp invalidation.
     for (loc, q) in [("en", "problems"), ("fr", "PROBLÈMES")] {
         let (_, h) = query(
-            &build_index_in(loc, 2, all_avail(), &keymap, Some(&catalog)),
+            &build_index_in(loc, 2, all_avail(), &keymap, Some(&catalog), None),
             q,
         );
         assert!(s.shows_row(&h, &miss) && !s.shows_row(&h, &prt));
@@ -265,13 +267,16 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         all_avail(),
         Some(Rc::clone(&rc_km)),
         Some(Rc::clone(&rc_a)),
+        1,
     );
     assert!(stamp.matches(
         "en",
         &IndexInputs {
             avail: all_avail(),
             keymap: &rc_km,
-            catalog: Some(&rc_a)
+            catalog: Some(&rc_a),
+            plugins: None,
+            plugins_revision: 1,
         }
     ));
     assert!(!stamp.matches(
@@ -279,7 +284,179 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         &IndexInputs {
             avail: all_avail(),
             keymap: &rc_km,
-            catalog: Some(&rc_b)
+            catalog: Some(&rc_b),
+            plugins: None,
+            plugins_revision: 1,
         }
     ));
+    assert!(!stamp.matches(
+        "en",
+        &IndexInputs {
+            avail: all_avail(),
+            keymap: &rc_km,
+            catalog: Some(&rc_a),
+            plugins: None,
+            plugins_revision: 2,
+        }
+    ));
+}
+
+const GIT_STATUS_MANIFEST: &str =
+    include_str!("../../../../../data/plugins/strata.git-status/manifest.toml");
+
+fn descriptor_from_toml(source: PluginSource, toml_src: &str) -> PluginDescriptor {
+    let manifest = PluginManifest::from_toml_str(toml_src).expect("valid manifest");
+    let settings = manifest.defaults.clone();
+    PluginDescriptor {
+        manifest,
+        source,
+        dir: PathBuf::from("/tmp/test-plugin"),
+        enabled: true,
+        override_builtin: false,
+        settings,
+        health: PluginHealth::Active,
+        metrics: Default::default(),
+    }
+}
+
+#[test]
+fn bundled_and_user_annotation_plugins_index_localized_and_fallback_keywords() {
+    crate::startup::install_key_library().unwrap();
+    let bundled = descriptor_from_toml(PluginSource::Bundled, GIT_STATUS_MANIFEST);
+    let user = descriptor_from_toml(
+        PluginSource::User,
+        r#"
+id = "user.custom-ann"
+name = "Git Status"
+version = "0.1.0"
+api_version = 2
+description = "Shows custom workspace markers."
+entry = "init.luau"
+kinds = ["annotations"]
+
+[annotations]
+ancestor_markers = [".marker"]
+
+[[annotations.columns]]
+id = "badge"
+title = "Workspace Tag"
+
+[[settings_schema]]
+key = "chip_style"
+label = "Chip style"
+type = "bool"
+"#,
+    );
+    let descriptors = [bundled, user];
+    let keymap = Keymap::defaults();
+    let s = control();
+
+    let git_row = plugins::plugin_target_id("strata.git-status");
+    let user_row = plugins::plugin_target_id("user.custom-ann");
+    let chip_row = plugins::setting_target_id("strata.git-status", "chip_style");
+    let exclude_row = plugins::setting_target_id("strata.git-status", "exclude_paths");
+    let timeout_row = plugins::setting_target_id("strata.git-status", "timeout_ms");
+    let user_chip_row = plugins::setting_target_id("user.custom-ann", "chip_style");
+
+    for (loc, q, expected_row) in [
+        ("en", "folder annotations", "plugins-enabled"),
+        ("ja", "フォルダーの注釈", "plugins-enabled"),
+        ("fr", "annotations de dossiers", "plugins-enabled"),
+        ("ja", "Git ステータス", git_row.as_str()),
+        ("ja", "Git Status", git_row.as_str()),
+        ("ja", "Git status", git_row.as_str()),
+        ("ja", "注釈", git_row.as_str()),
+        ("ja", "Annotations", git_row.as_str()),
+        ("ja", "チップのスタイル", chip_row.as_str()),
+        ("ja", "Chip style", chip_row.as_str()),
+        ("ja", "ドット", chip_row.as_str()),
+        ("ja", "Dots", chip_row.as_str()),
+        ("ja", "除外パス", exclude_row.as_str()),
+        ("ja", "Excluded paths", exclude_row.as_str()),
+        ("ja", "Git タイムアウト", timeout_row.as_str()),
+        ("ja", "Git timeout", timeout_row.as_str()),
+        ("fr", "État Git", git_row.as_str()),
+        ("fr", "Git status", git_row.as_str()),
+        ("fr", "Style des pastilles", chip_row.as_str()),
+        ("fr", "Chip style", chip_row.as_str()),
+        ("fr", "Points", chip_row.as_str()),
+        ("fr", "Chemins exclus", exclude_row.as_str()),
+        ("ja", "Workspace Tag", user_row.as_str()),
+        ("fr", "Workspace Tag", user_row.as_str()),
+    ] {
+        let idx = build_index_in(loc, 1, all_avail(), &keymap, None, Some(&descriptors));
+        let (page, h) = query(&idx, q);
+        assert_eq!(page.as_deref(), Some("plugins"), "{loc}:{q}");
+        assert!(s.shows_row(&h, expected_row), "{loc}:{q} -> {expected_row}");
+    }
+
+    let fr_idx = build_index_in("fr", 1, all_avail(), &keymap, None, Some(&descriptors));
+    let user_entry = fr_idx
+        .rows
+        .iter()
+        .find(|r| r.key == user_row)
+        .expect("user plugin row");
+    assert_eq!(user_entry.title.as_deref(), Some("Git Status"));
+    assert_eq!(user_entry.source_title, None);
+    let user_field = fr_idx
+        .rows
+        .iter()
+        .find(|r| r.key == user_chip_row)
+        .expect("user field row");
+    assert_eq!(user_field.title.as_deref(), Some("Chip style"));
+    assert_eq!(user_field.source_title, None);
+    let (_, h_fr_chip) = query(&fr_idx, "Style des pastilles");
+    assert!(s.shows_row(&h_fr_chip, &chip_row));
+    assert!(!s.shows_row(&h_fr_chip, &user_chip_row));
+}
+
+#[test]
+fn sidebar_plugin_indexes_kind_sections_and_unix_http_keywords() {
+    crate::startup::install_key_library().unwrap();
+    let sidebar_plugin = descriptor_from_toml(
+        PluginSource::Bundled,
+        r#"
+id = "strata.tailscale-sftp"
+name = "Tailscale SFTP"
+version = "1.0.0"
+api_version = 3
+description = "Browse Tailscale devices in the sidebar and connect over SFTP"
+entry = "init.luau"
+kinds = ["sidebar"]
+capabilities = ["unix_http", "clipboard"]
+
+[sidebar]
+priority = 50
+
+[[sidebar.sections]]
+id = "tailscale"
+title = "TAILSCALE"
+
+[unix_http]
+allowed_sockets = ["/run/tailscale/tailscaled.sock"]
+allowed_paths = ["/localapi/v0/status"]
+"#,
+    );
+    let descriptors = [sidebar_plugin];
+    let keymap = Keymap::defaults();
+    let s = control();
+    let target = plugins::plugin_target_id("strata.tailscale-sftp");
+
+    for (loc, q, plugins_only) in [
+        ("en", "Sidebar", false),
+        ("en", "TAILSCALE", true),
+        ("en", "unix_http", true),
+        ("en", "tailscaled.sock", true),
+        ("en", "/localapi/v0/status", true),
+        ("ja", "サイドバー", false),
+        ("ja", "ローカルソケット", true),
+        ("fr", "Barre latérale", false),
+    ] {
+        let idx = build_index_in(loc, 1, all_avail(), &keymap, None, Some(&descriptors));
+        let (page, h) = query(&idx, q);
+        if plugins_only {
+            assert_eq!(page.as_deref(), Some("plugins"), "{loc}:{q}");
+        }
+        assert!(s.shows_row(&h, &target), "{loc}:{q} -> {target}");
+    }
 }

@@ -1851,6 +1851,18 @@ check_installed_binary() {
     || die "$(text binary_conflict "path=$BIN_PATH")"
 }
 
+# Strata reads bundled plugins from ../share/strata/plugins beside its binary, wherever
+# XDG_DATA_HOME points. Releases before bundled plugins have no plugins directory.
+install_application() {
+  local extracted=$1 plugins=${BIN_PATH%/bin/strata}/share/strata/plugins file
+  install -DTm755 "$extracted/strata" "$BIN_PATH" || return
+  rm -rf -- "$plugins" || return
+  [[ -d $extracted/plugins ]] || return 0
+  while IFS= read -r -d '' file; do
+    install -Dm644 "$extracted/plugins/$file" "$plugins/$file" || return
+  done < <(cd "$extracted/plugins" && find . -type f -print0)
+}
+
 configure_file_chooser() {
   local extracted=$1
   check_installed_binary "$extracted"
@@ -1911,7 +1923,7 @@ main() {
       || die "$(text udiskie_requires)"
   fi
   resolve_default_integrations "$arch_based" "$omarchy_major"
-  for command in curl tar sha256sum openssl wc install sed timeout cmp; do
+  for command in curl tar sha256sum openssl wc install sed timeout cmp find; do
     command -v "$command" >/dev/null 2>&1 || die "Required command not found: $command"
   done
 
@@ -1975,7 +1987,7 @@ main() {
     install_arch_dependencies
   fi
   check_binary_path
-  run_task "$(text application)" install -DTm755 "$extracted/strata" "$BIN_PATH"
+  run_task "$(text application)" install_application "$extracted"
   CORE_INSTALLED=yes
   export PATH="$HOME/.local/bin:$PATH"
 

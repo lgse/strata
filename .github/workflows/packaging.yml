@@ -99,6 +99,13 @@ jobs:
               echo "$package pins an update_command; AUR packages must not." >&2
               exit 1
             fi
+            shipped=$(tar -tzf packaging/aur/"$package"/strata-*.tar.gz \
+              | sed -n 's|^[^/]*/plugins/\(.*[^/]\)$|usr/share/strata/plugins/\1|p' | sort)
+            installed=$(bsdtar -tf "$archive" | grep '^usr/share/strata/plugins/.*[^/]$' | sort || true)
+            if [[ "$installed" != "$shipped" ]]; then
+              echo "$package does not install exactly the bundled plugins of its release archive." >&2
+              exit 1
+            fi
           done
 
       - name: Confirm packaging does not modify the published binary

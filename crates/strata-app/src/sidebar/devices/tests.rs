@@ -1014,3 +1014,49 @@ fn follow_highlights_mounted_bracketed_device_across_trailing_slash() {
         },
     );
 }
+
+#[test]
+fn dress_hides_claimed_network_shares_but_preserves_local_drives_and_disconnect_info() {
+    let ev: Events = Rc::new(RefCell::new(Vec::new()));
+    let mut devices = super::Devices {
+        seen: vec![
+            vec![dev(
+                "usb",
+                "USB Drive",
+                Some(Location::local("/mnt/usb")),
+                None,
+                EJV,
+            )],
+            vec![
+                net_dev("ts-box", "sftp://alice@box.tail1.ts.net/", true, &ev),
+                net_dev("nas", "smb://nas.local/share", true, &ev),
+            ],
+        ],
+        ..Default::default()
+    };
+    let labels = HashMap::new();
+
+    devices.dress(&labels, |loc| {
+        loc == &Location::uri("sftp://alice@box.tail1.ts.net/")
+            || loc == &Location::local("/mnt/usb")
+    });
+    let shown_ids: Vec<&str> = devices.shown().iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(shown_ids, vec!["usb", "nas"]);
+    assert!(
+        devices.shown()[1].divider_before,
+        "remaining share in second group still gets its leading divider"
+    );
+    let row_ids: Vec<&str> = devices.rows().iter().map(|r| r.item.id()).collect();
+    assert_eq!(row_ids, vec!["usb", "nas"]);
+    let disconnectable: Vec<String> = devices
+        .disconnectable_network_shares()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(disconnectable, vec!["ts-box", "nas"]);
+    assert!(devices.menu_info("ts-box").is_some());
+
+    devices.dress(&labels, |_| false);
+    let restored_ids: Vec<&str> = devices.shown().iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(restored_ids, vec!["usb", "ts-box", "nas"]);
+}

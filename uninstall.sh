@@ -666,7 +666,7 @@ purgeable() {
 plan_purge() {
   local path
   for path in \
-    "$CONFIG_HOME/strata/"{settings.toml,tabs.toml,overrides.toml,portal-opt-in-v1} \
+    "$CONFIG_HOME/strata/"{settings.toml,plugins.toml,tabs.toml,overrides.toml,portal-opt-in-v1} \
     "$DATA_HOME/strata/"{letter-bookmarks.json,recent-apps.toml,file-manager-install/state.toml} \
     "$STATE_HOME/strata/"{folder-views.toml,navigation-history.json,chooser-last-folders.toml} \
     "$CACHE_HOME/strata/"{update-check.toml,release-notes.toml}; do
@@ -677,7 +677,7 @@ plan_purge() {
 }
 
 installed_anything() {
-  [[ -e $BIN_PATH || -e $DESKTOP_FILE || -e $ICON_FILE || -e $SERVICE_FILE ]] && return 0
+  [[ -e $BIN_PATH || -d $PLUGINS_DIR || -e $DESKTOP_FILE || -e $ICON_FILE || -e $SERVICE_FILE ]] && return 0
   find_shortcuts && return 0
   portal_installed && return 0
   udiskie_installed && return 0
@@ -691,6 +691,7 @@ show_plan() {
     if portal_installed; then say "$(text will_run "command=$BIN_PATH --uninstall-portal")"; fi
     if udiskie_installed; then say "$(text will_run "command=$BIN_PATH --uninstall-udiskie-unlock")"; fi
   fi
+  [[ ! -d $PLUGINS_DIR ]] || say "$(text will_remove "path=$PLUGINS_DIR")"
   [[ ! -e $DESKTOP_FILE ]] || say "$(text will_remove "path=$DESKTOP_FILE")"
   [[ ! -e $ICON_FILE ]] || say "$(text will_remove "path=$ICON_FILE")"
   [[ ! -e $SERVICE_FILE ]] || say "$(text will_remove "path=$SERVICE_FILE")"
@@ -779,6 +780,10 @@ remove_files() {
   for path in "$DESKTOP_FILE" "$ICON_FILE" "$SERVICE_FILE"; do
     [[ ! -e $path ]] || rm -f -- "$path"
   done
+  if [[ -d $PLUGINS_DIR ]]; then
+    rm -rf -- "$PLUGINS_DIR"
+    rmdir -- "${PLUGINS_DIR%/*}" 2>/dev/null || true
+  fi
   refresh_desktop_caches
   if [[ ! -e $SERVICE_FILE ]]; then reload_dbus; fi
 }
@@ -802,6 +807,8 @@ main() {
   [[ -n ${HOME:-} ]] || die "$(text home_missing)"
   [[ $EUID -ne 0 ]] || die "$(text not_root)"
   BIN_PATH=$HOME/.local/bin/strata
+  # install.sh puts bundled plugins beside the binary's prefix, wherever XDG_DATA_HOME points.
+  PLUGINS_DIR=${BIN_PATH%/bin/strata}/share/strata/plugins
   DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
   CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
   STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}

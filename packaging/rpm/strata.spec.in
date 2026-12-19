@@ -102,6 +102,9 @@ install -Dpm 0644 data/icons/scalable/apps/io.github.lgse.Strata.svg \
 # An inactive template: installing Strata must not claim org.freedesktop.FileManager1.
 install -Dpm 0644 data/io.github.lgse.Strata.FileManager1.service \
     %{buildroot}%{_datadir}/strata/io.github.lgse.Strata.FileManager1.service
+cp -pr data/plugins %{buildroot}%{_datadir}/strata/plugins
+find %{buildroot}%{_datadir}/strata/plugins -type d -exec chmod 0755 {} +
+find %{buildroot}%{_datadir}/strata/plugins -type f -exec chmod 0644 {} +
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.lgse.Strata.desktop
@@ -122,6 +125,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.lgse.Strata
 %{_datadir}/icons/hicolor/scalable/apps/io.github.lgse.Strata.svg
 %dir %{_datadir}/strata
 %{_datadir}/strata/io.github.lgse.Strata.FileManager1.service
+%{_datadir}/strata/plugins/
 
 %changelog
 * @CHANGELOG_DATE@ Strata release automation <41898282+github-actions[bot]@users.noreply.github.com> - @VERSION@-@RELEASE@
